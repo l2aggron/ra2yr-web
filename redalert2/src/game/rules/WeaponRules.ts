@@ -21,6 +21,10 @@ export class WeaponRules {
     public drainWeapon!: boolean;
     // Retail YR FireInTransport=no: this weapon cannot be fired from inside an OpenTopped transport.
     public fireInTransport!: boolean;
+    // Retail YR InfiniteMindControl=yes: the controller this weapon builds holds
+    // any number of units (CaptureManager::CanCapture) and is the only kind that
+    // overloads (HandleOverload returns at once without it).
+    public infiniteMindControl!: boolean;
     public minimumRange!: number;
     public name!: string;
     public neverUse!: boolean;
@@ -61,6 +65,7 @@ export class WeaponRules {
         this.limboLaunch = this.rules.getBool("LimboLaunch");
         this.drainWeapon = this.rules.getBool("DrainWeapon");
         this.fireInTransport = this.rules.getBool("FireInTransport", true);
+        this.infiniteMindControl = this.rules.getBool("InfiniteMindControl");
         this.minimumRange = this.rules.getNumber("MinimumRange");
         this.name = this.rules.name;
         this.neverUse = this.rules.getBool("NeverUse");

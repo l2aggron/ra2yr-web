@@ -201,16 +201,17 @@ export class ObjectFactory {
                 gameObject.traits.add(gameObject.robotControlTrait);
             }
             const weapons = [gameObject.primaryWeapon, gameObject.secondaryWeapon];
-            if (weapons.some(weapon => weapon?.warhead.rules.mindControl)) {
-                // Retail keys multi-control on the weapon name: the Mastermind
-                // (MultipleMindControlTank) holds unlimited targets, the
-                // Psychic Tower (MultipleMindControlTower) three, Yuri clones
-                // (MindControl) one at a time.
-                const multi = weapons.some(weapon => weapon?.rules.name?.startsWith("MultipleMindControl"));
-                const capacity = multi
-                    ? (gameObject.isBuilding() ? 3 : Number.POSITIVE_INFINITY)
-                    : 1;
-                gameObject.mindControllerTrait = new MindControllerTrait(gameObject, capacity);
+            const mindControlWeapon = weapons.find(weapon => weapon?.warhead.rules.mindControl);
+            if (mindControlWeapon) {
+                // Retail TechnoClass type init @0x6F3F40 builds the manager from
+                // the weapon itself: capacity = the weapon's Damage, and
+                // InfiniteMindControl decides whether that capacity binds at all.
+                // Stock: MultipleMindControlTank 3 + infinite (Mastermind, no
+                // limit, overloads), MultipleMindControlTower 3 finite (Psychic
+                // Tower, refuses a fourth and never overloads), MindControl and
+                // SuperMindControl 1 (Yuri clones swap their victim).
+                const capacity = Math.max(1, mindControlWeapon.rules.damage);
+                gameObject.mindControllerTrait = new MindControllerTrait(gameObject, capacity, mindControlWeapon.rules.infiniteMindControl);
                 gameObject.traits.add(gameObject.mindControllerTrait);
             }
             if (weapons.some(weapon => weapon?.rules.drainWeapon)) {

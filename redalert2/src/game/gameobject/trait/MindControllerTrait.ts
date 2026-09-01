@@ -3,19 +3,31 @@ import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyTick } from './interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { MindControlOverloadEvent } from '@/game/event/MindControlOverloadEvent';
 export class MindControllerTrait {
     private gameObject: GameObject;
     private maxCapacity: number;
+    // Retail: the controlling weapon's InfiniteMindControl. It decides both
+    // whether capacity is a limit at all (CaptureManager::CanCapture) and
+    // whether the controller can overload (HandleOverload's first line).
+    private infiniteMindControl: boolean;
     private targets: GameObject[];
-    // Retail Mastermind overload (CaptureManagerClass::HandleOverload): ticks
-    // left until the next overload hit; 0 while not overloading.
-    private overloadTimer: number = 0;
-    // Set when the overload damage itself killed the controller, so the sound
-    // layer plays MasterMindOverloadDeathSound instead of DieSound.
+    // Retail CaptureManagerClass::HandleOverload: ticks left until the next
+    // overload evaluation. The manager's constructor sets 30 and every expiry
+    // reloads OverloadFrames[tier] - the countdown runs from creation to death
+    // and is never reset, so the phase, not the tier change, decides when the
+    // first hit after a capture lands.
+    private overloadTimer: number = 30;
+    // OverloadDeathSoundPlayed: one MasterMindOverloadDeathSound per episode of
+    // damaging ticks, cleared by the first tick that lands in a harmless tier.
+    private overloadSoundPlayed: boolean = false;
+    // Set when the overload damage itself killed the controller (retail draws no
+    // consequence from it beyond the pip; kept as the reason it died).
     public diedOfOverload: boolean = false;
-    constructor(gameObject: GameObject, maxCapacity: number = 1) {
+    constructor(gameObject: GameObject, maxCapacity: number = 1, infiniteMindControl: boolean = false) {
         this.gameObject = gameObject;
         this.maxCapacity = maxCapacity;
+        this.infiniteMindControl = infiniteMindControl;
         this.targets = [];
     }
     /**
@@ -26,33 +38,48 @@ export class MindControllerTrait {
      * up to three units are free, the fourth starts the burn.
      */
     [NotifyTick.onTick](gameObject: GameObject, game: any): void {
-        const overload = game.rules.general.mindControlOverload;
-        const controlled = this.targets.length;
-        if (!controlled || !overload?.count.length || gameObject.isDestroyed) {
-            this.overloadTimer = 0;
+        // Retail HandleOverload @0x471A50, statement by statement: leave unless
+        // the weapon is InfiniteMindControl; if the countdown is above zero,
+        // spend one tick on it and leave; otherwise re-evaluate the tier, reload
+        // the countdown with OverloadFrames[tier] in EVERY tier, and only then
+        // look at the damage. The countdown is therefore a free-running cycle
+        // (30 frames from creation) and the first hit after a capture lands at
+        // its next expiry, not frames[tier] ticks after the capture.
+        if (gameObject.isDestroyed || !this.infiniteMindControl) {
             return;
         }
+        if (this.overloadTimer > 0) {
+            this.overloadTimer--;
+            return;
+        }
+        const overload = game.rules.general.mindControlOverload;
+        if (!overload?.count.length) {
+            return;
+        }
+        const controlled = this.targets.length;
         let tier = overload.count.findIndex((count: number) => controlled <= count);
         if (tier === -1) {
             tier = overload.count.length - 1;
         }
-        if (this.overloadTimer <= 0) {
-            this.overloadTimer = overload.frames[tier] ?? 0;
-        }
-        if (this.overloadTimer > 0) {
-            this.overloadTimer--;
-            if (this.overloadTimer > 0) {
-                return;
-            }
-        }
+        this.overloadTimer = overload.frames[tier] ?? 0;
         const damage = overload.damage[tier] ?? 0;
-        if (damage > 0 && gameObject.healthTrait) {
+        if (damage < 1) {
+            this.overloadSoundPlayed = false;
+            return;
+        }
+        if (gameObject.healthTrait) {
             // Self-inflicted: no attacker, so no retaliation and no kill credit.
             gameObject.healthTrait.inflictDamage(damage, undefined as any, game);
             if (!gameObject.healthTrait.health) {
                 this.diedOfOverload = true;
                 game.destroyObject(gameObject, undefined);
             }
+        }
+        // Retail order: the damage first, the cue after it, so a lethal tick
+        // still announces the overload (and the normal DieSound follows it).
+        if (!this.overloadSoundPlayed) {
+            this.overloadSoundPlayed = true;
+            game.events.dispatch(new MindControlOverloadEvent(gameObject));
         }
     }
     getHash(): number {
@@ -61,8 +88,16 @@ export class MindControllerTrait {
     isActive(): boolean {
         return this.targets.length > 0;
     }
+    /**
+     * Retail CaptureManager::CanCapture @0x471C90: a new node is refused only by
+     * a finite manager that is full - and never when the limit is one, which is
+     * why a Yuri clone swaps its victim instead of being stuck with the first.
+     */
+    canControlMore(): boolean {
+        return this.infiniteMindControl || this.maxCapacity === 1 || this.targets.length < this.maxCapacity;
+    }
     isAtCapacity(): boolean {
-        return this.targets.length === this.maxCapacity;
+        return !this.infiniteMindControl && this.targets.length >= this.maxCapacity;
     }
     getTargets(): GameObject[] {
         return this.targets;
@@ -77,12 +112,19 @@ export class MindControllerTrait {
         if (target.isDisposed) {
             throw new Error(`Target "${target.name}" is disposed`);
         }
+        if (!this.canControlMore()) {
+            return;
+        }
+        // Retail CaptureManager::CaptureUnit @0x471D40: a one-node manager frees
+        // everything it holds before taking the new victim - that is the Yuri
+        // clone swapping targets. Every other manager only appends; a full
+        // finite one was already refused above, and an infinite one has no
+        // ceiling to evict against.
+        if (this.maxCapacity === 1) {
+            this.releaseAll(world);
+        }
         target.mindControllableTrait.controlBy(this.gameObject, world);
         this.targets.push(target);
-        while (this.targets.length > this.maxCapacity) {
-            const oldestTarget = this.targets.shift();
-            oldestTarget.mindControllableTrait.restore(world);
-        }
     }
     cleanTarget(target: GameObject): void {
         const index = this.targets.indexOf(target);

@@ -137,6 +137,9 @@ export class SoundHandler {
             case EventType.WarheadDetonate:
                 this.handleWarheadDetonateSound(event);
                 break;
+            case EventType.MindControlOverload:
+                this.handleMindControlOverloadSound(event);
+                break;
             case EventType.ObjectDestroy:
                 this.handleObjectDestroySound(event);
                 const destroyedLoop = this.weaponLoopHandles.get(event.target);
@@ -343,13 +346,22 @@ export class SoundHandler {
             this.worldSound.playEffect(SoundKey.LightningSounds, event.position);
         }
     }
+    /** Retail: VocClass::PlayAt(Rules->MasterMindOverloadDeathSound) at the controller. */
+    private handleMindControlOverloadSound(event: any): void {
+        const sound = this.game.rules.audioVisual.masterMindOverloadDeathSound;
+        if (sound) {
+            this.worldSound.playEffect(sound, event.target.position.worldPosition, event.target.owner);
+        }
+    }
     private handleObjectDestroySound(event: any): void {
         const target = event.target;
         let sound: string | undefined;
         if (target.isTechno()) {
-            sound = target.mindControllerTrait?.diedOfOverload
-                ? this.game.rules.audioVisual.masterMindOverloadDeathSound || target.rules.dieSound
-                : target.rules.dieSound;
+            // A controller that burned itself down dies with its normal DieSound:
+            // MasterMindOverloadDeathSound is an overloading cue played at the
+            // first damaging tick (EventType.MindControlOverload), not a death
+            // sound - CaptureManager::HandleOverload plays it, nothing at death.
+            sound = target.rules.dieSound;
             if (!sound && target.isBuilding()) {
                 sound = SoundKey.BuildingDieSound as any;
             }

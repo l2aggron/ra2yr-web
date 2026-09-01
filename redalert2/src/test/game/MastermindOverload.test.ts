@@ -6,24 +6,30 @@ import { HealthTrait } from '@/game/gameobject/trait/HealthTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 import { EventType } from '@/game/event/EventType';
+import { WeaponRules } from '@/game/rules/WeaponRules';
 
-// Task yr-mastermind-overload: retail [General] OverloadCount/Damage/Frames.
+// Task yr-mastermind-overload: retail [General] OverloadCount/OverloadDamage/OverloadFrames.
+// Task yr-mastermind-overload-retail-timing: the countdown starts at 30 on
+// creation and reloads in every tier (it never resets), the sound is an
+// overloading cue at the first damaging tick, and capacity plus the right to
+// overload at all come from the controlling weapon (Damage, InfiniteMindControl).
 
 const RETAIL = { count: [3, 6, 10, 50], damage: [0, 50, 100, 500], frames: [30, 60, 60, 60] };
 const noTraits = { filter: () => [] };
 
-function makeController(overload = RETAIL) {
+function makeController(overload = RETAIL, capacity = 3, infinite = true) {
     const destroyed: any[] = [];
+    const events: any[] = [];
     const game: any = {
         rules: { general: { mindControlOverload: overload } },
         traits: noTraits,
-        events: { dispatch: () => undefined },
+        events: { dispatch: (event: any) => { events.push(event); } },
         changeObjectOwner: () => undefined,
         destroyObject: (obj: any) => { destroyed.push(obj); obj.isDestroyed = true; },
     };
     const mastermind: any = { name: 'MIND', isDestroyed: false, traits: noTraits };
     mastermind.healthTrait = new HealthTrait(500, mastermind, 0.67, 0.33);
-    const trait = new MindControllerTrait(mastermind, Number.POSITIVE_INFINITY);
+    const trait = new MindControllerTrait(mastermind, capacity, infinite);
     mastermind.mindControllerTrait = trait;
     const control = (n: number) => {
         for (let i = 0; i < n; i++) {
@@ -31,7 +37,8 @@ function makeController(overload = RETAIL) {
         }
     };
     const tick = (n: number) => { for (let i = 0; i < n; i++) trait[NotifyTick.onTick](mastermind, game); };
-    return { trait, mastermind, game, control, tick, destroyed, hp: () => mastermind.healthTrait.getHitPoints() };
+    const overloadCues = () => events.filter((event) => event.type === EventType.MindControlOverload);
+    return { trait, mastermind, game, control, tick, destroyed, overloadCues, hp: () => mastermind.healthTrait.getHitPoints() };
 }
 
 describe('GeneralRules overload lists (AC-1)', () => {
@@ -56,34 +63,39 @@ describe('MindControllerTrait overload', () => {
         expect(c.hp()).toBe(500);
         expect(c.destroyed).toHaveLength(0);
     });
-    test('AC-3: four to six units -> 50 every 60 ticks', () => {
+    test('AC-3 / round4 AC-1: four to six units -> 50, first at the 31st tick, then every 61', () => {
         const c = makeController();
         c.control(4);
-        c.tick(59);
+        // The constructor's 30-frame countdown spends ticks 1..30; the 31st tick
+        // is the expiry that evaluates the tier and applies the damage.
+        c.tick(30);
         expect(c.hp()).toBe(500);
         c.tick(1);
         expect(c.hp()).toBe(450);
+        // reloaded with OverloadFrames[1] = 60, so 60 quiet ticks then the hit
         c.tick(60);
+        expect(c.hp()).toBe(450);
+        c.tick(1);
         expect(c.hp()).toBe(400);
         const six = makeController();
         six.control(6);
-        six.tick(60);
+        six.tick(31);
         expect(six.hp()).toBe(450);
     });
-    test('AC-4: seven to ten units -> 100 every 60 ticks', () => {
+    test('AC-4: seven to ten units -> 100 per hit', () => {
         const c = makeController();
         c.control(7);
-        c.tick(60);
+        c.tick(31);
         expect(c.hp()).toBe(400);
         const ten = makeController();
         ten.control(10);
-        ten.tick(60);
+        ten.tick(31);
         expect(ten.hp()).toBe(400);
     });
-    test('AC-5/AC-6: more than ten units -> 500 at tick 60, controller destroyed, flag set', () => {
+    test('AC-5/AC-6: more than ten units -> 500 at the first expiry, controller destroyed, flag set', () => {
         const c = makeController();
         c.control(11);
-        c.tick(59);
+        c.tick(30);
         expect(c.hp()).toBe(500);
         c.tick(1);
         expect(c.hp()).toBe(0);
@@ -95,17 +107,33 @@ describe('MindControllerTrait overload', () => {
         // far past the last listed count still lands in the last tier
         const sixty = makeController();
         sixty.control(60);
-        sixty.tick(60);
+        sixty.tick(31);
         expect(sixty.destroyed).toHaveLength(1);
     });
-    test('AC-7: dropping back to three stops the countdown', () => {
+    test('round4 AC-2: the countdown runs on through a tier change and is never reset', () => {
+        const c = makeController();
+        c.control(3);
+        // Tier 0 reloads OverloadFrames[0] = 30 at every expiry, so expiries
+        // land on ticks 31, 62, 93 and the timer is 23 ticks into the next
+        // cycle when the fourth unit is captured at tick 100.
+        c.tick(100);
+        expect(c.hp()).toBe(500);
+        c.control(1);
+        c.tick(23);
+        expect(c.hp()).toBe(500);
+        c.tick(1);
+        expect(c.hp()).toBe(450);
+    });
+    test('round4 AC-2: dropping back to three stops the damage but not the countdown', () => {
         const c = makeController();
         c.control(4);
-        c.tick(30);
+        c.tick(31);
+        expect(c.hp()).toBe(450);
         c.trait.cleanTarget(c.trait.getTargets()[0]);
         c.tick(300);
-        expect(c.hp()).toBe(500);
-        expect(c.trait.getHash()).toBe(0);
+        expect(c.hp()).toBe(450);
+        // the cycle is still running: a free tier reloads frames[0] = 30 too
+        expect(c.trait.getHash()).toBeGreaterThan(0);
     });
     test('AC-8: no lists (RA2 rules) -> never damages', () => {
         const c = makeController({ count: [], damage: [], frames: [] });
@@ -113,21 +141,76 @@ describe('MindControllerTrait overload', () => {
         c.tick(300);
         expect(c.hp()).toBe(500);
     });
+    test('round4 AC-3: the overload cue plays once per episode', () => {
+        const c = makeController();
+        c.control(4);
+        c.tick(31);
+        expect(c.overloadCues()).toHaveLength(1);
+        c.tick(61);
+        expect(c.hp()).toBe(400);
+        // still the same episode: three damaging ticks, one cue
+        c.tick(61);
+        expect(c.overloadCues()).toHaveLength(1);
+        // back to a harmless tier: the next expiry there clears the flag
+        c.trait.cleanTarget(c.trait.getTargets()[0]);
+        c.tick(62);
+        expect(c.hp()).toBe(350);
+        c.control(1);
+        c.tick(62);
+        expect(c.hp()).toBeLessThan(350);
+        expect(c.overloadCues()).toHaveLength(2);
+    });
+    test('round4 AC-5: capacity and the right to overload come from the weapon', () => {
+        // MultipleMindControlTower: Damage=3, no InfiniteMindControl.
+        const tower = makeController(RETAIL, 3, false);
+        tower.control(4);
+        expect(tower.trait.getTargets()).toHaveLength(3);
+        expect(tower.trait.isAtCapacity()).toBe(true);
+        tower.tick(600);
+        expect(tower.hp()).toBe(500);
+        // MultipleMindControlTank: Damage=3 and InfiniteMindControl=yes.
+        const tank = makeController(RETAIL, 3, true);
+        tank.control(4);
+        expect(tank.trait.getTargets()).toHaveLength(4);
+        expect(tank.trait.isAtCapacity()).toBe(false);
+        tank.tick(31);
+        expect(tank.hp()).toBe(450);
+        // MindControl: Damage=1, finite - a clone swaps its victim instead.
+        const clone = makeController(RETAIL, 1, false);
+        clone.control(2);
+        expect(clone.trait.getTargets()).toHaveLength(1);
+        expect(clone.trait.getTargets()[0].name).toBe('T1');
+    });
+    test('round4 AC-5: WeaponRules exposes InfiniteMindControl', () => {
+        const ini = new IniFile('[MultipleMindControlTank]\nDamage=3\nInfiniteMindControl=yes\nWarhead=MindControl\n[MultipleMindControlTower]\nDamage=3\nWarhead=MindControl\n');
+        expect(new WeaponRules(ini.getSection('MultipleMindControlTank') as any).infiniteMindControl).toBe(true);
+        expect(new WeaponRules(ini.getSection('MultipleMindControlTank') as any).damage).toBe(3);
+        expect(new WeaponRules(ini.getSection('MultipleMindControlTower') as any).infiniteMindControl).toBe(false);
+    });
 });
 
-describe('SoundHandler overload death sound (AC-9)', () => {
-    test('plays MasterMindOverloadDeathSound for a controller that died of overload', () => {
+describe('SoundHandler overload sound (round4 AC-3, AC-4)', () => {
+    function handlerWithLog() {
         const played: string[] = [];
         const worldSound = { playEffect: (name: string) => { played.push(name); } };
         const game = { rules: { audioVisual: { masterMindOverloadDeathSound: 'MasterMindOverloadVoice' } } };
         const handler = new SoundHandler(game, worldSound, { play: () => undefined }, undefined, undefined, undefined, undefined, undefined);
-        const target = (diedOfOverload: boolean) => ({
-            isTechno: () => true, isBuilding: () => false, isUnit: () => true,
-            rules: { dieSound: 'GenVehicleDie', spawned: false }, owner: {}, position: { worldPosition: {} },
-            mindControllerTrait: { diedOfOverload },
-        });
+        return { handler, played };
+    }
+    const target = (diedOfOverload: boolean) => ({
+        isTechno: () => true, isBuilding: () => false, isUnit: () => true,
+        rules: { dieSound: 'GenVehicleDie', spawned: false }, owner: {}, position: { worldPosition: {} },
+        mindControllerTrait: { diedOfOverload },
+    });
+    test('AC-4: a controller that burned down dies with its normal DieSound', () => {
+        const { handler, played } = handlerWithLog();
         (handler as any).handleObjectDestroySound({ type: EventType.ObjectDestroy, target: target(true) });
         (handler as any).handleObjectDestroySound({ type: EventType.ObjectDestroy, target: target(false) });
-        expect(played).toEqual(['MasterMindOverloadVoice', 'GenVehicleDie']);
+        expect(played).toEqual(['GenVehicleDie', 'GenVehicleDie']);
+    });
+    test('AC-3: the overload event plays MasterMindOverloadDeathSound', () => {
+        const { handler, played } = handlerWithLog();
+        (handler as any).handleMindControlOverloadSound({ type: EventType.MindControlOverload, target: target(false) });
+        expect(played).toEqual(['MasterMindOverloadVoice']);
     });
 });
