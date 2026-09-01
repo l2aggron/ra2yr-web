@@ -49,6 +49,10 @@ export class OpenToppedTrait implements NotifyTick {
             gunner.weapon.tick();
             if (!canFire) {
                 gunner.target = undefined;
+                this.releaseTemporalLink(gunner, game);
+                continue;
+            }
+            if (this.holdsTemporalLink(transport, gunner, game)) {
                 continue;
             }
             if (gunner.weapon.getCooldownTicks() > 0) {
@@ -73,32 +77,66 @@ export class OpenToppedTrait implements NotifyTick {
     /** Keep one gunner per eligible passenger; rebuild a gunner whose passenger swapped weapons (promotion). */
     private syncGunners(transport: any, game: any): void {
         const passengers: any[] = (transport.transportTrait?.units ?? []).filter((unit: any) => this.canFireFromInside(unit));
-        this.gunners = this.gunners.filter((gunner) => passengers.includes(gunner.passenger) &&
+        const kept = this.gunners.filter((gunner) => passengers.includes(gunner.passenger) &&
             gunner.weapon.rules.name === gunner.passenger.primaryWeapon.rules.name);
+        for (const gunner of this.gunners) {
+            if (!kept.includes(gunner)) {
+                this.releaseTemporalLink(gunner, game);
+            }
+        }
+        this.gunners = kept;
         for (const passenger of passengers) {
             if (!this.gunners.some((gunner) => gunner.passenger === passenger)) {
                 this.gunners.push({ passenger, weapon: this.createGunnerWeapon(passenger, transport, game) });
             }
         }
     }
+    /**
+     * Chrono Legionnaire inside: the erase link lives on the passenger's
+     * TemporalTrait, which is never ticked while limboed, so the gunner keeps or
+     * drops it here. Retail lets go once the transport is more than
+     * [CombatDamage] OpenToppedWarpDistance tiles from the target.
+     */
+    private holdsTemporalLink(transport: any, gunner: Gunner, game: any): boolean {
+        const link = gunner.passenger.temporalTrait?.getTarget();
+        if (!link) {
+            return false;
+        }
+        if (link.isDestroyed || link.isDisposed || !link.isSpawned ||
+            !this.withinWarpDistance(transport, link, game)) {
+            this.releaseTemporalLink(gunner, game);
+            return false;
+        }
+        return true;
+    }
+    private releaseTemporalLink(gunner: Gunner, game: any): void {
+        if (gunner.passenger.temporalTrait?.getTarget()) {
+            gunner.passenger.temporalTrait.releaseCurrentTarget(game);
+        }
+    }
+    protected withinWarpDistance(transport: any, target: any, game: any): boolean {
+        this.rangeHelper ??= new RangeHelper(game.map.tileOccupation);
+        const tiles = this.rangeHelper.distance3(transport, target) / Coords.LEPTONS_PER_TILE;
+        return tiles <= game.rules.combatDamage.openToppedWarpDistance;
+    }
     protected canFireFromInside(unit: any): boolean {
         const weapon = unit.primaryWeapon;
         if (!weapon || !unit.isInfantry()) {
             return false;
         }
-        // Retail FireInTransport=no (dogs, brutes, drones, bombs, kits), plus effects
-        // the transport cannot proxy: mind control needs the shooter's own
-        // mindControllerTrait, temporal its temporalTrait, limbo-launch would
-        // limbo the transport, spawners need an airSpawnTrait.
+        // Retail FireInTransport=no (dogs, brutes, drones, bombs, kits), plus the two
+        // shapes the transport cannot host: limbo-launch would limbo the transport,
+        // spawners need an airSpawnTrait. Mind control, temporal and airstrike ride
+        // through the weapon's effectSource (the passenger) - Yuri and the Chrono
+        // Legionnaire do fire from a Battle Fortress in retail.
         return weapon.rules.fireInTransport !== false &&
-            !weapon.warhead.rules.mindControl &&
-            !weapon.warhead.rules.temporal &&
             !weapon.rules.limboLaunch &&
             !weapon.rules.spawner;
     }
     protected createGunnerWeapon(passenger: any, transport: any, game: any): any {
         const weapon = Weapon.factory(passenger.primaryWeapon.rules.name, WeaponType.Primary, transport, game.rules, transport.art.primaryFireFlh);
         weapon.rangeBonus = game.rules.combatDamage.openToppedRangeBonus;
+        weapon.effectSource = passenger;
         return weapon;
     }
     protected canEngage(transport: any, gunner: Gunner, target: any, game: any): boolean {

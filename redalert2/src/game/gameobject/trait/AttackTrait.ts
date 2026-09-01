@@ -103,6 +103,10 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         return this.selectWeaponFromList(e, n, a, o, i, r, s, false);
     }
     selectWeaponFromList(e: any, t: any, i: any, r: any[], s: any, a: boolean, n: boolean, o: boolean): any {
+        // A drainer never attacks the building it is draining (retail clears its target on link start).
+        if (t && e.drainTrait?.getTarget() === t) {
+            return undefined;
+        }
         if ((!t?.isInfantry() && !t?.isVehicle()) ||
             !t.disguiseTrait ||
             this.canAttackThroughDisguise(e, t, t.disguiseTrait, s, a, n, o)) {
@@ -121,7 +125,8 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             // Floating Disc: a DrainWeapon only ever fires at a hostile Drainable
             // building, and is preferred over the laser there (retail SelectWeapon).
             if (r.some((weapon: any) => weapon.rules.drainWeapon)) {
-                const drainable = !!(t?.isBuilding() && t.rules.drainable && !s.areFriendly(t, e));
+                // Retail SelectWeapon: the drain weapon only while not already draining.
+                const drainable = !!(t?.isBuilding() && t.rules.drainable && !s.areFriendly(t, e) && !e.drainTrait?.isActive());
                 r = r.filter((weapon: any) => !!weapon.rules.drainWeapon === drainable);
             }
             if (!(n &&
@@ -273,7 +278,8 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                         if (o.target) {
                             const { target: l, weapon: c } = o;
                             const task = this.createAttackTask(n, l, l.tile, c, {
-                                holdGround: h || !a.guardMode,
+                                // A draining disc keeps its laser but stays over its building.
+                                holdGround: h || !a.guardMode || !!a.drainTrait?.isActive(),
                                 disallowTurning: h,
                                 leashTiles: r,
                                 passive: true,

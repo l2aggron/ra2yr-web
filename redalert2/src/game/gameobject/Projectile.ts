@@ -65,6 +65,10 @@ export class Projectile extends GameObject {
     get fromObject() {
         return this._fromObject;
     }
+    /** The object whose traits carry the warhead's effect: a gunner's passenger, else the shooter. */
+    get effectSource(): any {
+        return this.fromWeapon?.effectSource ?? this.fromObject;
+    }
     set fromObject(value: any) {
         this._fromObject = value;
         if (value && value.veteranTrait && !value.isDestroyed) {
@@ -671,15 +675,17 @@ export class Projectile extends GameObject {
         }
         if (warhead.rules.mindControl) {
             shouldDetonate = false;
-            if (this.fromObject &&
-                !this.fromObject.isDestroyed &&
+            const controller = this.effectSource;
+            if (controller &&
+                !controller.isDestroyed &&
+                controller.mindControllerTrait &&
                 targetObj?.isTechno() &&
                 targetObj.mindControllableTrait &&
                 !targetObj.mindControllableTrait?.isActive() &&
-                !game.areFriendly(targetObj, this.fromObject) &&
+                !game.areFriendly(targetObj, controller) &&
                 warhead.canDamage(targetObj, detonationTile, detonationZone) &&
                 !targetObj.invulnerableTrait.isActive()) {
-                this.fromObject.mindControllerTrait.control(targetObj, game);
+                controller.mindControllerTrait.control(targetObj, game);
             }
         }
         if (warhead.rules.isLocomotor) {
@@ -696,13 +702,14 @@ export class Projectile extends GameObject {
         }
         if (warhead.rules.airstrike) {
             shouldDetonate = false;
-            if (this.fromObject &&
-                !this.fromObject.isDestroyed &&
-                this.fromObject.airstrikeTrait &&
+            const caller = this.effectSource;
+            if (caller &&
+                !caller.isDestroyed &&
+                caller.airstrikeTrait &&
                 targetObj?.isBuilding() &&
                 !targetObj.isDestroyed &&
-                !game.areFriendly(targetObj, this.fromObject)) {
-                this.fromObject.airstrikeTrait.launchStrike(this.fromObject, targetObj, game);
+                !game.areFriendly(targetObj, caller)) {
+                caller.airstrikeTrait.launchStrike(caller, targetObj, game);
             }
         }
         if (warhead.rules.psychedelic) {
@@ -758,7 +765,7 @@ export class Projectile extends GameObject {
                     weapon: weapon,
                     obj: this.fromObject,
                 }, game);
-                this.fromObject.temporalTrait.updateTarget(targetObj, weapon, game);
+                this.effectSource.temporalTrait.updateTarget(targetObj, weapon, game);
             }
         }
         if (warhead.rules.makesDisguise) {

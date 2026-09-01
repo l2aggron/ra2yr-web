@@ -14,6 +14,8 @@ export class CombatDamageRules {
     private ivanWarhead: string = '';
     public openToppedRangeBonus: number = 1;
     public openToppedDamageMultiplier: number = 1;
+    // Retail: a Chrono Legionnaire inside a moving transport lets go past this many tiles.
+    public openToppedWarpDistance: number = 7;
     // Floating Disc drain: credits moved from a drained refinery every drainMoneyFrameDelay ticks.
     public drainMoneyAmount: number = 0;
     public drainMoneyFrameDelay: number = 0;
@@ -38,6 +40,7 @@ export class CombatDamageRules {
         // Retail rulesmd.ini keeps OpenToppedRangeBonus in [CombatDamage], not [General]
         this.openToppedRangeBonus = ini.getNumber("OpenToppedRangeBonus", 1);
         this.openToppedDamageMultiplier = ini.getNumber("OpenToppedDamageMultiplier", 1);
+        this.openToppedWarpDistance = ini.getNumber("OpenToppedWarpDistance", 7);
         this.drainMoneyAmount = ini.getNumber("DrainMoneyAmount");
         this.drainMoneyFrameDelay = ini.getNumber("DrainMoneyFrameDelay");
         this.drainAnimationType = ini.getString("DrainAnimationType");

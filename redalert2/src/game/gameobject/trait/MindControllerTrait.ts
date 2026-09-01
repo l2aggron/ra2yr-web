@@ -89,11 +89,15 @@ export class MindControllerTrait {
             this.targets.splice(index, 1);
         }
     }
-    [NotifyUnspawn.onUnspawn](gameObject: GameObject, world: World): void {
+    /** Free every controlled unit (retail CaptureManager::FreeAll — e.g. a drained Psychic Tower). */
+    releaseAll(world: World): void {
         for (const target of this.targets) {
             target.mindControllableTrait.restore(world);
         }
         this.targets.length = 0;
+    }
+    [NotifyUnspawn.onUnspawn](gameObject: GameObject, world: World): void {
+        this.releaseAll(world);
     }
     dispose(): void {
         this.gameObject = undefined;

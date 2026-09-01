@@ -111,7 +111,7 @@ describe('OpenToppedTrait gunners', () => {
             expect(weapon.shots[1].target).toBe(scanned);
         }
     });
-    test('AC-5: FireInTransport=no and unproxyable weapons ride without firing', () => {
+    test('AC-5: FireInTransport=no, limbo-launch, spawner, vehicles and unarmed ride without firing; mind control and temporal do fire', () => {
         const s = scenario([
             passenger(1, 'Punch', 10, { fireInTransport: false }),
             passenger(2, 'PsychicJab', 10, {}, { mindControl: true }),
@@ -122,7 +122,8 @@ describe('OpenToppedTrait gunners', () => {
             { id: 7, isInfantry: () => true, primaryWeapon: undefined },
         ]);
         s.tick(1);
-        expect(s.trait.getArmedPassengerCount()).toBe(0);
+        // Retail: Yuri and the Chrono Legionnaire fire from a Battle Fortress (round 2).
+        expect(s.trait.getGunners().map((g) => g.passenger.id)).toEqual([2, 3]);
     });
     test('AC-6: a passenger leaving drops its gunner', () => {
         const p = [passenger(1, 'M60', 10), passenger(2, 'M60', 10), passenger(3, 'M60', 10)];

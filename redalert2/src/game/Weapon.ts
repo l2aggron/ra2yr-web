@@ -171,6 +171,9 @@ export class Weapon {
     private lateralMuzzleMult: number = 1;
     private distributedFireAngle: number;
     public rangeBonus: number = 0;
+    // Open-topped gunner: the passenger whose traits carry the shot's effect
+    // (mind control, temporal, airstrike). Shots and kill credit stay with gameObject.
+    public effectSource?: any;
     static factory(weaponName: string, weaponType: WeaponType, gameObject: GameObject, rulesEngine: RulesEngine, flh?: FlhCoords): Weapon {
         const weaponRules = rulesEngine.getWeapon(weaponName);
         let warheadName = weaponRules.warhead;

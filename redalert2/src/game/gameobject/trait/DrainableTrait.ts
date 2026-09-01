@@ -28,6 +28,8 @@ export class DrainableTrait {
         }
         this.drainer = drainer;
         const building = this.building;
+        // Retail link start calls CaptureManager::FreeAll on the target.
+        building.mindControllerTrait?.releaseAll(game);
         if (building.attackTrait && !building.attackTrait.isDisabled()) {
             building.attackTrait.setDisabled(true);
             this.attackDisabledByDrain = true;
