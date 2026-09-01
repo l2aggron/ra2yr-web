@@ -1,4 +1,5 @@
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
+import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyTick } from './interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
@@ -97,6 +98,12 @@ export class MindControllerTrait {
         this.targets.length = 0;
     }
     [NotifyUnspawn.onUnspawn](gameObject: GameObject, world: World): void {
+        this.releaseAll(world);
+    }
+    // A controller destroyed while limboed (a passenger inside a destroyed
+    // transport) never gets onUnspawn: Game.destroyObject only drops it from
+    // its owner. Release here too.
+    [NotifyDestroy.onDestroy](gameObject: GameObject, world: World): void {
         this.releaseAll(world);
     }
     dispose(): void {

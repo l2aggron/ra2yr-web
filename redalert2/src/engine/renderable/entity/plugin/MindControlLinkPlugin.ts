@@ -1,5 +1,19 @@
 import { MindControlLinkFx } from "@/engine/renderable/fx/MindControlLinkFx";
 import * as THREE from "three";
+/**
+ * Everything this entity is mind-controlling, including through its passengers:
+ * an open-topped transport draws its Yuri passengers' links (the passengers are
+ * limboed and have no renderable of their own).
+ */
+export function collectMindControlTargets(source: any): any[] {
+    const targets: any[] = [...(source.mindControllerTrait?.getTargets() ?? [])];
+    if (source.openToppedTrait) {
+        for (const passenger of source.transportTrait?.units ?? []) {
+            targets.push(...(passenger.mindControllerTrait?.getTargets() ?? []));
+        }
+    }
+    return targets;
+}
 export class MindControlLinkPlugin {
     private source: any;
     private selectionModel: any;
@@ -20,14 +34,14 @@ export class MindControlLinkPlugin {
     update(): void {
         if (!this.source.isDestroyed &&
             !this.source.isCrashing &&
-            this.source.mindControllerTrait) {
+            (this.source.mindControllerTrait || this.source.openToppedTrait)) {
             if (!this.selectionModel.isSelected() ||
                 (this.viewer.value &&
                     !this.alliances.haveSharedIntel(this.source.owner, this.viewer.value))) {
                 this.disposeLinks();
             }
             else {
-                const targets = this.source.mindControllerTrait.getTargets();
+                const targets = collectMindControlTargets(this.source);
                 for (const [target, link] of this.links.entries()) {
                     if (!targets.includes(target)) {
                         link.removeAndDispose();

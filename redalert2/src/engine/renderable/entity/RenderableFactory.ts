@@ -44,6 +44,8 @@ interface GameEntity {
     type: string;
     mindControllerTrait?: any;
     drainTrait?: any;
+    openToppedTrait?: any;
+    transportTrait?: any;
     psychicDetectorTrait?: any;
     harvesterTrait?: any;
     disguiseTrait?: any;
@@ -211,7 +213,7 @@ export class RenderableFactory {
                 }
             }
             plugins.push(new ChronoSparkleFxPlugin(entity, this.rules.audioVisual.chronoSparkle1));
-            if (entity.mindControllerTrait) {
+            if (entity.mindControllerTrait || entity.openToppedTrait) {
                 plugins.push(new MindControlLinkPlugin(entity, selectionModel, this.alliances, this.localPlayer as any));
             }
             if (entity.drainTrait) {

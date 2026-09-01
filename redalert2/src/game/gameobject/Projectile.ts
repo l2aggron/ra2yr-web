@@ -71,8 +71,11 @@ export class Projectile extends GameObject {
     }
     set fromObject(value: any) {
         this._fromObject = value;
-        if (value && value.veteranTrait && !value.isDestroyed) {
-            this.veteranDamageMult = value.veteranTrait.getVeteranDamageMultiplier();
+        // fromWeapon is assigned before fromObject (Game.createProjectile); a gunner's
+        // passenger contributes its own promotion.
+        const source = this.fromWeapon?.effectSource ?? value;
+        if (source && source.veteranTrait && !source.isDestroyed) {
+            this.veteranDamageMult = source.veteranTrait.getVeteranDamageMultiplier();
         }
     }
     get rot(): number {

@@ -78,7 +78,7 @@ export class OpenToppedTrait implements NotifyTick {
     private syncGunners(transport: any, game: any): void {
         const passengers: any[] = (transport.transportTrait?.units ?? []).filter((unit: any) => this.canFireFromInside(unit));
         const kept = this.gunners.filter((gunner) => passengers.includes(gunner.passenger) &&
-            gunner.weapon.rules.name === gunner.passenger.primaryWeapon.rules.name);
+            gunner.weapon.rules.name === this.gunnerWeaponOf(gunner.passenger)?.rules.name);
         for (const gunner of this.gunners) {
             if (!kept.includes(gunner)) {
                 this.releaseTemporalLink(gunner, game);
@@ -119,8 +119,18 @@ export class OpenToppedTrait implements NotifyTick {
         const tiles = this.rangeHelper.distance3(transport, target) / Coords.LEPTONS_PER_TILE;
         return tiles <= game.rules.combatDamage.openToppedWarpDistance;
     }
+    /**
+     * The passenger weapon a gunner proxies: retail InfantryClass::GetDeployWeaponIndex
+     * returns DeployFireWeapon while inOpenToppedTransport (GI -> Para, Guardian GI ->
+     * MissileLauncher), otherwise the primary.
+     */
+    protected gunnerWeaponOf(passenger: any): any {
+        return passenger.rules?.deployFire
+            ? (passenger.armedTrait?.getDeployFireWeapon() ?? passenger.primaryWeapon)
+            : passenger.primaryWeapon;
+    }
     protected canFireFromInside(unit: any): boolean {
-        const weapon = unit.primaryWeapon;
+        const weapon = this.gunnerWeaponOf(unit);
         if (!weapon || !unit.isInfantry()) {
             return false;
         }
@@ -134,7 +144,7 @@ export class OpenToppedTrait implements NotifyTick {
             !weapon.rules.spawner;
     }
     protected createGunnerWeapon(passenger: any, transport: any, game: any): any {
-        const weapon = Weapon.factory(passenger.primaryWeapon.rules.name, WeaponType.Primary, transport, game.rules, transport.art.primaryFireFlh);
+        const weapon = Weapon.factory(this.gunnerWeaponOf(passenger).rules.name, WeaponType.Primary, transport, game.rules, transport.art.primaryFireFlh);
         weapon.rangeBonus = game.rules.combatDamage.openToppedRangeBonus;
         weapon.effectSource = passenger;
         return weapon;

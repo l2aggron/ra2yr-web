@@ -255,8 +255,10 @@ export class Weapon {
             this.gameObject.garrisonTrait?.isOccupied()) {
             rateOfFire /= this.gameObject.garrisonTrait.units.length;
         }
-        if (this.gameObject.veteranTrait) {
-            rateOfFire *= this.gameObject.veteranTrait.getVeteranRofMultiplier();
+        // A gunner fires "as-is": the passenger's promotion, not the transport's.
+        const veteranSource = this.effectSource ?? this.gameObject;
+        if (veteranSource.veteranTrait) {
+            rateOfFire *= veteranSource.veteranTrait.getVeteranRofMultiplier();
         }
         return Math.floor(rateOfFire);
     }
@@ -364,9 +366,10 @@ export class Weapon {
         const projectile = spawnedProjectile ??
             engine.createProjectile(this.projectileRules.name, gameObject, this, target, false);
         if (!projectile.isAircraft()) {
+            const bonusSource = this.effectSource ?? gameObject;
             projectile.baseDamageMultiplier =
                 damageMultiplier *
-                    (gameObject.isUnit() ? gameObject.crateBonuses.firepower : 1);
+                    (bonusSource.isUnit() ? bonusSource.crateBonuses.firepower : 1);
         }
         const firingFlh = this.flh.clone();
         firingFlh.lateral *= this.lateralMuzzleMult;
