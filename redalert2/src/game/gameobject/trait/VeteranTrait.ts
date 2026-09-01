@@ -82,15 +82,28 @@ export class VeteranTrait implements NotifyTargetDestroy {
             return;
         if (target.rules.dontScore || target.rules.insignificant)
             return;
-        const isTemporalOrParasiteKill = weapon && (weapon.warhead.rules.temporal ||
-            (weapon.warhead.rules.parasite && source.rules.organic));
-        if (!isTemporalOrParasiteKill && !gameManager?.areFriendly(source, target)) {
-            if (this.veteranLevel >= this.veteranRules.veteranCap)
-                return;
-            const xpGain = target.rules.cost * (target.veteranLevel + 1);
-            if (this.gainXP(xpGain) && gameManager) {
-                this.handlePromotion(source, gameManager);
-            }
+        // A temporal erase scores like any other kill: retail
+        // TemporalClass::Update @0x71A760 ends it with RegisterDestruction, and
+        // that is the same routine every bullet kill goes through. Only the
+        // parasite case is special-cased away (an organic parasite host).
+        const isParasiteKill = weapon && weapon.warhead.rules.parasite && source.rules.organic;
+        if (!isParasiteKill && !gameManager?.areFriendly(source, target)) {
+            // Retail RegisterDestruction @0x702D40: score = the victim's cost,
+            // doubled for a veteran victim and tripled for an elite one.
+            this.addKillScore(target.rules.cost * (target.veteranLevel + 1), source, gameManager);
+        }
+    }
+    /**
+     * Retail VeterancyStruct::Add @0x74FF50 — `v += score / (ownCost × VeteranRatio)`,
+     * capped at VeteranCap. `scoredFor` is the object the promotion is applied to;
+     * it is the trait's own object except on the RegisterDestruction path, which
+     * passes the killer it was called with.
+     */
+    addKillScore(score: number, scoredFor: GameObject, gameManager?: GameManager): void {
+        if (this.veteranLevel >= this.veteranRules.veteranCap)
+            return;
+        if (this.gainXP(score) && gameManager) {
+            this.handlePromotion(scoredFor, gameManager);
         }
     }
     setRelativeXP(percentage: number): void {

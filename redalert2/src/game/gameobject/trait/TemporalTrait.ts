@@ -30,7 +30,20 @@ export class TemporalTrait {
                 this.eraseTicks -= damage;
                 if (this.eraseTicks <= 0) {
                     gameObject.deathType = DeathType.Temporal;
-                    world.destroyObject(gameObject, { player: attacker.owner, obj: attacker, weapon }, true);
+                    // Retail TemporalClass::Update @0x71A760 finishes an erase in
+                    // two steps. First it hands the eraser its own experience
+                    // (Veterancy.Add(ownCost, TargetType->GetCost), the raw cost
+                    // and no open-topped test), so a Chrono Legionnaire riding a
+                    // Battle Fortress is promoted by what it erases.
+                    attacker.veteranTrait?.addKillScore(gameObject.rules.cost, attacker, world);
+                    // Then RegisterDestruction(eraser), whose open-topped branch
+                    // moves the kill credit to the transport. Here the object
+                    // that fired is the gunner weapon's owner, which already is
+                    // the transport for a gunner shot and the eraser otherwise.
+                    const killer = weapon.effectSource === attacker && weapon.gameObject
+                        ? weapon.gameObject
+                        : attacker;
+                    world.destroyObject(gameObject, { player: killer.owner, obj: killer, weapon }, true);
                     this.eraseTicks = undefined;
                     break;
                 }

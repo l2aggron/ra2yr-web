@@ -8,8 +8,17 @@ import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { Weapon } from '@/game/Weapon';
 import { Projectile } from '@/game/gameobject/Projectile';
 import { collectMindControlTargets } from '@/engine/renderable/entity/plugin/MindControlLinkPlugin';
+import { TemporalTrait } from '@/game/gameobject/trait/TemporalTrait';
+import { VeteranTrait } from '@/game/gameobject/trait/VeteranTrait';
+import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
+import { NotifyTargetDestroy } from '@/game/trait/interface/NotifyTargetDestroy';
+import { IniFile } from '@/data/IniFile';
+import { WeaponRules } from '@/game/rules/WeaponRules';
 
 // Task yr-bf-round3: wiki-sourced Battle Fortress details (kflow/sources/cnc-wiki-battle-fortress-excerpt.md).
+// Task yr-open-topped-erase-credit: a Chrono Legionnaire finishing an erase from
+// inside a transport is promoted by it AND hands the kill credit to the transport
+// (retail TemporalClass::Update + TechnoClass::RegisterDestruction).
 
 const noTraits = { filter: () => [] };
 
@@ -143,5 +152,131 @@ describe('mind-control links of passengers (AC-4, AC-5, AC-6)', () => {
         expect(s.trait.getArmedPassengerCount()).toBe(0);
         expect(restored).toEqual([]);
         expect(y.mindControllerTrait.getTargets()).toHaveLength(1);
+    });
+});
+
+describe('temporal erase credit (round4 AC-1, AC-2)', () => {
+    // One promotion is enough to see the score land: cost 100 x ratio 1 gives a
+    // threshold of 101, and the victim is worth 1000.
+    const veteranRules: any = { veteranRatio: 1, veteranCap: VeteranLevel.Veteran, veteranSpeed: 1, veteranArmor: 1, veteranCombat: 1, veteranROF: 1, veteranSight: 1 };
+    const abilities = () => ({ cost: 100, veteranAbilities: new Set(), eliteAbilities: new Set() });
+
+    function trainable(name: string) {
+        const obj: any = {
+            name, owner: { name: name + '-owner' }, rules: abilities(), traits: noTraits,
+            isDestroyed: false, isCrashing: false, veteranLevel: VeteranLevel.None,
+            isTechno: () => true, isInfantry: () => name === 'legionnaire',
+            unitOrderTrait: { getCurrentTask: () => undefined, isIdle: () => false },
+            resetGuardModeToIdle: () => undefined,
+        };
+        obj.veteranTrait = new VeteranTrait(obj, veteranRules);
+        return obj;
+    }
+
+    function eraseScenario() {
+        const destroyed: any[] = [];
+        const world: any = {
+            rules: { general: { cloakDelay: 30 } },
+            events: { dispatch: () => undefined },
+            areFriendly: () => false,
+            addObjectTrait: () => undefined,
+            destroyObject: (target: any, credit: any) => { destroyed.push({ target, credit }); },
+        };
+        const victim: any = {
+            name: 'victim', rules: { cost: 1000, veteranAbilities: new Set(), eliteAbilities: new Set() },
+            isDestroyed: false, isDisposed: false, isSpawned: true, veteranLevel: VeteranLevel.None,
+            isTechno: () => true, traits: noTraits,
+            healthTrait: { maxHitPoints: 1 },
+            warpedOutTrait: { setActive: () => undefined, expire: () => undefined, isActive: () => false },
+            unitOrderTrait: { getCurrentTask: () => undefined },
+        };
+        victim.temporalTrait = new TemporalTrait(victim);
+        const legionnaire = trainable('legionnaire');
+        legionnaire.temporalTrait = new TemporalTrait(legionnaire);
+        const transport = trainable('fortress');
+        return { world, victim, legionnaire, transport, destroyed };
+    }
+
+    test('AC-1/AC-2: the erase promotes the passenger and credits the transport', () => {
+        const s = eraseScenario();
+        // A gunner weapon: fired by the transport, its effect run by the passenger.
+        const weapon: any = { rules: { damage: 20 }, gameObject: s.transport, effectSource: s.legionnaire };
+        s.legionnaire.temporalTrait.updateTarget(s.victim, weapon, s.world);
+        s.victim.temporalTrait[NotifyTick.onTick](s.victim, s.world);
+        expect(s.legionnaire.veteranTrait.isMaxLevel()).toBe(true);
+        expect(s.destroyed).toHaveLength(1);
+        expect(s.destroyed[0].target).toBe(s.victim);
+        expect(s.destroyed[0].credit.obj).toBe(s.transport);
+        expect(s.destroyed[0].credit.player).toBe(s.transport.owner);
+    });
+
+    test('on foot the eraser is both the promoted and the credited object', () => {
+        const s = eraseScenario();
+        const weapon: any = { rules: { damage: 20 }, gameObject: s.legionnaire };
+        s.legionnaire.temporalTrait.updateTarget(s.victim, weapon, s.world);
+        s.victim.temporalTrait[NotifyTick.onTick](s.victim, s.world);
+        expect(s.legionnaire.veteranTrait.isMaxLevel()).toBe(true);
+        expect(s.destroyed[0].credit.obj).toBe(s.legionnaire);
+    });
+
+    test('AC-2: a temporal kill scores through the normal destroy path', () => {
+        const s = eraseScenario();
+        const weapon: any = { warhead: { rules: { temporal: true } } };
+        s.transport.veteranTrait[NotifyTargetDestroy.onDestroy](s.transport, s.victim, weapon, s.world);
+        expect(s.transport.veteranTrait.isMaxLevel()).toBe(true);
+    });
+
+    test('a parasite kill by an organic host still scores nothing', () => {
+        const s = eraseScenario();
+        const weapon: any = { warhead: { rules: { parasite: true } } };
+        s.legionnaire.rules.organic = true;
+        s.legionnaire.veteranTrait[NotifyTargetDestroy.onDestroy](s.legionnaire, s.victim, weapon, s.world);
+        expect(s.legionnaire.veteranTrait.isMaxLevel()).toBe(false);
+    });
+});
+
+describe('the transport closes to passenger range (round4 Known gap)', () => {
+    function transportWeapon(passengers: any[], ownRange: number) {
+        const trait = new OpenToppedTrait();
+        const transport: any = {
+            openToppedTrait: trait,
+            transportTrait: { units: passengers },
+            isBuilding: () => false,
+        };
+        const weapon: any = Object.create(Weapon.prototype);
+        weapon.rules = { range: ownRange, minimumRange: 0 };
+        weapon.rangeBonus = 0;
+        (weapon as any).gameObject = transport;
+        return { weapon, transport, trait };
+    }
+    const rifleman = (range: number) => ({ primaryWeapon: { range } });
+
+    test('the transport weapon reaches no further than its shortest passenger primary', () => {
+        expect(transportWeapon([rifleman(4), rifleman(3)], 6).weapon.range).toBe(3);
+        // a longer-ranged passenger does not extend the transport
+        expect(transportWeapon([rifleman(9)], 6).weapon.range).toBe(6);
+        // empty, or nobody armed: the transport keeps its own range
+        expect(transportWeapon([], 6).weapon.range).toBe(6);
+        expect(transportWeapon([{}], 6).weapon.range).toBe(6);
+    });
+    test('a gunner weapon keeps the passenger range it was built with', () => {
+        const s = transportWeapon([rifleman(3)], 6);
+        const gunner: any = Object.create(Weapon.prototype);
+        gunner.rules = { range: 5, minimumRange: 0 };
+        gunner.rangeBonus = 2;
+        (gunner as any).gameObject = s.transport;
+        gunner.effectSource = { name: 'passenger' };
+        expect(gunner.range).toBe(7);
+    });
+    test('getShortestPassengerRange skips passengers without a primary', () => {
+        const trait = new OpenToppedTrait();
+        expect(trait.getShortestPassengerRange({ transportTrait: { units: [{}, rifleman(5), {}] } })).toBe(5);
+        expect(trait.getShortestPassengerRange({ transportTrait: { units: [] } })).toBeUndefined();
+        expect(trait.getShortestPassengerRange({})).toBeUndefined();
+    });
+    test('OpenToppedAnim parses (the muzzle substitute for anim-less weapons)', () => {
+        const ini = new IniFile('[PsychicJab]\nDamage=10\nOpenToppedAnim=GUNFIRE\n[M60]\nDamage=15\n');
+        expect(new WeaponRules(ini.getSection('PsychicJab') as any).openToppedAnim).toBe('GUNFIRE');
+        expect(new WeaponRules(ini.getSection('M60') as any).openToppedAnim).toBe('');
     });
 });

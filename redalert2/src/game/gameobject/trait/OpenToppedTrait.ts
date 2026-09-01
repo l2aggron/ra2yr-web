@@ -32,6 +32,25 @@ export class OpenToppedTrait implements NotifyTick {
     hasArmedPassengers(): boolean {
         return this.gunners.length > 0;
     }
+    /**
+     * The shortest primary range among the transport's passengers, or undefined
+     * when none of them is armed. Retail TechnoClass::GetWeaponRange @0x7012C0
+     * walks the passenger list, skips anyone without a weapon and takes the
+     * minimum; the transport's own range is then clamped to it (Weapon.range).
+     * Read off the passengers rather than the gunners so a passenger whose
+     * weapon cannot fire from inside still shortens the approach, as retail's
+     * walk does.
+     */
+    getShortestPassengerRange(transport: any): number | undefined {
+        let shortest: number | undefined;
+        for (const passenger of transport.transportTrait?.units ?? []) {
+            const range = passenger.primaryWeapon?.range;
+            if (range !== undefined && (shortest === undefined || range < shortest)) {
+                shortest = range;
+            }
+        }
+        return shortest;
+    }
     getGunners(): Gunner[] {
         return this.gunners;
     }

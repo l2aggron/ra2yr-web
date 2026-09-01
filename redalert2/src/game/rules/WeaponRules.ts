@@ -25,6 +25,9 @@ export class WeaponRules {
     // any number of units (CaptureManager::CanCapture) and is the only kind that
     // overloads (HandleOverload returns at once without it).
     public infiniteMindControl!: boolean;
+    // Retail YR OpenToppedAnim: the muzzle anim to use when this weapon is fired
+    // from inside an OpenTopped transport AND the weapon has no Anim of its own.
+    public openToppedAnim!: string;
     public minimumRange!: number;
     public name!: string;
     public neverUse!: boolean;
@@ -66,6 +69,7 @@ export class WeaponRules {
         this.drainWeapon = this.rules.getBool("DrainWeapon");
         this.fireInTransport = this.rules.getBool("FireInTransport", true);
         this.infiniteMindControl = this.rules.getBool("InfiniteMindControl");
+        this.openToppedAnim = this.rules.getString("OpenToppedAnim");
         this.minimumRange = this.rules.getNumber("MinimumRange");
         this.name = this.rules.name;
         this.neverUse = this.rules.getBool("NeverUse");

@@ -301,6 +301,13 @@ export class Projectile {
                     animName = animList[index];
                 }
             }
+            else if (this.gameObject.fromWeapon.effectSource && weaponRules.openToppedAnim) {
+                // Retail TechnoClass::Fire: a shot from inside an OpenTopped
+                // transport falls back to the weapon's OpenToppedAnim, and only
+                // when the weapon brought no Anim of its own. A weapon fired
+                // through an effectSource IS the open-topped case here.
+                animName = weaponRules.openToppedAnim;
+            }
             else if (this.gameObject.fromWeapon.warhead.rules.nukeMaker) {
                 animName = this.rules.audioVisual.nukeTakeOff;
             }

@@ -76,6 +76,7 @@ interface GameObject {
     };
     openToppedTrait?: {
         getArmedPassengerCount(): number;
+        getShortestPassengerRange(transport: GameObject): number | undefined;
     };
     veteranTrait?: {
         getVeteranRofMultiplier(): number;
@@ -244,7 +245,19 @@ export class Weapon {
             this.gameObject.primaryWeapon) {
             return Math.min(this.gameObject.primaryWeapon.rules.range, this.rules.range);
         }
-        return this.rules.range + this.rangeBonus;
+        const range = this.rules.range + this.rangeBonus;
+        // Retail TechnoClass::GetWeaponRange @0x7012C0: an OpenTopped transport
+        // reaches no further than the shortest primary among its passengers, so
+        // a Battle Fortress closes until its gunners can fire. A gunner's own
+        // weapon is exempt - it belongs to the passenger (effectSource) and
+        // retail resolves its range on the passenger, not on the transport.
+        if (!this.effectSource && this.gameObject.openToppedTrait) {
+            const passengerRange = this.gameObject.openToppedTrait.getShortestPassengerRange(this.gameObject);
+            if (passengerRange !== undefined) {
+                return Math.min(range, passengerRange);
+            }
+        }
+        return range;
     }
     get speed(): number {
         return Weapon.computeSpeed(this.rules, this.projectileRules);
