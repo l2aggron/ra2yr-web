@@ -1,19 +1,22 @@
-import { MindControlLinkFx } from "@/engine/renderable/fx/MindControlLinkFx";
-import * as THREE from "three";
-
 /**
- * Draws the Floating Disc drain link (retail: the looping DrainAnimationType
- * DISKRAY over the victim). The sim has no anim-spawning API — links are
- * renderer plugins over trait state, like MindControlLinkPlugin — so the drain
- * reuses the link effect, always visible, in the drainer's colour.
+ * Draws the Floating Disc drain link: retail spawns [CombatDamage]
+ * DrainAnimationType (DISKRAY) attached to the drainer when the link starts
+ * (TechnoClass drain-link start @0x70FD70, TechnoClass::DrainAnim +0x1D4) and
+ * kills it when the link ends @0x70FE50. The sim has no anim-spawning API -
+ * links are renderer plugins over trait state - so the plugin mirrors the trait:
+ * an endlessly looping transient anim while the link holds, ended with it. The
+ * drainer cannot leave the building's cell while draining, so the anim is placed
+ * once, like ChronoSparkleFxPlugin does.
  */
 export class DrainLinkPlugin {
     private source: any;
-    private link?: MindControlLinkFx;
-    private linkedTarget?: any;
+    private animName: string;
     private renderableManager?: any;
-    constructor(source: any) {
+    private anim?: any;
+    private animTarget?: any;
+    constructor(source: any, animName: string) {
         this.source = source;
+        this.animName = animName;
     }
     onCreate(renderableManager: any): void {
         this.renderableManager = renderableManager;
@@ -22,30 +25,30 @@ export class DrainLinkPlugin {
         const target = !this.source.isDestroyed && !this.source.isCrashing
             ? this.source.drainTrait?.getTarget()
             : undefined;
-        if (!target) {
-            this.disposeLink();
+        if (!target || !this.animName) {
+            this.endAnim();
             return;
         }
-        const sourcePos = this.source.position.worldPosition.clone();
-        const targetPos = target.position.worldPosition.clone();
-        if (this.linkedTarget !== target) {
-            this.disposeLink();
-            this.link = new MindControlLinkFx(sourcePos, targetPos, new THREE.Color(this.source.owner.color.asHex()), 1);
-            this.linkedTarget = target;
-            this.renderableManager?.addEffect(this.link);
+        if (this.animTarget !== target) {
+            this.endAnim();
+            this.animTarget = target;
+            this.anim = this.renderableManager?.createTransientAnim(this.animName, (anim: any) => {
+                anim.setPosition(this.source.position.worldPosition.clone());
+                anim.create3DObject();
+                anim.getAnimProps().loopCount = -1;
+            });
         }
-        this.link!.updateEndpoints(sourcePos, targetPos);
     }
     onRemove(): void {
         this.renderableManager = undefined;
-        this.disposeLink();
+        this.endAnim();
     }
     dispose(): void {
-        this.disposeLink();
+        this.endAnim();
     }
-    private disposeLink(): void {
-        this.link?.removeAndDispose();
-        this.link = undefined;
-        this.linkedTarget = undefined;
+    private endAnim(): void {
+        this.anim?.endAnimationLoop();
+        this.anim = undefined;
+        this.animTarget = undefined;
     }
 }

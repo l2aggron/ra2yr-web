@@ -78,6 +78,7 @@ interface Rules {
     };
     combatDamage: {
         ivanIconFlickerRate: number;
+        drainAnimationType: string;
     };
 }
 interface Art {
@@ -217,7 +218,7 @@ export class RenderableFactory {
                 plugins.push(new MindControlLinkPlugin(entity, selectionModel, this.alliances, this.localPlayer as any));
             }
             if (entity.drainTrait) {
-                plugins.push(new DrainLinkPlugin(entity));
+                plugins.push(new DrainLinkPlugin(entity, this.rules.combatDamage.drainAnimationType));
             }
             let renderable: RenderableEntity;
             if (entity.isBuilding()) {

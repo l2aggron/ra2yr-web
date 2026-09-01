@@ -62,6 +62,11 @@ export class TechnoRules extends ObjectRules {
     declare refinery: boolean;
     // Retail YR Drainable=yes: a Floating Disc can hover over and drain this building.
     declare drainable: boolean;
+    // Retail YR ResourceDestination=yes: credits are delivered here, so a drain
+    // link on it siphons money (TechnoClass::Update on the victim). Stock: the
+    // three refineries and the deployed slave miner - Refinery=yes is NOT the
+    // same set, [YAREFN] carries only ResourceDestination.
+    declare resourceDestination: boolean;
     declare dockUnload: boolean;
     declare enslaves?: string;
     declare slavesNumber: number;
@@ -356,6 +361,7 @@ export class TechnoRules extends ObjectRules {
         this.constructionYard = this.ini.getBool("ConstructionYard");
         this.refinery = this.ini.getBool("Refinery");
         this.drainable = this.ini.getBool("Drainable");
+        this.resourceDestination = this.ini.getBool("ResourceDestination");
         this.unitRepair = this.ini.getBool("UnitRepair");
         this.unitReload = this.ini.getBool("UnitReload");
         this.unitSell = this.ini.getBool("UnitSell");
@@ -671,6 +677,7 @@ export class TechnoRules extends ObjectRules {
         }
         if (this.enslaves) {
             this.refinery = true;
+            this.resourceDestination = true;
             this.dockUnload = true;
             if (!this.numberOfDocks) {
                 this.numberOfDocks = 1;
