@@ -252,12 +252,6 @@ export class Weapon {
             this.gameObject.garrisonTrait?.isOccupied()) {
             rateOfFire /= this.gameObject.garrisonTrait.units.length;
         }
-        const armedPassengers = this.gameObject.isVehicle()
-            ? (this.gameObject.openToppedTrait?.getArmedPassengerCount() ?? 0)
-            : 0;
-        if (armedPassengers > 0) {
-            rateOfFire /= armedPassengers;
-        }
         if (this.gameObject.veteranTrait) {
             rateOfFire *= this.gameObject.veteranTrait.getVeteranRofMultiplier();
         }

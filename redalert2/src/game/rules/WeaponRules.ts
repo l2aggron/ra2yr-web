@@ -19,6 +19,8 @@ export class WeaponRules {
     public limboLaunch!: boolean;
     // Retail YR [DiskDrain] DrainWeapon=yes: links to a Drainable building instead of shooting.
     public drainWeapon!: boolean;
+    // Retail YR FireInTransport=no: this weapon cannot be fired from inside an OpenTopped transport.
+    public fireInTransport!: boolean;
     public minimumRange!: number;
     public name!: string;
     public neverUse!: boolean;
@@ -58,6 +60,7 @@ export class WeaponRules {
         this.laserDuration = this.rules.getNumber("LaserDuration");
         this.limboLaunch = this.rules.getBool("LimboLaunch");
         this.drainWeapon = this.rules.getBool("DrainWeapon");
+        this.fireInTransport = this.rules.getBool("FireInTransport", true);
         this.minimumRange = this.rules.getNumber("MinimumRange");
         this.name = this.rules.name;
         this.neverUse = this.rules.getBool("NeverUse");
