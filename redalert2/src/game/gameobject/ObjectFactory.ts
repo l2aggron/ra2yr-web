@@ -36,6 +36,8 @@ import { MindControllerTrait } from "@/game/gameobject/trait/MindControllerTrait
 import { BerserkTrait } from "@/game/gameobject/trait/BerserkTrait";
 import { RobotControlTrait } from "@/game/gameobject/trait/RobotControlTrait";
 import { TemporalTrait } from "@/game/gameobject/trait/TemporalTrait";
+import { DrainTrait } from "@/game/gameobject/trait/DrainTrait";
+import { DrainableTrait } from "@/game/gameobject/trait/DrainableTrait";
 import { CloakableTrait } from "@/game/gameobject/trait/CloakableTrait";
 import { AirSpawnTrait } from "@/game/gameobject/trait/AirSpawnTrait";
 import { AirstrikeTrait } from "@/game/gameobject/trait/AirstrikeTrait";
@@ -210,6 +212,14 @@ export class ObjectFactory {
                     : 1;
                 gameObject.mindControllerTrait = new MindControllerTrait(gameObject, capacity);
                 gameObject.traits.add(gameObject.mindControllerTrait);
+            }
+            if (weapons.some(weapon => weapon?.rules.drainWeapon)) {
+                gameObject.drainTrait = new DrainTrait(gameObject);
+                gameObject.traits.add(gameObject.drainTrait);
+            }
+            if (gameObject.rules.drainable && gameObject.isBuilding()) {
+                gameObject.drainableTrait = new DrainableTrait(gameObject);
+                gameObject.traits.add(gameObject.drainableTrait);
             }
             if (gameObject.rules.airstrikeTeamType &&
                 weapons.some(weapon => weapon?.warhead.rules.airstrike)) {

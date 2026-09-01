@@ -118,6 +118,12 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                 r.find((e: any) => e.warhead.rules.airstrike)) {
                 r = r.filter((e: any) => e.warhead.rules.airstrike);
             }
+            // Floating Disc: a DrainWeapon only ever fires at a hostile Drainable
+            // building, and is preferred over the laser there (retail SelectWeapon).
+            if (r.some((weapon: any) => weapon.rules.drainWeapon)) {
+                const drainable = !!(t?.isBuilding() && t.rules.drainable && !s.areFriendly(t, e));
+                r = r.filter((weapon: any) => !!weapon.rules.drainWeapon === drainable);
+            }
             if (!(n &&
                 t?.isAircraft() &&
                 t.missileSpawnTrait &&

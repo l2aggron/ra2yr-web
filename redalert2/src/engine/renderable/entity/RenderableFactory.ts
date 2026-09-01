@@ -17,6 +17,7 @@ import { VehicleDisguisePlugin } from "@/engine/renderable/entity/plugin/Vehicle
 import { ChronoSparkleFxPlugin } from "@/engine/renderable/entity/plugin/ChronoSparkleFxPlugin";
 import { TntFxPlugin } from "@/engine/renderable/entity/plugin/TntFxPlugin";
 import { MindControlLinkPlugin } from "@/engine/renderable/entity/plugin/MindControlLinkPlugin";
+import { DrainLinkPlugin } from "@/engine/renderable/entity/plugin/DrainLinkPlugin";
 import { InfantryDisguisePlugin } from "@/engine/renderable/entity/plugin/InfantryDisguisePlugin";
 import { PsychicDetectPlugin } from "@/engine/renderable/entity/building/PsychicDetectPlugin";
 import { TrailerSmokePlugin } from "@/engine/renderable/entity/plugin/TrailerSmokePlugin";
@@ -42,6 +43,7 @@ interface GameEntity {
     };
     type: string;
     mindControllerTrait?: any;
+    drainTrait?: any;
     psychicDetectorTrait?: any;
     harvesterTrait?: any;
     disguiseTrait?: any;
@@ -211,6 +213,9 @@ export class RenderableFactory {
             plugins.push(new ChronoSparkleFxPlugin(entity, this.rules.audioVisual.chronoSparkle1));
             if (entity.mindControllerTrait) {
                 plugins.push(new MindControlLinkPlugin(entity, selectionModel, this.alliances, this.localPlayer as any));
+            }
+            if (entity.drainTrait) {
+                plugins.push(new DrainLinkPlugin(entity));
             }
             let renderable: RenderableEntity;
             if (entity.isBuilding()) {

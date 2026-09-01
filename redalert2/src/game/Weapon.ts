@@ -93,6 +93,7 @@ interface GameObject {
     cloakableTrait?: {
         uncloak(engine: GameEngine): void;
     };
+    drainTrait?: any;
     parasiteableTrait?: {
         beingBoarded: boolean;
     };
@@ -118,6 +119,7 @@ interface WeaponRules {
     burst: number;
     iniSpeed: number;
     limboLaunch?: boolean;
+    drainWeapon?: boolean;
     revealOnFire?: boolean;
     decloakToFire?: boolean;
 }
@@ -291,6 +293,14 @@ export class Weapon {
     }
     fire(target: Target, engine: GameEngine, damageMultiplier: number = 1): void {
         const gameObject = this.gameObject;
+        if (this.rules.drainWeapon) {
+            // Floating Disc: the "shot" only establishes the drain link (DrainTrait);
+            // no projectile, no damage.
+            if (target.obj && gameObject.drainTrait) {
+                gameObject.drainTrait.startDrain(target.obj, this, engine);
+            }
+            return;
+        }
         let spawnedProjectile: GameObject | null = null;
         let availableSpawns = 0;
         if (gameObject.airSpawnTrait && this.rules.spawner) {

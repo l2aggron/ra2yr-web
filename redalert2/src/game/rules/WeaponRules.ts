@@ -17,6 +17,8 @@ export class WeaponRules {
     public isSonic!: boolean;
     public laserDuration!: number;
     public limboLaunch!: boolean;
+    // Retail YR [DiskDrain] DrainWeapon=yes: links to a Drainable building instead of shooting.
+    public drainWeapon!: boolean;
     public minimumRange!: number;
     public name!: string;
     public neverUse!: boolean;
@@ -55,6 +57,7 @@ export class WeaponRules {
         this.isSonic = this.rules.getBool("IsSonic");
         this.laserDuration = this.rules.getNumber("LaserDuration");
         this.limboLaunch = this.rules.getBool("LimboLaunch");
+        this.drainWeapon = this.rules.getBool("DrainWeapon");
         this.minimumRange = this.rules.getNumber("MinimumRange");
         this.name = this.rules.name;
         this.neverUse = this.rules.getBool("NeverUse");

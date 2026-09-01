@@ -13,6 +13,8 @@ export class PowerTrait {
     private drain: number;
     private level: PowerLevel;
     private blackoutFrames: number;
+    // Buildings currently drained by a Floating Disc (retail HouseClass.isBeingDrained).
+    private drainedBuildings: Set<any>;
     private powerByObject: Map<any, number>;
     constructor(player: any) {
         this.player = player;
@@ -20,6 +22,7 @@ export class PowerTrait {
         this.drain = 0;
         this.level = PowerLevel.Normal;
         this.blackoutFrames = 0;
+        this.drainedBuildings = new Set();
         this.powerByObject = new Map();
     }
     isLowPower(): boolean {
@@ -30,6 +33,25 @@ export class PowerTrait {
         this.blackoutFrames = frames;
         if (!wasBlackedOut) {
             this.updateLevel(world);
+        }
+    }
+    isDrained(): boolean {
+        return this.drainedBuildings.size > 0;
+    }
+    setDrained(building: any, drained: boolean, world: any) {
+        const wasDrained = this.isDrained();
+        if (drained) {
+            this.drainedBuildings.add(building);
+        }
+        else {
+            this.drainedBuildings.delete(building);
+        }
+        if (wasDrained !== this.isDrained()) {
+            this.updateLevel(world);
+            world.traits.filter(NotifyPower).forEach((trait: any) => {
+                trait[NotifyPower.onPowerChange](this.player, world);
+            });
+            world.events.dispatch(new PowerChangeEvent(this.player, this.power, this.drain));
         }
     }
     updateBlackout(world: any) {
@@ -90,7 +112,7 @@ export class PowerTrait {
     }
     private updateLevel(world: any) {
         const oldLevel = this.level;
-        this.level = this.power >= this.drain && !this.blackoutFrames
+        this.level = this.power >= this.drain && !this.blackoutFrames && !this.drainedBuildings.size
             ? PowerLevel.Normal
             : PowerLevel.Low;
         if (this.level !== oldLevel) {
@@ -109,7 +131,7 @@ export class PowerTrait {
         }
     }
     getHash(): number {
-        return fnv32a([this.power, this.drain]);
+        return fnv32a([this.power, this.drain, this.drainedBuildings.size]);
     }
     debugGetState() {
         return { power: this.power, drain: this.drain };
@@ -117,5 +139,6 @@ export class PowerTrait {
     dispose() {
         this.player = undefined;
         this.powerByObject.clear();
+        this.drainedBuildings.clear();
     }
 }

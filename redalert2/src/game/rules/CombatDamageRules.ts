@@ -13,6 +13,10 @@ export class CombatDamageRules {
     private ivanTimedDelay: number = 0;
     private ivanWarhead: string = '';
     public openToppedRangeBonus: number = 1;
+    // Floating Disc drain: credits moved from a drained refinery every drainMoneyFrameDelay ticks.
+    public drainMoneyAmount: number = 0;
+    public drainMoneyFrameDelay: number = 0;
+    public drainAnimationType: string = '';
     private splashList: string[] = [];
     private v3EliteWarhead: string = '';
     private v3Warhead: string = '';
@@ -32,6 +36,9 @@ export class CombatDamageRules {
         this.ivanWarhead = ini.getString("IvanWarhead");
         // Retail rulesmd.ini keeps OpenToppedRangeBonus in [CombatDamage], not [General]
         this.openToppedRangeBonus = ini.getNumber("OpenToppedRangeBonus", 1);
+        this.drainMoneyAmount = ini.getNumber("DrainMoneyAmount");
+        this.drainMoneyFrameDelay = ini.getNumber("DrainMoneyFrameDelay");
+        this.drainAnimationType = ini.getString("DrainAnimationType");
         this.splashList = ini.getArray("SplashList");
         this.v3EliteWarhead = ini.getString("V3EliteWarhead");
         this.v3Warhead = ini.getString("V3Warhead");

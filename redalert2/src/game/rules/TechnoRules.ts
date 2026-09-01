@@ -60,6 +60,8 @@ export class TechnoRules extends ObjectRules {
     declare bridgeRepairHut: boolean;
     declare constructionYard: boolean;
     declare refinery: boolean;
+    // Retail YR Drainable=yes: a Floating Disc can hover over and drain this building.
+    declare drainable: boolean;
     declare dockUnload: boolean;
     declare enslaves?: string;
     declare slavesNumber: number;
@@ -353,6 +355,7 @@ export class TechnoRules extends ObjectRules {
         this.bridgeRepairHut = this.ini.getBool("BridgeRepairHut");
         this.constructionYard = this.ini.getBool("ConstructionYard");
         this.refinery = this.ini.getBool("Refinery");
+        this.drainable = this.ini.getBool("Drainable");
         this.unitRepair = this.ini.getBool("UnitRepair");
         this.unitReload = this.ini.getBool("UnitReload");
         this.unitSell = this.ini.getBool("UnitSell");
