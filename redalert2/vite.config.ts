@@ -6,7 +6,11 @@ import path from 'path';
 const devPort = 4000;
 // Mirrors the iOS shell's ra2app://app/gameres/ mount so the ?shell code path
 // (first-launch asset seeding) is testable in a desktop browser.
-const gameResDir = path.resolve(__dirname, '../gameres-export');
+// RA2_GAMERES_DIR lets a worktree serve the main tree's imported assets
+// instead of duplicating the ~720MB tree per branch.
+const gameResDir = process.env.RA2_GAMERES_DIR
+    ? path.resolve(process.env.RA2_GAMERES_DIR)
+    : path.resolve(__dirname, '../gameres-export');
 const serveGameResDev = (): Plugin => ({
     name: 'serve-gameres-dev',
     configureServer(server) {

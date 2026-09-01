@@ -130,6 +130,15 @@ export function installShellRepl(): void {
     poll();
 }
 
+/**
+ * The real native shell, as opposed to the `?shell=1` desktop dev aid below.
+ * Only the shell's WKWebView is configured for gesture-free media playback, so
+ * a path that assumes autoplay must gate on this, not on isNativeShell().
+ */
+export function isRealNativeShell(): boolean {
+    return !!window.__RA2_SHELL__;
+}
+
 export function isNativeShell(): boolean {
     if (window.__RA2_SHELL__)
         return true;

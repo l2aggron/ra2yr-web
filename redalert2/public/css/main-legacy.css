@@ -1953,6 +1953,11 @@ input[type="range"]:focus {
 
 #ra2web-root .opts.general-opts {
     padding: 34px 86px;
+    /* The menu frame is a fixed 632x568 panel, and this tab outgrew it (the
+       Performance fieldset puts it past 850px): everything below Frame Limit
+       was clipped with no way to reach it. Scroll inside the frame instead. */
+    max-height: 100%;
+    overflow-y: auto;
 }
 
 #ra2web-root .opts.general-opts .slider-item {

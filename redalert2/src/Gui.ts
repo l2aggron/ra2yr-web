@@ -1,5 +1,5 @@
 import { Renderer } from './engine/gfx/Renderer.js';
-import { isNativeShell } from './shell/iosSeed.js';
+import { isRealNativeShell } from './shell/iosSeed.js';
 import { UiScene } from './gui/UiScene.js';
 import { JsxRenderer } from './gui/jsx/JsxRenderer.js';
 import { BoxedVar } from './util/BoxedVar.js';
@@ -271,7 +271,7 @@ export class Gui {
         this.rootEl.appendChild(this.uiScene.getHtmlContainer().getElement()!);
         console.log('[Gui] Added UiScene HTML container to DOM');
         let hasShownDialog = false;
-        if (this.music && this.audioSystem?.isSuspended() && isNativeShell()) {
+        if (this.music && this.audioSystem?.isSuspended() && isRealNativeShell()) {
             // The native shell allows media playback without a user gesture, but
             // WebKit may leave resume() pending until one arrives — so never
             // await it on the boot path. Kick it off, and retry on first touch.
