@@ -101,11 +101,12 @@ export class UpdateQueueAction extends Action {
                     const maxQuantity = Math.min(queue.maxSize - queue.currentSize, queue.maxItemQuantity - queuedQuantity, buildLimit);
                     const quantity = Math.min(this.quantity!, maxQuantity);
                     if (quantity > 0) {
+                        const creditsEach = this.game.sellTrait.computePurchaseValue(item, player);
                         if (this.updateType === UpdateType.AddNext) {
-                            queue.insertAfterFirst(item, quantity, item.cost);
+                            queue.insertAfterFirst(item, quantity, creditsEach);
                         }
                         else {
-                            queue.push(item, quantity, item.cost);
+                            queue.push(item, quantity, creditsEach);
                         }
                     }
                 }

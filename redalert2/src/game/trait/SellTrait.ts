@@ -1,4 +1,6 @@
 import { ObjectSellEvent } from '../event/ObjectSellEvent';
+import { ObjectType } from '@/engine/type/ObjectType';
+import { BuildCat } from '../rules/TechnoRules';
 import { NotifySell } from '../gameobject/trait/interface/NotifySell';
 export class SellTrait {
     private game: any;
@@ -49,8 +51,45 @@ export class SellTrait {
         }
         return refundValue;
     }
-    computePurchaseValue(target: any, cost: any): number {
-        return target.cost;
+    /**
+     * Price the player pays for `rules` right now: Cost times the product of the
+     * owner's FactoryPlant bonuses for the rules' category (retail
+     * HouseClass::CalculateCostMultipliers), rounded half up. Sim-side callers
+     * (queue charge, purchaseValue at spawn) and the sidebar must all go
+     * through here so the shown price is the charged price.
+     */
+    computePurchaseValue(rules: any, player: any): number {
+        const multiplier = this.computeCostMultiplier(rules, player);
+        return multiplier === 1 ? rules.cost : Math.floor(rules.cost * multiplier + 0.5);
+    }
+    computeCostMultiplier(rules: any, player: any): number {
+        if (!player?.getOwnedObjectsByType) {
+            return 1;
+        }
+        const bonusKey = this.costBonusKeyFor(rules);
+        let multiplier = 1;
+        for (const building of player.getOwnedObjectsByType(ObjectType.Building)) {
+            if (building.rules.factoryPlant) {
+                multiplier *= building.rules[bonusKey];
+            }
+        }
+        return multiplier;
+    }
+    private costBonusKeyFor(rules: any): string {
+        switch (rules.type) {
+            case ObjectType.Infantry:
+                return "infantryCostBonus";
+            case ObjectType.Vehicle:
+                return "unitsCostBonus";
+            case ObjectType.Aircraft:
+                return "aircraftCostBonus";
+            case ObjectType.Building:
+                // Defenses are what the sidebar files under the armory tab
+                // (Production.getQueueTypeForObject): BuildCat=Combat.
+                return rules.buildCat === BuildCat.Combat ? "defensesCostBonus" : "buildingsCostBonus";
+            default:
+                throw new Error(`No cost bonus category for object type ${ObjectType[rules.type]}`);
+        }
     }
     dispose(): void {
         this.game = undefined;

@@ -156,9 +156,12 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
             ? 1 / this.rules.general.wallBuildSpeedCoefficient
             : 1;
         const effectiveBuildSpeed = this.baseBuildSpeed * buildSpeedModifier * multipleFactoryPenalty * wallSpeedModifier;
+        // Build time follows the base Cost; a FactoryPlant discount lowers what
+        // is paid (creditsEach), not how long the item takes.
+        const baseCost = currentItem.rules.cost;
         const itemCost = currentItem.creditsEach;
-        const buildTime = itemCost && !this.speedCheat.value
-            ? floorTo((itemCost / effectiveBuildSpeed) * currentItem.rules.buildTimeMultiplier, 54)
+        const buildTime = baseCost && !this.speedCheat.value
+            ? floorTo((baseCost / effectiveBuildSpeed) * currentItem.rules.buildTimeMultiplier, 54)
             : 54;
         const finalBuildTime = Math.max(54, buildTime);
         const playerCredits = player.credits;

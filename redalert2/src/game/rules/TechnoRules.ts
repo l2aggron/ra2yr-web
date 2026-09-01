@@ -68,6 +68,15 @@ export class TechnoRules extends ObjectRules {
     declare unitReload: boolean;
     declare unitSell: boolean;
     declare isBaseDefense: boolean;
+    // Retail YR Industrial Plant ([NAINDP] FactoryPlant=yes): per-category
+    // purchase-price multipliers, default 1, stacking multiplicatively across
+    // the owner's plants (HouseClass::CalculateCostMultipliers @0x50BF60).
+    declare factoryPlant: boolean;
+    declare infantryCostBonus: number;
+    declare unitsCostBonus: number;
+    declare aircraftCostBonus: number;
+    declare buildingsCostBonus: number;
+    declare defensesCostBonus: number;
     declare superWeapon?: string;
     declare chargedAnimTime: number;
     declare naval: boolean;
@@ -317,6 +326,12 @@ export class TechnoRules extends ObjectRules {
         this.requiresStolenThirdTech = this.ini.getBool("RequiresStolenThirdTech");
         this.techLevel = this.ini.getNumber("TechLevel", -1);
         this.cost = this.ini.getNumber("Cost");
+        this.factoryPlant = this.ini.getBool("FactoryPlant");
+        this.infantryCostBonus = this.ini.getNumber("InfantryCostBonus", 1);
+        this.unitsCostBonus = this.ini.getNumber("UnitsCostBonus", 1);
+        this.aircraftCostBonus = this.ini.getNumber("AircraftCostBonus", 1);
+        this.buildingsCostBonus = this.ini.getNumber("BuildingsCostBonus", 1);
+        this.defensesCostBonus = this.ini.getNumber("DefensesCostBonus", 1);
         this.points = this.ini.getNumber("Points");
         this.power = this.ini.getNumber("Power");
         this.powered = this.ini.getBool("Powered");
