@@ -24,10 +24,24 @@ describe('disc weapon choice while draining (AC-1, AC-2)', () => {
         isBuilding: () => true, isInfantry: () => false, isVehicle: () => false, isAircraft: () => false, isTechno: () => true,
         rules: { drainable: true, armor: undefined }, owner: {},
     });
-    test('AC-1: no weapon at all versus the building being drained', () => {
+    test('AC-1 (round4): the laser, not the drain weapon, versus the building being drained', () => {
+        // Retail TechnoClass::SelectWeapon @0x6F3330 reads no DrainTarget: with a
+        // link up it simply stops picking the drain weapon and returns the
+        // primary, so an explicit order on the drained building fires the laser.
+        // What keeps the disc off it unasked is threat, not a special case —
+        // canPassiveAcquire wants ThreatPosed > 1 and the buildings anyone drains
+        // (power plants, refineries) carry ThreatPosed=0.
+        // Verdict: kflow/wiki/hypothesis-disk-drain-targeting.md
         const drained = building();
         const disc: any = { rules: {}, owner: {}, drainTrait: { isActive: () => true, getTarget: () => drained } };
-        expect(attackTrait.selectWeaponFromList(disc, drained, {}, [drain, laser], game, false, false, false)).toBeUndefined();
+        expect(attackTrait.selectWeaponFromList(disc, drained, {}, [drain, laser], game, false, false, false)).toBe(laser);
+    });
+    test('AC-1 (round4): an armed drained building is still not passively acquired unless it poses a threat', () => {
+        const plant: any = { owner: { isNeutral: false }, rules: { threatPosed: 0, specialThreatValue: 0 }, isBuilding: () => true };
+        const tesla: any = { owner: { isNeutral: false }, rules: { threatPosed: 40, specialThreatValue: 0 }, isBuilding: () => true };
+        const rules: any = { rules: { general: { paradrop: { paradropPlane: 'PDPLANE' } } } };
+        expect(attackTrait.canPassiveAcquire(plant, rules)).toBe(false);
+        expect(attackTrait.canPassiveAcquire(tesla, rules)).toBe(true);
     });
     test('AC-2: the laser, never the drain weapon, versus another drainable building while draining', () => {
         const drained = building();

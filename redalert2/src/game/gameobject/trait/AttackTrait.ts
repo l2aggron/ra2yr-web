@@ -103,10 +103,6 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         return this.selectWeaponFromList(e, n, a, o, i, r, s, false);
     }
     selectWeaponFromList(e: any, t: any, i: any, r: any[], s: any, a: boolean, n: boolean, o: boolean): any {
-        // A drainer never attacks the building it is draining (retail clears its target on link start).
-        if (t && e.drainTrait?.getTarget() === t) {
-            return undefined;
-        }
         if ((!t?.isInfantry() && !t?.isVehicle()) ||
             !t.disguiseTrait ||
             this.canAttackThroughDisguise(e, t, t.disguiseTrait, s, a, n, o)) {
