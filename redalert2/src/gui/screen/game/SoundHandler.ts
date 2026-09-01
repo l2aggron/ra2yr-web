@@ -347,7 +347,9 @@ export class SoundHandler {
         const target = event.target;
         let sound: string | undefined;
         if (target.isTechno()) {
-            sound = target.rules.dieSound;
+            sound = target.mindControllerTrait?.diedOfOverload
+                ? this.game.rules.audioVisual.masterMindOverloadDeathSound || target.rules.dieSound
+                : target.rules.dieSound;
             if (!sound && target.isBuilding()) {
                 sound = SoundKey.BuildingDieSound as any;
             }

@@ -22,6 +22,7 @@ interface IniReader {
     getNumber(key: string, defaultValue?: number): number;
     getString(key: string): string;
     getArray(key: string): string[];
+    getNumberArray(key: string): number[];
     getFixed(key: string, defaultValue?: number): number;
     getBool(key: string, defaultValue?: boolean): boolean;
     has(key: string): boolean;
@@ -77,6 +78,10 @@ export class GeneralRules {
     public normalTargetingDelay!: number;
     public revealTriggerRadius!: number;
     public padAircraft!: string[];
+    // Retail YR [General] OverloadCount/OverloadDamage/OverloadFrames: parallel
+    // lists; a controller holding N units falls into the first tier whose
+    // count >= N and takes damage[tier] raw hit points every frames[tier] ticks.
+    public mindControlOverload!: { count: number[]; damage: number[]; frames: number[] };
     public parachuteMaxFallRate!: number;
     public dropPodWeapon!: string;
     public refundPercent!: number;
@@ -140,6 +145,11 @@ export class GeneralRules {
         this.multipleFactory = ini.getFixed('MultipleFactory', 1);
         this.normalTargetingDelay = ini.getNumber('NormalTargetingDelay');
         this.padAircraft = ini.getArray('PadAircraft');
+        this.mindControlOverload = {
+            count: ini.getNumberArray('OverloadCount'),
+            damage: ini.getNumberArray('OverloadDamage'),
+            frames: ini.getNumberArray('OverloadFrames'),
+        };
         this.parachuteMaxFallRate = ini.getNumber('ParachuteMaxFallRate');
         this.paradrop = new ParadropRules().readIni(ini);
         this.prism = new PrismRules().readIni(ini);

@@ -21,6 +21,7 @@ export class AudioVisualRules {
     private idleActionFrequency: number = 0;
     private impactLandSound?: string;
     private impactWaterSound?: string;
+    public masterMindOverloadDeathSound: string = '';
     private infantryExplode: string = '';
     private flamingInfantry: string = '';
     private infantryHeadPop: string = '';
@@ -72,6 +73,7 @@ export class AudioVisualRules {
         this.idleActionFrequency = 60 * ini.getNumber("IdleActionFrequency");
         this.impactLandSound = ini.getString("ImpactLandSound") || undefined;
         this.impactWaterSound = ini.getString("ImpactWaterSound") || undefined;
+        this.masterMindOverloadDeathSound = str("MasterMindOverloadDeathSound");
         this.infantryExplode = str("InfantryExplode", "S_BANG34");
         this.flamingInfantry = str("FlamingInfantry", "FLAMEGUY");
         this.infantryHeadPop = str("InfantryHeadPop", "YURIDIE");
