@@ -168,7 +168,7 @@ export class FactoryTrait {
             (unit.rules.consideredAircraft && unit.position.tileElevation >= building.art.height);
     }
     produceGroundUnitAt(building: any, item: any, world: any): void {
-        const unit = world.createUnitForPlayer(item.rules, building.owner);
+        const unit = world.createUnitForPlayer(item.rules, building.owner, item.creditsEach);
         if (item.rules.trainable && building.owner.canProduceVeteran(unit.rules)) {
             unit.veteranTrait?.setVeteranLevel(VeteranLevel.Veteran);
         }
@@ -240,7 +240,7 @@ export class FactoryTrait {
         const dockNumber = dockTrait.getFirstAvailableDockNumber();
         if (dockNumber === undefined)
             return false;
-        const unit = world.createUnitForPlayer(item.rules, building.owner);
+        const unit = world.createUnitForPlayer(item.rules, building.owner, item.creditsEach);
         if (item.rules.trainable && building.owner.canProduceVeteran(unit.rules)) {
             unit.veteranTrait?.setVeteranLevel(VeteranLevel.Veteran);
         }

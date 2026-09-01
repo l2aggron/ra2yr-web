@@ -279,6 +279,19 @@ export class GameApi {
         })))
             .flat();
     }
+    /**
+     * What `playerName` actually pays for `rules` right now: Cost after that
+     * player's FactoryPlant discounts (SellTrait.computePurchaseValue, retail
+     * TechnoTypeClass::GetCost(house)). Budget comparisons must go through here
+     * rather than `rules.cost`, or a bot holding an Industrial Plant keeps
+     * pausing queues it can in fact afford.
+     */
+    getPurchaseValue(playerName: string, rules: any): number {
+        const player = this.game.getPlayerByName(playerName);
+        if (!player)
+            throw new Error(`Player "${playerName}" doesn't exist`);
+        return this.game.sellTrait.computePurchaseValue(rules, player);
+    }
     getGeneralRules(): any {
         return this.game.rules.general;
     }

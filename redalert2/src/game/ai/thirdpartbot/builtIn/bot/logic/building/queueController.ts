@@ -203,8 +203,13 @@ export class QueueController {
         const totalWeightAcrossQueues = this.queueStates
             .map((decision) => decision.topItem?.priority ?? 0)
             .reduce((pV, cV) => pV + cV, 0);
+        // The price the player would be charged, not the raw Cost: with an
+        // Industrial Plant the two differ by a quarter, and this total is
+        // compared against credits to pause and resume queues.
         const totalCostAcrossQueues = this.queueStates
-            .map((decision) => decision.topItem?.unit.cost ?? 0)
+            .map((decision) =>
+                decision.topItem ? game.getPurchaseValue(playerData.name, decision.topItem.unit) : 0,
+            )
             .reduce((pV, cV) => pV + cV, 0);
 
         this.queueStates.forEach((decision) => {

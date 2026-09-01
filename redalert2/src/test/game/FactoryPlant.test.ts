@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+// Game/FactoryTrait sit in an import cycle (MoveTask <-> harvester tasks);
+// loading HarvesterTrait first gives the order the app's own entry point produces.
+import '@/game/gameobject/trait/HarvesterTrait';
 import { IniFile } from '@/data/IniFile';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { BuildCat, FactoryType, TechnoRules } from '@/game/rules/TechnoRules';
@@ -6,10 +9,17 @@ import { SellTrait } from '@/game/trait/SellTrait';
 import { ProductionTrait } from '@/game/trait/ProductionTrait';
 import { ProductionQueue, QueueStatus, QueueType } from '@/game/player/production/ProductionQueue';
 import { UpdateQueueAction, UpdateType } from '@/game/action/UpdateQueueAction';
+import { Game } from '@/game/Game';
+import { FactoryTrait } from '@/game/gameobject/trait/FactoryTrait';
+import { DockTrait } from '@/game/gameobject/trait/DockTrait';
+import { GameApi } from '@/game/api/GameApi';
 
 // Task yr-industrial-plant: retail YR [NAINDP] FactoryPlant=yes multiplies the
 // owner's purchase prices per category; several plants stack multiplicatively
 // (HouseClass::CalculateCostMultipliers). Build time keeps following Cost.
+// Task yr-factory-plant-retail-rounding: the product is truncated, not rounded
+// half up (TechnoTypeClass::GetCost -> _ftol), the refund basis is fixed when
+// the item is queued, and an unpowered plant keeps discounting.
 
 const NAINDP_INI = `[NAINDP]
 Cost=2500
@@ -55,13 +65,26 @@ describe('SellTrait.computePurchaseValue', () => {
         expect(sellTrait.computePurchaseValue({ type: ObjectType.Building, cost: 800, buildCat: BuildCat.Power }, player)).toBe(800);
         expect(sellTrait.computePurchaseValue(rhino, undefined)).toBe(900);
     });
-    test('AC-2: one plant → round(Cost × 0.75) for vehicles', () => {
+    test('AC-2: one plant → trunc(Cost × 0.75) for vehicles', () => {
         expect(sellTrait.computePurchaseValue(rhino, playerWith(plant()))).toBe(675);
-        // half-up rounding: 1750 × 0.75 = 1312.5 → 1313
-        expect(sellTrait.computePurchaseValue({ type: ObjectType.Vehicle, cost: 1750 }, playerWith(plant()))).toBe(1313);
+        // retail truncates: 1750 × 0.75 = 1312.5 → 1312 (_ftol, control word 0xE7F)
+        expect(sellTrait.computePurchaseValue({ type: ObjectType.Vehicle, cost: 1750 }, playerWith(plant()))).toBe(1312);
     });
     test('AC-3: two plants stack multiplicatively', () => {
         expect(sellTrait.computePurchaseValue(rhino, playerWith(plant(), plant()))).toBe(506); // 506.25
+    });
+    test('round4 AC-1: the product runs in float32 order, then truncates', () => {
+        // Retail stores the running product back into a float32 field per plant
+        // (HouseClass +0x5390..), so two 0.64 plants land just under 0.4096 and
+        // 2500 truncates to 1023, where a double product would give exactly 1024.
+        expect(sellTrait.computePurchaseValue({ type: ObjectType.Vehicle, cost: 2500 }, playerWith(plant(0.64), plant(0.64)))).toBe(1023);
+        expect(Math.floor(2500 * (0.64 * 0.64))).toBe(1024);
+    });
+    test('round4 AC-3: an unpowered or offline plant still discounts', () => {
+        // Retail recomputes the multipliers only in BuildingClass::Unlimbo and
+        // HouseClass::UnRegister — power never enters.
+        const offlinePlant = { ...plant(), poweredOffTrait: { isActive: () => true }, powerTrait: { isLowPower: () => true } };
+        expect(sellTrait.computePurchaseValue(rhino, playerWith(offlinePlant))).toBe(675);
     });
     test('AC-4: categories with bonus 1 are unchanged; defenses follow DefensesCostBonus', () => {
         const player = playerWith(plant());
@@ -71,7 +94,9 @@ describe('SellTrait.computePurchaseValue', () => {
         expect(sellTrait.computePurchaseValue({ type: ObjectType.Building, cost: 1000, buildCat: BuildCat.Combat }, player)).toBe(1000);
         const defensePlant = { rules: { ...plant().rules, defensesCostBonus: 0.5, buildingsCostBonus: 0.9 } };
         expect(sellTrait.computePurchaseValue({ type: ObjectType.Building, cost: 1000, buildCat: BuildCat.Combat }, playerWith(defensePlant))).toBe(500);
-        expect(sellTrait.computePurchaseValue({ type: ObjectType.Building, cost: 1000, buildCat: BuildCat.Tech }, playerWith(defensePlant))).toBe(900);
+        // 0.9 is not exact in float32 (0.899999976...), so retail's truncation
+        // shaves a credit off a round 1000: 899, not 900.
+        expect(sellTrait.computePurchaseValue({ type: ObjectType.Building, cost: 1000, buildCat: BuildCat.Tech }, playerWith(defensePlant))).toBe(899);
     });
 });
 
@@ -120,5 +145,67 @@ describe('ProductionTrait build time (AC-6)', () => {
         expect(discounted.spent).toBe(675);
         expect(discounted.ticks).toBe(full.ticks);
         expect(full.ticks).toBeGreaterThan(54);
+    });
+});
+
+describe('refund basis fixed at queue time (round4 AC-2)', () => {
+    function fakeGame() {
+        const game: any = Object.create(Game.prototype);
+        game.objectFactory = { create: (type: ObjectType, name: string) => ({ type, name, rules: rhino }) };
+        game.changeObjectOwner = () => undefined;
+        game.sellTrait = sellTrait;
+        return game;
+    }
+    test('createUnitForPlayer honours the queued price over the current one', () => {
+        const game = fakeGame();
+        // no override: the price the owner would pay right now
+        expect(game.createUnitForPlayer(rhino, playerWith(plant())).purchaseValue).toBe(675);
+        // queued at 675, plant destroyed before delivery: still 675
+        expect(game.createUnitForPlayer(rhino, playerWith(), 675).purchaseValue).toBe(675);
+        // queued at full price, plant built before delivery: still 900
+        expect(game.createUnitForPlayer(rhino, playerWith(plant()), 900).purchaseValue).toBe(900);
+    });
+    test('the factory hands the queue item price to the spawned unit', () => {
+        const passed: any[] = [];
+        const dock = {
+            getFirstAvailableDockNumber: () => 0,
+            getDockOffset: () => ({ x: 0, y: 0, z: 0 }),
+            dockUnitAt: () => undefined,
+        };
+        const unit: any = {
+            rules: rhino,
+            isAircraft: () => false,
+            isInfantry: () => false,
+            position: { tile: {}, moveToLeptons: () => undefined, moveByLeptons3: () => undefined },
+        };
+        const world: any = {
+            createUnitForPlayer: (rules: any, owner: any, purchaseValue?: number) => {
+                passed.push(purchaseValue);
+                return unit;
+            },
+            spawnObject: () => undefined,
+            traits: { filter: () => [] },
+            events: { dispatch: () => undefined },
+        };
+        const building: any = {
+            owner: { canProduceVeteran: () => false },
+            position: { getMapPosition: () => ({}) },
+            traits: { find: (trait: any) => (trait === DockTrait ? dock : undefined) },
+        };
+        const factory = new FactoryTrait(FactoryType.AircraftType);
+        const queue = new ProductionQueue(QueueType.Aircrafts, 10, 10);
+        queue.push(rhino, 1, 675);
+        expect(factory.produceAircraftAt(building, queue.getFirst(), world)).toBe(true);
+        expect(passed).toEqual([675]);
+    });
+});
+
+describe('the AI budget sees the discounted price', () => {
+    test('GameApi.getPurchaseValue applies the owner plants', () => {
+        const player = playerWith(plant());
+        const api: any = Object.create(GameApi.prototype);
+        api.game = { getPlayerByName: (name: string) => (name === 'yuri' ? player : undefined), sellTrait };
+        expect(api.getPurchaseValue('yuri', rhino)).toBe(675);
+        expect(() => api.getPurchaseValue('nobody', rhino)).toThrow();
     });
 });

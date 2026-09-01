@@ -66,11 +66,12 @@ export class PlaceBuildingAction extends Action {
         const buildingRules = this.buildingRules;
         if (player.production) {
             const queue = player.production.getQueueForObject(buildingRules);
-            if (queue.status === QueueStatus.Ready && queue.getFirst().rules === buildingRules) {
+            const queueItem = queue.getFirst();
+            if (queue.status === QueueStatus.Ready && queueItem?.rules === buildingRules) {
                 const worker = this.game.getConstructionWorker(player);
                 if (player.production.isAvailableForProduction(buildingRules as any) &&
                     worker.canPlaceAt(buildingRules.name, tile, { normalizedTile: true })) {
-                    const placed = worker.placeAt(buildingRules.name, tile, true);
+                    const placed = worker.placeAt(buildingRules.name, tile, true, queueItem.creditsEach);
                     player.addUnitsBuilt(buildingRules as any, 1);
                     queue.shift(buildingRules as any, 1);
                     const factory = player.production.getPrimaryFactory(FactoryType.BuildingType);

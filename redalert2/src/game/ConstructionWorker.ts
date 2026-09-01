@@ -246,7 +246,8 @@ export class ConstructionWorker {
         }
         return true;
     }
-    placeAt(buildingName: string, targetTile: Tile, isNormalized: boolean = false): Building[] {
+    /** `purchaseValue` — see Game.createUnitForPlayer: the price the queue charged. */
+    placeAt(buildingName: string, targetTile: Tile, isNormalized: boolean = false, purchaseValue?: number): Building[] {
         const placedBuildings: Building[] = [];
         const buildingRules = this.rules.getBuilding(buildingName);
         const placementTile = isNormalized
@@ -264,11 +265,11 @@ export class ConstructionWorker {
                 }
             });
             for (const [tile, rules] of wallPlacements) {
-                placedBuildings.push(this.executePlacement(tile, rules));
+                placedBuildings.push(this.executePlacement(tile, rules, purchaseValue));
             }
         }
         else {
-            const building = this.executePlacement(placementTile, buildingRules);
+            const building = this.executePlacement(placementTile, buildingRules, purchaseValue);
             placedBuildings.push(building);
             const occupiedTiles = this.map.tileOccupation.calculateTilesForGameObject(placementTile, building);
             for (const tile of occupiedTiles) {
@@ -306,10 +307,10 @@ export class ConstructionWorker {
         })).setCancellable(false));
         building.unitOrderTrait[NotifyTick.onTick](building, this.game);
     }
-    private executePlacement(tile: Tile, buildingRules: any): Building {
+    private executePlacement(tile: Tile, buildingRules: any, purchaseValue?: number): Building {
         const building = this.game.createObject(ObjectType.Building, buildingRules.name);
         this.game.changeObjectOwner(building, this.player);
-        building.purchaseValue = this.game.sellTrait.computePurchaseValue(buildingRules, this.player);
+        building.purchaseValue = purchaseValue ?? this.game.sellTrait.computePurchaseValue(buildingRules, this.player);
         this.game.spawnObject(building, tile);
         return building;
     }

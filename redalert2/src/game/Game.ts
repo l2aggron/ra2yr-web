@@ -525,13 +525,21 @@ export class Game {
     createObject(type: ObjectType, name: string) {
         return this.objectFactory.create(type, name, this.rules, this.art);
     }
-    createUnitForPlayer(unitRules: any, player: any) {
+    /**
+     * `purchaseValue` overrides the price the refund is computed from. Production
+     * passes the queue item's `creditsEach`, because retail fixes Object->Value
+     * when the item is queued (FactoryClass::DemandProduction @0x4C9C70), not
+     * when it leaves the factory; a plant gained or lost meanwhile does not move
+     * it. Free units (crates, paradrops, spawns) have no queue price and fall
+     * back to the current one.
+     */
+    createUnitForPlayer(unitRules: any, player: any, purchaseValue?: number) {
         if (![ObjectType.Aircraft, ObjectType.Vehicle, ObjectType.Infantry].includes(unitRules.type)) {
             throw new Error(`Attempted to create an invalid unit type "${unitRules.type}"`);
         }
         const unit = this.createObject(unitRules.type, unitRules.name);
         this.changeObjectOwner(unit, player);
-        unit.purchaseValue = this.sellTrait.computePurchaseValue(unit.rules, player);
+        unit.purchaseValue = purchaseValue ?? this.sellTrait.computePurchaseValue(unit.rules, player);
         return unit;
     }
     createProjectile(projectileName: string, fromObject: any, weapon: any, target: any, isShrapnel: boolean) {

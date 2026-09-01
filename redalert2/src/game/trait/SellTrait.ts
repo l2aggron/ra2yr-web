@@ -54,14 +54,25 @@ export class SellTrait {
     /**
      * Price the player pays for `rules` right now: Cost times the product of the
      * owner's FactoryPlant bonuses for the rules' category (retail
-     * HouseClass::CalculateCostMultipliers), rounded half up. Sim-side callers
+     * HouseClass::CalculateCostMultipliers), truncated. Sim-side callers
      * (queue charge, purchaseValue at spawn) and the sidebar must all go
      * through here so the shown price is the charged price.
+     *
+     * Retail TechnoTypeClass::GetCost(house) @0x711F00 ends in Math::RoundToInt
+     * @0x7C5F00, the CRT _ftol running with control word 0xE7F (round toward
+     * zero), so 1750 x 0.75 = 1312.5 costs 1312, not 1313.
      */
     computePurchaseValue(rules: any, player: any): number {
         const multiplier = this.computeCostMultiplier(rules, player);
-        return multiplier === 1 ? rules.cost : Math.floor(rules.cost * multiplier + 0.5);
+        return multiplier === 1 ? rules.cost : Math.floor(rules.cost * multiplier);
     }
+    /**
+     * The plant product, in the retail evaluation order: HouseClass +0x5390..
+     * holds one float32 per category, so every plant rounds the running product
+     * back to single precision. Neither the plant's power state nor its buildup
+     * enters: retail recomputes the five multipliers only in BuildingClass::Unlimbo
+     * and HouseClass::UnRegister.
+     */
     computeCostMultiplier(rules: any, player: any): number {
         if (!player?.getOwnedObjectsByType) {
             return 1;
@@ -70,7 +81,9 @@ export class SellTrait {
         let multiplier = 1;
         for (const building of player.getOwnedObjectsByType(ObjectType.Building)) {
             if (building.rules.factoryPlant) {
-                multiplier *= building.rules[bonusKey];
+                // fround twice: the bonus itself lives in a float32 type field
+                // (BuildingType +0x16D0..) and the product in a float32 house field.
+                multiplier = Math.fround(multiplier * Math.fround(building.rules[bonusKey]));
             }
         }
         return multiplier;
