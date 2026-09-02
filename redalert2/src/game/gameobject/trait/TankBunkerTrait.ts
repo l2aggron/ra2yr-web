@@ -33,6 +33,11 @@ export class TankBunkerTrait {
     store(unit: any, game: any): void {
         this.unit = unit;
         const building = this.building;
+        // The occupant stays rendered (limboData.keepRendered); park it on the
+        // footprint centre so it is drawn inside the bunker, not on the tile it
+        // walked in from.
+        unit.position.tile = building.tile;
+        unit.position.setTileOffset(building.getFoundationCenterOffset());
         if (!building.armedTrait) {
             building.armedTrait = new ArmedTrait(building, game.rules);
             building.addTrait(building.armedTrait);
@@ -71,6 +76,8 @@ export class TankBunkerTrait {
         const exitTile = finder.getNextTile();
         if (exitTile) {
             game.unlimboObject(unit, exitTile);
+            // Undo the footprint-centre offset store() applied.
+            unit.position.subCell = 0;
             unit.unitOrderTrait.addTask(new ScatterTask(game));
         }
         else {

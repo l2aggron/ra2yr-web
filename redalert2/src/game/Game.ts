@@ -605,9 +605,15 @@ export class Game {
         }
         this.doUnspawnObject(obj);
     }
+    /**
+     * `limboData.keepRendered` takes the object out of every simulation
+     * registry but leaves it in the world, so its renderable survives — the
+     * dug-in tank of a Tank Bunker stays drawn where retail draws it. Every
+     * other limbo (transport, garrison, hospital) drops it from the world.
+     */
     limboObject(obj: any, limboData: any) {
         obj.limboData = limboData;
-        this.doUnspawnObject(obj);
+        this.doUnspawnObject(obj, !!limboData.keepRendered);
     }
     unlimboObject(obj: any, tile: any, skipSelection: boolean = false) {
         const limboData = obj.limboData;
@@ -615,7 +621,7 @@ export class Game {
             throw new Error(`Object ${obj.name}#${obj.id} has no limboData attached`);
         }
         obj.limboData = undefined;
-        this.doSpawnObject(obj, tile);
+        this.doSpawnObject(obj, tile, !!limboData.keepRendered);
         const selection = this.getUnitSelection();
         if (limboData.selected && !skipSelection) {
             selection.addToSelection(obj);
@@ -624,7 +630,7 @@ export class Game {
             selection.addUnitsToGroup(limboData.controlGroup, [obj], false);
         }
     }
-    private doSpawnObject(obj: any, tile: any) {
+    private doSpawnObject(obj: any, tile: any, alreadyInWorld: boolean = false) {
         obj.position.tile = tile;
         if (obj.isBuilding()) {
             const center = obj.art.foundationCenter;
@@ -632,7 +638,9 @@ export class Game {
             const centerY = tile.ry + center.y;
             obj.centerTile = this.map.tiles.getByMapCoords(centerX, centerY) ?? this.map.tiles.getPlaceholderTile(centerX, centerY);
         }
-        this.world.spawnObject(obj);
+        if (!alreadyInWorld) {
+            this.world.spawnObject(obj);
+        }
         if (obj.cachedTraits.tick.length || obj.isProjectile() || obj.isDebris() || obj.isTechno()) {
             this.updatableObjects.add(obj);
         }
@@ -651,7 +659,7 @@ export class Game {
         });
         this.events.dispatch(new ObjectSpawnEvent(obj));
     }
-    private doUnspawnObject(obj: any) {
+    private doUnspawnObject(obj: any, keepInWorld: boolean = false) {
         const tile = obj.tile;
         if (!obj.isProjectile() && !obj.isDebris()) {
             this.map.tileOccupation.unoccupyTileRange(tile, obj);
@@ -663,7 +671,9 @@ export class Game {
             this.unitSelection.cleanupUnit(obj);
             this.map.technosByTile.remove(obj);
         }
-        this.world.removeObject(obj);
+        if (!keepInWorld) {
+            this.world.removeObject(obj);
+        }
         this.updatableObjects.delete(obj);
         obj.onUnspawn(this);
         this.traits.filter(NotifyUnspawn).forEach((trait: NotifyUnspawn) => {
@@ -722,6 +732,10 @@ export class Game {
                 throw new Error(`Object with ID "${obj.id}" should be in limbo but has no limboData`);
             }
             obj.owner.removeOwnedObject(obj);
+            if (obj.limboData.keepRendered) {
+                // Kept in the world by limboObject, so nothing else will drop it.
+                this.world.removeObject(obj);
+            }
         }
         obj.dispose();
     }

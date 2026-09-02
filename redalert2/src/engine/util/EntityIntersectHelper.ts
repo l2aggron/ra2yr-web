@@ -26,6 +26,7 @@ interface GameObject {
     isBuilding(): boolean;
     isDestroyed: boolean;
     isCrashing: boolean;
+    isSpawned: boolean;
     id?: string | number;
 }
 interface Renderable {
@@ -166,7 +167,9 @@ export class EntityIntersectHelper {
             if (!renderable) {
                 throw new Error(`Entity not found (id = "${object3d.userData.id}")`);
             }
-            if (!renderable.gameObject.isDestroyed && !renderable.gameObject.isCrashing) {
+            // isSpawned: a Tank Bunker occupant keeps its renderable while
+            // limboed — drawn, but not there to hover, click or box-select.
+            if (renderable.gameObject.isSpawned && !renderable.gameObject.isDestroyed && !renderable.gameObject.isCrashing) {
                 const intersectTarget = renderable.getIntersectTarget?.();
                 if (intersectTarget) {
                     if (Array.isArray(intersectTarget)) {
@@ -204,7 +207,9 @@ export class EntityIntersectHelper {
                 if (!renderable) {
                     throw new Error(`Entity not found (id = "${currentObject.userData.id}")`);
                 }
-                if (!renderable.gameObject.isDestroyed && !renderable.gameObject.isCrashing) {
+                // isSpawned: a Tank Bunker occupant keeps its renderable while
+                // limboed — drawn, but not there to hover, click or box-select.
+                if (renderable.gameObject.isSpawned && !renderable.gameObject.isDestroyed && !renderable.gameObject.isCrashing) {
                     const intersectTarget = renderable.getIntersectTarget?.();
                     if (intersectTarget) {
                         if (Array.isArray(intersectTarget)) {

@@ -62,6 +62,7 @@ describe('EntityIntersectHelper', () => {
         const renderables = new Map([
             ['nested', {
                     gameObject: {
+                        isSpawned: true,
                         isDestroyed: false,
                         isCrashing: false,
                     },
@@ -69,6 +70,7 @@ describe('EntityIntersectHelper', () => {
                 }],
             ['destroyed', {
                     gameObject: {
+                        isSpawned: true,
                         isDestroyed: true,
                         isCrashing: false,
                     },

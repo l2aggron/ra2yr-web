@@ -106,10 +106,12 @@ export class GameApi {
             .map((obj: any) => obj.id);
     }
     getAllUnits(filter: (rules: any) => boolean = () => true): any[] {
+        // isSpawned: a bunkered tank stays in the world so its renderable
+        // survives (Game.limboObject keepRendered) but is off the board.
         return this.game
             .getWorld()
             .getAllObjects()
-            .filter((obj: any) => obj.isTechno() && filter(obj.rules))
+            .filter((obj: any) => obj.isTechno() && obj.isSpawned && filter(obj.rules))
             .map((obj: any) => obj.id);
     }
     getNeutralUnits(filter: (rules: any) => boolean = () => true): any[] {
@@ -160,6 +162,7 @@ export class GameApi {
             .getWorld()
             .getAllObjects()
             .filter((obj: any) => obj.isTechno() &&
+            obj.isSpawned &&
             !obj.isDestroyed &&
             filter(obj.rules) &&
             visibilityFilter(obj))

@@ -15,6 +15,7 @@ import { MissingImageError } from "@/engine/ImageFinder";
 import * as DebugUtils from "@/engine/gfx/DebugUtils";
 import * as MapSpriteTranslation from "@/engine/renderable/MapSpriteTranslation";
 import * as BuildingAnimArtProps from "@/engine/renderable/entity/building/BuildingAnimArtProps";
+import { BunkerAnimPhase, BUNKER_CLOSE_INDICES, bunkerSpecialVisibility, nextBunkerPhase } from "@/engine/renderable/entity/building/bunkerAnimState";
 import * as typeGuard from "@/util/typeGuard";
 import * as HighlightAnimRunner from "@/engine/renderable/entity/HighlightAnimRunner";
 import * as TechnoRules from "@/game/rules/TechnoRules";
@@ -189,6 +190,7 @@ export class Building {
     lastTurretRotating: any;
     lastPowered: any;
     lastOccupiedState: any;
+    bunkerAnimPhase = BunkerAnimPhase.Closed;
     lastHealth: any;
     lastWallType: any;
     lastOverpowered: any;
@@ -422,6 +424,12 @@ export class Building {
                 this.setAnimation(this.initialAnimType, i),
                 this.plugins.forEach((e) => e.update(i)),
                 this.pipOverlay?.update(i);
+            // Tank bunker: occupancy alone drives the SPECIAL pairs. Retail
+            // changes no main-building frame for it, so this stays off the
+            // garrison occupied-frame path below.
+            this.objectRules.bunker &&
+                !this.gameObject.isDestroyed &&
+                this.updateBunkerAnimation(i);
             var t = this.gameObject.c4ChargeTrait?.hasCharge();
             !this.gameObject.isDestroyed &&
                 this.lastHasC4Charge !== t &&
@@ -982,6 +990,7 @@ export class Building {
             (e.translucent || 0 < e.translucency) &&
                 l.setForceTransparent(true),
             l.create3DObject(),
+            this.applyAnimDepth(l, e),
             this.animations.set(l, new f.Animation(n, this.gameSpeed)),
             l);
     }
@@ -1088,6 +1097,49 @@ export class Building {
                             ((this.rangeCircle = this.createRangeCircle(t)),
                                 this.rangeCircleWrapper.add(this.rangeCircle))));
     }
+    /**
+     * Per-prop <Prop>ZAdjust / <Prop>YSort. Both are retail sort offsets in
+     * leptons, positive meaning towards the camera: [NATBNK] draws its front
+     * half at YSort 750 and its back half at ZAdjust -10, so a unit standing on
+     * the footprint centre ends up between them.
+     */
+    applyAnimDepth(renderable, animData) {
+        const depth = (animData.ySort ?? 0) + (animData.zAdjust ?? 0);
+        if (!depth) {
+            return;
+        }
+        const object3D = renderable.get3DObject();
+        M.MathUtils.translateTowardsCamera(object3D, this.camera, depth);
+        object3D.updateMatrix();
+    }
+    /**
+     * Tank bunker occupancy → which of the four SPECIAL slots are shown. The
+     * open pair holds its LoopCount=-1 tail while manned; the closing pair runs
+     * once on release and is then hidden.
+     */
+    updateBunkerAnimation(time) {
+        const specials = this.animObjects.get(A.AnimationType.SPECIAL);
+        if (!specials?.length) {
+            return;
+        }
+        const closeObj = specials[BUNKER_CLOSE_INDICES[0]];
+        const closeFinished = !!closeObj &&
+            this.animations.get(closeObj).getState() === f.AnimationState.STOPPED;
+        const phase = nextBunkerPhase(this.bunkerAnimPhase, !!this.gameObject.tankBunkerTrait?.isOccupied(), closeFinished);
+        if (phase === this.bunkerAnimPhase) {
+            return;
+        }
+        this.bunkerAnimPhase = phase;
+        bunkerSpecialVisibility(phase).forEach((visible, index) => {
+            if (index >= specials.length) {
+                return;
+            }
+            this.setAnimationVisibility(A.AnimationType.SPECIAL, visible, index);
+            if (visible) {
+                this.animations.get(specials[index]).start(time);
+            }
+        });
+    }
     setAnimationVisibility(e, i, t = -1) {
         let r = this.animObjects.get(e);
         if (void 0 === r)
@@ -1157,7 +1209,11 @@ export class Building {
         switch ((this.hasAnimation(e) || (e = A.AnimationType.IDLE),
             (this.currentAnimType = e),
             this.setAnimationVisibility(A.AnimationType.IDLE, false),
-            this.setAnimationVisibility(A.AnimationType.SPECIAL, false),
+            // A bunker's SPECIAL pairs are owned by updateBunkerAnimation:
+            // SPECIAL_SHOOT falls through to IDLE here every time the dug-in
+            // tank fires, which would otherwise slam the open bunker shut.
+            this.objectRules.bunker ||
+                this.setAnimationVisibility(A.AnimationType.SPECIAL, false),
             this.setAnimationVisibility(A.AnimationType.PRODUCTION, false),
             this.setAnimationVisibility(A.AnimationType.SUPER, false),
             this.setAnimationVisibility(A.AnimationType.BUILDUP, false),

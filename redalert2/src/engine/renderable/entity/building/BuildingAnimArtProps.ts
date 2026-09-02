@@ -78,6 +78,12 @@ export class BuildingAnimArtProps {
                         x: config.getNumber(propName + "X"),
                         y: config.getNumber(propName + "Y")
                     };
+                    // Per-prop depth: retail [NATBNK] sandwiches the dug-in tank
+                    // between SpecialAnim (ZAdjust 10, YSort 750 — in front) and
+                    // SpecialAnimTwo (ZAdjust -10 — behind). Both are sort
+                    // offsets towards the camera, in leptons.
+                    animData.zAdjust = config.getNumber(propName + "ZAdjust");
+                    animData.ySort = config.getNumber(propName + "YSort");
                     let image = art.getString("Image");
                     image = image || animName;
                     animData.image = image;

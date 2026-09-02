@@ -1,0 +1,305 @@
+import { describe, expect, test } from 'bun:test';
+// Weapon sits in the task-module import cycle; HarvesterTrait first gives the app's load order.
+import '@/game/gameobject/trait/HarvesterTrait';
+import { Game } from '@/game/Game';
+import { World } from '@/game/World';
+import { IniFile } from '@/data/IniFile';
+import { Coords } from '@/game/Coords';
+import { ObjectPosition } from '@/game/gameobject/ObjectPosition';
+import { EnterBunkerTask } from '@/game/gameobject/task/EnterBunkerTask';
+import { TankBunkerTrait } from '@/game/gameobject/trait/TankBunkerTrait';
+import { BuildingAnimArtProps } from '@/engine/renderable/entity/building/BuildingAnimArtProps';
+import { ObjectArt } from '@/game/art/ObjectArt';
+import { ObjectType } from '@/engine/type/ObjectType';
+import { EntityIntersectHelper } from '@/engine/util/EntityIntersectHelper';
+import * as THREE from 'three';
+import { AnimationType } from '@/engine/renderable/entity/building/AnimationType';
+import {
+    BunkerAnimPhase,
+    bunkerSpecialVisibility,
+    nextBunkerPhase,
+} from '@/engine/renderable/entity/building/bunkerAnimState';
+
+// Task yr-tank-bunker-visuals: the dug-in tank stays drawn and the bunker opens.
+
+function fakeTile(rx: number, ry: number) {
+    return { rx, ry, z: 0, rampType: 0 };
+}
+
+/** Enough of the map/selection wiring for Game's (un)spawn and limbo paths. */
+function scenario() {
+    const tiles = {
+        getByMapCoords: (rx: number, ry: number) => fakeTile(rx, ry),
+        getPlaceholderTile: (rx: number, ry: number) => fakeTile(rx, ry),
+    };
+    const calls: string[] = [];
+    const map: any = {
+        tiles,
+        mapBounds: { isWithinBounds: () => true },
+        terrain: { getPassableSpeed: () => 1, findObstacles: () => [] },
+        tileOccupation: {
+            getBridgeOnTile: () => undefined,
+            occupyTileRange: () => calls.push('occupy'),
+            unoccupyTileRange: () => calls.push('unoccupy'),
+        },
+        tileOcclusion: { addOccluder: () => {}, removeOccluder: () => {} },
+        technosByTile: {
+            add: () => calls.push('technosByTile.add'),
+            remove: () => calls.push('technosByTile.remove'),
+        },
+    };
+    const unitSelection: any = {
+        cleanupUnit: () => calls.push('cleanupUnit'),
+        getOrCreateSelectionModel: () => ({ getControlGroupNumber: () => undefined }),
+        addToSelection: () => {},
+        addUnitsToGroup: () => {},
+    };
+    const world = new World();
+    const game = new Game(
+        world, map, { general: {} }, {}, undefined, 'test', 0,
+        { gameSpeed: 3 }, undefined, [], unitSelection, undefined, 1, undefined, undefined,
+    );
+
+    const owner = {
+        isNeutral: false,
+        removeOwnedObject: () => calls.push('removeOwnedObject'),
+        addUnitsLost: () => {},
+    };
+    const unit: any = {
+        id: 1, name: 'REAPER', owner,
+        isDestroyed: false, isSpawned: false,
+        limboData: undefined,
+        rules: { primary: undefined, secondary: undefined, speedType: 0 },
+        art: { canHideThings: false },
+        cachedTraits: { tick: [] },
+        traits: { filter: () => [] },
+        position: new ObjectPosition(tiles as any, map.tileOccupation),
+        isTechno: () => true, isBuilding: () => false,
+        isProjectile: () => false, isDebris: () => false,
+        onSpawn(this: any) { this.isSpawned = true; },
+        onUnspawn(this: any) { this.isSpawned = false; },
+        onDestroy: () => {},
+        dispose: () => {},
+        unitOrderTrait: { addTask: () => calls.push('addTask') },
+        get tile() { return this.position.tile; },
+    };
+    unit.position.tile = fakeTile(9, 9);
+    game.spawnObject(unit, fakeTile(9, 9));
+
+    const building: any = {
+        id: 2, name: 'NATBNK', owner,
+        isDestroyed: false, isSpawned: true,
+        rules: { bunker: true },
+        art: { foundation: { width: 2, height: 2 }, canHideThings: false },
+        tile: fakeTile(4, 4),
+        traits: [] as any[],
+        addTrait(trait: any) { this.traits.push(trait); },
+        getFoundation() { return this.art.foundation; },
+        getFoundationCenterOffset() {
+            return {
+                x: (this.art.foundation.width / 2) * Coords.LEPTONS_PER_TILE,
+                y: (this.art.foundation.height / 2) * Coords.LEPTONS_PER_TILE,
+            };
+        },
+    };
+    building.tankBunkerTrait = new TankBunkerTrait(building);
+
+    return { game, world, unit, building, calls };
+}
+
+describe('AC-1: the dug-in tank keeps a live renderable', () => {
+    test('entering a bunker limbos the tank without dropping it out of the world', () => {
+        const { game, world, unit, building, calls } = scenario();
+        const task: any = new EnterBunkerTask(game, building);
+
+        task.onEnter(unit);
+
+        expect(building.tankBunkerTrait.isOccupied()).toBe(true);
+        // The renderable follows world membership (RenderableManager subscribes to
+        // World.onObjectSpawned/onObjectRemoved), so staying in the world IS the
+        // occupant keeping a renderable.
+        expect(world.hasObjectId(unit.id)).toBe(true);
+        expect(unit.limboData.keepRendered).toBe(true);
+        // ...while every simulation registry has let it go.
+        expect(unit.isSpawned).toBe(false);
+        expect(calls).toContain('unoccupy');
+        expect(calls).toContain('technosByTile.remove');
+        expect(calls).toContain('cleanupUnit');
+    });
+
+    test('the occupant is parked on the bunker footprint centre', () => {
+        const { game, unit, building } = scenario();
+        const task: any = new EnterBunkerTask(game, building);
+
+        task.onEnter(unit);
+
+        const position = unit.position.getMapPosition();
+        expect(position.x).toBe(4 * Coords.LEPTONS_PER_TILE + Coords.LEPTONS_PER_TILE);
+        expect(position.y).toBe(4 * Coords.LEPTONS_PER_TILE + Coords.LEPTONS_PER_TILE);
+    });
+
+    test('release puts the tank back on the map exactly once, off the footprint centre', () => {
+        const { game, world, unit, building, calls } = scenario();
+        const task: any = new EnterBunkerTask(game, building);
+        task.onEnter(unit);
+
+        // World.spawnObject throws on a duplicate id, so this also proves the
+        // occupant was never double-added.
+        building.tankBunkerTrait.release(game);
+
+        expect(building.tankBunkerTrait.isOccupied()).toBe(false);
+        expect(world.hasObjectId(unit.id)).toBe(true);
+        expect(unit.isSpawned).toBe(true);
+        expect(unit.limboData).toBeUndefined();
+        expect(calls).toContain('addTask');
+        const offset = unit.position.getTileOffset();
+        expect(offset.x).toBe(Coords.LEPTONS_PER_TILE / 2);
+        expect(offset.y).toBe(Coords.LEPTONS_PER_TILE / 2);
+    });
+
+    test('a plain limbo (transport, garrison) still drops the object from the world', () => {
+        const { game, world, unit } = scenario();
+
+        game.limboObject(unit, { selected: false });
+
+        expect(world.hasObjectId(unit.id)).toBe(false);
+    });
+
+    test('destroying the occupant inside the bunker removes it from the world', () => {
+        const { game, world, unit, building } = scenario();
+        const task: any = new EnterBunkerTask(game, building);
+        task.onEnter(unit);
+
+        game.destroyObject(unit, undefined, true);
+
+        expect(world.hasObjectId(unit.id)).toBe(false);
+    });
+});
+
+describe('AC-2: the bunker SPECIAL animation state machine', () => {
+    test('occupancy opens slots 0/1, release plays slots 2/3, then back to idle', () => {
+        let phase = BunkerAnimPhase.Closed;
+        expect(bunkerSpecialVisibility(phase)).toEqual([false, false, false, false]);
+
+        phase = nextBunkerPhase(phase, true, false);
+        expect(phase).toBe(BunkerAnimPhase.Open);
+        expect(bunkerSpecialVisibility(phase)).toEqual([true, true, false, false]);
+
+        // Still occupied: the open pair holds its LoopCount=-1 tail, no restart.
+        expect(nextBunkerPhase(phase, true, false)).toBe(BunkerAnimPhase.Open);
+
+        phase = nextBunkerPhase(phase, false, false);
+        expect(phase).toBe(BunkerAnimPhase.Closing);
+        expect(bunkerSpecialVisibility(phase)).toEqual([false, false, true, true]);
+
+        // The closing pair runs once; only when it stops does the bunker go idle.
+        expect(nextBunkerPhase(phase, false, false)).toBe(BunkerAnimPhase.Closing);
+        phase = nextBunkerPhase(phase, false, true);
+        expect(phase).toBe(BunkerAnimPhase.Closed);
+        expect(bunkerSpecialVisibility(phase)).toEqual([false, false, false, false]);
+    });
+
+    test('an empty bunker that was never manned never plays the closing pair', () => {
+        expect(nextBunkerPhase(BunkerAnimPhase.Closed, false, false)).toBe(BunkerAnimPhase.Closed);
+        expect(nextBunkerPhase(BunkerAnimPhase.Closed, false, true)).toBe(BunkerAnimPhase.Closed);
+    });
+
+    test('re-entering while the bunker is still closing re-opens it', () => {
+        expect(nextBunkerPhase(BunkerAnimPhase.Closing, true, false)).toBe(BunkerAnimPhase.Open);
+    });
+});
+
+describe('AC-3: per-prop ZAdjust / YSort', () => {
+    // Retail artmd.ini [NATBNK], verbatim keys.
+    const ini = new IniFile(
+        '[NATBNK]\n' +
+        'SpecialAnim=NATBNK_A\n' +
+        'SpecialAnimZAdjust=10\n' +
+        'SpecialAnimYSort=750\n' +
+        'SpecialAnimTwo=NATBNK_B\n' +
+        'SpecialAnimTwoZAdjust=-10\n' +
+        'SpecialAnimThree=NATBNK_A2\n' +
+        'SpecialAnimThreeZAdjust=-500\n' +
+        'SpecialAnimThreeYSort=750\n' +
+        'SpecialAnimFour=NATBNK_B2\n' +
+        'SpecialAnimFourZAdjust=0\n' +
+        '[IDLE]\nIdleAnim=NATBNK_IDLE\n',
+    );
+    const objectManager = {
+        hasObject: () => true,
+        getObject: (name: string) => ({ art: new IniFile(`[${name}]\n`).getSection(name) }),
+    };
+
+    test('the four SPECIAL slots carry their own depth data', () => {
+        const props = new BuildingAnimArtProps();
+        props.read(ini.getSection('NATBNK') as any, objectManager);
+        const specials = props.getByType(AnimationType.SPECIAL);
+
+        expect(specials.map((anim: any) => anim.name)).toEqual([
+            'NATBNK_A', 'NATBNK_B', 'NATBNK_A2', 'NATBNK_B2',
+        ]);
+        expect(specials.map((anim: any) => anim.zAdjust)).toEqual([10, -10, -500, 0]);
+        expect(specials.map((anim: any) => anim.ySort)).toEqual([750, 0, 750, 0]);
+    });
+
+    test('a prop without the keys defaults to no depth adjustment', () => {
+        const props = new BuildingAnimArtProps();
+        props.read(new IniFile('[GAWEAP]\nIdleAnim=GAWEAP_A\n').getSection('GAWEAP') as any, objectManager);
+        const [idle]: any = props.getByType(AnimationType.IDLE);
+
+        expect(idle.zAdjust).toBe(0);
+        expect(idle.ySort).toBe(0);
+    });
+});
+
+describe('AC-4: the bunker declares no muzzle flash of its own', () => {
+    test('[NATBNK] art yields muzzleFlash undefined, so the JustFired branch is skipped', () => {
+        // Building.update() guards the muzzle-flash branch on
+        // `this.objectArt.muzzleFlash`, and createMuzzleFlashAnim on
+        // `?.length` — an art section without MuzzleFlashN reaches neither.
+        const art = new IniFile('[NATBNK]\nFoundation=2x2\nHeight=3\n').getSection('NATBNK');
+        expect(new ObjectArt(ObjectType.Building, {} as any, art as any).muzzleFlash).toBeUndefined();
+    });
+});
+
+describe('AC-1: the occupant is drawn but not pickable', () => {
+    test('the intersect collector skips a renderable whose game object is limboed', () => {
+        const onMap = new THREE.Group();
+        onMap.userData.id = 'onMap';
+        const onMapLeaf = new THREE.Group();
+        onMapLeaf.name = 'on-map';
+        onMap.add(onMapLeaf);
+        const bunkered = new THREE.Group();
+        bunkered.userData.id = 'bunkered';
+        const bunkeredLeaf = new THREE.Group();
+        bunkeredLeaf.name = 'bunkered';
+        bunkered.add(bunkeredLeaf);
+        const root = new THREE.Group();
+        root.add(onMap, bunkered);
+        const renderables = new Map<string, any>([
+            ['onMap', {
+                gameObject: { isSpawned: true, isDestroyed: false, isCrashing: false },
+                getIntersectTarget: () => onMapLeaf,
+            }],
+            ['bunkered', {
+                gameObject: { isSpawned: false, isDestroyed: false, isCrashing: false },
+                getIntersectTarget: () => bunkeredLeaf,
+            }],
+        ]);
+        const helper: any = new EntityIntersectHelper(
+            { getObjectsOnTile: () => [] } as any,
+            {
+                getRenderableContainer: () => ({ get3DObject: () => root }),
+                getRenderableById: (id: string) => renderables.get(id),
+                getRenderableByGameObject: () => undefined,
+            } as any,
+            { getTileAtScreenPoint: () => undefined } as any,
+            { intersect: () => [] } as any,
+            { viewport: { x: 0, y: 0, width: 800, height: 600 } } as any,
+            { intersectsScreenBox: () => true } as any,
+        );
+
+        expect(helper.collectIntersectTargetsLegacy(root).map((o: any) => o.name)).toEqual(['on-map']);
+        expect(helper.collectIntersectTargetsOptimized(root).map((o: any) => o.name)).toEqual(['on-map']);
+    });
+});

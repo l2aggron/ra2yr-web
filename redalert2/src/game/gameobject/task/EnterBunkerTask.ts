@@ -8,6 +8,8 @@ export class EnterBunkerTask extends EnterBuildingTask {
     }
     onEnter(e: any): void {
         this.game.limboObject(e, {
+            // Retail keeps the dug-in tank drawn between the bunker's halves.
+            keepRendered: true,
             selected: false,
             controlGroup: this.game
                 .getUnitSelection()
