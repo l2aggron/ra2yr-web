@@ -56,7 +56,7 @@ function scene(factoryRules: any = {}, factoryType: FactoryType = FactoryType.Un
         factoryTrait: { type: factoryType },
         rules: {
             invisibleInGame: false, leaveRubble: false, gate: false,
-            unitRepair: false, bunker: false, weaponsFactory: true,
+            unitRepair: false, bunker: false, weaponsFactory: true, bib: true,
             numberImpassableRows: 1,
             ...factoryRules,
         },
@@ -179,5 +179,48 @@ describe('infantry keeps the pre-scoping rule (AC-3)', () => {
         outside.onTick(mover(tileAt(ORIGIN.rx + 5, ORIGIN.ry + 1), true));
         expect(outside.options.ignoredBlockers).toBeUndefined();
         expect(outside.targetTile).toBe(rallyNode.tile);
+    });
+});
+
+describe('the exit runs down the door lane, not over the roof (AC-4)', () => {
+    test('while the link is held, foundation cells off the exit row are out of the reach of the planner', () => {
+        const { game, factory, tileAt } = scene();
+        const unit = mover(tileAt(ORIGIN.rx + 2, ORIGIN.ry + 1));
+        const task: any = new ExitFactoryTask(game, factory, tileAt(ORIGIN.rx + 4, ORIGIN.ry + 1),
+            { tile: tileAt(ORIGIN.rx + 9, ORIGIN.ry + 1), onBridge: undefined });
+        task.onStart(unit);
+        const offLimits = task.getOffLimitsCheck(unit);
+        expect(offLimits).toBeDefined();
+        // the exit row itself stays open, end to end
+        for (let dx = 0; dx < FOUNDATION.width; dx++) {
+            expect(offLimits({ tile: tileAt(ORIGIN.rx + dx, ORIGIN.ry + 1) })).toBe(false);
+        }
+        // the rows above and below it are not routes
+        expect(offLimits({ tile: tileAt(ORIGIN.rx + 2, ORIGIN.ry) })).toBe(true);
+        expect(offLimits({ tile: tileAt(ORIGIN.rx + 2, ORIGIN.ry + 2) })).toBe(true);
+        // and nothing outside the footprint is touched
+        expect(offLimits({ tile: tileAt(ORIGIN.rx + 9, ORIGIN.ry + 7) })).toBe(false);
+        expect(offLimits({ tile: tileAt(ORIGIN.rx - 1, ORIGIN.ry) })).toBe(false);
+    });
+
+    test('the veto lifts the moment the unit is off the footprint', () => {
+        const { game, factory, tileAt } = scene();
+        const unit = mover(tileAt(ORIGIN.rx + 2, ORIGIN.ry + 1));
+        const task: any = new ExitFactoryTask(game, factory, tileAt(ORIGIN.rx + 4, ORIGIN.ry + 1),
+            { tile: tileAt(ORIGIN.rx + 9, ORIGIN.ry + 1), onBridge: undefined });
+        task.onStart(unit);
+        expect(task.getOffLimitsCheck(unit)).toBeDefined();
+        unit.tile = tileAt(ORIGIN.rx + 5, ORIGIN.ry + 1);
+        expect(task.getOffLimitsCheck(unit)).toBeUndefined();
+    });
+
+    test('a barracks exit is not lane-restricted', () => {
+        const { game, factory, tileAt } = scene(
+            { weaponsFactory: false, bib: false, numberImpassableRows: -1 }, FactoryType.InfantryType);
+        const unit = mover(tileAt(ORIGIN.rx, ORIGIN.ry + 2), true);
+        const task: any = new ExitFactoryTask(game, factory, tileAt(ORIGIN.rx, ORIGIN.ry + 3),
+            { tile: tileAt(ORIGIN.rx + 9, ORIGIN.ry + 1), onBridge: undefined });
+        task.onStart(unit);
+        expect(task.getOffLimitsCheck(unit)).toBeUndefined();
     });
 });

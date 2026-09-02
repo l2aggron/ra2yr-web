@@ -290,7 +290,8 @@ export class MoveTask extends Task {
             ])
         ];
         const allBlockedNodes = [...this.blockedPathNodes, ...plan.blockedPathNodes];
-        const hasExcludedNodes = forceGroundLayer || this.allObstaclesAreBlockers || !!allBlockedNodes.length;
+        const offLimits = this.getOffLimitsCheck(unit);
+        const hasExcludedNodes = forceGroundLayer || this.allObstaclesAreBlockers || !!allBlockedNodes.length || !!offLimits;
         const path = this.game.map.terrain.computePath(unit.rules.speedType, unit.isInfantry(), startTile, !!startBridge, this.targetTile, forceGroundLayer ? false : this.toBridge, {
             maxExpandedNodes: this.allObstaclesAreBlockers
                 ? Math.min(300, this.options?.maxExpandedPathNodes ?? Number.POSITIVE_INFINITY)
@@ -299,6 +300,7 @@ export class MoveTask extends Task {
             ignoredBlockers: allIgnoredBlockers,
             excludeTiles: hasExcludedNodes
                 ? (node) => (forceGroundLayer && !!node.onBridge) ||
+                    !!offLimits?.(node) ||
                     ((this.allObstaclesAreBlockers || !!allBlockedNodes.length) &&
                         this.nodeIsBlockedForPathfinding(node, unit, allIgnoredBlockers, allBlockedNodes))
                 : undefined
@@ -313,6 +315,14 @@ export class MoveTask extends Task {
         unit.onBridge = false;
         unit.position.tileElevation = 0;
         unit.zone = getZoneType(unit.tile.landType);
+    }
+    /**
+     * A subclass veto on path nodes that is not about obstacles - the factory
+     * exit lane uses it. Separate from blockedPathNodes, whose entries track
+     * units and are pruned on every plan.
+     */
+    protected getOffLimitsCheck(unit: Unit): ((node: PathNode) => boolean) | undefined {
+        return undefined;
     }
     private nodeIsBlockedForPathfinding(node: PathNode, unit: Unit, ignoredBlockers: GameObject[], blockedNodes: BlockedPathNode[]): boolean {
         if (this.allObstaclesAreBlockers) {

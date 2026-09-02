@@ -501,13 +501,27 @@ export class Terrain {
                 return false;
             if (obj.rules.gate)
                 return false;
-            // Retail UnitClass::IsCellOccupied consults IsCellImpassable on
-            // two paths only: the mover is in radio contact with the building
-            // (handled in getPassableSpeed, where the link is `ignoredBlockers`),
-            // or the building is UnitRepair / Bunker, which are open to anyone.
-            // Every other mover falls through to Move::NoMove and meets the
-            // whole foundation. Infantry never gets the exception - it lives in
-            // UnitClass::IsCellOccupied, not InfantryClass's.
+            // Retail UnitClass::IsCellOccupied has one more pass-through for a
+            // Bib=yes building: it probes the cell one step EAST of the tested
+            // one and lets the mover past when that cell is not the same
+            // building (gamemd.exe.c:683985-683994, the offset being element 2
+            // of the adjacency table sub_49F2F0 builds, (+1,0)). On a
+            // rectangle that is the last column of the footprint - the door
+            // strip - and it needs no link at all. Three cells on a 5x3 war
+            // factory, which is what upstream Chrono Divide approximated with
+            // its weaponsFactory width-1 rule.
+            if (!isInfantry &&
+                obj.rules.bib &&
+                tile.rx === obj.tile.rx + obj.art.foundation.width - 1) {
+                return false;
+            }
+            // Otherwise IsCellImpassable is consulted on two paths only: the
+            // mover is in radio contact with the building (handled in
+            // getPassableSpeed, where the link is `ignoredBlockers`), or the
+            // building is UnitRepair / Bunker, which are open to anyone. Every
+            // other mover falls through to Move::NoMove and meets the whole
+            // foundation. Infantry never gets any of it - the exception lives
+            // in UnitClass::IsCellOccupied, not InfantryClass's.
             const openToEveryMover = !isInfantry &&
                 (obj.rules.unitRepair || obj.rules.bunker);
             return this.isFoundationCellBlocked(obj, tile, openToEveryMover);

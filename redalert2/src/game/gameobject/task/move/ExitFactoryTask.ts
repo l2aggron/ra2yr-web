@@ -10,6 +10,7 @@ export class ExitFactoryTask extends MoveTask {
     private rallyPoint: any;
     private rampBlockersPushed: boolean = false;
     private checkRampTiles?: any[];
+    private exitRow?: number;
     constructor(game: any, factory: any, targetTile: any, rallyPoint: any) {
         super(game, targetTile, false, {
             ignoredBlockers: [factory],
@@ -23,6 +24,10 @@ export class ExitFactoryTask extends MoveTask {
         this.cancellable = false;
     }
     onStart(unit: any): void {
+        // Set before the first path is planned - super.onStart computes it.
+        if (this.factory.factoryTrait?.type === FactoryType.UnitType) {
+            this.exitRow = unit.tile.ry;
+        }
         super.onStart(unit);
         if (this.factory.factoryTrait?.type === FactoryType.UnitType) {
             // The factory blocks its whole foundation for anyone without the
@@ -32,6 +37,26 @@ export class ExitFactoryTask extends MoveTask {
                 .calculateTilesForGameObject(this.factory.tile, this.factory)
                 .filter(tile => this.game.map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), false, [this.factory]) > 0);
         }
+    }
+    /**
+     * Retail takes the new unit out of the door with the Drive locomotor's
+     * Force Track, which ignores the building outright - it never plans a route
+     * over the rest of the footprint, so a tank cannot be seen crossing the
+     * roof to reach its rally point. Reproduce the shape by putting the other
+     * rows of the foundation out of the planner's reach while the unit is
+     * still leaving. The veto lasts exactly as long as the unit stands on the
+     * footprint, and its own row is always among the cells left open, so it can
+     * never seal a unit in - which is also why a locomotor with no Force Track
+     * does not get stuck here the way retail's hover units do.
+     */
+    protected getOffLimitsCheck(unit: any): ((node: any) => boolean) | undefined {
+        if (this.exitRow === undefined ||
+            !this.game.map.tileOccupation.isTileOccupiedBy(unit.tile, this.factory)) {
+            return undefined;
+        }
+        const exitRow = this.exitRow;
+        return (node: any) => node.tile.ry !== exitRow &&
+            this.game.map.tileOccupation.isTileOccupiedBy(node.tile, this.factory);
     }
     canStopAtTile(unit: any, tile: any, onBridge: any): boolean {
         return !this.game.map.tileOccupation.isTileOccupiedBy(tile, this.factory) &&

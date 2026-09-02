@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { IniFile } from '@/data/IniFile';
+import { ObjectType } from '@/engine/type/ObjectType';
 import { ReturnOreTask } from '@/game/gameobject/task/harvester/ReturnOreTask';
+import { TechnoRules } from '@/game/rules/TechnoRules';
 import { Terrain } from '@/game/map/Terrain';
 import { LandType } from '@/game/type/LandType';
 import { SpeedType } from '@/game/type/SpeedType';
@@ -50,7 +53,7 @@ function building(foundation: { width: number; height: number }, rules: any, ext
         isDestroyed: false,
         rules: {
             invisibleInGame: false, leaveRubble: false, gate: false,
-            unitRepair: false, bunker: false, refinery: false, weaponsFactory: false,
+            unitRepair: false, bunker: false, refinery: false, weaponsFactory: false, bib: false,
             numberImpassableRows: -1,
             ...rules,
         },
@@ -168,5 +171,43 @@ describe('the refinery docking pad is the column the key leaves open (AC-5)', ()
         // ... which is exactly what N=3 on a 4x3 refinery leaves open, so the
         // harvester's link is enough to reach it and nothing else opens up.
         expect(openCells(refinery, [refinery])).toContainEqual({ rx: pad.rx, ry: pad.ry });
+    });
+});
+
+describe('a Bib building leaves its last column open to everyone (AC-6)', () => {
+    test('a stranger tank gets the war factory door column, three cells, and nothing else', () => {
+        const gaweap = building({ width: 5, height: 3 }, { weaponsFactory: true, numberImpassableRows: 1, bib: true });
+        const open = openCells(gaweap);
+        expect(open.length).toBe(3);
+        expect(open.every((c) => c.rx === 14)).toBe(true);
+    });
+
+    test('the exiting unit still gets the twelve cells its link opens', () => {
+        const gaweap = building({ width: 5, height: 3 }, { weaponsFactory: true, numberImpassableRows: 1, bib: true });
+        expect(openCells(gaweap, [gaweap]).length).toBe(12);
+    });
+
+    test('a Bib building with no NumberImpassableRows still opens its last column', () => {
+        const bibbed = building({ width: 4, height: 3 }, { bib: true });
+        const open = openCells(bibbed);
+        expect(open.length).toBe(3);
+        expect(open.every((c) => c.rx === 13)).toBe(true);
+    });
+
+    test('infantry gets nothing, bib or not', () => {
+        const gaweap = building({ width: 5, height: 3 }, { weaponsFactory: true, numberImpassableRows: 1, bib: true });
+        expect(openCells(gaweap, [], true)).toEqual([]);
+    });
+
+    test('a building without Bib is unaffected', () => {
+        const caoutp = building({ width: 4, height: 3 }, { numberImpassableRows: 3 });
+        expect(openCells(caoutp)).toEqual([]);
+    });
+
+    test('TechnoRules reads Bib', () => {
+        const section = (ini: string, name: string) =>
+            new TechnoRules(ObjectType.Building, new IniFile(ini).getSection(name)!, 0, {} as any);
+        expect(section('[GAWEAP]\nBib=yes\n', 'GAWEAP').bib).toBe(true);
+        expect(section('[GADEPT]\nCost=800\n', 'GADEPT').bib).toBe(false);
     });
 });
