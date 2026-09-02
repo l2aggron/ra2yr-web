@@ -45,7 +45,10 @@ export class GatherOreTask extends Task {
         unit.harvesterTrait.lastGatherExplicit = this.explicitOrder;
     }
     onEnd(unit: any): void {
-        if (unit.harvesterTrait.status !== HarvesterStatus.LookingForOreSite) {
+        // The two scanning states survive the task that asked for them, the way
+        // ReturnOreTask.onEnd keeps LookingForRefinery.
+        if (![HarvesterStatus.LookingForOreSite, HarvesterStatus.LookingForRefinery]
+            .includes(unit.harvesterTrait.status)) {
             unit.harvesterTrait.status = HarvesterStatus.Idle;
         }
     }
@@ -232,6 +235,14 @@ export class GatherOreTask extends Task {
     private returnOreIfPossible(unit: any): void {
         if (unit.unitOrderTrait.getTasks().length === 1) {
             unit.unitOrderTrait.addTask(new ReturnOreTask(this.game));
+        }
+        else {
+            // Something else is queued behind this gather (a parked MoveTask, a
+            // wait), so the return cannot be appended here — all three callers
+            // end the task anyway. Hand the harvester to the LookingForRefinery
+            // scan instead of dropping it into Idle with a full bin; the scan
+            // waits out the leftover tasks and then queues the return itself.
+            unit.harvesterTrait.status = HarvesterStatus.LookingForRefinery;
         }
     }
     getTargetLinesConfig(unit: any): any {

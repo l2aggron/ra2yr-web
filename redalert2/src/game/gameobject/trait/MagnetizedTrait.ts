@@ -58,7 +58,14 @@ export class MagnetizedTrait {
         if (applyDropDamage && this.game && !gameObject.isDestroyed) {
             const damage = Math.floor((gameObject.rules.strength ?? 0) * DROP_DAMAGE_FRACTION);
             if (damage > 0) {
-                gameObject.healthTrait?.inflictDamage(damage, this.lifter ?? gameObject, this.game);
+                // The engine attributes damage with a {player, weapon, obj}
+                // source (see Warhead.inflictDamage); a bare GameObject leaves
+                // AttackTrait's retaliation check with no weapon and no owner,
+                // so the drop went unanswered. Undefined when the lifter is
+                // already gone — that is the engine's "nobody" (MindControllerTrait).
+                gameObject.healthTrait?.inflictDamage(damage, this.lifter
+                    ? { player: this.lifter.owner, weapon: this.lifter.primaryWeapon, obj: this.lifter }
+                    : undefined, this.game);
             }
         }
         this.game = undefined;

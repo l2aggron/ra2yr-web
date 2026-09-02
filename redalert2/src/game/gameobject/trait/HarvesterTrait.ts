@@ -78,12 +78,33 @@ export class HarvesterTrait {
                 }
             }
         }
-        else if (this.status === HarvesterStatus.Idle &&
-            this.autoGatherOnNextIdle &&
-            unit.unitOrderTrait.isIdle() &&
-            unit.tile.landType === LandType.Tiberium) {
-            this.autoGatherOnNextIdle = false;
-            unit.unitOrderTrait.addTask(new GatherOreTask(world, unit.tile, true));
+        else if (this.status === HarvesterStatus.Idle && unit.unitOrderTrait.isIdle()) {
+            if (this.autoGatherOnNextIdle && unit.tile.landType === LandType.Tiberium) {
+                this.autoGatherOnNextIdle = false;
+                this.ticksSinceLastOreCheck = 0;
+                unit.unitOrderTrait.addTask(new GatherOreTask(world, unit.tile, true));
+            }
+            // Both harvester tasks fall back to Idle when they end, and a bot
+            // harvester never receives the order that sets autoGatherOnNextIdle,
+            // so Idle with an empty queue would otherwise be terminal. Re-arm on
+            // the LookingForOreSite period (20 s) — the same "nothing to do,
+            // look again later" case — and only while there is somewhere to
+            // unload: without a refinery GatherOreTask gives up after a single
+            // bail (see its hasRefinery check), which would turn the re-arm into
+            // a mine-one-bail-per-scan churn. A harvester that cannot move
+            // (magnetron hold, terror drone, offline robot tank) is skipped
+            // and picked up by the next scan after its release.
+            else if (unit.owner.isCombatant() &&
+                !unit.moveTrait?.isDisabled() &&
+                this.ticksSinceLastOreCheck++ > 20 * GameSpeed.BASE_TICKS_PER_SECOND) {
+                this.ticksSinceLastOreCheck = 0;
+                if ([...unit.owner.buildings].some((b: any) => b.rules.refinery)) {
+                    // A Move order that ended off ore is served by this branch,
+                    // so it consumes the flag the same way the fast path does.
+                    this.autoGatherOnNextIdle = false;
+                    unit.unitOrderTrait.addTask(new GatherOreTask(world, undefined));
+                }
+            }
         }
     }
     [NotifyTeleport.onBeforeTeleport](unit: any, world: any, tile: any, keepDock: boolean): void {
