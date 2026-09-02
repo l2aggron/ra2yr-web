@@ -26,12 +26,21 @@ import { CollisionHelper } from './unit/CollisionHelper';
 import { CollisionType } from './unit/CollisionType';
 import { Vector2 } from '@/game/math/Vector2';
 import { Vector3 } from '@/game/math/Vector3';
+import { BulletFuse, FuseVerdict } from './BulletFuse';
 export enum ProjectileState {
     Travel = 0,
     Impact = 1,
     Detonation = 2
 }
 export class Projectile extends GameObject {
+    /** Retail 0x5B20F0: the cruise altitude a VeryHigh/Airburst homing bullet holds. */
+    static readonly VERY_HIGH_ELEVATION = 10;
+    /** Retail BulletClass::Detonate 0x4690B0 launches every airburst sub-bullet at speed 50. */
+    static readonly AIRBURST_SPEED = 0x32;
+    /** The eight compass neighbours an airburst aims its first eight sub-bullets at. */
+    static readonly AIRBURST_DIRECTIONS: [number, number][] = [
+        [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1],
+    ];
     private _fromObject?: any;
     private tileOccupation: TileOccupation;
     private state: ProjectileState;
@@ -49,6 +58,7 @@ export class Projectile extends GameObject {
     private homingTravelDistance: number;
     private homingTravelTicks: number;
     private velocity: Vector3;
+    private fuse?: BulletFuse;
     private sonicVisitedObjects: Map<any, Set<any>>;
     private collisionHelper: CollisionHelper;
     private initialSelfPosition?: Vector3;
@@ -130,11 +140,14 @@ export class Projectile extends GameObject {
                 this.target.obj.healthTrait?.projectDamage(damage);
             }
         }
+        // Retail BulletClass::MoveTo 0x468670 arms the fuse once, at launch, off
+        // the target point of that moment - and an aircraft target arms it at once.
+        this.fuse = new BulletFuse(this.position.worldPosition, this.target.getWorldCoords(), this.target.obj?.isAircraft() ? 0 : this.rules.arm);
         game.afterTick(() => {
             const rangeHelper = new RangeHelper(this.tileOccupation);
             const tileDistance = rangeHelper.distance2(this.target.getWorldCoords(), this as any) / Coords.LEPTONS_PER_TILE;
             this.initialTileDistToTarget = tileDistance;
-            this.maxSpeed = this.computeMaxSpeed(this.fromWeapon.speed, tileDistance, game.rules.audioVisual.gravity);
+            this.maxSpeed = this.computeMaxSpeed(this.fromWeapon.speed, tileDistance, this.getGravity(game));
         });
         if (this.isHoming()) {
             if (this.iniRot === 1) {
@@ -177,7 +190,8 @@ export class Projectile extends GameObject {
                 this.aimPoint = aimPoint;
                 this.snapToTarget = !targetMoved &&
                     isFinite(this.maxSpeed!) &&
-                    !this.fromWeapon.warhead.rules.sonic;
+                    !this.fromWeapon.warhead.rules.sonic &&
+                    !this.rules.airburst;
                 if (this.rules.inaccurate || this.rules.flakScatter) {
                     this.adjustAimForBallisticScatter(game, aimPoint);
                     this.snapToTarget = false;
@@ -322,8 +336,14 @@ export class Projectile extends GameObject {
             if (this.homingTravelTicks >= this.rules.courseLockDuration) {
                 if (shouldTurn) {
                     geometry.rotateVec3Towards(this.homingMoveDir, new Vector3(toTarget.x, this.homingMoveDir.y, toTarget.z), this.rot);
-                    if (!this.rules.level) {
-                        const targetElevation = clamp(Math.floor(this.initialTileDistToTarget!) - 1, 0, 2) + clamp(tileDistance - 2, 0, 3);
+                    // Retail 0x5B20F0: a homing bullet starts climbing at 3 cells,
+                    // 6 with VeryHigh (Airburst climbs at any distance), and then
+                    // holds 10 levels instead of the min(cells, 5) ramp.
+                    if (!this.rules.level &&
+                        (this.rules.airburst || !this.rules.veryHigh || tileDistance > 5)) {
+                        const targetElevation = this.rules.veryHigh || this.rules.airburst
+                            ? Projectile.VERY_HIGH_ELEVATION
+                            : clamp(Math.floor(this.initialTileDistToTarget!) - 1, 0, 2) + clamp(tileDistance - 2, 0, 3);
                         const bridgeElevation = this.tileOccupation.getBridgeOnTile(this.tile)?.tileElevation ?? 0;
                         const elevationDiff = targetElevation - (this.position.tileElevation - bridgeElevation);
                         if (elevationDiff) {
@@ -370,6 +390,9 @@ export class Projectile extends GameObject {
                 this.position.moveByLeptons3(toTarget);
                 shouldDetonate = true;
             }
+            if (this.checkFuse()) {
+                shouldDetonate = true;
+            }
             if (shouldDetonate) {
                 if (collisionTarget && collisionType === CollisionType.Wall) {
                     const wallPos = collisionTarget.position.worldPosition;
@@ -402,7 +425,7 @@ export class Projectile extends GameObject {
                 const currentDistance = currentOffset.length();
                 const totalDistance = Coords.vecWorldToGround(totalOffset).length();
                 const targetHeight = totalOffset.y;
-                const gravity = game.rules.audioVisual.gravity;
+                const gravity = this.getGravity(game);
                 toAimPoint.y =
                     (((targetHeight / totalDistance) * currentSpeed + ((gravity / 2) * totalDistance) / currentSpeed) * currentDistance) / currentSpeed -
                         (gravity * (currentDistance / currentSpeed) * (currentDistance / currentSpeed)) / 2 +
@@ -433,6 +456,9 @@ export class Projectile extends GameObject {
                 }
             }
             else {
+                shouldDetonate = true;
+            }
+            if (this.checkFuse()) {
                 shouldDetonate = true;
             }
             if (shouldDetonate) {
@@ -517,6 +543,23 @@ export class Projectile extends GameObject {
     }
     private isHoming(): boolean {
         return !!this.rot && !this.rules.arcing;
+    }
+    /** Retail 0x48ACF0: a Floater bullet falls at half the rules gravity. */
+    private getGravity(game: any): number {
+        return game.rules.audioVisual.gravity * (this.rules.floater ? 0.5 : 1);
+    }
+    /**
+     * One tick of the proximity fuse; true means detonate here. Retail
+     * BulletClass::Update 0x4666E0 runs it for every homing bullet but only for
+     * a non-homing one that declares `Ranged=yes`, and `Dropping=yes` makes the
+     * bullet fly on through any verdict.
+     */
+    private checkFuse(): boolean {
+        if (!this.fuse || (this.iniRot < 1 && !this.rules.ranged)) {
+            return false;
+        }
+        const verdict = this.fuse.advance(this.position.worldPosition);
+        return verdict !== FuseVerdict.Flying && !this.rules.dropping;
     }
     private isInHomingRange(targetPos: Vector3, game: any): boolean {
         let inRange = true;
@@ -833,11 +876,42 @@ export class Projectile extends GameObject {
             shouldDetonate = false;
         }
         if (shouldDetonate) {
-            warhead.detonate(game, damage, detonationTile, this.tileElevation, this.position.worldPosition, detonationZone, collisionType, this.target, {
-                player: this.fromPlayer,
-                weapon: weapon,
-                obj: this.fromObject,
-            }, this.isShrapnel, this.impactAnim, undefined);
+            // Retail BulletClass::Explode 0x468D80: an Airburst bullet detonates
+            // once, any other repeats up to Cluster times, hopping a random
+            // 256-512 leptons between blasts. Cluster defaults to 1; Cluster=0
+            // gives a bullet that never goes off at all.
+            const repeats = this.rules.airburst ? 1 : this.rules.cluster;
+            let blastPos = this.position.worldPosition.clone();
+            let blastTile = detonationTile;
+            for (let i = 0; i < repeats; i++) {
+                if (i > 0) {
+                    const hop = geometry.rotateVec2(new Vector2(game.generateRandomInt(0x100, 0x200), 0), game.generateRandomInt(0, 360));
+                    blastPos = blastPos.clone().add(new Vector3(hop.x, 0, hop.y));
+                    const hopTile = game.map.tiles.getByMapCoords(Math.floor(blastPos.x / Coords.LEPTONS_PER_TILE), Math.floor(blastPos.z / Coords.LEPTONS_PER_TILE));
+                    if (!hopTile) {
+                        // A hop off the map ends the chain: there is no cell to
+                        // detonate in, and retail's own loop stops on a dead bullet.
+                        break;
+                    }
+                    blastTile = hopTile;
+                }
+                warhead.detonate(game, damage, blastTile, this.tileElevation, blastPos, detonationZone, collisionType, this.target, {
+                    player: this.fromPlayer,
+                    weapon: weapon,
+                    obj: this.fromObject,
+                }, this.isShrapnel, this.impactAnim, undefined);
+            }
+        }
+        // Retail BulletClass::Detonate 0x4690B0: nine sub-bullets of AirburstWeapon
+        // at speed 50 - one at each compass neighbour, one on the bullet's own target.
+        if (this.rules.airburst && this.rules.airburstWeapon) {
+            for (const [dx, dy] of Projectile.AIRBURST_DIRECTIONS) {
+                const tile = game.map.tiles.getByMapCoords(detonationTile.rx + dx, detonationTile.ry + dy);
+                if (tile) {
+                    this.createSubProjectile(game, game.createTarget(undefined, tile), this.rules.airburstWeapon, { speed: Projectile.AIRBURST_SPEED });
+                }
+            }
+            this.createSubProjectile(game, this.target, this.rules.airburstWeapon, { speed: Projectile.AIRBURST_SPEED });
         }
         if (warhead.rules.nukeMaker) {
             let nukeProjectile: Projectile;
@@ -893,7 +967,7 @@ export class Projectile extends GameObject {
             }
             for (const target of shrapnelTargets) {
                 const shrapnelTarget = game.createTarget(target.isTerrain() ? undefined : target, target.tile);
-                this.createShrapnel(game, shrapnelTarget, shrapnelWeapon.name);
+                this.createSubProjectile(game, shrapnelTarget, shrapnelWeapon.name, { isShrapnel: true });
             }
             shrapnelCount = Math.floor(shrapnelCount);
             const randomTileFinder = new RandomTileFinder(game.map.tiles, game.map.mapBounds, detonationTile, shrapnelWeapon.range, game, (tile: any) => rangeHelper.isInTileRange(detonationTile, tile, shrapnelWeapon.minimumRange, shrapnelWeapon.range));
@@ -902,7 +976,7 @@ export class Projectile extends GameObject {
                 if (!tile)
                     break;
                 const target = game.createTarget(undefined, tile);
-                this.createShrapnel(game, target, shrapnelWeapon.name);
+                this.createSubProjectile(game, target, shrapnelWeapon.name, { isShrapnel: true });
             }
         }
         if (weapon.rules.limboLaunch && !parasiteSuccess && this.fromObject?.isUnit()) {
@@ -954,13 +1028,21 @@ export class Projectile extends GameObject {
             }
         }
     }
-    private createShrapnel(game: any, target: any, weaponName: string): void {
-        const shrapnel = game.createLooseProjectile(weaponName, this.fromPlayer, target);
-        shrapnel.isShrapnel = true;
-        shrapnel.veteranDamageMult = this.veteranDamageMult;
-        shrapnel.position.moveToLeptons(this.position.getMapPosition());
-        shrapnel.position.tileElevation = this.position.tileElevation;
-        game.spawnObject(shrapnel, shrapnel.position.tile);
+    /** Spawns a shrapnel or airburst sub-bullet at this bullet's own position. */
+    private createSubProjectile(game: any, target: any, weaponName: string, options: {
+        isShrapnel?: boolean;
+        speed?: number;
+    } = {}): any {
+        const sub = game.createLooseProjectile(weaponName, this.fromPlayer, target);
+        sub.isShrapnel = !!options.isShrapnel;
+        if (options.speed !== undefined) {
+            sub.fromWeapon.speed = options.speed;
+        }
+        sub.veteranDamageMult = this.veteranDamageMult;
+        sub.position.moveToLeptons(this.position.getMapPosition());
+        sub.position.tileElevation = this.position.tileElevation;
+        game.spawnObject(sub, sub.position.tile);
+        return sub;
     }
     private computeAimPointVersusMovingTarget(target: any, projectileSpeed: number, projectilePos: Vector3, map: any): Vector3 {
         const targetPos = target.position.worldPosition;
