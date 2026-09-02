@@ -425,14 +425,59 @@ export class Terrain {
         if (!speedModifier)
             return 0;
         if (!skipBlockerCheck) {
+            // `onBridge` is this signature's misnomer: every caller passes
+            // unit.isInfantry() here - the bridge flag is `bridgeLevel` - and
+            // it is what isBlockerObject receives as its isInfantry argument.
+            const isInfantry = onBridge;
             for (const obj of this.tileOccupation.getObjectsOnTile(tile)) {
-                if (this.isBlockerObject(obj, tile, bridgeLevel, speedType, onBridge) &&
-                    !ignoredBlockers.includes(obj)) {
+                if (ignoredBlockers.includes(obj)) {
+                    // The mover has business with this object: producing it,
+                    // docking with it, entering or leaving it. That is retail's
+                    // radio contact, and retail still applies
+                    // NumberImpassableRows inside it - a docking vehicle may
+                    // cross the open columns, not the whole footprint. Only
+                    // where the building states an N: with the key absent
+                    // retail has no cell-level answer (its units never stand on
+                    // such a foundation, they are absorbed on contact), while
+                    // this engine models entering as reaching a foundation
+                    // tile, so the link stays wholesale there and for infantry.
+                    if (obj.isBuilding() &&
+                        !isInfantry &&
+                        obj.rules.numberImpassableRows >= 0 &&
+                        this.isFoundationCellBlocked(obj, tile, true)) {
+                        return 0;
+                    }
+                    continue;
+                }
+                if (this.isBlockerObject(obj, tile, bridgeLevel, speedType, isInfantry)) {
                     return 0;
                 }
             }
         }
         return speedModifier;
+    }
+    /**
+     * Retail BuildingClass::IsCellImpassable (gamemd.exe 0x458A00): a cell is
+     * blocked while `cell.MapCoords.X < origin.X + NumberImpassableRows`, so N
+     * counts columns along the foundation's width from the origin cell.
+     * BuildingTypeClass seeds the field -1, which is why an absent key blocks
+     * the whole foundation and an explicit 0 blocks nothing; an occupied tank
+     * bunker blocks regardless of N. `applyImpassableRows` is the caller's
+     * verdict on whether this mover gets the exception at all.
+     */
+    private isFoundationCellBlocked(obj: GameObject, tile: Tile, applyImpassableRows: boolean): boolean {
+        const foundation = obj.art.foundation;
+        const impassableColumns = applyImpassableRows &&
+            obj.rules.numberImpassableRows >= 0 &&
+            !(obj.rules.bunker && obj.tankBunkerTrait?.isOccupied())
+            ? obj.rules.numberImpassableRows
+            : foundation.width;
+        return rectContainsPoint({
+            x: obj.tile.rx,
+            y: obj.tile.ry,
+            width: impassableColumns - 1,
+            height: foundation.height - 1
+        }, { x: tile.rx, y: tile.ry });
     }
     private isBlockerObject(obj: GameObject, tile: Tile, bridgeLevel: boolean, speedType: SpeedType, isInfantry: boolean): boolean {
         if (obj.isTerrain() && isInfantry &&
@@ -446,27 +491,16 @@ export class Terrain {
                 return false;
             if (obj.rules.gate)
                 return false;
-            const foundation = obj.art.foundation;
-            // Retail BuildingClass::IsCellImpassable (gamemd.exe 0x458A00)
-            // blocks a cell while cell.MapCoords.X < origin.X +
-            // NumberImpassableRows, so N counts columns along the foundation's
-            // width from the origin cell. BuildingTypeClass seeds the field
-            // -1, which is why an absent key blocks the whole foundation and
-            // an explicit 0 blocks nothing; an occupied tank bunker blocks
-            // regardless of N. Infantry never gets the exception - it lives in
+            // Retail UnitClass::IsCellOccupied consults IsCellImpassable on
+            // two paths only: the mover is in radio contact with the building
+            // (handled in getPassableSpeed, where the link is `ignoredBlockers`),
+            // or the building is UnitRepair / Bunker, which are open to anyone.
+            // Every other mover falls through to Move::NoMove and meets the
+            // whole foundation. Infantry never gets the exception - it lives in
             // UnitClass::IsCellOccupied, not InfantryClass's.
-            const impassableColumns = isInfantry ||
-                obj.rules.numberImpassableRows < 0 ||
-                (obj.rules.bunker && obj.tankBunkerTrait?.isOccupied())
-                ? foundation.width
-                : obj.rules.numberImpassableRows;
-            const rect = {
-                x: obj.tile.rx,
-                y: obj.tile.ry,
-                width: impassableColumns - 1,
-                height: foundation.height - 1
-            };
-            return rectContainsPoint(rect, { x: tile.rx, y: tile.ry });
+            const openToEveryMover = !isInfantry &&
+                (obj.rules.unitRepair || obj.rules.bunker);
+            return this.isFoundationCellBlocked(obj, tile, openToEveryMover);
         }
         if (obj.isAircraft() || obj.isInfantry() || obj.isVehicle() || obj.isSmudge()) {
             return false;

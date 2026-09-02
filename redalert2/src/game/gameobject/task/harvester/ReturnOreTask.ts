@@ -90,7 +90,7 @@ export class ReturnOreTask extends Task {
                     return true;
                 if (unit.tile !== queueingTile) {
                     this.children.push(unit.rules.teleporter
-                        ? new TeleportMoveToRefineryTask(this.game, dockingTile, queueingTile, () => this.chronoMinerCanTeleport(unit, dockingTile, this.target))
+                        ? new TeleportMoveToRefineryTask(this.game, this.target, dockingTile, queueingTile, () => this.chronoMinerCanTeleport(unit, dockingTile, this.target))
                         : new MoveTask(this.game, queueingTile, false), new CallbackTask(() => {
                         if (unit.moveTrait.lastMoveResult === MoveResult.Fail) {
                             harvesterTrait.status = HarvesterStatus.LookingForRefinery;
@@ -113,10 +113,17 @@ export class ReturnOreTask extends Task {
             }
             if (unit.tile !== dockingTile) {
                 this.children.push(unit.rules.teleporter
-                    ? new TeleportMoveToRefineryTask(this.game, dockingTile, undefined, () => this.chronoMinerCanTeleport(unit, dockingTile, this.target))
+                    ? new TeleportMoveToRefineryTask(this.game, this.target, dockingTile, undefined, () => this.chronoMinerCanTeleport(unit, dockingTile, this.target))
                     : new MoveTask(this.game, dockingTile, false, {
                         closeEnoughTiles: 0,
                         strictCloseEnough: true,
+                        // The pad is a foundation cell: a building only opens
+                        // its footprint to a unit that has business with it,
+                        // which for a harvester is the refinery it docks at
+                        // (retail: radio contact before it drives on). The
+                        // impassable columns still hold - on a 4x3 refinery at
+                        // N=3 the pad is the one column left open.
+                        ignoredBlockers: [this.target],
                     }), new CallbackTask(() => {
                     if (unit.moveTrait.lastMoveResult === MoveResult.Fail) {
                         harvesterTrait.status = HarvesterStatus.LookingForRefinery;
@@ -181,13 +188,7 @@ export class ReturnOreTask extends Task {
     }
     private findClosestReachableRefinery(unit: any): any {
         const rangeHelper = this.rangeHelper;
-        const isAirUnit = unit.zone === ZoneType.Air;
-        const speedType = unit.rules.speedType;
-        const isInfantry = unit.isInfantry();
-        const islandIdMap = !isAirUnit &&
-            this.game.map.terrain.getPassableSpeed(unit.tile, speedType, isInfantry, unit.onBridge)
-            ? this.game.map.terrain.getIslandIdMap(speedType, isInfantry)
-            : undefined;
+        const islandIdMap = this.getIslandIdMap(unit);
         const refineries = [...unit.owner.buildings]
             .filter((building: any) => building.rules.refinery &&
             building.dockTrait &&
@@ -206,32 +207,37 @@ export class ReturnOreTask extends Task {
         return availableRefinery;
     }
     private isReachableRefinery(refinery: any, unit: any, islandIdMap: any): boolean {
-        const dockingTile = this.findRefineryDockingTile(refinery);
+        // The docking pad is a cell of the refinery's own foundation, which is
+        // closed to every unit that has no link to it, so the pad carries no
+        // island of its own in the shared graph. Reachability is decided on
+        // the queueing tile beside the foundation, which is where the
+        // harvester drives first anyway.
         return unit.rules.teleporter ||
-            islandIdMap?.get(dockingTile, false) === islandIdMap?.get(unit.tile, unit.onBridge);
+            !!this.findReachableQueueingTile(unit, refinery, islandIdMap);
     }
-    private findReachableQueueingTile(unit: any): any {
-        if (this.target.art.queueingCell) {
-            const queueingPos = new Vector2(this.target.tile.rx, this.target.tile.ry)
-                .add(this.target.art.queueingCell);
+    private findReachableQueueingTile(unit: any, refinery: any = this.target, islandIdMap: any = this.getIslandIdMap(unit)): any {
+        if (refinery.art.queueingCell) {
+            const queueingPos = new Vector2(refinery.tile.rx, refinery.tile.ry)
+                .add(refinery.art.queueingCell);
             const queueingTile = this.game.map.tiles.getByMapCoords(queueingPos.x, queueingPos.y);
-            if (queueingTile && this.isValidQueueingTile(queueingTile, unit)) {
+            if (queueingTile && this.isValidQueueingTile(queueingTile, unit, refinery, islandIdMap)) {
                 return queueingTile;
             }
         }
-        return new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, this.target.tile, this.target.getFoundation(), 1, 1, (tile: any) => this.isValidQueueingTile(tile, unit)).getNextTile();
+        return new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, refinery.tile, refinery.getFoundation(), 1, 1, (tile: any) => this.isValidQueueingTile(tile, unit, refinery, islandIdMap)).getNextTile();
     }
-    private isValidQueueingTile(tile: any, unit: any): boolean {
-        const isAirUnit = unit.zone === ZoneType.Air;
+    private getIslandIdMap(unit: any): any {
         const speedType = unit.rules.speedType;
         const isInfantry = unit.isInfantry();
-        const islandIdMap = !isAirUnit &&
+        return unit.zone !== ZoneType.Air &&
             this.game.map.terrain.getPassableSpeed(unit.tile, speedType, isInfantry, unit.onBridge)
             ? this.game.map.terrain.getIslandIdMap(speedType, isInfantry)
             : undefined;
-        return isAirUnit ||
+    }
+    private isValidQueueingTile(tile: any, unit: any, refinery: any, islandIdMap: any): boolean {
+        return unit.zone === ZoneType.Air ||
             (islandIdMap?.get(tile, false) === islandIdMap?.get(unit.tile, unit.onBridge) &&
-                Math.abs(tile.z - this.target.tile.z) < 2 &&
+                Math.abs(tile.z - refinery.tile.z) < 2 &&
                 !tile.onBridgeLandType);
     }
     private findRefineryDockingTile(refinery: any): any {

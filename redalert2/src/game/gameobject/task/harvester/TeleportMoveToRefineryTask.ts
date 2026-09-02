@@ -5,11 +5,16 @@ import { MoveState } from "../../trait/MoveTrait";
 export class TeleportMoveToRefineryTask extends MoveTask {
     private teleportTile: any;
     private teleportCondition: ((unit: any, tile: any) => boolean) | undefined;
-    constructor(game: any, teleportTile: any, targetTile?: any, teleportCondition?: (unit: any, tile: any) => boolean) {
+    private refinery: any;
+    constructor(game: any, refinery: any, teleportTile: any, targetTile?: any, teleportCondition?: (unit: any, tile: any) => boolean) {
         super(game, targetTile ?? teleportTile, false, {
             closeEnoughTiles: targetTile ? undefined : 0,
             strictCloseEnough: !targetTile,
+            // The docking pad lies inside the refinery's foundation, which is
+            // closed to anyone without a link to it.
+            ignoredBlockers: [refinery],
         });
+        this.refinery = refinery;
         this.teleportTile = teleportTile;
         this.teleportCondition = teleportCondition;
     }
@@ -35,7 +40,9 @@ export class TeleportMoveToRefineryTask extends MoveTask {
     }
     private tryTeleportToRefinery(unit: any): boolean {
         if ((this.teleportCondition && this.teleportCondition(unit, this.teleportTile) === false) ||
-            this.game.map.terrain.findObstacles({ tile: this.teleportTile, onBridge: undefined }, unit).length > 0) {
+            this.game.map.terrain
+                .findObstacles({ tile: this.teleportTile, onBridge: undefined }, unit)
+                .filter((obstacle: any) => obstacle.obj !== this.refinery).length > 0) {
             return false;
         }
         unit.moveTrait.teleportUnitToTile(this.teleportTile, undefined, true, true, this.game);

@@ -37,39 +37,53 @@ function building(foundation: { width: number; height: number }, rules: any, ext
     };
 }
 
-/** Cells of the building's foundation that block a mover of the given kind. */
-function blockedCells(obj: any, isInfantry = false): { rx: number; ry: number }[] {
-    const terrain = makeTerrain() as any;
-    const blocked: { rx: number; ry: number }[] = [];
+function foundationCells(obj: any, blocked: (tile: any) => boolean) {
+    const cells: { rx: number; ry: number }[] = [];
     for (let dy = 0; dy < obj.art.foundation.height; dy++) {
         for (let dx = 0; dx < obj.art.foundation.width; dx++) {
             const tile = { rx: obj.tile.rx + dx, ry: obj.tile.ry + dy };
-            if (terrain.isBlockerObject(obj, tile, false, SpeedType.Track, isInfantry)) {
-                blocked.push(tile);
+            if (blocked(tile)) {
+                cells.push(tile);
             }
         }
     }
-    return blocked;
+    return cells;
+}
+
+/**
+ * Cells the N rule itself blocks, i.e. for a mover that gets the exception.
+ * Which movers those are is the scope question, in PassabilityScope.test.ts.
+ */
+function ruleBlockedCells(obj: any): { rx: number; ry: number }[] {
+    const terrain = makeTerrain() as any;
+    return foundationCells(obj, (tile) => terrain.isFoundationCellBlocked(obj, tile, true));
+}
+
+/** Cells of the building's foundation that block a mover of the given kind. */
+function blockedCells(obj: any, isInfantry = false): { rx: number; ry: number }[] {
+    const terrain = makeTerrain() as any;
+    return foundationCells(obj, (tile) =>
+        terrain.isBlockerObject(obj, tile, false, SpeedType.Track, isInfantry));
 }
 
 describe('NumberImpassableRows counts columns along rx (AC-1)', () => {
     test('a 5x3 war factory at N=1 blocks its first column, 3 cells', () => {
         const gaweap = building({ width: 5, height: 3 }, { numberImpassableRows: 1, weaponsFactory: true });
-        const blocked = blockedCells(gaweap);
+        const blocked = ruleBlockedCells(gaweap);
         expect(blocked.length).toBe(3);
         expect(blocked.every((c) => c.rx === 10)).toBe(true);
     });
 
     test('a 4x3 refinery at N=3 blocks three columns, 9 cells', () => {
         const garefn = building({ width: 4, height: 3 }, { numberImpassableRows: 3, refinery: true });
-        const blocked = blockedCells(garefn);
+        const blocked = ruleBlockedCells(garefn);
         expect(blocked.length).toBe(9);
         expect(blocked.every((c) => c.rx < 13)).toBe(true);
     });
 
     test('a 3x3 repair depot at N=1 blocks one column, 3 cells', () => {
         const gadept = building({ width: 3, height: 3 }, { numberImpassableRows: 1, unitRepair: true });
-        expect(blockedCells(gadept).length).toBe(3);
+        expect(ruleBlockedCells(gadept).length).toBe(3);
     });
 });
 
@@ -84,12 +98,12 @@ describe('absent versus explicit zero (AC-2)', () => {
 
     test('an absent key blocks the whole foundation', () => {
         const gaweap = building({ width: 5, height: 3 }, { weaponsFactory: true });
-        expect(blockedCells(gaweap).length).toBe(15);
+        expect(ruleBlockedCells(gaweap).length).toBe(15);
     });
 
     test('an explicit 0 blocks nothing', () => {
         const natbnk = building({ width: 2, height: 2 }, { numberImpassableRows: 0, bunker: true });
-        expect(blockedCells(natbnk).length).toBe(0);
+        expect(ruleBlockedCells(natbnk).length).toBe(0);
     });
 
     test('an occupied tank bunker blocks the whole foundation despite N=0', () => {
@@ -98,7 +112,7 @@ describe('absent versus explicit zero (AC-2)', () => {
             { numberImpassableRows: 0, bunker: true },
             { tankBunkerTrait: { isOccupied: () => true } },
         );
-        expect(blockedCells(natbnk).length).toBe(4);
+        expect(ruleBlockedCells(natbnk).length).toBe(4);
     });
 });
 

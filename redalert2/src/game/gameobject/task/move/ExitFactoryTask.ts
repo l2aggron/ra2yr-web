@@ -25,9 +25,12 @@ export class ExitFactoryTask extends MoveTask {
     onStart(unit: any): void {
         super.onStart(unit);
         if (this.factory.factoryTrait?.type === FactoryType.UnitType) {
+            // The factory blocks its whole foundation for anyone without the
+            // link, so the ramp tiles have to be asked for through it - the
+            // exiting unit's own view of the footprint.
             this.checkRampTiles = this.game.map.tileOccupation
                 .calculateTilesForGameObject(this.factory.tile, this.factory)
-                .filter(tile => this.game.map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), false) > 0);
+                .filter(tile => this.game.map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), false, [this.factory]) > 0);
         }
     }
     canStopAtTile(unit: any, tile: any, onBridge: any): boolean {
