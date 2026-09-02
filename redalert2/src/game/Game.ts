@@ -24,7 +24,7 @@ import { NotifyUnspawn } from "./trait/interface/NotifyUnspawn";
 import { NotifyOwnerChange } from "./trait/interface/NotifyOwnerChange";
 import { ObjectOwnerChangeEvent } from "./event/ObjectOwnerChangeEvent";
 import { ObjectUnspawnEvent } from "./event/ObjectUnspawnEvent";
-import { NotifyTargetDestroy } from "./trait/interface/NotifyTargetDestroy";
+import { registerKillCredit } from "./gameobject/KillCredit";
 import { VeteranLevel } from "./gameobject/unit/VeteranLevel";
 import { ObjectSpawnEvent } from "./event/ObjectSpawnEvent";
 import { OverlayTibType } from "../engine/type/OverlayTibType";
@@ -705,9 +705,9 @@ export class Game {
         this.traits.filter(NotifyDestroy).forEach((trait: NotifyDestroy) => {
             trait[NotifyDestroy.onDestroy](obj, this, killer);
         });
-        killer?.obj?.traits.filter(NotifyTargetDestroy).forEach((trait: NotifyTargetDestroy) => {
-            trait[NotifyTargetDestroy.onDestroy](killer.obj, obj, killer.weapon, this);
-        });
+        if (killer?.obj) {
+            registerKillCredit(killer.obj, obj, killer.weapon, this);
+        }
         this.events.dispatch(new ObjectDestroyEvent(obj, killer, skipEvents));
         if (obj.isBuilding() && obj.rules.leaveRubble && obj.deathType !== DeathType.Temporal) {
             obj.owner.removeOwnedObject(obj);

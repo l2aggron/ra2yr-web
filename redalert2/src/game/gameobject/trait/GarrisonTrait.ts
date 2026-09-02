@@ -13,6 +13,7 @@ export class GarrisonTrait {
     private evacThreshold: number;
     private maxOccupants: number;
     private units: Unit[] = [];
+    private firingOccupantIndex: number = 0;
     constructor(building: Building, evacThreshold: number, maxOccupants: number) {
         this.building = building;
         this.evacThreshold = evacThreshold;
@@ -23,6 +24,25 @@ export class GarrisonTrait {
     }
     canBeOccupied(): boolean {
         return this.building.healthTrait.health > 100 * this.evacThreshold;
+    }
+    /**
+     * Retail TechnoClass::Fire @0x6FF074: a firing building increments
+     * FiringOccupantIndex and wraps it modulo GetOccupantCount(), so the
+     * occupants take turns at the trigger.
+     */
+    advanceFiringOccupant(): void {
+        this.firingOccupantIndex++;
+    }
+    /**
+     * The occupant the last shot belongs to - the one RegisterDestruction
+     * @0x702D40 scores a kill for (Occupants[FiringOccupantIndex]). The wrap
+     * happens here so an occupant leaving mid-cycle cannot leave the index
+     * pointing past the end of the list.
+     */
+    getFiringOccupant(): Unit | undefined {
+        return this.units.length
+            ? this.units[this.firingOccupantIndex % this.units.length]
+            : undefined;
     }
     /**
      * Urban combat: an occupied building fires the occupants' OccupyWeapon
@@ -73,7 +93,9 @@ export class GarrisonTrait {
         }
     }
     getHash(): number {
-        return fnv32a(this.units.map(unit => unit.getHash()));
+        // The firing index decides who is promoted for a kill, so it is part
+        // of the simulation state, not a rendering detail.
+        return fnv32a([...this.units.map(unit => unit.getHash()), this.firingOccupantIndex]);
     }
     debugGetState(): {
         units: any[];

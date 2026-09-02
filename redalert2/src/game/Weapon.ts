@@ -70,6 +70,7 @@ interface GameObject {
     primaryWeapon?: Weapon;
     garrisonTrait?: {
         isOccupied(): boolean;
+        advanceFiringOccupant(): void;
         units: {
             length: number;
         };
@@ -313,6 +314,11 @@ export class Weapon {
             }
             return;
         }
+        // Retail TechnoClass::Fire @0x6FF074: a firing building advances
+        // FiringOccupantIndex modulo GetOccupantCount() as the shot goes out,
+        // so garrison occupants take turns and the kill credit follows the one
+        // that fired.
+        gameObject.garrisonTrait?.advanceFiringOccupant();
         let spawnedProjectile: GameObject | null = null;
         let availableSpawns = 0;
         if (gameObject.airSpawnTrait && this.rules.spawner) {
