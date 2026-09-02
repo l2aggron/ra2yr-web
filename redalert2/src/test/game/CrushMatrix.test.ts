@@ -1,0 +1,462 @@
+import { describe, expect, test } from 'bun:test';
+// Weapon sits in the task-module import cycle; HarvesterTrait first gives the app's load order.
+import '@/game/gameobject/trait/HarvesterTrait';
+import { IniFile } from '@/data/IniFile';
+import { ObjectType } from '@/engine/type/ObjectType';
+import { TechnoRules } from '@/game/rules/TechnoRules';
+import { OverlayRules } from '@/game/rules/OverlayRules';
+import { MovementZone } from '@/game/type/MovementZone';
+import { SpeedType } from '@/game/type/SpeedType';
+import { StanceType } from '@/game/gameobject/infantry/StanceType';
+import { DeathType } from '@/game/gameobject/common/DeathType';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { Terrain } from '@/game/map/Terrain';
+import { MoveTrait } from '@/game/gameobject/trait/MoveTrait';
+import { SoundHandler } from '@/gui/screen/game/SoundHandler';
+import { EventType } from '@/game/event/EventType';
+import { CRUSH_RANGE_LEPTONS_SQ, tileCenterLeptons } from '@/game/gameobject/unit/crush';
+import { Coords } from '@/game/Coords';
+
+// Task yr-crush-matrix-omnicrusher / hypothesis-crush-matrix: retail's crush is
+// ObjectClass::IsCrushable (gamemd.exe 0x5F6CD0), two branches sharing an
+// alliance and an iron-curtain test - OmniCrusher ignores Crushable and the
+// deployed flag but never reaches a building and is vetoed by
+// OmniCrushResistant - driven by UnitClass::TryCrushCell (0x7416A0), which
+// gates on Crusher=, skips a victim 128 leptons away and destroys the rest
+// outright, with no damage and no warhead. Walls are cell overlays on a
+// separate path keyed off MovementZone (CellClass::IsClearToMove 0x4834A0).
+
+/** Verbatim excerpt of kflow/sources/gamemd-decompile/cache/rulesmd.ini. */
+const RULES_INI = `
+[BFRT]
+Name=Battle Fortress
+Strength=600
+Armor=heavy
+Speed=4
+Crusher=yes
+OmniCrusher=yes;gs can crush things not normally crushable
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
+MovementZone=CrusherAll;gs OmniCrush handles crushing tanks and such, this handles walls
+OmniCrushResistant=yes; so Crusher can crush Crushable, OmniCrusher trumps Crushable=no, and then OmniCrushResistant trumps OmniCrusher
+
+[HTNK]
+Name=Rhino Heavy Tank
+Strength=400
+Armor=heavy
+Speed=6
+Crusher=yes
+CrushSound=TankCrush
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Destroyer
+
+[GGI]
+Name=Guardian GI
+CrushSound=InfantrySquish
+Strength=100
+Armor=none
+Speed=3
+Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Infantry
+Deployer=yes
+Crushable=yes
+DeployedCrushable=no
+
+[AMCV]
+Name=Allied Construction Vehicle
+Strength=1000
+Armor=heavy
+Speed=4
+Crusher=yes
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Normal
+OmniCrushResistant=yes; so Crusher can crush Crushable, OmniCrusher trumps Crushable=no, and then OmniCrushResistant trumps OmniCrusher
+
+[SMIN]
+Name=Slave Miner
+Strength=2000
+Armor=medium
+Speed=3
+Crusher=yes
+CrushSound=TankCrush
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1} ;drive locomotor
+MovementZone=Crusher
+OmniCrushResistant=yes; so Crusher can crush Crushable, OmniCrusher trumps Crushable=no, and then OmniCrushResistant trumps OmniCrusher
+
+[SMCV]
+Name=Soviet Construction Vehicle
+Strength=1000
+Armor=heavy
+Speed=4
+Crusher=yes
+CrushSound=TankCrush
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Normal
+OmniCrushResistant=yes; so Crusher can crush Crushable, OmniCrusher trumps Crushable=no, and then OmniCrushResistant trumps OmniCrusher
+
+[PCV]
+Name=Yuri Construction Vehicle
+Strength=1000
+Armor=heavy
+Speed=4
+Crusher=yes
+CrushSound=TankCrush
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Normal
+OmniCrushResistant=yes; so Crusher can crush Crushable, OmniCrusher trumps Crushable=no, and then OmniCrushResistant trumps OmniCrusher
+
+[DNOA]
+Name=Animal T-Rex
+Strength=300 ;200
+Armor=Plate
+Speed=8
+Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Infantry
+Crushable=no
+OmniCrushResistant=yes
+
+[E1]
+Name=GI
+CrushSound=InfantrySquish
+Strength=125
+Armor=none
+Speed=4
+Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Infantry
+Deployer=yes
+Crushable=yes
+
+[GAPOWR]
+Name=Allied Power Plant
+Strength=750
+Armor=wood
+
+[GASAND]
+Name=Sandbags
+Strength=100
+Armor=wood
+CrushSound=WallCrushSandbag
+Crushable=yes
+Wall=yes
+
+[CAKRMW]
+Name=Kremlen Walls
+Strength=300
+Armor=wood
+CrushSound=WallCrushKremlin
+Crushable=no
+Wall=yes
+`;
+
+const ini = new IniFile(RULES_INI);
+const technoRules = (name: string, type: ObjectType) =>
+    new TechnoRules(type, ini.getSection(name) as any, 0, {});
+const overlayRules = (name: string) =>
+    new OverlayRules(ObjectType.Overlay, ini.getSection(name) as any, 0, {});
+
+const RHINO = technoRules('HTNK', ObjectType.Vehicle);
+const BATTLE_FORTRESS = technoRules('BFRT', ObjectType.Vehicle);
+const GUARDIAN_GI = technoRules('GGI', ObjectType.Infantry);
+const CONSCRIPT = technoRules('E1', ObjectType.Infantry);
+const ALLIED_MCV = technoRules('AMCV', ObjectType.Vehicle);
+const SLAVE_MINER = technoRules('SMIN', ObjectType.Vehicle);
+const SANDBAGS = overlayRules('GASAND');
+const KREMLIN_WALL = overlayRules('CAKRMW');
+
+const TILE = { rx: 10, ry: 20, z: 0, landType: 0, id: '10_20' };
+const CENTER = tileCenterLeptons(TILE);
+
+let nextId = 1;
+
+interface ActorOptions {
+    owner?: string;
+    stance?: StanceType;
+    ironCurtained?: boolean;
+    offset?: { x: number; y: number };
+}
+
+function actor(rules: any, kind: 'vehicle' | 'infantry' | 'building' | 'overlay', options: ActorOptions = {}) {
+    const offset = options.offset ?? { x: 0, y: 0 };
+    return {
+        id: nextId++,
+        name: rules.name,
+        rules,
+        owner: options.owner ?? 'enemy',
+        tile: TILE,
+        onBridge: false,
+        zone: ZoneType.Ground,
+        stance: options.stance ?? StanceType.None,
+        isDestroyed: false,
+        deathType: undefined as DeathType | undefined,
+        infDeathType: undefined as any,
+        position: { worldPosition: { x: CENTER.x + offset.x, y: 0, z: CENTER.y + offset.y }, tileElevation: 0 },
+        invulnerableTrait: { isActive: () => !!options.ironCurtained },
+        crusher: !!rules.crusher,
+        crateBonuses: { speed: 1 },
+        healthTrait: { health: 100 },
+        traits: { filter: () => [] },
+        applyRocking(_x: number, _y: number) { (this as any).rocked = true; },
+        rocked: false,
+        isUnit: () => kind === 'vehicle' || kind === 'infantry',
+        isVehicle: () => kind === 'vehicle',
+        isInfantry: () => kind === 'infantry',
+        isAircraft: () => false,
+        isBuilding: () => kind === 'building',
+        isOverlay: () => kind === 'overlay',
+        isTerrain: () => false,
+        isTechno: () => kind !== 'overlay',
+        isSmudge: () => false,
+        isBridge: () => false,
+        isHighBridge: () => false,
+        isTiberium: () => false,
+        isBridgePlaceholder: () => false,
+    };
+}
+
+/**
+ * Drives the real MoveTrait.handleTileChange - retail's UpdatePosition ->
+ * TryCrushCell(warn=0) - over a tile holding `victims`, and reports which of
+ * them the crusher destroyed.
+ */
+function crushPass(crusherRules: any, victims: any[], crusherOptions: ActorOptions = {}) {
+    const crusher: any = actor(crusherRules, 'vehicle', { owner: 'me', ...crusherOptions });
+    const destroyed: any[] = [];
+    const game: any = {
+        currentTick: 1,
+        map: {
+            tileOccupation: {
+                unoccupyTileRange: () => {},
+                occupyTileRange: () => {},
+                getBridgeOnTile: () => undefined,
+                getGroundObjectsOnTile: () => victims,
+            },
+            technosByTile: { updateObject: () => {} },
+            getGroundObjectsOnTile: () => victims,
+        },
+        rules: { getLandRules: () => ({ getSpeedModifier: () => 1 }) },
+        events: { dispatch: () => {} },
+        traits: { filter: () => [] },
+        crateGeneratorTrait: { pickupCrate: () => {} },
+        areFriendly: (a: any, b: any) => a.owner === b.owner,
+        destroyObject: (obj: any) => { obj.isDestroyed = true; destroyed.push(obj); },
+    };
+    const trait = new MoveTrait(crusher, game.map.tileOccupation);
+    crusher.moveTrait = trait;
+    trait.handleTileChange(TILE, undefined, false, game);
+    return { crusher, destroyed };
+}
+
+const noopSubscribe = { subscribe: () => {} };
+
+function terrainWith(objects: any[]) {
+    return new Terrain(
+        { forEach: () => {} } as any,
+        'temperate' as any,
+        { isWithinBounds: () => true, onLocalResize: noopSubscribe } as any,
+        {
+            onChange: noopSubscribe,
+            getObjectsOnTile: () => objects,
+            getGroundObjectsOnTile: () => objects,
+        } as any,
+        { getLandRules: () => ({ getSpeedModifier: () => 1 }) } as any,
+    );
+}
+
+describe('crush rules parsing (AC-6)', () => {
+    test('AC-6: OmniCrusher, OmniCrushResistant and DeployedCrushable parse with retail defaults', () => {
+        expect(BATTLE_FORTRESS.crusher).toBe(true);
+        expect(BATTLE_FORTRESS.omniCrusher).toBe(true);
+        expect(BATTLE_FORTRESS.movementZone).toBe(MovementZone.CrusherAll);
+        // The Battle Fortress is OmniCrushResistant itself: no other one crushes it.
+        expect(BATTLE_FORTRESS.omniCrushResistant).toBe(true);
+        // Rhino: an ordinary crusher, neither key set.
+        expect(RHINO.crusher).toBe(true);
+        expect(RHINO.omniCrusher).toBe(false);
+        expect(RHINO.omniCrushResistant).toBe(false);
+        expect(RHINO.movementZone).toBe(MovementZone.Destroyer);
+        // Guardian GI: crushable standing, uncrushable deployed.
+        expect(GUARDIAN_GI.crushable).toBe(true);
+        expect(GUARDIAN_GI.deployedCrushable).toBe(false);
+        expect(GUARDIAN_GI.crushSound).toBe('InfantrySquish');
+        // Infantry default to Crushable=yes and DeployedCrushable=yes.
+        expect(CONSCRIPT.crushable).toBe(true);
+        expect(CONSCRIPT.deployedCrushable).toBe(true);
+        // A vehicle defaults to Crushable=no.
+        expect(RHINO.crushable).toBe(false);
+        // TiltsWhenCrushes defaults to yes; no stock type turns it off.
+        expect(RHINO.tiltsWhenCrushes).toBe(true);
+        expect(BATTLE_FORTRESS.tiltsWhenCrushes).toBe(true);
+    });
+
+    test('AC-6: the six OmniCrushResistant=yes stock types, and nobody else', () => {
+        const resistant = ['BFRT', 'AMCV', 'SMCV', 'PCV', 'SMIN'].map((n) => technoRules(n, ObjectType.Vehicle));
+        resistant.push(technoRules('DNOA', ObjectType.Infantry));
+        for (const rules of resistant) {
+            expect(rules.omniCrushResistant).toBe(true);
+        }
+        expect(RHINO.omniCrushResistant).toBe(false);
+        expect(GUARDIAN_GI.omniCrushResistant).toBe(false);
+        // The T-Rex is Crushable=no on top of it, so nothing at all runs it over.
+        expect(technoRules('DNOA', ObjectType.Infantry).crushable).toBe(false);
+    });
+
+    test('AC-6/AC-7: the wall overlays keep Wall and Crushable apart', () => {
+        expect(SANDBAGS.wall).toBe(true);
+        expect(SANDBAGS.crushable).toBe(true);
+        expect(KREMLIN_WALL.wall).toBe(true);
+        expect(KREMLIN_WALL.crushable).toBe(false);
+    });
+});
+
+describe('an ordinary Crusher=yes tank', () => {
+    test('AC-3: crushes enemy infantry, but not a vehicle and not a deployed Guardian GI', () => {
+        const conscript = actor(CONSCRIPT, 'infantry');
+        const tank = actor(RHINO, 'vehicle');
+        const standingGgi = actor(GUARDIAN_GI, 'infantry');
+        const deployedGgi = actor(GUARDIAN_GI, 'infantry', { stance: StanceType.Deployed });
+        const { destroyed } = crushPass(RHINO, [conscript, tank, standingGgi, deployedGgi]);
+        expect(destroyed).toEqual([conscript, standingGgi]);
+        expect(conscript.deathType).toBe(DeathType.Crush);
+        expect(tank.isDestroyed).toBe(false);
+        expect(deployedGgi.isDestroyed).toBe(false);
+    });
+
+    test('AC-3: an allied or own-house victim is never crushed', () => {
+        const mine = actor(CONSCRIPT, 'infantry', { owner: 'me' });
+        const theirs = actor(CONSCRIPT, 'infantry', { owner: 'enemy' });
+        const { destroyed } = crushPass(RHINO, [mine, theirs]);
+        expect(destroyed).toEqual([theirs]);
+    });
+
+    test('AC-5: an iron-curtained victim is not crushed, by either branch', () => {
+        const curtained = actor(CONSCRIPT, 'infantry', { ironCurtained: true });
+        expect(crushPass(RHINO, [curtained]).destroyed).toEqual([]);
+        expect(crushPass(BATTLE_FORTRESS, [curtained]).destroyed).toEqual([]);
+    });
+});
+
+describe('the Battle Fortress (OmniCrusher=yes)', () => {
+    test('AC-1: crushes an enemy vehicle that is Crushable=no', () => {
+        const rhino = actor(RHINO, 'vehicle');
+        const { destroyed } = crushPass(BATTLE_FORTRESS, [rhino]);
+        expect(destroyed).toEqual([rhino]);
+        expect(rhino.deathType).toBe(DeathType.Crush);
+    });
+
+    test('AC-2: an OmniCrushResistant=yes vehicle survives it', () => {
+        const mcv = actor(ALLIED_MCV, 'vehicle');
+        const miner = actor(SLAVE_MINER, 'vehicle');
+        expect(crushPass(BATTLE_FORTRESS, [mcv, miner]).destroyed).toEqual([]);
+    });
+
+    test('AC-4: a deployed DeployedCrushable=no infantry is crushed anyway', () => {
+        const deployedGgi = actor(GUARDIAN_GI, 'infantry', { stance: StanceType.Deployed });
+        expect(crushPass(BATTLE_FORTRESS, [deployedGgi]).destroyed).toEqual([deployedGgi]);
+    });
+
+    test('AC-1: it never crushes a building', () => {
+        // A power plant is Crushable=no, so only the OmniCrusher branch could
+        // reach it, and that branch refuses a building outright.
+        const building = actor(technoRules('GAPOWR', ObjectType.Building), 'building');
+        expect(building.rules.crushable).toBe(false);
+        expect(crushPass(BATTLE_FORTRESS, [building]).destroyed).toEqual([]);
+    });
+});
+
+describe('the 128-lepton gate (AC-1)', () => {
+    test('a victim on the tile but beyond half a cell from its centre survives this pass', () => {
+        // The five infantry sub-cells sit 0 or 64 leptons off each axis from the
+        // centre - 90 leptons away - so every one of them is inside the gate.
+        const subCell = Coords.LEPTONS_PER_TILE / 4;
+        const nearCorner = actor(CONSCRIPT, 'infantry', { offset: { x: subCell, y: subCell } });
+        const leaving = actor(CONSCRIPT, 'infantry', { offset: { x: 120, y: 120 } });
+        const { destroyed } = crushPass(RHINO, [nearCorner, leaving]);
+        expect(destroyed).toEqual([nearCorner]);
+        expect(leaving.isDestroyed).toBe(false);
+        // The gate itself is retail's DistSq2D < 0x4000.
+        expect(CRUSH_RANGE_LEPTONS_SQ).toBe(0x4000);
+        expect(2 * subCell * subCell).toBeLessThan(CRUSH_RANGE_LEPTONS_SQ);
+        expect(2 * 120 * 120).toBeGreaterThan(CRUSH_RANGE_LEPTONS_SQ);
+    });
+
+    test('the gate does not apply to a wall overlay, which is cell data', () => {
+        const wall = actor(SANDBAGS, 'overlay', { offset: { x: 120, y: 120 } });
+        expect(crushPass(RHINO, [wall]).destroyed).toEqual([wall]);
+    });
+});
+
+describe('walls (AC-7)', () => {
+    test('AC-7: a CrusherAll mover flattens a Wall=yes Crushable=no overlay; an ordinary crusher does not', () => {
+        const kremlin = actor(KREMLIN_WALL, 'overlay');
+        expect(crushPass(BATTLE_FORTRESS, [kremlin]).destroyed).toEqual([kremlin]);
+        expect(crushPass(RHINO, [actor(KREMLIN_WALL, 'overlay')]).destroyed).toEqual([]);
+        // Both flatten a Crushable=yes wall.
+        expect(crushPass(RHINO, [actor(SANDBAGS, 'overlay')]).destroyed).toHaveLength(1);
+    });
+
+    test('AC-7: the wall tile is passable to a CrusherAll mover and blocked for a Rhino', () => {
+        const kremlin = actor(KREMLIN_WALL, 'overlay');
+        const terrain: any = terrainWith([kremlin]);
+        const bfrt = actor(BATTLE_FORTRESS, 'vehicle', { owner: 'me' });
+        const rhino = actor(RHINO, 'vehicle', { owner: 'me' });
+        // isBlockerObject is what the passability graph asks; the graph key
+        // carries the CrusherAll bit, so the two movers get different answers.
+        expect(terrain.isBlockerObject(kremlin, TILE, false, SpeedType.Track, false, true)).toBe(false);
+        expect(terrain.isBlockerObject(kremlin, TILE, false, SpeedType.Track, false, false)).toBe(true);
+        expect(terrain.getPassableSpeed(TILE, SpeedType.Track, false, false, [], false, true)).toBe(1);
+        expect(terrain.getPassableSpeed(TILE, SpeedType.Track, false, false, [], false, false)).toBe(0);
+        // findObstacles reads the mover's own MovementZone.
+        expect(terrain.findObstacles({ tile: TILE }, bfrt)).toEqual([{ obj: kremlin, static: false }]);
+        expect(terrain.findObstacles({ tile: TILE }, rhino)).toEqual([{ obj: kremlin, static: true }]);
+    });
+
+    test('AC-7: a Crushable=yes wall stays passable to every tracked crusher', () => {
+        const sandbags = actor(SANDBAGS, 'overlay');
+        const terrain: any = terrainWith([sandbags]);
+        expect(terrain.isBlockerObject(sandbags, TILE, false, SpeedType.Track, false, false)).toBe(false);
+        expect(terrain.isBlockerObject(sandbags, TILE, false, SpeedType.Foot, true, false)).toBe(true);
+    });
+
+    test('the rocking on a wall crush is gated on TiltsWhenCrushes', () => {
+        const tilting = crushPass(RHINO, [actor(SANDBAGS, 'overlay')]);
+        expect(tilting.crusher.rocked).toBe(true);
+        const stiffIni = new IniFile('[HTNK]\nCrusher=yes\nMovementZone=Destroyer\nTiltsWhenCrushes=no\n');
+        const stiff = new TechnoRules(ObjectType.Vehicle, stiffIni.getSection('HTNK') as any, 0, {});
+        expect(stiff.tiltsWhenCrushes).toBe(false);
+        expect(crushPass(stiff, [actor(SANDBAGS, 'overlay')]).crusher.rocked).toBe(false);
+    });
+});
+
+describe('the crush event itself', () => {
+    test('the victim is destroyed outright, with no damage event and Crush as the death type', () => {
+        const conscript = actor(CONSCRIPT, 'infantry');
+        const damage: any[] = [];
+        (conscript as any).healthTrait = {
+            health: 100,
+            inflictDamage: (...args: any[]) => damage.push(args),
+        };
+        const { destroyed } = crushPass(RHINO, [conscript]);
+        expect(destroyed).toEqual([conscript]);
+        expect(conscript.deathType).toBe(DeathType.Crush);
+        expect(damage).toEqual([]);
+        expect(conscript.healthTrait.health).toBe(100);
+    });
+
+    test("the victim's CrushSound plays at the crusher's position, and no DieSound", () => {
+        const played: { sound: string; position: any }[] = [];
+        const worldSound = { playEffect: (sound: string, position: any) => played.push({ sound, position }) };
+        const handler: any = new SoundHandler({} as any, worldSound as any, { play: () => undefined } as any,
+            undefined as any, undefined as any, undefined as any, undefined as any, undefined as any);
+        const crusherPosition = { x: 1, y: 2, z: 3 };
+        handler.handleObjectDestroySound({
+            type: EventType.ObjectDestroy,
+            target: {
+                isTechno: () => true, isBuilding: () => false, isUnit: () => true,
+                deathType: DeathType.Crush,
+                rules: { dieSound: 'GuardianGIDie', crushSound: 'InfantrySquish', spawned: false },
+                owner: {}, position: { worldPosition: { x: 9, y: 9, z: 9 } },
+            },
+            attackerInfo: { obj: { position: { worldPosition: crusherPosition } } },
+        });
+        expect(played).toEqual([{ sound: 'InfantrySquish', position: crusherPosition }]);
+    });
+});

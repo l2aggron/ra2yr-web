@@ -201,6 +201,10 @@ export class TechnoRules extends ObjectRules {
     declare idleRate: number;
     declare noSpawnAlt: boolean;
     declare crusher: boolean;
+    declare omniCrusher: boolean;
+    declare omniCrushResistant: boolean;
+    declare tiltsWhenCrushes: boolean;
+    declare deployedCrushable: boolean;
     declare consideredAircraft: boolean;
     declare crashable: boolean;
     declare landable: boolean;
@@ -560,6 +564,17 @@ export class TechnoRules extends ObjectRules {
         this.idleRate = this.ini.getNumber("IdleRate", 0);
         this.noSpawnAlt = this.ini.getBool("NoSpawnAlt");
         this.crusher = this.ini.getBool("Crusher");
+        // The crush matrix, read from the type's own section as retail does
+        // (TechnoTypeClass +0xD29/+0xD2A/+0xD2B, InfantryTypeClass +0xEC9).
+        // OmniCrusher opens the wider branch of ObjectClass::IsCrushable
+        // (0x5F6CD0), OmniCrushResistant vetoes it, TiltsWhenCrushes gates the
+        // rocking on the wall path and defaults to yes, and DeployedCrushable
+        // (infantry only, default yes) suppresses the ordinary Crushable branch
+        // while the infantry is deployed.
+        this.omniCrusher = this.ini.getBool("OmniCrusher");
+        this.omniCrushResistant = this.ini.getBool("OmniCrushResistant");
+        this.tiltsWhenCrushes = this.ini.getBool("TiltsWhenCrushes", true);
+        this.deployedCrushable = this.ini.getBool("DeployedCrushable", true);
         this.consideredAircraft = this.ini.getBool("ConsideredAircraft");
         this.crashable = this.ini.getBool("Crashable");
         const landable = this.ini.getBool("Landable");

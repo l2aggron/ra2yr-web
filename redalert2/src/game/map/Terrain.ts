@@ -9,6 +9,7 @@ import { LandType, getLandType } from "@/game/type/LandType";
 import { OccupationBits } from "@/game/rules/TerrainRules";
 import { MapBounds } from "@/game/map/MapBounds";
 import { Rules } from "@/game/rules/Rules";
+import { crushesAllWalls } from "@/game/gameobject/unit/crush";
 interface GameObject {
     tile: Tile;
     onBridge?: boolean;
@@ -65,6 +66,8 @@ interface PathOptions {
     bestEffort?: boolean;
     excludeTiles?: (node: PathNode) => boolean;
     ignoredBlockers?: GameObject[];
+    /** The mover's MovementZone is CrusherAll, so no wall stops it. */
+    crushesAllWalls?: boolean;
 }
 interface Obstacle {
     obj: GameObject;
@@ -130,8 +133,8 @@ export class Terrain {
     private handleMapBoundsResize = () => {
         this.passabilityGraphs.clear();
     };
-    private getGraphKey(speedType: SpeedType, onBridge: boolean): string {
-        return speedType + "_" + Number(onBridge);
+    private getGraphKey(speedType: SpeedType, onBridge: boolean, crushesAllWalls: boolean): string {
+        return speedType + "_" + Number(onBridge) + (crushesAllWalls ? "_cw" : "");
     }
     private invalidateTiles(tiles: Tile[]): void {
         if (!tiles.length)
@@ -147,13 +150,13 @@ export class Terrain {
         });
     }
     computePath(speedType: SpeedType, onBridge: boolean, startTile: Tile, startOnBridge: boolean, endTile: Tile, endOnBridge: boolean, options: PathOptions = {}): PathNode[] {
-        const { maxExpandedNodes = Number.POSITIVE_INFINITY, bestEffort = true, excludeTiles, ignoredBlockers = [] } = options;
-        const graph = this.computePassabilityGraph(speedType, onBridge);
+        const { maxExpandedNodes = Number.POSITIVE_INFINITY, bestEffort = true, excludeTiles, ignoredBlockers = [], crushesAllWalls = false } = options;
+        const graph = this.computePassabilityGraph(speedType, onBridge, crushesAllWalls);
         const ignoredTiles = ignoredBlockers
             .map(blocker => this.tileOccupation.calculateTilesForGameObject(blocker.tile, blocker))
             .reduce((acc, tiles) => acc.concat(tiles), []);
         if (ignoredTiles.length) {
-            this.updatePassability(ignoredTiles, speedType, onBridge, graph, ignoredBlockers);
+            this.updatePassability(ignoredTiles, speedType, onBridge, graph, ignoredBlockers, undefined, crushesAllWalls);
         }
         const startNodeId = this.getNodeId(startTile, startOnBridge);
         const hasStartNode = graph.hasNode(startNodeId);
@@ -162,7 +165,7 @@ export class Terrain {
                 tile: startTile,
                 onBridge: this.tileOccupation.getBridgeOnTile(startTile)
             });
-            this.updatePassability([startTile], speedType, onBridge, graph, ignoredBlockers, 1);
+            this.updatePassability([startTile], speedType, onBridge, graph, ignoredBlockers, 1, crushesAllWalls);
         }
         const endNodeId = this.getNodeId(endTile, endOnBridge);
         const hasEndNode = graph.hasNode(endNodeId);
@@ -180,7 +183,7 @@ export class Terrain {
             let islandChecker: ((tile: Tile, onBridge: boolean) => boolean) | undefined;
             let useIslandIds = false;
             if (useIslandCheck) {
-                const islandIdMap = this.getIslandIdMap(speedType, onBridge);
+                const islandIdMap = this.getIslandIdMap(speedType, onBridge, crushesAllWalls);
                 const startIslandId = islandIdMap.get(startTile, startOnBridge);
                 // An undefined start island id (freshly re-added node) would make
                 // the checker accept every NODELESS tile (undefined === undefined)
@@ -188,10 +191,10 @@ export class Terrain {
                 useIslandIds = startIslandId !== undefined;
                 islandChecker = useIslandIds
                     ? (tile, tileOnBridge) => islandIdMap.get(tile, tileOnBridge) === startIslandId
-                    : (tile, tileOnBridge) => this.getPassableSpeed(tile, speedType, onBridge, tileOnBridge, ignoredBlockers) > 0;
+                    : (tile, tileOnBridge) => this.getPassableSpeed(tile, speedType, onBridge, tileOnBridge, ignoredBlockers, false, crushesAllWalls) > 0;
             }
             else {
-                islandChecker = (tile, tileOnBridge) => this.getPassableSpeed(tile, speedType, onBridge, tileOnBridge, ignoredBlockers) > 0;
+                islandChecker = (tile, tileOnBridge) => this.getPassableSpeed(tile, speedType, onBridge, tileOnBridge, ignoredBlockers, false, crushesAllWalls) > 0;
             }
             if (!hasEndNode || !islandChecker(endTile, endOnBridge)) {
                 const fallbackTile = bestEffort ?
@@ -245,13 +248,13 @@ export class Terrain {
         finally {
             if (!hasStartNode) {
                 graph.removeNode(startNodeId);
-                this.updatePassability([startTile], speedType, onBridge, graph);
+                this.updatePassability([startTile], speedType, onBridge, graph, [], undefined, crushesAllWalls);
             }
             if (addedEndNode) {
                 graph.removeNode(endNodeId);
             }
             if (ignoredTiles.length) {
-                this.updatePassability(ignoredTiles, speedType, onBridge, graph);
+                this.updatePassability(ignoredTiles, speedType, onBridge, graph, [], undefined, crushesAllWalls);
             }
         }
     }
@@ -264,13 +267,13 @@ export class Terrain {
             }
         });
     }
-    private computePassabilityGraph(speedType: SpeedType, onBridge: boolean): Graph<NodeData> {
-        const graphKey = this.getGraphKey(speedType, onBridge);
+    private computePassabilityGraph(speedType: SpeedType, onBridge: boolean, crushesAllWalls: boolean = false): Graph<NodeData> {
+        const graphKey = this.getGraphKey(speedType, onBridge, crushesAllWalls);
         let graph = this.passabilityGraphs.get(graphKey);
         if (graph) {
             const invalidatedSet = this.invalidatedTiles.get(graphKey);
             if (invalidatedSet?.size) {
-                this.updatePassability([...invalidatedSet], speedType, onBridge, graph);
+                this.updatePassability([...invalidatedSet], speedType, onBridge, graph, [], undefined, crushesAllWalls);
                 invalidatedSet.clear();
                 this.computeIslandIds(graph);
             }
@@ -279,13 +282,13 @@ export class Terrain {
             graph = new Graph<NodeData>();
             this.passabilityGraphs.set(graphKey, graph);
             this.tiles.forEach(tile => {
-                this.computePassability(tile, speedType, onBridge, graph);
+                this.computePassability(tile, speedType, onBridge, graph, [], undefined, crushesAllWalls);
             });
             this.computeIslandIds(graph);
         }
         return graph;
     }
-    private updatePassability(tiles: Tile[], speedType: SpeedType, onBridge: boolean, graph: Graph<NodeData>, ignoredBlockers: GameObject[] = [], forcePassable?: number): void {
+    private updatePassability(tiles: Tile[], speedType: SpeedType, onBridge: boolean, graph: Graph<NodeData>, ignoredBlockers: GameObject[] = [], forcePassable?: number, crushesAllWalls: boolean = false): void {
         const affectedTiles = new Set<Tile>();
         tiles.forEach(tile => {
             [
@@ -312,7 +315,7 @@ export class Terrain {
             }
         });
         affectedTiles.forEach(tile => {
-            this.computePassability(tile, speedType, onBridge, graph, ignoredBlockers, forcePassable && tiles.includes(tile) ? forcePassable : undefined);
+            this.computePassability(tile, speedType, onBridge, graph, ignoredBlockers, forcePassable && tiles.includes(tile) ? forcePassable : undefined, crushesAllWalls);
         });
         savedIslandIds.forEach((islandId, nodeId) => {
             const node = graph.getNode(nodeId);
@@ -321,34 +324,34 @@ export class Terrain {
             }
         });
     }
-    private computePassability(tile: Tile, speedType: SpeedType, onBridge: boolean, graph: Graph<NodeData>, ignoredBlockers: GameObject[] = [], forcePassable?: number): void {
+    private computePassability(tile: Tile, speedType: SpeedType, onBridge: boolean, graph: Graph<NodeData>, ignoredBlockers: GameObject[] = [], forcePassable?: number, crushesAllWalls: boolean = false): void {
         const directions = [
             TileDirection.Left,
             TileDirection.TopLeft,
             TileDirection.Top,
             TileDirection.TopRight
         ];
-        if (forcePassable || this.getPassableSpeed(tile, speedType, onBridge, false, ignoredBlockers)) {
+        if (forcePassable || this.getPassableSpeed(tile, speedType, onBridge, false, ignoredBlockers, false, crushesAllWalls)) {
             const nodeId = this.getNodeId(tile, false);
             if (!graph.hasNode(nodeId)) {
                 graph.addNode(nodeId, { tile, onBridge: undefined });
             }
             for (const direction of directions) {
-                this.connectTiles(tile, undefined, direction, speedType, onBridge, graph, ignoredBlockers);
+                this.connectTiles(tile, undefined, direction, speedType, onBridge, graph, ignoredBlockers, crushesAllWalls);
             }
         }
         const bridge = this.tileOccupation.getBridgeOnTile(tile);
-        if (bridge && (forcePassable || this.getPassableSpeed(tile, speedType, onBridge, true, ignoredBlockers))) {
+        if (bridge && (forcePassable || this.getPassableSpeed(tile, speedType, onBridge, true, ignoredBlockers, false, crushesAllWalls))) {
             const nodeId = this.getNodeId(tile, true);
             if (!graph.hasNode(nodeId)) {
                 graph.addNode(nodeId, { tile, onBridge: bridge });
             }
             for (const direction of directions) {
-                this.connectTiles(tile, bridge, direction, speedType, onBridge, graph, ignoredBlockers);
+                this.connectTiles(tile, bridge, direction, speedType, onBridge, graph, ignoredBlockers, crushesAllWalls);
             }
         }
     }
-    private connectTiles(tile: Tile, bridge: Bridge | undefined, direction: TileDirection, speedType: SpeedType, onBridge: boolean, graph: Graph<NodeData>, ignoredBlockers: GameObject[] = []): void {
+    private connectTiles(tile: Tile, bridge: Bridge | undefined, direction: TileDirection, speedType: SpeedType, onBridge: boolean, graph: Graph<NodeData>, ignoredBlockers: GameObject[] = [], crushesAllWalls: boolean = false): void {
         const neighborTile = this.tiles.getNeighbourTile(tile, direction);
         if (!neighborTile)
             return;
@@ -364,7 +367,7 @@ export class Terrain {
             }
             bridge = neighborBridge = undefined;
         }
-        if (!this.getPassableSpeed(neighborTile, speedType, onBridge, !!neighborBridge, ignoredBlockers)) {
+        if (!this.getPassableSpeed(neighborTile, speedType, onBridge, !!neighborBridge, ignoredBlockers, false, crushesAllWalls)) {
             return;
         }
         const neighborNodeId = this.getNodeId(neighborTile, !!neighborBridge);
@@ -402,8 +405,8 @@ export class Terrain {
             }
         }
     }
-    private getIslandIdMap(speedType: SpeedType, onBridge: boolean) {
-        const graph = this.computePassabilityGraph(speedType, onBridge);
+    private getIslandIdMap(speedType: SpeedType, onBridge: boolean, crushesAllWalls: boolean) {
+        const graph = this.computePassabilityGraph(speedType, onBridge, crushesAllWalls);
         return {
             get: (tile: Tile, onBridge: boolean): number | undefined => {
                 const nodeId = this.getNodeId(tile, onBridge);
@@ -411,7 +414,7 @@ export class Terrain {
             }
         };
     }
-    public getPassableSpeed(tile: Tile, speedType: SpeedType, onBridge: boolean, bridgeLevel: boolean, ignoredBlockers: GameObject[] = [], skipBlockerCheck = false): number {
+    public getPassableSpeed(tile: Tile, speedType: SpeedType, onBridge: boolean, bridgeLevel: boolean, ignoredBlockers: GameObject[] = [], skipBlockerCheck = false, crushesAllWalls = false): number {
         if (!this.mapBounds.isWithinBounds(tile))
             return 0;
         let landType = bridgeLevel ? tile.onBridgeLandType : tile.landType;
@@ -449,7 +452,7 @@ export class Terrain {
                     }
                     continue;
                 }
-                if (this.isBlockerObject(obj, tile, bridgeLevel, speedType, isInfantry)) {
+                if (this.isBlockerObject(obj, tile, bridgeLevel, speedType, isInfantry, crushesAllWalls)) {
                     return 0;
                 }
             }
@@ -489,7 +492,7 @@ export class Terrain {
             height: foundation.height - 1
         }, { x: tile.rx, y: tile.ry });
     }
-    private isBlockerObject(obj: GameObject, tile: Tile, bridgeLevel: boolean, speedType: SpeedType, isInfantry: boolean): boolean {
+    private isBlockerObject(obj: GameObject, tile: Tile, bridgeLevel: boolean, speedType: SpeedType, isInfantry: boolean, crushesAllWalls: boolean = false): boolean {
         if (obj.isTerrain() && isInfantry &&
             obj.rules.getOccupationBits(this.theaterType) !== OccupationBits.All) {
             return false;
@@ -538,7 +541,16 @@ export class Terrain {
                 return false;
             }
         }
+        // Retail CellClass::IsClearToMove (0x4834A0) keys a wall overlay off
+        // the mover's MovementZone, not off its SpeedType: CrusherAll passes
+        // any wall, Crusher and AmphibiousCrusher only a Crushable=yes one.
+        // Only the CrusherAll bit has to enter the SpeedType-keyed graph - a
+        // Rhino and a Battle Fortress are both Track, and only the second
+        // flattens a Kremlin wall.
         if ([SpeedType.Track, SpeedType.Hover].includes(speedType) && obj.rules.crushable) {
+            return false;
+        }
+        if (crushesAllWalls && obj.isOverlay() && obj.rules.wall) {
             return false;
         }
         return true;
@@ -546,11 +558,12 @@ export class Terrain {
     findObstacles(pathNode: PathNode, unit: GameObject): Obstacle[] {
         const speedType = unit.rules.speedType;
         const isInfantry = unit.isInfantry();
+        const crossesAllWalls = crushesAllWalls(unit.rules.movementZone);
         const obstacles: Obstacle[] = [];
         for (const obj of this.tileOccupation.getGroundObjectsOnTile(pathNode.tile)) {
             if (obj === unit)
                 continue;
-            const isStaticBlocker = this.isBlockerObject(obj, pathNode.tile, !!pathNode.onBridge, speedType, isInfantry);
+            const isStaticBlocker = this.isBlockerObject(obj, pathNode.tile, !!pathNode.onBridge, speedType, isInfantry, crossesAllWalls);
             let shouldInclude = false;
             if (isStaticBlocker) {
                 shouldInclude = true;
@@ -562,7 +575,8 @@ export class Terrain {
                     shouldInclude = true;
                 }
             }
-            else if ([SpeedType.Track, SpeedType.Hover].includes(speedType) && obj.rules.crushable) {
+            else if (([SpeedType.Track, SpeedType.Hover].includes(speedType) && obj.rules.crushable) ||
+                (crossesAllWalls && obj.isOverlay() && obj.rules.wall)) {
                 shouldInclude = true;
             }
             else if (isInfantry && obj.isTerrain()) {

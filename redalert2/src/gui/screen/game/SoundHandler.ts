@@ -12,6 +12,7 @@ import { OrderFeedbackType } from '@/game/order/OrderFeedbackType';
 import { QueueType, QueueStatus } from '@/game/player/production/ProductionQueue';
 import { isGattlingSpinningUp } from '@/game/gameobject/trait/GattlingTrait';
 import { isEnslaved, canTakeOrders } from '@/game/gameobject/unit/isEnslaved';
+import { DeathType } from '@/game/gameobject/common/DeathType';
 
 const detectedSuperWeaponEvaByType = new Map([
     [SuperWeaponType.MultiMissile, 'EVA_NuclearSiloDetected'],
@@ -349,7 +350,15 @@ export class SoundHandler {
     private handleObjectDestroySound(event: any): void {
         const target = event.target;
         let sound: string | undefined;
-        if (target.isTechno()) {
+        let position = target.position.worldPosition;
+        if (target.deathType === DeathType.Crush) {
+            // Retail UnitClass::TryCrushCell (0x7416A0) plays the VICTIM's
+            // CrushSound at the CRUSHER's location. A crush deals no damage, so
+            // the DieSound the damage path would play never happens.
+            sound = target.rules.crushSound;
+            position = (event.attackerInfo?.obj ?? target).position.worldPosition;
+        }
+        else if (target.isTechno()) {
             // A controller that burned itself down dies with its normal DieSound:
             // MasterMindOverloadDeathSound is an overloading cue played at the
             // first damaging tick (EventType.MindControlOverload), not a death
@@ -360,7 +369,7 @@ export class SoundHandler {
             }
         }
         if (sound) {
-            this.worldSound.playEffect(sound, target.position.worldPosition, target.owner);
+            this.worldSound.playEffect(sound, position, target.owner);
         }
         if (target.isUnit() && !target.rules.spawned && target.owner === this.player) {
             this.eva.play('EVA_UnitLost');

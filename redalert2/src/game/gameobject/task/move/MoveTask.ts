@@ -20,7 +20,6 @@ import { ObjectTeleportEvent } from "@/game/event/ObjectTeleportEvent";
 import { NotifyTeleport } from "@/game/gameobject/trait/interface/NotifyTeleport";
 import { PowerupType } from "@/game/type/PowerupType";
 import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
-import { VeteranAbility } from "@/game/gameobject/unit/VeteranAbility";
 import { Vector2 } from "@/game/math/Vector2";
 import type { Game } from "@/game/Game";
 import type { Tile } from "@/game/map/Tile";
@@ -30,6 +29,7 @@ import type { Unit } from "@/game/gameobject/Unit";
 import type { Locomotor } from "@/game/gameobject/locomotor/Locomotor";
 import type { Weapon } from "@/game/gameobject/Weapon";
 import { Target } from "@/game/Target";
+import { crushesAllWalls } from "@/game/gameobject/unit/crush";
 const VELOCITY_FACTOR = 1.5;
 const MAX_PLANNING_TICKS = 200;
 const WAIT_TICKS = 40;
@@ -297,6 +297,7 @@ export class MoveTask extends Task {
                 ? Math.min(300, this.options?.maxExpandedPathNodes ?? Number.POSITIVE_INFINITY)
                 : this.options?.maxExpandedPathNodes,
             bestEffort: !this.options?.strictCloseEnough,
+            crushesAllWalls: crushesAllWalls(unit.rules.movementZone),
             ignoredBlockers: allIgnoredBlockers,
             excludeTiles: hasExcludedNodes
                 ? (node) => (forceGroundLayer && !!node.onBridge) ||
@@ -622,10 +623,14 @@ export class MoveTask extends Task {
                             unit.moveTrait.moveState = MoveState.ReachedNextWaypoint;
                             return this.onTick(unit);
                         }
-                        if (obstacle.obj.rules.crushable) {
-                            if ([SpeedType.Track, SpeedType.Hover].includes(unit.rules.speedType) &&
-                                unit.crusher &&
-                                (!obstacle.obj.isTechno() || !this.game.areFriendly(obstacle.obj, unit))) {
+                        const crossableWall = crushesAllWalls(unit.rules.movementZone) &&
+                            obstacle.obj.isOverlay() &&
+                            obstacle.obj.rules.wall;
+                        if (obstacle.obj.rules.crushable || crossableWall) {
+                            if (unit.crusher &&
+                                (crossableWall ||
+                                    ([SpeedType.Track, SpeedType.Hover].includes(unit.rules.speedType) &&
+                                        (!obstacle.obj.isTechno() || !this.game.areFriendly(obstacle.obj, unit))))) {
                                 continue;
                             }
                             if (!obstacle.obj.isTechno()) {
@@ -731,6 +736,7 @@ export class MoveTask extends Task {
                                         !!map.terrain
                                             .findObstacles(testNode, unit)
                                             .filter((obstacle) => !this.options?.ignoredBlockers?.includes(obstacle.obj)).length,
+                                    crushesAllWalls: crushesAllWalls(unit.rules.movementZone),
                                     ignoredBlockers: this.options?.ignoredBlockers
                                 });
                             }
@@ -836,7 +842,8 @@ export class MoveTask extends Task {
                                         excludeTiles: (testNode) => (forceGroundLayer && !!testNode.onBridge) ||
                                             !!map.terrain.findObstacles(testNode, unit).length ||
                                             this.path!.findIndex((waypoint) => waypoint.tile === testNode.tile &&
-                                                waypoint.onBridge === testNode.onBridge) > backtrackIndex
+                                                waypoint.onBridge === testNode.onBridge) > backtrackIndex,
+                                        crushesAllWalls: crushesAllWalls(unit.rules.movementZone)
                                     });
                                     if (backtrackPath.length) {
                                         this.path!.splice(backtrackIndex, this.path!.length, ...backtrackPath);
@@ -855,16 +862,14 @@ export class MoveTask extends Task {
                         return false;
                     }
                 }
-                if (unit.rules.speedType === SpeedType.Track && currentVelocity) {
+                if (unit.crusher && currentVelocity) {
                     const currentIndex = this.path!.indexOf(unit.moveTrait.currentWaypoint!);
                     if (currentIndex > 0) {
                         const nextNode = this.path![currentIndex - 1];
                         for (const crushable of map
                             .getGroundObjectsOnTile(nextNode.tile)
-                            .filter((obj) => obj.isUnit() &&
+                            .filter((obj) => obj.isInfantry() &&
                             obj.onBridge === !!nextNode.onBridge &&
-                            obj.rules.crushable &&
-                            obj.veteranTrait?.hasVeteranAbility(VeteranAbility.SCATTER) &&
                             !this.game.areFriendly(obj, unit))) {
                             if (!crushable.unitOrderTrait.hasTasks()) {
                                 crushable.unitOrderTrait.addTask(new ScatterTask(this.game, undefined, undefined));

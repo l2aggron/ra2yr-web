@@ -17,6 +17,7 @@ import { EnterTileEvent } from "@/game/event/EnterTileEvent";
 import { Vector3 } from "@/game/math/Vector3";
 import { NotifyElevationChange } from "@/game/trait/interface/NotifyElevationChange";
 import { Target } from "@/game/Target";
+import { isCrushableBy, isCrushableOverlay, tileCenterLeptons, withinCrushRange } from "@/game/gameobject/unit/crush";
 interface GameObject {
     rules: any;
     veteranTrait?: any;
@@ -238,12 +239,20 @@ export class MoveTrait {
                 gameObject.moveTrait.reservedPathNodes.splice(nodeIndex, 1);
             }
             if (gameObject.crusher) {
+                // Retail's crush pass, UnitClass::TryCrushCell (0x7416A0) driven
+                // from UnitClass::UpdatePosition (0x739EC0) with warn=0. Two
+                // mechanisms live here: the object predicate for technos, and
+                // the overlay/wall path, which is cell data and carries neither
+                // the alliance test nor the distance gate.
+                const tileCenter = tileCenterLeptons(gameObject.tile);
                 const crushableObjects = gameState.map
                     .getGroundObjectsOnTile(gameObject.tile)
                     .filter(obj => (!obj.isUnit() || obj.onBridge === gameObject.onBridge) &&
-                    obj.rules.crushable &&
-                    !(obj.isInfantry() && obj.stance === StanceType.Paradrop) &&
-                    (!(obj.isTechno() && !teleporting) || !gameState.areFriendly(obj, gameObject)));
+                    (obj.isOverlay()
+                        ? isCrushableOverlay(obj, gameObject)
+                        : !(obj.isInfantry() && obj.stance === StanceType.Paradrop) &&
+                            withinCrushRange(tileCenter, obj) &&
+                            isCrushableBy(obj, gameObject, gameState, teleporting)));
                 for (const crushable of crushableObjects) {
                     if (!crushable.isDestroyed) {
                         if (crushable.isInfantry()) {
@@ -251,7 +260,8 @@ export class MoveTrait {
                         }
                         if (gameObject.isVehicle() &&
                             crushable.isOverlay() &&
-                            crushable.rules.wall) {
+                            crushable.rules.wall &&
+                            gameObject.rules.tiltsWhenCrushes) {
                             gameObject.applyRocking(0, 0.5);
                         }
                         crushable.deathType = DeathType.Crush;
