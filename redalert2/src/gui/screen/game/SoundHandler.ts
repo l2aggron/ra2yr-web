@@ -11,6 +11,7 @@ import { RadarEventType } from '@/game/rules/general/RadarRules';
 import { OrderFeedbackType } from '@/game/order/OrderFeedbackType';
 import { QueueType, QueueStatus } from '@/game/player/production/ProductionQueue';
 import { isGattlingSpinningUp } from '@/game/gameobject/trait/GattlingTrait';
+import { isEnslaved } from '@/game/gameobject/unit/isEnslaved';
 
 const detectedSuperWeaponEvaByType = new Map([
     [SuperWeaponType.MultiMissile, 'EVA_NuclearSiloDetected'],
@@ -439,6 +440,9 @@ export class SoundHandler {
                 case OrderFeedbackType.SpecialAttack:
                     sound = unit.rules.voiceSpecialAttack || unit.rules.voiceAttack;
                     break;
+                case OrderFeedbackType.Harvest:
+                    sound = unit.rules.voiceHarvest || unit.rules.voiceMove;
+                    break;
             }
             if (sound) {
                 this.sound.play(sound, ChannelType.Effect);
@@ -453,8 +457,12 @@ export class SoundHandler {
             if (canPlayFeedback) {
                 this.lastFeedbackTime = now;
                 event.selection.forEach((unit: any) => {
-                    if (unit.rules.voiceSelect) {
-                        this.sound.play(unit.rules.voiceSelect, ChannelType.Effect);
+                    // An enslaved slave answers with its own line ([SLAV]
+                    // VoiceSelectEnslaved) — selecting it is all the player can do.
+                    const sound = (isEnslaved(unit) && unit.rules.voiceSelectEnslaved) ||
+                        unit.rules.voiceSelect;
+                    if (sound) {
+                        this.sound.play(sound, ChannelType.Effect);
                     }
                 });
             }

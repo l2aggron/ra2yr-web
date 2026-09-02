@@ -9,6 +9,8 @@ import { FreeUnitTrait } from "@/game/gameobject/trait/FreeUnitTrait";
 import { SlaveMinerTrait } from "@/game/gameobject/trait/SlaveMinerTrait";
 import { TankBunkerTrait } from "@/game/gameobject/trait/TankBunkerTrait";
 import { Techno } from "@/game/gameobject/Techno";
+import { BuildStatus } from "@/game/gameobject/BuildStatus";
+export { BuildStatus };
 import { CrewedTrait } from "@/game/gameobject/trait/CrewedTrait";
 import { CabHutTrait } from "@/game/gameobject/trait/CabHutTrait";
 import { OilDerrickTrait } from "@/game/gameobject/trait/OilDerrickTrait";
@@ -29,11 +31,6 @@ import { Vector2 } from "@/game/math/Vector2";
 import { DelayedKillTrait } from "@/game/gameobject/trait/DelayedKillTrait";
 import { BuildStatusChangeEvent } from "@/game/event/BuildStatusChangeEvent";
 import { NotifyBuildStatus } from "@/game/gameobject/trait/interface/NotifyBuildStatus";
-export enum BuildStatus {
-    BuildUp = 0,
-    Ready = 1,
-    BuildDown = 2
-}
 export class Building extends Techno {
     public showWeaponRange: boolean = false;
     public direction: number = 0;

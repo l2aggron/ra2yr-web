@@ -1,5 +1,5 @@
 import { Task } from "@/game/gameobject/task/system/Task";
-import { Building, BuildStatus } from "@/game/gameobject/Building";
+import { BuildStatus } from "@/game/gameobject/BuildStatus";
 import { WaitMinutesTask } from "@/game/gameobject/task/system/WaitMinutesTask";
 export class PackBuildingTask extends Task {
     private game: any;

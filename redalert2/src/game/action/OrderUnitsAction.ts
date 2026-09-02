@@ -11,6 +11,7 @@ import { isNotNullOrUndefined } from "@/util/typeGuard";
 import { ScatterPositionHelper } from "@/game/gameobject/unit/ScatterPositionHelper";
 import { ActionType } from "@/game/action/ActionType";
 import { TargetBridgeMode } from "@/game/Target";
+import { isEnslaved } from "@/game/gameobject/unit/isEnslaved";
 export const ORDER_UNIT_LIMIT = 128;
 export class OrderUnitsAction extends Action {
     private game: any;
@@ -256,8 +257,12 @@ export class OrderUnitsAction extends Action {
         baseOrder.target = this.target;
         const validOrders: any[] = [];
         for (const unit of selectedUnits) {
+            // An enslaved slave stays selectable but takes no order at all —
+            // retail [SLAV]: "the only thing the player can do to an enslaved
+            // slave is select it". Undeploy or the miner's death frees it.
             if (unit.owner !== player ||
                 unit.rules.spawned ||
+                isEnslaved(unit) ||
                 unit.isDestroyed ||
                 unit.isCrashing ||
                 unit.isDisposed ||

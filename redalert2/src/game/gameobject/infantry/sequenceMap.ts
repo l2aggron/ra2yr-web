@@ -157,7 +157,16 @@ export const getDeathAnim = (unit: {
             return undefined;
     }
 };
-export const findSequence = (zone: ZoneType, stance: StanceType, isMoving: boolean, isFiring: boolean, isPanic: boolean, availableSequences: SequenceType[]): SequenceType | undefined => {
+/**
+ * Yuri's slaves (Slaved=yes) carry the harvester traits, and [SlaveSequence]
+ * gives them Shovel and Carry on top of the ordinary cycles. Absent from the
+ * art, both fall through to the plain still/walk choice.
+ */
+export interface HarvestSequenceState {
+    isHarvesting: boolean;
+    isCarrying: boolean;
+}
+export const findSequence = (zone: ZoneType, stance: StanceType, isMoving: boolean, isFiring: boolean, isPanic: boolean, availableSequences: SequenceType[], harvest?: HarvestSequenceState): SequenceType | undefined => {
     const isAvailable = (seq: SequenceType) => availableSequences.indexOf(seq) !== -1;
     let sequence: SequenceType | undefined;
     if (isFiring) {
@@ -168,6 +177,12 @@ export const findSequence = (zone: ZoneType, stance: StanceType, isMoving: boole
                 sequence = undefined;
             }
         }
+    }
+    if (sequence === undefined && harvest?.isHarvesting && isAvailable(SequenceType.Shovel)) {
+        sequence = SequenceType.Shovel;
+    }
+    if (sequence === undefined && isMoving && harvest?.isCarrying && isAvailable(SequenceType.Carry)) {
+        sequence = SequenceType.Carry;
     }
     if (sequence === undefined && isMoving) {
         sequence = getMoveSequenceBy(zone, stance, isPanic);

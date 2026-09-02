@@ -1,7 +1,6 @@
 import { Task } from "@/game/gameobject/task/system/Task";
 import { ObjectType } from "@/engine/type/ObjectType";
-import { Building, BuildStatus } from "@/game/gameobject/Building";
-import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
+import { BuildStatus } from "@/game/gameobject/BuildStatus";
 import { ObjectMorphEvent } from "@/game/event/ObjectMorphEvent";
 import { BuildingPlaceEvent } from "@/game/event/BuildingPlaceEvent";
 import { TurnTask } from "@/game/gameobject/task/TurnTask";
@@ -56,8 +55,12 @@ export class MorphIntoTask extends Task {
             this.game.events.dispatch(new BuildingPlaceEvent(newObject));
         }
         else {
-            const moveTasks = unit.unitOrderTrait.getTasks()
-                .filter((task: any) => task instanceof MoveTask);
+            // Everything queued behind this morph belongs to the object that
+            // comes out of it — a slave miner relocating queues undeploy, move
+            // and deploy, and dropping all but the move would strand it as a
+            // vehicle on the ore.
+            const followUpTasks = unit.unitOrderTrait.getTasks()
+                .filter((task: any) => task !== this);
             this.game.unspawnObject(unit);
             unit.dispose();
             newObject = this.game.createUnitForPlayer(this.morphInto, unit.owner);
@@ -65,7 +68,7 @@ export class MorphIntoTask extends Task {
             newObject.healthTrait.health = unit.healthTrait.health;
             const foundationCenter = unit.art.foundationCenter;
             this.game.spawnObject(newObject, this.game.map.tiles.getByMapCoords(unit.tile.rx + foundationCenter.x, unit.tile.ry + foundationCenter.y));
-            moveTasks.forEach((task: any) => newObject.unitOrderTrait.addTask(task));
+            followUpTasks.forEach((task: any) => newObject.unitOrderTrait.addTask(task));
         }
         newObject.purchaseValue = unit.purchaseValue;
         unit.replacedBy = newObject;

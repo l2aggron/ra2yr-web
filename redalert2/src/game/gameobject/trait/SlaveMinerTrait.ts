@@ -1,10 +1,20 @@
 import { NotifyBuildStatus } from './interface/NotifyBuildStatus';
+import { NotifyTick } from './interface/NotifyTick';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyOwnerChange } from './interface/NotifyOwnerChange';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
-import { Building, BuildStatus } from '@/game/gameobject/Building';
+import { BuildStatus } from '@/game/gameobject/BuildStatus';
+import type { Building } from '@/game/gameobject/Building';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { RadialBackFirstTileFinder } from '@/game/map/tileFinder/RadialBackFirstTileFinder';
+import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
+import { isEnslaved } from '@/game/gameobject/unit/isEnslaved';
+import { LandType } from '@/game/type/LandType';
+import { UndeployIntoTask } from '@/game/gameobject/task/morph/UndeployIntoTask';
+import { DeployIntoTask } from '@/game/gameobject/task/morph/DeployIntoTask';
+import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+
+const tileDistance = (a: { rx: number; ry: number }, b: { rx: number; ry: number }): number => Math.round(Math.hypot(a.rx - b.rx, a.ry - b.ry));
 
 /**
  * Yuri's slave miner (Enslaves=SLAV): the building acts as a refinery (flags
@@ -16,7 +26,69 @@ import { RadialBackFirstTileFinder } from '@/game/map/tileFinder/RadialBackFirst
  * deploys, so slaves survive a move without ever duplicating.
  */
 export class SlaveMinerTrait {
+    // Retail runs SlaveManagerClass::Update behind a 10-frame gate, and the
+    // relocation decision (ProcessDeployAction case ScanningAgain) is the only
+    // thing on it that costs a map scan.
+    static readonly SCAN_PERIOD = 10;
+
     private slaves = new Set<any>();
+
+    /**
+     * The deployed miner relocates itself when its ore runs out — retail
+     * `SlaveManagerClass::ProcessDeployAction` 0x6AFD60 case 5: scan
+     * `SlaveMinerShortScan` for ore, and finding none, scan
+     * `SlaveMinerLongScan` for a spot at least `SlaveMinerScanCorrection` cells
+     * better, then order itself to undeploy, drive there and deploy again. The
+     * slaves take no part in the decision: one that finds no ore simply walks
+     * back to the master (`ProcessSlaves` 0x6AF6C0), which is why they scan
+     * wider than the miner does. Verdict and addresses:
+     * kflow/wiki/hypothesis-slave-miner-relocation.md.
+     */
+    [NotifyTick.onTick](building: any, game: any): void {
+        if (game.currentTick % SlaveMinerTrait.SCAN_PERIOD !== 0 ||
+            building.buildStatus !== BuildStatus.Ready ||
+            !building.rules.undeploysInto ||
+            !building.owner.isCombatant?.() ||
+            building.unitOrderTrait.hasTasks()) {
+            return;
+        }
+        const general = game.rules.general;
+        if (this.findOre(game, building, building.tile, general.slaveMinerShortScan)) {
+            return;
+        }
+        const oreTile = this.findOre(game, building, building.tile, general.slaveMinerLongScan);
+        if (!oreTile) {
+            return;
+        }
+        const destination = this.findPlacement(game, building, oreTile, general.slaveMinerShortScan);
+        if (!destination) {
+            return;
+        }
+        // Retail weighs the candidate placement cell's distance to the ore
+        // against the master's own and only gets up when the new spot is
+        // SlaveMinerScanCorrection cells better.
+        if (tileDistance(destination, oreTile) + general.slaveMinerScanCorrection >=
+            tileDistance(building.tile, oreTile)) {
+            return;
+        }
+        building.unitOrderTrait.addTasks(new UndeployIntoTask(game), new MoveTask(game, destination, false), new DeployIntoTask(game));
+    }
+
+    private findOre(game: any, building: any, from: any, radius: number): any {
+        return new RadialTileFinder(game.map.tiles, game.map.mapBounds, from, building.getFoundation(), 1, radius, (tile: any) => tile.landType === LandType.Tiberium).getNextTile();
+    }
+
+    /**
+     * Retail's `FindPlacementCells2`: the miner parks NEXT to the ore, never on
+     * it — an ore cell carries an overlay and no building may stand there.
+     */
+    private findPlacement(game: any, building: any, oreTile: any, radius: number): any {
+        const constructionWorker = game.getConstructionWorker(building.owner);
+        return new RadialTileFinder(game.map.tiles, game.map.mapBounds, oreTile, { width: 1, height: 1 }, 1, radius, (tile: any) => constructionWorker.canPlaceAt(building.name, tile, {
+            ignoreObjects: [building],
+            ignoreAdjacent: true,
+        })).getNextTile();
+    }
 
     [NotifyBuildStatus.onStatusChange](oldStatus: BuildStatus, building: Building, context: any): void {
         if (building.buildStatus !== BuildStatus.Ready ||
@@ -37,7 +109,7 @@ export class SlaveMinerTrait {
             obj.rules.slaved &&
             obj.owner === building.owner &&
             !obj.isDestroyed &&
-            (!obj.slaveOwnerMiner || obj.slaveOwnerMiner.isDestroyed || !obj.slaveOwnerMiner.isSpawned));
+            !isEnslaved(obj));
         for (const orphan of orphans.slice(0, rules.slavesNumber)) {
             orphan.slaveOwnerMiner = building;
             this.slaves.add(orphan);

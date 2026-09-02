@@ -80,6 +80,8 @@ export class Infantry {
     private lastMoving: boolean;
     private lastFiring: boolean;
     private lastPanicked: boolean;
+    private lastHarvesting?: boolean;
+    private lastCarrying?: boolean;
     private lastStance: StanceType;
     private lastBridgeRenderOrder?: number;
     constructor(gameObject: any, rules: any, art: any, imageFinder: any, theater: any, palette: any, camera: any, lighting: any, debugFrame: any, gameSpeed: any, selectionModel: any, useSpriteBatching: boolean, useMeshInstancing: boolean, pipOverlay: any, worldSound: any) {
@@ -303,10 +305,13 @@ export class Infantry {
         const wasIdleActionDue = this.idleActionDue;
         this.idleActionDue = this.gameObject.idleActionTrait.actionDueThisTick();
         let shouldTriggerIdleAction = this.idleActionDue && !wasIdleActionDue;
+        const harvest = this.computeHarvestState();
         if (this.lastMoving === undefined || this.lastMoving !== isMoving ||
             this.lastFiring === undefined || this.lastFiring !== isFiring ||
             this.lastZone === undefined || this.lastZone !== zone ||
             this.lastPanicked === undefined || this.lastPanicked !== isPanicked ||
+            this.lastHarvesting !== harvest?.isHarvesting ||
+            this.lastCarrying !== harvest?.isCarrying ||
             this.disguiseChanged) {
             const disguiseChanged = this.disguiseChanged;
             const firingChanged = this.lastFiring !== isFiring;
@@ -314,6 +319,8 @@ export class Infantry {
             this.lastFiring = isFiring;
             this.lastZone = zone;
             this.lastPanicked = isPanicked;
+            this.lastHarvesting = harvest?.isHarvesting;
+            this.lastCarrying = harvest?.isCarrying;
             this.computedDirection = this.gameObject.direction;
             this.disguiseChanged = false;
             if (!isCrashing) {
@@ -426,8 +433,22 @@ export class Infantry {
         this.deadBodyAnimRenderable.create3DObject();
         this.posWrap.add(this.deadBodyAnimRenderable.get3DObject());
     }
+    /**
+     * Yuri's slaves are harvester infantry: the shovel and carry cycles of
+     * [SlaveSequence] are chosen from the harvester state. Anything else has no
+     * harvester trait and gets undefined, which leaves the choice untouched.
+     */
+    computeHarvestState(): sequenceMap.HarvestSequenceState | undefined {
+        const harvesterTrait = this.gameObject.harvesterTrait;
+        return harvesterTrait
+            ? {
+                isHarvesting: harvesterTrait.isHarvesting(),
+                isCarrying: !harvesterTrait.isEmpty(),
+            }
+            : undefined;
+    }
     findSequenceBy(zone: ZoneType, stance: StanceType, isMoving: boolean, isFiring: boolean, isPanicked: boolean): SequenceType | undefined {
-        const sequence = sequenceMap.findSequence(zone, stance, isMoving, isFiring, isPanicked, [...this.objectArt.sequences.keys()]);
+        const sequence = sequenceMap.findSequence(zone, stance, isMoving, isFiring, isPanicked, [...this.objectArt.sequences.keys()], this.computeHarvestState());
         if (sequence !== undefined)
             return sequence;
         console.warn(`Couldn't find a sequence for infantry "${this.gameObject.name}" ` +
@@ -452,7 +473,9 @@ export class Infantry {
                 else {
                     props.rate = AnimProps.defaultRate / 2;
                 }
-                if ([SequenceType.Walk].includes(sequenceType)) {
+                // Carry is the slave's loaded walk cycle: same frame layout as
+                // Walk, so it runs at the walk rate.
+                if ([SequenceType.Walk, SequenceType.Carry].includes(sequenceType)) {
                     props.rate /= 1.33;
                 }
                 this.animRunner.animation.start(time);

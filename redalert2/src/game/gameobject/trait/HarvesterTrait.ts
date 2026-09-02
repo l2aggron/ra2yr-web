@@ -129,6 +129,9 @@ export class HarvesterTrait {
             this.status = HarvesterStatus.Idle;
         }
     }
+    isHarvesting(): boolean {
+        return this.status === HarvesterStatus.Harvesting;
+    }
     isFull(): boolean {
         return this.ore + this.gems >= this.storage;
     }

@@ -298,6 +298,8 @@ export class TechnoRules extends ObjectRules {
     declare deploySound?: string;
     declare undeploySound?: string;
     declare voiceSelect?: string;
+    declare voiceSelectEnslaved?: string;
+    declare voiceHarvest?: string;
     declare voiceMove?: string;
     declare voiceAttack?: string;
     declare voiceFeedback?: string;
@@ -660,6 +662,8 @@ export class TechnoRules extends ObjectRules {
         this.deploySound = this.ini.getString("DeploySound") || undefined;
         this.undeploySound = this.ini.getString("UndeploySound") || undefined;
         this.voiceSelect = this.ini.getString("VoiceSelect") || undefined;
+        this.voiceSelectEnslaved = this.ini.getString("VoiceSelectEnslaved") || undefined;
+        this.voiceHarvest = this.ini.getString("VoiceHarvest") || undefined;
         this.voiceMove = this.ini.getString("VoiceMove") || undefined;
         this.voiceAttack = this.ini.getString("VoiceAttack") || undefined;
         this.voiceFeedback = this.ini.getString("VoiceFeedback") || undefined;

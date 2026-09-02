@@ -33,5 +33,7 @@ export enum SequenceType {
     Undeploy = 31,
     Paradrop = 32,
     Cheer = 33,
-    Panic = 34
+    Panic = 34,
+    Shovel = 35,
+    Carry = 36
 }
