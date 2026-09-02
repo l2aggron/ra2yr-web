@@ -132,6 +132,14 @@ export class GeneralRules {
     // +0xCF4 Count): the list an animation's MakeInfantry= indexes into when it
     // finishes (AnimClass::Update @0x423AC0).
     public animToInfantry!: string[];
+    // Retail [General] MutateExplosion (RulesClass+0x17C8), stock `yes`: which
+    // branch SuperClass::Launch @0x6CD7E7 takes for the Genetic Mutator - a
+    // MutateExplosionWarhead blast, or a manual 3x3 sweep with MutateWarhead.
+    public mutateExplosion!: boolean;
+    // Retail [General] IonBlast=RING1 (RulesClass+0x298): the animation the
+    // Genetic Mutator puts on its target cell as it fires. Despite the name it
+    // is not the airstrike's.
+    public ionBlast!: string;
     public crew!: CrewRules;
     public cMisl!: MissileRules;
     public dMisl!: MissileRules;
@@ -223,6 +231,8 @@ export class GeneralRules {
         this.infantryBrute = ini.getString('InfantryBrute');
         this.infantryMutate = ini.getString('InfantryMutate');
         this.animToInfantry = ini.getArray('AnimToInfantry');
+        this.mutateExplosion = ini.getBool('MutateExplosion');
+        this.ionBlast = ini.getString('IonBlast');
         this.unitsUnsellable = ini.getBool('UnitsUnsellable');
         this.v3Rocket = new MissileRules('V3Rocket').readIni(ini);
         this.veteran = new VeteranRules().readIni(ini);

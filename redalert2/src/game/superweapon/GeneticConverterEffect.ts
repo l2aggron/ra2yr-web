@@ -1,60 +1,89 @@
-import { ObjectType } from "@/engine/type/ObjectType";
+import { Coords } from "@/game/Coords";
+import { CollisionType } from "@/game/gameobject/unit/CollisionType";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
+import { TriggerAnimEvent } from "@/game/event/TriggerAnimEvent";
+import { Warhead } from "@/game/Warhead";
 import { SuperWeaponEffect, TileCoord } from "@/game/superweapon/SuperWeaponEffect";
 import { Game } from "@/game/Game";
 import { Player } from "@/game/Player";
 
-// Retail hardcodes the mutation product in the exe: every infantry in the
-// area becomes a Brute owned by the player who fired.
-const MUTATION_PRODUCT = "BRUTE";
-const DEFAULT_RANGE = 4;
+// The literal 0x2710 in SuperClass::Launch @0x6CD7E7 - not an ini value. The
+// footprint comes from [MutateExplosion] CellSpread, not from this number.
+const MUTATE_DAMAGE = 10000;
+// The manual sweep of the MutateExplosion=no branch: the 3x3 block at
+// 0xB0C038..0xB0C05C, i.e. the target cell and its eight neighbours.
+const MANUAL_SWEEP_RADIUS = 1;
 
-/** Yuri's Genetic Mutator. */
+/**
+ * Yuri's Genetic Mutator, retail SuperClass::Launch @0x6CC390 case 9.
+ *
+ * The Mutator does not pick a product: it detonates a warhead whose
+ * `InfDeath=9` runs the mutation, and the Brute arrives through the death
+ * animation's `MakeInfantry` -> `[General] AnimToInfantry` hook
+ * (AnimToInfantryTrait). Which branch fires is `[General] MutateExplosion`;
+ * retail sets it to `yes`, so the blast branch is the live one and the 3x3
+ * sweep is reachable only from a mod.
+ */
 export class GeneticConverterEffect extends SuperWeaponEffect {
-    private range: number;
-
-    constructor(type: any, owner: Player, tile: TileCoord, range?: number) {
-        super(type, owner, tile);
-        this.range = range && range > 0 ? range : DEFAULT_RANGE;
+    onStart(game: Game): void {
+        const tile = this.tile;
+        const bridge = game.map.tileOccupation.getBridgeOnTile(tile);
+        const elevation = bridge?.tileElevation ?? 0;
+        const ionBlast = game.rules.general.ionBlast;
+        if (ionBlast) {
+            game.events.dispatch(new TriggerAnimEvent(ionBlast, tile));
+        }
+        if (game.rules.general.mutateExplosion) {
+            this.detonate(game, tile, elevation, bridge);
+        }
+        else {
+            this.sweepCells(game);
+        }
     }
 
-    onStart(game: Game): void {
-        if (!game.rules.hasObject(MUTATION_PRODUCT, ObjectType.Infantry)) {
-            console.warn(`Mutation product "${MUTATION_PRODUCT}" missing from rules, skipping.`);
+    /** MutateExplosion=yes: 10000 damage over MutateExplosionWarhead's own CellSpread. */
+    private detonate(game: Game, tile: TileCoord, elevation: number, bridge: any): void {
+        const warhead = this.getWarhead(game, game.rules.specialWeapons.mutateExplosionWarhead);
+        if (!warhead) {
             return;
         }
-        const bruteRules = game.rules.getObject(MUTATION_PRODUCT, ObjectType.Infantry);
+        warhead.detonate(game as any, MUTATE_DAMAGE, tile, elevation, Coords.tile3dToWorld(tile.rx + 0.5, tile.ry + 0.5, tile.z + elevation), game.map.getTileZone(tile), bridge ? CollisionType.OnBridge : CollisionType.None, game.createTarget(bridge, tile), { player: this.owner, weapon: undefined } as any, false, undefined, undefined);
+    }
+
+    /**
+     * MutateExplosion=no: every infantryman in the 3x3 block takes its own
+     * Strength as damage from MutateWarhead - a guaranteed kill at exactly full
+     * health. Unreachable in stock rules, and so never checked against retail.
+     */
+    private sweepCells(game: Game): void {
+        const warhead = this.getWarhead(game, game.rules.specialWeapons.mutateWarhead);
+        if (!warhead) {
+            return;
+        }
+        const weaponInfo = { player: this.owner, weapon: undefined } as any;
         const victims: any[] = [];
-        const tileFinder = new RadialTileFinder(game.map.tiles, game.map.mapBounds, this.tile, { width: 1, height: 1 }, 0, Math.max(0, Math.ceil(this.range)), () => true);
+        const tileFinder = new RadialTileFinder(game.map.tiles, game.map.mapBounds, this.tile, { width: 1, height: 1 }, 0, MANUAL_SWEEP_RADIUS, () => true);
         let tile;
         while ((tile = tileFinder.getNextTile())) {
             for (const object of game.map.getGroundObjectsOnTile(tile)) {
-                if (object.isInfantry() &&
-                    object.tile === tile &&
-                    !object.isDestroyed &&
-                    !object.rules.missileSpawn &&
-                    object.name !== MUTATION_PRODUCT) {
+                if (object.isInfantry() && object.tile === tile && !object.isDestroyed) {
                     victims.push(object);
                 }
             }
         }
         for (const victim of victims) {
-            const homeTile = victim.tile;
-            // Immediate destroy: mutation vaporizes the body without death
-            // weapons or chain explosions.
-            game.destroyObject(victim, { player: this.owner }, true);
-            const brute = (game as any).createUnitForPlayer(bruteRules, this.owner);
-            let fallbackTile: any;
-            const spawnTile = new RadialTileFinder(game.map.tiles, game.map.mapBounds, homeTile, { width: 1, height: 1 }, 0, 2, (candidate: any) => {
-                const isValid = game.map.terrain.getPassableSpeed(candidate, brute.rules.speedType, true, false) > 0 &&
-                    Math.abs(candidate.z - homeTile.z) < 2 &&
-                    !game.map.terrain.findObstacles({ tile: candidate, onBridge: undefined }, brute).length;
-                if (!fallbackTile && isValid) {
-                    fallbackTile = candidate;
-                }
-                return isValid;
-            }).getNextTile() ?? fallbackTile ?? homeTile;
-            game.spawnObject(brute, spawnTile);
+            const damage = warhead.computeDamage(victim.rules.strength, victim, game as any);
+            if (damage) {
+                warhead.inflictDamage(damage, victim, weaponInfo, game as any);
+            }
         }
+    }
+
+    private getWarhead(game: Game, name: string): Warhead | undefined {
+        if (!name) {
+            console.warn("[GeneticConverterEffect] [SpecialWeapons] names no mutate warhead; the Mutator does nothing.");
+            return undefined;
+        }
+        return new Warhead(game.rules.getWarhead(name) as any);
     }
 }

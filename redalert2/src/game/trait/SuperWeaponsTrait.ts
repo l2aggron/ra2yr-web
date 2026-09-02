@@ -149,7 +149,7 @@ export class SuperWeaponsTrait {
                     t.push(new PsychicDominatorEffect(o, i, s));
                     break;
                 case SuperWeaponType.GeneticConverter:
-                    t.push(new GeneticConverterEffect(o, i, s, e.range));
+                    t.push(new GeneticConverterEffect(o, i, s));
                     break;
                 case SuperWeaponType.PsychicReveal:
                     t.push(new PsychicRevealEffect(o, i, s));

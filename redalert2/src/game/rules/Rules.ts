@@ -17,6 +17,7 @@ import { TiberiumRules } from "@/game/rules/TiberiumRules";
 import { AiRules } from "@/game/rules/AiRules";
 import { ElevationModelRules } from "@/game/rules/ElevationModelRules";
 import { RadiationRules } from "@/game/rules/RadiationRules";
+import { SpecialWeaponsRules } from "@/game/rules/SpecialWeaponsRules";
 import { SuperWeaponRules } from "@/game/rules/SuperWeaponRules";
 import { CrateRules } from "@/game/rules/CrateRules";
 import { PowerupsRules } from "@/game/rules/PowerupsRules";
@@ -90,6 +91,7 @@ export class Rules {
     public elevationModel = new ElevationModelRules();
     public mpDialogSettings = new MpDialogSettings();
     public audioVisual = new AudioVisualRules();
+    public specialWeapons = new SpecialWeaponsRules();
     public combatDamage = new CombatDamageRules();
     public radiation = new RadiationRules();
     private landRules = new Map<LandType, LandRules>();
@@ -280,6 +282,7 @@ export class Rules {
     }
     private init(): void {
         this.readAudioVisual();
+        this.readSpecialWeapons();
         this.readCombatDamage();
         this.readRadiation();
         this.readGeneral();
@@ -334,6 +337,13 @@ export class Rules {
             throw new Error("Missing [AudioVisual] section");
         }
         this.audioVisual.readIni(section);
+    }
+    private readSpecialWeapons(): void {
+        const section = this.ini.getSection("SpecialWeapons");
+        if (!section) {
+            throw new Error("Missing [SpecialWeapons] section");
+        }
+        this.specialWeapons.readIni(section);
     }
     private readCombatDamage(): void {
         const section = this.ini.getSection("CombatDamage");
