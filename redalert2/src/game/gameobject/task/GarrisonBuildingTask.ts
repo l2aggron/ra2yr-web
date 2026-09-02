@@ -21,16 +21,13 @@ export class GarrisonBuildingTask extends EnterBuildingTask {
         });
         let t = this.target.garrisonTrait;
         // Occupying a neutral (civilian) building claims it; entering an
-        // own/allied garrisonable like the Bio Reactor must not.
+        // own/allied garrisonable like a Battle Bunker must not.
         if (!t.units.length && this.target.owner.isNeutral) {
             e.owner.buildingsCaptured++;
             this.game.changeObjectOwner(this.target, e.owner);
             this.game.events.dispatch(new BuildingGarrisonEvent(this.target));
         }
         t.units.push(e);
-        if (this.target.rules.occupantsPowerBonus && this.target.rules.power > 0) {
-            this.target.owner.powerTrait?.updateFrom(this.target, "update", this.game);
-        }
         t.updateOccupantWeapons(this.game);
     }
 }

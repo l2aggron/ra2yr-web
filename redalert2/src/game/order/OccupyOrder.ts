@@ -8,6 +8,7 @@ import { MovementZone } from "@/game/type/MovementZone";
 import { LocomotorType } from "@/game/type/LocomotorType";
 import { EnterRecyclerTask } from "@/game/gameobject/task/EnterRecyclerTask";
 import { canEnterBunker, EnterBunkerTask } from "@/game/gameobject/task/EnterBunkerTask";
+import { canAbsorb, AbsorbIntoBuildingTask } from "@/game/gameobject/task/AbsorbIntoBuildingTask";
 import { InfiltrateBuildingTask } from "@/game/gameobject/task/InfiltrateBuildingTask";
 import { EnterHospitalTask } from "@/game/gameobject/task/EnterHospitalTask";
 export class OccupyOrder extends Order {
@@ -40,6 +41,11 @@ export class OccupyOrder extends Order {
         if (this.isBunkerEntry(this.sourceObject, this.target.obj)) {
             return true;
         }
+        // Absorption is offered to vehicles too (UnitAbsorb), so it is decided
+        // before the infantry-only gate below.
+        if (this.isAbsorbEntry(this.sourceObject, this.target.obj)) {
+            return true;
+        }
         if (!this.sourceObject.isInfantry()) {
             return false;
         }
@@ -48,13 +54,8 @@ export class OccupyOrder extends Order {
                 this.sourceObject.isInfantry();
         }
         if (this.target.obj.garrisonTrait) {
-            // The Bio Reactor takes any friendly infantry as a battery, not
-            // just Occupier=yes urban fighters — but never slaves, whose
-            // miner owns them.
-            const battery = this.target.obj.rules.occupantsPowerBonus > 0 &&
-                !this.sourceObject.rules.slaved;
             return this.target.obj.garrisonTrait.canBeOccupied() &&
-                (this.sourceObject.rules.occupier || battery) &&
+                this.sourceObject.rules.occupier &&
                 (this.target.obj.owner.isNeutral ||
                     this.game.areFriendly(this.sourceObject, this.target.obj)) &&
                 !(this.target.obj.garrisonTrait.units.length &&
@@ -70,6 +71,19 @@ export class OccupyOrder extends Order {
         return unit.owner === building.owner &&
             ((unit.isInfantry() && building.rules.cloning) || building.rules.grinding) &&
             !unit.rules.engineer;
+    }
+    /**
+     * Retail decides the absorb branch on the two type flags plus the allied
+     * test; the capacity, size and power tests are the gate in `canAbsorb`, so
+     * a full reactor still shows the enter cursor and refuses the order, the
+     * way a full transport does.
+     */
+    private isAbsorbEntry(unit: any, building: any): boolean {
+        return !!building.absorbTrait &&
+            (unit.isInfantry()
+                ? !!building.rules.infantryAbsorb
+                : unit.isVehicle() && !!building.rules.unitAbsorb) &&
+            this.game.areFriendly(unit, building);
     }
     private isBunkerEntry(unit: any, building: any): boolean {
         return building.rules.bunker &&
@@ -92,6 +106,9 @@ export class OccupyOrder extends Order {
         if (this.isBunkerEntry(unit, building)) {
             return canEnterBunker(unit, building);
         }
+        if (this.isAbsorbEntry(unit, building)) {
+            return canAbsorb(unit, building);
+        }
         if (building.hospitalTrait) {
             return unit.healthTrait.health < 100 &&
                 unit.rules.movementZone !== MovementZone.Fly;
@@ -110,6 +127,9 @@ export class OccupyOrder extends Order {
         if (this.isBunkerEntry(unit, building)) {
             return [new EnterBunkerTask(this.game, building)];
         }
+        if (this.isAbsorbEntry(unit, building)) {
+            return [new AbsorbIntoBuildingTask(this.game, building)];
+        }
         if (building.hospitalTrait) {
             return [new EnterHospitalTask(this.game, building)];
         }
@@ -121,6 +141,7 @@ export class OccupyOrder extends Order {
     onAdd(tasks: any[], replace: boolean): boolean {
         if (!replace) {
             const existingTask = tasks.find(task => task instanceof GarrisonBuildingTask ||
+                task instanceof AbsorbIntoBuildingTask ||
                 task instanceof InfiltrateBuildingTask);
             if (this.isValid() &&
                 this.isAllowed() &&

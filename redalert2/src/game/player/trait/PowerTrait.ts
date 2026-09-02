@@ -15,7 +15,10 @@ export class PowerTrait {
     private blackoutFrames: number;
     // Buildings currently drained by a Floating Disc (retail HouseClass.isBeingDrained).
     private drainedBuildings: Set<any>;
-    private powerByObject: Map<any, number>;
+    private contributionByObject: Map<any, {
+        output: number;
+        drain: number;
+    }>;
     constructor(player: any) {
         this.player = player;
         this.power = 0;
@@ -23,7 +26,7 @@ export class PowerTrait {
         this.level = PowerLevel.Normal;
         this.blackoutFrames = 0;
         this.drainedBuildings = new Set();
-        this.powerByObject = new Map();
+        this.contributionByObject = new Map();
     }
     isLowPower(): boolean {
         return this.level === PowerLevel.Low;
@@ -65,45 +68,82 @@ export class PowerTrait {
     getBlackoutDuration(): number {
         return this.blackoutFrames;
     }
-    updateFrom(object: any, action: 'add' | 'update' | 'remove', world: any) {
+    /**
+     * Retail BuildingClass::GetPowerOutput @0x44E7B0, term for term:
+     *
+     *     p = Type->Power
+     *     if (UnitAbsorb || InfantryAbsorb) && ExtraPower > 0 && NumPassengers > 0
+     *             p += Type->ExtraPower * NumPassengers
+     *     if (p <= 0 || !HasPower) return 0
+     *     return _ftol(GetHealthRatio() * p)
+     *
+     * One truncation over the WHOLE sum: the absorbed batteries are inside the
+     * health scaling, so a Bio Reactor at half health pays half of its
+     * passengers too. `HasExtraPowerBonus` (@+0x668) is dead in retail - only
+     * the ctor clearing it and this one read exist - so the flat +ExtraPower
+     * term it guards is deliberately not modelled.
+     */
+    private computeOutput(object: any): number {
         const power = object.rules.power;
-        if (!power)
+        if (power <= 0 || !this.hasPower(object)) {
+            return 0;
+        }
+        let sum = power;
+        const passengers = object.absorbTrait?.getPassengerCount() ?? 0;
+        if (object.rules.extraPower > 0 && passengers > 0) {
+            sum += object.rules.extraPower * passengers;
+        }
+        return Math.trunc((sum * object.healthTrait.health) / 100);
+    }
+    /**
+     * Retail BuildingClass::GetPowerDrain @0x44E880 is the mirror of the output
+     * with no absorb term and no health scaling: a building drains its full
+     * -Power until it stops having power, and then drains nothing.
+     */
+    private computeDrain(object: any): number {
+        const power = object.rules.power;
+        return power < 0 && this.hasPower(object) ? -power : 0;
+    }
+    /** Retail BuildingClass+0x660 HasPower, which gates output and drain alike. */
+    private hasPower(object: any): boolean {
+        return object.poweredTrait?.isTurnedOn() !== false;
+    }
+    updateFrom(object: any, action: 'add' | 'update' | 'remove', world: any) {
+        if (!object.rules.power)
             return;
-        if (power < 0) {
-            if (action === 'add' || action === 'remove') {
-                this.drain += action === 'add' ? -power : power;
-            }
+        let powerDelta = 0;
+        let drainDelta = 0;
+        if (action === 'add') {
+            const contribution = {
+                output: this.computeOutput(object),
+                drain: this.computeDrain(object)
+            };
+            this.contributionByObject.set(object, contribution);
+            powerDelta = contribution.output;
+            drainDelta = contribution.drain;
         }
         else {
-            // Bio Reactor: each garrisoned infantry acts as a battery on top of
-            // the health-scaled base output.
-            const occupantBonus = (object.rules.occupantsPowerBonus &&
-                object.garrisonTrait?.units.length)
-                ? object.rules.occupantsPowerBonus * object.garrisonTrait.units.length
-                : 0;
-            let powerDelta = 0;
-            if (action === 'add') {
-                const powerValue = Math.ceil((power * object.healthTrait.health) / 100) + occupantBonus;
-                this.powerByObject.set(object, powerValue);
-                powerDelta = powerValue;
+            const previous = this.contributionByObject.get(object);
+            if (previous === undefined) {
+                throw new Error("Cannot update power before add.");
             }
-            else if (action === 'update' || action === 'remove') {
-                const oldPowerValue = this.powerByObject.get(object);
-                if (oldPowerValue === undefined) {
-                    throw new Error("Cannot update power before add.");
-                }
-                if (action === 'update') {
-                    const newPowerValue = Math.ceil((power * object.healthTrait.health) / 100) + occupantBonus;
-                    this.powerByObject.set(object, newPowerValue);
-                    powerDelta = newPowerValue - oldPowerValue;
-                }
-                else {
-                    this.powerByObject.delete(object);
-                    powerDelta = -oldPowerValue;
-                }
+            if (action === 'update') {
+                const contribution = {
+                    output: this.computeOutput(object),
+                    drain: this.computeDrain(object)
+                };
+                this.contributionByObject.set(object, contribution);
+                powerDelta = contribution.output - previous.output;
+                drainDelta = contribution.drain - previous.drain;
             }
-            this.power += powerDelta;
+            else {
+                this.contributionByObject.delete(object);
+                powerDelta = -previous.output;
+                drainDelta = -previous.drain;
+            }
         }
+        this.power += powerDelta;
+        this.drain += drainDelta;
         this.updateLevel(world);
         world.traits.filter(NotifyPower).forEach((trait: any) => {
             trait[NotifyPower.onPowerChange](this.player, world);
@@ -138,7 +178,7 @@ export class PowerTrait {
     }
     dispose() {
         this.player = undefined;
-        this.powerByObject.clear();
+        this.contributionByObject.clear();
         this.drainedBuildings.clear();
     }
 }

@@ -39,7 +39,8 @@ export class DeployOrder extends Order {
                 sourceObject.rules.factory &&
                 !sourceObject.owner.production?.isPrimaryFactory(sourceObject)) ||
             (sourceObject.isBuilding() && sourceObject.garrisonTrait?.units.length) ||
-            (sourceObject.isBuilding() && sourceObject.tankBunkerTrait?.isOccupied()));
+            (sourceObject.isBuilding() && sourceObject.tankBunkerTrait?.isOccupied()) ||
+            (sourceObject.isBuilding() && sourceObject.absorbTrait?.isOccupied()));
     }
     isAllowed(): boolean {
         const sourceObject = this.sourceObject;
@@ -75,6 +76,12 @@ export class DeployOrder extends Order {
         if (sourceObject.isBuilding() && sourceObject.tankBunkerTrait?.isOccupied()) {
             return true;
         }
+        // Retail BuildingClass::GetActionOnObject @0x447210 offers the deploy
+        // order whenever an absorber holds passengers - the men are handed back,
+        // never consumed.
+        if (sourceObject.isBuilding() && sourceObject.absorbTrait?.isOccupied()) {
+            return true;
+        }
         throw new Error("Shouldn't reach this point. Missed a case.");
     }
     process(): Task[] | undefined {
@@ -107,6 +114,13 @@ export class DeployOrder extends Order {
             return [
                 new CallbackTask(() => {
                     sourceObject.tankBunkerTrait.release(this.game);
+                }),
+            ];
+        }
+        if (sourceObject.isBuilding() && sourceObject.absorbTrait?.isOccupied()) {
+            return [
+                new CallbackTask(() => {
+                    sourceObject.absorbTrait.release(this.game);
                 }),
             ];
         }

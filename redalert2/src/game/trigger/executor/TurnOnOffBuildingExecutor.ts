@@ -10,6 +10,11 @@ export class TurnOnOffBuildingExecutor extends TriggerExecutor {
         for (const target of targets) {
             if (target instanceof GameObject && target.isBuilding()) {
                 target.poweredTrait?.setTurnedOn(this.turnOn);
+                // Both GetPowerOutput and GetPowerDrain gate on the building's
+                // own HasPower, so the house's totals move with the switch.
+                if (target.poweredTrait && (target as any).rules.power) {
+                    (target as any).owner.powerTrait?.updateFrom(target, "update", game);
+                }
             }
         }
     }

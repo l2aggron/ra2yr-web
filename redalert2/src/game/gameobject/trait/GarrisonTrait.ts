@@ -124,7 +124,7 @@ export class GarrisonTrait {
      * their own). CanOccupyFire decides whether it is armed at all: retail's
      * BuildingClass::IsArmed @0x458DB0 answers yes for an occupy-firing
      * building with no Primary of its own, and no for a garrisonable that
-     * cannot occupy-fire (the Bio Reactor, which takes occupants for power).
+     * cannot occupy-fire ([CALA05], which declares no CanOccupyFire).
      */
     updateOccupantWeapons(game: any): void {
         const building: any = this.building;
@@ -247,11 +247,6 @@ export class GarrisonTrait {
                 if (civilian) {
                     context.changeObjectOwner(building, civilian);
                 }
-            }
-            if (!building.isDestroyed &&
-                building.rules.occupantsPowerBonus &&
-                building.rules.power > 0) {
-                building.owner.powerTrait?.updateFrom(building, "update", context);
             }
             if (!building.isDestroyed) {
                 this.updateOccupantWeapons(context);

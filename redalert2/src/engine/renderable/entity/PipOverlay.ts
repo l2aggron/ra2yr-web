@@ -109,6 +109,11 @@ interface GameObject {
             length: number;
         };
     };
+    absorbTrait?: {
+        units: {
+            length: number;
+        };
+    };
     rallyTrait?: {
         getRallyPoint(): {
             rx: number;
@@ -280,7 +285,7 @@ export class PipOverlay {
                     rootObj.add(occupationInfo);
                     this.pipsSprite = occupationInfo;
                 }
-                this.lastPipsDataKey = this.gameObject.garrisonTrait?.units.length;
+                this.lastPipsDataKey = this.computePipsDataKey(this.gameObject);
             }
             else {
                 const { healthBarWrapper, selectionBox } = this.createUnitHealthBar(this.gameObject);
@@ -550,11 +555,18 @@ export class PipOverlay {
         this.disposables.add(geometry, material);
         return new THREE.LineSegments(geometry, material);
     }
+    /**
+     * Occupancy pips. A garrison counts its occupants against
+     * MaxNumberOccupants; an absorber (the Bio Reactor, [YAPOWR]
+     * PipScale=Passengers) counts its passengers against Passengers.
+     */
     private createBuildingOccupationInfo(gameObject: GameObject): THREE.Mesh | undefined {
-        if (gameObject.garrisonTrait?.units.length &&
-            !this.objectIsOpaqueToViewer()) {
-            const occupiedSlots = gameObject.garrisonTrait.units.length;
-            const maxSlots = gameObject.rules.maxNumberOccupants!;
+        const holder = gameObject.garrisonTrait ?? gameObject.absorbTrait;
+        if (holder?.units.length && !this.objectIsOpaqueToViewer()) {
+            const occupiedSlots = holder.units.length;
+            const maxSlots = gameObject.garrisonTrait
+                ? gameObject.rules.maxNumberOccupants!
+                : gameObject.rules.passengers!;
             const geometries: THREE.BufferGeometry[] = [];
             const spacing = 4 * Coords.ISO_WORLD_SCALE;
             const emptySlotImage = PipOverlay.pipsFile.getImage(6);
@@ -1050,7 +1062,7 @@ export class PipOverlay {
     }
     private computePipsDataKey(gameObject: GameObject): any {
         if (gameObject.isBuilding()) {
-            return gameObject.garrisonTrait?.units.length;
+            return (gameObject.garrisonTrait ?? gameObject.absorbTrait)?.units.length;
         }
         else if (gameObject.isVehicle()) {
             if (gameObject.harvesterTrait) {

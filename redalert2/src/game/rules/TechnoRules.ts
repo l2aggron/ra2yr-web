@@ -129,7 +129,9 @@ export class TechnoRules extends ObjectRules {
     declare canBeOccupied: boolean;
     declare canOccupyFire: boolean;
     declare maxNumberOccupants: number;
-    declare occupantsPowerBonus: number;
+    declare infantryAbsorb: boolean;
+    declare unitAbsorb: boolean;
+    declare extraPower: number;
     declare leaveRubble: boolean;
     declare undeploysInto: string;
     declare deploysInto: string;
@@ -453,21 +455,19 @@ export class TechnoRules extends ObjectRules {
         this.canBeOccupied = this.ini.getBool("CanBeOccupied");
         // Retail BuildingTypeClass ctor leaves CanOccupyFire at 0
         // (gamemd.exe.asm:161764) and reads the key over it, so a garrisonable
-        // that never declares it - the Bio Reactor below, [CALA05] in stock
-        // rules - cannot occupy-fire.
+        // that never declares it - [CALA05] in stock rules - cannot occupy-fire.
         this.canOccupyFire = this.ini.getBool("CanOccupyFire");
         this.maxNumberOccupants = this.ini.getNumber("MaxNumberOccupants");
-        // Yuri's Bio Reactor battery is hardcoded in the retail exe: rulesmd.ini
-        // gives YAPOWR no occupancy keys at all, yet it holds 5 infantry at
-        // +100 power each.
-        this.occupantsPowerBonus = 0;
-        if (this.name === "YAPOWR") {
-            this.canBeOccupied = true;
-            if (!this.maxNumberOccupants) {
-                this.maxNumberOccupants = 5;
-            }
-            this.occupantsPowerBonus = 100;
-        }
+        // Absorption (the Bio Reactor's battery), a mechanism of its own and not
+        // garrisoning: retail's TechnoClass::IsAbsorbAllowed @0x4598A0 answers off
+        // these two flags alone, the entrant becomes a plain limboed passenger
+        // (InfantryClass::Mission_Enter @0x519630 opens no radio link), and
+        // BuildingClass::GetPowerOutput @0x44E7B0 pays ExtraPower per passenger.
+        // Capacity and the per-entrant size cap are the transport keys Passengers
+        // and SizeLimit, read for every techno type further down.
+        this.infantryAbsorb = this.ini.getBool("InfantryAbsorb");
+        this.unitAbsorb = this.ini.getBool("UnitAbsorb");
+        this.extraPower = this.ini.getNumber("ExtraPower");
         this.leaveRubble = this.ini.getBool("LeaveRubble");
         this.undeploysInto = this.ini.getString("UndeploysInto");
         this.deploysInto = this.ini.getString("DeploysInto");

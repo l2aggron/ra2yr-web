@@ -10,6 +10,16 @@ export class PoweredTrait {
     setTurnedOn(turnedOn: boolean): void {
         this.turnedOn = turnedOn;
     }
+    /**
+     * Retail BuildingClass+0x660 HasPower - the building's own on/off state,
+     * as opposed to isPoweredOn() below, which folds in the house's brownout.
+     * GetPowerOutput @0x44E7B0 and GetPowerDrain @0x44E880 both gate on this
+     * one, which is why it cannot be the house-wide level: a power plant whose
+     * output depended on the house not browning out would feed back on itself.
+     */
+    isTurnedOn(): boolean {
+        return this.turnedOn;
+    }
     isCharged(): boolean {
         return (!!this.obj.isBuilding() &&
             !!this.obj.overpoweredTrait?.hasChargersToPowerOn());
