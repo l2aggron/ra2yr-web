@@ -149,7 +149,7 @@ export class Gui {
         const canvasMetrics = new CanvasMetrics(this.renderer.getCanvas(), window);
         canvasMetrics.init();
         this.canvasMetrics = canvasMetrics;
-        const pointer = Pointer.factory(Engine.images.get('mouse.shp'), Engine.palettes.get('mousepal.pal'), this.renderer, document, canvasMetrics, this.generalOptions.mouseAcceleration);
+        const pointer = Pointer.factory(Engine.images.get(Engine.getCursorShpFileName()), Engine.palettes.get('mousepal.pal'), this.renderer, document, canvasMetrics, this.generalOptions.mouseAcceleration);
         pointer.init();
         this.pointer = pointer;
         this.uiScene.add(pointer.getSprite());

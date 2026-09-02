@@ -427,6 +427,15 @@ export class Engine {
         }
         return suffix ? baseFileName.replace(/\.([^.]+)$/, `${suffix}.$1`) : baseFileName;
     }
+    /**
+     * The mouse cursor sheet. YR ships its own 517-frame sheet as "mouse.sha"
+     * (conqmd.mix) — RA2's 450-frame "mouse.shp" (conquer.mix) has no art for
+     * the YR superweapon cursors, which start at frame 450. The variant changes
+     * the extension rather than the stem, so getFileNameVariant does not apply.
+     */
+    static getCursorShpFileName(): string {
+        return this.getActiveEngine() === EngineType.YurisRevenge ? "mouse.sha" : "mouse.shp";
+    }
     static getMpModes(): GameModes {
         return new GameModes(this.getIni(this.customMpModesFileName), (fileName: string) => this.getIni(fileName));
     }

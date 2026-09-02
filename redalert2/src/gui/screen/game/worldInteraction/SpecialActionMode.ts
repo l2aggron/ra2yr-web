@@ -9,11 +9,11 @@ const pointerTypeBySuperWeapon = new Map<SuperWeaponType, PointerType>()
     .set(SuperWeaponType.ChronoWarp, PointerType.Chrono)
     .set(SuperWeaponType.AmerParaDrop, PointerType.Para)
     .set(SuperWeaponType.ParaDrop, PointerType.Para)
-    .set(SuperWeaponType.PsychicDominator, PointerType.Nuke)
-    .set(SuperWeaponType.GeneticConverter, PointerType.Nuke)
-    .set(SuperWeaponType.PsychicReveal, PointerType.Storm)
-    .set(SuperWeaponType.ForceShield, PointerType.Iron)
-    .set(SuperWeaponType.SpyPlane, PointerType.Storm);
+    .set(SuperWeaponType.PsychicDominator, PointerType.PsychicDominator)
+    .set(SuperWeaponType.GeneticConverter, PointerType.GeneticMutator)
+    .set(SuperWeaponType.PsychicReveal, PointerType.PsychicReveal)
+    .set(SuperWeaponType.ForceShield, PointerType.ForceShield)
+    .set(SuperWeaponType.SpyPlane, PointerType.SpyPlane);
 export class SpecialActionMode {
     private readonly _onExecute = new EventDispatcher<SpecialActionMode, {
         tile: any;
