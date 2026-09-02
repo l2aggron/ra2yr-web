@@ -202,6 +202,8 @@ function fireAt(target: any, warheadName: 'Controller' | 'ControllerBuilding', c
     projectile.fromPlayer = controller.owner;
     projectile.fromWeapon = {
         type: WeaponType.Primary,
+        // Weapon.damage is the per-shot base the projectile reads (garrison multiplier site).
+        get damage() { return this.rules.damage; },
         rules: { rof: 200, damage: 1, limboLaunch: false },
         warhead: warhead(warheadName),
     };

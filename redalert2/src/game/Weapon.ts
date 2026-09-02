@@ -293,7 +293,7 @@ export class Weapon {
         let rateOfFire = this.rules.rof;
         // Retail TechnoClass::GetROF @0x6FD1B1: ROF is a frame delay, so the
         // bunker modifier divides - a bigger multiplier fires faster. The guard
-        // is asymmetric on purpose: the occupy branch above skips on <= 0, this
+        // is asymmetric on purpose: the occupy division below skips on <= 0, this
         // one only on == 0, so a negative multiplier really does yield a
         // negative delay. F2I truncates towards zero.
         if (this.bunkerRofMultiplier !== undefined && this.bunkerRofMultiplier !== 0) {

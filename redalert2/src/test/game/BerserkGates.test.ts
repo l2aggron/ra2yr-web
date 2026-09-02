@@ -198,6 +198,8 @@ function gasBlast(objectsOnTile: any[], opts: { damage?: number; firedBy?: any; 
     projectile.fromPlayer = drone.owner;
     projectile.fromWeapon = {
         type: WeaponType.Primary,
+        // Weapon.damage is the per-shot base the projectile reads (garrison multiplier site).
+        get damage() { return this.rules.damage; },
         rules: { rof: 30, damage: opts.damage ?? weaponRules!.getNumber('Damage'), limboLaunch: false },
         warhead: gasWarhead(),
     };
