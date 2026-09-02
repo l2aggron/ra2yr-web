@@ -119,15 +119,34 @@ export class Production {
             object.techLevel !== -1 &&
             object.techLevel <= this.maxTechLevel &&
             !(object.buildLimit === 0 && !this.player.isAi) &&
-            !(object.superWeapon &&
-                this.rules.getSuperWeapon(object.superWeapon).disableableFromShell &&
-                !this.gameOpts.superWeapons) &&
             this.hasFactoryFor(object) &&
             this.meetsPrerequisites(object) &&
             this.meetsStolenTech(object));
     }
     getAvailableObjects(): any[] {
         return this.allAvailableObjects.filter(obj => this.isAvailableForProduction(obj));
+    }
+    // True for an object the Superweapons lobby option strips of its only
+    // payload: a DisableableFromShell super weapon it would grant, with nothing
+    // else gated behind it. The option withholds the weapon, never the building
+    // (rulesmd [NukeSpecial]: "this determines which super weapons are turned
+    // off by the checkbox"), so a battle lab -- a prerequisite for half the tech
+    // tree -- is never reported here. Consumed by the bot API only: a human
+    // still sees the structure, a bot must not spend on a dud.
+    grantsNothingWithSuperWeaponsOff(object: any): boolean {
+        if (this.gameOpts.superWeapons || !object.superWeapon) {
+            return false;
+        }
+        if (!this.rules.getSuperWeapon(object.superWeapon).disableableFromShell) {
+            return false;
+        }
+        const prereqNames = [object.name];
+        for (const [prereqName, category] of PREREQ_MAP) {
+            if (this.rules.general.prereqCategories.get(category)?.includes(object.name)) {
+                prereqNames.push(prereqName);
+            }
+        }
+        return !this.allAvailableObjects.some((other: any) => other.prerequisite.some((prereq: string) => prereqNames.includes(prereq.toUpperCase())));
     }
     hasFactoryFor(object: any): boolean {
         if (object.owner.length) {
@@ -177,6 +196,15 @@ export class Production {
                         hasPrereq = true;
                         break;
                     }
+                }
+                if (!hasPrereq && category === PrereqCategory.Proc) {
+                    // Retail [General] PrerequisiteProcAlternate=SMIN: an
+                    // undeployed Slave Miner counts as a refinery, so Yuri keeps
+                    // building while every miner is still packed up.
+                    const alternates: string[] = this.rules.general.prerequisiteProcAlternate;
+                    hasPrereq = this.player
+                        .getOwnedObjectsByType(ObjectType.Vehicle)
+                        .some((unit: any) => alternates.includes(unit.name));
                 }
                 if (!hasPrereq)
                     return false;

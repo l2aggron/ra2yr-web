@@ -40,6 +40,10 @@ const prereqCategoryMap = new Map<PrereqCategory, string>([
 ]);
 export class GeneralRules {
     public prereqCategories = new Map<PrereqCategory, string[]>();
+    // Retail [General] PrerequisiteProcAlternate: unit types that satisfy a
+    // PROC prerequisite without being buildings -- YR lists SMIN, the
+    // undeployed Slave Miner.
+    public prerequisiteProcAlternate: string[] = [];
     public aircraftFogReveal!: number;
     public flightLevel!: number;
     public alliedDisguise!: string;
@@ -184,6 +188,7 @@ export class GeneralRules {
             }
             this.prereqCategories.set(category, ini.getArray(key));
         }
+        this.prerequisiteProcAlternate = ini.getArray('PrerequisiteProcAlternate');
     }
     public getMissileRules(type: string): MissileRules {
         switch (type) {

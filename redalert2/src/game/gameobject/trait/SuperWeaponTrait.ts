@@ -21,12 +21,22 @@ export class SuperWeaponTrait {
         this.addSuperWeaponToPlayerIfNeeded(gameObject.owner, newOwner);
     }
     private addSuperWeaponToPlayerIfNeeded(player: any, world: any): void {
-        if (player.superWeaponsTrait && !player.superWeaponsTrait.has(this.name)) {
-            const superWeapon = world.createSuperWeapon(this.name, player);
-            player.superWeaponsTrait.add(superWeapon);
-            if (superWeapon.rules.isPowered && player.powerTrait?.isLowPower()) {
-                superWeapon.pauseTimer();
-            }
+        if (!player.superWeaponsTrait || player.superWeaponsTrait.has(this.name)) {
+            return;
+        }
+        // The lobby's Superweapons option withholds the WEAPON, not the building
+        // that grants it (rulesmd [NukeSpecial]: "this determines which super
+        // weapons are turned off by the checkbox") -- the battle labs stay
+        // buildable and the tech tree above them survives. A super weapon with
+        // DisableableFromShell=no (Psychic Reveal, paradrops, spy plane) ignores
+        // the option and is granted either way.
+        if (!world.gameOpts.superWeapons && world.rules.getSuperWeapon(this.name).disableableFromShell) {
+            return;
+        }
+        const superWeapon = world.createSuperWeapon(this.name, player);
+        player.superWeaponsTrait.add(superWeapon);
+        if (superWeapon.rules.isPowered && player.powerTrait?.isLowPower()) {
+            superWeapon.pauseTimer();
         }
     }
     private removeSuperWeaponFromPlayerIfNeeded(player: any): void {

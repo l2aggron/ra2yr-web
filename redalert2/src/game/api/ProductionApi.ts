@@ -7,7 +7,14 @@ export class ProductionApi {
         return this.production.isAvailableForProduction(object);
     }
     getAvailableObjects(queueType?: any): any[] {
-        let objects = this.production.getAvailableObjects();
+        // BotManager is the only place a ProductionApi is built, so this filter
+        // is bot-only by construction: a structure whose lone payload is a super
+        // weapon the lobby option withholds is a dud, and a bot that buys one
+        // has burned 5000 credits on nothing. The human sidebar, which reads
+        // Production directly, still offers it.
+        let objects = this.production
+            .getAvailableObjects()
+            .filter((obj: any) => !this.production.grantsNothingWithSuperWeaponsOff(obj));
         if (queueType !== undefined) {
             objects = objects.filter(obj => this.getQueueTypeForObject(obj) === queueType);
         }
