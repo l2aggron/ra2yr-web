@@ -53,6 +53,18 @@ export class TankBunkerTrait {
         building.armedTrait.secondaryWeapon = rules.secondary
             ? Weapon.factory(rules.secondary, WeaponType.Secondary, building, game.rules)
             : undefined;
+        // Retail applies all three [CombatDamage] Bunker* modifiers to the
+        // dug-in vehicle. Here the bunker holds the weapons, so they ride on the
+        // weapon instances: +BunkerWeaponRangeBonus whole cells on the in-range
+        // test (@0x6F72A2) and the ROF divide (@0x6FD1B1). The damage multiplier
+        // is applied per shot in Weapon.fire, where retail applies it.
+        const combatDamage = game.rules.combatDamage;
+        for (const weapon of [building.armedTrait.primaryWeapon, building.armedTrait.secondaryWeapon]) {
+            if (weapon) {
+                weapon.rangeBonus = combatDamage.bunkerWeaponRangeBonus;
+                weapon.bunkerRofMultiplier = combatDamage.bunkerROFMultiplier;
+            }
+        }
         building.attackTrait.setDisabled(false);
     }
 

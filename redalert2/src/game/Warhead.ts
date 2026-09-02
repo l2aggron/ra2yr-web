@@ -108,6 +108,7 @@ interface WarheadRules {
     cellSpread: number;
     percentAtMax: number;
     radLevel: number;
+    penetratesBunker: boolean;
 }
 interface WeaponInfo {
     minRange: number;
@@ -367,6 +368,21 @@ export class Warhead {
         }
         return false;
     }
+    /**
+     * Retail TechnoClass::ReceiveDamage @0x701B67 swaps the hit between a bunker
+     * and the tank dug into it: a warhead without `PenetratesBunker` lands on
+     * the bunker and cannot touch the tank, one with it lands on the tank and
+     * cannot touch the bunker. Stock rules set the flag on five warheads -
+     * [DroneJump], [Super], [Crush], [ORCAAP], [DiskWH] - which is why a Terror
+     * Drone, a Floating Disc and C4-class damage are the counters to a bunkered
+     * tank while ordinary fire only chips the bunker.
+     */
+    bunkerDamageRecipient(obj: GameObject): GameObject {
+        if (!this.rules.penetratesBunker || !obj.isBuilding()) {
+            return obj;
+        }
+        return (obj as any).tankBunkerTrait?.getUnit() ?? obj;
+    }
     private suppressOrScatterTarget(target: TechnoObject, gameWorld: GameWorld): void {
         if (target.rules.fraidycat || (target.isVehicle() && !target.owner.isCombatant() && target.rules.insignificant)) {
             if (!target.unitOrderTrait.hasTasks()) {
@@ -466,9 +482,12 @@ export class Warhead {
         }
         let hasInvulnerableHit = false;
         let directHitTarget: GameObject | undefined;
-        for (const obj of processedObjects) {
-            if (obj.isDestroyed || obj.isCrashing)
+        for (const hitObject of processedObjects) {
+            if (hitObject.isDestroyed || hitObject.isCrashing)
                 continue;
+            // The bunker keeps the geometry - it is the thing standing on the
+            // cells - but the hit may belong to the tank inside it.
+            const obj = this.bunkerDamageRecipient(hitObject);
             let damage = this.computeDamage(baseDamage, obj, gameWorld, isWeatherStorm);
             if (baseDamage > 0 && !this.rules.affectsAllies && obj.isTechno() && sourcePlayer) {
                 if (gameWorld.alliances.areAllied(obj.owner, sourcePlayer) || obj.owner === sourcePlayer) {
@@ -477,7 +496,7 @@ export class Warhead {
             }
             if (!damage)
                 continue;
-            for (const distance of objectDistances.get(obj)!) {
+            for (const distance of objectDistances.get(hitObject)!) {
                 let finalDamage = damage;
                 if (cellSpread > 0 && Number.isFinite(finalDamage)) {
                     finalDamage = MathUtils.lerp(finalDamage, percentAtMax * finalDamage, distance / cellSpread);
@@ -497,8 +516,8 @@ export class Warhead {
                         break;
                 }
                 else {
-                    if (obj === target.obj && distance < 1) {
-                        directHitTarget = obj;
+                    if (hitObject === target.obj && distance < 1) {
+                        directHitTarget = hitObject;
                     }
                     if (this.rules.causesDelayKill && obj.isBuilding() && (obj as any).delayedKillTrait) {
                         const currentHP = healthTrait.getHitPoints();

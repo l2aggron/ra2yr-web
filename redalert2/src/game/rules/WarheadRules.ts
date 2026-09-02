@@ -24,6 +24,11 @@ export class WarheadRules {
     public nukeMaker!: boolean;
     public paralyzes!: number;
     public parasite!: boolean;
+    // Retail WarheadTypeClass+0x146. rulesmd.ini states the rule on the key
+    // itself: "If shot at a bunkered tank, no means the bunker gets the damage,
+    // yes means the unit does". Stock sets it on [DroneJump], [Super], [Crush],
+    // [ORCAAP] and [DiskWH].
+    public penetratesBunker!: boolean;
     public percentAtMax!: number;
     public proneDamage!: number;
     public psychicDamage!: boolean;
@@ -65,6 +70,7 @@ export class WarheadRules {
         this.nukeMaker = this.rules.getBool("NukeMaker");
         this.paralyzes = this.rules.getNumber("Paralyzes");
         this.parasite = this.rules.getBool("Parasite");
+        this.penetratesBunker = this.rules.getBool("PenetratesBunker");
         this.percentAtMax = this.rules.getNumber("PercentAtMax", 1);
         this.proneDamage = this.rules.getFixed("ProneDamage", 1);
         this.psychicDamage = this.rules.getBool("PsychicDamage");

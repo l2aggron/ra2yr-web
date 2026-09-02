@@ -16,6 +16,13 @@ export class CombatDamageRules {
     private ivanIconFlickerRate: number = 0;
     private ivanTimedDelay: number = 0;
     private ivanWarhead: string = '';
+    // Retail Tank Bunker modifiers, all three in [CombatDamage] and all three
+    // applied to the dug-in vehicle (RulesClass +0xF4C / +0xF50 / +0xF54).
+    // Damage multiplies, ROF - a frame delay - divides, and the range bonus is
+    // additive whole cells.
+    public bunkerDamageMultiplier: number = 1.3;
+    public bunkerROFMultiplier: number = 1.3;
+    public bunkerWeaponRangeBonus: number = 2;
     public openToppedRangeBonus: number = 1;
     public openToppedDamageMultiplier: number = 1;
     // Retail: a Chrono Legionnaire inside a moving transport lets go past this many tiles.
@@ -52,6 +59,9 @@ export class CombatDamageRules {
         this.ivanIconFlickerRate = ini.getNumber("IvanIconFlickerRate");
         this.ivanTimedDelay = ini.getNumber("IvanTimedDelay");
         this.ivanWarhead = ini.getString("IvanWarhead");
+        this.bunkerDamageMultiplier = ini.getNumber("BunkerDamageMultiplier", 1.3);
+        this.bunkerROFMultiplier = ini.getNumber("BunkerROFMultiplier", 1.3);
+        this.bunkerWeaponRangeBonus = ini.getNumber("BunkerWeaponRangeBonus", 2);
         // Retail rulesmd.ini keeps OpenToppedRangeBonus in [CombatDamage], not [General]
         this.openToppedRangeBonus = ini.getNumber("OpenToppedRangeBonus", 1);
         this.openToppedDamageMultiplier = ini.getNumber("OpenToppedDamageMultiplier", 1);

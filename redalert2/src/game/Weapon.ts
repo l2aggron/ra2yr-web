@@ -177,6 +177,10 @@ export class Weapon {
     private lateralMuzzleMult: number = 1;
     private distributedFireAngle: number;
     public rangeBonus: number = 0;
+    // [CombatDamage]BunkerROFMultiplier, set by TankBunkerTrait.store on the
+    // weapons it hands the bunker and left undefined everywhere else - retail's
+    // divide runs only while BunkerLinkedItem is set.
+    public bunkerRofMultiplier?: number;
     // Open-topped gunner: the passenger whose traits carry the shot's effect
     // (mind control, temporal, airstrike). Shots and kill credit stay with gameObject.
     public effectSource?: any;
@@ -279,6 +283,14 @@ export class Weapon {
         if (this.gameObject.isBuilding() &&
             this.gameObject.garrisonTrait?.isOccupied()) {
             rateOfFire /= this.gameObject.garrisonTrait.units.length;
+        }
+        // Retail TechnoClass::GetROF @0x6FD1B1: ROF is a frame delay, so the
+        // bunker modifier divides - a bigger multiplier fires faster. The guard
+        // is asymmetric on purpose: the occupy branch above skips on <= 0, this
+        // one only on == 0, so a negative multiplier really does yield a
+        // negative delay. F2I truncates towards zero.
+        if (this.bunkerRofMultiplier !== undefined && this.bunkerRofMultiplier !== 0) {
+            rateOfFire = Math.trunc(rateOfFire / this.bunkerRofMultiplier);
         }
         // A gunner fires "as-is": the passenger's promotion, not the transport's.
         const veteranSource = this.effectSource ?? this.gameObject;
@@ -392,6 +404,11 @@ export class Weapon {
                 target.obj.parasiteableTrait) {
                 target.obj.parasiteableTrait.beingBoarded = true;
             }
+        }
+        // Retail TechnoClass::Fire @0x6FE40B: while a bunker holds a tank, every
+        // shot it fires is multiplied by [CombatDamage]BunkerDamageMultiplier.
+        if ((gameObject as any).tankBunkerTrait?.isOccupied()) {
+            damageMultiplier *= (engine as any).rules.combatDamage.bunkerDamageMultiplier;
         }
         const projectile = spawnedProjectile ??
             engine.createProjectile(this.projectileRules.name, gameObject, this, target, false);
