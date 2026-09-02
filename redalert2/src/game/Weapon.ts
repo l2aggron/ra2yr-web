@@ -70,7 +70,11 @@ interface GameObject {
     primaryWeapon?: Weapon;
     garrisonTrait?: {
         isOccupied(): boolean;
+        canOccupyFire(): boolean;
         advanceFiringOccupant(): void;
+        applyOccupyRof(rof: number): number;
+        applyOccupyDamage(damage: number): number;
+        getOccupyWeaponRange(): number;
         units: {
             length: number;
         };
@@ -112,6 +116,7 @@ interface Target {
 }
 interface WeaponRules {
     name: string;
+    damage: number;
     warhead: string;
     projectile: string;
     spawner?: boolean;
@@ -255,6 +260,12 @@ export class Weapon {
         return this.rules.minimumRange;
     }
     get range(): number {
+        // Retail @0x6F727A assigns the occupy range over the weapon's own, for
+        // any weapon index, so this comes before every other adjustment.
+        const garrisonTrait = this.gameObject.garrisonTrait;
+        if (garrisonTrait?.canOccupyFire()) {
+            return garrisonTrait.getOccupyWeaponRange();
+        }
         if (this.gameObject.isBuilding() &&
             !this.gameObject.overpoweredTrait &&
             this.type === WeaponType.Secondary &&
@@ -280,10 +291,6 @@ export class Weapon {
     }
     get rof(): number {
         let rateOfFire = this.rules.rof;
-        if (this.gameObject.isBuilding() &&
-            this.gameObject.garrisonTrait?.isOccupied()) {
-            rateOfFire /= this.gameObject.garrisonTrait.units.length;
-        }
         // Retail TechnoClass::GetROF @0x6FD1B1: ROF is a frame delay, so the
         // bunker modifier divides - a bigger multiplier fires faster. The guard
         // is asymmetric on purpose: the occupy branch above skips on <= 0, this
@@ -297,7 +304,26 @@ export class Weapon {
         if (veteranSource.veteranTrait) {
             rateOfFire *= veteranSource.veteranTrait.getVeteranRofMultiplier();
         }
+        // Retail TechnoClass::GetROF @0x6FD150 applies the promotion first and
+        // the two occupy divisions after it, on the truncated result.
+        const garrisonTrait = this.gameObject.garrisonTrait;
+        if (garrisonTrait?.canOccupyFire()) {
+            rateOfFire = garrisonTrait.applyOccupyRof(Math.floor(rateOfFire));
+        }
         return Math.floor(rateOfFire);
+    }
+    /**
+     * The damage one shot carries before crate, veterancy and warhead terms.
+     * Retail TechnoClass::Fire @0x6FE3E3 multiplies it by
+     * [CombatDamage]OccupyDamageMultiplier for an occupy-firing building and
+     * truncates the product there, ahead of every other modifier.
+     */
+    get damage(): number {
+        const garrisonTrait = this.gameObject.garrisonTrait;
+        if (garrisonTrait?.canOccupyFire()) {
+            return garrisonTrait.applyOccupyDamage(this.rules.damage);
+        }
+        return this.rules.damage;
     }
     getCooldownTicks(): number {
         return this.cooldownTicks;

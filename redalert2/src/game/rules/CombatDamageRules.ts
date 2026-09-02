@@ -27,6 +27,14 @@ export class CombatDamageRules {
     public openToppedDamageMultiplier: number = 1;
     // Retail: a Chrono Legionnaire inside a moving transport lets go past this many tiles.
     public openToppedWarpDistance: number = 7;
+    // Urban combat: retail keeps the three Occupy* keys in [CombatDamage] as
+    // well (rulesmd.ini:836-838). The RulesClass constructor defaults are 1.0f,
+    // 1.0f and 5 (gamemd.exe.asm:1062441-1062444). The two multipliers are held
+    // as float32 in retail, which decides F2I(30 x 1.2) = 36 rather than 35 -
+    // GarrisonTrait rounds them back to float32 where the formulas use them.
+    public occupyDamageMultiplier: number = 1;
+    public occupyRofMultiplier: number = 1;
+    public occupyWeaponRange: number = 5;
     // Floating Disc drain: credits moved from a drained refinery every drainMoneyFrameDelay ticks.
     public drainMoneyAmount: number = 0;
     public drainMoneyFrameDelay: number = 0;
@@ -66,6 +74,9 @@ export class CombatDamageRules {
         this.openToppedRangeBonus = ini.getNumber("OpenToppedRangeBonus", 1);
         this.openToppedDamageMultiplier = ini.getNumber("OpenToppedDamageMultiplier", 1);
         this.openToppedWarpDistance = ini.getNumber("OpenToppedWarpDistance", 7);
+        this.occupyDamageMultiplier = ini.getNumber("OccupyDamageMultiplier", 1);
+        this.occupyRofMultiplier = ini.getNumber("OccupyROFMultiplier", 1);
+        this.occupyWeaponRange = ini.getNumber("OccupyWeaponRange", 5);
         this.drainMoneyAmount = ini.getNumber("DrainMoneyAmount");
         this.drainMoneyFrameDelay = ini.getNumber("DrainMoneyFrameDelay");
         this.drainAnimationType = ini.getString("DrainAnimationType");

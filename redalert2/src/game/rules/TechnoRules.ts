@@ -119,6 +119,7 @@ export class TechnoRules extends ObjectRules {
     declare bunker: boolean;
     declare bib: boolean;
     declare canBeOccupied: boolean;
+    declare canOccupyFire: boolean;
     declare maxNumberOccupants: number;
     declare occupantsPowerBonus: number;
     declare leaveRubble: boolean;
@@ -426,6 +427,11 @@ export class TechnoRules extends ObjectRules {
         this.bunker = this.ini.getBool("Bunker");
         this.bib = this.ini.getBool("Bib");
         this.canBeOccupied = this.ini.getBool("CanBeOccupied");
+        // Retail BuildingTypeClass ctor leaves CanOccupyFire at 0
+        // (gamemd.exe.asm:161764) and reads the key over it, so a garrisonable
+        // that never declares it - the Bio Reactor below, [CALA05] in stock
+        // rules - cannot occupy-fire.
+        this.canOccupyFire = this.ini.getBool("CanOccupyFire");
         this.maxNumberOccupants = this.ini.getNumber("MaxNumberOccupants");
         // Yuri's Bio Reactor battery is hardcoded in the retail exe: rulesmd.ini
         // gives YAPOWR no occupancy keys at all, yet it holds 5 infantry at

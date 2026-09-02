@@ -94,9 +94,12 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                 : [e.primaryWeapon, e.secondaryWeapon].find((e) => e !== t);
         }
         else {
+            // Retail BuildingClass::GetFireError @0x447F10 refuses a shot from
+            // a CanBeOccupied building unless CanOccupyFire and an occupant are
+            // both there, whatever Primary the building declares.
             i =
                 e.isBuilding() && e.garrisonTrait
-                    ? e.garrisonTrait.isOccupied()
+                    ? e.garrisonTrait.canOccupyFire()
                         ? e.owner.country.side === SideType.GDI
                             ? e.primaryWeapon
                             : (e.secondaryWeapon ?? e.primaryWeapon)
@@ -168,7 +171,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             ];
         }
         else if (e.isBuilding() && e.garrisonTrait) {
-            r = e.garrisonTrait.isOccupied()
+            r = e.garrisonTrait.canOccupyFire()
                 ? [
                     e.owner.country.side === SideType.GDI
                         ? e.primaryWeapon

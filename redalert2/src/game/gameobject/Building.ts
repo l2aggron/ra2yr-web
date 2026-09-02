@@ -59,7 +59,7 @@ export class Building extends Techno {
     static factory(owner: any, rules: TechnoRules, gameRules: any, art: any, world: any, coords: any): Building {
         const building = new this(owner, rules, art);
         if (rules.canBeOccupied) {
-            building.garrisonTrait = new GarrisonTrait(building, gameRules.audioVisual.conditionRed, rules.maxNumberOccupants);
+            building.garrisonTrait = new GarrisonTrait(building, gameRules.audioVisual.conditionRed, rules.maxNumberOccupants, gameRules.combatDamage);
             building.traits.add(building.garrisonTrait);
         }
         if (rules.canC4 && !rules.wall) {

@@ -51,7 +51,7 @@ function garrison(foundation: { width: number; height: number }, occupyWeapon: a
         armedTrait: { primaryWeapon: occupyWeapon, secondaryWeapon: undefined, computeGuardScanRange: () => 6 },
         primaryWeapon: occupyWeapon, secondaryWeapon: undefined,
         healthTrait: { health: 100, getProjectedHitPoints: () => 100 },
-        garrisonTrait: { units: [{}, {}], isOccupied: () => true },
+        garrisonTrait: { units: [{}, {}], isOccupied: () => true, canOccupyFire: () => true },
         isUnit: () => false, isBuilding: () => true, isInfantry: () => false, isVehicle: () => false,
         isAircraft: () => false, isTechno: () => true, isOverlay: () => false,
         getFoundation: () => foundation,

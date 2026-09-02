@@ -25,6 +25,13 @@ const veteranRules: any = {
     veteranSight: 1,
 };
 
+/** Retail [CombatDamage] urban-combat block, rulesmd.ini:836-838. */
+const occupyRules: any = {
+    occupyDamageMultiplier: 1.2,
+    occupyRofMultiplier: 1.2,
+    occupyWeaponRange: 5,
+};
+
 const world: any = {
     rules: { general: { cloakDelay: 0 } },
     events: { dispatch: () => undefined },
@@ -76,7 +83,7 @@ function victim(): any {
 
 function garrison(occupants: any[]): any {
     const b = building();
-    b.garrisonTrait = new GarrisonTrait(b, 0.25, 5);
+    b.garrisonTrait = new GarrisonTrait(b, 0.25, 5, occupyRules);
     (b.garrisonTrait as any).units.push(...occupants);
     b.traits.add(b.garrisonTrait);
     return b;
@@ -164,7 +171,7 @@ describe('AC-2 a tank bunker credits the vehicle whose gun it borrowed', () => {
 describe('the plain cases are unchanged', () => {
     test('a kill by an armed building with no occupants and no bunker scores nobody', () => {
         const b = building();
-        b.garrisonTrait = new GarrisonTrait(b, 0.25, 5);
+        b.garrisonTrait = new GarrisonTrait(b, 0.25, 5, occupyRules);
         b.traits.add(b.garrisonTrait);
         const emptyBunker = building();
         emptyBunker.tankBunkerTrait = new TankBunkerTrait(emptyBunker);

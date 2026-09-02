@@ -8,22 +8,76 @@ import { ArmedTrait } from '@/game/gameobject/trait/ArmedTrait';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { Weapon } from '@/game/Weapon';
 import { WeaponType } from '@/game/WeaponType';
+interface OccupyRules {
+    occupyDamageMultiplier: number;
+    occupyRofMultiplier: number;
+    occupyWeaponRange: number;
+}
 export class GarrisonTrait {
     private building: Building;
     private evacThreshold: number;
     private maxOccupants: number;
+    private combatDamage: OccupyRules;
     private units: Unit[] = [];
     private firingOccupantIndex: number = 0;
-    constructor(building: Building, evacThreshold: number, maxOccupants: number) {
+    constructor(building: Building, evacThreshold: number, maxOccupants: number, combatDamage: OccupyRules) {
         this.building = building;
         this.evacThreshold = evacThreshold;
         this.maxOccupants = maxOccupants;
+        this.combatDamage = combatDamage;
     }
     isOccupied(): boolean {
         return this.units.length > 0;
     }
     canBeOccupied(): boolean {
         return this.building.healthTrait.health > 100 * this.evacThreshold;
+    }
+    /**
+     * Retail BuildingClass::CanOccupyFire @0x458DD0 - the master switch of the
+     * whole urban-combat model. The weapon choice, both rate-of-fire divisions,
+     * the damage multiplier and the range replacement all hang off it, and
+     * BuildingClass::GetFireError @0x447F10 turns a failure into
+     * FireError::ILLEGAL. CanBeOccupied gates entry; this gates firing only.
+     */
+    canOccupyFire(): boolean {
+        const rules: any = this.building.rules;
+        return !!rules.canBeOccupied && !!rules.canOccupyFire && this.units.length > 0;
+    }
+    /**
+     * Retail TechnoClass::GetROF @0x6FD150: two truncating divisions, in this
+     * order - by the occupant count (signed idiv), then by
+     * [CombatDamage]OccupyROFMultiplier, the second only while it is > 0. Five
+     * men in a Battle Bunker therefore fire five times as often as one, off one
+     * shared cooldown.
+     */
+    applyOccupyRof(rof: number): number {
+        let result = Math.trunc(rof / this.units.length);
+        const multiplier = Math.fround(this.combatDamage.occupyRofMultiplier);
+        if (multiplier > 0) {
+            result = Math.trunc(result / multiplier);
+        }
+        return result;
+    }
+    /**
+     * Retail TechnoClass::Fire @0x6FE3E3: damage = F2I(damage x
+     * OccupyDamageMultiplier), one truncation and no zero-guard.
+     */
+    applyOccupyDamage(damage: number): number {
+        return Math.trunc(damage * Math.fround(this.combatDamage.occupyDamageMultiplier));
+    }
+    /**
+     * Retail @0x6F727A assigns, it does not add: an occupied building's range is
+     * BuildingClass::GetOccupyRangeBonus @0x458E00
+     * (min(foundationWidth, foundationHeight) / 2 in whole cells) plus
+     * [CombatDamage]OccupyWeaponRange, and the weapon's own Range never reaches
+     * the in-range test. Retail's comment says why: with two different men
+     * inside, the short-ranged one's turn would otherwise stop the building
+     * shooting.
+     */
+    getOccupyWeaponRange(): number {
+        const foundation = this.building.getFoundation();
+        return Math.trunc(Math.min(foundation.width, foundation.height) / 2) +
+            this.combatDamage.occupyWeaponRange;
     }
     /**
      * Retail TechnoClass::Fire @0x6FF074: a firing building increments
@@ -47,12 +101,18 @@ export class GarrisonTrait {
     /**
      * Urban combat: an occupied building fires the occupants' OccupyWeapon
      * (retail behavior — garrisonable civilian structures carry no weapons of
-     * their own). The weapon rate already scales with the occupant count.
+     * their own). CanOccupyFire decides whether it is armed at all: retail's
+     * BuildingClass::IsArmed @0x458DB0 answers yes for an occupy-firing
+     * building with no Primary of its own, and no for a garrisonable that
+     * cannot occupy-fire (the Bio Reactor, which takes occupants for power).
      */
     updateOccupantWeapons(game: any): void {
         const building: any = this.building;
-        const occupier = this.units.find((unit: any) => unit.rules.occupyWeapon);
-        if (occupier && !building.rules.occupantsPowerBonus) {
+        const occupier = this.canOccupyFire()
+            ? this.units.find((unit: any) => unit.rules.occupyWeapon)
+            : undefined;
+        const weaponName = occupier?.rules.occupyWeapon;
+        if (weaponName) {
             if (!building.armedTrait) {
                 building.armedTrait = new ArmedTrait(building, game.rules);
                 building.addTrait(building.armedTrait);
@@ -61,8 +121,6 @@ export class GarrisonTrait {
                 building.attackTrait = new AttackTrait(game.map.tiles, game.map.tileOccupation);
                 building.addTrait(building.attackTrait);
             }
-            const isElite = false;
-            const weaponName = (isElite && occupier.rules.eliteOccupyWeapon) || occupier.rules.occupyWeapon;
             if (building.armedTrait.primaryWeapon?.rules.name !== weaponName) {
                 building.armedTrait.primaryWeapon = Weapon.factory(weaponName, WeaponType.Primary, building, game.rules);
                 building.armedTrait.secondaryWeapon = undefined;

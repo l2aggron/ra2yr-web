@@ -598,7 +598,7 @@ export class Projectile extends GameObject {
     private computeBaseDamage(game: any): number {
         const weapon = this.fromWeapon;
         const warhead = weapon.warhead;
-        let damage = weapon.rules.damage;
+        let damage = weapon.damage;
         if (weapon.type === WeaponType.DeathWeapon && warhead.rules.ivanBomb) {
             damage = game.rules.combatDamage.ivanDamage;
         }
