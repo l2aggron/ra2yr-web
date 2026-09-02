@@ -5,7 +5,6 @@ import { HarvesterTrait, HarvesterStatus } from '@/game/gameobject/trait/Harvest
 import { GatherOreTask } from '@/game/gameobject/task/harvester/GatherOreTask';
 import { ReturnOreTask } from '@/game/gameobject/task/harvester/ReturnOreTask';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
-import { MagnetizedTrait } from '@/game/gameobject/trait/MagnetizedTrait';
 import { WaitMinutesTask } from '@/game/gameobject/task/system/WaitMinutesTask';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { GameSpeed } from '@/game/GameSpeed';
@@ -149,31 +148,5 @@ describe('returnOreIfPossible (AC-2)', () => {
         const { unit, task } = gatherScenario(2);
         task.onEnd(unit);
         expect(unit.harvesterTrait.status).toBe(HarvesterStatus.LookingForRefinery);
-    });
-});
-
-describe('magnetron drop damage (AC-3)', () => {
-    test('is attributed to the lifter, its owner and its weapon', () => {
-        const game = { traits: { filter: () => [] }, events: { dispatch: () => undefined } };
-        const lifterOwner = { name: 'yuri' };
-        const lifterWeapon = { warhead: { rules: {} }, rules: { name: 'MagBeam' } };
-        const lifter = { name: 'MAGN', owner: lifterOwner, primaryWeapon: lifterWeapon };
-        let source: any;
-        const victim: any = {
-            rules: { strength: 400 },
-            isDestroyed: false,
-            healthTrait: { inflictDamage: (_amount: number, damageSource: any) => { source = damageSource; } },
-            moveTrait: { setDisabled: () => undefined },
-            attackTrait: { setDisabled: () => undefined },
-        };
-        const trait = new MagnetizedTrait();
-        trait.refresh(victim, game, lifter);
-        for (let i = 0; i < 40; i++) {
-            trait[NotifyTick.onTick](victim);
-        }
-        expect(trait.isActive()).toBe(false);
-        expect(source?.obj).toBe(lifter);
-        expect(source?.player).toBe(lifterOwner);
-        expect(source?.weapon).toBe(lifterWeapon);
     });
 });

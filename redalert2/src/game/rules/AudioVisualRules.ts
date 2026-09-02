@@ -5,6 +5,8 @@ export class AudioVisualRules {
     private behind: string = '';
     private bridgeExplosions: string[] = [];
     private chronoBeamColor: number[] = [];
+    // Retail YR [AudioVisual] MagnaBeamColor=255,200,255 - the Magnetron's beam colour.
+    public magnaBeamColor: number[] = [];
     private chronoBlast: string = '';
     private chronoBlastDest: string = '';
     private chronoPlacement: string = '';
@@ -56,6 +58,7 @@ export class AudioVisualRules {
         this.behind = str("Behind", "BEHIND");
         this.bridgeExplosions = arr("BridgeExplosions", ["TWLT026", "TWLT036", "TWLT050", "TWLT070"]);
         this.chronoBeamColor = ini.getNumberArray("ChronoBeamColor");
+        this.magnaBeamColor = ini.getNumberArray("MagnaBeamColor");
         this.chronoBlast = str("ChronoBlast", "CHRONOFD");
         this.chronoBlastDest = str("ChronoBlastDest", "CHRONOTG");
         this.chronoPlacement = str("ChronoPlacement", "CHRONOAR");

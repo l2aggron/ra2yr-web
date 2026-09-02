@@ -692,15 +692,19 @@ export class Projectile extends GameObject {
             }
         }
         if (warhead.rules.isLocomotor) {
-            // Magnetron beam: no detonation — the vehicle is held suspended
+            // Magnetron beam: no detonation — the vehicle is lifted and dragged
             // for as long as the beam keeps refreshing it.
             shouldDetonate = false;
-            if (targetObj?.isVehicle() &&
+            const lifter = this.fromObject;
+            if (lifter &&
+                !lifter.isDestroyed &&
+                targetObj?.isVehicle() &&
                 !targetObj.isDestroyed &&
                 targetObj.magnetizedTrait &&
+                !game.areFriendly(targetObj, lifter) &&
                 warhead.canDamage(targetObj, detonationTile, detonationZone) &&
                 !targetObj.invulnerableTrait.isActive()) {
-                targetObj.magnetizedTrait.refresh(targetObj, game, this.fromObject);
+                targetObj.magnetizedTrait.refresh(targetObj, game, lifter, this.fromWeapon);
             }
         }
         if (warhead.rules.airstrike) {

@@ -14,6 +14,9 @@ export class WeaponRules {
     public isHouseColor!: boolean;
     public isLaser!: boolean;
     public isRadBeam!: boolean;
+    // Retail YR IsMagBeam=yes: the Magnetron's beam art. [MagneticBeam] and
+    // [MagneShake] carry it; the beam is drawn in [AudioVisual] MagnaBeamColor.
+    public isMagBeam!: boolean;
     public isSonic!: boolean;
     public laserDuration!: number;
     public limboLaunch!: boolean;
@@ -63,6 +66,7 @@ export class WeaponRules {
         this.isHouseColor = this.rules.getBool("IsHouseColor");
         this.isLaser = this.rules.getBool("IsLaser");
         this.isRadBeam = this.rules.getBool("IsRadBeam");
+        this.isMagBeam = this.rules.getBool("IsMagBeam");
         this.isSonic = this.rules.getBool("IsSonic");
         this.laserDuration = this.rules.getNumber("LaserDuration");
         this.limboLaunch = this.rules.getBool("LimboLaunch");

@@ -94,6 +94,10 @@ export class GeneralRules {
     // count >= N and takes damage[tier] raw hit points every frames[tier] ticks.
     public mindControlOverload!: { count: number[]; damage: number[]; frames: number[] };
     public parachuteMaxFallRate!: number;
+    // Retail YR [General] Magnetron block: the damage a dropped unit takes is
+    // FallingDamageMultiplier x (CurrentStrengthDamage ? current hit points : Strength).
+    public fallingDamageMultiplier!: number;
+    public currentStrengthDamage!: boolean;
     public dropPodWeapon!: string;
     public refundPercent!: number;
     public returnStructures!: boolean;
@@ -165,6 +169,8 @@ export class GeneralRules {
             frames: ini.getNumberArray('OverloadFrames'),
         };
         this.parachuteMaxFallRate = ini.getNumber('ParachuteMaxFallRate');
+        this.fallingDamageMultiplier = ini.getFixed('FallingDamageMultiplier', 1);
+        this.currentStrengthDamage = ini.getBool('CurrentStrengthDamage');
         this.paradrop = new ParadropRules().readIni(ini);
         this.prism = new PrismRules().readIni(ini);
         this.purifierBonus = ini.getNumber('PurifierBonus');
