@@ -251,13 +251,23 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             if (!this.opportunityFireTask && this.retaliateTarget) {
                 const o = this.retaliateTarget;
                 this.retaliateTarget = undefined;
-                let e;
-                if (!a.unitOrderTrait.hasTasks() && n.isValidTarget(o)) {
-                    e = this.selectWeaponVersus(a, o, n, false);
-                    if (e) {
-                        a.unitOrderTrait.addTask(this.createAttackTask(n, o, o.tile, e, {
-                            holdGround: a.rules.movementZone === MovementZone.Fly,
-                        }));
+                if (n.isValidTarget(o)) {
+                    const weapon = this.selectWeaponVersus(a, o, n, false);
+                    if (weapon) {
+                        // A unit that is busy shoots back without dropping what it
+                        // was doing: the retaliation runs as opportunity fire, so
+                        // a harvester's GatherOreTask survives the exchange.
+                        const busy = a.unitOrderTrait.hasTasks();
+                        const task = this.createAttackTask(n, o, o.tile, weapon, {
+                            holdGround: busy || a.rules.movementZone === MovementZone.Fly,
+                            disallowTurning: busy,
+                        });
+                        if (busy) {
+                            this.opportunityFireTask = task;
+                        }
+                        else {
+                            a.unitOrderTrait.addTask(task);
+                        }
                     }
                 }
             }
@@ -384,7 +394,6 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             (e.ammoTrait && !e.ammoTrait.ammo && e.rules.manualReload) ||
             s.rules.temporal ||
             r.rules.missileSpawn ||
-            e.unitOrderTrait.hasTasks() ||
             !t.isValidTarget(r) ||
             ((r.isInfantry() || r.isVehicle()) &&
                 r.disguiseTrait &&
@@ -396,10 +405,40 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         if (!a) {
             return false;
         }
-        const distance = e.isBuilding() || r.isBuilding()
-            ? this.rangeHelper.tileDistance(e, r)
-            : this.rangeHelper.distance2(e, r) / Coords.LEPTONS_PER_TILE;
-        return !(distance > Math.max(a.range, e.sight));
+        if (this.tileDistanceTo(e, r) > Math.max(a.range, e.sight)) {
+            return false;
+        }
+        return this.canDropCurrentTarget(e, r, t);
+    }
+    /**
+     * Retail TechnoClass::CanRetaliate @0x7087C0. What a unit is busy doing is
+     * irrelevant — only the target it already holds counts. A human-controlled
+     * house never drops that target (the `Target == 0` gate, guarded by
+     * IsControlledByHuman @0x50B730); an AI house drops it when the attacker
+     * scores at least as high under ThreatCoefficients @0x70CD10.
+     */
+    private canDropCurrentTarget(e: any, attacker: any, world: any): boolean {
+        const current = this.currentTarget?.obj;
+        if (!current || current === attacker) {
+            return true;
+        }
+        if (!e.owner.isAi) {
+            return false;
+        }
+        return this.threatCoefficients(e, attacker, world) >=
+            this.threatCoefficients(e, current, world);
+    }
+    private threatCoefficients(e: any, target: any, world: any): number {
+        const weapon = this.selectWeaponVersus(e, target, world, false);
+        if (!weapon) {
+            return Number.NEGATIVE_INFINITY;
+        }
+        return this.computeThreat(target, e, weapon, this.tileDistanceTo(e, target), world.rules.general.threat);
+    }
+    private tileDistanceTo(e: any, target: any): number {
+        return e.isBuilding() || target.isBuilding()
+            ? this.rangeHelper.tileDistance(e, target)
+            : this.rangeHelper.distance2(e, target) / Coords.LEPTONS_PER_TILE;
     }
     scanForTarget(e: any, t: any, i: any, r?: number, s?: any, a: boolean = false): {
         target?: any;
@@ -450,11 +489,34 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         const box = new Box2(s, a);
         return i.map.technosByTile.queryRange(box);
     }
+    /**
+     * Retail TechnoClass::GetThreatValue @0x708B40. A building answers for what
+     * is inside it: with garrison occupants it is worth occupants x
+     * [General]ThreatPerOccupant, and a manned tank bunker is worth the linked
+     * unit's ThreatPosed. Everything else is worth its own ThreatPosed.
+     */
+    getThreatValue(e: any, t: any): number {
+        if (e.isBuilding()) {
+            const occupants = e.garrisonTrait?.units.length ?? 0;
+            if (occupants > 0) {
+                return occupants * t.rules.general.threatPerOccupant;
+            }
+            const bunkered = e.tankBunkerTrait?.getUnit();
+            if (bunkered) {
+                return bunkered.rules.threatPosed;
+            }
+        }
+        return e.rules.threatPosed;
+    }
     canPassiveAcquire(e: any, t: any): boolean {
+        // Every garrisonable civilian is Insignificant=yes with no ThreatPosed,
+        // so occupants have to override the flag as well as the value —
+        // otherwise a manned building is invisible to every passive scan.
+        const threat = this.getThreatValue(e, t);
         return (!e.owner.isNeutral &&
             !e.rules.civilian &&
-            !e.rules.insignificant &&
-            (e.rules.threatPosed > 1 ||
+            (!e.rules.insignificant || threat > 1) &&
+            (threat > 1 ||
                 (e.rules.specialThreatValue > 0 && !e.isBuilding()) ||
                 e.rules.harvester ||
                 e.name === t.rules.general.paradrop.paradropPlane));

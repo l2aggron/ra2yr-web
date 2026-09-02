@@ -76,6 +76,10 @@ export class GeneralRules {
     public harvesterUnit!: string[];
     public guardAreaTargetingDelay!: number;
     public normalTargetingDelay!: number;
+    // Retail [General]ThreatPerOccupant: the threat an occupied building gains
+    // per occupant, read into Rules+0xDF4 and multiplied by the occupant count
+    // in TechnoClass::GetThreatValue @0x708B40. Hardcoded default 5.
+    public threatPerOccupant!: number;
     public revealTriggerRadius!: number;
     public padAircraft!: string[];
     // Retail YR [General] OverloadCount/OverloadDamage/OverloadFrames: parallel
@@ -165,6 +169,7 @@ export class GeneralRules {
         this.spyPowerBlackout = ini.getNumber('SpyPowerBlackout');
         this.technician = ini.getString('Technician');
         this.threat = new ThreatRules().readIni(ini);
+        this.threatPerOccupant = ini.getNumber('ThreatPerOccupant', 5);
         this.treeStrength = ini.getNumber('TreeStrength');
         this.unitsUnsellable = ini.getBool('UnitsUnsellable');
         this.v3Rocket = new V3RocketRules().readIni(ini);

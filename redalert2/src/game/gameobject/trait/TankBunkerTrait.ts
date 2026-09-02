@@ -26,6 +26,10 @@ export class TankBunkerTrait {
         return !!this.unit;
     }
 
+    getUnit(): any {
+        return this.unit;
+    }
+
     store(unit: any, game: any): void {
         this.unit = unit;
         const building = this.building;
