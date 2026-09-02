@@ -142,7 +142,7 @@ export class VeteranTrait implements NotifyTargetDestroy {
         }
     }
     private handlePromotion(gameObject: GameObject, gameManager: GameManager): void {
-        if (this.hasVeteranAbility(VeteranAbility.SELF_HEAL)) {
+        if (this.hasSelfHealAbility()) {
             if (!gameObject.traits.find(SelfHealingTrait)) {
                 gameManager.addObjectTrait(gameObject, new SelfHealingTrait());
             }
@@ -210,6 +210,18 @@ export class VeteranTrait implements NotifyTargetDestroy {
     }
     getVeteranRofMultiplier(): number {
         return this.getVeteranAbilityMultiplier(VeteranAbility.ROF);
+    }
+    /**
+     * Retail TechnoClass::ShouldSelfHealOneStep @0x70BE80 qualifies an object as
+     * `(IsVeteran() && VeteranAbilities[SELF_HEAL]) || (IsElite() &&
+     * (VeteranAbilities[SELF_HEAL] || EliteAbilities[SELF_HEAL]))` -- an elite
+     * object inherits a SELF_HEAL listed for veterans, which hasVeteranAbility
+     * does not model (at elite rank it consults EliteAbilities only).
+     */
+    hasSelfHealAbility(): boolean {
+        return (this.hasVeteranAbility(VeteranAbility.SELF_HEAL) ||
+            (this.veteranLevel >= VeteranLevel.Elite &&
+                this.gameObject.rules.veteranAbilities.has(VeteranAbility.SELF_HEAL)));
     }
     hasVeteranAbility(ability: VeteranAbility): boolean {
         return ((this.veteranLevel === VeteranLevel.Veteran &&

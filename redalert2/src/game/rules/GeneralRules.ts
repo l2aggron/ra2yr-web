@@ -99,6 +99,14 @@ export class GeneralRules {
     public spyMoneyStealPercent!: number;
     public spyPowerBlackout!: number;
     public shipSinkingWeight!: number;
+    // Retail [General] SelfHeal{Infantry,Unit}{Frames,Amount} (Rules+0x30..0x3C,
+    // 50/20/75/5): the cadence and the per-building step of the house-wide Tech
+    // Hospital / Machine Shop heal. Nothing to do with SelfHealing= -- see
+    // HouseSelfHealTrait.
+    public selfHealInfantryFrames!: number;
+    public selfHealInfantryAmount!: number;
+    public selfHealUnitFrames!: number;
+    public selfHealUnitAmount!: number;
     public treeStrength!: number;
     public crew!: CrewRules;
     public cMisl!: MissileRules;
@@ -169,6 +177,10 @@ export class GeneralRules {
         this.returnStructures = ini.getBool('ReturnStructures');
         this.revealTriggerRadius = Math.min(10, ini.getNumber('RevealTriggerRadius'));
         this.shipSinkingWeight = ini.getNumber('ShipSinkingWeight');
+        this.selfHealInfantryFrames = ini.getNumber('SelfHealInfantryFrames');
+        this.selfHealInfantryAmount = ini.getNumber('SelfHealInfantryAmount');
+        this.selfHealUnitFrames = ini.getNumber('SelfHealUnitFrames');
+        this.selfHealUnitAmount = ini.getNumber('SelfHealUnitAmount');
         this.sovietDisguise = ini.getString('SovietDisguise');
         this.spyMoneyStealPercent = ini.getNumber('SpyMoneyStealPercent');
         this.spyPowerBlackout = ini.getNumber('SpyPowerBlackout');

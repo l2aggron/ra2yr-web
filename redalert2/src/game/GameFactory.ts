@@ -25,6 +25,7 @@ import { ActionFactoryReg } from './action/ActionFactoryReg';
 import { SuperWeaponsTrait } from './trait/SuperWeaponsTrait';
 import { SharedDetectDisguiseTrait } from './trait/SharedDetectDisguiseTrait';
 import { SharedDetectCloakTrait } from './trait/SharedDetectCloakTrait';
+import { HouseSelfHealTrait } from './trait/HouseSelfHealTrait';
 import { CrateGeneratorTrait } from './trait/CrateGeneratorTrait';
 import { StalemateDetectTrait } from './trait/StalemateDetectTrait';
 import { GameOptSanitizer } from './gameopts/GameOptSanitizer';
@@ -128,6 +129,7 @@ export class GameFactory {
         game.traits.add(new SuperWeaponsTrait());
         game.traits.add(new SharedDetectDisguiseTrait());
         game.traits.add(new SharedDetectCloakTrait());
+        game.traits.add(new HouseSelfHealTrait());
         const crateGeneratorTrait: CrateGeneratorTrait = new CrateGeneratorTrait(gameOpts.cratesAppear);
         game.crateGeneratorTrait = crateGeneratorTrait;
         game.traits.add(crateGeneratorTrait);
