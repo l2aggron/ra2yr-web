@@ -1,7 +1,7 @@
 import { Coords } from "@/game/Coords";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Warhead } from "@/game/Warhead";
-import { TriggerAnimEvent } from "@/game/event/TriggerAnimEvent";
+import { TriggerSoundFxEvent } from "@/game/event/TriggerSoundFxEvent";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { TaskGroup } from "@/game/gameobject/task/system/TaskGroup";
@@ -9,143 +9,353 @@ import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { CollisionType } from "@/game/gameobject/unit/CollisionType";
 import { UnlandableTrait } from "@/game/gameobject/trait/UnlandableTrait";
+import { AirstrikeTargetMark } from "@/game/gameobject/trait/AirstrikeTargetMark";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { Vector2 } from "@/game/math/Vector2";
 import { bresenham } from "@/util/bresenham";
-// One-shot marker anim played at the designated building (no dedicated flare anim exists in YR artmd)
-const FLARE_ANIM = "RING1";
-const STRIKE_DELAY_TICKS = 15;
-const PLANE_STAGGER_TICKS = 15;
+
+// Retail AirstrikeClass::SpawnAircraft (@0x41D860) and ReassignTarget
+// (@0x41DA20) both call StartAirstrikeTimer(100000) on a building target. The
+// frame count is hardcoded in the exe; no ini key stands behind it.
+const TARGET_MARK_TIMER_TICKS = 100000;
+// The tint stage the mark starts on (@0x41D860 writes 1 to the target's stage).
+const TARGET_MARK_TINT_STAGE = 1;
+// How close a plane has to be to its target before it starts its bombing run.
 const DROP_RANGE_TILES = 2;
-const BURST_INTERVAL_TICKS = 5;
-const OVERSHOOT_TILES = 12;
+
 interface StrikePlane {
     obj: any;
-    dropsLeft: number;
+    /** Attack runs left, from the plane type's `Ammo` ([BPLN] Ammo=1). */
+    ammo: number;
+    /** Shots left in the current run, from the weapon's `Burst`. */
+    burstsLeft: number;
     dropCooldownTicks: number;
-    startedDropping: boolean;
+    /** True once the plane has been told to leave; it drops nothing more. */
+    retreating: boolean;
+    /** The flight this trait gave the plane, so it can retask its own plane. */
+    flight?: TaskGroup;
 }
-interface Strike {
-    target: any;
-    planeRules: any;
-    weaponRules?: any;
-    entryPoint: Vector2;
-    pendingPlanes: number;
-    spawnDelayTicks: number;
-    planes: StrikePlane[];
-}
+
+/**
+ * One `AirstrikeClass` per techno that declares the airstrike keys, built by
+ * `TechnoClass::Init` (@0x6F41E5) and driven from `Warhead::ApplyDamage` when
+ * the laser-designator round lands (`BulletClass::Detonate` @0x4690B0).
+ *
+ * This is not a superweapon: no `SuperWeaponType`, no sidebar recharge. The
+ * cycle is (flight out + attack + flight home) + `AirstrikeRechargeTime`,
+ * because the recharge clock only starts once the last plane of the team is
+ * gone (`RemoveAircraft` @0x41DC80).
+ */
 export class AirstrikeTrait implements NotifyTick {
-    private strike?: Strike;
-    isActive(): boolean {
-        return !!this.strike;
+    private onMission = false;
+    /** Frame the last plane of the previous team left; unset before the first. */
+    private teamDissolveFrame?: number;
+    private target?: any;
+    private planeRules?: any;
+    private weaponRules?: any;
+    private planes: StrikePlane[] = [];
+
+    isOnMission(): boolean {
+        return this.onMission;
     }
-    launchStrike(designator: any, target: any, game: any): void {
-        if (this.strike || !target.isBuilding())
-            return;
+
+    getTarget(): any {
+        return this.target;
+    }
+
+    getPlanes(): readonly StrikePlane[] {
+        return this.planes;
+    }
+
+    getTeamDissolveFrame(): number | undefined {
+        return this.teamDissolveFrame;
+    }
+
+    /**
+     * Retail's readiness gate (@0x41D7E0), read by `Warhead::ApplyDamage`
+     * before it calls `StartMission`:
+     *
+     *   recharge = Owner elite ? EliteAirstrikeRechargeTime : AirstrikeRechargeTime
+     *   if (!IsOnMission && TeamDissolveFrame + recharge <= CurrentFrame) return true
+     *   return pTarget != Target
+     *
+     * The trailing clause is what lets a designator re-aim a strike already in
+     * flight. Note that it also lets a NEW target through during the recharge,
+     * because a normal run leaves `Target` set: only re-designating the SAME
+     * target is refused while the clock runs. That asymmetry is retail's.
+     */
+    canStartMission(designator: any, target: any, game: any): boolean {
+        const recharge = this.getRechargeTime(designator);
+        if (!this.onMission &&
+            (this.teamDissolveFrame === undefined ||
+                this.teamDissolveFrame + recharge <= game.currentTick)) {
+            return true;
+        }
+        return target !== this.target;
+    }
+
+    /** `AirstrikeClass::StartMission` (@0x41D830). */
+    startMission(designator: any, target: any, game: any): void {
+        if (!this.onMission) {
+            this.spawnAircraft(designator, target, game);
+        }
+        else if (target !== this.target) {
+            this.resetTarget(target, game);
+        }
+    }
+
+    private getRechargeTime(designator: any): number {
+        return designator.veteranTrait?.isElite()
+            ? designator.rules.eliteAirstrikeRechargeTime
+            : designator.rules.airstrikeRechargeTime;
+    }
+
+    /**
+     * `AirstrikeClass::SpawnAircraft` (@0x41D860): plane type and count come
+     * from the firer's elite state, the team spawns in one go on the owner's
+     * map edge, and the launch voice plays at the first plane.
+     */
+    private spawnAircraft(designator: any, target: any, game: any): void {
         const isElite = !!designator.veteranTrait?.isElite();
         const planeType = isElite
             ? designator.rules.eliteAirstrikeTeamType
             : designator.rules.airstrikeTeamType;
-        if (!planeType)
-            return;
-        const planeRules = game.rules.getObject(planeType, ObjectType.Aircraft);
-        const planeCount = Math.max(1, isElite
+        const planeCount = isElite
             ? designator.rules.eliteAirstrikeTeam
-            : designator.rules.airstrikeTeam);
+            : designator.rules.airstrikeTeam;
+        // HouseClass::SendAirstrikePlanes (@0x65E850) loops `while (0 < count)`,
+        // so a type with no team declared sends nothing at all.
+        if (!planeType || planeCount <= 0) {
+            return;
+        }
         const targetTile = target.centerTile ?? target.tile;
-        const entryPoint = this.chooseEntryPoint(targetTile, game);
-        if (!entryPoint)
+        const entryPoint = this.chooseEntryPoint(designator, targetTile, game);
+        if (!entryPoint) {
             return;
-        this.strike = {
-            target: target,
-            planeRules: planeRules,
-            weaponRules: planeRules.primary
-                ? game.rules.getWeapon(planeRules.primary)
-                : undefined,
-            entryPoint: entryPoint,
-            pendingPlanes: planeCount,
-            spawnDelayTicks: STRIKE_DELAY_TICKS,
-            planes: [],
-        };
-        game.events.dispatch(new TriggerAnimEvent(FLARE_ANIM, targetTile));
+        }
+        const planeRules = game.rules.getObject(planeType, ObjectType.Aircraft);
+        this.planeRules = planeRules;
+        this.weaponRules = planeRules.primary
+            ? game.rules.getWeapon(planeRules.primary)
+            : undefined;
+        this.onMission = true;
+        this.planes = [];
+        for (let i = 0; i < planeCount; i++) {
+            this.launchPlane(designator, targetTile, entryPoint, game);
+        }
+        if (!this.planes.length) {
+            // Retail leaves IsOnMission set here and the strike wedges forever;
+            // treat a team that never got off the ground as dissolved instead.
+            this.onMission = false;
+            this.teamDissolveFrame = game.currentTick;
+            return;
+        }
+        const voice = game.rules.audioVisual.airstrikeAttackVoice;
+        if (voice) {
+            game.events.dispatch(new TriggerSoundFxEvent(voice, this.planes[0].obj.tile));
+        }
+        this.target = target;
+        this.markTarget(target, game);
     }
+
     [NotifyTick.onTick](gameObject: any, game: any): void {
-        const strike = this.strike;
-        if (!strike)
+        if (!this.onMission) {
             return;
-        const targetAlive = !strike.target.isDestroyed && strike.target.isSpawned;
-        if (strike.pendingPlanes > 0) {
-            if (targetAlive) {
-                strike.spawnDelayTicks--;
-                if (strike.spawnDelayTicks <= 0) {
-                    this.spawnPlane(gameObject, strike, game);
-                    strike.pendingPlanes--;
-                    strike.spawnDelayTicks = PLANE_STAGGER_TICKS;
-                }
-            }
-            else {
-                strike.pendingPlanes = 0;
-            }
+        }
+        const target = this.target;
+        const targetAlive = !!target && !target.isDestroyed && target.isSpawned;
+        // ObjectClass::CleanupAirstrikeTarget (@0x41D540): the target vanishing
+        // plays the abort sound and tears the strike down.
+        if (target && !targetAlive) {
+            this.abortStrike(game);
         }
         const rangeHelper = new RangeHelper(game.map.tileOccupation);
-        const targetTile = strike.target.centerTile ?? strike.target.tile;
-        for (const plane of strike.planes.slice()) {
+        const targetTile = targetAlive ? (target.centerTile ?? target.tile) : undefined;
+        for (const plane of this.planes.slice()) {
             if (plane.obj.isDestroyed || !plane.obj.isSpawned) {
-                strike.planes.splice(strike.planes.indexOf(plane), 1);
+                this.removeAircraft(plane, game);
                 continue;
             }
             if (plane.dropCooldownTicks > 0) {
                 plane.dropCooldownTicks--;
+                continue;
             }
-            if (plane.dropCooldownTicks <= 0 &&
-                (plane.startedDropping ||
-                    rangeHelper.isInTileRange(plane.obj.tile, targetTile, 0, DROP_RANGE_TILES))) {
-                plane.startedDropping = true;
-                if (targetAlive) {
-                    this.dropBombs(gameObject, strike, game);
-                }
-                plane.dropsLeft--;
-                plane.dropCooldownTicks = BURST_INTERVAL_TICKS;
-                if (plane.dropsLeft <= 0) {
-                    strike.planes.splice(strike.planes.indexOf(plane), 1);
-                }
+            if (plane.retreating || !targetTile || plane.ammo <= 0) {
+                continue;
             }
-        }
-        if (!strike.pendingPlanes && !strike.planes.length) {
-            this.strike = undefined;
+            if (!rangeHelper.isInTileRange(plane.obj.tile, targetTile, 0, DROP_RANGE_TILES)) {
+                continue;
+            }
+            if (plane.burstsLeft <= 0) {
+                plane.burstsLeft = Math.max(1, this.weaponRules?.burst ?? 1);
+            }
+            this.dropBombs(gameObject, target, game);
+            plane.burstsLeft--;
+            // Weapon.fire uses the weapon's own ROF as the between-burst delay
+            // for an aircraft; the airstrike run follows the same rule.
+            plane.dropCooldownTicks = this.weaponRules?.rof ?? 0;
+            if (plane.burstsLeft <= 0) {
+                plane.ammo--;
+            }
         }
     }
-    private spawnPlane(designator: any, strike: Strike, game: any): void {
-        const targetTile = strike.target.centerTile ?? strike.target.tile;
+
+    private launchPlane(designator: any, targetTile: any, entryPoint: Vector2, game: any): void {
         const targetCoords = new Vector2(targetTile.rx, targetTile.ry);
-        const flightPath = this.computeFlightPath(targetCoords, strike.entryPoint, game);
-        if (!flightPath)
+        const flightPath = this.computeFlightPath(targetCoords, entryPoint, game);
+        if (!flightPath) {
             return;
+        }
         const { fromTile, toTile } = flightPath;
-        const plane = game.createUnitForPlayer(strike.planeRules, designator.owner);
+        const plane = game.createUnitForPlayer(this.planeRules, designator.owner);
         game.spawnObject(plane, fromTile);
         plane.direction = FacingUtil.fromMapCoords(targetCoords.clone().sub(new Vector2(fromTile.rx, fromTile.ry)));
         plane.position.tileElevation = Coords.worldToTileHeight(plane.rules.flightLevel ?? game.rules.general.flightLevel);
         plane.zone = ZoneType.Air;
         plane.onBridge = false;
-        plane.unitOrderTrait.addTask(new TaskGroup(new MoveTask(game, toTile, false, { allowOutOfBoundsTarget: true }), new CallbackTask((obj: any) => {
+        plane.traits.find(UnlandableTrait)?.setEnabled(false);
+        const strikePlane: StrikePlane = {
+            obj: plane,
+            // TechnoRules reads an undeclared Ammo as -1; a plane type that does
+            // not declare one still gets the single run [BPLN] Ammo=1 buys.
+            ammo: Math.max(1, this.planeRules.ammo),
+            burstsLeft: 0,
+            dropCooldownTicks: 0,
+            retreating: false,
+        };
+        this.flyTo(strikePlane, toTile, game);
+        this.planes.push(strikePlane);
+    }
+
+    /**
+     * Give a plane a flight down its lane and off the map. The trait owns these
+     * planes, so the flight is non-cancellable against outside orders and the
+     * trait lifts its own flag when it retasks one.
+     */
+    private flyTo(plane: StrikePlane, toTile: any, game: any): void {
+        if (plane.flight) {
+            plane.flight.cancellable = true;
+            plane.obj.unitOrderTrait.cancelAllTasks();
+        }
+        const flight = new TaskGroup(new MoveTask(game, toTile, false, { allowOutOfBoundsTarget: true }), new CallbackTask((obj: any) => {
             if (!obj.isDestroyed) {
                 game.unspawnObject(obj);
             }
-        })).setCancellable(false));
-        plane.traits.find(UnlandableTrait)?.setEnabled(false);
-        strike.planes.push({
-            obj: plane,
-            dropsLeft: Math.max(1, strike.weaponRules?.burst ?? 1),
-            dropCooldownTicks: 0,
-            startedDropping: false,
-        });
+        })).setCancellable(false);
+        plane.flight = flight;
+        plane.obj.unitOrderTrait.addTask(flight);
     }
-    private dropBombs(designator: any, strike: Strike, game: any): void {
-        const target = strike.target;
+
+    /**
+     * `AirstrikeClass::ReassignTarget` (@0x41DA20): a strike already in flight
+     * given a different target re-points its planes; a half-spent flight - any
+     * plane whose ammo differs from the first plane's - is torn down instead.
+     */
+    private resetTarget(target: any, game: any): void {
+        const first = this.planes[0];
+        if (first && this.planes.some((plane) => plane.ammo !== first.ammo)) {
+            this.clearTarget();
+            return;
+        }
+        this.unmarkTarget(this.target);
+        this.target = target;
+        this.markTarget(target, game);
         const targetTile = target.centerTile ?? target.tile;
-        const weaponRules = strike.weaponRules;
+        const targetCoords = new Vector2(targetTile.rx, targetTile.ry);
+        for (const plane of this.planes) {
+            if (plane.ammo <= 0) {
+                continue;
+            }
+            const planeCoords = new Vector2(plane.obj.tile.rx, plane.obj.tile.ry);
+            const flightPath = this.computeFlightPath(targetCoords, planeCoords, game);
+            if (!flightPath) {
+                continue;
+            }
+            plane.burstsLeft = 0;
+            this.flyTo(plane, flightPath.toTile, game);
+        }
+    }
+
+    /**
+     * `AirstrikeClass::ClearTarget` (@0x41DB40) - the teardown, reached only
+     * from the abort paths (the target vanishing, or a retarget onto a
+     * half-spent flight). It is deliberately NOT the normal end of a run: it
+     * nulls `Target`, and with `Target` null the readiness gate's
+     * `pTarget != Target` clause would wave every designation through and the
+     * recharge would never bite.
+     */
+    private clearTarget(): void {
+        // If one plane is out of ammo they all are: a strike is never left half
+        // armed to be re-aimed later.
+        if (this.planes.some((plane) => plane.ammo <= 0)) {
+            for (const plane of this.planes) {
+                plane.ammo = 0;
+            }
+        }
+        for (const plane of this.planes) {
+            plane.retreating = true;
+            plane.burstsLeft = 0;
+        }
+        this.unmarkTarget(this.target);
+        this.target = undefined;
+    }
+
+    private abortStrike(game: any): void {
+        const sound = game.rules.audioVisual.airstrikeAbortSound;
+        if (sound && this.planes.length) {
+            game.events.dispatch(new TriggerSoundFxEvent(sound, this.planes[0].obj.tile));
+        }
+        this.clearTarget();
+    }
+
+    /**
+     * `AirstrikeClass::RemoveAircraft` (@0x41DC80): runs per plane as it leaves,
+     * and when the team is empty stamps the frame the recharge counts from. The
+     * clock starts when the LAST plane is gone, not when the strike is called.
+     */
+    private removeAircraft(plane: StrikePlane, game: any): void {
+        const index = this.planes.indexOf(plane);
+        if (index === -1) {
+            return;
+        }
+        this.planes.splice(index, 1);
+        if (this.planes.length) {
+            return;
+        }
+        this.onMission = false;
+        this.teamDissolveFrame = game.currentTick;
+    }
+
+    private markTarget(target: any, game: any): void {
+        // Retail marks the target only when it is a building (@0x41D860 gates on
+        // WhatAmI() == BuildingClass).
+        if (!target.isBuilding()) {
+            return;
+        }
+        const colorIndex = game.rules.audioVisual.laserTargetColor;
+        const color = game.rules.colorAdd[colorIndex];
+        if (!color) {
+            throw new Error(`[AirstrikeTrait] [AudioVisual] LaserTargetColor=${colorIndex} has no [ColorAdd] entry`);
+        }
+        const mark: AirstrikeTargetMark = {
+            source: this,
+            color,
+            tintStage: TARGET_MARK_TINT_STAGE,
+            timerTicks: TARGET_MARK_TIMER_TICKS,
+        };
+        target.airstrikeMark = mark;
+    }
+
+    private unmarkTarget(target: any): void {
+        if (target?.airstrikeMark?.source === this) {
+            target.airstrikeMark = undefined;
+        }
+    }
+
+    private dropBombs(designator: any, target: any, game: any): void {
+        const targetTile = target.centerTile ?? target.tile;
+        const weaponRules = this.weaponRules;
         const warheadName = weaponRules?.warhead ?? game.rules.combatDamage.c4Warhead;
         const damage = weaponRules?.damage ?? 120;
         const warhead = new Warhead(game.rules.getWarhead(warheadName));
@@ -156,43 +366,67 @@ export class AirstrikeTrait implements NotifyTick {
             weapon: undefined,
         } as any, false, undefined, undefined);
     }
-    private chooseEntryPoint(targetTile: any, game: any): Vector2 | undefined {
+
+    /**
+     * Retail spawns the team on the OWNING house's map edge
+     * (`HouseClass::SendAirstrikePlanes` @0x65E850 reads `HouseClass::Edge` and
+     * calls `PickCellOnEdge`). This engine models no house edge, so the edge is
+     * derived from the owner's starting waypoint; a player without one falls
+     * back to the edge nearest the target, which is what this used to do
+     * unconditionally. The lane itself stays the target's own row or column.
+     */
+    private chooseEntryPoint(designator: any, targetTile: any, game: any): Vector2 | undefined {
         const mapSize = game.map.tiles.getMapSize();
         const targetCoords = new Vector2(targetTile.rx, targetTile.ry);
+        const anchor = designator.owner?.startLocation ?? { x: targetTile.rx, y: targetTile.ry };
         const candidates = [
-            new Vector2(targetTile.rx, 0),
-            new Vector2(targetTile.rx, mapSize.height - 1),
-            new Vector2(0, targetTile.ry),
-            new Vector2(mapSize.width - 1, targetTile.ry),
-        ].filter((point) => point.clone().sub(targetCoords).length() >= 1);
-        if (!candidates.length)
+            { point: new Vector2(targetTile.rx, 0), distanceToOwner: anchor.y },
+            { point: new Vector2(targetTile.rx, mapSize.height - 1), distanceToOwner: mapSize.height - 1 - anchor.y },
+            { point: new Vector2(0, targetTile.ry), distanceToOwner: anchor.x },
+            { point: new Vector2(mapSize.width - 1, targetTile.ry), distanceToOwner: mapSize.width - 1 - anchor.x },
+        ].filter((candidate) => candidate.point.clone().sub(targetCoords).length() >= 1);
+        if (!candidates.length) {
             return undefined;
-        return candidates.reduce((closest, point) => point.clone().sub(targetCoords).length() <
-            closest.clone().sub(targetCoords).length()
-            ? point
-            : closest);
+        }
+        return candidates.reduce((closest, candidate) => candidate.distanceToOwner < closest.distanceToOwner ? candidate : closest).point;
     }
+
+    /**
+     * The lane a plane flies: in from `entryPoint`, over the target, out the far
+     * side. The exit is the first tile past the target that leaves the map's
+     * hard bounds, so how far the run overshoots comes from the map.
+     */
     private computeFlightPath(targetCoords: Vector2, entryPoint: Vector2, game: any): {
         fromTile: any;
         toTile: any;
     } | undefined {
         const direction = targetCoords.clone().sub(entryPoint);
+        if (!direction.length()) {
+            return undefined;
+        }
+        const mapSize = game.map.tiles.getMapSize();
         const endPoint = entryPoint
             .clone()
-            .add(direction.clone().setLength(direction.length() + OVERSHOOT_TILES))
+            .add(direction.clone().setLength(direction.length() + mapSize.width + mapSize.height))
             .floor();
         const pathTiles = bresenham(entryPoint.x, entryPoint.y, endPoint.x, endPoint.y)
             .map((point: any) => game.map.tiles.getByMapCoords(point.x, point.y) ??
             game.map.tiles.getPlaceholderTile(point.x, point.y));
-        while (pathTiles.length) {
-            const firstTile = pathTiles[0];
-            const worldCoords = Coords.tileToWorld(firstTile.rx + 0.5, firstTile.ry + 0.5);
-            if (game.map.isWithinHardBounds(new Vector2(worldCoords.x, worldCoords.y)))
-                break;
+        while (pathTiles.length && !this.isWithinHardBounds(pathTiles[0], game)) {
             pathTiles.shift();
         }
-        if (!pathTiles.length)
+        if (!pathTiles.length) {
             return undefined;
-        return { fromTile: pathTiles[0], toTile: pathTiles[pathTiles.length - 1] };
+        }
+        let exitIndex = pathTiles.findIndex((tile: any, index: number) => index > 0 && !this.isWithinHardBounds(tile, game));
+        if (exitIndex === -1) {
+            exitIndex = pathTiles.length - 1;
+        }
+        return { fromTile: pathTiles[0], toTile: pathTiles[exitIndex] };
+    }
+
+    private isWithinHardBounds(tile: any, game: any): boolean {
+        const worldCoords = Coords.tileToWorld(tile.rx + 0.5, tile.ry + 0.5);
+        return game.map.isWithinHardBounds(new Vector2(worldCoords.x, worldCoords.y));
     }
 }

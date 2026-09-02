@@ -2,6 +2,7 @@ import { GameObject } from '@/game/gameobject/GameObject';
 import { TechnoRules } from '@/game/rules/TechnoRules';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
+import { AirstrikeTargetMark } from '@/game/gameobject/trait/AirstrikeTargetMark';
 export class Techno extends GameObject {
     explodes: boolean;
     radarInvisible: boolean;
@@ -11,6 +12,8 @@ export class Techno extends GameObject {
     guardMode: boolean;
     purchaseValue: number;
     guardArea?: any;
+    /** Set while a laser designator's airstrike has this building painted. */
+    airstrikeMark?: AirstrikeTargetMark;
     [key: string]: any;
     get primaryWeapon() {
         return this.armedTrait?.primaryWeapon;

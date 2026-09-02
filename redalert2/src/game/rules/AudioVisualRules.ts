@@ -7,6 +7,14 @@ export class AudioVisualRules {
     private chronoBeamColor: number[] = [];
     // Retail YR [AudioVisual] MagnaBeamColor=255,200,255 - the Magnetron's beam colour.
     public magnaBeamColor: number[] = [];
+    // Retail YR [AudioVisual] LaserTargetColor=4 - the [ColorAdd] index a laser
+    // designator's airstrike target is tinted with (AirstrikeClass::SpawnAircraft
+    // @0x41D860 reads RulesClass' ColorAdd table at that index).
+    public laserTargetColor: number = 0;
+    // [AudioVisual] AirstrikeAttackVoice / AirstrikeAbortSound - played on launch
+    // (@0x41D860) and when the strike's target vanishes (@0x41D540).
+    public airstrikeAttackVoice: string = '';
+    public airstrikeAbortSound: string = '';
     private chronoBlast: string = '';
     private chronoBlastDest: string = '';
     private chronoPlacement: string = '';
@@ -59,6 +67,9 @@ export class AudioVisualRules {
         this.bridgeExplosions = arr("BridgeExplosions", ["TWLT026", "TWLT036", "TWLT050", "TWLT070"]);
         this.chronoBeamColor = ini.getNumberArray("ChronoBeamColor");
         this.magnaBeamColor = ini.getNumberArray("MagnaBeamColor");
+        this.laserTargetColor = ini.getNumber("LaserTargetColor");
+        this.airstrikeAttackVoice = str("AirstrikeAttackVoice");
+        this.airstrikeAbortSound = str("AirstrikeAbortSound");
         this.chronoBlast = str("ChronoBlast", "CHRONOFD");
         this.chronoBlastDest = str("ChronoBlastDest", "CHRONOTG");
         this.chronoPlacement = str("ChronoPlacement", "CHRONOAR");

@@ -271,6 +271,8 @@ export class TechnoRules extends ObjectRules {
     declare eliteAirstrikeTeam: number;
     declare airstrikeTeamType: string;
     declare eliteAirstrikeTeamType: string;
+    declare airstrikeRechargeTime: number;
+    declare eliteAirstrikeRechargeTime: number;
     declare spawnsNumber: number;
     declare spawnRegenRate: number;
     declare spawnReloadRate: number;
@@ -662,10 +664,17 @@ export class TechnoRules extends ObjectRules {
         this.storage = this.ini.getNumber("Storage");
         this.spawned = this.ini.getBool("Spawned");
         this.spawns = this.ini.getString("Spawns");
-        this.airstrikeTeam = this.ini.getNumber("AirstrikeTeam", 2);
+        // Retail ObjectTypeClass::LoadExtras (gamemd.exe.asm:1356813-1356878)
+        // reads each key with the current field as its default, and the
+        // TechnoTypeClass ctor (gamemd.exe.asm:1352567-1352571) zeroes
+        // +0x61C..+0x630 - so every Elite* key falls back to its non-elite twin
+        // and an undeclared base key is 0, not 2.
+        this.airstrikeTeam = this.ini.getNumber("AirstrikeTeam");
         this.eliteAirstrikeTeam = this.ini.getNumber("EliteAirstrikeTeam", this.airstrikeTeam);
         this.airstrikeTeamType = this.ini.getString("AirstrikeTeamType");
         this.eliteAirstrikeTeamType = this.ini.getString("EliteAirstrikeTeamType") || this.airstrikeTeamType;
+        this.airstrikeRechargeTime = this.ini.getNumber("AirstrikeRechargeTime");
+        this.eliteAirstrikeRechargeTime = this.ini.getNumber("EliteAirstrikeRechargeTime", this.airstrikeRechargeTime);
         this.spawnsNumber = this.ini.getNumber("SpawnsNumber");
         this.spawnRegenRate = this.ini.getNumber("SpawnRegenRate");
         this.spawnReloadRate = this.ini.getNumber("SpawnReloadRate");

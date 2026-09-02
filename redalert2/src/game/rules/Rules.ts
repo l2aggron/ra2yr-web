@@ -4,6 +4,7 @@ import { CountryRules } from "@/game/rules/CountryRules";
 import { SideType } from "@/game/SideType";
 import { WeaponRules } from "@/game/rules/WeaponRules";
 import { AudioVisualRules } from "@/game/rules/AudioVisualRules";
+import { parseColorAdd } from "@/game/rules/ColorAdd";
 import { GeneralRules } from "@/game/rules/GeneralRules";
 import { MpDialogSettings } from "@/game/rules/MpDialogSettings";
 import { LandType } from "@/game/type/LandType";
@@ -79,6 +80,10 @@ export class Rules {
     readonly warheadRules = new Map<string, WarheadRules>();
     public powerups = new PowerupsRules();
     public colors = new Map<string, Color>();
+    // [ColorAdd]: the additive tint table, indexed by declaration order (the
+    // "color#" column in rulesmd.ini). RulesClass holds it as a flat RGB triple
+    // array; [AudioVisual] LaserTargetColor indexes into it.
+    public colorAdd: number[][] = [];
     public general = new GeneralRules();
     public ai = new AiRules();
     public crateRules = new CrateRules();
@@ -294,6 +299,7 @@ export class Rules {
         this.readObjectTypes("OverlayTypes", this.overlayTypes);
         this.overlayTypes.forEach((name, id) => this.overlayIdsByType.set(name, id));
         this.readColors();
+        this.readColorAdd();
         this.readObjectTypes("Countries", this.countryTypes);
         this.readObjectTypes("Warheads", this.warheadTypes);
         this.readObjectTypes("Tiberiums", this.tiberiumTypes);
@@ -413,6 +419,13 @@ export class Rules {
             const color = Color.fromHsv(parseInt(h, 10), parseInt(s, 10), parseInt(v, 10));
             this.colors.set(name, color);
         });
+    }
+    private readColorAdd(): void {
+        const section = this.ini.getSection("ColorAdd");
+        if (!section) {
+            throw new Error("Missing [ColorAdd] section");
+        }
+        this.colorAdd = parseColorAdd(section);
     }
     private readObjects(objectType: ObjectType, typeMap: Map<number, string>, rulesMap: Map<string, ObjectRules>): void {
         typeMap.forEach((typeName, id) => {
