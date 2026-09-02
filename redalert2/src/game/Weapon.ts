@@ -328,6 +328,14 @@ export class Weapon {
     getCooldownTicks(): number {
         return this.cooldownTicks;
     }
+    /**
+     * Retail holds the rate-of-fire timer on the techno, not on the weapon, so a
+     * garrison swapping to the next occupant's OccupyWeapon carries the one
+     * shared cooldown across instead of resetting it.
+     */
+    setCooldownTicks(ticks: number): void {
+        this.cooldownTicks = ticks;
+    }
     expireCooldown(): void {
         this.cooldownTicks = 0;
     }

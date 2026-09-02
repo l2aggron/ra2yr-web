@@ -1,4 +1,6 @@
 import { NotifyDestroy } from './interface/NotifyDestroy';
+import { NotifyTick } from './interface/NotifyTick';
+import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
 import { NotifyDamage } from './interface/NotifyDamage';
 import { fnv32a } from '@/util/math';
@@ -99,6 +101,24 @@ export class GarrisonTrait {
             : undefined;
     }
     /**
+     * Retail BuildingClass::GetWeapon @0x4526F0, the occupy branch: the shot is
+     * resolved from Occupants[FiringOccupantIndex] — that man's OccupyWeapon,
+     * his EliteOccupyWeapon when HE is elite (IsElite @0x750010 is called on the
+     * occupant, never on the building), and his own Primary (index 0) when he
+     * declares no OccupyWeapon at all. The idx argument is ignored there, so a
+     * garrisoned building carries exactly one weapon.
+     */
+    getOccupantWeaponName(): string | undefined {
+        const occupant: any = this.getFiringOccupant();
+        if (!occupant) {
+            return undefined;
+        }
+        const eliteWeapon = occupant.veteranLevel === VeteranLevel.Elite
+            ? occupant.rules.eliteOccupyWeapon
+            : undefined;
+        return eliteWeapon || occupant.rules.occupyWeapon || occupant.rules.primary;
+    }
+    /**
      * Urban combat: an occupied building fires the occupants' OccupyWeapon
      * (retail behavior — garrisonable civilian structures carry no weapons of
      * their own). CanOccupyFire decides whether it is armed at all: retail's
@@ -108,23 +128,7 @@ export class GarrisonTrait {
      */
     updateOccupantWeapons(game: any): void {
         const building: any = this.building;
-        const occupier = this.canOccupyFire()
-            ? this.units.find((unit: any) => unit.rules.occupyWeapon)
-            : undefined;
-        const weaponName = occupier?.rules.occupyWeapon;
-        if (weaponName) {
-            if (!building.armedTrait) {
-                building.armedTrait = new ArmedTrait(building, game.rules);
-                building.addTrait(building.armedTrait);
-            }
-            if (!building.attackTrait) {
-                building.attackTrait = new AttackTrait(game.map.tiles, game.map.tileOccupation);
-                building.addTrait(building.attackTrait);
-            }
-            if (building.armedTrait.primaryWeapon?.rules.name !== weaponName) {
-                building.armedTrait.primaryWeapon = Weapon.factory(weaponName, WeaponType.Primary, building, game.rules);
-                building.armedTrait.secondaryWeapon = undefined;
-            }
+        if (this.installOccupantWeapon(game)) {
             building.attackTrait.setDisabled(false);
         }
         else if (building.armedTrait && !building.rules.primary) {
@@ -132,6 +136,49 @@ export class GarrisonTrait {
             building.armedTrait.secondaryWeapon = undefined;
             building.attackTrait?.setDisabled(true);
             building.unitOrderTrait?.getTasks?.().forEach((task: any) => task.cancel?.());
+        }
+    }
+    /**
+     * Installs the firing occupant's weapon, building the armed and attack
+     * traits on first use. Answers false WHILE the building is not
+     * occupy-firing, which is the caller's cue to disarm it.
+     */
+    private installOccupantWeapon(game: any): boolean {
+        const building: any = this.building;
+        const weaponName = this.canOccupyFire() ? this.getOccupantWeaponName() : undefined;
+        if (!weaponName) {
+            return false;
+        }
+        if (!building.armedTrait) {
+            building.armedTrait = new ArmedTrait(building, game.rules);
+            building.addTrait(building.armedTrait);
+        }
+        if (!building.attackTrait) {
+            building.attackTrait = new AttackTrait(game.map.tiles, game.map.tileOccupation);
+            building.addTrait(building.attackTrait);
+        }
+        const installed = building.armedTrait.primaryWeapon;
+        if (installed?.rules.name !== weaponName) {
+            const weapon = Weapon.factory(weaponName, WeaponType.Primary, building, game.rules);
+            // Retail keeps the rate-of-fire timer on the techno (ROFTimer), not
+            // on the weapon, so handing the trigger to the next occupant must
+            // not reset the garrison's one shared cooldown.
+            weapon.setCooldownTicks(installed?.getCooldownTicks() ?? 0);
+            building.armedTrait.primaryWeapon = weapon;
+            building.armedTrait.secondaryWeapon = undefined;
+        }
+        return true;
+    }
+    /**
+     * Weapon.fire advances FiringOccupantIndex as the shot leaves, so the next
+     * man's gun has to be in place before the shared cooldown runs out. Retail
+     * re-resolves GetWeapon per shot; here the swap is a new Weapon instance, and
+     * AttackTask picks it up through ArmedTrait.isEquippedWithWeapon.
+     */
+    [NotifyTick.onTick](building: any, context: GameContext): void {
+        if (this.canOccupyFire() &&
+            building.armedTrait?.primaryWeapon?.rules.name !== this.getOccupantWeaponName()) {
+            this.installOccupantWeapon(context);
         }
     }
     [NotifyDamage.onDamage](building: Building, context: GameContext): void {
