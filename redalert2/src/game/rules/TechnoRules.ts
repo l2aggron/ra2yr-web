@@ -131,6 +131,9 @@ export class TechnoRules extends ObjectRules {
     declare ifvMode: number;
     declare turretIndexesByIfvMode: Map<number, number>;
     declare turret: boolean;
+    // Retail YR TurretSpins=yes (TechnoTypeClass+0xD21): the turret never aims,
+    // it rotates forever. [DISK] is one big turret driven by this flag.
+    declare turretSpins: boolean;
     declare turretCount: number;
     declare turretAnim: string;
     declare turretAnimIsVoxel: boolean;
@@ -437,6 +440,7 @@ export class TechnoRules extends ObjectRules {
         this.ifvMode = this.ini.getNumber("IFVMode");
         this.turretIndexesByIfvMode = this.parseTurretIndexes();
         this.turret = this.ini.getBool("Turret");
+        this.turretSpins = this.ini.getBool("TurretSpins");
         this.turretCount = this.ini.getNumber("TurretCount", this.turret ? 1 : 0);
         this.turretAnim = this.ini.getString("TurretAnim");
         this.turretAnimIsVoxel = this.ini.getBool("TurretAnimIsVoxel");

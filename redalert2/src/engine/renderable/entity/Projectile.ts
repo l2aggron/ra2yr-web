@@ -3,6 +3,7 @@ import { ShpRenderable } from "@/engine/renderable/ShpRenderable";
 import { Projectile as GameProjectile, ProjectileState } from "@/game/gameobject/Projectile";
 import { Coords } from "@/game/Coords";
 import { LaserFx } from "@/engine/renderable/fx/LaserFx";
+import { laserBeamColor } from '@/engine/renderable/fx/laserBeamColor';
 import { WeaponType } from "@/game/WeaponType";
 import { TeslaFx } from "@/engine/renderable/fx/TeslaFx";
 import { GameSpeed } from "@/game/GameSpeed";
@@ -320,7 +321,8 @@ export class Projectile {
                 });
             }
         }
-        if (weaponRules.isLaser) {
+        const beamColor = laserBeamColor(weaponRules, this.gameObject.fromPlayer.color.asHex());
+        if (beamColor !== undefined) {
             const startPos = this.gameObject.position.worldPosition.clone();
             const offsetVector = new THREE.Vector3();
             if (fireOffset.length) {
@@ -336,9 +338,7 @@ export class Projectile {
                 endPos.add(offsetVector);
             }
             startPos.add(offsetVector);
-            const color = new THREE.Color(weaponRules.isHouseColor
-                ? this.gameObject.fromPlayer.color.asHex()
-                : 0xff0000);
+            const color = new THREE.Color(beamColor);
             const duration = weaponRules.laserDuration /
                 GameSpeed.BASE_TICKS_PER_SECOND /
                 this.gameSpeed.value;

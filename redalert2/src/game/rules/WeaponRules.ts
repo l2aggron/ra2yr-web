@@ -13,6 +13,16 @@ export class WeaponRules {
     public isElectricBolt!: boolean;
     public isHouseColor!: boolean;
     public isLaser!: boolean;
+    // Retail YR DiskLaser=yes (WeaponTypeClass+0x1A9): the Floating Disc's beam.
+    // A separate draw path from IsLaser — TechnoClass::FireWeapon builds a
+    // DiskLaserClass (0x4A71D0) instead of a LaserDrawClass. [DiskLaser] itself
+    // carries DiskLaser=yes with IsLaser commented out, so a renderer that only
+    // watches IsLaser draws nothing for the disc.
+    public diskLaser!: boolean;
+    // Retail LaserInnerColor / LaserOuterColor (WeaponTypeClass+0x50/+0x54).
+    // Empty when the weapon declares neither.
+    public laserInnerColor!: number[];
+    public laserOuterColor!: number[];
     public isRadBeam!: boolean;
     // Retail YR IsMagBeam=yes: the Magnetron's beam art. [MagneticBeam] and
     // [MagneShake] carry it; the beam is drawn in [AudioVisual] MagnaBeamColor.
@@ -65,6 +75,9 @@ export class WeaponRules {
         this.isElectricBolt = this.rules.getBool("IsElectricBolt");
         this.isHouseColor = this.rules.getBool("IsHouseColor");
         this.isLaser = this.rules.getBool("IsLaser");
+        this.diskLaser = this.rules.getBool("DiskLaser");
+        this.laserInnerColor = this.rules.getNumberArray("LaserInnerColor");
+        this.laserOuterColor = this.rules.getNumberArray("LaserOuterColor");
         this.isRadBeam = this.rules.getBool("IsRadBeam");
         this.isMagBeam = this.rules.getBool("IsMagBeam");
         this.isSonic = this.rules.getBool("IsSonic");
