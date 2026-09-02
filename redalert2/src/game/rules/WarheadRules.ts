@@ -30,6 +30,7 @@ export class WarheadRules {
     // [ORCAAP] and [DiskWH].
     public penetratesBunker!: boolean;
     public percentAtMax!: number;
+    public poison!: boolean;
     public proneDamage!: number;
     public psychicDamage!: boolean;
     public radiation!: boolean;
@@ -72,6 +73,7 @@ export class WarheadRules {
         this.parasite = this.rules.getBool("Parasite");
         this.penetratesBunker = this.rules.getBool("PenetratesBunker");
         this.percentAtMax = this.rules.getNumber("PercentAtMax", 1);
+        this.poison = this.rules.getBool("Poison");
         this.proneDamage = this.rules.getFixed("ProneDamage", 1);
         this.psychicDamage = this.rules.getBool("PsychicDamage");
         this.radiation = this.rules.getBool("Radiation");

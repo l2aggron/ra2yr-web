@@ -80,6 +80,8 @@ interface GameObjectRules {
     immune: boolean;
     immuneToRadiation: boolean;
     immuneToPsionics: boolean;
+    immuneToPsionicWeapons: boolean;
+    immuneToPoison: boolean;
     invisibleInGame: boolean;
     fraidycat: boolean;
     insignificant: boolean;
@@ -89,7 +91,9 @@ interface GameObjectRules {
 interface WarheadRules {
     temporal: boolean;
     radiation: boolean;
+    psychedelic: boolean;
     psychicDamage: boolean;
+    poison: boolean;
     proneDamage: number;
     verses: Map<ArmorType, number>;
     wallAbsoluteDestroyer: boolean;
@@ -263,7 +267,26 @@ export class Warhead {
         if (this.rules.radiation && (!obj.isUnit() || obj.rules.immuneToRadiation)) {
             return false;
         }
-        if (this.rules.psychicDamage && !obj.isInfantry()) {
+        // ImmuneToPsionics (TechnoTypeClass+0xD35) refuses a Psychedelic warhead
+        // twice in retail: TechnoClass::GetFireError 0x6FC0B0 @0x6FC410 will not
+        // fire one at such a target, and the Psychedelic branch of
+        // TechnoClass::ReceiveDamage 0x701900 @0x701D0B returns before the
+        // berserk if one lands anyway.
+        if (this.rules.psychedelic && obj.isTechno() && obj.rules.immuneToPsionics) {
+            return false;
+        }
+        // ImmuneToPsionicWeapons (+0xD36) is the OTHER psionic immunity, and its
+        // one and only read site is ReceiveDamage 0x701900 @0x701C31:
+        // `if (warhead->PsychicDamage && type->ImmuneToPsionicWeapons) *pDamage = 0`.
+        // [BORIS] declares ImmuneToPsionics=yes with ImmuneToPsionicWeapons=no,
+        // so he cannot be controlled and the psi-wave still hurts him.
+        if (this.rules.psychicDamage && (!obj.isInfantry() || obj.rules.immuneToPsionicWeapons)) {
+            return false;
+        }
+        // Same per-damage-type shape: [VirusGas] Poison=yes vs [VIRUS]
+        // ImmuneToPoison=yes. Both halves are live retail code with no stock
+        // weapon firing the warhead behind them.
+        if (this.rules.poison && obj.isTechno() && obj.rules.immuneToPoison) {
             return false;
         }
         if (obj.isOverlay() && BridgeOverlayTypes.isLowBridgeHead(obj.overlayId!)) {

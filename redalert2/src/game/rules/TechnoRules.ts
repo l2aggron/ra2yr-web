@@ -184,6 +184,8 @@ export class TechnoRules extends ObjectRules {
     declare immune: boolean;
     declare immuneToRadiation: boolean;
     declare immuneToPsionics: boolean;
+    declare immuneToPsionicWeapons: boolean;
+    declare immuneToPoison: boolean;
     declare typeImmune: boolean;
     declare warpable: boolean;
     declare isTilter: boolean;
@@ -526,7 +528,21 @@ export class TechnoRules extends ObjectRules {
         this.strength = Math.floor(this.ini.getNumber("Strength"));
         this.immune = this.ini.getBool("Immune");
         this.immuneToRadiation = this.ini.getBool("ImmuneToRadiation");
-        this.immuneToPsionics = this.ini.getBool("ImmuneToPsionics");
+        // Two adjacent bytes, two unrelated immunities, both defaulted per type
+        // class by BuildingTypeClass::ConstructFull 0x45E4AC
+        // (`mov byte ptr [esi+0D35h], 1` / `[esi+0D36h], 1`): yes for buildings,
+        // no for infantry, vehicles and aircraft. ImmuneToPsionics (+0xD35)
+        // blocks mind control, a Psychedelic warhead and the Psychic Dominator;
+        // ImmuneToPsionicWeapons (+0xD36) has exactly one read site and blocks
+        // the damage of a PsychicDamage warhead. [BORIS] carries
+        // ImmuneToPsionics=yes with ImmuneToPsionicWeapons=no - uncontrollable,
+        // but the psi-wave still hurts him - which is why they cannot be one key.
+        const psionicDefault = this.type === ObjectType.Building;
+        this.immuneToPsionics = this.ini.getBool("ImmuneToPsionics", psionicDefault);
+        this.immuneToPsionicWeapons = this.ini.getBool("ImmuneToPsionicWeapons", psionicDefault);
+        // The same per-damage-type shape as its neighbours ImmuneToRadiation
+        // (+0xD37) and ImmuneToPsionicWeapons: a Poison=yes warhead deals 0.
+        this.immuneToPoison = this.ini.getBool("ImmuneToPoison");
         this.typeImmune = this.ini.getBool("TypeImmune");
         this.warpable = this.ini.getBool("Warpable", true);
         this.isTilter = this.ini.getBool("IsTilter", true);
