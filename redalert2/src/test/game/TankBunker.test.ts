@@ -16,9 +16,11 @@ import * as THREE from 'three';
 import { AnimationType } from '@/engine/renderable/entity/building/AnimationType';
 import {
     BunkerAnimPhase,
+    bunkerPhaseTransition,
     bunkerSpecialVisibility,
     nextBunkerPhase,
 } from '@/engine/renderable/entity/building/bunkerAnimState';
+import { animDepthOffset } from '@/engine/renderable/entity/building/BuildingAnimArtProps';
 
 // Task yr-tank-bunker-visuals: the dug-in tank stays drawn and the bunker opens.
 
@@ -301,5 +303,71 @@ describe('AC-1: the occupant is drawn but not pickable', () => {
 
         expect(helper.collectIntersectTargetsLegacy(root).map((o: any) => o.name)).toEqual(['on-map']);
         expect(helper.collectIntersectTargetsOptimized(root).map((o: any) => o.name)).toEqual(['on-map']);
+    });
+});
+
+// Round 2 (user: "и при выходе нет анимации", "у бункера юрия теперь дефолтное
+// положение - он поднят", "Танка при этом всё ещё не видно").
+
+describe('AC-2: the resting bunker is closed', () => {
+    test('the first pass applies the closed visibility even though the phase is already Closed', () => {
+        // A ShpRenderable is born visible and setAnimation deliberately leaves a
+        // bunker's SPECIAL slots alone, so the phase machine owns the initial
+        // hide. Comparing phases alone reports "no change" on the first pass and
+        // the bunker rests wide open.
+        const first = bunkerPhaseTransition(undefined, false, false);
+        expect(first.phase).toBe(BunkerAnimPhase.Closed);
+        expect(first.changed).toBe(true);
+        expect(bunkerSpecialVisibility(first.phase)).toEqual([false, false, false, false]);
+    });
+
+    test('a settled phase reports no change, so a held animation is never restarted', () => {
+        expect(bunkerPhaseTransition(BunkerAnimPhase.Closed, false, false).changed).toBe(false);
+        expect(bunkerPhaseTransition(BunkerAnimPhase.Open, true, false).changed).toBe(false);
+        expect(bunkerPhaseTransition(BunkerAnimPhase.Closing, false, false).changed).toBe(false);
+    });
+
+    test('release transitions to Closing even though the closing pair is already STOPPED', () => {
+        // Every anim object is auto-started once by Building.update's
+        // NOT_STARTED branch, so NATBNK_A2 has run to STOPPED long before the
+        // first release; the transition must not read that as "close finished".
+        const change = bunkerPhaseTransition(BunkerAnimPhase.Open, false, true);
+        expect(change.phase).toBe(BunkerAnimPhase.Closing);
+        expect(change.changed).toBe(true);
+    });
+});
+
+describe('AC-3: the per-prop depth is measured from the occupant plane', () => {
+    // A 2x2 foundation: the building's sprite anchor sits half a foundation
+    // nearer the camera than the tile the occupant is drawn on.
+    const foundationCenter = { x: 256, y: 256 };
+
+    test('the front half draws in front of the occupant and the back half behind it', () => {
+        const front = animDepthOffset({ zAdjust: 10, ySort: 750 }, foundationCenter);
+        const back = animDepthOffset({ zAdjust: -10, ySort: 0 }, foundationCenter);
+        expect(front).toBeGreaterThan(0);
+        expect(back).toBeLessThan(0);
+        // ...and the front half is in front of the back half.
+        expect(front).toBeGreaterThan(back);
+    });
+
+    test('the closing halves keep the same front/back order', () => {
+        const front = animDepthOffset({ zAdjust: -500, ySort: 750 }, foundationCenter);
+        const back = animDepthOffset({ zAdjust: 0, ySort: 0 }, foundationCenter);
+        expect(front).toBeGreaterThan(back);
+    });
+
+    test('a prop with no depth keys of its own still lands behind the occupant', () => {
+        // The defect that made the dug-in tank invisible: measured from the
+        // sprite anchor, "no keys" means the occupant plane, and every slot drew
+        // over the tank. The anchor is nearer the camera, so zero keys must
+        // resolve to a negative (further) offset.
+        expect(animDepthOffset({}, foundationCenter)).toBeLessThan(0);
+    });
+
+    test('without a foundation the keys are applied as written', () => {
+        expect(animDepthOffset({ zAdjust: 0, ySort: 0 }, undefined)).toBe(0);
+        expect(animDepthOffset({}, undefined)).toBe(0);
+        expect(animDepthOffset({ zAdjust: 10, ySort: 750 }, undefined)).toBeGreaterThan(0);
     });
 });

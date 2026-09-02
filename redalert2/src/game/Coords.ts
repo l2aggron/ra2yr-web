@@ -8,7 +8,8 @@ export class Coords {
     static readonly ISO_CAMERA_ALPHA = Math.PI / 6;
     static readonly ISO_CAMERA_BETA = Math.PI / 4;
     static readonly COS_ISO_CAMERA_BETA = GameMath.cos(Coords.ISO_CAMERA_BETA);
-    static readonly zScale = Coords.COS_ISO_CAMERA_BETA / GameMath.cos(Coords.ISO_CAMERA_ALPHA);
+    static readonly COS_ISO_CAMERA_ALPHA = GameMath.cos(Coords.ISO_CAMERA_ALPHA);
+    static readonly zScale = Coords.COS_ISO_CAMERA_BETA / Coords.COS_ISO_CAMERA_ALPHA;
     static tileToWorld(x: number, y: number): {
         x: number;
         y: number;

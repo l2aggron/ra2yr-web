@@ -2,6 +2,7 @@ import { AnimationType } from "./AnimationType";
 import { IniSection } from "@/data/IniSection";
 import { BuildingAnimData } from "./BuildingAnimData";
 import { ObjectType } from "@/engine/type/ObjectType";
+import { Coords } from "@/game/Coords";
 const ANIM_PROP_NAMES = new Map<AnimationType, string[]>([
     [AnimationType.IDLE, ["IdleAnim"]],
     [AnimationType.PRODUCTION, ["ProductionAnim"]],
@@ -34,6 +35,31 @@ const ANIM_PROP_NAMES = new Map<AnimationType, string[]>([
     [AnimationType.BUILDUP, ["Buildup"]],
     [AnimationType.UNBUILD, ["Buildup"]]
 ]);
+/**
+ * How far towards the camera one building anim slot is drawn, in world units,
+ * from `<Prop>ZAdjust` / `<Prop>YSort` (retail sort-Y leptons, positive =
+ * nearer the viewer).
+ *
+ * Retail writes those keys against the building's OCCUPANT — [NATBNK] labels
+ * `SpecialAnim` "Anim in front of tank" and `SpecialAnimTwo` "anim behind" —
+ * but this renderer anchors a building's anim sprites on the building's own
+ * sprite anchor, the near vertex of the foundation diamond, which is half a
+ * foundation NEARER the camera than the tile an occupant is drawn on. Measured
+ * live on a 2x2 [NATBNK]: sprite anchor at view depth 113384, occupant at
+ * 113698. So the reference plane is moved onto the occupant first; without that
+ * even a slot with no keys at all draws over the occupant, which is what made
+ * the dug-in tank invisible.
+ */
+export function animDepthOffset(animData: any, foundationCenterOffset?: {
+    x: number;
+    y: number;
+}): number {
+    const occupantPlane = foundationCenterOffset
+        ? -(foundationCenterOffset.x + foundationCenterOffset.y)
+        : 0;
+    return (occupantPlane + (animData.ySort ?? 0) + (animData.zAdjust ?? 0)) *
+        Coords.COS_ISO_CAMERA_ALPHA;
+}
 export class BuildingAnimArtProps {
     private animsByType: Map<AnimationType, BuildingAnimData[]>;
     constructor() {

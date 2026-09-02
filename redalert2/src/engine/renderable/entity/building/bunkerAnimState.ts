@@ -49,3 +49,21 @@ export function bunkerSpecialVisibility(phase: BunkerAnimPhase): boolean[] {
     }
     return visibility;
 }
+
+export interface BunkerPhaseChange {
+    phase: BunkerAnimPhase;
+    /** Whether the caller must (re)apply the phase's visibility and restart it. */
+    changed: boolean;
+}
+
+/**
+ * The phase a bunker moves to, and whether that is a change the renderer has to
+ * act on. `previous` is undefined until the first pass: a ShpRenderable is born
+ * visible and `Building.setAnimation` deliberately leaves a bunker's SPECIAL
+ * slots alone, so the closed state has to be applied once even though the phase
+ * it resolves to is already `Closed` — otherwise an empty bunker rests open.
+ */
+export function bunkerPhaseTransition(previous: BunkerAnimPhase | undefined, occupied: boolean, closeFinished: boolean): BunkerPhaseChange {
+    const phase = nextBunkerPhase(previous ?? BunkerAnimPhase.Closed, occupied, closeFinished);
+    return { phase, changed: phase !== previous };
+}

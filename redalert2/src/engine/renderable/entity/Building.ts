@@ -15,7 +15,8 @@ import { MissingImageError } from "@/engine/ImageFinder";
 import * as DebugUtils from "@/engine/gfx/DebugUtils";
 import * as MapSpriteTranslation from "@/engine/renderable/MapSpriteTranslation";
 import * as BuildingAnimArtProps from "@/engine/renderable/entity/building/BuildingAnimArtProps";
-import { BunkerAnimPhase, BUNKER_CLOSE_INDICES, bunkerSpecialVisibility, nextBunkerPhase } from "@/engine/renderable/entity/building/bunkerAnimState";
+import { BunkerAnimPhase, BUNKER_CLOSE_INDICES, bunkerPhaseTransition, bunkerSpecialVisibility } from "@/engine/renderable/entity/building/bunkerAnimState";
+import { animDepthOffset } from "@/engine/renderable/entity/building/BuildingAnimArtProps";
 import * as typeGuard from "@/util/typeGuard";
 import * as HighlightAnimRunner from "@/engine/renderable/entity/HighlightAnimRunner";
 import * as TechnoRules from "@/game/rules/TechnoRules";
@@ -190,7 +191,7 @@ export class Building {
     lastTurretRotating: any;
     lastPowered: any;
     lastOccupiedState: any;
-    bunkerAnimPhase = BunkerAnimPhase.Closed;
+    bunkerAnimPhase?: BunkerAnimPhase;
     lastHealth: any;
     lastWallType: any;
     lastOverpowered: any;
@@ -1101,14 +1102,9 @@ export class Building {
                             ((this.rangeCircle = this.createRangeCircle(t)),
                                 this.rangeCircleWrapper.add(this.rangeCircle))));
     }
-    /**
-     * Per-prop <Prop>ZAdjust / <Prop>YSort. Both are retail sort offsets in
-     * leptons, positive meaning towards the camera: [NATBNK] draws its front
-     * half at YSort 750 and its back half at ZAdjust -10, so a unit standing on
-     * the footprint centre ends up between them.
-     */
+    /** Per-prop <Prop>ZAdjust / <Prop>YSort; see animDepthOffset for the units. */
     applyAnimDepth(renderable, animData) {
-        const depth = (animData.ySort ?? 0) + (animData.zAdjust ?? 0);
+        const depth = animDepthOffset(animData, this.gameObject.getFoundationCenterOffset?.());
         if (!depth) {
             return;
         }
@@ -1129,8 +1125,8 @@ export class Building {
         const closeObj = specials[BUNKER_CLOSE_INDICES[0]];
         const closeFinished = !!closeObj &&
             this.animations.get(closeObj).getState() === f.AnimationState.STOPPED;
-        const phase = nextBunkerPhase(this.bunkerAnimPhase, !!this.gameObject.tankBunkerTrait?.isOccupied(), closeFinished);
-        if (phase === this.bunkerAnimPhase) {
+        const { phase, changed } = bunkerPhaseTransition(this.bunkerAnimPhase, !!this.gameObject.tankBunkerTrait?.isOccupied(), closeFinished);
+        if (!changed) {
             return;
         }
         this.bunkerAnimPhase = phase;
