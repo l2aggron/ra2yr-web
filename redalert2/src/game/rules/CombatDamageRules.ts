@@ -3,9 +3,13 @@ export class CombatDamageRules {
     private bridgeStrength: number = 0;
     private c4Delay: number = 0;
     private c4Warhead: string = '';
+    // Retail Rules+0xFC0 / +0xFC4, read from [CombatDamage] beside the V3 and
+    // DMisl pairs: the warheads a cruise missile detonates with.
+    public cMislEliteWarhead: string = '';
+    public cMislWarhead: string = '';
     private deathWeapon: string = '';
-    private dMislEliteWarhead: string = '';
-    private dMislWarhead: string = '';
+    public dMislEliteWarhead: string = '';
+    public dMislWarhead: string = '';
     private flameDamage: string = '';
     private ironCurtainDuration: number = 0;
     private ivanDamage: number = 0;
@@ -30,13 +34,15 @@ export class CombatDamageRules {
     public controlledAnimationType: string = '';
     public permaControlledAnimationType: string = '';
     private splashList: string[] = [];
-    private v3EliteWarhead: string = '';
-    private v3Warhead: string = '';
+    public v3EliteWarhead: string = '';
+    public v3Warhead: string = '';
     readIni(ini: any): CombatDamageRules {
         this.ballisticScatter = ini.getNumber("BallisticScatter");
         this.bridgeStrength = ini.getNumber("BridgeStrength");
         this.c4Delay = ini.getNumber("C4Delay");
         this.c4Warhead = ini.getString("C4Warhead");
+        this.cMislEliteWarhead = ini.getString("CMislEliteWarhead");
+        this.cMislWarhead = ini.getString("CMislWarhead");
         this.deathWeapon = ini.getString("DeathWeapon");
         this.dMislEliteWarhead = ini.getString("DMislEliteWarhead");
         this.dMislWarhead = ini.getString("DMislWarhead");

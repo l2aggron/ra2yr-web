@@ -6,8 +6,7 @@ import { PrismRules } from './general/PrismRules';
 import { ThreatRules } from './general/ThreatRules';
 import { ParadropRules } from './general/ParadropRules';
 import { LightningStormRules } from './general/LightningStormRules';
-import { V3RocketRules } from './general/V3RocketRules';
-import { DMislRules } from './general/DMislRules';
+import { MissileRules } from './general/MissileRules';
 import { HoverRules } from './general/HoverRules';
 import { clamp } from '@/util/math';
 export enum PrereqCategory {
@@ -26,9 +25,6 @@ interface IniReader {
     getFixed(key: string, defaultValue?: number): number;
     getBool(key: string, defaultValue?: boolean): boolean;
     has(key: string): boolean;
-}
-interface MissileRules {
-    type: string;
 }
 const prereqCategoryMap = new Map<PrereqCategory, string>([
     [PrereqCategory.Power, 'PrerequisitePower'],
@@ -105,7 +101,8 @@ export class GeneralRules {
     public shipSinkingWeight!: number;
     public treeStrength!: number;
     public crew!: CrewRules;
-    public dMisl!: DMislRules;
+    public cMisl!: MissileRules;
+    public dMisl!: MissileRules;
     public hover!: HoverRules;
     public lightningStorm!: LightningStormRules;
     public paradrop!: ParadropRules;
@@ -113,7 +110,7 @@ export class GeneralRules {
     public radar!: RadarRules;
     public repair!: RepairRules;
     public threat!: ThreatRules;
-    public v3Rocket!: V3RocketRules;
+    public v3Rocket!: MissileRules;
     public veteran!: VeteranRules;
     public readIni(ini: IniReader): void {
         this.aircraftFogReveal = ini.getNumber('AircraftFogReveal');
@@ -132,9 +129,10 @@ export class GeneralRules {
         this.cliffBackImpassability = ini.getNumber('CliffBackImpassability', 2);
         this.cloakDelay = ini.getNumber('CloakDelay');
         this.closeEnough = ini.getNumber('CloseEnough');
+        this.cMisl = new MissileRules('CMisl').readIni(ini);
         this.crew = new CrewRules().readIni(ini);
         this.defaultMirageDisguises = ini.getArray('DefaultMirageDisguises');
-        this.dMisl = new DMislRules().readIni(ini);
+        this.dMisl = new MissileRules('DMisl').readIni(ini);
         this.dropPodWeapon = ini.getString('DropPodWeapon');
         this.engineer = ini.getString('Engineer');
         this.engineerCaptureLevel = ini.getFixed('EngineerCaptureLevel', 0.25);
@@ -179,7 +177,7 @@ export class GeneralRules {
         this.threatPerOccupant = ini.getNumber('ThreatPerOccupant', 5);
         this.treeStrength = ini.getNumber('TreeStrength');
         this.unitsUnsellable = ini.getBool('UnitsUnsellable');
-        this.v3Rocket = new V3RocketRules().readIni(ini);
+        this.v3Rocket = new MissileRules('V3Rocket').readIni(ini);
         this.veteran = new VeteranRules().readIni(ini);
         this.wallBuildSpeedCoefficient = ini.getFixed('WallBuildSpeedCoefficient');
         this.readPrereqCategories(ini);
@@ -193,14 +191,21 @@ export class GeneralRules {
         }
         this.prerequisiteProcAlternate = ini.getArray('PrerequisiteProcAlternate');
     }
+    /**
+     * Retail repeats this three-way chain on the missile's own AircraftTypeClass
+     * at every site that needs a RocketStruct (RocketLocomotionClass::Process
+     * @0x6622C0:57-66, Move_To @0x6632E0:9-16, Explode @0x663030:24-45): V3Rocket,
+     * then CMisl, and DMisl for everything else. DMisl is the fallback, not an
+     * equal third case - an unknown missile type flies on the DMisl numbers.
+     */
     public getMissileRules(type: string): MissileRules {
         switch (type) {
             case this.v3Rocket.type:
                 return this.v3Rocket;
-            case this.dMisl.type:
-                return this.dMisl;
+            case this.cMisl.type:
+                return this.cMisl;
             default:
-                throw new Error(`Unsupported missile type "${type}"`);
+                return this.dMisl;
         }
     }
 }

@@ -23,6 +23,7 @@ interface MissileLaunch {
     warhead: Warhead;
     damage: number;
     pauseFrames?: number;
+    liftFrames?: number;
 }
 export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySpawn, NotifyTeleport, NotifyTick, NotifyUnspawn, NotifyWarpChange {
     private spawns: any[] = [];
@@ -134,6 +135,22 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
                 const finalPitch = 90 * missileRules.pitchFinal;
                 const pitchIncrement = (90 * (missileRules.pitchFinal - missileRules.pitchInitial)) / missileRules.tiltFrames;
                 const missile = launch.missile;
+                // Retail RocketLocomotionClass::Process @0x6622C0 sends a cruise
+                // missile to state 6 instead of the tilt state 2: for TiltFrames
+                // frames it rises RaiseRate leptons straight up, pitch held at
+                // PitchInitial (CMislPitchInitial=1 is already vertical), and only
+                // then takes PitchFinal and hands over to the locomotor. The test
+                // is on the rocket struct's identity, exactly as retail's is.
+                if (missileRules === world.rules.general.cMisl) {
+                    launch.liftFrames ??= missileRules.tiltFrames;
+                    if (launch.liftFrames > 0) {
+                        launch.liftFrames--;
+                        missile.pitch = 90 * missileRules.pitchInitial;
+                        missile.position.setAbsoluteElevationWorld(missile.position.worldPosition.y + missileRules.raiseRate);
+                        continue;
+                    }
+                    missile.pitch = finalPitch;
+                }
                 if (missile.pitch < finalPitch) {
                     missile.pitch = Math.min(finalPitch, missile.pitch + pitchIncrement);
                 }
@@ -200,16 +217,21 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
                 let damage: number;
                 const isElite = launcher.veteranTrait?.isElite();
                 const rules = world.rules;
+                // Retail RocketLocomotionClass::Explode @0x663030:24-45 picks the
+                // warhead pair and the damage off the same three-way chain as the
+                // rocket struct, DMisl last as the fallback. Elite is the
+                // LAUNCHER's veterancy (SpawnerIsElite), not the missile's.
                 if (launcher.rules.spawns === rules.general.v3Rocket.type) {
                     warheadType = isElite ? rules.combatDamage.v3EliteWarhead : rules.combatDamage.v3Warhead;
                     damage = isElite ? rules.general.v3Rocket.eliteDamage : rules.general.v3Rocket.damage;
                 }
-                else if (launcher.rules.spawns === rules.general.dMisl.type) {
-                    warheadType = isElite ? rules.combatDamage.dMislEliteWarhead : rules.combatDamage.dMislWarhead;
-                    damage = isElite ? rules.general.dMisl.eliteDamage : rules.general.dMisl.damage;
+                else if (launcher.rules.spawns === rules.general.cMisl.type) {
+                    warheadType = isElite ? rules.combatDamage.cMislEliteWarhead : rules.combatDamage.cMislWarhead;
+                    damage = isElite ? rules.general.cMisl.eliteDamage : rules.general.cMisl.damage;
                 }
                 else {
-                    throw new Error(`Unhandled missile type "${launcher.rules.spawns}"`);
+                    warheadType = isElite ? rules.combatDamage.dMislEliteWarhead : rules.combatDamage.dMislWarhead;
+                    damage = isElite ? rules.general.dMisl.eliteDamage : rules.general.dMisl.damage;
                 }
                 const warhead = new Warhead(world.rules.getWarhead(warheadType));
                 spawn.missileSpawnTrait.setDamage(damage).setWarhead(warhead).setLauncher(launcher);

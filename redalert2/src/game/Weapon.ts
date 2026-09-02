@@ -144,12 +144,16 @@ interface RulesEngine {
         v3Rocket: {
             type: string;
         };
+        cMisl: {
+            type: string;
+        };
         dMisl: {
             type: string;
         };
     };
     combatDamage: {
         v3Warhead: string;
+        cMislWarhead: string;
         dMislWarhead: string;
     };
 }
@@ -194,6 +198,13 @@ export class Weapon {
         let warheadName: string;
         if ((gameObject as any).rules.spawns === rulesEngine.general.v3Rocket.type) {
             warheadName = rulesEngine.combatDamage.v3Warhead;
+        }
+        else if ((gameObject as any).rules.spawns === rulesEngine.general.cMisl.type) {
+            // [CruiseLauncher] Warhead=Special and [CMISL] carries no Primary=,
+            // so without this branch the Boomer's secondary throws on the
+            // spawned-unit lookup below. Retail's Explode @0x663030 never reads
+            // a Primary either - the pair in [CombatDamage] is the whole story.
+            warheadName = rulesEngine.combatDamage.cMislWarhead;
         }
         else if ((gameObject as any).rules.spawns === rulesEngine.general.dMisl.type) {
             warheadName = rulesEngine.combatDamage.dMislWarhead;
