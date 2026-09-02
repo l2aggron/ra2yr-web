@@ -139,9 +139,23 @@ export class FactoryTrait {
                     }
                     else {
                         this.produceGroundUnitAt(building, item, world);
+                        // Retail BuildingClass::KickOutUnit @0x443C60 (:701 of
+                        // the decompile export): an infantry factory that is not
+                        // itself Cloning hands a freshly created object of the
+                        // produced type to EVERY building its owner has, and
+                        // only a Cloning=yes one places it - at its own exit,
+                        // free (the loop has no cost call). So the pairing is
+                        // house-wide, two Vats give two clones, and a Vats set
+                        // as the primary factory does not clone from itself.
+                        // The *Barracks flags take no part in it; they only name
+                        // the door cell (TechnoRules.exitCoord).
                         if (!this.isCloningVats && this.type === FactoryType.InfantryType) {
                             const cloningVats = [...building.owner.buildings].filter((b: any) => b.factoryTrait && b.rules.cloning);
                             for (const vat of cloningVats) {
+                                // Retail has no such gate; here a Vats still
+                                // walking its previous clone out has nowhere to
+                                // put the next one, which is the engine's stand-in
+                                // for KickOutUnit's untraced reject path.
                                 if (vat.factoryTrait.status === FactoryStatus.Idle) {
                                     vat.factoryTrait.produceGroundUnitAt(vat, item, world);
                                 }

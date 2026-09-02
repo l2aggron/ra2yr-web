@@ -101,6 +101,8 @@ export class TechnoRules extends ObjectRules {
     declare returnable: boolean;
     declare gdiBarracks: boolean;
     declare nodBarracks: boolean;
+    declare yuriBarracks: boolean;
+    declare exitCoord: Vector3;
     declare numberOfDocks: number;
     declare factory: FactoryType;
     declare weaponsFactory: boolean;
@@ -406,8 +408,18 @@ export class TechnoRules extends ObjectRules {
         this.clickRepairable = this.ini.getBool("ClickRepairable", this.type === ObjectType.Building);
         this.unsellable = this.ini.getBool("Unsellable", this.type !== ObjectType.Building && this.generalRules.unitsUnsellable);
         this.returnable = this.ini.getBool("Returnable", this.generalRules.returnStructures);
+        // The three *Barracks flags are exit-door tags, not a pairing key: their
+        // only gameplay read in retail is BuildingClass::ValidateFoundation
+        // @0x44EFB0, which applies ExitCoord on the foundation cell the flag
+        // names ((x+1,y+2) GDI, (x+2,y+2) NOD, (x+2,y+1) Yuri). Nothing ties a
+        // barracks to a Cloning building - see FactoryTrait for the pairing.
         this.gdiBarracks = this.ini.getBool("GDIBarracks");
         this.nodBarracks = this.ini.getBool("NODBarracks");
+        this.yuriBarracks = this.ini.getBool("YuriBarracks");
+        // ExitCoord is an ini (x, y, z) lepton offset; stored in world order
+        // (x, elevation, y) like DamageSmokeOffset below.
+        const exitCoordArray = this.ini.getNumberArray("ExitCoord", undefined, [0, 0, 0]);
+        this.exitCoord = new Vector3(exitCoordArray[0], exitCoordArray[2] / Math.SQRT2, exitCoordArray[1]);
         this.numberOfDocks = this.ini.getNumber("NumberOfDocks");
         if (this.unitRepair && !this.numberOfDocks) {
             this.numberOfDocks = 1;
