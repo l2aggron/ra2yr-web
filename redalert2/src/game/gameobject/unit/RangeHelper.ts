@@ -115,14 +115,18 @@ export class RangeHelper {
         range: number;
     } {
         let rangeBonus = 0;
-        if (hasPosition(target) && target.isBuilding() &&
-            !weapon.projectileRules.arcing &&
+        if (!weapon.projectileRules.arcing &&
             !weapon.projectileRules.vertical &&
             !weapon.warhead.rules.ivanBomb) {
-            const foundation = target.getFoundation();
-            if (foundation.width > 1 && foundation.height > 1) {
-                rangeBonus += Math.ceil(Math.min(foundation.width, foundation.height) / 2);
-            }
+            // Distances are measured centre to centre, but a building's centre is
+            // half a foundation away from the cell the shot actually crosses to.
+            // The allowance belongs to the building, not to its side of the shot:
+            // granting it only to a building TARGET let an attacker stand where it
+            // could hit a 3x3-or-larger garrison while the garrison's own weapon
+            // measured short, which inverted the retail weapon ranges (an
+            // OccupyWeapon is deliberately longer than the occupant's primary:
+            // UCPsychicJab 6 vs PsychicJab 4.5, UCM1Carbine 6 vs M1Carbine 4).
+            rangeBonus += this.foundationAllowance(shooter) + this.foundationAllowance(target);
         }
         if (weapon.projectileRules.subjectToElevation &&
             !(weapon.projectileRules.arcing && !hasPosition(target))) {
@@ -146,6 +150,15 @@ export class RangeHelper {
             minRange: weapon.minRange,
             range: weapon.range + rangeBonus
         };
+    }
+    private foundationAllowance(obj: RangeTarget): number {
+        if (!hasPosition(obj) || !obj.isBuilding()) {
+            return 0;
+        }
+        const foundation = obj.getFoundation();
+        return foundation.width > 1 && foundation.height > 1
+            ? Math.ceil(Math.min(foundation.width, foundation.height) / 2)
+            : 0;
     }
     isInRange(source: RangeTarget, target: RangeTarget, minRange: number, maxRange: number, useTileRange = false): boolean {
         if (useTileRange) {
