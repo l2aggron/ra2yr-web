@@ -21,6 +21,7 @@ import { VeteranLevel } from './unit/VeteranLevel';
 import { ScatterTask } from './task/ScatterTask';
 import { Warhead } from '@/game/Warhead';
 import { ObjectRules } from '@/game/rules/ObjectRules';
+import { BuildStatus } from '@/game/gameobject/BuildStatus';
 import { CollisionHelper } from './unit/CollisionHelper';
 import { CollisionType } from './unit/CollisionType';
 import { Vector2 } from '@/game/math/Vector2';
@@ -679,13 +680,27 @@ export class Projectile extends GameObject {
         if (warhead.rules.mindControl) {
             shouldDetonate = false;
             const controller = this.effectSource;
+            // Retail CaptureManagerClass::CanCapture 0x471C90, clause by clause,
+            // plus the two Verses/immunity gates TechnoClass::GetFireError
+            // 0x6FC0B0 applies before it (@0x6FCB24 and @0x6FCB53). The house
+            // test is same-OWNER only - there is no alliance clause, so an
+            // ally's unit or building can be taken - and the class test is the
+            // absence of MindControllableTrait, which ObjectFactory withholds
+            // from an ImmuneToPsionics type. Verses is what keeps a Yuri clone
+            // and the Psychic Tower ([Controller], 0 % against Wood, Steel and
+            // Concrete) off structures while Yuri Prime's [ControllerBuilding]
+            // (100 % across all eleven armours) takes them.
             if (controller &&
                 !controller.isDestroyed &&
                 controller.mindControllerTrait &&
                 targetObj?.isTechno() &&
                 targetObj.mindControllableTrait &&
-                !targetObj.mindControllableTrait?.isActive() &&
-                !game.areFriendly(targetObj, controller) &&
+                !targetObj.mindControllableTrait.isActive() &&
+                !targetObj.mindControllableTrait.isPermanent() &&
+                targetObj.owner !== controller.owner &&
+                !targetObj.limboData &&
+                !(targetObj.isBuilding() && targetObj.buildStatus !== BuildStatus.Ready) &&
+                warhead.versesAgainst(targetObj) !== 0 &&
                 warhead.canDamage(targetObj, detonationTile, detonationZone) &&
                 !targetObj.invulnerableTrait.isActive()) {
                 controller.mindControllerTrait.control(targetObj, game);

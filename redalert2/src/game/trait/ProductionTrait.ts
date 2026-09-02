@@ -1,7 +1,7 @@
 import { NotifyTick } from "@/game/trait/interface/NotifyTick";
 import { NotifyUnspawn } from "@/game/trait/interface/NotifyUnspawn";
 import { NotifyOwnerChange } from "@/game/trait/interface/NotifyOwnerChange";
-import { ProductionQueue, QueueStatus } from "@/game/player/production/ProductionQueue";
+import { ProductionQueue, QueueStatus, QueueType } from "@/game/player/production/ProductionQueue";
 import { InsufficientFundsEvent } from "@/game/event/InsufficientFundsEvent";
 import { TechnoRules, FactoryType } from "@/game/rules/TechnoRules";
 import { NotifySpawn } from "@/game/trait/interface/NotifySpawn";
@@ -87,8 +87,19 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
             this.ensurePrerequisites(oldOwner);
             const factoryType = entity.rules.factory;
             if (factoryType) {
-                if (oldOwner.production?.getPrimaryFactory(factoryType) === entity) {
+                // Retail BuildingClass::SetOwningHouse 0x448260 opens with
+                // `if (Factory) { AbandonProduction(); Factory = 0; }`: whatever
+                // this building was building is destroyed, not handed to the new
+                // owner. The FactoryClass hangs off the house's primary factory
+                // of that type, so that is the only building with a queue to
+                // lose, and FactoryClass::Abandon refunds what was already paid.
+                // Mind-controlling a war factory therefore costs the victim the
+                // queue - and costs it a second time when the control is
+                // released, because the release runs this same transfer.
+                const wasPrimaryFactory = oldOwner.production?.getPrimaryFactory(factoryType) === entity;
+                if (wasPrimaryFactory) {
                     oldOwner.production.crownPrimaryFactoryHeir(factoryType);
+                    this.abandonProduction(oldOwner, factoryType);
                 }
                 if (entity.owner.production && !entity.owner.production.getPrimaryFactory(factoryType)) {
                     entity.owner.production.setPrimaryFactory(entity);
@@ -190,6 +201,33 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
         }
         if (hasProgress) {
             queue.notifyUpdated();
+        }
+    }
+    /**
+     * Empty the queue the given factory type was building for, refunding what
+     * the player had already spent (retail FactoryClass::Abandon). A
+     * BuildingType factory drives two queues - Structures and Armory - the way
+     * FactoryTrait's warp handler treats them.
+     */
+    private abandonProduction(player: any, factoryType: FactoryType): void {
+        const production = player.production;
+        if (!production) {
+            return;
+        }
+        const queueTypes = factoryType === FactoryType.BuildingType
+            ? [QueueType.Structures, QueueType.Armory]
+            : [production.getQueueTypeForFactory(factoryType)];
+        for (const queueType of queueTypes) {
+            const queue = production.getQueue(queueType);
+            const items = queue.getAll().map((item: any) => ({
+                rules: item.rules,
+                quantity: item.quantity,
+                creditsSpent: item.creditsSpent,
+            }));
+            for (const item of items) {
+                queue.pop(item.rules, item.quantity);
+                player.credits += item.creditsSpent;
+            }
         }
     }
     private ensurePrerequisites(player: any): void {

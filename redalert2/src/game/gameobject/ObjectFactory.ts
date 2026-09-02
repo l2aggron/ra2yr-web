@@ -182,7 +182,15 @@ export class ObjectFactory {
                 gameObject.tntChargeTrait = new TntChargeTrait();
                 gameObject.traits.add(gameObject.tntChargeTrait);
             }
-            if (!gameObject.rules.immuneToPsionics && !gameObject.isBuilding()) {
+            // Retail has no class gate here: CaptureManager::CanCapture
+            // 0x471C90 reads ImmuneToPsionics and nothing about WhatAmI, and
+            // BuildingTypeClass::ConstructFull 0x45E4AC just defaults the flag
+            // to yes for buildings. The 40 structures that write
+            // ImmuneToPsionics=no - every side's ConYard, power plant, refinery,
+            // barracks, war factory, lab, depot, shipyard, radar and base
+            // defences - are takeable, and the warhead's Verses decides who can
+            // take them (Projectile's mind-control branch).
+            if (!gameObject.rules.immuneToPsionics) {
                 gameObject.mindControllableTrait = new MindControllableTrait(gameObject);
                 gameObject.traits.add(gameObject.mindControllableTrait);
             }
