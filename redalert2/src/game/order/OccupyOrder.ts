@@ -7,7 +7,7 @@ import { OrderFeedbackType } from "@/game/order/OrderFeedbackType";
 import { MovementZone } from "@/game/type/MovementZone";
 import { LocomotorType } from "@/game/type/LocomotorType";
 import { EnterRecyclerTask } from "@/game/gameobject/task/EnterRecyclerTask";
-import { EnterBunkerTask } from "@/game/gameobject/task/EnterBunkerTask";
+import { canEnterBunker, EnterBunkerTask } from "@/game/gameobject/task/EnterBunkerTask";
 import { InfiltrateBuildingTask } from "@/game/gameobject/task/InfiltrateBuildingTask";
 import { EnterHospitalTask } from "@/game/gameobject/task/EnterHospitalTask";
 export class OccupyOrder extends Order {
@@ -90,7 +90,7 @@ export class OccupyOrder extends Order {
                 this.game.sellTrait.computeRefundValue(unit) > 0;
         }
         if (this.isBunkerEntry(unit, building)) {
-            return !building.tankBunkerTrait?.isOccupied();
+            return canEnterBunker(unit, building);
         }
         if (building.hospitalTrait) {
             return unit.healthTrait.health < 100 &&

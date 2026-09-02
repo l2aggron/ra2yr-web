@@ -56,34 +56,30 @@ export class TankBunkerTrait {
         building.attackTrait.setDisabled(false);
     }
 
-    release(game: any, destroyOccupant: boolean = false): void {
+    release(game: any): void {
         const unit = this.unit;
         if (!unit) {
             return;
         }
         this.unit = undefined;
         this.disarm();
-        if (destroyOccupant) {
-            game.destroyObject(unit, undefined, true);
-            return;
-        }
         const building = this.building;
         const finder = new RadialTileFinder(game.map.tiles, game.map.mapBounds, building.tile, building.art.foundation, 1, 2, (tile: any) => {
             return game.map.terrain.getPassableSpeed(tile, unit.rules.speedType, false, false) > 0 &&
                 Math.abs(tile.z - building.tile.z) < 2 &&
                 !game.map.terrain.findObstacles({ tile, onBridge: undefined }, unit).length;
         });
-        const exitTile = finder.getNextTile();
-        if (exitTile) {
-            game.unlimboObject(unit, exitTile);
-            // Undo the footprint-centre offset store() applied.
-            unit.position.subCell = 0;
-            unit.unitOrderTrait.addTask(new ScatterTask(game));
-        }
-        else {
-            // Fully sealed in — the crew doesn't make it out.
-            game.destroyObject(unit, { player: unit.owner });
-        }
+        // Retail UnloadBunker @0x4593A0 force-tracks the tank out to
+        // {x - 0x80, y + 0x80, z} - half a cell south-west of the building
+        // centre - without consulting passability, so a bunker walled in on
+        // every side still puts its tank back on its own footprint. No ending
+        // kills the occupant: the bunker's death, its sale and its chrono-erase
+        // all release it alive.
+        const exitTile = finder.getNextTile() ?? building.tile;
+        game.unlimboObject(unit, exitTile);
+        // Undo the footprint-centre offset store() applied.
+        unit.position.subCell = 0;
+        unit.unitOrderTrait.addTask(new ScatterTask(game));
     }
 
     private disarm(): void {
@@ -98,8 +94,13 @@ export class TankBunkerTrait {
         building.unitOrderTrait?.getTasks?.().forEach((task: any) => task.cancel?.());
     }
 
-    [NotifyDestroy.onDestroy](building: any, context: any, reason: any, isImmediate: boolean): void {
-        this.release(context, isImmediate);
+    [NotifyDestroy.onDestroy](building: any, context: any): void {
+        // Retail BuildingClass::ReceiveDamage @0x4424EA and CompleteSell
+        // @0x44AAB0 both call UnloadBunker: the bunker dying or being sold
+        // hands the tank back alive. Only the tank's own death (ClearBunker
+        // @0x459470) ends with a dead occupant, and that path never comes
+        // through here.
+        this.release(context);
     }
 
     [NotifyUnspawn.onUnspawn](building: any, context: any): void {

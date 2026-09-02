@@ -138,6 +138,11 @@ export class TechnoRules extends ObjectRules {
     declare explodes: boolean;
     declare ifvMode: number;
     declare turretIndexesByIfvMode: Map<number, number>;
+    // Retail Bunkerable (TechnoTypeClass+0xD2E), the first of the five checks
+    // the Tank Bunker gate @0x70FB50 runs. UnitTypeClass' ctor writes 1 and
+    // every other type ctor writes 0, which rulesmd.ini spells out on each of
+    // its 17 uses: "Units default to yes, others default to no".
+    declare bunkerable: boolean;
     declare turret: boolean;
     // Retail YR TurretSpins=yes (TechnoTypeClass+0xD21): the turret never aims,
     // it rotates forever. [DISK] is one big turret driven by this flag.
@@ -450,6 +455,7 @@ export class TechnoRules extends ObjectRules {
         this.explodes = this.ini.getBool("Explodes");
         this.ifvMode = this.ini.getNumber("IFVMode");
         this.turretIndexesByIfvMode = this.parseTurretIndexes();
+        this.bunkerable = this.ini.getBool("Bunkerable", this.type === ObjectType.Vehicle);
         this.turret = this.ini.getBool("Turret");
         this.turretSpins = this.ini.getBool("TurretSpins");
         this.turretCount = this.ini.getNumber("TurretCount", this.turret ? 1 : 0);
