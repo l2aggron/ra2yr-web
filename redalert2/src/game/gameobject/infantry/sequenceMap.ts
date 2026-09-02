@@ -133,26 +133,41 @@ export const getDeathSequence = (unit: {
     }
     return sequences;
 };
+/**
+ * The switch of InfantryClass::ReceiveDamage @0x517FA0. Every arm is a single
+ * `new AnimClass(Rules-><key>, Location, ...)`; the keys are [General], not
+ * [AudioVisual]. Electro is retail's `AnimTypeClass::Array[1]` -- index 1 of
+ * the global animation list, not a Rules key.
+ */
 export const getDeathAnim = (unit: {
-    audioVisual: {
-        infantryExplode: any;
-        flamingInfantry: any;
-        infantryHeadPop: any;
-        infantryNuked: any;
+    general: {
+        infantryExplode: string;
+        flamingInfantry: string;
+        infantryHeadPop: string;
+        infantryNuked: string;
+        infantryVirus: string;
+        infantryBrute: string;
+        infantryMutate: string;
     };
     animationNames: string[];
 }, deathType: InfDeathType): any => {
     switch (deathType) {
         case InfDeathType.ExplodeAlt:
-            return unit.audioVisual.infantryExplode;
+            return unit.general.infantryExplode;
         case InfDeathType.Fire:
-            return unit.audioVisual.flamingInfantry;
+            return unit.general.flamingInfantry;
         case InfDeathType.Electro:
             return [...unit.animationNames][1];
         case InfDeathType.HeadExplode:
-            return unit.audioVisual.infantryHeadPop;
+            return unit.general.infantryHeadPop;
         case InfDeathType.Nuke:
-            return unit.audioVisual.infantryNuked;
+            return unit.general.infantryNuked;
+        case InfDeathType.Virus:
+            return unit.general.infantryVirus;
+        case InfDeathType.Mutate:
+            return unit.general.infantryMutate;
+        case InfDeathType.Brute:
+            return unit.general.infantryBrute;
         default:
             return undefined;
     }

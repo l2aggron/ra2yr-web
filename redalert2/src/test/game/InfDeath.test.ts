@@ -1,0 +1,391 @@
+import { describe, expect, test } from 'bun:test';
+// Warhead -> GameObject sits in an import cycle with the trait registry;
+// loading HarvesterTrait first gives the order the app's own entry point produces.
+import '@/game/gameobject/trait/HarvesterTrait';
+import { IniFile } from '@/data/IniFile';
+import { ObjectType } from '@/engine/type/ObjectType';
+import { InfDeathType } from '@/game/gameobject/infantry/InfDeathType';
+import { getDeathAnim, getDeathSequence } from '@/game/gameobject/infantry/sequenceMap';
+import { SequenceType } from '@/game/art/SequenceType';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { GeneralRules } from '@/game/rules/GeneralRules';
+import { WarheadRules } from '@/game/rules/WarheadRules';
+import { AnimToInfantryTrait } from '@/game/trait/AnimToInfantryTrait';
+import { NotifyTick } from '@/game/trait/interface/NotifyTick';
+import { Warhead } from '@/game/Warhead';
+
+// Task yr-infdeath-virus-mutate-brute: InfDeath 8/9/10 and the MakeInfantry ->
+// [General] AnimToInfantry hook that turns GENDEATH into a Brute.
+
+// Verbatim from kflow/sources/gamemd-decompile/cache/rulesmd.ini: [General]
+// lines 146, 258, 484-489 and 555-561, and the four warhead sections that carry
+// InfDeath 8, 9 and 10 (26980-26986, 27232-27240, 27300-27303).
+// `ParadropPlane` is not in retail's [General] at all, but GeneralRules.readIni
+// refuses a section without it, so it is scaffolding.
+const RULES_INI = `[General]
+ParadropPlane=PDPLANE
+MutateExplosion=yes ; Should the Genetic Mutator use the MutateExplosionWarhead instead of just affecting a 3x3 cell area?
+AnimToInfantry=BRUTE
+PrerequisitePower=GAPOWR,NAPOWR,NANRCT,YAPOWR;gs NAAPWR
+PrerequisiteFactory=GAWEAP,NAWEAP,YAWEAP
+PrerequisiteBarracks=NAHAND,GAPILE,YABRCK
+PrerequisiteRadar=GAAIRC,NARADR,AMRADR,NAPSIS
+PrerequisiteTech=GATECH,NATECH,YATECH
+PrerequisiteProc=GAREFN,NAREFN,YAREFN
+InfantryExplode=S_BANG34 ; animation when infantry just explodes
+FlamingInfantry=FLAMEGUY  ; anim to use for special onfire infantry logic
+InfantryHeadPop=YURIDIE;gs other generic death anims
+InfantryNuked=NUKEDIE
+InfantryVirus=VIRUSD
+InfantryBrute=BRUTDIE
+InfantryMutate=GENDEATH
+
+[VirusGas]
+;Spread=512
+CellSpread=1
+PercentAtMax=1
+Verses=100%,100%,100%,50%,50%,50%,0%,0%,0%,100%,0%
+InfDeath=8
+Poison=yes
+
+[Mutate]
+Verses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%
+InfDeath=9
+
+[MutateExplosion]
+CellSpread=5;2
+PercentAtMax=1
+Verses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%
+InfDeath=9
+
+[Battering]
+;;Verses=100%,100%,100%,0%,0%,0%,20%,20%,20%,200%,100%
+Verses=100%,100%,100%,0%,0%,0%,30%,30%,20%,200%,100%
+InfDeath=10
+`;
+
+const ini = new IniFile(RULES_INI);
+const general = new GeneralRules();
+general.readIni(ini.getSection('General') as any);
+const warheadRules = (name: string) => new WarheadRules(ini.getSection(name));
+
+const BRUTE_RULES = { name: 'BRUTE', type: ObjectType.Infantry };
+
+function makeTile(rx: number, ry: number) {
+    return { rx, ry, z: 0, dx: rx, dy: rx + ry, onBridgeLandType: undefined };
+}
+
+interface WorldOpts {
+    /** Cells whose land will not take a man on foot. */
+    unwalkable?: string[];
+    /** Cells findObstacles reports as taken. */
+    obstructed?: string[];
+    /** Cells holding a building. */
+    buildings?: string[];
+}
+
+function world(opts: WorldOpts = {}) {
+    const tiles = new Map<string, any>();
+    for (let x = 0; x < 9; x++) {
+        for (let y = 0; y < 9; y++) {
+            tiles.set(x + ',' + y, makeTile(x, y));
+        }
+    }
+    const key = (tile: any) => tile.rx + ',' + tile.ry;
+    const unwalkable = new Set(opts.unwalkable ?? []);
+    const obstructed = new Set(opts.obstructed ?? []);
+    const buildings = new Set(opts.buildings ?? []);
+    const created: any[] = [];
+    const spawned: { obj: any; tile: any }[] = [];
+    const destroyed: any[] = [];
+    const civilian = { name: 'civilian', isCombatant: () => false };
+    const animToInfantryTrait = new AnimToInfantryTrait();
+    const game: any = {
+        currentTick: 0,
+        animToInfantryTrait,
+        rules: {
+            general,
+            audioVisual: { weaponNullifyAnim: 'IRONFX', weatherConBoltExplosion: 'EXPLOLB' },
+            combatDamage: { splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
+            hasObject: (name: string, type: ObjectType) => name === 'BRUTE' && type === ObjectType.Infantry,
+            getObject: () => BRUTE_RULES,
+        },
+        art: {
+            hasObject: () => false,
+            // [GENDEATH] is the one stock section that sets MakeInfantry, to 0.
+            getAnimation: (name: string) => ({
+                art: { getNumber: (_key: string, fallback: number) => fallback },
+                makeInfantry: name === 'GENDEATH' ? 0 : -1,
+            }),
+        },
+        map: {
+            tiles: { getByMapCoords: (x: number, y: number) => tiles.get(x + ',' + y) },
+            mapBounds: { isWithinBounds: () => true },
+            tileOccupation: { getBridgeOnTile: () => undefined, getObjectsOnTile: () => [] },
+            terrain: {
+                getPassableSpeed: (tile: any) => (unwalkable.has(key(tile)) ? 0 : 1),
+                findObstacles: (node: any) => (obstructed.has(key(node.tile)) ? [{ obj: {}, static: true }] : []),
+            },
+            getObjectsOnTile: () => [],
+            getGroundObjectsOnTile: (tile: any) => (buildings.has(key(tile)) ? [{ isBuilding: () => true }] : []),
+            getTileZone: () => ZoneType.Ground,
+        },
+        alliances: { areAllied: () => false },
+        gameOpts: { destroyableBridges: true },
+        mapRadiationTrait: { createRadSite: () => undefined },
+        traits: { filter: () => [] },
+        events: { dispatch: () => undefined },
+        getCivilianPlayer: () => civilian,
+        createUnitForPlayer: (rules: any, player: any) => {
+            const unit = { name: rules.name, rules, owner: player, isInfantry: () => true };
+            created.push(unit);
+            return unit;
+        },
+        spawnObject: (obj: any, tile: any) => spawned.push({ obj, tile }),
+        destroyObject: (obj: any) => destroyed.push(obj),
+        generateRandomInt: (min: number) => min,
+    };
+    const tick = (count: number) => {
+        for (let i = 0; i < count; i++) {
+            game.currentTick++;
+            animToInfantryTrait[NotifyTick.onTick](game);
+        }
+    };
+    return { game, tiles, created, spawned, destroyed, civilian, tick, obstructed, animToInfantryTrait };
+}
+
+function infantryAt(tile: any, overrides: any = {}) {
+    const obj: any = {
+        name: 'E1',
+        tile,
+        onBridge: false,
+        tileElevation: 0,
+        zone: ZoneType.Ground,
+        isSpawned: true,
+        isDisposed: false,
+        isDestroyed: false,
+        isCrashing: false,
+        infDeathType: InfDeathType.None,
+        stance: 0,
+        isPanicked: false,
+        crateBonuses: { armor: 1 },
+        rules: {
+            armor: 0,
+            isHuman: true,
+            fraidycat: false,
+            insignificant: false,
+            typeImmune: false,
+            wall: false,
+            immune: false,
+            immuneToRadiation: false,
+            immuneToPsionics: false,
+            invisibleInGame: false,
+            warpable: true,
+        },
+        position: { tile },
+        direction: 0,
+        owner: { name: 'victim', isCombatant: () => true },
+        invulnerableTrait: { isActive: () => false },
+        moveTrait: { isIdle: () => true, reservedPathNodes: [] },
+        unitOrderTrait: { hasTasks: () => false, addTask: () => undefined },
+        isTechno: () => true,
+        isUnit: () => true,
+        isInfantry: () => true,
+        isBuilding: () => false,
+        isAircraft: () => false,
+        isVehicle: () => false,
+        isOverlay: () => false,
+        isTerrain: () => false,
+        isBridge: () => false,
+        onAttack: () => undefined,
+        applyRocking: () => undefined,
+        ...overrides,
+    };
+    obj.healthTrait = {
+        health: 100,
+        hitPoints: 100,
+        getHitPoints() { return this.hitPoints; },
+        inflictDamage(amount: number) {
+            this.hitPoints = Math.max(0, this.hitPoints - amount);
+            this.health = this.hitPoints;
+        },
+        healBy: () => undefined,
+    };
+    return obj;
+}
+
+/** Kill `victim` with `warheadName`, fired by `killer`. */
+function kill(game: any, warheadName: string, victim: any, killer: any) {
+    const warhead = new Warhead(warheadRules(warheadName) as any);
+    warhead.inflictDamage(1000, victim, { player: killer, weapon: undefined } as any, game);
+    return warhead;
+}
+
+const deathAnimOf = (deathType: InfDeathType) => getDeathAnim({ general, animationNames: [] }, deathType);
+
+const deathSequenceOf = (deathType: InfDeathType, available: SequenceType[] = []) =>
+    getDeathSequence({
+        zone: ZoneType.Ground,
+        rules: { isHuman: true },
+        art: { sequences: new Map(available.map((seq) => [seq, {}])) },
+        isCrashing: false,
+    }, deathType);
+
+describe('AC-1 the warhead parser resolves InfDeath 8, 9 and 10', () => {
+    test('the three YR death types are no longer None', () => {
+        expect(warheadRules('VirusGas').infDeath).toBe(InfDeathType.Virus);
+        expect(warheadRules('Mutate').infDeath).toBe(InfDeathType.Mutate);
+        expect(warheadRules('MutateExplosion').infDeath).toBe(InfDeathType.Mutate);
+        expect(warheadRules('Battering').infDeath).toBe(InfDeathType.Brute);
+    });
+
+    test('the [General] death animations parse from their own section', () => {
+        expect(general.infantryVirus).toBe('VIRUSD');
+        expect(general.infantryBrute).toBe('BRUTDIE');
+        expect(general.infantryMutate).toBe('GENDEATH');
+        expect(general.infantryNuked).toBe('NUKEDIE');
+        expect(general.animToInfantry).toEqual(['BRUTE']);
+    });
+});
+
+describe('AC-2 an InfDeath=8 kill plays the Virus animation', () => {
+    test('[VirusGas] leaves the victim on InfDeathType.Virus, which selects VIRUSD', () => {
+        const { game, tiles, spawned } = world();
+        const victim = infantryAt(tiles.get('4,4'));
+
+        kill(game, 'VirusGas', victim, { name: 'yuri', isCombatant: () => true });
+
+        expect(victim.infDeathType).toBe(InfDeathType.Virus);
+        expect(deathAnimOf(victim.infDeathType)).toBe('VIRUSD');
+        // The Virus death is an animation, not a death sequence.
+        expect(deathSequenceOf(victim.infDeathType, [SequenceType.Die1, SequenceType.Die2])).toBeUndefined();
+        expect(spawned).toHaveLength(0);
+    });
+});
+
+describe('AC-3 an InfDeath=10 kill plays the Brute animation and makes nothing', () => {
+    test('[Battering] selects BRUTDIE and creates no unit', () => {
+        const { game, tiles, created, spawned, tick } = world();
+        const victim = infantryAt(tiles.get('4,4'));
+
+        kill(game, 'Battering', victim, { name: 'yuri', isCombatant: () => true });
+        tick(120);
+
+        expect(victim.infDeathType).toBe(InfDeathType.Brute);
+        expect(deathAnimOf(victim.infDeathType)).toBe('BRUTDIE');
+        expect(created).toHaveLength(0);
+        expect(spawned).toHaveLength(0);
+    });
+});
+
+describe('AC-4 an animation with MakeInfantry=N makes AnimToInfantry[N] when it ends', () => {
+    test('an InfDeath=9 kill on open ground yields a Brute owned by the killer', () => {
+        const { game, tiles, spawned, tick } = world();
+        const home = tiles.get('4,4');
+        const victim = infantryAt(home);
+        const killer = { name: 'yuri', isCombatant: () => true };
+
+        kill(game, 'Mutate', victim, killer);
+
+        expect(victim.infDeathType).toBe(InfDeathType.Mutate);
+        expect(deathAnimOf(victim.infDeathType)).toBe('GENDEATH');
+        // GENDEATH runs its 60 ticks first; nothing exists while it plays.
+        tick(60);
+        expect(spawned).toHaveLength(0);
+        tick(1);
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].obj.name).toBe('BRUTE');
+        expect(spawned[0].obj.owner).toBe(killer);
+        expect(spawned[0].tile).toBe(home);
+    });
+
+    test('a blocked cell delays the Brute rather than dropping it', () => {
+        const { game, tiles, created, spawned, tick, obstructed } = world({ obstructed: ['4,4'] });
+        const victim = infantryAt(tiles.get('4,4'));
+
+        kill(game, 'Mutate', victim, { name: 'yuri', isCombatant: () => true });
+        tick(62);
+        // Retail rewinds one animation frame and tries again next frame.
+        expect(spawned).toHaveLength(0);
+        obstructed.delete('4,4');
+        tick(1);
+
+        expect(spawned).toHaveLength(1);
+        // The retries cost no extra objects: one Brute was created and held.
+        expect(created).toHaveLength(1);
+    });
+
+    test('an unowned mutation falls back to the Civilian house', () => {
+        const { game, tiles, spawned, civilian, tick } = world();
+        const victim = infantryAt(tiles.get('4,4'));
+
+        kill(game, 'Mutate', victim, undefined);
+        tick(61);
+
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].obj.owner).toBe(civilian);
+    });
+});
+
+describe('AC-5 a guarded cell means an ordinary death and no Brute', () => {
+    const walledIn = ['2,2', '2,3', '2,4', '2,5', '2,6', '3,2', '3,3', '3,4', '3,5', '3,6',
+        '4,2', '4,3', '4,4', '4,5', '4,6', '5,2', '5,3', '5,4', '5,5', '5,6',
+        '6,2', '6,3', '6,4', '6,5', '6,6'];
+    const cases: [string, WorldOpts][] = [
+        ['the cell is not foot-walkable', { unwalkable: ['4,4'] }],
+        ['the cell holds a building', { buildings: ['4,4'] }],
+        ['no neighbouring cell is free', { unwalkable: walledIn }],
+    ];
+    for (const [label, opts] of cases) {
+        test(label + ': an ordinary Die2 death, no mutation', () => {
+            const { game, tiles, created, spawned, tick } = world(opts);
+            const victim = infantryAt(tiles.get('4,4'));
+
+            kill(game, 'Mutate', victim, { name: 'yuri', isCombatant: () => true });
+            tick(120);
+
+            expect(victim.infDeathType).toBe(InfDeathType.Explode);
+            expect(deathSequenceOf(victim.infDeathType, [SequenceType.Die1, SequenceType.Die2])).toEqual([SequenceType.Die2]);
+            expect(created).toHaveLength(0);
+            expect(spawned).toHaveLength(0);
+        });
+    }
+
+    test('a walkable cell with room one ring out still mutates', () => {
+        const { game, tiles, spawned, tick } = world({
+            unwalkable: ['3,3', '3,4', '3,5', '4,3', '4,5', '5,3', '5,4', '5,5'],
+        });
+        const victim = infantryAt(tiles.get('4,4'));
+
+        kill(game, 'Mutate', victim, { name: 'yuri', isCombatant: () => true });
+        tick(61);
+
+        expect(spawned).toHaveLength(1);
+    });
+});
+
+describe('AC-6 a mutator cannot reach a man off the ground', () => {
+    test('a paradropping infantryman takes no damage from an InfDeath=9 warhead', () => {
+        const { game, tiles } = world();
+        const falling = infantryAt(tiles.get('4,4'), { tileElevation: 6 });
+        const warhead = new Warhead(warheadRules('MutateExplosion') as any);
+
+        expect(warhead.computeDamage(10000, falling as any, game)).toBe(0);
+    });
+
+    test('a man standing on a bridge is at his surface and mutates normally', () => {
+        const { game, tiles } = world();
+        const onBridge = infantryAt(tiles.get('4,4'), { tileElevation: 4, onBridge: true });
+        const warhead = new Warhead(warheadRules('MutateExplosion') as any);
+
+        expect(warhead.computeDamage(10000, onBridge as any, game)).toBe(10000);
+    });
+
+    test('an ordinary warhead is unaffected by the height rule', () => {
+        const { game, tiles } = world();
+        const falling = infantryAt(tiles.get('4,4'), { tileElevation: 6 });
+        const warhead = new Warhead(warheadRules('VirusGas') as any);
+
+        expect(warhead.computeDamage(100, falling as any, game)).toBe(100);
+    });
+});

@@ -115,6 +115,23 @@ export class GeneralRules {
     public selfHealUnitFrames!: number;
     public selfHealUnitAmount!: number;
     public treeStrength!: number;
+    // Retail [General] infantry death animations (RulesClass+0x9C..0xB4,
+    // rulesmd.ini:555-561). They live in [General], not [AudioVisual], and are
+    // selected by the killing warhead's InfDeath= in
+    // InfantryClass::ReceiveDamage @0x517FA0. The first four carry RA2's
+    // rules.ini values as defaults because the binary hardcodes them; the three
+    // YR additions have no RA2 counterpart, so an absent key means "no anim".
+    public infantryExplode!: string;
+    public flamingInfantry!: string;
+    public infantryHeadPop!: string;
+    public infantryNuked!: string;
+    public infantryVirus!: string;
+    public infantryBrute!: string;
+    public infantryMutate!: string;
+    // Retail [General] AnimToInfantry=BRUTE (RulesClass+0xCE8 Items /
+    // +0xCF4 Count): the list an animation's MakeInfantry= indexes into when it
+    // finishes (AnimClass::Update @0x423AC0).
+    public animToInfantry!: string[];
     public crew!: CrewRules;
     public cMisl!: MissileRules;
     public dMisl!: MissileRules;
@@ -198,6 +215,14 @@ export class GeneralRules {
         this.threat = new ThreatRules().readIni(ini);
         this.threatPerOccupant = ini.getNumber('ThreatPerOccupant', 5);
         this.treeStrength = ini.getNumber('TreeStrength');
+        this.infantryExplode = ini.getString('InfantryExplode') || 'S_BANG34';
+        this.flamingInfantry = ini.getString('FlamingInfantry') || 'FLAMEGUY';
+        this.infantryHeadPop = ini.getString('InfantryHeadPop') || 'YURIDIE';
+        this.infantryNuked = ini.getString('InfantryNuked') || 'NUKEDIE';
+        this.infantryVirus = ini.getString('InfantryVirus');
+        this.infantryBrute = ini.getString('InfantryBrute');
+        this.infantryMutate = ini.getString('InfantryMutate');
+        this.animToInfantry = ini.getArray('AnimToInfantry');
         this.unitsUnsellable = ini.getBool('UnitsUnsellable');
         this.v3Rocket = new MissileRules('V3Rocket').readIni(ini);
         this.veteran = new VeteranRules().readIni(ini);

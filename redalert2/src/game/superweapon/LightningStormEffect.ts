@@ -3,7 +3,7 @@ import { LightningStormCloudEvent } from "@/game/event/LightningStormCloudEvent"
 import { LightningStormManifestEvent } from "@/game/event/LightningStormManifestEvent";
 import { CollisionType } from "@/game/gameobject/unit/CollisionType";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
-import { GameSpeed } from "@/game/GameSpeed";
+import { getAnimDurationTicks } from "@/game/art/animDuration";
 import { RandomTileFinder } from "@/game/map/tileFinder/RandomTileFinder";
 import { Warhead } from "@/game/Warhead";
 import { SuperWeaponEffect, TileCoord } from "@/game/superweapon/SuperWeaponEffect";
@@ -94,9 +94,7 @@ export class LightningStormEffect extends SuperWeaponEffect {
     private spawnCloudAt(tile: TileCoord, game: Game): void {
         const clouds = game.rules.audioVisual.weatherConClouds;
         const cloudIndex = game.generateRandomInt(0, clouds.length - 1);
-        const animation = game.art.getAnimation(clouds[cloudIndex]);
-        const rate = animation.art.getNumber("Rate", 60 * GameSpeed.BASE_TICKS_PER_SECOND) / 60;
-        const durationTicks = Math.floor((GameSpeed.BASE_TICKS_PER_SECOND / rate) * 60);
+        const durationTicks = getAnimDurationTicks(game.art.getAnimation(clouds[cloudIndex]));
         this.clouds.push({
             tile,
             durationTicks,

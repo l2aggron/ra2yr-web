@@ -1,4 +1,5 @@
 import { DeathType } from "@/game/gameobject/common/DeathType";
+import { InfDeathType } from "@/game/gameobject/infantry/InfDeathType";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
@@ -66,7 +67,7 @@ interface UnitObject extends TechnoObject {
 interface InfantryObject extends UnitObject {
     stance: StanceType;
     isPanicked: boolean;
-    infDeathType: DeathType;
+    infDeathType: InfDeathType;
 }
 interface HealthTrait {
     health: number;
@@ -99,7 +100,7 @@ interface WarheadRules {
     wallAbsoluteDestroyer: boolean;
     wall: boolean;
     wood: boolean;
-    infDeath: DeathType;
+    infDeath: InfDeathType;
     affectsAllies: boolean;
     causesDelayKill: boolean;
     delayKillAtMax: number;
@@ -134,6 +135,7 @@ interface GameWorld {
     rules: GameRules;
     gameOpts: GameOptions;
     mapRadiationTrait: MapRadiationTrait;
+    animToInfantryTrait: AnimToInfantryTrait;
     destroyObject(obj: GameObject, source?: WeaponInfo, cause?: any, isDirectHit?: boolean): void;
     generateRandomInt(min: number, max: number): number;
 }
@@ -222,6 +224,9 @@ interface GameOptions {
 interface MapRadiationTrait {
     createRadSite(position: Position, level: number, radius: number): void;
 }
+interface AnimToInfantryTrait {
+    scheduleMutation(infantry: GameObject, killer: Player | undefined, gameWorld: GameWorld): boolean;
+}
 interface AllianceManager {
     areAllied(player1: Player, player2: Player): boolean;
 }
@@ -307,6 +312,16 @@ export class Warhead {
     }
     computeDamage(baseDamage: number, target: GameObject, gameWorld: GameWorld, isWeatherStorm = false): number {
         let damage = baseDamage;
+        // Retail InfantryClass::ReceiveDamage @0x517FA0, before the InfDeath
+        // switch: `if (pWH->InfDeath == 9 && this->GetHeight() > 0) *pDamage = 0`.
+        // A mutator cannot reach a man off the ground - a paradropper still in
+        // the air, or a jumpjet infantryman. A man on a bridge stands on his
+        // surface, so his height is 0 and he mutates normally.
+        if (this.rules.infDeath === InfDeathType.Mutate &&
+            target.isInfantry() &&
+            (target.onBridge ? 0 : target.tileElevation) > 0) {
+            return 0;
+        }
         if (damage > 0 && target.isTechno() && (target as TechnoObject).invulnerableTrait.isActive()) {
             return 0;
         }
@@ -387,7 +402,15 @@ export class Warhead {
         }
         if (!healthTrait.health) {
             if (target.isInfantry()) {
-                (target as InfantryObject).infDeathType = this.rules.infDeath;
+                const infantry = target as InfantryObject;
+                infantry.infDeathType = this.rules.infDeath;
+                // Retail's guarded InfDeath=9 arm: the mutation animation
+                // replaces the death when the cell allows it, and falls through
+                // to an ordinary Die2 death when it does not.
+                if (this.rules.infDeath === InfDeathType.Mutate &&
+                    !gameWorld.animToInfantryTrait.scheduleMutation(target, weaponInfo?.player, gameWorld)) {
+                    infantry.infDeathType = InfDeathType.Explode;
+                }
             }
             if (this.rules.temporal) {
                 (target as any).deathType = DeathType.Temporal;

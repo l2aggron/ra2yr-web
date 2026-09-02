@@ -88,6 +88,7 @@ export class Game {
     public lastGameEndCheck: number | undefined;
     public sellTrait: any;
     public stalemateDetectTrait: any;
+    public animToInfantryTrait: any;
     get onEnd() {
         return this._onEnd.asEvent();
     }

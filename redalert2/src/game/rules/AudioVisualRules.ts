@@ -32,10 +32,6 @@ export class AudioVisualRules {
     private impactLandSound?: string;
     private impactWaterSound?: string;
     public masterMindOverloadDeathSound: string = '';
-    private infantryExplode: string = '';
-    private flamingInfantry: string = '';
-    private infantryHeadPop: string = '';
-    private infantryNuked: string = '';
     private ironCurtainInvokeAnim: string = '';
     private messageDuration: number = 10;
     private metallicDebris: string[] = [];
@@ -88,10 +84,6 @@ export class AudioVisualRules {
         this.impactLandSound = ini.getString("ImpactLandSound") || undefined;
         this.impactWaterSound = ini.getString("ImpactWaterSound") || undefined;
         this.masterMindOverloadDeathSound = str("MasterMindOverloadDeathSound");
-        this.infantryExplode = str("InfantryExplode", "S_BANG34");
-        this.flamingInfantry = str("FlamingInfantry", "FLAMEGUY");
-        this.infantryHeadPop = str("InfantryHeadPop", "YURIDIE");
-        this.infantryNuked = str("InfantryNuked", "NUKEDIE");
         this.ironCurtainInvokeAnim = str("IronCurtainInvokeAnim", "IRONBLST");
         this.messageDuration = ini.getNumber("MessageDuration", 10);
         this.metallicDebris = arr("MetallicDebris", ["DBRIS1LG", "DBRIS2LG", "DBRIS3LG", "DBRIS4LG", "DBRIS5LG", "DBRIS6LG", "DBRIS7LG", "DBRIS8LG", "DBRIS9LG", "DBRS10LG", "DBRIS1SM", "DBRIS2SM", "DBRIS3SM", "DBRIS4SM", "DBRIS5SM", "DBRIS6SM", "DBRIS7SM", "DBRIS8SM", "DBRIS9SM", "DBRS10SM"]);

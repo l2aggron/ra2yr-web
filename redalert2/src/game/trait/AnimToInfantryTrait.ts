@@ -1,0 +1,115 @@
+import { ObjectType } from '@/engine/type/ObjectType';
+import { getAnimDurationTicks } from '@/game/art/animDuration';
+import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
+import { SpeedType } from '@/game/type/SpeedType';
+import { NotifyTick } from './interface/NotifyTick';
+
+/** How far retail's MapClass::NearByLocation looks for somewhere to put the result. */
+const NEARBY_SEARCH_RADIUS = 2;
+
+interface PendingAnim {
+    animName: string;
+    tile: any;
+    onBridge: boolean;
+    owner: any;
+    ticksLeft: number;
+    /**
+     * Created on the first placement attempt and kept across retries, so a
+     * blocked cell costs no extra object ids - retail holds the same
+     * InfantryClass across the frames its Unlimbo keeps failing.
+     */
+    product?: any;
+}
+
+/**
+ * The "an animation makes a unit when it ends" hook, retail AnimClass::Update
+ * @0x423AC0: an AnimTypeClass with MakeInfantry=N creates
+ * Rules->AnimToInfantry[N] at the animation's cell, owned by the animation's
+ * house, and rewinds a frame to retry when the cell will not take it. Stock
+ * rules use it for exactly one thing - [GENDEATH], the InfDeath=9 mutation
+ * animation, index 0 of the one-entry list [General] AnimToInfantry=BRUTE.
+ *
+ * The mutation itself is the guarded arm of InfantryClass::ReceiveDamage
+ * @0x517FA0: the cell must be foot-walkable (or the man on a bridge), hold no
+ * building, and NearByLocation must find somewhere to put the result. Any of
+ * those failing means an ordinary Die2 death - no animation, no Brute.
+ */
+export class AnimToInfantryTrait {
+    private pending: PendingAnim[] = [];
+
+    /**
+     * The InfDeath=9 arm. Returns whether the man mutates; false means the
+     * caller falls through to the ordinary death retail plays there.
+     */
+    scheduleMutation(infantry: any, killer: any, game: any): boolean {
+        const animName = game.rules.general.infantryMutate;
+        if (!animName) {
+            return false;
+        }
+        const tile = infantry.tile;
+        const onBridge = !!infantry.onBridge;
+        // GroundSpeedTable[cell->LandType * 9] != 0.0f || OnBridge - the land
+        // itself must take a man; standing objects are the next two checks.
+        if (!onBridge && !game.map.terrain.getPassableSpeed(tile, SpeedType.Foot, true, false, [], true)) {
+            return false;
+        }
+        if (game.map.getGroundObjectsOnTile(tile).some((obj: any) => obj.isBuilding())) {
+            return false;
+        }
+        if (!this.findNearbyLocation(tile, game)) {
+            return false;
+        }
+        this.pending.push({
+            animName,
+            tile,
+            onBridge,
+            owner: killer,
+            ticksLeft: getAnimDurationTicks(game.art.getAnimation(animName)),
+        });
+        return true;
+    }
+
+    /** Retail MapClass::NearByLocation: is there anywhere around to put the result? */
+    private findNearbyLocation(tile: any, game: any): any {
+        return new RadialTileFinder(game.map.tiles, game.map.mapBounds, tile, { width: 1, height: 1 }, 0, NEARBY_SEARCH_RADIUS, (candidate: any) => game.map.terrain.getPassableSpeed(candidate, SpeedType.Foot, true, !!candidate.onBridgeLandType) > 0 &&
+            Math.abs(candidate.z - tile.z) < 2).getNextTile();
+    }
+
+    [NotifyTick.onTick](game: any): void {
+        for (const entry of [...this.pending]) {
+            if (entry.ticksLeft-- > 0) {
+                continue;
+            }
+            if (this.makeInfantry(entry, game)) {
+                this.pending.splice(this.pending.indexOf(entry), 1);
+            }
+        }
+    }
+
+    /** Returns whether the entry is finished with - spawned, or nothing to spawn. */
+    private makeInfantry(entry: PendingAnim, game: any): boolean {
+        const index = game.art.getAnimation(entry.animName).makeInfantry;
+        const animToInfantry: string[] = game.rules.general.animToInfantry;
+        if (index < 0 || index >= animToInfantry.length) {
+            return true;
+        }
+        const typeName = animToInfantry[index];
+        if (!game.rules.hasObject(typeName, ObjectType.Infantry)) {
+            console.warn(`[AnimToInfantryTrait] ${entry.animName} MakeInfantry=${index} names "${typeName}", which is not an infantry type; nothing created.`);
+            return true;
+        }
+        if (!entry.product) {
+            // Retail falls back to the Civilian house when the animation has no
+            // owner - an unowned GENDEATH still produces a Brute.
+            const owner = entry.owner ?? game.getCivilianPlayer();
+            entry.product = game.createUnitForPlayer(game.rules.getObject(typeName, ObjectType.Infantry), owner);
+        }
+        if (game.map.terrain.findObstacles({ tile: entry.tile, onBridge: entry.onBridge || undefined }, entry.product).length) {
+            // Retail's `--this->Animation; return`: the animation replays its
+            // last frame and tries again, so the unit arrives late, not never.
+            return false;
+        }
+        game.spawnObject(entry.product, entry.tile);
+        return true;
+    }
+}
