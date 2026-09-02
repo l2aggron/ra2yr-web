@@ -10,6 +10,7 @@ import { SuperWeaponType } from '@/game/type/SuperWeaponType';
 import { RadarEventType } from '@/game/rules/general/RadarRules';
 import { OrderFeedbackType } from '@/game/order/OrderFeedbackType';
 import { QueueType, QueueStatus } from '@/game/player/production/ProductionQueue';
+import { isGattlingSpinningUp } from '@/game/gameobject/trait/GattlingTrait';
 
 const detectedSuperWeaponEvaByType = new Map([
     [SuperWeaponType.MultiMissile, 'EVA_NuclearSiloDetected'],
@@ -257,17 +258,8 @@ export class SoundHandler {
                 this.weaponLoopHandles.delete(gameObject);
                 continue;
             }
-            // Mirror GattlingTrait's engagement predicate.
-            const attackTrait = gameObject.attackTrait;
-            const currentTask = gameObject.unitOrderTrait?.getCurrentTask?.();
-            const engaged = !gameObject.isDestroyed &&
-                !gameObject.isCrashing &&
-                !!attackTrait &&
-                !attackTrait.isDisabled() &&
-                ((!!currentTask && (currentTask as any)[Symbol.for("ra2.isAttackTask")] === true) ||
-                    !attackTrait.isIdle() ||
-                    !!attackTrait.opportunityFireTask);
-            if (!engaged) {
+            // The loop lives exactly as long as the escalation climbs.
+            if (!isGattlingSpinningUp(gameObject)) {
                 loop.handle.stop(); // AudioLoop.stop() plays the spin-down (decay) sound
                 this.weaponLoopHandles.delete(gameObject);
             }

@@ -145,6 +145,8 @@ export class TechnoRules extends ObjectRules {
     declare weaponCount: number;
     declare isGattling: boolean;
     declare weaponStages: number;
+    declare weaponStage: number[];
+    declare eliteStage: number[];
     declare rateUp: number;
     declare rateDown: number;
     declare deathWeapon?: string;
@@ -449,6 +451,19 @@ export class TechnoRules extends ObjectRules {
         this.weaponStages = this.ini.getNumber("WeaponStages", 1);
         this.rateUp = this.ini.getNumber("RateUp", 1);
         this.rateDown = this.ini.getNumber("RateDown", 50);
+        // Stage<n>/EliteStage<n> are the firing-timer thresholds the stage
+        // machine steps on, and Stage<WeaponStages> doubles as the timer's
+        // ceiling. Retail reads them into a zero-initialised int[6] and only
+        // for a gattling, so a missing key is 0 (which reads as "this stage is
+        // already reached") — every stock gattling declares the full set.
+        this.weaponStage = [];
+        this.eliteStage = [];
+        if (this.isGattling) {
+            for (let n = 1; n <= Math.max(1, this.weaponStages); n++) {
+                this.weaponStage.push(this.ini.getNumber("Stage" + n));
+                this.eliteStage.push(this.ini.getNumber("EliteStage" + n));
+            }
+        }
         this.deathWeapon = this.parseWeaponName(this.ini.getString("DeathWeapon"));
         this.deathWeaponDamageModifier = this.ini.getNumber("DeathWeaponDamageModifier", 1);
         this.occupyWeapon = this.parseWeaponName(this.ini.getString("OccupyWeapon"));

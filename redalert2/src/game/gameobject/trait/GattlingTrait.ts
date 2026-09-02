@@ -1,54 +1,82 @@
 import { NotifyTick } from './interface/NotifyTick';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 
-// Sim ticks of sustained fire per stage. With retail RateUp=1 this reaches
-// the top stage of a 3-stage gattling after ~7 seconds of continuous fire,
-// matching the original's feel; retail RateDown=50 spins it down almost
-// instantly when the gun goes quiet.
-const STAGE_TICKS = 54;
+/**
+ * Whether a gattling's barrels should keep spinning up this tick. Retail asks
+ * the same question through the fire error it just computed (UpdateTechnoFiring
+ * 0x736E10): OK/FACING/REARM/ROTATING climb, everything else — RANGE, MOVING,
+ * AMMO, or no target at all — decays. AttackTrait.isEngagingTarget is our
+ * equivalent of that split. Shared with SoundHandler, which keeps the looping
+ * gattling report alive off exactly the same answer.
+ */
+export function isGattlingSpinningUp(gameObject: any): boolean {
+    const attackTrait = gameObject.attackTrait;
+    return !gameObject.isDestroyed &&
+        !gameObject.isCrashing &&
+        !!attackTrait &&
+        !attackTrait.isDisabled() &&
+        attackTrait.isEngagingTarget();
+}
 
 /**
- * Yuri's gattling escalation (IsGattling=yes): the longer the weapon keeps
- * firing, the higher its stage, swapping in the faster Weapon(2n+1)/(2n+2)
- * pair via ArmedTrait.selectGattlingStage.
+ * Yuri's gattling escalation (IsGattling=yes): a firing timer climbs by RateUp
+ * per tick while the gun is engaged and falls by RateDown per tick once it is
+ * not, and the stage it crosses swaps in the faster Weapon(2n+1)/(2n+2) pair
+ * via ArmedTrait.selectGattlingStage. The thresholds are the rules' Stage<n>
+ * (EliteStage<n> for an elite unit); the last one is also the timer's ceiling,
+ * so the gap between it and the previous stage is the grace period the unit
+ * keeps its top weapon for after it stops firing.
+ *
+ * Retail: TechnoClass::GattlingRateUp 0x70DE70, GattlingRateDown 0x70E000.
  */
 export class GattlingTrait {
     private value: number = 0;
     private stage: number = 0;
 
     [NotifyTick.onTick](gameObject: any): void {
-        const attackTrait = gameObject.attackTrait;
         const armedTrait = gameObject.armedTrait;
-        if (!attackTrait || !armedTrait) {
+        if (!gameObject.attackTrait || !armedTrait) {
             return;
         }
         const rules = gameObject.rules;
-        const maxValue = Math.max(1, rules.weaponStages) * STAGE_TICKS;
-        // The barrels keep spinning for as long as the gun is ENGAGED on a
-        // target. The reliable engagement signal is an active Attack task
-        // (buildings fire without one via opportunity fire, covered by the
-        // attackState check); RateDown applies once the engagement ends.
-        const currentTask = gameObject.unitOrderTrait?.getCurrentTask?.();
-        const engaged = ((!!currentTask && (currentTask as any)[Symbol.for("ra2.isAttackTask")] === true) ||
-            !attackTrait.isIdle() ||
-            // Buildings defend through the attack trait's internal
-            // opportunity-fire task, never a unit order.
-            !!attackTrait.opportunityFireTask) &&
-            !attackTrait.isDisabled();
-        if (engaged) {
-            this.value = Math.min(maxValue - 1, this.value + rules.rateUp);
+        const isElite = gameObject.veteranLevel === VeteranLevel.Elite;
+        const thresholds: number[] = isElite ? rules.eliteStage : rules.weaponStage;
+        const lastStage = Math.max(1, rules.weaponStages) - 1;
+        if (isGattlingSpinningUp(gameObject)) {
+            // GattlingRateUp: the timer climbs only while below the last
+            // stage's threshold, and the step up is decided on the value the
+            // tick started with — so a stage is entered one tick after its
+            // threshold is reached.
+            const previous = this.value;
+            if (previous < thresholds[lastStage]) {
+                this.value = previous + rules.rateUp;
+            }
+            if (this.stage < lastStage && previous >= thresholds[this.stage]) {
+                this.setStage(this.stage + 1, armedTrait, isElite);
+            }
         }
         else {
-            this.value = Math.max(0, this.value - rules.rateDown);
+            // GattlingRateDown: a zero decrement is retail's documented
+            // override — the timer drops to zero outright instead of decaying.
+            // The step down reads the value already decremented, so it lands on
+            // the same tick the threshold is crossed, one stage at a time.
+            this.value = rules.rateDown > 0 ? Math.max(0, this.value - rules.rateDown) : 0;
+            if (this.stage > 0 && this.value < thresholds[this.stage - 1]) {
+                this.setStage(this.stage - 1, armedTrait, isElite);
+            }
         }
-        const newStage = Math.floor(this.value / STAGE_TICKS);
-        if (newStage !== this.stage) {
-            this.stage = newStage;
-            armedTrait.selectGattlingStage(newStage, gameObject.veteranLevel === VeteranLevel.Elite);
-        }
+    }
+
+    private setStage(stage: number, armedTrait: any, isElite: boolean): void {
+        this.stage = stage;
+        armedTrait.selectGattlingStage(stage, isElite);
     }
 
     getStage(): number {
         return this.stage;
+    }
+
+    getValue(): number {
+        return this.value;
     }
 }

@@ -49,6 +49,17 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             this.attackState === AttackState.FireUp ||
             this.attackState === AttackState.JustFired;
     }
+    /**
+     * Engaged on a target: in range with line of sight, and only waiting on the
+     * turret, the facing or the reload. Retail's gattling spin-up gate accepts
+     * exactly the fire errors OK, FACING, REARM and ROTATING
+     * (UpdateTechnoFiring 0x736E10); CheckRange is its RANGE/MOVING — the unit
+     * is out of range or still driving in — and Idle means no target at all.
+     */
+    isEngagingTarget(): boolean {
+        return this.attackState !== AttackState.Idle &&
+            this.attackState !== AttackState.CheckRange;
+    }
     isDisabled(): boolean {
         return this.disabled;
     }
