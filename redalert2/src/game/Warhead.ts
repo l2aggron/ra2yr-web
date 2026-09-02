@@ -389,6 +389,10 @@ export class Warhead {
             warhead: this
         };
     }
+    // `isWeatherStorm` belongs to the Weather Control storm alone: it suppresses
+    // the AnimList explosion, skips verses against bridges and walls, and marks
+    // the event so the renderer draws a WCLBOLT and plays thunder. It is not a
+    // general "no explosion animation" switch.
     detonate(gameWorld: GameWorld, baseDamage: number, centerTile: Position, elevation: number, centerCoords: Vector3, zone: ZoneType, collisionType: CollisionType | undefined, target: {
         obj?: GameObject;
         getBridge?(): GameObject;
