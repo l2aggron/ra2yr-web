@@ -506,7 +506,9 @@ export class Vehicle {
             r_tilt.pitch !== this.lastTilt.pitch ||
             r_tilt.yaw !== this.lastTilt.yaw ||
             t) {
-            this.lastTilt = r_tilt;
+            // TilterTrait mutates its own tilt object in place, so this must be
+            // a snapshot; aliasing it made the comparison above always false.
+            this.lastTilt = { yaw: r_tilt.yaw, pitch: r_tilt.pitch };
             this.tiltObj.rotation.y = THREE.MathUtils.degToRad(r_tilt.yaw);
             this.tiltObj.rotation.x = THREE.MathUtils.degToRad(r_tilt.pitch);
             this.tiltObj.updateMatrix();

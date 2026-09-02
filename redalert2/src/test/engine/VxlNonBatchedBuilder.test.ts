@@ -1,0 +1,108 @@
+import { describe, expect, mock, test } from 'bun:test';
+import * as THREE from 'three';
+
+// TextureUtils.textureFromPalette builds an HTMLCanvasElement; bun test has no
+// DOM and the palette texture is irrelevant to the matrix maths under test.
+mock.module('@/engine/gfx/TextureUtils', () => ({
+    TextureUtils: { textureFromPalette: () => new THREE.Texture() },
+}));
+
+const { VxlNonBatchedBuilder } = await import('@/engine/renderable/builder/VxlNonBatchedBuilder');
+const { Vehicle } = await import('@/engine/renderable/entity/Vehicle');
+
+// Task yr-hva-animation-drift: VxlBuilder.build() sets matrixAutoUpdate=false on
+// every section mesh, so Object3D.applyMatrix4 premultiplies the HVA frame onto
+// the previous tick's matrix instead of replacing it (M_n = H_n * M_{n-1}).
+// The Gatling tank's turret walked away from the hull 8 times a second.
+
+const HVA_FRAME_MS = 125;
+
+function buildTurret() {
+    // Frame 0 identity, frame 1 translates 10 along Z.
+    const matrices = [new THREE.Matrix4(), new THREE.Matrix4().makeTranslation(0, 0, 10)];
+    const section = {
+        name: 'turret',
+        transfMatrix: new THREE.Matrix4(),
+        // Mirrors Section.scaleHvaMatrix with hvaMultiplier = scale = 1.
+        scaleHvaMatrix: (matrix: THREE.Matrix4) => matrix.clone(),
+    };
+    const builder = new VxlNonBatchedBuilder(
+        { sections: [section] } as any,
+        { hash: 1 } as any,
+        { sections: [{ getMatrix: (index: number) => matrices[index], matrices }] } as any,
+        { get: () => new THREE.BufferGeometry() } as any,
+        { rotation: { y: 0 } } as any,
+    );
+    builder.build();
+    return { builder, mesh: builder.getSection('turret')! };
+}
+
+describe('VxlNonBatchedBuilder.updateHvaAnimation (AC-1)', () => {
+    test('a two-frame HVA alternates between its frames instead of accumulating', () => {
+        const { builder, mesh } = buildTurret();
+        const seen: number[] = [];
+        for (const timeMs of [0, HVA_FRAME_MS, 2 * HVA_FRAME_MS, 3 * HVA_FRAME_MS]) {
+            builder.updateHvaAnimation(timeMs);
+            seen.push(mesh.matrix.elements[14]);
+        }
+        // Unpatched this walks [0, 10, 10, 20].
+        expect(seen).toEqual([0, 10, 0, 10]);
+    });
+
+    test('the section stays bounded over many frames', () => {
+        const { builder, mesh } = buildTurret();
+        for (let frame = 0; frame < 200; frame++) {
+            builder.updateHvaAnimation(frame * HVA_FRAME_MS);
+        }
+        expect(mesh.matrix.elements[14]).toBe(10);
+        // position/quaternion/scale must agree with the matrix the renderer uses.
+        expect(mesh.position.z).toBe(10);
+        expect(mesh.scale.x).toBe(1);
+    });
+
+    test('an excluded (rotor-driven) section is left alone', () => {
+        const { builder, mesh } = buildTurret();
+        builder.updateHvaAnimation(HVA_FRAME_MS, new Set(['turret']));
+        expect(mesh.matrix.elements[14]).toBe(0);
+    });
+});
+
+describe('Vehicle.updateVxlRotation tilt tracking (AC-2)', () => {
+    function tiltStub() {
+        const tilt = { yaw: 0, pitch: 0 };
+        const applied: Array<{ x: number; y: number }> = [];
+        const tiltObj = { rotation: { x: 0, y: 0 }, updateMatrix() { applied.push({ x: this.rotation.x, y: this.rotation.y }); } };
+        return {
+            tilt,
+            applied,
+            stub: {
+                gameObject: { tilterTrait: { tilt }, turretTrait: undefined },
+                tiltObj,
+                dirWrapObj: { rotation: { x: 0, y: 0 }, updateMatrix() { } },
+                turret: undefined,
+                vxlBuilders: [],
+                objectArt: { rotors: undefined },
+                rotorSpeeds: [],
+            },
+        };
+    }
+
+    test('a tilt mutated in place is re-applied', () => {
+        const { tilt, applied, stub } = tiltStub();
+        Vehicle.prototype.updateVxlRotation.call(stub, 0, false);
+        expect(applied.length).toBe(1);
+        // TilterTrait mutates its own tilt object; storing it by reference made
+        // the change-comparison compare the object with itself.
+        tilt.pitch = 12;
+        Vehicle.prototype.updateVxlRotation.call(stub, 0, false);
+        expect(applied.length).toBe(2);
+        expect(applied[1].x).toBeCloseTo(THREE.MathUtils.degToRad(12), 10);
+    });
+
+    test('an unchanged tilt is not re-applied', () => {
+        const { applied, stub } = tiltStub();
+        Vehicle.prototype.updateVxlRotation.call(stub, 0, false);
+        Vehicle.prototype.updateVxlRotation.call(stub, 0, false);
+        expect(applied.length).toBe(1);
+    });
+});

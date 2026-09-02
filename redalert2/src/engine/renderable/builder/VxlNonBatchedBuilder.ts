@@ -94,11 +94,11 @@ export class VxlNonBatchedBuilder extends VxlBuilder {
                 continue;
             }
             const matrix = section.scaleHvaMatrix(hvaSection.getMatrix(frame % frameCount));
-            mesh.position.set(0, 0, 0);
-            mesh.quaternion.set(0, 0, 0, 1);
-            mesh.scale.set(1, 1, 1);
-            mesh.applyMatrix4(matrix);
-            mesh.updateMatrix();
+            // Assign, never applyMatrix4: VxlBuilder.build() clears
+            // matrixAutoUpdate, so applyMatrix4 would premultiply this frame
+            // onto the previous tick's matrix and the section would drift away.
+            mesh.matrix.copy(matrix);
+            mesh.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
         }
     }
     setPalette(palette: Palette): void {
