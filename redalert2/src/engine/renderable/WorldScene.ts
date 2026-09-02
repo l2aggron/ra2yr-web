@@ -209,8 +209,6 @@ export class WorldScene extends RenderableContainer {
             this.scene.position.x -= 0.1 * Coords.ISO_WORLD_SCALE;
             this.scene.position.z -= 0.1 * Coords.ISO_WORLD_SCALE;
             this.scene.updateMatrix();
-            const axesHelper = new THREE.AxesHelper(Coords.LEPTONS_PER_TILE);
-            this.scene.add(axesHelper);
             this.scene.add(this.ambientLight);
             const light = this.directionalLight;
             light.position.copy(LIGHT_OFFSET);
