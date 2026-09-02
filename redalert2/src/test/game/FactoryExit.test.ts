@@ -1,0 +1,183 @@
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+// Game/FactoryTrait sit in an import cycle (MoveTask <-> harvester tasks);
+// loading HarvesterTrait first gives the order the app's own entry point produces.
+import '@/game/gameobject/trait/HarvesterTrait';
+import { ExitFactoryTask } from '@/game/gameobject/task/move/ExitFactoryTask';
+import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { MoveState } from '@/game/gameobject/trait/MoveTrait';
+import { Terrain } from '@/game/map/Terrain';
+import { FactoryType } from '@/game/rules/TechnoRules';
+import { LandType } from '@/game/type/LandType';
+import { SpeedType } from '@/game/type/SpeedType';
+
+// Task yr-factory-exit-block. ExitFactoryTask heads for the factory's INTERNAL
+// rally - a cell of the footprint - and only switches to the player's rally
+// point once the unit has passed the factory's impassable columns. It decided
+// that with "is the factory a blocker on my cell", which yr-building-impassable-
+// scope redefined as "am I off the footprint": on a war factory that can never
+// come true from inside, so the tank parked on the exit lane, blocked the next
+// one, and the player's rally point was never applied - it is applied nowhere
+// else (ExitFactoryTask.ts:88-94 is the only site).
+
+const noopSubscribe = { subscribe: () => {} };
+const FOUNDATION = { width: 5, height: 3 };
+const ORIGIN = { rx: 10, ry: 20 };
+
+let onStartSpy: any;
+let onTickSpy: any;
+beforeAll(() => {
+    // Under test is ExitFactoryTask's own exit bookkeeping; MoveTask's path
+    // machinery wants a whole live game and is exercised elsewhere.
+    onStartSpy = spyOn(MoveTask.prototype, 'onStart').mockImplementation(() => {});
+    onTickSpy = spyOn(MoveTask.prototype, 'onTick').mockImplementation(() => false);
+});
+afterAll(() => {
+    onStartSpy.mockRestore();
+    onTickSpy.mockRestore();
+});
+
+function scene(factoryRules: any = {}, factoryType: FactoryType = FactoryType.UnitType) {
+    const cells = new Map<string, any>();
+    const tileAt = (rx: number, ry: number) => {
+        const key = rx + ',' + ry;
+        if (!cells.has(key)) {
+            cells.set(key, { rx, ry, landType: LandType.Clear, onBridgeLandType: undefined, terrainType: undefined });
+        }
+        return cells.get(key);
+    };
+    const squatters: any[] = [];
+    const factory: any = {
+        tile: tileAt(ORIGIN.rx, ORIGIN.ry),
+        isTerrain: () => false,
+        isBuilding: () => true,
+        isUnit: () => false,
+        isDestroyed: false,
+        art: { foundation: FOUNDATION },
+        factoryTrait: { type: factoryType },
+        rules: {
+            invisibleInGame: false, leaveRubble: false, gate: false,
+            unitRepair: false, bunker: false, weaponsFactory: true,
+            numberImpassableRows: 1,
+            ...factoryRules,
+        },
+    };
+    const occupies = (tile: any) =>
+        tile.rx >= ORIGIN.rx && tile.rx < ORIGIN.rx + FOUNDATION.width &&
+        tile.ry >= ORIGIN.ry && tile.ry < ORIGIN.ry + FOUNDATION.height;
+    const tileOccupation: any = {
+        onChange: noopSubscribe,
+        getObjectsOnTile: (tile: any) => (occupies(tile) ? [factory] : []),
+        getGroundObjectsOnTile: (tile: any) => squatters.filter((u) => u.tile === tile),
+        calculateTilesForGameObject: () => {
+            const tiles: any[] = [];
+            for (let dy = 0; dy < FOUNDATION.height; dy++) {
+                for (let dx = 0; dx < FOUNDATION.width; dx++) {
+                    tiles.push(tileAt(ORIGIN.rx + dx, ORIGIN.ry + dy));
+                }
+            }
+            return tiles;
+        },
+        isTileOccupiedBy: (tile: any, obj: any) => obj === factory && occupies(tile),
+    };
+    const terrain = new Terrain(
+        { forEach: () => {} } as any,
+        'temperate' as any,
+        { isWithinBounds: () => true, onLocalResize: noopSubscribe } as any,
+        tileOccupation,
+        { getLandRules: () => ({ getSpeedModifier: () => 1 }) } as any,
+    );
+    const game: any = {
+        map: { terrain, tileOccupation, tiles: { getByMapCoords: tileAt } },
+        rules: { general: { closeEnough: 3 } },
+    };
+    return { game, factory, tileAt, squatters };
+}
+
+function mover(tile: any, isInfantry = false, orderTrait?: any) {
+    return {
+        tile,
+        isUnit: () => true,
+        isInfantry: () => isInfantry,
+        rules: { speedType: isInfantry ? SpeedType.Foot : SpeedType.Track },
+        moveTrait: { moveState: MoveState.ReachedNextWaypoint },
+        unitOrderTrait: orderTrait ?? { getCurrentTask: () => undefined, addTask: () => {}, addTaskNext: () => {} },
+    };
+}
+
+/** Run the task past the ramp-clearing pass, which costs two ticks. */
+function runExit(game: any, factory: any, unit: any, internalRally: any, rallyNode: any) {
+    const task: any = new ExitFactoryTask(game, factory, internalRally, rallyNode);
+    task.onStart(unit);
+    task.onTick(unit);
+    task.onTick(unit);
+    return task;
+}
+
+describe('the exit ends at the rally point, not on the lane (AC-1)', () => {
+    test('a tank that has passed the impassable column drops the link and heads for the rally', () => {
+        const { game, factory, tileAt } = scene();
+        const internalRally = tileAt(ORIGIN.rx + 4, ORIGIN.ry + 1);
+        const rallyNode = { tile: tileAt(ORIGIN.rx + 9, ORIGIN.ry + 1), onBridge: undefined };
+        const task = runExit(game, factory, mover(tileAt(ORIGIN.rx + 2, ORIGIN.ry + 1)), internalRally, rallyNode);
+        expect(task.options.ignoredBlockers).toBeUndefined();
+        expect(task.targetTile).toBe(rallyNode.tile);
+    });
+
+    test('a tank still on the impassable column keeps the link and the internal rally', () => {
+        const { game, factory, tileAt } = scene();
+        const internalRally = tileAt(ORIGIN.rx + 4, ORIGIN.ry + 1);
+        const rallyNode = { tile: tileAt(ORIGIN.rx + 9, ORIGIN.ry + 1), onBridge: undefined };
+        const task = runExit(game, factory, mover(tileAt(ORIGIN.rx, ORIGIN.ry + 1)), internalRally, rallyNode);
+        expect(task.options.ignoredBlockers).toEqual([factory]);
+        expect(task.targetTile).toBe(internalRally);
+    });
+
+    test('the player rally point is the tile the unit is retargeted to', () => {
+        const { game, factory, tileAt } = scene();
+        const playerRally = { tile: tileAt(ORIGIN.rx - 6, ORIGIN.ry + 7), onBridge: undefined };
+        const task = runExit(game, factory, mover(tileAt(ORIGIN.rx + 2, ORIGIN.ry + 1)),
+            tileAt(ORIGIN.rx + 4, ORIGIN.ry + 1), playerRally);
+        expect(task.targetTile).toBe(playerRally.tile);
+        expect(task.cancellable).toBe(true);
+        expect(task.options.closeEnoughTiles).toBe(3);
+        expect(task.options.strictCloseEnough).toBe(false);
+    });
+});
+
+describe('a unit parked on the exit lane is scattered for the next one (AC-2)', () => {
+    test('the ramp scan covers the lane and orders the squatter away', () => {
+        const { game, factory, tileAt, squatters } = scene();
+        const lane = tileAt(ORIGIN.rx + 4, ORIGIN.ry + 1);
+        const scattered: any[] = [];
+        squatters.push(mover(lane, false, {
+            getCurrentTask: () => undefined,
+            addTask: (task: any) => scattered.push(task),
+            addTaskNext: () => {},
+        }));
+        const unit = mover(tileAt(ORIGIN.rx + 2, ORIGIN.ry + 1));
+        const task: any = new ExitFactoryTask(game, factory, lane,
+            { tile: tileAt(ORIGIN.rx + 9, ORIGIN.ry + 1), onBridge: undefined });
+        task.onStart(unit);
+        // The link opens columns 1..4 of the 5x3 footprint - twelve cells.
+        expect(task.checkRampTiles.length).toBe(12);
+        expect(task.checkRampTiles).toContain(lane);
+        task.onTick(unit);
+        expect(scattered.length).toBe(1);
+    });
+});
+
+describe('infantry keeps the pre-scoping rule (AC-3)', () => {
+    test('a GI on a keyless barracks footprint holds the link until it is off', () => {
+        const { game, factory, tileAt } = scene(
+            { weaponsFactory: false, numberImpassableRows: -1 }, FactoryType.InfantryType);
+        const internalRally = tileAt(ORIGIN.rx + 4, ORIGIN.ry + 2);
+        const rallyNode = { tile: tileAt(ORIGIN.rx + 9, ORIGIN.ry + 1), onBridge: undefined };
+        const inside: any = new ExitFactoryTask(game, factory, internalRally, rallyNode);
+        inside.onTick(mover(tileAt(ORIGIN.rx + 2, ORIGIN.ry + 1), true));
+        expect(inside.options.ignoredBlockers).toEqual([factory]);
+        const outside: any = new ExitFactoryTask(game, factory, internalRally, rallyNode);
+        outside.onTick(mover(tileAt(ORIGIN.rx + 5, ORIGIN.ry + 1), true));
+        expect(outside.options.ignoredBlockers).toBeUndefined();
+        expect(outside.targetTile).toBe(rallyNode.tile);
+    });
+});

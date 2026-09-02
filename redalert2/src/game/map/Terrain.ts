@@ -465,6 +465,16 @@ export class Terrain {
      * bunker blocks regardless of N. `applyImpassableRows` is the caller's
      * verdict on whether this mover gets the exception at all.
      */
+    /**
+     * Retail BuildingClass::IsCellImpassable (0x458A00): the cells this building
+     * keeps closed even to a mover that holds its link. A vehicle gets the
+     * NumberImpassableRows rule, infantry the whole foundation. Distinct from
+     * isBlockerObject, which answers for a mover with no link at all and so is
+     * true across the whole foundation.
+     */
+    public isImpassableFoundationCell(building: GameObject, tile: Tile, isInfantry: boolean): boolean {
+        return this.isFoundationCellBlocked(building, tile, !isInfantry);
+    }
     private isFoundationCellBlocked(obj: GameObject, tile: Tile, applyImpassableRows: boolean): boolean {
         const foundation = obj.art.foundation;
         const impassableColumns = applyImpassableRows &&

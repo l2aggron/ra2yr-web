@@ -80,9 +80,16 @@ export class ExitFactoryTask extends MoveTask {
             }
             this.checkRampTiles = undefined;
         }
+        // The exit is over once the unit has passed the columns the factory
+        // keeps impassable - retail's "tanks unlimbo on the second cell". Ask
+        // that of the factory itself: whether the factory blocks the cell for
+        // a unit with no link is a different question, and since
+        // yr-building-impassable-scope its answer is yes anywhere on the
+        // footprint, which left the unit parked on the exit lane with the
+        // player's rally point never applied.
         if (unit.moveTrait.moveState === MoveState.ReachedNextWaypoint &&
             this.options?.ignoredBlockers &&
-            !this.game.map.terrain.isBlockerObject(this.factory, unit.tile, false, unit.rules.speedType, unit.isInfantry())) {
+            !this.game.map.terrain.isImpassableFoundationCell(this.factory, unit.tile, unit.isInfantry())) {
             this.options.ignoredBlockers = undefined;
             this.preventOpportunityFire = false;
             if (this.rallyPoint) {
