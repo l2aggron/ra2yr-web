@@ -119,6 +119,7 @@ export class Production {
             object.techLevel !== -1 &&
             object.techLevel <= this.maxTechLevel &&
             !(object.buildLimit === 0 && !this.player.isAi) &&
+            !this.isSuperWeaponBuildingBanned(object) &&
             this.hasFactoryFor(object) &&
             this.meetsPrerequisites(object) &&
             this.meetsStolenTech(object));
@@ -126,27 +127,19 @@ export class Production {
     getAvailableObjects(): any[] {
         return this.allAvailableObjects.filter(obj => this.isAvailableForProduction(obj));
     }
-    // True for an object the Superweapons lobby option strips of its only
-    // payload: a DisableableFromShell super weapon it would grant, with nothing
-    // else gated behind it. The option withholds the weapon, never the building
-    // (rulesmd [NukeSpecial]: "this determines which super weapons are turned
-    // off by the checkbox"), so a battle lab -- a prerequisite for half the tech
-    // tree -- is never reported here. Consumed by the bot API only: a human
-    // still sees the structure, a bot must not spend on a dud.
-    grantsNothingWithSuperWeaponsOff(object: any): boolean {
-        if (this.gameOpts.superWeapons || !object.superWeapon) {
-            return false;
-        }
-        if (!this.rules.getSuperWeapon(object.superWeapon).disableableFromShell) {
-            return false;
-        }
-        const prereqNames = [object.name];
-        for (const [prereqName, category] of PREREQ_MAP) {
-            if (this.rules.general.prereqCategories.get(category)?.includes(object.name)) {
-                prereqNames.push(prereqName);
-            }
-        }
-        return !this.allAvailableObjects.some((other: any) => other.prerequisite.some((prereq: string) => prereqNames.includes(prereq.toUpperCase())));
+    // Retail HouseClass::CanBuild (0x4F7870) rejects a BUILDING type with a
+    // DisableableFromShell super weapon while the Superweapons option is off,
+    // unless the type is listed in [AI] BuildTech -- which in stock rules is
+    // exactly NATECH,GATECH,YATECH, so the battle labs (and the whole tech tree
+    // above them) stay buildable while their Force Shield is withheld. The
+    // withholding itself happens at the grant, in SuperWeaponTrait, mirroring
+    // HouseClass::UpdateSuperWeaponsOwned (0x50AF10).
+    private isSuperWeaponBuildingBanned(object: any): boolean {
+        return (object.type === ObjectType.Building &&
+            !!object.superWeapon &&
+            !this.gameOpts.superWeapons &&
+            !this.rules.ai.buildTech.includes(object.name) &&
+            this.rules.getSuperWeapon(object.superWeapon).disableableFromShell);
     }
     hasFactoryFor(object: any): boolean {
         if (object.owner.length) {

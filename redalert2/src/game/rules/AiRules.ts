@@ -1,7 +1,10 @@
 export class AiRules {
     private buildPower: string[] = [];
     private buildRefinery: string[] = [];
-    private buildTech: string[] = [];
+    // [AI] BuildTech: the battle labs. Retail HouseClass::CanBuild (0x4F7870)
+    // reads this list to exempt them from the Superweapons-off build ban,
+    // which is what keeps the tech tree reachable with the option off.
+    public buildTech: string[] = [];
     private tiberiumFarScan: number = 50;
     private tiberiumNearScan: number = 5;
     readIni(ini: any): AiRules {

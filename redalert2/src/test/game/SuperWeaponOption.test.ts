@@ -12,12 +12,17 @@ import { SuperWeaponTrait } from '@/game/gameobject/trait/SuperWeaponTrait';
 import { SuperWeaponsTrait } from '@/game/player/trait/SuperWeaponsTrait';
 import { NotifySpawn } from '@/game/gameobject/trait/interface/NotifySpawn';
 
-// Task yr-superweapon-checkbox-hides-labs: the lobby's Superweapons option
-// withholds the WEAPON, not the building granting it. Retail rulesmd comments
-// the flag on [NukeSpecial] as "this determines which superweapons are turned
-// off by the checkbox"; all three battle labs carry SuperWeapon=ForceShieldSpecial
-// (DisableableFromShell=yes), so filtering the BUILDING made the labs -- and the
-// whole tech tree above them -- unbuildable whenever the option was off.
+// Task yr-superweapon-checkbox-hides-labs. The lobby's Superweapons option acts
+// in TWO retail places, established by decompile (see the hypothesis page
+// hypothesis-superweapon-option-buildability):
+//   HouseClass::CanBuild 0x4F7870          -- a BUILDING type with a
+//     DisableableFromShell super weapon is unbuildable while the option is off,
+//     UNLESS it is listed in [AI] BuildTech (stock: NATECH,GATECH,YATECH).
+//   HouseClass::UpdateSuperWeaponsOwned 0x50AF10 -- the weapon itself is taken
+//     off the owner regardless, so a battle lab builds but its Force Shield
+//     never appears.
+// The engine had only the first half and without the BuildTech exemption, so
+// the labs -- and the whole tech tree above them -- vanished with the option off.
 
 const RULES_INI = `[ForceShieldSpecial]
 DisableableFromShell=yes
@@ -90,6 +95,8 @@ const rules = {
         ]),
         prerequisiteProcAlternate: ['SMIN'],
     },
+    // Stock rulesmd [AI] BuildTech=NATECH,GATECH,YATECH.
+    ai: { buildTech: ['NATECH', 'GATECH', 'YATECH'] },
     getSuperWeapon: (name: string) => {
         const swRules = SUPER_WEAPONS.get(name);
         if (!swRules) {
@@ -122,12 +129,12 @@ function production(player: any, superWeapons: boolean, availableObjects = ALL_O
     return new Production(player, 10, { superWeapons }, rules, availableObjects);
 }
 
-describe('AC-1: the Superweapons option never hides the building', () => {
+describe('AC-1: [AI] BuildTech exempts the battle labs from the option', () => {
     // The Yuri Battle Lab is the reported symptom: radar (NAPSIS) built, lab
     // never offered, so no Yuri Prime / Genetic Mutator / Mastermind.
     const player = playerWith(['YACNST', 'YAWEAP', 'NAPSIS']);
 
-    test('a DisableableFromShell=yes super weapon building stays available with the option off', () => {
+    test('a BuildTech building stays available with the option off', () => {
         expect(production(player, false).isAvailableForProduction(technoRules('YATECH'))).toBe(true);
     });
     test('and with the option on', () => {
@@ -165,22 +172,25 @@ describe('AC-2: the option is honoured at the grant', () => {
     });
 });
 
-describe('AC-4: a bot is not offered a structure the option empties', () => {
+describe('AC-4: a non-BuildTech super weapon building is banned while the option is off', () => {
+    // One rule, one code path: the human sidebar and the bot both read
+    // isAvailableForProduction, so neither is offered the Psychic Dominator.
     const player = playerWith(['YACNST', 'YAWEAP', 'NAPSIS', 'YATECH']);
 
-    test('option off: a lone-super-weapon structure grants nothing', () => {
-        expect(production(player, false).grantsNothingWithSuperWeaponsOff(technoRules('YAPPET'))).toBe(true);
+    test('option off: the Psychic Dominator is not available', () => {
+        expect(production(player, false).isAvailableForProduction(technoRules('YAPPET'))).toBe(false);
     });
-    test('option off: a battle lab is spared -- it gates the tech tree', () => {
-        // YURIPR reaches YATECH through the TECH prerequisite category, YAPPET
-        // names it outright; either link is enough.
-        expect(production(player, false).grantsNothingWithSuperWeaponsOff(technoRules('YATECH'))).toBe(false);
+    test('option on: it is available again', () => {
+        expect(production(player, true).isAvailableForProduction(technoRules('YAPPET'))).toBe(true);
     });
-    test('option off: a DisableableFromShell=no structure is spared', () => {
-        expect(production(player, false).grantsNothingWithSuperWeaponsOff(technoRules('NAPSIS'))).toBe(false);
+    test('option off: a DisableableFromShell=no structure is untouched', () => {
+        expect(production(playerWith(['YACNST', 'YAWEAP']), false).isAvailableForProduction(technoRules('NAPSIS'))).toBe(true);
     });
-    test('option on: nothing is a dud', () => {
-        expect(production(player, true).grantsNothingWithSuperWeaponsOff(technoRules('YAPPET'))).toBe(false);
+    test('the ban is building-only, as retail checks WhatAmI() == BuildingType', () => {
+        // A vehicle carrying a SuperWeapon (retail has none, mods may) is not
+        // reached by the CanBuild clause.
+        const vehicle = technoRules('YAPPET', ObjectType.Vehicle);
+        expect(production(playerWith(['YACNST', 'YAWEAP', 'YATECH']), false).isAvailableForProduction(vehicle)).toBe(true);
     });
 });
 
