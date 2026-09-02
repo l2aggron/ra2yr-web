@@ -19,6 +19,7 @@ import { TntFxPlugin } from "@/engine/renderable/entity/plugin/TntFxPlugin";
 import { MindControlLinkPlugin } from "@/engine/renderable/entity/plugin/MindControlLinkPlugin";
 import { DrainLinkPlugin } from "@/engine/renderable/entity/plugin/DrainLinkPlugin";
 import { MagnetBeamPlugin } from "@/engine/renderable/entity/plugin/MagnetBeamPlugin";
+import { MindControlRingPlugin } from "@/engine/renderable/entity/plugin/MindControlRingPlugin";
 import { InfantryDisguisePlugin } from "@/engine/renderable/entity/plugin/InfantryDisguisePlugin";
 import { PsychicDetectPlugin } from "@/engine/renderable/entity/building/PsychicDetectPlugin";
 import { TrailerSmokePlugin } from "@/engine/renderable/entity/plugin/TrailerSmokePlugin";
@@ -44,6 +45,7 @@ interface GameEntity {
     };
     type: string;
     mindControllerTrait?: any;
+    mindControllableTrait?: any;
     drainTrait?: any;
     magnetizedTrait?: any;
     openToppedTrait?: any;
@@ -82,6 +84,8 @@ interface Rules {
     combatDamage: {
         ivanIconFlickerRate: number;
         drainAnimationType: string;
+        controlledAnimationType: string;
+        permaControlledAnimationType: string;
     };
 }
 interface Art {
@@ -224,7 +228,10 @@ export class RenderableFactory {
                 plugins.push(new DrainLinkPlugin(entity, this.rules.combatDamage.drainAnimationType));
             }
             if (entity.magnetizedTrait) {
-                plugins.push(new MagnetBeamPlugin(entity, this.rules.audioVisual.magnaBeamColor));
+                plugins.push(new MagnetBeamPlugin(entity, this.rules.audioVisual.magnaBeamColor, this.camera as any));
+            }
+            if (entity.mindControllableTrait) {
+                plugins.push(new MindControlRingPlugin(entity, this.rules.combatDamage.controlledAnimationType, this.rules.combatDamage.permaControlledAnimationType));
             }
             let renderable: RenderableEntity;
             if (entity.isBuilding()) {

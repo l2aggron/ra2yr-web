@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { IniFile } from '@/data/IniFile';
+import { CombatDamageRules } from '@/game/rules/CombatDamageRules';
 import { GeneralRules } from '@/game/rules/GeneralRules';
 import { MindControllerTrait } from '@/game/gameobject/trait/MindControllerTrait';
 import { HealthTrait } from '@/game/gameobject/trait/HealthTrait';
@@ -8,7 +9,10 @@ import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 import { EventType } from '@/game/event/EventType';
 import { WeaponRules } from '@/game/rules/WeaponRules';
 
-// Task yr-mastermind-overload: retail [General] OverloadCount/OverloadDamage/OverloadFrames.
+// Task yr-mastermind-overload: retail OverloadCount/OverloadDamage/OverloadFrames.
+// Task yr-mastermind-links-overload: they sit in [CombatDamage], not [General] -
+// read from [General] they came back empty against live rules and nothing ever
+// overloaded, while a synthetic [General] section kept the tests green.
 // Task yr-mastermind-overload-retail-timing: the countdown starts at 30 on
 // creation and reloads in every tier (it never resets), the sound is an
 // overloading cue at the first damaging tick, and capacity plus the right to
@@ -21,7 +25,7 @@ function makeController(overload = RETAIL, capacity = 3, infinite = true) {
     const destroyed: any[] = [];
     const events: any[] = [];
     const game: any = {
-        rules: { general: { mindControlOverload: overload } },
+        rules: { combatDamage: { mindControlOverload: overload } },
         traits: noTraits,
         events: { dispatch: (event: any) => { events.push(event); } },
         changeObjectOwner: () => undefined,
@@ -41,17 +45,35 @@ function makeController(overload = RETAIL, capacity = 3, infinite = true) {
     return { trait, mastermind, game, control, tick, destroyed, overloadCues, hp: () => mastermind.healthTrait.getHitPoints() };
 }
 
-describe('GeneralRules overload lists (AC-1)', () => {
-    test('parses the three parallel lists', () => {
+describe('CombatDamageRules overload lists (AC-1)', () => {
+    // Verbatim from retail rulesmd.ini [CombatDamage], inline comments and all -
+    // that is where the block lives, three lines under the Tank Bunker keys.
+    const RETAIL_EXCERPT = [
+        '[CombatDamage]',
+        ';***MasterMind Overload***',
+        'OverloadCount=3,6,10,50\t\t;You fall into the biggest category you are equal or less than (last number arbitrary since past it will be last category anyway)',
+        'OverloadDamage=0,50,100,500\t;You take this much damage',
+        'OverloadFrames=30,60,60,60\t;This often',
+        'ControlledAnimationType=MINDANIM',
+        'PermaControlledAnimationType=MINDANIMR',
+        '',
+    ].join('\n');
+    test('parses the three parallel lists and the ring animations off [CombatDamage]', () => {
+        const ini = new IniFile(RETAIL_EXCERPT);
+        const combatDamage = new CombatDamageRules().readIni(ini.getSection('CombatDamage') as any);
+        expect(combatDamage.mindControlOverload).toEqual(RETAIL);
+        expect(combatDamage.controlledAnimationType).toBe('MINDANIM');
+        expect(combatDamage.permaControlledAnimationType).toBe('MINDANIMR');
+        const ra2 = new CombatDamageRules().readIni(new IniFile('[CombatDamage]\n').getSection('CombatDamage') as any);
+        expect(ra2.mindControlOverload).toEqual({ count: [], damage: [], frames: [] });
+        expect(ra2.controlledAnimationType).toBe('');
+    });
+    test('[General] carries none of it, so nobody reads it from there again', () => {
         // The [General] keys GeneralRules refuses to default (ParadropRules, prerequisite categories).
         const required = '[General]\nParadropPlane=PDPLANE\nPrerequisitePower=GAPOWR\nPrerequisiteFactory=GAWEAP\nPrerequisiteBarracks=GAPILE\nPrerequisiteRadar=GAAIRC\nPrerequisiteTech=GATECH\nPrerequisiteProc=GAREFN\n';
-        const ini = new IniFile(required + 'OverloadCount=3,6,10,50\nOverloadDamage=0,50,100,500\nOverloadFrames=30,60,60,60\n');
         const general = new GeneralRules();
-        general.readIni(ini.getSection('General') as any);
-        expect(general.mindControlOverload).toEqual(RETAIL);
-        const ra2 = new GeneralRules();
-        ra2.readIni(new IniFile(required).getSection('General') as any);
-        expect(ra2.mindControlOverload).toEqual({ count: [], damage: [], frames: [] });
+        general.readIni(new IniFile(required).getSection('General') as any);
+        expect((general as any).mindControlOverload).toBeUndefined();
     });
 });
 

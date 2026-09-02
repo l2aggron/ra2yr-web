@@ -31,7 +31,7 @@ export class MindControllerTrait {
         this.targets = [];
     }
     /**
-     * [General] OverloadCount/OverloadDamage/OverloadFrames: the controller
+     * [CombatDamage] OverloadCount/OverloadDamage/OverloadFrames: the controller
      * falls into the first tier whose count is >= the number of units it holds
      * (the last tier past the end) and takes damage[tier] raw hit points every
      * frames[tier] ticks. Retail YR: 3,6,10,50 / 0,50,100,500 / 30,60,60,60 -
@@ -52,7 +52,7 @@ export class MindControllerTrait {
             this.overloadTimer--;
             return;
         }
-        const overload = game.rules.general.mindControlOverload;
+        const overload = game.rules.combatDamage.mindControlOverload;
         if (!overload?.count.length) {
             return;
         }

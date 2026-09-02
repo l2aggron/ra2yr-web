@@ -1,27 +1,40 @@
-import { MindControlLinkFx } from "@/engine/renderable/fx/MindControlLinkFx";
+import { LaserFx } from "@/engine/renderable/fx/LaserFx";
 import { Vector2 } from "@/game/math/Vector2";
 import * as geometry from "@/game/math/geometry";
 import * as THREE from "three";
 
 /**
- * Draws the Magnetron's beam ([MagneticBeam] IsMagBeam=yes) in [AudioVisual]
- * MagnaBeamColor, from the lifter's muzzle to the vehicle it holds, for as long
- * as the hold lasts. The plugin sits on the VICTIM rather than on the lifter:
- * the trait that knows about the link is the victim's, and a Magnetron inside an
- * open-topped transport is limboed and has no renderable of its own.
+ * Retail WaveClass::Draw_Magnetic @0x762070 draws a band with two sides
+ * (WaveStartSide1/2, WaveEndSide1/2), not a hairline, so the magnetic beam is a
+ * screen-space MeshLine three times a normal laser shot's width (Projectile.ts
+ * fires a laser at 2, an elite one at 4). Shared with the per-shot wave in
+ * Projectile.ts so the hold and the shot draw the same beam.
+ */
+export const MAGNET_BEAM_WIDTH = 6;
+
+/**
+ * Holds the beam of a Magnetron that is LIFTING something: retail's link has no
+ * repeat fire to hang a per-shot wave off (the victim leaves the ground and the
+ * Magnetron can no longer target it), so the beam is a persistent LaserFx that
+ * lives exactly as long as the link. The per-shot wave every IsMagBeam weapon
+ * draws - including the anti-building MagneShake, which lifts nothing - is in
+ * Projectile.ts.
  *
- * The line itself is MindControlLinkFx with no arc height - a straight beam with
- * the same travelling highlight - rather than a second near-identical Fx class.
+ * The plugin sits on the VICTIM rather than on the lifter: the trait that knows
+ * about the link is the victim's, and a Magnetron inside an open-topped
+ * transport is limboed and has no renderable of its own.
  */
 export class MagnetBeamPlugin {
     private victim: any;
+    private camera: THREE.Camera;
     private color: THREE.Color;
     private renderableManager?: any;
-    private link?: MindControlLinkFx;
+    private link?: LaserFx;
     private lifter?: any;
 
-    constructor(victim: any, magnaBeamColor: number[]) {
+    constructor(victim: any, magnaBeamColor: number[], camera: THREE.Camera) {
         this.victim = victim;
+        this.camera = camera;
         const [r, g, b] = magnaBeamColor.length === 3 ? magnaBeamColor : [255, 255, 255];
         this.color = new THREE.Color(r / 255, g / 255, b / 255);
     }
@@ -43,7 +56,7 @@ export class MagnetBeamPlugin {
         if (this.lifter !== lifter) {
             this.disposeLink();
             this.lifter = lifter;
-            this.link = new MindControlLinkFx(sourcePos, targetPos, this.color, 0);
+            this.link = new LaserFx(this.camera, sourcePos, targetPos, this.color, 0, MAGNET_BEAM_WIDTH);
             this.renderableManager?.addEffect(this.link);
         }
         this.link!.updateEndpoints(sourcePos, targetPos);

@@ -5,6 +5,9 @@ export class MindControllableTrait {
     private gameObject: GameObject;
     private controller?: GameObject;
     private prevOwner?: any;
+    // Retail keeps the permanent capture apart from a normal link: the victim
+    // wears PermaControlledAnimationType instead of ControlledAnimationType.
+    private permanent: boolean = false;
     constructor(gameObject: GameObject) {
         this.gameObject = gameObject;
     }
@@ -16,6 +19,9 @@ export class MindControllableTrait {
     }
     getController(): GameObject | undefined {
         return this.controller;
+    }
+    isPermanent(): boolean {
+        return this.permanent;
     }
     controlBy(controller: GameObject, world: World): void {
         if (this.controller) {
@@ -40,6 +46,7 @@ export class MindControllableTrait {
     makePermanent(): void {
         this.controller = undefined;
         this.prevOwner = undefined;
+        this.permanent = true;
     }
     [NotifyUnspawn.onUnspawn](gameObject: GameObject, world: World): void {
         if (this.controller) {

@@ -1,0 +1,74 @@
+/**
+ * Draws the ring a mind-controlled unit wears. Retail
+ * CaptureManagerClass::CaptureUnit @0x471D40 builds an AnimClass from
+ * [CombatDamage] ControlledAnimationType (MINDANIM) at the victim's coords,
+ * stores it in TechnoClass::MindControlRingAnim (+0x2C8) and binds it to the
+ * victim, so it travels with the unit; the Psychic Dominator blast @0x53B080
+ * does the same with PermaControlledAnimationType (MINDANIMR). Both are
+ * LoopCount=-1 in artmd.ini and live exactly as long as the capture does.
+ *
+ * The link LINE is a different thing and lives on the controller
+ * (MindControlLinkPlugin): retail only draws it while the controller is
+ * selected, which is why [CombatDamage] MindControlAttackLineFrames exists to
+ * force it for 20 frames during the capture itself. The ring is what makes a
+ * Mastermind's victims readable at a glance, and it is never selection-gated.
+ */
+export class MindControlRingPlugin {
+    private victim: any;
+    private controlledAnimName: string;
+    private permaControlledAnimName: string;
+    private renderableManager?: any;
+    private anim?: any;
+    private animName?: string;
+    constructor(victim: any, controlledAnimName: string, permaControlledAnimName: string) {
+        this.victim = victim;
+        this.controlledAnimName = controlledAnimName;
+        this.permaControlledAnimName = permaControlledAnimName;
+    }
+    onCreate(renderableManager: any): void {
+        this.renderableManager = renderableManager;
+    }
+    update(): void {
+        const wanted = this.wantedAnimName();
+        if (this.animName !== wanted) {
+            this.endAnim();
+            // Only commit to the name once the anim exists, so a plugin whose
+            // onCreate has not run yet retries on the next frame.
+            if (wanted && this.renderableManager) {
+                this.animName = wanted;
+                this.anim = this.renderableManager.createTransientAnim(wanted, (anim: any) => {
+                    anim.setPosition(this.victim.position.worldPosition.clone());
+                    anim.create3DObject();
+                    anim.getAnimProps().loopCount = -1;
+                });
+            }
+        }
+        // The victim keeps moving under the ring, so follow it every frame.
+        this.anim?.setPosition(this.victim.position.worldPosition.clone());
+    }
+    onRemove(): void {
+        this.renderableManager = undefined;
+        this.endAnim();
+    }
+    dispose(): void {
+        this.endAnim();
+    }
+    private wantedAnimName(): string | undefined {
+        if (this.victim.isDestroyed || this.victim.isCrashing) {
+            return undefined;
+        }
+        const trait = this.victim.mindControllableTrait;
+        if (trait?.isPermanent()) {
+            return this.permaControlledAnimName || undefined;
+        }
+        if (trait?.isActive()) {
+            return this.controlledAnimName || undefined;
+        }
+        return undefined;
+    }
+    private endAnim(): void {
+        this.anim?.endAnimationLoop();
+        this.anim = undefined;
+        this.animName = undefined;
+    }
+}

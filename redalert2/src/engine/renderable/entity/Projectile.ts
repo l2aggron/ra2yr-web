@@ -10,6 +10,7 @@ import { GameSpeed } from "@/game/GameSpeed";
 import { LineTrailFx } from "@/engine/renderable/fx/LineTrailFx";
 import { SparkFx } from "@/engine/renderable/fx/SparkFx";
 import { RadBeamFx } from "@/engine/renderable/fx/RadBeamFx";
+import { MAGNET_BEAM_WIDTH } from "@/engine/renderable/entity/plugin/MagnetBeamPlugin";
 import { BlobShadow } from "@/engine/renderable/entity/unit/BlobShadow";
 import { NukeLightingFx } from "@/engine/gfx/lighting/NukeLightingFx";
 import { BatchedMesh } from "@/engine/gfx/batch/BatchedMesh";
@@ -358,6 +359,20 @@ export class Projectile {
             const duration = 1 / this.gameSpeed.value;
             const teslaFx = new TeslaFx(startPos, endPos, innerColor, outerColor, duration);
             renderableManager.addEffect(teslaFx);
+        }
+        if (weaponRules.isMagBeam) {
+            // Retail TechnoClass::Fire 0x6FF647 spawns a WaveClass of
+            // WaveType::Magnetron for every IsMagBeam shot - it hangs off the
+            // weapon flag, not off the lift, which is why the Magnetron's
+            // anti-building MagneShake draws one too although it lifts nothing.
+            // Neither weapon declares a LaserDuration, so the wave gets the
+            // duration the Tesla and RadBeam branches use for the same reason.
+            const startPos = this.gameObject.position.worldPosition.clone();
+            const endPos = this.gameObject.target.getWorldCoords().clone();
+            const color = new THREE.Color(...this.rules.audioVisual.magnaBeamColor.map((c: number) => c / 255));
+            const duration = 1 / this.gameSpeed.value;
+            const magBeamFx = new LaserFx(this.camera, startPos, endPos, color, duration, MAGNET_BEAM_WIDTH);
+            renderableManager.addEffect(magBeamFx);
         }
         if (weaponRules.isRadBeam) {
             const startPos = this.gameObject.position.worldPosition.clone();

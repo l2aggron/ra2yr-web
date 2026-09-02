@@ -20,6 +20,15 @@ export class CombatDamageRules {
     public drainMoneyAmount: number = 0;
     public drainMoneyFrameDelay: number = 0;
     public drainAnimationType: string = '';
+    // Retail rulesmd.ini keeps the MasterMind overload block in [CombatDamage],
+    // right under the drain block - not in [General]. Parallel lists: a
+    // controller holding N units falls into the first tier whose count >= N and
+    // takes damage[tier] raw hit points every frames[tier] ticks.
+    public mindControlOverload: { count: number[]; damage: number[]; frames: number[] } = { count: [], damage: [], frames: [] };
+    // The animation retail attaches to a captured unit (CaptureUnit @0x471D40)
+    // and to a permanently dominated one (Psychic Dominator blast @0x53B080).
+    public controlledAnimationType: string = '';
+    public permaControlledAnimationType: string = '';
     private splashList: string[] = [];
     private v3EliteWarhead: string = '';
     private v3Warhead: string = '';
@@ -44,6 +53,13 @@ export class CombatDamageRules {
         this.drainMoneyAmount = ini.getNumber("DrainMoneyAmount");
         this.drainMoneyFrameDelay = ini.getNumber("DrainMoneyFrameDelay");
         this.drainAnimationType = ini.getString("DrainAnimationType");
+        this.mindControlOverload = {
+            count: ini.getNumberArray("OverloadCount"),
+            damage: ini.getNumberArray("OverloadDamage"),
+            frames: ini.getNumberArray("OverloadFrames"),
+        };
+        this.controlledAnimationType = ini.getString("ControlledAnimationType");
+        this.permaControlledAnimationType = ini.getString("PermaControlledAnimationType");
         this.splashList = ini.getArray("SplashList");
         this.v3EliteWarhead = ini.getString("V3EliteWarhead");
         this.v3Warhead = ini.getString("V3Warhead");

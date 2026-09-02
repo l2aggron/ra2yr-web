@@ -1,4 +1,3 @@
-import { Coords } from '@/game/Coords';
 import * as THREE from 'three';
 import { MeshLine, MeshLineMaterial } from 'three.meshline';
 import { getMeshLineResolution } from '@/engine/renderable/fx/MeshLineResolution';
@@ -16,6 +15,11 @@ export class LaserFx {
     private lineMesh?: THREE.Mesh;
     private firstUpdateMillis?: number;
     private timeLeft: number = 1;
+    /**
+     * `durationSeconds` of 0 makes the beam persistent: it neither fades nor
+     * removes itself, and whoever created it drives its endpoints and its
+     * removal (the Magnetron's hold beam).
+     */
     constructor(camera: THREE.Camera, sourcePos: THREE.Vector3, targetPos: THREE.Vector3, color: THREE.Color, durationSeconds: number, width: number) {
         this.camera = camera;
         this.sourcePos = sourcePos;
@@ -36,7 +40,25 @@ export class LaserFx {
             this.lineMesh.name = "fx_laser";
         }
     }
+    updateEndpoints(sourcePos: THREE.Vector3, targetPos: THREE.Vector3): void {
+        if (sourcePos.equals(this.sourcePos) && targetPos.equals(this.targetPos)) {
+            return;
+        }
+        this.sourcePos = sourcePos;
+        this.targetPos = targetPos;
+        if (this.lineMesh) {
+            this.lineMesh.geometry.dispose();
+            this.lineMesh.geometry = this.createGeometry();
+        }
+    }
+    removeAndDispose(): void {
+        this.container?.remove(this);
+        this.dispose();
+    }
     update(timeMillis: number): void {
+        if (!this.durationSeconds) {
+            return;
+        }
         if (!this.firstUpdateMillis) {
             this.firstUpdateMillis = timeMillis;
         }
@@ -48,15 +70,15 @@ export class LaserFx {
             this.dispose();
         }
     }
-    private createObject(): THREE.Mesh {
-        const sourcePos = this.sourcePos.clone();
-        const targetPos = this.targetPos.clone();
-        const points = [
-            sourcePos.x, sourcePos.y, sourcePos.z,
-            targetPos.x, targetPos.y, targetPos.z,
-        ];
+    private createGeometry(): THREE.BufferGeometry {
         const meshLine = new MeshLine();
-        meshLine.setPoints(points);
+        meshLine.setPoints([
+            this.sourcePos.x, this.sourcePos.y, this.sourcePos.z,
+            this.targetPos.x, this.targetPos.y, this.targetPos.z,
+        ]);
+        return meshLine.geometry;
+    }
+    private createObject(): THREE.Mesh {
         const material = new MeshLineMaterial({
             color: this.color.clone(),
             lineWidth: this.width,
@@ -65,7 +87,7 @@ export class LaserFx {
             sizeAttenuation: 0,
             blending: THREE.AdditiveBlending
         });
-        return new THREE.Mesh(meshLine.geometry, material);
+        return new THREE.Mesh(this.createGeometry(), material);
     }
     private isFinished(): boolean {
         return this.timeLeft === 0;
