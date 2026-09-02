@@ -40,6 +40,12 @@ export class GeneralRules {
     // PROC prerequisite without being buildings -- YR lists SMIN, the
     // undeployed Slave Miner.
     public prerequisiteProcAlternate: string[] = [];
+    // Retail [General] Secret Lab section: the three candidate pools a Secret
+    // Lab draws its bonus from, concatenated into one index space by
+    // SecretLab_PickProduction (gamemd.exe @0x68C050).
+    public secretInfantry: string[] = [];
+    public secretUnits: string[] = [];
+    public secretBuildings: string[] = [];
     public aircraftFogReveal!: number;
     public flightLevel!: number;
     public alliedDisguise!: string;
@@ -197,6 +203,12 @@ export class GeneralRules {
         this.veteran = new VeteranRules().readIni(ini);
         this.wallBuildSpeedCoefficient = ini.getFixed('WallBuildSpeedCoefficient');
         this.readPrereqCategories(ini);
+        this.readSecretLabLists(ini);
+    }
+    private readSecretLabLists(ini: IniReader): void {
+        this.secretInfantry = ini.getArray('SecretInfantry');
+        this.secretUnits = ini.getArray('SecretUnits');
+        this.secretBuildings = ini.getArray('SecretBuildings');
     }
     private readPrereqCategories(ini: IniReader): void {
         for (const [category, key] of prereqCategoryMap) {

@@ -34,6 +34,9 @@ import { NotifyBuildStatus } from "@/game/gameobject/trait/interface/NotifyBuild
 export class Building extends Techno {
     public showWeaponRange: boolean = false;
     public direction: number = 0;
+    // Retail BuildingClass+0x6F4: the type a SecretLab=yes building grants its
+    // owner, dealt once at scenario start and carried through every capture.
+    public secretProduction?: TechnoRules;
     private _buildStatus: BuildStatus;
     public lastBuildStatus: BuildStatus;
     public garrisonTrait?: GarrisonTrait;

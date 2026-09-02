@@ -39,6 +39,7 @@ import { NotifyAllianceChange } from "./trait/interface/NotifyAllianceChange";
 import { OBS_COUNTRY_ID } from "./gameopts/constants";
 import { getZoneType } from "./gameobject/unit/ZoneType";
 import { Prng } from "./Prng";
+import { drawSecretLabProduction, getSecretLabCandidates } from "./SecretLab";
 import { TriggerManager } from "./trigger/TriggerManager";
 import { CountdownTimer } from "./CountdownTimer";
 import { WeaponType } from "./WeaponType";
@@ -162,6 +163,7 @@ export class Game {
     init(localPlayer: any) {
         this.localPlayer = localPlayer;
         this.createMapObjects();
+        this.assignSecretLabProduction();
         this.createPlayerInitialUnits();
         this.map.terrain.computeAllPassabilityGraphs();
         this.mapShroudTrait.init(this);
@@ -194,6 +196,16 @@ export class Game {
                 }
             }
         }
+    }
+    // Retail deals the Secret Lab bonuses once, from the scenario-start routine
+    // (0x686890 -> SecretLab_PickProduction 0x68C050), after the map's
+    // buildings exist. The draw runs on the synchronised PRNG, so every client
+    // ends up with the same assignment.
+    assignSecretLabProduction() {
+        const labs = this.world
+            .getAllObjects()
+            .filter((obj: any) => obj.isBuilding() && obj.rules.secretLab);
+        drawSecretLabProduction(labs, getSecretLabCandidates(this.rules), (min: number, max: number) => this.generateRandomInt(min, max));
     }
     createMapObjects() {
         const noHarvesters = this.rules.general.harvesterUnit.every((unitName: string) => !isBetween(this.rules.getObject(unitName, ObjectType.Vehicle).techLevel, 0, this.rules.mpDialogSettings.techLevel));

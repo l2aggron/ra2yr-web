@@ -114,7 +114,16 @@ export class Production {
     getQueueForFactory(type: FactoryType): ProductionQueue {
         return this.getQueue(this.getQueueTypeForFactory(type));
     }
+    // Retail HouseClass::CanBuild (0x4F7870) opens with two short-circuits that
+    // jump straight to the build-limit switch, past the prerequisite, tech
+    // level and factory machinery alike. Skipping the factory is the point of
+    // the Secret Lab: an Allied player dealt TTNK builds a Soviet Tesla Tank,
+    // which hasFactoryFor would refuse because no Allied war factory shares an
+    // Owner= entry with it -- and refuse again with no war factory at all.
     isAvailableForProduction(object: any): boolean {
+        if (this.hasPrerequisiteOverride(object) || this.hasSecretLabFor(object)) {
+            return !(object.buildLimit === 0 && !this.player.isAi);
+        }
         return (object.isAvailableTo(this.player.country) &&
             object.techLevel !== -1 &&
             object.techLevel <= this.maxTechLevel &&
@@ -140,6 +149,34 @@ export class Production {
             !this.gameOpts.superWeapons &&
             !this.rules.ai.buildTech.includes(object.name) &&
             this.rules.getSuperWeapon(object.superWeapon).disableableFromShell);
+    }
+    // pType->PrerequisiteOverride (+0x654), an OR list of building types --
+    // the key's only use anywhere in the exe. Stock rules: the Navy SEAL off
+    // any Pentagon, the Chrono Legionnaire off the Smithsonian, the Yuri Clone
+    // off the Kremlin.
+    private hasPrerequisiteOverride(object: any): boolean {
+        const override: string[] = object.prerequisiteOverride;
+        if (!override?.length) {
+            return false;
+        }
+        for (const building of this.player.buildings) {
+            if (override.includes(building.name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    // The second short-circuit: any owned building whose GetSecretProduction()
+    // is this very type. The bonus is dealt once at scenario start
+    // (SecretLab.drawSecretLabProduction), so it travels with the lab when the
+    // lab is captured.
+    private hasSecretLabFor(object: any): boolean {
+        for (const building of this.player.buildings) {
+            if (building.secretProduction === object) {
+                return true;
+            }
+        }
+        return false;
     }
     hasFactoryFor(object: any): boolean {
         if (object.owner.length) {

@@ -46,6 +46,12 @@ export class TechnoRules extends ObjectRules {
     declare poweredUnit: boolean;
     declare powersUnit?: string;
     declare prerequisite: string[];
+    // Retail TechnoTypeClass+0x654: an OR list of building types, any one of
+    // which makes this type buildable, skipping Prerequisite AND TechLevel.
+    declare prerequisiteOverride: string[];
+    // Retail BuildingTypeClass+0x16B0: this building enters the global secret
+    // lab vector and is dealt a bonus type at scenario start.
+    declare secretLab: boolean;
     declare soylent: number;
     declare crateGoodie: boolean;
     declare buildCat: BuildCat;
@@ -373,6 +379,8 @@ export class TechnoRules extends ObjectRules {
         this.poweredUnit = this.ini.getBool("PoweredUnit");
         this.powersUnit = this.ini.getString("PowersUnit") || undefined;
         this.prerequisite = this.ini.getArray("Prerequisite");
+        this.prerequisiteOverride = this.ini.getArray("PrerequisiteOverride");
+        this.secretLab = this.ini.getBool("SecretLab");
         this.soylent = this.ini.getNumber("Soylent");
         this.crateGoodie = this.ini.getBool("CrateGoodie");
         this.buildCat = this.ini.getEnum("BuildCat", BuildCat, BuildCat.Combat);
