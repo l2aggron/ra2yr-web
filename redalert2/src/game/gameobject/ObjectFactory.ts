@@ -198,9 +198,11 @@ export class ObjectFactory {
                 gameObject.magnetizedTrait = new MagnetizedTrait();
                 gameObject.traits.add(gameObject.magnetizedTrait);
             }
-            // Psychedelic (berserk) gas affects all vehicles and infantry,
-            // even psionics-immune ones.
-            if (gameObject.isVehicle() || gameObject.isInfantry()) {
+            // The Psychedelic branch of TechnoClass::ReceiveDamage 0x701900
+            // excludes exactly one class - Building - so aircraft go berserk
+            // too. Allies and ImmuneToPsionics targets are exempted at the
+            // detonation site, not here, because both are per-shot decisions.
+            if (!gameObject.isBuilding()) {
                 gameObject.berserkTrait = new BerserkTrait(gameObject);
                 gameObject.traits.add(gameObject.berserkTrait);
             }

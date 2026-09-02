@@ -47,6 +47,7 @@ export class GeneralRules {
     public thirdDisguise!: string;
     public defaultMirageDisguises!: string[];
     public cloakDelay!: number;
+    public maxDamage!: number;
     public infantryBlinkDisguiseTime!: number;
     public baseUnit!: string[];
     public buildSpeed!: number;
@@ -136,6 +137,9 @@ export class GeneralRules {
         this.chronoTrigger = ini.getBool('ChronoTrigger', true);
         this.cliffBackImpassability = ini.getNumber('CliffBackImpassability', 2);
         this.cloakDelay = ini.getNumber('CloakDelay');
+        // Rules+0x16C8: the ceiling MapClass::GetTotalDamage 0x489180 clamps a
+        // falloff-adjusted damage number to. Retail [General] MaxDamage=10000.
+        this.maxDamage = ini.getNumber('MaxDamage', 10000);
         this.closeEnough = ini.getNumber('CloseEnough');
         this.cMisl = new MissileRules('CMisl').readIni(ini);
         this.crew = new CrewRules().readIni(ini);

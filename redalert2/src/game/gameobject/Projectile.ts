@@ -749,23 +749,40 @@ export class Projectile extends GameObject {
                 for (const obj of game.map.getObjectsOnTile(gasTile)) {
                     if (affected.has(obj))
                         continue;
-                    if (!obj.isVehicle() && !obj.isInfantry())
+                    // Retail reaches the Psychedelic branch through
+                    // TechnoClass::ReceiveDamage, so overlays, terrain and
+                    // smudges on the cell never see the gas at all.
+                    if (!obj.isTechno())
                         continue;
-                    // The gas source is immune to its own cloud
-                    if (obj === this.fromObject)
+                    // Then the branch's own three tests, in its order: allied to
+                    // the house that fired (the very first line - the drone no
+                    // longer sends its own side berserk), ImmuneToPsionics
+                    // (Warhead.canDamage's psychedelic clause), and the single
+                    // class exclusion, Building - which is why an aircraft in
+                    // the cloud DOES go berserk.
+                    if (obj.owner === this.fromPlayer ||
+                        game.alliances.areAllied(obj.owner, this.fromPlayer))
                         continue;
-                    if (!obj.berserkTrait)
+                    if (obj.isBuilding())
                         continue;
                     if (!warhead.canDamage(obj, gasTile, detonationZone))
+                        continue;
+                    if (!obj.berserkTrait)
                         continue;
                     const distance = rangeHelper.distance3(obj, this.position.worldPosition) / Coords.LEPTONS_PER_TILE;
                     if (distance > cellSpread)
                         continue;
                     affected.add(obj);
+                    // The falloff-adjusted damage number IS the duration in
+                    // frames: ReceiveDamage assigns it straight to
+                    // BerzerkDurationLeft (+0x29C) and returns before the
+                    // ordinary damage path, so no hit points are ever taken.
+                    // MapClass::GetTotalDamage clamps at [General] MaxDamage.
                     let duration = warhead.computeDamage(damage, obj, game);
                     if (duration > 0) {
                         duration = lerp(duration, warhead.rules.percentAtMax * duration, Math.min(1, distance / cellSpread));
                     }
+                    duration = Math.min(duration, game.rules.general.maxDamage);
                     if (duration > 0) {
                         obj.berserkTrait.refresh(duration, game);
                     }

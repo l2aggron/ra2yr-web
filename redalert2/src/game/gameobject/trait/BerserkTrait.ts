@@ -19,11 +19,22 @@ export class BerserkTrait implements NotifyTick {
     isActive(): boolean {
         return this.remainingTicks > 0;
     }
+    /** Frames of berserk left - retail TechnoClass::BerzerkDurationLeft (+0x29C). */
+    getRemainingTicks(): number {
+        return this.remainingTicks;
+    }
+    /**
+     * Retail TechnoClass::ReceiveDamage 0x701900, the Psychedelic branch:
+     * `this->BerzerkDurationLeft = *pDamage` - the new hit OVERWRITES whatever
+     * was left, up or down, so a second weaker hit shortens the berserk. The
+     * target reset and the Hunt order sit behind `if (!this->Berzerk)` and
+     * therefore fire only on the rising edge.
+     */
     refresh(durationTicks: number, game: any): void {
         if (durationTicks <= 0)
             return;
         const wasActive = this.isActive();
-        this.remainingTicks = Math.max(this.remainingTicks, Math.floor(durationTicks));
+        this.remainingTicks = Math.floor(durationTicks);
         if (!wasActive) {
             this.retargetCooldown = 0;
             const orderTrait = this.gameObject?.unitOrderTrait;
