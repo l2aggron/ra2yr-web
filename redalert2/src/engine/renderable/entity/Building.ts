@@ -1027,7 +1027,11 @@ export class Building {
                 let e = this.vxlBuilderFactory.create(c, h, this.paletteRemaps, this.palette);
                 this.turretBuilders.push(e),
                     (o = e.build()),
-                    o.children.forEach((e) => (e.castShadow = false));
+                    // traverse, not children: VxlBuilder.build() puts the section
+                    // meshes under a rotation container, so the direct children
+                    // are that container and clearing castShadow on it does
+                    // nothing -- the turret kept casting.
+                    o.traverse((e) => (e.castShadow = false));
             }
             else
                 console.warn(`Turret missing for building ${this.type}. Vxl file ${t} not found. `);
@@ -1041,7 +1045,7 @@ export class Building {
                     let e = this.vxlBuilderFactory.create(h, u, this.paletteRemaps, this.palette);
                     this.turretBuilders.push(e);
                     let t = e.build();
-                    t.children.forEach((e) => (e.castShadow = false)),
+                    t.traverse((e) => (e.castShadow = false)),
                         s.add(t);
                 }
             }

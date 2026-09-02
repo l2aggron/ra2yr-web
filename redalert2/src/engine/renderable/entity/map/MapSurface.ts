@@ -45,6 +45,17 @@ export class MapSurface {
             geometries.push(geometry);
         });
         const mergedGeometry = BufferGeometryUtils.BufferGeometryUtils.mergeBufferGeometries(geometries);
+        // Load-bearing, not cosmetic: three's shadow-receiver vertex path reads
+        // the normal attribute unconditionally, even with shadowNormalBias 0 --
+        // <shadowmap_vertex> computes normalize(normalMatrix * normal) and adds
+        // normal * bias to the world position. Without normals the attribute
+        // reads as the zero vector, normalize() yields NaN, and NaN * 0.0 is
+        // still NaN, so vDirectionalShadowCoord is NaN, every fragment fails
+        // getShadow()'s frustum test and this surface never darkens: vehicles
+        // lose their shadow entirely. (Measured on ANGLE/D3D11; drivers that
+        // return 0 from normalize(vec3(0)) hide the defect, which is why iOS
+        // never showed it.)
+        mergedGeometry.computeVertexNormals();
         const material = new THREE.ShadowMaterial();
         material.transparent = true;
         material.opacity = 0.5;

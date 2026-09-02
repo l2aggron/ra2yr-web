@@ -18,6 +18,32 @@ const SHADOW_QUALITY_MAP = new Map([
     [ShadowQuality.Medium, 4],
     [ShadowQuality.Low, 2]
 ]);
+const SHADOW_MAP_BASE_SIZE = 1024;
+// Memory budget, per pointer class, for the single depth target the shadow map
+// allocates. A square depth+colour target costs ~8 bytes per texel here, so
+// 4096 is ~134 MB and 1024 is ~8 MB. The old code asked for 8192 on any
+// non-touch device -- ~537 MB in one allocation, which the same comment block
+// already called out as unshippable on mobile and which no desktop GPU has a
+// reason to spend either: updateShadowCamera() fits the ortho box to the
+// visible rect, so 4096 over a ~23-tile view is already ~180 texels per tile.
+const TOUCH_SHADOW_MAP_LIMIT = 1024;
+const DESKTOP_SHADOW_MAP_LIMIT = 4096;
+/**
+ * The shadow map edge, in texels, for a quality setting on a given device.
+ * Bounded by both the memory budget above and what the driver will actually
+ * allocate, so the requested size can never exceed GL_MAX_TEXTURE_SIZE.
+ */
+export function computeShadowMapSize(quality: ShadowQuality, options: {
+    coarsePointer: boolean;
+    maxTextureSize: number;
+}): number {
+    const multiplier = SHADOW_QUALITY_MAP.get(quality);
+    if (!multiplier) {
+        throw new Error(`Unsupported shadow quality "${quality}"`);
+    }
+    const budget = options.coarsePointer ? TOUCH_SHADOW_MAP_LIMIT : DESKTOP_SHADOW_MAP_LIMIT;
+    return Math.min(SHADOW_MAP_BASE_SIZE * multiplier, budget, options.maxTextureSize);
+}
 // Offset from the shadow-casting light to its target. Constant, so the shadow
 // camera's orientation never changes and its basis can be computed once.
 const LIGHT_OFFSET = new THREE.Vector3(-87.012, 204.338, 195.409);
@@ -213,21 +239,16 @@ export class WorldScene extends RenderableContainer {
             const shadowCamera = light.shadow.camera as THREE.OrthographicCamera;
             shadowCamera.near = -4000 * worldScale;
             shadowCamera.far = 3000 * worldScale;
-            const shadowMapMultiplier = SHADOW_QUALITY_MAP.get(quality);
-            if (!shadowMapMultiplier) {
-                throw new Error(`Unsupported shadow quality "${quality}"`);
-            }
-            // An 8192x8192 depth target is ~537MB of GPU memory — on mobile
-            // that single allocation lands at the first world frame and can
-            // get the WKWebView content process killed.
-            //
-            // The touch clamp is 1024 rather than 2048 because updateShadowCamera()
-            // now fits the ortho box to the visible rect instead of covering 233
+            // The touch budget is 1024 rather than 2048 because updateShadowCamera()
+            // fits the ortho box to the visible rect instead of covering 233
             // tiles of map: texel density is several times higher than it was at
             // 2048 over the old box, at a quarter of the depth-target bandwidth.
             const isCoarsePointer = typeof window !== 'undefined'
                 && window.matchMedia?.('(pointer: coarse)').matches;
-            const mapSize = Math.min(1024 * shadowMapMultiplier, isCoarsePointer ? 1024 : 8192);
+            const mapSize = computeShadowMapSize(quality, {
+                coarsePointer: !!isCoarsePointer,
+                maxTextureSize: Renderer.maxTextureSize,
+            });
             if (light.shadow.mapSize.width !== mapSize) {
                 // three only reallocates the depth target when shadow.map is
                 // null, so an existing one has to be dropped explicitly.

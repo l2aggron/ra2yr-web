@@ -11,6 +11,11 @@ export class Renderer {
     // The ratio currently applied to the main canvas, readable by code with no
     // renderer reference (e.g. WorldScene's device-pixel pan snapping).
     static activePixelRatio: number = 1;
+    // GL_MAX_TEXTURE_SIZE of the live context, readable the same way (WorldScene
+    // sizes the shadow map against it). 2048 until a context exists: that is the
+    // floor WebGL2 guarantees, so a read before init under-allocates rather than
+    // asking the driver for a target it may refuse.
+    static maxTextureSize: number = 2048;
     private scenes: Set<any> = new Set();
     private isContextLost: boolean = false;
     private stats?: Stats;
@@ -95,6 +100,7 @@ export class Renderer {
         renderer.localClippingEnabled = true;
         renderer.toneMapping = THREE.NoToneMapping;
         renderer.outputColorSpace = (THREE as any).SRGBColorSpace ?? THREE.LinearSRGBColorSpace;
+        Renderer.maxTextureSize = renderer.capabilities.maxTextureSize;
         return renderer;
     }
     setSize(width: number, height: number): void {
