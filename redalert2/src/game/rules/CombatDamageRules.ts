@@ -48,6 +48,8 @@ export class CombatDamageRules {
     // and to a permanently dominated one (Psychic Dominator blast @0x53B080).
     public controlledAnimationType: string = '';
     public permaControlledAnimationType: string = '';
+    // Retail RulesClass+0xFEC (rulesmd.ini:876), the Psychic Reveal's shroud-clear radius.
+    public psychicRevealRadius: number = 10;
     private splashList: string[] = [];
     public v3EliteWarhead: string = '';
     public v3Warhead: string = '';
@@ -87,6 +89,7 @@ export class CombatDamageRules {
         };
         this.controlledAnimationType = ini.getString("ControlledAnimationType");
         this.permaControlledAnimationType = ini.getString("PermaControlledAnimationType");
+        this.psychicRevealRadius = ini.getNumber("PsychicRevealRadius", 10);
         this.splashList = ini.getArray("SplashList");
         this.v3EliteWarhead = ini.getString("V3EliteWarhead");
         this.v3Warhead = ini.getString("V3Warhead");
