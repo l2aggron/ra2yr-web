@@ -67,10 +67,12 @@ export class TechnoRules extends ObjectRules {
     // three refineries and the deployed slave miner - Refinery=yes is NOT the
     // same set, [YAREFN] carries only ResourceDestination.
     declare resourceDestination: boolean;
+    declare resourceGatherer: boolean;
     declare dockUnload: boolean;
     declare enslaves?: string;
     declare slavesNumber: number;
     declare slaved: boolean;
+    declare slaveRegenRate: number;
     declare unitRepair: boolean;
     declare unitReload: boolean;
     declare unitSell: boolean;
@@ -368,6 +370,7 @@ export class TechnoRules extends ObjectRules {
         this.refinery = this.ini.getBool("Refinery");
         this.drainable = this.ini.getBool("Drainable");
         this.resourceDestination = this.ini.getBool("ResourceDestination");
+        this.resourceGatherer = this.ini.getBool("ResourceGatherer");
         this.unitRepair = this.ini.getBool("UnitRepair");
         this.unitReload = this.ini.getBool("UnitReload");
         this.unitSell = this.ini.getBool("UnitSell");
@@ -693,6 +696,7 @@ export class TechnoRules extends ObjectRules {
         this.enslaves = this.ini.getString("Enslaves") || undefined;
         this.slavesNumber = this.ini.getNumber("SlavesNumber", 5);
         this.slaved = this.ini.getBool("Slaved");
+        this.slaveRegenRate = this.ini.getNumber("SlaveRegenRate", 0);
         if (this.slaved) {
             this.harvester = true;
         }

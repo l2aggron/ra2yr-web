@@ -4,6 +4,7 @@ import { isNotNullOrUndefined } from '@/util/typeGuard';
 import { EventDispatcher } from '@/util/event';
 import { MoveOrder } from '@/game/order/MoveOrder';
 import { orderPriorities } from '@/game/order/orderPriorities';
+import { canTakeOrders } from '@/game/gameobject/unit/isEnslaved';
 import { OrderFactory } from '@/game/order/OrderFactory';
 import { AttackOrder } from '@/game/order/AttackOrder';
 import { Target, TargetBridgeMode } from '@/game/Target';
@@ -159,7 +160,7 @@ export class DefaultActionHandler {
     private getDefaultAction(sourceObject: any, selected: any[], hover: any, filter: ActionFilter, force: boolean, allowTypeSelect: boolean, keyboardEvent: any, minimap: boolean): any {
         const hoveredObject = hover.gameObject;
         const selectAction = this.selectAction.setForce(force).setTypeSelect(false);
-        if (!sourceObject || sourceObject.owner !== this.currentPlayer || sourceObject.rules.spawned) {
+        if (!sourceObject || sourceObject.owner !== this.currentPlayer || !canTakeOrders(sourceObject)) {
             return !minimap && filter !== ActionFilter.NoSelect && selectAction.isValidTarget(hoveredObject)
                 ? selectAction
                 : undefined;

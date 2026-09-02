@@ -9,6 +9,7 @@ import { ObjectType } from '@/engine/type/ObjectType';
 import { RadialBackFirstTileFinder } from '@/game/map/tileFinder/RadialBackFirstTileFinder';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
 import { isEnslaved } from '@/game/gameobject/unit/isEnslaved';
+import { findDeployableCell } from '@/game/gameobject/unit/findDeployableCell';
 import { LandType } from '@/game/type/LandType';
 import { UndeployIntoTask } from '@/game/gameobject/task/morph/UndeployIntoTask';
 import { DeployIntoTask } from '@/game/gameobject/task/morph/DeployIntoTask';
@@ -32,6 +33,7 @@ export class SlaveMinerTrait {
     static readonly SCAN_PERIOD = 10;
 
     private slaves = new Set<any>();
+    private respawnTimers: number[] = [];
 
     /**
      * The deployed miner relocates itself when its ore runs out — retail
@@ -45,10 +47,13 @@ export class SlaveMinerTrait {
      * kflow/wiki/hypothesis-slave-miner-relocation.md.
      */
     [NotifyTick.onTick](building: any, game: any): void {
+        if (building.buildStatus !== BuildStatus.Ready ||
+            !building.owner.isCombatant?.()) {
+            return;
+        }
+        this.regenerateSlaves(building, game);
         if (game.currentTick % SlaveMinerTrait.SCAN_PERIOD !== 0 ||
-            building.buildStatus !== BuildStatus.Ready ||
             !building.rules.undeploysInto ||
-            !building.owner.isCombatant?.() ||
             building.unitOrderTrait.hasTasks()) {
             return;
         }
@@ -60,7 +65,7 @@ export class SlaveMinerTrait {
         if (!oreTile) {
             return;
         }
-        const destination = this.findPlacement(game, building, oreTile, general.slaveMinerShortScan);
+        const destination = findDeployableCell(game, building.owner, building.name, oreTile, general.slaveMinerShortScan, [building]);
         if (!destination) {
             return;
         }
@@ -71,23 +76,101 @@ export class SlaveMinerTrait {
             tileDistance(building.tile, oreTile)) {
             return;
         }
-        building.unitOrderTrait.addTasks(new UndeployIntoTask(game), new MoveTask(game, destination, false), new DeployIntoTask(game));
+        building.unitOrderTrait.addTasks(new UndeployIntoTask(game), new MoveTask(game, destination, false), new DeployIntoTask(game, general.slaveMinerShortScan));
+    }
+
+    /**
+     * A miner whose slaves were killed replaces them. Retail keeps one
+     * `SlaveControl` node per slot, and a node that loses its slave is marked
+     * `Dead` and given its OWN `RespawnTimer` loaded with `SlaveRegenRate`
+     * (`SlaveManagerClass::ProcessSlaves` 0x6AF6C0, and `LostSlave` 0x6B0A20).
+     * The timers run in parallel, so five slaves killed together come back
+     * together — this is not a queue. The node vector is allocated once with
+     * `SlavesNumber` entries, which is what caps the workforce.
+     *
+     * Slaves that died, were disposed, changed hands or were adopted by another
+     * miner leave the roster first, so the count the timers work from is the
+     * live workforce.
+     */
+    private regenerateSlaves(building: any, game: any): void {
+        for (const slave of this.slaves) {
+            if (!slave.isSpawned || slave.isDestroyed || slave.isDisposed ||
+                slave.owner !== building.owner || slave.slaveOwnerMiner !== building) {
+                this.slaves.delete(slave);
+            }
+        }
+        const rules = building.rules;
+        if (!rules.slaveRegenRate) {
+            this.respawnTimers.length = 0;
+            return;
+        }
+        const missing = Math.max(0, rules.slavesNumber - this.slaves.size);
+        while (this.respawnTimers.length < missing) {
+            this.respawnTimers.push(0);
+        }
+        this.respawnTimers.length = Math.min(this.respawnTimers.length, missing);
+        if (!this.respawnTimers.length) {
+            return;
+        }
+        const stillWaiting: number[] = [];
+        let due = 0;
+        for (const timer of this.respawnTimers) {
+            if (timer + 1 >= rules.slaveRegenRate) {
+                due++;
+            }
+            else {
+                stillWaiting.push(timer + 1);
+            }
+        }
+        this.respawnTimers = stillWaiting;
+        if (!due) {
+            return;
+        }
+        const slaveRules = this.slaveRulesFor(building, game);
+        for (let i = 0; i < due; i++) {
+            if (!slaveRules || !this.spawnSlave(building, game, slaveRules)) {
+                // Nowhere to put it right now: re-arm rather than lose the slot.
+                this.respawnTimers.push(0);
+            }
+        }
+    }
+
+    private slaveRulesFor(building: any, context: any): any {
+        const enslaves = building.rules.enslaves;
+        if (!context.rules.hasObject(enslaves, ObjectType.Infantry)) {
+            console.warn(`Slave type "${enslaves}" is not an infantry type.`);
+            return undefined;
+        }
+        return context.rules.getObject(enslaves, ObjectType.Infantry);
+    }
+
+    /** Creates one slave beside the miner and adopts it. False = nowhere to put it. */
+    private spawnSlave(building: any, context: any, slaveRules: any): boolean {
+        const slave = context.createUnitForPlayer(slaveRules, building.owner);
+        let fallbackTile: any;
+        const spawnTile = new RadialBackFirstTileFinder(context.map.tiles, context.map.mapBounds, building.tile, building.getFoundation(), 1, 2, (tile: any) => {
+            const isValidTile = context.map.terrain.getPassableSpeed(tile, slave.rules.speedType, true, false) > 0 &&
+                Math.abs(tile.z - building.tile.z) < 2 &&
+                !context.map.terrain.findObstacles({ tile, onBridge: undefined }, slave).length;
+            if (!fallbackTile && isValidTile) {
+                fallbackTile = tile;
+            }
+            return isValidTile;
+        }).getNextTile() ?? fallbackTile;
+        if (!spawnTile) {
+            building.owner.removeOwnedObject(slave);
+            slave.dispose();
+            console.warn(`[SlaveMinerTrait] no spawn tile for a slave of "${building.name}"#${building.id}`);
+            return false;
+        }
+        context.spawnObject(slave, spawnTile);
+        slave.slaveOwnerMiner = building;
+        this.slaves.add(slave);
+        return true;
     }
 
     private findOre(game: any, building: any, from: any, radius: number): any {
         return new RadialTileFinder(game.map.tiles, game.map.mapBounds, from, building.getFoundation(), 1, radius, (tile: any) => tile.landType === LandType.Tiberium).getNextTile();
-    }
-
-    /**
-     * Retail's `FindPlacementCells2`: the miner parks NEXT to the ore, never on
-     * it — an ore cell carries an overlay and no building may stand there.
-     */
-    private findPlacement(game: any, building: any, oreTile: any, radius: number): any {
-        const constructionWorker = game.getConstructionWorker(building.owner);
-        return new RadialTileFinder(game.map.tiles, game.map.mapBounds, oreTile, { width: 1, height: 1 }, 1, radius, (tile: any) => constructionWorker.canPlaceAt(building.name, tile, {
-            ignoreObjects: [building],
-            ignoreAdjacent: true,
-        })).getNextTile();
     }
 
     [NotifyBuildStatus.onStatusChange](oldStatus: BuildStatus, building: Building, context: any): void {
@@ -97,11 +180,10 @@ export class SlaveMinerTrait {
             return;
         }
         const rules: any = building.rules;
-        if (!context.rules.hasObject(rules.enslaves, ObjectType.Infantry)) {
-            console.warn(`Slave type "${rules.enslaves}" is not an infantry type.`);
+        const slaveRules = this.slaveRulesFor(building, context);
+        if (!slaveRules) {
             return;
         }
-        const slaveRules = context.rules.getObject(rules.enslaves, ObjectType.Infantry);
         // A redeployed miner first re-adopts its old workforce: slaves
         // orphaned by an undeploy keep working for the next miner instead of
         // being dismissed.
@@ -115,26 +197,7 @@ export class SlaveMinerTrait {
             this.slaves.add(orphan);
         }
         for (let i = this.slaves.size; i < rules.slavesNumber; i++) {
-            const slave = context.createUnitForPlayer(slaveRules, building.owner);
-            let fallbackTile: any;
-            const spawnTile = new RadialBackFirstTileFinder(context.map.tiles, context.map.mapBounds, building.tile, building.getFoundation(), 1, 2, (tile: any) => {
-                const isValidTile = context.map.terrain.getPassableSpeed(tile, slave.rules.speedType, true, false) > 0 &&
-                    Math.abs(tile.z - building.tile.z) < 2 &&
-                    !context.map.terrain.findObstacles({ tile, onBridge: undefined }, slave).length;
-                if (!fallbackTile && isValidTile) {
-                    fallbackTile = tile;
-                }
-                return isValidTile;
-            }).getNextTile() ?? fallbackTile;
-            if (!spawnTile) {
-                building.owner.removeOwnedObject(slave);
-                slave.dispose();
-                console.warn(`[SlaveMinerTrait] no spawn tile for slave ${i + 1}/${rules.slavesNumber} of "${building.name}"#${building.id}`);
-                continue;
-            }
-            context.spawnObject(slave, spawnTile);
-            slave.slaveOwnerMiner = building;
-            this.slaves.add(slave);
+            this.spawnSlave(building, context, slaveRules);
         }
     }
 

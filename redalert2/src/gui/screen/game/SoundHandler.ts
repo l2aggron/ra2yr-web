@@ -11,7 +11,7 @@ import { RadarEventType } from '@/game/rules/general/RadarRules';
 import { OrderFeedbackType } from '@/game/order/OrderFeedbackType';
 import { QueueType, QueueStatus } from '@/game/player/production/ProductionQueue';
 import { isGattlingSpinningUp } from '@/game/gameobject/trait/GattlingTrait';
-import { isEnslaved } from '@/game/gameobject/unit/isEnslaved';
+import { isEnslaved, canTakeOrders } from '@/game/gameobject/unit/isEnslaved';
 
 const detectedSuperWeaponEvaByType = new Map([
     [SuperWeaponType.MultiMissile, 'EVA_NuclearSiloDetected'],
@@ -419,6 +419,9 @@ export class SoundHandler {
         }
     }
     handleOrderPushed(unit: any, orderType: any, feedbackType: any): void {
+        if (!canTakeOrders(unit)) {
+            return;
+        }
         const now = Date.now();
         if (!this.lastFeedbackTime || now - this.lastFeedbackTime >= 250) {
             let sound: string | undefined;

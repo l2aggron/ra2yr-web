@@ -18,18 +18,32 @@ import { PointerType } from '@/engine/type/PointerType';
 import { SlaveMinerTrait } from '@/game/gameobject/trait/SlaveMinerTrait';
 import { UndeployIntoTask } from '@/game/gameobject/task/morph/UndeployIntoTask';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
+import { NotifyBuildStatus } from '@/game/gameobject/trait/interface/NotifyBuildStatus';
 import { BuildStatus } from '@/game/gameobject/Building';
 import { LandType } from '@/game/type/LandType';
+import { findDeployableCell } from '@/game/gameobject/unit/findDeployableCell';
+import { canTakeOrders } from '@/game/gameobject/unit/isEnslaved';
+import { DefaultActionHandler, ActionFilter } from '@/gui/screen/game/worldInteraction/DefaultActionHandler';
+import { SoundHandler } from '@/gui/screen/game/SoundHandler';
+import { ObjectType } from '@/engine/type/ObjectType';
 
 // Task yr-slave-miner-retail: the Slave Miner economy as retail plays it.
 
 const gatherGame: any = {
     mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => false }) },
-    map: { tileOccupation: {} },
-    rules: { ai: { tiberiumNearScan: 10, tiberiumFarScan: 40 } },
+    map: {
+        tileOccupation: {},
+        mapBounds: { isWithinBounds: () => true },
+        tiles: { getByMapCoords: (rx: number, ry: number) => (ry === 0 && rx === 11 ? { rx, ry } : undefined) },
+    },
+    rules: {
+        ai: { tiberiumNearScan: 10, tiberiumFarScan: 40 },
+        general: { slaveMinerShortScan: 8 },
+    },
+    getConstructionWorker: () => ({ canPlaceAt: () => true }),
 };
 
-const oreTarget = () => ({ isOre: true, tile: { rx: 10, ry: 12 }, obj: undefined });
+const oreTarget = () => ({ isOre: true, tile: { rx: 10, ry: 0 }, obj: undefined });
 
 // [SMIN]: DeploysInto=YAREFN, Enslaves=SLAV, no Harvester=yes -> no harvesterTrait.
 const slaveMiner = (overrides: any = {}) => ({
@@ -37,7 +51,7 @@ const slaveMiner = (overrides: any = {}) => ({
     isInfantry: () => false,
     isBuilding: () => false,
     owner: {},
-    rules: { enslaves: 'SLAV', deploysInto: 'YAREFN' },
+    rules: { resourceGatherer: true, resourceDestination: true, deploysInto: 'YAREFN' },
     moveTrait: { isDisabled: () => false },
     ...overrides,
 });
@@ -71,7 +85,9 @@ describe('AC-1 the slave miner takes a harvest order', () => {
     test('the miner drives to the patch and deploys instead of mining itself', () => {
         const tasks = order(slaveMiner()).process();
         expect(tasks.map((task: any) => task.constructor)).toEqual([MoveTask, DeployIntoTask]);
-        expect((tasks[0] as any).targetTile).toEqual({ rx: 10, ry: 12 });
+        // Where the clicked cell would hold the building, that is where it
+        // goes; the ore-cell case the user hit is AC-R2 below.
+        expect((tasks[0] as any).targetTile).toEqual({ rx: 10, ry: 0 });
     });
 
     test('an ordinary harvester still gets a GatherOreTask', () => {
@@ -80,7 +96,7 @@ describe('AC-1 the slave miner takes a harvest order', () => {
     });
 
     test('a miner that cannot deploy, or one over bare ground, is not a gather target', () => {
-        expect(order(slaveMiner({ rules: { enslaves: 'SLAV' } })).isValid()).toBe(false);
+        expect(order(slaveMiner({ rules: { resourceGatherer: true, resourceDestination: true } })).isValid()).toBe(false);
         expect(order(slaveMiner(), { isOre: false, tile: {}, obj: undefined }).isValid()).toBe(false);
         expect(order(slaveMiner({ moveTrait: { isDisabled: () => true } })).isValid()).toBe(false);
     });
@@ -281,5 +297,357 @@ describe('AC-5 a deployed miner whose ore ran out relocates', () => {
         expect(run([20], { unitOrderTrait: { hasTasks: () => true, addTasks: () => undefined } })).toEqual([]);
         expect(run([20], { buildStatus: BuildStatus.BuildUp })).toEqual([]);
         expect(run([20], { rules: { enslaves: 'SLAV' } })).toEqual([]);
+    });
+});
+
+// --- rework round 1 -----------------------------------------------------
+// User, live check: the harvest cursor appeared only for the mobile SMIN, and
+// the ordered miner drove onto the clicked ore cell, where the ore overlay left
+// it unable to deploy.
+
+const oreRow = (oreColumns: number[]) => {
+    const row = new Map<number, any>();
+    return {
+        getByMapCoords: (rx: number, ry: number) => {
+            if (ry !== 0 || rx < 0 || rx > 60) {
+                return undefined;
+            }
+            if (!row.has(rx)) {
+                row.set(rx, {
+                    rx, ry: 0, z: 0,
+                    landType: oreColumns.includes(rx) ? LandType.Tiberium : LandType.Clear,
+                });
+            }
+            return row.get(rx);
+        },
+    };
+};
+
+const orderGame = (tiles: any, shortScan = 8): any => ({
+    mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => false }) },
+    map: { tiles, mapBounds: { isWithinBounds: () => true } },
+    rules: {
+        general: { slaveMinerShortScan: shortScan },
+        ai: { tiberiumNearScan: 10, tiberiumFarScan: 40 },
+        getObject: () => ({ name: 'YAREFN', type: ObjectType.Building }),
+    },
+    // The real ConstructionWorker refuses an ore cell: the overlay is a ground
+    // object and isTileBuildable rejects it.
+    getConstructionWorker: () => ({
+        canPlaceAt: (_name: string, tile: any) => tile.landType !== LandType.Tiberium,
+    }),
+});
+
+describe('rework AC-R1 the DEPLOYED miner takes the harvest order too', () => {
+    const tiles = oreRow([20]);
+    const game = orderGame(tiles);
+    const deployedMiner = (overrides: any = {}) => ({
+        name: 'YAREFN',
+        isVehicle: () => false,
+        isInfantry: () => false,
+        isBuilding: () => true,
+        owner: {},
+        tile: tiles.getByMapCoords(40, 0),
+        rules: { resourceGatherer: true, resourceDestination: true, undeploysInto: 'SMIN' },
+        ...overrides,
+    });
+    const order = (source: any, target?: any) => {
+        const gatherOrder = new GatherOrder(game);
+        gatherOrder.set(source, target ?? { isOre: true, tile: tiles.getByMapCoords(20, 0), obj: undefined });
+        return gatherOrder;
+    };
+
+    test('ore under the cursor is a valid gather target with the harvest cursor', () => {
+        const gatherOrder = order(deployedMiner());
+        expect(gatherOrder.isValid()).toBe(true);
+        expect(gatherOrder.getPointerType(false)).toBe(PointerType.AttackNoRange);
+    });
+
+    test('it packs up, drives and redeploys - the same sequence the relocation uses', () => {
+        const tasks = order(deployedMiner()).process();
+        expect(tasks.map((task: any) => task.constructor))
+            .toEqual([UndeployIntoTask, MoveTask, DeployIntoTask]);
+        expect((tasks[1] as any).targetTile.rx).toBe(21);
+    });
+
+    test('a building that cannot undeploy, or gathers no resources, is not a gather target', () => {
+        expect(order(deployedMiner({ rules: { resourceGatherer: true, resourceDestination: true } })).isValid()).toBe(false);
+        expect(order(deployedMiner({ rules: { resourceDestination: true, undeploysInto: 'SMIN' } })).isValid()).toBe(false);
+        expect(order(deployedMiner({ rules: { resourceGatherer: true, undeploysInto: 'SMIN' } })).isValid()).toBe(false);
+        expect(order(deployedMiner(), { isOre: false, tile: tiles.getByMapCoords(20, 0), obj: undefined }).isValid())
+            .toBe(false);
+    });
+});
+
+describe('rework AC-R2 the ordered miner parks where it can deploy', () => {
+    const miner = (tiles: any) => ({
+        name: 'SMIN',
+        isVehicle: () => true,
+        isInfantry: () => false,
+        isBuilding: () => false,
+        owner: {},
+        rules: { resourceGatherer: true, resourceDestination: true, deploysInto: 'YAREFN' },
+        moveTrait: { isDisabled: () => false },
+        tile: tiles.getByMapCoords(0, 0),
+    });
+    const destinationFor = (oreColumns: number[], clicked: number, shortScan?: number) => {
+        const tiles = oreRow(oreColumns);
+        const game = orderGame(tiles, shortScan);
+        const gatherOrder = new GatherOrder(game);
+        gatherOrder.set(miner(tiles), { isOre: true, tile: tiles.getByMapCoords(clicked, 0), obj: undefined });
+        const tasks = gatherOrder.process();
+        expect(tasks.map((task: any) => task.constructor)).toEqual([MoveTask, DeployIntoTask]);
+        return (tasks[0] as any).targetTile;
+    };
+
+    test('the destination is the deployable cell beside the patch, not the ore cell itself', () => {
+        expect(destinationFor([20], 20).rx).toBe(21);
+    });
+
+    test('it steps past a cell that is ore as well', () => {
+        expect(destinationFor([20, 21], 20).rx).toBe(19);
+    });
+
+    test('with nowhere deployable in range it still drives at the patch', () => {
+        expect(destinationFor([20], 20, 0).rx).toBe(20);
+    });
+});
+
+describe('rework AC-R3 a deploy that lands on an unusable cell tries again nearby', () => {
+    const tiles = oreRow([20]);
+    const game = orderGame(tiles);
+    const unit = (rx: number, overrides: any = {}) => ({
+        name: 'SMIN',
+        isVehicle: () => true,
+        isBuilding: () => false,
+        owner: {},
+        rules: { deploysInto: 'YAREFN' },
+        tile: tiles.getByMapCoords(rx, 0),
+        ...overrides,
+    });
+
+    test('standing on ore, it moves to the nearest deployable cell instead of giving up', () => {
+        const task: any = new DeployIntoTask(game, 8);
+        const stranded = unit(20);
+        expect(task.onTick(stranded)).toBe(false);
+        expect(task.children.map((child: any) => child.constructor)).toEqual([MoveTask]);
+        expect(task.children[0].targetTile.rx).toBe(21);
+    });
+
+    test('it gives up rather than shuffling forever', () => {
+        const task: any = new DeployIntoTask(game, 8);
+        const stranded = unit(20);
+        for (let i = 0; i < DeployIntoTask.MAX_PLACEMENT_ATTEMPTS; i++) {
+            expect(task.onTick(stranded)).toBe(false);
+        }
+        expect(task.onTick(stranded)).toBe(true);
+    });
+
+    test('a deploy with no retry radius keeps the old give-up behaviour', () => {
+        const task: any = new DeployIntoTask(game);
+        // An infested vehicle makes MorphIntoTask bail on its own first check,
+        // which is proof the retry branch did not intercept the tick.
+        const infested = unit(20, {
+            parasiteableTrait: { isInfested: () => true, beingBoarded: false },
+        });
+        game.getUnitSelection = () => ({
+            isSelected: () => false,
+            getOrCreateSelectionModel: () => ({ getControlGroupNumber: () => undefined }),
+        });
+        task.onStart(infested);
+        expect(task.onTick(infested)).toBe(true);
+        expect(task.children.filter((child: any) => child instanceof MoveTask)).toEqual([]);
+    });
+});
+
+describe('rework AC-R4 findDeployableCell is the single placement search', () => {
+    const tiles = oreRow([20]);
+    const game = orderGame(tiles);
+
+    test('it answers with the cell itself when that cell is deployable', () => {
+        expect(findDeployableCell(game, {}, 'YAREFN', tiles.getByMapCoords(5, 0), 8)?.rx).toBe(5);
+    });
+
+    test('it answers with the nearest deployable neighbour otherwise', () => {
+        expect(findDeployableCell(game, {}, 'YAREFN', tiles.getByMapCoords(20, 0), 8)?.rx).toBe(21);
+    });
+
+    test('it answers with nothing when the radius holds no deployable cell', () => {
+        expect(findDeployableCell(game, {}, 'YAREFN', tiles.getByMapCoords(20, 0), 0)).toBeUndefined();
+    });
+});
+
+describe('rework AC-R5 a miner whose slaves were killed makes new ones', () => {
+    // Retail [SMIN]/[YAREFN] SlaveRegenRate=500: the manager reloads a timer
+    // with it and puts one slave back when it runs out, never past SlavesNumber.
+    const workforce = (overrides: any = {}) => {
+        const tiles = oreRow([]);
+        const spawned: any[] = [];
+        const owner = { isCombatant: () => true, isNeutral: false, removeOwnedObject: () => undefined };
+        const context: any = {
+            currentTick: 1,
+            rules: {
+                hasObject: () => true,
+                getObject: () => ({ name: 'SLAV', speedType: 0 }),
+                general: { slaveMinerShortScan: 8, slaveMinerLongScan: 48, slaveMinerScanCorrection: 3 },
+            },
+            map: {
+                tiles,
+                mapBounds: { isWithinBounds: () => true },
+                terrain: { getPassableSpeed: () => 1, findObstacles: () => [] },
+            },
+            getWorld: () => ({ getAllObjects: () => [] }),
+            createUnitForPlayer: (rules: any) => ({
+                name: 'SLAV', rules, owner,
+                isSpawned: false, isDestroyed: false, isDisposed: false,
+                isInfantry: () => true,
+                dispose: () => undefined,
+            }),
+            spawnObject: (slave: any) => {
+                slave.isSpawned = true;
+                spawned.push(slave);
+            },
+        };
+        const building: any = {
+            id: 1,
+            name: 'YAREFN',
+            tile: tiles.getByMapCoords(40, 0),
+            getFoundation: () => ({ width: 1, height: 1 }),
+            buildStatus: BuildStatus.Ready,
+            owner,
+            rules: { enslaves: 'SLAV', slavesNumber: 5, slaveRegenRate: 500, ...overrides },
+            unitOrderTrait: { hasTasks: () => false, addTasks: () => undefined },
+        };
+        const trait: any = new SlaveMinerTrait();
+        trait[NotifyBuildStatus.onStatusChange](BuildStatus.BuildUp, building, context);
+        const alive = () => spawned.filter((slave: any) => !slave.isDestroyed).length;
+        const tick = (times: number) => {
+            for (let i = 0; i < times; i++) {
+                trait[NotifyTick.onTick](building, context);
+            }
+        };
+        return { alive, tick, spawned, building };
+    };
+
+    test('the miner starts with a full workforce and keeps it', () => {
+        const { alive, tick } = workforce();
+        expect(alive()).toBe(5);
+        tick(2000);
+        expect(alive()).toBe(5);
+    });
+
+    test('one killed slave is replaced after SlaveRegenRate ticks, not before', () => {
+        const { alive, tick, spawned } = workforce();
+        spawned[0].isDestroyed = true;
+        expect(alive()).toBe(4);
+        tick(499);
+        expect(alive()).toBe(4);
+        tick(1);
+        expect(alive()).toBe(5);
+    });
+
+    test('a wiped-out workforce comes back all at once, one timer per empty slot', () => {
+        // Retail arms a RespawnTimer on every emptied SlaveControl node and they
+        // run in parallel, so five deaths in one moment are five births in one
+        // moment - not a queue.
+        const { alive, tick, spawned } = workforce();
+        spawned.forEach((slave: any) => { slave.isDestroyed = true; });
+        expect(alive()).toBe(0);
+        tick(499);
+        expect(alive()).toBe(0);
+        tick(1);
+        expect(alive()).toBe(5);
+        tick(2000);
+        expect(alive()).toBe(5);
+    });
+
+    test('deaths at different moments respawn on their own schedules', () => {
+        const { alive, tick, spawned } = workforce();
+        spawned[0].isDestroyed = true;
+        tick(200);
+        spawned[1].isDestroyed = true;
+        // The first death's timer runs out here (200 + 300), the second's has
+        // only reached 300 of its own 500.
+        tick(300);
+        expect(alive()).toBe(4);
+        tick(199);
+        expect(alive()).toBe(4);
+        tick(1);
+        expect(alive()).toBe(5);
+    });
+
+    test('a slave taken away by another owner counts as missing', () => {
+        const { alive, tick, spawned } = workforce();
+        spawned[0].owner = { name: 'someone else' };
+        tick(500);
+        expect(alive()).toBe(6);
+    });
+
+    test('without SlaveRegenRate nothing is regenerated', () => {
+        const { alive, tick, spawned } = workforce({ slaveRegenRate: 0 });
+        spawned[0].isDestroyed = true;
+        tick(5000);
+        expect(alive()).toBe(4);
+    });
+});
+
+describe('rework AC-R6 an enslaved slave offers no action at all', () => {
+    // Retail [SLAV]: "the only thing the player can do to an enslaved slave is
+    // select it". Dropping the order in the action filter was not enough - the
+    // cursor pipeline and the order voice never asked, so the player saw a move
+    // cursor and heard SlaveFreedMove for an order that was then thrown away.
+    const slave = (slaveOwnerMiner?: any) => ({
+        name: 'SLAV',
+        owner: { name: 'yuri' },
+        slaveOwnerMiner,
+        rules: { slaved: true, spawned: false, voiceMove: 'SlaveFreedMove', voiceAttack: 'SlaveFreedAttackCommand' },
+        isDestroyed: false,
+        isCrashing: false,
+        isDisposed: false,
+        warpedOutTrait: { isActive: () => false },
+    });
+    const liveMiner = { isDestroyed: false, isSpawned: true };
+
+    const actionFor = (unit: any) => {
+        const player = unit.owner;
+        const handler: any = new DefaultActionHandler({}, player, {}, { tileOccupation: {} });
+        const selectStub: any = {
+            setForce: () => selectStub,
+            setTypeSelect: () => selectStub,
+            isValidTarget: () => false,
+        };
+        const orderStub: any = {
+            orderType: 1,
+            minimapAllowed: true,
+            singleSelectionRequired: false,
+            set: () => orderStub,
+            isValid: () => true,
+        };
+        handler.selectAction = selectStub;
+        handler.defaultActions = [orderStub];
+        return handler.getDefaultAction(unit, [unit], { gameObject: undefined, tile: { rx: 1, ry: 1, z: 0 } }, ActionFilter.All, false, false, undefined, false);
+    };
+
+    test('the cursor pipeline offers an order to a free slave and none to an enslaved one', () => {
+        expect(actionFor(slave())).toBeDefined();
+        expect(actionFor(slave(liveMiner))).toBeUndefined();
+    });
+
+    test('the order voice stays silent for an enslaved slave', () => {
+        const played: string[] = [];
+        const handler: any = Object.create(SoundHandler.prototype);
+        handler.sound = { play: (name: string) => played.push(name) };
+        handler.lastFeedbackTime = undefined;
+        handler.handleOrderPushed(slave(liveMiner), 1, 1);
+        expect(played).toEqual([]);
+        handler.lastFeedbackTime = undefined;
+        handler.handleOrderPushed(slave(), 1, 1);
+        expect(played).toEqual(['SlaveFreedMove']);
+    });
+
+    test('canTakeOrders is the one predicate both pipelines ask', () => {
+        expect(canTakeOrders(slave())).toBe(true);
+        expect(canTakeOrders(slave(liveMiner))).toBe(false);
+        expect(canTakeOrders({ rules: { spawned: true } })).toBe(false);
     });
 });
