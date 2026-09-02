@@ -5,6 +5,15 @@ import { ZoneType, getZoneType } from '@/game/gameobject/unit/ZoneType';
 import { Vector2 } from '@/game/math/Vector2';
 import { fnv32a } from '@/util/math';
 
+// JumpjetLocomotionClass::Process, Cruising state (0x54BFF0): a victim dragged
+// to within 20 leptons of its manipulator is released on the spot - arrival is
+// itself the drop trigger, which is what makes a Magnetron lethal rather than
+// merely annoying.
+const ARRIVAL_LEPTONS = 20;
+// The Crashing state (0x54CA90) adds a lepton per frame to the fall rate for as
+// long as IsAttackedByLocomotor holds, so the drop accelerates from JumpjetCrash.
+const CRASH_ACCELERATION = 1;
+
 /**
  * Magnetron suspension (IsLocomotor warheads).
  *
@@ -30,6 +39,8 @@ export class MagnetizedTrait {
     // tank with no control centre or a squid-held vehicle stays suppressed.
     private disabledMove = false;
     private disabledAttack = false;
+    private crashRate = 0;
+    private beamWeapon: any;
 
     /**
      * A beam hit. The first one lifts the victim out of its cell; every one
@@ -38,6 +49,7 @@ export class MagnetizedTrait {
     refresh(gameObject: any, game: any, lifter: any, weapon?: any): void {
         this.game = game;
         this.lifter = lifter;
+        this.beamWeapon = weapon;
         // The beam has to keep hitting: retail's hold lives exactly as long as
         // the Magnetron keeps firing, so one ROF plus the tick the shot lands on.
         this.holdTicks = (weapon?.rules.rof ?? lifter?.primaryWeapon?.rules.rof ?? 0) + 1;
@@ -66,9 +78,14 @@ export class MagnetizedTrait {
         return this.active;
     }
 
-    /** The Magnetron holding the beam, or undefined once the beam has stopped. */
+    /**
+     * The Magnetron whose beam is drawn, or undefined once the beam has stopped.
+     * Retail draws the beam off the weapon's IsMagBeam flag (TechnoClass::Fire
+     * 0x6FF647 -> WaveClass WaveType::Magnetron), not off the lift, so a
+     * hypothetical IsLocomotor weapon without the flag lifts in silence.
+     */
     getLifter(): any {
-        return this.falling ? undefined : this.lifter;
+        return this.falling || !this.beamWeapon?.rules.isMagBeam ? undefined : this.lifter;
     }
 
     [NotifyTick.onTick](gameObject: any): void {
@@ -82,8 +99,13 @@ export class MagnetizedTrait {
             else {
                 this.stayOutOfTheCell(gameObject);
                 this.climb(gameObject);
-                this.drag(gameObject);
-                return;
+                if (this.drag(gameObject)) {
+                    // Arrived over the Magnetron: retail drops it here.
+                    this.falling = true;
+                }
+                else {
+                    return;
+                }
             }
         }
         this.fall(gameObject);
@@ -118,36 +140,50 @@ export class MagnetizedTrait {
         gameObject.position.tileElevation = Math.min(target, current + step);
     }
 
-    /** One step toward the lifter, at the piggybacked locomotor's speed. */
-    private drag(gameObject: any): void {
+    /**
+     * One step toward the lifter, at the piggybacked locomotor's speed. Returns
+     * true once the victim is over the lifter, which ends the hold.
+     * The locomotor holds horizontal speed at zero below half the target height
+     * (the integrator at 0x54D0F0), so the victim goes up before it comes in.
+     */
+    private drag(gameObject: any): boolean {
         const from = gameObject.position.getMapPosition();
         const to = this.lifter.position.getMapPosition();
         if (!from || !to) {
-            return;
+            return false;
         }
         const delta = new Vector2(to.x - from.x, to.y - from.y);
         const distance = delta.length();
-        const step = gameObject.rules.jumpjetSpeed;
-        if (distance <= step) {
-            return;
+        if (distance <= ARRIVAL_LEPTONS) {
+            return true;
         }
+        const target = Coords.worldToTileHeight(gameObject.rules.jumpjetHeight);
+        if (gameObject.position.tileElevation < target / 2) {
+            return false;
+        }
+        const step = Math.min(gameObject.rules.jumpjetSpeed, distance - ARRIVAL_LEPTONS);
         const oldTile = gameObject.tile;
         delta.multiplyScalar(step / distance);
         const next = new Vector2(from.x + delta.x, from.y + delta.y);
         if (!this.game.map.isWithinHardBounds(next)) {
-            return;
+            return false;
         }
         gameObject.position.moveToLeptons(next);
         if (gameObject.tile !== oldTile) {
             this.game.map.technosByTile.updateObject(gameObject);
         }
+        return false;
     }
 
     private fall(gameObject: any): void {
         const current = gameObject.position.tileElevation;
         if (current > 0) {
-            const step = Coords.worldToTileHeight(gameObject.rules.jumpjetCrash);
-            gameObject.position.tileElevation = Math.max(0, current - step);
+            if (!this.crashRate) {
+                this.crashRate = gameObject.rules.jumpjetCrash;
+            }
+            gameObject.position.tileElevation =
+                Math.max(0, current - Coords.worldToTileHeight(this.crashRate));
+            this.crashRate += CRASH_ACCELERATION;
             return;
         }
         this.land(gameObject);
@@ -167,7 +203,9 @@ export class MagnetizedTrait {
         const basis = general.currentStrengthDamage
             ? gameObject.healthTrait.getHitPoints()
             : gameObject.rules.strength;
-        const damage = Math.floor(general.fallingDamageMultiplier * basis);
+        // Math::RoundToInt 0x7C5F00 is the CRT _ftol with a truncating control
+        // word, so retail truncates toward zero rather than rounding.
+        const damage = Math.trunc(general.fallingDamageMultiplier * basis);
         if (damage > 0) {
             // The engine attributes damage with a {player, weapon, obj} source
             // (see Warhead.inflictDamage); retail credits the kill to
@@ -187,6 +225,8 @@ export class MagnetizedTrait {
         this.active = false;
         this.falling = false;
         this.holdTicks = 0;
+        this.crashRate = 0;
+        this.beamWeapon = undefined;
         if (this.disabledMove) {
             gameObject.moveTrait?.setDisabled(false);
             this.disabledMove = false;

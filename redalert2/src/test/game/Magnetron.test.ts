@@ -113,7 +113,7 @@ function fakeVictim(opts: { strength?: number; hitPoints?: number; rx?: number; 
 
 function fakeLifter(rx = 6, ry = 0) {
     const owner = { name: 'yuri' };
-    const weapon = { rules: { rof: ROF, name: 'MagneticBeam' } };
+    const weapon = { rules: { rof: ROF, name: 'MagneticBeam', isMagBeam: true } };
     return {
         id: 3,
         name: 'TELE',
@@ -179,7 +179,8 @@ describe('the lift (AC-1)', () => {
     test('it climbs to the jumpjet cruise height and no further', () => {
         const game = fakeGame();
         const victim = fakeVictim();
-        const lifter = fakeLifter();
+        // Far enough that the drag cannot reach it and end the hold first.
+        const lifter = fakeLifter(60);
         const trait = new MagnetizedTrait();
         const cruise = Coords.worldToTileHeight(victim.rules.jumpjetHeight);
 
@@ -204,14 +205,32 @@ describe('the lift (AC-1)', () => {
 });
 
 describe('the pull (AC-2)', () => {
-    test('the victim is dragged toward the lifter, one jumpjet step per tick', () => {
+    /** Ticks the hold until the victim is past half height, where the drag starts. */
+    function liftToCruisingHeight(trait: MagnetizedTrait, victim: any, game: any, lifter: any) {
+        const half = Coords.worldToTileHeight(victim.rules.jumpjetHeight) / 2;
+        let i = 0;
+        while (victim.position.tileElevation < half) {
+            if (i++ % ROF === 0) {
+                trait.refresh(victim, game, lifter, lifter.weapon);
+            }
+            tick(trait, victim, 1);
+        }
+        return i;
+    }
+
+    test('the victim holds still until it is halfway up, then comes in a jumpjet step a tick', () => {
         const game = fakeGame();
         const victim = fakeVictim({ rx: 0 });
-        const lifter = fakeLifter(6);
+        const lifter = fakeLifter(60);
         const trait = new MagnetizedTrait();
         const distance = () => lifter.position.getMapPosition().x - victim.position.getMapPosition().x;
 
         trait.refresh(victim, game, lifter, lifter.weapon);
+        const start = distance();
+        tick(trait, victim, 1);
+        expect(distance()).toBe(start);
+
+        liftToCruisingHeight(trait, victim, game, lifter);
         const before = distance();
         tick(trait, victim, 1);
         expect(before - distance()).toBeCloseTo(victim.rules.jumpjetSpeed, 6);
@@ -220,12 +239,16 @@ describe('the pull (AC-2)', () => {
     test('the drag re-indexes the victim when it crosses a tile', () => {
         const game = fakeGame();
         const victim = fakeVictim({ rx: 0 });
-        const lifter = fakeLifter(6);
+        const lifter = fakeLifter(60);
         const trait = new MagnetizedTrait();
         trait.refresh(victim, game, lifter, lifter.weapon);
+        liftToCruisingHeight(trait, victim, game, lifter);
         const startTile = victim.tile;
-        // 256 leptons of tile at 14 leptons a tick.
-        tick(trait, victim, 19);
+        // 256 leptons of tile at 14 leptons a tick, from half a tile in.
+        for (let i = 0; i < 19; i++) {
+            trait.refresh(victim, game, lifter, lifter.weapon);
+            tick(trait, victim, 1);
+        }
         expect(victim.tile).not.toBe(startTile);
         expect(game.map.updated).toContain(victim);
         // Still out of every cell while airborne.
@@ -245,19 +268,24 @@ describe('the pull (AC-2)', () => {
         expect(game.map.occupied.has(victim)).toBe(false);
     });
 
-    test('it stops on top of the lifter rather than overshooting it', () => {
+    test('arriving over the lifter ends the hold and drops the victim', () => {
         const game = fakeGame();
         const victim = fakeVictim({ rx: 0 });
         const lifter = fakeLifter(2);
         const trait = new MagnetizedTrait();
-        for (let i = 0; i < 200; i++) {
-            if (i % ROF === 0) {
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        for (let i = 1; i < 600; i++) {
+            // The beam keeps firing; only arrival should end the hold.
+            if (i % ROF === 0 && trait.getLifter()) {
                 trait.refresh(victim, game, lifter, lifter.weapon);
             }
             tick(trait, victim, 1);
         }
+        // Dropped, not still hanging there being refreshed.
+        expect(trait.isActive()).toBe(false);
         const gap = lifter.position.getMapPosition().x - victim.position.getMapPosition().x;
-        expect(Math.abs(gap)).toBeLessThanOrEqual(victim.rules.jumpjetSpeed);
+        expect(Math.abs(gap)).toBeLessThanOrEqual(20);
+        expect(victim.damage).toHaveLength(1);
     });
 });
 
@@ -265,7 +293,7 @@ describe('the drop (AC-3)', () => {
     test('the hold lapses one tick after the beam ROF and the victim falls', () => {
         const game = fakeGame();
         const victim = fakeVictim();
-        const lifter = fakeLifter();
+        const lifter = fakeLifter(60);
         const trait = new MagnetizedTrait();
         trait.refresh(victim, game, lifter, lifter.weapon);
 
@@ -276,10 +304,20 @@ describe('the drop (AC-3)', () => {
         expect(trait.isActive()).toBe(true);
     });
 
+    test('a weapon without IsMagBeam lifts without drawing a beam', () => {
+        const game = fakeGame();
+        const victim = fakeVictim();
+        const lifter = fakeLifter(60);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, { rules: { rof: ROF, isMagBeam: false } });
+        expect(trait.isActive()).toBe(true);
+        expect(trait.getLifter()).toBeUndefined();
+    });
+
     test('landing costs FallingDamageMultiplier x current strength and frees the victim', () => {
         const game = fakeGame({ fallingDamageMultiplier: 1, currentStrengthDamage: true });
         const victim = fakeVictim({ strength: 400, hitPoints: 300 });
-        const lifter = fakeLifter();
+        const lifter = fakeLifter(60);
         const trait = new MagnetizedTrait();
         trait.refresh(victim, game, lifter, lifter.weapon);
         // Up for a while, then let go and wait out the fall.
