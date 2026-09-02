@@ -358,7 +358,9 @@ export class TechnoRules extends ObjectRules {
         this.guardRange = this.ini.getNumber("GuardRange");
         this.defaultToGuardArea = this.ini.getBool("DefaultToGuardArea");
         this.eligibileForAllyBuilding = this.ini.getBool("EligibileForAllyBuilding");
-        this.numberImpassableRows = this.ini.getNumber("NumberImpassableRows");
+        // -1 = the key is absent, as BuildingTypeClass seeds it in retail: the whole
+        // foundation is impassable. An explicit 0 leaves it fully passable.
+        this.numberImpassableRows = this.ini.getNumber("NumberImpassableRows", -1);
         this.bridgeRepairHut = this.ini.getBool("BridgeRepairHut");
         this.constructionYard = this.ini.getBool("ConstructionYard");
         this.refinery = this.ini.getBool("Refinery");

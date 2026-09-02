@@ -29,6 +29,7 @@ interface GameObject {
     art: any;
     position: any;
     moveTrait: any;
+    tankBunkerTrait?: { isOccupied(): boolean };
 }
 interface Bridge {
     tileElevation?: number;
@@ -446,17 +447,23 @@ export class Terrain {
             if (obj.rules.gate)
                 return false;
             const foundation = obj.art.foundation;
-            let impassableRows = obj.rules.numberImpassableRows;
-            if (isInfantry) {
-                impassableRows = foundation.width;
-            }
-            else if (obj.rules.weaponsFactory && !impassableRows) {
-                impassableRows = foundation.width - 1;
-            }
+            // Retail BuildingClass::IsCellImpassable (gamemd.exe 0x458A00)
+            // blocks a cell while cell.MapCoords.X < origin.X +
+            // NumberImpassableRows, so N counts columns along the foundation's
+            // width from the origin cell. BuildingTypeClass seeds the field
+            // -1, which is why an absent key blocks the whole foundation and
+            // an explicit 0 blocks nothing; an occupied tank bunker blocks
+            // regardless of N. Infantry never gets the exception - it lives in
+            // UnitClass::IsCellOccupied, not InfantryClass's.
+            const impassableColumns = isInfantry ||
+                obj.rules.numberImpassableRows < 0 ||
+                (obj.rules.bunker && obj.tankBunkerTrait?.isOccupied())
+                ? foundation.width
+                : obj.rules.numberImpassableRows;
             const rect = {
                 x: obj.tile.rx,
                 y: obj.tile.ry,
-                width: (impassableRows || foundation.width) - 1,
+                width: impassableColumns - 1,
                 height: foundation.height - 1
             };
             return rectContainsPoint(rect, { x: tile.rx, y: tile.ry });
