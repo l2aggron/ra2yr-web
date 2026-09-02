@@ -13,6 +13,14 @@ import { AudioVisualRules } from '@/game/rules/AudioVisualRules';
 import { LandType } from '@/game/type/LandType';
 import { Projectile } from '@/game/gameobject/Projectile';
 import { WeaponType } from '@/game/WeaponType';
+import { WeaponTargeting } from '@/game/WeaponTargeting';
+import { ProjectileRules } from '@/game/rules/ProjectileRules';
+import { ObjectType } from '@/engine/type/ObjectType';
+import { LandTargeting } from '@/game/type/LandTargeting';
+import { NavalTargeting } from '@/game/type/NavalTargeting';
+import { Warhead } from '@/game/Warhead';
+import { WarheadRules } from '@/game/rules/WarheadRules';
+import { ArmorType } from '@/game/type/ArmorType';
 
 // Task yr-magnetron-lift. Retail [MagneticBeam]/[LocomotorBeam] piggyback the
 // jumpjet locomotor onto the victim, so the lift height, climb rate and pull
@@ -27,9 +35,12 @@ function fakeTile(rx: number, ry: number) {
 function fakeMap() {
     const occupied = new Set<any>();
     const updated: any[] = [];
+    const onTheGround: any[] = [];
     return {
         occupied,
         updated,
+        onTheGround,
+        getGroundObjectsOnTile: () => onTheGround,
         isWithinHardBounds: () => true,
         tileOccupation: {
             occupyTileRange: (_tile: any, obj: any) => occupied.add(obj),
@@ -111,6 +122,20 @@ function fakeVictim(opts: { strength?: number; hitPoints?: number; rx?: number; 
     return victim;
 }
 
+/** Anything sitting on the landing cell: it is what the drop damages. */
+function fakeBystander(hitPoints = 1000) {
+    const damage: { amount: number; source: any }[] = [];
+    return {
+        name: 'GI',
+        isDestroyed: false,
+        healthTrait: {
+            getHitPoints: () => hitPoints,
+            inflictDamage: (amount: number, source: any) => damage.push({ amount, source }),
+        },
+        damage,
+    };
+}
+
 function fakeLifter(rx = 6, ry = 0) {
     const owner = { name: 'yuri' };
     const weapon = { rules: { rof: ROF, name: 'MagneticBeam', isMagBeam: true } };
@@ -123,6 +148,8 @@ function fakeLifter(rx = 6, ry = 0) {
         primaryWeapon: weapon,
         position: fakePosition(rx, ry),
         weapon,
+        moveTrait: { moving: false, isMoving() { return this.moving; } },
+        attackTrait: { currentTarget: undefined as any },
     };
 }
 
@@ -184,13 +211,8 @@ describe('the lift (AC-1)', () => {
         const trait = new MagnetizedTrait();
         const cruise = Coords.worldToTileHeight(victim.rules.jumpjetHeight);
 
-        // Refresh on every ROF boundary, the way the beam does.
-        for (let i = 0; i < 400; i++) {
-            if (i % ROF === 0) {
-                trait.refresh(victim, game, lifter, lifter.weapon);
-            }
-            tick(trait, victim, 1);
-        }
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 400);
         expect(victim.position.tileElevation).toBeCloseTo(cruise, 6);
     });
 
@@ -209,12 +231,13 @@ describe('the pull (AC-2)', () => {
     function liftToCruisingHeight(trait: MagnetizedTrait, victim: any, game: any, lifter: any) {
         const half = Coords.worldToTileHeight(victim.rules.jumpjetHeight) / 2;
         let i = 0;
-        while (victim.position.tileElevation < half) {
-            if (i++ % ROF === 0) {
-                trait.refresh(victim, game, lifter, lifter.weapon);
-            }
+        // Bounded: against a build that drops the victim early this would
+        // otherwise spin forever instead of failing.
+        while (victim.position.tileElevation < half && i < 1000) {
+            i++;
             tick(trait, victim, 1);
         }
+        expect(i).toBeLessThan(1000);
         return i;
     }
 
@@ -245,10 +268,7 @@ describe('the pull (AC-2)', () => {
         liftToCruisingHeight(trait, victim, game, lifter);
         const startTile = victim.tile;
         // 256 leptons of tile at 14 leptons a tick, from half a tile in.
-        for (let i = 0; i < 19; i++) {
-            trait.refresh(victim, game, lifter, lifter.weapon);
-            tick(trait, victim, 1);
-        }
+        tick(trait, victim, 19);
         expect(victim.tile).not.toBe(startTile);
         expect(game.map.updated).toContain(victim);
         // Still out of every cell while airborne.
@@ -273,35 +293,105 @@ describe('the pull (AC-2)', () => {
         const victim = fakeVictim({ rx: 0 });
         const lifter = fakeLifter(2);
         const trait = new MagnetizedTrait();
+        // ONE hit: the link holds by itself until the victim arrives.
         trait.refresh(victim, game, lifter, lifter.weapon);
-        for (let i = 1; i < 600; i++) {
-            // The beam keeps firing; only arrival should end the hold.
-            if (i % ROF === 0 && trait.getLifter()) {
-                trait.refresh(victim, game, lifter, lifter.weapon);
-            }
-            tick(trait, victim, 1);
-        }
-        // Dropped, not still hanging there being refreshed.
+        tick(trait, victim, 600);
+        // Dropped on arrival, not still hanging there.
         expect(trait.isActive()).toBe(false);
+        expect(victim.position.tileElevation).toBe(0);
         const gap = lifter.position.getMapPosition().x - victim.position.getMapPosition().x;
         expect(Math.abs(gap)).toBeLessThanOrEqual(20);
-        expect(victim.damage).toHaveLength(1);
     });
 });
 
 describe('the drop (AC-3)', () => {
-    test('the hold lapses one tick after the beam ROF and the victim falls', () => {
+    test('a dead lifter drops the victim at once', () => {
         const game = fakeGame();
         const victim = fakeVictim();
         const lifter = fakeLifter(60);
         const trait = new MagnetizedTrait();
         trait.refresh(victim, game, lifter, lifter.weapon);
-
-        tick(trait, victim, ROF);
+        tick(trait, victim, 5);
         expect(trait.getLifter()).toBe(lifter);
+        lifter.isDestroyed = true;
         tick(trait, victim, 1);
         expect(trait.getLifter()).toBeUndefined();
-        expect(trait.isActive()).toBe(true);
+    });
+
+    test('landing frees the victim and costs the victim itself nothing', () => {
+        const game = fakeGame({ fallingDamageMultiplier: 1, currentStrengthDamage: true });
+        const victim = fakeVictim({ strength: 400, hitPoints: 300 });
+        const lifter = fakeLifter(60);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 5);
+        lifter.isDestroyed = true;
+        tick(trait, victim, 400);
+
+        expect(trait.isActive()).toBe(false);
+        expect(victim.position.tileElevation).toBe(0);
+        expect(victim.zone).toBe(ZoneType.Ground);
+        expect(game.map.occupied.has(victim)).toBe(true);
+        expect(victim.moveTrait.isDisabled()).toBe(false);
+        expect(victim.attackTrait.isDisabled()).toBe(false);
+        // The Magnetron lifts and drags; it does not grind the tank down.
+        expect(victim.damage).toHaveLength(0);
+        // And it does not kill it, which is what put the Kirov bomb sound on
+        // the drop: the lift sets zone Air, and Warhead.inflictDamage routes a
+        // kill on an airborne crashable vehicle into CrashableTrait.crash(),
+        // whose isCrashing fires ArmedTrait's death weapon - BlimpBombEffect
+        // for a Floating Disc, BlimpBomb for a Kirov, Report=KirovAttack for
+        // both. A drop that is not lethal never reaches it.
+        expect(victim.isDestroyed).toBe(false);
+    });
+
+    test('what it lands on takes FallingDamageMultiplier x the faller current strength', () => {
+        const game = fakeGame({ fallingDamageMultiplier: 1, currentStrengthDamage: true });
+        const victim = fakeVictim({ strength: 400, hitPoints: 300 });
+        const bystander = fakeBystander();
+        game.map.onTheGround.push(victim, bystander);
+        const lifter = fakeLifter(60);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 5);
+        lifter.isDestroyed = true;
+        tick(trait, victim, 400);
+
+        expect(victim.damage).toHaveLength(0);
+        expect(bystander.damage).toHaveLength(1);
+        expect(bystander.damage[0].amount).toBe(300);
+    });
+
+    test('without CurrentStrengthDamage the basis is the faller type strength', () => {
+        const game = fakeGame({ fallingDamageMultiplier: 0.5, currentStrengthDamage: false });
+        const victim = fakeVictim({ strength: 400, hitPoints: 300 });
+        const bystander = fakeBystander();
+        game.map.onTheGround.push(victim, bystander);
+        const trait = new MagnetizedTrait();
+        const lifter = fakeLifter(60);
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 5);
+        lifter.isDestroyed = true;
+        tick(trait, victim, 400);
+        expect(bystander.damage[0].amount).toBe(200);
+    });
+
+    test('the crushing is attributed to the lifter, its owner and its weapon', () => {
+        const game = fakeGame();
+        const victim = fakeVictim();
+        const bystander = fakeBystander();
+        game.map.onTheGround.push(victim, bystander);
+        const lifter = fakeLifter(60);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 5);
+        // Released by a move order, so the Magnetron is still alive to blame.
+        lifter.moveTrait.moving = true;
+        tick(trait, victim, 400);
+        const source = bystander.damage[0].source;
+        expect(source.obj).toBe(lifter);
+        expect(source.player).toBe(lifter.owner);
+        expect(source.weapon).toBe(lifter.primaryWeapon);
     });
 
     test('a weapon without IsMagBeam lifts without drawing a beam', () => {
@@ -311,59 +401,6 @@ describe('the drop (AC-3)', () => {
         const trait = new MagnetizedTrait();
         trait.refresh(victim, game, lifter, { rules: { rof: ROF, isMagBeam: false } });
         expect(trait.isActive()).toBe(true);
-        expect(trait.getLifter()).toBeUndefined();
-    });
-
-    test('landing costs FallingDamageMultiplier x current strength and frees the victim', () => {
-        const game = fakeGame({ fallingDamageMultiplier: 1, currentStrengthDamage: true });
-        const victim = fakeVictim({ strength: 400, hitPoints: 300 });
-        const lifter = fakeLifter(60);
-        const trait = new MagnetizedTrait();
-        trait.refresh(victim, game, lifter, lifter.weapon);
-        // Up for a while, then let go and wait out the fall.
-        tick(trait, victim, 400);
-
-        expect(trait.isActive()).toBe(false);
-        expect(victim.position.tileElevation).toBe(0);
-        expect(victim.zone).toBe(ZoneType.Ground);
-        expect(game.map.occupied.has(victim)).toBe(true);
-        expect(victim.moveTrait.isDisabled()).toBe(false);
-        expect(victim.attackTrait.isDisabled()).toBe(false);
-        expect(victim.damage).toHaveLength(1);
-        expect(victim.damage[0].amount).toBe(300);
-    });
-
-    test('without CurrentStrengthDamage the basis is the type strength', () => {
-        const game = fakeGame({ fallingDamageMultiplier: 0.5, currentStrengthDamage: false });
-        const victim = fakeVictim({ strength: 400, hitPoints: 300 });
-        const trait = new MagnetizedTrait();
-        trait.refresh(victim, game, fakeLifter(), undefined);
-        tick(trait, victim, 400);
-        expect(victim.damage[0].amount).toBe(200);
-    });
-
-    test('the drop is attributed to the lifter, its owner and its weapon', () => {
-        const game = fakeGame();
-        const victim = fakeVictim();
-        const lifter = fakeLifter();
-        const trait = new MagnetizedTrait();
-        trait.refresh(victim, game, lifter, lifter.weapon);
-        tick(trait, victim, 400);
-        const source = victim.damage[0].source;
-        expect(source.obj).toBe(lifter);
-        expect(source.player).toBe(lifter.owner);
-        expect(source.weapon).toBe(lifter.primaryWeapon);
-    });
-
-    test('a dead lifter drops the victim at once', () => {
-        const game = fakeGame();
-        const victim = fakeVictim();
-        const lifter = fakeLifter();
-        const trait = new MagnetizedTrait();
-        trait.refresh(victim, game, lifter, lifter.weapon);
-        tick(trait, victim, 5);
-        lifter.isDestroyed = true;
-        tick(trait, victim, 1);
         expect(trait.getLifter()).toBeUndefined();
     });
 });
@@ -426,12 +463,199 @@ function detonateBeamOn(target: any, opts: { friendly: boolean }) {
     return lifted;
 }
 
-describe('the beam only takes enemies (AC-4)', () => {
+describe('the beam takes any vehicle (AC-4, rework round 1)', () => {
     test('an enemy vehicle is lifted', () => {
         expect(detonateBeamOn(fakeVictim(), { friendly: false })).toHaveLength(1);
     });
 
-    test('an own or allied vehicle is not', () => {
-        expect(detonateBeamOn(fakeVictim(), { friendly: true })).toHaveLength(0);
+    test('a force-fired beam lifts your own and your ally vehicles too', () => {
+        // Retail: the capture branch of BulletClass::Detonate 0x4690B0 carries
+        // no owner or alliance test. The user asked for retail here after
+        // seeing round 1's gate, so the gate is withdrawn.
+        expect(detonateBeamOn(fakeVictim(), { friendly: true })).toHaveLength(1);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Rework round 1 (user live check, 2026-09-02): "поднимает немного и опускает
+// сразу же" - the lift was barely visible.
+// ---------------------------------------------------------------------------
+
+describe('why the hold died on its own (rework round 1 root cause)', () => {
+    test('the beam cannot re-acquire its own airborne victim, so nothing can refresh a timer', () => {
+        // [InvisibleHigh] declares no AA=, and MagneticBeam fires it.
+        const ini = new IniFile('[InvisibleHigh]\nInviso=yes\nImage=none\nSubjectToElevation=yes\n');
+        const projectileRules = new ProjectileRules(ObjectType.Projectile, ini.getSection('InvisibleHigh'), 0, {});
+        expect(projectileRules.isAntiAir).toBe(false);
+        expect(projectileRules.isAntiGround).toBe(true);
+
+        const magnetron: any = {
+            name: 'TELE',
+            owner: { name: 'yuri' },
+            rules: {
+                navalTargeting: NavalTargeting.UnderwaterNever,
+                landTargeting: LandTargeting.LandOk,
+            },
+            isAircraft: () => false,
+            isBuilding: () => false,
+            isUnit: () => true,
+            isInfantry: () => false,
+            isVehicle: () => true,
+            isTechno: () => true,
+        };
+        const targeting = new WeaponTargeting(
+            WeaponType.Primary,
+            projectileRules as any,
+            { damage: 5000 } as any,
+            {} as any,
+            magnetron,
+            { prism: { type: 'GAPRIS' } } as any,
+        );
+        const victim: any = {
+            name: 'HTNK',
+            owner: { name: 'allies' },
+            rules: {},
+            zone: ZoneType.Ground,
+            isUnit: () => true,
+            isInfantry: () => false,
+            isVehicle: () => true,
+            isAircraft: () => false,
+            isBuilding: () => false,
+            isTechno: () => true,
+        };
+        const alliances: any = { areFriendly: () => false, alliances: { haveSharedIntel: () => true } };
+        const context: any = { landType: LandType.Clear };
+
+        // On the ground it is a legal target - that is how the beam lands at all.
+        expect(targeting.canTarget(victim, context, alliances, false, false)).toBe(true);
+        // The instant the lift puts it in the Air zone, the Magnetron's own
+        // weapon can no longer target it: AttackTask drops the target and stops
+        // firing. Any hold that has to be re-fed by a beam hit therefore starves.
+        victim.zone = ZoneType.Air;
+        expect(targeting.canTarget(victim, context, alliances, false, false)).toBe(false);
+    });
+
+    test('one beam hit holds the victim for the whole climb and the whole pull', () => {
+        const game = fakeGame();
+        const victim = fakeVictim({ rx: 0 });
+        const lifter = fakeLifter(6);
+        const trait = new MagnetizedTrait();
+        const cruise = Coords.worldToTileHeight(victim.rules.jumpjetHeight);
+        const distance = () => lifter.position.getMapPosition().x - victim.position.getMapPosition().x;
+
+        // Exactly ONE hit - the Magnetron cannot hit an airborne victim again.
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        const trace: { tick: number; height: number; distance: number }[] = [];
+        for (let i = 1; i <= 300; i++) {
+            tick(trait, victim, 1);
+            trace.push({ tick: i, height: victim.position.tileElevation, distance: distance() });
+        }
+
+        // Retail shape: climb to the cruise height, hold there while the pull
+        // brings it in, and only then come down.
+        const peak = Math.max(...trace.map((t) => t.height));
+        expect(peak).toBeCloseTo(cruise, 6);
+        // It must not have been dropped before it even finished climbing.
+        const firstDescent = trace.find((t, i) => i > 0 && t.height < trace[i - 1].height);
+        expect(firstDescent!.height).toBeGreaterThan(cruise / 2);
+        // And it must have been pulled essentially all the way in.
+        expect(Math.abs(trace[trace.length - 1].distance)).toBeLessThanOrEqual(20);
+    });
+
+    test('the hold ends when the lifter is ordered to move', () => {
+        const game = fakeGame();
+        const victim = fakeVictim();
+        const lifter = fakeLifter(60);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 40);
+        expect(trait.getLifter()).toBe(lifter);
+        lifter.moveTrait.moving = true;
+        tick(trait, victim, 1);
+        expect(trait.getLifter()).toBeUndefined();
+    });
+
+    test('the hold ends when the lifter takes another target', () => {
+        const game = fakeGame();
+        const victim = fakeVictim();
+        const lifter = fakeLifter(60);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 40);
+        expect(trait.getLifter()).toBe(lifter);
+        lifter.attackTrait.currentTarget = { obj: { name: 'someone else' } };
+        tick(trait, victim, 1);
+        expect(trait.getLifter()).toBeUndefined();
+    });
+
+    test('a second lift by the same Magnetron lets the first victim go', () => {
+        const game = fakeGame();
+        const first = fakeVictim({ rx: 0 });
+        const second = fakeVictim({ rx: 1 });
+        const lifter = fakeLifter(60);
+        first.magnetizedTrait = new MagnetizedTrait();
+        second.magnetizedTrait = new MagnetizedTrait();
+        first.magnetizedTrait.refresh(first, game, lifter, lifter.weapon);
+        tick(first.magnetizedTrait, first, 40);
+        expect(first.magnetizedTrait.getLifter()).toBe(lifter);
+
+        second.magnetizedTrait.refresh(second, game, lifter, lifter.weapon);
+        expect(first.magnetizedTrait.getLifter()).toBeUndefined();
+        expect(second.magnetizedTrait.getLifter()).toBe(lifter);
+    });
+});
+
+describe('the drop lands on the Magnetron (rework round 1)', () => {
+    test('the pull ends on the lifter cell and the lifter is not crushed by its own catch', () => {
+        const game = fakeGame();
+        const victim = fakeVictim({ rx: 0, strength: 400, hitPoints: 300 });
+        const lifter: any = fakeLifter(2);
+        const bystander = fakeBystander();
+        lifter.healthTrait = {
+            getHitPoints: () => 150,
+            inflictDamage: (amount: number) => lifterDamage.push(amount),
+        };
+        const lifterDamage: number[] = [];
+        game.map.onTheGround.push(victim, lifter, bystander);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 600);
+
+        expect(trait.isActive()).toBe(false);
+        expect(lifterDamage).toHaveLength(0);
+        expect(victim.damage).toHaveLength(0);
+        expect(bystander.damage[0].amount).toBe(300);
+    });
+});
+
+describe('an explicit Verses=0% really is zero (rework round 1)', () => {
+    test('a LocomotorBeam detonated on a building deals nothing', () => {
+        // [LocomotorBeam] Verses is 0% against every building armour. Warhead
+        // read that map with `|| 1`, so the explicit zero fell through to the
+        // "armour not listed" default and a force-fired beam hit a power plant
+        // for its full 5000.
+        const ini = new IniFile('[LocomotorBeam]\nVerses=0%,0%,0%,100%,100%,100%,0%,0%,0%,100%,0%\nIsLocomotor=yes\n');
+        const warhead = new Warhead(new WarheadRules(ini.getSection('LocomotorBeam') as any));
+        const building: any = {
+            rules: { armor: ArmorType.Wood },
+            isTechno: () => true,
+            isOverlay: () => false,
+            isBuilding: () => true,
+            isUnit: () => false,
+            isInfantry: () => false,
+            isVehicle: () => false,
+            isAircraft: () => false,
+            isTerrain: () => false,
+            isSmudge: () => false,
+            onBridge: false,
+            tile: fakeTile(0, 0),
+            invulnerableTrait: { isActive: () => false },
+            crateBonuses: { armor: 1 },
+        };
+        const world: any = { rules: {}, gameOpts: { destroyableBridges: true } };
+        expect(warhead.computeDamage(5000, building, world)).toBe(0);
+
+        const tank: any = { ...building, rules: { armor: ArmorType.Heavy }, isBuilding: () => false, isVehicle: () => true, isUnit: () => true };
+        expect(warhead.computeDamage(5000, tank, world)).toBe(5000);
     });
 });

@@ -26,11 +26,18 @@ const CRASH_ACCELERATION = 1;
  * rather than invented here.
  *
  * Three states: held (rising toward the cruise height, dragged toward the
- * lifter), falling (the beam stopped; descending), and inactive. The victim
- * takes its fall damage when it lands, not when the beam stops.
+ * lifter), falling (the beam let go; descending), and inactive.
+ *
+ * The hold is a LINK, not a timer. Retail sets IsAttackedByLocomotor once in
+ * ImbueLocomotor 0x710000 and clears it only in End_Piggyback, so nothing has
+ * to keep re-hitting the victim; ReleaseLocomotor 0x70FEE0 is called when the
+ * Magnetron takes another target, is ordered to move, dies, or the victim
+ * arrives. That is not a stylistic choice here - the engine CANNOT re-feed a
+ * timer, because the lift puts the victim in ZoneType.Air and MagneticBeam's
+ * InvisibleHigh projectile declares no AA=, so WeaponTargeting.canTargetZone
+ * refuses the Magnetron its own victim from the first tick of the lift onward.
  */
 export class MagnetizedTrait {
-    private holdTicks = 0;
     private active = false;
     private falling = false;
     private game: any;
@@ -43,18 +50,25 @@ export class MagnetizedTrait {
     private beamWeapon: any;
 
     /**
-     * A beam hit. The first one lifts the victim out of its cell; every one
-     * after that only extends the hold.
+     * A beam hit. The first one lifts the victim out of its cell and opens the
+     * link; a repeat hit on a victim already held is a no-op, as it is in retail
+     * (ImbueLocomotor returns early on IsAttackedByLocomotor).
      */
     refresh(gameObject: any, game: any, lifter: any, weapon?: any): void {
+        // One victim per Magnetron: taking a new one lets the old one go, the
+        // way retail releases from BulletClass::Detonate when the Magnetron
+        // fires a locomotor beam at something else.
+        const previous = lifter?.magnetronVictim;
+        if (previous && previous !== gameObject) {
+            previous.magnetizedTrait?.letGo();
+        }
+        if (lifter) {
+            lifter.magnetronVictim = gameObject;
+        }
         this.game = game;
         this.lifter = lifter;
         this.beamWeapon = weapon;
-        // The beam has to keep hitting: retail's hold lives exactly as long as
-        // the Magnetron keeps firing, so one ROF plus the tick the shot lands on.
-        this.holdTicks = (weapon?.rules.rof ?? lifter?.primaryWeapon?.rules.rof ?? 0) + 1;
         if (this.active) {
-            this.falling = false;
             return;
         }
         this.active = true;
@@ -88,12 +102,37 @@ export class MagnetizedTrait {
         return this.falling || !this.beamWeapon?.rules.isMagBeam ? undefined : this.lifter;
     }
 
+    /** Break the link and start the fall. */
+    letGo(): void {
+        if (this.active) {
+            this.falling = true;
+        }
+    }
+
+    /**
+     * Retail's release triggers, all of them calls to ReleaseLocomotor
+     * 0x70FEE0: the Magnetron dies or leaves the field, is ordered to move
+     * (FootClass::AssignDestination 0x4D94B0), or takes another target
+     * (BulletClass::Detonate). Arrival is the remaining one and lives in drag().
+     */
+    private shouldLetGo(gameObject: any): boolean {
+        const lifter = this.lifter;
+        if (!lifter || lifter.isDestroyed || !lifter.isSpawned) {
+            return true;
+        }
+        if (lifter.moveTrait?.isMoving()) {
+            return true;
+        }
+        const target = lifter.attackTrait?.currentTarget?.obj;
+        return !!target && target !== gameObject;
+    }
+
     [NotifyTick.onTick](gameObject: any): void {
         if (!this.active) {
             return;
         }
         if (!this.falling) {
-            if (--this.holdTicks <= 0 || !this.lifter || this.lifter.isDestroyed || !this.lifter.isSpawned) {
+            if (this.shouldLetGo(gameObject)) {
                 this.falling = true;
             }
             else {
@@ -166,7 +205,9 @@ export class MagnetizedTrait {
         delta.multiplyScalar(step / distance);
         const next = new Vector2(from.x + delta.x, from.y + delta.y);
         if (!this.game.map.isWithinHardBounds(next)) {
-            return false;
+            // The pull cannot continue and nothing else would ever end the
+            // hold: drop it here rather than leave it hanging forever.
+            return true;
         }
         gameObject.position.moveToLeptons(next);
         if (gameObject.tile !== oldTile) {
@@ -189,6 +230,14 @@ export class MagnetizedTrait {
         this.land(gameObject);
     }
 
+    /**
+     * The victim comes down. FallingDamageMultiplier and CurrentStrengthDamage
+     * size the damage the dropped unit DOES, not what it takes - the rules
+     * comment is explicit ("the damage a dropped unit does will be based off of
+     * its current strength") and retail spends it as an absolute-damage warhead
+     * on the landing cell. So the faller itself takes nothing; whatever it comes
+     * down on takes its weight.
+     */
     private land(gameObject: any): void {
         const game = this.game;
         const lifter = this.lifter;
@@ -206,15 +255,26 @@ export class MagnetizedTrait {
         // Math::RoundToInt 0x7C5F00 is the CRT _ftol with a truncating control
         // word, so retail truncates toward zero rather than rounding.
         const damage = Math.trunc(general.fallingDamageMultiplier * basis);
-        if (damage > 0) {
-            // The engine attributes damage with a {player, weapon, obj} source
-            // (see Warhead.inflictDamage); retail credits the kill to
-            // TechnoClass::BeingManipulatedBy, which is the Magnetron.
-            // Undefined when the lifter is already gone - the engine's "nobody"
-            // (MindControllerTrait).
-            gameObject.healthTrait.inflictDamage(damage, lifter && !lifter.isDestroyed
-                ? { player: lifter.owner, weapon: lifter.primaryWeapon, obj: lifter }
-                : undefined, game);
+        if (damage <= 0) {
+            return;
+        }
+        // Retail's landing bullets are owned by TechnoClass::BeingManipulatedBy,
+        // so the Magnetron is credited with whatever the drop kills.
+        const source = lifter && !lifter.isDestroyed
+            ? { player: lifter.owner, weapon: lifter.primaryWeapon, obj: lifter }
+            : undefined;
+        // Crush is absolute damage versus every armour, so the hit points go in
+        // raw - there is no verses table to scale them by.
+        for (const crushed of game.map.getGroundObjectsOnTile(gameObject.tile)) {
+            // Not the faller, and not the Magnetron: the pull ends ON the
+            // Magnetron's cell, and a Magnetron that killed itself with every
+            // drop would be unusable - the bullets are its own, so it is the
+            // firer, not a bystander.
+            if (crushed === gameObject || crushed === lifter ||
+                crushed.isDestroyed || !crushed.healthTrait) {
+                continue;
+            }
+            crushed.healthTrait.inflictDamage(damage, source, game);
         }
     }
 
@@ -224,9 +284,11 @@ export class MagnetizedTrait {
         }
         this.active = false;
         this.falling = false;
-        this.holdTicks = 0;
         this.crashRate = 0;
         this.beamWeapon = undefined;
+        if (this.lifter?.magnetronVictim === gameObject) {
+            this.lifter.magnetronVictim = undefined;
+        }
         if (this.disabledMove) {
             gameObject.moveTrait?.setDisabled(false);
             this.disabledMove = false;
@@ -240,7 +302,7 @@ export class MagnetizedTrait {
     }
 
     getHash(): number {
-        return fnv32a([this.active ? 1 : 0, this.falling ? 1 : 0, this.holdTicks, this.lifter?.id ?? 0]);
+        return fnv32a([this.active ? 1 : 0, this.falling ? 1 : 0, this.lifter?.id ?? 0]);
     }
 
     dispose(): void {

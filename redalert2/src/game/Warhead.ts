@@ -302,7 +302,15 @@ export class Warhead {
                 }
             }
             if (!(isWeatherStorm && target.isOverlay() && (target.isBridge() || target.rules.wall))) {
-                damage *= this.rules.verses.get(armorType) || 1;
+                // `?? 1`, not `|| 1`: an explicit Verses=0% is a real zero and
+                // must not fall through to the "armour not listed" default of
+                // 1. [LocomotorBeam] is 0% against every building armour, and
+                // with `||` a force-fired magnetic beam detonated 5000 on a
+                // power plant. Selection was already right - AttackTrait.checkArmor
+                // reads the same map with a plain .get() - so this only ever bit
+                // the paths that bypass selection: force fire, CellSpread splash
+                // onto a 0%-armour neighbour, and open-topped gunners.
+                damage *= this.rules.verses.get(armorType) ?? 1;
             }
             if (damage > 0 && target.isTechno()) {
                 const techno = target as TechnoObject;

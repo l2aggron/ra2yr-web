@@ -693,7 +693,9 @@ export class Projectile extends GameObject {
         }
         if (warhead.rules.isLocomotor) {
             // Magnetron beam: no detonation — the vehicle is lifted and dragged
-            // for as long as the beam keeps refreshing it.
+            // until the beam lets go. Retail's capture branch in
+            // BulletClass::Detonate 0x4690B0 has no owner or alliance test, so a
+            // force-fired Magnetron lifts your own tanks too.
             shouldDetonate = false;
             const lifter = this.fromObject;
             if (lifter &&
@@ -701,7 +703,6 @@ export class Projectile extends GameObject {
                 targetObj?.isVehicle() &&
                 !targetObj.isDestroyed &&
                 targetObj.magnetizedTrait &&
-                !game.areFriendly(targetObj, lifter) &&
                 warhead.canDamage(targetObj, detonationTile, detonationZone) &&
                 !targetObj.invulnerableTrait.isActive()) {
                 targetObj.magnetizedTrait.refresh(targetObj, game, lifter, this.fromWeapon);
