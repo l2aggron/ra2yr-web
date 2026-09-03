@@ -20,7 +20,7 @@ import {
     bunkerSpecialVisibility,
     nextBunkerPhase,
 } from '@/engine/renderable/entity/building/bunkerAnimState';
-import { animDepthOffset } from '@/engine/renderable/entity/building/BuildingAnimArtProps';
+import { ANIM_DEPTH_STEP, animDepthOffset } from '@/engine/renderable/entity/building/BuildingAnimArtProps';
 
 // Task yr-tank-bunker-visuals: the dug-in tank stays drawn and the bunker opens.
 
@@ -365,9 +365,14 @@ describe('AC-3: the per-prop depth is measured from the occupant plane', () => {
         expect(animDepthOffset({}, foundationCenter)).toBeLessThan(0);
     });
 
-    test('without a foundation the keys are applied as written', () => {
+    test('without an occupant the raw keys are not world depths', () => {
+        // The occupant plane belongs to the bunker alone. Handing it to every
+        // building buried 170 of the 175 anim slots in artmd.ini behind their
+        // own body; off that path a slot is placed by its rank among the
+        // building's layers instead (see BuildingAnimDepth.test.ts).
         expect(animDepthOffset({ zAdjust: 0, ySort: 0 }, undefined)).toBe(0);
         expect(animDepthOffset({}, undefined)).toBe(0);
-        expect(animDepthOffset({ zAdjust: 10, ySort: 750 }, undefined)).toBeGreaterThan(0);
+        expect(animDepthOffset({ zAdjust: 10, ySort: 750 }, undefined)).toBe(0);
+        expect(animDepthOffset({ depthRank: 2 }, undefined)).toBe(2 * ANIM_DEPTH_STEP);
     });
 });

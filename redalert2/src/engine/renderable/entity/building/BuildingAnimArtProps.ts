@@ -4,7 +4,12 @@ import { BuildingAnimData } from "./BuildingAnimData";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Coords } from "@/game/Coords";
 const ANIM_PROP_NAMES = new Map<AnimationType, string[]>([
-    [AnimationType.IDLE, ["IdleAnim"]],
+    [AnimationType.IDLE, [
+            "IdleAnim",
+            "IdleAnimTwo",
+            "IdleAnimThree",
+            "IdleAnimFour"
+        ]],
     [AnimationType.PRODUCTION, ["ProductionAnim"]],
     [AnimationType.SUPER, [
             "SuperAnim",
@@ -36,29 +41,59 @@ const ANIM_PROP_NAMES = new Map<AnimationType, string[]>([
     [AnimationType.UNBUILD, ["Buildup"]]
 ]);
 /**
- * How far towards the camera one building anim slot is drawn, in world units,
- * from `<Prop>ZAdjust` / `<Prop>YSort` (retail sort-Y leptons, positive =
- * nearer the viewer).
- *
- * Retail writes those keys against the building's OCCUPANT — [NATBNK] labels
- * `SpecialAnim` "Anim in front of tank" and `SpecialAnimTwo` "anim behind" —
- * but this renderer anchors a building's anim sprites on the building's own
- * sprite anchor, the near vertex of the foundation diamond, which is half a
- * foundation NEARER the camera than the tile an occupant is drawn on. Measured
- * live on a 2x2 [NATBNK]: sprite anchor at view depth 113384, occupant at
- * 113698. So the reference plane is moved onto the occupant first; without that
- * even a slot with no keys at all draws over the occupant, which is what made
- * the dug-in tank invisible.
+ * World-unit depth step between two of one building's own sprite layers,
+ * applied towards the camera. Deliberately tiny: this file's job is to order a
+ * building's parts against EACH OTHER, and an offset large enough to be read as
+ * a world position would sort a rooftop animation ahead of infantry standing in
+ * front of the building. The rest of Building.ts uses the same scale — 1 unit
+ * for the bib, ISO_WORLD_SCALE for a flat main sprite.
  */
-export function animDepthOffset(animData: any, foundationCenterOffset?: {
+export const ANIM_DEPTH_STEP = 1;
+/**
+ * Retail sort key of one anim slot, in leptons, positive = nearer the viewer.
+ *
+ * `ZAdjust` is negative-towards-the-viewer everywhere else in this engine —
+ * `Anim.ts` translates a standalone anim by `-zAdjust`, `createTurretObject` by
+ * `-turretAnimZAdjust` — and every building `ActiveAnim` in artmd.ini is
+ * authored with a negative ZAdjust precisely because it has to draw over the
+ * building body ([NAPOWR] -5, [GAPOWR] -32, [NARADR] -50, [NATBNK] -500 for the
+ * "always on top" idiom). `YSort` adds to it.
+ *
+ * The reference renderer forms the same key: ccmaps-net (credited in the
+ * README) sorts a building's draw list by `YSort - ZAdjust`
+ * (`CNCMaps.Engine/Drawables/BuildingDrawable.cs:71,187-188,330`).
+ */
+export function animSortKey(animData: {
+    ySort?: number;
+    zAdjust?: number;
+}): number {
+    return (animData.ySort ?? 0) - (animData.zAdjust ?? 0);
+}
+/**
+ * How far towards the camera one building anim slot is drawn, in world units.
+ *
+ * Without an occupant the slot is placed by its RANK among the building's own
+ * layers, not by the raw key: retail's ZAdjust/YSort order the parts of one
+ * building, so only their relative order carries meaning here.
+ *
+ * `occupantCenterOffset` is passed only by a building that draws a unit of its
+ * own inside its footprint — the tank bunker, whose four SPECIAL slots have to
+ * sandwich the dug-in tank. There the keys ARE world depths, because the thing
+ * being sorted against is a world object: this renderer anchors a building's
+ * anim sprites on the near vertex of the foundation diamond, half a foundation
+ * nearer the camera than the tile the occupant is drawn on (measured live on a
+ * 2x2 [NATBNK]: sprite anchor at view depth 113384, occupant at 113698), so the
+ * reference plane moves onto the occupant before the keys are applied.
+ */
+export function animDepthOffset(animData: any, occupantCenterOffset?: {
     x: number;
     y: number;
 }): number {
-    const occupantPlane = foundationCenterOffset
-        ? -(foundationCenterOffset.x + foundationCenterOffset.y)
-        : 0;
-    return (occupantPlane + (animData.ySort ?? 0) + (animData.zAdjust ?? 0)) *
-        Coords.COS_ISO_CAMERA_ALPHA;
+    if (occupantCenterOffset) {
+        return (-(occupantCenterOffset.x + occupantCenterOffset.y) +
+            animSortKey(animData)) * Coords.COS_ISO_CAMERA_ALPHA;
+    }
+    return (animData.depthRank ?? 0) * ANIM_DEPTH_STEP;
 }
 export class BuildingAnimArtProps {
     private animsByType: Map<AnimationType, BuildingAnimData[]>;
@@ -125,6 +160,37 @@ export class BuildingAnimArtProps {
             });
             this.animsByType.set(type, anims);
         });
+        this.assignDepthRanks();
+    }
+    /**
+     * Rank this building's layers by their retail sort key. The reference
+     * renderer (ccmaps-net, credited in the README) builds one draw list per
+     * building - body first, then the anims - and stable-sorts it by
+     * `YSort - ZAdjust` (`BuildingDrawable.cs:71,187,330`), so only the ORDER
+     * of the keys carries meaning, never their magnitude. The body's own key is
+     * `NormalYSort - NormalZAdjust`, which no building declaring an anim sets,
+     * hence rank 0: a layer at or above key 0 draws over the body (the stable
+     * sort keeps the body first on a tie), one below it draws behind.
+     *
+     * BUILDUP/UNBUILD are excluded - they replace the body rather than layering
+     * over it, and never share the screen with the other slots.
+     */
+    private assignDepthRanks(): void {
+        const layered: BuildingAnimData[] = [];
+        this.animsByType.forEach((anims, type) => {
+            if (type !== AnimationType.BUILDUP && type !== AnimationType.UNBUILD) {
+                layered.push(...anims);
+            }
+        });
+        const keys = [...new Set(layered.map(animSortKey))].sort((a, b) => a - b);
+        const behind = keys.filter((key) => key < 0);
+        const inFront = keys.filter((key) => key >= 0);
+        for (const anim of layered) {
+            const key = animSortKey(anim);
+            anim.depthRank = key < 0
+                ? behind.indexOf(key) - behind.length
+                : inFront.indexOf(key) + 1;
+        }
     }
     getByType(type: AnimationType): BuildingAnimData[] {
         if (!this.animsByType.has(type)) {

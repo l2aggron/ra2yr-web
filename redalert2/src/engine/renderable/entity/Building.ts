@@ -1102,9 +1102,18 @@ export class Building {
                             ((this.rangeCircle = this.createRangeCircle(t)),
                                 this.rangeCircleWrapper.add(this.rangeCircle))));
     }
-    /** Per-prop <Prop>ZAdjust / <Prop>YSort; see animDepthOffset for the units. */
+    /**
+     * Per-prop <Prop>ZAdjust / <Prop>YSort; see animDepthOffset for the units.
+     * Only a building that draws a unit of its own inside its footprint — the
+     * tank bunker — sorts its layers against that occupant's plane. For every
+     * other building the keys order the building's own layers and nothing else,
+     * so handing them the occupant plane pushed the layer half a foundation
+     * BEHIND the body, which is what made the power plants look dead.
+     */
     applyAnimDepth(renderable, animData) {
-        const depth = animDepthOffset(animData, this.gameObject.getFoundationCenterOffset?.());
+        const depth = animDepthOffset(animData, this.objectRules.bunker
+            ? this.gameObject.getFoundationCenterOffset?.()
+            : undefined);
         if (!depth) {
             return;
         }
@@ -1164,12 +1173,7 @@ export class Building {
         // destructure below.
         this.objectRules.refinery && (e = e.length ? [e[0]] : []),
             e.forEach(({ showWhenUnpowered: e }, t) => {
-                try {
-                    this.setAnimationVisibility(A.AnimationType.ACTIVE, this.powered || e, t);
-                }
-                catch (e) {
-                    RangeError;
-                }
+                this.setAnimationVisibility(A.AnimationType.ACTIVE, this.powered || e, t);
             });
     }
     setPowered(r) {
