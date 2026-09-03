@@ -102,6 +102,7 @@ export class Overlay {
     private lastOverlayHash?: number;
     private mainRenderable?: ShpRenderable;
     private intersectTarget?: THREE.Object3D;
+    private bridgeShadowSurface?: THREE.Mesh;
     constructor(gameObject: GameObject, rules: Rules, art: Art, imageFinder: ImageFinder, palette: Palette, camera: Camera, lighting: Lighting, debugFrame: DebugFrame, bridgeImageCache: Map<OverlayBridgeType, ShpFile>, mapOverlayLayer: MapOverlayLayer, useSpriteBatching: boolean) {
         this.gameObject = gameObject;
         this.rules = rules;
@@ -206,6 +207,19 @@ export class Overlay {
         if (this.objectRules.isRubble || this.gameObject.isBridgePlaceholder()) {
             this.isInvisible = true;
             return;
+        }
+        if (this.gameObject.isHighBridge()) {
+            // A high bridge's deck sits 4 tile-heights above the terrain, but the
+            // scene's only shadow receiver is the ground quad (map_surface_shadow),
+            // so a unit driving over the bridge dropped its shadow on the ground
+            // below -- displaced by ~1.7 tiles along the light direction -- instead
+            // of under itself. Give the deck its own receiver at the overlay's own
+            // elevation: Game.ts puts a high bridge at tileElevation 4, so this
+            // object is already positioned at deck height. Low bridges need none;
+            // their deck IS the ground plane (tileElevation 0), and a second quad
+            // there would only double-darken the ground quad's shadow.
+            this.bridgeShadowSurface = this.createBridgeShadowSurface();
+            parent.add(this.bridgeShadowSurface);
         }
         const needsIntersection = this.gameObject.isBridge() ||
             this.gameObject.isTiberium() ||
@@ -321,8 +335,14 @@ export class Overlay {
         material.transparent = true;
         material.opacity = 0.5;
         const mesh = new THREE.Mesh(geometry, material);
+        mesh.name = "bridge_deck_shadow";
         mesh.receiveShadow = true;
+        // Above the bridge sprite (renderOrder 1) so the shadow paints onto the
+        // deck; the ShadowMaterial is fully transparent where nothing casts, so
+        // an empty bridge is unchanged.
         mesh.renderOrder = 5;
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
         return mesh;
     }
     private createWireframe(foundation: {
@@ -367,5 +387,10 @@ export class Overlay {
     }
     dispose(): void {
         this.mainRenderable?.dispose();
+        if (this.bridgeShadowSurface) {
+            this.bridgeShadowSurface.geometry.dispose();
+            (this.bridgeShadowSurface.material as THREE.Material).dispose();
+            this.bridgeShadowSurface = undefined;
+        }
     }
 }
