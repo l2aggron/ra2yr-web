@@ -1225,20 +1225,15 @@ export class Building {
             this.setAnimationVisibility(A.AnimationType.FACTORY_DEPLOYING, false),
             this.setAnimationVisibility(A.AnimationType.FACTORY_ROOF_DEPLOYING, false),
             this.setActiveAnimationVisible(),
-            e !== A.AnimationType.BUILDUP &&
-                e !== A.AnimationType.UNBUILD
+            A.animReplacesBuildingSprite(e)
                 ? (this.mainObj &&
-                    (this.mainObj.get3DObject().visible = true),
-                    this.bib && (this.bib.get3DObject().visible = true),
-                    this.turret && (this.turret.visible = true))
-                : (this.mainObj &&
                     (this.mainObj.get3DObject().visible = false),
                     this.bib && (this.bib.get3DObject().visible = false),
-                    this.turret && (this.turret.visible = false)),
-            (e !== A.AnimationType.FACTORY_DEPLOYING &&
-                e !== A.AnimationType.FACTORY_ROOF_DEPLOYING) ||
-                (this.mainObj &&
-                    (this.mainObj.get3DObject().visible = false)),
+                    this.turret && (this.turret.visible = false))
+                : (this.mainObj &&
+                    (this.mainObj.get3DObject().visible = true),
+                    this.bib && (this.bib.get3DObject().visible = true),
+                    this.turret && (this.turret.visible = true)),
             e)) {
             case A.AnimationType.PRODUCTION:
                 this.setAnimationVisibility(A.AnimationType.PRODUCTION, true),

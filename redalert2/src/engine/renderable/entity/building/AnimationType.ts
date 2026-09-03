@@ -20,3 +20,20 @@ export enum AnimationType {
     FACTORY_UNDER_DOOR = 18,
     FACTORY_UNDER_ROOF_DOOR = 19
 }
+/**
+ * Whether an anim type stands in for the building's own sprite, so the sprite
+ * must be hidden while it plays. Only the buildup pair does: `Buildup` is a
+ * full-building sequence and the finished sprite is what it builds up to.
+ *
+ * `DeployingAnim` / `RoofDeployingAnim` (the war-factory door) are overlays,
+ * not replacements. Measured on all three war factories: their SHP frame 0
+ * carries the roof and the front wall but neither the base platform nor the
+ * gate, and its bounds sit strictly inside the building's own (GAWEAP
+ * 175x128 at x51 vs 199x128 at x51; YAWEAP 129x155 at x75 vs 177x155 at x63).
+ * Hiding the building for them punched a hole in the factory — platform,
+ * machinery and gate gone, the bib strip left floating — for the whole second
+ * and a half a vehicle takes to drive out.
+ */
+export function animReplacesBuildingSprite(animType: AnimationType): boolean {
+    return animType === AnimationType.BUILDUP || animType === AnimationType.UNBUILD;
+}
