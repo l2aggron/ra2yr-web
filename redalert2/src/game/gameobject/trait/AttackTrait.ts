@@ -288,7 +288,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                     let i;
                     let r;
                     if (!h && a.guardMode && e && a.owner.isCombatant()) {
-                        t = a.armedTrait?.computeGuardScanRange(e);
+                        t = a.armedTrait?.computeGuardScanRange();
                         i = a.guardArea?.tile;
                         r = 50;
                     }
@@ -408,10 +408,27 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         if (!a) {
             return false;
         }
-        if (this.tileDistanceTo(e, r) > Math.max(a.range, e.sight)) {
+        if (!this.canReachAttacker(e, r, a, t)) {
             return false;
         }
         return this.canDropCurrentTarget(e, r, t);
+    }
+    /**
+     * Retail TechnoClass::ReceiveDamage @0x701900, the branch taken once
+     * CanRetaliate @0x7087C0 has passed: an attacker already inside weapon range
+     * (IsCloseEnough @0x6F77B0) is always answered, and beyond that range only a
+     * house that IsControlledByHuman @0x50B730 gives up — and only past
+     * `Sight + 0.5` cells. An AI house has no distance limit at all, which is why
+     * sniping a computer unit from across the map makes it turn and come for you.
+     */
+    private canReachAttacker(e: any, attacker: any, weapon: any, world: any): boolean {
+        if (e.owner.isAi) {
+            return true;
+        }
+        if (this.tileDistanceTo(e, attacker) <= e.sight + 0.5) {
+            return true;
+        }
+        return this.rangeHelper.isInWeaponRange(e, attacker, weapon, world.rules);
     }
     /**
      * Retail TechnoClass::CanRetaliate @0x7087C0. What a unit is busy doing is

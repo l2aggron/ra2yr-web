@@ -58,6 +58,8 @@ interface Target {
     createTarget(obj: GameObject, tile: any): any;
 }
 export class ArmedTrait implements NotifyTick, NotifyDestroy {
+    /** Retail's cap on a doubled guard range: 4096 leptons / 256 per tile. */
+    static readonly MAX_GUARD_SCAN_TILES = 16;
     private gameObject: GameObject;
     private rules: GameObjectRules;
     private specialWeaponIndex: number = 0;
@@ -170,13 +172,18 @@ export class ArmedTrait implements NotifyTick, NotifyDestroy {
     public getSpecialWeaponIndex(): number {
         return this.specialWeaponIndex;
     }
-    public computeGuardScanRange(weapon?: Weapon): number {
+    /**
+     * Retail TechnoClass::GetGuardRange(1) @0x707E60 — the radius an area-guarding
+     * unit scans. GuardRange wins outright when the type sets one; otherwise the
+     * longer of the two weapon slots is taken. The result is doubled and capped at
+     * 4096 leptons, which is 16 cells, not 15.
+     */
+    public computeGuardScanRange(): number {
         const maxWeaponRange = this.guardWeaponRangeOverride ??
             [this.primaryWeapon, this.secondaryWeapon]
-                .filter(w => w && (w === weapon || (w.rules as any).neverUse))
-                .reduce((max, w) => Math.max(max, w!.range), 0);
-        const guardRange = Math.max(maxWeaponRange, this.gameObject.rules.guardRange);
-        return Math.min(15, 2 * guardRange - 1);
+                .reduce((max, w) => Math.max(max, w?.range ?? 0), 0);
+        const guardRange = this.gameObject.rules.guardRange || maxWeaponRange;
+        return Math.min(ArmedTrait.MAX_GUARD_SCAN_TILES, 2 * guardRange);
     }
     public getDeployFireWeapon(): Weapon | undefined {
         if (this.gameObject.rules.deployFire) {

@@ -533,7 +533,7 @@ export class AttackTask extends Task {
                         targetObj &&
                         this.moveExecuted &&
                         obj.moveTrait.lastMoveResult === MoveResult.Fail &&
-                        this.rangeHelper.isInRange(obj, targetObj, 0, obj.armedTrait.computeGuardScanRange(this.weapon), true)) {
+                        this.rangeHelper.isInRange(obj, targetObj, 0, obj.armedTrait.computeGuardScanRange(), true)) {
                         return true;
                     }
                     if (this.moveAttempts > MAX_MOVE_ATTEMPTS) {
