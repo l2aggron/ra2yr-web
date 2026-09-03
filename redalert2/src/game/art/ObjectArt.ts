@@ -423,7 +423,11 @@ export class ObjectArt {
     }
     get foundation(): Foundation {
         const foundationStr = this.art.getString("Foundation", "1x1")!;
-        const [widthStr, heightStr] = foundationStr.split("x");
+        // Retail art is not consistent about the separator's case: artmd.ini
+        // ships "Foundation=3X3" for [CALA14] and [CALA15]. A case-sensitive
+        // split leaves the height NaN, and the selection frame, health bar and
+        // foundation centre are all derived from it.
+        const [widthStr, heightStr] = foundationStr.toLowerCase().split("x");
         return {
             width: parseInt(widthStr, 10),
             height: parseInt(heightStr, 10)
