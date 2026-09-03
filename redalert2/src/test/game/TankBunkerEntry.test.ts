@@ -210,6 +210,7 @@ function scenario({ passable = true }: { passable?: boolean } = {}) {
         onUnspawn(this: any) { this.isSpawned = false; },
         onDestroy: () => {},
         dispose: () => {},
+        moveTrait: { lastTargetOffset: undefined as any, isDisabled: () => false },
         unitOrderTrait: { addTask: () => {} },
         get tile() { return this.position.tile; },
     };
@@ -297,7 +298,12 @@ describe('AC-4 / AC-5: every ending hands the tank back alive', () => {
         expect(unit.isSpawned).toBe(true);
         expect(world.hasObjectId(unit.id)).toBe(true);
         // Retail's UnloadBunker force-tracks it onto the building's own coords
-        // rather than looking for a passable cell.
-        expect(unit.tile).toBe(building.tile);
+        // (the foundation centre) rather than looking for a passable cell, so a
+        // walled-in bunker still puts its tank back on its own footprint.
+        const spot = building.tankBunkerTrait.getParkingSpot(game);
+        expect(unit.tile.rx).toBe(spot.tile.rx);
+        expect(unit.tile.ry).toBe(spot.tile.ry);
+        expect(unit.tile.rx).toBe(building.tile.rx + 1);
+        expect(unit.tile.ry).toBe(building.tile.ry + 1);
     });
 });

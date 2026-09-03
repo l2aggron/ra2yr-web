@@ -6,6 +6,8 @@ import { ArmedTrait } from '@/game/gameobject/trait/ArmedTrait';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { Weapon } from '@/game/Weapon';
 import { WeaponType } from '@/game/WeaponType';
+import { Coords } from '@/game/Coords';
+import { Vector2 } from '@/game/math/Vector2';
 import { fnv32a } from '@/util/math';
 
 /**
@@ -35,9 +37,15 @@ export class TankBunkerTrait {
         const building = this.building;
         // The occupant stays rendered (limboData.keepRendered); park it on the
         // footprint centre so it is drawn inside the bunker, not on the tile it
-        // walked in from.
+        // walked in from. EnterBunkerTask has normally already driven it here,
+        // so this is a no-op in map position; it still settles the tank exactly
+        // on the bunker coordinate when the drive-in was cut short.
         unit.position.tile = building.tile;
         unit.position.setTileOffset(building.getFoundationCenterOffset());
+        // The drive-in parked on the bunker coordinate, not on a sub-cell
+        // centre. Carrying that offset into the next move would make every
+        // waypoint of the exit drive ride a cell corner.
+        unit.moveTrait.lastTargetOffset = undefined;
         if (!building.armedTrait) {
             building.armedTrait = new ArmedTrait(building, game.rules);
             building.addTrait(building.armedTrait);
@@ -68,6 +76,44 @@ export class TankBunkerTrait {
         building.attackTrait.setDisabled(false);
     }
 
+    /**
+     * The bunker's own coordinate - retail's BuildingClass coord, the foundation
+     * centre - as a tile plus a tile offset. It is where the dug-in tank is
+     * drawn, where UpdateBunker @0x458E50 force-tracks it in, and where
+     * UnloadBunker @0x4593A0 puts it back before it drives off.
+     */
+    getParkingSpot(game: any): { tile: any; offset: Vector2 } | undefined {
+        const building = this.building;
+        const center = building.getFoundationCenterOffset();
+        const x = building.tile.rx * Coords.LEPTONS_PER_TILE + center.x;
+        const y = building.tile.ry * Coords.LEPTONS_PER_TILE + center.y;
+        const rx = Math.floor(x / Coords.LEPTONS_PER_TILE);
+        const ry = Math.floor(y / Coords.LEPTONS_PER_TILE);
+        const tile = game.map.tiles.getByMapCoords(rx, ry);
+        if (!tile) {
+            return undefined;
+        }
+        return {
+            tile,
+            offset: new Vector2(x - rx * Coords.LEPTONS_PER_TILE, y - ry * Coords.LEPTONS_PER_TILE),
+        };
+    }
+    /**
+     * Where the released tank is sent. Retail EmptyBunker @0x4595C0 asks
+     * NearByLocation for the free cell nearest {buildingCell.x - 1, y + 1} - one
+     * cell off the foundation's south-west corner - and queues Mission::Move to
+     * it.
+     */
+    private findExitTile(game: any, unit: any): any {
+        const building = this.building;
+        const start = game.map.tiles.getByMapCoords(building.tile.rx - 1, building.tile.ry + 1) ?? building.tile;
+        const finder = new RadialTileFinder(game.map.tiles, game.map.mapBounds, start, { width: 1, height: 1 }, 0, 3, (tile: any) => {
+            return game.map.terrain.getPassableSpeed(tile, unit.rules.speedType, false, false) > 0 &&
+                Math.abs(tile.z - building.tile.z) < 2 &&
+                !game.map.terrain.findObstacles({ tile, onBridge: undefined }, unit).length;
+        });
+        return finder.getNextTile();
+    }
     release(game: any): void {
         const unit = this.unit;
         if (!unit) {
@@ -76,22 +122,29 @@ export class TankBunkerTrait {
         this.unit = undefined;
         this.disarm();
         const building = this.building;
-        const finder = new RadialTileFinder(game.map.tiles, game.map.mapBounds, building.tile, building.art.foundation, 1, 2, (tile: any) => {
-            return game.map.terrain.getPassableSpeed(tile, unit.rules.speedType, false, false) > 0 &&
-                Math.abs(tile.z - building.tile.z) < 2 &&
-                !game.map.terrain.findObstacles({ tile, onBridge: undefined }, unit).length;
-        });
-        // Retail UnloadBunker @0x4593A0 force-tracks the tank out to
-        // {x - 0x80, y + 0x80, z} - half a cell south-west of the building
-        // centre - without consulting passability, so a bunker walled in on
-        // every side still puts its tank back on its own footprint. No ending
-        // kills the occupant: the bunker's death, its sale and its chrono-erase
-        // all release it alive.
-        const exitTile = finder.getNextTile() ?? building.tile;
-        game.unlimboObject(unit, exitTile);
-        // Undo the footprint-centre offset store() applied.
-        unit.position.subCell = 0;
-        unit.unitOrderTrait.addTask(new ScatterTask(game));
+        // Retail EmptyBunker @0x4595C0 (manual undeploy) and UnloadBunker
+        // @0x4593A0 (death, sale, chrono-erase) put the tank back on the
+        // bunker's own coordinate and force-track it out from there along track
+        // 0x47, without consulting passability - so a bunker walled in on every
+        // side still puts its tank back on its own footprint - and EmptyBunker
+        // then queues a Move to the cell nearest {buildingCell.x - 1, y + 1}.
+        // Spawning it straight onto a neighbouring cell instead teleports it out
+        // of the bunker: there is no exit to watch. No ending kills the
+        // occupant: the bunker's death, its sale and its chrono-erase all
+        // release it alive.
+        const spot = this.getParkingSpot(game);
+        game.unlimboObject(unit, spot?.tile ?? building.tile);
+        if (spot) {
+            // Exactly where it was drawn while dug in, so the exit starts with
+            // no jump at all.
+            unit.position.setTileOffset(spot.offset);
+        }
+        else {
+            // Undo the footprint-centre offset store() applied.
+            unit.position.subCell = 0;
+        }
+        const exitTile = this.findExitTile(game, unit);
+        unit.unitOrderTrait.addTask(new ScatterTask(game, exitTile ? { tile: exitTile, toBridge: false } : undefined, { ignoredBlockers: [building] }));
     }
 
     private disarm(): void {

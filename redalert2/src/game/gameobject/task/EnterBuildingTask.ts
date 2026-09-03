@@ -33,6 +33,11 @@ export class EnterBuildingTask extends Task {
                 this.aborted = true;
                 return false;
             }
+            const parkingTask = this.createParkingTask(gameObject);
+            if (parkingTask) {
+                this.children.push(parkingTask);
+                return false;
+            }
             this.game.events.dispatch(new EnterObjectEvent(this.target, gameObject));
             if (this.onEnter(gameObject) === false) {
                 this.children.push(new MoveOutsideTask(this.game, this.target, this.lastOutsideTile));
@@ -55,5 +60,14 @@ export class EnterBuildingTask extends Task {
     }
     protected onEnter(gameObject: any): any {
         return true;
+    }
+    /**
+     * A final approach run once the mover already stands on the target's
+     * foundation but before it is taken inside, for a building that parks its
+     * entrant on an exact spot. Returning undefined - the default, and what
+     * every caller but the tank bunker does - enters straight away.
+     */
+    protected createParkingTask(gameObject: any): Task | undefined {
+        return undefined;
     }
 }

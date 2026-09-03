@@ -1,4 +1,6 @@
 import { EnterBuildingTask } from "@/game/gameobject/task/EnterBuildingTask";
+import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
+import { Task } from "@/game/gameobject/task/system/Task";
 import { SpeedType } from "@/game/type/SpeedType";
 
 /**
@@ -25,8 +27,35 @@ export function canEnterBunker(unit: any, building: any): boolean {
 }
 
 export class EnterBunkerTask extends EnterBuildingTask {
+    private parkAttempted: boolean = false;
+    private entered: boolean = false;
     isAllowed(e: any): boolean {
         return canEnterBunker(e, this.target);
+    }
+    /**
+     * Retail BuildingClass::UpdateBunker @0x458E50 waits for the tank to come to
+     * a stop anywhere on the foundation (states 0-1) and only then force-tracks
+     * it onto the bunker's own coordinate (state 2, tracks 67..70 picked by
+     * facing) before the halves rise in state 4. Without that leg the tank jumps
+     * up to a whole cell inwards the instant it touches the first foundation
+     * cell - measured at 229x128 leptons on a 2x2 [NATBNK] - which is what made
+     * the drive-in read as a jump rather than an entry.
+     */
+    protected createParkingTask(e: any): Task | undefined {
+        if (this.parkAttempted) {
+            return undefined;
+        }
+        this.parkAttempted = true;
+        const spot = this.target.tankBunkerTrait?.getParkingSpot(this.game);
+        if (!spot ||
+            (e.tile === spot.tile && e.position.getTileOffset().equals(spot.offset))) {
+            return undefined;
+        }
+        return new MoveTask(this.game, spot.tile, false, {
+            targetOffset: spot.offset,
+            closeEnoughTiles: 0,
+            ignoredBlockers: [this.target],
+        });
     }
     onEnter(e: any): void {
         this.game.limboObject(e, {
@@ -39,5 +68,13 @@ export class EnterBunkerTask extends EnterBuildingTask {
                 .getControlGroupNumber(),
         });
         this.target.tankBunkerTrait.store(e, this.game);
+        this.entered = true;
+    }
+    onTick(e: any): boolean {
+        // Retail's Mission::Enter is over once the tank is bunkered. The base
+        // task never reports done, and a bunkered occupant keeps its task queue
+        // (limboData.keepRendered leaves it in the world), so the task would
+        // outlive the stay and swallow the exit move queued on release.
+        return super.onTick(e) || this.entered;
     }
 }

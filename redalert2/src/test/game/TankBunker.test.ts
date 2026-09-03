@@ -7,6 +7,8 @@ import { IniFile } from '@/data/IniFile';
 import { Coords } from '@/game/Coords';
 import { ObjectPosition } from '@/game/gameobject/ObjectPosition';
 import { EnterBunkerTask } from '@/game/gameobject/task/EnterBunkerTask';
+import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
+import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { TankBunkerTrait } from '@/game/gameobject/trait/TankBunkerTrait';
 import { BuildingAnimArtProps } from '@/engine/renderable/entity/building/BuildingAnimArtProps';
 import { ObjectArt } from '@/game/art/ObjectArt';
@@ -43,6 +45,9 @@ function scenario() {
             getBridgeOnTile: () => undefined,
             occupyTileRange: () => calls.push('occupy'),
             unoccupyTileRange: () => calls.push('unoccupy'),
+            // The 2x2 [NATBNK] of this scenario sits at (4,4).
+            isTileOccupiedBy: (tile: any, obj: any) => obj === building &&
+                tile.rx >= 4 && tile.rx <= 5 && tile.ry >= 4 && tile.ry <= 5,
         },
         tileOcclusion: { addOccluder: () => {}, removeOccluder: () => {} },
         technosByTile: {
@@ -56,6 +61,7 @@ function scenario() {
         addToSelection: () => {},
         addUnitsToGroup: () => {},
     };
+    let building: any;
     const world = new World();
     const game = new Game(
         world, map, { general: {} }, {}, undefined, 'test', 0,
@@ -82,13 +88,21 @@ function scenario() {
         onUnspawn(this: any) { this.isSpawned = false; },
         onDestroy: () => {},
         dispose: () => {},
-        unitOrderTrait: { addTask: () => calls.push('addTask') },
+        moveTrait: {
+            lastTargetOffset: undefined as any,
+            isDisabled: () => false,
+        },
+        unitOrderTrait: {
+            tasks: [] as any[],
+            addTask(task: any) { this.tasks.push(task); calls.push('addTask'); },
+            getTasks() { return this.tasks; },
+        },
         get tile() { return this.position.tile; },
     };
     unit.position.tile = fakeTile(9, 9);
     game.spawnObject(unit, fakeTile(9, 9));
 
-    const building: any = {
+    building = {
         id: 2, name: 'NATBNK', owner,
         isDestroyed: false, isSpawned: true,
         rules: { bunker: true },
@@ -140,7 +154,7 @@ describe('AC-1: the dug-in tank keeps a live renderable', () => {
         expect(position.y).toBe(4 * Coords.LEPTONS_PER_TILE + Coords.LEPTONS_PER_TILE);
     });
 
-    test('release puts the tank back on the map exactly once, off the footprint centre', () => {
+    test('release puts the tank back on the map exactly once', () => {
         const { game, world, unit, building, calls } = scenario();
         const task: any = new EnterBunkerTask(game, building);
         task.onEnter(unit);
@@ -154,9 +168,6 @@ describe('AC-1: the dug-in tank keeps a live renderable', () => {
         expect(unit.isSpawned).toBe(true);
         expect(unit.limboData).toBeUndefined();
         expect(calls).toContain('addTask');
-        const offset = unit.position.getTileOffset();
-        expect(offset.x).toBe(Coords.LEPTONS_PER_TILE / 2);
-        expect(offset.y).toBe(Coords.LEPTONS_PER_TILE / 2);
     });
 
     test('a plain limbo (transport, garrison) still drops the object from the world', () => {
@@ -374,5 +385,106 @@ describe('AC-3: the per-prop depth is measured from the occupant plane', () => {
         expect(animDepthOffset({}, undefined)).toBe(0);
         expect(animDepthOffset({ zAdjust: 10, ySort: 750 }, undefined)).toBe(0);
         expect(animDepthOffset({ depthRank: 2 }, undefined)).toBe(2 * ANIM_DEPTH_STEP);
+    });
+});
+
+// Round 3 (user: "нет анимации выхода танка из бункера. анимация заезда тоже как
+// будто странная"). Measured live before the fix: the tank covered the last
+// 229x128 leptons into the bunker in a single frame, and on release it appeared
+// 1.5 cells away on a neighbouring tile and then never moved at all.
+
+describe('AC-5: the tank drives into and out of the bunker instead of teleporting', () => {
+    test('the bunker coordinate resolves to a tile plus an in-tile offset', () => {
+        const { game, building } = scenario();
+
+        // A 2x2 at (4,4): the foundation centre is the corner the four cells
+        // share, which is the origin of (5,5).
+        const spot = building.tankBunkerTrait.getParkingSpot(game);
+        expect(spot.tile.rx).toBe(5);
+        expect(spot.tile.ry).toBe(5);
+        expect(spot.offset.x).toBe(0);
+        expect(spot.offset.y).toBe(0);
+    });
+
+    test('a tank standing on the foundation is driven onto the bunker coordinate first', () => {
+        const { game, unit, building } = scenario();
+        const task: any = new EnterBunkerTask(game, building);
+        // Where the live run stopped it: the first foundation cell it touched.
+        unit.position.tile = fakeTile(4, 4);
+
+        const parking = task.createParkingTask(unit);
+
+        expect(parking).toBeInstanceOf(MoveTask);
+        expect(parking.targetTile.rx).toBe(5);
+        expect(parking.targetTile.ry).toBe(5);
+        // The move has to end ON the bunker coordinate, not on the cell centre,
+        // or the last half cell is still a jump.
+        expect(parking.options.targetOffset.x).toBe(0);
+        expect(parking.options.targetOffset.y).toBe(0);
+        expect(parking.options.ignoredBlockers).toEqual([building]);
+        // Only ever attempted once: a second one would loop the entry forever
+        // when the drive cannot finish.
+        expect(task.createParkingTask(unit)).toBeUndefined();
+    });
+
+    test('the enter task holds off storing the tank until the drive-in ends, then finishes', () => {
+        const { game, unit, building } = scenario();
+        const task: any = new EnterBunkerTask(game, building);
+        task.status = 1;
+        // canEnterBunker needs a real armed turret unit; this test is about the
+        // order of the drive-in and the store, so the gate is stubbed and the
+        // scenario unit stays weaponless (Weapon.factory wants full rules).
+        task.isAllowed = () => true;
+        unit.position.tile = fakeTile(4, 4);
+
+        expect(task.onTick(unit)).toBe(false);
+        expect(task.children.length).toBe(1);
+        expect(building.tankBunkerTrait.isOccupied()).toBe(false);
+
+        // The drive finishes; the runner only ticks the parent again once its
+        // blocking child is done. That tick stores the tank AND reports done:
+        // a bunkered occupant keeps its task list, so a task that never
+        // finishes outlives the stay and the exit move queued by release()
+        // never starts.
+        task.children.length = 0;
+        expect(task.onTick(unit)).toBe(true);
+        expect(building.tankBunkerTrait.isOccupied()).toBe(true);
+    });
+
+    test('release starts the tank exactly where it was drawn and drives it out', () => {
+        const { game, unit, building } = scenario();
+        const task: any = new EnterBunkerTask(game, building);
+        task.onEnter(unit);
+        const dugIn = unit.position.getMapPosition();
+
+        building.tankBunkerTrait.release(game);
+
+        // No jump: retail force-tracks the tank out of the bunker's own
+        // coordinate, it does not reappear on a neighbouring cell.
+        const out = unit.position.getMapPosition();
+        expect(out.x).toBe(dugIn.x);
+        expect(out.y).toBe(dugIn.y);
+        expect(unit.tile.rx).toBe(5);
+        expect(unit.tile.ry).toBe(5);
+
+        // Retail EmptyBunker aims one cell off the foundation's south-west
+        // corner and queues a Move there.
+        const [exitTask] = unit.unitOrderTrait.getTasks();
+        expect(exitTask).toBeInstanceOf(ScatterTask);
+        expect(exitTask.target.tile.rx).toBe(3);
+        expect(exitTask.target.tile.ry).toBe(5);
+        expect(exitTask.options.ignoredBlockers).toEqual([building]);
+    });
+
+    test('the parking offset is not carried into the move the tank makes after release', () => {
+        const { game, unit, building } = scenario();
+        // What MoveTask.onEnd leaves behind after the drive-in parked the tank
+        // on a cell corner instead of a cell centre.
+        unit.moveTrait.lastTargetOffset = { x: 0, y: 0 };
+        const task: any = new EnterBunkerTask(game, building);
+
+        task.onEnter(unit);
+
+        expect(unit.moveTrait.lastTargetOffset).toBeUndefined();
     });
 });
