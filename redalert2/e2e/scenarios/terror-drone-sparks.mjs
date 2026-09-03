@@ -5,7 +5,7 @@
 // Retail: ParasiteClass::Update 0x629FD0 -- per-ROF ticks inside the victim
 // spawn a particle system at its coordinates. In the port that is
 // ParasiteSparkFxHandler, whose scene objects are named `fx_spark`.
-import { OrderType, ObjectType, sample } from '../lib/game.mjs';
+import { OrderType, ObjectType, sample, spawnAdjacentPair, orFail } from '../lib/game.mjs';
 
 export const description =
     'Terror Drone infesting a tank: a spark burst on every damage tick, none after it dies';
@@ -19,52 +19,6 @@ const POST_DEATH_SECONDS = 3;
 // the bursts at random, which is why the scene is polled several times per
 // reported second and bursts are counted by first-seen mesh uuid.
 const POLL_MS = Number(process.env.E2E_POLL_MS ?? 200);
-
-// Put an enemy HTNK and an own DRON one tile apart on free, passable tiles
-// near something the local player already owns.
-const setUp = (page) => page.evaluate(([vehicleType]) => {
-    const debug = window.__ra2debug;
-    const game = debug.game;
-    const localPlayer = debug.localPlayer;
-    const anchor = localPlayer.getOwnedObjects()
-        .find((object) => object.isUnit?.() && object.isSpawned && object.isVehicle?.());
-    if (!anchor) return { error: 'local player owns no spawned vehicle to anchor the spawn' };
-    const enemy = game.playerList.getCombatants()
-        .find((player) => player !== localPlayer && !game.alliances.areAllied(player, localPlayer));
-    if (!enemy) return { error: 'no enemy combatant' };
-
-    const candidates = [];
-    for (let ring = 2; ring <= 8; ring++) {
-        for (let dx = -ring; dx <= ring; dx++) {
-            for (let dy = -ring; dy <= ring; dy++) {
-                if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-                const tile = game.map.tiles.getByMapCoords(anchor.tile.rx + dx, anchor.tile.ry + dy);
-                if (tile && !game.map.tileOccupation.getObjectsOnTile(tile).length) candidates.push(tile);
-            }
-        }
-    }
-    const droneRules = game.rules.getObject('DRON', vehicleType);
-    const tankRules = game.rules.getObject('HTNK', vehicleType);
-    const passable = (tile, rules) =>
-        game.map.terrain.getPassableSpeed(tile, rules.speedType, false, false) > 0
-        && !game.map.terrain.findObstacles({ tile, onBridge: undefined }, anchor).length;
-    const tankTile = candidates.find((tile) => passable(tile, tankRules));
-    if (!tankTile) return { error: 'no passable tile for the tank' };
-    const droneTile = candidates.find((tile) => tile !== tankTile && passable(tile, droneRules)
-        && Math.max(Math.abs(tile.rx - tankTile.rx), Math.abs(tile.ry - tankTile.ry)) === 1);
-    if (!droneTile) return { error: 'no passable tile adjacent to the tank for the drone' };
-
-    const tank = game.createUnitForPlayer(tankRules, enemy);
-    game.spawnObject(tank, tankTile);
-    const drone = game.createUnitForPlayer(droneRules, localPlayer);
-    game.spawnObject(drone, droneTile);
-    return {
-        droneId: drone.id, tankId: tank.id, enemy: enemy.name,
-        tankHp: tank.healthTrait.getHitPoints(),
-        tankTile: { rx: tankTile.rx, ry: tankTile.ry },
-        droneTile: { rx: droneTile.rx, ry: droneTile.ry },
-    };
-}, [ObjectType.Vehicle]);
 
 // One poll: the victim's health and infestation, and the identity of every
 // `fx_spark` mesh the world scene currently holds.
@@ -133,25 +87,26 @@ function foldIntoSeconds(polls, pollsPerSecond, startHp) {
 }
 
 export async function run({ page, expect, table, section, log, config }) {
-    const setup = await setUp(page);
-    if (setup.error) throw new Error(`setup: ${setup.error}`);
-    log(`  enemy ${setup.enemy}: HTNK#${setup.tankId} at ${setup.tankTile.rx},${setup.tankTile.ry}`
-        + ` (${setup.tankHp} hp); own DRON#${setup.droneId} at`
-        + ` ${setup.droneTile.rx},${setup.droneTile.ry}`);
+    const setup = orFail(
+        await spawnAdjacentPair(page, { own: 'DRON', enemy: 'HTNK', objectType: ObjectType.Vehicle }),
+        'setup');
+    log(`  enemy ${setup.house}: HTNK#${setup.enemyId} at ${setup.enemyTile.rx},${setup.enemyTile.ry}`
+        + ` (${setup.enemyHp} hp); own DRON#${setup.ownId} at`
+        + ` ${setup.ownTile.rx},${setup.ownTile.ry}`);
 
     await page.evaluate(([ids, order, target]) =>
         window.__ra2debug.actionsApi.orderUnits(ids, order, target),
-    [[setup.droneId], OrderType.Attack, setup.tankId]);
+    [[setup.ownId], OrderType.Attack, setup.enemyId]);
 
     const pollsPerSecond = Math.max(1, Math.round(config.sampleMs / POLL_MS));
     let deadPolls = 0;
     const polls = await sample(page, probe, {
         every: POLL_MS,
         times: 30 * pollsPerSecond,
-        arg: [setup.droneId, setup.tankId],
+        arg: [setup.ownId, setup.enemyId],
         until: (row) => (row.alive ? false : ++deadPolls > POST_DEATH_SECONDS * pollsPerSecond),
     });
-    const rows = foldIntoSeconds(polls, pollsPerSecond, setup.tankHp);
+    const rows = foldIntoSeconds(polls, pollsPerSecond, setup.enemyHp);
     const deathIndex = rows.findIndex((row) => !row.alive);
 
     table(`  seconds (${pollsPerSecond} polls of ${POLL_MS} ms each)`, rows,
@@ -163,7 +118,7 @@ export async function run({ page, expect, table, section, log, config }) {
     expect(rows.some((row) => row.infested), 'the drone infested the tank',
         { parasite: rows.find((row) => row.infested)?.parasite ?? null });
     expect(rows.some((row) => row.damaged), 'the tank took damage',
-        { from: setup.tankHp, to: alive.at(-1)?.hp ?? null });
+        { from: setup.enemyHp, to: alive.at(-1)?.hp ?? null });
 
     const missing = alive.filter((row) => row.damaged && row.sparks === 0).map((row) => row.t);
     expect(missing.length === 0, 'a spark burst on every second the health dropped',

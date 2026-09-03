@@ -9,6 +9,7 @@ import { config } from './config.mjs';
 export { OrderType } from '../../src/game/order/OrderType.ts';
 export { ObjectType } from '../../src/engine/type/ObjectType.ts';
 export { AnimationType } from '../../src/engine/renderable/entity/building/AnimationType.ts';
+export { GameSpeed } from '../../src/game/GameSpeed.ts';
 
 /**
  * Evaluate `probe` in the page every `every` ms, `times` times, collecting the
@@ -85,13 +86,22 @@ export const spawnForEnemy = (page, name, objectType, { minRing = 3, maxRing = 1
         return { error: `could not place ${typeName}: ${lastError}` };
     }, [name, objectType, minRing, maxRing]);
 
-/** Spawn a unit the local player owns on an exact tile. Returns its id. */
-export const spawnOwnedOnTile = (page, name, objectType, tile) =>
-    page.evaluate(([unitName, type, rx, ry]) => {
+/**
+ * Spawn a unit on an exact tile for `house` -- 'local' or 'enemy', the first
+ * hostile combatant. Returns its id.
+ */
+export const spawnOnTile = (page, name, objectType, tile, { house = 'local' } = {}) =>
+    page.evaluate(([unitName, type, rx, ry, owner]) => {
         const debug = window.__ra2debug;
         const game = debug.game;
+        const player = owner === 'local'
+            ? debug.localPlayer
+            : game.playerList.getCombatants().find((candidate) =>
+                candidate !== debug.localPlayer && !candidate.isObserver
+                && !game.alliances.areAllied(candidate, debug.localPlayer));
+        if (!player) return { error: `no ${owner} house in this skirmish` };
         const rules = game.rules.getObject(unitName, type);
-        const unit = game.createUnitForPlayer(rules, debug.localPlayer);
+        const unit = game.createUnitForPlayer(rules, player);
         const target = game.map.tiles.getByMapCoords(rx, ry);
         if (!target) return { error: `no tile at ${rx},${ry}` };
         try {
@@ -99,8 +109,62 @@ export const spawnOwnedOnTile = (page, name, objectType, tile) =>
         } catch (error) {
             return { error: `could not spawn ${unitName}: ${error}` };
         }
-        return { id: unit.id, name: unit.name, tile: { rx, ry } };
-    }, [name, objectType, tile.rx, tile.ry]);
+        return { id: unit.id, name: unit.name, house: player.name, tile: { rx, ry } };
+    }, [name, objectType, tile.rx, tile.ry, house]);
+
+/**
+ * Spawn a named cast for the local player at cell offsets from a unit it
+ * already owns, and keep it in the page as `window.__e2eCast` -- the sim
+ * objects never cross the bridge, so scenarios address them by key afterwards.
+ *
+ * `cast` is `{ key: [rulesName, objectType, dx, dy], ... }`; a value that is an
+ * array of such tuples becomes an array of units under that key.
+ */
+export const spawnCast = (page, cast) => page.evaluate((spec) => {
+    const debug = window.__ra2debug;
+    const game = debug.game;
+    const me = debug.localPlayer;
+    const anchor = me.getOwnedObjects().find((object) => object.isUnit?.() && object.isSpawned);
+    if (!anchor) throw new Error('no owned unit to anchor the cast on');
+    const make = ([unitName, type, dx, dy]) => {
+        const rules = game.rules.getObject(unitName, type);
+        const unit = game.createUnitForPlayer(rules, me);
+        const tile = game.map.tiles.getByMapCoords(anchor.tile.rx + dx, anchor.tile.ry + dy);
+        if (!tile) throw new Error(`no tile at +${dx},${dy} from the anchor`);
+        game.spawnObject(unit, tile);
+        return unit;
+    };
+    const members = { game };
+    const report = {};
+    for (const [key, value] of Object.entries(spec)) {
+        if (Array.isArray(value[0])) {
+            members[key] = value.map(make);
+            report[key] = members[key].map((unit) => [unit.id, unit.name, unit.tile.rx, unit.tile.ry]);
+        } else {
+            members[key] = make(value);
+            report[key] = [members[key].id, members[key].name, members[key].tile.rx, members[key].tile.ry];
+        }
+    }
+    window.__e2eCast = members;
+    return report;
+}, cast);
+
+/** Force-fire cast member `who`'s primary weapon at cast member `target`. */
+export const castAttack = (page, who, target) => page.evaluate(([source, destination]) => {
+    const cast = window.__e2eCast;
+    const attacker = cast[source];
+    const victim = cast[destination];
+    attacker.unitOrderTrait.cancelAllTasks();
+    attacker.unitOrderTrait.addTask(attacker.attackTrait.createAttackTask(
+        cast.game, victim, victim.tile, attacker.primaryWeapon, { force: true }));
+    return attacker.primaryWeapon?.rules?.name ?? null;
+}, [who, target]);
+
+/** What the Stop order (the S key) does to a cast member's task list. */
+export const castStop = (page, who) => page.evaluate((key) => {
+    window.__e2eCast[key].unitOrderTrait.cancelAllTasks();
+    return true;
+}, who);
 
 /** Throw with the page-side reason when a setup step reported one. */
 export const orFail = (result, what) => {
@@ -110,3 +174,55 @@ export const orFail = (result, what) => {
 
 export { AnimationState } from '../../src/engine/Animation.ts';
 export { PowerLevel } from '../../src/game/player/trait/PowerTrait.ts';
+
+/**
+ * Put one unit the local player owns and one hostile unit on adjacent free,
+ * passable tiles near something the player already owns -- the setup every
+ * Terror Drone scenario needs, where the drone must be able to reach its
+ * victim immediately and neither may be dropped onto occupied ground.
+ */
+export const spawnAdjacentPair = (page, { own, enemy, objectType, minRing = 2, maxRing = 8 }) =>
+    page.evaluate(([ownName, enemyName, type, from, to]) => {
+        const debug = window.__ra2debug;
+        const game = debug.game;
+        const localPlayer = debug.localPlayer;
+        const anchor = localPlayer.getOwnedObjects()
+            .find((object) => object.isUnit?.() && object.isSpawned && object.isVehicle?.());
+        if (!anchor) return { error: 'local player owns no spawned vehicle to anchor the spawn' };
+        const hostile = game.playerList.getCombatants()
+            .find((player) => player !== localPlayer && !game.alliances.areAllied(player, localPlayer));
+        if (!hostile) return { error: 'no enemy combatant' };
+
+        const candidates = [];
+        for (let ring = from; ring <= to; ring++) {
+            for (let dx = -ring; dx <= ring; dx++) {
+                for (let dy = -ring; dy <= ring; dy++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+                    const tile = game.map.tiles.getByMapCoords(anchor.tile.rx + dx, anchor.tile.ry + dy);
+                    if (tile && !game.map.tileOccupation.getObjectsOnTile(tile).length) candidates.push(tile);
+                }
+            }
+        }
+        const ownRules = game.rules.getObject(ownName, type);
+        const enemyRules = game.rules.getObject(enemyName, type);
+        const passable = (tile, rules) =>
+            game.map.terrain.getPassableSpeed(tile, rules.speedType, false, false) > 0
+            && !game.map.terrain.findObstacles({ tile, onBridge: undefined }, anchor).length;
+        const enemyTile = candidates.find((tile) => passable(tile, enemyRules));
+        if (!enemyTile) return { error: `no passable tile for ${enemyName}` };
+        const ownTile = candidates.find((tile) => tile !== enemyTile && passable(tile, ownRules)
+            && Math.max(Math.abs(tile.rx - enemyTile.rx), Math.abs(tile.ry - enemyTile.ry)) === 1);
+        if (!ownTile) return { error: `no passable tile adjacent to ${enemyName} for ${ownName}` };
+
+        const enemyUnit = game.createUnitForPlayer(enemyRules, hostile);
+        game.spawnObject(enemyUnit, enemyTile);
+        const ownUnit = game.createUnitForPlayer(ownRules, localPlayer);
+        game.spawnObject(ownUnit, ownTile);
+        return {
+            ownId: ownUnit.id, enemyId: enemyUnit.id, house: hostile.name,
+            enemyHp: enemyUnit.healthTrait.getHitPoints(),
+            enemyWeight: enemyUnit.rules.weight,
+            enemyTile: { rx: enemyTile.rx, ry: enemyTile.ry },
+            ownTile: { rx: ownTile.rx, ry: ownTile.ry },
+        };
+    }, [own, enemy, objectType, minRing, maxRing]);

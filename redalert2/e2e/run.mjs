@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { config, pageUrl, serverCommand } from './lib/config.mjs';
-import { launch, toMenu, toSkirmish } from './lib/browser.mjs';
+import { launch, toMenu, toSkirmish, closeContext, saveVideo } from './lib/browser.mjs';
 import { sample } from './lib/game.mjs';
 import { expect, table, section, log, ExpectationFailed } from './lib/report.mjs';
 
@@ -32,31 +32,75 @@ async function serverIsUp() {
     }
 }
 
+const recordings = [];
+
+const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Playwright's wording when the browser went away under it. */
+const BROWSER_DIED = /Target (page, )?context or browser has been closed|Target closed|browser has been closed/i;
+
+const failureReason = (error) => error instanceof ExpectationFailed
+    ? `expectation failed: ${error.message}`
+    : `error: ${error?.stack ?? error}`;
+
 async function runScenario(entry) {
     const { name, module } = entry;
     const boot = module.boot ?? 'skirmish';
     console.log(`\n=== ${name} — ${module.description}`);
-    const { context, page } = await launch({ profile: name, log: module.consoleFilter ?? null });
-    try {
-        if (boot !== 'none') {
-            log(`  menu: ${(await toMenu(page)).slice(0, 100)}`);
-            if (boot === 'skirmish') {
-                await toSkirmish(page);
-                log('  skirmish running');
-            }
+
+    // `boot: 'self'` means the scenario varies a launch parameter the runner
+    // fixes (page zoom lives in the profile, and is read at launch), so it opens
+    // and closes every browser it needs itself.
+    if (boot === 'self') {
+        try {
+            await module.run({ launch, config, expect, table, section, log, sample });
+            console.log(`=== ${name}: PASS`);
+            return true;
+        } catch (error) {
+            console.log(`=== ${name}: FAIL — ${failureReason(error)}`);
+            return false;
         }
-        await module.run({ page, context, config, expect, table, section, log, sample });
-        console.log(`=== ${name}: PASS`);
-        return true;
-    } catch (error) {
-        const reason = error instanceof ExpectationFailed
-            ? `expectation failed: ${error.message}`
-            : `error: ${error?.stack ?? error}`;
-        console.log(`=== ${name}: FAIL — ${reason}`);
-        return false;
-    } finally {
-        await context.close();
     }
+
+    // A Chromium that dies while the app is booting is an environment failure,
+    // not a result: it has produced no measurement to report. Observed on this
+    // machine with a full suite in sequence -- each scenario's browser carries
+    // a ~900 MB OPFS profile and its own GPU process, and roughly one boot in
+    // ten does not survive. The boot alone is retried once; once module.run has
+    // started, anything that happens is the scenario's answer.
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const { context, page, video } = await launch({ profile: name, log: module.consoleFilter ?? null });
+        let booted = false;
+        try {
+            if (boot !== 'none') {
+                const menu = await toMenu(page, { shell: module.shell ?? true });
+                log(`  menu: ${menu.slice(0, 100)}`);
+                if (boot === 'skirmish') {
+                    const speed = await toSkirmish(page);
+                    log(`  skirmish running at speed ${config.gameSpeed}`
+                        + ` (lobby ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);
+                }
+            }
+            booted = true;
+            await module.run({ page, context, config, expect, table, section, log, sample, launch });
+            console.log(`=== ${name}: PASS`);
+            return true;
+        } catch (error) {
+            if (!booted && BROWSER_DIED.test(String(error)) && attempt === 0) {
+                log('  (the browser died before the scenario started; booting it once more)');
+                continue;
+            }
+            console.log(`=== ${name}: FAIL — ${failureReason(error)}`);
+            return false;
+        } finally {
+            await closeContext(context, { log });
+            const recording = await saveVideo(video, name, log);
+            if (recording) recordings.push(recording);
+            await settle(config.settleBetweenMs);
+        }
+    }
+    console.log(`=== ${name}: FAIL — the browser did not survive two boots`);
+    return false;
 }
 
 const argv = process.argv.slice(2);
@@ -68,7 +112,9 @@ Runs live scenarios against a dev server on E2E_PORT (default ${config.port}).
 No argument runs every scenario, one browser at a time.
 
 env: E2E_PORT E2E_HOST E2E_DSF E2E_WINDOW E2E_HEADLESS E2E_SAMPLE_MS
-     E2E_BOOT_TIMEOUT_MS E2E_PROFILES_DIR E2E_GAMERES_DIR`);
+     E2E_GAME_SPEED E2E_VIDEO E2E_OUT_DIR E2E_BOOT_TIMEOUT_MS
+     E2E_CLOSE_TIMEOUT_MS E2E_SETTLE_BETWEEN_MS E2E_PROFILES_DIR
+     E2E_GAMERES_DIR`);
     process.exit(0);
 }
 
@@ -92,7 +138,8 @@ if (unknown.length) {
 const selected = wanted.length ? all.filter((entry) => wanted.includes(entry.name)) : all;
 
 console.log(`e2e: ${selected.length} scenario(s) against ${pageUrl('')} `
-    + `(dsf=${config.dsf ?? 'os'}, window=${config.window}, headless=${config.headless})`);
+    + `(dsf=${config.dsf ?? 'os'}, window=${config.window}, headless=${config.headless}, `
+    + `speed=${config.gameSpeed})`);
 
 if (!(await serverIsUp())) {
     console.error(`\nNo dev server on ${pageUrl('')}.`);
@@ -110,4 +157,8 @@ for (const entry of selected) {
 
 console.log(`\ne2e: ${selected.length - failed.length}/${selected.length} passed`
     + (failed.length ? `, failed: ${failed.join(', ')}` : ''));
+if (recordings.length) {
+    console.log(`recordings (${recordings.length}):`);
+    for (const file of recordings) console.log(`  ${file}`);
+}
 process.exit(failed.length ? 1 : 0);

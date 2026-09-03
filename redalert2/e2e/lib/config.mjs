@@ -21,10 +21,30 @@ export const config = {
     // Persistent profiles keep the OPFS seed of gameres-export between runs
     // (?shell=1 reseeds from scratch otherwise, ~1 min per run).
     profilesDir: process.env.E2E_PROFILES_DIR ?? path.join(e2eDir, '.profiles'),
-    // Boot from a cold profile has to unpack the game resources.
-    bootTimeoutMs: num(process.env.E2E_BOOT_TIMEOUT_MS, 600_000),
+    // Boot from a cold profile has to unpack the game resources into OPFS --
+    // a minute on a quiet machine, several when the disk is busy. Bounded so a
+    // boot that is never going to happen ends as a failed scenario rather than
+    // a browser window nobody closed, and `toMenu` prints its progress every
+    // 30 s so a slow one is explained while it is still waiting.
+    bootTimeoutMs: num(process.env.E2E_BOOT_TIMEOUT_MS, 300_000),
+    // Playwright's context.close() has no timeout of its own, and a Chromium
+    // that refuses to exit then stops the whole run dead.
+    closeTimeoutMs: num(process.env.E2E_CLOSE_TIMEOUT_MS, 30_000),
+    // A Chromium keeps its profile and its GPU process for a moment after
+    // close() returns; launching the next scenario into that moment produces a
+    // browser that starts and dies, which surfaces as a closed target on the
+    // next scenario's first navigation. Measured: back-to-back scenarios failed
+    // this way roughly one run in three, and never when run singly.
+    settleBetweenMs: num(process.env.E2E_SETTLE_BETWEEN_MS, 5_000),
+    // Game speed every scenario runs at: 6 is the speed network games use, the
+    // skirmish lobby's own default is not. GameSpeed.computeGameSpeed turns it
+    // into the tick multiplier the sim actually carries.
+    gameSpeed: num(process.env.E2E_GAME_SPEED, 6),
     // Sampling period the scenarios use unless they override it.
     sampleMs: num(process.env.E2E_SAMPLE_MS, 1000),
+    // Record each scenario's browser to a .webm (Playwright's recordVideo).
+    video: bool(process.env.E2E_VIDEO),
+    outDir: process.env.E2E_OUT_DIR ?? path.join(e2eDir, 'out'),
     // Only used to print the dev-server command when the port does not answer.
     gameresDir: process.env.E2E_GAMERES_DIR ?? path.join(repoRoot, 'gameres-export'),
     repoRoot,

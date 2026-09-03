@@ -62,3 +62,16 @@ export function table(title, rows, columns) {
     console.log(line(widths.map((width) => '-'.repeat(width))));
     for (const cells of body) console.log(line(cells));
 }
+
+/**
+ * `expect` for a measured quantity: the pixel-scale scenarios compare device
+ * pixels and ratios, where an exact equality would fail on rounding alone.
+ */
+export const expectClose = (actual, expected, tolerance, label) =>
+    expect(Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance, label,
+        { actual, expected, tolerance });
+
+/** `expect` for a value or a small array/object, compared structurally. */
+export const expectEqual = (actual, expected, label) =>
+    expect(Object.is(actual, expected) || JSON.stringify(actual) === JSON.stringify(expected), label,
+        { actual, expected });
