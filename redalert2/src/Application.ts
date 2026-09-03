@@ -16,7 +16,7 @@ import { GameRes } from './engine/gameRes/GameRes';
 import { GameResConfig } from './engine/gameRes/GameResConfig';
 import { GameResSource } from './engine/gameRes/GameResSource';
 import { LocalPrefs, StorageKey } from './LocalPrefs';
-import { computeDesktopLayout, normalizeViewportDimension, type Viewport, type ViewportRect } from './gui/Viewport';
+import { computeDesktopLayout, DEFAULT_UI_SCALE, normalizeViewportDimension, PixelScaleMode, stepUiScale, type Viewport, type ViewportRect } from './gui/Viewport';
 import { Gui } from './Gui';
 import { BasicErrorBoxApi } from './gui/component/BasicErrorBoxApi';
 import { Engine } from './engine/Engine';
@@ -133,6 +133,40 @@ export class Application {
         height: number;
     }) => this.setPreferredViewportSize(resolution);
     private readonly handlePixelScaleChange = () => this.updateViewportSize();
+    /**
+     * Ctrl+wheel: the HUD-size knob.
+     *
+     * In Scaled this is the browser's page zoom and is left alone. In Native the
+     * logical viewport is the window in DEVICE pixels, which page zoom leaves
+     * invariant (measured: page zoom 1.25 moved devicePixelRatio 1.5 -> 1.875
+     * and innerWidth 1186 -> 949, product unchanged), so the browser's zoom does
+     * nothing at all and the game steps its own UI scale instead. Capture phase
+     * and non-passive: the event must be cancelled before the canvas listeners
+     * see it, or the same notch would also zoom the camera.
+     */
+    private readonly handleZoomWheel = (event: WheelEvent) => {
+        if (!event.ctrlKey || !event.deltaY || !this.ownsZoomGesture()) {
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        const uiScale = this.generalOptions.graphics.uiScale;
+        uiScale.value = stepUiScale(uiScale.value, event.deltaY < 0 ? 1 : -1);
+    };
+    /**
+     * Ctrl+0 -- back to one device pixel per texel, exactly as retail draws.
+     * Capture phase, like the wheel: the in-game key bindings stop keydown
+     * propagation on `document`, so a bubble-phase listener on `window` never
+     * saw it (measured: the reset did nothing while the game screen was up).
+     */
+    private readonly handleZoomKey = (event: KeyboardEvent) => {
+        if (!(event.ctrlKey || event.metaKey) || event.key !== '0' || !this.ownsZoomGesture()) {
+            return;
+        }
+        event.preventDefault();
+        this.generalOptions.graphics.uiScale.value = DEFAULT_UI_SCALE;
+    };
+    private readonly handleUiScaleChange = () => this.updateViewportSize();
     private readonly handleForceResolutionChange = (value?: string) => {
         if (!value?.match(/^\d+x\d+$/)) {
             return;
@@ -384,6 +418,14 @@ export class Application {
     private getDevicePixelRatio(): number {
         return (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1;
     }
+    /**
+     * Whether the app, rather than the browser, owns Ctrl+wheel. Only the
+     * desktop Native layout: the touch layout is designed against a fixed base,
+     * and in Scaled the browser's page zoom still does the job it always did.
+     */
+    private ownsZoomGesture(): boolean {
+        return !this.isMobileLayout() && this.generalOptions.graphics.pixelScale.value === PixelScaleMode.Native;
+    }
     private computeViewportLayout(isFullScreen: boolean): ViewportRect {
         const availableSize = this.getAvailableDisplaySize();
         const mobileLayout = this.isMobileLayout();
@@ -399,7 +441,7 @@ export class Application {
             pixelRatio = scale * devicePixelRatio;
         }
         else {
-            const layout = computeDesktopLayout(availableSize, devicePixelRatio, this.generalOptions.graphics.pixelScale.value, isFullScreen ? undefined : this.getDesktopRequestedResolution(), isFullScreen ? { width: 2, height: 2 } : Application.MIN_DESKTOP_VIEWPORT);
+            const layout = computeDesktopLayout(availableSize, devicePixelRatio, this.generalOptions.graphics.pixelScale.value, isFullScreen ? undefined : this.getDesktopRequestedResolution(), isFullScreen ? { width: 2, height: 2 } : Application.MIN_DESKTOP_VIEWPORT, this.generalOptions.graphics.uiScale.value);
             logicalSize = { width: layout.width, height: layout.height };
             scale = layout.scale;
             pixelRatio = layout.pixelRatio;
@@ -448,6 +490,7 @@ export class Application {
             display: `${nextViewport.displayWidth}x${nextViewport.displayHeight}`,
             scale: nextViewport.scale,
             pixelRatio: nextViewport.pixelRatio,
+            uiScale: this.generalOptions.graphics.uiScale.value,
             fullScreen: isFullScreen,
             mobileLayout: nextViewport.isMobileLayout,
             portrait: nextViewport.isPortrait,
@@ -548,6 +591,9 @@ export class Application {
             window.visualViewport?.addEventListener('resize', this.handleViewportEnvironmentChange);
             this.generalOptions.graphics.resolution.onChange.subscribe(this.handlePreferredResolutionChange);
             this.generalOptions.graphics.pixelScale.onChange.subscribe(this.handlePixelScaleChange);
+            this.generalOptions.graphics.uiScale.onChange.subscribe(this.handleUiScaleChange);
+            window.addEventListener('wheel', this.handleZoomWheel, { passive: false, capture: true });
+            window.addEventListener('keydown', this.handleZoomKey, { capture: true });
             this.updateViewportSize();
         }
         this.loadGpuBenchmarkData()
@@ -985,9 +1031,12 @@ export class Application {
             window.removeEventListener('resize', this.handleViewportEnvironmentChange);
             window.removeEventListener('orientationchange', this.handleViewportEnvironmentChange);
             window.visualViewport?.removeEventListener('resize', this.handleViewportEnvironmentChange);
+            window.removeEventListener('wheel', this.handleZoomWheel, { capture: true });
+            window.removeEventListener('keydown', this.handleZoomKey, { capture: true });
         }
         this.generalOptions.graphics.resolution.onChange.unsubscribe(this.handlePreferredResolutionChange);
         this.generalOptions.graphics.pixelScale.onChange.unsubscribe(this.handlePixelScaleChange);
+        this.generalOptions.graphics.uiScale.onChange.unsubscribe(this.handleUiScaleChange);
         this.runtimeVars.forceResolution.onChange.unsubscribe(this.handleForceResolutionChange);
         this.fullScreen.dispose();
         if (this.gui) {

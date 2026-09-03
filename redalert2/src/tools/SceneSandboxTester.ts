@@ -366,7 +366,7 @@ export class SceneSandboxTester {
         this.disposables.add(() => panel.remove());
 
         const tileHelper = new MapTileIntersectHelper(game.map, worldScene);
-        const getCanvasPointer = (event: MouseEvent) => canvasMetrics.toCanvasOffset(event.offsetX, event.offsetY);
+        const getCanvasPointer = (event: MouseEvent) => canvasMetrics.toCanvasPosition(event.pageX, event.pageY);
         const handleShiftPlacementMouseDown = (event: MouseEvent) => {
             if (event.button !== 0 || !event.shiftKey || this.isPanelControlEventTarget(event.target)) {
                 return;

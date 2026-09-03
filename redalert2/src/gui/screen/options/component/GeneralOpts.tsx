@@ -8,7 +8,7 @@ import { ModelQuality } from "@/engine/renderable/entity/unit/ModelQuality";
 import { ShadowQuality } from "@/engine/renderable/entity/unit/ShadowQuality";
 import { Image } from "@/gui/component/Image";
 import { ResolutionSelect } from "@/gui/screen/options/component/Resolution";
-import { PixelScaleMode } from "@/gui/Viewport";
+import { normalizeUiScale, PixelScaleMode, UI_SCALE_STEPS } from "@/gui/Viewport";
 interface Strings {
     get(key: string): string;
 }
@@ -81,6 +81,7 @@ const performanceOptionItems = [
 export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, options, fullScreen, inGame, localPrefs, }) => {
     const [mobileLayout, setMobileLayout] = useState(() => isCoarsePointer());
     const [pixelScale, setPixelScale] = useState<PixelScaleMode>(() => options.graphics.pixelScale.value);
+    const [uiScale, setUiScale] = useState<number>(() => options.graphics.uiScale.value);
     const [mobileJoystickEnabled, setMobileJoystickEnabled] = useState(() => getJoystickPreference(localPrefs));
     useEffect(() => {
         const handleEnvironmentChange = () => {
@@ -97,6 +98,11 @@ export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, options, full
         const pixelScaleVar = options.graphics.pixelScale;
         pixelScaleVar.onChange.subscribe(setPixelScale);
         return () => pixelScaleVar.onChange.unsubscribe(setPixelScale);
+    }, [options]);
+    useEffect(() => {
+        const uiScaleVar = options.graphics.uiScale;
+        uiScaleVar.onChange.subscribe(setUiScale);
+        return () => uiScaleVar.onChange.unsubscribe(setUiScale);
     }, [options]);
     return (<div className="opts general-opts">
     <fieldset>
@@ -186,6 +192,12 @@ export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, options, full
           <Option value={String(PixelScaleMode.Scaled)} label="Scaled (fit to window)"/>
         </Select>
       </div>
+      {!mobileLayout && pixelScale === PixelScaleMode.Native && (<div className="item" data-r-tooltip="How large the HUD and the sidebar are drawn. 100% is retail's mapping - one device pixel per sprite texel. A larger value trades battlefield for a bigger HUD; Ctrl+wheel over the game steps it, Ctrl+0 resets it.">
+        <span className="label">HUD Scale</span>
+        <Select initialValue={String(normalizeUiScale(uiScale))} onSelect={(value) => (options.graphics.uiScale.value = normalizeUiScale(Number(value)))}>
+          {UI_SCALE_STEPS.map((step) => (<Option key={String(step)} value={String(step)} label={`${Math.round(step * 100)}%`}/>))}
+        </Select>
+      </div>)}
       <div className="item" data-r-tooltip={strings.get("STT:GfxModels")}>
         <span className="label">{strings.get("TS:GfxModels")}</span>
         <Select disabled={inGame} initialValue={String(options.graphics.models.value)} onSelect={(value) => (options.graphics.models.value = Number(value) as ModelQuality)}>

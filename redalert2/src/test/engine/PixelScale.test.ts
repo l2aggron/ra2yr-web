@@ -88,7 +88,7 @@ describe('clampPixelRatio (AC-1)', () => {
 // Native measures the logical viewport in DEVICE pixels and shrinks the root by
 // 1/dpr, so the product is exactly 1 at any display scale.
 
-const { computeDesktopLayout, PixelScaleMode, normalizeViewportDimension } = await import('@/gui/Viewport');
+const { computeDesktopLayout, PixelScaleMode, normalizeViewportDimension, UI_SCALE_STEPS, DEFAULT_UI_SCALE, stepUiScale, normalizeUiScale } = await import('@/gui/Viewport');
 
 // 1.2000000476837158 is what Chromium reports for a 120% display scale: the
 // ratio reaching the layout is not exact, and Native must still land on 1.
@@ -278,12 +278,14 @@ describe('CanvasMetrics — pointer mapping under a scaled root (AC-3)', () => {
     // pointer three quarters across it reports offsetX 1521 = 0.75 x 2028.
     const NATIVE_150 = { logical: { width: 2028, height: 1010 }, scale: 2 / 3 };
 
-    test('a mouse offset is already logical and must pass through untouched', () => {
-        const { metrics } = canvasMetrics(NATIVE_150.logical, NATIVE_150.scale);
-        expect(metrics.toCanvasOffset(1521, 505)).toEqual({ x: 1521, y: 505 });
-        // The old behaviour multiplied by the layout scale and landed 2281 px
-        // across a 2028-wide viewport, so every click missed.
-        expect(metrics.toCanvasOffset(1521, 505).x).toBeLessThan(NATIVE_150.logical.width);
+    test('a mouse position comes from the client rect and lands inside the viewport', () => {
+        const { metrics, rect } = canvasMetrics(NATIVE_150.logical, NATIVE_150.scale);
+        // Three quarters across the PAINTED box is three quarters across the
+        // logical viewport, whatever the browser chooses to do with offsetX.
+        const position = metrics.toCanvasPosition(rect.left + rect.width * 0.75, rect.top + rect.height * 0.5);
+        expect(position.x).toBeCloseTo(1521, 6);
+        expect(position.x).toBeLessThan(NATIVE_150.logical.width);
+        expect(position.y).toBeCloseTo(505, 6);
     });
 
     test('a page coordinate is in the painted box and does need the scale', () => {
@@ -293,20 +295,169 @@ describe('CanvasMetrics — pointer mapping under a scaled root (AC-3)', () => {
         expect(position.y).toBeCloseTo(NATIVE_150.logical.height * 0.5, 6);
     });
 
-    test('both paths agree on the same point, at every layout scale', () => {
+    test('a page coordinate maps onto the logical viewport at every layout scale', () => {
         for (const scale of [1, 2 / 3, 0.8, 1 / 1.25, 0.5, 1.35]) {
             const logical = { width: 1600, height: 900 };
             const { metrics, rect } = canvasMetrics(logical, scale);
             for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
-                const offsetPoint = metrics.toCanvasOffset(logical.width * fraction, logical.height * fraction);
                 const pagePoint = metrics.toCanvasPosition(rect.left + rect.width * fraction, rect.top + rect.height * fraction);
-                expect(pagePoint.x).toBeCloseTo(offsetPoint.x, 6);
-                expect(pagePoint.y).toBeCloseTo(offsetPoint.y, 6);
-                // And the result is inside the logical viewport, which is what
-                // the raycaster normalises against.
-                expect(offsetPoint.x).toBeLessThanOrEqual(logical.width);
-                expect(offsetPoint.y).toBeLessThanOrEqual(logical.height);
+                expect(pagePoint.x).toBeCloseTo(logical.width * fraction, 6);
+                expect(pagePoint.y).toBeCloseTo(logical.height * fraction, 6);
+                // Inside the logical viewport, which is what the raycaster
+                // normalises against.
+                expect(pagePoint.x).toBeLessThanOrEqual(logical.width + 1e-9);
+                expect(pagePoint.y).toBeLessThanOrEqual(logical.height + 1e-9);
             }
+        }
+    });
+
+    test('a locked-pointer movement keeps the physical mouse speed (AC-6)', () => {
+        // Regression: in lock mode the cursor position accumulates movementX/Y,
+        // which are CSS pixels, while the position itself is in logical pixels.
+        // Under Native at a 150% display the canvas is 1778 logical px shown
+        // across 1185 CSS px, so the raw delta ran the cursor at 2/3 of the
+        // mouse -- measured live, movementX 300 moved the cursor 300 logical px,
+        // which is 200 px on screen instead of 300.
+        const { metrics } = canvasMetrics({ width: 1778, height: 908 }, 2 / 3);
+        const delta = metrics.toCanvasDelta(300, 150);
+        expect(delta.x).toBeCloseTo(450, 6);
+        expect(delta.y).toBeCloseTo(225, 6);
+        // On screen that is exactly the distance the mouse travelled.
+        expect(delta.x * (2 / 3)).toBeCloseTo(300, 6);
+    });
+
+    test('a delta and a position use the same scale, so the cursor tracks its own hit test', () => {
+        for (const scale of [1, 2 / 3, 0.8, 0.5, 1.35]) {
+            const logical = { width: 1600, height: 900 };
+            const { metrics, rect } = canvasMetrics(logical, scale);
+            const start = metrics.toCanvasPosition(rect.left, rect.top);
+            const moved = metrics.toCanvasDelta(rect.width, rect.height);
+            const end = metrics.toCanvasPosition(rect.left + rect.width, rect.top + rect.height);
+            expect(start.x + moved.x).toBeCloseTo(end.x, 6);
+            expect(start.y + moved.y).toBeCloseTo(end.y, 6);
+        }
+    });
+});
+
+// Task yr-zoom-regress. Ctrl+wheel is the knob the player sizes the HUD with.
+// Under Native the browser's own page zoom cannot move the layout at all -- the
+// logical viewport is the window in DEVICE pixels, and page zoom scales
+// devicePixelRatio and the CSS window size by reciprocal factors (measured at a
+// 150% display: zoom 1.25 took dpr 1.5 -> 1.875 and innerWidth 1186 -> 949, the
+// product unchanged) -- so the app owns the gesture and scales the viewport.
+describe('UI scale steps (AC-4)', () => {
+    test('the steps are ordered, contain 1, and 1 is the default', () => {
+        expect(UI_SCALE_STEPS).toContain(DEFAULT_UI_SCALE);
+        expect(DEFAULT_UI_SCALE).toBe(1);
+        for (let i = 1; i < UI_SCALE_STEPS.length; i++) {
+            expect(UI_SCALE_STEPS[i]).toBeGreaterThan(UI_SCALE_STEPS[i - 1]);
+        }
+    });
+
+    test('a wheel notch walks one step and saturates instead of wrapping', () => {
+        expect(stepUiScale(1, 1)).toBe(1.1);
+        expect(stepUiScale(1, -1)).toBe(0.9);
+        expect(stepUiScale(1.25, 1)).toBe(1.5);
+        const last = UI_SCALE_STEPS[UI_SCALE_STEPS.length - 1];
+        expect(stepUiScale(last, 1)).toBe(last);
+        expect(stepUiScale(UI_SCALE_STEPS[0], -1)).toBe(UI_SCALE_STEPS[0]);
+        // Walking the whole list up and back down is the identity.
+        let value = UI_SCALE_STEPS[0];
+        for (let i = 0; i < UI_SCALE_STEPS.length; i++) value = stepUiScale(value, 1);
+        expect(value).toBe(last);
+        for (let i = 0; i < UI_SCALE_STEPS.length; i++) value = stepUiScale(value, -1);
+        expect(value).toBe(UI_SCALE_STEPS[0]);
+    });
+
+    test('a stored value is snapped to a step, and garbage falls back to 1', () => {
+        expect(normalizeUiScale(1.26)).toBe(1.25);
+        expect(normalizeUiScale(0.98)).toBe(1);
+        expect(normalizeUiScale(99)).toBe(UI_SCALE_STEPS[UI_SCALE_STEPS.length - 1]);
+        for (const bad of [Number.NaN, 0, -1, Number.POSITIVE_INFINITY]) {
+            expect(normalizeUiScale(bad as number)).toBe(DEFAULT_UI_SCALE);
+        }
+    });
+});
+
+describe('computeDesktopLayout — the UI scale is the HUD knob (AC-5)', () => {
+    test('the default scale is the identity: the ratio is still exactly 1', () => {
+        for (const dpr of DPRS) {
+            for (const available of WINDOWS) {
+                const withDefault = computeDesktopLayout(available, dpr, PixelScaleMode.Native, REQUESTED, FLOOR, DEFAULT_UI_SCALE);
+                const omitted = computeDesktopLayout(available, dpr, PixelScaleMode.Native, REQUESTED, FLOOR);
+                expect(withDefault).toEqual(omitted);
+                expect(withDefault.pixelRatio).toBe(1);
+            }
+        }
+    });
+
+    test('the scale becomes the pixel ratio and the root still fits the window', () => {
+        for (const dpr of DPRS) {
+            for (const available of WINDOWS) {
+                for (const ui of UI_SCALE_STEPS) {
+                    const layout = computeDesktopLayout(available, dpr, PixelScaleMode.Native, REQUESTED, FLOOR, ui);
+                    // Below the floor the layout downscales further and the ratio
+                    // drops with it (SPEC-PX-3/11); above it the ratio IS the scale.
+                    const floored = layout.width === FLOOR.width || layout.height === FLOOR.height;
+                    if (!floored) {
+                        expect(layout.pixelRatio).toBe(ui);
+                    }
+                    else {
+                        expect(layout.pixelRatio).toBeLessThanOrEqual(ui + 1e-9);
+                    }
+                    // The painted root never overflows the window -- an overflow
+                    // is what the flex centring on <body> clips off the top.
+                    expect(layout.width * layout.scale).toBeLessThanOrEqual(available.width + 1e-9);
+                    expect(layout.height * layout.scale).toBeLessThanOrEqual(available.height + 1e-9);
+                }
+            }
+        }
+    });
+
+    test('the backing store still equals the device size the canvas occupies (SPEC-PX-1)', () => {
+        for (const dpr of DPRS) {
+            for (const available of WINDOWS) {
+                for (const ui of UI_SCALE_STEPS) {
+                    const layout = computeDesktopLayout(available, dpr, PixelScaleMode.Native, REQUESTED, FLOOR, ui);
+                    const size = computeCanvasSize(layout.width, layout.height, layout.pixelRatio);
+                    expect(size.cssWidth * layout.pixelRatio).toBeCloseTo(size.deviceWidth, 6);
+                    expect(size.cssHeight * layout.pixelRatio).toBeCloseTo(size.deviceHeight, 6);
+                    // And the box, once the root's transform has shrunk it, is
+                    // that same number of device pixels on screen.
+                    expect(size.cssWidth * layout.scale * dpr).toBeCloseTo(size.deviceWidth, 6);
+                    expect(size.cssHeight * layout.scale * dpr).toBeCloseTo(size.deviceHeight, 6);
+                }
+            }
+        }
+    });
+
+    test('a larger scale trades battlefield for HUD, monotonically', () => {
+        const available = { width: 1186, height: 606 };
+        let previous = Number.POSITIVE_INFINITY;
+        for (const ui of UI_SCALE_STEPS) {
+            const layout = computeDesktopLayout(available, 1.5, PixelScaleMode.Native, REQUESTED, { width: 2, height: 2 }, ui);
+            expect(layout.width).toBeLessThanOrEqual(previous);
+            previous = layout.width;
+        }
+        // The measured case: a 1186x606 CSS window at a 150% display is 1778x908
+        // device pixels, and at a 125% HUD scale that is 1422 logical px across.
+        expect(computeDesktopLayout(available, 1.5, PixelScaleMode.Native, REQUESTED, { width: 2, height: 2 }, 1).width).toBe(1778);
+        expect(computeDesktopLayout(available, 1.5, PixelScaleMode.Native, REQUESTED, { width: 2, height: 2 }, 1.25).width).toBe(1422);
+    });
+
+    test('Scaled ignores it: there the browser page zoom is still the knob', () => {
+        for (const available of WINDOWS) {
+            const plain = computeDesktopLayout(available, 1.5, PixelScaleMode.Scaled, REQUESTED, FLOOR);
+            for (const ui of UI_SCALE_STEPS) {
+                expect(computeDesktopLayout(available, 1.5, PixelScaleMode.Scaled, REQUESTED, FLOOR, ui)).toEqual(plain);
+            }
+        }
+    });
+
+    test('a garbage scale falls back to the identity rather than sizing to nothing', () => {
+        const good = computeDesktopLayout({ width: 1200, height: 800 }, 1.5, PixelScaleMode.Native, undefined, FLOOR, 1);
+        for (const bad of [Number.NaN, 0, -2]) {
+            expect(computeDesktopLayout({ width: 1200, height: 800 }, 1.5, PixelScaleMode.Native, undefined, FLOOR, bad as number)).toEqual(good);
         }
     });
 });

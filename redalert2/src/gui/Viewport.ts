@@ -61,6 +61,45 @@ export function normalizeViewportDimension(value: number, minimum: number): numb
     return normalized - (normalized % 2);
 }
 
+/**
+ * The UI scale Ctrl+wheel walks, as Chromium's own page-zoom presets.
+ *
+ * In `Native` the logical viewport is the window in DEVICE pixels, and the
+ * browser's page zoom changes `devicePixelRatio` and the CSS size of the window
+ * by exactly reciprocal factors -- measured: at a 150% display, page zoom 1.25
+ * moved `devicePixelRatio` 1.5 -> 1.875 and `innerWidth` 1186 -> 949 while
+ * `screen.*`, `screen.avail*` and `outerWidth/Height` were bit-identical. So
+ * `innerWidth x devicePixelRatio` is invariant and the browser's zoom cannot
+ * move a Native layout at all; nor can the OS display scale be recovered from
+ * the DOM, since every metric is either device-independent (invariant) or CSS
+ * (proportional to 1/zoom) and only `devicePixelRatio` carries the product.
+ * The game therefore owns the gesture and scales the logical viewport itself,
+ * which is the knob the browser's zoom used to be: a larger scale means fewer
+ * logical pixels across the window, so the HUD and the sidebar grow and less
+ * battlefield fits -- and, unlike the browser's, it is exact and persisted.
+ */
+export const UI_SCALE_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+export const DEFAULT_UI_SCALE = 1;
+
+/** The nearest step to `value`; anything unusable falls back to 1. */
+export function normalizeUiScale(value: number): number {
+    if (!Number.isFinite(value) || value <= 0) {
+        return DEFAULT_UI_SCALE;
+    }
+    return UI_SCALE_STEPS.reduce((best, step) => Math.abs(step - value) < Math.abs(best - value) ? step : best, UI_SCALE_STEPS[0]);
+}
+
+/**
+ * One step along `UI_SCALE_STEPS`: `direction` > 0 magnifies. Saturates at the
+ * ends rather than wrapping -- a wheel held down must not jump from 3 back to
+ * 0.5.
+ */
+export function stepUiScale(current: number, direction: number): number {
+    const index = UI_SCALE_STEPS.indexOf(normalizeUiScale(current));
+    const next = index + (direction > 0 ? 1 : -1);
+    return UI_SCALE_STEPS[Math.max(0, Math.min(UI_SCALE_STEPS.length - 1, next))];
+}
+
 export interface DesktopLayout {
     width: number;
     height: number;
@@ -86,6 +125,13 @@ export interface DesktopLayout {
  * past `1 / dpr` and the ratio drops below 1 (SPEC-PX-3), which is honest --
  * the canvas then renders at the device size the element really occupies.
  *
+ * `uiScale` (Native only) divides the device-pixel box, so a scale of 1.5 lays
+ * the HUD out across two thirds as many logical pixels and the pixel ratio
+ * becomes 1.5: the HUD and the sidebar are half again as large on screen, less
+ * battlefield fits, and the backing store still equals the device size the
+ * canvas occupies. At the default 1 this is the identity and the ratio is
+ * exactly 1, which is retail's mapping.
+ *
  * `requested` (the fixed resolution from Options) applies to `Scaled` only:
  * Native's whole definition is "the window, in device pixels", and honouring a
  * 1024x768 request there would render a 1024x768 device-pixel island in the
@@ -101,11 +147,14 @@ export function computeDesktopLayout(available: {
 } | undefined, floor: {
     width: number;
     height: number;
-}): DesktopLayout {
+}, uiScale: number = DEFAULT_UI_SCALE): DesktopLayout {
     const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
     const native = mode === PixelScaleMode.Native;
+    // Native only: Scaled leaves the browser's own page zoom as the knob, and
+    // applying both would compound them.
+    const ui = native ? normalizeUiScale(uiScale) : DEFAULT_UI_SCALE;
     const source = native
-        ? { width: available.width * dpr, height: available.height * dpr }
+        ? { width: (available.width * dpr) / ui, height: (available.height * dpr) / ui }
         : available;
     const target = native
         ? source
@@ -117,16 +166,24 @@ export function computeDesktopLayout(available: {
     const height = normalizeViewportDimension(target.height, floor.height);
     // The largest scale that still fits the logical viewport in the window.
     const rawScale = Math.min(available.width / width, available.height / height);
-    // Desktop never upscales; Native additionally shrinks to 1 device pixel per
-    // logical pixel.
-    const cap = native ? 1 / dpr : 1;
-    const capped = rawScale >= cap;
-    const scale = capped ? cap : rawScale;
+    // Desktop never upscales; Native additionally shrinks to `ui` device pixels
+    // per logical pixel (one, at the default scale of 1).
+    const cap = native ? ui / dpr : 1;
+    // Decided on the SIZES, not as `rawScale >= cap`. The two are the same
+    // quantity computed two ways and agree only to within float error: measured
+    // at dpr 1.2000000476837158 with a UI scale of 0.8, the comparison went the
+    // wrong way and handed back a pixel ratio of 0.7999999999999999 -- exactly
+    // the kind of value SPEC-PX-10 exists to keep out of the backing store. The
+    // 800x600 floor is the only thing that can push the logical viewport past
+    // what the window shows at the mode's own scale, so comparing against it
+    // answers the question outright.
+    const capped = width <= target.width && height <= target.height;
+    const scale = capped ? cap : Math.min(cap, rawScale);
     return {
         width,
         height,
         scale,
         // Stated, not multiplied out -- see ViewportRect.pixelRatio.
-        pixelRatio: capped ? (native ? 1 : dpr) : scale * dpr,
+        pixelRatio: scale === cap ? (native ? ui : dpr) : scale * dpr,
     };
 }

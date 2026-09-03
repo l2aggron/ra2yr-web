@@ -1,7 +1,7 @@
 import { ModelQuality } from "@/engine/renderable/entity/unit/ModelQuality";
 import { ShadowQuality } from "@/engine/renderable/entity/unit/ShadowQuality";
 import { BoxedVar } from "@/util/BoxedVar";
-import { PixelScaleMode } from "@/gui/Viewport";
+import { DEFAULT_UI_SCALE, normalizeUiScale, PixelScaleMode } from "@/gui/Viewport";
 interface Resolution {
     width: number;
     height: number;
@@ -17,6 +17,11 @@ export class GraphicsOptions {
     // pixel per texel the way retail does, Scaled fits the window in CSS pixels
     // and magnifies every sprite by the display scale. See PixelScaleMode.
     pixelScale: BoxedVar<PixelScaleMode>;
+    // How large the HUD is drawn in Native pixel scale: the logical viewport is
+    // the window in device pixels DIVIDED by this, so 1.5 means a HUD half again
+    // as large and less battlefield on screen. Stepped with Ctrl+wheel, reset
+    // with Ctrl+0. Ignored in Scaled, where the browser's page zoom still works.
+    uiScale: BoxedVar<number>;
     constructor() {
         this.resolution = new BoxedVar<Resolution | undefined>(undefined);
         this.models = new BoxedVar(ModelQuality.High);
@@ -38,6 +43,7 @@ export class GraphicsOptions {
         // pixelated". Only the desktop layout reads it; the touch layout is
         // designed against a fixed base and is unaffected either way.
         this.pixelScale = new BoxedVar(PixelScaleMode.Native);
+        this.uiScale = new BoxedVar(DEFAULT_UI_SCALE);
     }
     /** Bumped only when a stored value needs migrating; see unserialize. */
     private static readonly SCHEMA_VERSION = 1;
@@ -46,7 +52,7 @@ export class GraphicsOptions {
         return typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
     }
     unserialize(data: string): this {
-        const [t, i, r, f, v, p] = data.split(",");
+        const [t, i, r, f, v, p, u] = data.split(",");
         this.models.value = Number(t) as ModelQuality;
         this.shadows.value = Number(i) as ShadowQuality;
         if (r !== undefined) {
@@ -70,6 +76,11 @@ export class GraphicsOptions {
         if (p !== undefined && p.length) {
             this.pixelScale.value = Number(p) as PixelScaleMode;
         }
+        // Snapped to a step rather than trusted: a hand-edited or truncated
+        // value would otherwise size the whole layout.
+        if (u !== undefined && u.length) {
+            this.uiScale.value = normalizeUiScale(Number(u));
+        }
         return this;
     }
     serialize(): string {
@@ -84,6 +95,7 @@ export class GraphicsOptions {
             // frame-limit migration, so unserialize stops re-clamping.
             GraphicsOptions.SCHEMA_VERSION,
             this.pixelScale.value,
+            this.uiScale.value,
         ].join(",");
     }
     applyLowPreset(): void {

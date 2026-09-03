@@ -12,7 +12,6 @@ interface CanvasMetrics {
     width: number;
     height: number;
     toCanvasPosition(pageX: number, pageY: number): PointerPosition;
-    toCanvasOffset(offsetX: number, offsetY: number): PointerPosition;
 }
 interface LockModePointer {
     x: number;
@@ -126,12 +125,12 @@ export class PointerEvents {
         canvas.addEventListener('touchstart', this.onTouchStart, false);
         canvas.addEventListener('touchend', this.onTouchEnd, false);
         canvas.addEventListener('touchcancel', this.onTouchCancel, false);
-        // Not passive: ctrl+wheel over the canvas otherwise drives Chrome's page
-        // zoom, which changes devicePixelRatio under the game and is sticky per
-        // origin -- one accidental notch and every sprite is magnified by an
-        // arbitrary ratio for good. Only the ctrl-modified event is cancelled;
-        // a plain wheel still zooms the camera exactly as before.
-        canvas.addEventListener('wheel', this.onMouseWheel, { passive: false });
+        // Passive: a ctrl-modified wheel is a zoom gesture, not a camera-zoom
+        // one, and Application handles it in the capture phase (Native: the
+        // in-app UI scale; Scaled: the browser's own page zoom, left alone).
+        // Cancelling it here instead killed the gesture outright, which is what
+        // the player used to size the HUD.
+        canvas.addEventListener('wheel', this.onMouseWheel, { passive: true });
         this.disposables.add(() => {
             canvas.removeEventListener('dblclick', this.onDblClick, false);
             canvas.removeEventListener('mousemove', this.onMouseMove, false);
@@ -203,8 +202,10 @@ export class PointerEvents {
         this.onMouseEvent('mouseup', event);
     };
     private onMouseWheel = (event: WheelEvent): void => {
+        // A ctrl-modified wheel belongs to the zoom gesture (Application), never
+        // to the camera; without this guard it would do both at once.
         if (event.ctrlKey) {
-            event.preventDefault();
+            return;
         }
         this.onMouseEvent('wheel', event);
     };
@@ -507,7 +508,10 @@ export class PointerEvents {
         if ((event as unknown as FakeMouseEvent).isTouch) {
             return { x: (event as MouseEvent).offsetX, y: (event as MouseEvent).offsetY };
         }
-        return this.canvasMetrics.toCanvasOffset((event as MouseEvent).offsetX, (event as MouseEvent).offsetY);
+        // Derived from the client rect, not from offsetX: only Chromium inverts
+        // the root's CSS transform for offsets, and the launcher opens whatever
+        // browser is default.
+        return this.canvasMetrics.toCanvasPosition((event as MouseEvent).pageX, (event as MouseEvent).pageY);
     }
     private findObjectUnderPointer(pointerPos: PointerPosition): THREE.Intersection | undefined {
         const scenes = this.renderer.getScenes();

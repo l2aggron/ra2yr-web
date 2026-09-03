@@ -51,8 +51,10 @@ export class Pointer {
     private onMouseMove = (event: MouseEvent): void => {
         const position = this.position;
         if (this.pointerLock.isActive()) {
-            position.x = position.x + event.movementX;
-            position.y = position.y + event.movementY;
+            // movementX/Y are CSS pixels; the position is in logical pixels.
+            const delta = this.canvasMetrics.toCanvasDelta(event.movementX, event.movementY);
+            position.x = position.x + delta.x;
+            position.y = position.y + delta.y;
         }
         else {
             const pointerPosition = this.canvasMetrics.toCanvasPosition(event.pageX, event.pageY);
