@@ -651,3 +651,150 @@ describe('rework AC-R6 an enslaved slave offers no action at all', () => {
         expect(canTakeOrders({ rules: { spawned: true } })).toBe(false);
     });
 });
+
+// --- rework round 2 -----------------------------------------------------
+// User, live check: after harvest-ordering the miner onto ore in another area,
+// the slaves keep running to the old patch. The slaves are generic harvesters
+// and a generic harvester remembers its ore site, so a relocated miner
+// inherited a workforce still walking to the patch it had left.
+// Retail has no such memory: SlaveManagerClass limboes a slave inside the
+// master after every delivery and unlimboes it beside the master
+// (ProcessSlaves 0x6AF6C0 case 4 -> 5, unlimbo pass 0x6B04C0), so every scan
+// starts from the master's current cell.
+
+const gatherWorld = (tiles: any): any => ({
+    map: {
+        tiles,
+        mapBounds: { isWithinBounds: () => true },
+        tileOccupation: {},
+        terrain: {
+            getPassableSpeed: () => 1,
+            getIslandIdMap: () => ({ get: () => 1 }),
+            findObstacles: () => [],
+        },
+        getObjectsOnTile: () => [],
+    },
+    rules: {
+        ai: { tiberiumNearScan: 5, tiberiumFarScan: 50 },
+        general: { closeEnough: 2 },
+    },
+});
+
+describe('rework AC-R7 the workforce follows the miner to its new patch', () => {
+    // Ore at 5 (the patch the miner left) and at 45 (the patch it drove to).
+    const tiles = oreRow([5, 45]);
+    const world = gatherWorld(tiles);
+    const yuri = { name: 'yuri', buildings: [], isCombatant: () => true, isNeutral: false };
+    const minerAt = (rx: number) => ({
+        name: 'YAREFN',
+        tile: tiles.getByMapCoords(rx, 0),
+        isSpawned: true,
+        isDestroyed: false,
+    });
+
+    const harvesterAt = (rx: number, remembered: number, overrides: any = {}) => ({
+        name: 'SLAV',
+        owner: yuri,
+        rules: { slaved: true, speedType: 0 },
+        tile: tiles.getByMapCoords(rx, 0),
+        onBridge: undefined,
+        isSpawned: true,
+        isDestroyed: false,
+        isDisposed: false,
+        isInfantry: () => true,
+        harvesterTrait: {
+            status: HarvesterStatus.MovingToOreSite,
+            lastOreSite: tiles.getByMapCoords(remembered, 0),
+            lastGatherExplicit: false,
+            isEmpty: () => true,
+            isFull: () => false,
+        },
+        unitOrderTrait: { getTasks: () => [] },
+        ...overrides,
+    });
+
+    /** Runs one gather tick and returns the column the unit was sent to. */
+    const gatherDestination = (unit: any, task?: any) => {
+        const gather: any = task ?? new GatherOreTask(world);
+        gather.onStart(unit);
+        expect(gather.onTick(unit)).toBe(false);
+        const move = gather.children.find((child: any) => child instanceof MoveTask);
+        return move.targetTile.rx;
+    };
+
+    test('an enslaved slave searches from its miner, not from the site it remembers', () => {
+        // Standing beside the old patch it remembers, owned by a miner that has
+        // redeployed 39 cells away next to the new one.
+        const slave = harvesterAt(6, 5, { slaveOwnerMiner: minerAt(44) });
+        expect(gatherDestination(slave)).toBe(45);
+    });
+
+    test('a freed slave and an ordinary harvester still go back to the site they remember', () => {
+        // isEnslaved is the gate: no live miner owns these, so the generic
+        // "return to the patch you were working" behaviour is untouched.
+        expect(gatherDestination(harvesterAt(6, 5))).toBe(5);
+        expect(gatherDestination(harvesterAt(6, 5, {
+            slaveOwnerMiner: { isSpawned: false, isDestroyed: false },
+        }))).toBe(5);
+        expect(gatherDestination(harvesterAt(44, 5, { rules: { harvester: true, speedType: 0 } }))).toBe(5);
+    });
+
+    /** Redeploys a miner at `rx` and lets it adopt the orphans it finds. */
+    const adopt = (rx: number, orphans: any[]) => {
+        const context: any = gatherWorld(tiles);
+        Object.assign(context.rules, {
+            hasObject: () => true,
+            getObject: () => ({ name: 'SLAV', speedType: 0 }),
+        });
+        context.getWorld = () => ({ getAllObjects: () => orphans });
+        const building: any = {
+            id: 1,
+            name: 'YAREFN',
+            tile: tiles.getByMapCoords(rx, 0),
+            getFoundation: () => ({ width: 1, height: 1 }),
+            buildStatus: BuildStatus.Ready,
+            isSpawned: true,
+            isDestroyed: false,
+            owner: yuri,
+            // One slot, filled by the orphan, so nothing is spawned on top.
+            rules: { enslaves: 'SLAV', slavesNumber: 1 },
+        };
+        new SlaveMinerTrait()[NotifyBuildStatus.onStatusChange](BuildStatus.BuildUp, building, context);
+        return building;
+    };
+
+    const recordingOrderTrait = () => {
+        const trait: any = {
+            cancelCount: 0,
+            queued: [] as any[],
+            cancelAllTasks: () => { trait.cancelCount++; },
+            addTask: (task: any) => trait.queued.push(task),
+            getTasks: () => [],
+        };
+        return trait;
+    };
+
+    test('adoption restarts an empty slave that was gathering at the old patch', () => {
+        const orderTrait = recordingOrderTrait();
+        const slave = harvesterAt(6, 5, { unitOrderTrait: orderTrait });
+        const miner = adopt(44, [slave]);
+
+        expect(slave.slaveOwnerMiner).toBe(miner);
+        // Retail's Guard sweep (0x6B0490) at the end of PackingUp: the run the
+        // slave had already committed to is dropped, and the fresh one starts
+        // from the miner - the task it was running still held the old tile.
+        expect(orderTrait.cancelCount).toBe(1);
+        expect(orderTrait.queued.map((task: any) => task.constructor)).toEqual([GatherOreTask]);
+        expect(gatherDestination(slave, orderTrait.queued[0])).toBe(45);
+    });
+
+    test('a loaded slave keeps its return trip instead of being sent back out', () => {
+        const orderTrait = recordingOrderTrait();
+        const slave = harvesterAt(6, 5, { unitOrderTrait: orderTrait });
+        slave.harvesterTrait.isEmpty = () => false;
+        adopt(44, [slave]);
+
+        expect(orderTrait.cancelCount).toBe(0);
+        expect(orderTrait.queued).toEqual([]);
+    });
+});

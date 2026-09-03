@@ -14,6 +14,7 @@ import { LandType } from '@/game/type/LandType';
 import { UndeployIntoTask } from '@/game/gameobject/task/morph/UndeployIntoTask';
 import { DeployIntoTask } from '@/game/gameobject/task/morph/DeployIntoTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { GatherOreTask } from '@/game/gameobject/task/harvester/GatherOreTask';
 
 const tileDistance = (a: { rx: number; ry: number }, b: { rx: number; ry: number }): number => Math.round(Math.hypot(a.rx - b.rx, a.ry - b.ry));
 
@@ -135,6 +136,28 @@ export class SlaveMinerTrait {
         }
     }
 
+    /**
+     * An adopted slave starts its next run from the miner it now belongs to.
+     * Retail drops every slave's current mission the moment the master finishes
+     * packing up — `ProcessDeployAction` 0x6AFD60 case PackingUp calls the wake
+     * pass 0x6B0490, which is `TechnoClass::Guard` (vtable +0x3D0) on every
+     * non-dead slave — and the manager re-scans them afterwards. The same reset
+     * is taken here at the redeploy, where the master's new cell is known:
+     * `GatherOreTask.oreSearchOrigin` already points a slave at its miner, but a
+     * task that had picked its tile before the move still holds it, which is why
+     * the workforce kept walking to the patch the miner had left.
+     * A loaded slave keeps its `ReturnOreTask` — it aims at the owner's nearest
+     * refinery, which is this miner, and the origin reset applies once it has
+     * unloaded.
+     */
+    private restartGather(slave: any, context: any): void {
+        if (!slave.harvesterTrait?.isEmpty()) {
+            return;
+        }
+        slave.unitOrderTrait.cancelAllTasks();
+        slave.unitOrderTrait.addTask(new GatherOreTask(context));
+    }
+
     private slaveRulesFor(building: any, context: any): any {
         const enslaves = building.rules.enslaves;
         if (!context.rules.hasObject(enslaves, ObjectType.Infantry)) {
@@ -195,6 +218,7 @@ export class SlaveMinerTrait {
         for (const orphan of orphans.slice(0, rules.slavesNumber)) {
             orphan.slaveOwnerMiner = building;
             this.slaves.add(orphan);
+            this.restartGather(orphan, context);
         }
         for (let i = this.slaves.size; i < rules.slavesNumber; i++) {
             this.spawnSlave(building, context, slaveRules);

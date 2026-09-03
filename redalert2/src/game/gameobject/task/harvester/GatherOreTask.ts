@@ -11,6 +11,7 @@ import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { MoveResult } from "@/game/gameobject/trait/MoveTrait";
 import { MovementZone } from "@/game/type/MovementZone";
+import { isEnslaved } from "@/game/gameobject/unit/isEnslaved";
 const PRIORITY_MATRIX = [
     [8, 5, 6],
     [3, 0, 2],
@@ -60,7 +61,7 @@ export class GatherOreTask extends Task {
             const previousTarget = this.target;
             this.target = this.findClosestReachableOreSite(unit, this.target ||
                 (this.initialTarget?.landType !== LandType.Tiberium
-                    ? (harvester.lastOreSite ?? unit.tile)
+                    ? this.oreSearchOrigin(unit)
                     : this.initialTarget), true);
             harvester.lastOreSite = this.target;
             if (!this.target) {
@@ -144,7 +145,7 @@ export class GatherOreTask extends Task {
             .getObjectsOnTile(unit.tile)
             .find((obj: any) => obj.isOverlay() && obj.isTiberium());
         if (!tiberiumOverlay) {
-            const hasNearbyOre = this.findClosestReachableOreSite(unit, harvester.lastOreSite ?? unit.tile, false);
+            const hasNearbyOre = this.findClosestReachableOreSite(unit, this.oreSearchOrigin(unit), false);
             if (hasNearbyOre || harvester.isEmpty()) {
                 harvester.status = HarvesterStatus.MovingToOreSite;
                 return this.onTick(unit);
@@ -176,6 +177,23 @@ export class GatherOreTask extends Task {
         }
         this.children.push(new WaitMinutesTask(1 / 60));
         return false;
+    }
+    /**
+     * Where an ore search starts. A vehicle harvester remembers the site it was
+     * working and returns to it; a slave has no such memory in retail. The
+     * SlaveManagerClass limboes a slave inside its master after every delivery
+     * and unlimboes it beside the master (ProcessSlaves 0x6AF6C0 case 4 -> 5,
+     * then the unlimbo pass 0x6B04C0 that ProcessDeployAction 0x6AFD60 runs in
+     * ScanningAgain), so every scan starts from wherever the master now stands.
+     * Reading the master's cell live reproduces that without a limbo pool: a
+     * remembered site sent the whole workforce back to a patch the miner had
+     * already driven away from.
+     */
+    private oreSearchOrigin(unit: any): any {
+        if (isEnslaved(unit)) {
+            return unit.slaveOwnerMiner.tile;
+        }
+        return unit.harvesterTrait.lastOreSite ?? unit.tile;
     }
     private findClosestReachableOreSite(unit: any, startTile: any, farScan: boolean, checkObstacles: boolean = false): any {
         const canFly = unit.rules.movementZone === MovementZone.Fly;
