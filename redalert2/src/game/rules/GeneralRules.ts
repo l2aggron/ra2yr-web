@@ -83,6 +83,7 @@ export class GeneralRules {
     public slaveMinerShortScan!: number;
     public slaveMinerLongScan!: number;
     public slaveMinerScanCorrection!: number;
+    public slaveMinerKickFrameDelay!: number;
     public harvesterUnit!: string[];
     public guardAreaTargetingDelay!: number;
     public normalTargetingDelay!: number;
@@ -187,6 +188,7 @@ export class GeneralRules {
         this.slaveMinerShortScan = ini.getNumber('SlaveMinerShortScan', 8);
         this.slaveMinerLongScan = ini.getNumber('SlaveMinerLongScan', 48);
         this.slaveMinerScanCorrection = ini.getNumber('SlaveMinerScanCorrection', 3);
+        this.slaveMinerKickFrameDelay = ini.getNumber('SlaveMinerKickFrameDelay', 150);
         this.harvesterUnit = ini.getArray('HarvesterUnit');
         this.hover = new HoverRules().readIni(ini);
         this.infantryBlinkDisguiseTime = ini.getNumber('InfantryBlinkDisguiseTime');

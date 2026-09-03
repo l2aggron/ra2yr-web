@@ -798,3 +798,120 @@ describe('rework AC-R7 the workforce follows the miner to its new patch', () => 
         expect(orderTrait.queued).toEqual([]);
     });
 });
+
+// --- rework round 3 -----------------------------------------------------
+// User: "мне казалось харвестеры юрия при выходе из завода должны иди фармить
+// сами а не ждать приказа". Retail agrees, on a delay: UnitClass::Mission_Guard
+// 0x740810 polls SlaveManagerClass::ShouldWakeUpNow 0x6B1020 once the miner has
+// held Guard for [General]SlaveMinerKickFrameDelay (150) frames.
+
+describe('AC-8 a mobile Slave Miner puts itself back to work', () => {
+    const mobile = (oreColumns: number[], overrides: any = {}, startRx = 0) => {
+        const tiles = oreRow(oreColumns);
+        const game: any = {
+            rules: {
+                general: {
+                    slaveMinerShortScan: 8,
+                    slaveMinerLongScan: 48,
+                    slaveMinerScanCorrection: 3,
+                    slaveMinerKickFrameDelay: 150,
+                },
+            },
+            map: { tiles, mapBounds: { isWithinBounds: () => true } },
+            getConstructionWorker: () => ({
+                canPlaceAt: (_name: string, tile: any) => tile.landType !== LandType.Tiberium,
+            }),
+        };
+        const queued: any[] = [];
+        const state = { busy: false };
+        const unit: any = {
+            name: 'SMIN',
+            isVehicle: () => true,
+            tile: tiles.getByMapCoords(startRx, 0),
+            getFoundation: () => ({ width: 1, height: 1 }),
+            rules: { enslaves: 'SLAV', deploysInto: 'YAREFN' },
+            owner: { isCombatant: () => true, isAi: false },
+            moveTrait: { isDisabled: () => false },
+            unitOrderTrait: {
+                hasTasks: () => state.busy,
+                addTasks: (...tasks: any[]) => queued.push(...tasks),
+            },
+            ...overrides,
+        };
+        const trait: any = new SlaveMinerTrait();
+        const tick = (count: number) => {
+            for (let i = 0; i < count; i++) {
+                trait[NotifyTick.onTick](unit, game);
+            }
+        };
+        return { queued, tick, state };
+    };
+
+    test('ore inside the short scan sends it to deploy, after the kick delay and not before', () => {
+        const { queued, tick } = mobile([5]);
+        tick(149);
+        expect(queued).toEqual([]);
+        tick(1);
+        expect(queued.map((task: any) => task.constructor)).toEqual([MoveTask, DeployIntoTask]);
+        // Beside the patch, never on it: an ore cell holds no building.
+        expect((queued[0] as any).targetTile.rx).toBe(6);
+    });
+
+    test('a miner running an order of its own is never overridden, and starts the wait over afterwards', () => {
+        const { queued, tick, state } = mobile([5]);
+        state.busy = true;
+        tick(400);
+        expect(queued).toEqual([]);
+        // Retail resets CurrentMissionStartTime when the mission changes, so
+        // the miner owes a full delay again once the order is done.
+        state.busy = false;
+        tick(149);
+        expect(queued).toEqual([]);
+        tick(1);
+        expect(queued.map((task: any) => task.constructor)).toEqual([MoveTask, DeployIntoTask]);
+    });
+
+    test('no ore anywhere leaves it standing', () => {
+        const { queued, tick } = mobile([]);
+        tick(600);
+        expect(queued).toEqual([]);
+    });
+
+    test('the short scan decides whether to get up, the long scan decides where', () => {
+        // Ore at 20 is outside SlaveMinerShortScan (8) and inside
+        // SlaveMinerLongScan (48). ShouldWakeUpNow short-scans, so a human
+        // player's miner stays put; an AI house skips that test entirely
+        // (HouseClass+0x1EC IsHumanPlayer).
+        const human = mobile([20]);
+        human.tick(600);
+        expect(human.queued).toEqual([]);
+
+        const ai = mobile([20], { owner: { isCombatant: () => true, isAi: true } });
+        ai.tick(150);
+        expect(ai.queued.map((task: any) => task.constructor)).toEqual([MoveTask, DeployIntoTask]);
+        expect((ai.queued[0] as any).targetTile.rx).toBe(21);
+    });
+
+    test('a miner parked on ore wakes even with nothing inside the short scan', () => {
+        const onOre = mobile([30, 45], {}, 30);
+        onOre.tick(150);
+        expect(onOre.queued.map((task: any) => task.constructor)).toEqual([MoveTask, DeployIntoTask]);
+        expect((onOre.queued[0] as any).targetTile.rx).toBe(46);
+
+        const offOre = mobile([45], {}, 30);
+        offOre.tick(600);
+        expect(offOre.queued).toEqual([]);
+    });
+
+    test('a vehicle that cannot deploy into anything never gets up', () => {
+        const { queued, tick } = mobile([5], { rules: { enslaves: 'SLAV' } });
+        tick(600);
+        expect(queued).toEqual([]);
+    });
+
+    test('a non-combatant owner is left out, as the deployed miner already is', () => {
+        const { queued, tick } = mobile([5], { owner: { isCombatant: () => false, isAi: false } });
+        tick(600);
+        expect(queued).toEqual([]);
+    });
+});

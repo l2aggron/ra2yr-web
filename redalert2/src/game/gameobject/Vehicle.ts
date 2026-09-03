@@ -1,5 +1,6 @@
 import { ObjectType } from "@/engine/type/ObjectType";
 import { HarvesterTrait } from "@/game/gameobject/trait/HarvesterTrait";
+import { SlaveMinerTrait } from "@/game/gameobject/trait/SlaveMinerTrait";
 import { TransportTrait } from "@/game/gameobject/trait/TransportTrait";
 import { MoveTrait } from "@/game/gameobject/trait/MoveTrait";
 import { TurretTrait } from "@/game/gameobject/trait/TurretTrait";
@@ -29,6 +30,8 @@ interface VehicleRules {
     crashable: boolean;
     crewed: boolean;
     harvester: boolean;
+    enslaves?: string;
+    deploysInto?: string;
     storage?: any;
     passengers: boolean;
     gunner: boolean;
@@ -88,6 +91,13 @@ export class Vehicle extends Techno {
         if (rules.harvester) {
             vehicle.harvesterTrait = new HarvesterTrait(rules.storage);
             vehicle.traits.add(vehicle.harvesterTrait);
+        }
+        // The mobile half of the slave miner. Retail carries one
+        // SlaveManagerClass across the deploy, so the vehicle owns the same
+        // machine the building does (Building.factory adds it on Enslaves);
+        // DeploysInto is what makes the wake-up actionable.
+        if (rules.enslaves && rules.deploysInto) {
+            vehicle.traits.add(new SlaveMinerTrait());
         }
         if (rules.passengers) {
             vehicle.transportTrait = new TransportTrait(vehicle);

@@ -26,6 +26,9 @@ const tileDistance = (a: { rx: number; ry: number }, b: { rx: number; ry: number
  * slave miner liberates the surviving slaves to the liberator). On undeploy
  * the workforce is orphaned in place and re-adopted by the next miner that
  * deploys, so slaves survive a move without ever duplicating.
+ *
+ * The vehicle half carries the same trait (Vehicle.factory) but only the
+ * wake-up: a mobile miner left idle looks for ore and deploys on it by itself.
  */
 export class SlaveMinerTrait {
     // Retail runs SlaveManagerClass::Update behind a 10-frame gate, and the
@@ -35,6 +38,26 @@ export class SlaveMinerTrait {
 
     private slaves = new Set<any>();
     private respawnTimers: number[] = [];
+    /** Mobile miner only: ticks spent with nothing queued, retail's time in Guard. */
+    private idleTicks = 0;
+
+    /**
+     * Retail keeps ONE `SlaveManagerClass` per miner and carries it across the
+     * deploy (`SetOwner` 0x6AF580), so the mobile and the deployed miner are two
+     * states of one machine. Here they are two objects and so two trait
+     * instances, and this is the fork between them.
+     */
+    [NotifyTick.onTick](miner: any, game: any): void {
+        if (!miner.owner.isCombatant?.()) {
+            return;
+        }
+        if (miner.isVehicle?.()) {
+            this.tickMobile(miner, game);
+        }
+        else {
+            this.tickDeployed(miner, game);
+        }
+    }
 
     /**
      * The deployed miner relocates itself when its ore runs out — retail
@@ -47,9 +70,8 @@ export class SlaveMinerTrait {
      * wider than the miner does. Verdict and addresses:
      * kflow/wiki/hypothesis-slave-miner-relocation.md.
      */
-    [NotifyTick.onTick](building: any, game: any): void {
-        if (building.buildStatus !== BuildStatus.Ready ||
-            !building.owner.isCombatant?.()) {
+    private tickDeployed(building: any, game: any): void {
+        if (building.buildStatus !== BuildStatus.Ready) {
             return;
         }
         this.regenerateSlaves(building, game);
@@ -78,6 +100,54 @@ export class SlaveMinerTrait {
             return;
         }
         building.unitOrderTrait.addTasks(new UndeployIntoTask(game), new MoveTask(game, destination, false), new DeployIntoTask(game, general.slaveMinerShortScan));
+    }
+
+    /**
+     * A mobile miner puts itself back to work instead of waiting for an order.
+     * Retail polls `SlaveManagerClass::ShouldWakeUpNow` 0x6B1020 from
+     * `UnitClass::Mission_Guard` 0x740810 and `Mission_AreaGuard` 0x744100, both
+     * gated on `CurrentMissionStartTime + [General]SlaveMinerKickFrameDelay <
+     * CurrentFrame` — the miner has to have been idle in Guard that long, which
+     * is what `idleTicks` counts here (any queued order resets it, so an ordered
+     * miner is never overridden).
+     *
+     * `ShouldWakeUpNow` then wakes it if the owner is an AI house
+     * (`HouseClass+0x1EC IsHumanPlayer`), if it stands on ore, or if ore is
+     * within `SlaveMinerShortScan` — the last also re-gated on the manager's own
+     * `LastScanFrame`, which a failed look pushes a full delay into the future.
+     * The wake (0x6B0CC0) only sets the manager to `Scanning`; the drive is
+     * `ProcessDeployAction` case 1, which picks the spot with the *long* scan.
+     * So the short scan decides WHETHER to get up and the long scan decides
+     * WHERE — a human's miner parked far from any ore stays parked, exactly as
+     * rulesmd.ini:317 describes the key.
+     */
+    private tickMobile(unit: any, game: any): void {
+        if (!unit.rules.deploysInto ||
+            unit.unitOrderTrait.hasTasks() ||
+            unit.moveTrait?.isDisabled()) {
+            this.idleTicks = 0;
+            return;
+        }
+        const general = game.rules.general;
+        if (++this.idleTicks < general.slaveMinerKickFrameDelay) {
+            return;
+        }
+        // Whatever this look decides, the next one is a full delay away.
+        this.idleTicks = 0;
+        if (!(unit.owner.isAi ||
+            unit.tile.landType === LandType.Tiberium ||
+            this.findOre(game, unit, unit.tile, general.slaveMinerShortScan))) {
+            return;
+        }
+        const oreTile = this.findOre(game, unit, unit.tile, general.slaveMinerLongScan);
+        if (!oreTile) {
+            return;
+        }
+        const destination = findDeployableCell(game, unit.owner, unit.rules.deploysInto, oreTile, general.slaveMinerShortScan, [unit]);
+        if (!destination) {
+            return;
+        }
+        unit.unitOrderTrait.addTasks(new MoveTask(game, destination, false), new DeployIntoTask(game, general.slaveMinerShortScan));
     }
 
     /**
@@ -192,8 +262,8 @@ export class SlaveMinerTrait {
         return true;
     }
 
-    private findOre(game: any, building: any, from: any, radius: number): any {
-        return new RadialTileFinder(game.map.tiles, game.map.mapBounds, from, building.getFoundation(), 1, radius, (tile: any) => tile.landType === LandType.Tiberium).getNextTile();
+    private findOre(game: any, miner: any, from: any, radius: number): any {
+        return new RadialTileFinder(game.map.tiles, game.map.mapBounds, from, miner.getFoundation(), 1, radius, (tile: any) => tile.landType === LandType.Tiberium).getNextTile();
     }
 
     [NotifyBuildStatus.onStatusChange](oldStatus: BuildStatus, building: Building, context: any): void {
