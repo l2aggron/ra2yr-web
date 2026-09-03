@@ -5,7 +5,7 @@
 // Retail: ParasiteClass::Update 0x629FD0 -- per-ROF ticks inside the victim
 // spawn a particle system at its coordinates. In the port that is
 // ParasiteSparkFxHandler, whose scene objects are named `fx_spark`.
-import { OrderType, ObjectType, sample, spawnAdjacentPair, orFail } from '../lib/game.mjs';
+import { OrderType, ObjectType, sample, spawnAdjacentPair, orFail, selectUnits, markAction } from '../lib/game.mjs';
 
 export const description =
     'Terror Drone infesting a tank: a spark burst on every damage tick, none after it dies';
@@ -13,6 +13,7 @@ export const description =
 export const consoleFilter = /Parasite|parasite|spark/;
 
 const POST_DEATH_SECONDS = 3;
+const DRONE_GAP = 6;
 // A burst lives spawnDuration (20 ticks) + 1 s of particle life, divided by
 // the game speed -- under a second of wall time at the default speed
 // (SparkFx.ts). Snapshotting once a second therefore misses roughly a third of
@@ -87,12 +88,17 @@ function foldIntoSeconds(polls, pollsPerSecond, startHp) {
 }
 
 export async function run({ page, expect, table, section, log, config }) {
+    // Six tiles apart, so the drone's run to the tank is watchable; the spawn
+    // itself is in the footage too.
+    await markAction(page);
     const setup = orFail(
-        await spawnAdjacentPair(page, { own: 'DRON', enemy: 'HTNK', objectType: ObjectType.Vehicle }),
+        await spawnAdjacentPair(page, { gap: DRONE_GAP, own: 'DRON', enemy: 'HTNK', objectType: ObjectType.Vehicle }),
         'setup');
     log(`  enemy ${setup.house}: HTNK#${setup.enemyId} at ${setup.enemyTile.rx},${setup.enemyTile.ry}`
         + ` (${setup.enemyHp} hp); own DRON#${setup.ownId} at`
         + ` ${setup.ownTile.rx},${setup.ownTile.ry}`);
+    // Selected, so its health bar shows the damage ticks.
+    await selectUnits(page, [setup.enemyId]);
 
     await page.evaluate(([ids, order, target]) =>
         window.__ra2debug.actionsApi.orderUnits(ids, order, target),

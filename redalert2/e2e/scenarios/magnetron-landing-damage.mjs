@@ -10,7 +10,7 @@
 // own cell, whose only occupant was the Magnetron, and the Magnetron is excluded
 // from the damage -- so the landing-cell loop always ran over an empty list and
 // nothing was ever crushed.
-import { ObjectType, spawnCast, castAttack, castStop } from '../lib/game.mjs';
+import { ObjectType, spawnCast, castAttack, castStop, castSelect, markAction } from '../lib/game.mjs';
 import { magnetronState } from '../lib/magnetron.mjs';
 
 export const description =
@@ -32,6 +32,7 @@ const victimOverSquadIndex = (page) => page.evaluate(() =>
         man.isSpawned && !man.isDestroyed && man.tile === window.__e2eCast.victim.tile));
 
 export async function run({ page, expect, table, section, log }) {
+    await markAction(page);
     const cast = await spawnCast(page, {
         lifter: ['TELE', ObjectType.Vehicle, 0, 6],
         victim: ['HTNK', ObjectType.Vehicle, 9, 6],
@@ -43,6 +44,8 @@ export async function run({ page, expect, table, section, log }) {
         ],
     });
     log(`  cast ${JSON.stringify(cast)}`);
+    // Selected, so their health bars show which one the landing hits.
+    await castSelect(page, 'squad');
 
     const before = await squadState(page);
     table('  squad before', before, ['id', 'at', 'hp', 'dead']);

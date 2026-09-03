@@ -9,7 +9,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { config, pageUrl, serverCommand } from './lib/config.mjs';
 import { launch, toMenu, toSkirmish, closeContext, saveVideo } from './lib/browser.mjs';
-import { sample } from './lib/game.mjs';
+import { sample, actionMark } from './lib/game.mjs';
 import { expect, table, section, log, ExpectationFailed } from './lib/report.mjs';
 
 const scenariosDir = path.join(config.e2eDir, 'scenarios');
@@ -69,23 +69,37 @@ async function runScenario(entry) {
     // ten does not survive. The boot alone is retried once; once module.run has
     // started, anything that happens is the scenario's answer.
     for (let attempt = 0; attempt < 2; attempt++) {
-        const { context, page, video } = await launch({ profile: name, log: module.consoleFilter ?? null });
+        const { context, page, video, windowSize } = await launch({ profile: name, log: module.consoleFilter ?? null });
         let booted = false;
+        // The recording keeps what follows the action mark -- where the
+        // scenario's `markAction` / `frameOn` put it, else the start of `run`
+        // -- cropped to the page's inner size; neither exists if the boot
+        // failed, and saveVideo says so.
+        let runAt = null;
+        let inner = null;
+        let endAt = null;
         try {
             if (boot !== 'none') {
                 const menu = await toMenu(page, { shell: module.shell ?? true });
                 log(`  menu: ${menu.slice(0, 100)}`);
                 if (boot === 'skirmish') {
-                    const speed = await toSkirmish(page);
+                    const speed = await toSkirmish(page, { frame: module.frame ?? true });
                     log(`  skirmish running at speed ${config.gameSpeed}`
                         + ` (lobby ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);
                 }
             }
             booted = true;
+            inner = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
+            const placed = await page.evaluate(() => [window.screenX, window.screenY]);
+            log(`  window at ${placed.join(',')}, inner ${inner.join('x')}`);
+            actionMark.at = null;
+            runAt = Date.now();
             await module.run({ page, context, config, expect, table, section, log, sample, launch });
+            endAt = Date.now();
             console.log(`=== ${name}: PASS`);
             return true;
         } catch (error) {
+            endAt = Date.now();
             if (!booted && BROWSER_DIED.test(String(error)) && attempt === 0) {
                 log('  (the browser died before the scenario started; booting it once more)');
                 continue;
@@ -94,7 +108,13 @@ async function runScenario(entry) {
             return false;
         } finally {
             await closeContext(context, { log });
-            const recording = await saveVideo(video, name, log);
+            const closedAt = Date.now();
+            const actionAt = actionMark.at ?? runAt;
+            const recording = await saveVideo(video, name, {
+                log, inner, size: windowSize,
+                tail: actionAt ? (closedAt - actionAt) / 1000 : 0,
+                keep: actionAt ? ((endAt ?? closedAt) - actionAt) / 1000 : 0,
+            });
             if (recording) recordings.push(recording);
             await settle(config.settleBetweenMs);
         }
@@ -111,8 +131,8 @@ if (argv.includes('--help') || argv.includes('-h')) {
 Runs live scenarios against a dev server on E2E_PORT (default ${config.port}).
 No argument runs every scenario, one browser at a time.
 
-env: E2E_PORT E2E_HOST E2E_DSF E2E_WINDOW E2E_HEADLESS E2E_SAMPLE_MS
-     E2E_GAME_SPEED E2E_VIDEO E2E_OUT_DIR E2E_BOOT_TIMEOUT_MS
+env: E2E_PORT E2E_HOST E2E_DSF E2E_WINDOW E2E_WINDOW_POS E2E_HEADLESS E2E_SAMPLE_MS
+     E2E_GAME_SPEED E2E_ZOOM E2E_VIDEO E2E_FFMPEG E2E_OUT_DIR E2E_BOOT_TIMEOUT_MS
      E2E_CLOSE_TIMEOUT_MS E2E_SETTLE_BETWEEN_MS E2E_PROFILES_DIR
      E2E_GAMERES_DIR`);
     process.exit(0);

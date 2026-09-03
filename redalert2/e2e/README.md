@@ -55,13 +55,16 @@ first failed expectation and prints the numbers that decided it.
 | `E2E_HOST` | `localhost` | host the dev server answers on |
 | `E2E_DSF` | OS setting | `--force-device-scale-factor` |
 | `E2E_WINDOW` | `1366,768` | browser window size |
+| `E2E_WINDOW_POS` | `secondary` | where the window opens: the first non-primary screen (so a run does not cover what the operator is watching; the primary when there is only one, said in the log), `primary`, or an explicit `x,y`. On the secondary screen a window larger than its working area is shrunk to fit -- Chromium would let it hang past the edge -- and the run says so; the recording takes the shrunk size |
 | `E2E_HEADLESS` | off | run headless (falls back to SwiftShader — do not use for renderer questions) |
 | `E2E_SAMPLE_MS` | `1000` | the reporting period a scenario samples at |
 | `E2E_GAME_SPEED` | `6` | game speed every scenario runs at (the speed network games use; the skirmish lobby's own default is 5) |
+| `E2E_ZOOM` | `2` | camera zoom the game is framed at from its first frame (the engine's maximum is 2); see **Framing** |
 | `E2E_BOOT_TIMEOUT_MS` | `300000` | how long a cold boot may take before the scenario fails |
 | `E2E_CLOSE_TIMEOUT_MS` | `30000` | how long a browser gets to exit before it is killed over CDP |
 | `E2E_SETTLE_BETWEEN_MS` | `5000` | pause between scenarios so a closing browser does not collide with the next launch |
-| `E2E_VIDEO` | off | `1` records each scenario's browser to `e2e/out/<scenario>-<timestamp>.webm` |
+| `E2E_VIDEO` | off | `1` records each scenario to `e2e/out/<scenario>-<timestamp>.webm`, cut to the action and cropped to the canvas; `raw` keeps the uncut recording next to it as `-raw.webm` |
+| `E2E_FFMPEG` | `ffmpeg` | the ffmpeg that cuts and crops the recording (Playwright ships one under `ms-playwright/ffmpeg-*/` if PATH has none) |
 | `E2E_OUT_DIR` | `e2e/out` | where recordings land |
 | `E2E_PROFILES_DIR` | `e2e/.profiles` | where persistent browser profiles live |
 | `E2E_GAMERES_DIR` | `<repo>/gameres-export` | only used to print the dev-server command |
@@ -77,24 +80,71 @@ black here, so scenarios read the scene graph and the sim rather than pixels.
 `E2E_VIDEO=1` still gets you a watchable recording: Playwright's `recordVideo`
 goes through Chromium's screencast, which is a different path from
 `page.screenshot` and does capture the WebGL canvas (verified on this machine --
-the frames show the terrain, units and HUD). The screencast drops idle frames,
-so a two-minute scenario becomes about forty seconds of video; it is a record of
-what happened, not a wall-clock-paced one.
+the frames show the terrain, units and HUD). The recording is wall-clock paced
+(a 52.6 s run gives a 52.56 s file), which is what makes the cut exact: the
+runner notes when the scenario's action began -- the moment `frameOn` put the
+camera on the spawned units, else the start of `run` -- when the scenario
+returned, and when the browser closed; `ffmpeg` then keeps the action
+measured back from the file's end (`-sseof` and `-t`; the end is the close,
+whereas the start trails the launch by an unmeasured amount, and the seconds
+the close takes are left out) and crops it to the page's inner size,
+because Playwright records the window's size and the ~90 px Chromium's own
+chrome takes come out as a grey band under the canvas. The raw recording is deleted unless
+`E2E_VIDEO=raw`; when the cut fails (no ffmpeg, an ffmpeg error) the raw file
+is kept under the final name and the reason is printed, not hidden.
 
 ## Speed
 
 Every scenario runs at game speed 6 -- the speed network games use. The skirmish
 lobby's own default is 5, and `__ra2debug.skirmishLobby.gameOpts` is a clone
-(`PregameController.getSnapshot`), so the lobby cannot be told otherwise before
-`startGame()`. `toSkirmish` therefore sets `game.desiredSpeed` right after the
-game starts -- `SoloPlayTurnManager` copies that into `game.speed` at the top of
-every turn -- and reads the result back, which the runner prints per scenario:
+(`PregameController.getSnapshot`), so writing there reaches nothing. The one
+entry point is the lobby's GameSpeed slider, whose React `onChange` calls
+`PregameController.applyGameOption`: `setLobbySpeed` puts the value in through
+the input's prototype setter plus an `input` event (a plain `.value = 6` is
+invisible to React), waits for the snapshot to say 6, and only then does
+`toSkirmish` call `startGame()`. The game runs at 60 ticks/s from tick 0, the
+lobby a recording shows says 6, and the runner reads the tick multiplier back
+and fails the boot if it is not the one `GameSpeed.computeGameSpeed` gives:
 
 ```
-  skirmish running at speed 6 (lobby 5, x4 = 60 ticks/s)
+  skirmish running at speed 6 (lobby 6, x4 = 60 ticks/s)
 ```
 
-A run at the wrong speed is visible in that line and in the run header.
+## Framing
+
+A scenario is watched -- live, or in its recording -- so the view is set up
+for watching, and set up before there is anything to watch, never changed
+mid-match:
+
+- the moment the game screen exists, `toSkirmish` zooms the camera to
+  `E2E_ZOOM` and centres it on the start location again (`frameGame`). At
+  zoom 1 on a 1366-wide window the lit area around the start is a small
+  patch on a black map with units a few pixels tall; at zoom 2 it fills the
+  view, so the shroud stays as the game has it. The second centring is not
+  redundant: the game's own centring is clamped to the zoom-1 pan limits,
+  which near a map corner leaves the MCV well off-centre, and a zoom change
+  re-clamps the current pan instead of re-centring -- the runner's `camera:`
+  line says where the camera landed and whether the map edge clamped it;
+- a scenario whose spawn is worth watching -- units appearing next to the
+  MCV, which is where the spawn helpers anchor -- calls `markAction(page)`
+  right before spawning: it marks the start of the action for the
+  recording's cut and holds 1.5 s of still scene, so the footage opens on
+  the framed map and shows the units appear and move. The view never changes
+  after that; the drone scenarios spawn the drone six tiles from its victim
+  (`gap`) so its run is watchable rather than a flash;
+- a scenario whose subject is far from the MCV (an enemy building) calls
+  `frameOn(page, tile)` once it exists: it centres the camera on that tile
+  and marks the action after the pan has settled, so the footage opens
+  framed and the camera jump stays out of it. Near a map edge the pan clamps
+  and the tile sits off-centre -- `frameOn` returns `wanted` and `pan` so a
+  scenario can say so.
+
+The sim does not care about the camera, and the scene graph holds every
+renderable whether the camera looks at it or not -- so scenarios frame
+unconditionally, and a recorded run is the same run as an unrecorded one.
+A scenario that measures the camera zoom
+itself (`wheel-zoom-cursor-hit`, `page-zoom-hud-scale`) exports
+`frame = false` and gets the game at its own zoom 1.
 
 ## Adding a scenario
 
@@ -104,6 +154,7 @@ Create `scenarios/<name>.mjs` exporting:
 export const description = 'one line, shown by --list';
 export const boot = 'skirmish';        // optional, see below
 export const shell = false;            // optional: boot on the plain URL
+export const frame = false;            // optional: leave the camera at zoom 1, see Framing
 export const consoleFilter = /drain/;  // optional: page console lines to echo
 
 export async function run({ page, context, config, expect, table, section, log, sample, launch }) {
@@ -132,11 +183,14 @@ scenario that asks anything about the window sets `shell = false` and gets a
 second load of the plain URL on the already-seeded profile.
 
 - `lib/browser.mjs` — launch (with per-launch `window` / `dsf`), `toMenu`,
-  `toSkirmish`, synthetic `click`.
+  `toSkirmish` (with `setLobbySpeed` and `frameGame`, which zooms and centres
+  on the MCV), synthetic `click`,
+  `saveVideo` (the cut and the crop).
 - `lib/game.mjs` — wrappers over `__ra2debug.helpers` and `actionsApi`, spawn
   helpers (`spawnOnTile` for either house, `spawnAdjacentPair`, `spawnCast` +
-  `castAttack` / `castStop` for a named cast kept in the page), the
-  `sample(page, probe, { every, times, until, arg })` loop, and the engine enums
+  `castAttack` / `castStop` for a named cast kept in the page), `markAction`
+  / `frameOn` for the recording's cut and the camera, the `sample(page,
+  probe, { every, times, until, arg })` loop, and the engine enums
   re-exported from `src/` so a renumbering cannot desync a scenario.
 - `lib/layout.mjs` — what the page rather than the sim answers: `layoutState`,
   `setUiScale`, `ctrlWheel`, `parkCamera`, and the two capabilities Chromium
@@ -161,3 +215,12 @@ Rules of thumb:
   misses about a third of them at random.
 - Clean up after yourself inside the game: despawn what would keep acting (a
   Floating Disc left on the map re-acquires its target).
+- Mark the action (`markAction` before a spawn worth watching, `frameOn`
+  after one that is not) before the first order: the recording is cut from
+  that mark, and a run someone watches live should not need the minimap to
+  find the units.
+- Select what the scenario measures (`selectUnits` / `castSelect`): a
+  number the table asserts -- hit points above all -- has to be visible to
+  whoever watches, and the health bar is how the game shows it. Size the
+  cause so the change is visible too: three Gattling Tanks on a lifted tank,
+  not one.

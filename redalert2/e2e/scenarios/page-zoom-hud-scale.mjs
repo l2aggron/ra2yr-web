@@ -10,6 +10,9 @@
 import { setUiScale, ctrlWheel, layoutState } from '../lib/layout.mjs';
 import { expectClose, expectEqual } from '../lib/report.mjs';
 
+// This scenario measures the camera zoom itself, so the harness leaves the
+// game at its own zoom 1 instead of framing it for watching.
+export const frame = false;
 export const description =
     'Ctrl+wheel steps the in-app UI scale: the pixel ratio follows it exactly, the root never overflows, '
     + 'and the camera re-snaps onto the device lattice';

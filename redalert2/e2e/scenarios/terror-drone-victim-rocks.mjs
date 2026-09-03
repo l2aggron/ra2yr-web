@@ -9,7 +9,7 @@
 // The port's defect this pins: the sim rock existed but the renderable's
 // amplitude had been zeroed by a collapsed identifier, so the hull never left
 // level -- which is why the drawn tilt is asserted here and not only the sim's.
-import { OrderType, ObjectType, sample, spawnAdjacentPair, orFail, orderUnits } from '../lib/game.mjs';
+import { OrderType, ObjectType, sample, spawnAdjacentPair, orFail, orderUnits, selectUnits, markAction } from '../lib/game.mjs';
 
 export const description =
     'Terror Drone infesting a Rhino: the sim starts a rock on every damage tick and the drawn hull '
@@ -23,6 +23,7 @@ const VICTIM = 'HTNK';
 // most of the time and reports a peak of zero.
 const POLL_MS = Number(process.env.E2E_POLL_MS ?? 60);
 const POLLS = Number(process.env.E2E_POLLS ?? 200);
+const DRONE_GAP = 6;
 // Retail, for [HTNK] Weight=3.5 rocked by a parasite tick.
 const EXPECTED_PEAK = 0.1506;
 const PEAK_TOLERANCE = 0.02;
@@ -57,12 +58,17 @@ const probe = (tankId) => {
 };
 
 export async function run({ page, expect, table, section, log }) {
+    // Six tiles apart, so the drone's run to the tank is watchable; the spawn
+    // itself is in the footage too.
+    await markAction(page);
     const setup = orFail(
-        await spawnAdjacentPair(page, { own: 'DRON', enemy: VICTIM, objectType: ObjectType.Vehicle }),
+        await spawnAdjacentPair(page, { gap: DRONE_GAP, own: 'DRON', enemy: VICTIM, objectType: ObjectType.Vehicle }),
         'setup');
     log(`  enemy ${setup.house}: ${VICTIM}#${setup.enemyId} at ${setup.enemyTile.rx},${setup.enemyTile.ry}`
         + ` (${setup.enemyHp} hp, weight ${setup.enemyWeight}); own DRON#${setup.ownId} at`
         + ` ${setup.ownTile.rx},${setup.ownTile.ry}`);
+    // Selected, so its health bar shows the damage ticks.
+    await selectUnits(page, [setup.enemyId]);
 
     await orderUnits(page, [setup.ownId], OrderType.Attack, setup.enemyId);
 

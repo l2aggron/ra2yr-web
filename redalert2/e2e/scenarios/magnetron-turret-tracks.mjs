@@ -12,7 +12,7 @@
 // `projectileRules.isAntiAir` for anything in the Air zone with no exception, so
 // [InvisibleHigh] (no AA=) made the Magnetron lose its own victim on the tick
 // after the lift; AttackTask.onEnd then snapped the turret back to the hull.
-import { ObjectType, spawnCast, castAttack, castStop } from '../lib/game.mjs';
+import { ObjectType, spawnCast, castAttack, castStop, castSelect, markAction } from '../lib/game.mjs';
 import { magnetronState, arc } from '../lib/magnetron.mjs';
 
 export const description =
@@ -23,11 +23,13 @@ const POLL_MS = 250;
 const REST_ARC = 5;   // degrees from the hull facing that count as "parked"
 
 export async function run({ page, expect, table, section, log }) {
+    await markAction(page);
     const cast = await spawnCast(page, {
         lifter: ['TELE', ObjectType.Vehicle, 0, 6],
         victim: ['HTNK', ObjectType.Vehicle, 9, 6],
     });
     log(`  cast ${JSON.stringify(cast)}`);
+    await castSelect(page, 'victim');
 
     await castAttack(page, 'lifter', 'victim');
 

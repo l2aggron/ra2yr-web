@@ -11,7 +11,7 @@
 // tileOccupation, and Warhead.detonate collects its victims from the raw
 // per-cell set (map.getObjectsOnTile), so a lifted tank was in no cell and
 // therefore unreachable by every warhead in the game.
-import { ObjectType, spawnCast, castAttack } from '../lib/game.mjs';
+import { ObjectType, spawnCast, castAttack, castSelect, markAction } from '../lib/game.mjs';
 import { magnetronState } from '../lib/magnetron.mjs';
 
 export const description =
@@ -21,13 +21,21 @@ const POLL_MS = 250;
 const SHOT_POLLS = 30;
 
 export async function run({ page, expect, table, section, log }) {
+    await markAction(page);
     const cast = await spawnCast(page, {
         lifter: ['TELE', ObjectType.Vehicle, 0, 6],
         victim: ['HTNK', ObjectType.Vehicle, 9, 6],
-        // The Gattling Tank's AGGattling projectile carries AA=yes.
-        gattling: ['YTNK', ObjectType.Vehicle, 7, 8],
+        // The Gattling Tank's AGGattling projectile carries AA=yes. Three of
+        // them, so the damage is visible on the bar rather than a few points.
+        gattling: [
+            ['YTNK', ObjectType.Vehicle, 7, 8],
+            ['YTNK', ObjectType.Vehicle, 8, 8],
+            ['YTNK', ObjectType.Vehicle, 9, 8],
+        ],
     });
     log(`  cast ${JSON.stringify(cast)}`);
+    // Selected, so its health bar shows the hits land.
+    await castSelect(page, 'victim');
 
     await castAttack(page, 'lifter', 'victim');
 

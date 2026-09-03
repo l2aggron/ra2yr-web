@@ -6,9 +6,60 @@
 // out black here, so scenarios read the scene graph and the sim, not pixels.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright';
 import { config, pageUrl } from './config.mjs';
-import { GameSpeed } from './game.mjs';
+import { GameSpeed, panTo } from './game.mjs';
+
+/**
+ * The first non-primary screen's working area, as `{ x, y, width, height }`
+ * in logical pixels, or null when there is none (or this is not Windows).
+ * Asked of the OS once per process: the answer costs a PowerShell start.
+ */
+let secondaryScreen;
+function findSecondaryScreen(log) {
+    if (secondaryScreen !== undefined) return secondaryScreen;
+    secondaryScreen = null;
+    if (process.platform !== 'win32') {
+        log('  (E2E_WINDOW_POS=secondary is only resolved on Windows; using the primary screen)');
+        return secondaryScreen;
+    }
+    const script = 'Add-Type -AssemblyName System.Windows.Forms; '
+        + '[System.Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | ForEach-Object { '
+        + '"$($_.WorkingArea.X),$($_.WorkingArea.Y),$($_.WorkingArea.Width),$($_.WorkingArea.Height)" }';
+    const result = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' });
+    const line = (result.stdout ?? '').trim().split(/\r?\n/)[0];
+    const match = /^(-?\d+),(-?\d+),(\d+),(\d+)$/.exec(line ?? '');
+    if (result.error || result.status !== 0 || !match) {
+        const why = result.error?.message
+            || (result.stderr ?? '').trim().slice(0, 120)
+            || 'no non-primary screen';
+        log(`  (could not place the window on a secondary screen: ${why}; using the primary)`);
+        return secondaryScreen;
+    }
+    secondaryScreen = { x: +match[1], y: +match[2], width: +match[3], height: +match[4] };
+    return secondaryScreen;
+}
+
+/**
+ * Where the window goes and how big it is: `position` for `--window-position`
+ * and the `window` size that fits there. On the secondary screen a window
+ * larger than the working area is shrunk to it (Chromium would otherwise let
+ * it hang past the screen's edge), and the run says so.
+ */
+function placeWindow(windowPos, window, log) {
+    if (/^-?\d+,-?\d+$/.test(windowPos)) return { position: windowPos, window };
+    if (windowPos === 'primary') return { position: '0,0', window };
+    if (windowPos !== 'secondary') throw new Error(`E2E_WINDOW_POS must be secondary, primary or x,y; got ${windowPos}`);
+    const screen = findSecondaryScreen(log);
+    if (!screen) return { position: '0,0', window };
+    const [width, height] = window.split(',').map(Number);
+    const fitted = `${Math.min(width, screen.width)},${Math.min(height, screen.height)}`;
+    if (fitted !== window) {
+        log(`  (window ${window} shrunk to ${fitted}, the secondary screen's working area)`);
+    }
+    return { position: `${screen.x},${screen.y}`, window: fitted };
+}
 
 /**
  * Launch a persistent-profile Chromium. The profile keeps the OPFS copy of
@@ -24,13 +75,14 @@ export async function launch({
 } = {}) {
     const profileDir = path.join(config.profilesDir, profile);
     fs.mkdirSync(profileDir, { recursive: true });
+    const placed = placeWindow(config.windowPos, window, console.log);
     const args = [
-        `--window-size=${window}`,
-        '--window-position=0,0',
+        `--window-size=${placed.window}`,
+        `--window-position=${placed.position}`,
         '--use-angle=d3d11',
     ];
     if (dsf) args.push(`--force-device-scale-factor=${dsf}`);
-    const [videoWidth, videoHeight] = window.split(',').map(Number);
+    const [videoWidth, videoHeight] = placed.window.split(',').map(Number);
     const recordVideo = config.video && record
         ? { dir: path.join(config.outDir, profile), size: { width: videoWidth, height: videoHeight } }
         : undefined;
@@ -68,17 +120,79 @@ export async function launch({
             });
         }
         page.on('pageerror', (error) => console.log('  [pageerror]', String(error).slice(0, 300)));
-        return { context, page, video: page.video() ?? null };
+        return { context, page, video: page.video() ?? null, windowSize: placed.window };
     }
     throw lastError;
 }
 
 /**
- * Move the recording Playwright wrote for this context to
+ * The crop that keeps the canvas and drops the band the window chrome leaves.
+ *
+ * Playwright records the page's viewport (`window.inner*`, the window minus
+ * Chromium's own chrome) scaled to fit the requested size and padded below --
+ * so a 1366x768 recording of a 1366,768 window holds a 1352x674 frame scaled
+ * by 1.0104 over a grey band. libvpx wants even dimensions.
+ */
+function canvasCrop(inner, size) {
+    const [innerW, innerH] = inner;
+    const [width, height] = size.split(',').map(Number);
+    const scale = Math.min(width / innerW, height / innerH);
+    const even = (value) => Math.floor(value / 2) * 2;
+    return `crop=${even(innerW * scale)}:${even(innerH * scale)}:0:0`;
+}
+
+// Margin before the action mark, so the footage opens on the framed, still
+// scene rather than on the first movement. `frameOn` settles for longer than
+// this after its pan, so the camera jump stays out of the cut.
+const CUT_LEAD_S = 0.8;
+
+/**
+ * Of `raw`, keep `keep` seconds starting `tail` seconds before its end,
+ * cropped, as `target`.
+ *
+ * The cut is measured back from the END of the file: the recording ends when
+ * the context closes, a moment the runner has a clock for, whereas its start
+ * trails the launch by an unmeasured amount (the context comes up first, the
+ * screencast attaches later -- a cut counted from the launch missed the first
+ * second of the action). The recording is wall-clock paced (a 52.6 s run
+ * gives a 52.56 s file), so seconds before the close are seconds before the
+ * end. `keep` stops the footage where the scenario returned, so the seconds
+ * the browser takes to close are not in it. Re-encodes, because a stream
+ * copy can only cut on a keyframe.
+ */
+function cutRecording(raw, target, { tail, keep, crop, log }) {
+    const args = ['-v', 'error', '-y', '-sseof', `-${(tail + CUT_LEAD_S).toFixed(1)}`, '-i', raw,
+        '-t', (keep + CUT_LEAD_S).toFixed(1),
+        ...(crop ? ['-vf', crop] : []), '-c:v', 'libvpx', '-crf', '10', '-b:v', '2M', target];
+    const result = spawnSync(config.ffmpeg, args, { encoding: 'utf8' });
+    if (result.error) {
+        log(`  (recording not cut: ${config.ffmpeg} did not run -- ${result.error.message}; `
+            + 'set E2E_FFMPEG or put ffmpeg on PATH)');
+        return false;
+    }
+    if (result.status !== 0) {
+        log(`  (recording not cut: ${config.ffmpeg} exited ${result.status}: `
+            + `${(result.stderr ?? '').trim().slice(0, 300)})`);
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Save the recording Playwright wrote for this context as
  * `out/<name>-<timestamp>.webm`. Called AFTER the context is closed -- the file
  * is only finalised then.
+ *
+ * With `tail` (seconds from the scenario's action mark to the close), `keep`
+ * (seconds from that mark to the scenario's return), `inner` (the page's
+ * inner size) and `size` (the recording's, i.e. the window's as launched) the
+ * saved file is the action only, cropped to the canvas; the raw recording is
+ * deleted unless E2E_VIDEO=raw, or kept uncut when the cut fails, which is
+ * reported rather than hidden.
  */
-export async function saveVideo(video, name, log = console.log) {
+export async function saveVideo(video, name, {
+    log = console.log, tail = 0, keep = tail, inner = null, size = config.window,
+} = {}) {
     if (!video) return null;
     let source;
     try {
@@ -93,13 +207,33 @@ export async function saveVideo(video, name, log = console.log) {
     }
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const target = path.join(config.outDir, `${name}-${stamp}.webm`);
+    const raw = path.join(config.outDir, `${name}-${stamp}-raw.webm`);
     fs.mkdirSync(config.outDir, { recursive: true });
-    fs.renameSync(source, target);
+    fs.renameSync(source, raw);
     const dir = path.dirname(source);
     // Playwright writes into a per-context directory; drop it once it is empty
     // so `out/` holds recordings and nothing else.
     if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-    log(`  video: ${target} (${(fs.statSync(target).size / 1e6).toFixed(1)} MB)`);
+
+    const mb = (file) => `${(fs.statSync(file).size / 1e6).toFixed(1)} MB`;
+    let cut = false;
+    if (tail > 0) {
+        cut = cutRecording(raw, target, { tail, keep, crop: inner ? canvasCrop(inner, size) : null, log });
+    } else {
+        log('  (recording not cut: the scenario never reached its action)');
+    }
+    if (!cut) {
+        fs.renameSync(raw, target);
+        log(`  video: ${target} (${mb(target)}, uncut)`);
+        return target;
+    }
+    const span = `${keep.toFixed(1)} s of the run, from ${tail.toFixed(1)} s before its end`;
+    if (config.videoRaw) {
+        log(`  video: ${target} (${mb(target)}, ${span}); raw kept: ${raw} (${mb(raw)})`);
+    } else {
+        fs.unlinkSync(raw);
+        log(`  video: ${target} (${mb(target)}, ${span})`);
+    }
     return target;
 }
 
@@ -194,21 +328,30 @@ export async function toMenu(page, { shell = true } = {}) {
 }
 
 /**
- * Put the running game on `speed` (the lobby's 0..6 scale).
+ * Put the skirmish lobby on `speed` (the 0..6 scale) before the game starts.
  *
- * The lobby cannot take it: `__ra2debug.skirmishLobby.gameOpts` is a clone
- * (`PregameController.getSnapshot`), so writing `gameSpeed` there reaches
- * nothing and `startGame()` uses the controller's own opts. The live knob is
- * `game.desiredSpeed`, which `SoloPlayTurnManager` copies into `game.speed` at
- * the top of every turn -- so this is set right after the game starts and holds
- * from the next turn on. `game.speed` is the TICK MULTIPLIER, not the 0..6
- * number, which is why the conversion goes through the engine's own
- * `GameSpeed.computeGameSpeed` rather than a mirrored table.
+ * `__ra2debug.skirmishLobby.gameOpts` is a clone (`PregameController.
+ * getSnapshot`), so writing there reaches nothing; the slider the host drags
+ * is the one entry point, and its React `onChange` is what calls
+ * `PregameController.applyGameOption`. React ignores a plain `.value = x`
+ * (its value tracker sees no change), so the value goes in through the
+ * prototype setter and an `input` event, the way a drag would deliver it. The
+ * game then starts at that speed from tick 0, and the lobby a recording shows
+ * says so.
  */
-export async function setGameSpeed(page, speed = config.gameSpeed) {
-    const multiplier = GameSpeed.computeGameSpeed(speed);
-    await page.evaluate((wanted) => { window.__ra2debug.game.desiredSpeed.value = wanted; }, multiplier);
-    return { speed, multiplier };
+export async function setLobbySpeed(page, speed = config.gameSpeed) {
+    const result = await page.evaluate((wanted) => {
+        const slider = document.querySelector('input[type=range][name=gameSpeed]');
+        if (!slider) return { error: 'no GameSpeed slider in the lobby form' };
+        if (slider.disabled) return { error: 'the GameSpeed slider is disabled (this side is not the host)' };
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, String(wanted));
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        return { value: Number(slider.value) };
+    }, speed);
+    if (result.error) throw new Error(result.error);
+    await page.waitForFunction(
+        (wanted) => window.__ra2debug?.skirmishLobby?.gameOpts?.gameSpeed === wanted, speed, { timeout: 5000 });
+    return speed;
 }
 
 /** What the running game is actually ticking at, read back rather than assumed. */
@@ -222,20 +365,76 @@ export const gameSpeedState = (page) => page.evaluate(() => {
     };
 });
 
-/** From the main menu into a started skirmish with __ra2debug fully wired. */
-export async function toSkirmish(page, { speed = config.gameSpeed } = {}) {
+/**
+ * Zoom the camera in and put it on the MCV, the moment the game screen
+ * exists -- before its first frame is worth watching, so whoever watches the
+ * run or its recording never sees the view change mid-match. At zoom 1 on a
+ * 1366-wide window the lit area around the start is a patch on a black map;
+ * at zoom 2 it fills the view, so the shroud stays as the game has it. The
+ * sim does not care about the camera.
+ *
+ * The pan is set again after the zoom on purpose. `WorldView.init` centres
+ * on the start location, but clamped to the pan limits of the zoom-1
+ * viewport, which near a map corner leaves the MCV far off-centre (measured:
+ * pan 749,1448 for a wanted 1350,1260); the zoom change recomputes the
+ * limits and re-clamps the CURRENT pan rather than re-centring, which at
+ * zoom 2 puts the MCV outside the view altogether. Centring again under the
+ * zoom-2 limits gets it as close to the middle as the map edge allows.
+ *
+ * The target is the first spawned vehicle the local player owns -- the MCV,
+ * and the tile the spawn helpers anchor on -- not the start waypoint: in one
+ * run of three the waypoint `startingLocations[localPlayer.startLocation]`
+ * was 65,20 while the MCV and the spawns were around 50,95.
+ */
+export async function frameGame(page, zoom = config.zoom) {
+    const start = await page.evaluate((wanted) => {
+        const debug = window.__ra2debug;
+        debug.worldScene.cameraZoom.setZoom(wanted);
+        const mcv = debug.localPlayer.getOwnedObjects()
+            .find((object) => object.isUnit?.() && object.isSpawned && object.isVehicle?.());
+        const location = debug.game.map.startingLocations[debug.localPlayer.startLocation];
+        return {
+            zoom: debug.worldScene.cameraZoom.getZoom(),
+            on: mcv ? mcv.name : 'start location',
+            tile: mcv ? { rx: mcv.tile.rx, ry: mcv.tile.ry } : { rx: location.x, ry: location.y },
+        };
+    }, zoom);
+    const { wanted, pan } = await panTo(page, start.tile);
+    return { zoom: start.zoom, on: start.on, start: start.tile, wanted, pan };
+}
+
+/**
+ * From the main menu into a started skirmish at `speed`, with __ra2debug
+ * fully wired and, unless `frame` is off, the camera zoomed for watching (see
+ * `frameGame`). `game.speed` is the TICK MULTIPLIER, not the 0..6 number, so
+ * the read-back is checked through the engine's own `GameSpeed.computeGameSpeed`
+ * rather than a mirrored table.
+ */
+export async function toSkirmish(page, { speed = config.gameSpeed, frame = true } = {}) {
     await click(page, 'Skirmish');
     await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
     await page.waitForTimeout(3000);
+    await setLobbySpeed(page, speed);
     await page.evaluate(() => window.__ra2debug.skirmishLobby.startGame());
     await page.waitForFunction(
         () => !!window.__ra2debug?.worldScene && !!window.__ra2debug?.game && !!window.__ra2debug?.helpers,
         null, { timeout: config.bootTimeoutMs });
-    await setGameSpeed(page, speed);
-    // The settle also covers the turn that copies desiredSpeed into speed, so
-    // the state read back below is the speed the scenario will actually see.
+    if (frame) {
+        const framed = await frameGame(page);
+        console.log(`  camera: zoom ${framed.zoom}, on ${framed.on} ${framed.start.rx},${framed.start.ry}`
+            + ` (pan ${framed.pan.x},${framed.pan.y}${framed.pan.x !== framed.wanted.x || framed.pan.y !== framed.wanted.y
+                ? `, clamped from ${framed.wanted.x},${framed.wanted.y} by the map edge` : ''})`);
+    }
+    // Let the map, the renderables and the first turns settle before a
+    // scenario touches anything.
     await page.waitForTimeout(8000);
-    return gameSpeedState(page);
+    const state = await gameSpeedState(page);
+    const multiplier = GameSpeed.computeGameSpeed(speed);
+    if (state.speed !== multiplier) {
+        throw new Error(`the game runs at multiplier ${state.speed}, not the x${multiplier} of speed ${speed}`
+            + ` (${JSON.stringify(state)})`);
+    }
+    return state;
 }
 
 const DEADLINE = Symbol('deadline');

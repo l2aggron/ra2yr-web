@@ -10,6 +10,9 @@
 import { lockPointer, setUiScale, parkCamera, layoutState } from '../lib/layout.mjs';
 import { expectClose } from '../lib/report.mjs';
 
+// This scenario measures the camera zoom itself, so the harness leaves the
+// game at its own zoom 1 instead of framing it for watching.
+export const frame = false;
 export const description =
     'With the pointer locked, mouse travel moves the cursor 1:1 on screen at every UI scale, '
     + 'and the same screen point keeps resolving to the same tile across wheel notches';

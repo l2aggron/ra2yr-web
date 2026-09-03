@@ -10,6 +10,7 @@ export { OrderType } from '../../src/game/order/OrderType.ts';
 export { ObjectType } from '../../src/engine/type/ObjectType.ts';
 export { AnimationType } from '../../src/engine/renderable/entity/building/AnimationType.ts';
 export { GameSpeed } from '../../src/game/GameSpeed.ts';
+import { IsoCoords } from '../../src/engine/IsoCoords.ts';
 
 /**
  * Evaluate `probe` in the page every `every` ms, `times` times, collecting the
@@ -152,19 +153,109 @@ export const spawnCast = (page, cast) => page.evaluate((spec) => {
 /** Force-fire cast member `who`'s primary weapon at cast member `target`. */
 export const castAttack = (page, who, target) => page.evaluate(([source, destination]) => {
     const cast = window.__e2eCast;
-    const attacker = cast[source];
+    const attackers = Array.isArray(cast[source]) ? cast[source] : [cast[source]];
     const victim = cast[destination];
-    attacker.unitOrderTrait.cancelAllTasks();
-    attacker.unitOrderTrait.addTask(attacker.attackTrait.createAttackTask(
-        cast.game, victim, victim.tile, attacker.primaryWeapon, { force: true }));
-    return attacker.primaryWeapon?.rules?.name ?? null;
+    for (const attacker of attackers) {
+        attacker.unitOrderTrait.cancelAllTasks();
+        attacker.unitOrderTrait.addTask(attacker.attackTrait.createAttackTask(
+            cast.game, victim, victim.tile, attacker.primaryWeapon, { force: true }));
+    }
+    return attackers[0].primaryWeapon?.rules?.name ?? null;
 }, [who, target]);
+
+/**
+ * Select units by id, as a click would, so their health bars are drawn:
+ * whatever a scenario measures on a unit (hit points, most often) is then
+ * visible to whoever watches the run or its recording. Enemy units can be
+ * selected too -- the game draws their bar the same way.
+ */
+export const selectUnits = (page, ids) => page.evaluate((wanted) => {
+    const debug = window.__ra2debug;
+    const selection = debug.unitSelection;
+    selection.deselectAll();
+    const world = debug.game.getWorld();
+    for (const id of wanted) {
+        if (world.hasObjectId(id)) selection.addToSelection(debug.game.getObjectById(id));
+    }
+    return selection.getSelectedUnits().map((unit) => unit.id);
+}, ids);
+
+/** `selectUnits` for a cast member (or an array member) by key. */
+export const castSelect = (page, who) => page.evaluate((key) => {
+    const cast = window.__e2eCast;
+    const members = Array.isArray(cast[key]) ? cast[key] : [cast[key]];
+    const selection = window.__ra2debug.unitSelection;
+    selection.deselectAll();
+    for (const unit of members) selection.addToSelection(unit);
+    return selection.getSelectedUnits().map((unit) => unit.id);
+}, who);
 
 /** What the Stop order (the S key) does to a cast member's task list. */
 export const castStop = (page, who) => page.evaluate((key) => {
     window.__e2eCast[key].unitOrderTrait.cancelAllTasks();
     return true;
 }, who);
+
+/**
+ * When the scenario's action began, for the recording's cut: `frameOn` sets
+ * it once the camera is on the spawned units, so the footage opens framed
+ * rather than on the camera jump. The runner resets it per scenario.
+ */
+export const actionMark = { at: null };
+
+/**
+ * Centre the camera on `tile` (`{ rx, ry }`, fractional for a point between
+ * units). Returns the pan asked for and the one that took.
+ *
+ * The pan is `MapPanningHelper.computeCameraPanFromTile` recomputed with the
+ * engine's own `IsoCoords` on this side of the bridge: the helper is not on
+ * `__ra2debug`, and the world origin it subtracts cancels in the difference,
+ * so the origin is initialised at zero. `setPan` clamps to the pan limits;
+ * near a map edge the tile ends up off-centre, which `pan` vs `wanted` shows.
+ */
+export async function panTo(page, tile) {
+    const z = await page.evaluate(([rx, ry]) =>
+        window.__ra2debug.game.map.tiles.getByMapCoords(Math.floor(rx), Math.floor(ry))?.z ?? 0,
+    [tile.rx, tile.ry]);
+    IsoCoords.init({ x: 0, y: 0 });
+    const screen = IsoCoords.tile3dToScreen(tile.rx + 0.5, tile.ry + 0.5, z);
+    const origin = IsoCoords.worldToScreen(0, 0);
+    const wanted = { x: Math.floor(screen.x - origin.x), y: Math.floor(screen.y - origin.y) };
+    const pan = await page.evaluate((next) => {
+        const cameraPan = window.__ra2debug.worldScene.cameraPan;
+        cameraPan.setPan(next);
+        return cameraPan.getPan();
+    }, wanted);
+    return { wanted, pan };
+}
+
+/**
+ * Mark the start of the action and hold `lead` ms of still scene before it,
+ * so the recording opens on the framed map and the spawn that follows is in
+ * it. For a scenario whose spawn is worth watching -- units appearing next to
+ * the MCV the camera already sits on (`frameGame`) -- this goes right before
+ * the spawn; no pan follows, so the footage holds one view throughout.
+ */
+export async function markAction(page, { lead = 1500 } = {}) {
+    actionMark.at = Date.now();
+    await page.waitForTimeout(lead);
+}
+
+/**
+ * Centre the camera on `tile` and mark the start of the action: for a
+ * scenario whose subject is far from the MCV (an enemy building) and whose
+ * spawn is not the point. The pan happens after the spawn, because only then
+ * is there a tile to centre on, and settles for longer than the recording's
+ * lead before the mark, so the camera jump stays out of the footage. The
+ * sim does not care about the camera, so scenarios call this unconditionally
+ * rather than only when recording, and a recorded run is the same run.
+ */
+export async function frameOn(page, tile) {
+    const framed = await panTo(page, tile);
+    await page.waitForTimeout(1000);
+    actionMark.at = Date.now();
+    return framed;
+}
 
 /** Throw with the page-side reason when a setup step reported one. */
 export const orFail = (result, what) => {
@@ -181,8 +272,8 @@ export { PowerLevel } from '../../src/game/player/trait/PowerTrait.ts';
  * Terror Drone scenario needs, where the drone must be able to reach its
  * victim immediately and neither may be dropped onto occupied ground.
  */
-export const spawnAdjacentPair = (page, { own, enemy, objectType, minRing = 2, maxRing = 8 }) =>
-    page.evaluate(([ownName, enemyName, type, from, to]) => {
+export const spawnAdjacentPair = (page, { own, enemy, objectType, minRing = 2, maxRing = 8, gap = 1 }) =>
+    page.evaluate(([ownName, enemyName, type, from, to, apart]) => {
         const debug = window.__ra2debug;
         const game = debug.game;
         const localPlayer = debug.localPlayer;
@@ -211,8 +302,8 @@ export const spawnAdjacentPair = (page, { own, enemy, objectType, minRing = 2, m
         const enemyTile = candidates.find((tile) => passable(tile, enemyRules));
         if (!enemyTile) return { error: `no passable tile for ${enemyName}` };
         const ownTile = candidates.find((tile) => tile !== enemyTile && passable(tile, ownRules)
-            && Math.max(Math.abs(tile.rx - enemyTile.rx), Math.abs(tile.ry - enemyTile.ry)) === 1);
-        if (!ownTile) return { error: `no passable tile adjacent to ${enemyName} for ${ownName}` };
+            && Math.max(Math.abs(tile.rx - enemyTile.rx), Math.abs(tile.ry - enemyTile.ry)) === apart);
+        if (!ownTile) return { error: `no passable tile ${apart} away from ${enemyName} for ${ownName}` };
 
         const enemyUnit = game.createUnitForPlayer(enemyRules, hostile);
         game.spawnObject(enemyUnit, enemyTile);
@@ -225,4 +316,4 @@ export const spawnAdjacentPair = (page, { own, enemy, objectType, minRing = 2, m
             enemyTile: { rx: enemyTile.rx, ry: enemyTile.ry },
             ownTile: { rx: ownTile.rx, ry: ownTile.ry },
         };
-    }, [own, enemy, objectType, minRing, maxRing]);
+    }, [own, enemy, objectType, minRing, maxRing, gap]);

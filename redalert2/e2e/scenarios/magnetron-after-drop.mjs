@@ -10,7 +10,7 @@
 // TechnoTypeClass+0xD99) keeps the idle Magnetron from picking the same tank
 // back up. Without that the standing order survives the drop, the victim is
 // inside [MagneticBeam] MinimumRange=3, and the pair walks across the map.
-import { ObjectType, spawnCast, castAttack } from '../lib/game.mjs';
+import { ObjectType, spawnCast, castAttack, castSelect, markAction } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 import { magnetronState } from '../lib/magnetron.mjs';
 
@@ -24,19 +24,20 @@ const POLL_MS = 250;
 const WATCH_SAMPLES = 120;
 
 export async function run({ page, config, expect, table, section, log }) {
-    // The harness put the game on E2E_GAME_SPEED before this ran; the tick rate
-    // measured after the drop is what proves the setting actually took, because
-    // the turn manager only copies desiredSpeed onto game.speed at its next turn.
+    // The harness set the lobby to E2E_GAME_SPEED before the game started; the
+    // tick rate measured after the drop is what proves the setting took.
     const speed = await gameSpeedState(page);
     section('the speed the harness set');
     expect(speed.speed === 4 && config.gameSpeed === 6,
         'the game runs at speed 6 (60 ticks/s -> multiplier 4)', speed);
 
+    await markAction(page);
     const cast = await spawnCast(page, {
         lifter: ['TELE', ObjectType.Vehicle, 0, 6],
         victim: ['HTNK', ObjectType.Vehicle, 9, 6],
     });
     log(`  cast ${JSON.stringify(cast)}`);
+    await castSelect(page, 'victim');
     const weapon = await castAttack(page, 'lifter', 'victim');
     expect(weapon === 'MagneticBeam', 'the Magnetron opens with its magnetic beam', { weapon });
 

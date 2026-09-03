@@ -14,7 +14,7 @@
 // must therefore leave the plant turning.
 import {
     AnimationType, AnimationState, ObjectType, PowerLevel,
-    sample, spawnForEnemy, spawnOnTile, orFail, despawnOwned,
+    sample, spawnForEnemy, spawnOnTile, orFail, despawnOwned, frameOn,
 } from '../lib/game.mjs';
 
 export const description =
@@ -148,6 +148,7 @@ async function runPlant(plantName, { page, expect, table, section, log }) {
     section(`${plantName}`);
     const plant = orFail(await spawnForEnemy(page, plantName, ObjectType.Building), `spawn ${plantName}`);
     log(`  enemy ${plant.enemy}: ${plant.name}#${plant.id} at ${plant.tile.rx},${plant.tile.ry}`);
+    await frameOn(page, plant.tile);
     await page.waitForTimeout(SETTLE_MS);
 
     const before = await phase(page, plant.id, plant.enemy);
@@ -239,6 +240,7 @@ async function runBrownoutVsDrain({ page, expect, table, section, log }) {
     const doomed = orFail(await spawnForEnemy(page, 'GAPOWR', ObjectType.Building, { maxRing: 20 }), 'spawn the first GAPOWR');
     const survivor = orFail(await spawnForEnemy(page, 'GAPOWR', ObjectType.Building, { maxRing: 20 }), 'spawn the second GAPOWR');
     log(`  enemy ${survivor.enemy}: GAPOWR#${doomed.id} (to be destroyed) and GAPOWR#${survivor.id} (watched)`);
+    await frameOn(page, survivor.tile);
     await page.waitForTimeout(SETTLE_MS);
 
     const plantOutput = await page.evaluate(([id, name]) => {

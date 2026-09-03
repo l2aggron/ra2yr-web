@@ -17,6 +17,11 @@ export const config = {
     // --force-device-scale-factor; unset means "whatever the OS says"
     dsf: process.env.E2E_DSF ? Number(process.env.E2E_DSF) : null,
     window: process.env.E2E_WINDOW ?? '1366,768',
+    // Where the window goes: `secondary` (default) puts it on the first
+    // non-primary screen so the run does not sit on top of whatever the
+    // operator is doing (falls back to the primary, and says so, when there
+    // is only one); `primary`; or an explicit `x,y`.
+    windowPos: process.env.E2E_WINDOW_POS ?? 'secondary',
     headless: bool(process.env.E2E_HEADLESS),
     // Persistent profiles keep the OPFS seed of gameres-export between runs
     // (?shell=1 reseeds from scratch otherwise, ~1 min per run).
@@ -40,10 +45,20 @@ export const config = {
     // skirmish lobby's own default is not. GameSpeed.computeGameSpeed turns it
     // into the tick multiplier the sim actually carries.
     gameSpeed: num(process.env.E2E_GAME_SPEED, 6),
+    // Camera zoom the game is framed at from its first frame (CameraZoom.MAX_ZOOM
+    // is 2); a scenario that measures the zoom itself exports `frame = false`.
+    zoom: num(process.env.E2E_ZOOM, 2),
     // Sampling period the scenarios use unless they override it.
     sampleMs: num(process.env.E2E_SAMPLE_MS, 1000),
     // Record each scenario's browser to a .webm (Playwright's recordVideo).
-    video: bool(process.env.E2E_VIDEO),
+    // `1` keeps the cut: from the scenario's action marker, cropped to the
+    // canvas; `raw` keeps the uncut recording as well, for when the cut is
+    // in doubt.
+    video: bool(process.env.E2E_VIDEO) || /^raw$/i.test(process.env.E2E_VIDEO ?? ''),
+    videoRaw: /^raw$/i.test(process.env.E2E_VIDEO ?? ''),
+    // The ffmpeg that cuts and crops the recording; Playwright ships one too
+    // (ms-playwright/ffmpeg-*/ffmpeg-win64.exe) if PATH has none.
+    ffmpeg: process.env.E2E_FFMPEG ?? 'ffmpeg',
     outDir: process.env.E2E_OUT_DIR ?? path.join(e2eDir, 'out'),
     // Only used to print the dev-server command when the port does not answer.
     gameresDir: process.env.E2E_GAMERES_DIR ?? path.join(repoRoot, 'gameres-export'),

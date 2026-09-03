@@ -10,7 +10,7 @@
 // the Magnetron's coordinate with MapClass::NearByLocation 0x56DC20 over
 // SpeedType::Hover / MovementZone::Fly -- and that refuses the Magnetron's own,
 // occupied, cell (CellClass::IsClearToMove 0x4834A0, ignoreVehicles = false).
-import { ObjectType, spawnCast, castAttack, castStop } from '../lib/game.mjs';
+import { ObjectType, spawnCast, castAttack, castStop, castSelect, markAction } from '../lib/game.mjs';
 import { magnetronState } from '../lib/magnetron.mjs';
 
 export const description =
@@ -21,11 +21,13 @@ const HOLD_SAMPLES = 20;
 const POLL_MS = 250;
 
 export async function run({ page, expect, table, section, log }) {
+    await markAction(page);
     const cast = await spawnCast(page, {
         lifter: ['TELE', ObjectType.Vehicle, 0, 6],
         victim: ['HTNK', ObjectType.Vehicle, 9, 6],
     });
     log(`  cast ${JSON.stringify(cast)}`);
+    await castSelect(page, 'victim');
 
     const weapon = await castAttack(page, 'lifter', 'victim');
     expect(weapon === 'MagneticBeam', 'the Magnetron opens with its magnetic beam', { weapon });
