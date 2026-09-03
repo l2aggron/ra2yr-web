@@ -19,7 +19,13 @@ export enum AnimationType {
     SPECIAL_SHOOT = 17,
     FACTORY_UNDER_DOOR = 18,
     FACTORY_UNDER_ROOF_DOOR = 19,
-    SPECIAL_GRINDING = 20
+    SPECIAL_GRINDING = 20,
+    /**
+     * Retail's `LowPower` art family (BuildingTypeClass anim slot 0x13), played
+     * in place of the `PoweredSpecial` slots while a `PoweredSpecial=yes`
+     * building is power-offline. Only [NANRCT] declares one (`LowPower=NANRCT_P`).
+     */
+    LOW_POWER = 21
 }
 /**
  * Whether an anim type stands in for the building's own sprite, so the sprite

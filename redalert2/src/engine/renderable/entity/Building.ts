@@ -153,6 +153,7 @@ export class Building {
     animations: Map<any, any>;
     animSounds: Map<any, any>;
     powered: boolean;
+    specialPowerOnline: boolean;
     repairStopRequested: boolean;
     repairStartRequested: boolean;
     highlightAnimRunner: any;
@@ -235,6 +236,10 @@ export class Building {
         this.animations = new Map();
         this.animSounds = new Map();
         this.powered = true;
+        // Retail's PoweredSpecial power-online state (BuildingClass::IsPoweredActive
+        // @0x4555D0): true unless the owner is blacked out or one of the owner's
+        // power producers is being drained. Only PoweredSpecial=yes buildings read it.
+        this.specialPowerOnline = true;
         this.repairStopRequested = false;
         this.repairStartRequested = false;
         this.highlightAnimRunner = new k.HighlightAnimRunner(this.gameSpeed);
@@ -684,6 +689,36 @@ export class Building {
                                     : this.gameObject.rules.notWorkingSound) &&
                                     !n &&
                                     (this.poweredSound = this.worldSound?.playEffect(u, this.gameObject, this.gameObject.owner, 0.25))));
+            this.updateSpecialPowerAnims();
+        }
+    }
+    /**
+     * Retail BuildingClass::UpdatePowerAnims @0x4549B0 branches on
+     * IsPoweredActive @0x4555D0, whose PoweredSpecial arm is
+     * `!(Owner->PowerBlackoutTimer.HasTimeLeft() || Owner->IsBeingDrained)`.
+     *
+     * `PowerTrait.isDrained()` is this engine's `HouseClass::IsBeingDrained`
+     * (@0x508C30 sets it for a house with a drained building whose power output
+     * is positive), and it is house-wide: draining ONE plant takes the working
+     * animation off every `PoweredSpecial=yes` building the house owns, which is
+     * what retail draws. A power plant is untouched by the ordinary brownout,
+     * because its `Drain` is 0 and retail's low-power arm is gated on
+     * `Powered && Drain > 0`.
+     */
+    updateSpecialPowerAnims() {
+        if (!this.objectRules.poweredSpecial) {
+            return;
+        }
+        const powerTrait = this.gameObject.owner.powerTrait;
+        const online = !powerTrait ||
+            (!powerTrait.isDrained() && !powerTrait.getBlackoutDuration());
+        if (online !== this.specialPowerOnline) {
+            this.specialPowerOnline = online;
+            // Same guard as setPowered: while a buildup or a special sequence
+            // owns the slots, setAnimation's own recompute picks the state up.
+            if (this.currentAnimType === A.AnimationType.IDLE) {
+                this.setActiveAnimationVisible();
+            }
         }
     }
     createExplosionAnims(e) {
@@ -1206,10 +1241,48 @@ export class Building {
         const gaugeSlot = this.objectRules.refinery && anims.length
             ? refineryOreGaugeSlot(storedOre, this.objectRules.storage, anims.length)
             : undefined;
-        anims.forEach(({ showWhenUnpowered }, index) => {
+        // Retail's SECOND power test, unrelated to the house's brownout: a
+        // `PoweredSpecial=yes` building (the four power plants and nothing else
+        // in stock rules) goes power-offline while its owner is blacked out or
+        // a Floating Disc is draining one of the owner's power producers. Its
+        // `<Prop>PoweredSpecial` slots are then ClearAnims'd and the `LowPower`
+        // family is played in their place -- BuildingClass::UpdatePowerAnims
+        // @0x4549B0, both branches. This is exactly why the plants carry
+        // `ActiveAnimPowered=false`: the brownout must not stop them, a drain must.
+        const specialPowerLost = !!this.objectRules.poweredSpecial && !this.specialPowerOnline;
+        anims.forEach(({ showWhenUnpowered, hideOnSpecialPowerLoss }, index) => {
             this.setAnimationVisibility(A.AnimationType.ACTIVE, (this.powered || showWhenUnpowered) &&
+                !(specialPowerLost && hideOnSpecialPowerLoss) &&
                 (gaugeSlot === undefined || index === gaugeSlot), index);
         });
+        // Retail removes the anim object rather than hiding it, so it must not
+        // keep advancing out of sight either.
+        this.animObjects.get(A.AnimationType.ACTIVE).forEach((animObject, index) => {
+            if (!anims[index]?.hideOnSpecialPowerLoss) {
+                return;
+            }
+            const animation = this.animations.get(animObject);
+            if (!animation) {
+                return;
+            }
+            if (specialPowerLost) {
+                animation.pause();
+            }
+            else if (!(anims[index].pauseWhenUnpowered && !this.powered)) {
+                // The two power rules are independent in retail (the Powered
+                // arm runs in UpdateAnimationSlots, the PoweredSpecial arm in
+                // UpdatePowerAnims) and either can hold the anim down, so
+                // coming back from a drain must not override a live brownout.
+                // No stock slot carries both keys; [GAPOWR]/[NAPOWR]/[NANRCT]
+                // pair ActiveAnimPoweredSpecial=true with ActiveAnimPowered=false.
+                animation.unpause();
+            }
+        });
+        // [NANRCT] is the only stock building with a LowPower family; every
+        // other PoweredSpecial plant simply loses its ActiveAnim.
+        if (this.animObjects.get(A.AnimationType.LOW_POWER)?.length) {
+            this.setAnimationVisibility(A.AnimationType.LOW_POWER, specialPowerLost);
+        }
     }
     setPowered(r) {
         if (((this.powered = r),

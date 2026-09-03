@@ -43,6 +43,15 @@ export class TechnoRules extends ObjectRules {
     declare points: number;
     declare power: number;
     declare powered: boolean;
+    /**
+     * Retail YR `PoweredSpecial=yes` (BuildingTypeClass+0x1574), carried by the
+     * four power plants and nothing else. It is a SECOND power-online test,
+     * unrelated to the house's ordinary brownout: BuildingClass::IsPoweredActive
+     * @0x4555D0 returns false for such a building while the owner's
+     * PowerBlackoutTimer runs or `HouseClass::IsBeingDrained` is set, i.e. while
+     * a Floating Disc is draining one of the house's power producers.
+     */
+    declare poweredSpecial: boolean;
     declare poweredUnit: boolean;
     declare powersUnit?: string;
     declare prerequisite: string[];
@@ -384,6 +393,7 @@ export class TechnoRules extends ObjectRules {
         this.points = this.ini.getNumber("Points");
         this.power = this.ini.getNumber("Power");
         this.powered = this.ini.getBool("Powered");
+        this.poweredSpecial = this.ini.getBool("PoweredSpecial");
         // Retail YR: [ROBO] PoweredUnit=yes, [GAROBO] PowersUnit=ROBO.
         this.poweredUnit = this.ini.getBool("PoweredUnit");
         this.powersUnit = this.ini.getString("PowersUnit") || undefined;

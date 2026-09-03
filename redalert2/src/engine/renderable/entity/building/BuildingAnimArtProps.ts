@@ -37,6 +37,7 @@ const ANIM_PROP_NAMES = new Map<AnimationType, string[]>([
             "RoofDeployingAnim",
             "UnderRoofDoorAnim"
         ]],
+    [AnimationType.LOW_POWER, ["LowPower"]],
     [AnimationType.BUILDUP, ["Buildup"]],
     [AnimationType.UNBUILD, ["Buildup"]]
 ]);
@@ -182,6 +183,14 @@ export class BuildingAnimArtProps {
                     animData.art = art;
                     animData.pauseWhenUnpowered = config.getBool(propName + "Powered", true);
                     animData.showWhenUnpowered = !config.getBool(propName + "PoweredLight", false);
+                    // Retail `<Prop>PoweredSpecial` (anim record +0x43). A slot
+                    // that declares it is ClearAnims'd while the building is
+                    // offline for the PoweredSpecial reason -- a drain or a
+                    // blackout -- and replayed when it comes back
+                    // (BuildingClass::UpdatePowerAnims @0x4549B0, both branches).
+                    // Stock art declares it on exactly three slots:
+                    // [GAPOWR]/[NAPOWR]/[NANRCT] ActiveAnim.
+                    animData.hideOnSpecialPowerLoss = config.getBool(propName + "PoweredSpecial", false);
                     const damagedAnimName = config.getString(propName + "Damaged");
                     if (damagedAnimName && objectManager.hasObject(damagedAnimName, ObjectType.Animation)) {
                         animData.damagedArt = objectManager.getObject(damagedAnimName, ObjectType.Animation).art;
