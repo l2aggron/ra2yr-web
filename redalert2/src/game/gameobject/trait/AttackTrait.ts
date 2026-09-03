@@ -83,6 +83,35 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     cancelOpportunityFire(): void {
         this.opportunityFireTask?.cancel();
     }
+    /**
+     * Drop `target` and stop attacking it - retail's TechnoClass::SetTarget(NULL)
+     * (vtable +0x3C8). With no Target, FootClass::Mission_Attack 0x4D4DC0 takes
+     * its else branch and calls EnterIdleMode(false, true), and
+     * UnitClass::EnterIdleMode 0x738970 clears the target and the destination
+     * and queues Mission::Guard (5). This engine has no Mission, so cancelling
+     * the attack task IS that statement: AttackTask.onEnd clears currentTarget
+     * and puts the turret back on the hull, and the unit falls back to guard.
+     * Only the attack goes; a move or a queued order underneath it survives,
+     * the way retail leaves NavQueue alone.
+     */
+    dropTarget(obj: any, target: any): void {
+        if (this.currentTarget?.obj !== target) {
+            return;
+        }
+        this.cancelOpportunityFire();
+        // The ordered attack may sit under a wrapper task (attack-move, a guard
+        // area), so the whole current tree is searched rather than tasks[0].
+        const pending: any[] = [...(obj.unitOrderTrait?.getTasks() ?? [])];
+        while (pending.length) {
+            const task = pending.pop();
+            if (task instanceof AttackTask) {
+                task.cancel();
+            }
+            else {
+                pending.push(...task.children);
+            }
+        }
+    }
     selectDefaultWeapon(e: any): any {
         let i;
         if ((e.isInfantry() || e.isVehicle()) && e.rules.deployFire) {

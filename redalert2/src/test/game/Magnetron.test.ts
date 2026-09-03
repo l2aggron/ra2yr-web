@@ -21,6 +21,8 @@ import { NavalTargeting } from '@/game/type/NavalTargeting';
 import { Warhead } from '@/game/Warhead';
 import { WarheadRules } from '@/game/rules/WarheadRules';
 import { ArmorType } from '@/game/type/ArmorType';
+import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 
 // Task yr-magnetron-lift. Retail [MagneticBeam]/[LocomotorBeam] piggyback the
 // jumpjet locomotor onto the victim, so the lift height, climb rate and pull
@@ -187,7 +189,23 @@ function fakeLifter(rx = 6, ry = 0) {
         position: fakePosition(rx, ry),
         weapon,
         moveTrait: { moving: false, isMoving() { return this.moving; } },
-        attackTrait: { currentTarget: undefined as any },
+        attackTrait: {
+            currentTarget: undefined as any,
+            // Everything the release passed the SetTarget flag for.
+            dropped: [] as any[],
+            // Stands in for the real AttackTrait.dropTarget: retail's
+            // TechnoClass::SetTarget(NULL) ends the attack, and AttackTask.onEnd
+            // is what clears currentTarget. Only the two observable effects are
+            // modelled here; the real method is exercised separately below.
+            dropTarget(obj: any, target: any) {
+                if (this.currentTarget?.obj !== target) {
+                    return;
+                }
+                this.dropped.push(target);
+                this.currentTarget = undefined;
+            },
+        },
+        unitOrderTrait: { getTasks: () => [] as any[] },
     };
     // Every real Techno exposes its cell; the pull destination is searched from
     // the lifter's cell outward (JumpjetLocomotionClass::MoveTo 0x54B1C0).
@@ -828,6 +846,84 @@ describe('the drop lands BESIDE the Magnetron (rework round 5)', () => {
         // Whatever it lands ON takes the weight (see the landing-damage tests);
         // the bystander here only proves the lifter is not that object.
         expect(bystander.damage).toHaveLength(0);
+    });
+});
+
+describe('what the Magnetron does after the drop (round 6)', () => {
+    test('arriving at the drop cell ends the attack, not just the hold', () => {
+        // Retail's arrival is ReleaseLocomotor(TRUE): the Cruising handler
+        // 0x54BFF0 does `mov ecx,[eax+2B0h]; push 1; call 0x70FEE0` at
+        // 0x54C1CB, and the flag is exactly what makes 0x70FEE0 finish on
+        // `this->SetTarget(NULL)` (vtable +0x3C8). With no Target the
+        // Magnetron's next mission tick runs FootClass::Mission_Attack
+        // 0x4D4DC0's `else` branch - EnterIdleMode(false, true) ->
+        // UnitClass::EnterIdleMode 0x738970 -> QueueMission(Mission::Guard).
+        const game = fakeGame();
+        const victim = fakeVictim({ rx: 0 });
+        const lifter = placeLifter(game, channelAt(fakeLifter(2), victim));
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+
+        // Mid-pull the attack is still standing: the hold IS the attack.
+        tick(trait, victim, 20);
+        expect(lifter.attackTrait.currentTarget?.obj).toBe(victim);
+        expect(lifter.attackTrait.dropped).toHaveLength(0);
+
+        tick(trait, victim, 600);
+        expect(trait.isActive()).toBe(false);
+        expect(victim.position.tileElevation).toBe(0);
+        // The Magnetron let go of its target ON ARRIVAL, exactly once.
+        expect(lifter.attackTrait.dropped).toEqual([victim]);
+        expect(lifter.attackTrait.currentTarget).toBeUndefined();
+    });
+
+    test('taking a new victim releases the old one WITHOUT clearing the target', () => {
+        // The other release with a flag of its own: BulletClass::Detonate calls
+        // ReleaseLocomotor at 0x4695FD with `push 0`, because the Magnetron is
+        // acquiring a NEW victim and must keep the target it just took.
+        const game = fakeGame();
+        const first = fakeVictim({ rx: 0 });
+        const second = fakeVictim({ rx: 1 });
+        second.id = 8;
+        const lifter = placeLifter(game, channelAt(fakeLifter(6), first));
+        first.magnetizedTrait = new MagnetizedTrait();
+        second.magnetizedTrait = new MagnetizedTrait();
+        first.magnetizedTrait.refresh(first, game, lifter, lifter.weapon);
+        tick(first.magnetizedTrait, first, 10);
+
+        channelAt(lifter, second);
+        second.magnetizedTrait.refresh(second, game, lifter, lifter.weapon);
+        // The first victim is dropped, but the Magnetron keeps its new target.
+        expect(first.magnetizedTrait.getLifter()).toBeUndefined();
+        expect(lifter.attackTrait.dropped).toHaveLength(0);
+        expect(lifter.attackTrait.currentTarget?.obj).toBe(second);
+    });
+
+    test('AttackTrait.dropTarget cancels the attack on that target and nothing else', () => {
+        const map = fakeMap();
+        const attackTrait = new AttackTrait(map.tiles, map.tileOccupation);
+        const victim = fakeVictim();
+        const weapon = { rules: { rof: ROF, name: 'MagneticBeam', isMagBeam: true } };
+        const game: any = {
+            map,
+            createTarget: (obj: any, tile: any) => ({ obj, tile, getBridge: () => undefined }),
+        };
+        const attackTask = attackTrait.createAttackTask(game, victim, victim.tile, weapon, {});
+        attackTask.status = TaskStatus.Running;
+        const otherTask: any = { children: [], cancelled: false, cancel() { this.cancelled = true; } };
+        const magnetron: any = {
+            attackTrait,
+            unitOrderTrait: { getTasks: () => [otherTask, attackTask] },
+        };
+        (attackTrait as any).currentTarget = { obj: victim };
+
+        // A different object: nothing moves.
+        attackTrait.dropTarget(magnetron, fakeVictim());
+        expect(attackTask.isCancelling()).toBe(false);
+
+        attackTrait.dropTarget(magnetron, victim);
+        expect(attackTask.isCancelling()).toBe(true);
+        expect(otherTask.cancelled).toBe(false);
     });
 });
 

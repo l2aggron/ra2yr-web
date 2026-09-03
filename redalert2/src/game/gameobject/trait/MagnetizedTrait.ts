@@ -61,9 +61,6 @@ export class MagnetizedTrait {
     // Where the victim is pulled to, in leptons - fixed at capture the way
     // JumpjetLocomotionClass::MoveTo 0x54B1C0 fixes the locomotor Destination.
     private destination?: Vector2;
-    // Whether the lifter was in motion on the previous tick of the hold, so the
-    // release can key off a move ORDER rather than off the fact of moving.
-    private lifterWasMoving = false;
 
     /**
      * A beam hit. The first one lifts the victim out of its cell and opens the
@@ -87,7 +84,6 @@ export class MagnetizedTrait {
         // A Magnetron that closed on its target fires the moment the target is
         // in range, so it is usually still rolling when the beam lands. That
         // motion predates the capture and is not the order retail releases on.
-        this.lifterWasMoving = !!lifter?.moveTrait?.isMoving();
         if (this.active) {
             return;
         }
@@ -183,7 +179,6 @@ export class MagnetizedTrait {
         if (!lifter || lifter.isDestroyed || !lifter.isSpawned) {
             return true;
         }
-        this.lifterWasMoving = !!lifter.moveTrait?.isMoving();
         return lifter.attackTrait?.currentTarget?.obj !== gameObject;
     }
 
@@ -198,7 +193,24 @@ export class MagnetizedTrait {
             else {
                 this.climb(gameObject);
                 if (this.drag(gameObject)) {
-                    // Arrived over the Magnetron: retail drops it here.
+                    // Arrived at the drop cell: retail drops it here AND ends
+                    // the attack. The Cruising handler 0x54BFF0 releases with
+                    // the target flag set - `mov ecx,[eax+2B0h]; push 1; call
+                    // 0x70FEE0` at 0x54C1CB - and that flag is what makes
+                    // ReleaseLocomotor finish on `this->SetTarget(NULL)`. Every
+                    // release site passes 1 except BulletClass::Detonate
+                    // 0x4695FD (`push 0`), which is the Magnetron acquiring a
+                    // NEW victim and keeping the target it just took, so letGo()
+                    // stays a plain release. Without the flag the standing order
+                    // survives the drop, the victim is inside [MagneticBeam]
+                    // MinimumRange=3, and the Magnetron reverses out and lifts
+                    // it again - a lift/drop/lift chain that walks both units
+                    // across the map. Retail ends the engagement instead:
+                    // [TELE] CanPassiveAquire=no keeps the idle Magnetron from
+                    // picking the same tank back up (TechnoClass::
+                    // CanPassiveAcquireTargets 0x7091D0 reads
+                    // TechnoTypeClass+0xD99), so the player has to re-order it.
+                    this.lifter.attackTrait.dropTarget(this.lifter, gameObject);
                     this.falling = true;
                 }
                 else {
