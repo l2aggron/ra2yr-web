@@ -18,6 +18,7 @@ import { AttackTask } from '@/game/gameobject/task/AttackTask';
 import { MoveInWeaponRangeTask } from '@/game/gameobject/task/move/MoveInWeaponRangeTask';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { Target } from '@/game/Target';
+import { GameObject } from '@/game/gameobject/GameObject';
 import { Vector3 } from '@/game/math/Vector3';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { MovementZone } from '@/game/type/MovementZone';
@@ -316,7 +317,7 @@ function fakeMap() {
     return { at, tileOccupation };
 }
 
-function hoverScenario({ discAt, drainWeapon = true, withApproach = true }: { discAt: [number, number]; drainWeapon?: boolean; withApproach?: boolean; }) {
+function hoverScenario({ discAt, drainWeapon = true, withApproach = true, foundation = { width: 2, height: 2 } }: { discAt: [number, number]; drainWeapon?: boolean; withApproach?: boolean; foundation?: { width: number; height: number }; }) {
     const { at, tileOccupation } = fakeMap();
     const game: any = {
         currentTick: 0,
@@ -342,21 +343,33 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true }: { di
     victim.powerTrait = new PowerTrait(victim);
     victim.powerTrait.updateFrom({ rules: { power: 200 }, healthTrait: { health: 100 } }, 'add', game);
     const owner: any = { name: 'yuri', credits: 0 };
-    // A 2x2 plant on (10,10)..(11,11); its centre tile is the top-left one, so
+    // The building sits with its top-left tile on (10,10). `centerTile` is
+    // derived the way Game.doSpawnObject does it from ObjectArt.foundationCenter:
+    // a 2x2 centres on its top-left tile, a 3x3 on the middle one. Either way
     // "over the foundation" and "on the centre tile" are different questions.
+    const foundationCenter = {
+        x: Math.floor(foundation.width / 2 - 0.5),
+        y: Math.floor(foundation.height / 2 - 0.5),
+    };
     const plant: any = {
-        id: 2, name: 'GAPOWR', owner: victim, tile: at(10, 10), centerTile: at(10, 10),
+        id: 2, name: 'GAPOWR', owner: victim, tile: at(10, 10),
+        centerTile: at(10 + foundationCenter.x, 10 + foundationCenter.y),
         position: { worldPosition: new Vector3(1000, 0, 1000), tileElevation: 0 },
         zone: ZoneType.Ground, isDestroyed: false, isDisposed: false, isSpawned: true,
         rules: { drainable: true, resourceDestination: false, power: 200, isBaseDefense: false },
         traits: noTraits,
         isUnit: () => false, isBuilding: () => true, isTechno: () => true, isOverlay: () => false,
         isAircraft: () => false, isVehicle: () => false, isInfantry: () => false,
-        getFoundation: () => ({ width: 2, height: 2 }),
+        getFoundation: () => foundation,
         warpedOutTrait: { isInvulnerable: () => false },
         invulnerableTrait: { isActive: () => false },
         getBridge: () => undefined,
     };
+    // MoveInWeaponRangeTask and AttackTask branch on `instanceof GameObject`
+    // to decide whether a target has a foundation, so the fake has to be one.
+    // The prototype goes on last: the own `tile`/`isBuilding` properties above
+    // then shadow GameObject's getters instead of being rejected by them.
+    Object.setPrototypeOf(plant, GameObject.prototype);
     plant.drainableTrait = new DrainableTrait(plant);
     const disc: any = {
         id: 1, name: 'DISK', owner, ammo: -1, isFiring: false, direction: 0,
@@ -421,7 +434,7 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true }: { di
         (task as any).lastSelfMoveTargetTile = plant.tile;
         (task as any).moveExecuted = true;
     }
-    return { game, task, disc, plant, weapon, fired, approach, at, victim, owner, tileOccupation };
+    return { game, task, disc, plant, weapon, fired, approach, at, victim, owner, tileOccupation, foundation };
 }
 
 describe('yr-disk-drain-hover: the drain link needs the disc over the building', () => {
@@ -434,18 +447,18 @@ describe('yr-disk-drain-hover: the drain link needs the disc over the building',
         expect(s.approach.cancelled).toBe(false);
         expect(s.disc.drainTrait.getTarget()).toBeUndefined();
     });
-    test('over any tile of the foundation the approach ends and the link starts', () => {
-        // The far corner of the 2x2 plant - a foundation tile that is NOT the
-        // centre tile, which is where the approach actually stops.
-        const s = hoverScenario({ discAt: [11, 11] });
+    test('on the centre tile the approach ends and the link starts', () => {
+        const s = hoverScenario({ discAt: [10, 10] });
+        expect(s.disc.tile).toBe(s.plant.centerTile);
         expect(s.task.onTick(s.disc)).toBe(true);
         expect(s.fired.length).toBe(1);
         expect(s.approach.cancelled).toBe(true);
         expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
         expect(s.plant.drainableTrait.isDrained()).toBe(true);
     });
-    test('a disc already over the foundation orders no further move', () => {
-        const s = hoverScenario({ discAt: [11, 11], withApproach: false });
+    test('a disc already on the centre tile orders no further move', () => {
+        const s = hoverScenario({ discAt: [10, 10], withApproach: false });
+        expect(s.task.children.filter((task: any) => task instanceof MoveInWeaponRangeTask).length).toBe(0);
         expect(s.task.onTick(s.disc)).toBe(true);
         expect(s.task.children.filter((task: any) => task instanceof MoveInWeaponRangeTask).length).toBe(0);
         expect(s.fired.length).toBe(1);
@@ -487,5 +500,69 @@ describe('yr-disk-drain-hover: the drain link needs the disc over the building',
         }
         expect(s.disc.drainTrait.getTarget()).toBeUndefined();
         expect(s.victim.powerTrait.isLowPower()).toBe(false);
+    });
+});
+
+// Task yr-disk-drain-park-center: the disc parks over the building's own
+// coordinate, not on the first foundation tile it reaches. Retail's
+// UnitClass::ApproachTarget @0x7414E0 hands SetDestination the target OBJECT
+// for a BalloonHover unit whose selected weapon has a Vertical projectile
+// ([DiskDrain] Projectile=InvisibleVertical), and BuildingClass::GetCoords
+// @0x447AC0 turns that into Location + (Foundation - 1) / 2 cells - the middle
+// of the foundation. The drain LINK is unchanged: any foundation tile holds it.
+
+describe('yr-disk-drain-park-center: the approach aims at the foundation centre', () => {
+    test('the approach destination of a 2x2 target is its centre tile', () => {
+        const s = hoverScenario({ discAt: [9, 10], withApproach: false });
+        const approach = new MoveInWeaponRangeTask(s.game, s.plant, false, s.weapon);
+        expect((approach as any).targetTile).toBe(s.plant.centerTile);
+        // The far corner is a foundation tile but not the destination.
+        expect(approach.isCloseEnoughToDest(s.disc, s.at(11, 11))).toBe(false);
+        expect(approach.isCloseEnoughToDest(s.disc, s.plant.centerTile)).toBe(true);
+    });
+    test('the approach destination of a 3x3 target is its middle tile', () => {
+        const s = hoverScenario({ discAt: [9, 10], withApproach: false, foundation: { width: 3, height: 3 } });
+        expect(s.plant.centerTile).toBe(s.at(11, 11));
+        const approach = new MoveInWeaponRangeTask(s.game, s.plant, false, s.weapon);
+        expect((approach as any).targetTile).toBe(s.plant.centerTile);
+        expect(approach.isCloseEnoughToDest(s.disc, s.at(10, 10))).toBe(false);
+        expect(approach.isCloseEnoughToDest(s.disc, s.at(12, 12))).toBe(false);
+        expect(approach.isCloseEnoughToDest(s.disc, s.at(11, 11))).toBe(true);
+    });
+    test('a disc on a corner tile of a 3x3 keeps its approach running and does not fire', () => {
+        const s = hoverScenario({ discAt: [10, 10], foundation: { width: 3, height: 3 } });
+        expect(s.disc.tile).not.toBe(s.plant.centerTile);
+        expect(s.task.onTick(s.disc)).toBe(false);
+        expect(s.fired.length).toBe(0);
+        expect(s.approach.cancelled).toBe(false);
+        expect(s.disc.drainTrait.getTarget()).toBeUndefined();
+    });
+    test('a disc parked on a corner with no approach is sent on to the centre', () => {
+        const s = hoverScenario({ discAt: [11, 11], withApproach: false });
+        expect(s.task.onTick(s.disc)).toBe(false);
+        const moves = s.task.children.filter((task: any) => task instanceof MoveInWeaponRangeTask);
+        expect(moves.length).toBe(1);
+        expect((moves[0] as any).targetTile).toBe(s.plant.centerTile);
+        expect(s.fired.length).toBe(0);
+    });
+    test('the disc fires once it reaches the centre of a 3x3', () => {
+        const s = hoverScenario({ discAt: [11, 11], foundation: { width: 3, height: 3 } });
+        expect(s.disc.tile).toBe(s.plant.centerTile);
+        expect(s.task.onTick(s.disc)).toBe(true);
+        expect(s.fired.length).toBe(1);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+    });
+    test('the link condition stays looser than the parking rule', () => {
+        // SPEC-DRAIN-18: a disc nudged off the middle keeps draining, it just
+        // may no longer start a link there... it can, from any foundation tile.
+        const s = hoverScenario({ discAt: [12, 12], withApproach: false, foundation: { width: 3, height: 3 } });
+        expect(s.disc.tile).not.toBe(s.plant.centerTile);
+        s.disc.drainTrait.startDrain(s.plant, s.weapon, s.game);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        for (let i = 0; i < 64; i++) {
+            s.game.currentTick++;
+            s.disc.drainTrait[NotifyTick.onTick](s.disc, s.game);
+        }
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
     });
 });

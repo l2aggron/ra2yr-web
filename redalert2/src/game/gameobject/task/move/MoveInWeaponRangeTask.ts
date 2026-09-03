@@ -117,7 +117,21 @@ export class MoveInWeaponRangeTask extends MoveTask {
     }
     isCloseEnoughToDest(unit: any, tile: any): boolean {
         if (unit.rules.balloonHover && !unit.rules.hoverAttack) {
-            return this.rangeHelper.isInTileRange(tile, this.target, 0, 0);
+            // Retail parks a BalloonHover attacker on the target's own
+            // coordinate, not on the nearest cell it occupies:
+            // UnitClass::ApproachTarget @0x7414E0 calls
+            // SetDestination(this->Target) with the target OBJECT, and
+            // BuildingClass::GetCoords @0x447AC0 turns an object destination
+            // into Location + (FoundationWidth - 1) / 2 by
+            // (FoundationHeight - 1) / 2 cells -- the middle of the
+            // foundation. Accepting any foundation tile here stopped the disc
+            // on the first corner it touched. The drain LINK stays looser and
+            // still holds from any foundation tile (DrainTrait.isOverTarget),
+            // so a disc nudged off the middle keeps draining.
+            const destination = this.target instanceof GameObject && this.target.isBuilding()
+                ? (this.target as any).centerTile
+                : this.target;
+            return this.rangeHelper.isInTileRange(tile, destination, 0, 0);
         }
         if (this.weapon.rules.cellRangefinding || !unit.isInfantry()) {
             return (this.rangeHelper.isInWeaponRange(unit, this.target, this.weapon, this.game.rules, tile) &&
