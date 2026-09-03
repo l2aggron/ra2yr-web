@@ -38,7 +38,7 @@ the answer was read out of a Ghidra decompile of the retail `gamemd.exe` — the
 addresses cited in the changelog and in commit messages come from there. No
 retail code or data is included in this repository.
 
-Sixty-seven commits over the base, in four releases:
+Released in slices, so the progress is readable one step at a time:
 
 | release | what |
 |---|---|
