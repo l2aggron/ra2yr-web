@@ -114,6 +114,19 @@ console.log("== Extracting English strings -> redalert2/public/general.csf");
 const langMix = openMix(retailFile("language.mix"));
 extractTo(langMix, "ra2.csf", join(ROOT, "redalert2", "public", "general.csf"));
 
+// Yuri's Revenge keeps its own title loop and splash art in langmd.mix — the
+// video under the same name as the RA2 one, the splash under glslmd.shp/
+// glsmd.pal. This is a Yuri's Revenge port, so the expansion's art wins where
+// it exists; an RA2-only install still gets the RA2 originals below.
+const langmdMix = (() => {
+    try {
+        return openMix(retailFile("langmd.mix"));
+    } catch (e) {
+        console.warn(`   (no langmd.mix: ${(e as Error).message}) — menu art falls back to Red Alert 2`);
+        return undefined;
+    }
+})();
+
 // ffmpeg is the one prerequisite a player can legitimately not have, and the
 // two things it produces — the soundtrack and the intro clip — are the only
 // parts of the import that are not load-bearing. Aborting the whole asset tree
@@ -149,22 +162,29 @@ if (HAS_FFMPEG) {
 }
 
 console.log("== Converting menu video (ra2ts_l.bik -> ra2ts_l.webm)");
+const videoMix = langmdMix?.containsFile("ra2ts_l.bik") ? langmdMix : langMix;
+const videoMixName = videoMix === langmdMix ? "langmd.mix" : "language.mix";
 if (!HAS_FFMPEG) {
     console.warn("   (skip) no ffmpeg");
-} else if (langMix.containsFile("ra2ts_l.bik")) {
+} else if (videoMix.containsFile("ra2ts_l.bik")) {
     const bikPath = join(TMP, "ra2ts_l.bik");
-    extractTo(langMix, "ra2ts_l.bik", bikPath);
+    extractTo(videoMix, "ra2ts_l.bik", bikPath);
     execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", bikPath, "-c:v", "libvpx", "-b:v", "1M", "-an", join(OUT, "ra2ts_l.webm")]);
-    console.log("   ra2ts_l.webm");
+    console.log(`   ra2ts_l.webm (from ${videoMixName})`);
 } else {
     console.warn("   (skip) ra2ts_l.bik not found in language.mix");
 }
 
-console.log("== Extracting splash image (ra2.mix -> glsl.png)");
-const ra2Mix = openMix(retailFile("ra2.mix"));
-const localMix = new MixFile(ra2Mix.openFile("local.mix").stream);
-const shp = new ShpFile(localMix.openFile("glsl.shp"));
-const pal = new Palette(localMix.openFile("gls.pal"));
+console.log("== Extracting splash image (-> glsl.png)");
+// ra2.mix is 280 MB, so it is only opened when the YR splash is absent.
+const splashSource = langmdMix?.containsFile("glslmd.shp") && langmdMix.containsFile("glsmd.pal")
+    ? { mix: langmdMix, shpName: "glslmd.shp", palName: "glsmd.pal", from: "langmd.mix" }
+    : (() => {
+          const localMix = new MixFile(openMix(retailFile("ra2.mix")).openFile("local.mix").stream);
+          return { mix: localMix, shpName: "glsl.shp", palName: "gls.pal", from: "ra2.mix > local.mix" };
+      })();
+const shp = new ShpFile(splashSource.mix.openFile(splashSource.shpName));
+const pal = new Palette(splashSource.mix.openFile(splashSource.palName));
 const bitmap = ImageUtils.convertShpToBitmap(shp, pal);
 const rgba = new Uint8Array(bitmap.width * bitmap.height * 4);
 for (let i = 0; i < bitmap.data.length; i++) {
@@ -176,7 +196,7 @@ for (let i = 0; i < bitmap.data.length; i++) {
     rgba[i * 4 + 3] = paletteIndex === 0 ? 0 : 255;
 }
 writeFileSync(join(OUT, "glsl.png"), encodePng(bitmap.width, bitmap.height, rgba));
-console.log(`   glsl.png (${bitmap.width}x${bitmap.height})`);
+console.log(`   glsl.png (${bitmap.width}x${bitmap.height}, ${splashSource.shpName} from ${splashSource.from})`);
 
 // --- Yuri's Revenge (md) content ------------------------------------------
 console.log("== Copying YR mixes");
@@ -199,7 +219,7 @@ for (const entry of readdirSync(RETAIL)) {
 
 console.log("== Extracting YR strings -> redalert2/public/generalmd.csf");
 try {
-    const langmdMix = openMix(retailFile("langmd.mix"));
+    if (!langmdMix) throw new Error("langmd.mix not found");
     extractTo(langmdMix, "ra2md.csf", join(ROOT, "redalert2", "public", "generalmd.csf"));
 } catch {
     console.warn("   (skip) langmd.mix/ra2md.csf not found");
