@@ -15,6 +15,62 @@ this repository.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [semantic](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] — 2026-09-03
+
+Eight fixes, most of them things a player sees within seconds of launching: how
+sharp the game looks, whether the menu animates, and whether a re-import is
+visible at all.
+
+### Fixed
+
+- **Every sprite was magnified on a scaled Windows display.** The port measured
+  its viewport in CSS pixels, so at 125% or 150% the renderer's pixel ratio was
+  1.25 or 1.5 and every sprite was blown up with nearest sampling — at a
+  fractional ratio some texels end up one device pixel wide and their neighbours
+  two, which is what reads as ugly pixelation rather than as pixel art. Retail
+  never magnifies a sprite: SHPs and voxels are drawn 1:1, and so are they now.
+- **The ground striped as you zoomed.** The previous fix quantised the zoom so a
+  tile's 60 logical pixels of width landed on whole device pixels, but 60 is the
+  wrong quantum. Every terrain tile, shroud diamond and shroud edge is a quad
+  placed on the isometric lattice, where one tile step moves 30 logical pixels
+  across and 15 down — so 15 is the finest placement quantum and the one that has
+  to come out whole.
+- **A re-import changed nothing you could see.** The step that copies
+  `gameres-export/` into the browser's private storage only ran when the page was
+  opened with `?shell=1`, and the launchers open the plain URL — so anyone who
+  had ever loaded the game once kept whatever was copied that day, and re-running
+  the import quietly changed files the game never read again. This is why 0.6.0's
+  Yuri's Revenge menu art did not appear for anyone who had played before. The
+  desktop launch now refreshes that copy every time.
+- **The main menu's title loop sat on frame 0.** The clip loaded and was visible
+  but never started: the mount guard required a `<div>` for a logo overlay the
+  markup does not contain, so it bailed on every mount — with a perfectly good
+  video source — and wired up nothing.
+- **The Magnetron could hold a victim forever.** Two lifts in eight hung over the
+  Magnetron at a distance of 20.00000000000017 leptons: the drag clamped its step
+  to `distance - ARRIVAL_LEPTONS`, making the arrival ring an attracting fixed
+  point, and at map scale the last sub-ULP step is lost to rounding, so the
+  victim settles a few ULPs outside a ring it can then never enter.
+- **The Magnetron beam was a hairline.** It was drawn as a six-device-pixel
+  screen-space line; retail's magnetic wave is a world-space band — a quad with a
+  constant 50-lepton half-width running the whole way from the firer's muzzle to
+  the victim, with no taper and no inset.
+- **The Floating Disc drained from beside the building.** Retail's destination is
+  a *coordinate*, not a cell: `BuildingClass::GetCoords` puts it half a foundation
+  from the origin of the top-left foundation cell, which coincides with the centre
+  cell only when both foundation dimensions are odd. The disc now parks on the
+  exact point.
+- **The mind-control link was hidden in the one case it exists for.** A
+  shared-intel gate blanked the line out, and retail applies no owner, viewer,
+  shroud or intel test before drawing links — while this engine already lets you
+  select a single enemy unit and already drops that selection when it goes back
+  under the shroud. The gate and both endpoints now match the original.
+
+### Known limitations
+
+- **The macOS and Linux launchers are still unrun.** `play.cmd` is verified end
+  to end on Windows; `play.sh` and `install-desktop-shortcut.sh` have a syntax
+  check and a careful read behind them and nothing more. Reports welcome.
 ## [0.6.0] — 2026-09-03
 
 Nine changes. The release that makes the repo runnable by someone who is not

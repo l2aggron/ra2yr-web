@@ -25,8 +25,8 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: ${RA2_APP_NAME}
-        CFBundleShortVersionString: "0.6.0"
-        CFBundleVersion: "6"
+        CFBundleShortVersionString: "0.7.0"
+        CFBundleVersion: "7"
         # Debug-log forwarding to a dev machine on the LAN (see iosSeed.ts).
         # iOS gates cleartext + local-network access; both must be declared.
         NSAppTransportSecurity:
