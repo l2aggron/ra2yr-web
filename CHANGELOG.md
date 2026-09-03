@@ -15,6 +15,111 @@ this repository.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [semantic](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] — 2026-09-02
+
+Nineteen changes. A systematic pass: the retail `gamemd.exe` was decompiled in
+Ghidra, the relevant call graphs read out cluster by cluster, and each verdict
+turned into an implementation task. Every entry here cites behaviour read out of
+the binary, not inferred from documentation.
+
+### Fixed — weapons and projectiles
+
+- **The Boomer had no cruise missile.** Retail keeps three inline
+  `RocketStruct`s and picks between them on the missile's own aircraft type —
+  V3Rocket, CMisl, and DMisl as the *fallback* for everything else, not an equal
+  third case. An unknown missile type now flies on the DMisl numbers instead of
+  throwing, and the vertical lift is modelled.
+- **Proximity fuses read the wrong key.** Retail's fuse is an `Arm`-frame
+  countdown started at launch, forced to zero against an aircraft target, then a
+  hit inside a hardcoded 64 leptons of the launch-time target point and a miss on
+  the first receding tick inside 512. `Ranged=yes` switches it on for a
+  non-homing projectile; `Proximity` is a key retail never reads.
+- **Boris' airstrike was hardcoded.** Retail builds one airstrike per techno
+  that declares `AirstrikeTeam`, `EliteAirstrikeTeam`, `AirstrikeTeamType`,
+  `EliteAirstrikeTeamType`, `AirstrikeRechargeTime` and
+  `EliteAirstrikeRechargeTime`, each `Elite*` key defaulting to its non-elite
+  twin — so an elite Boris sends 4 MiGs, not 2. The recharge starts when the last
+  plane is home.
+- **Psychic Reveal ignored the rules.** The radius comes from
+  `[CombatDamage] PsychicRevealRadius`, not `[General]`; the hardcoded 10 was the
+  right number behind a false comment, and `RevealArea2`'s cap at 10 is kept, so a
+  mod lowering the key is now honoured.
+- **The Genetic Mutator was a hardcoded Brute at radius 4.** It swept a tile
+  ring, destroyed each infantryman and created a literal `BRUTE` — a footprint and
+  a product retail has nowhere. `SuperClass::Launch` branches on
+  `[General] MutateExplosion` and calls a damage area for the literal 10000 with
+  the `[SpecialWeapons]` warhead.
+- **Infantry death types 8, 9 and 10 had no deaths.** The enum stopped at
+  `Nuke=7`, so virus, mutate and battering deaths parsed as None and played the
+  gunfire animation (and `[VirusGas]` logged a parse warning every load). Retail
+  plays one `[General]` animation for 8 and lets an animation make a Brute.
+
+### Fixed — garrisons, bunkers and transports
+
+- **A full garrison fired like a single occupant.** Retail hangs urban combat
+  off `BuildingClass::CanOccupyFire`: the cooldown is divided twice — by the
+  occupant count, then by `[CombatDamage] OccupyROFMultiplier` — the damage
+  carries `OccupyDamageMultiplier`, and the range is *replaced*, not adjusted.
+- **Every occupant fired the same weapon.** `BuildingClass::GetWeapon` resolves
+  the shot from the occupant whose turn it is: his `OccupyWeapon`, his
+  `EliteOccupyWeapon` when *he* is elite, and his own primary when he declares
+  neither.
+- **Tank Bunker entry accepted anything.** Retail's gate refuses a vehicle that
+  is `Bunkerable=no`, turretless, unarmed, `SpeedType=Hover`, or carrying a Terror
+  Drone, and searches the owning house's bunkers alone. Unloading force-tracks the
+  occupant out on every ending but its own death, so neither the bunker's
+  destruction nor a transfer kills the tank any more.
+- **A dug-in tank fought at plain stats.** The three `[CombatDamage] Bunker*`
+  keys were parsed nowhere: retail multiplies damage by 1.3, divides the ROF delay
+  by 1.3 and adds two whole cells to the in-range test. `PenetratesBunker` decides
+  who the damage lands on.
+- **The Battle Fortress could not crush.** `ObjectClass::IsCrushable` is two
+  branches sharing an alliance and iron-curtain test: `OmniCrusher` ignores
+  `Crushable` and the deployed flag but never reaches a building and is vetoed by
+  `OmniCrushResistant`. A dug-in Guardian GI is now shielded from the ordinary
+  branch.
+
+### Fixed — psionics
+
+- **Both psionic immunities were one flag.** Retail defaults
+  `ImmuneToPsionics` and `ImmuneToPsionicWeapons` to yes for buildings and no for
+  everything else, and they do unrelated jobs: the first blocks mind control, the
+  psychedelic gas and the Dominator; the second only zeroes psychic damage. Boris
+  needs them to disagree.
+- **Mind control eligibility was a class test.** `CaptureManager::CanCapture`
+  has none: a target is takeable when its type is not `ImmuneToPsionics`. What
+  keeps a Yuri clone and the Psychic Tower off buildings is the warhead's
+  `Verses` — so Yuri Prime can take a base, as retail allows.
+- **The Chaos Drone gassed its own side.** The psychedelic branch tests the
+  target's *house* against the attacker's first, then immunity, then excludes
+  exactly one class (Building) — so an aircraft in the cloud does go berserk. The
+  duration is assigned, not accumulated, so a second weaker hit overwrites it.
+
+### Fixed — buildings and houses
+
+- **A captured Tech Hospital healed nothing.** Retail runs two independent
+  heals: the per-object `SelfHealing` one HP per `round(RepairRate × 900)` frames,
+  and a house-wide one adding `SelfHeal{Infantry,Unit}Amount` × the owner's
+  `InfantryGainSelfHeal`/`UnitsGainSelfHeal` building count every
+  `SelfHeal{Infantry,Unit}Frames`.
+- **A captured Secret Lab granted nothing.** `HouseClass::CanBuild` opens with
+  two jumps that land past prerequisites, tech level, `Owner=` and the factory: a
+  type listed in the requested type's `PrerequisiteOverride`, or an owned building
+  whose `SecretProduction` is that type. Both were unread.
+- **The Bio Reactor was a hardcode.** Retail has none: absorption answers off
+  `InfantryAbsorb`/`UnitAbsorb`, entry tests `NumPassengers + 1 <= Passengers` and
+  `Size <= SizeLimit`, and the entrant is a plain limboed passenger. The power
+  bonus is now paid inside the building's health scaling.
+- **The cloning broadcast had no test.** An infantry factory that is not itself
+  `Cloning` hands a fresh object of the produced type to every building its owner
+  has, and only a `Cloning=yes` one places it, free, at its own exit. The engine
+  did this already and nothing pinned it; two missing keys were read at the same
+  time.
+
+### Changed
+
+- Two new test suites gained a damage getter their fake weapons were missing
+  once the garrison change made the projectile read it.
 ## [0.3.0] — 2026-09-02
 
 Twenty-six changes. The game had until now been exercised mainly through the iOS
