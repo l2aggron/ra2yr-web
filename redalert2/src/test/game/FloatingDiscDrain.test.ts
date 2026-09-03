@@ -13,7 +13,16 @@ import { PowerTrait } from '@/game/player/trait/PowerTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { Weapon } from '@/game/Weapon';
-import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
+import { AttackState, AttackTrait } from '@/game/gameobject/trait/AttackTrait';
+import { AttackTask } from '@/game/gameobject/task/AttackTask';
+import { MoveInWeaponRangeTask } from '@/game/gameobject/task/move/MoveInWeaponRangeTask';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
+import { Target } from '@/game/Target';
+import { Vector3 } from '@/game/math/Vector3';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { MovementZone } from '@/game/type/MovementZone';
+import { LocomotorType } from '@/game/type/LocomotorType';
+import { WeaponType } from '@/game/WeaponType';
 
 // Task yr-floating-disc-drain: retail [DiskDrain] DrainWeapon=yes versus Drainable=yes buildings.
 // Task yr-disk-drain-cell-break: the link ends by the cell under the drainer,
@@ -265,5 +274,218 @@ describe('round4: the link is held by the cell, not by range (AC-1, AC-2)', () =
         expect(new TechnoRules(ObjectType.Building, ini.getSection('YAREFN'), 0, {}).resourceDestination).toBe(true);
         expect(new TechnoRules(ObjectType.Building, ini.getSection('GAPOWR'), 1, {}).resourceDestination).toBe(false);
         expect(new TechnoRules(ObjectType.Building, ini.getSection('SMIN'), 2, {}).resourceDestination).toBe(true);
+    });
+});
+
+// Task yr-disk-drain-hover: the disc has to be parked ON the building before
+// the link can start. Retail's link start (TechnoClass::Fire @0x6FDD50 ->
+// 0x70FD70) opens with `GetCell()->GetBuilding() == target` and drops the shot
+// otherwise, and [DiskDrain] carries OmniFire only "since if I am directly over
+// my target it will baffle the CloseEnough test for the facing".
+
+/** A patch of tiles with stable identity, indexed by map coords. */
+function fakeMap() {
+    const tiles = new Map<string, any>();
+    const at = (rx: number, ry: number) => {
+        const key = `${rx},${ry}`;
+        let tile = tiles.get(key);
+        if (!tile) {
+            tile = { rx, ry, z: 0, landType: 0, rampType: 0 };
+            tiles.set(key, tile);
+        }
+        return tile;
+    };
+    const tileOccupation: any = {
+        calculateTilesForGameObject(tile: any, obj: any) {
+            const foundation = obj.getFoundation ? obj.getFoundation() : { width: 1, height: 1 };
+            const out: any[] = [];
+            for (let x = 0; x < foundation.width; x++) {
+                for (let y = 0; y < foundation.height; y++) {
+                    out.push(at(tile.rx + x, tile.ry + y));
+                }
+            }
+            return out;
+        },
+        isTileOccupiedBy(tile: any, obj: any) {
+            return this.calculateTilesForGameObject(obj.tile, obj).includes(tile);
+        },
+        getBridgeOnTile: () => undefined,
+        getObjectsOnTile: () => [],
+        getAirObjectsOnTile: () => [],
+    };
+    return { at, tileOccupation };
+}
+
+function hoverScenario({ discAt, drainWeapon = true, withApproach = true }: { discAt: [number, number]; drainWeapon?: boolean; withApproach?: boolean; }) {
+    const { at, tileOccupation } = fakeMap();
+    const game: any = {
+        currentTick: 0,
+        rules: {
+            elevationModel: { getBonus: () => 0 },
+            general: { prism: { type: 'GAPRIS', supportMax: 0, supportModifier: 0 } },
+            combatDamage: { drainMoneyAmount: 30, drainMoneyFrameDelay: 30 },
+        },
+        map: {
+            tiles: { getByMapCoords: (x: number, y: number) => at(x, y) },
+            tileOccupation,
+            isWithinBounds: () => true,
+            getObjectsOnTile: () => [],
+            getGroundObjectsOnTile: () => [],
+        },
+        isValidTarget: () => true,
+        areFriendly: () => false,
+        createTarget: (obj: any, tile: any) => new Target(obj, tile, tileOccupation),
+        traits: noTraits,
+        events: { dispatch: () => undefined },
+    };
+    const victim: any = { name: 'victim', credits: 1000 };
+    victim.powerTrait = new PowerTrait(victim);
+    victim.powerTrait.updateFrom({ rules: { power: 200 }, healthTrait: { health: 100 } }, 'add', game);
+    const owner: any = { name: 'yuri', credits: 0 };
+    // A 2x2 plant on (10,10)..(11,11); its centre tile is the top-left one, so
+    // "over the foundation" and "on the centre tile" are different questions.
+    const plant: any = {
+        id: 2, name: 'GAPOWR', owner: victim, tile: at(10, 10), centerTile: at(10, 10),
+        position: { worldPosition: new Vector3(1000, 0, 1000), tileElevation: 0 },
+        zone: ZoneType.Ground, isDestroyed: false, isDisposed: false, isSpawned: true,
+        rules: { drainable: true, resourceDestination: false, power: 200, isBaseDefense: false },
+        traits: noTraits,
+        isUnit: () => false, isBuilding: () => true, isTechno: () => true, isOverlay: () => false,
+        isAircraft: () => false, isVehicle: () => false, isInfantry: () => false,
+        getFoundation: () => ({ width: 2, height: 2 }),
+        warpedOutTrait: { isInvulnerable: () => false },
+        invulnerableTrait: { isActive: () => false },
+        getBridge: () => undefined,
+    };
+    plant.drainableTrait = new DrainableTrait(plant);
+    const disc: any = {
+        id: 1, name: 'DISK', owner, ammo: -1, isFiring: false, direction: 0,
+        isDestroyed: false, isSpawned: true, zone: ZoneType.Air, onBridge: false,
+        tile: at(discAt[0], discAt[1]),
+        // A non-zero world position: AttackTask treats a zero-length vector as
+        // "not sampled yet" and would re-enter CheckRange forever.
+        position: { worldPosition: new Vector3(900, 0, 1000), tileElevation: 0 },
+        rules: {
+            balloonHover: true, hoverAttack: false, movementZone: MovementZone.Fly,
+            locomotor: LocomotorType.Jumpjet, airRangeBonus: 0, fighter: false,
+            spawned: false, rot: 100, distributedFire: false, omniFire: false,
+        },
+        art: { fireUp: 0 },
+        traits: noTraits,
+        isUnit: () => true, isVehicle: () => true, isInfantry: () => false,
+        isBuilding: () => false, isAircraft: () => false, isTechno: () => true,
+        getFoundation: () => ({ width: 1, height: 1 }),
+        attackTrait: {
+            attackState: AttackState.Idle, currentTarget: undefined,
+            isDisabled: () => false, isOnCooldown: () => false,
+            selectWeaponVersus: () => undefined, expirePassiveScanCooldown: () => undefined,
+        },
+        armedTrait: { isEquippedWithWeapon: () => true },
+        moveTrait: { baseSpeed: 15, isDisabled: () => false, lastMoveResult: 0, lastTeleportTick: -1 },
+        unitOrderTrait: { hasTasks: () => false, waypointPath: undefined },
+    };
+    disc.drainTrait = new DrainTrait(disc);
+    const fired: any[] = [];
+    const weapon: any = {
+        rules: {
+            drainWeapon, fireOnce: true, omniFire: true, limboLaunch: false,
+            spawner: false, cellRangefinding: true, suicide: false,
+        },
+        projectileRules: {
+            arcing: false, vertical: true, subjectToElevation: false, isAntiAir: false,
+            subjectToWalls: false, subjectToCliffs: false, iniRot: 0, rot: 0,
+        },
+        warhead: { rules: { wall: false, ivanBomb: false, temporal: false } },
+        range: 1.5, minRange: 0, type: WeaponType.Secondary,
+        targeting: { canTarget: () => true },
+        hasBurstsLeft: () => false,
+        fire(target: any) { fired.push(target); disc.drainTrait.startDrain(target.obj, this, game); },
+    };
+    const target = new Target(plant, plant.centerTile, tileOccupation);
+    const task = new AttackTask(game, target, weapon, {});
+    task.onStart(disc);
+    let approach: any;
+    if (withApproach) {
+        // The approach the AttackTask itself would have created; a bare prototype
+        // instance is enough for the `instanceof` lookup and the fields read here.
+        approach = Object.create(MoveInWeaponRangeTask.prototype);
+        Object.assign(approach, {
+            children: [], cancellable: true, status: TaskStatus.Running,
+            target: plant, weapon, cancelled: false,
+            cancel() { this.cancelled = true; },
+            isCancelling: () => false,
+        });
+        task.children.push(approach);
+        // What AttackTask records when it launches the approach itself.
+        (task as any).lastSelfTileBeforeMove = disc.tile;
+        (task as any).lastSelfMoveTargetTile = plant.tile;
+        (task as any).moveExecuted = true;
+    }
+    return { game, task, disc, plant, weapon, fired, approach, at, victim, owner, tileOccupation };
+}
+
+describe('yr-disk-drain-hover: the drain link needs the disc over the building', () => {
+    test('the approach is not cut short at the drain weapon range', () => {
+        // One tile west of the foundation: inside DiskDrain's 1.5-cell range,
+        // but not over the building.
+        const s = hoverScenario({ discAt: [9, 10] });
+        expect(s.task.onTick(s.disc)).toBe(false);
+        expect(s.fired.length).toBe(0);
+        expect(s.approach.cancelled).toBe(false);
+        expect(s.disc.drainTrait.getTarget()).toBeUndefined();
+    });
+    test('over any tile of the foundation the approach ends and the link starts', () => {
+        // The far corner of the 2x2 plant - a foundation tile that is NOT the
+        // centre tile, which is where the approach actually stops.
+        const s = hoverScenario({ discAt: [11, 11] });
+        expect(s.task.onTick(s.disc)).toBe(true);
+        expect(s.fired.length).toBe(1);
+        expect(s.approach.cancelled).toBe(true);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        expect(s.plant.drainableTrait.isDrained()).toBe(true);
+    });
+    test('a disc already over the foundation orders no further move', () => {
+        const s = hoverScenario({ discAt: [11, 11], withApproach: false });
+        expect(s.task.onTick(s.disc)).toBe(true);
+        expect(s.task.children.filter((task: any) => task instanceof MoveInWeaponRangeTask).length).toBe(0);
+        expect(s.fired.length).toBe(1);
+    });
+    test('a non-drain weapon still fires from inside its range', () => {
+        // The tightened rule is the drain weapon's alone: the disc laser keeps
+        // firing the moment the approach has it in range.
+        const s = hoverScenario({ discAt: [9, 10], drainWeapon: false });
+        expect(s.task.onTick(s.disc)).toBe(true);
+        expect(s.fired.length).toBe(1);
+    });
+    test('startDrain off the building creates no link at all', () => {
+        const s = hoverScenario({ discAt: [9, 10], withApproach: false });
+        s.disc.drainTrait.startDrain(s.plant, s.weapon, s.game);
+        expect(s.disc.drainTrait.getTarget()).toBeUndefined();
+        expect(s.plant.drainableTrait.isDrained()).toBe(false);
+        expect(s.victim.powerTrait.isDrained()).toBe(false);
+        // Move it over the far corner and the link takes.
+        s.disc.tile = s.at(11, 11);
+        s.disc.drainTrait.startDrain(s.plant, s.weapon, s.game);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        expect(s.victim.powerTrait.isDrained()).toBe(true);
+    });
+    test('a link held over a non-centre foundation tile survives 64 ticks', () => {
+        const s = hoverScenario({ discAt: [11, 11], withApproach: false });
+        s.disc.drainTrait.startDrain(s.plant, s.weapon, s.game);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        for (let i = 0; i < 64; i++) {
+            s.game.currentTick++;
+            s.disc.drainTrait[NotifyTick.onTick](s.disc, s.game);
+        }
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        expect(s.victim.powerTrait.isLowPower()).toBe(true);
+        // Off the foundation, the next cell test drops it.
+        s.disc.tile = s.at(9, 10);
+        for (let i = 0; i < 16; i++) {
+            s.game.currentTick++;
+            s.disc.drainTrait[NotifyTick.onTick](s.disc, s.game);
+        }
+        expect(s.disc.drainTrait.getTarget()).toBeUndefined();
+        expect(s.victim.powerTrait.isLowPower()).toBe(false);
     });
 });

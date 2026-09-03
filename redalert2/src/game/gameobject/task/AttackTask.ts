@@ -432,8 +432,18 @@ export class AttackTask extends Task {
                 (obj.isUnit() &&
                     obj.rules.balloonHover &&
                     !obj.rules.hoverAttack &&
-                    !moveTask &&
-                    obj.tile !== targetTile &&
+                    // A drain weapon has to be fired from directly above the
+                    // building: retail's link start (TechnoClass::Fire @0x6FDD50
+                    // -> 0x70FD70) opens with `GetCell()->GetBuilding() ==
+                    // target` and drops the shot otherwise, and [DiskDrain]
+                    // carries OmniFire only "since if I am directly over my
+                    // target it will baffle the CloseEnough test for the
+                    // facing". Without this the approach is cancelled the
+                    // moment the disc enters the weapon's 1.5-cell range, so it
+                    // fires from beside the foundation and SPEC-DRAIN-7's cell
+                    // test kills the link on the next 16-tick boundary.
+                    (!moveTask || this.weapon.rules.drainWeapon) &&
+                    !this.isOverTargetTile(obj, isValidTarget ? this.target.obj : undefined, targetTile) &&
                     !this.options.holdGround) ||
                 (obj.isAircraft() &&
                     this.weapon.projectileRules.iniRot <= 1 &&
@@ -635,6 +645,20 @@ export class AttackTask extends Task {
         }
         attackTrait.attackState = AttackState.Firing;
         return this.onTick(obj);
+    }
+    /**
+     * Is the attacker already parked on the target for a hover attack? Any tile
+     * of a building's foundation counts, the way retail asks only whether the
+     * cell under the unit holds the target building — and the way
+     * `MoveInWeaponRangeTask.isCloseEnoughToDest` already ends the approach for
+     * a BalloonHover unit. Comparing against `centerTile` instead would leave
+     * the mover satisfied on a corner tile while this task still demanded a
+     * move, burning MAX_MOVE_ATTEMPTS and dropping the attack.
+     */
+    private isOverTargetTile(obj: any, targetObj: any, targetTile: any): boolean {
+        return targetObj?.isBuilding()
+            ? this.game.map.tileOccupation.isTileOccupiedBy(obj.tile, targetObj)
+            : obj.tile === targetTile;
     }
     private shouldDropTarget(target: any): boolean {
         return (this.forceDropTarget ||

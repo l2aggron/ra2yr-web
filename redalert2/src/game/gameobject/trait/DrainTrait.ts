@@ -40,6 +40,14 @@ export class DrainTrait {
             // Not drainable, or another disc already holds it (retail: one drainer per building).
             return;
         }
+        if (!this.isOverTarget(this.gameObject, target, game)) {
+            // Retail's link start (0x70FD70) opens with
+            // `GetCell()->GetBuilding() == target` and returns without touching
+            // either pointer otherwise: a drainer standing beside the building
+            // gets no link at all, rather than one the cell test (SPEC-DRAIN-7)
+            // tears down a few frames later.
+            return;
+        }
         this.release(game);
         this.target = target;
         this.weapon = weapon;
