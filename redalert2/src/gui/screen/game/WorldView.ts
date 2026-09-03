@@ -17,6 +17,7 @@ import { WarheadDetonateFxHandler } from '@/engine/renderable/fx/handler/Warhead
 import { SuperWeaponFxHandler } from '@/engine/renderable/fx/handler/SuperWeaponFxHandler';
 import { CrateFxHandler } from '@/engine/renderable/fx/handler/CrateFxHandler';
 import { BeaconFxHandler } from '@/engine/renderable/fx/handler/BeaconFxHandler';
+import { ParasiteSparkFxHandler } from '@/engine/renderable/fx/handler/ParasiteSparkFxHandler';
 import { VxlBuilderFactory } from '@/engine/renderable/builder/VxlBuilderFactory';
 export class WorldView {
     private disposables = new CompositeDisposable();
@@ -190,6 +191,9 @@ export class WorldView {
         const beaconFxHandler = new BeaconFxHandler(this.game, localPlayer, renderableManager as any, this.renderer, worldSound);
         beaconFxHandler.init();
         this.disposables.add(beaconFxHandler);
+        const parasiteSparkFxHandler = new ParasiteSparkFxHandler(this.game, renderableManager as any);
+        parasiteSparkFxHandler.init();
+        this.disposables.add(parasiteSparkFxHandler);
         const handleLightingChange = (lightingData: any) => {
             worldScene.applyLighting(lighting);
             renderableManager.updateLighting();

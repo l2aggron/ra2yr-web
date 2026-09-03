@@ -18,11 +18,14 @@ interface RenderableManager {
 interface GameObject {
     isVehicle: () => boolean;
     isAircraft: () => boolean;
+    rules: {
+        organic?: boolean;
+    };
     position: {
         worldPosition: THREE.Vector3;
     };
     parasiteableTrait?: {
-        getParasite: () => GameObject;
+        getParasite: () => GameObject | undefined;
     };
     healthTrait: {
         health: number;
@@ -43,22 +46,28 @@ export class ParasiteSparkFxHandler {
         this.game = game;
         this.renderableManager = renderableManager;
         this.disposables = new CompositeDisposable();
-        this.handleObjectDamaged = (event: DamageEvent) => {
-            if ((event.target.isVehicle() || event.target.isAircraft()) &&
-                event.attacker?.obj &&
-                !event.attacker.obj.rules.organic &&
-                event.target.parasiteableTrait?.getParasite() === event.attacker.obj &&
-                event.target.healthTrait.health > 0) {
-                const position = event.target.position.worldPosition.clone();
+    }
+    init(): void {
+        // Retail ParasiteClass::Update (gamemd.exe 0x629FD0): on every damage
+        // tick against a non-infantry victim the parasite spawns a particle
+        // system at the victim's coords before calling ReceiveDamage. The squid
+        // and the dog (Organic=yes) take the grapple branch (UpdateSquid,
+        // 0x6297F0) instead and get no such burst.
+        this.disposables.add(this.game.events.subscribe(EventType.InflictDamage, (event: DamageEvent) => {
+            const target = event.target;
+            const parasite = event.attacker?.obj;
+            if ((target.isVehicle() || target.isAircraft()) &&
+                parasite &&
+                !parasite.rules.organic &&
+                target.parasiteableTrait?.getParasite() === parasite &&
+                target.healthTrait.health > 0) {
+                const position = target.position.worldPosition.clone();
                 position.y += Coords.tileHeightToWorld(0.5);
                 const duration = 20 / GameSpeed.BASE_TICKS_PER_SECOND;
                 const sparkFx = new SparkFx(position, new THREE.Color(1, 1, 1), duration, this.game.speed);
                 this.renderableManager.addEffect(sparkFx);
             }
-        };
-    }
-    init(): void {
-        this.disposables.add(this.game.events.subscribe(EventType.InflictDamage, this.handleObjectDamaged));
+        }));
     }
     dispose(): void {
         this.disposables.dispose();
