@@ -477,8 +477,8 @@ describe('the beam takes any vehicle (AC-4, rework round 1)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Rework round 1 (user live check, 2026-09-02): "поднимает немного и опускает
-// сразу же" - the lift was barely visible.
+// Rework round 1 (user live check, 2026-09-02): the victim rose a little and
+// came straight back down - the lift was barely visible.
 // ---------------------------------------------------------------------------
 
 describe('why the hold died on its own (rework round 1 root cause)', () => {
@@ -602,6 +602,75 @@ describe('why the hold died on its own (rework round 1 root cause)', () => {
         second.magnetizedTrait.refresh(second, game, lifter, lifter.weapon);
         expect(first.magnetizedTrait.getLifter()).toBeUndefined();
         expect(second.magnetizedTrait.getLifter()).toBe(lifter);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Rework round 3 (user live check, 2026-09-03): the Magnetron pulls its targets
+// in but never lets them go. Both defects below were measured in a skirmish and
+// neither was modelled here: every pull the suite drove ran along one axis,
+// and every lifter it built was standing still when the beam landed.
+// ---------------------------------------------------------------------------
+
+describe('the arrival that never arrived (rework round 3)', () => {
+    test('a diagonal pull that stalls a fraction of a lepton outside the ring still drops', () => {
+        // The live numbers, verbatim: the victim settled at 20.00000000000017
+        // leptons from its Magnetron, the drag step came out as 1.7e-13, and
+        // adding it to a coordinate of ~1.6e4 (ulp ~4e-12) left the position
+        // bit-identical - an attracting fixed point just outside the arrival
+        // ring, which nothing else could ever break (SPEC-MAG-20). Two of eight
+        // lifts ended there; the six that dropped were the ones whose approach
+        // happened to land on or inside the ring exactly.
+        const game = fakeGame();
+        const victim = fakeVictim({ rx: 61, ry: 16 });
+        const lifter = fakeLifter(61, 16);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        victim.position.moveToLeptons({ x: 15762.72658355138, y: 4231.0224688317685 });
+        victim.position.tileElevation = Coords.worldToTileHeight(victim.rules.jumpjetHeight);
+
+        const from = victim.position.getMapPosition();
+        const to = lifter.position.getMapPosition();
+        const gap = Math.hypot(to.x - from.x, to.y - from.y);
+        // Outside the ring, but by less than a millionth of a lepton.
+        expect(gap).toBeGreaterThan(20);
+        expect(gap).toBeLessThan(20.000001);
+
+        tick(trait, victim, 400);
+        expect(trait.isActive()).toBe(false);
+        expect(victim.position.tileElevation).toBe(0);
+        expect(victim.zone).toBe(ZoneType.Ground);
+        expect(game.map.occupied.has(victim)).toBe(true);
+    });
+});
+
+describe('the lifter that was still rolling (rework round 3)', () => {
+    test('a Magnetron that fires while closing keeps its victim, and a later move order drops it', () => {
+        // The AttackTask fires as soon as the target is in range, so a Magnetron
+        // that had to drive up is still in motion on the tick the beam lands.
+        // Reading moveTrait.isMoving() as the release trigger dropped the victim
+        // one tick later at elevation 0 - measured live at ticks 4453/4454.
+        // Retail releases from FootClass::AssignDestination 0x4D94B0, an order.
+        const game = fakeGame();
+        const victim = fakeVictim();
+        const lifter = fakeLifter(60);
+        lifter.moveTrait.moving = true;
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+
+        tick(trait, victim, 40);
+        expect(trait.getLifter()).toBe(lifter);
+        expect(victim.position.tileElevation).toBeGreaterThan(0);
+
+        // The approach ends; the hold is unaffected either way.
+        lifter.moveTrait.moving = false;
+        tick(trait, victim, 1);
+        expect(trait.getLifter()).toBe(lifter);
+
+        // A move ordered after the capture still releases.
+        lifter.moveTrait.moving = true;
+        tick(trait, victim, 1);
+        expect(trait.getLifter()).toBeUndefined();
     });
 });
 

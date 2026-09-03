@@ -48,6 +48,9 @@ export class MagnetizedTrait {
     private disabledAttack = false;
     private crashRate = 0;
     private beamWeapon: any;
+    // Whether the lifter was in motion on the previous tick of the hold, so the
+    // release can key off a move ORDER rather than off the fact of moving.
+    private lifterWasMoving = false;
 
     /**
      * A beam hit. The first one lifts the victim out of its cell and opens the
@@ -68,6 +71,10 @@ export class MagnetizedTrait {
         this.game = game;
         this.lifter = lifter;
         this.beamWeapon = weapon;
+        // A Magnetron that closed on its target fires the moment the target is
+        // in range, so it is usually still rolling when the beam lands. That
+        // motion predates the capture and is not the order retail releases on.
+        this.lifterWasMoving = !!lifter?.moveTrait?.isMoving();
         if (this.active) {
             return;
         }
@@ -120,7 +127,16 @@ export class MagnetizedTrait {
         if (!lifter || lifter.isDestroyed || !lifter.isSpawned) {
             return true;
         }
-        if (lifter.moveTrait?.isMoving()) {
+        // AssignDestination is an EVENT: retail releases when the Magnetron is
+        // GIVEN a destination, not for every frame it happens to be in motion.
+        // Reading the state instead dropped a victim on the tick after the lift
+        // whenever the Magnetron was still closing when it fired - measured
+        // live: lifted at tick 4453 while moving, released at 4454, elevation
+        // never left 0. Only a fresh start of movement counts.
+        const moving = !!lifter.moveTrait?.isMoving();
+        const startedMoving = moving && !this.lifterWasMoving;
+        this.lifterWasMoving = moving;
+        if (startedMoving) {
             return true;
         }
         const target = lifter.attackTrait?.currentTarget?.obj;
@@ -200,7 +216,18 @@ export class MagnetizedTrait {
         if (gameObject.position.tileElevation < target / 2) {
             return false;
         }
-        const step = Math.min(gameObject.rules.jumpjetSpeed, distance - ARRIVAL_LEPTONS);
+        // A full locomotor step, never one shortened to land ON the arrival
+        // ring. Retail's integrator 0x54D0F0 moves at CurrentSpeed toward the
+        // destination and lets the Cruising handler notice the 20 leptons on a
+        // later frame; clamping the step to `distance - ARRIVAL_LEPTONS` instead
+        // made 20 leptons an attracting fixed point, and at map scale (~1.6e4
+        // leptons, an ulp of ~4e-12) the final sub-ulp step is lost to rounding:
+        // the victim settles a few ULPs ABOVE the ring, so the arrival test can
+        // never fire and nothing else can end the hold (SPEC-MAG-20). Measured
+        // live: distance 20.00000000000017, step 1.7e-13, position unchanged,
+        // held forever. Clamping to `distance` keeps a fast locomotor from
+        // sailing past the lifter without reintroducing the fixed point.
+        const step = Math.min(gameObject.rules.jumpjetSpeed, distance);
         const oldTile = gameObject.tile;
         delta.multiplyScalar(step / distance);
         const next = new Vector2(from.x + delta.x, from.y + delta.y);
