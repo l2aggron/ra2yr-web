@@ -16,7 +16,7 @@ import * as DebugUtils from "@/engine/gfx/DebugUtils";
 import * as MapSpriteTranslation from "@/engine/renderable/MapSpriteTranslation";
 import * as BuildingAnimArtProps from "@/engine/renderable/entity/building/BuildingAnimArtProps";
 import { BunkerAnimPhase, BUNKER_CLOSE_INDICES, bunkerPhaseTransition, bunkerSpecialVisibility } from "@/engine/renderable/entity/building/bunkerAnimState";
-import { animDepthOffset } from "@/engine/renderable/entity/building/BuildingAnimArtProps";
+import { animDepthOffset, buildupAnimRate } from "@/engine/renderable/entity/building/BuildingAnimArtProps";
 import * as typeGuard from "@/util/typeGuard";
 import * as HighlightAnimRunner from "@/engine/renderable/entity/HighlightAnimRunner";
 import * as TechnoRules from "@/game/rules/TechnoRules";
@@ -976,10 +976,11 @@ export class Building {
     createAnimObject(e, t, i, r, s) {
         var a = e.art;
         let n = new y.AnimProps(a, t);
+        // AnimProps.frameCount is already the colour half of a shadowed strip,
+        // which is what has to fit in BuildupTime.
         (e.type !== A.AnimationType.BUILDUP &&
             e.type !== A.AnimationType.UNBUILD) ||
-            ((o = n.shadow ? t.numImages / 2 : t.numImages),
-                (n.rate = (o as any) / (60 * this.rules.general.buildupTime)));
+            (n.rate = buildupAnimRate(n.frameCount, this.rules.general.buildupTime));
         var o = { x: i.x + e.offset.x, y: i.y + e.offset.y };
         let l = T.ShpRenderable.factory(this.aggregatedImageData.file, this.palette, this.camera, o, n.shadow, 0, !e.flat, r, s && !e.flat);
         return (l.setSize(t),

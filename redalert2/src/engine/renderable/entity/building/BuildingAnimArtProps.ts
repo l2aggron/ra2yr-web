@@ -89,11 +89,39 @@ export function animDepthOffset(animData: any, occupantCenterOffset?: {
     x: number;
     y: number;
 }): number {
-    if (occupantCenterOffset) {
+    if (occupantCenterOffset && !replacesBody(animData)) {
         return (-(occupantCenterOffset.x + occupantCenterOffset.y) +
             animSortKey(animData)) * Coords.COS_ISO_CAMERA_ALPHA;
     }
     return (animData.depthRank ?? 0) * ANIM_DEPTH_STEP;
+}
+/**
+ * A slot whose sprite REPLACES the building body instead of layering over it.
+ * `setAnimation` hides the body, the bib, the turret and every other slot for
+ * as long as one of these runs, so there is nothing for it to be sorted
+ * against — which is why not one of the 78 `Buildup=` entries in artmd.ini
+ * carries a `BuildupZAdjust`/`BuildupYSort`, and why `assignDepthRanks` leaves
+ * these unranked. The occupant plane has to be kept off them for the same
+ * reason: a bunker under construction holds no unit, and half a foundation of
+ * depth put its buildup behind the terrain it is standing on.
+ */
+function replacesBody(animData: {
+    type?: AnimationType;
+}): boolean {
+    return animData.type === AnimationType.BUILDUP ||
+        animData.type === AnimationType.UNBUILD;
+}
+/**
+ * Frames per second for a buildup/unbuild sequence: the whole strip has to run
+ * in `[General] BuildupTime` minutes, because that is exactly how long the sim
+ * holds the building in `BuildStatus.BuildUp` (`WaitForBuildUpTask` ->
+ * `WaitMinutesTask`). Both sides are then scaled by the same game-speed
+ * multiplier — `Animation.update` multiplies this rate by it, and the sim's
+ * ticks run at it — so the sequence ends on the tick the building goes Ready
+ * at every speed setting.
+ */
+export function buildupAnimRate(frameCount: number, buildupTimeMinutes: number): number {
+    return frameCount / (60 * buildupTimeMinutes);
 }
 export class BuildingAnimArtProps {
     private animsByType: Map<AnimationType, BuildingAnimData[]>;
