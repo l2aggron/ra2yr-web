@@ -16,7 +16,8 @@ import * as DebugUtils from "@/engine/gfx/DebugUtils";
 import * as MapSpriteTranslation from "@/engine/renderable/MapSpriteTranslation";
 import * as BuildingAnimArtProps from "@/engine/renderable/entity/building/BuildingAnimArtProps";
 import { BunkerAnimPhase, BUNKER_CLOSE_INDICES, bunkerPhaseTransition, bunkerSpecialVisibility } from "@/engine/renderable/entity/building/bunkerAnimState";
-import { animDepthOffset, buildupAnimRate } from "@/engine/renderable/entity/building/BuildingAnimArtProps";
+import { animDepthOffset, buildupAnimRate, refineryOreGaugeSlot } from "@/engine/renderable/entity/building/BuildingAnimArtProps";
+import { zShapeFixTileOffset } from "@/engine/renderable/entity/building/zShapeFix";
 import * as typeGuard from "@/util/typeGuard";
 import * as HighlightAnimRunner from "@/engine/renderable/entity/HighlightAnimRunner";
 import * as TechnoRules from "@/game/rules/TechnoRules";
@@ -66,6 +67,11 @@ const j = new Map()
     .set(A.AnimationType.PRODUCTION, A.AnimationType.IDLE)
     .set(A.AnimationType.BUILDUP, A.AnimationType.IDLE)
     .set(A.AnimationType.SPECIAL_DOCKING, A.AnimationType.IDLE)
+    // The Grinder's SpecialAnim runs one pass ([YAGRND_B] LoopCount=1) and the
+    // ActiveAnim comes back: retail replays it from BuildingClass's
+    // anim-expired hook (@0x44E8F0, `if (Type->Grinding && expired ==
+    // Anims[Special]) PlayNthAnim(Active)`), which is what this entry is.
+    .set(A.AnimationType.SPECIAL_GRINDING, A.AnimationType.IDLE)
     .set(A.AnimationType.SPECIAL_REPAIR_START, A.AnimationType.SPECIAL_REPAIR_LOOP)
     .set(A.AnimationType.SPECIAL_REPAIR_LOOP, A.AnimationType.SPECIAL_REPAIR_END)
     .set(A.AnimationType.SPECIAL_REPAIR_END, A.AnimationType.IDLE)
@@ -101,6 +107,10 @@ const l = new Map()
     0,
 ])
     .set(A.AnimationType.SPECIAL_SHOOT, [A.AnimationType.SPECIAL, 0])
+    .set(A.AnimationType.SPECIAL_GRINDING, [
+    A.AnimationType.SPECIAL,
+    0,
+])
     .set(A.AnimationType.FACTORY_DEPLOYING, [
     A.AnimationType.FACTORY_DEPLOYING,
     0,
@@ -192,6 +202,7 @@ export class Building {
     lastPowered: any;
     lastOccupiedState: any;
     bunkerAnimPhase?: BunkerAnimPhase;
+    lastUnitsGround: number = 0;
     lastHealth: any;
     lastWallType: any;
     lastOverpowered: any;
@@ -431,6 +442,18 @@ export class Building {
             this.objectRules.bunker &&
                 !this.gameObject.isDestroyed &&
                 this.updateBunkerAnimation(i);
+            // Grinder: one pass of the grinding SpecialAnim per unit ground.
+            // The trait counts rather than flags, so the edge is the count
+            // moving; the IDLE transition in the j-map brings the ActiveAnim
+            // back when the pass ends.
+            const unitsGround = this.gameObject.grinderTrait?.getUnitsGround();
+            if (unitsGround !== undefined &&
+                unitsGround !== this.lastUnitsGround) {
+                this.lastUnitsGround = unitsGround;
+                !this.gameObject.isDestroyed &&
+                    this.hasAnimation(A.AnimationType.SPECIAL_GRINDING) &&
+                    this.setAnimation(A.AnimationType.SPECIAL_GRINDING, i);
+            }
             var t = this.gameObject.c4ChargeTrait?.hasCharge();
             !this.gameObject.isDestroyed &&
                 this.lastHasC4Charge !== t &&
@@ -788,18 +811,12 @@ export class Building {
         let n = (this.spriteWrap = new THREE.Object3D());
         n.matrixAutoUpdate = false;
         let o = n, l = { ...a }, c = false;
-        r = this.objectArt.zShapePointMove;
-        if ((this.gameObject.rules.refinery ||
-            this.gameObject.rules.nukeSilo) &&
-            r.length) {
+        r = zShapeFixTileOffset(this.objectArt.zShapePointMove);
+        if (r) {
             (o = new THREE.Object3D()),
                 (o.matrixAutoUpdate = false),
                 n.add(o),
                 (c = true);
-            r = {
-                x: -r[0] / g.Coords.ISO_TILE_SIZE,
-                y: -r[1] / g.Coords.ISO_TILE_SIZE,
-            } as any;
             let e = new b.MapSpriteTranslation(r.x, r.y);
             var { spriteOffset: h, anchorPointWorld: r } = e.compute() as any;
             (o.position.x = r.x),
@@ -1168,14 +1185,31 @@ export class Building {
         }
     }
     setActiveAnimationVisible() {
-        let e = this.animArtProps.getByType(A.AnimationType.ACTIVE);
-        // Yuri's slave miner is refinery-flagged but its art has no ACTIVE
-        // anim entries — [e[0]] would yield [undefined] and crash the
-        // destructure below.
-        this.objectRules.refinery && (e = e.length ? [e[0]] : []),
-            e.forEach(({ showWhenUnpowered: e }, t) => {
-                this.setAnimationVisibility(A.AnimationType.ACTIVE, this.powered || e, t);
-            });
+        const anims = this.animArtProps.getByType(A.AnimationType.ACTIVE);
+        // A refinery's ACTIVE family is one ore gauge, not a stack of layers:
+        // exactly one lamp is drawn, the one refineryOreGaugeSlot picks. Every
+        // other building shows its whole ACTIVE family at once (the war
+        // factories, the shipyards and GAAIRC all declare more than one).
+        //
+        // Ore this refinery is holding: retail buffers a harvester's load in
+        // the building ([GAREFN] Storage=200) and converts it to credits over
+        // the following seconds, and that buffer is what the gauge reads. This
+        // engine pays the load straight into the house the moment a harvester
+        // finishes unloading (ReturnOreTask.onTick), so a refinery holds
+        // nothing and the gauge sits on the empty lamp — which is the one
+        // retail draws for an empty refinery. Feed the buffer in here when the
+        // sim grows one.
+        const storedOre = 0;
+        // Yuri's Slave Miner is refinery-flagged with an empty ACTIVE family,
+        // so the gauge is skipped on an empty list rather than the whole
+        // branch being gated on the flag.
+        const gaugeSlot = this.objectRules.refinery && anims.length
+            ? refineryOreGaugeSlot(storedOre, this.objectRules.storage, anims.length)
+            : undefined;
+        anims.forEach(({ showWhenUnpowered }, index) => {
+            this.setAnimationVisibility(A.AnimationType.ACTIVE, (this.powered || showWhenUnpowered) &&
+                (gaugeSlot === undefined || index === gaugeSlot), index);
+        });
     }
     setPowered(r) {
         if (((this.powered = r),
@@ -1317,6 +1351,24 @@ export class Building {
                     this.animations.get(s).start(t);
                     break;
                 }
+            case A.AnimationType.SPECIAL_GRINDING:
+                if (this.objectRules.grinding &&
+                    this.hasAnimation(A.AnimationType.SPECIAL)) {
+                    // Retail's grind pass, @0x519630 (infantry) and @0x739EC0
+                    // (vehicle), both gated on BuildingTypeClass Grinding:
+                    // ClearAnims(Active) then PlayNthAnim(Special). The
+                    // ActiveAnim comes back with the IDLE transition above,
+                    // when the one pass has run out.
+                    this.setAnimationVisibility(A.AnimationType.ACTIVE, false);
+                    const [grindType, grindSlot] = this.getNormalizedAnimType(e);
+                    this.setAnimationVisibility(grindType, true, grindSlot);
+                    const grindObjects = this.animObjects.get(grindType);
+                    this.animations
+                        .get(grindObjects[Math.min(grindSlot, grindObjects.length - 1)])
+                        .start(t);
+                    break;
+                }
+            // falls through
             case A.AnimationType.SUPER_CHARGE_START:
             case A.AnimationType.SUPER_CHARGE_LOOP:
             case A.AnimationType.SUPER_CHARGE_END:

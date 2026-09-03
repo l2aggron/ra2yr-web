@@ -17,6 +17,9 @@ export class EnterRecyclerTask extends EnterBuildingTask {
     }
     onEnter(e: any): void {
         this.game.sellTrait.sell(e);
+        // A Grinder plays one pass of its SpecialAnim per unit fed in; the
+        // Cloning Vats (the other user of this task) has no such anim.
+        this.target.grinderTrait?.notifyUnitGround();
         this.game.events.dispatch(new UnitRecycleEvent(e));
     }
 }

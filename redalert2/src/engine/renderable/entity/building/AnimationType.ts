@@ -18,7 +18,8 @@ export enum AnimationType {
     SPECIAL_REPAIR_END = 16,
     SPECIAL_SHOOT = 17,
     FACTORY_UNDER_DOOR = 18,
-    FACTORY_UNDER_ROOF_DOOR = 19
+    FACTORY_UNDER_ROOF_DOOR = 19,
+    SPECIAL_GRINDING = 20
 }
 /**
  * Whether an anim type stands in for the building's own sprite, so the sprite

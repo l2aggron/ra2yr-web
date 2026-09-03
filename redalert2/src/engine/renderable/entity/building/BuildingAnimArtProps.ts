@@ -112,6 +112,29 @@ function replacesBody(animData: {
         animData.type === AnimationType.UNBUILD;
 }
 /**
+ * Which of a refinery's ACTIVE slots is the one to draw.
+ *
+ * `ActiveAnim..ActiveAnimFour` on a `Refinery=yes` building are not four
+ * layers, they are one four-step ore gauge - `[GAREFN]` declares
+ * `GAREFNL1..GAREFNL4`, the same lamp panel at four fill levels - and retail
+ * draws exactly one of them at a time. `BuildingClass::UpdateAnimations`
+ * (@0x4509D0), in the branch gated on `BuildingTypeClass+0x16BB` (`Refinery`),
+ * computes `level = 4 * storedOre / Storage` by integer division, clears the
+ * slot it was showing and plays `BuildingAnim[Active + min(level, 3)]`; a
+ * negative level draws nothing, which cannot happen for a real ore total.
+ *
+ * `slotCount` clamps in place of retail's fixed four so a refinery that
+ * declares fewer lamps than it has levels lands on its last one instead of
+ * addressing past the end.
+ */
+export function refineryOreGaugeSlot(storedOre: number, storage: number, slotCount: number): number {
+    if (storage <= 0 || storedOre <= 0) {
+        return 0;
+    }
+    const level = Math.floor((4 * storedOre) / storage);
+    return Math.min(level, slotCount - 1);
+}
+/**
  * Frames per second for a buildup/unbuild sequence: the whole strip has to run
  * in `[General] BuildupTime` minutes, because that is exactly how long the sim
  * holds the building in `BuildStatus.BuildUp` (`WaitForBuildUpTask` ->

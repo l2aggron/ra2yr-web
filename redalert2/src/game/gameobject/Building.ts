@@ -8,6 +8,7 @@ import { DockTrait } from "@/game/gameobject/trait/DockTrait";
 import { FreeUnitTrait } from "@/game/gameobject/trait/FreeUnitTrait";
 import { SlaveMinerTrait } from "@/game/gameobject/trait/SlaveMinerTrait";
 import { TankBunkerTrait } from "@/game/gameobject/trait/TankBunkerTrait";
+import { GrinderTrait } from "@/game/gameobject/trait/GrinderTrait";
 import { AbsorbTrait } from "@/game/gameobject/trait/AbsorbTrait";
 import { Techno } from "@/game/gameobject/Techno";
 import { BuildStatus } from "@/game/gameobject/BuildStatus";
@@ -60,6 +61,7 @@ export class Building extends Techno {
     public gapGeneratorTrait?: GapGeneratorTrait;
     public psychicDetectorTrait?: PsychicDetectorTrait;
     public tankBunkerTrait?: TankBunkerTrait;
+    public grinderTrait?: GrinderTrait;
     public absorbTrait?: AbsorbTrait;
     static factory(owner: any, rules: TechnoRules, gameRules: any, art: any, world: any, coords: any): Building {
         const building = new this(owner, rules, art);
@@ -136,6 +138,10 @@ export class Building extends Techno {
         if (rules.bunker) {
             building.tankBunkerTrait = new TankBunkerTrait(building);
             building.traits.add(building.tankBunkerTrait);
+        }
+        if (rules.grinding) {
+            building.grinderTrait = new GrinderTrait();
+            building.traits.add(building.grinderTrait);
         }
         // Retail TechnoClass::IsAbsorbAllowed @0x4598A0 - either flag makes the
         // building an absorber, and neither has anything to do with CanBeOccupied.
