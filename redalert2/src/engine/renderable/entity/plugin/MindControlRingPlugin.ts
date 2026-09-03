@@ -8,10 +8,11 @@
  * LoopCount=-1 in artmd.ini and live exactly as long as the capture does.
  *
  * The link LINE is a different thing and lives on the controller
- * (MindControlLinkPlugin): retail only draws it while the controller is
- * selected, which is why [CombatDamage] MindControlAttackLineFrames exists to
- * force it for 20 frames during the capture itself. The ring is what makes a
- * Mastermind's victims readable at a glance, and it is never selection-gated.
+ * (MindControlLinkPlugin): retail draws it only while the controller or one of
+ * its victims is selected (CaptureManagerClass::DrawLinks @0x472160), which is
+ * why [CombatDamage] MindControlAttackLineFrames exists to force it for 20
+ * frames during the capture itself. The ring is what makes a Mastermind's
+ * victims readable at a glance, and it is never selection-gated.
  */
 export class MindControlRingPlugin {
     private victim: any;

@@ -222,7 +222,7 @@ export class RenderableFactory {
             }
             plugins.push(new ChronoSparkleFxPlugin(entity, this.rules.audioVisual.chronoSparkle1));
             if (entity.mindControllerTrait || entity.openToppedTrait) {
-                plugins.push(new MindControlLinkPlugin(entity, selectionModel, this.alliances, this.localPlayer as any));
+                plugins.push(new MindControlLinkPlugin(entity, this.unitSelection, this.alliances, this.localPlayer as any));
             }
             if (entity.drainTrait) {
                 plugins.push(new DrainLinkPlugin(entity, this.rules.combatDamage.drainAnimationType));
