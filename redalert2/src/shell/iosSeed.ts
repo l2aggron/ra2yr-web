@@ -151,11 +151,18 @@ export function isNativeShell(): boolean {
  * game resources (served by the shell at /gameres/) into origin-private storage,
  * then marks the import as complete exactly like GameResImporter would.
  *
- * No-op outside the shell, or once storage is already seeded.
+ * Also runs on the desktop dev server, which mounts the same /gameres/ tree:
+ * the launcher opens the plain URL, not `?shell=1`, so gating this on the shell
+ * flag meant a re-import never reached the player — the browser kept serving
+ * whatever had been copied into storage on the one visit that did carry the
+ * flag. A page with no bundle behind it (a public web build) 404s the manifest
+ * and this stays a no-op.
  */
 export async function seedGameResFromShell(): Promise<void> {
-    if (!isNativeShell())
+    const manifest = await loadSeedManifest();
+    if (!manifest) {
         return;
+    }
     // Never trust the localStorage flag alone: the OS can purge origin storage
     // (iOS disk pressure) while localStorage survives, or vice versa. The seed
     // itself verifies per-file sizes and only copies what is missing or stale,
@@ -163,7 +170,7 @@ export async function seedGameResFromShell(): Promise<void> {
     let overlay: ReturnType<typeof createSeedOverlay> | undefined;
     let wroteFiles = 0;
     try {
-        wroteFiles = await runSeed((text) => {
+        wroteFiles = await runSeed(manifest, (text) => {
             overlay ??= createSeedOverlay();
             overlay.setText(text);
         });
@@ -200,12 +207,33 @@ function createSeedOverlay(): { setText: (text: string) => void; remove: () => v
     };
 }
 
-async function runSeed(onProgress: (text: string) => void): Promise<number> {
-    const manifestResponse = await fetch('/gameres/manifest.json');
-    if (!manifestResponse.ok) {
-        throw new Error(`Shell seed manifest missing (${manifestResponse.status})`);
+/**
+ * The bundle manifest, or undefined when this page is not served with one.
+ * In the real shell a missing manifest is a broken build and stays an error;
+ * in a browser it just means there is no bundle to seed from.
+ */
+async function loadSeedManifest(): Promise<SeedManifest | undefined> {
+    let response: Response;
+    try {
+        response = await fetch('/gameres/manifest.json');
     }
-    const manifest: SeedManifest = await manifestResponse.json();
+    catch (e) {
+        if (isRealNativeShell()) {
+            throw e;
+        }
+        console.info('[iosSeed] No bundled game resources behind this page', e);
+        return undefined;
+    }
+    if (!response.ok) {
+        if (isRealNativeShell()) {
+            throw new Error(`Shell seed manifest missing (${response.status})`);
+        }
+        return undefined;
+    }
+    return await response.json();
+}
+
+async function runSeed(manifest: SeedManifest, onProgress: (text: string) => void): Promise<number> {
     const totalBytes = manifest.files.reduce((sum, f) => sum + f.size, 0);
     let copiedBytes = 0;
     let wroteFiles = 0;
