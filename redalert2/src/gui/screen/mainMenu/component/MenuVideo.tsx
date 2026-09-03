@@ -95,6 +95,29 @@ export class MenuVideo extends React.Component<MenuVideoProps, MenuVideoState> {
         });
         visibility.observe(video);
         this.disposables.add(() => visibility.disconnect());
+        // Two more ways to arrive at the menu with nothing playing, neither of
+        // which produces an intersection change. The launcher opens the browser
+        // and the boot takes long enough to switch away from it: a tab that is
+        // hidden when the clip is revealed does not start, and coming back to
+        // it is a document-visibility event, not a layout one. And a browser
+        // set to require a gesture before any media rejects the play() above,
+        // with no further trigger on this screen. play() returns immediately
+        // once it is running, so both listeners are idle after the first one
+        // that works.
+        const retry = () => play();
+        const onVisibilityChange = () => {
+            if (document.visibilityState === "visible") {
+                play();
+            }
+        };
+        document.addEventListener("visibilitychange", onVisibilityChange);
+        document.addEventListener("pointerdown", retry);
+        document.addEventListener("keydown", retry);
+        this.disposables.add(() => {
+            document.removeEventListener("visibilitychange", onVisibilityChange);
+            document.removeEventListener("pointerdown", retry);
+            document.removeEventListener("keydown", retry);
+        });
         video.addEventListener("error", (e) => {
             console.error('[MenuVideo] Video error:', e);
         });
