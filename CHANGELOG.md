@@ -15,6 +15,66 @@ this repository.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [semantic](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] — 2026-09-03
+
+Eleven changes. A second desktop play session, plus the tooling that made
+repeated play sessions cheap.
+
+### Added
+
+- **One-click desktop launcher.** `scripts/dev-desktop.cmd` starts the dev
+  server under bun with `RA2_HTTP=1`, waits for port 4000 and opens the browser
+  itself; `scripts/install-desktop-shortcut.ps1` puts a shortcut carrying the app
+  icon on the desktop. Reviewing changes means booting the game repeatedly, and
+  the documented `bun run dev` puts vite on Node, which fails below 20.19.
+
+### Fixed — rendering
+
+- **Building animations were sorted behind their own body.** A previous
+  bunker-only correction had been generalised to every building: anim-slot depth
+  was measured from the *occupant* plane, half a foundation further from the
+  camera than the building's sprite anchor. Nothing but a bunker draws a unit
+  inside its footprint.
+- **Buildup sprites came up transparent.** Same root cause seen from the other
+  end: the shipyard's construction animation drew the terrain through it and the
+  Bio Reactor came up see-through, because a buildup sprite *replaces* the body
+  rather than sitting in front of it.
+- **The war factory disappeared while a vehicle drove out.** The building's own
+  sprite was hidden for the deploying animations the way it is for buildup.
+  Buildup is a full-building sequence, so hiding is right there; the deploying
+  animation is not — measured on all three war factories, its frame 0 draws the
+  roof and front wall and omits the rest.
+- **A unit on a bridge cast its shadow on the ground below.** The scene has
+  exactly one shadow receiver, the ground quad, so a vehicle four tile-heights up
+  landed its shadow ~1.7 tiles away along the light direction. It is now caught on
+  the deck it stands on. *(The ground ghost this leaves behind is a recorded,
+  still-open gap.)*
+- **The mind-control link was drawn from one end only.** Selecting a
+  mind-controlled unit showed nothing, so there was no way to see who owned it.
+  Retail draws the link once from each live techno's own end.
+
+### Fixed — gameplay
+
+- **The tank teleported into and out of the Tank Bunker.** Both halves of the
+  dig-in were a jump: entering, the tank drove to the first foundation cell it
+  touched and then covered the last 229×128 leptons in a single frame. It now
+  drives in and out.
+- **Packing a Slave Miner emptied the sidebar.** Undeploying unspawns the
+  building and then spawns the vehicle, so the sidebar sees two separate world
+  events, and at the instant between them the player owns neither a refinery nor a
+  miner — dropping every `PROC`-gated cameo.
+- **Relocating a Slave Miner left its slaves at the old patch.** Slaves are
+  generic harvesters and a generic harvester remembers its ore site, so after the
+  undeploy/move/redeploy every slave walked back to where the miner used to be.
+- **`Foundation=3X3` yielded a NaN footprint.** Retail `artmd.ini` writes an
+  uppercase X for `[CALA14]` and `[CALA15]`, both registered building types; the
+  parser split on a lowercase `x` only, so both got width 3 and height NaN, and
+  every consumer of the footprint inherited it.
+
+### Changed
+
+- The README quick start now names a command that actually runs, and points at
+  the Windows launcher.
 ## [0.4.0] — 2026-09-02
 
 Nineteen changes. A systematic pass: the retail `gamemd.exe` was decompiled in

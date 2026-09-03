@@ -25,6 +25,34 @@ your install:
 ./scripts/setup.sh /path/to/your/ra2/install
 ```
 
+## This fork
+
+A fork of [ammaarreshi/RedAlert2-Mac-iOS-iPad](https://github.com/ammaarreshi/RedAlert2-Mac-iOS-iPad),
+branched at `991945d`. Everything else in this README describes the port as
+upstream built it; this section is what has been added on top.
+
+The work here is **retail fidelity for Yuri's Revenge**: rules keys the
+Chrono Divide-lineage engine never parsed, and behaviours that diverge from what
+the retail binary actually does. Where the ini files do not settle a question,
+the answer was read out of a Ghidra decompile of the retail `gamemd.exe` — the
+addresses cited in the changelog and in commit messages come from there. No
+retail code or data is included in this repository.
+
+Sixty-seven commits over the base, in four releases:
+
+| release | what |
+|---|---|
+| [0.2.0](../../releases/tag/v0.2.0) | Industrial Plant, Mastermind overload, Floating Disc drain, Battle Fortress passengers — four mechanics whose rules keys were never read at all |
+| [0.3.0](../../releases/tag/v0.3.0) | 26 fixes found by playing on desktop: draw order and shadows, garrison and bunker combat, the Magnetron, Yuri's mining, building passability |
+| [0.4.0](../../releases/tag/v0.4.0) | 19 fixes read out of the retail decompile: weapons and fuses, urban combat, the two psionic immunities, buildings driven off their ini keys instead of hardcodes |
+| [0.5.0](../../releases/tag/v0.5.0) | 11 fixes from a second desktop pass, plus a one-click Windows launcher |
+
+[CHANGELOG.md](CHANGELOG.md) states every one of them and why.
+
+Upstream ships no version tags and left `redalert2/package.json` at `0.0.0`
+while the iOS bundle said `0.1.0`. That base state is fixed here as 0.1.0, and
+the web package and the iOS bundle now carry the same version.
+
 ## Why this port is shaped differently than Generals
 
 The sibling project ([Generals-Mac-iOS-iPad](https://github.com/ammaarreshi/Generals-Mac-iOS-iPad))
