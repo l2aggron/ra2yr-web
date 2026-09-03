@@ -410,9 +410,16 @@ export class MoveTask extends Task {
     protected hasReachedDestination(unit: Unit): boolean {
         return !this.path!.length;
     }
-    updateTarget(tile: Tile, toBridge: boolean): void {
+    updateTarget(tile: Tile, toBridge: boolean, targetOffset?: Vector2): void {
         this.targetTile = tile;
         this.toBridge = toBridge;
+        if (targetOffset) {
+            // Both halves are needed: onStart derives the offset from the
+            // options, onTick's path recompute reads the field, and a caller
+            // may set the target either before or after the task has started.
+            this.options = { ...this.options, targetOffset };
+            this.targetOffset = targetOffset;
+        }
         this.needsPathUpdate = true;
         this.targetChangeRequested = true;
     }

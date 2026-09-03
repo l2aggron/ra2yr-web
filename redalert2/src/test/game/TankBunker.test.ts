@@ -10,6 +10,7 @@ import { EnterBunkerTask } from '@/game/gameobject/task/EnterBunkerTask';
 import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { TankBunkerTrait } from '@/game/gameobject/trait/TankBunkerTrait';
+import { Building } from '@/game/gameobject/Building';
 import { BuildingAnimArtProps } from '@/engine/renderable/entity/building/BuildingAnimArtProps';
 import { ObjectArt } from '@/game/art/ObjectArt';
 import { ObjectType } from '@/engine/type/ObjectType';
@@ -111,12 +112,10 @@ function scenario() {
         traits: [] as any[],
         addTrait(trait: any) { this.traits.push(trait); },
         getFoundation() { return this.art.foundation; },
-        getFoundationCenterOffset() {
-            return {
-                x: (this.art.foundation.width / 2) * Coords.LEPTONS_PER_TILE,
-                y: (this.art.foundation.height / 2) * Coords.LEPTONS_PER_TILE,
-            };
-        },
+        // The real building's own coordinate maths, so the fake cannot drift
+        // from BuildingClass::GetCoords @0x447AC0.
+        getFoundationCenterOffset: Building.prototype.getFoundationCenterOffset,
+        getFoundationCenterSpot: Building.prototype.getFoundationCenterSpot,
     };
     building.tankBunkerTrait = new TankBunkerTrait(building);
 

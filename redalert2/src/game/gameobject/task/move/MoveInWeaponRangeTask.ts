@@ -36,9 +36,38 @@ export class MoveInWeaponRangeTask extends MoveTask {
         this.rangeHelper = new RangeHelper(game.map.tileOccupation);
         this.losHelper = new LosHelper(game.map.tiles, game.map.tileOccupation);
     }
+    /**
+     * Where retail parks a BalloonHover attacker that is going for a building:
+     * UnitClass::ApproachTarget @0x7414E0 hands the target OBJECT to
+     * SetDestination @0x741970 instead of picking a stand-off cell the way
+     * FootClass::ApproachTarget @0x4D5690 does, and an object destination
+     * resolves through BuildingClass::GetCoords @0x447AC0 to the foundation's
+     * geometric middle. That point is a coordinate, not a cell: on an even
+     * foundation dimension it lands on a cell boundary, so it needs the tile
+     * AND the sub-tile offset, the same pair the tank bunker's drive-in leg
+     * uses (EnterBunkerTask.createParkingTask).
+     */
+    private getHoverParkSpot(unit: any): { tile: any; offset: Vector2 } | undefined {
+        return unit?.rules.balloonHover &&
+            !unit.rules.hoverAttack &&
+            this.target instanceof GameObject &&
+            this.target.isBuilding()
+            ? (this.target as any).getFoundationCenterSpot(this.game.map.tiles)
+            : undefined;
+    }
     onStart(unit: any) {
         let target = this.target;
         let map = this.game.map;
+        const parkSpot = this.getHoverParkSpot(unit);
+        if (parkSpot) {
+            // MoveTask.onStart prefers a sub-cell offset carried over from the
+            // unit's last move to the one in the options, so a stale carry
+            // would silently win over the parking point. Drop it, the way
+            // TankBunkerTrait.store drops the bunker's after the drive-in: the
+            // building's coordinate is not a sub-cell to be carried anywhere.
+            unit.moveTrait.lastTargetOffset = undefined;
+            this.updateTarget(parkSpot.tile, false, parkSpot.offset);
+        }
         if (target instanceof GameObject &&
             target.isBuilding() &&
             unit.rules.movementZone !== MovementZone.Fly) {
@@ -105,11 +134,24 @@ export class MoveInWeaponRangeTask extends MoveTask {
                 return false;
             }
         }
-        else if (this.game.map.tileOccupation
-            .getAirObjectsOnTile(tile)
-            .filter((obj: any) => obj.isUnit() &&
-            obj.moveTrait.moveState !== MoveState.Moving &&
-            obj !== unit).length) {
+        else if (!this.getHoverParkSpot(unit) &&
+            this.game.map.tileOccupation
+                .getAirObjectsOnTile(tile)
+                .filter((obj: any) => obj.isUnit() &&
+                obj.moveTrait.moveState !== MoveState.Moving &&
+                obj !== unit).length) {
+            // Air units normally refuse to settle on a tile another one is
+            // already parked on, so idling aircraft do not pile up. A
+            // BalloonHover attacker going for a building is the exception:
+            // retail sends every one of them to the SAME point (the building's
+            // coordinate) and never turns them away, because
+            // FlyLocomotionClass does not override
+            // ILocomotion::Can_Enter_Cell - it inherits LocomotionClass's
+            // @0x55ABF0, which returns Move::OK unconditionally, unlike the
+            // Drive (@0x41CE20) and Jumpjet (@0x5250D0) overrides. Applying
+            // the rule here made a second disc ordered onto an already drained
+            // building burn MAX_MOVE_ATTEMPTS and drop its attack instead of
+            // stacking on the first.
             return false;
         }
         return (!(this.isBombingRun(unit) && !this.bomberCanReturn(tile)) &&
@@ -117,21 +159,17 @@ export class MoveInWeaponRangeTask extends MoveTask {
     }
     isCloseEnoughToDest(unit: any, tile: any): boolean {
         if (unit.rules.balloonHover && !unit.rules.hoverAttack) {
-            // Retail parks a BalloonHover attacker on the target's own
-            // coordinate, not on the nearest cell it occupies:
-            // UnitClass::ApproachTarget @0x7414E0 calls
-            // SetDestination(this->Target) with the target OBJECT, and
-            // BuildingClass::GetCoords @0x447AC0 turns an object destination
-            // into Location + (FoundationWidth - 1) / 2 by
-            // (FoundationHeight - 1) / 2 cells -- the middle of the
-            // foundation. Accepting any foundation tile here stopped the disc
-            // on the first corner it touched. The drain LINK stays looser and
-            // still holds from any foundation tile (DrainTrait.isOverTarget),
-            // so a disc nudged off the middle keeps draining.
-            const destination = this.target instanceof GameObject && this.target.isBuilding()
-                ? (this.target as any).centerTile
-                : this.target;
-            return this.rangeHelper.isInTileRange(tile, destination, 0, 0);
+            // The approach ends on the cell that holds retail's building
+            // coordinate (getHoverParkSpot), not on the nearest cell the
+            // building occupies: accepting any foundation tile here stopped
+            // the disc on the first corner it touched. On an even foundation
+            // dimension that cell is the one down-right of `centerTile`,
+            // because the coordinate falls on their shared boundary. The drain
+            // LINK stays looser and still holds from any foundation tile
+            // (DrainTrait.isOverTarget), so a disc nudged off the middle keeps
+            // draining.
+            const parkSpot = this.getHoverParkSpot(unit);
+            return this.rangeHelper.isInTileRange(tile, parkSpot ? parkSpot.tile : this.target, 0, 0);
         }
         if (this.weapon.rules.cellRangefinding || !unit.isInfantry()) {
             return (this.rangeHelper.isInWeaponRange(unit, this.target, this.weapon, this.game.rules, tile) &&

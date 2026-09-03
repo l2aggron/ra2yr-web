@@ -14,6 +14,7 @@ import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { NotifyUnspawn } from '@/game/gameobject/trait/interface/NotifyUnspawn';
 import { canEnterBunker, EnterBunkerTask } from '@/game/gameobject/task/EnterBunkerTask';
 import { TankBunkerTrait } from '@/game/gameobject/trait/TankBunkerTrait';
+import { Building } from '@/game/gameobject/Building';
 
 // Task yr-tank-bunker-entry-gate. Retail runs five checks before a vehicle may
 // dig in (gate @0x70FB50, the only reader of Bunkerable in the exe) and then
@@ -244,12 +245,10 @@ function scenario({ passable = true }: { passable?: boolean } = {}) {
         },
         dispose: () => {},
         getFoundation() { return this.art.foundation; },
-        getFoundationCenterOffset() {
-            return {
-                x: (this.art.foundation.width / 2) * Coords.LEPTONS_PER_TILE,
-                y: (this.art.foundation.height / 2) * Coords.LEPTONS_PER_TILE,
-            };
-        },
+        // The real building's own coordinate maths, so the fake cannot drift
+        // from BuildingClass::GetCoords @0x447AC0.
+        getFoundationCenterOffset: Building.prototype.getFoundationCenterOffset,
+        getFoundationCenterSpot: Building.prototype.getFoundationCenterSpot,
         get tile() { return this.position.tile; },
     };
     building.tankBunkerTrait = new TankBunkerTrait(building);

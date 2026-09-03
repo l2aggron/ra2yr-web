@@ -6,7 +6,6 @@ import { ArmedTrait } from '@/game/gameobject/trait/ArmedTrait';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { Weapon } from '@/game/Weapon';
 import { WeaponType } from '@/game/WeaponType';
-import { Coords } from '@/game/Coords';
 import { Vector2 } from '@/game/math/Vector2';
 import { fnv32a } from '@/util/math';
 
@@ -83,20 +82,7 @@ export class TankBunkerTrait {
      * UnloadBunker @0x4593A0 puts it back before it drives off.
      */
     getParkingSpot(game: any): { tile: any; offset: Vector2 } | undefined {
-        const building = this.building;
-        const center = building.getFoundationCenterOffset();
-        const x = building.tile.rx * Coords.LEPTONS_PER_TILE + center.x;
-        const y = building.tile.ry * Coords.LEPTONS_PER_TILE + center.y;
-        const rx = Math.floor(x / Coords.LEPTONS_PER_TILE);
-        const ry = Math.floor(y / Coords.LEPTONS_PER_TILE);
-        const tile = game.map.tiles.getByMapCoords(rx, ry);
-        if (!tile) {
-            return undefined;
-        }
-        return {
-            tile,
-            offset: new Vector2(x - rx * Coords.LEPTONS_PER_TILE, y - ry * Coords.LEPTONS_PER_TILE),
-        };
+        return this.building.getFoundationCenterSpot(game.map.tiles);
     }
     /**
      * Where the released tank is sent. Retail EmptyBunker @0x4595C0 asks

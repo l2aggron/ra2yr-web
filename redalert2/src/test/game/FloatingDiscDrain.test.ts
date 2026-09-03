@@ -16,9 +16,13 @@ import { Weapon } from '@/game/Weapon';
 import { AttackState, AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { AttackTask } from '@/game/gameobject/task/AttackTask';
 import { MoveInWeaponRangeTask } from '@/game/gameobject/task/move/MoveInWeaponRangeTask';
+import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { MoveState } from '@/game/gameobject/trait/MoveTrait';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { Target } from '@/game/Target';
 import { GameObject } from '@/game/gameobject/GameObject';
+import { Building } from '@/game/gameobject/Building';
+import { Vector2 } from '@/game/math/Vector2';
 import { Vector3 } from '@/game/math/Vector3';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { MovementZone } from '@/game/type/MovementZone';
@@ -330,6 +334,7 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
             tiles: { getByMapCoords: (x: number, y: number) => at(x, y) },
             tileOccupation,
             isWithinBounds: () => true,
+            mapBounds: { isWithinBounds: () => true },
             getObjectsOnTile: () => [],
             getGroundObjectsOnTile: () => [],
         },
@@ -361,6 +366,10 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
         isUnit: () => false, isBuilding: () => true, isTechno: () => true, isOverlay: () => false,
         isAircraft: () => false, isVehicle: () => false, isInfantry: () => false,
         getFoundation: () => foundation,
+        // The real building's own coordinate maths, so the fake cannot drift
+        // from BuildingClass::GetCoords @0x447AC0.
+        getFoundationCenterOffset: Building.prototype.getFoundationCenterOffset,
+        getFoundationCenterSpot: Building.prototype.getFoundationCenterSpot,
         warpedOutTrait: { isInvulnerable: () => false },
         invulnerableTrait: { isActive: () => false },
         getBridge: () => undefined,
@@ -377,7 +386,13 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
         tile: at(discAt[0], discAt[1]),
         // A non-zero world position: AttackTask treats a zero-length vector as
         // "not sampled yet" and would re-enter CheckRange forever.
-        position: { worldPosition: new Vector3(900, 0, 1000), tileElevation: 0 },
+        position: {
+            worldPosition: new Vector3(900, 0, 1000), tileElevation: 0,
+            // What MoveTask.computeTargetOffset reads when no parking offset
+            // is in play: a vehicle's sub-cell centre.
+            computeSubCellOffset: () => new Vector2(128, 128),
+            getTileOffset: () => new Vector2(128, 128),
+        },
         rules: {
             balloonHover: true, hoverAttack: false, movementZone: MovementZone.Fly,
             locomotor: LocomotorType.Jumpjet, airRangeBonus: 0, fighter: false,
@@ -394,7 +409,12 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
             selectWeaponVersus: () => undefined, expirePassiveScanCooldown: () => undefined,
         },
         armedTrait: { isEquippedWithWeapon: () => true },
-        moveTrait: { baseSpeed: 15, isDisabled: () => false, lastMoveResult: 0, lastTeleportTick: -1 },
+        moveTrait: {
+            baseSpeed: 15, isDisabled: () => false, lastMoveResult: 0, lastTeleportTick: -1,
+            moveState: 0, lastTargetOffset: undefined, lastVelocity: undefined,
+            velocity: new Vector3(0, 0, 0), collisionState: 0, currentWaypoint: undefined,
+            locomotor: undefined, unreservePathNodes: () => undefined,
+        },
         unitOrderTrait: { hasTasks: () => false, waypointPath: undefined },
     };
     disc.drainTrait = new DrainTrait(disc);
@@ -447,17 +467,20 @@ describe('yr-disk-drain-hover: the drain link needs the disc over the building',
         expect(s.approach.cancelled).toBe(false);
         expect(s.disc.drainTrait.getTarget()).toBeUndefined();
     });
-    test('on the centre tile the approach ends and the link starts', () => {
-        const s = hoverScenario({ discAt: [10, 10] });
-        expect(s.disc.tile).toBe(s.plant.centerTile);
+    test("on the building's own coordinate the approach ends and the link starts", () => {
+        // A 2x2's coordinate falls on the boundary of its four cells and floors
+        // into the down-right one, not into `centerTile`.
+        const s = hoverScenario({ discAt: [11, 11] });
+        expect(s.disc.tile).toBe(s.plant.getFoundationCenterSpot(s.game.map.tiles).tile);
+        expect(s.disc.tile).not.toBe(s.plant.centerTile);
         expect(s.task.onTick(s.disc)).toBe(true);
         expect(s.fired.length).toBe(1);
         expect(s.approach.cancelled).toBe(true);
         expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
         expect(s.plant.drainableTrait.isDrained()).toBe(true);
     });
-    test('a disc already on the centre tile orders no further move', () => {
-        const s = hoverScenario({ discAt: [10, 10], withApproach: false });
+    test("a disc already on the building's coordinate orders no further move", () => {
+        const s = hoverScenario({ discAt: [11, 11], withApproach: false });
         expect(s.task.children.filter((task: any) => task instanceof MoveInWeaponRangeTask).length).toBe(0);
         expect(s.task.onTick(s.disc)).toBe(true);
         expect(s.task.children.filter((task: any) => task instanceof MoveInWeaponRangeTask).length).toBe(0);
@@ -512,18 +535,24 @@ describe('yr-disk-drain-hover: the drain link needs the disc over the building',
 // of the foundation. The drain LINK is unchanged: any foundation tile holds it.
 
 describe('yr-disk-drain-park-center: the approach aims at the foundation centre', () => {
-    test('the approach destination of a 2x2 target is its centre tile', () => {
+    test('the approach destination of a 2x2 target is the cell holding its coordinate', () => {
         const s = hoverScenario({ discAt: [9, 10], withApproach: false });
         const approach = new MoveInWeaponRangeTask(s.game, s.plant, false, s.weapon);
-        expect((approach as any).targetTile).toBe(s.plant.centerTile);
-        // The far corner is a foundation tile but not the destination.
-        expect(approach.isCloseEnoughToDest(s.disc, s.at(11, 11))).toBe(false);
-        expect(approach.isCloseEnoughToDest(s.disc, s.plant.centerTile)).toBe(true);
+        approach.onStart(s.disc);
+        expect((approach as any).targetTile).toBe(s.at(11, 11));
+        // `centerTile` is a foundation tile but half a cell up-left of the
+        // coordinate, so it is not where the approach stops any more.
+        expect(s.plant.centerTile).toBe(s.at(10, 10));
+        expect(approach.isCloseEnoughToDest(s.disc, s.plant.centerTile)).toBe(false);
+        expect(approach.isCloseEnoughToDest(s.disc, s.at(11, 11))).toBe(true);
     });
     test('the approach destination of a 3x3 target is its middle tile', () => {
+        // An odd dimension puts the coordinate on the centre of the middle
+        // cell, so the park tile and `centerTile` are the same one.
         const s = hoverScenario({ discAt: [9, 10], withApproach: false, foundation: { width: 3, height: 3 } });
         expect(s.plant.centerTile).toBe(s.at(11, 11));
         const approach = new MoveInWeaponRangeTask(s.game, s.plant, false, s.weapon);
+        approach.onStart(s.disc);
         expect((approach as any).targetTile).toBe(s.plant.centerTile);
         expect(approach.isCloseEnoughToDest(s.disc, s.at(10, 10))).toBe(false);
         expect(approach.isCloseEnoughToDest(s.disc, s.at(12, 12))).toBe(false);
@@ -537,12 +566,13 @@ describe('yr-disk-drain-park-center: the approach aims at the foundation centre'
         expect(s.approach.cancelled).toBe(false);
         expect(s.disc.drainTrait.getTarget()).toBeUndefined();
     });
-    test('a disc parked on a corner with no approach is sent on to the centre', () => {
-        const s = hoverScenario({ discAt: [11, 11], withApproach: false });
+    test("a disc parked on a corner with no approach is sent on to the coordinate", () => {
+        const s = hoverScenario({ discAt: [10, 10], withApproach: false });
         expect(s.task.onTick(s.disc)).toBe(false);
         const moves = s.task.children.filter((task: any) => task instanceof MoveInWeaponRangeTask);
         expect(moves.length).toBe(1);
-        expect((moves[0] as any).targetTile).toBe(s.plant.centerTile);
+        (moves[0] as any).onStart(s.disc);
+        expect((moves[0] as any).targetTile).toBe(s.at(11, 11));
         expect(s.fired.length).toBe(0);
     });
     test('the disc fires once it reaches the centre of a 3x3', () => {
@@ -564,5 +594,113 @@ describe('yr-disk-drain-park-center: the approach aims at the foundation centre'
             s.disc.drainTrait[NotifyTick.onTick](s.disc, s.game);
         }
         expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+    });
+});
+
+
+// Task yr-disk-drain-park-exact: the parking point is retail's building
+// COORDINATE, not a cell. BuildingClass::GetCoords @0x447AC0 returns
+// `Location + Foundation * 128 - 128` on each axis, and `Location` is the
+// centre of the top-left foundation cell, so the point is `foundation * 128`
+// leptons from that cell's origin. An odd dimension lands on the middle cell's
+// centre (offset 128), an even one on a cell boundary (offset 0 of the cell
+// down-right of `centerTile`).
+
+describe('yr-disk-drain-park-exact: the disc parks on the building coordinate', () => {
+    const leptons = (spot: any) => ({
+        x: spot.tile.rx * 256 + spot.offset.x,
+        y: spot.tile.ry * 256 + spot.offset.y,
+    });
+    test('a 2x2 resolves to the boundary of its four cells', () => {
+        const s = hoverScenario({ discAt: [9, 10], withApproach: false });
+        const spot = s.plant.getFoundationCenterSpot(s.game.map.tiles);
+        // 10 * 256 + 2 * 128 on both axes.
+        expect(leptons(spot)).toEqual({ x: 2816, y: 2816 });
+        expect(spot.tile).toBe(s.at(11, 11));
+        expect(spot.offset).toEqual(new Vector2(0, 0));
+        // Half a cell down-right of the engine's centre tile.
+        expect(s.plant.centerTile).toBe(s.at(10, 10));
+    });
+    test('a 3x3 resolves to the centre of its middle cell', () => {
+        const s = hoverScenario({ discAt: [9, 10], withApproach: false, foundation: { width: 3, height: 3 } });
+        const spot = s.plant.getFoundationCenterSpot(s.game.map.tiles);
+        // 10 * 256 + 3 * 128 on both axes.
+        expect(leptons(spot)).toEqual({ x: 2944, y: 2944 });
+        expect(spot.tile).toBe(s.at(11, 11));
+        expect(spot.offset).toEqual(new Vector2(128, 128));
+        // An odd foundation was already exact: same cell as `centerTile`.
+        expect(spot.tile).toBe(s.plant.centerTile);
+    });
+    test('a 4x3 mixes the two: a boundary across, a cell centre down', () => {
+        const s = hoverScenario({ discAt: [9, 10], withApproach: false, foundation: { width: 4, height: 3 } });
+        const spot = s.plant.getFoundationCenterSpot(s.game.map.tiles);
+        // 10 * 256 + 4 * 128 across, 10 * 256 + 3 * 128 down.
+        expect(leptons(spot)).toEqual({ x: 3072, y: 2944 });
+        expect(spot.tile).toBe(s.at(12, 11));
+        expect(spot.offset).toEqual(new Vector2(0, 128));
+        expect(s.plant.centerTile).toBe(s.at(11, 11));
+    });
+    test('the approach carries the coordinate as tile plus sub-tile offset', () => {
+        const s = hoverScenario({ discAt: [9, 10], withApproach: false, foundation: { width: 4, height: 3 } });
+        const spot = s.plant.getFoundationCenterSpot(s.game.map.tiles);
+        const approach = new MoveInWeaponRangeTask(s.game, s.plant, false, s.weapon);
+        approach.onStart(s.disc);
+        expect((approach as any).targetTile).toBe(spot.tile);
+        expect((approach as any).targetOffset).toEqual(spot.offset);
+        expect(approach.isCloseEnoughToDest(s.disc, s.plant.centerTile)).toBe(false);
+        expect(approach.isCloseEnoughToDest(s.disc, spot.tile)).toBe(true);
+    });
+    test('a sub-cell offset carried over from the last move cannot win over it', () => {
+        const s = hoverScenario({ discAt: [9, 10], withApproach: false });
+        const spot = s.plant.getFoundationCenterSpot(s.game.map.tiles);
+        s.disc.moveTrait.lastTargetOffset = new Vector2(42, 42);
+        const approach = new MoveInWeaponRangeTask(s.game, s.plant, false, s.weapon);
+        approach.onStart(s.disc);
+        expect((approach as any).targetOffset).toEqual(spot.offset);
+        expect(s.disc.moveTrait.lastTargetOffset).toBeUndefined();
+        // A plain MoveTask is the control: it takes the carry over its options.
+        s.disc.moveTrait.lastTargetOffset = new Vector2(42, 42);
+        const plain = new MoveTask(s.game, spot.tile, false, { targetOffset: spot.offset });
+        plain.onStart(s.disc);
+        expect((plain as any).targetOffset).toEqual(new Vector2(42, 42));
+    });
+    test('the parking offset is not handed on to the disc next order', () => {
+        const s = hoverScenario({ discAt: [9, 10], withApproach: false });
+        const approach = new MoveInWeaponRangeTask(s.game, s.plant, false, s.weapon);
+        approach.onStart(s.disc);
+        approach.onEnd(s.disc);
+        expect(s.disc.moveTrait.lastTargetOffset).toBeUndefined();
+    });
+    test('the disc fires on the coordinate cell of a 4x3, not on its centre tile', () => {
+        const off = hoverScenario({ discAt: [11, 11], foundation: { width: 4, height: 3 } });
+        expect(off.disc.tile).toBe(off.plant.centerTile);
+        expect(off.task.onTick(off.disc)).toBe(false);
+        expect(off.fired.length).toBe(0);
+        expect(off.approach.cancelled).toBe(false);
+        const on = hoverScenario({ discAt: [12, 11], foundation: { width: 4, height: 3 } });
+        expect(on.task.onTick(on.disc)).toBe(true);
+        expect(on.fired.length).toBe(1);
+        expect(on.disc.drainTrait.getTarget()).toBe(on.plant);
+        expect(on.plant.drainableTrait.isDrained()).toBe(true);
+    });
+    test('a second disc may settle on the same coordinate', () => {
+        // Retail never turns a hovering unit away from a cell:
+        // FlyLocomotionClass inherits LocomotionClass::Can_Enter_Cell @0x55ABF0,
+        // which returns Move::OK unconditionally. Refusing here made the second
+        // disc burn MAX_MOVE_ATTEMPTS and drop its attack.
+        const s = hoverScenario({ discAt: [9, 10], withApproach: false });
+        const spot = s.plant.getFoundationCenterSpot(s.game.map.tiles);
+        const parked = {
+            isUnit: () => true,
+            moveTrait: { moveState: MoveState.ReachedNextWaypoint },
+        };
+        s.tileOccupation.getAirObjectsOnTile = (tile: any) => (tile === spot.tile ? [parked] : []);
+        const approach = new MoveInWeaponRangeTask(s.game, s.plant, false, s.weapon);
+        approach.onStart(s.disc);
+        expect(approach.canStopAtTile(s.disc, spot.tile, false)).toBe(true);
+        // The rule still holds for a hover move that is not a building approach.
+        const plainMove = new MoveInWeaponRangeTask(s.game, spot.tile, false, s.weapon);
+        plainMove.onStart(s.disc);
+        expect(plainMove.canStopAtTile(s.disc, spot.tile, false)).toBe(false);
     });
 });

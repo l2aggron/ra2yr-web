@@ -427,6 +427,20 @@ export class AttackTask extends Task {
                         : this.target.obj.tile
                     : this.lastValidTargetPosition!.tile
                 : this.target.tile;
+            // Where the approach parks a BalloonHover attacker, so this task
+            // and MoveInWeaponRangeTask.isCloseEnoughToDest name the same one
+            // tile: the cell holding retail's building coordinate
+            // (BuildingClass::GetCoords @0x447AC0). On an even foundation
+            // dimension the coordinate falls on a cell boundary and floors into
+            // the cell down-right of `centerTile`, so the two differ there.
+            const hoverParkSpot = obj.isUnit() &&
+                obj.rules.balloonHover &&
+                !obj.rules.hoverAttack &&
+                isValidTarget &&
+                this.target.obj?.isBuilding()
+                ? this.target.obj.getFoundationCenterSpot(this.game.map.tiles)
+                : undefined;
+            const hoverParkTile = hoverParkSpot ? hoverParkSpot.tile : targetTile;
             const needsMove = !this.rangeHelper.isInWeaponRange(obj, effectiveTarget, this.weapon, this.game.rules) ||
                 !this.losHelper.hasLineOfSight(obj, effectiveTarget, this.weapon) ||
                 (obj.isUnit() &&
@@ -442,20 +456,18 @@ export class AttackTask extends Task {
                     // moment the disc enters the weapon's 1.5-cell range, so it
                     // fires from beside the foundation and SPEC-DRAIN-7's cell
                     // test kills the link on the next 16-tick boundary.
-                    // "Above the building" is its CENTRE tile, not the first
-                    // foundation tile reached: retail's
-                    // UnitClass::ApproachTarget @0x7414E0 hands the target
-                    // OBJECT to SetDestination for a BalloonHover unit, and
-                    // BuildingClass::GetCoords @0x447AC0 resolves an object
-                    // destination to Location + (Foundation - 1) / 2 cells --
-                    // the middle of the foundation. `targetTile` is already
-                    // `centerTile` for a building, and
+                    // "Above the building" is the one cell that holds its own
+                    // coordinate, not the first foundation tile reached:
+                    // retail's UnitClass::ApproachTarget @0x7414E0 hands the
+                    // target OBJECT to SetDestination for a BalloonHover unit,
+                    // and BuildingClass::GetCoords @0x447AC0 resolves an object
+                    // destination to the middle of the foundation.
                     // MoveInWeaponRangeTask.isCloseEnoughToDest ends the
-                    // approach on the same tile, so the two agree. The drain
-                    // LINK is looser on purpose and still accepts any
+                    // approach on that same `hoverParkTile`, so the two agree.
+                    // The drain LINK is looser on purpose and still accepts any
                     // foundation tile (DrainTrait.isOverTarget).
                     (!moveTask || this.weapon.rules.drainWeapon) &&
-                    obj.tile !== targetTile &&
+                    obj.tile !== hoverParkTile &&
                     !this.options.holdGround) ||
                 (obj.isAircraft() &&
                     this.weapon.projectileRules.iniRot <= 1 &&
