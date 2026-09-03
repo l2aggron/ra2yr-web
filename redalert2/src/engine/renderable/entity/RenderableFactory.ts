@@ -228,7 +228,7 @@ export class RenderableFactory {
                 plugins.push(new DrainLinkPlugin(entity, this.rules.combatDamage.drainAnimationType));
             }
             if (entity.magnetizedTrait) {
-                plugins.push(new MagnetBeamPlugin(entity, this.rules.audioVisual.magnaBeamColor, this.camera as any));
+                plugins.push(new MagnetBeamPlugin(entity, this.rules.audioVisual.magnaBeamColor, this.gameSpeed as any));
             }
             if (entity.mindControllableTrait) {
                 plugins.push(new MindControlRingPlugin(entity, this.rules.combatDamage.controlledAnimationType, this.rules.combatDamage.permaControlledAnimationType));

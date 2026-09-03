@@ -1,22 +1,16 @@
-import { LaserFx } from "@/engine/renderable/fx/LaserFx";
+import { MagneticWaveFx, magneticWaveFits } from "@/engine/renderable/fx/MagneticWaveFx";
 import { Vector2 } from "@/game/math/Vector2";
 import * as geometry from "@/game/math/geometry";
 import * as THREE from "three";
 
 /**
- * Retail WaveClass::Draw_Magnetic @0x762070 draws a band with two sides
- * (WaveStartSide1/2, WaveEndSide1/2), not a hairline, so the magnetic beam is a
- * screen-space MeshLine three times a normal laser shot's width (Projectile.ts
- * fires a laser at 2, an elite one at 4). Shared with the per-shot wave in
- * Projectile.ts so the hold and the shot draw the same beam.
- */
-export const MAGNET_BEAM_WIDTH = 6;
-
-/**
  * Holds the beam of a Magnetron that is LIFTING something: retail's link has no
  * repeat fire to hang a per-shot wave off (the victim leaves the ground and the
- * Magnetron can no longer target it), so the beam is a persistent LaserFx that
- * lives exactly as long as the link. The per-shot wave every IsMagBeam weapon
+ * Magnetron can no longer target it), so the beam is a persistent MagneticWaveFx
+ * that lives exactly as long as the link. That is also what retail does - its
+ * WaveClass of WaveType::Magnetron is the one wave type whose WaveEC never
+ * expires (UpdateWave @0x762AF0 resets it to 64 instead), and which ends only
+ * when the firer's target changes. The per-shot wave every IsMagBeam weapon
  * draws - including the anti-building MagneShake, which lifts nothing - is in
  * Projectile.ts.
  *
@@ -26,15 +20,17 @@ export const MAGNET_BEAM_WIDTH = 6;
  */
 export class MagnetBeamPlugin {
     private victim: any;
-    private camera: THREE.Camera;
     private color: THREE.Color;
+    private gameSpeed: { value: number };
     private renderableManager?: any;
-    private link?: LaserFx;
+    private link?: MagneticWaveFx;
     private lifter?: any;
 
-    constructor(victim: any, magnaBeamColor: number[], camera: THREE.Camera) {
+    constructor(victim: any, magnaBeamColor: number[], gameSpeed: {
+        value: number;
+    }) {
         this.victim = victim;
-        this.camera = camera;
+        this.gameSpeed = gameSpeed;
         const [r, g, b] = magnaBeamColor.length === 3 ? magnaBeamColor : [255, 255, 255];
         this.color = new THREE.Color(r / 255, g / 255, b / 255);
     }
@@ -48,15 +44,22 @@ export class MagnetBeamPlugin {
             ? undefined
             : this.victim.magnetizedTrait?.getLifter();
         if (!lifter || lifter.isDestroyed) {
-            this.disposeLink();
+            this.endLink();
             return;
         }
         const sourcePos = this.getMuzzlePosition(lifter);
         const targetPos = this.victim.position.worldPosition.clone();
         if (this.lifter !== lifter) {
-            this.disposeLink();
+            // WaveClass::ctor @0x75E950 drops a wave whose ends are under 240
+            // leptons apart, so a point-blank lift draws nothing at all. Only
+            // creation is gated - a wave already drawn keeps its band as the
+            // drag pulls the victim in, exactly as retail's does.
+            if (!magneticWaveFits(sourcePos, targetPos)) {
+                return;
+            }
+            this.endLink();
             this.lifter = lifter;
-            this.link = new LaserFx(this.camera, sourcePos, targetPos, this.color, 0, MAGNET_BEAM_WIDTH);
+            this.link = new MagneticWaveFx(sourcePos, targetPos, this.color, this.gameSpeed, 0);
             this.renderableManager?.addEffect(this.link);
         }
         this.link!.updateEndpoints(sourcePos, targetPos);
@@ -85,6 +88,17 @@ export class MagnetBeamPlugin {
         const offset = geometry.rotateVec2(new Vector2(flh.lateral, flh.forward), weapon.getMuzzleFacing());
         offset.add(geometry.rotateVec2(new Vector2(0, lifter.art.turretOffset), lifter.direction));
         return position.add(new THREE.Vector3(offset.x, flh.vertical, -offset.y));
+    }
+
+    /**
+     * The link broke: retail sets ShouldEnd and the band's near end catches its
+     * far end up over the next 20 frames before the wave removes itself, so the
+     * beam retracts toward the victim instead of blinking out.
+     */
+    private endLink(): void {
+        this.link?.requestEnd();
+        this.link = undefined;
+        this.lifter = undefined;
     }
 
     private disposeLink(): void {

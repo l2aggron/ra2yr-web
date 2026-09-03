@@ -15,11 +15,6 @@ export class LaserFx {
     private lineMesh?: THREE.Mesh;
     private firstUpdateMillis?: number;
     private timeLeft: number = 1;
-    /**
-     * `durationSeconds` of 0 makes the beam persistent: it neither fades nor
-     * removes itself, and whoever created it drives its endpoints and its
-     * removal (the Magnetron's hold beam).
-     */
     constructor(camera: THREE.Camera, sourcePos: THREE.Vector3, targetPos: THREE.Vector3, color: THREE.Color, durationSeconds: number, width: number) {
         this.camera = camera;
         this.sourcePos = sourcePos;
@@ -40,25 +35,7 @@ export class LaserFx {
             this.lineMesh.name = "fx_laser";
         }
     }
-    updateEndpoints(sourcePos: THREE.Vector3, targetPos: THREE.Vector3): void {
-        if (sourcePos.equals(this.sourcePos) && targetPos.equals(this.targetPos)) {
-            return;
-        }
-        this.sourcePos = sourcePos;
-        this.targetPos = targetPos;
-        if (this.lineMesh) {
-            this.lineMesh.geometry.dispose();
-            this.lineMesh.geometry = this.createGeometry();
-        }
-    }
-    removeAndDispose(): void {
-        this.container?.remove(this);
-        this.dispose();
-    }
     update(timeMillis: number): void {
-        if (!this.durationSeconds) {
-            return;
-        }
         if (!this.firstUpdateMillis) {
             this.firstUpdateMillis = timeMillis;
         }
