@@ -15,6 +15,88 @@ this repository.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [semantic](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] — 2026-09-03
+
+Nine changes. The release that makes the repo runnable by someone who is not
+holding a terminal, plus six retail-fidelity fixes found by playing.
+
+### Added
+
+- **One command that plays the game, on every desktop.** `scripts/play.sh`
+  (macOS, Linux) and `scripts\play.cmd` (Windows) take a fresh clone to a
+  running match: check the prerequisites, find your Red Alert 2 install, import
+  the assets from it, install dependencies, start the server, open the browser.
+  Every step already done is skipped, so the same command is also how the game
+  starts tomorrow. Nothing is installed without an explicit yes.
+- **A desktop icon on every desktop.** `scripts/install-desktop-shortcut.sh`
+  builds a real `.app` bundle on macOS (whose executable opens the launcher in
+  Terminal, because it asks questions and the server log is where a failure
+  shows) and a `.desktop` entry with `Terminal=true` on Linux. The Windows
+  installer keeps ripping the Yuri's Revenge "Y" logo out of your own
+  `gamemd.exe`.
+- **`scripts/detect-retail.ts` — one place that knows where the game is
+  installed.** Every Steam library listed in `libraryfolders.vdf`, not just the
+  default one, so a game on a second drive is found; the EA and Origin folders;
+  CnCNet; Wine prefixes on Linux. Two levels deep, because both shapes that
+  occur are two deep — the Ultimate Collection nests the game inside itself, and
+  installers nest it inside a vendor folder. `RA2_RETAIL_DIR` still overrides it.
+
+### Fixed
+
+- **The menu opened on Red Alert 2's title art.** The asset import took both
+  background layers from the RA2 half of the install — the main-menu video loop
+  from `language.mix`, the loading splash from `ra2.mix > local.mix`
+  (`glsl.shp` + `gls.pal`) — although Yuri's Revenge ships its own of each in
+  `langmd.mix`: the video under the same name, the splash as `glslmd.shp` +
+  `glsmd.pal`. Both now prefer the expansion's art and fall back to the RA2
+  originals when `langmd.mix` is absent, so an RA2-only install still imports.
+  **Re-run the import (`scripts/play.sh` does it, or
+  `bun scripts/prepare-gameres.ts`) to pick the new art up.**
+- **The main menu said `v0.0.1`.** `src/version.ts` was a hand-written literal
+  while the package and the iOS bundle were at 0.5.0, so the string a player
+  reads contradicted the build. It now comes from `package.json` — one source of
+  truth, with the rest of the file tree-shaken out of the bundle.
+- **The unexplored area showed a line of coloured dots.** The shroud lays one
+  diamond per tile, each ending where its neighbours begin, and the camera
+  frustum described the logical viewport while the GL viewport was
+  `round(logical × pixelRatio)` device pixels — so the world was scaled by up to
+  half a pixel and the diamonds stopped meeting. The scene is now on the device
+  pixel grid.
+- **The Floating Disc never actually drained.** It stopped one tile short of the
+  foundation, so the link either never started or died at the next 16-tick cell
+  test — a flash of `DISKRAY` and no power loss. The approach rule that keeps a
+  hovering unit over its target was being switched off mid-approach.
+- **A freshly built Slave Miner sat at the war factory.** Retail kicks an idle
+  mobile miner back to work by itself: the guard missions poll the slave manager
+  once the miner has held Guard for `[General] SlaveMinerKickFrameDelay` frames,
+  and the wake scans for ore, drives there and deploys. Nothing here ever
+  touched the vehicle side.
+- **Three buildings ran on art rules that stood in for retail behaviour nobody
+  had checked.** The Grinder's `SpecialAnim` had no trigger at all, so the
+  "plays while grinding" animation was built and stayed hidden for the whole
+  match; the refinery lamps and every war factory are corrected in the same
+  pass.
+
+### Changed
+
+- **ffmpeg is no longer a prerequisite.** It converts the soundtrack and the
+  intro clip — the only parts of the import that are not load-bearing — and its
+  absence used to abort the whole asset tree. It is now probed once: no ffmpeg
+  means no music and a loud warning, not a failed import.
+- **The README opens with how to play**, not with how to build for iOS; the
+  Xcode route is its own section.
+- `.gitattributes` pins the launchers' line endings — a CRLF shell script fails
+  at its shebang on exactly the systems these scripts exist for.
+- `scripts/dev-desktop.cmd` is gone; `play.cmd` replaces it with the setup steps
+  it lacked.
+
+### Known limitations
+
+- **The macOS and Linux launchers have not been run.** `play.cmd` was verified
+  end to end on Windows; `play.sh` and `install-desktop-shortcut.sh` have a
+  syntax check and a careful read behind them and nothing more, because no
+  machine of either kind was available. Reports welcome — the shape of a failure
+  there is most likely a missing tool on the `PATH`, not the logic.
 ## [0.5.0] — 2026-09-03
 
 Eleven changes. A second desktop play session, plus the tooling that made

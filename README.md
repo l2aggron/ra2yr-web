@@ -46,6 +46,7 @@ Released in slices, so the progress is readable one step at a time:
 | [0.3.0](../../releases/tag/v0.3.0) | 26 fixes found by playing on desktop: draw order and shadows, garrison and bunker combat, the Magnetron, Yuri's mining, building passability |
 | [0.4.0](../../releases/tag/v0.4.0) | 19 fixes read out of the retail decompile: weapons and fuses, urban combat, the two psionic immunities, buildings driven off their ini keys instead of hardcodes |
 | [0.5.0](../../releases/tag/v0.5.0) | 11 fixes from a second desktop pass, plus a one-click Windows launcher |
+| [0.6.0](../../releases/tag/v0.6.0) | one command that plays the game on macOS, Linux and Windows, a desktop icon on each, and six fixes found by playing |
 
 [CHANGELOG.md](CHANGELOG.md) states every one of them and why.
 
