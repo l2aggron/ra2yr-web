@@ -1,3 +1,7 @@
+---
+created: 2026-09-03 19:57:20 (+04:00), Thursday
+updated: 2026-09-04 02:55:09 (+04:00), Friday
+---
 # Live scenarios
 
 Re-runnable reproductions of behaviour that only the running game shows. Each
