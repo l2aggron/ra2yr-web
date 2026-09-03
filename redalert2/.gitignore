@@ -138,3 +138,6 @@ __stripped_output.js
 _temp_builtIn/
 
 #शंकर 
+# Live e2e scenarios: browser profiles and run output stay local
+e2e/.profiles/
+e2e/out/
