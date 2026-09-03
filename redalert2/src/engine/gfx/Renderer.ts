@@ -51,6 +51,61 @@ export function computeCanvasSize(logicalWidth: number, logicalHeight: number, r
         cssHeight: deviceHeight / ratio,
     };
 }
+/**
+ * The logical size whose device-pixel size is a whole number of pixels.
+ *
+ * A scene's camera frustum describes a logical viewport, but the GL viewport it
+ * is drawn into can only be a whole number of device pixels -- three rounds
+ * `logical x pixelRatio` in setViewport. When the product is fractional the
+ * two disagree: logical->device becomes `round(size x ratio) / size` instead of
+ * `ratio`, so the world is scaled by up to half a pixel across the viewport.
+ * Half a pixel of scale is invisible on terrain but not on the shroud, whose
+ * diamond tiles only cover the ground because each one ends exactly where its
+ * neighbour begins: along the row where the accumulated error crosses a pixel
+ * boundary the two stop meeting and the terrain shows through as a line of
+ * coloured dots on the unexplored area. Sizing the frustum to the rounded rect
+ * instead makes the mapping exactly `ratio` again.
+ */
+export function snapViewportToDevicePixels(width: number, height: number, ratio: number): {
+    width: number;
+    height: number;
+} {
+    if (!Number.isFinite(ratio) || ratio <= 0) {
+        return { width, height };
+    }
+    return {
+        width: Math.max(1, Math.round(width * ratio)) / ratio,
+        height: Math.max(1, Math.round(height * ratio)) / ratio,
+    };
+}
+/**
+ * The GL viewport rect (device pixels, origin bottom-left) for a scene's
+ * logical viewport.
+ *
+ * Measured against the backing store rather than against the logical height:
+ * the backing store is `floor(logical x ratio)`, so a rect derived from the
+ * logical height can land a row past the canvas and lose the scene's top row.
+ */
+export function computeSceneViewport(viewport: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}, ratio: number, canvasHeight: number): {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+} {
+    const top = Math.round(viewport.y * ratio);
+    const height = Math.min(Math.max(1, Math.round(viewport.height * ratio)), Math.max(1, canvasHeight - top));
+    return {
+        x: Math.round(viewport.x * ratio),
+        y: canvasHeight - top - height,
+        width: Math.max(1, Math.round(viewport.width * ratio)),
+        height,
+    };
+}
 export class Renderer {
     private width: number;
     private height: number;
@@ -214,10 +269,15 @@ export class Renderer {
         if (this.isContextLost)
             return;
         this.renderer.clear();
+        const ratio = this.pixelRatio;
+        const canvasHeight = this.renderer.domElement.height;
         this.scenes.forEach((scene) => {
             this.renderer.clearDepth();
-            const viewportY = this.height - scene.viewport.y - scene.viewport.height;
-            this.renderer.setViewport(scene.viewport.x, viewportY, scene.viewport.width, scene.viewport.height);
+            // Device pixels, then back to logical: three multiplies by the ratio
+            // and rounds, so handing it an already-snapped rect reproduces these
+            // integers exactly.
+            const rect = computeSceneViewport(scene.viewport, ratio, canvasHeight);
+            this.renderer.setViewport(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
             this.renderer.render(scene.scene, scene.camera);
         });
     }

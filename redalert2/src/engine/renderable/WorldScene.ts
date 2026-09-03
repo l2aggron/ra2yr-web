@@ -1,6 +1,6 @@
 import { pointEquals } from '../../util/geometry';
 import { RenderableContainer } from '../gfx/RenderableContainer';
-import { Renderer } from '../gfx/Renderer';
+import { Renderer, snapViewportToDevicePixels } from '../gfx/Renderer';
 import { CameraPan } from './CameraPan';
 import { CameraZoom } from './CameraZoom';
 import { LightingType } from '../type/LightingType';
@@ -106,10 +106,27 @@ export class WorldScene extends RenderableContainer {
         // WebGLRenderer.render() re-traverses the whole graph a second time
         // every frame.
         scene.matrixWorldAutoUpdate = false;
-        const camera = WorldScene.createCamera(viewport);
+        const snapped = WorldScene.snapViewport(viewport);
+        const camera = WorldScene.createCamera(snapped);
         const cameraPan = new CameraPan(enableLighting);
         const cameraZoom = new CameraZoom(enableLighting);
-        return new WorldScene(scene, camera, viewport, cameraPan, cameraZoom, shadowQuality);
+        return new WorldScene(scene, camera, snapped, cameraPan, cameraZoom, shadowQuality);
+    }
+    /**
+     * The scene is drawn into a whole number of device pixels, so its viewport
+     * -- which is what the camera frustum is built from and what the renderer
+     * hands to the GL viewport -- has to describe exactly that rect. See
+     * snapViewportToDevicePixels: without it the world is scaled by a fraction
+     * of a pixel and the shroud tiles stop meeting along one row.
+     */
+    static snapViewport<T extends {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+    }>(viewport: T): T {
+        const snapped = snapViewportToDevicePixels(viewport.width, viewport.height, Renderer.activePixelRatio);
+        return { ...viewport, width: snapped.width, height: snapped.height };
     }
     static getCameraParams(viewport: {
         width: number;
@@ -162,6 +179,7 @@ export class WorldScene extends RenderableContainer {
         width: number;
         height: number;
     }): void {
+        viewport = WorldScene.snapViewport(viewport);
         this.viewport = viewport;
         const { d, aspect } = WorldScene.getCameraParams(viewport);
         const camera = this.camera;
