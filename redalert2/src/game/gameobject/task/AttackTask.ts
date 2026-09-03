@@ -410,6 +410,19 @@ export class AttackTask extends Task {
         if (!isValidTarget) {
             this.targetLinesConfig.isAttack = false;
         }
+        if (isValidTarget && targetObj && obj.magnetronVictim === targetObj) {
+            // Channelling, not a one-shot: retail's TechnoClass::GetFireError
+            // 0x6FC0B0 returns FireError::REARM(3) at its very top when
+            // `this->LocomotorTarget == target`, before any range, facing or
+            // approach decision. So a Magnetron holding a victim keeps the
+            // attack alive - the turret stays on the victim - but never fires a
+            // second beam and never repositions (repositioning would be
+            // FootClass::AssignDestination 0x4D9509, which releases the hold).
+            // The hold ends when this task does; MagnetizedTrait.shouldLetGo
+            // reads attackTrait.currentTarget for exactly that.
+            this.aimAt(obj);
+            return false;
+        }
         if (attackTrait.attackState === AttackState.CheckRange) {
             if (this.rangeCheckCooldown > 0) {
                 this.rangeCheckCooldown--;
@@ -669,6 +682,18 @@ export class AttackTask extends Task {
         }
         attackTrait.attackState = AttackState.Firing;
         return this.onTick(obj);
+    }
+    /**
+     * Point a turret at the current target and decide nothing else. Used while
+     * a Magnetron channels its beam, where retail keeps aiming at the held
+     * victim but refuses the shot (FireError::REARM).
+     */
+    private aimAt(obj: any): void {
+        if (!((obj.isVehicle() || obj.isBuilding()) && obj.turretTrait)) {
+            return;
+        }
+        const direction = new Vector3().copy(this.target.getWorldCoords()).sub(obj.position.worldPosition);
+        obj.turretTrait.desiredFacing = FacingUtil.fromMapCoords(new Vector2(direction.x, direction.z));
     }
     private shouldDropTarget(target: any): boolean {
         return (this.forceDropTarget ||

@@ -3,13 +3,18 @@ import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { Coords } from '@/game/Coords';
 import { ZoneType, getZoneType } from '@/game/gameobject/unit/ZoneType';
 import { Vector2 } from '@/game/math/Vector2';
+import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
+import { SpeedType } from '@/game/type/SpeedType';
 import { fnv32a } from '@/util/math';
 
 // JumpjetLocomotionClass::Process, Cruising state (0x54BFF0): a victim dragged
-// to within 20 leptons of its manipulator is released on the spot - arrival is
-// itself the drop trigger, which is what makes a Magnetron lethal rather than
-// merely annoying.
+// to within 20 leptons of its DESTINATION is released on the spot - arrival is
+// itself the drop trigger. The destination is not the Magnetron: see
+// findPullDestination.
 const ARRIVAL_LEPTONS = 20;
+// MapClass::NearByLocation 0x56DC20 spirals out to at most min(map extent, 0x20)
+// rings; a free cell is always found in the first or second ring in practice.
+const MAX_DESTINATION_RINGS = 32;
 // The Crashing state (0x54CA90) adds a lepton per frame to the fall rate for as
 // long as IsAttackedByLocomotor holds, so the drop accelerates from JumpjetCrash.
 const CRASH_ACCELERATION = 1;
@@ -28,14 +33,19 @@ const CRASH_ACCELERATION = 1;
  * Three states: held (rising toward the cruise height, dragged toward the
  * lifter), falling (the beam let go; descending), and inactive.
  *
- * The hold is a LINK, not a timer. Retail sets IsAttackedByLocomotor once in
- * ImbueLocomotor 0x710000 and clears it only in End_Piggyback, so nothing has
- * to keep re-hitting the victim; ReleaseLocomotor 0x70FEE0 is called when the
- * Magnetron takes another target, is ordered to move, dies, or the victim
- * arrives. That is not a stylistic choice here - the engine CANNOT re-feed a
- * timer, because the lift puts the victim in ZoneType.Air and MagneticBeam's
- * InvisibleHigh projectile declares no AA=, so WeaponTargeting.canTargetZone
- * refuses the Magnetron its own victim from the first tick of the lift onward.
+ * The hold is the Magnetron's ATTACK, not a timer and not an autonomous beam.
+ * Retail sets IsAttackedByLocomotor once in ImbueLocomotor 0x710000 and clears
+ * it only through ReleaseLocomotor 0x70FEE0, whose callers are exactly the
+ * places where the attack ends: UnitClass::EnterIdleMode 0x738970 (at 0x7389BF,
+ * `if (this->LocomotorTarget) ReleaseLocomotor(1)` - the Stop order),
+ * FootClass::AssignDestination 0x4D94B0 (at 0x4D9509 - a move order),
+ * BulletClass::Detonate 0x4695FD (a beam at somebody else),
+ * TechnoClass::PointerExpired 0x7077C0 (either side dies), and the Cruising
+ * handler 0x54BFF0 (arrival). Retail keeps the attack alive meanwhile because
+ * TechnoClass::GetFireError 0x6FC0B0 answers FireError::REARM(3) - a SOFT error
+ * that ValidateAttackTarget 0x7087C0 does not drop a target on - both for
+ * `this->LocomotorTarget == target` and for an airborne target the firer is
+ * holding, where everyone else gets ILLEGAL(5).
  */
 export class MagnetizedTrait {
     private active = false;
@@ -48,6 +58,9 @@ export class MagnetizedTrait {
     private disabledAttack = false;
     private crashRate = 0;
     private beamWeapon: any;
+    // Where the victim is pulled to, in leptons - fixed at capture the way
+    // JumpjetLocomotionClass::MoveTo 0x54B1C0 fixes the locomotor Destination.
+    private destination?: Vector2;
     // Whether the lifter was in motion on the previous tick of the hold, so the
     // release can key off a move ORDER rather than off the fact of moving.
     private lifterWasMoving = false;
@@ -90,9 +103,47 @@ export class MagnetizedTrait {
         }
         gameObject.zone = ZoneType.Air;
         gameObject.onBridge = false;
-        // Off the ground means out of the cell: pathfinding and crushing stop
-        // seeing it, and another unit may drive underneath.
-        game.map.tileOccupation.unoccupyTileRange(gameObject.tile, gameObject);
+        // Airborne, but STILL occupying its cell. That is this engine's own
+        // convention for a unit off the ground - JumpjetLocomotor never touches
+        // tileOccupation either - and every ground query (pathfinding, crushing,
+        // Terrain.findObstacles) already filters `zone === Air` through
+        // TileOccupation.getGroundObjectsOnTile. Leaving the occupation set is
+        // what made a lifted vehicle undamageable: Warhead.detonate enumerates
+        // victims with the RAW set (map.getObjectsOnTile), so a unit in no cell
+        // is invisible to every warhead in the game.
+        this.destination = this.findPullDestination(game, lifter, gameObject);
+    }
+
+    /**
+     * Where the pull ends. Retail does NOT fly the victim onto the Magnetron:
+     * ImbueLocomotor 0x710000 calls `victim->SetDestination(magnetron, true)`,
+     * FootClass::AssignDestination 0x4D94B0 hands the Magnetron coordinate to
+     * ILocomotion::Move_To, and JumpjetLocomotionClass::MoveTo 0x54B1C0 then
+     * REPLACES it with `MapClass::NearByLocation(cell, SpeedType::Hover,
+     * MovementZone::Fly, 1x1, closeTo = CellStruct::Empty)` 0x56DC20 - a spiral
+     * from ring 0 outward that keeps only cells passing MapClass::CanPlaceAt
+     * 0x56E7C0 -> CellClass::IsClearToMove 0x4834A0, which is called with
+     * ignoreInfantry = ignoreVehicles = false and refuses any cell whose
+     * OccupationFlags are set. Ring 0 is the Magnetron own cell and the
+     * Magnetron occupies it, so the destination is always a FREE cell beside
+     * the lifter. Deviation: retail picks `candidates[frame % count]` within the
+     * first successful ring; this takes the first the finder yields, which is
+     * deterministic without reproducing retail frame counter.
+     */
+    private findPullDestination(game: any, lifter: any, victim: any): Vector2 | undefined {
+        const tile = lifter?.tile;
+        if (!tile) {
+            return undefined;
+        }
+        const map = game.map;
+        const terrain = map.terrain;
+        const finder = new RadialTileFinder(map.tiles, map.mapBounds, tile, { width: 1, height: 1 }, 0, MAX_DESTINATION_RINGS, (candidate: any) => !map
+            .getGroundObjectsOnTile(candidate)
+            .some((obj: any) => obj !== victim && obj.isTechno()) &&
+            terrain.getPassableSpeed(candidate, SpeedType.Hover, false, false) > 0);
+        const found = finder.getNextTile() ?? tile;
+        const half = Coords.LEPTONS_PER_TILE / 2;
+        return new Vector2(found.rx * Coords.LEPTONS_PER_TILE + half, found.ry * Coords.LEPTONS_PER_TILE + half);
     }
 
     isActive(): boolean {
@@ -117,30 +168,23 @@ export class MagnetizedTrait {
     }
 
     /**
-     * Retail's release triggers, all of them calls to ReleaseLocomotor
-     * 0x70FEE0: the Magnetron dies or leaves the field, is ordered to move
-     * (FootClass::AssignDestination 0x4D94B0), or takes another target
-     * (BulletClass::Detonate). Arrival is the remaining one and lives in drag().
+     * The hold IS the attack, so it ends when the attack does. Retail funnels
+     * every release through ReleaseLocomotor 0x70FEE0, and its callers are the
+     * ends of an attack: UnitClass::EnterIdleMode 0x7389BF (the Stop order, and
+     * any mission that runs out), FootClass::AssignDestination 0x4D9509 (a move
+     * order), BulletClass::Detonate 0x4695FD (a beam fired at somebody else) and
+     * TechnoClass::PointerExpired 0x707B70 (either side leaves the field).
+     * All of those show up here as "the Magnetron is no longer attacking THIS
+     * victim", because AttackTask.onEnd clears attackTrait.currentTarget.
+     * Arrival is the remaining trigger and lives in drag().
      */
     private shouldLetGo(gameObject: any): boolean {
         const lifter = this.lifter;
         if (!lifter || lifter.isDestroyed || !lifter.isSpawned) {
             return true;
         }
-        // AssignDestination is an EVENT: retail releases when the Magnetron is
-        // GIVEN a destination, not for every frame it happens to be in motion.
-        // Reading the state instead dropped a victim on the tick after the lift
-        // whenever the Magnetron was still closing when it fired - measured
-        // live: lifted at tick 4453 while moving, released at 4454, elevation
-        // never left 0. Only a fresh start of movement counts.
-        const moving = !!lifter.moveTrait?.isMoving();
-        const startedMoving = moving && !this.lifterWasMoving;
-        this.lifterWasMoving = moving;
-        if (startedMoving) {
-            return true;
-        }
-        const target = lifter.attackTrait?.currentTarget?.obj;
-        return !!target && target !== gameObject;
+        this.lifterWasMoving = !!lifter.moveTrait?.isMoving();
+        return lifter.attackTrait?.currentTarget?.obj !== gameObject;
     }
 
     [NotifyTick.onTick](gameObject: any): void {
@@ -152,7 +196,6 @@ export class MagnetizedTrait {
                 this.falling = true;
             }
             else {
-                this.stayOutOfTheCell(gameObject);
                 this.climb(gameObject);
                 if (this.drag(gameObject)) {
                     // Arrived over the Magnetron: retail drops it here.
@@ -170,19 +213,6 @@ export class MagnetizedTrait {
         // Destroyed or limboed in mid-air: undo the suppression, drop no damage,
         // and leave the cell alone - the unspawn path already cleared it.
         this.reset(gameObject);
-    }
-
-    /**
-     * A MoveTask already between waypoints keeps stepping for a tick or two
-     * after moveTrait is disabled, and MoveTrait.handleTileChange re-occupies
-     * the cell it steps into. Airborne means out of every cell, so the claim is
-     * dropped again on each tick of the hold rather than only at capture.
-     */
-    private stayOutOfTheCell(gameObject: any): void {
-        const occupation = this.game.map.tileOccupation;
-        if (occupation.isTileOccupiedBy(gameObject.tile, gameObject)) {
-            occupation.unoccupyTileRange(gameObject.tile, gameObject);
-        }
     }
 
     private climb(gameObject: any): void {
@@ -203,7 +233,7 @@ export class MagnetizedTrait {
      */
     private drag(gameObject: any): boolean {
         const from = gameObject.position.getMapPosition();
-        const to = this.lifter.position.getMapPosition();
+        const to = this.destination;
         if (!from || !to) {
             return false;
         }
@@ -238,6 +268,13 @@ export class MagnetizedTrait {
         }
         gameObject.position.moveToLeptons(next);
         if (gameObject.tile !== oldTile) {
+            // Airborne but still in a cell (see refresh), so the drag carries
+            // the occupation across with it exactly as MoveTrait does on a tile
+            // change - otherwise the victim would leave a permanently blocked
+            // cell behind and be missing from the one it is actually over.
+            const occupation = this.game.map.tileOccupation;
+            occupation.unoccupyTileRange(oldTile, gameObject);
+            occupation.occupyTileRange(gameObject.tile, gameObject);
             this.game.map.technosByTile.updateObject(gameObject);
         }
         return false;
@@ -270,7 +307,8 @@ export class MagnetizedTrait {
         const lifter = this.lifter;
         this.reset(gameObject);
         gameObject.zone = getZoneType(gameObject.tile.landType);
-        game.map.tileOccupation.occupyTileRange(gameObject.tile, gameObject);
+        // The cell was never given up (see refresh), so there is nothing to
+        // reclaim here - only the zone goes back to the ground.
         game.map.technosByTile.updateObject(gameObject);
         if (gameObject.isDestroyed) {
             return;
@@ -293,10 +331,11 @@ export class MagnetizedTrait {
         // Crush is absolute damage versus every armour, so the hit points go in
         // raw - there is no verses table to scale them by.
         for (const crushed of game.map.getGroundObjectsOnTile(gameObject.tile)) {
-            // Not the faller, and not the Magnetron: the pull ends ON the
-            // Magnetron's cell, and a Magnetron that killed itself with every
-            // drop would be unusable - the bullets are its own, so it is the
-            // firer, not a bystander.
+            // Not the faller. The Magnetron is excluded as a belt-and-braces
+            // guard only: the pull now ends on a FREE cell beside it
+            // (findPullDestination), so a drop can no longer land on the lifter
+            // at all - and retail landing bullets are the Magnetron own, so it
+            // is the firer rather than a bystander in any case.
             if (crushed === gameObject || crushed === lifter ||
                 crushed.isDestroyed || !crushed.healthTrait) {
                 continue;
@@ -313,6 +352,7 @@ export class MagnetizedTrait {
         this.falling = false;
         this.crashRate = 0;
         this.beamWeapon = undefined;
+        this.destination = undefined;
         if (this.lifter?.magnetronVictim === gameObject) {
             this.lifter.magnetronVictim = undefined;
         }

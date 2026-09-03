@@ -154,7 +154,20 @@ export class WeaponTargeting {
                     (this.projectileRules.isAntiGround || this.weaponType === WeaponType.Secondary);
             }
             if (target.zone === ZoneType.Air) {
-                return this.projectileRules.isAntiAir;
+                // Retail's one exception to "airborne needs AA": the firer that
+                // is holding this very victim keeps it as a legal target.
+                // TechnoClass::GetFireError 0x6FC0B0 answers
+                // `(this->LocomotorTarget != target ? 2 : 0) + 3` for an
+                // airborne target whose weapon projectile has no AA - that is
+                // FireError::ILLEGAL(5) for everybody else and
+                // FireError::REARM(3) for the holder, and
+                // TechnoClass::ValidateAttackTarget 0x7087C0 invalidates a
+                // target only on ILLEGAL or CANT. Without it a Magnetron drops
+                // its own target the tick after the lift: the attack ends, the
+                // turret snaps back to rest and nothing is left to release the
+                // hold.
+                return (this.gameObject as any).magnetronVictim === target ||
+                    this.projectileRules.isAntiAir;
             }
             if (this.weaponType === WeaponType.Secondary &&
                 this.projectileRules.isAntiAir &&
