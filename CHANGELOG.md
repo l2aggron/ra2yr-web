@@ -15,6 +15,17 @@ this repository.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [semantic](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] — 2026-09-03
+
+### Fixed
+
+- **The main menu's title loop still did not start in two cases.** 0.7.0 starts
+  playback when the clip's data arrives and when the menu reveals the element,
+  which covers what could be measured — but a tab that was in the background
+  while the menu was revealed never starts, and coming back to it is a
+  document-visibility event rather than a layout one; and a browser configured to
+  require a gesture before any media rejects the call outright, with nothing on
+  that screen to trigger a retry. Both now retry.
 ## [0.7.0] — 2026-09-03
 
 Eight fixes, most of them things a player sees within seconds of launching: how
