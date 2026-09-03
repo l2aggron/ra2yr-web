@@ -1,3 +1,13 @@
+# --- konung-flow (this repo) ---
+kflow/tasks/_resume/*
+!kflow/tasks/_resume/_resume.md
+kflow/sessions/*
+!kflow/sessions/sessions.md
+.claude/backups/
+.claude/metrics/
+__pycache__/
+*.pyc
+
 # --- Game assets: NEVER commit retail-derived files ---
 # Produced by scripts/prepare-gameres.ts from a legally-owned RA2 install.
 gameres-export/
@@ -36,4 +46,6 @@ xcuserdata/
 .vscode/
 .idea/
 certs/
-.claude/
+
+# --- gamemd decompile: retail-derived binaries and the Ghidra project stay local ---
+kflow/sources/gamemd-decompile/cache/
