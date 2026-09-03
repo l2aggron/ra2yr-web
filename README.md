@@ -257,9 +257,50 @@ what — directed and playtested by a human who
 described symptoms like *"tapping the MCV won't detect the touch"* and *"one
 of the Yuri AIs just made like 20 bio reactors"* and owned every decision.
 
-## Quick start
+## Just play it
 
-Prerequisites (one time):
+On a desktop — macOS, Linux or Windows — one command takes a fresh clone to a
+running match:
+
+```sh
+git clone https://github.com/l2aggron/ra2yr-web && cd ra2yr-web
+./scripts/play.sh          # macOS and Linux
+scripts\play.cmd           # Windows
+```
+
+It checks what is missing, offers to install it (nothing is installed without a
+yes), finds your own Red Alert 2 install, imports the assets from it, starts the
+server and opens the browser. Every step it has already done is skipped, so the
+same command is also how you start the game tomorrow.
+
+Want an icon instead of a command?
+
+```sh
+./scripts/install-desktop-shortcut.sh     # macOS: an .app · Linux: a .desktop entry
+powershell -ExecutionPolicy Bypass -File scripts/install-desktop-shortcut.ps1   # Windows
+```
+
+The Windows shortcut wears the retail Yuri's Revenge "Y" logo, ripped out of
+your own `gamemd.exe`; macOS and Linux get this repo's own icon.
+
+What it needs from you:
+
+| | why | if it is missing |
+|---|---|---|
+| **your own copy of Red Alert 2** ([Steam](https://store.steampowered.com/app/2229850/), CnCNet, a disc) | every game asset comes from it, nothing is downloaded | the launcher stops and asks you to point `RA2_RETAIL_DIR` at the folder holding `ra2.mix` |
+| [bun](https://bun.sh) | runs the server and the asset import | the launcher offers to install it |
+| ffmpeg | converts the soundtrack and the intro video | offered; decline and the game plays without music |
+
+Your install is found automatically in the usual places — every Steam library
+(including the ones on another drive), the EA and Origin folders, CnCNet, and
+Wine prefixes on Linux. `RA2_RETAIL_DIR` overrides the search.
+
+The import takes a few minutes and writes ~700 MB into `gameres-export/`, which
+is gitignored: **no game asset is ever committed or distributed here.**
+
+## Building for iOS
+
+Prerequisites (one time, macOS only):
 
 ```sh
 xcode-select --install                  # plus full Xcode for device builds
@@ -267,18 +308,10 @@ brew install xcodegen ffmpeg
 curl -fsSL https://bun.sh/install | bash
 ```
 
-Clone and run the setup script against your own install:
+Import the assets, then build:
 
 ```sh
-git clone <this-repo> ra2-ios && cd ra2-ios
 ./scripts/setup.sh "/path/to/steamapps/common/Command & Conquer Red Alert 2"
-```
-
-The script installs dependencies, verifies your retail files, imports and
-converts the assets (nothing is downloaded — everything comes from your
-copy), and tells you what to run next:
-
-```sh
 ./scripts/build-ios.sh                  # build + iPhone simulator
 RA2_TEAM_ID=<your-team-id> ./scripts/build-ios.sh --device   # iPhone/iPad
 ```
@@ -286,18 +319,9 @@ RA2_TEAM_ID=<your-team-id> ./scripts/build-ios.sh --device   # iPhone/iPad
 Find your team id in Xcode → Settings → Accounts. Install the device build
 with `xcrun devicectl device install app --device <id> <path to RA2.app>`.
 
-Desktop development (no Xcode needed):
-
-```sh
-cd redalert2 && RA2_HTTP=1 bun --bun vite
-# open http://localhost:4000/?shell=1  ← exercises the exact iOS boot path
-```
-
-`bun run dev` runs the same vite under Node, which needs Node 20.19+/22.12+.
-On Windows, `scripts/dev-desktop.cmd` does the whole thing — starts the server
-and opens the browser once the port answers (`dev-desktop.cmd shell` for the
-`?shell=1` path); `scripts/install-desktop-shortcut.ps1` drops a Desktop
-shortcut pointing at it.
+To exercise the exact iOS boot path in a desktop browser — first-launch asset
+seeding and all — start the launcher in shell mode: `./scripts/play.sh shell`
+(`scripts\play.cmd shell` on Windows), which opens `?shell=1`.
 
 ## Where things are
 

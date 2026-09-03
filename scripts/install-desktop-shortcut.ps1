@@ -1,11 +1,13 @@
-﻿<#
+<#
 .SYNOPSIS
-    Put a "launch our dev build" shortcut on the Desktop, wearing the retail
-    Yuri's Revenge icon.
+    Put a "play the game" shortcut on the Desktop, wearing the retail Yuri's
+    Revenge icon.
 .DESCRIPTION
-    Points a .lnk at scripts/dev-desktop.cmd in THIS clone. The icon is ripped
-    out of the retail gamemd.exe (the YR "Y" logo, 16x16 and 32x32 as it
-    shipped in 2001) and gets a nearest-neighbour 256x256 entry appended, so
+    Points a .lnk at scripts/play.cmd in THIS clone, so the shortcut does the
+    whole first run (prerequisites, asset import, server, browser) and, after
+    that, just starts the game. The icon is ripped out of the retail gamemd.exe
+    (the YR "Y" logo, 16x16 and 32x32 as it shipped in 2001) and gets a
+    nearest-neighbour 256x256 entry appended, so
     large-icon views get crisp pixel art instead of a stretched 32. Falls back
     to the iOS AppIcon when no retail install is around. The .ico lands under
     %LOCALAPPDATA% - a generated artifact, deliberately outside the repo.
@@ -14,7 +16,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Name = 'Yuri''s Revenge — наша dev-сборка',
+    [string]$Name = "Red Alert 2 - Yuri's Revenge",
     [string]$Destination = [Environment]::GetFolderPath('Desktop'),
     [string]$GamemdPath,
     [switch]$Force
@@ -22,19 +24,35 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
-$launcher = Join-Path $PSScriptRoot 'dev-desktop.cmd'
+$launcher = Join-Path $PSScriptRoot 'play.cmd'
 if (-not (Test-Path $launcher)) { throw "launcher missing: $launcher" }
 
 $iconDir = Join-Path $env:LOCALAPPDATA 'ra2yr-dev'
 $icon = Join-Path $iconDir 'yr.ico'
 New-Item -ItemType Directory -Force -Path $iconDir | Out-Null
 
-# Where the retail YR executable may sit: an explicit argument, the env var
-# scripts/prepare-gameres.ts already reads, then the known install.
+# Where the retail YR executable may sit: an explicit argument, then whatever
+# scripts/detect-retail.ts finds - the one place that knows about Steam
+# libraries, the EA folders and Wine prefixes. No bun, or no install on this
+# machine, is not an error here: the AppIcon fallback below covers it.
+# $ErrorActionPreference is Stop above, and in 5.1 a native command's stderr
+# redirected inside PowerShell surfaces as a terminating NativeCommandError even
+# on exit code 0 - hence Continue for the duration of the call, and $LASTEXITCODE
+# rather than $? to read the verdict.
+$detected = $null
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    $out = & bun (Join-Path $PSScriptRoot 'detect-retail.ts') 2>$null
+    if ($LASTEXITCODE -eq 0) { $detected = $out | Select-Object -First 1 }
+} catch {
+    Write-Verbose "detect-retail.ts unavailable: $($_.Exception.Message)"
+} finally {
+    $ErrorActionPreference = $prevEap
+}
 $gamemd = @(
     $GamemdPath,
-    $(if ($env:RA2_RETAIL_DIR) { Join-Path $env:RA2_RETAIL_DIR 'gamemd.exe' }),
-    'C:\Program Files (x86)\R.G. Mechanics\Red Alert 2\gamemd.exe'
+    $(if ($detected) { Join-Path $detected 'gamemd.exe' })
 ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 
 Add-Type -TypeDefinition @"
@@ -197,7 +215,7 @@ $shell = New-Object -ComObject WScript.Shell
 $sc = $shell.CreateShortcut($tmpLnk)
 $sc.TargetPath = $launcher
 $sc.WorkingDirectory = $repo
-$sc.Description = 'Our RA2/YR browser port, dev build - starts vite on :4000 and opens the game'
+$sc.Description = 'Red Alert 2 + Yuri''s Revenge in the browser - starts the local server on :4000 and opens the game'
 $sc.IconLocation = $icon
 $sc.Save()
 Move-Item -LiteralPath $tmpLnk -Destination $lnk -Force

@@ -1,0 +1,6 @@
+# Launchers keep their platform's line endings wherever the repo is cloned: a
+# CRLF in a shell script breaks its shebang on macOS and Linux, and a batch file
+# with LF endings misparses labels on Windows.
+*.sh  text eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf

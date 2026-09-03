@@ -19,23 +19,24 @@ die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 # ---------------------------------------------------------------- prereqs
 bold "Checking prerequisites..."
 command -v bun >/dev/null 2>&1 || die "bun is required. Install: curl -fsSL https://bun.sh/install | bash"
-command -v ffmpeg >/dev/null 2>&1 || die "ffmpeg is required (music/video conversion). Install: brew install ffmpeg"
-echo "  bun $(bun --version), ffmpeg OK"
+if command -v ffmpeg >/dev/null 2>&1; then
+  echo "  bun $(bun --version), ffmpeg OK"
+else
+  echo "  bun $(bun --version), no ffmpeg"
+  printf '[33m%s[0m
+' "  ffmpeg is missing: the import will finish, but with no music and no intro video."
+  printf '[33m%s[0m
+' "  Install it (brew install ffmpeg / apt install ffmpeg) and re-run to add them."
+fi
 
 # ------------------------------------------------------------ find retail
-RETAIL="${1:-${RA2_RETAIL_DIR:-}}"
+# Detection lives in scripts/detect-retail.ts, so Steam libraries, the EA
+# folders and Wine prefixes are known in one place rather than four.
+RETAIL="${1:-}"
 if [ -z "$RETAIL" ]; then
-  bold "No path given — searching common Steam locations..."
-  CANDIDATES=(
-    "$HOME/Library/Application Support/Steam/steamapps/common/Command & Conquer Red Alert 2"
-    "$HOME/Library/Application Support/Steam/steamapps/common/Command and Conquer Red Alert 2"
-    "$HOME/.steam/steam/steamapps/common/Command & Conquer Red Alert 2"
-    "/Applications/CnCNet/RedAlert2"
-  )
-  for c in "${CANDIDATES[@]}"; do
-    if [ -e "$c/ra2.mix" ] || [ -e "$c/RA2.MIX" ]; then RETAIL="$c"; break; fi
-  done
-  [ -n "$RETAIL" ] || die "couldn't auto-detect an install. Pass the path: ./scripts/setup.sh \"/path/to/Red Alert 2\""
+  bold "No path given — looking for your install..."
+  RETAIL="$(bun scripts/detect-retail.ts)" ||
+    die "couldn't find an install. Pass the path: ./scripts/setup.sh \"/path/to/Red Alert 2\""
 fi
 [ -d "$RETAIL" ] || die "not a directory: $RETAIL"
 
@@ -71,9 +72,11 @@ RA2_RETAIL_DIR="$RETAIL" bun scripts/prepare-gameres.ts
 bold "Done! Next steps:"
 cat <<'EOF'
 
-  Desktop dev server (no Xcode needed):
-    cd redalert2 && RA2_HTTP=1 bun run dev
-    open http://localhost:4000/?shell=1
+  Play it (starts the server and opens the browser):
+    ./scripts/play.sh
+
+  Put an icon for that on the desktop:
+    ./scripts/install-desktop-shortcut.sh
 
   iOS simulator build (needs Xcode + xcodegen: brew install xcodegen):
     ./scripts/build-ios.sh
