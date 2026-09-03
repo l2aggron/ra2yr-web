@@ -300,7 +300,7 @@ export class VehicleTester {
         rocking.addEventListener("change", (e) => {
             const checked = (e.target as HTMLInputElement).checked;
             if (checked)
-                this.currentVehicle.applyRocking(360 * Math.random(), 1);
+                this.currentVehicle.applyRocking(360 * Math.random(), 1.5, 2);
             else
                 this.currentVehicle.rocking = undefined;
             this.syncState();

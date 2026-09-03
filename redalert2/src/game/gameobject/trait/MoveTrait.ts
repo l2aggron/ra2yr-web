@@ -47,7 +47,7 @@ interface GameObject {
     isInfantry(): boolean;
     isTechno(): boolean;
     isOverlay(): boolean;
-    applyRocking(x: number, y: number): void;
+    applyRocking(facing: number, magnitude: number, sourceDistance: number): void;
 }
 interface TileOccupation {
     unoccupyTileRange(tile: any, obj: GameObject): void;
@@ -262,7 +262,12 @@ export class MoveTrait {
                             crushable.isOverlay() &&
                             crushable.rules.wall &&
                             gameObject.rules.tiltsWhenCrushes) {
-                            gameObject.applyRocking(0, 0.5);
+                            // Retail has no TechnoClass::Rock call on the crush
+                            // path (the only three are 0x4690B0, 0x489280 and
+                            // 0x629FD0), so the magnitude here is the port's own:
+                            // picked to keep the wall-crush tilt it had before the
+                            // rocker moved onto retail's model.
+                            gameObject.applyRocking(0, 2, 2);
                         }
                         crushable.deathType = DeathType.Crush;
                         gameState.destroyObject(crushable, { player: gameObject.owner, obj: gameObject });

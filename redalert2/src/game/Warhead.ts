@@ -21,6 +21,10 @@ import { IniSection } from "@/data/IniSection";
 import { ProjectileRules } from "@/game/rules/ProjectileRules";
 import { AnimTerrainEffect } from "@/game/gameobject/common/AnimTerrainEffect";
 import { ObjectAttackedEvent } from "@/game/event/ObjectAttackedEvent";
+// Retail's warhead rocker, BulletClass::Detonate (gamemd.exe 0x489280).
+const ROCKER_MAX_MAGNITUDE = 4;
+const ROCKER_MIN_MAGNITUDE = 0.3;
+const ROCKER_SOURCE_DISTANCE = 10;
 interface GameObject {
     isSpawned: boolean;
     isDisposed: boolean;
@@ -46,7 +50,7 @@ interface GameObject {
     isTerrain(): boolean;
     isBridge(): boolean;
     onAttack(source: GameObject, weaponInfo?: WeaponInfo): void;
-    applyRocking(direction: number, intensity: number): void;
+    applyRocking(facing: number, magnitude: number, sourceDistance: number): void;
     getBridge?(): GameObject;
 }
 interface TechnoObject extends GameObject {
@@ -474,6 +478,25 @@ export class Warhead {
     // the AnimList explosion, skips verses against bridges and walls, and marks
     // the event so the renderer draws a WCLBOLT and plays thunder. It is not a
     // general "no explosion animation" switch.
+    /**
+     * Rocks a vehicle caught in the blast, as retail's BulletClass::Detonate does
+     * (gamemd.exe 0x489280): the magnitude is the blast's own damage over 100,
+     * capped at 4; a blow under 0.3 rocks nothing; and the rock source sits ten
+     * leptons from the hull on the side the blast came from.
+     */
+    private rockVehicle(obj: GameObject, baseDamage: number, centerCoords: Vector3): void {
+        if (!obj.isVehicle() || !this.rules.rocker) {
+            return;
+        }
+        const magnitude = Math.min(baseDamage / 100, ROCKER_MAX_MAGNITUDE);
+        if (magnitude <= ROCKER_MIN_MAGNITUDE) {
+            return;
+        }
+        const facing = FacingUtil.fromMapCoords((obj.position.getMapPosition() as any)
+            .clone()
+            .sub(Coords.vecWorldToGround(centerCoords as any) as any) as any) - obj.direction;
+        (obj as any).applyRocking(facing, magnitude, ROCKER_SOURCE_DISTANCE);
+    }
     detonate(gameWorld: GameWorld, baseDamage: number, centerTile: Position, elevation: number, centerCoords: Vector3, zone: ZoneType, collisionType: CollisionType | undefined, target: {
         obj?: GameObject;
         getBridge?(): GameObject;
@@ -592,13 +615,7 @@ export class Warhead {
                     if (this.inflictDamage(finalDamage, obj, weaponInfo, gameWorld, !directHitTarget)) {
                         break;
                     }
-                    if (obj.isVehicle() && this.rules.rocker) {
-                        const rockIntensity = MathUtils.clamp(damage / 300, 0, 1);
-                        if (rockIntensity > 0) {
-                            const rockDirection = FacingUtil.fromMapCoords((obj.position.getMapPosition() as any).clone().sub(Coords.vecWorldToGround(centerCoords as any) as any) as any) - obj.direction;
-                            obj.applyRocking(rockDirection, rockIntensity);
-                        }
-                    }
+                    this.rockVehicle(obj, baseDamage, centerCoords);
                 }
             }
             if (obj.isTechno() && (obj as TechnoObject).invulnerableTrait.isActive()) {

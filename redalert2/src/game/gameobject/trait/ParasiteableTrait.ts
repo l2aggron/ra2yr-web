@@ -1,6 +1,6 @@
 import { DeathType } from '../common/DeathType';
 import { ZoneType } from '../unit/ZoneType';
-import { Vehicle } from '../Vehicle';
+import { ROCKING_TICKS } from '../Vehicle';
 import { NotifyAttack } from './interface/NotifyAttack';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyHeal } from './interface/NotifyHeal';
@@ -11,7 +11,17 @@ import { WaitMinutesTask } from '../task/system/WaitMinutesTask';
 import { GameSpeed } from '../../GameSpeed';
 import { RadialTileFinder } from '../../map/tileFinder/RadialTileFinder';
 import { AttackTask } from '../task/AttackTask';
-const getRockingTicks = (): number => (Vehicle as any).ROCKING_TICKS + 2;
+const getRockingTicks = (): number => ROCKING_TICKS + 2;
+// Retail's ParasiteClass::Update (gamemd.exe 0x629FD0) rocks the victim on every
+// damage tick with TechnoClass::Rock(source, 1.5f, false), the source sitting two
+// leptons off the hull, to one randomly chosen side of the victim's facing.
+const PARASITE_ROCK_MAGNITUDE = 1.5;
+const PARASITE_ROCK_DISTANCE = 2;
+// Retail's squid takes UpdateSquid (0x6297F0), which plays the SQDG grapple anim
+// and never calls Rock. The port has no per-host grapple anim and shakes the host
+// instead, so its rock saturates (0x70B280 caps the tilt speed at 0.05 rad/frame)
+// regardless of how heavy the host is.
+const ORGANIC_PARASITE_ROCK_MAGNITUDE = Infinity;
 export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, NotifyAttack, NotifyDestroy, NotifyTeleport {
     private gameObject: any;
     private beingBoarded: boolean = false;
@@ -89,7 +99,9 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
             target.isVehicle() &&
             target.zone !== ZoneType.Air &&
             weapon.warhead.rules.rocker) {
-            target.applyRocking(90 * (gameState.generateRandom() >= 0.5 ? 1 : -1), 1);
+            target.applyRocking(90 * (gameState.generateRandom() >= 0.5 ? 1 : -1), this.parasite.rules.organic
+                ? ORGANIC_PARASITE_ROCK_MAGNITUDE
+                : PARASITE_ROCK_MAGNITUDE, PARASITE_ROCK_DISTANCE);
         }
     }
     private canBeCulled(target: any, parasite: any, weapon: any, gameState: any): boolean {

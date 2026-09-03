@@ -56,10 +56,7 @@ const g = RotorHelper;
 const A = ExtraLightHelper;
 const b = DebugRenderable;
 const R = GfxMathUtils;
-let P: number;
 let I: any;
-let k: any;
-P = Math.PI / 4;
 enum SquidGrabAnimType {
     Grab = 0,
     Shake1 = 1,
@@ -102,7 +99,8 @@ interface GameObjectInterface {
     };
     rocking?: {
         facing: number;
-        factor: number;
+        angle: number;
+        seq: number;
     };
     parasiteableTrait?: {
         isInfested(): boolean;
@@ -200,7 +198,7 @@ export class Vehicle {
     lastWarpedOut?: boolean;
     lastCloaked?: boolean;
     lastSubmerged?: boolean;
-    lastRockingFacing?: number;
+    lastRockingSeq?: number;
     lastSquidGrabbed?: boolean;
     lastTilt?: {
         yaw: number;
@@ -213,8 +211,6 @@ export class Vehicle {
     destroyStartTime?: number;
     sinkWakeAnims: any[] = [];
     squidGrabAnim?: any;
-    rockingStartTime?: number;
-    rockingFactor?: number;
     rockingPoint?: any;
     rockingAxis?: any;
     renderableManager?: any;
@@ -334,6 +330,7 @@ export class Vehicle {
                 this.highlightAnimRunner.animate(2));
     }
     update(i, r = 0) {
+        let highlightIntensity = 0;
         this.plugins.forEach((e) => e.update(i)),
             this.pipOverlay?.update(i),
             this.updateBridgeRenderOrder(),
@@ -378,12 +375,12 @@ export class Vehicle {
         if ((t || a || s || n || bkChanged || roChanged) &&
             (n && this.highlightAnimRunner.tick(i),
                 (p = s ? this.invulnAnimRunner.getValue() : 0),
-                (P = (n ? this.highlightAnimRunner.getValue() : 0) || p),
+                (highlightIntensity = (n ? this.highlightAnimRunner.getValue() : 0) || p),
                 s
                     ? (A.ExtraLightHelper.ironCurtainVxl(this.vxlExtraLight, this.baseVxlExtraLight, p as any),
                         A.ExtraLightHelper.ironCurtainShp(this.shpExtraLight, this.baseShpExtraLight, p as any))
-                    : (A.ExtraLightHelper.multiplyVxl(this.vxlExtraLight, this.baseVxlExtraLight, this.lighting.getAmbientIntensity(), P as any),
-                        A.ExtraLightHelper.multiplyShp(this.shpExtraLight, this.baseShpExtraLight, P as any)),
+                    : (A.ExtraLightHelper.multiplyVxl(this.vxlExtraLight, this.baseVxlExtraLight, this.lighting.getAmbientIntensity(), highlightIntensity as any),
+                        A.ExtraLightHelper.multiplyShp(this.shpExtraLight, this.baseShpExtraLight, highlightIntensity as any)),
                 this.applyBerserkTint(),
             this.gameObject.isDestroyed && this.resolveObjectRemove)) {
             if ((this.squidGrabAnim &&
@@ -470,23 +467,20 @@ export class Vehicle {
             else
                 (t = this.gameObject.turretNo !== this.currentTurretIdx),
                     (this.currentTurretIdx = this.gameObject.turretNo);
+            const rockingState = this.gameObject.rocking;
             this.objectArt.isVoxel
                 ? (this.updateVxlRotation(e, p),
                     this.updateBodyVxl(),
-                    (v =
-                        ((T = this.gameObject.rocking?.facing as any) !==
-                            this.lastRockingFacing) as any),
-                    (this.lastRockingFacing = T as any),
-                    !v ||
-                        void 0 === T ||
-                        (0 < (f = this.gameObject.rocking.factor) &&
-                            this.startRocking(T, f, i)),
+                    (v = (rockingState?.seq !== this.lastRockingSeq) as any),
+                    (this.lastRockingSeq = rockingState?.seq),
+                    (T = rockingState?.facing as any),
+                    !v || void 0 === T || this.startRocking(T),
                     (f =
                         (b = !(!this.gameObject.parasiteableTrait?.isInfested() ||
                             !this.gameObject.parasiteableTrait.getParasite()
                                 ?.rules.organic)) !== this.lastSquidGrabbed),
                     (this.lastSquidGrabbed = b),
-                    this.updateRocking(i, b),
+                    this.updateRocking(),
                     this.gameObject.turretTrait &&
                         1 < this.objectRules.turretCount &&
                         t &&
@@ -557,12 +551,22 @@ export class Vehicle {
                         rotor.updateMatrix());
         });
     }
-    startRocking(i, r, s) {
+    /**
+     * Picks the pivot for a rock: the point where a ray cast from the body
+     * centre along the rock direction leaves the body's bounding box, and the
+     * horizontal axis perpendicular to it. Retail pivots the voxel about its own
+     * half-extents instead (VoxelScaleX/Y in the draw matrix at 0x4AFF60); the
+     * hull box is the port's equivalent.
+     */
+    startRocking(i) {
         if (this.bodyVxlBuilder) {
-            (this.rockingStartTime = s), (this.rockingFactor = r);
             const aabb = this.bodyVxlBuilder.getLocalBoundingBox();
-            if (!aabb)
+            if (!aabb) {
+                // No hull box yet (the voxel has not been built), so there is
+                // nothing to pivot about; the next rock will pick one up.
+                this.rockingPoint = this.rockingAxis = undefined;
                 return;
+            }
             let e = new THREE.Box2(new THREE.Vector2(aabb.min.x, aabb.min.y), new THREE.Vector2(aabb.max.x, aabb.max.y));
             var n = THREE.MathUtils.degToRad(c.FacingUtil.toWorldDeg(i));
             let tmp = new THREE.Vector2();
@@ -583,27 +587,26 @@ export class Vehicle {
             this.rockingAxis = new THREE.Vector3(perp.x, 0, perp.y);
         }
     }
-    updateRocking(t, i) {
-        if (this.rockingStartTime) {
-            var r = t - this.rockingStartTime;
-            let e = this.rockingFactor;
-            i ||
-                (e *= 1 - Math.min(1, this.gameObject.rules.weight / 5));
-            var s = r || e
-                ? Math.min(1, ((r /
-                    ((a.ROCKING_TICKS /
-                        u.GameSpeed.BASE_TICKS_PER_SECOND) *
-                        1e3)) *
-                    this.gameSpeed.value) /
-                    e)
-                : 0, r = P * e * (1 - Math.pow(2 * (s - 0.5), 2));
-            this.rockingTiltObj.position.set(0, 0, 0),
-                this.rockingTiltObj.rotation.set(0, 0, 0),
-                this.rockingTiltObj.scale.set(1, 1, 1),
-                R.MathUtils.rotateObjectAboutPoint(this.rockingTiltObj, this.rockingPoint, this.rockingAxis, r),
-                this.rockingTiltObj.updateMatrix(),
-                (1 !== s && 0 !== e) || (this.rockingStartTime = void 0);
+    /**
+     * Draws the tilt the sim integrated this frame (Vehicle.tickRocking, retail
+     * 0x70B570). The body is levelled first, so the frame after the rock ends
+     * puts it back flat.
+     */
+    updateRocking() {
+        const rocking = this.gameObject.rocking;
+        if (!rocking && !this.rockingPoint) {
+            return;
         }
+        this.rockingTiltObj.position.set(0, 0, 0),
+            this.rockingTiltObj.rotation.set(0, 0, 0),
+            this.rockingTiltObj.scale.set(1, 1, 1);
+        if (rocking && this.rockingPoint && this.rockingAxis) {
+            R.MathUtils.rotateObjectAboutPoint(this.rockingTiltObj, this.rockingPoint, this.rockingAxis, rocking.angle);
+        }
+        else {
+            this.rockingPoint = this.rockingAxis = undefined;
+        }
+        this.rockingTiltObj.updateMatrix();
     }
     updateSquidGrab(e, t, i, r, s, a, n) {
         var o;
@@ -696,8 +699,7 @@ export class Vehicle {
             (e.rate =
                 10 /
                     (a.ROCKING_TICKS /
-                        u.GameSpeed.BASE_TICKS_PER_SECOND /
-                        (this.rockingFactor ?? 1)));
+                        u.GameSpeed.BASE_TICKS_PER_SECOND));
     }
     createObjects(t) {
         if (this.debugFrame.value) {

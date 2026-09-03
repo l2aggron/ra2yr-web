@@ -18,10 +18,23 @@ import { HoverBobTrait } from "@/game/gameobject/trait/HoverBobTrait";
 import { CrateBonuses } from "@/game/gameobject/unit/CrateBonuses";
 import { TilterTrait } from "@/game/gameobject/trait/TilterTrait";
 export const ROCKING_TICKS = 34;
+// Retail's rocker. TechnoClass::Rock (gamemd.exe 0x70B280) turns a rock source
+// coordinate and a magnitude into a per-frame tilt speed, and the third branch
+// of TechnoClass::UpdateBodyTilt (0x70B570) integrates that speed every logical
+// frame until the body swings back through level.
+export const ROCK_MAX_ANGLE = Math.PI / 4;
+const ROCK_BASE_SPEED = 0.04;
+const ROCK_DISTANCE_FALLOFF = 0.000025; // per lepton between the unit and the rock source
+const ROCK_MIN_SPEED = 0.01; // below this retail does not rock the unit at all
+const ROCK_MAX_SPEED = 0.05;
+const ROCK_RESTORING_ACCEL = 0.005; // applied while the body is heading back to level
+const ROCK_RESISTING_ACCEL = 0.002; // applied while it is still tilting away
+const ROCK_LEVEL_EPSILON = 0.00002;
 interface RockingState {
-    ticksLeft: number;
     facing: number;
-    factor: number;
+    angle: number;
+    speed: number;
+    seq: number;
 }
 interface VehicleRules {
     underwater: boolean;
@@ -60,6 +73,7 @@ export class Vehicle extends Techno {
     public isFiring: boolean = false;
     public zone: ZoneType;
     public rocking?: RockingState;
+    private rockingSeq: number = 0;
     public moveTrait!: MoveTrait;
     public crashableTrait?: CrashableTrait;
     public crewedTrait?: CrewedTrait;
@@ -157,20 +171,61 @@ export class Vehicle extends Techno {
     }
     update(deltaTime: number): void {
         if (this.rocking) {
-            this.rocking.ticksLeft--;
-            if (!this.rocking.ticksLeft) {
-                this.rocking = undefined;
-            }
+            this.tickRocking();
         }
         super.update(deltaTime);
     }
-    applyRocking(facing: number, factor: number): void {
-        if (!this.rules.consideredAircraft) {
-            this.rocking = {
-                ticksLeft: this.rocking?.ticksLeft ?? ROCKING_TICKS,
-                facing: facing,
-                factor: factor
-            };
+    /**
+     * Starts a rock, as retail's TechnoClass::Rock (0x70B280) does: the tilt
+     * speed falls off with the distance to the rock source and with the unit's
+     * Weight, and a unit too heavy for the blow (under 0.01 rad/frame) does not
+     * rock at all. `facing` is the direction of the rock relative to the hull,
+     * which is what picks the pivot edge on the render side.
+     */
+    applyRocking(facing: number, magnitude: number, sourceDistance: number): void {
+        if (this.rules.consideredAircraft) {
+            return;
+        }
+        const speed = ((ROCK_BASE_SPEED - ROCK_DISTANCE_FALLOFF * sourceDistance) * magnitude) /
+            this.rules.weight;
+        if (!(speed >= ROCK_MIN_SPEED)) {
+            return;
+        }
+        this.rocking = {
+            facing: facing,
+            angle: 0,
+            speed: Math.min(speed, ROCK_MAX_SPEED),
+            seq: ++this.rockingSeq
+        };
+    }
+    /**
+     * One logical frame of retail's TechnoClass::UpdateBodyTilt (0x70B570): the
+     * tilt integrates the speed, the speed is pulled towards level hard (0.005)
+     * once the body is on its way back and resisted gently (0.002) while it is
+     * still rising, the tilt saturates at +-PI/4, and the rock ends on the frame
+     * the body swings back through level.
+     */
+    private tickRocking(): void {
+        const rocking = this.rocking!;
+        const previousAngle = rocking.angle;
+        rocking.angle += rocking.speed;
+        if (rocking.angle > ROCK_MAX_ANGLE && previousAngle < ROCK_MAX_ANGLE) {
+            rocking.angle = ROCK_MAX_ANGLE;
+            rocking.speed = 0;
+        }
+        else if (rocking.angle < -ROCK_MAX_ANGLE && previousAngle > -ROCK_MAX_ANGLE) {
+            rocking.angle = -ROCK_MAX_ANGLE;
+            rocking.speed = 0;
+        }
+        if (previousAngle > ROCK_LEVEL_EPSILON) {
+            rocking.speed -= rocking.speed > 0 ? ROCK_RESISTING_ACCEL : ROCK_RESTORING_ACCEL;
+        }
+        else {
+            rocking.speed += rocking.speed < 0 ? ROCK_RESISTING_ACCEL : ROCK_RESTORING_ACCEL;
+        }
+        if ((previousAngle > ROCK_LEVEL_EPSILON && rocking.angle < ROCK_LEVEL_EPSILON) ||
+            (previousAngle < -ROCK_LEVEL_EPSILON && rocking.angle > -ROCK_LEVEL_EPSILON)) {
+            this.rocking = undefined;
         }
     }
 }
