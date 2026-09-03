@@ -20,6 +20,8 @@ interface ResolutionSelectProps {
     resolution: BoxedVar<Resolution | undefined>;
     fullScreen: FullScreen;
     strings: Strings;
+    /** Native pixel scale owns the viewport size, so the list is inert there. */
+    nativePixels?: boolean;
 }
 const desktopResolutions: Resolution[] = [
     { width: 1920, height: 1080 },
@@ -46,7 +48,7 @@ const isSameResolution = (left?: Resolution, right?: Resolution) => !!left &&
     !!right &&
     left.width === right.width &&
     left.height === right.height;
-export const ResolutionSelect: React.FC<ResolutionSelectProps> = ({ resolution, fullScreen, strings, }) => {
+export const ResolutionSelect: React.FC<ResolutionSelectProps> = ({ resolution, fullScreen, strings, nativePixels, }) => {
     const [screenSize, setScreenSize] = useState<Resolution>(() => getCurrentScreenSize());
     const [currentResolution, setCurrentResolution] = useState<Resolution | undefined>(resolution.value);
     const [fullScreenMode, setFullScreenMode] = useState(() => fullScreen.isFullScreen());
@@ -84,6 +86,18 @@ export const ResolutionSelect: React.FC<ResolutionSelectProps> = ({ resolution, 
     if (fullScreenMode) {
         return (<Select className="resolution-select" initialValue="" disabled={true} onSelect={() => { }}>
         <Option value="" label={strings.get("TS:ResolutionFullScreen", formatResolution(screenSize))}/>
+      </Select>);
+    }
+    if (nativePixels) {
+        // In Native mode the viewport is the window measured in device pixels;
+        // a fixed resolution would draw a small pixel-exact island instead. Show
+        // what is actually rendered rather than a control that does nothing.
+        const deviceSize = {
+            width: Math.floor(screenSize.width * (window.devicePixelRatio || 1)),
+            height: Math.floor(screenSize.height * (window.devicePixelRatio || 1)),
+        };
+        return (<Select className="resolution-select" initialValue="" disabled={true} onSelect={() => { }}>
+        <Option value="" label={`Native (${formatResolution(deviceSize)})`}/>
       </Select>);
     }
     return (<Select className="resolution-select" initialValue={currentResolution ? formatResolution(currentResolution) : ""} onSelect={(value) => {

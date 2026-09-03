@@ -845,12 +845,19 @@ export class GameScreen extends RootScreen {
                 y: Math.max(worldScene.viewport.y, Math.min(worldScene.viewport.y + worldScene.viewport.height - 1, viewportPoint.y)),
             };
             const canvas = this.renderer.getCanvas?.() ?? document.querySelector('canvas');
-            const rect = canvas?.getBoundingClientRect?.() ?? { left: 0, top: 0 };
+            const rect = canvas?.getBoundingClientRect?.() ?? { left: 0, top: 0, width: 0, height: 0 };
+            // The viewport point is in LOGICAL pixels; a client point is in CSS
+            // pixels of the rendered box, which the root's transform shrinks
+            // (Native pixel scale always, a sub-800x600 window or a touch layout
+            // otherwise). Without the ratio between them every click point this
+            // returns is off by the layout scale.
+            const displayScaleX = canvas?.clientWidth ? rect.width / canvas.clientWidth : 1;
+            const displayScaleY = canvas?.clientHeight ? rect.height / canvas.clientHeight : 1;
             return {
                 viewportX: resolvedViewportPoint.x,
                 viewportY: resolvedViewportPoint.y,
-                x: rect.left + resolvedViewportPoint.x,
-                y: rect.top + resolvedViewportPoint.y,
+                x: rect.left + resolvedViewportPoint.x * displayScaleX,
+                y: rect.top + resolvedViewportPoint.y * displayScaleY,
             };
         };
         const getOwnedUnitClickPoint = (unit: any) => {

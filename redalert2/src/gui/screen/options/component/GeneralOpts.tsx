@@ -8,6 +8,7 @@ import { ModelQuality } from "@/engine/renderable/entity/unit/ModelQuality";
 import { ShadowQuality } from "@/engine/renderable/entity/unit/ShadowQuality";
 import { Image } from "@/gui/component/Image";
 import { ResolutionSelect } from "@/gui/screen/options/component/Resolution";
+import { PixelScaleMode } from "@/gui/Viewport";
 interface Strings {
     get(key: string): string;
 }
@@ -79,6 +80,7 @@ const performanceOptionItems = [
 ] as const;
 export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, options, fullScreen, inGame, localPrefs, }) => {
     const [mobileLayout, setMobileLayout] = useState(() => isCoarsePointer());
+    const [pixelScale, setPixelScale] = useState<PixelScaleMode>(() => options.graphics.pixelScale.value);
     const [mobileJoystickEnabled, setMobileJoystickEnabled] = useState(() => getJoystickPreference(localPrefs));
     useEffect(() => {
         const handleEnvironmentChange = () => {
@@ -91,6 +93,11 @@ export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, options, full
             window.visualViewport?.removeEventListener("resize", handleEnvironmentChange);
         };
     }, []);
+    useEffect(() => {
+        const pixelScaleVar = options.graphics.pixelScale;
+        pixelScaleVar.onChange.subscribe(setPixelScale);
+        return () => pixelScaleVar.onChange.unsubscribe(setPixelScale);
+    }, [options]);
     return (<div className="opts general-opts">
     <fieldset>
       <legend>{strings.get("TS:GameplayOpts")}</legend>
@@ -167,10 +174,17 @@ export const GeneralOpts: React.FC<GeneralOptsProps> = ({ strings, options, full
       <legend>{strings.get("TS:GfxOpts")}</legend>
       <div className="item">
         <span className="label">{strings.get("TS:Resolution")}</span>
-        <ResolutionSelect resolution={options.graphics.resolution} fullScreen={fullScreen as any} strings={strings}/>
+        <ResolutionSelect resolution={options.graphics.resolution} fullScreen={fullScreen as any} strings={strings} nativePixels={!mobileLayout && pixelScale === PixelScaleMode.Native}/>
         <span className="info" title={strings.get("TS:ResolutionHint")}>
           <Image src="info.png"/>
         </span>
+      </div>
+      <div className="item" data-r-tooltip="Native draws one device pixel per sprite texel, exactly as the retail game does: sharp, with more of the map visible and a physically smaller HUD on a scaled Windows display. Scaled fits the window in CSS pixels and magnifies every sprite by the display scale.">
+        <span className="label">Pixel Scale</span>
+        <Select initialValue={String(pixelScale)} onSelect={(value) => (options.graphics.pixelScale.value = Number(value) as PixelScaleMode)}>
+          <Option value={String(PixelScaleMode.Native)} label="Native (1:1, as retail)"/>
+          <Option value={String(PixelScaleMode.Scaled)} label="Scaled (fit to window)"/>
+        </Select>
       </div>
       <div className="item" data-r-tooltip={strings.get("STT:GfxModels")}>
         <span className="label">{strings.get("TS:GfxModels")}</span>

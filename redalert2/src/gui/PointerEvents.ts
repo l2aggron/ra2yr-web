@@ -126,7 +126,12 @@ export class PointerEvents {
         canvas.addEventListener('touchstart', this.onTouchStart, false);
         canvas.addEventListener('touchend', this.onTouchEnd, false);
         canvas.addEventListener('touchcancel', this.onTouchCancel, false);
-        canvas.addEventListener('wheel', this.onMouseWheel, { passive: true });
+        // Not passive: ctrl+wheel over the canvas otherwise drives Chrome's page
+        // zoom, which changes devicePixelRatio under the game and is sticky per
+        // origin -- one accidental notch and every sprite is magnified by an
+        // arbitrary ratio for good. Only the ctrl-modified event is cancelled;
+        // a plain wheel still zooms the camera exactly as before.
+        canvas.addEventListener('wheel', this.onMouseWheel, { passive: false });
         this.disposables.add(() => {
             canvas.removeEventListener('dblclick', this.onDblClick, false);
             canvas.removeEventListener('mousemove', this.onMouseMove, false);
@@ -198,6 +203,9 @@ export class PointerEvents {
         this.onMouseEvent('mouseup', event);
     };
     private onMouseWheel = (event: WheelEvent): void => {
+        if (event.ctrlKey) {
+            event.preventDefault();
+        }
         this.onMouseEvent('wheel', event);
     };
     // --- Touch gesture engine (Generals-style RTS semantics) ---

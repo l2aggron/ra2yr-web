@@ -1,6 +1,7 @@
 import { ModelQuality } from "@/engine/renderable/entity/unit/ModelQuality";
 import { ShadowQuality } from "@/engine/renderable/entity/unit/ShadowQuality";
 import { BoxedVar } from "@/util/BoxedVar";
+import { PixelScaleMode } from "@/gui/Viewport";
 interface Resolution {
     width: number;
     height: number;
@@ -12,6 +13,10 @@ export class GraphicsOptions {
     // Rendered frames per second cap (0 = display rate). Only limits drawing;
     // the sim tick rate is unaffected.
     frameLimit: BoxedVar<number>;
+    // How the logical viewport relates to the window: Native draws one device
+    // pixel per texel the way retail does, Scaled fits the window in CSS pixels
+    // and magnifies every sprite by the display scale. See PixelScaleMode.
+    pixelScale: BoxedVar<PixelScaleMode>;
     constructor() {
         this.resolution = new BoxedVar<Resolution | undefined>(undefined);
         this.models = new BoxedVar(ModelQuality.High);
@@ -28,6 +33,11 @@ export class GraphicsOptions {
         // stays exactly as responsive; only drawing halves. Raise it in
         // Options if you prefer smoother panning to a cooler device.
         this.frameLimit = new BoxedVar(isCoarsePointer ? 30 : 60);
+        // Native by default: retail parity is the point of the port, and the
+        // magnified-nearest look of Scaled is what players report as "too
+        // pixelated". Only the desktop layout reads it; the touch layout is
+        // designed against a fixed base and is unaffected either way.
+        this.pixelScale = new BoxedVar(PixelScaleMode.Native);
     }
     /** Bumped only when a stored value needs migrating; see unserialize. */
     private static readonly SCHEMA_VERSION = 1;
@@ -36,7 +46,7 @@ export class GraphicsOptions {
         return typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
     }
     unserialize(data: string): this {
-        const [t, i, r, f, v] = data.split(",");
+        const [t, i, r, f, v, p] = data.split(",");
         this.models.value = Number(t) as ModelQuality;
         this.shadows.value = Number(i) as ShadowQuality;
         if (r !== undefined) {
@@ -55,6 +65,11 @@ export class GraphicsOptions {
                 ? (saved === 0 ? 30 : Math.min(saved, 30))
                 : saved;
         }
+        // Absent in every save written before the setting existed, which is
+        // exactly the population the Native default is meant to reach.
+        if (p !== undefined && p.length) {
+            this.pixelScale.value = Number(p) as PixelScaleMode;
+        }
         return this;
     }
     serialize(): string {
@@ -68,6 +83,7 @@ export class GraphicsOptions {
             // Schema version. Its presence marks a save written after the touch
             // frame-limit migration, so unserialize stops re-clamping.
             GraphicsOptions.SCHEMA_VERSION,
+            this.pixelScale.value,
         ].join(",");
     }
     applyLowPreset(): void {

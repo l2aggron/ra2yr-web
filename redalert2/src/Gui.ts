@@ -41,7 +41,7 @@ import { VxlGeometryCache } from './engine/gfx/geometry/VxlGeometryCache.js';
 import { GameResConfig } from './engine/gameRes/GameResConfig.js';
 import { KeyBinds } from './gui/screen/game/worldInteraction/keyboard/KeyBinds.js';
 import { ClientApi } from './ClientApi.js';
-import type { ViewportRect } from './gui/Viewport.js';
+import { pixelRatioOf, type ViewportRect } from './gui/Viewport.js';
 import { attachPerformanceOptions, installPerformanceDebugApi } from './performance/PerformanceRuntime.js';
 export class Gui {
     private appVersion: string;
@@ -103,22 +103,17 @@ export class Gui {
         console.log('[Gui] Initializing renderer');
         const { width, height } = this.viewport.value;
         this.renderer = new Renderer(width, height);
-        this.renderer.setPixelRatio(((this.viewport.value as any).scale || 1) * (window.devicePixelRatio || 1));
+        this.renderer.setPixelRatio(pixelRatioOf(this.viewport.value));
         this.renderer.init(this.rootEl);
         this.uiAnimationLoop = new UiAnimationLoop(this.renderer);
         this.uiAnimationLoop.start();
         console.log('[Gui] UiAnimationLoop started');
         this.viewport.onChange.subscribe(this.handleViewportChange.bind(this));
     }
-    private handleViewportChange(newViewport: {
-        x: number;
-        y: number;
-        width: number;
-        height: number;
-    }): void {
+    private handleViewportChange(newViewport: ViewportRect): void {
         console.log('[Gui] Viewport changed:', newViewport);
         this.renderer?.setSize(newViewport.width, newViewport.height);
-        this.renderer?.setPixelRatio(((newViewport as any).scale || 1) * (window.devicePixelRatio || 1));
+        this.renderer?.setPixelRatio(pixelRatioOf(newViewport));
         if (this.uiScene) {
             const newCamera = UiScene.createCamera(newViewport);
             this.uiScene.setCamera(newCamera);

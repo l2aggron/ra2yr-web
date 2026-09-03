@@ -186,6 +186,11 @@ export class Renderer {
         try {
             renderer = new THREE.WebGLRenderer({
                 canvas: canvas,
+                // MSAA for voxel silhouettes, which are geometry and otherwise
+                // step along their edges. Sprites are unaffected: they discard
+                // via alphaTest, so their edges stay the hard 1:1 texel edges
+                // retail draws.
+                antialias: true,
                 // Nothing reads the framebuffer back; preserving it forces a
                 // costly per-frame copy on tile-based (iOS) GPUs.
                 preserveDrawingBuffer: false,

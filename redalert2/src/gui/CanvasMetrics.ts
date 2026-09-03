@@ -45,22 +45,30 @@ export class CanvasMetrics {
     notifyViewportChange(): void {
         this.updateCanvasBoxMetrics();
     }
+    /**
+     * Page coordinates are measured in the box the root's transform actually
+     * paints, so they need the display scale to become logical pixels.
+     */
     toCanvasPosition(pageX: number, pageY: number): { x: number; y: number; } {
-        return this.scaleDisplayPosition({
-            x: pageX - this.x,
-            y: pageY - this.y,
-        });
-    }
-    toCanvasOffset(offsetX: number, offsetY: number): { x: number; y: number; } {
-        return this.scaleDisplayPosition({ x: offsetX, y: offsetY });
-    }
-    private scaleDisplayPosition(position: { x: number; y: number; }): { x: number; y: number; } {
         const scaleX = this.displayWidth > 0 ? this.width / this.displayWidth : 1;
         const scaleY = this.displayHeight > 0 ? this.height / this.displayHeight : 1;
         return {
-            x: position.x * scaleX,
-            y: position.y * scaleY,
+            x: (pageX - this.x) * scaleX,
+            y: (pageY - this.y) * scaleY,
         };
+    }
+    /**
+     * offsetX/offsetY are already in the target's own untransformed coordinate
+     * space -- the browser inverts the CSS transform for them -- so they are
+     * logical pixels as they stand. Scaling them again multiplied every mouse
+     * position by the layout scale: measured live in Native pixel scale at a
+     * 150% display (root scaled by 2/3, canvas 2028 logical px wide), a pointer
+     * three quarters across the canvas reported offsetX 1521, and the extra
+     * x1.5 put it at 2281 -- past the right edge of a 2028-wide viewport, so
+     * clicks selected nothing. Only the page-coordinate path needs the scale.
+     */
+    toCanvasOffset(offsetX: number, offsetY: number): { x: number; y: number; } {
+        return { x: offsetX, y: offsetY };
     }
     dispose(): void {
         this.disposables.dispose();

@@ -16,7 +16,7 @@ import { GameRes } from './engine/gameRes/GameRes';
 import { GameResConfig } from './engine/gameRes/GameResConfig';
 import { GameResSource } from './engine/gameRes/GameResSource';
 import { LocalPrefs, StorageKey } from './LocalPrefs';
-import type { Viewport, ViewportRect } from './gui/Viewport';
+import { computeDesktopLayout, normalizeViewportDimension, type Viewport, type ViewportRect } from './gui/Viewport';
 import { Gui } from './Gui';
 import { BasicErrorBoxApi } from './gui/component/BasicErrorBoxApi';
 import { Engine } from './engine/Engine';
@@ -132,6 +132,7 @@ export class Application {
         width: number;
         height: number;
     }) => this.setPreferredViewportSize(resolution);
+    private readonly handlePixelScaleChange = () => this.updateViewportSize();
     private readonly handleForceResolutionChange = (value?: string) => {
         if (!value?.match(/^\d+x\d+$/)) {
             return;
@@ -329,86 +330,80 @@ export class Application {
             height: Math.max(1, Math.floor(height)),
         };
     }
-    private normalizeViewportDimension(value: number, minimum: number): number {
-        const normalized = Math.max(minimum, Math.floor(value));
-        return normalized - (normalized % 2);
-    }
-    private computeDesktopViewportSize(availableSize: {
+    private computeMobileViewportSize(isFullScreen: boolean, availableSize: {
         width: number;
         height: number;
     }): {
         width: number;
         height: number;
     } {
-        if (this.preferredViewportSize === null) {
+        const mobileBase = inGameViewportActive.value
+            ? Application.MOBILE_GAME_VIEWPORT
+            : Application.MOBILE_BASE_VIEWPORT;
+        if (!isFullScreen) {
             return {
-                width: this.normalizeViewportDimension(availableSize.width, Application.MIN_DESKTOP_VIEWPORT.width),
-                height: this.normalizeViewportDimension(availableSize.height, Application.MIN_DESKTOP_VIEWPORT.height),
+                width: normalizeViewportDimension(mobileBase.width, mobileBase.width),
+                height: normalizeViewportDimension(mobileBase.height, mobileBase.height),
             };
         }
-        const requestedResolution = this.getRequestedResolution();
-        const defaultWidth = this.config?.viewport?.width ?? 1024;
-        const defaultHeight = this.config?.viewport?.height ?? 768;
-        const targetWidth = requestedResolution?.width ?? defaultWidth;
-        const targetHeight = requestedResolution?.height ?? defaultHeight;
+        // Aspect-fill from the design base: one axis pinned to the base (so UI
+        // elements have a consistent physical size), the other extended to match
+        // the screen's aspect ratio. The display scale may exceed 1 (upscale) —
+        // essential on tablets, where the raw resolution would otherwise render
+        // the 800px-design UI tiny.
+        const availableAspect = availableSize.width / availableSize.height;
+        const mobileAspect = mobileBase.width / mobileBase.height;
+        let width: number;
+        let height: number;
+        if (availableAspect > mobileAspect) {
+            height = mobileBase.height;
+            width = Math.round(height * availableAspect);
+        } else {
+            width = mobileBase.width;
+            height = Math.round(width / availableAspect);
+        }
         return {
-            width: this.normalizeViewportDimension(Math.min(availableSize.width, targetWidth), Application.MIN_DESKTOP_VIEWPORT.width),
-            height: this.normalizeViewportDimension(Math.min(availableSize.height, targetHeight), Application.MIN_DESKTOP_VIEWPORT.height),
+            width: normalizeViewportDimension(width, mobileBase.width),
+            height: normalizeViewportDimension(height, mobileBase.height),
         };
     }
-    private computeViewportSize(isFullScreen: boolean, availableSize: { width: number; height: number; }, mobileLayout: boolean): {
-        width: number;
-        height: number;
-    } {
-        if (isFullScreen) {
-            if (mobileLayout) {
-                // Aspect-fill from the design base: one axis pinned to the base
-                // (so UI elements have a consistent physical size), the other
-                // extended to match the screen's aspect ratio. The display scale
-                // may exceed 1 (upscale) — essential on tablets, where the raw
-                // resolution would otherwise render the 800px-design UI tiny.
-                const mobileBase = inGameViewportActive.value
-                    ? Application.MOBILE_GAME_VIEWPORT
-                    : Application.MOBILE_BASE_VIEWPORT;
-                const availableAspect = availableSize.width / availableSize.height;
-                const mobileAspect = mobileBase.width / mobileBase.height;
-                let width: number;
-                let height: number;
-                if (availableAspect > mobileAspect) {
-                    height = mobileBase.height;
-                    width = Math.round(height * availableAspect);
-                } else {
-                    width = mobileBase.width;
-                    height = Math.round(width / availableAspect);
-                }
-                return {
-                    width: this.normalizeViewportDimension(width, mobileBase.width),
-                    height: this.normalizeViewportDimension(height, mobileBase.height),
-                };
-            }
-            return {
-                width: this.normalizeViewportDimension(availableSize.width, 2),
-                height: this.normalizeViewportDimension(availableSize.height, 2),
-            };
+    /**
+     * The fixed resolution the desktop layout should aim for, or undefined to
+     * fit the window. Only Scaled mode consults it — see computeDesktopLayout.
+     */
+    private getDesktopRequestedResolution(): { width: number; height: number; } | undefined {
+        if (this.preferredViewportSize === null) {
+            return undefined;
         }
-        if (mobileLayout) {
-            const mobileBase = inGameViewportActive.value
-                ? Application.MOBILE_GAME_VIEWPORT
-                : Application.MOBILE_BASE_VIEWPORT;
-            return {
-                width: this.normalizeViewportDimension(mobileBase.width, mobileBase.width),
-                height: this.normalizeViewportDimension(mobileBase.height, mobileBase.height),
-            };
-        }
-        return this.computeDesktopViewportSize(availableSize);
+        const requestedResolution = this.getRequestedResolution();
+        return {
+            width: requestedResolution?.width ?? this.config?.viewport?.width ?? 1024,
+            height: requestedResolution?.height ?? this.config?.viewport?.height ?? 768,
+        };
+    }
+    private getDevicePixelRatio(): number {
+        return (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1;
     }
     private computeViewportLayout(isFullScreen: boolean): ViewportRect {
         const availableSize = this.getAvailableDisplaySize();
         const mobileLayout = this.isMobileLayout();
-        const logicalSize = this.computeViewportSize(isFullScreen, availableSize, mobileLayout);
-        const rawScale = Math.min(availableSize.width / logicalSize.width, availableSize.height / logicalSize.height);
-        // Mobile layouts may upscale (tablets); desktop windows never do.
-        const scale = mobileLayout ? rawScale : Math.min(1, rawScale);
+        const devicePixelRatio = this.getDevicePixelRatio();
+        let logicalSize: { width: number; height: number; };
+        let scale: number;
+        let pixelRatio: number;
+        if (mobileLayout) {
+            // The touch layout is designed against a fixed base and may upscale
+            // (tablets); native pixels are a desktop-only mode.
+            logicalSize = this.computeMobileViewportSize(isFullScreen, availableSize);
+            scale = Math.min(availableSize.width / logicalSize.width, availableSize.height / logicalSize.height);
+            pixelRatio = scale * devicePixelRatio;
+        }
+        else {
+            const layout = computeDesktopLayout(availableSize, devicePixelRatio, this.generalOptions.graphics.pixelScale.value, isFullScreen ? undefined : this.getDesktopRequestedResolution(), isFullScreen ? { width: 2, height: 2 } : Application.MIN_DESKTOP_VIEWPORT);
+            logicalSize = { width: layout.width, height: layout.height };
+            scale = layout.scale;
+            pixelRatio = layout.pixelRatio;
+        }
         return {
             x: 0,
             y: 0,
@@ -417,6 +412,7 @@ export class Application {
             displayWidth: Math.max(1, Math.round(logicalSize.width * scale)),
             displayHeight: Math.max(1, Math.round(logicalSize.height * scale)),
             scale,
+            pixelRatio,
             isMobileLayout: mobileLayout,
             isPortrait: availableSize.height > availableSize.width,
         };
@@ -451,6 +447,7 @@ export class Application {
             viewport: `${nextViewport.width}x${nextViewport.height}`,
             display: `${nextViewport.displayWidth}x${nextViewport.displayHeight}`,
             scale: nextViewport.scale,
+            pixelRatio: nextViewport.pixelRatio,
             fullScreen: isFullScreen,
             mobileLayout: nextViewport.isMobileLayout,
             portrait: nextViewport.isPortrait,
@@ -550,6 +547,7 @@ export class Application {
             window.addEventListener('orientationchange', this.handleViewportEnvironmentChange);
             window.visualViewport?.addEventListener('resize', this.handleViewportEnvironmentChange);
             this.generalOptions.graphics.resolution.onChange.subscribe(this.handlePreferredResolutionChange);
+            this.generalOptions.graphics.pixelScale.onChange.subscribe(this.handlePixelScaleChange);
             this.updateViewportSize();
         }
         this.loadGpuBenchmarkData()
@@ -989,6 +987,7 @@ export class Application {
             window.visualViewport?.removeEventListener('resize', this.handleViewportEnvironmentChange);
         }
         this.generalOptions.graphics.resolution.onChange.unsubscribe(this.handlePreferredResolutionChange);
+        this.generalOptions.graphics.pixelScale.onChange.unsubscribe(this.handlePixelScaleChange);
         this.runtimeVars.forceResolution.onChange.unsubscribe(this.handleForceResolutionChange);
         this.fullScreen.dispose();
         if (this.gui) {
