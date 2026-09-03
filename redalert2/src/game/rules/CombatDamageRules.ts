@@ -48,6 +48,11 @@ export class CombatDamageRules {
     // and to a permanently dominated one (Psychic Dominator blast @0x53B080).
     public controlledAnimationType: string = '';
     public permaControlledAnimationType: string = '';
+    // rulesmd.ini:853, [CombatDamage]: "how long to draw the act of mind
+    // controlling regardless of selection state". It is the per-node
+    // LinkDrawTimer CaptureManagerClass::DrawLinks @0x472160 reads beside the
+    // controller's and the victim's IsSelected flags.
+    public mindControlAttackLineFrames: number = 0;
     // Retail RulesClass+0xFEC (rulesmd.ini:876), the Psychic Reveal's shroud-clear radius.
     public psychicRevealRadius: number = 10;
     private splashList: string[] = [];
@@ -89,6 +94,7 @@ export class CombatDamageRules {
         };
         this.controlledAnimationType = ini.getString("ControlledAnimationType");
         this.permaControlledAnimationType = ini.getString("PermaControlledAnimationType");
+        this.mindControlAttackLineFrames = ini.getNumber("MindControlAttackLineFrames", 0);
         this.psychicRevealRadius = ini.getNumber("PsychicRevealRadius", 10);
         this.splashList = ini.getArray("SplashList");
         this.v3EliteWarhead = ini.getString("V3EliteWarhead");

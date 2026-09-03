@@ -135,9 +135,16 @@ describe('mind-control links of passengers (AC-4, AC-5, AC-6)', () => {
         y1.mindControllerTrait.control(t1, game);
         y2.mindControllerTrait.control(t2, game);
         const transport: any = { openToppedTrait: {}, transportTrait: { units: [y1, y2] } };
-        expect(collectMindControlTargets(transport)).toEqual([t1, t2]);
+        // Each passenger's link leaves the transport from the AlternateFLH slot
+        // of that passenger's seat - retail InfantryClass::GetFLH @0x523250
+        // sends a limboed infantry to Transporter->GetFLH(-gunner slot), which
+        // is what artmd.ini calls [BFRT]'s five gun ports.
+        expect(collectMindControlTargets(transport)).toEqual([
+            { target: t1, flhIndex: 0 },
+            { target: t2, flhIndex: 1 },
+        ]);
         const plain: any = { mindControllerTrait: { getTargets: () => [t1] } };
-        expect(collectMindControlTargets(plain)).toEqual([t1]);
+        expect(collectMindControlTargets(plain)).toEqual([{ target: t1, flhIndex: 0 }]);
         expect(collectMindControlTargets({ transportTrait: { units: [y1] } })).toEqual([]);
     });
     test('AC-6: a controlling passenger leaving keeps its links', () => {

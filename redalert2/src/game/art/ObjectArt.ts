@@ -515,6 +515,18 @@ export class ObjectArt {
     getSpecialWeaponFlh(weaponIndex: number): FlhCoords {
         return new FlhCoords(this.art.getNumberArray(`Weapon${weaponIndex + 1}FLH`));
     }
+    /**
+     * AlternateFLH0..4, which retail reaches through TechnoClass::GetFLH
+     * @0x6F3AD0 with a NEGATIVE weapon index (TechnoTypeClass+0x850 + 12*|idx|,
+     * valid for -1..-5). Two callers use them: CaptureManagerClass::DrawLinks
+     * @0x472160 asks for `-1 - node % 5` to scatter the mind-control lines
+     * ([MIND] in artmd.ini says so in as many words), and InfantryClass::GetFLH
+     * @0x523250 asks for `-gunner slot` so a limboed passenger fires out of the
+     * transport's gun ports ([BFRT]'s five).
+     */
+    getAlternateFlh(index: number): FlhCoords {
+        return new FlhCoords(this.art.getNumberArray(`AlternateFLH${index}`));
+    }
     get fireUp(): number {
         return this.art.getNumber("FireUp", 0) || this.art.getNumber("DelayedFireDelay", 0);
     }

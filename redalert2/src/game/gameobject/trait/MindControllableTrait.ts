@@ -1,3 +1,4 @@
+import { NotifyTick } from './interface/NotifyTick';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
@@ -8,6 +9,16 @@ export class MindControllableTrait {
     // Retail keeps the permanent capture apart from a normal link: the victim
     // wears PermaControlledAnimationType instead of ControlledAnimationType.
     private permanent: boolean = false;
+    // [CombatDamage] MindControlAttackLineFrames: retail hangs a LinkDrawTimer
+    // off every capture node and CaptureManagerClass::DrawLinks @0x472160 reads
+    // it beside the two IsSelected flags, so the link line is forced on for the
+    // frames of the capture itself "regardless of selection state". The timer
+    // sits on the VICTIM because the victim is what a node stands for, and
+    // because a controller limboed inside an open-topped transport is not in
+    // Game.updatableObjects and would never tick one down. It stays out of the
+    // object hash: it decides nothing but what is drawn, and it is already
+    // identical on every peer, being seeded by the capture itself.
+    private linkDrawFrames: number = 0;
     constructor(gameObject: GameObject) {
         this.gameObject = gameObject;
     }
@@ -23,12 +34,24 @@ export class MindControllableTrait {
     isPermanent(): boolean {
         return this.permanent;
     }
+    /** While this runs the link line is drawn with neither end selected. */
+    isLinkForced(): boolean {
+        return this.linkDrawFrames > 0;
+    }
+    [NotifyTick.onTick](): void {
+        if (this.linkDrawFrames > 0) {
+            this.linkDrawFrames--;
+        }
+    }
     controlBy(controller: GameObject, world: World): void {
         if (this.controller) {
             throw new Error(`Object "${this.gameObject?.name}" is already mind controlled by "${controller.name}"`);
         }
         this.controller = controller;
         this.prevOwner = this.gameObject.owner;
+        // RA2's rules carry no MindControlAttackLineFrames and unit fixtures
+        // carry no rules at all; both mean the same thing - no forced line.
+        this.linkDrawFrames = world.rules?.combatDamage?.mindControlAttackLineFrames ?? 0;
         world.changeObjectOwner(this.gameObject, controller.owner);
     }
     restore(world: World): void {
@@ -36,6 +59,7 @@ export class MindControllableTrait {
             world.changeObjectOwner(this.gameObject, this.prevOwner);
             this.prevOwner = undefined;
             this.controller = undefined;
+            this.linkDrawFrames = 0;
         }
     }
     /**
@@ -46,6 +70,7 @@ export class MindControllableTrait {
     makePermanent(): void {
         this.controller = undefined;
         this.prevOwner = undefined;
+        this.linkDrawFrames = 0;
         this.permanent = true;
     }
     [NotifyUnspawn.onUnspawn](gameObject: GameObject, world: World): void {
