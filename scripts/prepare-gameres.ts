@@ -9,7 +9,9 @@
  *                              ra2ts_l.webm (menu video), glsl.png (splash)
  *   redalert2/public/general.csf   English in-game strings (from language.mix)
  *
- * Requires ffmpeg on PATH (brew install ffmpeg) for music/video conversion.
+ * ffmpeg on PATH converts the music and the menu video. Without it the import
+ * still completes and the game still plays — it just has no soundtrack and no
+ * intro clip, and says so. Install it and re-run to get them.
  * No game assets are committed to this repo — this script exists so a fresh
  * clone plus a legally-owned copy of the game can produce a working build.
  */
@@ -24,17 +26,19 @@ import { IniFile } from "../redalert2/src/data/IniFile";
 import { VirtualFile } from "../redalert2/src/data/vfs/VirtualFile";
 import { ImageUtils } from "../redalert2/src/engine/gfx/ImageUtils";
 import { mixDatabase } from "../redalert2/src/engine/mixDatabase";
+import { detectRetailDir } from "./detect-retail";
 
-const RETAIL = process.env.RA2_RETAIL_DIR ?? "";
+const RETAIL = detectRetailDir() ?? "";
 if (!RETAIL) {
     console.error(
-        "RA2_RETAIL_DIR is not set.\n\n" +
-            "Point it at your own Red Alert 2 install (the folder containing ra2.mix), e.g.:\n" +
+        "No Red Alert 2 install found, and RA2_RETAIL_DIR is not set.\n\n" +
+            "Point it at your own install (the folder containing ra2.mix), e.g.:\n" +
             '  RA2_RETAIL_DIR="/path/to/steamapps/common/Command & Conquer Red Alert 2" bun scripts/prepare-gameres.ts\n\n' +
-            "Or use the friendly wrapper: ./scripts/setup.sh <path>",
+            "Or use the launcher, which does the whole first run: ./scripts/play.sh (scripts\\play.cmd on Windows)",
     );
     process.exit(1);
 }
+console.log(`== Retail install: ${RETAIL}`);
 const ROOT = join(import.meta.dir, "..");
 const OUT = join(ROOT, "gameres-export");
 const TMP = join(OUT, ".tmp");
@@ -110,23 +114,44 @@ console.log("== Extracting English strings -> redalert2/public/general.csf");
 const langMix = openMix(retailFile("language.mix"));
 extractTo(langMix, "ra2.csf", join(ROOT, "redalert2", "public", "general.csf"));
 
-console.log("== Converting music (theme.mix -> music/*.mp3)");
-const themeMix = openMix(retailFile("theme.mix"));
-const trackNames = mixDatabase.get("theme.mix") ?? [];
-for (const wavName of trackNames) {
-    if (!themeMix.containsFile(wavName)) {
-        console.warn(`   (skip) ${wavName} not in theme.mix`);
-        continue;
+// ffmpeg is the one prerequisite a player can legitimately not have, and the
+// two things it produces — the soundtrack and the intro clip — are the only
+// parts of the import that are not load-bearing. Aborting the whole asset tree
+// over them would be the wrong trade, so it is checked once and skipped loudly.
+const HAS_FFMPEG = (() => {
+    try {
+        execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
+        return true;
+    } catch (e) {
+        console.warn(`== No ffmpeg on PATH (${(e as Error).message}) — skipping music and the menu video.`);
+        console.warn("   The game plays without them. Install ffmpeg and re-run this script to add them.");
+        return false;
     }
-    const wavPath = join(TMP, wavName);
-    extractTo(themeMix, wavName, wavPath);
-    const mp3Name = wavName.replace(/\.wav$/i, ".mp3");
-    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", wavPath, "-vn", "-ar", "22050", "-q:a", "5", join(OUT, "music", mp3Name)]);
-    console.log(`   ${mp3Name}`);
+})();
+
+console.log("== Converting music (theme.mix -> music/*.mp3)");
+if (HAS_FFMPEG) {
+    const themeMix = openMix(retailFile("theme.mix"));
+    const trackNames = mixDatabase.get("theme.mix") ?? [];
+    for (const wavName of trackNames) {
+        if (!themeMix.containsFile(wavName)) {
+            console.warn(`   (skip) ${wavName} not in theme.mix`);
+            continue;
+        }
+        const wavPath = join(TMP, wavName);
+        extractTo(themeMix, wavName, wavPath);
+        const mp3Name = wavName.replace(/\.wav$/i, ".mp3");
+        execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", wavPath, "-vn", "-ar", "22050", "-q:a", "5", join(OUT, "music", mp3Name)]);
+        console.log(`   ${mp3Name}`);
+    }
+} else {
+    console.warn("   (skip) no ffmpeg");
 }
 
 console.log("== Converting menu video (ra2ts_l.bik -> ra2ts_l.webm)");
-if (langMix.containsFile("ra2ts_l.bik")) {
+if (!HAS_FFMPEG) {
+    console.warn("   (skip) no ffmpeg");
+} else if (langMix.containsFile("ra2ts_l.bik")) {
     const bikPath = join(TMP, "ra2ts_l.bik");
     extractTo(langMix, "ra2ts_l.bik", bikPath);
     execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", bikPath, "-c:v", "libvpx", "-b:v", "1M", "-an", join(OUT, "ra2ts_l.webm")]);
@@ -182,6 +207,7 @@ try {
 
 console.log("== Converting YR music (thememd.mix -> music/*.mp3)");
 try {
+    if (!HAS_FFMPEG) throw new Error("no ffmpeg on PATH");
     // Track list comes from thememd.ini (inside ra2md.mix -> localmd.mix):
     // MIX archives store hashed names, so the ini is the only name source.
     const ra2mdMix = openMix(retailFile("ra2md.mix"));
