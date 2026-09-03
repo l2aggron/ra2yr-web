@@ -34,6 +34,25 @@ import { CenterBaseCmd } from '@/gui/screen/game/worldInteraction/keyboard/comma
 import { SelectByTypeCmd } from '@/gui/screen/game/worldInteraction/keyboard/command/SelectTypeByCmd';
 import { PlacementMode } from '@/gui/screen/game/worldInteraction/PlacementMode';
 import { ObjectType } from '@/engine/type/ObjectType';
+/**
+ * Whether spawning or removing this object can change what the player is able
+ * to build, and therefore has to force a sidebar availability re-read.
+ */
+export function affectsAvailableObjects(gameObject: any, player: any, generalRules: any): boolean {
+    return !!(gameObject.isTechno?.() &&
+        gameObject.owner === player &&
+        (gameObject.isBuilding?.() ||
+            Number.isFinite(gameObject.rules.buildLimit) ||
+            (gameObject.isVehicle?.() && gameObject.transportTrait) ||
+            generalRules.padAircraft.includes(gameObject.name) ||
+            // Retail [General] PrerequisiteProcAlternate=SMIN: a packed Slave
+            // Miner satisfies a PROC prerequisite on its own, so its spawn and
+            // its removal move PROC-gated cameos in and out of the sidebar.
+            // Without this the miner's undeploy (unspawn YAREFN, spawn SMIN)
+            // refreshes only on the building half and leaves the sidebar
+            // showing no refinery.
+            generalRules.prerequisiteProcAlternate.includes(gameObject.name)));
+}
 export class CombatantUi {
     private readonly disposables = new CompositeDisposable();
     private hudDisposables = new CompositeDisposable();
@@ -132,12 +151,7 @@ export class CombatantUi {
     }
     private initGameEventListeners(): void {
         const updateAvailableObjects = (gameObject: any) => {
-            if (gameObject.isTechno?.() &&
-                gameObject.owner === this.player &&
-                (gameObject.isBuilding?.() ||
-                    Number.isFinite(gameObject.rules.buildLimit) ||
-                    (gameObject.isVehicle?.() && gameObject.transportTrait) ||
-                    this.game.rules.general.padAircraft.includes(gameObject.name))) {
+            if (affectsAvailableObjects(gameObject, this.player, this.game.rules.general)) {
                 this.sidebarModel.updateAvailableObjects(this.game.art);
                 this.soundHandler.handleAvailableObjectsUpdate?.(this.player.production.getAvailableObjects());
             }
