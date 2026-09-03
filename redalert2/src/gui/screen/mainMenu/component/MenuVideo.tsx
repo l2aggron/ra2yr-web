@@ -51,9 +51,8 @@ export class MenuVideo extends React.Component<MenuVideoProps, MenuVideoState> {
     componentDidMount() {
         const src = this.props.src;
         const video = this.el?.querySelector("video");
-        const logo = this.el?.querySelector("div");
-        if (!src || !video || !logo) {
-            console.log('[MenuVideo] No video source provided or elements not found');
+        if (!src || !video) {
+            console.log('[MenuVideo] No video source provided');
             return;
         }
         if (src instanceof File && window.MediaSource) {
@@ -70,10 +69,32 @@ export class MenuVideo extends React.Component<MenuVideoProps, MenuVideoState> {
                 });
             }
         }
+        // The menu mounts this wrapper with display:none and reveals it only
+        // once the screen is entered. An autoplay that could not start while
+        // the element was unrendered is never retried on reveal, which left the
+        // clip parked on frame 0 with readyState 4 — loaded, visible, paused.
+        // So start it here: when the data arrives, and again each time the
+        // element becomes visible.
+        const play = () => {
+            if (!video.paused) {
+                return;
+            }
+            video.play()?.catch((e) => console.warn('[MenuVideo] play() was rejected', e));
+        };
         video.addEventListener("loadeddata", () => {
-            logo.style.opacity = "";
-            console.log('[MenuVideo] Video data loaded, showing logo');
+            console.log('[MenuVideo] Video data loaded');
+            play();
         });
+        if (video.readyState >= video.HAVE_CURRENT_DATA) {
+            play();
+        }
+        const visibility = new IntersectionObserver((entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) {
+                play();
+            }
+        });
+        visibility.observe(video);
+        this.disposables.add(() => visibility.disconnect());
         video.addEventListener("error", (e) => {
             console.error('[MenuVideo] Video error:', e);
         });
