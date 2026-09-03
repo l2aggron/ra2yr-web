@@ -227,6 +227,9 @@ export class WorldView {
         const newViewport = this.computeWorldViewport(viewport, mapScreenBounds);
         this.worldScene.updateViewport(newViewport);
         this.worldScene.cameraZoom.setMinZoom(Math.max(newViewport.width / Math.max(1, mapScreenBounds.width - 1), newViewport.height / Math.max(1, mapScreenBounds.height - 1)));
+        // A viewport change is also how a pixel-ratio change reaches the world
+        // scene, and the zoom's device grid is derived from that ratio.
+        this.worldScene.cameraZoom.refresh();
         this.updatePanLimits(this.game.map, this.worldScene.cameraPan, newViewport);
     }
     private computeWorldViewport(viewport: any, mapScreenBounds: {

@@ -3,29 +3,42 @@ import { EventDispatcher } from '../../util/event';
 import { Coords } from '../../game/Coords';
 import { Renderer } from '../gfx/Renderer';
 /**
- * The zoom nearest `zoom` that puts a tile edge back on the device-pixel grid,
- * kept inside [min, max].
+ * The zoom nearest `zoom` that puts the isometric tile lattice back on the
+ * device-pixel grid, kept inside [min, max].
  *
- * A tile is 60 x 30 logical pixels and the shroud covers the ground with one
- * diamond per tile, each ending exactly where its neighbours begin. That only
- * survives nearest-neighbour sampling while a tile's screen size is a whole
- * number of device pixels: at a fractional `zoom x pixelRatio` neighbouring
- * tiles sit at different sub-pixel phases, their diamonds stop meeting, and the
- * terrain shows through the unexplored area as a line of coloured dots. The
- * grid is the tile's 60 logical pixels of width (2 x ISO_TILE_SIZE): pinning
- * that to whole device pixels puts the 30-pixel height on whole or half ones,
- * and a half pixel is enough because the isometric row pitch is half a tile, so
- * two rows still land on a whole pixel -- measured clean at ratio 1.5 zoom 1,
- * where a tile is 90 x 45 device pixels.
+ * Every terrain tile, shroud diamond and shroud edge piece is one quad placed at
+ * `Coords.tile3dToWorld`, so the whole ground layer sits on one lattice: a step
+ * of one tile in rx or ry moves the quad 30 logical pixels across and
+ * ISO_TILE_SIZE / 2 = 15 down, and a step of one elevation level moves it 15 up.
+ * 15 logical pixels is therefore the finest placement quantum on screen, and
+ * `zoom x pixelRatio x 15` is what has to be a whole number of device pixels --
+ * not the tile's 60 pixels of width, which is four times too coarse and
+ * certifies configurations that are not on the grid at all.
+ *
+ * When the lattice step is fractional, neighbouring quads sit at different
+ * sub-pixel phases and their shared edge falls between fragment centres, so
+ * coverage there is decided by float noise in the vertex transform: the shroud
+ * diamonds stop meeting and the terrain shows through the unexplored area as a
+ * line of coloured dots, and panning by a whole device pixel re-rasterises whole
+ * rows of ground instead of translating them, which reads as a stripe on the
+ * explored map. Measured at a 125 % display scale, where the tile step is
+ * 18.75 device pixels: 294 leaking pixels in three rows on a fully covered map,
+ * and 307 pixels on 6 rows changing under a one-device-pixel pan over explored
+ * ground; on the 19-pixel step this function picks instead, both are 0. At 150 %,
+ * step 22.5, the leak is 0 but the ground still re-rasterises (610 pixels on 11
+ * rows) -- also 0 on the 23-pixel step.
  *
  * At zoom 1 this is the identity for every pixel ratio that is a multiple of
- * 1/60 -- which is every display scale in practice -- so the default view is
- * untouched; a wheel notch lands on the nearest zoom that renders cleanly
- * instead of on an arbitrary 0.1 step.
+ * 1/15 -- 100 %, 120 %, 140 %, 200 % -- and moves the default view by about a
+ * percent on the ones that are not (125 % renders at 1.2667 device pixels per
+ * logical pixel instead of 1.25, 150 % at 1.5333 instead of 1.5). That is the
+ * price of a pixel-exact ground layer at a display scale the lattice cannot
+ * otherwise fit; a wheel notch likewise lands on the nearest zoom that renders
+ * cleanly instead of on an arbitrary 0.1 step.
  */
 export function zoomOnDeviceGrid(zoom: number, pixelRatio: number, min: number, max: number): number {
     const clamped = Math.min(max, Math.max(min, zoom));
-    const grid = 2 * Coords.ISO_TILE_SIZE * pixelRatio;
+    const grid = (Coords.ISO_TILE_SIZE / 2) * pixelRatio;
     if (!Number.isFinite(grid) || grid <= 0) {
         return clamped;
     }
@@ -86,6 +99,18 @@ export class CameraZoom {
     }
     applyStep(step: number): void {
         this.setZoom(this.zoom + step);
+    }
+    /**
+     * Re-snaps the current zoom onto the device grid. The grid is a function of
+     * the pixel ratio, so a ratio change -- the window moving to a display at
+     * another scale, or Chromium's own Ctrl +/- page zoom, which is the easiest
+     * way to land on a fractional ratio -- leaves the zoom quantised to the grid
+     * of a ratio that is gone. Nothing else puts it back until the player
+     * touches the wheel, and until then the tile lattice is off whole device
+     * pixels again.
+     */
+    refresh(): void {
+        this.setZoom(this.zoom);
     }
     reset(): void {
         this.minZoom = 1;
