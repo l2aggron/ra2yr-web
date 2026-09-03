@@ -261,9 +261,15 @@ with `xcrun devicectl device install app --device <id> <path to RA2.app>`.
 Desktop development (no Xcode needed):
 
 ```sh
-cd redalert2 && RA2_HTTP=1 bun run dev
+cd redalert2 && RA2_HTTP=1 bun --bun vite
 # open http://localhost:4000/?shell=1  ← exercises the exact iOS boot path
 ```
+
+`bun run dev` runs the same vite under Node, which needs Node 20.19+/22.12+.
+On Windows, `scripts/dev-desktop.cmd` does the whole thing — starts the server
+and opens the browser once the port answers (`dev-desktop.cmd shell` for the
+`?shell=1` path); `scripts/install-desktop-shortcut.ps1` drops a Desktop
+shortcut pointing at it.
 
 ## Where things are
 
