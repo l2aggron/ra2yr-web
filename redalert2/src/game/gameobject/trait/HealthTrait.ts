@@ -1,6 +1,11 @@
 import { clamp } from '@/util/math';
 import { NotifyDamage } from './interface/NotifyDamage';
 import { NotifyHealthChange } from './interface/NotifyHealthChange';
+// The world-trait family carries its own symbols (see FactoryTrait's
+// NotifyProduceUnit). Filtering world.traits on the OBJECT symbol matched nothing,
+// so PowerTrait's onChange arm was unreachable and no building's power output ever
+// followed its health.
+import { NotifyHealthChange as NotifyWorldHealthChange } from '../../trait/interface/NotifyHealthChange';
 import { InflictDamageEvent } from '@/game/event/InflictDamageEvent';
 import { NotifyHeal } from './interface/NotifyHeal';
 import { HealthLevel } from '@/game/gameobject/unit/HealthLevel';
@@ -98,9 +103,9 @@ export class HealthTrait {
         this.setHitPoints(value);
         if (oldHealth !== this.health) {
             world.traits
-                .filter(NotifyHealthChange)
+                .filter(NotifyWorldHealthChange)
                 .forEach((trait) => {
-                trait[NotifyHealthChange.onChange](this.gameObject, world, oldHealth);
+                trait[NotifyWorldHealthChange.onChange](this.gameObject, world, oldHealth);
             });
             this.gameObject.traits
                 .filter(NotifyHealthChange)
