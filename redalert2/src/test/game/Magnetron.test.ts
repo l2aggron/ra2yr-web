@@ -649,7 +649,8 @@ function detonateBeamOn(target: any, opts: { friendly: boolean }) {
         isActive: () => false,
     };
     target.invulnerableTrait = { isActive: () => false };
-    target.isVehicle = () => true;
+    target.isVehicle ??= () => true;
+    target.isAircraft ??= () => false;
     target.isTechno = () => true;
     target.isUnit = () => true;
     const game = {
@@ -1186,5 +1187,108 @@ describe('a dropped vehicle crushes what is under it (round 5, item 4)', () => {
         expect(squad.damage[0].amount).toBe(300);
         expect(squad.damage[0].source.obj).toBe(lifter);
         expect(victim.damage).toHaveLength(0);
+    });
+});
+
+function fakeAircraft(opts: {
+    airportBound?: boolean;
+    strength?: number;
+    hitPoints?: number;
+    rx?: number;
+    ry?: number;
+} = {}) {
+    const victim = fakeVictim(opts);
+    const crashed: any[] = [];
+    victim.name = opts.airportBound ? 'ORCA' : 'SHAD';
+    victim.isAircraft = () => true;
+    victim.isVehicle = () => false;
+    victim.rules.airportBound = !!opts.airportBound;
+    victim.crashableTrait = {
+        crash: (source: any) => {
+            crashed.push(source);
+            victim.isCrashing = true;
+        },
+    };
+    victim.crashed = crashed;
+    return victim;
+}
+
+describe('aircraft lift (SPEC-MAG-54..56)', () => {
+    test('an aircraft is lifted (AC-1)', () => {
+        const jet = fakeAircraft({ airportBound: true });
+        expect(detonateBeamOn(jet, { friendly: false })).toHaveLength(1);
+    });
+
+    test('infantry is still not a capture candidate (AC-5)', () => {
+        const infantry = fakeVictim();
+        infantry.isVehicle = () => false;
+        infantry.isAircraft = () => false;
+        expect(detonateBeamOn(infantry, { friendly: false })).toHaveLength(0);
+    });
+
+    test('cancelling a Harrier mid-pull crashes it (AC-2)', () => {
+        const game = fakeGame();
+        const victim = fakeAircraft({ airportBound: true });
+        const lifter = placeLifter(game, channelAt(fakeLifter(), victim));
+        const trait = new MagnetizedTrait();
+        game.map.tileOccupation.occupyTileRange(victim.tile, victim);
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 20);
+        expect(victim.position.tileElevation).toBeGreaterThan(0);
+
+        lifter.attackTrait.currentTarget = undefined;
+        tick(trait, victim, 1);
+        expect(victim.crashed).toHaveLength(1);
+        expect(victim.crashed[0].obj).toBe(lifter);
+        expect(trait.isActive()).toBe(false);
+        expect(victim.isCrashing).toBe(true);
+    });
+
+    test('cancelling a NightHawk mid-pull does not crash it (AC-3)', () => {
+        const game = fakeGame();
+        const victim = fakeAircraft({ airportBound: false });
+        const lifter = placeLifter(game, channelAt(fakeLifter(), victim));
+        const trait = new MagnetizedTrait();
+        game.map.tileOccupation.occupyTileRange(victim.tile, victim);
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 20);
+        lifter.attackTrait.currentTarget = undefined;
+        tick(trait, victim, 400);
+        expect(victim.crashed).toHaveLength(0);
+        expect(trait.isActive()).toBe(false);
+        expect(victim.isDestroyed).toBe(false);
+        expect(victim.zone).toBe(ZoneType.Ground);
+    });
+
+    test('a Harrier that arrives is not crashed (AC-4)', () => {
+        const game = fakeGame();
+        const victim = fakeAircraft({ airportBound: true });
+        const lifter = placeLifter(game, channelAt(fakeLifter(), victim));
+        const trait = new MagnetizedTrait();
+        game.map.tileOccupation.occupyTileRange(victim.tile, victim);
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 400);
+        expect(victim.crashed).toHaveLength(0);
+        expect(trait.isActive()).toBe(false);
+        expect(victim.isDestroyed).toBe(false);
+        expect(victim.zone).toBe(ZoneType.Ground);
+    });
+
+    test('retargeting a held Harrier crashes it', () => {
+        const game = fakeGame();
+        const first = fakeAircraft({ airportBound: true, rx: 0 });
+        const second = fakeAircraft({ airportBound: false, rx: 2 });
+        const lifter = placeLifter(game, channelAt(fakeLifter(), first));
+        first.magnetizedTrait = new MagnetizedTrait();
+        second.magnetizedTrait = new MagnetizedTrait();
+        game.map.tileOccupation.occupyTileRange(first.tile, first);
+        first.magnetizedTrait.refresh(first, game, lifter, lifter.weapon);
+        tick(first.magnetizedTrait, first, 20);
+        channelAt(lifter, second);
+        second.magnetizedTrait.refresh(second, game, lifter, lifter.weapon);
+        expect(first.crashed).toHaveLength(1);
+        expect(second.crashed).toHaveLength(0);
+        expect(first.magnetizedTrait.isActive()).toBe(false);
+        expect(second.magnetizedTrait.isActive()).toBe(true);
     });
 });

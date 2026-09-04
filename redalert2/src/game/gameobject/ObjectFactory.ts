@@ -194,7 +194,10 @@ export class ObjectFactory {
                 gameObject.mindControllableTrait = new MindControllableTrait(gameObject);
                 gameObject.traits.add(gameObject.mindControllableTrait);
             }
-            if (gameObject.isVehicle()) {
+            // Retail's IsLocomotor capture is WhatAmI() == Unit or Aircraft
+            // (BulletClass::Detonate 0x4690B0). Vehicles already had the trait;
+            // aircraft were the missing half (SPEC-MAG-54).
+            if (gameObject.isVehicle() || gameObject.isAircraft()) {
                 gameObject.magnetizedTrait = new MagnetizedTrait();
                 gameObject.traits.add(gameObject.magnetizedTrait);
             }

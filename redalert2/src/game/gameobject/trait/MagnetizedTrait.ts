@@ -62,6 +62,10 @@ export class MagnetizedTrait {
     // Where the victim is pulled to, in leptons - fixed at capture the way
     // JumpjetLocomotionClass::MoveTo 0x54B1C0 fixes the locomotor Destination.
     private destination?: Vector2;
+    // The object this trait is currently holding. letGo() has no gameObject
+    // argument (the retarget path calls it on the previous victim's trait),
+    // so the cancel-crash for AirportBound aircraft reads it from here.
+    private victim: any;
 
     /**
      * A beam hit. The first one lifts the victim out of its cell and opens the
@@ -81,6 +85,7 @@ export class MagnetizedTrait {
         }
         this.game = game;
         this.lifter = lifter;
+        this.victim = gameObject;
         this.beamWeapon = weapon;
         // A Magnetron that closed on its target fires the moment the target is
         // in range, so it is usually still rolling when the beam lands. That
@@ -159,9 +164,16 @@ export class MagnetizedTrait {
 
     /** Break the link and start the fall. */
     letGo(): void {
-        if (this.active) {
-            this.falling = true;
+        if (!this.active) {
+            return;
         }
+        // Retarget is a cancel: ReleaseLocomotor while the victim is still
+        // airborne. AirportBound aircraft crash; everything else falls.
+        if (this.victim && this.shouldCrashOnCancel(this.victim)) {
+            this.crashOnCancel(this.victim);
+            return;
+        }
+        this.falling = true;
     }
 
     /**
@@ -189,6 +201,10 @@ export class MagnetizedTrait {
         }
         if (!this.falling) {
             if (this.shouldLetGo(gameObject)) {
+                if (this.shouldCrashOnCancel(gameObject)) {
+                    this.crashOnCancel(gameObject);
+                    return;
+                }
                 this.falling = true;
             }
             else {
@@ -422,6 +438,29 @@ export class MagnetizedTrait {
         }
         this.game = undefined;
         this.lifter = undefined;
+        this.victim = undefined;
+    }
+
+    /**
+     * Named rule, not a unit list. ReleaseLocomotor 0x70FEE0 sets IsCrashing
+     * on any airborne victim; FlyLocomotion then wrecks AirportBound types
+     * (they have no pad to return to) and lands the rest. Arrival does not
+     * come through here — that is MagnetizedTrait.land, "gently puts it down".
+     */
+    private shouldCrashOnCancel(gameObject: any): boolean {
+        return typeof gameObject.isAircraft === 'function'
+            && gameObject.isAircraft()
+            && !!gameObject.rules?.airportBound
+            && typeof gameObject.crashableTrait?.crash === 'function';
+    }
+
+    private crashOnCancel(gameObject: any): void {
+        const lifter = this.lifter;
+        const source = lifter && !lifter.isDestroyed
+            ? { player: lifter.owner, weapon: this.beamWeapon ?? lifter.primaryWeapon, obj: lifter }
+            : undefined;
+        this.reset(gameObject);
+        gameObject.crashableTrait.crash(source);
     }
 
     getHash(): number {
@@ -431,5 +470,6 @@ export class MagnetizedTrait {
     dispose(): void {
         this.game = undefined;
         this.lifter = undefined;
+        this.victim = undefined;
     }
 }

@@ -750,15 +750,16 @@ export class Projectile extends GameObject {
             }
         }
         if (warhead.rules.isLocomotor) {
-            // Magnetron beam: no detonation — the vehicle is lifted and dragged
+            // Magnetron beam: no detonation — the victim is lifted and dragged
             // until the beam lets go. Retail's capture branch in
-            // BulletClass::Detonate 0x4690B0 has no owner or alliance test, so a
-            // force-fired Magnetron lifts your own tanks too.
+            // BulletClass::Detonate 0x4690B0 tests WhatAmI() == Unit or Aircraft
+            // and has no owner or alliance test, so a force-fired Magnetron
+            // lifts your own tanks (and parked aircraft) too.
             shouldDetonate = false;
             const lifter = this.fromObject;
             if (lifter &&
                 !lifter.isDestroyed &&
-                targetObj?.isVehicle() &&
+                (targetObj?.isVehicle() || targetObj?.isAircraft()) &&
                 !targetObj.isDestroyed &&
                 targetObj.magnetizedTrait &&
                 warhead.canDamage(targetObj, detonationTile, detonationZone) &&
