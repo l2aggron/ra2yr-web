@@ -139,6 +139,14 @@ export class MoveTrait {
         return this.collisionState === CollisionState.Waiting;
     }
     [NotifyTick.onTick](gameObject: GameObject, gameState: GameState): void {
+        // A magnetron hold (and a squid grab) disable this trait: the
+        // MagnetizedTrait owns height and drag. Without this return,
+        // WingedLocomotor.tickStationary still runs, sees zone Air and no
+        // reserved pad, and crashes an AirportBound jet the moment it is
+        // lifted — SPEC-MAG-54 would be unreachable.
+        if (this.disabled) {
+            return;
+        }
         if (this.moveState !== MoveState.Idle && this.collisionState === CollisionState.Resolved) {
             const currentTask = gameObject.unitOrderTrait.getCurrentTask();
             if (!(currentTask && isMoveTask(currentTask))) {
