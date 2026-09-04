@@ -291,6 +291,8 @@ export async function frameOn(page, tile) {
  * The text is English on purpose: it is burned into a committed artefact, like a
  * log line. `DebugText` wraps at roughly 110 * width / 600 characters and splits
  * on newlines, so keep a line short and put a second clause on its own line.
+ * The current caption stays two white lines at the top; the previous few slide
+ * down, grey slightly and fade, so a recording still shows what just happened.
  */
 export const caption = (page, text) => page.evaluate((line) => {
     const debug = window.__ra2debug;

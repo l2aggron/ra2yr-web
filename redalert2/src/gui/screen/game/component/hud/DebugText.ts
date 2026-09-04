@@ -25,13 +25,25 @@ interface DebugTextProps extends UiComponentProps {
         value: boolean;
     };
 }
-// This layer stopped being a developer's console line on 2026-09-04: the live
-// scenarios write their captions through it, and those are read off a recording
-// at a distance, not off the monitor the game is running on. The 110-chars-per-
-// 600-px wrap ratio below was measured at 12 px, so the wrap scales inversely
-// with the size rather than being re-guessed.
+// Live scenarios write captions here; a recording is read at a distance, so
+// the current two-line caption stays white at the top and the last few
+// captions slide down, grey slightly, and fade rather than vanishing on
+// the next swap. The wrap ratio was measured at 12 px.
 const BASE_FONT_SIZE = 12;
 const FONT_SIZE = 20;
+const LINE_HEIGHT = Math.round((FONT_SIZE * 5) / 3);
+const HISTORY_LINES = 6;
+const SLIDE_SPEED = 4; // towards targetY per 30 Hz frame, as a fraction
+const FADE_AFTER_MS = 6000;
+const FADE_MS = 5000;
+
+interface CaptionBlock {
+    raw: string;
+    lines: string[];
+    born: number;
+    y: number;
+    targetY: number;
+}
 
 export class DebugText extends UiComponent<DebugTextProps> {
     declare ctx: CanvasRenderingContext2D | null;
@@ -39,6 +51,8 @@ export class DebugText extends UiComponent<DebugTextProps> {
     declare mesh: THREE.Mesh;
     declare lastUpdate?: number;
     declare lastText?: string;
+    private current?: CaptionBlock;
+    private history: CaptionBlock[] = [];
     createUiObject(): UiObject {
         const obj = new UiObject(new THREE.Object3D(), new HtmlContainer());
         obj.setPosition(this.props.x || 0, this.props.y || 0);
@@ -76,32 +90,121 @@ export class DebugText extends UiComponent<DebugTextProps> {
     defineChildren() {
         return jsx("mesh", { zIndex: this.props.zIndex }, this.mesh);
     }
-    onFrame(t: number) {
-        if (!this.lastUpdate || t - this.lastUpdate >= 1000 / 30) {
-            this.lastUpdate = t;
-            const text = this.props.text.value;
-            if (this.props.visible.value !== this.getUiObject().isVisible()) {
-                this.getUiObject().setVisible(this.props.visible.value);
-            }
-            if (this.lastText !== text) {
-                this.lastText = text;
-                const lines = text.split(/\r?\n/g);
-                this.drawLines(lines);
-            }
+    onFrame(_t: number) {
+        const now = performance.now();
+        if (this.lastUpdate && now - this.lastUpdate < 1000 / 30) {
+            return;
+        }
+        this.lastUpdate = now;
+        if (this.props.visible.value !== this.getUiObject().isVisible()) {
+            this.getUiObject().setVisible(this.props.visible.value);
+        }
+        const text = this.props.text.value ?? "";
+        if (this.lastText !== text) {
+            this.lastText = text;
+            this.pushCaption(text, now);
+        }
+        this.layoutTargets();
+        this.slideTowardTargets();
+        this.pruneHistory(now);
+        this.draw(now);
+    }
+    private wrapAll(text: string): string[] {
+        const maxLineLen = Math.floor(((110 * this.props.width) / 600) * (BASE_FONT_SIZE / FONT_SIZE));
+        const out: string[] = [];
+        for (const line of text.split(/\r?\n/g)) {
+            out.push(...this.wrapText(line, maxLineLen));
+        }
+        return out.length ? out : [""];
+    }
+    private blockHeight(block: CaptionBlock): number {
+        return block.lines.length * LINE_HEIGHT;
+    }
+    private pushCaption(text: string, now: number) {
+        if (this.current && this.current.raw !== "") {
+            this.history.unshift(this.current);
+        }
+        const lines = text === "" ? [] : this.wrapAll(text);
+        this.current = {
+            raw: text,
+            lines,
+            born: now,
+            y: 0,
+            targetY: 0,
+        };
+    }
+    private layoutTargets() {
+        let y = 0;
+        if (this.current) {
+            this.current.targetY = 0;
+            y = this.blockHeight(this.current);
+        }
+        for (const block of this.history) {
+            block.targetY = y;
+            y += this.blockHeight(block);
         }
     }
-    drawLines(lines: string[]) {
-        if (!this.ctx)
-            return;
-        this.ctx.clearRect(0, 0, this.props.width, this.props.height);
-        const maxLineLen = Math.floor(((110 * this.props.width) / 600) * (BASE_FONT_SIZE / FONT_SIZE));
-        let y = 0;
-        for (const line of lines) {
-            for (const wrapped of this.wrapText(line, maxLineLen)) {
-                y += this.drawLine(wrapped, this.props.color, y);
+    private slideTowardTargets() {
+        const nudge = (block: CaptionBlock) => {
+            block.y += (block.targetY - block.y) * SLIDE_SPEED * 0.25;
+            if (Math.abs(block.targetY - block.y) < 0.5) {
+                block.y = block.targetY;
             }
+        };
+        if (this.current) {
+            nudge(this.current);
+        }
+        for (const block of this.history) {
+            nudge(block);
+        }
+    }
+    private historyLineCount(): number {
+        return this.history.reduce((n, block) => n + block.lines.length, 0);
+    }
+    private pruneHistory(now: number) {
+        while (this.history.length && this.historyLineCount() > HISTORY_LINES) {
+            this.history.pop();
+        }
+        this.history = this.history.filter((block) => {
+            const age = now - block.born;
+            return age < FADE_AFTER_MS + FADE_MS + 200;
+        });
+    }
+    private draw(now: number) {
+        if (!this.ctx) {
+            return;
+        }
+        this.ctx.clearRect(0, 0, this.props.width, this.props.height);
+        if (this.current && this.current.raw !== "") {
+            this.drawBlock(this.current, this.props.color, 1);
+        }
+        let lineIndex = 0;
+        for (const block of this.history) {
+            const age = now - block.born;
+            let alpha = 1;
+            if (age > FADE_AFTER_MS) {
+                alpha = Math.max(0, 1 - (age - FADE_AFTER_MS) / FADE_MS);
+            }
+            // First history row stays close to white; the sixth is grey but
+            // still readable. Index 0 → 0.88, index 5 → 0.62.
+            const shade = 0.88 - 0.045 * Math.min(lineIndex, HISTORY_LINES - 1);
+            const color = new THREE.Color(shade, shade, shade + 0.02);
+            this.drawBlock(block, color, alpha * (0.95 - 0.05 * Math.min(lineIndex, 5)));
+            lineIndex += block.lines.length;
         }
         this.texture.needsUpdate = true;
+    }
+    private drawBlock(block: CaptionBlock, color: ColorType, alpha: number) {
+        if (!this.ctx || alpha <= 0) {
+            return;
+        }
+        this.ctx.save();
+        this.ctx.globalAlpha = alpha;
+        let y = block.y;
+        for (const line of block.lines) {
+            y += this.drawLine(line, color, y);
+        }
+        this.ctx.restore();
     }
     drawLine(text: string, color: ColorType, y: number): number {
         const style = {
@@ -109,7 +212,7 @@ export class DebugText extends UiComponent<DebugTextProps> {
             fontSize: FONT_SIZE,
             fontWeight: "400",
             paddingTop: Math.round(FONT_SIZE / 2),
-            height: Math.round((FONT_SIZE * 5) / 3),
+            height: LINE_HEIGHT,
         };
         const outlineColor = 0.5 < 0.299 * color.r + 0.587 * color.g + 0.114 * color.b
             ? "black"

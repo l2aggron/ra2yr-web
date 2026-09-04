@@ -457,9 +457,9 @@ export class Hud extends UiObject {
             visible: this.debugTextEnabled,
             color: new THREE.Color(0xffffff),
             x: 20,
-            y: 200,
+            y: 160,
             width: Math.floor(sidebarBounds.x / 2),
-            height: 200,
+            height: 360,
             ref: (ref: any) => (this.debugText = ref),
         }), jsx.jsx(SuperWeaponTimers, {
             localPlayer: this.localPlayer,
