@@ -3,7 +3,7 @@
 // Retail: FootClass/UnitClass::LocomotorFallDamage 0x41BC30 / 0x746100, gated on
 // IsAttackedByLocomotor, spend `trunc(FallingDamageMultiplier x
 // (CurrentStrengthDamage ? Health : Type->Strength))` through two bullets
-// ([General] CrushWarhead and C4Warhead, both absolute damage) detonated on the
+// ([CombatDamage] CrushWarhead and C4Warhead, both absolute damage) detonated on the
 // landing spot and owned by TechnoClass::BeingManipulatedBy -- the Magnetron.
 //
 // The port's defect this pins: the only drop point used to be the Magnetron's

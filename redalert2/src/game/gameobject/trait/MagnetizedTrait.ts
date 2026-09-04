@@ -5,6 +5,7 @@ import { ZoneType, getZoneType } from '@/game/gameobject/unit/ZoneType';
 import { Vector2 } from '@/game/math/Vector2';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
 import { SpeedType } from '@/game/type/SpeedType';
+import { Warhead } from '@/game/Warhead';
 import { fnv32a } from '@/util/math';
 
 // JumpjetLocomotionClass::Process, Cruising state (0x54BFF0): a victim dragged
@@ -325,23 +326,34 @@ export class MagnetizedTrait {
         if (gameObject.isDestroyed) {
             return;
         }
-        const general = game.rules.general;
-        const basis = general.currentStrengthDamage
+        const combatDamage = game.rules.combatDamage;
+        const basis = combatDamage.currentStrengthDamage
             ? gameObject.healthTrait.getHitPoints()
             : gameObject.rules.strength;
         // Math::RoundToInt 0x7C5F00 is the CRT _ftol with a truncating control
         // word, so retail truncates toward zero rather than rounding.
-        const damage = Math.trunc(general.fallingDamageMultiplier * basis);
+        const damage = Math.trunc(combatDamage.fallingDamageMultiplier * basis);
         if (damage <= 0) {
             return;
         }
         // Retail's landing bullets are owned by TechnoClass::BeingManipulatedBy,
         // so the Magnetron is credited with whatever the drop kills.
-        const source = lifter && !lifter.isDestroyed
+        const source: any = lifter && !lifter.isDestroyed
             ? { player: lifter.owner, weapon: lifter.primaryWeapon, obj: lifter }
             : undefined;
+        // One warhead for the whole landing, not one per victim.
+        const warhead = this.getCrushWarhead(game);
+        if (!warhead) {
+            return;
+        }
         // Crush is absolute damage versus every armour, so the hit points go in
-        // raw - there is no verses table to scale them by.
+        // raw - there is no verses table to scale them by. They are spent
+        // THROUGH the warhead rather than on the health trait because
+        // HealthTrait.inflictDamage only subtracts and dispatches: everything
+        // that kills - the infantry death types, a crashing airborne unit,
+        // destroyObject itself - lives on Warhead.inflictDamage. Handing the
+        // hit points straight to the health trait left a crushed tank standing
+        // on the field at 0 hit points (observed live at game speed 6).
         for (const crushed of game.map.getGroundObjectsOnTile(gameObject.tile)) {
             // Not the faller. The Magnetron is excluded as a belt-and-braces
             // guard only: the pull now ends on a FREE cell beside it
@@ -352,8 +364,40 @@ export class MagnetizedTrait {
                 crushed.isDestroyed || !crushed.healthTrait) {
                 continue;
             }
-            crushed.healthTrait.inflictDamage(damage, source, game);
+            warhead.inflictDamage(damage, crushed, source, game, true);
         }
+    }
+
+    /**
+     * The warhead a landing is spent through: [CombatDamage] CrushWarhead,
+     * =Crush in stock rules - the same absolute-damage warhead a vehicle
+     * crushing infantry uses. Retail reads it from [CombatDamage], not
+     * [General], which is also where FallingDamageMultiplier and
+     * CurrentStrengthDamage live (rulesmd.ini:862-864).
+     *
+     * A missing rule is reported and the crush is skipped rather than fudged
+     * back onto the raw health trait: a half-working crush that damages but
+     * never kills is exactly the defect this path was written to fix.
+     */
+    private getCrushWarhead(game: any): any {
+        const name = game.rules.combatDamage.crushWarhead;
+        if (!name) {
+            console.error('[MagnetizedTrait] [CombatDamage] CrushWarhead is unset; the landing crushes nothing');
+            return undefined;
+        }
+        let rules: any;
+        try {
+            rules = game.rules.getWarhead(name);
+        }
+        catch (e) {
+            console.error(`[MagnetizedTrait] CrushWarhead "${name}" has no warhead rules; the landing crushes nothing`, e);
+            return undefined;
+        }
+        if (!rules) {
+            console.error(`[MagnetizedTrait] CrushWarhead "${name}" resolved to no rules; the landing crushes nothing`);
+            return undefined;
+        }
+        return new Warhead(rules);
     }
 
     private reset(gameObject: any): void {

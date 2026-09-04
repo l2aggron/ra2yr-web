@@ -7,7 +7,7 @@ import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { Coords } from '@/game/Coords';
 import { IniFile } from '@/data/IniFile';
-import { GeneralRules } from '@/game/rules/GeneralRules';
+import { CombatDamageRules } from '@/game/rules/CombatDamageRules';
 import { WeaponRules } from '@/game/rules/WeaponRules';
 import { AudioVisualRules } from '@/game/rules/AudioVisualRules';
 import { LandType } from '@/game/type/LandType';
@@ -29,6 +29,11 @@ import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 // speed come from the victim's own Jumpjet* rules ([JumpjetControls] defaults).
 
 const ROF = 20;
+
+// The Magnetron-relevant part of retail's [CombatDamage] (rulesmd.ini:862-864).
+const RETAIL_COMBAT_DAMAGE =
+    '[CombatDamage]\nC4Warhead=Super\nCrushWarhead=Crush\n' +
+    'FallingDamageMultiplier=1.0\nCurrentStrengthDamage=yes\n';
 
 function fakeTile(rx: number, ry: number) {
     return { rx, ry, z: 0, rampType: 0, landType: LandType.Clear, onBridgeLandType: undefined };
@@ -86,14 +91,48 @@ function fakeMap() {
     };
 }
 
-function fakeGame(overrides: { fallingDamageMultiplier?: number; currentStrengthDamage?: boolean } = {}) {
+// The crush warhead the landing spends its damage through. Absolute damage
+// against every armour, and PenetratesBunker the way stock [Crush] has it.
+const CRUSH_INI = new IniFile(`[Crush]
+InfDeath=4
+PenetratesBunker=yes
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+`);
+
+function fakeGame(overrides: {
+    fallingDamageMultiplier?: number;
+    currentStrengthDamage?: boolean;
+    crushWarhead?: string;
+} = {}) {
     const map = fakeMap();
+    const crushWarhead = overrides.crushWarhead ?? 'Crush';
+    // What the landing destroyed, in order - the raw HealthTrait never does
+    // this, which is the whole point of routing the crush through a warhead.
+    const destroyed: any[] = [];
     return {
         map,
+        destroyed,
+        traits: { filter: () => [] as any[] },
+        events: { dispatch: () => { } },
+        destroyObject: (obj: any, weaponInfo: any) => {
+            obj.isDestroyed = true;
+            obj.isSpawned = false;
+            destroyed.push({ obj, weaponInfo });
+        },
         rules: {
-            general: {
+            combatDamage: {
+                crushWarhead,
                 fallingDamageMultiplier: overrides.fallingDamageMultiplier ?? 1,
                 currentStrengthDamage: overrides.currentStrengthDamage ?? true,
+            },
+            // Rules.getWarhead parses the section on demand and throws on an
+            // unknown name; the fake does the same so a wrong name is loud.
+            getWarhead: (name: string) => {
+                const section = CRUSH_INI.getSection(name);
+                if (!section) {
+                    throw new Error('Unknown warhead ' + name);
+                }
+                return new WarheadRules(section as any);
             },
         },
     };
@@ -158,18 +197,38 @@ function fakeVictim(opts: { strength?: number; hitPoints?: number; rx?: number; 
     return victim;
 }
 
-/** Anything sitting on the landing cell: it is what the drop damages. */
+/**
+ * Anything sitting on the landing cell: it is what the drop damages. The hit
+ * points really move, because the crush now runs the real Warhead path and
+ * that path only destroys a target whose health has actually reached zero.
+ */
 function fakeBystander(hitPoints = 1000) {
     const damage: { amount: number; source: any }[] = [];
+    let remaining = hitPoints;
     return {
         name: 'GI',
+        isSpawned: true,
         isDestroyed: false,
         isTechno: () => true,
+        isUnit: () => false,
+        isVehicle: () => false,
+        isInfantry: () => false,
+        isBuilding: () => false,
+        isAircraft: () => false,
+        isOverlay: () => false,
+        isTerrain: () => false,
+        isBridge: () => false,
+        rules: { armor: ArmorType.None },
         zone: ZoneType.Ground,
         healthTrait: {
-            getHitPoints: () => hitPoints,
-            inflictDamage: (amount: number, source: any) => damage.push({ amount, source }),
+            get health() { return (remaining / hitPoints) * 100; },
+            getHitPoints: () => remaining,
+            inflictDamage: (amount: number, source: any) => {
+                damage.push({ amount, source });
+                remaining = Math.max(0, remaining - amount);
+            },
         },
+        onAttack: () => { },
         damage,
     };
 }
@@ -237,22 +296,28 @@ function tick(trait: MagnetizedTrait, victim: any, count: number) {
 }
 
 describe('magnetron rules (AC-5)', () => {
-    test('IsMagBeam, MagnaBeamColor and the two [General] Magnetron keys parse', () => {
-        // The [General] keys GeneralRules refuses to default.
-        const required = '[General]\nParadropPlane=PDPLANE\nPrerequisitePower=GAPOWR\nPrerequisiteFactory=GAWEAP\nPrerequisiteBarracks=GAPILE\nPrerequisiteRadar=GAAIRC\nPrerequisiteTech=GATECH\nPrerequisiteProc=GAREFN\n';
-        const ini = new IniFile(required +
-            'FallingDamageMultiplier=1.0\nCurrentStrengthDamage=yes\n' +
+    test('IsMagBeam, MagnaBeamColor and the three [CombatDamage] Magnetron keys parse', () => {
+        // Retail rulesmd.ini keeps CrushWarhead, FallingDamageMultiplier and
+        // CurrentStrengthDamage in [CombatDamage] (section header :800, the
+        // keys :862-864) - NOT in [General].
+        const ini = new IniFile(RETAIL_COMBAT_DAMAGE +
             '[MagneticBeam]\nDamage=5000\nROF=20\nWarhead=LocomotorBeam\nIsMagBeam=yes\n' +
             '[AudioVisual]\nMagnaBeamColor=255,200,255\n');
-        const general = new GeneralRules();
-        general.readIni(ini.getSection('General') as any);
-        expect(general.fallingDamageMultiplier).toBe(1);
-        expect(general.currentStrengthDamage).toBe(true);
+        const combatDamage = new CombatDamageRules().readIni(ini.getSection('CombatDamage') as any);
+        expect(combatDamage.crushWarhead).toBe('Crush');
+        expect(combatDamage.fallingDamageMultiplier).toBe(1);
+        expect(combatDamage.currentStrengthDamage).toBe(true);
 
-        const plain = new GeneralRules();
-        plain.readIni(new IniFile(required).getSection('General') as any);
-        expect(plain.fallingDamageMultiplier).toBe(1);
-        expect(plain.currentStrengthDamage).toBe(false);
+        // The same keys under [General] are a different section and are not
+        // read: reading them from there is what left currentStrengthDamage
+        // silently false in a real game.
+        const generalOnly = new IniFile('[General]\nCrushWarhead=Crush\n' +
+            'FallingDamageMultiplier=2.0\nCurrentStrengthDamage=yes\n');
+        const ignored = new CombatDamageRules()
+            .readIni(generalOnly.getOrCreateSection('CombatDamage') as any);
+        expect(ignored.crushWarhead).toBe('');
+        expect(ignored.fallingDamageMultiplier).toBe(1);
+        expect(ignored.currentStrengthDamage).toBe(false);
 
         const weapon = new WeaponRules(ini.getSection('MagneticBeam') as any);
         expect(weapon.isMagBeam).toBe(true);
@@ -481,6 +546,33 @@ describe('the drop (AC-3)', () => {
         lifter.isDestroyed = true;
         tick(trait, victim, 400);
         expect(bystander.damage[0].amount).toBe(200);
+    });
+
+    test('a crushed object driven to zero hit points is destroyed', () => {
+        // The defect this test exists for. The landing used to spend its damage
+        // through HealthTrait.inflictDamage, which only subtracts hit points and
+        // dispatches events - nothing there destroys. Observed live at game
+        // speed 6: the bystander tank went 400 -> 0 hit points with isDestroyed
+        // false and stayed on the field. Destruction lives on
+        // Warhead.inflictDamage (Warhead.ts, the `!healthTrait.health` arm), so
+        // the crush has to be spent through the crush warhead.
+        const game = fakeGame({ fallingDamageMultiplier: 1, currentStrengthDamage: true });
+        const victim = fakeVictim({ strength: 400, hitPoints: 400 });
+        const bystander = fakeBystander(400);
+        const lifter = placeLifter(game, channelAt(fakeLifter(60), victim));
+        game.map.put(victim.tile, victim, bystander);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 5);
+        // Released by ending the attack, so the Magnetron is alive to be blamed.
+        lifter.attackTrait.currentTarget = undefined;
+        tick(trait, victim, 400);
+
+        expect(bystander.damage).toHaveLength(1);
+        expect(bystander.damage[0].amount).toBe(400);
+        expect(bystander.healthTrait.getHitPoints()).toBe(0);
+        expect(bystander.isDestroyed).toBe(true);
+        expect(game.destroyed.map((entry: any) => entry.obj)).toEqual([bystander]);
     });
 
     test('the crushing is attributed to the lifter, its owner and its weapon', () => {

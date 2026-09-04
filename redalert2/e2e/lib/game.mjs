@@ -192,7 +192,12 @@ export const castSelect = (page, who) => page.evaluate((key) => {
 
 /** What the Stop order (the S key) does to a cast member's task list. */
 export const castStop = (page, who) => page.evaluate((key) => {
-    window.__e2eCast[key].unitOrderTrait.cancelAllTasks();
+    const member = window.__e2eCast[key];
+    // Arrays like castAttack and castSelect already take: a key naming several
+    // units stops all of them, so a scenario can cease fire with one call.
+    for (const unit of Array.isArray(member) ? member : [member]) {
+        unit.unitOrderTrait.cancelAllTasks();
+    }
     return true;
 }, who);
 
@@ -236,7 +241,8 @@ export async function panTo(page, tile) {
  * the MCV the camera already sits on (`frameGame`) -- this goes right before
  * the spawn; no pan follows, so the footage holds one view throughout.
  */
-export async function markAction(page, { lead = 1500 } = {}) {
+export async function markAction(page, { lead = 1500, caption: line = null } = {}) {
+    if (line) await caption(page, line);
     actionMark.at = Date.now();
     await page.waitForTimeout(lead);
 }
@@ -255,6 +261,137 @@ export async function frameOn(page, tile) {
     await page.waitForTimeout(1000);
     actionMark.at = Date.now();
     return framed;
+}
+
+/**
+ * Write `text` into the game's own on-HUD debug line, so a recording says what
+ * it is proving while it proves it.
+ *
+ * The engine already has the text layer: `Game.debugText` is a `BoxedVar` the
+ * HUD's `DebugText` component renders at 30 Hz, gated on `runtimeVars.debugText`
+ * (`ConsoleVars.ts:5`). Both survive on `__ra2debug` for the life of the match --
+ * `GameScreen.clearDebugBridge` does not clear `runtimeVars` -- so a caption needs
+ * no `src/` change and no DOM overlay. The sim-action route
+ * (`actionsApi.setGlobalDebugText`) is gated on `localPlayer.getDebugMode()` and
+ * is not the working path.
+ *
+ * The text is English on purpose: it is burned into a committed artefact, like a
+ * log line. `DebugText` wraps at roughly 110 * width / 600 characters and splits
+ * on newlines, so keep a line short and put a second clause on its own line.
+ */
+export const caption = (page, text) => page.evaluate((line) => {
+    const debug = window.__ra2debug;
+    debug.runtimeVars.debugText.value = true;
+    debug.game.debugText.value = line;
+    return line;
+}, text);
+
+/** Clear the caption without turning the layer off (the next one reappears). */
+export const captionOff = (page) => page.evaluate(() => {
+    window.__ra2debug.game.debugText.value = '';
+    return true;
+});
+
+/**
+ * Frame the camera so every named cast member is on screen at once, and report
+ * whether it actually managed it.
+ *
+ * `keys` names cast members (`spawnCast` keys); omitted, every member is used.
+ * The bounding box is taken over their tiles, projected to screen with the
+ * engine's own `IsoCoords` on this side of the bridge -- the same trick `panTo`
+ * uses, and for the same reason: the helper is not on `__ra2debug` and the world
+ * origin cancels in the difference.
+ *
+ * Zoom is set before the pan, because a zoom change re-clamps the *current* pan
+ * rather than re-centring (`WorldView.ts:53`) -- panning first and zooming after
+ * is how `frameGame` ends up with its subject off screen near a map corner.
+ *
+ * The returned `fits` is arithmetic, not a screenshot: the box's projected
+ * extent multiplied by the zoom that took, against the viewport. A scenario that
+ * asserts on something must fail loudly when `fits` is false or when `pan`
+ * differs from `wanted` (the map edge clamped it), rather than record numbers
+ * about actors nobody can see.
+ */
+export async function frameCast(page, keys = null, { padding = 0.85 } = {}) {
+    const box = await page.evaluate((wanted) => {
+        const cast = window.__e2eCast;
+        if (!cast) throw new Error('frameCast: no cast on the page (spawnCast first)');
+        const names = wanted ?? Object.keys(cast).filter((key) => key !== 'game');
+        const units = [];
+        for (const name of names) {
+            const member = cast[name];
+            if (!member) throw new Error(`frameCast: no cast member '${name}'`);
+            for (const unit of Array.isArray(member) ? member : [member]) units.push(unit);
+        }
+        if (!units.length) throw new Error('frameCast: the named members are empty');
+        const tiles = units.map((unit) => unit.tile);
+        const scene = window.__ra2debug.worldScene;
+        return {
+            minRx: Math.min(...tiles.map((tile) => tile.rx)),
+            maxRx: Math.max(...tiles.map((tile) => tile.rx)),
+            minRy: Math.min(...tiles.map((tile) => tile.ry)),
+            maxRy: Math.max(...tiles.map((tile) => tile.ry)),
+            z: Math.max(...tiles.map((tile) => tile.z ?? 0)),
+            viewport: { width: scene.viewport.width, height: scene.viewport.height },
+            count: units.length,
+        };
+    }, keys);
+
+    IsoCoords.init({ x: 0, y: 0 });
+    // The iso projection turns a rectangle of tiles into a diamond, so the screen
+    // extent has to come from all four corners, not from the two opposite ones.
+    const corners = [
+        [box.minRx, box.minRy], [box.maxRx + 1, box.minRy],
+        [box.minRx, box.maxRy + 1], [box.maxRx + 1, box.maxRy + 1],
+    ].map(([rx, ry]) => IsoCoords.tile3dToScreen(rx, ry, box.z));
+    const extent = {
+        width: Math.max(...corners.map((c) => c.x)) - Math.min(...corners.map((c) => c.x)),
+        height: Math.max(...corners.map((c) => c.y)) - Math.min(...corners.map((c) => c.y)),
+    };
+
+    const want = Math.min(
+        (box.viewport.width * padding) / Math.max(extent.width, 1),
+        (box.viewport.height * padding) / Math.max(extent.height, 1),
+    );
+    // No clamping here: setZoom already snaps onto the device-pixel grid and
+    // clamps to [minZoom, MAX_ZOOM] (CameraZoom.ts:92-94), and minZoom is private
+    // and below 1. Clamping on this side would floor the zoom at 1 and defeat the
+    // whole point when the cast is too wide to fit at 1.
+    const zoom = await page.evaluate((wanted) => {
+        const cameraZoom = window.__ra2debug.worldScene.cameraZoom;
+        cameraZoom.setZoom(wanted);
+        return cameraZoom.getZoom();
+    }, want);
+
+    const centre = { rx: (box.minRx + box.maxRx + 1) / 2 - 0.5, ry: (box.minRy + box.maxRy + 1) / 2 - 0.5 };
+    const framed = await panTo(page, centre);
+
+    // A map-edge clamp is not by itself a problem: the box only leaves the screen
+    // if the camera was pushed further off centre than the slack around the box.
+    const shown = { width: extent.width * zoom, height: extent.height * zoom };
+    const margin = {
+        x: (box.viewport.width - shown.width) / 2,
+        y: (box.viewport.height - shown.height) / 2,
+    };
+    const clampOffset = {
+        x: Math.abs(framed.pan.x - framed.wanted.x),
+        y: Math.abs(framed.pan.y - framed.wanted.y),
+    };
+    const fits = shown.width <= box.viewport.width && shown.height <= box.viewport.height;
+
+    return {
+        cast: box.count,
+        extent,
+        zoom: { wanted: Number(want.toFixed(4)), got: zoom },
+        pan: framed.pan,
+        wantedPan: framed.wanted,
+        clamped: clampOffset.x > 0 || clampOffset.y > 0,
+        clampOffset,
+        margin: { x: Number(margin.x.toFixed(1)), y: Number(margin.y.toFixed(1)) },
+        fits,
+        // The rule scenarios actually assert on: everyone is on screen.
+        visible: fits && clampOffset.x <= margin.x && clampOffset.y <= margin.y,
+    };
 }
 
 /** Throw with the page-side reason when a setup step reported one. */

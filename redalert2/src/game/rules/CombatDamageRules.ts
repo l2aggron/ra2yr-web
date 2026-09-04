@@ -3,6 +3,16 @@ export class CombatDamageRules {
     private bridgeStrength: number = 0;
     private c4Delay: number = 0;
     private c4Warhead: string = '';
+    // Retail keeps the crush warhead in [CombatDamage] beside C4Warhead
+    // (CrushWarhead=Crush): absolute damage versus every armour, spent by a
+    // crushing vehicle and by the landing of a Magnetron drop
+    // (FootClass/UnitClass::LocomotorFallDamage 0x41BC30 / 0x746100).
+    public crushWarhead: string = '';
+    // Also [CombatDamage], not [General] (rulesmd.ini:863-864). The damage a
+    // dropped unit DOES is FallingDamageMultiplier x (CurrentStrengthDamage ?
+    // current hit points : type Strength); stock is 1.0 and yes.
+    public fallingDamageMultiplier: number = 1;
+    public currentStrengthDamage: boolean = false;
     // Retail Rules+0xFC0 / +0xFC4, read from [CombatDamage] beside the V3 and
     // DMisl pairs: the warheads a cruise missile detonates with.
     public cMislEliteWarhead: string = '';
@@ -63,6 +73,9 @@ export class CombatDamageRules {
         this.bridgeStrength = ini.getNumber("BridgeStrength");
         this.c4Delay = ini.getNumber("C4Delay");
         this.c4Warhead = ini.getString("C4Warhead");
+        this.crushWarhead = ini.getString("CrushWarhead");
+        this.fallingDamageMultiplier = ini.getFixed("FallingDamageMultiplier", 1);
+        this.currentStrengthDamage = ini.getBool("CurrentStrengthDamage");
         this.cMislEliteWarhead = ini.getString("CMislEliteWarhead");
         this.cMislWarhead = ini.getString("CMislWarhead");
         this.deathWeapon = ini.getString("DeathWeapon");
