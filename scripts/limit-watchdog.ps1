@@ -60,6 +60,12 @@
 .PARAMETER DryRun
     Do everything except actually launching `claude --resume`.
 
+.PARAMETER TestResume
+    Skip the watch and the sleep and run the resume immediately, then exit.
+    The only way to find out whether the resume half works without waiting for a
+    real limit - and the half that silently did not work the first time it
+    mattered. Point it at an idle session you do not mind waking.
+
 .PARAMETER SimulateMarker
     Feed one transcript line (or a bare marker string) straight into the detector,
     print what it resolved to, and exit. Tests the detector without a limit and
@@ -83,6 +89,7 @@ param(
     [double] $MaxWatchHours = 8,
     [string] $LogPath,
     [switch] $DryRun,
+    [switch] $TestResume,
     [string] $SimulateMarker
 )
 
@@ -233,14 +240,18 @@ Write-Log ("transcript : {0}" -f $transcript)
 Write-Log ("log        : {0}" -f $LogPath)
 Write-Log ("poll {0}s, buffer {1}s, stand down after {2}h" -f $PollSec, $BufferSec, $MaxWatchHours)
 
+if ($TestResume) {
+    Write-Log 'TEST RESUME - skipping the watch and the sleep'
+    $hit = [pscustomobject]@{ ResetAt = (Get-Date); Kind = 'test'; Source = '-TestResume' }
+}
+
 # ---------------------------------------------------------------- phase 1: watch
 # Only bytes appended from now on count: a marker from an earlier window must not
 # fire the watchdog the instant it starts.
 $offset   = (Get-Item $transcript).Length
 $deadline = (Get-Date).AddHours($MaxWatchHours)
-$hit      = $null
 
-while ((Get-Date) -lt $deadline) {
+while (-not $hit -and (Get-Date) -lt $deadline) {
     Start-Sleep -Seconds $PollSec
 
     $len = (Get-Item $transcript).Length
@@ -276,7 +287,7 @@ if (-not $hit) {
 }
 
 # ---------------------------------------------------------------- phase 2: sleep
-$wakeAt  = $hit.ResetAt.AddSeconds($BufferSec)
+$wakeAt  = if ($TestResume) { Get-Date } else { $hit.ResetAt.AddSeconds($BufferSec) }
 $waitSec = [int][math]::Max(0, ($wakeAt - (Get-Date)).TotalSeconds)
 Write-Log ("sleeping {0:n1} min, waking at {1:yyyy-MM-dd HH:mm:ss}" -f ($waitSec / 60.0), $wakeAt)
 Start-Sleep -Seconds $waitSec
@@ -289,7 +300,7 @@ if (-not $claude) {
 }
 
 if ($DryRun) {
-    Write-Log ("DRY RUN - would run: claude --resume {0} --bg -p <prompt>  (cwd {1})" -f $SessionId, $RepoPath)
+    Write-Log ("DRY RUN - would run: claude --resume {0} -p <prompt>  (cwd {1})" -f $SessionId, $RepoPath)
     exit 0
 }
 
@@ -297,14 +308,38 @@ $attempt = 0
 while ($attempt -lt 6) {
     $attempt++
     Write-Log ("resume attempt {0}" -f $attempt)
-    Push-Location $RepoPath
+    # Start-Process with all three streams redirected, rather than the call
+    # operator. Two things went wrong before, both invisible: `2>&1` on a native
+    # exe under $ErrorActionPreference='Stop' becomes a terminating error and
+    # killed the script mid-line, and an inherited stdin left `claude` waiting on
+    # a console that a detached process does not have - the same command from a
+    # shell with a real stdin returns in seconds. NUL as stdin settles it.
+    $outFile = [System.IO.Path]::GetTempFileName()
+    $errFile = [System.IO.Path]::GetTempFileName()
+    # A real empty file, not 'NUL': Start-Process wants a path it can open, and
+    # the device name fails the call outright (exit 1, no output at all).
+    $inFile  = [System.IO.Path]::GetTempFileName()
+    $code = 1
     try {
-        $output = & $claude.Source --resume $SessionId --bg -p $Prompt
-        $code = $LASTEXITCODE
-    } finally {
-        Pop-Location
+        $proc = Start-Process -FilePath $claude.Source `
+            -ArgumentList @('--resume', $SessionId, '-p', $Prompt) `
+            -WorkingDirectory $RepoPath -NoNewWindow -Wait -PassThru `
+            -RedirectStandardInput $inFile `
+            -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        $code = $proc.ExitCode
+    } catch {
+        Write-Log ("resume could not be launched: {0}" -f $_.Exception.Message)
     }
-    Write-Log ("exit {0}: {1}" -f $code, ($output -join ' | '))
+    $stdout = (Get-Content -Path $outFile -Raw -ErrorAction SilentlyContinue)
+    $stderr = (Get-Content -Path $errFile -Raw -ErrorAction SilentlyContinue)
+    Remove-Item -Path $outFile, $errFile, $inFile -Force -ErrorAction SilentlyContinue
+
+    $detail = ''
+    if ($stdout) { $detail = $stdout.Trim() }
+    if ($stderr) { $detail = ($detail + ' || stderr: ' + $stderr.Trim()).Trim(' |') }
+    if (-not $detail) { $detail = '(the CLI said nothing at all)' }
+    if ($detail.Length -gt 400) { $detail = $detail.Substring(0, 400) + ' ...' }
+    Write-Log ("exit {0}: {1}" -f $code, $detail)
     if ($code -eq 0) {
         Write-Log 'resumed - watchdog done'
         exit 0
