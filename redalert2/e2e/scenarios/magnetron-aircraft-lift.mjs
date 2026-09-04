@@ -47,7 +47,7 @@ const waitUntil = async (page, key, pred, polls) => {
 
 export async function run({ page, expect, table, section, log }) {
     await markAction(page, {
-        caption: 'magnetron-aircraft-lift\nAC-1/2/3/4 — parked jets, one scene',
+        caption: 'magnetron-aircraft-lift\nparked jets, one scene',
     });
     const cast = await spawnCast(page, {
         lifter: ['TELE', ObjectType.Vehicle, 0, 6],
@@ -77,8 +77,8 @@ export async function run({ page, expect, table, section, log }) {
 
     await castSelect(page, 'harrierCancel');
 
-    section('AC-1/2 — lift a Harrier, Stop mid-pull, it crashes');
-    await caption(page, 'magnetron-aircraft-lift AC-2\nStop a lifted Harrier — it crashes');
+    section('AC-1 — lift a parked Harrier');
+    await caption(page, 'magnetron-aircraft-lift AC-1\nlift a parked Harrier — it leaves the pad');
     const weapon = await castAttack(page, 'lifter', 'harrierCancel');
     expect(weapon === 'MagneticBeam', 'the Magnetron opens with its magnetic beam', { weapon });
 
@@ -88,7 +88,12 @@ export async function run({ page, expect, table, section, log }) {
         ['t', 'hp', 'elev', 'held', 'dead', 'crashing', 'vic']);
     expect(heldHarrier.held && heldHarrier.elev > 1,
         'AC-1: the Harrier leaves the pad and is dragged', heldHarrier);
+    // Hold the AC-1 caption while the jet is visibly in the air; switching
+    // to AC-2 before the lift reads as "there is no AC-1".
+    await page.waitForTimeout(1500);
 
+    section('AC-2 — Stop mid-pull, it crashes');
+    await caption(page, 'magnetron-aircraft-lift AC-2\nStop a lifted Harrier — it crashes');
     await castStop(page, 'lifter');
     const crashed = await waitUntil(page, 'harrierCancel',
         (row) => row.dead || row.crashing, END_POLLS);
