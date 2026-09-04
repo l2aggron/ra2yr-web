@@ -88,8 +88,13 @@ export const spawnForEnemy = (page, name, objectType, { minRing = 3, maxRing = 1
     }, [name, objectType, minRing, maxRing]);
 
 /**
- * Spawn a unit on an exact tile for `house` -- 'local' or 'enemy', the first
+ * Spawn an object on an exact tile for `house` -- 'local' or 'enemy', the first
  * hostile combatant. Returns its id.
+ *
+ * A building takes the `createObject` + `changeObjectOwner` route rather than
+ * `createUnitForPlayer`, which throws for anything but an aircraft, vehicle or
+ * infantry (`Game.ts:549`); it lands in `BuildStatus.BuildUp`, so the buildup
+ * sequence a scenario may want to watch really plays.
  */
 export const spawnOnTile = (page, name, objectType, tile, { house = 'local' } = {}) =>
     page.evaluate(([unitName, type, rx, ry, owner]) => {
@@ -102,7 +107,13 @@ export const spawnOnTile = (page, name, objectType, tile, { house = 'local' } = 
                 && !game.alliances.areAllied(candidate, debug.localPlayer));
         if (!player) return { error: `no ${owner} house in this skirmish` };
         const rules = game.rules.getObject(unitName, type);
-        const unit = game.createUnitForPlayer(rules, player);
+        let unit;
+        if (rules.type === 2 /* ObjectType.Building */) {
+            unit = game.createObject(rules.type, rules.name);
+            game.changeObjectOwner(unit, player);
+        } else {
+            unit = game.createUnitForPlayer(rules, player);
+        }
         const target = game.map.tiles.getByMapCoords(rx, ry);
         if (!target) return { error: `no tile at ${rx},${ry}` };
         try {

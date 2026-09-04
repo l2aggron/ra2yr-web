@@ -71,6 +71,36 @@ export function animSortKey(animData: {
     return (animData.ySort ?? 0) - (animData.zAdjust ?? 0);
 }
 /**
+ * Depth of one anim slot in leptons, measured from a world object drawn inside
+ * the building's own footprint - positive towards the camera.
+ *
+ * The sign of `ZAdjust` is NOT the one `animSortKey` uses, and the divergence is
+ * in retail's own art, not in this engine. `animSortKey` orders a building's
+ * parts against EACH OTHER, where an `ActiveAnim` is authored with a negative
+ * `ZAdjust` precisely because it must come out over the body, so the key negates
+ * it. Against an occupant the keys are absolute offsets from that object, and
+ * `artmd.ini` labels them: `[NATBNK] SpecialAnimZAdjust=10` carries the comment
+ * "Anim in front of tank" and `SpecialAnimTwoZAdjust=-10` carries "anim behind".
+ * Positive is towards the viewer there, so the two are summed rather than
+ * subtracted - `750 + 10` in front, `0 - 10` behind, `750 - 500` and `0` for the
+ * closing pair.
+ *
+ * Keyed on the occupant, not on a rules name: any building that draws a unit
+ * inside its footprint gets this reading, and `Bunker=yes` is only how the one
+ * such building in stock rules declares itself.
+ *
+ * Regression it closes: the 2026-09-03 layer-order correction
+ * ([[yr-building-anims-missing]]) put every slot on `animSortKey`, which flipped
+ * `SpecialAnimTwo` to +10 and drew the bunker's "anim behind" half 8.7 units in
+ * FRONT of the dug-in tank.
+ */
+export function occupantSortKey(animData: {
+    ySort?: number;
+    zAdjust?: number;
+}): number {
+    return (animData.ySort ?? 0) + (animData.zAdjust ?? 0);
+}
+/**
  * How far towards the camera one building anim slot is drawn, in world units.
  *
  * Without an occupant the slot is placed by its RANK among the building's own
@@ -92,7 +122,7 @@ export function animDepthOffset(animData: any, occupantCenterOffset?: {
 }): number {
     if (occupantCenterOffset && !replacesBody(animData)) {
         return (-(occupantCenterOffset.x + occupantCenterOffset.y) +
-            animSortKey(animData)) * Coords.COS_ISO_CAMERA_ALPHA;
+            occupantSortKey(animData)) * Coords.COS_ISO_CAMERA_ALPHA;
     }
     return (animData.depthRank ?? 0) * ANIM_DEPTH_STEP;
 }

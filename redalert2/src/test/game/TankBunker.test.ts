@@ -351,12 +351,17 @@ describe('AC-3: the per-prop depth is measured from the occupant plane', () => {
     // A 2x2 foundation: the building's sprite anchor sits half a foundation
     // nearer the camera than the tile the occupant is drawn on.
     const foundationCenter = { x: 256, y: 256 };
+    // Where the occupant sits in the units animDepthOffset returns. Zero is the
+    // building's SPRITE ANCHOR, half a foundation nearer the camera - comparing
+    // these offsets against 0 asks whether a slot is in front of the anchor,
+    // which is a different question and the one this block used to ask.
+    const OCCUPANT = -(foundationCenter.x + foundationCenter.y) * Coords.COS_ISO_CAMERA_ALPHA;
 
     test('the front half draws in front of the occupant and the back half behind it', () => {
         const front = animDepthOffset({ zAdjust: 10, ySort: 750 }, foundationCenter);
         const back = animDepthOffset({ zAdjust: -10, ySort: 0 }, foundationCenter);
-        expect(front).toBeGreaterThan(0);
-        expect(back).toBeLessThan(0);
+        expect(front).toBeGreaterThan(OCCUPANT);
+        expect(back).toBeLessThan(OCCUPANT);
         // ...and the front half is in front of the back half.
         expect(front).toBeGreaterThan(back);
     });
@@ -367,12 +372,11 @@ describe('AC-3: the per-prop depth is measured from the occupant plane', () => {
         expect(front).toBeGreaterThan(back);
     });
 
-    test('a prop with no depth keys of its own still lands behind the occupant', () => {
-        // The defect that made the dug-in tank invisible: measured from the
-        // sprite anchor, "no keys" means the occupant plane, and every slot drew
-        // over the tank. The anchor is nearer the camera, so zero keys must
-        // resolve to a negative (further) offset.
-        expect(animDepthOffset({}, foundationCenter)).toBeLessThan(0);
+    test('a prop with no depth keys of its own lands exactly on the occupant plane', () => {
+        // The keys are offsets FROM the occupant, so no keys means no offset.
+        // Not "behind": that reading came from comparing against 0, which is the
+        // sprite anchor and 443 units nearer the camera than the occupant.
+        expect(animDepthOffset({}, foundationCenter)).toBe(OCCUPANT);
     });
 
     test('without an occupant the raw keys are not world depths', () => {

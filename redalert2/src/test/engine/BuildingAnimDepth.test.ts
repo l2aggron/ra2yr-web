@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { IniFile } from '@/data/IniFile';
 import { AnimationType } from '@/engine/renderable/entity/building/AnimationType';
+import { Coords } from '@/game/Coords';
 import {
     ANIM_DEPTH_STEP,
     BuildingAnimArtProps,
@@ -155,18 +156,33 @@ describe('the tank bunker still sandwiches its occupant', () => {
     const occupant = foundationCenterOffset(2, 2);
     const depth = (index: number) =>
         animDepthOffset(propsFor('NATBNK').getByType(AnimationType.SPECIAL)[index], occupant);
-    // Measured live: the occupant renders 314 view-depth units behind the
-    // building's own sprite anchor.
-    const OCCUPANT_DEPTH = -314;
+    // The occupant plane in the units animDepthOffset returns. It is NOT the
+    // -314 this constant used to hold: that number was a live VIEW depth, which
+    // already carries the camera's cos(beta) from
+    // MathUtils.translateTowardsCamera, while animDepthOffset returns leptons
+    // times COS_ISO_CAMERA_ALPHA only. Comparing the two mixed units by a factor
+    // of cos(beta) and left 129 units of slack, which is where NATBNK_B hid: it
+    // sat 8.7 units IN FRONT of the occupant and the test still called it behind.
+    // Derived rather than written out so it cannot drift from the function again.
+    const OCCUPANT_DEPTH = -(occupant.x + occupant.y) * Coords.COS_ISO_CAMERA_ALPHA;
 
     test('the two "in front" slots draw over the tank', () => {
         expect(depth(0)).toBeGreaterThan(OCCUPANT_DEPTH);
         expect(depth(2)).toBeGreaterThan(OCCUPANT_DEPTH);
     });
 
-    test('the two "behind" slots draw under the tank', () => {
+    test('the "behind" slot draws under the tank', () => {
+        // [NATBNK] SpecialAnimTwoZAdjust=-10, retail's "anim behind".
         expect(depth(1)).toBeLessThan(OCCUPANT_DEPTH);
-        expect(depth(3)).toBeLessThan(OCCUPANT_DEPTH);
+    });
+
+    test('the closing back half declares no keys, so it lands ON the occupant plane', () => {
+        // [NATBNK] SpecialAnimFour has neither ZAdjust nor YSort, and the keys
+        // are offsets FROM the occupant, so zero keys mean zero offset. It is
+        // coplanar rather than behind, and that is harmless: the closing pair
+        // only ever plays after the release, when there is no occupant left to
+        // sort against (bunkerAnimState: Open -> Closing happens on release).
+        expect(depth(3)).toBe(OCCUPANT_DEPTH);
     });
 });
 
