@@ -65,7 +65,7 @@ first failed expectation and prints the numbers that decided it.
 | `E2E_SETTLE_BETWEEN_MS` | `5000` | pause between scenarios so a closing browser does not collide with the next launch |
 | `E2E_VIDEO` | off | `1` records each scenario to `e2e/out/<scenario>-<timestamp>.webm`, cut to the action and cropped to the canvas; `raw` keeps the uncut recording next to it as `-raw.webm` |
 | `E2E_FFMPEG` | `ffmpeg` | the ffmpeg that cuts and crops the recording (Playwright ships one under `ms-playwright/ffmpeg-*/` if PATH has none) |
-| `E2E_OUT_DIR` | `e2e/out` | where recordings land |
+| `E2E_OUT_DIR` | the **main** checkout's `e2e/out` | where recordings land. The default is resolved through `git rev-parse --git-common-dir`, so a scenario run inside a worktree still writes to the one directory the operator watches — a recording left beside its branch dies with the worktree, and one did. Set it explicitly only when a run genuinely wants its own directory. |
 | `E2E_PROFILES_DIR` | `e2e/.profiles` | where persistent browser profiles live |
 | `E2E_GAMERES_DIR` | `<repo>/gameres-export` | only used to print the dev-server command |
 

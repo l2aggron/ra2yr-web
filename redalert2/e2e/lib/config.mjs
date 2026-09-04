@@ -3,6 +3,7 @@
 // agent's dev server, on any display scale, headed or headless.
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const num = (value, fallback) =>
     value === undefined || value === '' ? fallback : Number(value);
@@ -10,6 +11,49 @@ const bool = (value) => /^(1|true|yes|on)$/i.test(value ?? '');
 
 const e2eDir = path.resolve(fileURLToPath(import.meta.url), '..', '..');
 const repoRoot = path.resolve(e2eDir, '..', '..');
+
+/**
+ * Where recordings go: the MAIN checkout's `e2e/out`, from whichever worktree
+ * the run happens in.
+ *
+ * Scenario work happens on branches in throwaway worktrees, and `out/` is
+ * gitignored, so a recording written beside its scenario never reaches the tree
+ * the operator watches - and dies with the worktree. That is not hypothetical:
+ * removing a worktree on 2026-09-04 took a set of recordings with it, and a
+ * second set sat unnoticed for an hour because nobody was looking in the right
+ * directory.
+ *
+ * `git rev-parse --git-common-dir` resolves to the main checkout's `.git` from
+ * anywhere, a linked worktree included, so the same relative path under the main
+ * root is one collection point. Filenames already carry the scenario name and a
+ * timestamp, so concurrent worktrees do not collide. Running in the main tree
+ * resolves to exactly the directory it always did.
+ *
+ * `E2E_OUT_DIR` still wins, for a run that deliberately wants its own directory.
+ */
+function sharedOutDir() {
+    const local = path.join(e2eDir, 'out');
+    let commonDir;
+    try {
+        commonDir = execFileSync(
+            'git',
+            ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+            { cwd: e2eDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+        ).trim();
+    } catch (error) {
+        // No git on PATH, or not a checkout. Say so rather than quietly
+        // scattering recordings - being findable is this function's whole job.
+        console.warn(`[e2e/config] git could not locate the main worktree (${error.message}); recordings stay in ${local}`);
+        return local;
+    }
+    if (!commonDir) {
+        console.warn(`[e2e/config] git returned no common dir; recordings stay in ${local}`);
+        return local;
+    }
+    // Mirror this tree's own layout under the main root rather than hardcoding
+    // `redalert2/e2e`, so moving the app inside the repo cannot break it.
+    return path.join(path.dirname(commonDir), path.relative(repoRoot, e2eDir), 'out');
+}
 
 export const config = {
     host: process.env.E2E_HOST ?? 'localhost',
@@ -59,7 +103,7 @@ export const config = {
     // The ffmpeg that cuts and crops the recording; Playwright ships one too
     // (ms-playwright/ffmpeg-*/ffmpeg-win64.exe) if PATH has none.
     ffmpeg: process.env.E2E_FFMPEG ?? 'ffmpeg',
-    outDir: process.env.E2E_OUT_DIR ?? path.join(e2eDir, 'out'),
+    outDir: process.env.E2E_OUT_DIR ?? sharedOutDir(),
     // Only used to print the dev-server command when the port does not answer.
     gameresDir: process.env.E2E_GAMERES_DIR ?? path.join(repoRoot, 'gameres-export'),
     repoRoot,
