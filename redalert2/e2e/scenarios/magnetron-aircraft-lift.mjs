@@ -52,7 +52,10 @@ export async function run({ page, expect, table, section, log }) {
     const cast = await spawnCast(page, {
         lifter: ['TELE', ObjectType.Vehicle, 0, 6],
         harrierCancel: ['ORCA', ObjectType.Aircraft, 8, 6],
-        nighthawk: ['SHAD', ObjectType.Aircraft, 8, 10],
+        // SHAD / SCHP / ZEP / DISK are VehicleTypes with a jumpjet locomotor
+        // and ConsideredAircraft=yes. The wiki calls them aircraft; the binary
+        // does not. ObjectType.Aircraft is the AirportBound jets (ORCA, BEAG).
+        nighthawk: ['SHAD', ObjectType.Vehicle, 8, 10],
         harrierDrop: ['ORCA', ObjectType.Aircraft, 8, 2],
     });
     log(`  cast ${JSON.stringify(cast)}`);

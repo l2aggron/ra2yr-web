@@ -444,8 +444,10 @@ export class MagnetizedTrait {
     /**
      * Named rule, not a unit list. ReleaseLocomotor 0x70FEE0 sets IsCrashing
      * on any airborne victim; FlyLocomotion then wrecks AirportBound types
-     * (they have no pad to return to) and lands the rest. Arrival does not
-     * come through here — that is MagnetizedTrait.land, "gently puts it down".
+     * (they have no pad to return to) and lands the rest. The wiki's other
+     * "aircraft" (NightHawk, Siege Chopper, Kirov, Disc) are VehicleTypes
+     * with a jumpjet locomotor — they already take the ordinary land path.
+     * Arrival does not come through here — that is MagnetizedTrait.land.
      */
     private shouldCrashOnCancel(gameObject: any): boolean {
         return typeof gameObject.isAircraft === 'function'
