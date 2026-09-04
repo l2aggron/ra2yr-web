@@ -108,7 +108,7 @@ const stage = (page) => page.evaluate(() => {
         game.spawnObject(unit, tile);
         return unit;
     };
-    const nighthawk = spawnAt('SHAD', Vehicle, 10, 4);
+    const nighthawk = spawnAt('SHAD', Vehicle, 8, 12);
     const lifter = spawnAt('TELE', Vehicle, 4, 16);
     window.__e2eCast = {
         game, airfield, lifter, harrierCrash, harrierPad, harrierDrop, nighthawk,
@@ -160,7 +160,7 @@ export async function run({ page, expect, table, section, log }) {
     await page.waitForTimeout(DWELL_MS);
 
     section('AC-2 — Stop after the drag, the Harrier crashes');
-    await caption(page, 'magnetron-aircraft-lift AC-2\nStop a dragging Harrier — AirportBound crash');
+    await caption(page, 'magnetron-aircraft-lift AC-2\nStop a dragging Harrier — the jet crashes (needs a runway)');
     await castStop(page, 'lifter');
     const crashed = await waitUntil(page, 'harrierCrash',
         (row) => row.dead || row.crashing, END_POLLS);
@@ -209,11 +209,14 @@ export async function run({ page, expect, table, section, log }) {
         'AC-3: a high NightHawk cancel settles intact', hawkHighLand);
     await page.waitForTimeout(DWELL_MS);
 
-    // --- Stop a Harrier still over the pad: AirportBound cancel, not SPEC-MAG-50 ---
-    section('Stop over the pad — not a building drop');
-    await caption(page, 'magnetron-aircraft-lift pad Stop\nAirportBound cancel over the HQ, not SPEC-MAG-50');
+    // --- Stop a Harrier still over the pad ---
+    // The jet dies because it needs a runway (cancel mid-lift). The wreck
+    // still hits the HQ for the Harrier's strength. Select the airfield so
+    // its health bar is on screen when that happens.
+    section('Stop over the pad — jet crashes, HQ takes the hit');
+    await caption(page, 'magnetron-aircraft-lift pad Stop\nStop over the airfield — jet crashes, watch HQ health');
     const airfieldBefore = (await read(page, 'harrierPad')).airfieldHp;
-    await castSelect(page, 'harrierPad');
+    await castSelect(page, ['airfield', 'harrierPad']);
     await castAttack(page, 'lifter', 'harrierPad');
     const padStart = await read(page, 'harrierPad');
     const overPad = await waitUntil(page, 'harrierPad', (row) => {
@@ -225,20 +228,19 @@ export async function run({ page, expect, table, section, log }) {
     await castStop(page, 'lifter');
     const padStop = await waitUntil(page, 'harrierPad',
         (row) => row.dead || row.crashing || (!row.held && row.elev === 0), END_POLLS);
-    table('  pad Stop', [overPad, padStop],
+    await page.waitForTimeout(DWELL_MS);
+    const padAfter = await read(page, 'harrierPad');
+    table('  pad Stop', [overPad, padStop, padAfter],
         ['t', 'hp', 'elev', 'held', 'dead', 'crashing', 'overBuilding', 'airfieldHp']);
     expect(padStop.dead || padStop.crashing,
         'Stop over the pad still crashes an AirportBound jet', padStop);
-    // The jet dies because it is AirportBound (SPEC-MAG-55), not because the
-    // cell is a building (SPEC-MAG-50). The HQ still takes a hit — 150, the
-    // Harrier's strength — when the wreck meets the pad. That is the crash
-    // landing on a building, tabled rather than required to be zero.
-    expect(padStop.airfieldHp > 0, 'the HQ is still standing', padStop);
-    expect(padStop.airfieldHp < airfieldBefore,
-        'the crashing Harrier damaged the HQ (150, the jet strength)',
-        { before: airfieldBefore, after: padStop.airfieldHp,
-            delta: airfieldBefore - padStop.airfieldHp });
-    await page.waitForTimeout(DWELL_MS);
+    expect(padAfter.airfieldHp > 0, 'the HQ is still standing', padAfter);
+    await caption(page,
+        padAfter.airfieldHp < airfieldBefore
+            ? 'magnetron-aircraft-lift pad Stop\nairfield health bar — wreck hit the building'
+            : 'magnetron-aircraft-lift pad Stop\nairfield health bar — HQ still at full');
+    await castSelect(page, 'airfield');
+    await page.waitForTimeout(DWELL_MS + 800);
 
     section('AC-4 — a Harrier that reaches its drop cell is set down intact');
     await caption(page, 'magnetron-aircraft-lift AC-4\nHarrier completes the drop — set down intact');

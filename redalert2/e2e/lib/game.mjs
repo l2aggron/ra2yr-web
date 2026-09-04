@@ -193,13 +193,18 @@ export const selectUnits = (page, ids) => page.evaluate((wanted) => {
     return selection.getSelectedUnits().map((unit) => unit.id);
 }, ids);
 
-/** `selectUnits` for a cast member (or an array member) by key. */
+/** `selectUnits` for a cast member (or an array member) by key.
+ *  Pass several keys to select every significant object whose health bar
+ *  the recording must show. */
 export const castSelect = (page, who) => page.evaluate((key) => {
     const cast = window.__e2eCast;
-    const members = Array.isArray(cast[key]) ? cast[key] : [cast[key]];
+    const keys = Array.isArray(key) ? key : [key];
     const selection = window.__ra2debug.unitSelection;
     selection.deselectAll();
-    for (const unit of members) selection.addToSelection(unit);
+    for (const name of keys) {
+        const members = Array.isArray(cast[name]) ? cast[name] : [cast[name]];
+        for (const unit of members) selection.addToSelection(unit);
+    }
     return selection.getSelectedUnits().map((unit) => unit.id);
 }, who);
 
