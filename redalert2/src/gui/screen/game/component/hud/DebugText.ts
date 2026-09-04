@@ -25,6 +25,14 @@ interface DebugTextProps extends UiComponentProps {
         value: boolean;
     };
 }
+// This layer stopped being a developer's console line on 2026-09-04: the live
+// scenarios write their captions through it, and those are read off a recording
+// at a distance, not off the monitor the game is running on. The 110-chars-per-
+// 600-px wrap ratio below was measured at 12 px, so the wrap scales inversely
+// with the size rather than being re-guessed.
+const BASE_FONT_SIZE = 12;
+const FONT_SIZE = 20;
+
 export class DebugText extends UiComponent<DebugTextProps> {
     declare ctx: CanvasRenderingContext2D | null;
     declare texture: THREE.Texture;
@@ -86,7 +94,7 @@ export class DebugText extends UiComponent<DebugTextProps> {
         if (!this.ctx)
             return;
         this.ctx.clearRect(0, 0, this.props.width, this.props.height);
-        const maxLineLen = Math.floor((110 * this.props.width) / 600);
+        const maxLineLen = Math.floor(((110 * this.props.width) / 600) * (BASE_FONT_SIZE / FONT_SIZE));
         let y = 0;
         for (const line of lines) {
             for (const wrapped of this.wrapText(line, maxLineLen)) {
@@ -98,10 +106,10 @@ export class DebugText extends UiComponent<DebugTextProps> {
     drawLine(text: string, color: ColorType, y: number): number {
         const style = {
             fontFamily: "'Fira Sans Condensed', Arial, sans-serif",
-            fontSize: 12,
+            fontSize: FONT_SIZE,
             fontWeight: "400",
-            paddingTop: 6,
-            height: 20,
+            paddingTop: Math.round(FONT_SIZE / 2),
+            height: Math.round((FONT_SIZE * 5) / 3),
         };
         const outlineColor = 0.5 < 0.299 * color.r + 0.587 * color.g + 0.114 * color.b
             ? "black"
