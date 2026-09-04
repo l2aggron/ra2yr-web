@@ -10,6 +10,8 @@ export { OrderType } from '../../src/game/order/OrderType.ts';
 export { ObjectType } from '../../src/engine/type/ObjectType.ts';
 export { AnimationType } from '../../src/engine/renderable/entity/building/AnimationType.ts';
 export { GameSpeed } from '../../src/game/GameSpeed.ts';
+export { LandType } from '../../src/game/type/LandType.ts';
+export { HarvesterStatus } from '../../src/game/gameobject/trait/HarvesterTrait.ts';
 import { IsoCoords } from '../../src/engine/IsoCoords.ts';
 
 /**
