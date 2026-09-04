@@ -5,7 +5,7 @@
 // (SPEC-MAG-6): that is the human-readable "it actually climbed".
 import {
     ObjectType, castAttack, castStop, castSelect,
-    markAction, caption, frameCast,
+    markAction, caption, frameCast, revealCast,
 } from '../lib/game.mjs';
 
 export const description =
@@ -109,7 +109,11 @@ const stage = (page) => page.evaluate(() => {
         return unit;
     };
     const nighthawk = spawnAt('SHAD', Vehicle, 8, 12);
-    const lifter = spawnAt('TELE', Vehicle, 4, 16);
+    // MagneticBeam Range=12 MinimumRange=3. Chebyshev 4 from the pad, 6 from
+    // the NightHawk -- inside the beam, and close enough that TELE's own
+    // Sight=10 (and revealCast) puts it on the lit map instead of 16 tiles
+    // into unexplored shroud, which is how the previous recording hid it.
+    const lifter = spawnAt('TELE', Vehicle, 2, 12);
     window.__e2eCast = {
         game, airfield, lifter, harrierCrash, harrierPad, harrierDrop, nighthawk,
     };
@@ -124,12 +128,24 @@ const stage = (page) => page.evaluate(() => {
 });
 
 export async function run({ page, expect, table, section, log }) {
-    await markAction(page, { caption: 'magnetron-aircraft-lift\nairfield, two Harriers, NightHawk' });
     const cast = await stage(page);
     log(`  cast ${JSON.stringify(cast)}`);
 
+    // Spawn, then light the shroud, then frame, THEN mark the recording. The
+    // previous clip opened on the MCV (markAction before spawn) and the
+    // Magnetron sat in unexplored shroud -- `fits` was true and nobody could
+    // see the lifter. CLAUDE.md: every participant on camera for the whole run.
+    const revealed = await revealCast(page);
+    log(`  revealed ${JSON.stringify(revealed)}`);
+    expect(revealed.clear, 'every actor is out of the shroud', revealed);
+
     const framed = await frameCast(page);
-    expect(framed.fits, 'every actor is inside the viewport', framed);
+    log(`  framed ${JSON.stringify(framed)}`);
+    expect(framed.visible, 'every actor is inside the viewport', framed);
+    expect(framed.shrouded.length === 0, 'frameCast agrees nobody is in the black', framed);
+
+    await castSelect(page, ['lifter', 'airfield']);
+    await markAction(page, { caption: 'magnetron-aircraft-lift\nairfield, Magnetron, Harriers, NightHawk' });
 
     const before = {
         harrierCrash: await read(page, 'harrierCrash'),

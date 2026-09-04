@@ -313,27 +313,98 @@ export const captionOff = (page) => page.evaluate(() => {
 });
 
 /**
+ * Reveal the local player's shroud around every named cast member, including
+ * each building's foundation, and report who is still in the black.
+ *
+ * `revealAround` only queues an invalidation; `MapShroud.update` applies it on
+ * the next tick, so this waits one tick's worth before reading the flags.
+ * A unit on an Unexplored tile is not drawn (`isShrouded` is that check), which
+ * is how a Magnetron 16 tiles from the MCV passed `frameCast.fits` and still
+ * did not appear in the recording.
+ *
+ * Call this after spawn, before `frameCast`. The rule the recording has to
+ * satisfy is `clear && visible`, not camera arithmetic alone.
+ */
+export async function revealCast(page, keys = null) {
+    await page.evaluate((wanted) => {
+        const debug = window.__ra2debug;
+        const cast = window.__e2eCast;
+        if (!cast) throw new Error('revealCast: no cast on the page (spawnCast first)');
+        const shroud = debug.game.mapShroudTrait.getPlayerShroud(debug.localPlayer);
+        const names = wanted ?? Object.keys(cast).filter((key) => key !== 'game');
+        for (const name of names) {
+            const member = cast[name];
+            if (!member) throw new Error(`revealCast: no cast member '${name}'`);
+            for (const unit of Array.isArray(member) ? member : [member]) {
+                const foundation = unit.getFoundation?.() ?? { width: 1, height: 1 };
+                const width = foundation.width ?? 1;
+                const height = foundation.height ?? 1;
+                const radius = Math.max(4, unit.sight ?? 0, width, height);
+                shroud.revealAround(unit.tile, radius);
+            }
+        }
+        return true;
+    }, keys);
+    await page.waitForTimeout(500);
+    return page.evaluate((wanted) => {
+        const debug = window.__ra2debug;
+        const shroud = debug.game.mapShroudTrait.getPlayerShroud(debug.localPlayer);
+        const cast = window.__e2eCast;
+        const names = wanted ?? Object.keys(cast).filter((key) => key !== 'game');
+        const members = [];
+        for (const name of names) {
+            const member = cast[name];
+            for (const unit of Array.isArray(member) ? member : [member]) {
+                const foundation = unit.getFoundation?.() ?? { width: 1, height: 1 };
+                let shrouded = false;
+                for (let dx = 0; dx < (foundation.width ?? 1); dx++) {
+                    for (let dy = 0; dy < (foundation.height ?? 1); dy++) {
+                        const tile = debug.game.map.tiles.getByMapCoords(
+                            unit.tile.rx + dx, unit.tile.ry + dy,
+                        );
+                        if (!tile || shroud.isShrouded(tile, unit.tileElevation ?? 0)) shrouded = true;
+                    }
+                }
+                members.push({
+                    key: name, id: unit.id, unit: unit.name,
+                    rx: unit.tile.rx, ry: unit.tile.ry, shrouded,
+                });
+            }
+        }
+        return {
+            members,
+            shrouded: members.filter((row) => row.shrouded).map((row) => row.key),
+            clear: members.every((row) => !row.shrouded),
+        };
+    }, keys);
+}
+
+/**
  * Frame the camera so every named cast member is on screen at once, and report
  * whether it actually managed it.
  *
  * `keys` names cast members (`spawnCast` keys); omitted, every member is used.
- * The bounding box is taken over their tiles, projected to screen with the
- * engine's own `IsoCoords` on this side of the bridge -- the same trick `panTo`
- * uses, and for the same reason: the helper is not on `__ra2debug` and the world
- * origin cancels in the difference.
+ * The bounding box is taken over their tiles *and* each building's foundation
+ * (GAAIRC is 3x2; using the origin tile alone left the pad hanging off the
+ * edge). Projected to screen with the engine's own `IsoCoords` on this side of
+ * the bridge -- the same trick `panTo` uses, and for the same reason: the helper
+ * is not on `__ra2debug` and the world origin cancels in the difference.
  *
  * Zoom is set before the pan, because a zoom change re-clamps the *current* pan
  * rather than re-centring (`WorldView.ts:53`) -- panning first and zooming after
  * is how `frameGame` ends up with its subject off screen near a map corner.
  *
  * The returned `fits` is arithmetic, not a screenshot: the box's projected
- * extent multiplied by the zoom that took, against the viewport. A scenario that
- * asserts on something must fail loudly when `fits` is false or when `pan`
- * differs from `wanted` (the map edge clamped it), rather than record numbers
- * about actors nobody can see.
+ * extent multiplied by the zoom that took, against the viewport. `visible` is
+ * the rule scenarios assert on -- `fits` can still be true when a map-edge
+ * clamp has pushed someone off screen. `shrouded` is who is still in the black
+ * at this moment; reveal them with `revealCast` first. A scenario that asserts
+ * on something must fail loudly when `visible` is false, rather than record
+ * numbers about actors nobody can see.
  */
 export async function frameCast(page, keys = null, { padding = 0.85 } = {}) {
     const box = await page.evaluate((wanted) => {
+        const debug = window.__ra2debug;
         const cast = window.__e2eCast;
         if (!cast) throw new Error('frameCast: no cast on the page (spawnCast first)');
         const names = wanted ?? Object.keys(cast).filter((key) => key !== 'game');
@@ -344,8 +415,30 @@ export async function frameCast(page, keys = null, { padding = 0.85 } = {}) {
             for (const unit of Array.isArray(member) ? member : [member]) units.push(unit);
         }
         if (!units.length) throw new Error('frameCast: the named members are empty');
-        const tiles = units.map((unit) => unit.tile);
-        const scene = window.__ra2debug.worldScene;
+        const tiles = [];
+        const shrouded = [];
+        const shroud = debug.game.mapShroudTrait.getPlayerShroud(debug.localPlayer);
+        for (const unit of units) {
+            const foundation = unit.getFoundation?.() ?? { width: 1, height: 1 };
+            const width = foundation.width ?? 1;
+            const height = foundation.height ?? 1;
+            for (let dx = 0; dx < width; dx++) {
+                for (let dy = 0; dy < height; dy++) {
+                    tiles.push({
+                        rx: unit.tile.rx + dx,
+                        ry: unit.tile.ry + dy,
+                        z: unit.tile.z ?? 0,
+                    });
+                    const tile = debug.game.map.tiles.getByMapCoords(
+                        unit.tile.rx + dx, unit.tile.ry + dy,
+                    );
+                    if (!tile || shroud.isShrouded(tile, unit.tileElevation ?? 0)) {
+                        shrouded.push(unit.name);
+                    }
+                }
+            }
+        }
+        const scene = debug.worldScene;
         return {
             minRx: Math.min(...tiles.map((tile) => tile.rx)),
             maxRx: Math.max(...tiles.map((tile) => tile.rx)),
@@ -354,6 +447,7 @@ export async function frameCast(page, keys = null, { padding = 0.85 } = {}) {
             z: Math.max(...tiles.map((tile) => tile.z ?? 0)),
             viewport: { width: scene.viewport.width, height: scene.viewport.height },
             count: units.length,
+            shrouded: [...new Set(shrouded)],
         };
     }, keys);
 
@@ -411,6 +505,7 @@ export async function frameCast(page, keys = null, { padding = 0.85 } = {}) {
         fits,
         // The rule scenarios actually assert on: everyone is on screen.
         visible: fits && clampOffset.x <= margin.x && clampOffset.y <= margin.y,
+        shrouded: box.shrouded,
     };
 }
 

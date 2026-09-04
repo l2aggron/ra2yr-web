@@ -137,7 +137,15 @@ mid-match:
   and marks the action after the pan has settled, so the footage opens
   framed and the camera jump stays out of it. Near a map edge the pan clamps
   and the tile sits off-centre -- `frameOn` returns `wanted` and `pan` so a
-  scenario can say so.
+  scenario can say so;
+- a grouped scene with several actors (`frameCast`) does **not** mark
+  before spawn. Order is spawn → `revealCast` (so nobody sits in unexplored
+  shroud) → `frameCast` (zoom out until the whole cast, foundations
+  included, fits) → assert `visible` and `shrouded.length === 0` →
+  `markAction`. The recording then opens on the framed, lit scene. `fits`
+  is not the check: it stays true when a map-edge clamp has pushed someone
+  off screen. A Magnetron 16 tiles from the MCV passed `fits` and was
+  invisible for the whole clip.
 
 The sim does not care about the camera, and the scene graph holds every
 renderable whether the camera looks at it or not -- so scenarios frame
@@ -215,10 +223,11 @@ Rules of thumb:
   misses about a third of them at random.
 - Clean up after yourself inside the game: despawn what would keep acting (a
   Floating Disc left on the map re-acquires its target).
-- Mark the action (`markAction` before a spawn worth watching, `frameOn`
-  after one that is not) before the first order: the recording is cut from
-  that mark, and a run someone watches live should not need the minimap to
-  find the units.
+- Mark the action (`markAction` before a spawn worth watching next to the
+  MCV, `frameOn` / `revealCast`+`frameCast` then `markAction` after a
+  grouped spawn) before the first order: the recording is cut from that
+  mark, and a run someone watches live should not need the minimap to find
+  the units. Assert `frameCast.visible` and `revealCast.clear`, not `fits`.
 - Select what the scenario measures (`selectUnits` / `castSelect`): a
   number the table asserts -- hit points above all -- has to be visible to
   whoever watches, and the health bar is how the game shows it. Size the
