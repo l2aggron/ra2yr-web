@@ -60,6 +60,22 @@ export const orderUnits = (page, unitIds, orderType, targetX, targetY, useBridge
     [unitIds, orderType, targetX, targetY, useBridge]);
 
 /**
+ * `orderUnits` at a TILE rather than an object: `ActionsApi.orderUnits` takes
+ * `(ids, orderType, targetX, targetY, useBridge)` and the two-coordinate form
+ * is what the UI uses for a move order on the ground.
+ *
+ * `useBridge` picks the destination's layer (`TargetBridgeMode`,
+ * `ActionsApi.ts:189-202`): `true` pins the order to the bridge deck over the
+ * tile, `false` to the ground under it, omitted leaves it on `Auto`. Without it
+ * a Move onto a high bridge cell is free to route around the span, which is
+ * exactly what a scenario about driving ACROSS the bridge must not allow.
+ */
+export const orderUnitsAtTile = (page, unitIds, orderType, tile, { useBridge } = {}) =>
+    page.evaluate(([ids, order, rx, ry, bridge]) =>
+        window.__ra2debug.actionsApi.orderUnits(ids, order, rx, ry, bridge),
+    [unitIds, orderType, tile.rx, tile.ry, useBridge]);
+
+/**
  * Spawn `name` for the first enemy combatant on a free, passable tile near an
  * object the local player already owns. Returns the new object's id.
  * Runs entirely in the page: the sim objects never cross the bridge.

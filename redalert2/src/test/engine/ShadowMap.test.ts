@@ -213,9 +213,12 @@ const { shadowReachDepth, ReachLimitedShadowMaterial } = await import('@/engine/
 const { LIGHT_OFFSET, SHADOW_CAMERA_NEAR, SHADOW_CAMERA_FAR, computeShadowReach } = await import('@/engine/renderable/WorldScene');
 
 describe('ground ghost suppression (yr-bridge-shadows)', () => {
-    test('the reach is the NDC depth of three tile-heights along the light', () => {
-        const reach = shadowReachDepth(3, LIGHT_OFFSET, SHADOW_CAMERA_NEAR, SHADOW_CAMERA_FAR);
-        expect(reach).toBeCloseTo(0.00363, 4);
+    test('the reach is the NDC depth of the reach height along the light', () => {
+        // Round 2 pinned 0.00363 here, which was the depth of three tile-heights
+        // under the multiply-by-cos conversion. Both halves of that number moved
+        // in round 3: the conversion divides now, and the constant is 3.5.
+        const reach = shadowReachDepth(3.5, LIGHT_OFFSET, SHADOW_CAMERA_NEAR, SHADOW_CAMERA_FAR);
+        expect(reach).toBeCloseTo(0.008865, 6);
         expect(computeShadowReach()).toBeCloseTo(reach, 10);
     });
 
@@ -227,10 +230,11 @@ describe('ground ghost suppression (yr-bridge-shadows)', () => {
 
     test('the bridge deck is out of reach and a tank body is inside it', () => {
         // The deck sits 4 tile-heights up; that gap in shadow-map depth is
-        // 0.0048 NDC (WorldScene's ortho span is 59733 world units). The reach
+        // 0.010132 NDC (WorldScene's ortho span is 59733 world units). The reach
         // has to fall short of it -- that inequality IS the fix -- while still
-        // covering a caster standing on the receiving surface.
-        const DECK_DEPTH_GAP = 0.0048;
+        // covering a caster standing on the receiving surface. Round 2 wrote
+        // 0.0048 here, the same gap computed with the multiply-by-cos bug.
+        const DECK_DEPTH_GAP = 0.0101318;
         const at = (h: number) => shadowReachDepth(h, LIGHT_OFFSET, SHADOW_CAMERA_NEAR, SHADOW_CAMERA_FAR);
         expect(at(4)).toBeGreaterThanOrEqual(DECK_DEPTH_GAP * 0.99);
         expect(computeShadowReach()).toBeLessThan(DECK_DEPTH_GAP);
@@ -294,5 +298,78 @@ describe('ground ghost suppression (yr-bridge-shadows)', () => {
         const deck = deckReceiversOf(renderable)[0].material as any;
         expect(deck).toBeInstanceOf(ReachLimitedShadowMaterial);
         expect(deck.uniforms.shadowReach.value).toBe(computeShadowReach());
+    });
+});
+
+
+// Task yr-bridge-shadows, round 3: the reach conversion itself was wrong.
+//
+// `shadowReachDepth` multiplied the vertical gap by cos(light, up). That is the
+// projection a VERTICAL displacement makes onto the light axis -- but the two
+// shadow-map taps share one uv, so they are not vertically apart at all: they
+// sit on the same light ray, and a fragment that is `h` lower while staying on
+// that ray is `h / cos` further ALONG it. The shipped reach was therefore short
+// by cos^2 = (204.338/295.821)^2 = 0.4771, so SHADOW_REACH_TILE_HEIGHTS = 3
+// behaved as 1.43. A Rhino (1.15 tile-heights) fitted under the broken ceiling
+// and every check passed; an MCV (1.88) lost 55% of its ground shadow and a
+// Battle Fortress (2.29) 38% -- the far, down-light end thrown by the hull top.
+//
+// Live: the sweep threshold divided by the caster's geometric height came to
+// 2.10 for every unit measured, against 1/cos^2 = 2.096 (e2e/scenarios/
+// mcv-shadow-reach.mjs, which asserts that ratio is 1.00 after this fix).
+
+const { SHADOW_REACH_TILE_HEIGHTS } = await import('@/engine/renderable/ShadowCamera');
+
+describe('the reach conversion (yr-bridge-shadows round 3)', () => {
+    const COS_LIGHT = LIGHT_OFFSET.y / LIGHT_OFFSET.length();
+    const SPAN = SHADOW_CAMERA_FAR - SHADOW_CAMERA_NEAR;
+    const at = (h: number) => shadowReachDepth(h, LIGHT_OFFSET, SHADOW_CAMERA_NEAR, SHADOW_CAMERA_FAR);
+    /** What the conversion used to be: the vertical projection. */
+    const naive = (h: number) => (Coords.tileHeightToWorld(h) * COS_LIGHT) / SPAN;
+    /** The height a given reach depth actually buys a caster. */
+    const heightOf = (depth: number) => (depth * SPAN * COS_LIGHT) / Coords.tileHeightToWorld(1);
+
+    test('it divides by cos(light, up) rather than multiplying', () => {
+        // The ratio, not one number at one height: a constant tuned to
+        // compensate would satisfy any single-height expectation while the rule
+        // still acted at half its stated size.
+        for (const height of [0.5, 1, 1.15, 2.29, 3.16, 3.5, 4]) {
+            expect(at(height) / naive(height)).toBeCloseTo(1 / (COS_LIGHT * COS_LIGHT), 6);
+        }
+        expect(1 / (COS_LIGHT * COS_LIGHT)).toBeCloseTo(2.0958, 4);
+        expect(at(3.5)).toBeGreaterThan(naive(3.5));
+    });
+
+    test('a reach of N tile-heights buys a caster N tile-heights', () => {
+        // The round-1 defect stated as an equality: with the multiply, the
+        // shipped reach of 3 bought 1.43.
+        for (const height of [1, 2.5, 3.5, 4]) {
+            expect(heightOf(at(height))).toBeCloseTo(height, 6);
+        }
+        expect(heightOf(computeShadowReach())).toBeCloseTo(SHADOW_REACH_TILE_HEIGHTS, 6);
+    });
+
+    test('the shipped window is 3.5 tile-heights, and the deck 4 sits above it', () => {
+        expect(SHADOW_REACH_TILE_HEIGHTS).toBe(3.5);
+        // The coordinator's diagnosis quoted 0.0088654 and 0.010131; the exact
+        // values are 0.0088653278 and 0.0101318033, so these are pinned to the
+        // digits the measurement actually resolves.
+        expect(computeShadowReach()).toBeCloseTo(0.0088653278, 9);
+        expect(at(4)).toBeCloseTo(0.0101318033, 9);
+        expect(computeShadowReach()).toBeCloseTo(0.0088654, 6);
+        expect(at(4)).toBeCloseTo(0.010131, 5);
+    });
+
+    test('every ground caster fits under the window and the bridge deck does not', () => {
+        // Tallest ground caster on the roster: CARRIER at 3.16 tile-heights,
+        // then SCHD 2.87, VLAD 2.76, DRED 2.64, BFRT 2.29, AMCV 1.88, HTNK 1.15
+        // (census: e2e/scenarios/mcv-shadow-reach.mjs, act 3).
+        const TALLEST_GROUND_CASTER = 3.16;
+        const HIGH_BRIDGE_DECK = 4;
+        expect(at(TALLEST_GROUND_CASTER)).toBeLessThan(computeShadowReach());
+        expect(at(HIGH_BRIDGE_DECK)).toBeGreaterThan(computeShadowReach());
+        // The margins the constant was chosen for, stated as numbers.
+        expect(SHADOW_REACH_TILE_HEIGHTS - TALLEST_GROUND_CASTER).toBeCloseTo(0.34, 2);
+        expect(HIGH_BRIDGE_DECK - SHADOW_REACH_TILE_HEIGHTS).toBeCloseTo(0.5, 2);
     });
 });

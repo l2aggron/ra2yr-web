@@ -3,18 +3,34 @@ import * as THREE from "three";
 
 /**
  * Shadow-map depth (the [0,1] range of `vDirectionalShadowCoord.z`) spanned by
- * `tileHeights` tile-heights of vertical distance, measured along the light.
+ * `tileHeights` tile-heights of height difference between two points that lie
+ * on the SAME light ray.
  *
  * three's directional shadow camera is orthographic, so the depth it stores is
  * linear in light-space distance: `LightShadow._shadowMatrix` maps clip z from
  * [-1,1] to [0,1] with the 0.5/0.5 bias matrix, and clip z for an ortho camera
  * runs linearly from `near` to `far`. A world gap `g` along the light axis is
- * therefore `g / (far - near)` in shadow depth. A vertical gap `h` projects onto
- * the light axis as `h * cos(light, up) = h * lightOffset.y / |lightOffset|`.
+ * therefore `g / (far - near)` in shadow depth.
+ *
+ * The conversion from a height to that gap is a DIVISION by cos(light, up), and
+ * this is the whole subtlety. The two taps of the reach-limited mask share one
+ * `vDirectionalShadowCoord.xy`: they are not two points offset vertically in
+ * world space, they are two points on one light ray, separated only in depth.
+ * Walking down a ray by `s` while descending `h` in world Y costs
+ * `s = h / cos(light, up)`, because the ray is tilted away from vertical by
+ * that angle -- the ray is the hypotenuse, the height is the adjacent side.
+ * Multiplying instead (`h * cos`) is the projection a purely VERTICAL offset
+ * would make onto the light axis, which is a different pair of points and not
+ * the pair the shader compares. That mistake shipped in round 1 of
+ * yr-bridge-shadows and made the reach short by cos^2 = 0.4771, so a stated 3
+ * tile-heights acted as 1.43: a Rhino (1.15) still fitted and every check
+ * passed, while an MCV (1.88) lost 55% of its ground shadow and a Battle
+ * Fortress (2.29) 38%, the far down-light end of each simply truncated.
+ * `ShadowMap.test.ts` pins the ratio, not one number, for that reason.
  */
 export function shadowReachDepth(tileHeights: number, lightOffset: THREE.Vector3, near: number, far: number): number {
     const verticalWorld = Coords.tileHeightToWorld(tileHeights);
-    const alongLight = verticalWorld * (lightOffset.y / lightOffset.length());
+    const alongLight = verticalWorld / (lightOffset.y / lightOffset.length());
     return alongLight / (far - near);
 }
 
