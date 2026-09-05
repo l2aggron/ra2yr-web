@@ -166,6 +166,26 @@ export function refineryOreGaugeSlot(storedOre: number, storage: number, slotCou
     return Math.min(level, slotCount - 1);
 }
 /**
+ * Which of an infantry absorber's ACTIVE slots is the one to draw.
+ *
+ * `ActiveAnim`/`ActiveAnimTwo` on a building that is `InfantryAbsorb=yes` with
+ * `ExtraPower` are not two layers, they are the two looks of one occupancy
+ * state - `[YAPOWR]` declares `YAPOWR_A` (empty) and `YAPOWR_B` (garrisoned),
+ * which the C&C wiki's Bio Reactor gallery captions as "Active animation when
+ * empty" / "when garrisoned" - and retail draws exactly one of them.
+ * `BuildingClass::UpdateAnimations` (@0x4509D0:59-73): with `ExtraPower > 0 &&
+ * InfantryAbsorb`, a passenger count below 1 destroys slot 4 (`ActiveTwo`) and
+ * plays slot 3 (`Active`), a count of 1 or more does the reverse. There is no
+ * per-man gradation - one man reads the same as five.
+ *
+ * `slotCount` clamps in place of retail's fixed pair, so a modded absorber
+ * declaring a single ACTIVE slot keeps drawing that one instead of addressing
+ * past the end.
+ */
+export function absorbActiveSlot(passengerCount: number, slotCount: number): number {
+    return Math.min(passengerCount < 1 ? 0 : 1, slotCount - 1);
+}
+/**
  * Frames per second for a buildup/unbuild sequence: the whole strip has to run
  * in `[General] BuildupTime` minutes, because that is exactly how long the sim
  * holds the building in `BuildStatus.BuildUp` (`WaitForBuildUpTask` ->

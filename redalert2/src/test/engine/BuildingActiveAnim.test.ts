@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import '@/game/gameobject/trait/HarvesterTrait';
 
 const { AnimationType } = await import('@/engine/renderable/entity/building/AnimationType');
-const { refineryOreGaugeSlot } = await import('@/engine/renderable/entity/building/BuildingAnimArtProps');
+const { refineryOreGaugeSlot, absorbActiveSlot } = await import('@/engine/renderable/entity/building/BuildingAnimArtProps');
 const { Building } = await import('@/engine/renderable/entity/Building');
 
 // Task yr-building-art-gaps, cluster C4.
@@ -31,6 +31,9 @@ function makeBuilding(options: {
     powered?: boolean;
     showWhenUnpowered?: boolean;
     initiallyVisible?: boolean;
+    infantryAbsorb?: boolean;
+    extraPower?: number;
+    passengers?: number;
 }) {
     const animObjects = new Map<number, any[]>();
     const animations = new Map<any, any>();
@@ -43,8 +46,22 @@ function makeBuilding(options: {
     animObjects.set(AnimationType.ACTIVE, slots);
     const building: any = Object.create(Building.prototype);
     Object.assign(building, {
-        gameObject: { healthTrait: { health: 100 } },
-        objectRules: { refinery: options.refinery, storage: options.refinery ? 200 : 0 },
+        gameObject: {
+            healthTrait: { health: 100 },
+            absorbTrait: options.infantryAbsorb
+                ? {
+                    units: Array.from({ length: options.passengers ?? 0 }, () => ({})),
+                    isOccupied() { return this.units.length > 0; },
+                    getPassengerCount() { return this.units.length; },
+                }
+                : undefined,
+        },
+        objectRules: {
+            refinery: options.refinery,
+            storage: options.refinery ? 200 : 0,
+            infantryAbsorb: options.infantryAbsorb ?? false,
+            extraPower: options.extraPower ?? 0,
+        },
         animObjects,
         animations,
         animSounds: new Map(),
@@ -123,5 +140,97 @@ describe('refineryOreGaugeSlot (AC-5)', () => {
 
     test('a refinery with no Storage cannot be read as full', () => {
         expect(refineryOreGaugeSlot(100, 0, 4)).toBe(0);
+    });
+});
+
+// Task yr-unload-animation-missing.
+//
+// [YAPOWR] (InfantryAbsorb=yes, ExtraPower=100) declares ActiveAnim=YAPOWR_A
+// and ActiveAnimTwo=YAPOWR_B: the empty reactor and the garrisoned one, and
+// retail draws exactly ONE of the two. BuildingClass::UpdateAnimations
+// @0x4509D0:59-73 -- for ExtraPower > 0 && InfantryAbsorb, passenger count < 1
+// destroys slot 4 (ActiveTwo) and plays slot 3 (Active), count >= 1 does the
+// reverse. Our port drew both members at once, so deploying the reactor and
+// walking the five men out changed nothing on screen.
+
+describe('absorbActiveSlot (AC-3)', () => {
+    test('an empty absorber sits on the first ACTIVE slot', () => {
+        expect(absorbActiveSlot(0, 2)).toBe(0);
+    });
+
+    test('any passenger at all moves it to the second slot', () => {
+        expect(absorbActiveSlot(1, 2)).toBe(1);
+        expect(absorbActiveSlot(5, 2)).toBe(1);
+    });
+
+    test('a one-slot ACTIVE family stays on slot 0 either way', () => {
+        expect(absorbActiveSlot(0, 1)).toBe(0);
+        expect(absorbActiveSlot(5, 1)).toBe(0);
+    });
+});
+
+describe('Bio Reactor occupancy anim (AC-3)', () => {
+    test('an empty absorber draws only its first ACTIVE slot', () => {
+        const { building, animObjects } = makeBuilding({
+            refinery: false,
+            slotCount: 2,
+            infantryAbsorb: true,
+            extraPower: 100,
+            passengers: 0,
+        });
+        building.setActiveAnimationVisible();
+        expect(visibilities(animObjects)).toEqual([true, false]);
+    });
+
+    test('an occupied absorber draws only its second ACTIVE slot', () => {
+        const { building, animObjects } = makeBuilding({
+            refinery: false,
+            slotCount: 2,
+            infantryAbsorb: true,
+            extraPower: 100,
+            passengers: 5,
+        });
+        building.setActiveAnimationVisible();
+        expect(visibilities(animObjects)).toEqual([false, true]);
+    });
+
+    test('one man is already enough to switch the look', () => {
+        const { building, animObjects } = makeBuilding({
+            refinery: false,
+            slotCount: 2,
+            infantryAbsorb: true,
+            extraPower: 100,
+            passengers: 1,
+        });
+        building.setActiveAnimationVisible();
+        expect(visibilities(animObjects)).toEqual([false, true]);
+    });
+
+    test('an absorber with no ExtraPower keeps the whole-family behaviour', () => {
+        const { building, animObjects } = makeBuilding({
+            refinery: false,
+            slotCount: 2,
+            infantryAbsorb: true,
+            extraPower: 0,
+            passengers: 0,
+            initiallyVisible: false,
+        });
+        building.setActiveAnimationVisible();
+        expect(visibilities(animObjects)).toEqual([true, true]);
+    });
+
+    test('a single-slot absorber draws that slot whether or not it is occupied', () => {
+        for (const passengers of [0, 3]) {
+            const { building, animObjects } = makeBuilding({
+                refinery: false,
+                slotCount: 1,
+                infantryAbsorb: true,
+                extraPower: 100,
+                passengers,
+                initiallyVisible: false,
+            });
+            building.setActiveAnimationVisible();
+            expect(visibilities(animObjects)).toEqual([true]);
+        }
     });
 });

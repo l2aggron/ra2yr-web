@@ -16,7 +16,7 @@ import * as DebugUtils from "@/engine/gfx/DebugUtils";
 import * as MapSpriteTranslation from "@/engine/renderable/MapSpriteTranslation";
 import * as BuildingAnimArtProps from "@/engine/renderable/entity/building/BuildingAnimArtProps";
 import { BunkerAnimPhase, BUNKER_CLOSE_INDICES, bunkerPhaseTransition, bunkerSpecialVisibility } from "@/engine/renderable/entity/building/bunkerAnimState";
-import { animDepthOffset, buildupAnimRate, refineryOreGaugeSlot } from "@/engine/renderable/entity/building/BuildingAnimArtProps";
+import { absorbActiveSlot, animDepthOffset, buildupAnimRate, refineryOreGaugeSlot } from "@/engine/renderable/entity/building/BuildingAnimArtProps";
 import { zShapeFixTileOffset } from "@/engine/renderable/entity/building/zShapeFix";
 import { applyArtDepth } from "@/engine/renderable/entity/building/artDepth";
 import * as typeGuard from "@/util/typeGuard";
@@ -665,16 +665,22 @@ export class Building {
             var h, u, c = (this.gameObject.wallTrait?.wallType !==
                 this.lastWallType) as any, d = void 0 === this.lastOccupiedState ||
                 this.lastOccupiedState !==
-                    !!this.gameObject.garrisonTrait?.isOccupied(), g = void 0 === this.lastHealth ||
+                    !!(this.gameObject.garrisonTrait ??
+                        this.gameObject.absorbTrait)?.isOccupied(), g = void 0 === this.lastHealth ||
                 this.lastHealth !== this.gameObject.healthTrait.health;
             (c || d || g) &&
                 ((h = this.computeDamageType(this.gameObject.healthTrait.health)),
                     (g = g && h !== this.computeDamageType(this.lastHealth)),
                     (this.lastOccupiedState =
-                        !!this.gameObject.garrisonTrait?.isOccupied()),
+                        !!(this.gameObject.garrisonTrait ??
+                            this.gameObject.absorbTrait)?.isOccupied()),
                     (this.lastHealth = this.gameObject.healthTrait.health),
                     (this.lastWallType = this.gameObject.wallTrait?.wallType),
                     (c || d || g) && this.updateImage(h),
+                    // An absorber swaps its ACTIVE slot on the same latch: the
+                    // body frame is not what changes when the Bio Reactor's men
+                    // walk out, the ActiveAnim is.
+                    d && this.setActiveAnimationVisible(),
                     g &&
                         h === p.DamageType.DESTROYED &&
                         this.objectRules.explosion?.length &&
@@ -1279,12 +1285,26 @@ export class Building {
         // retail draws for an empty refinery. Feed the buffer in here when the
         // sim grows one.
         const storedOre = 0;
-        // Yuri's Slave Miner is refinery-flagged with an empty ACTIVE family,
-        // so the gauge is skipped on an empty list rather than the whole
-        // branch being gated on the flag.
-        const gaugeSlot = this.objectRules.refinery && anims.length
-            ? refineryOreGaugeSlot(storedOre, this.objectRules.storage, anims.length)
-            : undefined;
+        // An infantry absorber's ACTIVE family is the same single-visible-slot
+        // mechanism with a different source for the index: [YAPOWR] holds
+        // ActiveAnim=YAPOWR_A for the empty reactor and ActiveAnimTwo=YAPOWR_B
+        // for the garrisoned one, and retail swaps between them on the
+        // passenger count (BuildingClass::UpdateAnimations @0x4509D0:59-73,
+        // gated on ExtraPower > 0 && InfantryAbsorb). Keyed on the rules flags,
+        // not on the section name, though [YAPOWR] is the only stock building
+        // that qualifies with more than one ACTIVE slot; a one-slot absorber
+        // has nothing to swap to and keeps the whole-family path.
+        const absorbing = this.objectRules.infantryAbsorb &&
+            this.objectRules.extraPower > 0 &&
+            anims.length > 1;
+        const gaugeSlot = absorbing
+            ? absorbActiveSlot(this.gameObject.absorbTrait?.getPassengerCount() ?? 0, anims.length)
+            // Yuri's Slave Miner is refinery-flagged with an empty ACTIVE
+            // family, so the gauge is skipped on an empty list rather than the
+            // whole branch being gated on the flag.
+            : this.objectRules.refinery && anims.length
+                ? refineryOreGaugeSlot(storedOre, this.objectRules.storage, anims.length)
+                : undefined;
         // Retail's SECOND power test, unrelated to the house's brownout: a
         // `PoweredSpecial=yes` building (the four power plants and nothing else
         // in stock rules) goes power-offline while its owner is blacked out or
