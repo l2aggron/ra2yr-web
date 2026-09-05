@@ -102,23 +102,24 @@ const FAST_POLLS = 900;
  * Two engine numbers set the floor, not just `DROP_RANGE_TILES = 2`:
  *
  *  - `AirstrikeTrait.getStopManoeuvreTiles` -- a plane closer to the target
- *    than its own TURN DIAMETER counts as PAST the target and keeps its
- *    outbound lane instead of turning, because coming round through 180 degrees
- *    it carries up to `2 * speed / degToRad(rot)` along its original heading:
- *    6.52 tiles for a MiG ([BPLN] Speed=16 -> 40.96 leptons a tick, ROT=2).
- *    Breaking inside the margin is a plane that correctly does NOT reverse. The
- *    bound was the radius (3.26) until this scenario measured excursions of 5
- *    tiles and the engine was corrected;
+ *    than that margin counts as PAST the target and keeps its outbound lane
+ *    instead of turning, which is correct behaviour, not a failure, so the
+ *    break has to land outside it. The margin is the turn radius
+ *    `speed / degToRad(rot)` (the advance along the original heading peaks at
+ *    exactly r, at the quarter turn) plus the order-to-teardown lag below:
+ *    ~5.18 tiles for a MiG ([BPLN] Speed=16 -> 40.96 leptons a tick, ROT=2).
+ *    The scenario does not retype it -- `readStrikeMargin` reads it off the
+ *    live trait;
  *  - the ~12 ticks (measured) between the Move order and `clearTarget` actually
- *    running, in which the plane covers ~2 tiles at 40.96 leptons a tick.
+ *    running, in which the plane covers ~2 tiles at 40.96 leptons a tick. That
+ *    lag is inside the margin above, and it is also why the excursion is
+ *    measured from the teardown tick rather than the order tick.
  *
- * 10 tiles at the sampled break therefore leaves ~9 when the teardown reads the
- * plane's tile -- 2.5 clear of the 6.52 margin at the worst end of the window
- * -- and the break is still on camera now that the targets sit 15 tiles in from
- * the frame's first lane tile. (The floor was 9 against the old radius bound;
- * the diameter bound needs the extra tile.) The lane is the target's own row or
- * column, so this Chebyshev distance IS the along-lane distance the trait
- * measures.
+ * 10 tiles at the sampled break therefore leaves ~8 when the teardown reads the
+ * plane's tile, ~3 clear of the margin at the worst end of the window, and the
+ * break is still on camera now that the targets sit 15 tiles in from the
+ * frame's first lane tile. The lane is the target's own row or column, so this
+ * Chebyshev distance IS the along-lane distance the trait measures.
  */
 const BREAK_MIN_TILES = 10;
 /** ... and no further out than this, so the break is on camera rather than out
@@ -219,6 +220,18 @@ const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, f
     TARGET_TYPE, MISSILE_TYPE]);
 
 /** Everything the strike, its target and the renderer say at one instant. */
+/**
+ * The margin the trait itself computes for a plane of the team that is in the
+ * air right now (`AirstrikeTrait.getStopManoeuvreTiles`, in tiles along the
+ * lane). Read rather than retyped: the scenario's break floor and its excursion
+ * bound then move with the engine instead of drifting away from it.
+ */
+const readStrikeMargin = (page) => page.evaluate(() => {
+    const trait = window.__e2eCast.boris?.airstrikeTrait;
+    const plane = trait?.getPlanes()[0];
+    return plane ? trait.getStopManoeuvreTiles(plane) : null;
+});
+
 const strikeProbe = ([targetKey, missileType]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
@@ -486,7 +499,7 @@ const laneSeries = (rows, axis) => {
  * OTHER way, and where it ended up against where it was when the channel broke.
  * `sign` is the inbound direction along the lane (+1 from a north or west edge).
  */
-const reversal = (points, breakTick, sign) => {
+const reversal = (points, breakTick, sign, excursionFromTick = breakTick) => {
     const before = points.filter((point) => point.tick <= breakTick);
     const after = points.filter((point) => point.tick > breakTick);
     let inboundSteps = 0;
@@ -504,15 +517,20 @@ const reversal = (points, breakTick, sign) => {
     }
     const breakV = before.length ? before[before.length - 1].v : null;
     const finalV = points[points.length - 1].v;
-    // How far toward the target the plane still travelled after the break,
-    // before its heading actually came round: the quantity the trait's turn-
-    // radius margin is a bound on. Reported, not asserted -- it is measured on
-    // a tile grid and moves with where in the tick the break landed.
-    const excursion = breakV === null
+    // How far toward the target the plane still travelled before its heading
+    // came round: the quantity `AirstrikeTrait.getStopManoeuvreTiles` is a bound
+    // on. The baseline is the TEARDOWN tick, not the order tick, because that is
+    // the tile the trait actually reads -- measuring from the order tick counts
+    // the order-to-teardown lag twice and was what talked the margin into being
+    // doubled once already.
+    const fromPoints = points.filter((point) => point.tick <= excursionFromTick);
+    const fromV = fromPoints.length ? fromPoints[fromPoints.length - 1].v : breakV;
+    const excursion = fromV === null
         ? null
-        : Math.max(0, ...after.map((point) => (point.v - breakV) * sign));
+        : Math.max(0, ...points.filter((point) => point.tick > excursionFromTick)
+            .map((point) => (point.v - fromV) * sign));
     return {
-        inboundSteps, reversedAt, polls, breakV, finalV, excursion,
+        inboundSteps, reversedAt, polls, breakV, finalV, excursion, excursionFromV: fromV,
         // Negative = the plane ended nearer the edge it entered from.
         towardTarget: breakV === null ? null : (finalV - breakV) * sign,
         lastSeenTick: points[points.length - 1].tick,
@@ -1063,11 +1081,16 @@ export async function run({ page, expect, table, section, log }) {
             && row.planeTiles.every((tile) => tilesOut(tile, targetA.centre) <= BREAK_MAX_TILES),
     });
     const before5 = approach5[approach5.length - 1];
+    const margin5 = await readStrikeMargin(page);
+    log(`  the trait's short/past margin for this team is ${margin5} tiles`);
     const outAtBreak = before5.planeTiles.map((tile) => tilesOut(tile, targetA.centre));
     expect(before5.planes > 0 && outAtBreak.every((distance) => distance >= BREAK_MIN_TILES),
         `every plane is still at least ${BREAK_MIN_TILES} tiles out when the channel breaks -- clear of the `
-        + 'drop range (2) AND of the 6.52-tile turn-diameter margin that makes a plane count as past the target',
-        { tilesOut: outAtBreak, planeTiles: before5.planeTiles, targetCentre: targetA.centre });
+        + `drop range (2) AND of the ${margin5}-tile margin that makes a plane count as past the target`,
+        { tilesOut: outAtBreak, planeTiles: before5.planeTiles, targetCentre: targetA.centre, margin: margin5 });
+    expect(margin5 !== null && BREAK_MIN_TILES > margin5,
+        'the break floor is outside the margin the trait actually uses',
+        { breakMinTiles: BREAK_MIN_TILES, margin: margin5 });
     expect(before5.marked === true && before5.retreating.every((flag) => flag === false),
         'the target is still marked and no plane is retreating yet', before5);
     const ids5 = await castIds(page);
@@ -1113,7 +1136,14 @@ export async function run({ page, expect, table, section, log }) {
 
     const axis5 = laneIsColumn ? 'ry' : 'rx';
     const series5 = laneSeries(strike5, axis5);
-    const turns = [...series5.entries()].map(([id, points]) => ({ id, ...reversal(points, broke5.tick, inward) }));
+    // The tick the teardown ran on: the mark clears in the same `clearTarget`
+    // call that decides short-or-past, so it is the tick the margin is applied.
+    const unmarked5 = after5.find((row) => row.marked !== true);
+    expect(!!unmarked5, 'the mark is cleared when the channel breaks',
+        { marked: after5.map((row) => row.marked).slice(0, 12) });
+    const teardownTick = unmarked5 ? unmarked5.tick : broke5.tick;
+    log(`  mark cleared at tick ${teardownTick}, ${teardownTick - broke5.tick} ticks after the break order`);
+    const turns = [...series5.entries()].map(([id, points]) => ({ id, ...reversal(points, broke5.tick, inward, teardownTick) }));
     log(`  lane axis ${axis5}, inbound sign ${inward}; per plane ${JSON.stringify(turns)}`);
     expect(turns.length > 0 && turns.every((turn) => turn.inboundSteps > 0),
         'every plane was flying INTO the map before the break', { turns });
@@ -1131,17 +1161,19 @@ export async function run({ page, expect, table, section, log }) {
     expect(hpAfterBreak.length === 1 && hpAfterBreak[0] === broke5.hp,
         'and its hit points never move from the break onward',
         { atBreak: broke5.hp, series: hpAfterBreak });
-    const unmarked5 = after5.find((row) => row.marked !== true);
-    expect(!!unmarked5, 'the mark is cleared when the channel breaks',
-        { marked: after5.map((row) => row.marked).slice(0, 12) });
-    log(`  mark cleared at tick ${unmarked5.tick}, ${unmarked5.tick - broke5.tick} ticks after the break`);
     const last5 = strike5[strike5.length - 1];
     expect(last5.planes === 0 && !last5.onMission, 'every plane left the map and the strike is over',
         { planes: last5.planes, onMission: last5.onMission, tick: last5.tick });
     expect(last5.dissolve !== null && last5.dissolve >= turns.reduce((latest, turn) => Math.max(latest, turn.lastSeenTick), 0),
         'the recharge clock is stamped once the last plane is gone (SPEC-AIR-10)',
         { dissolve: last5.dissolve, lastPlaneSeen: turns.map((turn) => turn.lastSeenTick) });
-    log(`  inward excursion after the break (tiles along the lane, the turn-diameter margin is 6.52): `
+    // The one quantity the margin claims to bound, asserted and not just logged:
+    // revert the trait to a smaller bound and this goes red instead of passing
+    // with the number sitting in the log.
+    expect(margin5 !== null && turns.every((turn) => turn.excursion !== null && turn.excursion <= margin5),
+        `every plane's inward excursion after the teardown is inside the trait's own margin (${margin5})`,
+        { margin: margin5, turns: turns.map((turn) => ({ id: turn.id, excursion: turn.excursion })) });
+    log(`  inward excursion from the teardown tick (tiles along the lane; the trait's margin is ${margin5}): `
         + `${JSON.stringify(turns.map((turn) => ({ id: turn.id, excursion: turn.excursion, reverseTicks: turn.reversedAt - broke5.tick })))}`);
     reportTimings('broken channel', log, log5, strike5, ELITE_RECHARGE);
     log(`  break order at tick ${broke5.tick}, ${broke5.tick - (log5.spawns[0]?.tick ?? broke5.tick)} ticks after the team spawned`);

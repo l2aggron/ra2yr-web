@@ -26,9 +26,12 @@ const TARGET_MARK_TIMER_TICKS = 100000;
 const TARGET_MARK_TINT_STAGE = 1;
 // How close a plane has to be to its target before it starts its bombing run.
 const DROP_RANGE_TILES = 2;
-// The cell-search radius retail hands `MapClass::NearByLocation` @0x56DC20 for
-// each plane of a team (`out/HouseClass_SendAirstrikePlanes_0x65E850.c:55-56`).
-const NEARBY_LOCATION_RADIUS_TILES = 4;
+// Ticks between the order that breaks the channel and the teardown that reads
+// the planes' tiles: the order lands on the command tick, the attack task drops
+// the target, and only then does `clearTarget` run. Measured at ~12 on the live
+// stage (Move order tick vs the tick the mark cleared, run
+// `e2e/out/boris-airstrike-2026-09-05T16-35-49.webm`).
+const BREAK_ORDER_LAG_TICKS = 12;
 
 interface StrikePlane {
     obj: any;
@@ -224,15 +227,20 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      *
      * The fan is laid out deterministically instead of searching for free
      * cells, because these planes unlimbo in the air and nothing occupies the
-     * cells: 0, +1, -1, +2, ... across the lane, capped at that radius and
-     * clamped to the map. Plane 0 keeps the edge point itself, as retail's
-     * first call does when the cell is free.
+     * cells: 0, +1, -1, +2, ... across the lane, clamped to the map. Plane 0
+     * keeps the edge point itself, as retail's first call does when the cell is
+     * free. Stock teams (2 and 4) stay inside the 4-cell radius retail hands
+     * `MapClass::NearByLocation` @0x56DC20
+     * (`out/HouseClass_SendAirstrikePlanes_0x65E850.c:55-56`); a larger modded
+     * team keeps widening rather than folding back onto a cell already used,
+     * because retail's spiral also widens past its radius once the near cells
+     * are taken and never returns the same cell twice.
      */
     private spreadEntryPoint(entryPoint: Vector2, targetTile: any, index: number, game: any): Vector2 {
         if (index === 0) {
             return entryPoint;
         }
-        const step = Math.min(Math.ceil(index / 2), NEARBY_LOCATION_RADIUS_TILES);
+        const step = Math.ceil(index / 2);
         const offset = index % 2 ? step : -step;
         // Across the lane the plane will fly, i.e. along the edge it enters from.
         const lane = new Vector2(targetTile.rx, targetTile.ry).sub(entryPoint);
@@ -414,8 +422,16 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         // Distance along the lane, measured from its entry tile.
         const along = (x: number, y: number) => new Vector2(x, y).sub(from).dot(heading) / laneLength;
         const alongPlane = along(plane.obj.tile.rx, plane.obj.tile.ry);
+        // `along(fromTile)` is 0 by construction, so this IS the whole approach.
         const alongTarget = along(lane.targetTile.rx, lane.targetTile.ry);
-        if (alongPlane >= alongTarget - this.getStopManoeuvreTiles(plane)) {
+        // The margin may never swallow the lane: against a target closer to the
+        // border it is struck from than the margin, `alongTarget - margin` goes
+        // negative and every plane of that strike counts as past from its spawn
+        // tile onward, switching the retreat off for that whole class of target.
+        // Half the approach is the cap - a plane that has not flown half of its
+        // run has not meaningfully started it, and always turns back.
+        const margin = Math.min(this.getStopManoeuvreTiles(plane), Math.max(0, alongTarget) / 2);
+        if (alongPlane >= alongTarget - margin) {
             return;
         }
         // computeFlightPath walks FROM its second argument THROUGH its first out
@@ -428,31 +444,39 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     }
 
     /**
-     * A bound, in tiles, on how far a plane carries forward after its flight is
-     * cancelled and before its heading has actually come round: the DIAMETER of
-     * the turn it flies.
+     * A bound, in tiles, on how far a plane still travels TOWARD ITS TARGET
+     * after the order that breaks the channel, before its heading has come
+     * round. Two terms, both driven by the plane's own speed:
      *
-     * `WingedLocomotor` only sheds speed (2 leptons a tick,
-     * `WingedLocomotor.ts:284`) while `deceleratingToTurn`, and the `||` at
-     * `WingedLocomotor.ts:295` short-circuits that flag away in exactly the case
-     * this margin guards - a cancel at cruise speed whose destination lies
-     * outside the turn circle. The plane then holds `rules.speed` and turns at
-     * `rules.rot`, so it flies the turn circle of radius
-     * `speed / degToRad(rot)` (`TargetUtil.computeTurnCircle`, `TargetUtil.ts:22`,
-     * called from `WingedLocomotor.ts:292-294`); coming round through 180
-     * degrees it can cover up to `2r` along its original heading, which is where
-     * the factor of two comes from. For a MiG: `[BPLN] Speed=16` -> 40.96
-     * leptons a tick (`ObjectRules.iniSpeedToLeptonsPerTick`) and `ROT=2` ->
-     * 2.8125 degrees a tick, so r = 834 leptons and the bound is ~6.52 tiles.
+     *  - the turn. `WingedLocomotor` only sheds speed (2 leptons a tick,
+     *    `WingedLocomotor.ts:284`) while `deceleratingToTurn`, and the `||` at
+     *    `WingedLocomotor.ts:295` short-circuits that flag away in exactly the
+     *    case this margin guards - a cancel at cruise speed whose destination
+     *    lies outside the turn circle - so the plane holds `rules.speed` and
+     *    flies the circle of radius `r = speed / degToRad(rot)`
+     *    (`TargetUtil.computeTurnCircle`, `TargetUtil.ts:22`, called from
+     *    `WingedLocomotor.ts:292-294`). Turning through an angle t from a point
+     *    on heading h it reaches `P + (r*sin t, r*(1 - cos t))`, so its advance
+     *    ALONG h is `r*sin t`: it peaks at exactly `r` at the quarter turn and
+     *    is back to 0 after the half turn. `r` is the bound; `2r` is the LATERAL
+     *    offset of a half circle and never a forward distance.
+     *  - the lag. The teardown does not run on the tick the order lands
+     *    (`BREAK_ORDER_LAG_TICKS`) and the plane flies on at cruise speed
+     *    meanwhile, so the tile this trait reads is already that much further
+     *    down the lane.
      *
-     * Checked against a live measurement, not just derived: the scenario samples
-     * how far each plane still travels toward the target after the break, and
-     * measured 2, 3, 3 and 5 tiles on the north-edge stage and 4-5 on the
-     * south-edge one (run `e2e/out/boris-airstrike-2026-09-05T16-35-49.webm`).
-     * The turn radius alone (3.26) is under those 5 tiles: a plane judged short
-     * at 3.3 tiles crossed the target while turning and then crossed it a second
-     * time on its reversed lane. The scenario breaks the channel at 9-12 tiles,
-     * outside this band.
+     * For a MiG: `[BPLN] Speed=16` -> 40.96 leptons a tick
+     * (`ObjectRules.iniSpeedToLeptonsPerTick`) and `ROT=2` -> 2.8125 degrees a
+     * tick, giving r = 834 leptons = 3.26 tiles plus 1.92 tiles of lag = ~5.18.
+     * The lag term is additive and speed-proportional, which is why the bound
+     * cannot be a multiple of `r`: a `ROT=10` plane has r = 0.65 tiles while the
+     * same lag still carries it 1.92.
+     *
+     * Checked against a live measurement: the scenario samples how far each
+     * plane still travels toward the target after the break and reported 2, 3, 3
+     * and 5 tiles (north stage) and 4-5 (south) measured from the ORDER tick,
+     * i.e. 0.1-3.1 tiles from the tick this margin is applied on (run
+     * `e2e/out/boris-airstrike-2026-09-05T16-35-49.webm`).
      *
      * This is a margin against THIS engine's stop manoeuvre, not a retail
      * number: retail's `Mission::Retreat` (@0x41DB40) turns the plane where it
@@ -466,8 +490,9 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         if (rot <= 0) {
             return Number.POSITIVE_INFINITY;
         }
-        const turnRadiusLeptons = speed / degToRad(rot);
-        return (2 * turnRadiusLeptons) / Coords.LEPTONS_PER_TILE;
+        const turnLeptons = speed / degToRad(rot);
+        const lagLeptons = speed * BREAK_ORDER_LAG_TICKS;
+        return (turnLeptons + lagLeptons) / Coords.LEPTONS_PER_TILE;
     }
 
     /**

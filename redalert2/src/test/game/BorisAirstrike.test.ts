@@ -5,6 +5,7 @@ import '@/game/gameobject/trait/HarvesterTrait';
 import { readFileSync } from 'fs';
 import { AirstrikeTrait } from '@/game/gameobject/trait/AirstrikeTrait';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
+import { Vector2 } from '@/game/math/Vector2';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { NotifyUnspawn } from '@/game/gameobject/trait/interface/NotifyUnspawn';
@@ -709,7 +710,7 @@ function laneTiles(flight: any) {
 
 /**
  * How far down the lane the break-path tests put a plane: 10 tiles short of the
- * target, clear of the ~6.5-tile turn-diameter margin, so these planes are
+ * target, clear of the ~5.2-tile short/past margin, so these planes are
  * unambiguously still inbound.
  */
 const INBOUND_TILE_Y = TARGET_TILE.y - 10;
@@ -890,36 +891,39 @@ describe('Boris airstrike - which planes turn back (AC-13, SPEC-AIR-30)', () => 
     });
 
     /**
-     * The load-bearing number of the two-lane rule, recomputed here from the
-     * same inputs the trait uses, so changing either the rules or the formula
-     * goes red rather than silently widening the band:
-     * a cancelled cruise-speed flight holds `rules.speed` and turns at
-     * `rules.rot` (`WingedLocomotor.ts:295` short-circuits the braking flag away
-     * when the cancel destination is outside the turn circle), so it carries
-     * forward up to the DIAMETER of its turn circle while it comes round through
-     * 180 degrees: twice `speed / degToRad(rot)` (`TargetUtil.computeTurnCircle`,
-     * `TargetUtil.ts:22`).
+     * The load-bearing number of the two-lane rule, taken from the TRAIT so the
+     * behaviour cases below cannot drift away from the shipped formula.
      */
-    const MARGIN_TILES = 2 * planeRules.speed / ((planeRules.rot * Math.PI) / 180) / 256;
+    const marginOf = (trait: any) => trait['getStopManoeuvreTiles'](trait.getPlanes()[0]);
+    const MARGIN_TILES = marginOf(launch(false, { startLocation: START_NW }).trait);
 
-    test('AC-13 the margin is the plane turn diameter, ~6.52 tiles for a MiG', () => {
+    test('AC-13 the margin is the turn radius plus the break lag, ~5.18 tiles for a MiG', () => {
         // [BPLN] Speed=16 -> 256*16/100 leptons a tick
         // (ObjectRules.iniSpeedToLeptonsPerTick, TechnoRules.ts:634).
         expect(planeRules.speed).toBeCloseTo(40.96, 6);
         // [BPLN] ROT=2 -> 2/256*360 degrees a tick (ObjectRules.iniRotToDegsPerTick).
         expect(planeRules.rot).toBeCloseTo(2.8125, 6);
-        expect(MARGIN_TILES).toBeCloseTo(6.5188, 3);
-        // The live run measured 2, 3, 3 and 5 tiles of inward excursion after a
-        // break (north stage) and 4-5 tiles (south stage):
-        // e2e/out/boris-airstrike-2026-09-05T16-35-49.webm.
-        expect(MARGIN_TILES).toBeGreaterThan(5);
+        // A constant-speed turn from P on heading h reaches
+        // P + (r*sin0, r*(1-cos0)); the advance ALONG h is r*sin0, which peaks
+        // at r (quarter turn) - so the turn part of the bound is r, not 2r.
+        const radiusTiles = planeRules.speed / ((planeRules.rot * Math.PI) / 180) / 256;
+        expect(radiusTiles).toBeCloseTo(3.2594, 3);
+        // Plus the ~12 ticks between the order that breaks the channel and the
+        // teardown that reads the plane's tile, at the plane's own speed.
+        const lagTiles = 12 * planeRules.speed / 256;
+        expect(lagTiles).toBeCloseTo(1.92, 3);
+        expect(MARGIN_TILES).toBeCloseTo(radiusTiles + lagTiles, 3);
+        // Falsifiable shape, not just a value: an additive term that is not the
+        // lag (r + 3.3) or a multiplicative one (2r) misses this window.
+        expect(MARGIN_TILES).toBeLessThan(radiusTiles + 3.3);
+        expect(MARGIN_TILES).toBeLessThan(2 * radiusTiles);
     });
 
     test('AC-13 a plane inside the margin counts as past', () => {
-        // Six tiles short: inside the turn diameter, so the plane would cross
-        // the target while coming round and then cross it AGAIN on the way out.
+        // Five tiles short: inside the margin, so the plane would cross the
+        // target while coming round and then cross it AGAIN on the way out.
         const shortBy = Math.floor(MARGIN_TILES);
-        expect(shortBy).toBe(6);
+        expect(shortBy).toBe(5);
         const { planes, launchFlights } = launchAndBreak(TARGET_TILE.y - shortBy);
         planes.forEach((plane: any, index: number) => {
             expect(plane.flight).toBe(launchFlights[index]);
@@ -927,16 +931,41 @@ describe('Boris airstrike - which planes turn back (AC-13, SPEC-AIR-30)', () => 
         });
     });
 
-    // One tile past the margin turns back; the live scenario breaks the channel
-    // no nearer than BREAK_MIN_TILES = 9 (e2e/scenarios/boris-airstrike.mjs), so
-    // phase 5 sits outside the band either way.
+    // One tile past the margin turns back; the live scenario's own break floor
+    // (`BREAK_MIN_TILES` in e2e/scenarios/boris-airstrike.mjs, quoted there
+    // against this margin rather than retyped here) sits outside the band.
     test('AC-13 a plane just outside the margin still turns back', () => {
         const shortBy = Math.ceil(MARGIN_TILES);
-        expect(shortBy).toBe(7);
+        expect(shortBy).toBe(6);
         const { planes, launchFlights, building } = launchAndBreak(TARGET_TILE.y - shortBy);
         planes.forEach((plane: any, index: number) => {
             expect(plane.flight).not.toBe(launchFlights[index]);
             expectHeadingAwayFromTarget(laneTiles(plane.flight), plane.obj.tile, building.centerTile);
+        });
+    });
+
+    test('AC-13 the margin never swallows the whole lane: a target near the border', () => {
+        // A building 4 tiles in from the border it is struck from: the approach
+        // is shorter than the margin, so an unclamped `alongTarget - margin`
+        // goes negative and every plane counts as "past" from the spawn tile on
+        // - AC-13 would be off entirely for that class of target.
+        const game = makeFakeGame();
+        const trait = new AirstrikeTrait();
+        const boris = makeBoris(false, { startLocation: START_NW });
+        const nearBorder = makeBuilding(game.tileAt(TARGET_TILE.x, 4));
+        trait.startMission(boris, nearBorder, game);
+        const planes = trait.getPlanes().slice();
+        expect(planes.length).toBe(2);
+        expect(planes.every((plane: any) => plane.lane.fromTile.ry === 0)).toBe(true);
+        expect(MARGIN_TILES).toBeGreaterThan(4);
+        nearBorder.isDestroyed = true;
+        trait[NotifyTick.onTick](boris, game);
+        planes.forEach((plane: any) => {
+            expect(plane.retreating).toBe(true);
+            const lane = laneTiles(plane.flight);
+            expect(lane.length).toBe(1);
+            // Back out the way it came in, not on down the launch lane.
+            expect(lane[0][1]).toBeLessThan(0);
         });
     });
 
@@ -1011,6 +1040,21 @@ describe('Boris airstrike - the team spreads across its entry edge (SPEC-AIR-32)
         // The first plane keeps the edge point itself, as retail's first
         // NearByLocation call does with a free cell.
         expect([tiles[0].rx, tiles[0].ry]).toEqual([ENTRY_TILE.x, ENTRY_TILE.y]);
+    });
+
+    test('SPEC-AIR-32 the fan keeps widening instead of repeating a cell', () => {
+        // Retail's per-plane NearByLocation returns a FREE cell and never hands
+        // out the same one twice; a modded AirstrikeTeam past the 4-cell radius
+        // must widen the fan, not fold it back onto cells already used.
+        const { game, trait } = launch(false, { startLocation: START_NW });
+        const entry = trait.getPlanes()[0].lane.fromTile;
+        const targetTile = game.tileAt(TARGET_TILE.x, TARGET_TILE.y);
+        const cells = new Set<string>();
+        for (let index = 0; index < 12; index++) {
+            const cell = trait['spreadEntryPoint'](new Vector2(entry.rx, entry.ry), targetTile, index, game);
+            cells.add(cell.x + ':' + cell.y);
+        }
+        expect(cells.size).toBe(12);
     });
 
     test('SPEC-AIR-32 every plane of the spread still flies its own lane over the target', () => {
