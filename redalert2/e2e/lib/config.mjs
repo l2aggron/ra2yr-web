@@ -56,7 +56,11 @@ function sharedOutDir() {
 }
 
 export const config = {
-    host: process.env.E2E_HOST ?? 'localhost',
+    // 127.0.0.1, not `localhost`: on Windows the name resolves to ::1 first,
+    // while vite binds IPv4 only — the probe then reports "no dev server" at a
+    // URL a browser opens fine. `hostCandidates` below is the fallback for the
+    // reverse case (a server bound to ::1 only).
+    host: process.env.E2E_HOST ?? '127.0.0.1',
     port: num(process.env.E2E_PORT, 4060),
     // --force-device-scale-factor; unset means "whatever the OS says"
     dsf: process.env.E2E_DSF ? Number(process.env.E2E_DSF) : null,
@@ -116,8 +120,15 @@ export const config = {
     e2eDir,
 };
 
-export const pageUrl = (query = '?shell=1') =>
-    `http://${config.host}:${config.port}/${query}`;
+export const pageUrl = (query = '?shell=1', host = config.host) =>
+    `http://${host}:${config.port}/${query}`;
+
+/** Hosts the probe tries, in order, when E2E_HOST was not set explicitly. */
+export const hostCandidates = () =>
+    (process.env.E2E_HOST ? [process.env.E2E_HOST] : ['127.0.0.1', '[::1]', 'localhost']);
+
+/** Pin the host the probe found, so every later pageUrl() uses it. */
+export const useHost = (host) => { config.host = host; };
 
 export const serverCommand = () =>
     `RA2_HTTP=1 RA2_GAMERES_DIR="${config.gameresDir}" bun --bun vite --port ${config.port}`;

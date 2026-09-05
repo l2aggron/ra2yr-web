@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { config, pageUrl, serverCommand } from './lib/config.mjs';
+import { config, hostCandidates, pageUrl, serverCommand, useHost } from './lib/config.mjs';
 import { launch, toMenu, toSkirmish, closeContext, saveVideo } from './lib/browser.mjs';
 import { sample, actionMark } from './lib/game.mjs';
 import { expect, table, section, log, ExpectationFailed } from './lib/report.mjs';
@@ -23,13 +23,24 @@ const discover = () =>
 const load = async (entry) => ({ ...entry, module: await import(pathToFileURL(entry.file).href) });
 
 async function serverIsUp() {
-    try {
-        const response = await fetch(pageUrl(''), { signal: AbortSignal.timeout(5000) });
-        return response.ok;
-    } catch (error) {
-        log(`  (${config.host}:${config.port} did not answer: ${error})`);
-        return false;
+    // One dev server, several names for it: a vite bound to 0.0.0.0 answers on
+    // 127.0.0.1 and not on ::1, and `localhost` picks the wrong one first on
+    // Windows. Try each, keep the one that answers.
+    const failures = [];
+    for (const host of hostCandidates()) {
+        try {
+            const response = await fetch(pageUrl('', host), { signal: AbortSignal.timeout(5000) });
+            if (response.ok) {
+                useHost(host);
+                return true;
+            }
+            failures.push(`${host}: HTTP ${response.status}`);
+        } catch (error) {
+            failures.push(`${host}: ${error}`);
+        }
     }
+    for (const failure of failures) log(`  (${failure.split(':')[0]}:${config.port} did not answer: ${failure.split(': ').slice(1).join(': ')})`);
+    return false;
 }
 
 const recordings = [];
