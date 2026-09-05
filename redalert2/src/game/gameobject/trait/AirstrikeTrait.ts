@@ -25,6 +25,12 @@ const TARGET_MARK_TIMER_TICKS = 100000;
 const TARGET_MARK_TINT_STAGE = 1;
 // How close a plane has to be to its target before it starts its bombing run.
 const DROP_RANGE_TILES = 2;
+// Leptons of speed a plane sheds per tick while braking: `WingedLocomotor`
+// steps `currentHorizSpeed` down by 2 a tick (`WingedLocomotor.ts:283`).
+const AIR_BRAKING_LEPTONS_PER_TICK = 2;
+// The cancelling `MoveTask` finishes the path step it is already on before it
+// stops, so the plane carries forward one tile on top of its braking distance.
+const STOP_MANOEUVRE_PATH_TILES = 1;
 
 interface StrikePlane {
     obj: any;
@@ -37,6 +43,12 @@ interface StrikePlane {
     retreating: boolean;
     /** The flight this trait gave the plane, so it can retask its own plane. */
     flight?: TaskGroup;
+    /**
+     * The lane the plane was last given, kept for the teardown: a retreat
+     * decides between the two lanes known when the flight was issued instead of
+     * deriving a heading from where the plane happens to be.
+     */
+    lane?: { fromTile: any; toTile: any; targetTile: any };
 }
 
 /**
@@ -56,8 +68,6 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     private target?: any;
     private planeRules?: any;
     private weaponRules?: any;
-    /** The map edge this team flew in from; a broken channel sends it back. */
-    private entryPoint?: Vector2;
     private planes: StrikePlane[] = [];
 
     isOnMission(): boolean {
@@ -144,7 +154,6 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             ? game.rules.getWeapon(planeRules.primary)
             : undefined;
         this.onMission = true;
-        this.entryPoint = entryPoint;
         this.planes = [];
         for (let i = 0; i < planeCount; i++) {
             this.launchPlane(designator, targetTile, entryPoint, game);
@@ -229,6 +238,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             burstsLeft: 0,
             dropCooldownTicks: 0,
             retreating: false,
+            lane: { fromTile, toTile, targetTile },
         };
         this.flyTo(strikePlane, [toTile], game);
         this.planes.push(strikePlane);
@@ -299,6 +309,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             }
             plane.burstsLeft = 0;
             plane.retreating = false;
+            plane.lane = { fromTile: plane.obj.tile, toTile: flightPath.toTile, targetTile };
             // The cancelled move carries the plane on down its OLD heading
             // before the new group starts, so a single straight leg to the
             // exit tile would miss the target: fly to the target first, then
@@ -328,9 +339,10 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         for (const plane of this.planes) {
             // @0x41DB40 walks the plane chain and, per plane, assigns mission 4
             // (Retreat) - `(*vtable + 0x1e8)(4,0)` - and SetTarget(NULL). Only
-            // flagging the plane would leave it on its launch lane, flying on
-            // over the abandoned target: the wiki's "the MiGs simply turn back"
-            // is a new flight, not a cancelled attack.
+            // flagging the plane would leave an inbound one on its launch lane,
+            // flying on over the abandoned target: the wiki's "the MiGs simply
+            // turn back" is a new flight, not a cancelled attack. Which planes
+            // get one is retreatPlane's call.
             if (!plane.retreating && !plane.obj.isDestroyed && plane.obj.isSpawned) {
                 this.retreatPlane(plane, game);
             }
@@ -342,21 +354,60 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     }
 
     /**
-     * Turn one plane around: `computeFlightPath` walks FROM its second argument
-     * THROUGH its first out to the hard bounds, so passing the team's entry
-     * point as the "target" gives the lane home. A plane sitting exactly on the
-     * entry point has no heading to derive and keeps the flight it has.
+     * The teardown's per-plane decision, between the two lanes the plane's own
+     * flight was drawn from - never a fresh heading off its current tile, which
+     * would fly a plane that had already bombed straight back over the wreck:
+     *
+     *  - short of the target: turn back, out past the lane's entry tile;
+     *  - past it: keep the outbound lane it already has, and only stop firing.
+     *    It is leaving by the shortest route already.
+     *
+     * "Past" carries a margin, because the retreat leg is queued behind the
+     * cancelling launch `MoveTask` and only starts once that has finished its
+     * stop manoeuvre: a plane nearer the target than the distance it carries
+     * forward in that window would cross the target before turning.
      */
     private retreatPlane(plane: StrikePlane, game: any): void {
-        if (!this.entryPoint) {
+        const lane = plane.lane;
+        if (!lane) {
             return;
         }
-        const planeCoords = new Vector2(plane.obj.tile.rx, plane.obj.tile.ry);
-        const flightPath = this.computeFlightPath(this.entryPoint, planeCoords, game);
-        if (!flightPath) {
+        const from = new Vector2(lane.fromTile.rx, lane.fromTile.ry);
+        const heading = new Vector2(lane.toTile.rx, lane.toTile.ry).sub(from);
+        const laneLength = heading.length();
+        if (!laneLength) {
             return;
         }
-        this.flyTo(plane, [flightPath.toTile], game);
+        // Distance along the lane, measured from its entry tile.
+        const along = (x: number, y: number) => new Vector2(x, y).sub(from).dot(heading) / laneLength;
+        const alongPlane = along(plane.obj.tile.rx, plane.obj.tile.ry);
+        const alongTarget = along(lane.targetTile.rx, lane.targetTile.ry);
+        if (alongPlane >= alongTarget - this.getStopManoeuvreTiles(plane)) {
+            return;
+        }
+        // computeFlightPath walks FROM its second argument THROUGH its first out
+        // to the hard bounds: the lane's own tiles, swapped, give the lane home.
+        const reversed = this.computeFlightPath(from, new Vector2(lane.toTile.rx, lane.toTile.ry), game);
+        if (!reversed) {
+            return;
+        }
+        this.flyTo(plane, [reversed.toTile], game);
+    }
+
+    /**
+     * How far, in tiles, a plane carries forward once its flight is cancelled:
+     * the braking distance from its own `Speed` (`[BPLN] Speed=16`, which
+     * `ObjectRules.iniSpeedToLeptonsPerTick` turns into 40.96 leptons a tick)
+     * at the locomotor's fixed deceleration, plus the path step the cancelling
+     * move is committed to - ~2.6 tiles for a MiG, well inside the 4 tiles the
+     * live scenario breaks the channel at. This is a margin against the engine's
+     * stop manoeuvre, not a retail number - retail's `Mission::Retreat`
+     * (@0x41DB40) turns the plane where it stands.
+     */
+    private getStopManoeuvreTiles(plane: StrikePlane): number {
+        const speed = plane.obj.rules.speed ?? 0;
+        const brakingLeptons = (speed * speed) / (2 * AIR_BRAKING_LEPTONS_PER_TICK);
+        return brakingLeptons / Coords.LEPTONS_PER_TILE + STOP_MANOEUVRE_PATH_TILES;
     }
 
     /**

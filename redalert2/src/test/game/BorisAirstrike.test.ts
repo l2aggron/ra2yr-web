@@ -842,3 +842,78 @@ describe('Boris airstrike - the bombing run is the plane firing (AC-15, SPEC-AIR
         expect(game.fired.length).toBe(0);
     });
 });
+
+describe('Boris airstrike - which planes turn back (AC-13, SPEC-AIR-30)', () => {
+    // The launch lane on this fake map: in at (15,0), over the target at
+    // (15,15), out at (15,30). A retreat decides between two lanes that were
+    // both known at launch - it never re-derives a heading from where the plane
+    // happens to be, which is what used to fly a plane back over its own wreck.
+    const LAUNCH_EXIT_Y = MAP_SIZE.height;
+
+    function launchAndBreak(planeY: number) {
+        const ctx = launch(false, { startLocation: START_NW });
+        const { game, trait, boris, building } = ctx;
+        if (planeY !== undefined) {
+            flyPlanesTo(trait, game, ENTRY_TILE.x, planeY);
+        }
+        const planes = trait.getPlanes().slice();
+        const launchFlights = planes.map((plane: any) => plane.flight);
+        // The commonest abort of all: the strike's own bomb kills the building.
+        building.isDestroyed = true;
+        trait[NotifyTick.onTick](boris, game);
+        return { ...ctx, planes, launchFlights };
+    }
+
+    test('AC-13 a plane past the target keeps its outbound lane and is not re-tasked', () => {
+        // Bombed at (15,14) and flown on to (15,17): it is already leaving by
+        // the shortest route, and turning it round would fly it back over the
+        // wreck it just made.
+        const { planes, launchFlights } = launchAndBreak(17);
+        planes.forEach((plane: any, index: number) => {
+            expect(plane.retreating).toBe(true);
+            expect(plane.flight).toBe(launchFlights[index]);
+            expect(laneTiles(plane.flight)).toEqual([[ENTRY_TILE.x, LAUNCH_EXIT_Y]]);
+            expect(plane.obj.unitOrderTrait.cancelled.length).toBe(0);
+            expect(plane.obj.unitOrderTrait.tasks.length).toBe(1);
+        });
+    });
+
+    test('AC-13 a plane inside the stop-manoeuvre margin counts as past', () => {
+        // One tile short of the target. [BPLN] Speed=16 is 40.96 leptons/tick
+        // (ObjectRules.iniSpeedToLeptonsPerTick, 256*16/100); braking at the
+        // WingedLocomotor's 2 leptons/tick covers ~1.6 tiles, plus the one path
+        // tile the cancelling MoveTask is committed to - ~2.6 tiles of
+        // carry-forward, so this plane would cross the target after the break.
+        const { planes, launchFlights } = launchAndBreak(TARGET_TILE.y - 1);
+        planes.forEach((plane: any, index: number) => {
+            expect(plane.flight).toBe(launchFlights[index]);
+            expect(plane.retreating).toBe(true);
+        });
+    });
+
+    // 4 tiles is the bound the live scenario breaks the channel at
+    // (BREAK_MIN_TILES in e2e/scenarios/boris-airstrike.mjs), so the margin has
+    // to stay well inside it.
+    test('AC-13 a plane four tiles short of the target still turns back', () => {
+        const { planes, launchFlights, building } = launchAndBreak(TARGET_TILE.y - 4);
+        planes.forEach((plane: any, index: number) => {
+            expect(plane.flight).not.toBe(launchFlights[index]);
+            expectHeadingAwayFromTarget(laneTiles(plane.flight), plane.obj.tile, building.centerTile);
+        });
+    });
+
+    test('AC-13 a plane still on its entry tile gets a reversed lane, not none', () => {
+        // launchPlane spawns every plane exactly on the entry point, so this is
+        // the state of the whole team for the opening ticks of every run. The
+        // reversed lane comes from the stored launch lane, so there is no
+        // degenerate "no heading" case left.
+        const { planes, launchFlights } = launchAndBreak(undefined as any);
+        planes.forEach((plane: any, index: number) => {
+            expect(plane.obj.tile.ry).toBe(ENTRY_TILE.y);
+            expect(plane.flight).not.toBe(launchFlights[index]);
+            const lane = laneTiles(plane.flight);
+            expect(lane.length).toBe(1);
+            expect(lane[0][1]).toBeLessThan(0);
+        });
+    });
+});
