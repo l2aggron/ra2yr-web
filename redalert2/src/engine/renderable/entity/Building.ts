@@ -18,6 +18,7 @@ import * as BuildingAnimArtProps from "@/engine/renderable/entity/building/Build
 import { BunkerAnimPhase, BUNKER_CLOSE_INDICES, bunkerPhaseTransition, bunkerSpecialVisibility } from "@/engine/renderable/entity/building/bunkerAnimState";
 import { animDepthOffset, buildupAnimRate, refineryOreGaugeSlot } from "@/engine/renderable/entity/building/BuildingAnimArtProps";
 import { zShapeFixTileOffset } from "@/engine/renderable/entity/building/zShapeFix";
+import { applyArtDepth } from "@/engine/renderable/entity/building/artDepth";
 import * as typeGuard from "@/util/typeGuard";
 import * as HighlightAnimRunner from "@/engine/renderable/entity/HighlightAnimRunner";
 import * as TechnoRules from "@/game/rules/TechnoRules";
@@ -536,10 +537,7 @@ export class Building {
                             this.turretBuilders?.forEach((e) => e.setPalette(this.palette)),
                             this.placeholderObj?.setPalette(this.palette),
                             (this.lastOwnerColor = o))),
-                !this.gameObject.isDestroyed &&
-                    j.has(this.currentAnimType) &&
-                    ((l = j.get(this.currentAnimType)),
-                        this.hasObjectWithStoppedAnimation(this.currentAnimType) && this.setAnimation(l, i)),
+                this.updateFinishedAnimTransition(i),
                 this.gameObject.isDestroyed ||
                     this.gameObject.buildStatus !==
                         m.BuildStatus.BuildDown ||
@@ -614,17 +612,7 @@ export class Building {
                                 ? (this.repairStopRequested = true)
                                 : this.endCurrentAnimation(),
                                 (this.repairStartRequested = false))));
-            let e = this.gameObject.superWeaponTrait?.getSuperWeapon(this.gameObject);
-            !e ||
-                !this.hasAnimation(A.AnimationType.SUPER_CHARGE_START) ||
-                this.gameObject.isDestroyed ||
-                ((g =
-                    e.getTimerSeconds() <=
-                        60 * this.objectRules.chargedAnimTime) !==
-                    this.lastSuperWeaponAlmostCharged &&
-                    ((this.lastSuperWeaponAlmostCharged = g)
-                        ? this.setAnimation(A.AnimationType.SUPER_CHARGE_START, i)
-                        : this.endCurrentAnimation())),
+            this.updateSuperWeaponChargeAnim(i),
                 this.repairStopRequested &&
                     this.currentAnimType ===
                         A.AnimationType.SPECIAL_REPAIR_LOOP &&
@@ -777,6 +765,24 @@ export class Building {
     getNormalizedAnimType(e) {
         let t = 0, i = e;
         return l.has(e) && ([i, t] = l.get(e)), [i, t];
+    }
+    /**
+     * The finished-animation hand-over: a slot whose `Animation` has reached
+     * STOPPED moves the building on to that anim type's successor in the
+     * transition table `j` (BUILDUP -> IDLE, SUPER_CHARGE_LOOP ->
+     * SUPER_CHARGE_END -> IDLE, ...). An anim that loops forever
+     * (`LoopCount=-1`) never reaches STOPPED, so its phase is persistent.
+     *
+     * Split out of `update` so the table can be driven with real `Animation`s
+     * in a test instead of only through a full render frame.
+     */
+    updateFinishedAnimTransition(deltaTime) {
+        if (this.gameObject.isDestroyed || !j.has(this.currentAnimType)) {
+            return;
+        }
+        if (this.hasObjectWithStoppedAnimation(this.currentAnimType)) {
+            this.setAnimation(j.get(this.currentAnimType), deltaTime);
+        }
     }
     hasObjectWithStoppedAnimation(t) {
         var [i, r] = this.getNormalizedAnimType(t), list = this.animObjects.get(i);
@@ -1158,12 +1164,19 @@ export class Building {
                     (o = e.build());
             }
         }
+        // TurretAnimZAdjust is an art key like a slot's ZAdjust, so it goes
+        // through the same rule as applyAnimDepth: colour geometry only, never
+        // a shadow (the shadow blit at 0x422CA0 ignores the anim's ZAdjust and
+        // takes -2 - ZCoordToScreenY(GetHeight())). No shadow mesh is passed
+        // because the turret has none to pass: the SHP branch is a bare
+        // ShpBuilder, which draws no shadow half at all, and the voxel branch
+        // clears castShadow. Whoever gives the turret a shadow passes that mesh
+        // as the fourth argument here.
         return (o && s.add(o),
             r.add(s),
-            M.MathUtils.translateTowardsCamera(r, this.camera, -(this.objectRules.turretAnimZAdjust +
+            applyArtDepth(r, this.camera, -(this.objectRules.turretAnimZAdjust +
                 this.objectRules.turretAnimY /
                     Math.cos(this.camera.rotation.y)) * g.Coords.ISO_WORLD_SCALE),
-            r.updateMatrix(),
             { turret: r, turretRot: s });
     }
     createRangeCircle(e) {
@@ -1202,9 +1215,8 @@ export class Building {
         if (!depth) {
             return;
         }
-        const object3D = renderable.get3DObject();
-        M.MathUtils.translateTowardsCamera(object3D, this.camera, depth);
-        object3D.updateMatrix();
+        // Colour half only - see applyArtDepth for the retail shadow rule.
+        applyArtDepth(renderable.get3DObject(), this.camera, depth, renderable.getShadowMesh?.());
     }
     /**
      * Tank bunker occupancy → which of the four SPECIAL slots are shown. The
@@ -1316,12 +1328,77 @@ export class Building {
             this.setAnimationVisibility(A.AnimationType.LOW_POWER, specialPowerLost);
         }
     }
+    /**
+     * Retail's ChargedAnimTime arm: the dish rises in the last
+     * `60 * ChargedAnimTime` seconds of the super weapon's timer, and lowers
+     * again once the shot has reset it.
+     *
+     * A building holding NO super weapon does not sit on the shut dish: ModEnc,
+     * ChargedAnimTime -- "this timer does not actually check whether the super
+     * weapon exists ... if there is no super weapon from the start, the building
+     * will directly enter the SuperAnimThree phase immediately after finishing
+     * buildup". That state is reached by a captured superweapon building and by
+     * every one of them in a superweapons-off lobby (SuperWeaponTrait
+     * .addSuperWeaponToPlayerIfNeeded grants nothing there), so reading it the
+     * other way freezes a Psychic Dominator's dish shut for the whole match.
+     *
+     * `lastSuperWeaponAlmostCharged` carries both edges: entering the weaponless
+     * loop records `true`, so a weapon appearing later (a recapture, a gift)
+     * reads as leaving the charge window and ends the loop -- the dish lowers
+     * and shuts, which is where a charging building belongs.
+     */
+    updateSuperWeaponChargeAnim(deltaTime) {
+        if (this.gameObject.isDestroyed ||
+            !this.hasAnimation(A.AnimationType.SUPER_CHARGE_START)) {
+            return;
+        }
+        const superWeapon = this.gameObject.superWeaponTrait?.getSuperWeapon(this.gameObject);
+        if (!superWeapon) {
+            // From IDLE only: the building must finish its Buildup first, and
+            // the loop is entered once rather than restarted every frame.
+            //
+            // ceiling: entered once, so the phase is only persistent while the
+            // SuperAnimThree slot loops forever. Every stock superweapon
+            // building's does -- artmd.ini LoopCount=-1 in [GACSPH_G],
+            // [GAWETH_G] ([GAWEAT] Image=GAWETH), [NAIRON_G], [NAMISL_G],
+            // [YAGNTC_G] and [YAPPET_G], read from retail's artmd.ini
+            // 2026-09-05 -- so `Animation` never reaches STOPPED and the
+            // finished-anim table (SUPER_CHARGE_LOOP -> SUPER_CHARGE_END ->
+            // IDLE, `j` above, driven by updateFinishedAnimTransition) never
+            // fires. A mod whose SuperAnimThree carries a finite LoopCount
+            // would open the dish once, play SuperAnimFour and shut for good,
+            // because this latch blocks the re-entry. Upgrade path if that ever
+            // matters: re-enter from IDLE whenever the building is weaponless
+            // (drop the latch on this arm) -- harmless under stock art, since
+            // IDLE is never reached again. Pinned by BuildingSuperAnim.test.ts,
+            // "the weaponless dish never leaves the loop".
+            if (this.currentAnimType === A.AnimationType.IDLE &&
+                true !== this.lastSuperWeaponAlmostCharged &&
+                this.hasAnimation(A.AnimationType.SUPER_CHARGE_LOOP)) {
+                this.lastSuperWeaponAlmostCharged = true;
+                this.setAnimation(A.AnimationType.SUPER_CHARGE_LOOP, deltaTime);
+            }
+            return;
+        }
+        const almostCharged = superWeapon.getTimerSeconds() <=
+            60 * this.objectRules.chargedAnimTime;
+        if (almostCharged !== this.lastSuperWeaponAlmostCharged) {
+            this.lastSuperWeaponAlmostCharged = almostCharged;
+            if (almostCharged) {
+                this.setAnimation(A.AnimationType.SUPER_CHARGE_START, deltaTime);
+            }
+            else {
+                this.endCurrentAnimation();
+            }
+        }
+    }
     setPowered(r) {
-        if (((this.powered = r),
-            this.currentAnimType === A.AnimationType.IDLE &&
-                this.setActiveAnimationVisible(),
-            this.objectRules.superWeapon &&
-                this.hasAnimation(A.AnimationType.SUPER))) {
+        this.powered = r;
+        if (this.currentAnimType === A.AnimationType.IDLE) {
+            this.setActiveAnimationVisible();
+        }
+        if (this.objectRules.superWeapon &&
+            this.hasAnimation(A.AnimationType.SUPER)) {
             var [t, i] = this.getNormalizedAnimType(A.AnimationType.SUPER_CHARGE_LOOP), s = this.animObjects.get(t);
             if (void 0 === s)
                 throw new Error(`Missing anim object for normalized anim type "${A.AnimationType[t]}"`);
@@ -1329,18 +1406,23 @@ export class Building {
             let e = this.animations.get(i);
             r ? e.unpause() : e.pause();
         }
-        else
-            this.animObjects
-                .get(A.AnimationType.ACTIVE)
-                .forEach((e, t) => {
-                let i = this.animations.get(e);
-                i &&
-                    (!r &&
-                        this.animArtProps.getByType(A.AnimationType.ACTIVE)[t]
-                            .pauseWhenUnpowered
-                        ? i.pause()
-                        : i.unpause());
-            });
+        // The ActiveAnim family runs on its own power rule and is NOT part of
+        // the SUPER family the branch above pauses: retail's Powered arm
+        // (BuildingClass::UpdateAnimationSlots) stops every slot whose art
+        // leaves `<Prop>Powered` at its default of yes, and [YAPPET] and the
+        // five other superweapon buildings all do. Letting the SUPER branch
+        // stand in for it left their lights blinking through a brownout.
+        this.animObjects
+            .get(A.AnimationType.ACTIVE)
+            .forEach((e, t) => {
+            let i = this.animations.get(e);
+            i &&
+                (!r &&
+                    this.animArtProps.getByType(A.AnimationType.ACTIVE)[t]
+                        .pauseWhenUnpowered
+                    ? i.pause()
+                    : i.unpause());
+        });
     }
     hasAnimation(e) {
         return (e === A.AnimationType.IDLE ||

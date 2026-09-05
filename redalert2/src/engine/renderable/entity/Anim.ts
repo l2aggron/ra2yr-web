@@ -67,6 +67,9 @@ export class Anim {
     private animationRunner?: SimpleRunner;
     private shpFile?: any;
     private soundHandle?: SoundHandle;
+    // Set when the SHP lookup failed: there is no Animation to reach STOPPED,
+    // so `isAnimFinished()` has to say so itself (see createMainObject).
+    private imageMissing: boolean = false;
     constructor(name: string, objectArt: ObjectArt, extraOffset: {
         x: number;
         y: number;
@@ -218,7 +221,14 @@ export class Anim {
         }
         catch (error) {
             if (error instanceof ImageFinder.MissingImageError) {
-                console.warn(error.message);
+                // Nothing to draw and nothing to tick, so the anim counts as
+                // finished from here: without this a TransientAnim's
+                // `isAnimFinished()` compared undefined to STOPPED forever and
+                // the invisible object stayed in the container for the rest of
+                // the match. The name goes in the warning because the error
+                // only carries the art name, and one anim's is another's.
+                this.imageMissing = true;
+                console.warn(`Anim "${this.name}": ${error.message}`);
                 return undefined;
             }
             throw error;
@@ -246,7 +256,7 @@ export class Anim {
         this.palette = clonedPalette;
     }
     isAnimFinished(): boolean {
-        return this.animation?.getState() === AnimationState.STOPPED;
+        return this.imageMissing || this.animation?.getState() === AnimationState.STOPPED;
     }
     isAnimNotStarted(): boolean {
         return this.animation?.getState() === AnimationState.NOT_STARTED;
