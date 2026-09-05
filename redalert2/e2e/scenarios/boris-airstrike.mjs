@@ -139,6 +139,12 @@ const APPROACH_POLL_MS = 100;
  */
 const REVERSE_TICKS = 240;
 /**
+ * The excursion is measured off tile coordinates, so it is quantised to whole
+ * tiles and rounds UP against a continuous bound. One tile is that granularity
+ * and nothing else -- see the assertion in phase 5.
+ */
+const EXCURSION_QUANTISATION_TILES = 1;
+/**
  * How far apart the team's spawn cells may be. A spread team is the retail
  * behaviour (see `spreadOf`); what the scenario needs from it is that every
  * plane is still on the owner's edge, still on the target's side of the map
@@ -229,7 +235,18 @@ const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, f
 const readStrikeMargin = (page) => page.evaluate(() => {
     const trait = window.__e2eCast.boris?.airstrikeTrait;
     const plane = trait?.getPlanes()[0];
-    return plane ? trait.getStopManoeuvreTiles(plane) : null;
+    if (!plane) throw new Error('readStrikeMargin: the team is not in the air');
+    // Reached by name on a private method: a rename would otherwise degrade the
+    // excursion check to `undefined <= bound` and it would quietly stop
+    // checking. Throwing here fails the phase instead of skipping it.
+    if (typeof trait.getStopManoeuvreTiles !== 'function') {
+        throw new Error('readStrikeMargin: AirstrikeTrait has no getStopManoeuvreTiles -- renamed?');
+    }
+    const margin = trait.getStopManoeuvreTiles(plane);
+    if (!Number.isFinite(margin)) {
+        throw new Error(`readStrikeMargin: margin is not a finite number of tiles (${margin})`);
+    }
+    return margin;
 });
 
 const strikeProbe = ([targetKey, missileType]) => {
@@ -1088,7 +1105,7 @@ export async function run({ page, expect, table, section, log }) {
         `every plane is still at least ${BREAK_MIN_TILES} tiles out when the channel breaks -- clear of the `
         + `drop range (2) AND of the ${margin5}-tile margin that makes a plane count as past the target`,
         { tilesOut: outAtBreak, planeTiles: before5.planeTiles, targetCentre: targetA.centre, margin: margin5 });
-    expect(margin5 !== null && BREAK_MIN_TILES > margin5,
+    expect(BREAK_MIN_TILES > margin5,
         'the break floor is outside the margin the trait actually uses',
         { breakMinTiles: BREAK_MIN_TILES, margin: margin5 });
     expect(before5.marked === true && before5.retreating.every((flag) => flag === false),
@@ -1167,12 +1184,28 @@ export async function run({ page, expect, table, section, log }) {
     expect(last5.dissolve !== null && last5.dissolve >= turns.reduce((latest, turn) => Math.max(latest, turn.lastSeenTick), 0),
         'the recharge clock is stamped once the last plane is gone (SPEC-AIR-10)',
         { dissolve: last5.dissolve, lastPlaneSeen: turns.map((turn) => turn.lastSeenTick) });
-    // The one quantity the margin claims to bound, asserted and not just logged:
-    // revert the trait to a smaller bound and this goes red instead of passing
-    // with the number sitting in the log.
-    expect(margin5 !== null && turns.every((turn) => turn.excursion !== null && turn.excursion <= margin5),
-        `every plane's inward excursion after the teardown is inside the trait's own margin (${margin5})`,
-        { margin: margin5, turns: turns.map((turn) => ({ id: turn.id, excursion: turn.excursion })) });
+    /**
+     * The one quantity the margin claims to bound, asserted and not just
+     * logged: revert the trait to a smaller bound and this goes red instead of
+     * passing with the number sitting in the log.
+     *
+     * The comparison carries EXCURSION_QUANTISATION_TILES on the MEASUREMENT
+     * side. The excursion is a difference of tile coordinates, so a true 4.6
+     * tiles is read as 5 -- a rounded-up measurement against a continuous
+     * bound, and at 5 vs 5.179 the check had 0.18 tiles of headroom and would
+     * have gone red on the next map for no defect. This allowance is the
+     * measurement's own granularity, NOT slack in the bound: the value this
+     * assertion exists to catch was wrong by about a factor of two, which one
+     * tile does not hide. It must not be widened to make a future red go away
+     * -- a red here means the excursion outgrew the margin, which is the
+     * finding, and the answer is the trait's derivation (turn radius plus the
+     * break lag, clamped to half the approach), not a bigger allowance.
+     */
+    const excursionBound = margin5 + EXCURSION_QUANTISATION_TILES;
+    expect(turns.every((turn) => turn.excursion !== null && turn.excursion <= excursionBound),
+        `every plane's inward excursion after the teardown is inside the trait's own margin `
+        + `(${margin5} + ${EXCURSION_QUANTISATION_TILES} tile of measurement quantisation = ${excursionBound})`,
+        { margin: margin5, bound: excursionBound, turns: turns.map((turn) => ({ id: turn.id, excursion: turn.excursion })) });
     log(`  inward excursion from the teardown tick (tiles along the lane; the trait's margin is ${margin5}): `
         + `${JSON.stringify(turns.map((turn) => ({ id: turn.id, excursion: turn.excursion, reverseTicks: turn.reversedAt - broke5.tick })))}`);
     reportTimings('broken channel', log, log5, strike5, ELITE_RECHARGE);
