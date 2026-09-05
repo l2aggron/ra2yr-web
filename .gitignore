@@ -49,3 +49,4 @@ certs/
 
 # --- gamemd decompile: retail-derived binaries and the Ghidra project stay local ---
 kflow/sources/gamemd-decompile/cache/
+.obsidian/
