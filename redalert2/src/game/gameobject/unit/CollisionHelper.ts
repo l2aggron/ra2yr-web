@@ -53,16 +53,28 @@ export class CollisionHelper {
         }
         const sourceHeight = source.tileElevation + sourceTile.z;
         const targetHeight = target.tileElevation + target.tile.z;
-        if (bridge?.isHighBridge()) {
-            const bridgeHeight = bridge.tile.z + bridge.tileElevation;
-            if ((bridgeHeight < targetHeight && sourceHeight <= bridgeHeight) ||
-                (targetHeight < bridgeHeight && bridgeHeight - 1 <= sourceHeight)) {
+        // Retail BulletClass::Update 0x4666E0 tests the cell the bullet left as
+        // well as the one it entered (`oldCell->Flags & 0x100 || newCell->Flags
+        // & 0x100`) and stops the crossing in either direction. A deck is any
+        // bridge standing above its cell: BridgeHeight = 416 leptons =
+        // BridgeLevels(4) * LevelHeight(104), our overlay's tileElevation of 4.
+        const deckBridge = bridge?.tileElevation
+            ? bridge
+            : this.deckBridgeOn(target.tile);
+        if (deckBridge) {
+            const bridgeHeight = deckBridge.tile.z + deckBridge.tileElevation;
+            // Retail compares strictly on both sides; our elevations are
+            // quantised to levels, so a step that lands exactly on the deck
+            // plane is common where a lepton z never is, and counts as a
+            // crossing rather than sailing on through.
+            if ((targetHeight > bridgeHeight && sourceHeight <= bridgeHeight) ||
+                (targetHeight < bridgeHeight && sourceHeight >= bridgeHeight)) {
                 return targetHeight < bridgeHeight
-                    ? { type: CollisionType.UnderBridge, target: bridge }
-                    : { type: CollisionType.OnBridge, target: bridge };
+                    ? { type: CollisionType.UnderBridge, target: deckBridge }
+                    : { type: CollisionType.OnBridge, target: deckBridge };
             }
         }
-        else if (bridge?.isLowBridge() && options.shore) {
+        if (bridge?.isLowBridge() && options.shore) {
             return { type: CollisionType.UnderBridge, target: bridge };
         }
         if (options.cliffs) {
@@ -72,6 +84,11 @@ export class CollisionHelper {
             }
         }
         return { type: CollisionType.None };
+    }
+    /** The bridge standing above `tile`, if that tile carries a deck at all. */
+    private deckBridgeOn(tile: any): any {
+        const bridge = this.tileOccupation.getBridgeOnTile(tile);
+        return bridge?.tileElevation ? bridge : undefined;
     }
     computeDetonationZone(tile: any, height: number, collisionType: CollisionType): ZoneType {
         const bridge = this.tileOccupation.getBridgeOnTile(tile);

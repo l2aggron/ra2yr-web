@@ -398,6 +398,7 @@ export class Projectile extends GameObject {
                     const wallPos = collisionTarget.position.worldPosition;
                     this.position.moveByLeptons3(wallPos.clone().sub(this.position.worldPosition));
                 }
+                this.snapToBridgeDeck(collisionType, collisionTarget);
                 this.collisionType = collisionType;
                 this.detonate(game, collisionType);
             }
@@ -469,6 +470,7 @@ export class Projectile extends GameObject {
                             : collisionTarget.position.worldPosition;
                         this.position.moveByLeptons3(wallPos.clone().sub(this.position.worldPosition));
                     }
+                    this.snapToBridgeDeck(collisionType, collisionTarget);
                 }
                 else if (this.overshootTiles) {
                     const overshootVec = Coords.vecWorldToGround(oldVelocity).setLength(this.overshootTiles * Coords.LEPTONS_PER_TILE);
@@ -613,6 +615,21 @@ export class Projectile extends GameObject {
             maxSpeed = Math.ceil((tileDistance * Coords.LEPTONS_PER_TILE) / 21);
         }
         return maxSpeed;
+    }
+    /**
+     * Retail BulletClass::Update 0x4666E0 clamps a bullet that crossed a bridge
+     * deck to `BridgeHeight + Cell::GetGroundHeight` and detonates it there, not
+     * wherever the step happened to land. Warhead.detonate reads that altitude
+     * to decide whether the blast hits the deck or the ground under it.
+     */
+    private snapToBridgeDeck(collisionType: CollisionType, bridge: any): void {
+        if (!bridge ||
+            (collisionType !== CollisionType.OnBridge &&
+                collisionType !== CollisionType.UnderBridge)) {
+            return;
+        }
+        const deckHeight = Coords.tileHeightToWorld(bridge.tile.z + bridge.tileElevation);
+        this.position.moveByLeptons3(new Vector3(0, deckHeight - this.position.worldPosition.y, 0));
     }
     private checkObstacles(oldPosition: any, game: any): {
         type: CollisionType;
