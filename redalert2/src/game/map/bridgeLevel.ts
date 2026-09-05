@@ -54,8 +54,12 @@ export function isBelowDeck(elevation: number, deckElevation: number): boolean {
  * Put an object on the deck of `tile`, or on its ground when `bridge` is
  * undefined. The three fields move together -- the OnBridge mark, the
  * elevation the deck adds, and the zone read off the layer the object ends up
- * on -- and Game.ts:396-401 (map load) is the reference for the triple; this is
- * the same placement, in one callable place.
+ * on -- and Game.ts:396-401 (map load) is the reference for the triple.
+ *
+ * It ASSIGNS the elevation rather than adding to it, where Game.ts:401 does
+ * `+=` onto whatever the object already carries. For a freshly created unit the
+ * two agree; for an object being moved between layers they do not, so a caller
+ * converting an existing hand-rolled placement has to check which it wants.
  *
  * MUST be called BEFORE the object is given its tile: assigning
  * `position.tile` recomputes the world position from the elevation already

@@ -105,11 +105,6 @@ export class AnimToInfantryTrait {
             const owner = entry.owner ?? game.getCivilianPlayer();
             entry.product = game.createUnitForPlayer(game.rules.getObject(typeName, ObjectType.Infantry), owner);
         }
-        if (game.map.terrain.findObstacles({ tile: entry.tile, onBridge: entry.onBridge || undefined }, entry.product).length) {
-            // Retail's `--this->Animation; return`: the animation replays its
-            // last frame and tries again, so the unit arrives late, not never.
-            return false;
-        }
         // Retail AnimClass::Update 0x423AC0 (AnimClass_Update_0x423AC0.c:541-554)
         // re-reads the cell after Unlimbo and, when the cell carries a bridge
         // and its floor is STRICTLY below the animation's Z, marks the new man
@@ -119,7 +114,18 @@ export class AnimToInfantryTrait {
         // victim, stands in for that comparison. `deckBridgeOnTile` keeps the
         // strictness: a low bridge lies at tileElevation 0, is not above the
         // floor, and so produces no mark.
-        placeOnBridgeLevel(game.map, entry.product, entry.tile, entry.onBridge ? deckBridgeOnTile(game.map.tileOccupation, entry.tile) : undefined);
+        //
+        // Derived ONCE, because the obstacle test below and the placement have
+        // to be talking about the same layer: the deck can be destroyed during
+        // the animation's ~60 ticks, and asking twice would let the man be
+        // cleared against the deck and then put down on the ground.
+        const deck = entry.onBridge ? deckBridgeOnTile(game.map.tileOccupation, entry.tile) : undefined;
+        if (game.map.terrain.findObstacles({ tile: entry.tile, onBridge: deck }, entry.product).length) {
+            // Retail's `--this->Animation; return`: the animation replays its
+            // last frame and tries again, so the unit arrives late, not never.
+            return false;
+        }
+        placeOnBridgeLevel(game.map, entry.product, entry.tile, deck);
         game.spawnObject(entry.product, entry.tile);
         return true;
     }
