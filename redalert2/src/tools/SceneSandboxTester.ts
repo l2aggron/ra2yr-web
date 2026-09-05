@@ -1444,8 +1444,7 @@ export class SceneSandboxTester {
             if (!bridge) {
                 continue;
             }
-            const screenPoint = runtime.tileHelper.getTileCenterScreenPoint?.(tile, bridge.tileElevation ?? 0) ??
-                this.getTileCenterScreenPoint(tile, bridge.tileElevation ?? 0);
+            const screenPoint = runtime.tileHelper.getTileCenterScreenPoint(tile, bridge.tileElevation ?? 0);
             const distance = Math.hypot(pointer.x - screenPoint.x, pointer.y - screenPoint.y);
             if (distance < closestDistance) {
                 closestDistance = distance;
@@ -1456,18 +1455,6 @@ export class SceneSandboxTester {
             return undefined;
         }
         return { tile: closestTile, distance: closestDistance };
-    }
-
-    private static getTileCenterScreenPoint(tile: any, tileElevation: number): { x: number; y: number } {
-        const runtime = this.runtime!;
-        const viewport = runtime.worldScene.viewport;
-        const origin = IsoCoords.worldToScreen(0, 0);
-        const pan = runtime.worldScene.cameraPan.getPan();
-        const screenPos = IsoCoords.tile3dToScreen(tile.rx + 0.5, tile.ry + 0.5, tile.z + tileElevation);
-        return {
-            x: screenPos.x - origin.x - pan.x + viewport.x + viewport.width / 2,
-            y: screenPos.y - origin.y - pan.y + viewport.y + viewport.height / 2,
-        };
     }
 
     private static updateDemolitionPointer(pointer: { x: number; y: number } | undefined): void {

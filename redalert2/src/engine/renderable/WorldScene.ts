@@ -50,6 +50,22 @@ export function computeShadowMapSize(quality: ShadowQuality, options: {
 // cast into it. The light extrudes a caster horizontally by ~1.05x its height;
 // 1600 leptons covers the tallest building plus its shadow skirt.
 const SHADOW_CASTER_MARGIN = 1600;
+/**
+ * The pan the camera applies for a requested pan, snapped to whole DEVICE
+ * pixels (pan x zoom = logical px, x pixelRatio = device px). Fractional camera
+ * positions -- touch centroids, zoomed pan deltas, clamped limits -- otherwise
+ * cause tile seams in the shroud while scrolling.
+ */
+function snapPanToDevicePixels(pan: {
+    x: number;
+    y: number;
+}, zoom: number): {
+    x: number;
+    y: number;
+} {
+    const snap = zoom * Renderer.activePixelRatio;
+    return { x: Math.round(pan.x * snap) / snap, y: Math.round(pan.y * snap) / snap };
+}
 const ORIGIN = new THREE.Vector3(0, 0, 0);
 const UP = new THREE.Vector3(0, 1, 0);
 const scratchVecA = new THREE.Vector3();
@@ -202,13 +218,7 @@ export class WorldScene extends RenderableContainer {
         camera.translateZ(CAMERA_FAR * Coords.ISO_WORLD_SCALE);
         // Pan is expressed in zoom-1 screen pixels (matching the pan limits from
         // MapPanningHelper), so the translation must not depend on camera.zoom.
-        // Snap the applied pan to whole DEVICE pixels (pan * zoom = logical px,
-        // x pixelRatio = device px): fractional camera positions (touch
-        // centroids, zoomed pan deltas, clamped limits) otherwise cause tile
-        // seams in the shroud while scrolling.
-        const snap = zoom * Renderer.activePixelRatio;
-        const panX = Math.round(pan.x * snap) / snap;
-        const panY = Math.round(pan.y * snap) / snap;
+        const { x: panX, y: panY } = snapPanToDevicePixels(pan, zoom);
         translation.set(elements[0], elements[1], elements[2]);
         translation.multiplyScalar((panX * (camera.right - camera.left)) / this.viewport.width);
         camera.position.add(translation);
@@ -218,6 +228,18 @@ export class WorldScene extends RenderableContainer {
         camera.zoom = zoom;
         camera.updateProjectionMatrix();
         camera.updateMatrixWorld(false);
+    }
+    /**
+     * The pan the world is drawn with right now. Screen-to-world mapping done
+     * outside the camera -- MapTileIntersectHelper, WorldViewportHelper -- has
+     * to use this rather than cameraPan.getPan(), or it maps against a pan the
+     * camera never applied and the cursor lands off the tile under it.
+     */
+    getSnappedPan(): {
+        x: number;
+        y: number;
+    } {
+        return snapPanToDevicePixels(this.cameraPan.getPan(), this.cameraZoom.getZoom());
     }
     create3DObject(): void {
         super.create3DObject();

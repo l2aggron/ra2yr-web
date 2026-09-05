@@ -115,9 +115,8 @@ describe('MapTileIntersectHelper', () => {
             },
         } as any, {
             viewport: { x: 0, y: 0, width: 800, height: 600 },
-            cameraPan: {
-                getPan: () => ({ x: 0, y: 0 }),
-            },
+            cameraZoom: { getZoom: () => 1 },
+            getSnappedPan: () => ({ x: 0, y: 0 }),
         } as any);
         const points = [
             { x: 400, y: 300 },
@@ -140,7 +139,8 @@ describe('WorldViewportHelper', () => {
         const pan = { x: 0, y: 0 };
         const isoHelper = new WorldViewportHelper({
             viewport,
-            cameraPan: { getPan: () => pan },
+            cameraZoom: { getZoom: () => 1 },
+            getSnappedPan: () => pan,
         } as any);
         const camera = new THREE.OrthographicCamera(-400, 400, 300, -300, 0.1, 1000);
         camera.position.set(0, 0, 100);
@@ -148,7 +148,8 @@ describe('WorldViewportHelper', () => {
         camera.updateProjectionMatrix();
         const cameraHelper = new WorldViewportHelper({
             viewport,
-            cameraPan: { getPan: () => pan },
+            cameraZoom: { getZoom: () => 1 },
+            getSnappedPan: () => pan,
             camera,
         } as any);
         const worldPosition = { x: 512, y: Coords.tileHeightToWorld(1), z: 256 };
@@ -178,11 +179,13 @@ describe('WorldSound', () => {
             },
         } as any, {
             viewport,
-            cameraPan: { getPan: () => pan },
+            cameraZoom: { getZoom: () => 1 },
+            getSnappedPan: () => pan,
         } as any);
         const worldViewportHelper = new WorldViewportHelper({
             viewport,
-            cameraPan: { getPan: () => pan },
+            cameraZoom: { getZoom: () => 1 },
+            getSnappedPan: () => pan,
         } as any);
         const frameDispatcher = new EventDispatcher<string, number>();
         const createFixture = () => {

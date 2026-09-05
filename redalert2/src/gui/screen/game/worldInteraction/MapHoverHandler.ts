@@ -9,6 +9,14 @@ export class MapHoverHandler {
     // span the deck sprite's vertical extent — otherwise the railing/upper edge over open
     // water can't be clicked.
     private static readonly BRIDGE_PICK_RADIUS = 6;
+    // In DRAWN screen pixels: it is compared against the pointer, and since the
+    // pointer inverse carries the zoom term both operands are the pixels the
+    // camera draws with (before that the tile centre came back in zoom-1 pixels
+    // and the comparison mixed units at any zoom != 1). So the radius covers
+    // ~2.4 tiles at zoom 1 and ~1.2 at zoom 2 -- it shrinks in TILES as you zoom
+    // in, which is intended: it is a "how far from the deck may the cursor be on
+    // screen" tolerance, not a world distance. Pinned by
+    // src/test/gui/MapHoverBridgePick.test.ts.
     private static readonly MAX_BRIDGE_PICK_DISTANCE = 72;
     private readonly _onHoverChange = new EventDispatcher<any, any>();
     private isActive = false;

@@ -14,12 +14,13 @@ interface Viewport {
     width: number;
     height: number;
 }
-interface CameraPan {
-    getPan(): Point;
+interface CameraZoom {
+    getZoom(): number;
 }
 interface Scene {
     viewport: Viewport;
-    cameraPan: CameraPan;
+    cameraZoom: CameraZoom;
+    getSnappedPan(): Point;
     camera?: THREE.Camera;
 }
 export class WorldViewportHelper {
@@ -89,8 +90,9 @@ export class WorldViewportHelper {
         }
         const screenPos = IsoCoords.vecWorldToScreen(worldPosition);
         const origin = IsoCoords.worldToScreen(0, 0);
-        const pan = this.scene.cameraPan.getPan();
-        return new THREE.Vector2(screenPos.x - origin.x - pan.x + viewport.x + viewport.width / 2, screenPos.y - origin.y - pan.y + viewport.y + viewport.height / 2);
+        const pan = this.scene.getSnappedPan();
+        const zoom = this.scene.cameraZoom.getZoom();
+        return new THREE.Vector2((screenPos.x - origin.x - pan.x) * zoom + viewport.x + viewport.width / 2, (screenPos.y - origin.y - pan.y) * zoom + viewport.y + viewport.height / 2);
     }
     private getScreenPositionOptimized(worldPosition: Point3D, target: THREE.Vector2): THREE.Vector2 {
         const viewport = this.scene.viewport;
@@ -105,8 +107,9 @@ export class WorldViewportHelper {
         }
         const screenPos = IsoCoords.vecWorldToScreen(worldPosition);
         const origin = IsoCoords.worldToScreen(0, 0);
-        const pan = this.scene.cameraPan.getPan();
-        target.set(screenPos.x - origin.x - pan.x + viewport.x + viewport.width / 2, screenPos.y - origin.y - pan.y + viewport.y + viewport.height / 2);
+        const pan = this.scene.getSnappedPan();
+        const zoom = this.scene.cameraZoom.getZoom();
+        target.set((screenPos.x - origin.x - pan.x) * zoom + viewport.x + viewport.width / 2, (screenPos.y - origin.y - pan.y) * zoom + viewport.y + viewport.height / 2);
         return target;
     }
 }

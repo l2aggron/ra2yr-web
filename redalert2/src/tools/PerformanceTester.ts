@@ -380,9 +380,8 @@ export class PerformanceTester {
             },
         } as any, {
             viewport,
-            cameraPan: {
-                getPan: () => pan,
-            },
+            cameraZoom: { getZoom: () => 1 },
+            getSnappedPan: () => pan,
         } as any);
         const points = this.createScreenPointSamples(viewport, 40);
         const pans = this.createPanSamples(24);
@@ -403,9 +402,8 @@ export class PerformanceTester {
     private static createWorldViewportFixture(viewport: { x: number; y: number; width: number; height: number; }, pan: { x: number; y: number; }) {
         const isoHelper = new WorldViewportHelper({
             viewport,
-            cameraPan: {
-                getPan: () => pan,
-            },
+            cameraZoom: { getZoom: () => 1 },
+            getSnappedPan: () => pan,
         } as any);
         const camera = new THREE.OrthographicCamera(-400, 400, 300, -300, 0.1, 1000);
         camera.position.set(0, 0, 100);
@@ -413,9 +411,8 @@ export class PerformanceTester {
         camera.updateProjectionMatrix();
         const cameraHelper = new WorldViewportHelper({
             viewport,
-            cameraPan: {
-                getPan: () => pan,
-            },
+            cameraZoom: { getZoom: () => 1 },
+            getSnappedPan: () => pan,
             camera,
         } as any);
         const worldPositions = Array.from({ length: 72 }, (_, index) => ({

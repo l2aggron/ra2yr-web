@@ -13,12 +13,13 @@ interface Viewport {
     width: number;
     height: number;
 }
-interface CameraPan {
-    getPan(): Point;
+interface CameraZoom {
+    getZoom(): number;
 }
 interface Scene {
     viewport: Viewport;
-    cameraPan: CameraPan;
+    cameraZoom: CameraZoom;
+    getSnappedPan(): Point;
 }
 interface MapTile {
     rx: number;
@@ -86,11 +87,12 @@ export class MapTileIntersectHelper {
     getTileCenterScreenPoint(tile: MapTile, tileElevation: number = 0): Point {
         const viewport = this.scene.viewport;
         const origin = IsoCoords.worldToScreen(0, 0);
-        const pan = this.scene.cameraPan.getPan();
+        const pan = this.scene.getSnappedPan();
+        const zoom = this.scene.cameraZoom.getZoom();
         const screenPos = IsoCoords.tile3dToScreen(tile.rx + 0.5, tile.ry + 0.5, tile.z + tileElevation);
         return {
-            x: screenPos.x - origin.x - pan.x + viewport.x + viewport.width / 2,
-            y: screenPos.y - origin.y - pan.y + viewport.y + viewport.height / 2
+            x: (screenPos.x - origin.x - pan.x) * zoom + viewport.x + viewport.width / 2,
+            y: (screenPos.y - origin.y - pan.y) * zoom + viewport.y + viewport.height / 2
         };
     }
     intersectTilesByScreenPos(screenPoint: Point, tileElevation: number = 0): MapTile[] {
@@ -100,10 +102,22 @@ export class MapTileIntersectHelper {
     }
     private intersectTilesByScreenPosLegacy(screenPoint: Point, tileElevation: number = 0): MapTile[] {
         const origin = IsoCoords.worldToScreen(0, 0);
-        const pan = this.scene.cameraPan.getPan();
+        const pan = this.scene.getSnappedPan();
+        const zoom = this.scene.cameraZoom.getZoom();
+        // The camera scales about the centre of the world viewport, so the
+        // pointer's offset from that centre is what the zoom divides; the pan is
+        // in zoom-1 screen pixels and is added after. At zoom 1 this is the
+        // plain offset the mapping used before zoom existed.
+        //
+        // The viewport ORIGIN is subtracted too, mirroring the forward map in
+        // getTileCenterScreenPoint (which adds viewport.x + width / 2) and the
+        // camera path in RaycastHelper (which subtracts viewport.x from the same
+        // pointer objects). It is 0 today -- Application.getViewportRect pins the
+        // world viewport to 0,0 -- but an asymmetric round trip is a bug waiting
+        // for the first viewport that is offset.
         const worldScreenPos = {
-            x: screenPoint.x + origin.x + pan.x - this.scene.viewport.width / 2,
-            y: screenPoint.y + origin.y + pan.y - this.scene.viewport.height / 2
+            x: (screenPoint.x - this.scene.viewport.x - this.scene.viewport.width / 2) / zoom + origin.x + pan.x,
+            y: (screenPoint.y - this.scene.viewport.y - this.scene.viewport.height / 2) / zoom + origin.y + pan.y
         };
         const projectedWorldScreenY = worldScreenPos.y + IsoCoords.tileHeightToScreen(tileElevation);
         const worldPos = IsoCoords.screenToWorld(worldScreenPos.x, projectedWorldScreenY);
@@ -140,7 +154,9 @@ export class MapTileIntersectHelper {
         if (intersectedTiles.length === 0) {
             return this.intersectTilesByScreenPosLegacy({
                 x: screenPoint.x,
-                y: screenPoint.y - IsoCoords.tileHeightToScreen(1)
+                // One elevation level, expressed in screen pixels: the recursion
+                // re-enters through the screen-space mapping above.
+                y: screenPoint.y - IsoCoords.tileHeightToScreen(1) * zoom
             }, tileElevation);
         }
         return intersectedTiles;
@@ -150,13 +166,16 @@ export class MapTileIntersectHelper {
         const testPoint = this.intersectPoint ?? (this.intersectPoint = new THREE.Vector3());
         const intersectedTiles = this.intersectedTilesScratch;
         const origin = IsoCoords.worldToScreen(0, 0);
-        const pan = this.scene.cameraPan.getPan();
-        const fallbackOffsetY = IsoCoords.tileHeightToScreen(1);
+        const pan = this.scene.getSnappedPan();
+        const zoom = this.scene.cameraZoom.getZoom();
+        const fallbackOffsetY = IsoCoords.tileHeightToScreen(1) * zoom;
         let currentY = screenPoint.y;
         for (let attempt = 0; attempt < 4; attempt += 1) {
             intersectedTiles.length = 0;
-            const worldScreenX = screenPoint.x + origin.x + pan.x - this.scene.viewport.width / 2;
-            const worldScreenY = currentY + origin.y + pan.y - this.scene.viewport.height / 2;
+            // Same mapping as the legacy path: un-zoom about the viewport centre,
+            // then add the pan the camera actually applied.
+            const worldScreenX = (screenPoint.x - this.scene.viewport.x - this.scene.viewport.width / 2) / zoom + origin.x + pan.x;
+            const worldScreenY = (currentY - this.scene.viewport.y - this.scene.viewport.height / 2) / zoom + origin.y + pan.y;
             const projectedWorldScreenY = worldScreenY + IsoCoords.tileHeightToScreen(tileElevation);
             const worldPos = IsoCoords.screenToWorld(worldScreenX, projectedWorldScreenY);
             const tileX = Math.floor(worldPos.x / Coords.LEPTONS_PER_TILE);
