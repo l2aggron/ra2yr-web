@@ -15,6 +15,7 @@ import { MindControllableTrait } from '@/game/gameobject/trait/MindControllableT
 import { MindControllerTrait } from '@/game/gameobject/trait/MindControllerTrait';
 import { NotifyUnspawn } from '@/game/gameobject/trait/interface/NotifyUnspawn';
 import { PsychicDominatorEffect } from '@/game/superweapon/PsychicDominatorEffect';
+import { AnimFrameClock } from '@/game/art/animDuration';
 
 // Task yr-psychic-dominator-timeline: retail PsychicDominatorClass (0x53B080)
 // fires when DominatorFirstAnim reaches DominatorFireAtPercentage of its frames,
@@ -224,6 +225,26 @@ describe('AC-2 fire timing follows DominatorFirstAnim', () => {
     });
 });
 
+describe('AC-2 the effect always terminates', () => {
+    test('AC-2 DominatorFireAtPercentage=150 fires when the 50-frame first anim runs out (50th tick)', () => {
+        const w = world({ general: { dominatorFireAtPercentage: 150 } });
+        expect(w.ticksUntilFire()).toBe(50);
+    });
+    test('AC-2 Rate=0 falls back to the default rate: still fires and finishes', () => {
+        const w = world({ art: { PDFXCLD: { End: 49, Rate: 0 }, PDFXLOC: { End: 49, Rate: 0 } } });
+        const ticks = w.run(500);
+        expect(w.detonations()).toHaveLength(1);
+        expect(ticks).toBe(10 + 49);
+    });
+});
+
+describe('AnimFrameClock frame count', () => {
+    test('Start=10 with no End still counts the assumed 60 frames', () => {
+        const clock = new AnimFrameClock({ art: { getNumber: (key: string, fallback: number) => (key === 'Start' ? 10 : fallback) } });
+        expect(clock.frameCount).toBe(60);
+    });
+});
+
 describe('AC-3 two radii: CellSpread blast vs DominatorCaptureRange capture', () => {
     test('AC-3 a building at 6 cells is damaged; a vehicle at 6 is not captured; one at 1 is', () => {
         const w = world();
@@ -251,6 +272,27 @@ describe('AC-3 two radii: CellSpread blast vs DominatorCaptureRange capture', ()
         expect(ten.mindControllableTrait.isPermanent()).toBe(true);
         expect(eleven.owner).toBe(w.allies);
         expect(eleven.mindControllableTrait.isPermanent()).toBe(false);
+    });
+});
+
+describe("AC-3 the capture footprint is retail's rounded CellSpread shape, not a square", () => {
+    test('AC-3 range 2: the (+2,+2) corner is outside, (+2,+1) is inside', () => {
+        const w = world({ general: { dominatorCaptureRange: 2 } });
+        const corner = unit('CORNER', w.tileAt(2, 2), w.allies);
+        const edge = unit('EDGE', w.tileAt(2, 1), w.allies);
+        w.objects.push(corner, edge);
+        w.run();
+        expect(edge.owner).toBe(w.yuri);
+        expect(corner.owner).toBe(w.allies);
+        expect(corner.mindControllableTrait.isPermanent()).toBe(false);
+    });
+    test('AC-3 range 1 still captures all eight neighbours', () => {
+        const w = world();
+        const ring: any[] = [];
+        for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) if (dx || dy) ring.push(unit(`R${dx}${dy}`, w.tileAt(dx, dy), w.allies));
+        w.objects.push(...ring);
+        w.run();
+        for (const u of ring) expect(u.owner).toBe(w.yuri);
     });
 });
 

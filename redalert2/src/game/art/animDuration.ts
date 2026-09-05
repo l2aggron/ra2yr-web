@@ -26,7 +26,7 @@ export const getAnimDurationTicks = (anim: AnimArt): number => {
  * AnimClass current frame / frame count, which effects such as the Psychic
  * Dominator poll to pace themselves. The frame count is an approximation
  * (D-pd3): the simulation loads no SHP, so it is `End - Start + 1` from the art
- * when the art says so and ASSUMED_ANIM_FRAMES otherwise.
+ * when the art says so, and ASSUMED_ANIM_FRAMES from `Start` otherwise.
  */
 export class AnimFrameClock {
     readonly frameCount: number;
@@ -35,10 +35,16 @@ export class AnimFrameClock {
 
     constructor(anim: AnimArt) {
         const start = anim.art.getNumber("Start", 0);
-        const end = anim.art.getNumber("End", ASSUMED_ANIM_FRAMES - 1);
+        const end = anim.art.getNumber("End", start + ASSUMED_ANIM_FRAMES - 1);
         this.frameCount = Math.max(1, end - start + 1);
-        const rate = anim.art.getNumber("Rate", 60 * GameSpeed.BASE_TICKS_PER_SECOND) / 60;
-        this.ticksPerFrame = GameSpeed.BASE_TICKS_PER_SECOND / rate;
+        const defaultRate = 60 * GameSpeed.BASE_TICKS_PER_SECOND;
+        let rate = anim.art.getNumber("Rate", defaultRate);
+        if (rate <= 0) {
+            // A non-positive Rate would never advance the frame; retail's own default steps one frame per tick.
+            console.warn(`AnimFrameClock: art Rate=${rate} is not positive, using the default ${defaultRate}.`);
+            rate = defaultRate;
+        }
+        this.ticksPerFrame = GameSpeed.BASE_TICKS_PER_SECOND / (rate / 60);
     }
 
     /** Advance one simulation tick. */

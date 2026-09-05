@@ -147,7 +147,7 @@ describe('psychic dominator detonation is not a lightning strike', () => {
         const effect = new PsychicDominatorEffect(undefined, { name: 'yuri' } as any, tile);
         effect.onStart(game);
         // The art stub has no Rate/End: 60 frames at one frame per tick, so
-        // the blast lands at frame 12 (20%) and the run ends ~48 ticks later.
+        // the blast lands at frame 12 (20%) and the run ends 59 ticks later (tick 71).
         for (let i = 0; i < 80 && !effect.onTick(game); i++);
         return events;
     }

@@ -56,7 +56,10 @@ export class PsychicDominatorEffect extends SuperWeaponEffect {
                 this.phase = DominatorStatus.Ready;
                 return false;
             case DominatorStatus.Ready:
-                if (game.rules.general.dominatorFireAtPercentage * 0.01 <= this.clock.progress()) {
+                // A percentage above 100 can never be reached: fire at the latest
+                // when the first anim has run out, so the effect always ends.
+                if (game.rules.general.dominatorFireAtPercentage * 0.01 <= this.clock.progress() ||
+                    this.clock.framesLeft() === 0) {
                     this.phase = DominatorStatus.Fired;
                     this.fire(game);
                 }
@@ -122,9 +125,17 @@ export class PsychicDominatorEffect extends SuperWeaponEffect {
     private captureUnits(game: Game): any[] {
         const range = Math.min(Math.max(0, Math.ceil(game.rules.general.dominatorCaptureRange)), MAX_CAPTURE_RANGE);
         const captured: any[] = [];
+        // Retail sweeps CellSpreadCount[range] cells - the rounded footprint
+        // (9, 21, 37 for 1, 2, 3), not the (2r+1)^2 square RadialTileFinder
+        // yields. Warhead.detonate has no reusable tile filter (it compares per
+        // object distance), so keep a cell when its centre is within range+0.5:
+        // matches the table for 1..3 (the r=2 corners sit at 2.83 > 2.5).
         const tileFinder = new RadialTileFinder(game.map.tiles, game.map.mapBounds, this.tile, { width: 1, height: 1 }, 0, range, () => true);
         let tile;
         while ((tile = tileFinder.getNextTile())) {
+            if (Math.hypot(tile.rx - this.tile.rx, tile.ry - this.tile.ry) > range + 0.5) {
+                continue;
+            }
             for (const object of game.map.getGroundObjectsOnTile(tile)) {
                 if (object.tile !== tile || object.isDestroyed || !this.isCapturable(object)) {
                     continue;
