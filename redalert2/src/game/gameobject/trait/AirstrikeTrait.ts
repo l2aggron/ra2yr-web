@@ -26,6 +26,9 @@ const TARGET_MARK_TIMER_TICKS = 100000;
 const TARGET_MARK_TINT_STAGE = 1;
 // How close a plane has to be to its target before it starts its bombing run.
 const DROP_RANGE_TILES = 2;
+// The cell-search radius retail hands `MapClass::NearByLocation` @0x56DC20 for
+// each plane of a team (`out/HouseClass_SendAirstrikePlanes_0x65E850.c:55-56`).
+const NEARBY_LOCATION_RADIUS_TILES = 4;
 
 interface StrikePlane {
     obj: any;
@@ -151,7 +154,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         this.onMission = true;
         this.planes = [];
         for (let i = 0; i < planeCount; i++) {
-            this.launchPlane(designator, targetTile, entryPoint, game);
+            this.launchPlane(designator, targetTile, this.spreadEntryPoint(entryPoint, targetTile, i, game), game);
         }
         if (!this.planes.length) {
             // Retail leaves IsOnMission set here and the strike wedges forever;
@@ -209,6 +212,37 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
                 plane.ammo--;
             }
         }
+    }
+
+    /**
+     * The team shares one edge point, but each plane gets its own cell near it:
+     * `HouseClass::SendAirstrikePlanes` @0x65E850 calls `MapClass::NearByLocation`
+     * @0x56DC20 once PER PLANE, inside the spawn loop
+     * (`out/HouseClass_SendAirstrikePlanes_0x65E850.c:55-56`, loop `:39-99`),
+     * with a 4-cell radius, and its spiral hands each plane a neighbouring free
+     * cell - so a retail team comes in spread out, not stacked in one line.
+     *
+     * The fan is laid out deterministically instead of searching for free
+     * cells, because these planes unlimbo in the air and nothing occupies the
+     * cells: 0, +1, -1, +2, ... across the lane, capped at that radius and
+     * clamped to the map. Plane 0 keeps the edge point itself, as retail's
+     * first call does when the cell is free.
+     */
+    private spreadEntryPoint(entryPoint: Vector2, targetTile: any, index: number, game: any): Vector2 {
+        if (index === 0) {
+            return entryPoint;
+        }
+        const step = Math.min(Math.ceil(index / 2), NEARBY_LOCATION_RADIUS_TILES);
+        const offset = index % 2 ? step : -step;
+        // Across the lane the plane will fly, i.e. along the edge it enters from.
+        const lane = new Vector2(targetTile.rx, targetTile.ry).sub(entryPoint);
+        const mapSize = game.map.tiles.getMapSize();
+        const spread = Math.abs(lane.x) > Math.abs(lane.y)
+            ? new Vector2(entryPoint.x, entryPoint.y + offset)
+            : new Vector2(entryPoint.x + offset, entryPoint.y);
+        spread.x = Math.max(0, Math.min(mapSize.width - 1, spread.x));
+        spread.y = Math.max(0, Math.min(mapSize.height - 1, spread.y));
+        return spread;
     }
 
     private launchPlane(designator: any, targetTile: any, entryPoint: Vector2, game: any): void {

@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import '@/game/gameobject/trait/HarvesterTrait';
 import { readFileSync } from 'fs';
 import { AirstrikeTrait } from '@/game/gameobject/trait/AirstrikeTrait';
+import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { NotifyUnspawn } from '@/game/gameobject/trait/interface/NotifyUnspawn';
@@ -872,7 +873,10 @@ describe('Boris airstrike - which planes turn back (AC-13, SPEC-AIR-30)', () => 
         planes.forEach((plane: any, index: number) => {
             expect(plane.retreating).toBe(true);
             expect(plane.flight).toBe(launchFlights[index]);
-            expect(laneTiles(plane.flight)).toEqual([[ENTRY_TILE.x, LAUNCH_EXIT_Y]]);
+            // Still the outbound exit its own lane was drawn to, past the
+            // target - each plane of the spread has its own (SPEC-AIR-32).
+            expect(laneTiles(plane.flight)).toEqual([[plane.lane.toTile.rx, plane.lane.toTile.ry]]);
+            expect(plane.lane.toTile.ry).toBe(LAUNCH_EXIT_Y);
             expect(plane.obj.unitOrderTrait.cancelled.length).toBe(0);
             expect(plane.obj.unitOrderTrait.tasks.length).toBe(1);
         });
@@ -964,5 +968,92 @@ describe('Boris airstrike - which planes turn back (AC-13, SPEC-AIR-30)', () => 
             expect(lane.length).toBe(1);
             expect(lane[0][1]).toBeLessThan(0);
         });
+    });
+});
+
+describe('Boris airstrike - the team spreads across its entry edge (SPEC-AIR-32)', () => {
+    // HouseClass::SendAirstrikePlanes @0x65E850 calls MapClass::NearByLocation
+    // @0x56DC20 once PER PLANE inside the spawn loop
+    // (out/HouseClass_SendAirstrikePlanes_0x65E850.c:55-56, loop :39-99) with a
+    // 4-cell search radius: the edge point is the team's, the cell is each
+    // plane's, so the team comes in spread instead of stacked.
+    const NEARBY_RADIUS_TILES = 4;
+
+    const entryTiles = (trait: any) => trait.getPlanes().map((plane: any) => plane.lane.fromTile);
+
+    test('SPEC-AIR-32 a rookie pair spawns on two different cells', () => {
+        const { trait } = launch(false, { startLocation: START_NW });
+        const tiles = entryTiles(trait);
+        expect(tiles.length).toBe(2);
+        expect(new Set(tiles.map((tile: any) => tile.rx + ':' + tile.ry)).size).toBe(2);
+    });
+
+    test('SPEC-AIR-32 an elite four spawns on four different cells of the same edge', () => {
+        const { trait } = launch(true, { startLocation: START_NW });
+        const tiles = entryTiles(trait);
+        expect(tiles.length).toBe(4);
+        expect(new Set(tiles.map((tile: any) => tile.rx + ':' + tile.ry)).size).toBe(4);
+        // The edge stays the strike's (SPEC-AIR-9); only the cell along it varies.
+        expect(tiles.every((tile: any) => tile.ry === ENTRY_TILE.y)).toBe(true);
+        expect(tiles.every((tile: any) => Math.abs(tile.rx - ENTRY_TILE.x) <= NEARBY_RADIUS_TILES)).toBe(true);
+        // The first plane keeps the edge point itself, as retail's first
+        // NearByLocation call does with a free cell.
+        expect([tiles[0].rx, tiles[0].ry]).toEqual([ENTRY_TILE.x, ENTRY_TILE.y]);
+    });
+
+    test('SPEC-AIR-32 every plane of the spread still flies its own lane over the target', () => {
+        const { trait } = launch(true, { startLocation: START_NW });
+        for (const plane of trait.getPlanes()) {
+            expect(plane.lane.targetTile.rx).toBe(TARGET_TILE.x);
+            const [exitX, exitY] = laneTiles(plane.flight)[0];
+            expect(exitX < 0 || exitY < 0 || exitX >= MAP_SIZE.width || exitY >= MAP_SIZE.height).toBe(true);
+            // The lane runs from the plane's own cell THROUGH the target: past
+            // the target, not short of it.
+            expect(exitY).toBeGreaterThan(TARGET_TILE.y);
+        }
+    });
+});
+
+describe('Boris airstrike - the designator is only picked against a CanC4 building (SPEC-AIR-33)', () => {
+    // TechnoClass::SelectWeapon @0x6F3330 gates the airstrike branch on
+    // WhatAmI()==6 AND BuildingTypeClass+0x1577, which the key table pins to
+    // CanC4 (gamemd.exe.asm:164732):
+    // out/TechnoClass_SelectWeapon_0x6F3330.c:119-135.
+    const attackTrait = new AttackTrait({} as any, {} as any);
+    const game: any = { areFriendly: () => false };
+    const designator: any = { rules: { airstrikeTeamType: 'BPLN' }, owner: {} };
+    const weapon = (name: string, airstrike: boolean) => ({
+        rules: { name },
+        warhead: { rules: { airstrike } },
+        targeting: { canTarget: () => true },
+    });
+    const flare = weapon('Flare', true);
+    const akm = weapon('AKM', false);
+    // getAvailableWeapons hands the list over primary-first, so an unfiltered
+    // list falls through to the rifle.
+    const weapons = [akm, flare];
+    const building = (canC4: boolean) => ({
+        isBuilding: () => true, isInfantry: () => false, isVehicle: () => false,
+        isAircraft: () => false, isTechno: () => true,
+        rules: { canC4, armor: undefined }, owner: {},
+    });
+    const select = (target: any) =>
+        attackTrait.selectWeaponFromList(designator, target, {}, weapons, game, false, false, false);
+
+    test('SPEC-AIR-33 a CanC4=yes building gets the designator', () => {
+        expect(select(building(true))).toBe(flare);
+    });
+
+    test('SPEC-AIR-33 a CanC4=no building falls through to the rifle', () => {
+        expect(select(building(false))).toBe(akm);
+    });
+
+    test('SPEC-AIR-33 a target that is not a building never gets the designator', () => {
+        const infantry: any = {
+            isBuilding: () => false, isInfantry: () => true, isVehicle: () => false,
+            isAircraft: () => false, isTechno: () => true,
+            rules: { canC4: true, armor: undefined }, owner: {},
+        };
+        expect(select(infantry)).toBe(akm);
     });
 });

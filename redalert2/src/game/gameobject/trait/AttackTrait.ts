@@ -173,7 +173,12 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                 r.find((e: any) => e.warhead.rules.electricAssault)) {
                 r = r.filter((e: any) => e.warhead.rules.electricAssault);
             }
+            // Retail TechnoClass::SelectWeapon @0x6F3330 gates the airstrike
+            // branch on WhatAmI()==6 AND BuildingTypeClass+0x1577 - the key
+            // table pins that offset to CanC4 (gamemd.exe.asm:164732) - so a
+            // building whose type has CanC4=no is never designated.
             if (t?.isBuilding() &&
+                t.rules.canC4 &&
                 e.rules.airstrikeTeamType &&
                 !s.areFriendly(t, e) &&
                 r.find((e: any) => e.warhead.rules.airstrike)) {
