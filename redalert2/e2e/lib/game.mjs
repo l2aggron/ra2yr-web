@@ -45,11 +45,19 @@ export const despawnOwned = (page, ids) =>
 export const clickPoint = (page, name) =>
     page.evaluate((unitName) => window.__ra2debug.helpers.getOwnedUnitClickPointByName(unitName), name);
 
-/** Issue an order through the same api the UI uses (ActionsApi.orderUnits). */
-export const orderUnits = (page, unitIds, orderType, targetId) =>
-    page.evaluate(([ids, order, target]) =>
-        window.__ra2debug.actionsApi.orderUnits(ids, order, target),
-    [unitIds, orderType, targetId]);
+/**
+ * Issue an order through the same api the UI uses
+ * (`ActionsApi.orderUnits(unitIds, orderType, targetX, targetY, useBridge)`).
+ *
+ * With `targetY` omitted, `targetX` is an object id -- the object-target call
+ * every existing caller makes. Passing both makes it a TILE target
+ * (`ActionsApi.ts:170` branches on `targetY !== undefined`), which is the only
+ * way to order a Move: `orderUnits(page, ids, OrderType.Move, rx, ry)`.
+ */
+export const orderUnits = (page, unitIds, orderType, targetX, targetY, useBridge) =>
+    page.evaluate(([ids, order, x, y, bridge]) =>
+        window.__ra2debug.actionsApi.orderUnits(ids, order, x, y, bridge),
+    [unitIds, orderType, targetX, targetY, useBridge]);
 
 /**
  * Spawn `name` for the first enemy combatant on a free, passable tile near an

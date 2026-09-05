@@ -2,8 +2,11 @@
 // strike (two BPLN from the owner's map edge, the painted building tinted red,
 // Maverick3 hits, the recharge clock stamped once the last plane is gone), an
 // elite strike (four planes), a retarget in flight (the same planes re-pointed,
-// the mark moved), and the designator dying in flight (planes sent home, the
-// abort sound).
+// the mark moved), the designator dying in flight (planes sent home, the abort
+// sound), the channel broken by ordering Boris to walk away (the MiGs reverse
+// and fly back out the edge they came in from), and the bombing run itself (a
+// live AirToGroundMissile in the air and a Maverick3 WeaponFire event, not a
+// bare warhead detonated on the target tile).
 //
 // Why grouped: every phase reuses one designator, one pair of target tiles and
 // one camera; splitting them would cost four boots to observe one
@@ -20,8 +23,10 @@
 //
 // Discharges the live half of kflow/tasks/ACTIVE/yr-boris-airstrike-retail:
 // AC-8 (rookie strike), AC-9 (elite strike), AC-10 (retarget in flight),
-// AC-11 (target mark and tint), AC-12 (planes and sounds), against
-// SPEC-AIR-6/8/9/10/13/17/18/19/20/22/23 in kflow/specs/airstrike.md.
+// AC-11 (target mark and tint), AC-12 (planes and sounds), AC-14 (a broken
+// channel turns the MiGs back) and AC-16 (the run fires a real missile),
+// against SPEC-AIR-6/8/9/10/13/17/18/19/20/22/23/27/30/31 in
+// kflow/specs/airstrike.md.
 //
 // Retail reference: AirstrikeClass::SpawnAircraft @0x41D860, ReassignTarget
 // @0x41DA20, ClearTarget @0x41DB40, InvalidatePointer @0x41D540, RemoveAircraft
@@ -29,7 +34,9 @@
 //
 // Knob: `E2E_AIR_PHASES=1,2,4` runs only the named phases (the atomic grain for
 // debugging a red grouped run); every phase needs phase 1's stage, so 1 is
-// always run. Default: all four.
+// always run. Default: `1,2,3,4,5,6` -- all six. Phase 4 kills the designator,
+// so phases 5 and 6 stage a fresh elite Boris back on his tile when they find
+// him gone (`ensureBoris`), which is also what makes `E2E_AIR_PHASES=5` work.
 import {
     EventType, ObjectType, OrderType,
     spawnCast, spawnOnTile, castSelect, orderUnits,
@@ -64,10 +71,34 @@ const TARGET_TYPE = 'NAPSYA';
  * (AirstrikeRechargeTime=100 is the rookie clock the unit tests pin).
  */
 const ELITE_RECHARGE = 50;
+/**
+ * Phase 6 polls this fast: an `AirToGroundMissile` covers the last tiles to the
+ * target in a handful of ticks ([Maverick3] Speed=70), so the 200 ms (12-tick)
+ * grid the other phases sample on can step over the whole flight and see no
+ * projectile at all. The event log corroborates every shot either way.
+ */
+const FAST_POLL_MS = 60;
+const FAST_POLLS = 900;
+/** Phase 5 breaks the channel while every plane is still at least this far out
+ *  (`DROP_RANGE_TILES = 2` in the trait), so nothing has dropped yet. */
+const BREAK_MIN_TILES = 4;
+/** ... and no further out than this, so they are visibly inbound on camera. */
+const BREAK_MAX_TILES = 10;
+/**
+ * How many polls a plane gets to reverse after the break. `flyTo` cancels the
+ * inbound `MoveTask`, whose stop manoeuvre carries the plane on its old heading
+ * for ~120 ticks (2 s) before the retreat leg starts, so the bound sits well
+ * past that rather than tight around it.
+ */
+const REVERSE_POLLS = 40;
+/** [Maverick3] Projectile= -- the object the bombing run has to put in the air. */
+const MISSILE_TYPE = 'AirToGroundMissile';
+/** [BPLN] Primary= -- the weapon the WeaponFire event has to name. */
+const STRIKE_WEAPON = 'Maverick3';
 
 const seconds = (ticks) => Number((ticks / TICKS_PER_SECOND).toFixed(2));
 
-const PHASES = new Set((process.env.E2E_AIR_PHASES ?? '1,2,3,4').split(',').map((phase) => Number(phase.trim())));
+const PHASES = new Set((process.env.E2E_AIR_PHASES ?? '1,2,3,4,5,6').split(',').map((phase) => Number(phase.trim())));
 PHASES.add(1);
 
 /**
@@ -78,18 +109,34 @@ PHASES.add(1);
  * target building, because a team's four missiles land inside ten ticks and
  * a 200 ms sample sees only the sum (or a destroyed building).
  */
-const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, targetType]) => {
+const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, fireType, targetType, missileType]) => {
     const game = window.__ra2debug.game;
     if (window.__e2eAir) return true;
     // `GameEventBus.subscribe` returns the unsubscriber; cleanup runs them.
-    const air = { sounds: [], spawns: [], hits: [], unsubscribers: [] };
+    const air = { sounds: [], spawns: [], hits: [], missiles: [], fires: [], unsubscribers: [] };
     air.unsubscribers.push(game.events.subscribe(soundType, (event) => {
         air.sounds.push({ soundId: event.soundId, tick: game.currentTick });
     }));
     air.unsubscribers.push(game.events.subscribe(spawnType, (event) => {
         const object = event.gameObject;
+        // The missile is spawned by `Weapon.fire` (Weapon.ts:496), so the bus
+        // catches every one even when a poll grid steps over its flight.
+        if (object?.name === missileType) {
+            air.missiles.push({ id: object.id, rx: object.tile.rx, ry: object.tile.ry, tick: game.currentTick });
+            return;
+        }
         if (object?.name !== 'BPLN') return;
         air.spawns.push({ id: object.id, rx: object.tile.rx, ry: object.tile.ry, tick: game.currentTick });
+    }));
+    // `WeaponFireEvent` (Weapon.ts:507) is the only input
+    // `SoundHandler.handleWeaponFireSound` has for [Maverick3] Report=MigAttack,
+    // so the event is the evidence that the fire sound can play at all.
+    air.unsubscribers.push(game.events.subscribe(fireType, (event) => {
+        const shooter = event.gameObject;
+        if (shooter?.name !== 'BPLN') return;
+        air.fires.push({
+            tick: game.currentTick, weapon: event.weapon?.rules?.name ?? null, shooter: shooter.id,
+        });
     }));
     air.unsubscribers.push(game.events.subscribe(damageType, (event) => {
         if (event.target?.name !== targetType) return;
@@ -100,19 +147,21 @@ const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, t
     }));
     window.__e2eAir = air;
     return true;
-}, [EventType.TriggerSoundFx, EventType.ObjectSpawn, EventType.InflictDamage, TARGET_TYPE]);
+}, [EventType.TriggerSoundFx, EventType.ObjectSpawn, EventType.InflictDamage, EventType.WeaponFire,
+    TARGET_TYPE, MISSILE_TYPE]);
 
 /** Everything the strike, its target and the renderer say at one instant. */
-const strikeProbe = ([targetKey]) => {
+const strikeProbe = ([targetKey, missileType]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
+    const world = game.getWorld().getAllObjects();
     const cast = window.__e2eCast;
     const boris = cast.boris;
     const target = cast[targetKey];
     const manager = debug.renderableManager;
     const trait = boris?.airstrikeTrait;
     const entries = trait?.getPlanes?.() ?? [];
-    const planes = game.getWorld().getAllObjects()
+    const planes = world
         .filter((object) => object.name === 'BPLN' && object.isSpawned)
         .map((plane) => {
             const renderable = manager.getRenderableByGameObject(plane);
@@ -130,7 +179,10 @@ const strikeProbe = ([targetKey]) => {
         ? !renderable.shpExtraLight.equals(renderable.baseShpExtraLight)
             || !renderable.vxlExtraLight.equals(renderable.baseVxlExtraLight)
         : null;
-    const ring = game.getWorld().getAllObjects().some((object) => object.name === 'RING1');
+    const ring = world.some((object) => object.name === 'RING1');
+    // The projectile the bombing run puts in the air (SPEC-AIR-31); the old
+    // route -- a bare warhead detonated on the tile -- created no object at all.
+    const missiles = world.filter((object) => object.name === missileType && object.isSpawned);
     return {
         tick: game.currentTick,
         borisAlive: !!boris && !boris.isDestroyed && boris.isSpawned,
@@ -148,13 +200,15 @@ const strikeProbe = ([targetKey]) => {
         retreating: planes.map((plane) => plane.retreating),
         ammo: planes.map((plane) => plane.ammo),
         ring1: ring,
+        missiles: missiles.length,
+        missileIds: missiles.map((missile) => missile.id),
         sounds: window.__e2eAir.sounds.map((sound) => sound.soundId),
         spawns: window.__e2eAir.spawns.length,
     };
 };
 
 const COLUMNS = ['t', 'tick', 'borisAlive', 'onMission', 'dissolve', 'strikeTarget', 'hp', 'marked', 'tinted',
-    'planes', 'planeIds', 'planeTiles', 'ammo', 'retreating', 'placeholders', 'sounds'];
+    'planes', 'planeIds', 'planeTiles', 'ammo', 'retreating', 'missiles', 'placeholders', 'sounds'];
 
 /** Put a spawned object into the page-side cast so frameCast and the probe see it. */
 const addToCast = (page, key, id) => page.evaluate(([name, objectId]) => {
@@ -222,10 +276,15 @@ const alive = (page, key) => page.evaluate((name) => {
 
 const dropLog = (page) => page.evaluate(() => {
     const air = window.__e2eAir;
-    const out = { sounds: air.sounds.slice(), spawns: air.spawns.slice(), hits: air.hits.slice() };
+    const out = {
+        sounds: air.sounds.slice(), spawns: air.spawns.slice(), hits: air.hits.slice(),
+        missiles: air.missiles.slice(), fires: air.fires.slice(),
+    };
     air.sounds.length = 0;
     air.spawns.length = 0;
     air.hits.length = 0;
+    air.missiles.length = 0;
+    air.fires.length = 0;
     return out;
 });
 
@@ -317,12 +376,62 @@ const tilesOut = (planeTile, target) => {
     return Math.max(Math.abs(rx - target.rx), Math.abs(ry - target.ry));
 };
 
+/**
+ * Per-plane series of the coordinate along the flight lane, sample by sample:
+ * `{ id: [{ tick, v }] }`. The lane is the target's row or column
+ * (`AirstrikeTrait.chooseEntryPoint`), so one coordinate carries the whole
+ * question "is this plane still coming in, or going back out".
+ */
+const laneSeries = (rows, axis) => {
+    const series = new Map();
+    for (const row of rows) {
+        row.planeIds.forEach((id, index) => {
+            const [rx, ry] = row.planeTiles[index].split(',').map(Number);
+            if (!series.has(id)) series.set(id, []);
+            series.get(id).push({ tick: row.tick, v: axis === 'ry' ? ry : rx });
+        });
+    }
+    return series;
+};
+
+/**
+ * What one plane's lane coordinate did around `breakTick`: how many inbound
+ * steps it took before, the first sample after the break whose step goes the
+ * OTHER way, and where it ended up against where it was when the channel broke.
+ * `sign` is the inbound direction along the lane (+1 from a north or west edge).
+ */
+const reversal = (points, breakTick, sign) => {
+    const before = points.filter((point) => point.tick <= breakTick);
+    const after = points.filter((point) => point.tick > breakTick);
+    let inboundSteps = 0;
+    for (let i = 1; i < before.length; i++) {
+        if (Math.sign(before[i].v - before[i - 1].v) === sign) inboundSteps++;
+    }
+    let reversedAt = null;
+    let polls = null;
+    for (let i = 1; i < after.length; i++) {
+        if (Math.sign(after[i].v - after[i - 1].v) === -sign) {
+            reversedAt = after[i].tick;
+            polls = i;
+            break;
+        }
+    }
+    const breakV = before.length ? before[before.length - 1].v : null;
+    const finalV = points[points.length - 1].v;
+    return {
+        inboundSteps, reversedAt, polls, breakV, finalV,
+        // Negative = the plane ended nearer the edge it entered from.
+        towardTarget: breakV === null ? null : (finalV - breakV) * sign,
+        lastSeenTick: points[points.length - 1].tick,
+    };
+};
+
 /** Order Boris onto `targetKey` and sample until the team has appeared. */
 async function launch(page, targetKey, log) {
     const ids = await castIds(page);
     await orderUnits(page, [ids.boris], OrderType.Attack, ids[targetKey]);
     const rows = await sample(page, strikeProbe, {
-        every: POLL_MS, times: LAUNCH_POLLS, arg: [targetKey],
+        every: POLL_MS, times: LAUNCH_POLLS, arg: [targetKey, MISSILE_TYPE],
         until: (row) => row.planes > 0,
     });
     const first = rows.find((row) => row.planes > 0);
@@ -332,13 +441,13 @@ async function launch(page, targetKey, log) {
 
 /** Keep sampling until the strike is over (not on mission, no plane left). */
 const untilOver = (page, targetKey, polls = STRIKE_POLLS) => sample(page, strikeProbe, {
-    every: POLL_MS, times: polls, arg: [targetKey],
+    every: POLL_MS, times: polls, arg: [targetKey, MISSILE_TYPE],
     until: (row, rows) => rows.length > 2 && !row.onMission && row.planes === 0,
 });
 
 /** Wait until the recharge has run out: dissolve + recharge <= tick. */
 const untilReady = (page, targetKey, recharge) => sample(page, strikeProbe, {
-    every: POLL_MS, times: 60, arg: [targetKey],
+    every: POLL_MS, times: 60, arg: [targetKey, MISSILE_TYPE],
     until: (row) => row.dissolve !== null && row.dissolve + recharge <= row.tick,
 });
 
@@ -387,10 +496,19 @@ export async function run({ page, expect, table, section, log }) {
      * map. The extent is logged with the spawn tile's dx/dy against the local
      * size, so a spawn the camera cannot reach is a stated number, not a waiver.
      */
-    const stageCamera = async () => {
+    const stageCamera = async (more = []) => {
         const lanes = {};
-        const extraTiles = [];
-        for (const key of ['targetA', 'targetB']) {
+        const extraTiles = [...more];
+        // Only members that still exist: a destroyed target's cast entry keeps
+        // its old id, and `addToCast` would throw looking it up ("Object with
+        // id N doesn't exist"), while revealing and framing a dead building
+        // would put a tile nobody can see in the box.
+        const liveKeys = [];
+        for (const key of ['boris', 'targetA', 'targetB']) {
+            if (await alive(page, key)) liveKeys.push(key);
+            else log(`  ${key} no longer exists; left out of the reveal and the frame`);
+        }
+        for (const key of liveKeys.filter((name) => name !== 'boris')) {
             const centre = (await addToCast(page, key, (await castIds(page))[key])).centre;
             const lane = await laneTiles(page, centre, edge.edge);
             lanes[key] = lane;
@@ -400,8 +518,8 @@ export async function run({ page, expect, table, section, log }) {
                 + `local size x ${lane.local.x}..${lane.local.x + lane.local.width - 1}, y ${lane.local.y}..${lane.local.y + lane.local.height - 1}) `
                 + `${lane.spawnInLocal ? 'is on the pannable map' : `is in the border the camera cannot pan to; first pannable lane tile ${lane.entry.rx},${lane.entry.ry}`}`);
         }
-        const revealed = await revealCast(page, null, { extraTiles });
-        const framed = await frameCast(page, null, { padding: 0.5, extraTiles });
+        const revealed = await revealCast(page, liveKeys, { extraTiles });
+        const framed = await frameCast(page, liveKeys, { padding: 0.5, extraTiles });
         const limits = await page.evaluate(() => window.__ra2debug.worldScene.cameraPan.getPanLimits());
         log(`  framing tiles ${JSON.stringify(extraTiles)}; revealed ${JSON.stringify(revealed.shrouded)}; framed ${JSON.stringify(framed)}; pan limits ${JSON.stringify(limits)}`);
         return { lanes, extraTiles, revealed, framed };
@@ -558,14 +676,14 @@ export async function run({ page, expect, table, section, log }) {
     // out of drop range when the order changed, and the retarget lands inside
     // the ~120-tick stop window in which a further re-point once threw
     // (Task.cancel on the queued flight; closed in AirstrikeTrait.flyTo).
-    const settle3 = await sample(page, strikeProbe, { every: POLL_MS, times: 1, arg: ['targetA'] });
+    const settle3 = await sample(page, strikeProbe, { every: POLL_MS, times: 1, arg: ['targetA', MISSILE_TYPE] });
     const before3 = settle3[settle3.length - 1];
     const outAtRetarget = before3.planeTiles.map((tile) => tilesOut(tile, targetA.centre));
     const idsBefore = before3.planeIds.slice();
     const ids3 = await castIds(page);
     await orderUnits(page, [ids3.boris], OrderType.Attack, ids3.targetB);
     const retarget3 = await sample(page, strikeProbe, {
-        every: POLL_MS, times: STRIKE_POLLS, arg: ['targetB'],
+        every: POLL_MS, times: STRIKE_POLLS, arg: ['targetB', MISSILE_TYPE],
         until: (row, rows) => rows.length > 2 && !row.onMission && row.planes === 0,
     });
     const strike3 = [...launched3, ...settle3, ...retarget3];
@@ -603,7 +721,7 @@ export async function run({ page, expect, table, section, log }) {
     await ensureTarget('targetA', targetA, tilesA);
     await castSelect(page, ['boris', 'targetA']);
     const launched4 = await launch(page, 'targetA', log);
-    await sample(page, strikeProbe, { every: POLL_MS, times: 2, arg: ['targetA'] });
+    await sample(page, strikeProbe, { every: POLL_MS, times: 2, arg: ['targetA', MISSILE_TYPE] });
     const gone = await page.evaluate(() => {
         const cast = window.__e2eCast;
         const game = cast.game;
@@ -625,7 +743,7 @@ export async function run({ page, expect, table, section, log }) {
     });
     log(`  Boris killed at tick ${gone.tick}: ${JSON.stringify(gone)}`);
     const after4 = await sample(page, strikeProbe, {
-        every: POLL_MS, times: STRIKE_POLLS, arg: ['targetA'],
+        every: POLL_MS, times: STRIKE_POLLS, arg: ['targetA', MISSILE_TYPE],
         until: (row) => row.planes === 0,
     });
     const strike4 = [...launched4, ...after4];
@@ -645,6 +763,184 @@ export async function run({ page, expect, table, section, log }) {
     expectSpawnsFramed('targetA', log4.spawns, strike4);
 
     } else log('  phase 4 skipped (E2E_AIR_PHASES)');
+
+    // ------------------------------------------------------------- phase 5
+    /**
+     * Phase 4 kills the designator, so anything after it stages a fresh elite
+     * Boris on the same tile (already revealed and inside the framed box) and
+     * skips the recharge wait: a new `AirstrikeTrait` has no dissolve frame,
+     * and `untilReady` would poll its full budget waiting for one.
+     */
+    const ensureBoris = async () => {
+        if (await alive(page, 'boris')) return false;
+        log('  the designator is gone (phase 4); a fresh elite Boris takes his tile');
+        const respawned = await spawnCast(page, {
+            boris: ['BORIS', ObjectType.Infantry, borisTile.rx - anchor.rx, borisTile.ry - anchor.ry],
+        }, { merge: true });
+        const elite = await page.evaluate(() => {
+            const cast = window.__e2eCast;
+            cast.boris.veteranTrait.promote(2, cast.game);
+            return cast.boris.veteranTrait.isElite();
+        });
+        log(`  fresh designator ${JSON.stringify(respawned)}, elite ${elite}`);
+        expect(elite, 'the fresh designator is elite too (4 planes, recharge 50)', { elite, respawned });
+        return true;
+    };
+
+    if (PHASES.has(5)) {
+    section('phase 5: the channel breaks, the MiGs turn back (AC-14; SPEC-AIR-27/30)');
+    await caption(page, 'Boris airstrike -- AC-14 the channel breaks\nBoris is ordered to walk away while the MiGs are still inbound');
+    const fresh5 = await ensureBoris();
+    if (!fresh5) await untilReady(page, 'targetA', ELITE_RECHARGE);
+    // Both targets, even though this phase only strikes targetA: a target the
+    // earlier phases destroyed would otherwise drop out of the frame, and the
+    // camera would jump to a tighter box in the middle of the recording.
+    await ensureTarget('targetA', targetA, tilesA);
+    await ensureTarget('targetB', targetB, tilesB);
+    // One tile further along the edge, toward the map centre: the Move order is
+    // what drops Boris' target and breaks the laser channel. The tile is inside
+    // the box that was framed at the start, so re-staging with it in the extra
+    // tiles recomputes the SAME zoom and pan -- the camera does not move, and
+    // `clear`/`visible` are re-asserted for the tile Boris will stand on.
+    const moveTile = at(6, 5);
+    stage = await stageCamera([moveTile]);
+    expect(stage.revealed.clear, "Boris' destination tile is out of the shroud with everyone else", stage.revealed);
+    expect(stage.framed.visible, "and the frame still holds the whole cast plus that tile", stage.framed);
+    expect(inFramedBox(moveTile, stage.framed.box), 'the tile Boris walks to is inside the framed box',
+        { moveTile, box: stage.framed.box });
+    await castSelect(page, ['boris', 'targetA']);
+    const launched5 = await launch(page, 'targetA', log);
+    // Fly in until every plane is on the visible map but none is inside
+    // BREAK_MIN_TILES, so nothing has begun its run when the channel goes.
+    const approach5 = await sample(page, strikeProbe, {
+        every: POLL_MS, times: 10, arg: ['targetA', MISSILE_TYPE],
+        until: (row) => row.planes > 0
+            && row.planeTiles.every((tile) => tilesOut(tile, targetA.centre) <= BREAK_MAX_TILES),
+    });
+    const before5 = approach5[approach5.length - 1];
+    const outAtBreak = before5.planeTiles.map((tile) => tilesOut(tile, targetA.centre));
+    expect(before5.planes > 0 && outAtBreak.every((distance) => distance >= BREAK_MIN_TILES),
+        `every plane is still at least ${BREAK_MIN_TILES} tiles out (drop range is 2) when the channel breaks`,
+        { tilesOut: outAtBreak, planeTiles: before5.planeTiles, targetCentre: targetA.centre });
+    expect(before5.marked === true && before5.retreating.every((flag) => flag === false),
+        'the target is still marked and no plane is retreating yet', before5);
+    const ids5 = await castIds(page);
+    await orderUnits(page, [ids5.boris], OrderType.Move, moveTile.rx, moveTile.ry);
+    // Silence his AKM for the rest of the phase: with the building still in
+    // [Flare] Range=12 a passive re-acquire would set a target again, and
+    // `canStartMission`'s `target !== this.target` clause would re-point the
+    // very planes this phase is watching fly home.
+    const broke5 = await page.evaluate(() => {
+        const cast = window.__e2eCast;
+        cast.boris.attackTrait.setDisabled(true);
+        return {
+            tick: cast.game.currentTick,
+            borisTile: `${cast.boris.tile.rx},${cast.boris.tile.ry}`,
+            hp: cast.targetA.healthTrait.getHitPoints(),
+        };
+    });
+    log(`  Move order issued at tick ${broke5.tick} to ${moveTile.rx},${moveTile.ry}; ${JSON.stringify(broke5)}`);
+    await caption(page, 'AC-14 channel broken: Boris walked away\nthe MiGs reverse and fly back out the edge they came in from');
+    const after5 = await sample(page, strikeProbe, {
+        every: POLL_MS, times: STRIKE_POLLS, arg: ['targetA', MISSILE_TYPE],
+        until: (row, rows) => rows.length > 2 && row.planes === 0,
+    });
+    const strike5 = [...launched5, ...approach5, ...after5];
+    table('  the strike after the channel broke', strike5, COLUMNS);
+    const log5 = await dropLog(page);
+    log(`  sounds ${JSON.stringify(log5.sounds)}; hits ${JSON.stringify(log5.hits)}; fires ${JSON.stringify(log5.fires)}`);
+    const borisAfter = await page.evaluate(() => {
+        const boris = window.__e2eCast.boris;
+        return { rx: boris.tile.rx, ry: boris.tile.ry };
+    });
+    log(`  Boris ended at ${borisAfter.rx},${borisAfter.ry} (ordered to ${moveTile.rx},${moveTile.ry})`);
+    expect(inFramedBox(borisAfter, stage.framed.box), 'Boris walked to a tile inside the framed box',
+        { borisAfter, box: stage.framed.box });
+
+    const axis5 = laneIsColumn ? 'ry' : 'rx';
+    const series5 = laneSeries(strike5, axis5);
+    const turns = [...series5.entries()].map(([id, points]) => ({ id, ...reversal(points, broke5.tick, inward) }));
+    log(`  lane axis ${axis5}, inbound sign ${inward}; per plane ${JSON.stringify(turns)}`);
+    expect(turns.length > 0 && turns.every((turn) => turn.inboundSteps > 0),
+        'every plane was flying INTO the map before the break', { turns });
+    expect(turns.every((turn) => turn.reversedAt !== null && turn.polls <= REVERSE_POLLS),
+        `every plane reversed its heading within ${REVERSE_POLLS} polls of the break `
+        + `(${seconds(REVERSE_POLLS * POLL_MS / 1000 * TICKS_PER_SECOND)} s covers the ~120-tick stop manoeuvre)`,
+        { breakTick: broke5.tick, turns });
+    expect(turns.every((turn) => turn.towardTarget < 0),
+        'every plane ended nearer the edge it entered from than the tile it held at the break',
+        { edge: edge.edge, axis: axis5, turns });
+    const missiles5 = log5.hits.filter((hit) => hit.tick > broke5.tick && hit.damage >= 100);
+    expect(missiles5.length === 0, 'the abandoned target takes no missile after the break',
+        { breakTick: broke5.tick, hits: log5.hits });
+    const hpAfterBreak = [...new Set(after5.map((row) => row.hp))];
+    expect(hpAfterBreak.length === 1 && hpAfterBreak[0] === broke5.hp,
+        'and its hit points never move from the break onward',
+        { atBreak: broke5.hp, series: hpAfterBreak });
+    const unmarked5 = after5.find((row) => row.marked !== true);
+    expect(!!unmarked5, 'the mark is cleared when the channel breaks',
+        { marked: after5.map((row) => row.marked).slice(0, 12) });
+    log(`  mark cleared at tick ${unmarked5.tick}, ${unmarked5.tick - broke5.tick} ticks after the break`);
+    const last5 = strike5[strike5.length - 1];
+    expect(last5.planes === 0 && !last5.onMission, 'every plane left the map and the strike is over',
+        { planes: last5.planes, onMission: last5.onMission, tick: last5.tick });
+    expect(last5.dissolve !== null && last5.dissolve >= turns.reduce((latest, turn) => Math.max(latest, turn.lastSeenTick), 0),
+        'the recharge clock is stamped once the last plane is gone (SPEC-AIR-10)',
+        { dissolve: last5.dissolve, lastPlaneSeen: turns.map((turn) => turn.lastSeenTick) });
+    const flight5 = last5.tick - broke5.tick;
+    log(`  broken channel: break at tick ${broke5.tick}, last plane gone at tick ${last5.tick} `
+        + `(${flight5} ticks = ${seconds(flight5)} s at speed 6); reversal took `
+        + `${JSON.stringify(turns.map((turn) => turn.reversedAt - broke5.tick))} ticks per plane`);
+    await page.evaluate(() => {
+        window.__e2eCast.boris.attackTrait.setDisabled(false);
+        return true;
+    });
+
+    } else log('  phase 5 skipped (E2E_AIR_PHASES)');
+
+    // ------------------------------------------------------------- phase 6
+    if (PHASES.has(6)) {
+    section('phase 6: the run fires a real missile (AC-16; SPEC-AIR-31)');
+    await caption(page, 'Boris airstrike -- AC-16 the MiGs fire a real missile\nAirToGroundMissile in the air, Maverick3 WeaponFire, 375 hp per hit');
+    const fresh6 = await ensureBoris();
+    if (!fresh6) await untilReady(page, 'targetA', ELITE_RECHARGE);
+    await ensureTarget('targetA', targetA, tilesA);
+    await ensureTarget('targetB', targetB, tilesB);
+    await castSelect(page, ['boris', 'targetA']);
+    const launched6 = await launch(page, 'targetA', log);
+    // FAST_POLL_MS, not POLL_MS: the projectile has to be caught in the air.
+    const run6 = await sample(page, strikeProbe, {
+        every: FAST_POLL_MS, times: FAST_POLLS, arg: ['targetA', MISSILE_TYPE],
+        until: (row, rows) => rows.length > 2 && !row.onMission && row.planes === 0,
+    });
+    const strike6 = [...launched6, ...run6];
+    table('  the bombing run, sampled every 60 ms', strike6, COLUMNS);
+    const log6 = await dropLog(page);
+    log(`  missiles spawned ${JSON.stringify(log6.missiles)}; fires ${JSON.stringify(log6.fires)}; hits ${JSON.stringify(log6.hits)}`);
+    const inTheAir = strike6.filter((row) => row.missiles > 0);
+    expect(inTheAir.length > 0, `a live ${MISSILE_TYPE} was on the map on at least one sample of the run`,
+        {
+            samplesWithMissile: inTheAir.length,
+            maxAtOnce: Math.max(0, ...strike6.map((row) => row.missiles)),
+            ticks: inTheAir.map((row) => row.tick),
+            ids: inTheAir.map((row) => row.missileIds),
+            spawnedOnTheBus: log6.missiles.length,
+        });
+    const fires6 = log6.fires.filter((fire) => fire.weapon === STRIKE_WEAPON);
+    expect(fires6.length > 0, `a WeaponFire event named ${STRIKE_WEAPON} came off a BPLN (Report=MigAttack hangs off it)`,
+        { fires: log6.fires });
+    const hits6 = log6.hits.filter((hit) => hit.damage >= 100);
+    expect(hits6.length >= 2 && hits6.every((hit) => hit.damage === EXPECTED_HIT),
+        `every hit still takes ${EXPECTED_HIT} hp (750 at 50 % vs concrete)`,
+        { hits: hits6, fires: fires6.length, missiles: log6.missiles.length });
+    expect(fires6.length >= hits6.length, 'every hit is preceded by a fire event -- no damage without a shot',
+        { fires: fires6.length, hits: hits6.length });
+    const firstFire = fires6[0];
+    const firstHit = hits6[0];
+    log(`  first Maverick3 fire at tick ${firstFire.tick}, first missile spawned at tick ${log6.missiles[0]?.tick}, `
+        + `first hit at tick ${firstHit.tick} (${firstHit.tick - firstFire.tick} ticks = ${seconds(firstHit.tick - firstFire.tick)} s of flight at speed 6)`);
+
+    } else log('  phase 6 skipped (E2E_AIR_PHASES)');
 
     // ------------------------------------------------------------- cleanup
     await page.evaluate(() => {
