@@ -137,6 +137,17 @@ export class GeneralRules {
     // Genetic Mutator puts on its target cell as it fires. Despite the name it
     // is not the airstrike's.
     public ionBlast!: string;
+    // Retail [General] Dominator* keys (PsyDom::Start / PsyDom::Fire): the two
+    // animations that pace the strike, the percentage of the first one at
+    // which it fires, the warhead and damage of the blast (its own CellSpread
+    // and Verses decide the radius and who is hit), and the separate capture
+    // radius in cells.
+    public dominatorWarhead!: string;
+    public dominatorDamage!: number;
+    public dominatorCaptureRange!: number;
+    public dominatorFirstAnim!: string;
+    public dominatorSecondAnim!: string;
+    public dominatorFireAtPercentage!: number;
     public crew!: CrewRules;
     public cMisl!: MissileRules;
     public dMisl!: MissileRules;
@@ -229,6 +240,12 @@ export class GeneralRules {
         this.animToInfantry = ini.getArray('AnimToInfantry');
         this.mutateExplosion = ini.getBool('MutateExplosion');
         this.ionBlast = ini.getString('IonBlast');
+        this.dominatorWarhead = ini.getString('DominatorWarhead');
+        this.dominatorDamage = ini.getNumber('DominatorDamage', 1000);
+        this.dominatorCaptureRange = ini.getNumber('DominatorCaptureRange', 1);
+        this.dominatorFirstAnim = ini.getString('DominatorFirstAnim');
+        this.dominatorSecondAnim = ini.getString('DominatorSecondAnim');
+        this.dominatorFireAtPercentage = ini.getNumber('DominatorFireAtPercentage', 20);
         this.unitsUnsellable = ini.getBool('UnitsUnsellable');
         this.v3Rocket = new MissileRules('V3Rocket').readIni(ini);
         this.veteran = new VeteranRules().readIni(ini);

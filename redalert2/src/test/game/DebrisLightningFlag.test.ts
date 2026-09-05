@@ -36,13 +36,6 @@ PercentAtMax=.2
 Verses=0%,0%,0%,0%,0%,0%,100%,100%,6%,0%,0%
 `;
 
-// Retail rulesmd.ini [General], the keys PsychicDominatorEffect reads.
-const GENERAL_INI = `[General]
-DominatorWarhead=DominatorWH
-DominatorDamage=1000
-DominatorCaptureRange=5
-`;
-
 function makeTile(rx: number, ry: number) {
     return {
         rx, ry, z: 0, dx: rx, dy: rx + ry,
@@ -61,7 +54,6 @@ function world() {
     const tile = makeTile(5, 5);
     const events: any[] = [];
     const warheadIni = new IniFile(WARHEAD_INI);
-    const generalIni = new IniFile(GENERAL_INI);
     const tileOccupation = {
         getBridgeOnTile: () => undefined,
         getObjectsOnTile: () => [],
@@ -69,9 +61,15 @@ function world() {
     const game: any = {
         currentTick: 0,
         rules: {
-            ini: generalIni,
             general: {
                 flightLevel: 0,
+                // Retail rulesmd.ini [General], the keys PsychicDominatorEffect reads.
+                dominatorWarhead: 'DominatorWH',
+                dominatorDamage: 1000,
+                dominatorCaptureRange: 1,
+                dominatorFirstAnim: 'PDFXCLD',
+                dominatorSecondAnim: 'PDFXLOC',
+                dominatorFireAtPercentage: 20,
                 lightningStorm: {
                     deferment: 0,
                     damage: 100,
@@ -148,8 +146,9 @@ describe('psychic dominator detonation is not a lightning strike', () => {
         const { game, events, tile } = world();
         const effect = new PsychicDominatorEffect(undefined, { name: 'yuri' } as any, tile);
         effect.onStart(game);
-        // The blast is deferred ~3s; tick past it.
-        for (let i = 0; i < 60 && !effect.onTick(game); i++);
+        // The art stub has no Rate/End: 60 frames at one frame per tick, so
+        // the blast lands at frame 12 (20%) and the run ends ~48 ticks later.
+        for (let i = 0; i < 80 && !effect.onTick(game); i++);
         return events;
     }
 
