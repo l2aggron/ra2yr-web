@@ -21,12 +21,29 @@ export interface BridgeTileOccupation {
     getBridgeOnTile(tile: BridgeTile): Bridge | undefined | null;
 }
 /**
+ * The bridge STANDING ABOVE this cell, or undefined when the cell has no raised
+ * deck. A low bridge is an `isBridge()` overlay too (TileOccupation.ts:119) but
+ * it lies on the ground with tileElevation 0, so it has no second layer and
+ * none of the deck rules apply to it. Every deck test in the engine goes
+ * through here, so "has a deck" is decided in one place.
+ */
+export function deckBridgeOnTile<T extends Bridge>(tileOccupation: {
+    getBridgeOnTile(tile: BridgeTile): T | undefined | null;
+}, tile: BridgeTile): T | undefined {
+    const bridge = tileOccupation.getBridgeOnTile(tile);
+    return hasDeck(bridge) ? bridge : undefined;
+}
+/** Whether an already-fetched bridge overlay is a raised deck. */
+export function hasDeck<T extends Bridge>(bridge: T | undefined | null): bridge is T {
+    return !!bridge && bridge.tileElevation > 0;
+}
+/**
  * The elevation of the deck carried by this tile, or undefined when the cell
- * holds no bridge -- retail's `Cell->Flags & 0x100` test plus
+ * carries no raised deck -- retail's `Cell->Flags & 0x100` test plus
  * `GetGroundHeight() + BridgeHeight`.
  */
 export function deckElevationOnTile(tileOccupation: BridgeTileOccupation, tile: BridgeTile): number | undefined {
-    const bridge = tileOccupation.getBridgeOnTile(tile);
+    const bridge = deckBridgeOnTile(tileOccupation, tile);
     return bridge ? tile.z + bridge.tileElevation : undefined;
 }
 export function isBelowDeck(elevation: number, deckElevation: number): boolean {

@@ -27,7 +27,7 @@ const DECK = 4;
  * columns given. Tile identity is stable, which is what the bridge lookup and
  * the `unit.tile === sourceTile` tests in CollisionHelper rely on.
  */
-function makeWorld(bridgeColumns: number[]) {
+function makeWorld(bridgeColumns: number[], groundHeights: Record<number, number> = {}) {
     const tiles = new Map<number, any>();
     const bridges = new Map<any, any>();
     const getTile = (rx: number) => {
@@ -36,7 +36,7 @@ function makeWorld(bridgeColumns: number[]) {
             tile = {
                 rx,
                 ry: 0,
-                z: 0,
+                z: groundHeights[rx] ?? 0,
                 rampType: 0,
                 landType: LandType.Clear,
                 terrainType: TerrainType.Clear,
@@ -92,7 +92,7 @@ function fakePosition(world: ReturnType<typeof makeWorld>, position: Vector3) {
     return self;
 }
 
-/** The world-space centre of tile `rx` at the given elevation. */
+/** The world-space centre of tile `rx` at the given ABSOLUTE height in levels. */
 function worldAt(rx: number, elevation: number) {
     return new Vector3((rx + 0.5) * Coords.LEPTONS_PER_TILE, Coords.tileHeightToWorld(elevation), 0.5 * Coords.LEPTONS_PER_TILE);
 }
@@ -210,5 +210,52 @@ describe('the deck crossing test (AC-12, AC-13, AC-14)', () => {
         const shot = flyOneStep(world, worldAt(2, 2), worldAt(5, 2));
         expect(shot.type).toBe(CollisionType.None);
         expect(shot.elevation).toBeCloseTo(2, 6);
+    });
+});
+
+describe('the deck height comes from the cell the bullet entered (AC-13)', () => {
+    // Retail builds the deck plane out of the NEW coord:
+    // `BridgeHeight + Cell::GetGroundHeight(v161)` (gamemd.exe.c:82610), even
+    // when the bridge flag came from the cell the bullet left
+    // (`oldCell->Flags & 0x100 || newCell->Flags & 0x100`). The two differ
+    // wherever a bridge cell sits beside a ramp, which is where bridges sit.
+    const world = makeWorld([3], { 4: 2 });
+    const helper = new CollisionHelper(world.tileOccupation);
+    // checkObstacles calls checkCollisions(newPosition, oldPosition, ...).
+    const cross = (from: { rx: number; elevation: number }, to: { rx: number; elevation: number }) =>
+        helper.checkCollisions(at(world, to.rx, to.elevation - (world.getTile(to.rx).z)), at(world, from.rx, from.elevation - (world.getTile(from.rx).z)), {});
+
+    test('a step onto a two-level ramp meets the deck at ramp height', () => {
+        // Leaves the bridge cell at height 5, enters the ramp cell (ground 2)
+        // at height 7. The deck over the ramp cell stands at 2 + 4 = 6, so the
+        // step crosses it from below; measured off the bridge cell's own ground
+        // it would stand at 4 and the shot would sail through.
+        expect(cross({ rx: 3, elevation: 5 }, { rx: 4, elevation: 7 }).type).toBe(CollisionType.UnderBridge);
+    });
+
+    test('the bullet is clamped to that same deck plane', () => {
+        const shot = flyOneStep(world, worldAt(3, 5), worldAt(4, 7));
+        expect(shot.type).toBe(CollisionType.UnderBridge);
+        expect(shot.elevation).toBeCloseTo(6, 6);
+    });
+});
+
+describe('the crossing test is symmetric and strict (AC-13)', () => {
+    // Retail: `v162 > v61 && v165 < v61` and its mirror (gamemd.exe.c:82611-
+    // 82622) - the same strict comparison on both sides. The pre-task code
+    // carried a non-retail level of slack on the upward side
+    // (`bridgeHeight - 1 <= sourceHeight`), which detonated a shot from below
+    // against the underside of a deck it never reached. Kept, and pinned here.
+    const world = makeWorld([3]);
+    const helper = new CollisionHelper(world.tileOccupation);
+    const cross = (from: { rx: number; elevation: number }, to: { rx: number; elevation: number }) =>
+        helper.checkCollisions(at(world, to.rx, to.elevation), at(world, from.rx, from.elevation), {});
+
+    test('a climb that ends one level under the deck flies on', () => {
+        expect(cross({ rx: 3, elevation: 2 }, { rx: 3, elevation: 3 }).type).toBe(CollisionType.None);
+    });
+
+    test('a climb that reaches the deck plane is stopped', () => {
+        expect(cross({ rx: 3, elevation: 2 }, { rx: 3, elevation: DECK }).type).toBe(CollisionType.UnderBridge);
     });
 });

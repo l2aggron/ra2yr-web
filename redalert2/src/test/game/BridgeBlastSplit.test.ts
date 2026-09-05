@@ -153,7 +153,7 @@ function makeWorld(objects: any[], withBridge = true) {
         map: {
             tiles: { getByMapCoords: (x: number, y: number) => (x === TILE.rx && y === TILE.ry ? TILE : undefined) },
             mapBounds: { isWithinBounds: () => true },
-            tileOccupation: { getObjectsOnTile: () => contents },
+            tileOccupation: { getObjectsOnTile: () => contents, getBridgeOnTile: (tile: any) => contents.find((obj: any) => obj.isOverlay?.() && obj.isBridge?.()) },
             getObjectsOnTile: () => contents,
         },
         alliances: { areAllied: () => false },

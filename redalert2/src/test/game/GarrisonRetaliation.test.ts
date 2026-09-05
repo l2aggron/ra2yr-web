@@ -10,7 +10,7 @@ import { IniFile } from '@/data/IniFile';
 
 // Task yr-garrison-retaliation: an occupied building is a threat, and a busy unit still shoots back.
 
-const tileOccupation: any = { calculateTilesForGameObject: (tile: any) => [tile] };
+const tileOccupation: any = { calculateTilesForGameObject: (tile: any) => [tile], getBridgeOnTile: () => undefined };
 
 // Only the special-threat term is live, so a candidate's threat coefficient is
 // decided by SpecialThreatValue alone and the comparison is readable.

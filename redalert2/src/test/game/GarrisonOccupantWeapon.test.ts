@@ -67,7 +67,7 @@ const gameRules: any = {
     getProjectile: (name: string) => ({ name, inviso: true, iniRot: 0, isAntiGround: true, isAntiAir: false }),
     general: { prism: { type: 'GAPRIS' } },
 };
-const game: any = { rules: gameRules, map: { tiles: {}, tileOccupation: {} } };
+const game: any = { rules: gameRules, map: { tiles: {}, tileOccupation: { getBridgeOnTile: () => undefined } } };
 
 function occupant(rules: TechnoRules, veteranLevel: VeteranLevel = VeteranLevel.None): any {
     return { name: rules.name, rules, veteranLevel };

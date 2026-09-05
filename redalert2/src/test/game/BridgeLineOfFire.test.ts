@@ -10,6 +10,8 @@ import { WeaponType } from '@/game/WeaponType';
 import { Coords } from '@/game/Coords';
 import { Vector3 } from '@/game/math/Vector3';
 import { VhpScan } from '@/game/type/VhpScan';
+import { MoveInWeaponRangeTask } from '@/game/gameobject/task/move/MoveInWeaponRangeTask';
+import { deckElevationOnTile } from '@/game/map/bridgeLevel';
 
 // Task yr-bridge-line-of-fire. Retail TechnoClass::CheckTargetLOS @0x6F7220 and
 // TechnoClass::GetFireError @0x6FC0B0. BridgeHeight is 416 leptons =
@@ -19,22 +21,35 @@ const DECK = 4;
 
 class BridgeMap {
     private bridged = new Set<string>();
+    private low = new Set<string>();
     bridge(rx: number, ry: number): this {
         this.bridged.add(`${rx},${ry}`);
+        return this;
+    }
+    /** A low bridge: an overlay with no raised deck at all (tileElevation 0). */
+    lowBridge(rx: number, ry: number): this {
+        this.low.add(`${rx},${ry}`);
         return this;
     }
     readonly tileOccupation: any = {
         calculateTilesForGameObject: (tile: any) => [tile],
         getObjectsOnTile: () => [],
-        getBridgeOnTile: (tile: any) => this.bridged.has(`${tile.rx},${tile.ry}`)
-            ? { tileElevation: DECK, isHighBridge: () => true }
-            : undefined,
+        getBridgeOnTile: (tile: any) => {
+            const key = `${tile.rx},${tile.ry}`;
+            if (this.bridged.has(key)) {
+                return { tileElevation: DECK, isHighBridge: () => true, isLowBridge: () => false };
+            }
+            return this.low.has(key)
+                ? { tileElevation: 0, isHighBridge: () => false, isLowBridge: () => true }
+                : undefined;
+        },
     };
     tile(rx: number, ry: number, z = 0): any {
+        const key = `${rx},${ry}`;
         return {
             rx, ry, z,
             landType: 0,
-            onBridgeLandType: this.bridged.has(`${rx},${ry}`) ? 1 : undefined,
+            onBridgeLandType: this.bridged.has(key) || this.low.has(key) ? 1 : undefined,
         };
     }
 }
@@ -260,5 +275,102 @@ describe('SPEC bridge line of fire: the refusal must not end the attack task', (
         expect(fired).toBe(false);
         expect(finished).toBe(false);
         expect(shooter.attackTrait.attackState).not.toBe(AttackState.Firing);
+    });
+});
+
+describe('SPEC bridge line of fire: the refusal runs on every path into Firing', () => {
+    // Only 101 of artmd.ini's 1582 sections declare FireUp; [HTNK], [GTNK],
+    // [AMCV], [E1], [E2], [GGI] and [SREF] declare none. Those units reach
+    // AttackState.Firing straight out of PrepareToFire, in a re-entrant onTick
+    // where `justFiredUp` is false, so a gate sitting inside that branch never
+    // sees them.
+    const crossFireShot = (attackState: AttackState) => {
+        const map = new BridgeMap().bridge(0, 0).bridge(2, 0);
+        const shooter = unit(map, 0, 0, 0, DECK);
+        const under = unit(map, 2, 0, 0, 0);
+        let fired = false;
+        const weapon: any = weaponOf(6);
+        weapon.rules.omniFire = true;
+        weapon.rules.fireOnce = false;
+        weapon.type = WeaponType.Primary;
+        weapon.fire = () => { fired = true; };
+        weapon.hasBurstsLeft = () => false;
+        const task = new AttackTask(gameOf(map), targetOf(under, under.tile), weapon);
+        shooter.ammo = 5;
+        shooter.armedTrait = { isEquippedWithWeapon: () => true };
+        shooter.magnetronVictim = undefined;
+        shooter.attackTrait = {
+            attackState,
+            isDisabled: () => false,
+            isOnCooldown: () => false,
+            setCurrentTarget: () => undefined,
+            selectWeaponVersus: () => weapon,
+        };
+        task.onStart(shooter);
+        shooter.attackTrait.attackState = attackState;
+        const finished = task.onTick(shooter);
+        return { task, shooter, fired, finished };
+    };
+
+    test('a shooter whose art has no FireUp is still refused', () => {
+        const shot = crossFireShot(AttackState.CheckRange);
+        expect(shot.fired).toBe(false);
+        expect(shot.shooter.attackTrait.attackState).not.toBe(AttackState.Firing);
+    });
+
+    test('the refusal re-approaches instead of ending the attack', () => {
+        const shot = crossFireShot(AttackState.CheckRange);
+        expect(shot.finished).toBe(false);
+        expect(shot.task.children.some((task: any) => task instanceof MoveInWeaponRangeTask)).toBe(true);
+    });
+});
+
+describe('SPEC bridge line of fire: a cell as a range source carries its layer', () => {
+    // MoveInWeaponRangeTask hands RangeHelper a bare cell as the range source
+    // (the firing-position search and the approach's stop test). A cell has one
+    // ground height and two layers where a deck stands over it, so the layer
+    // travels with it - otherwise a unit already on the deck is measured under
+    // it and the shooter gate refuses its own position.
+    const deckMap = () => new BridgeMap().bridge(0, 0).bridge(1, 0).bridge(2, 0);
+
+    test('a bare cell names the deck it stands on', () => {
+        const map = deckMap();
+        const helper = new RangeHelper(map.tileOccupation);
+        const shooter = unit(map, 0, 0, 0, DECK);
+        const onDeck = unit(map, 2, 0, 0, DECK);
+        const cell = map.tile(1, 0);
+        expect(helper.isInWeaponRange(shooter, onDeck, weaponOf(6), gameRules, cell)).toBe(false);
+        expect(helper.isInWeaponRange(shooter, onDeck, weaponOf(6), gameRules, { ...cell, onBridge: true })).toBe(true);
+    });
+
+    test('an approach along the deck ends at weapon range instead of driving on', () => {
+        const map = deckMap();
+        const shooter = unit(map, 0, 0, 0, DECK);
+        const onDeck = unit(map, 2, 0, 0, DECK);
+        const approach: any = new MoveInWeaponRangeTask(gameOf(map), onDeck, true, weaponOf(6));
+        expect(approach.isCloseEnoughToDest(shooter, shooter.tile)).toBe(true);
+        expect(approach.isCloseEnoughToDest(shooter, map.tile(1, 0), true)).toBe(true);
+    });
+});
+
+describe('SPEC bridge line of fire: a low bridge has no deck', () => {
+    // A low bridge overlay carries tileElevation 0 - it lies on the ground and
+    // has no second layer. Every deck rule (the range rewrite, the shooter gate,
+    // the blast split, the projectile crossing, the cross-fire refusal) applies
+    // to a raised deck only, so the deck lookup itself is what excludes it.
+    test('the deck lookup answers only for a raised deck', () => {
+        const map = new BridgeMap().bridge(0, 0).lowBridge(1, 0);
+        expect(deckElevationOnTile(map.tileOccupation, map.tile(0, 0))).toBe(DECK);
+        expect(deckElevationOnTile(map.tileOccupation, map.tile(1, 0))).toBeUndefined();
+    });
+
+    test('a shot along a low bridge is not a cross-deck shot', () => {
+        const map = new BridgeMap().lowBridge(0, 0).lowBridge(2, 0);
+        // A unit walking the low bridge, and a ship in the next low-bridge cell:
+        // they disagree about onBridge and both cells carry an overlay, but
+        // there is no deck between them.
+        const walker = unit(map, 0, 0, 0, 0, { onBridge: true });
+        const ship = unit(map, 2, 0, 0, 0, { onBridge: false });
+        expect((crossFireTask(map, ship) as any).isBridgeCrossFireIllegal(walker)).toBe(false);
     });
 });

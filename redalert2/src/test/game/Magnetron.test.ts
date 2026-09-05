@@ -95,6 +95,7 @@ function fakeMap() {
             },
         },
         tileOccupation: {
+            getBridgeOnTile: () => undefined,
             occupyTileRange: (tile: any, obj: any) => {
                 occupied.add(obj);
                 put(tile, obj);

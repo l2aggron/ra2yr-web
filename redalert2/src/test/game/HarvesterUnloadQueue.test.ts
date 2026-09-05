@@ -66,6 +66,7 @@ function world() {
             tiles: { getByMapCoords: tileAt },
             mapBounds: { isWithinBounds: () => true },
             tileOccupation: {
+                getBridgeOnTile: () => undefined,
                 calculateTilesForGameObject: (tile: any, obj: any) => obj.isBuilding() ? foundationTiles(obj) : [tile],
                 isTileOccupiedBy: (tile: any, obj: any) => occupies(obj, tile),
             },

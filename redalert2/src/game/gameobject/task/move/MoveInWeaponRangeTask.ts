@@ -81,7 +81,7 @@ export class MoveInWeaponRangeTask extends MoveTask {
                 this.updateTarget(tile, false);
             }
         }
-        this.bomberInitialLock = this.isCloseEnoughToDest(unit, unit.tile);
+        this.bomberInitialLock = this.isCloseEnoughToDest(unit, unit.tile, unit.onBridge);
         super.onStart(unit);
     }
     cancel() {
@@ -112,7 +112,10 @@ export class MoveInWeaponRangeTask extends MoveTask {
             this.rangeHelper.tileDistance(unit, this.bomberManeuverTile) <= 1);
     }
     findStrafeDestination(unit: any, targetTile: any): any {
-        const tileFinder = new RandomTileFinder(this.game.map.tiles, this.game.map.mapBounds, targetTile as any, this.weapon.range, this.game, (tile) => this.rangeHelper.isInWeaponRange(unit, targetTile, this.weapon, this.game.rules, tile as any));
+        // The strafe candidate is a cell, but the shooter flies over it: a bare
+        // cell would be measured on the ground and the bridge gate would refuse
+        // a pass over a deck. The flyer's own altitude rides along instead.
+        const tileFinder = new RandomTileFinder(this.game.map.tiles, this.game.map.mapBounds, targetTile as any, this.weapon.range, this.game, (tile) => this.rangeHelper.isInWeaponRange(unit, targetTile, this.weapon, this.game.rules, { rx: tile.rx, ry: tile.ry, z: tile.z + unit.position.tileElevation } as any));
         return tileFinder.getNextTile();
     }
     hasReachedDestination(unit: any): boolean {
@@ -155,9 +158,15 @@ export class MoveInWeaponRangeTask extends MoveTask {
             return false;
         }
         return (!(this.isBombingRun(unit) && !this.bomberCanReturn(tile)) &&
-            (this.isCancelling() || this.isCloseEnoughToDest(unit, tile)));
+            (this.isCancelling() || this.isCloseEnoughToDest(unit, tile, onBridge)));
     }
-    isCloseEnoughToDest(unit: any, tile: any): boolean {
+    /**
+     * `onBridge` names the layer the unit would occupy at `tile`; MoveTask calls
+     * this slot with `closeEnoughTiles` instead, which this subclass never sets,
+     * so only an explicit `true` is read as the deck and the unit's own cell
+     * answers for itself.
+     */
+    isCloseEnoughToDest(unit: any, tile: any, onBridge?: any): boolean {
         if (unit.rules.balloonHover && !unit.rules.hoverAttack) {
             // The approach ends on the cell that holds retail's building
             // coordinate (getHoverParkSpot), not on the nearest cell the
@@ -172,7 +181,7 @@ export class MoveInWeaponRangeTask extends MoveTask {
             return this.rangeHelper.isInTileRange(tile, parkSpot ? parkSpot.tile : this.target, 0, 0);
         }
         if (this.weapon.rules.cellRangefinding || !unit.isInfantry()) {
-            return (this.rangeHelper.isInWeaponRange(unit, this.target, this.weapon, this.game.rules, tile) &&
+            return (this.rangeHelper.isInWeaponRange(unit, this.target, this.weapon, this.game.rules, this.rangeSourceAt(tile, onBridge === true || (tile === unit.tile && !!unit.onBridge))) &&
                 this.losHelper.hasLineOfSight(tile, this.target, this.weapon));
         }
         const offset = unit.zone === ZoneType.Air
@@ -184,6 +193,14 @@ export class MoveInWeaponRangeTask extends MoveTask {
             ? this.rangeHelper.isInRange2(worldPos, this.target, minRange, range)
             : this.rangeHelper.isInRange3(worldPos, this.target, minRange, range)) &&
             this.losHelper.hasLineOfSight(tile, this.target, this.weapon));
+    }
+    /**
+     * A cell as a range source. RangeHelper measures a bare cell at its ground
+     * height, so a cell the unit would stand on the deck of says which layer it
+     * means (RangeHelper's TileCoord.onBridge).
+     */
+    private rangeSourceAt(tile: any, onBridge: boolean): any {
+        return onBridge ? { rx: tile.rx, ry: tile.ry, z: tile.z, onBridge: true } : tile;
     }
     findRelocationTile(fromTile: any, toTile: any, unit: any): any {
         if (unit.rules.movementZone !== MovementZone.Fly) {
@@ -328,7 +345,7 @@ export class MoveInWeaponRangeTask extends MoveTask {
                 break;
         }
         if (tile) {
-            const tileFinder = new RadialTileFinder(map.tiles, map.mapBounds, tile as any, { width: 1, height: 1 }, 0, maxDist, (t) => this.rangeHelper.isInWeaponRange(unit, this.target, this.weapon, this.game.rules, t as any) &&
+            const tileFinder = new RadialTileFinder(map.tiles, map.mapBounds, tile as any, { width: 1, height: 1 }, 0, maxDist, (t) => this.rangeHelper.isInWeaponRange(unit, this.target, this.weapon, this.game.rules, this.rangeSourceAt(t, !!(t as any).onBridgeLandType)) &&
                 this.losHelper.hasLineOfSight(t, this.target, this.weapon) &&
                 map.terrain.getPassableSpeed(t, unit.rules.speedType, unit.isInfantry(), !!t.onBridgeLandType) > 0 &&
                 !map.terrain.findObstacles({ tile: t, onBridge: !!t.onBridgeLandType }, unit).length);

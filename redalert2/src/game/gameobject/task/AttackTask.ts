@@ -12,6 +12,7 @@ import { LosHelper } from "@/game/gameobject/unit/LosHelper";
 import { MoveResult } from "@/game/gameobject/trait/MoveTrait";
 import { GameSpeed } from "@/game/GameSpeed";
 import { Coords } from "@/game/Coords";
+import { deckBridgeOnTile } from "@/game/map/bridgeLevel";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { MovePositionHelper } from "@/game/gameobject/unit/MovePositionHelper";
@@ -440,6 +441,11 @@ export class AttackTask extends Task {
             const hoverParkTile = hoverParkSpot ? hoverParkSpot.tile : targetTile;
             const needsMove = !this.rangeHelper.isInWeaponRange(obj, effectiveTarget, this.weapon, this.game.rules) ||
                 !this.losHelper.hasLineOfSight(obj, effectiveTarget, this.weapon) ||
+                // The cross-deck refusal is a range decision here, not only a
+                // pre-fire one: CheckRange is where the refusal is routed, so
+                // unless it is also a reason to move, the state machine walks
+                // straight back into PrepareToFire and recurses.
+                this.isBridgeCrossFireIllegal(obj) ||
                 (obj.isUnit() &&
                     obj.rules.balloonHover &&
                     !obj.rules.hoverAttack &&
@@ -630,7 +636,8 @@ export class AttackTask extends Task {
                 obj.direction = desiredFacing;
             }
         }
-        if (!this.losHelper.hasLineOfSight(obj, this.target.obj || this.target.tile, this.weapon)) {
+        if (!this.losHelper.hasLineOfSight(obj, this.target.obj || this.target.tile, this.weapon) ||
+            this.isBridgeCrossFireIllegal(obj)) {
             attackTrait.attackState = AttackState.CheckRange;
             return this.onTick(obj);
         }
@@ -686,9 +693,14 @@ export class AttackTask extends Task {
      * Retail asks OnBridge and IsInAir separately - an airborne shooter is never
      * gated, however the cells under it are flagged.
      *
-     * A refusal is routed into AttackState.CheckRange (its one call site), not
-     * out of the task: ending the task here made the unit re-acquire the same
-     * target on the next scan and stand off in silence for ever.
+     * A refusal is routed into AttackState.CheckRange, not out of the task:
+     * ending the task here made the unit re-acquire the same target on the next
+     * scan and stand off in silence for ever. The three call sites are the two
+     * paths into AttackState.Firing - PrepareToFire straight through (the
+     * majority: only 101 of artmd.ini's 1582 sections declare FireUp) and the
+     * re-entry after the FireUp wait - plus the CheckRange decision they are
+     * routed to, which has to agree that a move is needed or the two states
+     * bounce off each other.
      */
     private isBridgeCrossFireIllegal(obj: any): boolean {
         if (obj.zone === ZoneType.Air) {
@@ -700,8 +712,8 @@ export class AttackTask extends Task {
             return false;
         }
         const tileOccupation = this.game.map.tileOccupation;
-        return (!!tileOccupation.getBridgeOnTile(obj.tile) &&
-            !!tileOccupation.getBridgeOnTile(this.target.tile));
+        return (!!deckBridgeOnTile(tileOccupation, obj.tile) &&
+            !!deckBridgeOnTile(tileOccupation, this.target.tile));
     }
     private shouldDropTarget(target: any): boolean {
         return (this.forceDropTarget ||

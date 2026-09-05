@@ -203,7 +203,7 @@ const gameRules: any = {
 };
 
 describe('AC-5 CanOccupyFire=no forbids firing even when occupied', () => {
-    const game: any = { rules: gameRules, map: { tiles: {}, tileOccupation: {} } };
+    const game: any = { rules: gameRules, map: { tiles: {}, tileOccupation: { getBridgeOnTile: () => undefined } } };
     const attackTrait = new AttackTrait({} as any, { calculateTilesForGameObject: (tile: any) => [tile] } as any);
 
     test('an occupied CanOccupyFire=no building is never armed', () => {

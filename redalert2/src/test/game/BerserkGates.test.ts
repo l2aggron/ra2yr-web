@@ -176,7 +176,7 @@ function fakeGame(objectsOnTile: any[], maxDamage = 10000) {
         map: {
             tiles: { getByMapCoords: (x: number, y: number) => (x === 0 && y === 0 ? DETONATION_TILE : undefined) },
             mapBounds: { isWithinBounds: () => true },
-            tileOccupation: {},
+            tileOccupation: { getBridgeOnTile: () => undefined },
             getObjectsOnTile: () => objectsOnTile,
         },
         rules: { general: { prism: { type: 'GAPRIS' }, maxDamage } },

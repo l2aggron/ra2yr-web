@@ -66,6 +66,7 @@ function scene(factoryRules: any = {}, factoryType: FactoryType = FactoryType.Un
         tile.ry >= ORIGIN.ry && tile.ry < ORIGIN.ry + FOUNDATION.height;
     const tileOccupation: any = {
         onChange: noopSubscribe,
+        getBridgeOnTile: () => undefined,
         getObjectsOnTile: (tile: any) => (occupies(tile) ? [factory] : []),
         getGroundObjectsOnTile: (tile: any) => squatters.filter((u) => u.tile === tile),
         calculateTilesForGameObject: () => {

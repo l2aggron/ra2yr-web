@@ -43,6 +43,15 @@ interface TileCoord {
     rx: number;
     ry: number;
     z: number;
+    /**
+     * Which layer of the cell the shot is measured from. A bridged cell has
+     * two - the ground and the deck over it - and a bare cell carries only the
+     * ground height, so a caller standing a unit on the deck (the approach's
+     * stop test and the firing-position searches in MoveInWeaponRangeTask) says
+     * so here. Without it a unit already on the deck is measured underneath it
+     * and the shooter gate below refuses its own position for ever.
+     */
+    onBridge?: boolean;
 }
 interface Weapon {
     minRange: number;
@@ -95,7 +104,7 @@ export class RangeHelper {
     constructor(tileOccupation: TileOccupation) {
         this.tileOccupation = tileOccupation;
     }
-    isInWeaponRange(shooter: GameObject, target: RangeTarget, weapon: Weapon, gameRules: GameRules, rangeSource?: GameObject): boolean {
+    isInWeaponRange(shooter: GameObject, target: RangeTarget, weapon: Weapon, gameRules: GameRules, rangeSource?: RangeTarget): boolean {
         const effectiveShooter = rangeSource ?? shooter;
         if (weapon.rules.limboLaunch) {
             const shooterElevation = hasPosition(effectiveShooter)
@@ -109,16 +118,26 @@ export class RangeHelper {
             }
         }
         const { minRange, range } = this.computeWeaponRangeVsTarget(effectiveShooter, target, weapon, gameRules);
+        // One deck lookup per cell per call. This runs for every candidate
+        // techno in AttackTrait.scanForTarget's loop, for every armed unit, on
+        // every scan tick, and getBridgeOnTile walks the cell's object list.
+        const targetTile = this.tileOf(target);
+        const targetCellDeck = targetTile
+            ? deckElevationOnTile(this.tileOccupation, targetTile)
+            : undefined;
         // Retail measures the distance against the DECK-adjusted target, but keeps
         // the range term (the SubjectToElevation bonus above) on the unrewritten
         // heights - `v7` versus `GroundHeight` in CheckTargetLOS 0x6F7220.
-        const measuredTarget = this.deckAdjustedTarget(target);
+        const measuredTargetDeck = hasPosition(target) && target.zone === ZoneType.Air
+            ? undefined
+            : targetCellDeck;
+        const measuredTarget = this.deckAdjustedTarget(target, measuredTargetDeck);
         const inRange = weapon.rules.cellRangefinding
             ? this.isInTileRange(effectiveShooter, target, minRange, range)
             : shooter.isUnit() && shooter.rules.movementZone === MovementZone.Fly
                 ? this.isInRange2(effectiveShooter, measuredTarget, minRange, range)
                 : this.isInRange3(effectiveShooter, measuredTarget, minRange, range);
-        return inRange && this.passesBridgeGate(effectiveShooter, target, weapon);
+        return inRange && this.passesBridgeGate(effectiveShooter, target, weapon, targetTile, targetCellDeck, measuredTargetDeck);
     }
     /**
      * Retail TechnoClass::CheckTargetLOS 0x6F7220 rewrites the target's Z before
@@ -130,12 +149,7 @@ export class RangeHelper {
      * For a target already on the deck the rewrite is a no-op, because our engine
      * folds the bridge's tileElevation into the unit's own (Game.ts:401).
      */
-    private deckAdjustedTarget(target: RangeTarget): RangeTarget {
-        const tile = this.tileOf(target);
-        if (!tile || (hasPosition(target) && target.zone === ZoneType.Air)) {
-            return target;
-        }
-        const deckElevation = deckElevationOnTile(this.tileOccupation, tile);
+    private deckAdjustedTarget(target: RangeTarget, deckElevation: number | undefined): RangeTarget {
         if (deckElevation === undefined) {
             return target;
         }
@@ -151,40 +165,35 @@ export class RangeHelper {
      * shell may not be lobbed onto a deck more than 3 levels above the shooter.
      * Swapping the two cells produces plausible-looking but wrong behaviour.
      */
-    private passesBridgeGate(shooter: RangeTarget, target: RangeTarget, weapon: Weapon): boolean {
+    private passesBridgeGate(shooter: RangeTarget, target: RangeTarget, weapon: Weapon, targetTile: Tile | undefined, targetCellDeck: number | undefined, measuredTargetDeck: number | undefined): boolean {
         const shooterTile = this.tileOf(shooter);
-        const targetTile = this.tileOf(target);
         if (!shooterTile || !targetTile) {
             return true;
         }
-        const targetElevation = this.measuredElevation(target, targetTile);
-        const shooterElevation = this.ownElevation(shooter, shooterTile);
+        const targetElevation = measuredTargetDeck ?? this.ownElevation(target, targetTile, targetCellDeck);
+        const shooterDeck = deckElevationOnTile(this.tileOccupation, shooterTile);
+        const shooterElevation = this.ownElevation(shooter, shooterTile, shooterDeck);
         if (weapon.projectileRules.arcing) {
-            return deckElevationOnTile(this.tileOccupation, targetTile) === undefined ||
+            return targetCellDeck === undefined ||
                 targetElevation - shooterElevation < MAX_ARCING_LEVELS_ONTO_BRIDGE;
         }
-        const shooterDeck = deckElevationOnTile(this.tileOccupation, shooterTile);
         return shooterDeck === undefined ||
             !isBelowDeck(shooterElevation, shooterDeck) ||
             isBelowDeck(targetElevation, shooterDeck);
     }
-    /** The target's Z after retail's deck rewrite, in tile elevation levels. */
-    private measuredElevation(obj: RangeTarget, tile: Tile): number {
-        const deckElevation = hasPosition(obj) && obj.zone === ZoneType.Air
-            ? undefined
-            : deckElevationOnTile(this.tileOccupation, tile);
-        return deckElevation ?? this.ownElevation(obj, tile);
-    }
     /**
-     * ceiling: a bare cell (MoveInWeaponRangeTask's firing-position search passes
-     * one as `rangeSource`) carries only its ground height, exactly as retail's
-     * cell coordinate does, so a candidate cell on a bridge is read as standing
-     * UNDER the deck. That is what makes the search stop offering cells beneath a
-     * deck, but it also means it never offers a cell ON the deck against an
-     * on-deck target. Upgrade path: pass the intended bridge layer with the cell.
+     * The object's own Z in tile elevation levels. A unit carries the deck in
+     * its own tileElevation already (Game.ts:401); a bare cell carries only the
+     * ground, so it is lifted onto the deck of `deckElevation` when the caller
+     * placed it there. A cell that claims the deck of a cell that has none is
+     * left on the ground - there is no other height to give it.
      */
-    private ownElevation(obj: RangeTarget, tile: Tile): number {
-        return hasPosition(obj) ? tile.z + obj.position.tileElevation : (tile as TileCoord).z;
+    private ownElevation(obj: RangeTarget, tile: Tile, deckElevation: number | undefined): number {
+        if (hasPosition(obj)) {
+            return tile.z + obj.position.tileElevation;
+        }
+        const coord = obj as TileCoord;
+        return coord.onBridge ? deckElevation ?? coord.z : coord.z;
     }
     /**
      * The one cell a range target is asked about for the bridge rules. A bare

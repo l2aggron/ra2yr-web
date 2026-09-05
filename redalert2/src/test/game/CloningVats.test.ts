@@ -250,7 +250,7 @@ function scene(opts: SceneOpts = {}) {
     world.sellTrait = { computePurchaseValue: () => 0 };
     world.map = {
         tiles: { getByMapCoords: tileAt },
-        tileOccupation: { getObjectsOnTileByLayer: () => [] },
+        tileOccupation: { getObjectsOnTileByLayer: () => [], getBridgeOnTile: () => undefined },
     };
     world.spawnObject = (unit: any, tile: any) => { spawned.push({ unit, tile }); };
     world.traits = { filter: () => [] };

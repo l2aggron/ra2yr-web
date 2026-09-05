@@ -254,7 +254,7 @@ function makeFakeGame() {
             getWarhead: (name: string) => ({ name }),
         },
         map: {
-            tileOccupation: {},
+            tileOccupation: { getBridgeOnTile: () => undefined },
             startingLocations: START_LOCATIONS,
             getTileZone: () => 0,
             isWithinHardBounds: (vec: any) => inBounds(vec.x / 256, vec.y / 256),

@@ -2,6 +2,7 @@ import { TerrainType } from '@/engine/type/TerrainType';
 import { LandType } from '@/game/type/LandType';
 import { CollisionType } from '@/game/gameobject/unit/CollisionType';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { deckBridgeOnTile, hasDeck } from '@/game/map/bridgeLevel';
 interface TileOccupation {
     getObjectsOnTile(tile: any): any[];
     getBridgeOnTile(tile: any): any;
@@ -58,15 +59,24 @@ export class CollisionHelper {
         // & 0x100`) and stops the crossing in either direction. A deck is any
         // bridge standing above its cell: BridgeHeight = 416 leptons =
         // BridgeLevels(4) * LevelHeight(104), our overlay's tileElevation of 4.
-        const deckBridge = bridge?.tileElevation
+        const deckBridge = hasDeck(bridge)
             ? bridge
-            : this.deckBridgeOn(target.tile);
+            : deckBridgeOnTile(this.tileOccupation, target.tile);
         if (deckBridge) {
-            const bridgeHeight = deckBridge.tile.z + deckBridge.tileElevation;
-            // Retail compares strictly on both sides; our elevations are
-            // quantised to levels, so a step that lands exactly on the deck
-            // plane is common where a lepton z never is, and counts as a
-            // crossing rather than sailing on through.
+            // `BridgeHeight + Cell::GetGroundHeight(v161)` off the NEW coord
+            // (gamemd.exe.c:82610) - the ground under the cell the bullet
+            // entered, even when the bridge flag came from the cell it left.
+            // The two differ wherever a bridge cell sits beside a ramp.
+            const bridgeHeight = sourceTile.z + deckBridge.tileElevation;
+            // Retail compares strictly on both sides (`v162 > v61 && v165 <
+            // v61` and its mirror, gamemd.exe.c:82611-82622) - symmetric, with
+            // no slack under the deck. Our elevations are quantised to levels,
+            // so a step that lands exactly ON the deck plane is common where a
+            // lepton z never is, and counts as a crossing rather than sailing
+            // on through; a step that ends one level short of the deck does
+            // NOT, which is the one behaviour this differs in from the
+            // pre-task code (it carried a non-retail `bridgeHeight - 1` on the
+            // upward side only).
             if ((targetHeight > bridgeHeight && sourceHeight <= bridgeHeight) ||
                 (targetHeight < bridgeHeight && sourceHeight >= bridgeHeight)) {
                 return targetHeight < bridgeHeight
@@ -84,11 +94,6 @@ export class CollisionHelper {
             }
         }
         return { type: CollisionType.None };
-    }
-    /** The bridge standing above `tile`, if that tile carries a deck at all. */
-    private deckBridgeOn(tile: any): any {
-        const bridge = this.tileOccupation.getBridgeOnTile(tile);
-        return bridge?.tileElevation ? bridge : undefined;
     }
     computeDetonationZone(tile: any, height: number, collisionType: CollisionType): ZoneType {
         const bridge = this.tileOccupation.getBridgeOnTile(tile);

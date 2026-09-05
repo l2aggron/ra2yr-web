@@ -618,9 +618,11 @@ export class Projectile extends GameObject {
     }
     /**
      * Retail BulletClass::Update 0x4666E0 clamps a bullet that crossed a bridge
-     * deck to `BridgeHeight + Cell::GetGroundHeight` and detonates it there, not
-     * wherever the step happened to land. Warhead.detonate reads that altitude
-     * to decide whether the blast hits the deck or the ground under it.
+     * deck to `BridgeHeight + Cell::GetGroundHeight(v161)` and detonates it
+     * there, not wherever the step happened to land. Warhead.detonate reads that
+     * altitude to decide whether the blast hits the deck or the ground under it.
+     * The ground is the one under the cell the bullet ENTERED, the same coord
+     * CollisionHelper measured the crossing against.
      */
     private snapToBridgeDeck(collisionType: CollisionType, bridge: any): void {
         if (!bridge ||
@@ -628,7 +630,7 @@ export class Projectile extends GameObject {
                 collisionType !== CollisionType.UnderBridge)) {
             return;
         }
-        const deckHeight = Coords.tileHeightToWorld(bridge.tile.z + bridge.tileElevation);
+        const deckHeight = Coords.tileHeightToWorld(this.position.tile.z + bridge.tileElevation);
         this.position.moveByLeptons3(new Vector3(0, deckHeight - this.position.worldPosition.y, 0));
     }
     private checkObstacles(oldPosition: any, game: any): {

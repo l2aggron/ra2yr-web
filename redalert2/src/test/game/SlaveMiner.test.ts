@@ -32,7 +32,7 @@ import { ObjectType } from '@/engine/type/ObjectType';
 const gatherGame: any = {
     mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => false }) },
     map: {
-        tileOccupation: {},
+        tileOccupation: { getBridgeOnTile: () => undefined },
         mapBounds: { isWithinBounds: () => true },
         tiles: { getByMapCoords: (rx: number, ry: number) => (ry === 0 && rx === 11 ? { rx, ry } : undefined) },
     },
@@ -610,7 +610,7 @@ describe('rework AC-R6 an enslaved slave offers no action at all', () => {
 
     const actionFor = (unit: any) => {
         const player = unit.owner;
-        const handler: any = new DefaultActionHandler({}, player, {}, { tileOccupation: {} });
+        const handler: any = new DefaultActionHandler({}, player, {}, { tileOccupation: { getBridgeOnTile: () => undefined } });
         const selectStub: any = {
             setForce: () => selectStub,
             setTypeSelect: () => selectStub,
@@ -666,7 +666,7 @@ const gatherWorld = (tiles: any): any => ({
     map: {
         tiles,
         mapBounds: { isWithinBounds: () => true },
-        tileOccupation: {},
+        tileOccupation: { getBridgeOnTile: () => undefined },
         terrain: {
             getPassableSpeed: () => 1,
             getIslandIdMap: () => ({ get: () => 1 }),

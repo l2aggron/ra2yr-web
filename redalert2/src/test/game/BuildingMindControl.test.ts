@@ -185,7 +185,7 @@ function fakeWorld() {
         changeObjectOwner: (obj: any, newOwner: any) => { obj.owner = newOwner; },
         destroyObject: () => undefined,
         rules: { general: { prism: { type: 'GAPRIS' } } },
-        map: { tileOccupation: {}, tiles: {}, mapBounds: {} },
+        map: { tileOccupation: { getBridgeOnTile: () => undefined }, tiles: {}, mapBounds: {} },
         alliances: { areAllied: () => false },
     };
 }

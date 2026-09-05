@@ -21,7 +21,7 @@ function fakeGame() {
             ai: { tiberiumNearScan: 5, tiberiumFarScan: 20 },
             general: { closeEnough: 2 },
         },
-        map: { tileOccupation: {} },
+        map: { tileOccupation: { getBridgeOnTile: () => undefined } },
         afterTick: (callback: () => void) => callback(),
     };
 }

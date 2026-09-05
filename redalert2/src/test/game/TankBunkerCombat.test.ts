@@ -220,7 +220,7 @@ describe('AC-6: PenetratesBunker routes the hit', () => {
             map: {
                 tiles: { getByMapCoords: () => tile, getPlaceholderTile: () => tile },
                 mapBounds: { isWithinBounds: () => true },
-                tileOccupation: {},
+                tileOccupation: { getBridgeOnTile: () => undefined },
                 getObjectsOnTile: () => [bunker],
             },
             alliances: { areAllied: () => false },

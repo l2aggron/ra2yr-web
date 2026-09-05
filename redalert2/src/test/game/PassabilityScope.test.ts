@@ -160,7 +160,7 @@ describe('the refinery docking pad is the column the key leaves open (AC-5)', ()
         const refinery = garefn();
         const { tileAt } = world([refinery]);
         const task = new ReturnOreTask({
-            map: { tiles: { getByMapCoords: (x: number, y: number) => tileAt(x, y) }, tileOccupation: {} },
+            map: { tiles: { getByMapCoords: (x: number, y: number) => tileAt(x, y) }, tileOccupation: { getBridgeOnTile: () => undefined } },
         } as any) as any;
         const pad = task.findRefineryDockingTile({
             tile: refinery.tile,

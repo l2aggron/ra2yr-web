@@ -9,6 +9,7 @@ import { NotifyAttack } from "@/game/trait/interface/NotifyAttack";
 import { ArmorType } from "@/game/type/ArmorType";
 import { CollisionType } from "@/game/gameobject/unit/CollisionType";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
+import { deckBridgeOnTile } from "@/game/map/bridgeLevel";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { Coords } from "@/game/Coords";
 import * as MathUtils from "@/util/math";
@@ -520,9 +521,8 @@ export class Warhead {
         // so the threshold is half of it. A cell with no raised deck has no
         // second chain, and `undefined` keeps the split out of the way of every
         // ordinary detonation.
-        const deckElevation = gameWorld.map.getObjectsOnTile(centerTile)
-            .find(obj => obj.isOverlay() && obj.isBridge())?.tileElevation ?? 0;
-        const blastOnBridge = deckElevation > 0 ? elevation > deckElevation / 2 : undefined;
+        const deckElevation = deckBridgeOnTile(gameWorld.map.tileOccupation, centerTile)?.tileElevation;
+        const blastOnBridge = deckElevation === undefined ? undefined : elevation > deckElevation / 2;
         const tileFinder = new RadialTileFinder(gameWorld.map.tiles as any, gameWorld.map.mapBounds as any, centerTile as any, { width: 1, height: 1 }, 0, Math.ceil(cellSpread), () => true);
         let currentTile: any;
         while ((currentTile = tileFinder.getNextTile())) {
