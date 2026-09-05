@@ -204,30 +204,33 @@ describe('SPEC bridge line of fire: TechnoClass::GetFireError @0x6FC0B0', () => 
 
 // ---------------------------------------------------------------- the passive scan
 
+// The passive scan's harness: a world holding exactly one candidate, and the
+// threat rules AttackTrait.computeThreat reads.
+const scanRules: any = {
+    elevationModel: { getBonus: () => 0, bonusCap: 0 },
+    general: {
+        threatPerOccupant: 10,
+        paradrop: { paradropPlane: 'PDPLANE' },
+        threat: {
+            targetEffectivenessCoefficientDefault: 0,
+            targetSpecialThreatCoefficientDefault: 1,
+            myEffectivenessCoefficientDefault: 0,
+            targetStrengthCoefficientDefault: 0,
+            targetDistanceCoefficientDefault: 0,
+        },
+    },
+};
+
+const worldWith = (candidate: any): any => ({
+    areFriendly: () => false,
+    isValidTarget: () => true,
+    map: { technosByTile: { queryRange: () => [candidate] } },
+    rules: scanRules,
+});
+
 describe('SPEC bridge line of fire: passive acquisition', () => {
     test('the passive scan skips a candidate across the deck', () => {
         const weapon = weaponOf(6);
-        const threatRules = {
-            elevationModel: { getBonus: () => 0, bonusCap: 0 },
-            general: {
-                threatPerOccupant: 10,
-                paradrop: { paradropPlane: 'PDPLANE' },
-                threat: {
-                    targetEffectivenessCoefficientDefault: 0,
-                    targetSpecialThreatCoefficientDefault: 1,
-                    myEffectivenessCoefficientDefault: 0,
-                    targetStrengthCoefficientDefault: 0,
-                    targetDistanceCoefficientDefault: 0,
-                },
-            },
-        };
-        const worldWith = (candidate: any): any => ({
-            areFriendly: () => false,
-            isValidTarget: () => true,
-            map: { technosByTile: { queryRange: () => [candidate] } },
-            rules: threatRules,
-        });
-
         // The same candidate on open ground is acquired, so the miss below is the
         // bridge gate and not a broken fake.
         const openMap = new BridgeMap();
@@ -349,7 +352,7 @@ describe('SPEC bridge line of fire: a cell as a range source carries its layer',
         const onDeck = unit(map, 2, 0, 0, DECK);
         const approach: any = new MoveInWeaponRangeTask(gameOf(map), onDeck, true, weaponOf(6));
         expect(approach.isCloseEnoughToDest(shooter, shooter.tile)).toBe(true);
-        expect(approach.isCloseEnoughToDest(shooter, map.tile(1, 0), true)).toBe(true);
+        expect(approach.isCloseEnoughToDest(shooter, map.tile(1, 0))).toBe(true);
     });
 });
 
@@ -372,5 +375,125 @@ describe('SPEC bridge line of fire: a low bridge has no deck', () => {
         const walker = unit(map, 0, 0, 0, 0, { onBridge: true });
         const ship = unit(map, 2, 0, 0, 0, { onBridge: false });
         expect((crossFireTask(map, ship) as any).isBridgeCrossFireIllegal(walker)).toBe(false);
+    });
+});
+
+// ------------------------------------------------- the stand-off must not survive
+
+describe('SPEC bridge line of fire: a shooter that may not move is not left aiming for ever', () => {
+    // AttackTrait builds every passive-acquire task with `holdGround: h ||
+    // !a.guardMode`, and guardMode is DefaultToGuardArea, which only 11
+    // rulesmd.ini sections set. So the overwhelming majority of acquisitions
+    // may not move, and for them the refusal has to be settled where the target
+    // is CHOSEN - otherwise the attack ends on the refused tick and the same
+    // pair is re-acquired normalTargetingDelay later, for ever.
+    const standOff = () => {
+        const map = new BridgeMap().bridge(0, 0).bridge(2, 0);
+        const weapon: any = weaponOf(6);
+        weapon.rules.omniFire = true;
+        weapon.rules.fireOnce = false;
+        weapon.type = WeaponType.Primary;
+        weapon.hasBurstsLeft = () => false;
+        const shooter = unit(map, 0, 0, 0, DECK, { primaryWeapon: weapon, secondaryWeapon: undefined });
+        const under = unit(map, 2, 0, 0, 0, { primaryWeapon: weapon, secondaryWeapon: undefined });
+        return { map, weapon, shooter, under };
+    };
+
+    test('a hold-ground shooter refused across the deck does not fire and ends its attack', () => {
+        const { map, weapon, shooter, under } = standOff();
+        let fired = false;
+        weapon.fire = () => { fired = true; };
+        const task = new AttackTask(gameOf(map), targetOf(under, under.tile), weapon, {
+            holdGround: true,
+            passive: true,
+        });
+        shooter.ammo = 5;
+        shooter.armedTrait = { isEquippedWithWeapon: () => true };
+        shooter.magnetronVictim = undefined;
+        shooter.attackTrait = {
+            attackState: AttackState.CheckRange,
+            isDisabled: () => false,
+            isOnCooldown: () => false,
+            setCurrentTarget: () => undefined,
+            selectWeaponVersus: () => weapon,
+        };
+        task.onStart(shooter);
+        shooter.attackTrait.attackState = AttackState.CheckRange;
+        expect(task.onTick(shooter)).toBe(true);
+        expect(fired).toBe(false);
+    });
+
+    test('the passive scan does not hand the same cross-deck target back', () => {
+        const { map, weapon, shooter, under } = standOff();
+        const trait = new AttackTrait({} as any, map.tileOccupation);
+        expect(trait.scanForTarget(shooter, weapon, worldWith(under)).target).toBeUndefined();
+    });
+});
+
+describe('SPEC bridge line of fire: the shot is measured against the target where it is now', () => {
+    test('a target that has driven off the bridge is no longer across the deck', () => {
+        // Target.tile is captured when the target is created and never moves,
+        // so a refusal keyed on it outlives the target's stay on the bridge.
+        const map = new BridgeMap().bridge(0, 0).bridge(2, 0);
+        const shooter = unit(map, 0, 0, 0, DECK);
+        const drivenOff = unit(map, 3, 0, 0, 0);
+        const staleTarget = targetOf(drivenOff, map.tile(2, 0));
+        const task: any = new AttackTask(gameOf(map), staleTarget, weaponOf(6));
+        expect(task.isBridgeCrossFireIllegal(shooter)).toBe(false);
+    });
+});
+
+describe('SPEC bridge line of fire: a flyer is measured at its own altitude', () => {
+    // Retail's range gate reads the shooter's real Z (a2[2] in CheckTargetLOS
+    // 0x6F7220), which is why an aircraft over a bridge is not gated by the deck
+    // beneath it. An Aircraft's onBridge is pinned false for life
+    // (Aircraft.ts:74), so nothing but its altitude can say it clears the deck.
+    const deckMap = () => new BridgeMap().bridge(0, 0).bridge(1, 0).bridge(2, 0);
+    const flyerAt = (map: BridgeMap, rx: number) =>
+        unit(map, rx, 0, 0, 6, { zone: ZoneType.Air, onBridge: false });
+
+    test('an approach over a deck ends instead of flying on for ever', () => {
+        const map = deckMap();
+        const flyer = flyerAt(map, 1);
+        const onDeck = unit(map, 2, 0, 0, DECK);
+        const approach: any = new MoveInWeaponRangeTask(gameOf(map), onDeck, flyer, weaponOf(6));
+        expect(approach.isCloseEnoughToDest(flyer, flyer.tile)).toBe(true);
+    });
+
+    test('a relocation candidate over a deck is offered to a flyer', () => {
+        const map = deckMap();
+        const flyer = flyerAt(map, 0);
+        const onDeck = unit(map, 2, 0, 0, DECK);
+        const approach: any = new MoveInWeaponRangeTask(gameOf(map), onDeck, flyer, weaponOf(6));
+        // findRelocationTile's own predicate, which names no layer at all.
+        expect(approach.isCloseEnoughToDest(flyer, map.tile(1, 0))).toBe(true);
+    });
+});
+
+describe('SPEC bridge line of fire: a melee attacker is offered a cell on the deck', () => {
+    test('the melee search reaches a deck cell beside an on-deck target', () => {
+        // A dog or a terror drone (DefaultToGuardArea, so it takes the move
+        // path) closing on something standing on a bridge: the only cell that
+        // reaches it is the deck cell beside it, and a candidate measured at
+        // ground level is refused by the shooter gate.
+        const map = new BridgeMap().bridge(1, 0).bridge(2, 0);
+        const game = gameOf(map);
+        game.map.mapBounds = { isWithinBounds: () => true };
+        game.map.terrain = { getPassableSpeed: () => 1, findObstacles: () => [] };
+        const weapon: any = weaponOf(1.5);
+        weapon.rules.range = 1.5;
+        const dog = unit(map, 0, 0, 0, 0, { isInfantry: () => true, isVehicle: () => false });
+        const targetTile = map.tile(2, 0);
+        const task: any = new AttackTask(game, {
+            obj: undefined,
+            tile: targetTile,
+            isBridge: () => true,
+            getBridge: () => map.tileOccupation.getBridgeOnTile(targetTile),
+            getWorldCoords: () => new Vector3(),
+            equals: () => false,
+        }, weapon);
+        const { reachable } = task.findReachableMeleePosition(targetTile, true, { width: 1, height: 1 }, dog);
+        expect(reachable).toBeDefined();
+        expect([reachable.rx, reachable.ry]).toEqual([1, 0]);
     });
 });

@@ -19,6 +19,7 @@ import { VhpScan } from "@/game/type/VhpScan";
 import { LosHelper } from "@/game/gameobject/unit/LosHelper";
 import { Vector2 } from "@/game/math/Vector2";
 import { Box2 } from "@/game/math/Box2";
+import { isCrossDeckShot } from "@/game/map/bridgeLevel";
 export enum AttackState {
     Idle = 0,
     CheckRange = 1,
@@ -38,7 +39,9 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     private opportunityFireTask?: any;
     private retaliateTarget?: any;
     private currentTarget?: any;
+    private tileOccupation: any;
     constructor(e: any, t: any) {
+        this.tileOccupation = t;
         this.rangeHelper = new RangeHelper(t);
         this.losHelper = new LosHelper(e, t);
     }
@@ -537,7 +540,18 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                     ? this.rangeHelper.isInRange(e, d, u.minRange, r, u.rules.cellRangefinding) &&
                         (!s || this.rangeHelper.isInRange2(s, d, 0, r))
                     : this.rangeHelper.isInWeaponRange(e, d, u, i.rules)) &&
-                (a || this.losHelper.hasLineOfSight(e, d, u))) {
+                (a || this.losHelper.hasLineOfSight(e, d, u)) &&
+                // A target the fire gate will refuse is never acquired: the
+                // shooter that acquired it usually may not move (holdGround is
+                // set for every passive acquisition outside the 11
+                // DefaultToGuardArea sections), so the attack task would end on
+                // its first tick and this scan would hand the same pair back
+                // every normalTargetingDelay - the silent stand-off, for ever.
+                !isCrossDeckShot(this.tileOccupation, {
+                    tile: e.tile,
+                    onBridge: !!e.onBridge,
+                    airborne: e.zone === ZoneType.Air,
+                }, { tile: d.tile, onBridge: !!d.onBridge })) {
                 let h = this.rangeHelper.distance3(e, d) /
                     Coords.LEPTONS_PER_TILE;
                 h = this.computeThreat(d, e, u, h, i.rules.general.threat);

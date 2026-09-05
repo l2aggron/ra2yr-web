@@ -12,7 +12,7 @@ import { LosHelper } from "@/game/gameobject/unit/LosHelper";
 import { MoveResult } from "@/game/gameobject/trait/MoveTrait";
 import { GameSpeed } from "@/game/GameSpeed";
 import { Coords } from "@/game/Coords";
-import { deckBridgeOnTile } from "@/game/map/bridgeLevel";
+import { hasDeck, isCrossDeckShot } from "@/game/map/bridgeLevel";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { MovePositionHelper } from "@/game/gameobject/unit/MovePositionHelper";
@@ -185,20 +185,35 @@ export class AttackTask extends Task {
                 !map.terrain.findObstacles({ tile, onBridge: bridge }, obj).length);
         let fallback: Position | undefined;
         const tileFinder = new RadialTileFinder(map.tiles, map.mapBounds, targetTile, foundation, 1, Math.ceil(this.weapon.rules.range), (tile: any) => {
-            let found = false;
+            // A bridged cell is two candidate positions, and RangeHelper measures
+            // a bare cell at its ground height: handing it the cell itself put
+            // every candidate under the deck, where retail's shooter gate
+            // (CheckTargetLOS 0x6F7220) refuses it and a dog was offered no cell
+            // at all against a target standing on the bridge. Each passable
+            // layer is measured at the height it actually stands at instead.
+            const sources: any[] = [];
             if (isPassable(tile, undefined)) {
                 fallback = fallback ?? { tile, onBridge: undefined };
-                found = true;
+                sources.push({
+                    rx: tile.rx,
+                    ry: tile.ry,
+                    z: tile.z + (isFlying ? obj.position.tileElevation : 0),
+                    onBridge: false,
+                });
             }
             if (tile.onBridgeLandType !== undefined) {
                 const bridge = tileOccupation.getBridgeOnTile(tile);
                 if (isPassable(tile, bridge)) {
                     fallback = fallback ?? { tile, onBridge: bridge };
-                    found = true;
+                    sources.push({
+                        rx: tile.rx,
+                        ry: tile.ry,
+                        z: tile.z + (hasDeck(bridge) ? bridge.tileElevation : 0),
+                        onBridge: hasDeck(bridge),
+                    });
                 }
             }
-            return (!!found &&
-                this.rangeHelper.isInWeaponRange(obj, targetTile, this.weapon, this.game.rules, tile));
+            return sources.some((source) => this.rangeHelper.isInWeaponRange(obj, targetTile, this.weapon, this.game.rules, source));
         });
         return { reachable: tileFinder.getNextTile(), fallback };
     }
@@ -445,7 +460,7 @@ export class AttackTask extends Task {
                 // pre-fire one: CheckRange is where the refusal is routed, so
                 // unless it is also a reason to move, the state machine walks
                 // straight back into PrepareToFire and recurses.
-                this.isBridgeCrossFireIllegal(obj) ||
+                this.isBridgeCrossFireIllegal(obj, isValidTarget) ||
                 (obj.isUnit() &&
                     obj.rules.balloonHover &&
                     !obj.rules.hoverAttack &&
@@ -687,11 +702,8 @@ export class AttackTask extends Task {
         obj.turretTrait.desiredFacing = FacingUtil.fromMapCoords(new Vector2(direction.x, direction.z));
     }
     /**
-     * Retail TechnoClass::GetFireError 0x6FC0B0: a shot between the two sides of
-     * a bridge deck is ILLEGAL when the shooter and the target disagree about
-     * OnBridge, BOTH cells carry a bridge, and the shooter is not in the air.
-     * Retail asks OnBridge and IsInAir separately - an airborne shooter is never
-     * gated, however the cells under it are flagged.
+     * The fire gate of retail's TechnoClass::GetFireError 0x6FC0B0 (the rule
+     * itself lives in isCrossDeckShot).
      *
      * A refusal is routed into AttackState.CheckRange, not out of the task:
      * ending the task here made the unit re-acquire the same target on the next
@@ -700,20 +712,32 @@ export class AttackTask extends Task {
      * majority: only 101 of artmd.ini's 1582 sections declare FireUp) and the
      * re-entry after the FireUp wait - plus the CheckRange decision they are
      * routed to, which has to agree that a move is needed or the two states
-     * bounce off each other.
+     * bounce off each other. A shooter that may not move (holdGround, a
+     * building, a target out of bounds) still ends the task on the refusal -
+     * retail's Assign_Target(NULL) - and AttackTrait.scanForTarget is what keeps
+     * that from being an endless re-acquisition.
      */
-    private isBridgeCrossFireIllegal(obj: any): boolean {
-        if (obj.zone === ZoneType.Air) {
-            return false;
+    private isBridgeCrossFireIllegal(obj: any, isValidTarget: boolean = true): boolean {
+        return isCrossDeckShot(this.game.map.tileOccupation, {
+            tile: obj.tile,
+            onBridge: !!obj.onBridge,
+            airborne: obj.zone === ZoneType.Air,
+        }, this.effectiveTargetPosition(isValidTarget));
+    }
+    /**
+     * The position the shot is measured against - the same one `effectiveTarget`
+     * names in CheckRange: the target object where it stands NOW while it is
+     * valid, and the last place it was seen once it is not. Target.tile is
+     * captured when the Target is created and never moves, so a refusal keyed on
+     * it outlives the target's stay on the bridge.
+     */
+    private effectiveTargetPosition(isValidTarget: boolean): Position {
+        if (this.target.obj) {
+            return isValidTarget
+                ? { tile: this.target.obj.tile, onBridge: !!this.target.obj.onBridge }
+                : this.lastValidTargetPosition!;
         }
-        const targetObj = this.target.obj;
-        const targetOnBridge = targetObj ? !!targetObj.onBridge : !!this.target.isBridge();
-        if (targetOnBridge === !!obj.onBridge) {
-            return false;
-        }
-        const tileOccupation = this.game.map.tileOccupation;
-        return (!!deckBridgeOnTile(tileOccupation, obj.tile) &&
-            !!deckBridgeOnTile(tileOccupation, this.target.tile));
+        return { tile: this.target.tile, onBridge: !!this.target.isBridge() };
     }
     private shouldDropTarget(target: any): boolean {
         return (this.forceDropTarget ||

@@ -12,6 +12,7 @@ import { LocomotorType } from "@/game/type/LocomotorType";
 import { bresenham } from "@/util/bresenham";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { Vector2 } from "@/game/math/Vector2";
+import { deckBridgeOnTile } from "@/game/map/bridgeLevel";
 export const STRAFE_CLOSE_ENOUGH = 2;
 export class MoveInWeaponRangeTask extends MoveTask {
     public target: any;
@@ -81,7 +82,7 @@ export class MoveInWeaponRangeTask extends MoveTask {
                 this.updateTarget(tile, false);
             }
         }
-        this.bomberInitialLock = this.isCloseEnoughToDest(unit, unit.tile, unit.onBridge);
+        this.bomberInitialLock = this.isCloseEnoughToDest(unit, unit.tile);
         super.onStart(unit);
     }
     cancel() {
@@ -158,15 +159,18 @@ export class MoveInWeaponRangeTask extends MoveTask {
             return false;
         }
         return (!(this.isBombingRun(unit) && !this.bomberCanReturn(tile)) &&
-            (this.isCancelling() || this.isCloseEnoughToDest(unit, tile, onBridge)));
+            (this.isCancelling() || this.isCloseEnoughToDest(unit, tile)));
     }
     /**
-     * `onBridge` names the layer the unit would occupy at `tile`; MoveTask calls
-     * this slot with `closeEnoughTiles` instead, which this subclass never sets,
-     * so only an explicit `true` is read as the deck and the unit's own cell
-     * answers for itself.
+     * ceiling: this override drops MoveTask's `maxDistance`/`closeEnoughTiles`
+     * slot - "close enough" for an attacker is weapon range, not a tile count -
+     * so a MoveInWeaponRangeTask constructed WITH `closeEnoughTiles` would lose
+     * the strictCloseEnough limit at MoveTask.ts:398. No caller sets one (the
+     * constructor passes only pathFinderIgnoredBlockers). Upgrade path: take the
+     * limit as an own field and AND it in here, rather than through the
+     * inherited slot, which is how it came to be read as a bridge layer.
      */
-    isCloseEnoughToDest(unit: any, tile: any, onBridge?: any): boolean {
+    isCloseEnoughToDest(unit: any, tile: any): boolean {
         if (unit.rules.balloonHover && !unit.rules.hoverAttack) {
             // The approach ends on the cell that holds retail's building
             // coordinate (getHoverParkSpot), not on the nearest cell the
@@ -181,7 +185,7 @@ export class MoveInWeaponRangeTask extends MoveTask {
             return this.rangeHelper.isInTileRange(tile, parkSpot ? parkSpot.tile : this.target, 0, 0);
         }
         if (this.weapon.rules.cellRangefinding || !unit.isInfantry()) {
-            return (this.rangeHelper.isInWeaponRange(unit, this.target, this.weapon, this.game.rules, this.rangeSourceAt(tile, onBridge === true || (tile === unit.tile && !!unit.onBridge))) &&
+            return (this.rangeHelper.isInWeaponRange(unit, this.target, this.weapon, this.game.rules, this.rangeSourceAt(tile, unit)) &&
                 this.losHelper.hasLineOfSight(tile, this.target, this.weapon));
         }
         const offset = unit.zone === ZoneType.Air
@@ -195,12 +199,43 @@ export class MoveInWeaponRangeTask extends MoveTask {
             this.losHelper.hasLineOfSight(tile, this.target, this.weapon));
     }
     /**
-     * A cell as a range source. RangeHelper measures a bare cell at its ground
-     * height, so a cell the unit would stand on the deck of says which layer it
-     * means (RangeHelper's TileCoord.onBridge).
+     * The unit's firing position at `tile`, at the height it would actually fire
+     * from: retail measures the shooter at its own Z (`a2[2]` in
+     * TechnoClass::CheckTargetLOS 0x6F7220), which is why an aircraft over a
+     * bridge is not gated by the deck beneath it, while RangeHelper measures a
+     * bare cell at the cell's ground height and would put that aircraft under
+     * the deck.
+     *
+     * On the unit's OWN cell the height is already known - position.tileElevation
+     * carries both the deck it stands on and the altitude it flies at
+     * (Game.ts:401) - and so is the layer, which is why a unit standing UNDER a
+     * bridge stays under it here. A cell it has not reached has neither, so it
+     * answers with what the unit would have there: the deck where the cell
+     * carries one and the unit is not flying over it, its own altitude where it
+     * is.
      */
-    private rangeSourceAt(tile: any, onBridge: boolean): any {
-        return onBridge ? { rx: tile.rx, ry: tile.ry, z: tile.z, onBridge: true } : tile;
+    private rangeSourceAt(tile: any, unit: any): any {
+        if (tile === unit.tile) {
+            return {
+                rx: tile.rx,
+                ry: tile.ry,
+                z: tile.z + unit.position.tileElevation,
+                onBridge: !!unit.onBridge,
+            };
+        }
+        const airborne = unit.zone === ZoneType.Air;
+        const deck = airborne
+            ? undefined
+            : deckBridgeOnTile(this.game.map.tileOccupation, tile);
+        return {
+            rx: tile.rx,
+            ry: tile.ry,
+            // An airborne unit takes its altitude with it; one on the ground
+            // takes the cell's own layer, so a unit that is on a deck NOW is not
+            // measured four levels up over the open ground beside it.
+            z: tile.z + (airborne ? unit.position.tileElevation : deck?.tileElevation ?? 0),
+            onBridge: !!deck,
+        };
     }
     findRelocationTile(fromTile: any, toTile: any, unit: any): any {
         if (unit.rules.movementZone !== MovementZone.Fly) {
@@ -345,7 +380,7 @@ export class MoveInWeaponRangeTask extends MoveTask {
                 break;
         }
         if (tile) {
-            const tileFinder = new RadialTileFinder(map.tiles, map.mapBounds, tile as any, { width: 1, height: 1 }, 0, maxDist, (t) => this.rangeHelper.isInWeaponRange(unit, this.target, this.weapon, this.game.rules, this.rangeSourceAt(t, !!(t as any).onBridgeLandType)) &&
+            const tileFinder = new RadialTileFinder(map.tiles, map.mapBounds, tile as any, { width: 1, height: 1 }, 0, maxDist, (t) => this.rangeHelper.isInWeaponRange(unit, this.target, this.weapon, this.game.rules, this.rangeSourceAt(t, unit)) &&
                 this.losHelper.hasLineOfSight(t, this.target, this.weapon) &&
                 map.terrain.getPassableSpeed(t, unit.rules.speedType, unit.isInfantry(), !!t.onBridgeLandType) > 0 &&
                 !map.terrain.findObstacles({ tile: t, onBridge: !!t.onBridgeLandType }, unit).length);

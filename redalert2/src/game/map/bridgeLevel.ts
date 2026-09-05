@@ -49,3 +49,33 @@ export function deckElevationOnTile(tileOccupation: BridgeTileOccupation, tile: 
 export function isBelowDeck(elevation: number, deckElevation: number): boolean {
     return elevation < deckElevation;
 }
+
+/**
+ * Retail TechnoClass::GetFireError 0x6FC0B0: a shot between the two sides of a
+ * bridge deck is ILLEGAL when the shooter and the target disagree about
+ * OnBridge, BOTH cells carry a deck, and the shooter is not in the air. Retail
+ * asks OnBridge and IsInAir separately - an airborne shooter is never gated,
+ * however the cells under it are flagged - so `airborne` is the caller's own
+ * zone test rather than something read off a cell.
+ *
+ * The refusal is asked at both ends of the engagement: where the shot is taken
+ * (AttackTask) and where the target is CHOSEN (AttackTrait.scanForTarget). A
+ * shooter that may not move - which is every passive acquisition outside the 11
+ * DefaultToGuardArea sections - has no third option, so a pair the fire gate
+ * will refuse must never be acquired in the first place, or the attack ends on
+ * the refused tick and the same pair comes back every normalTargetingDelay.
+ */
+export function isCrossDeckShot(tileOccupation: BridgeTileOccupation, shooter: {
+    tile: BridgeTile;
+    onBridge?: boolean;
+    airborne: boolean;
+}, target: {
+    tile: BridgeTile;
+    onBridge?: boolean;
+}): boolean {
+    if (shooter.airborne || !!shooter.onBridge === !!target.onBridge) {
+        return false;
+    }
+    return (!!deckBridgeOnTile(tileOccupation, shooter.tile) &&
+        !!deckBridgeOnTile(tileOccupation, target.tile));
+}
