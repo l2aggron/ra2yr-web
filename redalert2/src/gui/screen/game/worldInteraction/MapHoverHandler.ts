@@ -105,7 +105,7 @@ export class MapHoverHandler {
         const previousGroundTile = this.currentHoverGroundTile;
         const previousBridgeTile = this.currentHoverBridgeTile;
         const groundTile = this.mapTileIntersectHelper.getTileAtScreenPoint(this.lastPointerPos);
-        const bridgeTile = this.getHighBridgeTileAtScreenPoint(this.lastPointerPos);
+        const bridgeTile = this.getHighBridgeTileAtScreenPoint(this.lastPointerPos, groundTile);
         this.currentHoverGroundTile = groundTile;
         this.currentHoverBridgeTile = bridgeTile;
         const intersection = this.entityIntersectHelper.getEntityAtScreenPoint(this.lastPointerPos);
@@ -190,11 +190,45 @@ export class MapHoverHandler {
     private getHighBridgeTileAtScreenPoint(pointer: {
         x: number;
         y: number;
-    }): any | undefined {
+    }, groundTile?: any): any | undefined {
         const result = this.pickClosestBridgeTileByScreenPoint(this.collectHighBridgeCandidates(pointer), pointer);
-        return result && result.distance <= MapHoverHandler.MAX_BRIDGE_PICK_DISTANCE
-            ? result.tile
-            : undefined;
+        if (!result || result.distance > MapHoverHandler.MAX_BRIDGE_PICK_DISTANCE) {
+            return undefined;
+        }
+        // MAX_BRIDGE_PICK_DISTANCE alone is screen proximity with nothing to lose
+        // to: the deck wins any pixel within 72px of its drawn centre even when
+        // the pointer is sitting dead on an ordinary ground cell. That is the
+        // seam-cell defect -- the bank cell one step beyond a high-bridge head
+        // stands at the deck plane, carries no bridge, and was silently
+        // retargeted one cell up-span onto the deck. So the deck must also be at
+        // least as close as the ground tile's OWN projected centre.
+        //
+        // <= and not <: measured live on grinder.map at zooms 1.267 and 2, the
+        // two distances are EQUAL at every genuine deck pixel (0.5px each at
+        // 1.267, 0.0px each at 2) -- exact by construction, because the deck's
+        // drawn centre is precisely the projection of the riverbed cell two
+        // tiles up-span. Strict < sent 8 of 10 sampled deck pixels to the
+        // ground; <= classified all 10 deck pixels and both seam pixels
+        // correctly. At the seam pixel the split is 1px ground against 37-39px
+        // deck, and it widens with zoom (at the head deck cell the deck wins by
+        // 37.5px at zoom 1.267 and 60px at zoom 2), so only the exact tie is
+        // delicate and the tie is what the deck is given.
+        //
+        // This APPROXIMATES retail's rule rather than reproducing it: retail
+        // (out/UnitClass_MouseOverCell_0x7404B0.c) lets the cell under the
+        // cursor decide and adds BridgeHeight only for that cell's own 0x100
+        // flag. Our z=0 hit-test resolves a deck pixel to the riverbed cell,
+        // which carries no bridge, so retail's rule as written would disable
+        // deck hovering outright.
+        const groundCenter = groundTile &&
+            this.mapTileIntersectHelper.getTileCenterScreenPoint(groundTile, 0);
+        if (groundCenter) {
+            const groundDistance = Math.hypot(pointer.x - groundCenter.x, pointer.y - groundCenter.y);
+            if (result.distance > groundDistance) {
+                return undefined;
+            }
+        }
+        return result.tile;
     }
     private getBridgeTileAtScreenPoint(pointer: { x: number; y: number }, bridgeObject: any): any | undefined {
         const occupiedTiles = this.map.tileOccupation.calculateTilesForGameObject?.(bridgeObject.tile, bridgeObject) ?? [];

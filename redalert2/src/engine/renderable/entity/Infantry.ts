@@ -10,6 +10,7 @@ import { AnimProps } from "@/engine/AnimProps";
 import { IniSection } from "@/data/IniSection";
 import * as sequenceMap from "@/game/gameobject/infantry/sequenceMap";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
+import { bridgeBucketIfChanged, BridgeBucketMemo, DeckNeighbourhood } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { SequenceType } from "@/game/art/SequenceType";
 import * as math from "@/util/math";
@@ -84,7 +85,9 @@ export class Infantry {
     private lastCarrying?: boolean;
     private lastStance: StanceType;
     private lastBridgeRenderOrder?: number;
-    constructor(gameObject: any, rules: any, art: any, imageFinder: any, theater: any, palette: any, camera: any, lighting: any, debugFrame: any, gameSpeed: any, selectionModel: any, useSpriteBatching: boolean, useMeshInstancing: boolean, pipOverlay: any, worldSound: any) {
+    private bridgeOrderMemo: BridgeBucketMemo = {};
+    private deckNeighbourhood?: DeckNeighbourhood;
+    constructor(gameObject: any, rules: any, art: any, imageFinder: any, theater: any, palette: any, camera: any, lighting: any, debugFrame: any, gameSpeed: any, selectionModel: any, useSpriteBatching: boolean, useMeshInstancing: boolean, pipOverlay: any, worldSound: any, deckNeighbourhood?: DeckNeighbourhood) {
         this.gameObject = gameObject;
         this.rules = rules;
         this.art = art;
@@ -99,6 +102,7 @@ export class Infantry {
         this.useMeshInstancing = useMeshInstancing;
         this.pipOverlay = pipOverlay;
         this.worldSound = worldSound;
+        this.deckNeighbourhood = deckNeighbourhood;
         this.highlightAnimRunner = new HighlightAnimRunner(this.gameSpeed);
         this.objectArt = gameObject.art;
         this.label = "infantry_" + gameObject.rules.name;
@@ -521,10 +525,21 @@ export class Infantry {
     }
     private updateBridgeRenderOrder(): void {
         // Airborne units (jumpjet rocketeers etc.) fly OVER a high bridge, so they must
-        // render above its deck (renderOrder 1); without the Air check they'd get
-        // renderOrder 0 and be drawn behind the bridge — looking like they went under it.
-        const renderOrder = (this.gameObject.onBridge || this.gameObject.zone === ZoneType.Air) ? 2 : 0;
-        if (this.lastBridgeRenderOrder === renderOrder) {
+        // render above its deck; without the Air check they'd get renderOrder 0 and be
+        // drawn behind the bridge — looking like they went under it. A unit standing on
+        // a bridge seam cell has onBridge false at deck height, so the bucket is decided
+        // by height, not by the flag alone.
+        const tile = this.gameObject.tile;
+        // The deck scan behind this reads nine cells and this runs per unit per
+        // frame, on bridgeless maps too, so it is skipped while every input it
+        // reads is unchanged -- which is every frame of a unit standing still.
+        const renderOrder = bridgeBucketIfChanged(this.bridgeOrderMemo, {
+            tile,
+            onBridge: !!this.gameObject.onBridge,
+            zone: this.gameObject.zone,
+            drawHeight: tile ? tile.z + this.gameObject.tileElevation : 0,
+        }, this.deckNeighbourhood);
+        if (renderOrder === undefined || this.lastBridgeRenderOrder === renderOrder) {
             return;
         }
         this.lastBridgeRenderOrder = renderOrder;
@@ -584,6 +599,7 @@ export class Infantry {
         this.mainObject = this.createMainObject(art);
         this.posWrap.add(this.mainObject);
         this.lastBridgeRenderOrder = undefined;
+        this.bridgeOrderMemo.last = undefined;
         this.updateBridgeRenderOrder();
     }
     onCreate(renderableManager: any): void {

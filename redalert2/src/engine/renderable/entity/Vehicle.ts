@@ -20,6 +20,7 @@ import * as HarvesterTrait from "@/game/gameobject/trait/HarvesterTrait";
 import * as DeathType from "@/game/gameobject/common/DeathType";
 import * as FacingUtil from "@/game/gameobject/unit/FacingUtil";
 import * as ZoneType from "@/game/gameobject/unit/ZoneType";
+import { bridgeBucketIfChanged, BridgeBucketMemo, DeckNeighbourhood } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as InvulnerableAnimRunner from "@/engine/renderable/entity/InvulnerableAnimRunner";
 import * as GameSpeed from "@/game/GameSpeed";
 import * as BoxIntersectObject3D from "@/engine/renderable/entity/BoxIntersectObject3D";
@@ -208,6 +209,8 @@ export class Vehicle {
     lastMoving?: boolean;
     lastFiring?: boolean;
     lastBridgeRenderOrder?: number;
+    bridgeOrderMemo: BridgeBucketMemo = {};
+    deckNeighbourhood?: DeckNeighbourhood;
     destroyStartTime?: number;
     sinkWakeAnims: any[] = [];
     squidGrabAnim?: any;
@@ -216,7 +219,7 @@ export class Vehicle {
     renderableManager?: any;
     ambientSound?: any;
     resolveObjectRemove?: () => void;
-    constructor(e, t, i, r, s, a, n, o, l, c, h, u, d, g, p, m, f) {
+    constructor(e, t, i, r, s, a, n, o, l, c, h, u, d, g, p, m, f, deckNeighbourhood?: DeckNeighbourhood) {
         (this.gameObject = e),
             (this.rules = t),
             (this.imageFinder = r),
@@ -232,6 +235,7 @@ export class Vehicle {
             (this.useSpriteBatching = p),
             (this.pipOverlay = m),
             (this.worldSound = f),
+            (this.deckNeighbourhood = deckNeighbourhood),
             (this.rotorSpeeds = []),
             (this.vxlBuilders = []),
             (this.highlightAnimRunner = new T.HighlightAnimRunner(this.gameSpeed)),
@@ -724,9 +728,20 @@ export class Vehicle {
     }
     updateBridgeRenderOrder() {
         // Airborne units (aircraft) fly OVER a high bridge and must render above its
-        // deck; without the Air check they'd be drawn behind the bridge.
-        const renderOrder = (this.gameObject.onBridge || this.gameObject.zone === M.ZoneType.Air) ? 2 : 0;
-        if (this.lastBridgeRenderOrder === renderOrder) {
+        // deck; without the Air check they'd be drawn behind the bridge. A ground
+        // unit standing on a bridge seam cell has onBridge false at deck height, so
+        // the bucket is decided by height, not by the flag alone.
+        const tile = this.gameObject.tile;
+        // The deck scan behind this reads nine cells and this runs per unit per
+        // frame, on bridgeless maps too, so it is skipped while every input it
+        // reads is unchanged -- which is every frame of a unit standing still.
+        const renderOrder = bridgeBucketIfChanged(this.bridgeOrderMemo, {
+            tile,
+            onBridge: !!this.gameObject.onBridge,
+            zone: this.gameObject.zone,
+            drawHeight: tile ? tile.z + this.gameObject.tileElevation : 0,
+        }, this.deckNeighbourhood);
+        if (renderOrder === undefined || this.lastBridgeRenderOrder === renderOrder) {
             return;
         }
         this.lastBridgeRenderOrder = renderOrder;

@@ -1,3 +1,4 @@
+import { DeckNeighbourhood } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import { Building } from "@/engine/renderable/entity/Building";
 import { Vehicle } from "@/engine/renderable/entity/Vehicle";
 import { Terrain } from "@/engine/renderable/entity/Terrain";
@@ -95,6 +96,8 @@ interface MapRenderable {
     terrainLayer?: any;
     overlayLayer?: any;
     smudgeLayer?: any;
+    /** The map object the layer is built over (MapRenderable.ts:61). */
+    getGameObject?(): any;
 }
 interface ImageFinder {
 }
@@ -202,6 +205,18 @@ export class RenderableFactory {
         const artObject = this.art.getObject(name, ObjectType.Animation);
         return new Anim(name, artObject, { x: 0, y: 0 }, this.imageFinder as any, this.theater, this.camera, this.debugWireframes as any, this.gameSpeed as any, this.useSpriteBatching, undefined, this.worldSound as any);
     }
+    /**
+     * The map, as the deck lookup a unit renderable needs to decide its render
+     * bucket at a bridge seam. MapRenderable is built over the map object
+     * itself (WorldView.ts: `new MapRenderable(this.game.map, ...)`), so the
+     * factory needs no extra plumbing. The unit testers pass no MapRenderable;
+     * there the lookup is absent and the bucket falls back to the onBridge flag,
+     * which is all a bridgeless test map can say.
+     */
+    private getDeckNeighbourhood(): DeckNeighbourhood | undefined {
+        const map = this.mapRenderable?.getGameObject?.();
+        return map?.tiles && map?.tileOccupation ? map as DeckNeighbourhood : undefined;
+    }
     create(entity: GameEntity): RenderableEntity {
         let palette = this.theater.getPalette(entity.art.paletteType, entity.art.customPaletteName);
         const plugins: Plugin[] = [];
@@ -243,7 +258,7 @@ export class RenderableFactory {
                 }
             }
             else if (entity.isVehicle()) {
-                renderable = new Vehicle(entity, this.rules, this.art, this.imageFinder, this.theater, this.voxels, this.voxelAnims, palette, this.camera, this.lighting, this.debugWireframes, this.gameSpeed, selectionModel, this.vxlBuilderFactory, this.useSpriteBatching, pipOverlay, this.worldSound);
+                renderable = new Vehicle(entity, this.rules, this.art, this.imageFinder, this.theater, this.voxels, this.voxelAnims, palette, this.camera, this.lighting, this.debugWireframes, this.gameSpeed, selectionModel, this.vxlBuilderFactory, this.useSpriteBatching, pipOverlay, this.worldSound, this.getDeckNeighbourhood());
                 if (entity.rules.damageParticleSystems.length) {
                     plugins.push(new DamageSmokePlugin(entity, this.art, this.theater, this.imageFinder, this.gameSpeed));
                 }
@@ -259,7 +274,7 @@ export class RenderableFactory {
                 }
             }
             else if (entity.isInfantry()) {
-                renderable = new Infantry(entity, this.rules, this.art, this.imageFinder, this.theater, palette, this.camera, this.lighting, this.debugWireframes, this.gameSpeed, selectionModel, this.useSpriteBatching, this.useMeshInstancing, pipOverlay, this.worldSound);
+                renderable = new Infantry(entity, this.rules, this.art, this.imageFinder, this.theater, palette, this.camera, this.lighting, this.debugWireframes, this.gameSpeed, selectionModel, this.useSpriteBatching, this.useMeshInstancing, pipOverlay, this.worldSound, this.getDeckNeighbourhood());
                 if (entity.disguiseTrait) {
                     plugins.push(new InfantryDisguisePlugin(entity, entity.disguiseTrait, this.localPlayer, this.alliances, renderable, this.art, this.gameSpeed));
                 }
