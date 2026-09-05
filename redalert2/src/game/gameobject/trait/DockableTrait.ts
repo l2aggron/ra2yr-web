@@ -19,6 +19,15 @@ export class DockableTrait {
     [NotifyTeleport.onBeforeTeleport](target: any, context: any, tile: any, keepDock: boolean): void {
         if (!keepDock) {
             this.undock(target);
+            // UnitOrderTrait.onBeforeTeleport drops the task queue without
+            // onEnd, so a ReturnOreTask's reservation would otherwise leak and
+            // hold the dock against every later harvester.
+            this.unreserve(target);
+        }
+    }
+    unreserve(target: any): void {
+        if (this.reservedDock && !this.reservedDock.isDisposed) {
+            this.reservedDock.dockTrait.unreserveDockForUnit(target);
         }
     }
     undock(target: any): void {

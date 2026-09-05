@@ -28,7 +28,12 @@ export class GatherOreTask extends Task {
     private target?: any;
     public useChildTargetLines: boolean = true;
     public preventOpportunityFire: boolean = false;
-    constructor(game: any, initialTarget?: any, explicitOrder: boolean = false) {
+    /**
+     * `departureBlockers`: buildings the first move may drive through — the
+     * refinery a harvester is leaving after unloading, whose pad column is
+     * closed to any unit without a link to it.
+     */
+    constructor(game: any, initialTarget?: any, explicitOrder: boolean = false, private departureBlockers?: any[]) {
         super();
         this.game = game;
         this.initialTarget = initialTarget;
@@ -119,8 +124,11 @@ export class GatherOreTask extends Task {
                         harvester.lastOreSite = this.target;
                     }
                 }
+                const ignoredBlockers = this.departureBlockers;
+                this.departureBlockers = undefined;
                 this.children.push(new MoveTask(this.game, this.target, false, {
-                    closeEnoughTiles: closeEnough
+                    closeEnoughTiles: closeEnough,
+                    ignoredBlockers,
                 }), new CallbackTask(() => {
                     if (![MoveResult.Success, MoveResult.CloseEnough, MoveResult.Cancel]
                         .includes(unit.moveTrait.lastMoveResult)) {
