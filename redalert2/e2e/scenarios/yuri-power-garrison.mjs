@@ -67,6 +67,29 @@ const REACTOR_PER_MAN = 100;
 const REACTOR_CAPACITY = 5;
 const REACTOR_MAX_HP = 700;
 
+/**
+ * The two looks of one occupancy state, in `ActiveAnim`/`ActiveAnimTwo` order:
+ * `[YAPOWR]` ActiveAnim=YAPOWR_A is the EMPTY reactor and ActiveAnimTwo=
+ * YAPOWR_B the garrisoned one, and retail draws exactly one of them
+ * (BuildingClass::UpdateAnimations @0x4509D0:59-73). The mask below is the
+ * ACTIVE family's per-slot `get3DObject().visible`, so `[false, true]` is
+ * "YAPOWR_B alone" and `[true, false]` is "YAPOWR_A alone"; the defect
+ * yr-unload-animation-missing fixed drew `[true, true]` for ever.
+ */
+const MASK_GARRISONED = 'false,true';
+const MASK_EMPTY = 'true,false';
+/** How long the five men get to reach the map after the deploy order. */
+const RELEASE_POLLS = 60;
+/** AC-5: per-channel difference (0..255) that counts a pixel as changed. */
+const PIXEL_DELTA = 24;
+/**
+ * AC-5: half-size of the reactor's own box, in tiles along the iso diagonal.
+ * [YAPOWR] is a 2x2 with a sprite that stands taller than its footprint, so the
+ * box is the foundation plus the body above it and nothing beyond -- the five
+ * men land outside it, and they are hidden for the read besides.
+ */
+const REACTOR_RADIUS_TILES = 2;
+
 // [CombatDamage] OccupyWeaponRange=5, so trunc(min(w,h)/2) + 5.
 const OCCUPY_WEAPON_RANGE = 5;
 // [UCPara] / [UCPsychicJab] both declare Range=6 and ROF=15.
@@ -88,13 +111,35 @@ const BLOCK_CANDIDATES = ['CACITY01', 'CACITY04', 'CANEWY01', 'CAWASH04',
 
 // ---------------------------------------------------------------- page probes
 
-/** The house's power tally plus everything the reactor says about itself. */
+/**
+ * The house's power tally plus everything the reactor says about itself --
+ * including what its renderable DRAWS, which is what AC-4 is about.
+ *
+ * `activeVisible` is the ACTIVE family's per-slot `get3DObject().visible`, read
+ * off the renderable manager's renderable for the reactor (the same route
+ * tank-bunker's `stageProbe` takes to the bunker's SPECIAL halves), and
+ * `activeNames` is the art `BuildingAnimArtProps` parsed for those same slots,
+ * so an assertion reads in YAPOWR_A / YAPOWR_B rather than in bare indices.
+ * Read from the renderable and not from a trait field or an event on purpose:
+ * the criterion is about what reaches the screen.
+ */
 const reactorProbe = () => {
     const debug = window.__ra2debug;
     const reactor = window.__e2eCast.reactor;
     const power = debug.localPlayer.powerTrait.debugGetState();
+    const renderable = debug.renderableManager.getRenderableByGameObject(reactor);
+    // AnimationType.ACTIVE = 2 (the enum cannot cross the bridge into the page).
+    const activeObjects = renderable?.animObjects?.get(2) ?? [];
+    const activeArt = renderable?.animArtProps?.getByType?.(2) ?? [];
+    const activeVisible = activeObjects.map((object) => !!object.get3DObject().visible);
     return {
         tick: debug.game.currentTick,
+        activeVisible,
+        activeNames: activeArt.map((data) => data.name),
+        activeDrawn: activeVisible
+            .map((visible, index) => (visible ? activeArt[index]?.name ?? `slot${index}` : null))
+            .filter((name) => name !== null)
+            .join(' ') || '-',
         power: power.power,
         drain: power.drain,
         men: reactor.absorbTrait?.getPassengerCount() ?? -1,
@@ -254,6 +299,212 @@ const recomputePower = (page, key) => page.evaluate((name) => {
     power.updateFrom(building, 'update', debug.game);
     return { before, after: power.debugGetState().power };
 }, key);
+
+/**
+ * Record which ACTIVE slots the reactor DRAWS, on every rendered frame.
+ *
+ * A poll cannot answer AC-4: the claim is about every frame after the men land,
+ * and the swap itself is a one-frame event that a 100 ms poll steps over. So
+ * the sampling happens in the page on `requestAnimationFrame`, the same idiom
+ * tank-bunker's `watchBunker` uses for the bunker's SPECIAL halves.
+ *
+ * One row per frame -- tick and mask -- because the assertion has to be able to
+ * say WHICH frames it covered: `AbsorbTrait.release` and the renderable's
+ * occupancy latch (`Building.update` -> `setActiveAnimationVisible`) run on
+ * different ticks, so the window the mask must be `[true, false]` over starts
+ * at the tick the men were seen on the map, not at the order.
+ */
+const watchActive = (page, key) => page.evaluate((name) => {
+    const debug = window.__ra2debug;
+    const building = window.__e2eCast[name];
+    const renderable = debug.renderableManager.getRenderableByGameObject(building);
+    if (!renderable) throw new Error(`watchActive: no renderable for '${name}'`);
+    const seen = { rows: [], masks: {}, dropped: 0 };
+    window.__e2eActive = seen;
+    const step = () => {
+        if (window.__e2eActive !== seen) return;
+        const slots = renderable.animObjects.get(2) ?? [];   // AnimationType.ACTIVE
+        const mask = slots.map((object) => !!object.get3DObject().visible).join(',');
+        seen.masks[mask] = (seen.masks[mask] ?? 0) + 1;
+        // Bounded, so a window that runs long cannot grow without limit; the
+        // count of what was dropped is reported rather than silently lost.
+        if (seen.rows.length < 4000) seen.rows.push({ tick: debug.game.currentTick, mask });
+        else seen.dropped++;
+        requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+    return true;
+}, key);
+
+const stopWatchingActive = (page) => page.evaluate(() => {
+    const seen = window.__e2eActive;
+    window.__e2eActive = undefined;
+    return seen;
+});
+
+/**
+ * AC-5's pixel half: render the world NOW and read a box over the reactor out
+ * of the drawing buffer.
+ *
+ * `page.screenshot` captures this canvas black on this machine (e2e/README.md),
+ * so the pixels come from `gl.readPixels` right after an explicit
+ * `renderer.render` in the same task -- the context is created with
+ * `preserveDrawingBuffer: false`, so a readback taken after the frame is
+ * composited returns nothing. Same route as dominator-strike's reader, cut down
+ * to the two reads this criterion needs.
+ *
+ * Three modes:
+ * - `store` keeps the box as the baseline;
+ * - `diff` counts the pixels that differ from it;
+ * - `swap` is the same-instant reading: force the ACTIVE family to `mask`,
+ *   render and read, put the real mask back, render and read again, and diff
+ *   the two. Both renders happen inside this one synchronous task, so nothing
+ *   else in the frame can differ -- the count is the two looks apart, and
+ *   neither the released men nor an ambient animation can supply it.
+ *
+ * `hide` takes cast keys (arrays included) out of the frame for every grab, so
+ * the five men on the map cannot contribute to `diff` either -- the crop is
+ * belt, this is braces.
+ */
+const reactorPixels = (page, key, spec) => page.evaluate(([name, options]) => {
+    const debug = window.__ra2debug;
+    const building = window.__e2eCast[name];
+    const worldScene = debug.worldScene;
+    const three = debug.renderer.renderer;
+    const camera = worldScene.camera;
+    const gl = three.getContext();
+    const Vector3 = camera.position.constructor;
+    const renderable = debug.renderableManager.getRenderableByGameObject(building);
+    if (!renderable) throw new Error(`reactorPixels: no renderable for '${name}'`);
+
+    // The viewport arithmetic reproduces `Renderer.render`'s exactly (device
+    // pixels, GL origin bottom-left), so the readback lines up with what the
+    // game draws.
+    const ratio = debug.renderer.pixelRatio ?? three.getPixelRatio();
+    const canvasHeight = three.domElement.height;
+    const vp = worldScene.viewport;
+    const top = Math.round(vp.y * ratio);
+    const view = {
+        x: Math.round(vp.x * ratio),
+        width: Math.max(1, Math.round(vp.width * ratio)),
+        height: Math.min(Math.max(1, Math.round(vp.height * ratio)), Math.max(1, canvasHeight - top)),
+    };
+    view.y = canvasHeight - top - view.height;
+
+    const project = (x, y, z) => {
+        const v = new Vector3(x, y, z).project(camera);
+        return { x: ((v.x + 1) / 2) * view.width, y: ((v.y + 1) / 2) * view.height };
+    };
+    // The building's own draw position: the world translation of its renderable,
+    // which is where its sprite and every ACTIVE slot hang. World units are
+    // leptons, so +256 along x is one tile and gives the box its scale.
+    const world = renderable.get3DObject().matrixWorld.elements;
+    const centre = project(world[12], world[13], world[14]);
+    const side = project(world[12] + 256, world[13], world[14]);
+    const tilePx = Math.hypot(side.x - centre.x, side.y - centre.y);
+    const half = Math.max(2, Math.round(options.radiusTiles * tilePx));
+    const x0 = Math.max(0, Math.round(centre.x) - half);
+    const y0 = Math.max(0, Math.round(centre.y) - half);
+    const x1 = Math.min(view.width, Math.round(centre.x) + half);
+    const y1 = Math.min(view.height, Math.round(centre.y) + half);
+    const box = { x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0) };
+
+    const batches = worldScene.meshBatchManager;
+    const rebuild = () => {
+        worldScene.scene.updateMatrixWorld(false);
+        batches?.updateMeshes();
+    };
+    const grab = () => {
+        three.clear();
+        three.setViewport(view.x / ratio, view.y / ratio, view.width / ratio, view.height / ratio);
+        three.render(worldScene.scene, camera);
+        const read = new Uint8Array(box.width * box.height * 4);
+        gl.readPixels(view.x + box.x, view.y + box.y, box.width, box.height, gl.RGBA, gl.UNSIGNED_BYTE, read);
+        return read;
+    };
+    const diff = (before, after) => {
+        let changed = 0;
+        let maxDelta = 0;
+        for (let i = 0; i < after.length; i += 4) {
+            let delta = 0;
+            for (let c = 0; c < 3; c++) {
+                delta = Math.max(delta, Math.abs(after[i + c] - before[i + c]));
+            }
+            if (delta >= options.threshold) changed++;
+            if (delta > maxDelta) maxDelta = delta;
+        }
+        return { changed, maxDelta };
+    };
+
+    // Take the named cast members out of the frame for the whole call. Their
+    // own visibility is restored below, whatever the mode did.
+    const hidden = [];
+    for (const hideKey of options.hide ?? []) {
+        const member = window.__e2eCast[hideKey];
+        for (const unit of Array.isArray(member) ? member : [member]) {
+            const unitRenderable = unit && debug.renderableManager.getRenderableByGameObject(unit);
+            const object3D = unitRenderable?.get3DObject?.();
+            if (!object3D) continue;
+            hidden.push([object3D, object3D.visible]);
+            object3D.visible = false;
+        }
+    }
+    if (hidden.length) rebuild();
+
+    const slots = renderable.animObjects.get(2) ?? [];   // AnimationType.ACTIVE
+    const realMask = slots.map((object) => !!object.get3DObject().visible);
+    let result;
+    try {
+        if (options.mode === 'swap') {
+            const wanted = options.mask;
+            slots.forEach((object, index) => { object.get3DObject().visible = !!wanted[index]; });
+            rebuild();
+            const asWas = grab();
+            slots.forEach((object, index) => { object.get3DObject().visible = realMask[index]; });
+            rebuild();
+            const asNow = grab();
+            const apart = diff(asWas, asNow);
+            result = { pxChanged: apart.changed, pxMaxDelta: apart.maxDelta,
+                swappedTo: wanted.join(','), backTo: realMask.join(',') };
+        } else {
+            const pixels = grab();
+            let lit = 0;
+            for (let i = 0; i < pixels.length; i += 4) {
+                if (pixels[i] > 8 || pixels[i + 1] > 8 || pixels[i + 2] > 8) lit++;
+            }
+            if (options.mode === 'store') {
+                window.__e2eReactorBase = { box, pixels };
+                result = { pxLit: lit, pxStored: true, pxChanged: null };
+            } else {
+                const base = window.__e2eReactorBase;
+                if (!base) throw new Error('reactorPixels: no baseline was stored');
+                if (base.box.x !== box.x || base.box.y !== box.y
+                    || base.box.width !== box.width || base.box.height !== box.height) {
+                    throw new Error(`reactorPixels: the box moved, ${JSON.stringify(base.box)}`
+                        + ` -> ${JSON.stringify(box)}`);
+                }
+                const against = diff(base.pixels, pixels);
+                result = { pxLit: lit, pxChanged: against.changed, pxMaxDelta: against.maxDelta };
+            }
+        }
+    } finally {
+        for (const [object3D, wasVisible] of hidden) object3D.visible = wasVisible;
+        if (hidden.length) rebuild();
+        // Leave the canvas as the game draws it: the grabs above cleared the
+        // whole buffer and the HUD lives in another scene, so a recording frame
+        // taken in between would show a bare world.
+        debug.renderer.render();
+    }
+    return {
+        ...result,
+        pxBox: `${box.width}x${box.height}@${box.x},${box.y}`,
+        pxTotal: box.width * box.height,
+        pxUnclamped: 2 * half * (2 * half),
+        pxTilePx: Number(tilePx.toFixed(1)),
+        hidden: hidden.length,
+        mask: realMask.join(','),
+    };
+}, [key, spec]);
 
 /**
  * Try each candidate until one spawns with a 4x4 foundation AND gets a
@@ -437,7 +688,8 @@ async function measureFireRate(page, key, seconds, log, { at = null, order = nul
 
 const GARRISON_COLUMNS = ['t', 'tick', 'occupants', 'canOccupyFire', 'armed', 'installed',
     'resolved', 'weaponRange', 'weaponRof', 'shots', 'turn', 'crew'];
-const REACTOR_COLUMNS = ['t', 'tick', 'power', 'drain', 'men', 'hp', 'health', 'armed', 'occupants'];
+const REACTOR_COLUMNS = ['t', 'tick', 'power', 'drain', 'men', 'hp', 'health', 'armed', 'occupants',
+    'activeDrawn'];
 const UNIT_COLUMNS = ['id', 'name', 'spawned', 'limbo', 'destroyed', 'hp', 'tile', 'veteran'];
 
 export async function run({ page, expect, table, section, log }) {
@@ -663,9 +915,63 @@ export async function run({ page, expect, table, section, log }) {
     // report a number. See `damage moves the meter`.
 
     // ------------------------------------------------------- the deploy hands them back
-    await caption(page, 'Phase 4: deploy the reactor\nall five batteries come back alive');
+    await caption(page, 'Phase 4: deploy the reactor (AC-4, AC-5)\n'
+        + 'five batteries come back alive and YAPOWR_B gives way to YAPOWR_A');
     const reactorId = (await castIds(page, 'reactor'))[0];
+
+    // The watcher goes on FIRST, before the reads below and well before the
+    // order: the release lands on the sim tick after the order, which is inside
+    // the same rendered frame, so a watcher installed just before the order
+    // catches the garrisoned look on one frame if it catches it at all.
+    await watchActive(page, 'reactor');
+
+    // What the full reactor draws, and the pixels of it, BEFORE the order.
+    const beforeDeploy = await page.evaluate(reactorProbe);
+    log(`  the full reactor draws ${beforeDeploy.activeDrawn} `
+        + `(ACTIVE slots ${JSON.stringify(beforeDeploy.activeNames)} -> `
+        + `${JSON.stringify(beforeDeploy.activeVisible)})`);
+    const pixelSpec = { radiusTiles: REACTOR_RADIUS_TILES, threshold: PIXEL_DELTA, hide: ['gis'] };
+    const pixelBase = await reactorPixels(page, 'reactor', { ...pixelSpec, mode: 'store' });
+    log(`  the reactor's pixel box: ${JSON.stringify(pixelBase)}`);
+
+    // Give the watcher a handful of frames of the garrisoned look before the
+    // order: the reads above are page tasks and block rendering, and a window
+    // that opened one frame before the release would make "the mask started at
+    // the garrisoned look" a race rather than a measurement.
+    await page.waitForTimeout(500);
     await orderUnits(page, [reactorId], OrderType.DeploySelected);
+
+    // The tick the men were seen standing on the map. AC-4's window starts
+    // HERE and not at the order: `AbsorbTrait.release` and the renderable's
+    // occupancy latch (`Building.update` -> `setActiveAnimationVisible`) run on
+    // different ticks, so between the order and the men landing the mask is
+    // legitimately still the garrisoned one for a frame or two. Anchoring on
+    // the men makes the claim the one AC-4 states -- "after the men are on the
+    // map" -- rather than a race with the order.
+    let menTick = null;
+    let menPolls = 0;
+    for (; menPolls < RELEASE_POLLS; menPolls++) {
+        await page.waitForTimeout(POLL_MS);
+        const out = await page.evaluate(([count]) => {
+            const cast = window.__e2eCast;
+            return {
+                tick: window.__ra2debug.game.currentTick,
+                onMap: cast.gis.slice(0, count).filter((unit) => unit.isSpawned).length,
+            };
+        }, [REACTOR_CAPACITY]);
+        if (out.onMap >= REACTOR_CAPACITY) {
+            menTick = out.tick;
+            break;
+        }
+    }
+    log(`  all ${REACTOR_CAPACITY} men were standing on the map at tick ${menTick} `
+        + `(${((menPolls + 1) * POLL_MS) / 1000}s after the order)`);
+
+    // Captioned here rather than after the reads below: this is the moment the
+    // caption describes, and the 2 s wait keeps it on screen long enough to be
+    // read in the recording.
+    await caption(page, 'Phase 4: only the empty look is drawn (AC-4, AC-5)\n'
+        + 'YAPOWR_A alone on every frame, and the reactor\'s own pixels changed');
     await page.waitForTimeout(2000);
     const released = [];
     for (let index = 0; index < REACTOR_CAPACITY; index++) {
@@ -674,6 +980,14 @@ export async function run({ page, expect, table, section, log }) {
     table('  the five men after the deploy', released, UNIT_COLUMNS);
     const afterDeploy = await page.evaluate(reactorProbe);
     log(`  the emptied reactor: ${JSON.stringify(afterDeploy)}`);
+
+    const watchedActive = await stopWatchingActive(page);
+    // The two pixel reads, with the men taken out of the frame for both: the
+    // box against the pre-order baseline, and the two looks against each other
+    // inside one synchronous task.
+    const pixelAfter = await reactorPixels(page, 'reactor', { ...pixelSpec, mode: 'diff' });
+    const pixelSwap = await reactorPixels(page, 'reactor',
+        { ...pixelSpec, mode: 'swap', mask: [false, true] });
 
     section('absorption: the release (SPEC-BIOR-17, -18)');
     expect(released.every((row) => row.spawned && !row.destroyed),
@@ -687,6 +1001,72 @@ export async function run({ page, expect, table, section, log }) {
     expect(afterDeploy.power === Math.trunc(ratio * REACTOR_BASE_POWER),
         `and pays only its damaged base again: trunc(healthRatio x 150) = ${Math.trunc(ratio * REACTOR_BASE_POWER)}`,
         { power: afterDeploy.power });
+
+    // --------------------------------- the look swaps with the occupancy
+    // The frames the watcher recorded, split at the tick the men were seen on
+    // the map. Only differences are interesting, so the series is reported as
+    // its transitions plus the per-mask frame counts.
+    const activeRows = watchedActive.rows;
+    const transitions = activeRows.filter((row, index) => index === 0 || row.mask !== activeRows[index - 1].mask);
+    const afterMen = activeRows.filter((row) => row.tick > menTick);
+    const wrongAfter = afterMen.filter((row) => row.mask !== MASK_EMPTY);
+    table('  the ACTIVE mask over the deploy, at every change',
+        transitions.map((row) => ({ tick: row.tick, mask: row.mask, men: row.tick > menTick ? 'on the map' : 'aboard' })),
+        ['tick', 'mask', 'men']);
+    log(`  ${watchedActive.rows.length} frames watched (${watchedActive.dropped} dropped), `
+        + `per mask ${JSON.stringify(watchedActive.masks)}; the men landed at tick ${menTick}, `
+        + `${afterMen.length} frames after it`);
+    log(`  pixels over the reactor's own box ${pixelAfter.pxBox} (${pixelAfter.pxTotal} px, `
+        + `${pixelAfter.hidden} men hidden for the read): ${pixelAfter.pxChanged} changed against the `
+        + `pre-order baseline (max channel delta ${pixelAfter.pxMaxDelta}, lit ${pixelAfter.pxLit}); `
+        + `the two looks drawn against each other in one task: ${pixelSwap.pxChanged} changed `
+        + `(max delta ${pixelSwap.pxMaxDelta})`);
+
+    section('absorption: the ACTIVE look follows the occupancy '
+        + '(yr-unload-animation-missing AC-4, AC-5)');
+    expect(beforeDeploy.activeNames.join(' ') === 'YAPOWR_A YAPOWR_B',
+        'the reactor carries both looks: ActiveAnim=YAPOWR_A (empty) and ActiveAnimTwo=YAPOWR_B (garrisoned)',
+        { names: beforeDeploy.activeNames });
+    expect(beforeDeploy.activeVisible.join(',') === MASK_GARRISONED,
+        'a reactor holding five men draws YAPOWR_B alone: the empty look is hidden, not stacked under it',
+        { mask: beforeDeploy.activeVisible, drawn: beforeDeploy.activeDrawn, men: beforeDeploy.men });
+    expect(watchedActive.rows.length > 60 && watchedActive.dropped === 0,
+        'the watcher really covered the deploy frame by frame',
+        { frames: watchedActive.rows.length, dropped: watchedActive.dropped });
+    expect(afterMen.length > 0,
+        'and kept recording after the men were on the map',
+        { framesAfter: afterMen.length, menTick, lastTick: activeRows.at(-1)?.tick });
+    expect(wrongAfter.length === 0,
+        'every frame rendered after the five men are on the map draws YAPOWR_A alone (AC-4): '
+        + 'the engine before this fix drew [true, true] for ever',
+        { framesAfter: afterMen.length, wrong: wrongAfter.length,
+            masksSeenAfter: [...new Set(afterMen.map((row) => row.mask))],
+            firstWrong: wrongAfter[0] ?? null });
+    // Non-vacuity: a run in which the mask never moved must fail here, whatever
+    // the frames after the landing happen to say. Stated as the whole series --
+    // garrisoned for the frames before the release, empty for every frame
+    // after, and exactly one step between them -- because that is the shape a
+    // stuck mask (of either value) and a flickering one both break.
+    expect(transitions.length === 2
+        && transitions[0].mask === MASK_GARRISONED && transitions[1].mask === MASK_EMPTY,
+        `the mask really moved, exactly once, ${MASK_GARRISONED} -> ${MASK_EMPTY}: `
+        + 'it was not in its final state all along, and it does not flicker',
+        { perMask: watchedActive.masks, transitions: transitions.map((row) => `${row.tick}:${row.mask}`),
+            releasedAtTick: transitions[1]?.tick ?? null, menOnMapAtTick: menTick });
+    expect(pixelAfter.pxChanged > 0,
+        `and the reactor's own pixels changed with it: ${pixelAfter.pxChanged} of ${pixelAfter.pxTotal} `
+        + `in a box cropped to the building, with the five released men hidden for the read (AC-5)`,
+        { pxChanged: pixelAfter.pxChanged, pxBox: pixelAfter.pxBox, hidden: pixelAfter.hidden,
+            pxLit: pixelAfter.pxLit, pxMaxDelta: pixelAfter.pxMaxDelta });
+    expect(pixelAfter.pxLit > pixelAfter.pxTotal / 2,
+        'the readback really saw the drawn scene rather than a black canvas',
+        { pxLit: pixelAfter.pxLit, pxTotal: pixelAfter.pxTotal });
+    expect(pixelSwap.pxChanged > 0,
+        `and the difference is the two looks and nothing else: drawing YAPOWR_B in place of `
+        + `YAPOWR_A in the same frame moves ${pixelSwap.pxChanged} px, both renders inside one `
+        + 'synchronous task so neither the men nor an ambient animation can supply it',
+        { pxChanged: pixelSwap.pxChanged, swappedTo: pixelSwap.swappedTo, backTo: pixelSwap.backTo,
+            pxMaxDelta: pixelSwap.pxMaxDelta });
 
     // --------------------------------------------- the same men garrison the block
     await caption(page, 'Phase 5: the same men garrison a 4x4 block\nan empty garrisonable carries no weapon');
