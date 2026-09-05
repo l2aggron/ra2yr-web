@@ -6,6 +6,8 @@ import '@/game/gameobject/trait/HarvesterTrait';
 const { AnimationType } = await import('@/engine/renderable/entity/building/AnimationType');
 const { refineryOreGaugeSlot, absorbActiveSlot } = await import('@/engine/renderable/entity/building/BuildingAnimArtProps');
 const { Building } = await import('@/engine/renderable/entity/Building');
+const { AnimationState } = await import('@/engine/Animation');
+const { BuildStatus } = await import('@/game/gameobject/Building');
 
 // Task yr-building-art-gaps, cluster C4.
 //
@@ -40,7 +42,11 @@ function makeBuilding(options: {
     const slots = Array.from({ length: options.slotCount }, () => {
         const object3d = { visible: options.initiallyVisible ?? true };
         const renderable = { get3DObject: () => object3d };
-        animations.set(renderable, { props: { getArt: () => emptyArt } });
+        animations.set(renderable, {
+            props: { getArt: () => emptyArt, setArt: () => {} },
+            getState: () => AnimationState.STOPPED,
+            rewind: () => {},
+        });
         return renderable;
     });
     animObjects.set(AnimationType.ACTIVE, slots);
@@ -68,6 +74,8 @@ function makeBuilding(options: {
         animArtProps: {
             getByType: () => slots.map(() => ({
                 showWhenUnpowered: options.showWhenUnpowered ?? true,
+                art: emptyArt,
+                damagedArt: emptyArt,
             })),
         },
         powered: options.powered ?? true,
@@ -167,6 +175,11 @@ describe('absorbActiveSlot (AC-3)', () => {
         expect(absorbActiveSlot(0, 1)).toBe(0);
         expect(absorbActiveSlot(5, 1)).toBe(0);
     });
+
+    test('an empty ACTIVE family yields no negative index', () => {
+        expect(absorbActiveSlot(0, 0)).toBe(0);
+        expect(absorbActiveSlot(5, 0)).toBe(0);
+    });
 });
 
 describe('Bio Reactor occupancy anim (AC-3)', () => {
@@ -232,5 +245,133 @@ describe('Bio Reactor occupancy anim (AC-3)', () => {
             building.setActiveAnimationVisible();
             expect(visibilities(animObjects)).toEqual([true]);
         }
+    });
+});
+
+/**
+ * The same stub, fleshed out until the renderable's real `update()` runs on it
+ * -- the occupancy latch lives in `update`, and a test that calls
+ * `setActiveAnimationVisible()` by hand cannot see the latch at all.
+ * Everything here is a field `update` reads on the way to the latch, pinned to
+ * the value that makes that branch a no-op.
+ */
+function makeUpdatableBuilding(options: Parameters<typeof makeBuilding>[0] & {
+    currentAnimType: number;
+}) {
+    const { building, animObjects } = makeBuilding(options);
+    const idleRunner = {
+        shouldUpdate: () => false,
+        tick: () => {},
+        getValue: () => 0,
+        animate: () => {},
+    };
+    Object.assign(building.gameObject, {
+        isDestroyed: false,
+        buildStatus: BuildStatus.Ready,
+        invulnerableTrait: { isActive: () => false },
+        warpedOutTrait: { isActive: () => false },
+        owner: { color: '#ffffff' },
+        rules: { techLevel: 1 },
+        showWeaponRange: false,
+    });
+    Object.assign(building, {
+        currentAnimType: options.currentAnimType,
+        plugins: [],
+        highlightAnimRunner: idleRunner,
+        invulnAnimRunner: idleRunner,
+        lastInvulnerable: false,
+        lastWarpedOut: false,
+        lastOwnerColor: '#ffffff',
+        lastAttackState: undefined,
+        lastOccupiedState: undefined,
+        // Pinned so the health and wall latches never fire: this test is
+        // about the occupancy one.
+        lastHealth: 100,
+        lastWallType: undefined,
+        rules: { audioVisual: { conditionYellow: 0.5, conditionRed: 0.25 } },
+        mainObj: undefined,
+        bib: undefined,
+        turret: undefined,
+        rubbleObj: undefined,
+        fireObjects: [],
+        selectionModel: { isSelected: () => false },
+    });
+    return { building, animObjects };
+}
+
+const absorberOptions = {
+    refinery: false,
+    slotCount: 2,
+    infantryAbsorb: true,
+    extraPower: 100,
+};
+
+describe('Bio Reactor occupancy latch (AC-3)', () => {
+    test('the drawn slot follows the passenger count across update ticks', () => {
+        const { building, animObjects } = makeUpdatableBuilding({
+            ...absorberOptions,
+            passengers: 5,
+            currentAnimType: AnimationType.IDLE,
+        });
+        building.update(0);
+        expect(visibilities(animObjects)).toEqual([false, true]);
+        // AbsorbTrait.release on the deploy tick: the five men walk out.
+        building.gameObject.absorbTrait.units.length = 0;
+        building.update(16);
+        expect(visibilities(animObjects)).toEqual([true, false]);
+    });
+
+    test('men walking back in swaps it back', () => {
+        const { building, animObjects } = makeUpdatableBuilding({
+            ...absorberOptions,
+            passengers: 0,
+            currentAnimType: AnimationType.IDLE,
+        });
+        building.update(0);
+        expect(visibilities(animObjects)).toEqual([true, false]);
+        building.gameObject.absorbTrait.units.push({});
+        building.update(16);
+        expect(visibilities(animObjects)).toEqual([false, true]);
+    });
+});
+
+// Retail's gate is FOUR conditions (@0x4509D0:59-60), and the fourth is
+// `CurrentBState != 0` -- not the construction state. Ours is currentAnimType
+// === IDLE: while a buildup or an unbuild owns the slots, they stay hidden.
+describe('occupancy recompute during buildup/unbuild (AC-3)', () => {
+    test('a reactor under construction does not draw an ActiveAnim over its buildup', () => {
+        const { building, animObjects } = makeUpdatableBuilding({
+            ...absorberOptions,
+            passengers: 0,
+            initiallyVisible: false,
+            currentAnimType: AnimationType.BUILDUP,
+        });
+        building.update(0);
+        expect(visibilities(animObjects)).toEqual([false, false]);
+    });
+
+    test('a reactor sold while occupied does not draw one over its unbuild', () => {
+        const { building, animObjects } = makeUpdatableBuilding({
+            ...absorberOptions,
+            passengers: 5,
+            initiallyVisible: false,
+            currentAnimType: AnimationType.UNBUILD,
+        });
+        // The sell path releases the passengers after setAnimation(UNBUILD).
+        building.update(0);
+        building.gameObject.absorbTrait.units.length = 0;
+        building.update(16);
+        expect(visibilities(animObjects)).toEqual([false, false]);
+    });
+
+    test('a plain building keeps its ACTIVE family hidden through its buildup', () => {
+        const { building, animObjects } = makeUpdatableBuilding({
+            refinery: false,
+            slotCount: 2,
+            initiallyVisible: false,
+            currentAnimType: AnimationType.BUILDUP,
+        });
+        building.update(0);
+        expect(visibilities(animObjects)).toEqual([false, false]);
     });
 });

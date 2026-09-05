@@ -680,7 +680,21 @@ export class Building {
                     // An absorber swaps its ACTIVE slot on the same latch: the
                     // body frame is not what changes when the Bio Reactor's men
                     // walk out, the ActiveAnim is.
-                    d && this.setActiveAnimationVisible(),
+                    //
+                    // The IDLE test is retail's fourth gate condition
+                    // (`CurrentBState != 0`, @0x4509D0:59-60 -- the swap does
+                    // not run in the construction state) expressed in this
+                    // engine's animation state, and it is the same guard
+                    // setPowered and updateSpecialPowerAnims use: while a
+                    // buildup or an unbuild owns the slots they must stay
+                    // hidden, and setAnimation's own recompute picks the state
+                    // up when the sequence hands them back. Without it the
+                    // first tick of EVERY building (lastOccupiedState starts
+                    // undefined) would redraw the ACTIVE family over its
+                    // buildup strip.
+                    d &&
+                        this.currentAnimType === A.AnimationType.IDLE &&
+                        this.setActiveAnimationVisible(),
                     g &&
                         h === p.DamageType.DESTROYED &&
                         this.objectRules.explosion?.length &&
@@ -1289,8 +1303,11 @@ export class Building {
         // mechanism with a different source for the index: [YAPOWR] holds
         // ActiveAnim=YAPOWR_A for the empty reactor and ActiveAnimTwo=YAPOWR_B
         // for the garrisoned one, and retail swaps between them on the
-        // passenger count (BuildingClass::UpdateAnimations @0x4509D0:59-73,
-        // gated on ExtraPower > 0 && InfantryAbsorb). Keyed on the rules flags,
+        // passenger count (BuildingClass::UpdateAnimations @0x4509D0:59-115).
+        // Retail's gate is four conditions; the two ported here are
+        // ExtraPower > 0 && InfantryAbsorb, the third (CurrentBState != 0) is
+        // the IDLE test on the latch in `update`, the fourth is on the spec
+        // page. Keyed on the rules flags,
         // not on the section name, though [YAPOWR] is the only stock building
         // that qualifies with more than one ACTIVE slot; a one-slot absorber
         // has nothing to swap to and keeps the whole-family path.

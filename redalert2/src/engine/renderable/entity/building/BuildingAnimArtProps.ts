@@ -173,17 +173,26 @@ export function refineryOreGaugeSlot(storedOre: number, storage: number, slotCou
  * state - `[YAPOWR]` declares `YAPOWR_A` (empty) and `YAPOWR_B` (garrisoned),
  * which the C&C wiki's Bio Reactor gallery captions as "Active animation when
  * empty" / "when garrisoned" - and retail draws exactly one of them.
- * `BuildingClass::UpdateAnimations` (@0x4509D0:59-73): with `ExtraPower > 0 &&
- * InfantryAbsorb`, a passenger count below 1 destroys slot 4 (`ActiveTwo`) and
- * plays slot 3 (`Active`), a count of 1 or more does the reverse. There is no
- * per-man gradation - one man reads the same as five.
+ * `BuildingClass::UpdateAnimations` (@0x4509D0:59-115): a passenger count below
+ * 1 destroys slot 4 (`ActiveTwo`) and plays slot 3 (`Active`), a count of 1 or
+ * more does the reverse. There is no per-man gradation - one man reads the same
+ * as five.
+ *
+ * Retail's gate is FOUR conditions; this selector is the arm behind the two
+ * that are ported into the caller (`ExtraPower > 0`, `InfantryAbsorb`). The
+ * third, `CurrentBState != 0` - the swap does not run while the building is in
+ * its construction state - is carried by the occupancy latch in
+ * `Building.update` as `currentAnimType === IDLE`; the fourth is recorded on
+ * the spec page.
  *
  * `slotCount` clamps in place of retail's fixed pair, so a modded absorber
  * declaring a single ACTIVE slot keeps drawing that one instead of addressing
- * past the end.
+ * past the end, and an empty family yields 0 rather than a negative index -
+ * the same discipline as `refineryOreGaugeSlot`, whose empty-family case is
+ * reachable through Yuri's Slave Miner.
  */
 export function absorbActiveSlot(passengerCount: number, slotCount: number): number {
-    return Math.min(passengerCount < 1 ? 0 : 1, slotCount - 1);
+    return Math.max(0, Math.min(passengerCount < 1 ? 0 : 1, slotCount - 1));
 }
 /**
  * Frames per second for a buildup/unbuild sequence: the whole strip has to run
