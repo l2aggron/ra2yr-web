@@ -50,3 +50,5 @@ certs/
 # --- gamemd decompile: retail-derived binaries and the Ghidra project stay local ---
 kflow/sources/gamemd-decompile/cache/
 .obsidian/
+# konung-flow installer reference copy of CLAUDE.md, regenerated at rollout
+CLAUDE.konung.md
