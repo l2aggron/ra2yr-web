@@ -576,7 +576,7 @@ Shadow=yes
  *  (`;LoopEnd=0` in [GACSPH_E]) do not match -- they are not at line start. */
 const framesOf = (iniText: string) => {
     const num = (key: string) => {
-        const match = iniText.match(new RegExp(`^${key}=(-?\d+)`, 'm'));
+        const match = iniText.match(new RegExp(`^${key}=(-?\\d+)`, 'm'));
         return match ? Number(match[1]) : undefined;
     };
     return Math.max(1, (num('End') ?? -1) + 1, (num('LoopEnd') ?? -1) + 1,
