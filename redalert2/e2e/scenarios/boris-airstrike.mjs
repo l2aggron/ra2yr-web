@@ -1082,7 +1082,7 @@ export async function run({ page, expect, table, section, log }) {
     log(`  Move order issued at tick ${broke5.tick} to ${moveTile.rx},${moveTile.ry}; ${JSON.stringify(broke5)}`);
     await caption(page, 'AC-14 channel broken: Boris walked away\nthe MiGs reverse and fly back out the edge they came in from');
     // The turn is sampled at FAST_POLL_MS (~0.6 tiles of travel per poll, not
-    // ~2) because the inward excursion it measures is a 3-tile quantity, then
+    // ~2) because the inward excursion it measures is a few tiles, then
     // the egress off the map goes back on the phases' own grid.
     const turn5 = await sample(page, strikeProbe, {
         every: FAST_POLL_MS, times: 80, arg: ['targetA', MISSILE_TYPE],
@@ -1135,7 +1135,7 @@ export async function run({ page, expect, table, section, log }) {
     expect(last5.dissolve !== null && last5.dissolve >= turns.reduce((latest, turn) => Math.max(latest, turn.lastSeenTick), 0),
         'the recharge clock is stamped once the last plane is gone (SPEC-AIR-10)',
         { dissolve: last5.dissolve, lastPlaneSeen: turns.map((turn) => turn.lastSeenTick) });
-    log(`  inward excursion after the break (tiles along the lane, the turn-radius margin is 3.26): `
+    log(`  inward excursion after the break (tiles along the lane, the turn-diameter margin is 6.52): `
         + `${JSON.stringify(turns.map((turn) => ({ id: turn.id, excursion: turn.excursion, reverseTicks: turn.reversedAt - broke5.tick })))}`);
     reportTimings('broken channel', log, log5, strike5, ELITE_RECHARGE);
     log(`  break order at tick ${broke5.tick}, ${broke5.tick - (log5.spawns[0]?.tick ?? broke5.tick)} ticks after the team spawned`);

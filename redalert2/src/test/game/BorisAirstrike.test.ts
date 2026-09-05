@@ -707,6 +707,13 @@ function laneTiles(flight: any) {
         .map((child: any) => [child['targetTile'].rx, child['targetTile'].ry]);
 }
 
+/**
+ * How far down the lane the break-path tests put a plane: 10 tiles short of the
+ * target, clear of the ~6.5-tile turn-diameter margin, so these planes are
+ * unambiguously still inbound.
+ */
+const INBOUND_TILE_Y = TARGET_TILE.y - 10;
+
 /** Put every plane part-way down its lane, between the entry edge and the target. */
 function flyPlanesTo(trait: any, game: any, x: number, y: number) {
     for (const plane of trait.getPlanes()) {
@@ -746,7 +753,7 @@ describe('Boris airstrike - a broken channel turns the MiGs around (AC-13, SPEC-
         test('AC-13 ' + label + ': every surviving plane flies back toward its entry edge', () => {
             const ctx = launch(false, { startLocation: START_NW });
             const { game, trait, building } = ctx;
-            flyPlanesTo(trait, game, ENTRY_TILE.x, 10);
+            flyPlanesTo(trait, game, ENTRY_TILE.x, INBOUND_TILE_Y);
             const planes = trait.getPlanes().slice();
             const launchFlights = planes.map((plane: any) => plane.flight);
             breakChannel(ctx);
@@ -764,7 +771,7 @@ describe('Boris airstrike - a broken channel turns the MiGs around (AC-13, SPEC-
     test('AC-13 a plane already gone gets no retreat flight', () => {
         const ctx = launch(false, { startLocation: START_NW });
         const { game, trait, boris } = ctx;
-        flyPlanesTo(trait, game, ENTRY_TILE.x, 10);
+        flyPlanesTo(trait, game, ENTRY_TILE.x, INBOUND_TILE_Y);
         const planes = trait.getPlanes().slice();
         planes[0].obj.isSpawned = false;
         const goneFlight = planes[0].flight;
@@ -780,7 +787,7 @@ describe('Boris airstrike - a broken channel turns the MiGs around (AC-13, SPEC-
     test('AC-13 a second break inside the stop-manoeuvre window does not throw', () => {
         const ctx = launch(false, { startLocation: START_NW });
         const { game, trait, boris } = ctx;
-        flyPlanesTo(trait, game, ENTRY_TILE.x, 10);
+        flyPlanesTo(trait, game, ENTRY_TILE.x, INBOUND_TILE_Y);
         trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
         const second = makeBuilding(game.tileAt(20, 18));
         trait.startMission(boris, second, game);
@@ -888,26 +895,31 @@ describe('Boris airstrike - which planes turn back (AC-13, SPEC-AIR-30)', () => 
      * goes red rather than silently widening the band:
      * a cancelled cruise-speed flight holds `rules.speed` and turns at
      * `rules.rot` (`WingedLocomotor.ts:295` short-circuits the braking flag away
-     * when the cancel destination is outside the turn circle), so the bound on
-     * how far it carries forward is the turn radius
-     * `speed / degToRad(rot)` (`TargetUtil.computeTurnCircle`, `TargetUtil.ts:22`).
+     * when the cancel destination is outside the turn circle), so it carries
+     * forward up to the DIAMETER of its turn circle while it comes round through
+     * 180 degrees: twice `speed / degToRad(rot)` (`TargetUtil.computeTurnCircle`,
+     * `TargetUtil.ts:22`).
      */
-    const MARGIN_TILES = planeRules.speed / ((planeRules.rot * Math.PI) / 180) / 256;
+    const MARGIN_TILES = 2 * planeRules.speed / ((planeRules.rot * Math.PI) / 180) / 256;
 
-    test('AC-13 the margin is the plane turn radius, ~3.26 tiles for a MiG', () => {
+    test('AC-13 the margin is the plane turn diameter, ~6.52 tiles for a MiG', () => {
         // [BPLN] Speed=16 -> 256*16/100 leptons a tick
         // (ObjectRules.iniSpeedToLeptonsPerTick, TechnoRules.ts:634).
         expect(planeRules.speed).toBeCloseTo(40.96, 6);
         // [BPLN] ROT=2 -> 2/256*360 degrees a tick (ObjectRules.iniRotToDegsPerTick).
         expect(planeRules.rot).toBeCloseTo(2.8125, 6);
-        expect(MARGIN_TILES).toBeCloseTo(3.2594, 3);
+        expect(MARGIN_TILES).toBeCloseTo(6.5188, 3);
+        // The live run measured 2, 3, 3 and 5 tiles of inward excursion after a
+        // break (north stage) and 4-5 tiles (south stage):
+        // e2e/out/boris-airstrike-2026-09-05T16-35-49.webm.
+        expect(MARGIN_TILES).toBeGreaterThan(5);
     });
 
     test('AC-13 a plane inside the margin counts as past', () => {
-        // Three tiles short: inside the turn radius, so by the time the retreat
-        // leg starts the plane would already have crossed the target.
+        // Six tiles short: inside the turn diameter, so the plane would cross
+        // the target while coming round and then cross it AGAIN on the way out.
         const shortBy = Math.floor(MARGIN_TILES);
-        expect(shortBy).toBe(3);
+        expect(shortBy).toBe(6);
         const { planes, launchFlights } = launchAndBreak(TARGET_TILE.y - shortBy);
         planes.forEach((plane: any, index: number) => {
             expect(plane.flight).toBe(launchFlights[index]);
@@ -916,11 +928,11 @@ describe('Boris airstrike - which planes turn back (AC-13, SPEC-AIR-30)', () => 
     });
 
     // One tile past the margin turns back; the live scenario breaks the channel
-    // no nearer than BREAK_MIN_TILES = 6 (e2e/scenarios/boris-airstrike.mjs), so
-    // phase 5 sits well outside the band either way.
+    // no nearer than BREAK_MIN_TILES = 9 (e2e/scenarios/boris-airstrike.mjs), so
+    // phase 5 sits outside the band either way.
     test('AC-13 a plane just outside the margin still turns back', () => {
         const shortBy = Math.ceil(MARGIN_TILES);
-        expect(shortBy).toBe(4);
+        expect(shortBy).toBe(7);
         const { planes, launchFlights, building } = launchAndBreak(TARGET_TILE.y - shortBy);
         planes.forEach((plane: any, index: number) => {
             expect(plane.flight).not.toBe(launchFlights[index]);

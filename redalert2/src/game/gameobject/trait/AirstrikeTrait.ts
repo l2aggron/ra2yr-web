@@ -429,7 +429,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
 
     /**
      * A bound, in tiles, on how far a plane carries forward after its flight is
-     * cancelled and before its heading has actually come round: the radius of
+     * cancelled and before its heading has actually come round: the DIAMETER of
      * the turn it flies.
      *
      * `WingedLocomotor` only sheds speed (2 leptons a tick,
@@ -437,19 +437,28 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * `WingedLocomotor.ts:295` short-circuits that flag away in exactly the case
      * this margin guards - a cancel at cruise speed whose destination lies
      * outside the turn circle. The plane then holds `rules.speed` and turns at
-     * `rules.rot`, so the bound is that turn circle's radius,
+     * `rules.rot`, so it flies the turn circle of radius
      * `speed / degToRad(rot)` (`TargetUtil.computeTurnCircle`, `TargetUtil.ts:22`,
-     * called from `WingedLocomotor.ts:292-294`). For a MiG: `[BPLN] Speed=16` ->
-     * 40.96 leptons a tick (`ObjectRules.iniSpeedToLeptonsPerTick`) and `ROT=2`
-     * -> 2.8125 degrees a tick, so 834 leptons = ~3.26 tiles - inside the 6
-     * tiles the live scenario breaks the channel at (`BREAK_MIN_TILES`), and
-     * wider than the ~1.6-tile braking distance of the case that does
-     * decelerate.
+     * called from `WingedLocomotor.ts:292-294`); coming round through 180
+     * degrees it can cover up to `2r` along its original heading, which is where
+     * the factor of two comes from. For a MiG: `[BPLN] Speed=16` -> 40.96
+     * leptons a tick (`ObjectRules.iniSpeedToLeptonsPerTick`) and `ROT=2` ->
+     * 2.8125 degrees a tick, so r = 834 leptons and the bound is ~6.52 tiles.
+     *
+     * Checked against a live measurement, not just derived: the scenario samples
+     * how far each plane still travels toward the target after the break, and
+     * measured 2, 3, 3 and 5 tiles on the north-edge stage and 4-5 on the
+     * south-edge one (run `e2e/out/boris-airstrike-2026-09-05T16-35-49.webm`).
+     * The turn radius alone (3.26) is under those 5 tiles: a plane judged short
+     * at 3.3 tiles crossed the target while turning and then crossed it a second
+     * time on its reversed lane. The scenario breaks the channel at 9-12 tiles,
+     * outside this band.
      *
      * This is a margin against THIS engine's stop manoeuvre, not a retail
      * number: retail's `Mission::Retreat` (@0x41DB40) turns the plane where it
-     * stands. A type with `ROT=0` cannot turn at all, and its infinite radius
-     * correctly means it is never asked to turn back.
+     * stands, and one crossing while physically turning is unavoidable - it is
+     * the return leg that this prevents. A type with `ROT=0` cannot turn at all,
+     * and its infinite radius correctly means it is never asked to turn back.
      */
     private getStopManoeuvreTiles(plane: StrikePlane): number {
         const speed = plane.obj.rules.speed ?? 0;
@@ -457,7 +466,8 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         if (rot <= 0) {
             return Number.POSITIVE_INFINITY;
         }
-        return speed / degToRad(rot) / Coords.LEPTONS_PER_TILE;
+        const turnRadiusLeptons = speed / degToRad(rot);
+        return (2 * turnRadiusLeptons) / Coords.LEPTONS_PER_TILE;
     }
 
     /**
