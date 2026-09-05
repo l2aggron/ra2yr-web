@@ -319,7 +319,7 @@ const absorberOptions = {
     extraPower: 100,
 };
 
-describe('Bio Reactor occupancy latch (AC-3)', () => {
+describe('Bio Reactor occupancy latch (AC-8)', () => {
     test('the drawn slot follows the passenger count across update ticks', () => {
         const { building, animObjects } = makeUpdatableBuilding({
             ...absorberOptions,
@@ -351,7 +351,7 @@ describe('Bio Reactor occupancy latch (AC-3)', () => {
 // Retail's gate is FOUR conditions (@0x4509D0:59-60), and the fourth is
 // `CurrentBState != 0` -- not the construction state. Ours is currentAnimType
 // === IDLE: while a buildup or an unbuild owns the slots, they stay hidden.
-describe('occupancy recompute during buildup/unbuild (AC-3)', () => {
+describe('occupancy recompute during buildup/unbuild (AC-7)', () => {
     test('a reactor under construction does not draw an ActiveAnim over its buildup', () => {
         const { building, animObjects } = makeUpdatableBuilding({
             ...absorberOptions,
@@ -392,7 +392,7 @@ describe('occupancy recompute during buildup/unbuild (AC-3)', () => {
 // A destroyed building never leaves IDLE -- setAnimation throws on zero health
 // and updateFinishedAnimTransition early-returns on isDestroyed -- so the IDLE
 // test alone does not keep the latch off the rubble.
-describe('occupancy recompute on the destruction tick (AC-3)', () => {
+describe('occupancy recompute on the destruction tick (AC-7)', () => {
     test('a reactor destroyed while occupied draws no ActiveAnim over its rubble', () => {
         const { building, animObjects, destroy } = makeUpdatableBuilding({
             ...absorberOptions,
