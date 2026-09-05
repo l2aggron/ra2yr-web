@@ -11,10 +11,26 @@
 // Why grouped: every phase reuses one designator, one pair of target tiles and
 // one camera; splitting them would cost four boots to observe one
 // `AirstrikeTrait`. The planes spawn on the owner's map edge (SPEC-AIR-9), so
-// the stage is laid out toward that edge: the targets sit ~9 and ~15 tiles in
-// from it on one lane, Boris between them within [Flare] Range=12, and the
-// frame holds Boris, both targets AND the tile the team will spawn on, so the
-// planes are on camera from their first tick.
+// the stage is laid out toward that edge: the targets sit 15 and 21 tiles in
+// from the first lane tile the camera can pan to, Boris between them within
+// [Flare] Range=12, and the frame holds Boris, both targets AND that first
+// pannable lane tile, so the planes are on camera from the tick they reach the
+// visible map.
+//
+// Why so deep: with the targets 3 tiles in (the first two rounds of this
+// scenario) the whole approach lasted 19 ticks -- 0.3 s of screen time -- and
+// the user could not judge the flypast at all, only the instant over the
+// target. At 15 tiles the run-in is ~94 ticks (1.6 s at 40.96 leptons a tick),
+// the release and the egress past the second building follow on camera, and
+// the frame pays for it with zoom ~1 instead of ~1.5 (padding 0.7, the game's
+// own native scale) rather than with anyone leaving the screen. The corridor
+// between the frame's first lane tile and each target is revealed tile by tile
+// (`laneRevealTiles`): it is longer than any cast member's sight now, and a
+// plane over an Unexplored tile is not drawn at all -- an unlit run-in would
+// be exactly the "cannot judge the flypast" complaint again. No landmark
+// building was added: the two targets already bracket the lane and both
+// discharge assertions, and a building that discharges none is noise in a clip
+// somebody has to watch.
 //
 // The order is a normal Attack order (`ActionsApi.orderUnits`), NOT a forced
 // primary-weapon attack: `AttackTrait.selectWeaponFromList` picks `[BORIS]
@@ -71,6 +87,8 @@ const TARGET_TYPE = 'NAPSYA';
  * (AirstrikeRechargeTime=100 is the rookie clock the unit tests pin).
  */
 const ELITE_RECHARGE = 50;
+/** [BORIS] AirstrikeRechargeTime -- the rookie clock phase 1 runs on. */
+const ROOKIE_RECHARGE = 100;
 /**
  * Phase 6 polls this fast: an `AirToGroundMissile` covers the last tiles to the
  * target in a handful of ticks ([Maverick3] Speed=70), so the 200 ms (12-tick)
@@ -79,24 +97,61 @@ const ELITE_RECHARGE = 50;
  */
 const FAST_POLL_MS = 60;
 const FAST_POLLS = 900;
-/** Phase 5 breaks the channel while every plane is still at least this far out
- *  (`DROP_RANGE_TILES = 2` in the trait), so nothing has dropped yet. */
-const BREAK_MIN_TILES = 4;
-/** ... and no further out than this, so they are visibly inbound on camera. */
-const BREAK_MAX_TILES = 10;
 /**
- * How many polls a plane gets to reverse after the break. `flyTo` cancels the
- * inbound `MoveTask`, whose stop manoeuvre carries the plane on its old heading
- * for ~120 ticks (2 s) before the retreat leg starts, so the bound sits well
- * past that rather than tight around it.
+ * Phase 5 breaks the channel while every plane is still at least this far out.
+ * Two engine numbers set the floor, not just `DROP_RANGE_TILES = 2`:
+ *
+ *  - `AirstrikeTrait.getStopManoeuvreTiles` -- a plane closer to the target
+ *    than its own TURN RADIUS counts as PAST the target and keeps its outbound
+ *    lane instead of turning, because it could not come round inside that
+ *    distance. `speed / degToRad(rot)` for a MiG ([BPLN] Speed=16 -> 40.96
+ *    leptons a tick, ROT=5) is 3.26 tiles. Breaking inside the margin is a
+ *    plane that correctly does NOT reverse;
+ *  - the ~12 ticks (measured) between the Move order and `clearTarget` actually
+ *    running, in which the plane covers ~2 tiles at 40.96 leptons a tick.
+ *
+ * 9 tiles at the sampled break therefore leaves ~7 when the teardown reads the
+ * plane's tile -- nearly 4 tiles clear of the margin, and still on camera now
+ * that the targets sit 15 tiles in from the frame's first lane tile. The lane
+ * is the target's own row or column, so this Chebyshev distance IS the
+ * along-lane distance the trait measures.
  */
-const REVERSE_POLLS = 40;
+const BREAK_MIN_TILES = 9;
+/** ... and no further out than this, so the break is on camera rather than out
+ *  in the unpannable border the team spawns in. */
+const BREAK_MAX_TILES = 12;
+/** The approach is polled faster than the phases' own grid so the break lands
+ *  in the window between BREAK_MAX_TILES and BREAK_MIN_TILES: a MiG covers
+ *  ~1.9 tiles in a 200 ms poll and only ~1 in a 100 ms one. */
+const APPROACH_POLL_MS = 100;
+/**
+ * How long a plane gets to reverse after the break, in TICKS rather than polls
+ * so the bound does not move when the sampling grid does: `flyTo` cancels the
+ * inbound MoveTask, whose stop manoeuvre runs ~120 ticks before the retreat leg
+ * starts, and the turn itself follows. Measured 86-111 ticks.
+ */
+const REVERSE_TICKS = 240;
+/**
+ * How far apart the team's spawn cells may be. A spread team is the retail
+ * behaviour (see `spreadOf`); what the scenario needs from it is that every
+ * plane is still on the owner's edge, still on the target's side of the map
+ * and still inside the frame's lane corridor, which a handful of tiles is.
+ */
+const SPAWN_SPREAD_TILES = 6;
 /** [Maverick3] Projectile= -- the object the bombing run has to put in the air. */
 const MISSILE_TYPE = 'AirToGroundMissile';
 /** [BPLN] Primary= -- the weapon the WeaponFire event has to name. */
 const STRIKE_WEAPON = 'Maverick3';
 
 const seconds = (ticks) => Number((ticks / TICKS_PER_SECOND).toFixed(2));
+
+/**
+ * The tick the last `launch` pushed its Attack order. The gap from there to
+ * the designation is Boris turning, firing `[BORIS] Secondary=Flare` and the
+ * flare flying -- a separate interval from the strike's own, and one the retail
+ * timing audit wants measured rather than folded into the flight.
+ */
+const lastOrder = { tick: null };
 
 const PHASES = new Set((process.env.E2E_AIR_PHASES ?? '1,2,3,4,5,6').split(',').map((phase) => Number(phase.trim())));
 PHASES.add(1);
@@ -139,10 +194,17 @@ const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, f
         });
     }));
     air.unsubscribers.push(game.events.subscribe(damageType, (event) => {
-        if (event.target?.name !== targetType) return;
+        const name = event.target?.name;
+        // BORIS as well as the target buildings: the designator dying to
+        // something off-stage silently voids every later phase (measured
+        // 2026-09-05: phase 6 launched nothing because he had just been
+        // killed), and the attacker is the only thing that says what did it.
+        if (name !== targetType && name !== 'BORIS') return;
         air.hits.push({
-            tick: game.currentTick, target: event.target.id, damage: event.damageHitPoints,
-            hp: event.target.healthTrait.getHitPoints(),
+            tick: game.currentTick, target: event.target.id, name,
+            damage: event.damageHitPoints, hp: event.target.healthTrait.getHitPoints(),
+            attacker: event.attacker?.name ?? null,
+            attackerOwner: event.attacker?.owner?.name ?? null,
         });
     }));
     window.__e2eAir = air;
@@ -360,15 +422,33 @@ const laneTiles = (page, centre, edge) => page.evaluate(([target, side]) => {
 const inFramedBox = (tile, box) =>
     tile.rx >= box.minRx && tile.rx <= box.maxRx && tile.ry >= box.minRy && tile.ry <= box.maxRy;
 
-/** Distance of a tile from a named map edge, and whether it lies beyond the target toward it. */
+/**
+ * Distance of a tile from a named map edge, and whether it lies beyond the
+ * target toward it. There is no "is it on the target's lane" flag any more:
+ * each plane's entry cell is fanned across the lane and its lane is drawn from
+ * its own cell, so identity with the target's row or column is not a fact
+ * about the engine -- `spreadOf` bounds the fan instead.
+ */
 const edgeCheck = (spawn, edge, size, target) => {
     switch (edge) {
-        case 'north': return { distance: spawn.ry, beyond: spawn.ry < target.ry, lane: spawn.rx === target.rx };
-        case 'south': return { distance: size.height - 1 - spawn.ry, beyond: spawn.ry > target.ry, lane: spawn.rx === target.rx };
-        case 'west': return { distance: spawn.rx, beyond: spawn.rx < target.rx, lane: spawn.ry === target.ry };
-        default: return { distance: size.width - 1 - spawn.rx, beyond: spawn.rx > target.rx, lane: spawn.ry === target.ry };
+        case 'north': return { distance: spawn.ry, beyond: spawn.ry < target.ry };
+        case 'south': return { distance: size.height - 1 - spawn.ry, beyond: spawn.ry > target.ry };
+        case 'west': return { distance: spawn.rx, beyond: spawn.rx < target.rx };
+        default: return { distance: size.width - 1 - spawn.rx, beyond: spawn.rx > target.rx };
     }
 };
+
+/**
+ * How far apart the team's spawn cells are, in tiles: the bounding box of the
+ * spawn tiles, Chebyshev. Retail picks a cell per plane near the house's edge
+ * point (`MapClass::NearByLocation` @0x56DC20 inside `SendAirstrikePlanes`
+ * @0x65E850), so the team arrives spread rather than stacked, and the check is
+ * on the spread's size, not on identity.
+ */
+const spreadOf = (spawns) => spawns.length < 2 ? 0 : Math.max(
+    Math.max(...spawns.map((spawn) => spawn.rx)) - Math.min(...spawns.map((spawn) => spawn.rx)),
+    Math.max(...spawns.map((spawn) => spawn.ry)) - Math.min(...spawns.map((spawn) => spawn.ry)),
+);
 
 /** Chebyshev tiles between a plane and the target. */
 const tilesOut = (planeTile, target) => {
@@ -418,8 +498,15 @@ const reversal = (points, breakTick, sign) => {
     }
     const breakV = before.length ? before[before.length - 1].v : null;
     const finalV = points[points.length - 1].v;
+    // How far toward the target the plane still travelled after the break,
+    // before its heading actually came round: the quantity the trait's turn-
+    // radius margin is a bound on. Reported, not asserted -- it is measured on
+    // a tile grid and moves with where in the tick the break landed.
+    const excursion = breakV === null
+        ? null
+        : Math.max(0, ...after.map((point) => (point.v - breakV) * sign));
     return {
-        inboundSteps, reversedAt, polls, breakV, finalV,
+        inboundSteps, reversedAt, polls, breakV, finalV, excursion,
         // Negative = the plane ended nearer the edge it entered from.
         towardTarget: breakV === null ? null : (finalV - breakV) * sign,
         lastSeenTick: points[points.length - 1].tick,
@@ -429,6 +516,7 @@ const reversal = (points, breakTick, sign) => {
 /** Order Boris onto `targetKey` and sample until the team has appeared. */
 async function launch(page, targetKey, log) {
     const ids = await castIds(page);
+    lastOrder.tick = await page.evaluate(() => window.__ra2debug.game.currentTick);
     await orderUnits(page, [ids.boris], OrderType.Attack, ids[targetKey]);
     const rows = await sample(page, strikeProbe, {
         every: POLL_MS, times: LAUNCH_POLLS, arg: [targetKey, MISSILE_TYPE],
@@ -438,6 +526,68 @@ async function launch(page, targetKey, log) {
     log(`  ${targetKey}: ${first ? `${first.planes} plane(s) up at tick ${first.tick}` : 'no plane appeared'} after ${rows.length} polls`);
     return rows;
 }
+
+/**
+ * The tick numbers the retail timing audit reads, all at speed 6 (60 ticks/s).
+ * Reported, never asserted: they are what the audit measures, and a bound on
+ * any of them would be a guess until retail has been measured against them.
+ *
+ * The designation and the team spawn are the SAME tick by construction --
+ * `Warhead::ApplyDamage` calls `startMission`, which spawns the team in the
+ * same call -- so the spawn event's tick is where the laser landed. The flare's
+ * own hit never reaches the damage log ([Flare] Damage=1 leaves the building's
+ * hit points untouched), which is why the order tick is captured instead.
+ *
+ * `dissolve` is the tick `removeAircraft` emptied the team, i.e. the tick the
+ * last plane left the map, and the next call is allowed at `dissolve +
+ * recharge` (`AirstrikeTrait.canStartMission`).
+ */
+const timings = (dump, rows, recharge) => {
+    const spawn = dump.spawns.length ? dump.spawns[0].tick : null;
+    const firstByPlane = new Map();
+    const shotsByPlane = new Map();
+    for (const fire of dump.fires) {
+        if (!firstByPlane.has(fire.shooter)) firstByPlane.set(fire.shooter, fire.tick);
+        shotsByPlane.set(fire.shooter, [...(shotsByPlane.get(fire.shooter) ?? []), fire.tick]);
+    }
+    const releases = [...firstByPlane.entries()]
+        .map(([shooter, tick]) => ({ shooter, tick })).sort((a, b) => a.tick - b.tick);
+    const gapsBetweenPlanes = releases.slice(1).map((entry, index) => entry.tick - releases[index].tick);
+    // The same plane's next shot: [Maverick3] Burst=2 at ROF=10.
+    const burstGaps = [...shotsByPlane.values()]
+        .map((ticks) => ticks.slice(1).map((tick, index) => tick - ticks[index]))
+        .flat();
+    const gone = rows[rows.length - 1]?.dissolve ?? null;
+    return {
+        orderTick: lastOrder.tick,
+        designationTick: spawn,
+        teamSpawnTick: spawn,
+        firstReleaseTick: releases.length ? releases[0].tick : null,
+        releasePerPlane: releases.map((entry) => entry.tick),
+        gapsBetweenPlanes,
+        burstGaps,
+        firstImpactTick: dump.hits.find((hit) => hit.damage >= 100)?.tick ?? null,
+        lastPlaneGoneTick: gone,
+        recharge,
+        nextCallAllowedTick: gone === null ? null : gone + recharge,
+    };
+};
+
+/** One log line of `timings`, ticks first and the seconds they are worth. */
+const reportTimings = (label, log, dump, rows, recharge) => {
+    const timing = timings(dump, rows, recharge);
+    log(`  timings ${label} (ticks at speed 6, ${TICKS_PER_SECOND} ticks/s): `
+        + `order ${timing.orderTick} -> designation = team spawn ${timing.teamSpawnTick} `
+        + `(+${timing.teamSpawnTick - timing.orderTick} ticks = ${seconds(timing.teamSpawnTick - timing.orderTick)} s); `
+        + `first missile release ${timing.firstReleaseTick}`
+        + (timing.firstReleaseTick === null ? ' (none -- the run never fired)'
+            : ` (+${timing.firstReleaseTick - timing.teamSpawnTick} ticks = ${seconds(timing.firstReleaseTick - timing.teamSpawnTick)} s after the spawn)`)
+        + `; release per plane ${JSON.stringify(timing.releasePerPlane)}, plane-to-plane gaps ${JSON.stringify(timing.gapsBetweenPlanes)} ticks, `
+        + `same-plane burst gaps ${JSON.stringify(timing.burstGaps)} ticks; first impact ${timing.firstImpactTick}; `
+        + `last plane off the map ${timing.lastPlaneGoneTick}; next call allowed ${timing.nextCallAllowedTick} `
+        + `(recharge ${timing.recharge} ticks = ${seconds(timing.recharge)} s)`);
+    return timing;
+};
 
 /** Keep sampling until the strike is over (not on mission, no plane left). */
 const untilOver = (page, targetKey, polls = STRIKE_POLLS) => sample(page, strikeProbe, {
@@ -456,13 +606,13 @@ export async function run({ page, expect, table, section, log }) {
 
     // ------------------------------------------------------------- the stage
     // The planes enter from the owner's edge, so the stage lies toward it: two
-    // targets on one lane 9 tiles along the edge from the MCV, ~3 and ~9 tiles
+    // targets on one lane 9 tiles along the edge from the MCV, 15 and 21 tiles
     // in from the edge of the pannable map (the local size; the hard-bounds
     // border beyond it, where the team spawns, is 6-7 tiles wide on this map
     // and the camera can never show it), Boris between them 5 tiles aside
     // (inside [Flare] Range=12 of both), so a retarget is a visible turn and
-    // the whole visible flight from the map edge to the second target fits one
-    // frame. Along the edge the stage is laid toward the map's centre
+    // the whole visible flight -- 15 tiles of run-in, the release, the egress
+    // past the second building -- fits one frame. Along the edge the stage is laid toward the map's centre
     // (`sx`/`sy` flip the quadrant), so it stays inside the playable area.
     const anchor = await castAnchor(page);
     const edge = await expectedEdge(page);
@@ -477,15 +627,15 @@ export async function run({ page, expect, table, section, log }) {
     const at = (deep, along) => laneIsColumn
         ? { rx: anchor.rx + along * anchor.sx, ry: laneEdge.entry.ry + inward * deep }
         : { rx: laneEdge.entry.rx + inward * deep, ry: anchor.ry + along * anchor.sy };
-    const borisTile = at(6, 4);
+    const borisTile = at(18, 4);
     log(`  cast anchor tile ${anchor.rx},${anchor.ry}; stage toward the ${edge.edge} edge (pannable from ${laneEdge.entry.rx},${laneEdge.entry.ry} on the lane), along it toward the centre (${anchor.sx},${anchor.sy})`);
     // Boris first: `spawnCast` creates the page-side cast the targets join.
     const cast = await spawnCast(page, {
         boris: ['BORIS', ObjectType.Infantry, borisTile.rx - anchor.rx, borisTile.ry - anchor.ry],
     });
     log(`  cast ${JSON.stringify(cast)}`);
-    const tilesA = [at(3, 9), at(4, 9), at(3, 10), at(5, 9), at(4, 8), at(5, 10)];
-    const tilesB = [at(9, 9), at(10, 9), at(9, 10), at(11, 9), at(10, 8), at(11, 10)];
+    const tilesA = [at(15, 9), at(16, 9), at(15, 10), at(17, 9), at(16, 8), at(17, 10)];
+    const tilesB = [at(21, 9), at(22, 9), at(21, 10), at(23, 9), at(22, 8), at(23, 10)];
     const targetA = await placeTarget(page, 'targetA', tilesA, log);
     const targetB = await placeTarget(page, 'targetB', tilesB, log);
 
@@ -496,9 +646,36 @@ export async function run({ page, expect, table, section, log }) {
      * map. The extent is logged with the spawn tile's dx/dy against the local
      * size, so a spawn the camera cannot reach is a stated number, not a waiver.
      */
+    /**
+     * The lane tiles between the frame's first pannable tile and a target's
+     * centre, every 4th one: `revealCast` lights a radius of 4 around each
+     * place it is given, and the 15-tile corridor is far longer than any cast
+     * member's sight. A plane over an Unexplored tile is not drawn at all
+     * (`revealCast`'s own note), so an unrevealed run-in would put the planes
+     * back off screen for exactly the stretch this staging exists to show.
+     */
+    const laneRevealTiles = (lane, centre) => {
+        const tiles = [];
+        const span = laneIsColumn
+            ? Math.abs(centre.ry - lane.entry.ry)
+            : Math.abs(centre.rx - lane.entry.rx);
+        for (let step = 0; step <= span; step += 4) {
+            tiles.push(laneIsColumn
+                ? { rx: lane.entry.rx, ry: lane.entry.ry + inward * step }
+                : { rx: lane.entry.rx + inward * step, ry: lane.entry.ry });
+        }
+        return tiles;
+    };
+
+    /** Move a lane tile `slack` tiles further in from the map's pannable edge. */
+    const laneTileInward = (lane, slack) => laneIsColumn
+        ? { rx: lane.entry.rx, ry: lane.entry.ry + inward * slack }
+        : { rx: lane.entry.rx + inward * slack, ry: lane.entry.ry };
+
     const stageCamera = async (more = []) => {
         const lanes = {};
         const extraTiles = [...more];
+        const frameLanes = [];
         // Only members that still exist: a destroyed target's cast entry keeps
         // its old id, and `addToCast` would throw looking it up ("Object with
         // id N doesn't exist"), while revealing and framing a dead building
@@ -513,13 +690,44 @@ export async function run({ page, expect, table, section, log }) {
             const lane = await laneTiles(page, centre, edge.edge);
             lanes[key] = lane;
             const wanted = lane.spawnInLocal ? lane.spawn : lane.entry;
-            if (!extraTiles.some((tile) => tile.rx === wanted.rx && tile.ry === wanted.ry)) extraTiles.push(wanted);
+            for (const tile of [wanted, ...laneRevealTiles(lane, centre)]) {
+                if (!extraTiles.some((seen) => seen.rx === tile.rx && seen.ry === tile.ry)) extraTiles.push(tile);
+            }
+            frameLanes.push({ lane, centre });
             log(`  ${key} lane: spawn ${lane.spawn.rx},${lane.spawn.ry} (dx/dy ${lane.spawnDxDy.dx},${lane.spawnDxDy.dy}; `
                 + `local size x ${lane.local.x}..${lane.local.x + lane.local.width - 1}, y ${lane.local.y}..${lane.local.y + lane.local.height - 1}) `
                 + `${lane.spawnInLocal ? 'is on the pannable map' : `is in the border the camera cannot pan to; first pannable lane tile ${lane.entry.rx},${lane.entry.ry}`}`);
         }
         const revealed = await revealCast(page, liveKeys, { extraTiles });
-        const framed = await frameCast(page, liveKeys, { padding: 0.5, extraTiles });
+        /**
+         * padding 0.7, not the old 0.5: the deeper stage needs the width, and
+         * at 0.5 half the viewport went unused while the cast shrank.
+         *
+         * The near edge of the FRAMED box then steps inward from the map's
+         * pannable edge until everyone is on screen. A box whose edge is the
+         * map's own edge cannot be centred -- `setPan` clamps -- and the clamp
+         * lands it exactly on the screen boundary at every zoom (measured on
+         * the south-edge map: clamp x zoom 265/355/444 px against margins
+         * 265/355/445 at zoom 1.33/1.13/0.93, i.e. zooming out does not buy a
+         * single pixel there). One or two tiles of slack does buy it, and costs
+         * nothing visually: the clamp pushes the camera AT the map edge, so the
+         * edge the MiGs enter over stays on screen either way -- the slack only
+         * stops the framing arithmetic from sitting on the knife edge.
+         */
+        let framed = null;
+        for (const slack of [0, 1, 2, 3]) {
+            const tiles = extraTiles.map((tile) => tile);
+            for (const { lane } of frameLanes) {
+                const near = laneTileInward(lane, 0);
+                const moved = laneTileInward(lane, slack);
+                const index = tiles.findIndex((tile) => tile.rx === near.rx && tile.ry === near.ry);
+                if (index >= 0) tiles[index] = moved;
+            }
+            framed = await frameCast(page, liveKeys, { padding: 0.7, extraTiles: tiles });
+            log(`  framing with ${slack} tile(s) of edge slack: zoom ${framed.zoom.got.toFixed(2)}, `
+                + `clamp ${JSON.stringify(framed.clampOffset)} vs margin ${JSON.stringify(framed.margin)} -> visible ${framed.visible}`);
+            if (framed.visible) break;
+        }
         const limits = await page.evaluate(() => window.__ra2debug.worldScene.cameraPan.getPanLimits());
         log(`  framing tiles ${JSON.stringify(extraTiles)}; revealed ${JSON.stringify(revealed.shrouded)}; framed ${JSON.stringify(framed)}; pan limits ${JSON.stringify(limits)}`);
         return { lanes, extraTiles, revealed, framed };
@@ -555,19 +763,35 @@ export async function run({ page, expect, table, section, log }) {
     const expectSpawnsFramed = (targetKey, spawns, rows) => {
         const lane = stage.lanes[targetKey];
         const box = stage.framed.box;
-        expect(spawns.length > 0 && spawns.every((spawn) => spawn.rx === lane.spawn.rx && spawn.ry === lane.spawn.ry),
-            `every plane spawned on the predicted lane tile ${lane.spawn.rx},${lane.spawn.ry}`, { spawns, lane });
+        // Each plane gets its own cell near the edge point, so the check is
+        // "near the predicted lane tile", not "on it" (see the SPEC-AIR-9 note
+        // in phase 1). The prediction still has to be right about the edge and
+        // roughly right about the cell, or the framing reasoning is void.
+        const offLane = spawns.map((spawn) => ({
+            ...spawn, off: Math.max(Math.abs(spawn.rx - lane.spawn.rx), Math.abs(spawn.ry - lane.spawn.ry)),
+        }));
+        expect(spawns.length > 0 && offLane.every((spawn) => spawn.off <= SPAWN_SPREAD_TILES),
+            `every plane spawned within ${SPAWN_SPREAD_TILES} tiles of the predicted lane tile ${lane.spawn.rx},${lane.spawn.ry}`,
+            { spawns: offLane, lane });
         if (lane.spawnInLocal) {
             expect(spawns.every((spawn) => inFramedBox(spawn, box)), 'every plane spawned inside the framed viewport', { spawns, box });
         } else {
             log(`  spawn tile ${lane.spawn.rx},${lane.spawn.ry} is in the unpannable border; the framed box starts at the lane's first pannable tile ${lane.entry.rx},${lane.entry.ry}`);
         }
-        const seenInBox = rows.filter((row) => row.planeTiles.some((tile) => {
-            const [rx, ry] = tile.split(',').map(Number);
-            return inFramedBox({ rx, ry }, box);
-        }));
-        expect(seenInBox.length > 0, 'the planes were sampled inside the framed viewport on their way in',
-            { samplesInBox: seenInBox.length, firstTiles: rows.find((row) => row.planes > 0)?.planeTiles, box });
+        // Per PLANE, not per sample: a spread team means one plane can cross
+        // the frame while another never does, and "somebody was on screen" is
+        // not the rule the recording has to satisfy.
+        const seenById = new Map();
+        for (const row of rows) {
+            row.planeIds.forEach((id, index) => {
+                const [rx, ry] = row.planeTiles[index].split(',').map(Number);
+                if (inFramedBox({ rx, ry }, box)) seenById.set(id, (seenById.get(id) ?? 0) + 1);
+            });
+        }
+        const flown = [...new Set(rows.flatMap((row) => row.planeIds))];
+        expect(flown.length > 0 && flown.every((id) => (seenById.get(id) ?? 0) > 0),
+            'every plane was sampled inside the framed viewport on its way in',
+            { samplesInBoxPerPlane: flown.map((id) => [id, seenById.get(id) ?? 0]), box });
     };
 
     await markAction(page, {
@@ -589,9 +813,18 @@ export async function run({ page, expect, table, section, log }) {
     expect(seen1.every((row) => row.placeholders === 0), 'no plane is drawn as a placeholder (the BPLN voxel loaded)',
         { placeholders: seen1.map((row) => row.placeholders) });
     const edges1 = log1.spawns.map((spawn) => ({ ...spawn, ...edgeCheck(spawn, edge.edge, edge.size, targetA.centre) }));
-    expect(edges1.every((spawn) => spawn.distance <= 8 && spawn.beyond && spawn.lane),
-        `both planes spawn on the ${edge.edge} edge, on the target's lane`,
+    // Per plane, not one shared tile: retail calls `MapClass::NearByLocation`
+    // (@0x56DC20) once per plane inside `HouseClass::SendAirstrikePlanes`
+    // (@0x65E850), so each MiG gets its own cell near the house's edge point
+    // and the team arrives spread. What SPEC-AIR-9 fixes is the EDGE and the
+    // side of the target it lies on; the cell along that edge is the engine's
+    // to choose, so the assertion is the edge plus a bounded spread.
+    expect(edges1.every((spawn) => spawn.distance <= 8 && spawn.beyond),
+        `both planes spawn on the ${edge.edge} edge, beyond the target`,
         { edge: edge.edge, spawns: edges1, targetCentre: targetA.centre });
+    expect(spreadOf(log1.spawns) <= SPAWN_SPREAD_TILES,
+        `and within ${SPAWN_SPREAD_TILES} tiles of each other along it`,
+        { spread: spreadOf(log1.spawns), spawns: log1.spawns });
     expectSpawnsFramed('targetA', log1.spawns, strike1);
     const marked1 = strike1.filter((row) => row.marked === true);
     expect(marked1.length > 0, 'the target carries the airstrike mark while the strike is on it',
@@ -603,7 +836,7 @@ export async function run({ page, expect, table, section, log }) {
     // A Maverick3 is the only thing that hits for hundreds: the flare is
     // [Flare] Damage=1, and Boris' own AKM (which he turns on the second
     // building once the first is gone) lands for single digits.
-    const missiles1 = log1.hits.filter((hit) => hit.target === targetA.id && hit.damage >= 100);
+    const missiles1 = log1.hits.filter((hit) => hit.name === TARGET_TYPE && hit.target === targetA.id && hit.damage >= 100);
     log(`  hits on targetA ${JSON.stringify(log1.hits)}`);
     expect(missiles1.length >= 2 && missiles1.every((hit) => hit.damage === EXPECTED_HIT),
         `every Maverick3 hit takes ${EXPECTED_HIT} hp (750 at 50 % vs concrete), at least one per plane`,
@@ -623,6 +856,7 @@ export async function run({ page, expect, table, section, log }) {
     expect(log1.sounds.some((sound) => sound.soundId === 'MIGMove'), 'MIGMove played on launch (SPEC-AIR-8)',
         { sounds: log1.sounds });
     expect(strike1.every((row) => !row.ring1), 'no RING1 object exists at any sample (SPEC-AIR-18)');
+    reportTimings('rookie strike', log, log1, strike1, ROOKIE_RECHARGE);
     const flight1 = last1.tick - firstPlaneRow.tick;
     log(`  rookie strike: planes first seen tick ${firstPlaneRow.tick}, over at tick ${last1.tick} `
         + `(${flight1} ticks = ${seconds(flight1)} s at speed 6); dissolve stamped ${last1.dissolve}`);
@@ -654,11 +888,15 @@ export async function run({ page, expect, table, section, log }) {
     const edges2 = log2.spawns.map((spawn) => ({ ...spawn, ...edgeCheck(spawn, edge.edge, edge.size, targetA.centre) }));
     expect(edges2.every((spawn) => spawn.distance <= 8 && spawn.beyond),
         `all four spawn on the ${edge.edge} edge`, { edge: edge.edge, spawns: edges2 });
+    expect(spreadOf(log2.spawns) <= SPAWN_SPREAD_TILES,
+        `and the four cells lie within ${SPAWN_SPREAD_TILES} tiles of each other`,
+        { spread: spreadOf(log2.spawns), spawns: log2.spawns });
     expectSpawnsFramed('targetA', log2.spawns, strike2);
     const last2 = strike2[strike2.length - 1];
     expect(last2.planes === 0 && !last2.onMission && last2.dissolve > last1.dissolve,
         'the elite strike ends and re-stamps the clock', { dissolve: last2.dissolve, previous: last1.dissolve });
     expect(log2.sounds.some((sound) => sound.soundId === 'MIGMove'), 'MIGMove played again', { sounds: log2.sounds });
+    reportTimings('elite strike', log, log2, strike2, ELITE_RECHARGE);
 
     } else log('  phase 2 skipped (E2E_AIR_PHASES)');
 
@@ -756,7 +994,7 @@ export async function run({ page, expect, table, section, log }) {
         'the strike is torn down and the clock stamped at that tick', gone);
     expect(log4.sounds.some((sound) => sound.soundId === 'MIGMissionAborted'), 'MIGMissionAborted played (SPEC-AIR-23)',
         { sounds: log4.sounds });
-    const missiles4 = log4.hits.filter((hit) => hit.damage >= 100);
+    const missiles4 = log4.hits.filter((hit) => hit.name === TARGET_TYPE && hit.damage >= 100);
     expect(missiles4.length === 0, 'the abandoned target takes no missile', { hits: log4.hits });
     const last4 = strike4[strike4.length - 1];
     expect(last4.planes === 0, 'the planes leave the map', { planes: last4.planes, tick: last4.tick });
@@ -802,7 +1040,7 @@ export async function run({ page, expect, table, section, log }) {
     // the box that was framed at the start, so re-staging with it in the extra
     // tiles recomputes the SAME zoom and pan -- the camera does not move, and
     // `clear`/`visible` are re-asserted for the tile Boris will stand on.
-    const moveTile = at(6, 5);
+    const moveTile = at(18, 5);
     stage = await stageCamera([moveTile]);
     expect(stage.revealed.clear, "Boris' destination tile is out of the shroud with everyone else", stage.revealed);
     expect(stage.framed.visible, "and the frame still holds the whole cast plus that tile", stage.framed);
@@ -811,16 +1049,18 @@ export async function run({ page, expect, table, section, log }) {
     await castSelect(page, ['boris', 'targetA']);
     const launched5 = await launch(page, 'targetA', log);
     // Fly in until every plane is on the visible map but none is inside
-    // BREAK_MIN_TILES, so nothing has begun its run when the channel goes.
+    // BREAK_MIN_TILES, so nothing has begun its run when the channel goes and
+    // no plane is inside the trait's stop-manoeuvre margin.
     const approach5 = await sample(page, strikeProbe, {
-        every: POLL_MS, times: 10, arg: ['targetA', MISSILE_TYPE],
+        every: APPROACH_POLL_MS, times: 20, arg: ['targetA', MISSILE_TYPE],
         until: (row) => row.planes > 0
             && row.planeTiles.every((tile) => tilesOut(tile, targetA.centre) <= BREAK_MAX_TILES),
     });
     const before5 = approach5[approach5.length - 1];
     const outAtBreak = before5.planeTiles.map((tile) => tilesOut(tile, targetA.centre));
     expect(before5.planes > 0 && outAtBreak.every((distance) => distance >= BREAK_MIN_TILES),
-        `every plane is still at least ${BREAK_MIN_TILES} tiles out (drop range is 2) when the channel breaks`,
+        `every plane is still at least ${BREAK_MIN_TILES} tiles out when the channel breaks -- clear of the `
+        + 'drop range (2) AND of the 3.26-tile turn-radius margin that makes a plane count as past the target',
         { tilesOut: outAtBreak, planeTiles: before5.planeTiles, targetCentre: targetA.centre });
     expect(before5.marked === true && before5.retreating.every((flag) => flag === false),
         'the target is still marked and no plane is retreating yet', before5);
@@ -841,10 +1081,18 @@ export async function run({ page, expect, table, section, log }) {
     });
     log(`  Move order issued at tick ${broke5.tick} to ${moveTile.rx},${moveTile.ry}; ${JSON.stringify(broke5)}`);
     await caption(page, 'AC-14 channel broken: Boris walked away\nthe MiGs reverse and fly back out the edge they came in from');
-    const after5 = await sample(page, strikeProbe, {
+    // The turn is sampled at FAST_POLL_MS (~0.6 tiles of travel per poll, not
+    // ~2) because the inward excursion it measures is a 3-tile quantity, then
+    // the egress off the map goes back on the phases' own grid.
+    const turn5 = await sample(page, strikeProbe, {
+        every: FAST_POLL_MS, times: 80, arg: ['targetA', MISSILE_TYPE],
+        until: (row) => row.planes === 0,
+    });
+    const egress5 = await sample(page, strikeProbe, {
         every: POLL_MS, times: STRIKE_POLLS, arg: ['targetA', MISSILE_TYPE],
         until: (row, rows) => rows.length > 2 && row.planes === 0,
     });
+    const after5 = [...turn5, ...egress5];
     const strike5 = [...launched5, ...approach5, ...after5];
     table('  the strike after the channel broke', strike5, COLUMNS);
     const log5 = await dropLog(page);
@@ -863,14 +1111,14 @@ export async function run({ page, expect, table, section, log }) {
     log(`  lane axis ${axis5}, inbound sign ${inward}; per plane ${JSON.stringify(turns)}`);
     expect(turns.length > 0 && turns.every((turn) => turn.inboundSteps > 0),
         'every plane was flying INTO the map before the break', { turns });
-    expect(turns.every((turn) => turn.reversedAt !== null && turn.polls <= REVERSE_POLLS),
-        `every plane reversed its heading within ${REVERSE_POLLS} polls of the break `
-        + `(${seconds(REVERSE_POLLS * POLL_MS / 1000 * TICKS_PER_SECOND)} s covers the ~120-tick stop manoeuvre)`,
+    expect(turns.every((turn) => turn.reversedAt !== null && turn.reversedAt - broke5.tick <= REVERSE_TICKS),
+        `every plane reversed its heading within ${REVERSE_TICKS} ticks (${seconds(REVERSE_TICKS)} s) of the break, `
+        + 'which covers the ~120-tick stop manoeuvre and the turn after it',
         { breakTick: broke5.tick, turns });
     expect(turns.every((turn) => turn.towardTarget < 0),
         'every plane ended nearer the edge it entered from than the tile it held at the break',
         { edge: edge.edge, axis: axis5, turns });
-    const missiles5 = log5.hits.filter((hit) => hit.tick > broke5.tick && hit.damage >= 100);
+    const missiles5 = log5.hits.filter((hit) => hit.name === TARGET_TYPE && hit.tick > broke5.tick && hit.damage >= 100);
     expect(missiles5.length === 0, 'the abandoned target takes no missile after the break',
         { breakTick: broke5.tick, hits: log5.hits });
     const hpAfterBreak = [...new Set(after5.map((row) => row.hp))];
@@ -887,6 +1135,10 @@ export async function run({ page, expect, table, section, log }) {
     expect(last5.dissolve !== null && last5.dissolve >= turns.reduce((latest, turn) => Math.max(latest, turn.lastSeenTick), 0),
         'the recharge clock is stamped once the last plane is gone (SPEC-AIR-10)',
         { dissolve: last5.dissolve, lastPlaneSeen: turns.map((turn) => turn.lastSeenTick) });
+    log(`  inward excursion after the break (tiles along the lane, the turn-radius margin is 3.26): `
+        + `${JSON.stringify(turns.map((turn) => ({ id: turn.id, excursion: turn.excursion, reverseTicks: turn.reversedAt - broke5.tick })))}`);
+    reportTimings('broken channel', log, log5, strike5, ELITE_RECHARGE);
+    log(`  break order at tick ${broke5.tick}, ${broke5.tick - (log5.spawns[0]?.tick ?? broke5.tick)} ticks after the team spawned`);
     const flight5 = last5.tick - broke5.tick;
     log(`  broken channel: break at tick ${broke5.tick}, last plane gone at tick ${last5.tick} `
         + `(${flight5} ticks = ${seconds(flight5)} s at speed 6); reversal took `
@@ -929,12 +1181,13 @@ export async function run({ page, expect, table, section, log }) {
     const fires6 = log6.fires.filter((fire) => fire.weapon === STRIKE_WEAPON);
     expect(fires6.length > 0, `a WeaponFire event named ${STRIKE_WEAPON} came off a BPLN (Report=MigAttack hangs off it)`,
         { fires: log6.fires });
-    const hits6 = log6.hits.filter((hit) => hit.damage >= 100);
+    const hits6 = log6.hits.filter((hit) => hit.name === TARGET_TYPE && hit.damage >= 100);
     expect(hits6.length >= 2 && hits6.every((hit) => hit.damage === EXPECTED_HIT),
         `every hit still takes ${EXPECTED_HIT} hp (750 at 50 % vs concrete)`,
         { hits: hits6, fires: fires6.length, missiles: log6.missiles.length });
     expect(fires6.length >= hits6.length, 'every hit is preceded by a fire event -- no damage without a shot',
         { fires: fires6.length, hits: hits6.length });
+    reportTimings('bombing run', log, log6, strike6, ELITE_RECHARGE);
     const firstFire = fires6[0];
     const firstHit = hits6[0];
     log(`  first Maverick3 fire at tick ${firstFire.tick}, first missile spawned at tick ${log6.missiles[0]?.tick}, `
