@@ -71,6 +71,15 @@ export class LosHelper {
                         wasCliff = false;
                     }
                 }
+                // Non-retail on purpose: retail's obstacle trace
+                // (FindFirstImpenetrableObstacle 0x4CC310) tests SubjectToCliffs
+                // and SubjectToWalls only and knows nothing about bridges. This
+                // clause stands in for deck geometry our spawn projectiles do not
+                // collide with - a spawner launched from directly beside a high
+                // bridge would otherwise fly through the deck.
+                // ceiling: a step counter, not a deck-intersection test; replace
+                // it with a real projectile/deck collision when projectiles learn
+                // about bridge decks.
                 if (isSpawner && cliffCount < 2 && this.tileOccupation.getBridgeOnTile(tile)?.isHighBridge()) {
                     return false;
                 }

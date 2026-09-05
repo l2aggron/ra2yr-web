@@ -280,7 +280,8 @@ export class AttackTask extends Task {
                     this.shouldDropTarget(this.target.obj) ||
                     !this.weapon.targeting.canTarget(this.target.obj, this.target.tile, this.game, !!this.options.force, !!this.options.passive) ||
                     !this.rangeHelper.isInWeaponRange(obj, targetOrTile, this.weapon, this.game.rules) ||
-                    !this.losHelper.hasLineOfSight(obj, targetOrTile, this.weapon)) {
+                    !this.losHelper.hasLineOfSight(obj, targetOrTile, this.weapon) ||
+                    this.isBridgeCrossFireIllegal(obj)) {
                     attackTrait.attackState = AttackState.CheckRange;
                     return this.onTick(obj);
                 }
@@ -293,23 +294,6 @@ export class AttackTask extends Task {
                 if (obj.rules.movementZone !== MovementZone.Fly &&
                     targetObj?.isUnit() &&
                     targetObj.zone === ZoneType.Air) {
-                    return true;
-                }
-            }
-            if (this.target.tile.onBridgeLandType &&
-                obj.tile.onBridgeLandType &&
-                obj.isUnit() &&
-                (this.game.map.tileOccupation
-                    .getBridgeOnTile(this.target.tile)
-                    ?.isHighBridge() ||
-                    this.game.map.tileOccupation
-                        .getBridgeOnTile(obj.tile)
-                        ?.isHighBridge())) {
-                const targetOnBridge = targetObj
-                    ? targetObj.isUnit() && (targetObj.zone === ZoneType.Air || targetObj.onBridge)
-                    : this.target.isBridge();
-                const selfOnBridge = obj.zone === ZoneType.Air || obj.onBridge;
-                if (targetOnBridge !== selfOnBridge) {
                     return true;
                 }
             }
@@ -694,6 +678,30 @@ export class AttackTask extends Task {
         }
         const direction = new Vector3().copy(this.target.getWorldCoords()).sub(obj.position.worldPosition);
         obj.turretTrait.desiredFacing = FacingUtil.fromMapCoords(new Vector2(direction.x, direction.z));
+    }
+    /**
+     * Retail TechnoClass::GetFireError 0x6FC0B0: a shot between the two sides of
+     * a bridge deck is ILLEGAL when the shooter and the target disagree about
+     * OnBridge, BOTH cells carry a bridge, and the shooter is not in the air.
+     * Retail asks OnBridge and IsInAir separately - an airborne shooter is never
+     * gated, however the cells under it are flagged.
+     *
+     * A refusal is routed into AttackState.CheckRange (its one call site), not
+     * out of the task: ending the task here made the unit re-acquire the same
+     * target on the next scan and stand off in silence for ever.
+     */
+    private isBridgeCrossFireIllegal(obj: any): boolean {
+        if (obj.zone === ZoneType.Air) {
+            return false;
+        }
+        const targetObj = this.target.obj;
+        const targetOnBridge = targetObj ? !!targetObj.onBridge : !!this.target.isBridge();
+        if (targetOnBridge === !!obj.onBridge) {
+            return false;
+        }
+        const tileOccupation = this.game.map.tileOccupation;
+        return (!!tileOccupation.getBridgeOnTile(obj.tile) &&
+            !!tileOccupation.getBridgeOnTile(this.target.tile));
     }
     private shouldDropTarget(target: any): boolean {
         return (this.forceDropTarget ||

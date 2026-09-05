@@ -10,7 +10,11 @@ import { VhpScan } from '@/game/type/VhpScan';
 // Task yr-auto-acquire-range: how far an idle unit scans, and how far a unit
 // under fire will answer its attacker.
 
-const tileOccupation: any = { calculateTilesForGameObject: (tile: any) => [tile] };
+// No bridge anywhere in these scenarios; RangeHelper asks every cell.
+const tileOccupation: any = {
+    calculateTilesForGameObject: (tile: any) => [tile],
+    getBridgeOnTile: () => undefined,
+};
 
 // RangeHelper measures in leptons through three.js vectors; 256 leptons per tile.
 const worldPos = (x: number) => ({

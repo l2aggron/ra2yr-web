@@ -3,6 +3,8 @@ import * as MathUtil from '@/util/math';
 import { ZoneType } from './ZoneType';
 import { MovementZone } from '@/game/type/MovementZone';
 import { Vector2 } from '../../math/Vector2';
+import { Vector3 as WorldVector } from '../../math/Vector3';
+import { deckElevationOnTile, isBelowDeck } from '@/game/map/bridgeLevel';
 interface Position {
     worldPosition: Vector3;
     tileElevation: number;
@@ -77,7 +79,14 @@ interface ElevationModel {
 }
 interface TileOccupation {
     calculateTilesForGameObject(tile: Tile, gameObject: GameObject): Tile[];
+    getBridgeOnTile(tile: Tile): {
+        tileElevation: number;
+    } | undefined | null;
 }
+// Retail's arcing gate allows the lob onto a deck only while the target is less
+// than 3 * LevelHeight above the shooter; a level is LevelHeight, so the limit
+// is 3 levels in our units (see bridgeLevel.ts for the unit equivalence).
+const MAX_ARCING_LEVELS_ONTO_BRIDGE = 3;
 type RangeTarget = GameObject | Vector3Like | TileCoord | Tile[];
 const hasPosition = (obj: any): obj is GameObject => obj.position !== undefined;
 const hasAddScalar = (obj: any): obj is Vector3Like => obj.addScalar !== undefined;
@@ -100,15 +109,97 @@ export class RangeHelper {
             }
         }
         const { minRange, range } = this.computeWeaponRangeVsTarget(effectiveShooter, target, weapon, gameRules);
-        if (weapon.rules.cellRangefinding) {
-            return this.isInTileRange(effectiveShooter, target, minRange, range);
+        // Retail measures the distance against the DECK-adjusted target, but keeps
+        // the range term (the SubjectToElevation bonus above) on the unrewritten
+        // heights - `v7` versus `GroundHeight` in CheckTargetLOS 0x6F7220.
+        const measuredTarget = this.deckAdjustedTarget(target);
+        const inRange = weapon.rules.cellRangefinding
+            ? this.isInTileRange(effectiveShooter, target, minRange, range)
+            : shooter.isUnit() && shooter.rules.movementZone === MovementZone.Fly
+                ? this.isInRange2(effectiveShooter, measuredTarget, minRange, range)
+                : this.isInRange3(effectiveShooter, measuredTarget, minRange, range);
+        return inRange && this.passesBridgeGate(effectiveShooter, target, weapon);
+    }
+    /**
+     * Retail TechnoClass::CheckTargetLOS 0x6F7220 rewrites the target's Z before
+     * it measures anything: a target that IsOnFloor() in a cell flagged with a
+     * bridge (0x100) is measured at GetGroundHeight() + BridgeHeight, its own Z
+     * discarded. There is no OnBridge term in that guard, so a target standing
+     * UNDER the bridge is lifted onto the deck as well - which, with the gate
+     * below, is why two units under one bridge cannot shoot each other in retail.
+     * For a target already on the deck the rewrite is a no-op, because our engine
+     * folds the bridge's tileElevation into the unit's own (Game.ts:401).
+     */
+    private deckAdjustedTarget(target: RangeTarget): RangeTarget {
+        const tile = this.tileOf(target);
+        if (!tile || (hasPosition(target) && target.zone === ZoneType.Air)) {
+            return target;
         }
-        else if (shooter.isUnit() && shooter.rules.movementZone === MovementZone.Fly) {
-            return this.isInRange2(effectiveShooter, target, minRange, range);
+        const deckElevation = deckElevationOnTile(this.tileOccupation, tile);
+        if (deckElevation === undefined) {
+            return target;
         }
-        else {
-            return this.isInRange3(effectiveShooter, target, minRange, range);
+        const worldPosition = this.getWorldPosition3D(target);
+        return new WorldVector(worldPosition.x, Coords.tileHeightToWorld(deckElevation), worldPosition.z);
+    }
+    /**
+     * The two bridge gates of CheckTargetLOS 0x6F7220, which are keyed on
+     * DIFFERENT cells. The non-arcing one keys on the SHOOTER's cell: a shooter
+     * standing in a bridge cell below the deck reaches nothing whose measured Z
+     * is at or above that deck, which is what makes a unit regain its shot by
+     * stepping off the bridge cell. The arcing one keys on the TARGET's cell: a
+     * shell may not be lobbed onto a deck more than 3 levels above the shooter.
+     * Swapping the two cells produces plausible-looking but wrong behaviour.
+     */
+    private passesBridgeGate(shooter: RangeTarget, target: RangeTarget, weapon: Weapon): boolean {
+        const shooterTile = this.tileOf(shooter);
+        const targetTile = this.tileOf(target);
+        if (!shooterTile || !targetTile) {
+            return true;
         }
+        const targetElevation = this.measuredElevation(target, targetTile);
+        const shooterElevation = this.ownElevation(shooter, shooterTile);
+        if (weapon.projectileRules.arcing) {
+            return deckElevationOnTile(this.tileOccupation, targetTile) === undefined ||
+                targetElevation - shooterElevation < MAX_ARCING_LEVELS_ONTO_BRIDGE;
+        }
+        const shooterDeck = deckElevationOnTile(this.tileOccupation, shooterTile);
+        return shooterDeck === undefined ||
+            !isBelowDeck(shooterElevation, shooterDeck) ||
+            isBelowDeck(targetElevation, shooterDeck);
+    }
+    /** The target's Z after retail's deck rewrite, in tile elevation levels. */
+    private measuredElevation(obj: RangeTarget, tile: Tile): number {
+        const deckElevation = hasPosition(obj) && obj.zone === ZoneType.Air
+            ? undefined
+            : deckElevationOnTile(this.tileOccupation, tile);
+        return deckElevation ?? this.ownElevation(obj, tile);
+    }
+    /**
+     * ceiling: a bare cell (MoveInWeaponRangeTask's firing-position search passes
+     * one as `rangeSource`) carries only its ground height, exactly as retail's
+     * cell coordinate does, so a candidate cell on a bridge is read as standing
+     * UNDER the deck. That is what makes the search stop offering cells beneath a
+     * deck, but it also means it never offers a cell ON the deck against an
+     * on-deck target. Upgrade path: pass the intended bridge layer with the cell.
+     */
+    private ownElevation(obj: RangeTarget, tile: Tile): number {
+        return hasPosition(obj) ? tile.z + obj.position.tileElevation : (tile as TileCoord).z;
+    }
+    /**
+     * The one cell a range target is asked about for the bridge rules. A bare
+     * world position and a multi-cell tile list have no single cell, and neither
+     * shape ever reaches the bridge gates in play (they are the projectile and
+     * cell-rangefinding paths), so they are answered as "no cell".
+     */
+    private tileOf(obj: RangeTarget): Tile | undefined {
+        if (hasPosition(obj)) {
+            return obj.tile;
+        }
+        if (hasAddScalar(obj) || Array.isArray(obj)) {
+            return undefined;
+        }
+        return obj as Tile;
     }
     computeWeaponRangeVsTarget(shooter: RangeTarget, target: RangeTarget, weapon: Weapon, gameRules: GameRules): {
         minRange: number;

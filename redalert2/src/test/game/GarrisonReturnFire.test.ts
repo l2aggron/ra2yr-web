@@ -12,7 +12,11 @@ import { Coords } from '@/game/Coords';
 
 // Task yr-garrison-return-fire: an occupied building must reach whatever reaches it.
 
-const tileOccupation: any = { calculateTilesForGameObject: (tile: any) => [tile] };
+// No bridge anywhere in these scenarios; RangeHelper asks every cell.
+const tileOccupation: any = {
+    calculateTilesForGameObject: (tile: any) => [tile],
+    getBridgeOnTile: () => undefined,
+};
 
 const worldPos = (x: number) => ({
     x, y: 0, z: 0,
