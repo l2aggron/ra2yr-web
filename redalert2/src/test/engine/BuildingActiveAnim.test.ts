@@ -296,7 +296,20 @@ function makeUpdatableBuilding(options: Parameters<typeof makeBuilding>[0] & {
         fireObjects: [],
         selectionModel: { isSelected: () => false },
     });
-    return { building, animObjects };
+    /**
+     * The destruction tick, as the sim delivers it: health reaches 0,
+     * `isDestroyed` is set, and NotifyDestroy has already emptied the holder
+     * (AbsorbTrait's onDestroy, GarrisonTrait's onDestroy:189-195) -- so the
+     * occupancy latch fires on the same tick the building becomes rubble.
+     */
+    const destroy = () => {
+        building.gameObject.healthTrait.health = 0;
+        building.gameObject.isDestroyed = true;
+        if (building.gameObject.absorbTrait) {
+            building.gameObject.absorbTrait.units.length = 0;
+        }
+    };
+    return { building, animObjects, destroy };
 }
 
 const absorberOptions = {
@@ -372,6 +385,37 @@ describe('occupancy recompute during buildup/unbuild (AC-3)', () => {
             currentAnimType: AnimationType.BUILDUP,
         });
         building.update(0);
+        expect(visibilities(animObjects)).toEqual([false, false]);
+    });
+});
+
+// A destroyed building never leaves IDLE -- setAnimation throws on zero health
+// and updateFinishedAnimTransition early-returns on isDestroyed -- so the IDLE
+// test alone does not keep the latch off the rubble.
+describe('occupancy recompute on the destruction tick (AC-3)', () => {
+    test('a reactor destroyed while occupied draws no ActiveAnim over its rubble', () => {
+        const { building, animObjects, destroy } = makeUpdatableBuilding({
+            ...absorberOptions,
+            passengers: 5,
+            currentAnimType: AnimationType.IDLE,
+        });
+        building.update(0);
+        expect(visibilities(animObjects)).toEqual([false, true]);
+        destroy();
+        building.update(16);
+        expect(visibilities(animObjects)).toEqual([false, false]);
+    });
+
+    test('a plain building destroyed while its ACTIVE family runs loses it too', () => {
+        const { building, animObjects, destroy } = makeUpdatableBuilding({
+            refinery: false,
+            slotCount: 2,
+            currentAnimType: AnimationType.IDLE,
+        });
+        building.update(0);
+        expect(visibilities(animObjects)).toEqual([true, true]);
+        destroy();
+        building.update(16);
         expect(visibilities(animObjects)).toEqual([false, false]);
     });
 });

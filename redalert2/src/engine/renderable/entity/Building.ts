@@ -692,7 +692,18 @@ export class Building {
                     // first tick of EVERY building (lastOccupiedState starts
                     // undefined) would redraw the ACTIVE family over its
                     // buildup strip.
+                    //
+                    // The destroyed term is part of the same condition, not a
+                    // second guard: a destroyed building never LEAVES IDLE --
+                    // setAnimation throws on zero health and
+                    // updateFinishedAnimTransition early-returns on
+                    // isDestroyed -- so the animation-state test alone does not
+                    // exclude it, and NotifyDestroy empties the holder
+                    // (AbsorbTrait's onDestroy, GarrisonTrait's) on the very
+                    // tick updateImage(DESTROYED) hides the family. Without it
+                    // the reactor's YAPOWR_A is drawn over its own rubble.
                     d &&
+                        !this.gameObject.isDestroyed &&
                         this.currentAnimType === A.AnimationType.IDLE &&
                         this.setActiveAnimationVisible(),
                     g &&

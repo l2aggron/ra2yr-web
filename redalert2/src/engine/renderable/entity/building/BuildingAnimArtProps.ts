@@ -182,8 +182,13 @@ export function refineryOreGaugeSlot(storedOre: number, storage: number, slotCou
  * that are ported into the caller (`ExtraPower > 0`, `InfantryAbsorb`). The
  * third, `CurrentBState != 0` - the swap does not run while the building is in
  * its construction state - is carried by the occupancy latch in
- * `Building.update` as `currentAnimType === IDLE`; the fourth is recorded on
- * the spec page.
+ * `Building.update` as `currentAnimType === IDLE`; the fourth, the byte at
+ * `BuildingClass+0x6E4`, is UNIDENTIFIED - not checked and dismissed, just not
+ * resolved yet. Lead, not a finding: the same byte gates `Type+0x1564` /
+ * `Type+0x1568` in `BuildingClass_SetOwningHouse_0x448260.c:313,320`, which
+ * reads like an active/powered flag. Nobody has confirmed that, and if it does
+ * turn out to be one the `powered` term already in the caller covers it and the
+ * divergence is nil.
  *
  * `slotCount` clamps in place of retail's fixed pair, so a modded absorber
  * declaring a single ACTIVE slot keeps drawing that one instead of addressing
