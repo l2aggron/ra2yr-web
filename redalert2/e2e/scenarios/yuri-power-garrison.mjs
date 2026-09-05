@@ -355,12 +355,16 @@ const stopWatchingActive = (page) => page.evaluate(() => {
  *
  * Three modes:
  * - `store` keeps the box as the baseline;
- * - `diff` counts the pixels that differ from it;
- * - `swap` is the same-instant reading: force the ACTIVE family to `mask`,
- *   render and read, put the real mask back, render and read again, and diff
- *   the two. Both renders happen inside this one synchronous task, so nothing
- *   else in the frame can differ -- the count is the two looks apart, and
- *   neither the released men nor an ambient animation can supply it.
+ * - `diff` counts the pixels that differ from it (a number to report: a delta
+ *   over seconds carries the pip row and the anim loop with it, so it proves
+ *   nothing on its own);
+ * - `identity` is the reading AC-5 rests on: grab the live frame, then
+ *   re-render the same frame with the ACTIVE family forced to `empty` and to
+ *   `garrisoned`, and diff each against the live one. All three renders happen
+ *   inside this one synchronous task, so no tick and no animation frame can run
+ *   between them and everything but the forced slots cancels exactly. What is
+ *   drawn must BE the empty look (zero away from it) and must not be the
+ *   garrisoned one (non-zero away); a build that draws both matches neither.
  *
  * `hide` takes cast keys (arrays included) out of the frame for every grab, so
  * the five men on the map cannot contribute to `diff` either -- the crop is
@@ -455,17 +459,31 @@ const reactorPixels = (page, key, spec) => page.evaluate(([name, options]) => {
     const realMask = slots.map((object) => !!object.get3DObject().visible);
     let result;
     try {
-        if (options.mode === 'swap') {
-            const wanted = options.mask;
-            slots.forEach((object, index) => { object.get3DObject().visible = !!wanted[index]; });
-            rebuild();
-            const asWas = grab();
-            slots.forEach((object, index) => { object.get3DObject().visible = realMask[index]; });
-            rebuild();
-            const asNow = grab();
-            const apart = diff(asWas, asNow);
-            result = { pxChanged: apart.changed, pxMaxDelta: apart.maxDelta,
-                swappedTo: wanted.join(','), backTo: realMask.join(',') };
+        if (options.mode === 'identity') {
+            // The live frame first, exactly as the game is drawing it, then the
+            // same frame re-rendered with the ACTIVE family FORCED to each of
+            // the two looks. Three renders, one synchronous task: no tick and
+            // no animation frame can run between them, so the reactor's own
+            // ActiveAnim sits on one loop frame throughout and everything
+            // except the forced slots cancels exactly.
+            const live = grab();
+            const force = (mask) => {
+                slots.forEach((object, index) => { object.get3DObject().visible = !!mask[index]; });
+                rebuild();
+                return grab();
+            };
+            const asEmpty = diff(force(options.empty), live);
+            const asGarrisoned = diff(force(options.garrisoned), live);
+            result = {
+                // AC-5: zero means the live frame IS the empty look, pixel for
+                // pixel. A build that draws both looks matches neither render.
+                pxVsEmpty: asEmpty.changed, pxVsEmptyMax: asEmpty.maxDelta,
+                // ... and non-zero here is what says the crop can tell the two
+                // looks apart at all, so the identity above is a measurement
+                // and not a blind box.
+                pxVsGarrisoned: asGarrisoned.changed, pxVsGarrisonedMax: asGarrisoned.maxDelta,
+                empty: options.empty.join(','), garrisoned: options.garrisoned.join(','),
+            };
         } else {
             const pixels = grab();
             let lit = 0;
@@ -488,8 +506,13 @@ const reactorPixels = (page, key, spec) => page.evaluate(([name, options]) => {
             }
         }
     } finally {
+        // Both restores here and not in the try: a throw between two renders
+        // would otherwise leave the reactor drawing a forced mask for the rest
+        // of the run, and the `render()` below would commit that fabrication to
+        // the recording.
+        slots.forEach((object, index) => { object.get3DObject().visible = realMask[index]; });
         for (const [object3D, wasVisible] of hidden) object3D.visible = wasVisible;
-        if (hidden.length) rebuild();
+        rebuild();
         // Leave the canvas as the game draws it: the grabs above cleared the
         // whole buffer and the HUD lives in another scene, so a recording frame
         // taken in between would show a bare world.
@@ -986,8 +1009,8 @@ export async function run({ page, expect, table, section, log }) {
     // box against the pre-order baseline, and the two looks against each other
     // inside one synchronous task.
     const pixelAfter = await reactorPixels(page, 'reactor', { ...pixelSpec, mode: 'diff' });
-    const pixelSwap = await reactorPixels(page, 'reactor',
-        { ...pixelSpec, mode: 'swap', mask: [false, true] });
+    const pixelIdentity = await reactorPixels(page, 'reactor',
+        { ...pixelSpec, mode: 'identity', empty: [true, false], garrisoned: [false, true] });
 
     section('absorption: the release (SPEC-BIOR-17, -18)');
     expect(released.every((row) => row.spawned && !row.destroyed),
@@ -1017,10 +1040,19 @@ export async function run({ page, expect, table, section, log }) {
         + `per mask ${JSON.stringify(watchedActive.masks)}; the men landed at tick ${menTick}, `
         + `${afterMen.length} frames after it`);
     log(`  pixels over the reactor's own box ${pixelAfter.pxBox} (${pixelAfter.pxTotal} px, `
-        + `${pixelAfter.hidden} men hidden for the read): ${pixelAfter.pxChanged} changed against the `
-        + `pre-order baseline (max channel delta ${pixelAfter.pxMaxDelta}, lit ${pixelAfter.pxLit}); `
-        + `the two looks drawn against each other in one task: ${pixelSwap.pxChanged} changed `
-        + `(max delta ${pixelSwap.pxMaxDelta})`);
+        + `${pixelAfter.hidden} men hidden for the read), the live frame against the same box `
+        + `re-rendered with the ACTIVE family forced: ${pixelIdentity.pxVsEmpty} px away from `
+        + `YAPOWR_A alone (max delta ${pixelIdentity.pxVsEmptyMax}), ${pixelIdentity.pxVsGarrisoned} px `
+        + `away from YAPOWR_B alone (max delta ${pixelIdentity.pxVsGarrisonedMax})`);
+    // Reported, never asserted. A diff against a baseline grabbed before the order is not
+    // evidence for AC-5: the pip row hangs off the building's own Object3D (Building.ts:384-386)
+    // and draws from `(garrisonTrait ?? absorbTrait)?.units.length` (PipOverlay.ts:1065), so five
+    // pips vanish with the release INSIDE this crop on any build whatsoever, and the reactor's own
+    // ActiveAnim advances a loop frame between two reads 2.5 s apart. Measured with the fix
+    // reverted: 1701 px and 2162 px, both comfortably over zero. The identity read discriminates.
+    log(`  (reported, not asserted) the same box moved ${pixelAfter.pxChanged} px against the `
+        + `pre-order baseline, max delta ${pixelAfter.pxMaxDelta}, lit ${pixelAfter.pxLit} -- a number `
+        + 'the pip row and the anim loop supply on any build, the fix reverted included');
 
     section('absorption: the ACTIVE look follows the occupancy '
         + '(yr-unload-animation-missing AC-4, AC-5)');
@@ -1053,20 +1085,26 @@ export async function run({ page, expect, table, section, log }) {
         + 'it was not in its final state all along, and it does not flicker',
         { perMask: watchedActive.masks, transitions: transitions.map((row) => `${row.tick}:${row.mask}`),
             releasedAtTick: transitions[1]?.tick ?? null, menOnMapAtTick: menTick });
-    expect(pixelAfter.pxChanged > 0,
-        `and the reactor's own pixels changed with it: ${pixelAfter.pxChanged} of ${pixelAfter.pxTotal} `
-        + `in a box cropped to the building, with the five released men hidden for the read (AC-5)`,
-        { pxChanged: pixelAfter.pxChanged, pxBox: pixelAfter.pxBox, hidden: pixelAfter.hidden,
-            pxLit: pixelAfter.pxLit, pxMaxDelta: pixelAfter.pxMaxDelta });
     expect(pixelAfter.pxLit > pixelAfter.pxTotal / 2,
         'the readback really saw the drawn scene rather than a black canvas',
         { pxLit: pixelAfter.pxLit, pxTotal: pixelAfter.pxTotal });
-    expect(pixelSwap.pxChanged > 0,
-        `and the difference is the two looks and nothing else: drawing YAPOWR_B in place of `
-        + `YAPOWR_A in the same frame moves ${pixelSwap.pxChanged} px, both renders inside one `
-        + 'synchronous task so neither the men nor an ambient animation can supply it',
-        { pxChanged: pixelSwap.pxChanged, swappedTo: pixelSwap.swappedTo, backTo: pixelSwap.backTo,
-            pxMaxDelta: pixelSwap.pxMaxDelta });
+    // AC-5 in the identity form. A delta against a baseline taken seconds ago
+    // cannot carry this claim: the pip row inside the same crop empties with the
+    // release on every build. What can is the live frame against the same frame
+    // re-rendered with the family forced to each look, all three renders in one
+    // synchronous task -- the live frame must BE the empty look and must not be
+    // the garrisoned one. A build that draws both matches neither.
+    expect(pixelIdentity.pxVsEmpty === 0,
+        'the reactor as it is drawn after the release is pixel-identical to the same frame '
+        + 'rendered with YAPOWR_A alone forced: what reaches the screen IS the empty look (AC-5)',
+        { pxAwayFromEmpty: pixelIdentity.pxVsEmpty, maxDelta: pixelIdentity.pxVsEmptyMax,
+            forced: pixelIdentity.empty, pxBox: pixelAfter.pxBox, hidden: pixelAfter.hidden });
+    expect(pixelIdentity.pxVsGarrisoned > 0,
+        `and it is ${pixelIdentity.pxVsGarrisoned} px away from the same frame rendered with `
+        + 'YAPOWR_B alone forced -- so the crop can tell the two looks apart, and the identity '
+        + 'above is a measurement rather than a blind box (AC-5)',
+        { pxAwayFromGarrisoned: pixelIdentity.pxVsGarrisoned,
+            maxDelta: pixelIdentity.pxVsGarrisonedMax, forced: pixelIdentity.garrisoned });
 
     // --------------------------------------------- the same men garrison the block
     await caption(page, 'Phase 5: the same men garrison a 4x4 block\nan empty garrisonable carries no weapon');
