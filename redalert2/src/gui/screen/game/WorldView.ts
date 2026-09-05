@@ -18,6 +18,7 @@ import { SuperWeaponFxHandler } from '@/engine/renderable/fx/handler/SuperWeapon
 import { CrateFxHandler } from '@/engine/renderable/fx/handler/CrateFxHandler';
 import { BeaconFxHandler } from '@/engine/renderable/fx/handler/BeaconFxHandler';
 import { ParasiteSparkFxHandler } from '@/engine/renderable/fx/handler/ParasiteSparkFxHandler';
+import { TriggerActionFxHandler } from '@/engine/renderable/fx/handler/TriggerActionFxHandler';
 import { MindControlOverloadSparkFxHandler } from '@/engine/renderable/fx/handler/MindControlOverloadSparkFxHandler';
 import { VxlBuilderFactory } from '@/engine/renderable/builder/VxlBuilderFactory';
 export class WorldView {
@@ -195,6 +196,9 @@ export class WorldView {
         const parasiteSparkFxHandler = new ParasiteSparkFxHandler(this.game, renderableManager as any);
         parasiteSparkFxHandler.init();
         this.disposables.add(parasiteSparkFxHandler);
+        const triggerActionFxHandler = new TriggerActionFxHandler(this.game, renderableManager as any, worldSound, this.sound, localPlayer);
+        triggerActionFxHandler.init();
+        this.disposables.add(triggerActionFxHandler);
         const mindControlOverloadSparkFxHandler = new MindControlOverloadSparkFxHandler(this.game, renderableManager as any);
         mindControlOverloadSparkFxHandler.init();
         this.disposables.add(mindControlOverloadSparkFxHandler);

@@ -46,20 +46,40 @@
 //         Magnetron is put at 80 % of its promotion threshold before the drop,
 //         and the kills promote it (VeteranTrait refuses friendly kills, so a
 //         same-house victim would prove nothing here).
+//
+// Arm 3 (yr-magnetron-drop-on-building AC-1, AC-2): a third, hostile Apocalypse
+// is dragged across a hostile power plant (GAPOWR, Strength 750 > the tank's
+// 400, a 2x2 foundation on the pull line) and Stopped over it by an in-page
+// watch: the faller dies on touchdown, the plant takes exactly ONE hit of
+// trunc(faller hp at the drop x FallingDamageMultiplier) and stands. The hit
+// is recorded by an in-page spy on the plant's health trait rather than diffed
+// from hit points: the AI house repairs its damaged plant (AutoRepairTrait,
+// 8 hp a step), and the first run of this arm on 2026-09-05 read 750 -> 368
+// for a 400-hp drop, one bridge poll after the touchdown. The heals are tabled
+// next to the hp so the numbers explain themselves; the repair stays on. The
+// friendly cast of arm 2 is frozen first, or the Gattlings and GIs shoot the
+// plant too. `magnetron-drop-on-building` is the atomic instrument for this arm.
 import {
-    ObjectType, spawnCast, castAttack, castStop, castSelect, castFreeze, castRebind,
+    ObjectType, spawnCast, spawnOnTile, orFail, castAttack, castStop, castSelect, castFreeze, castRebind,
     markAction, caption, frameCast, revealCast,
 } from '../lib/game.mjs';
-import { magnetronState } from '../lib/magnetron.mjs';
+import {
+    magnetronState, stopWhenOver, addToCast, buildingState, spyBuildingDamage, buildingHits, healsLine,
+} from '../lib/magnetron.mjs';
 
 export const description =
-    'Two dropped tanks: an enemy one lands on an enemy IFV and both die (the kills promote the Magnetron), a friendly one lands on infantry and survives';
+    'Three dropped tanks: an enemy one lands on an enemy IFV and both die (the kills promote the Magnetron), a friendly one lands on infantry and survives, an enemy one lands on an enemy power plant and dies while the plant takes its hit points';
 
 const POLL_MS = 200;
 /** Give up on a hold that never gets over the intended target. */
 const HOLD_POLLS = 150;
 /** Give up waiting for the drop to touch down. */
 const FALL_POLLS = 40;
+/** Arm 3: the plant the third tank is dropped on, and how long the in-page watch waits for the crossing. */
+const PLANT = 'GAPOWR';
+const CROSSING_MS = 30_000;
+/** Sim ticks per wall second at speed 6 (E2E_GAME_SPEED). */
+const TICKS_PER_SECOND = 60;
 
 /** Hit points and cell of every ground target we might land on, whichever exist. */
 const targetState = (page) => page.evaluate(() => {
@@ -311,5 +331,94 @@ export async function run({ page, expect, table, section, log }) {
     expect(untouched, 'every other rifleman is untouched',
         survivors.map((row) => ({ what: row.what, hp: row.hp })));
 
-    await caption(page, 'Done: drop 1 killed both enemy tanks and promoted the Magnetron,\ndrop 2 crushed one rifleman and the tank walked away');
+    // ------------------------------------------------------------------ arm 3
+    // An enemy tank dropped onto an enemy power plant. Everything friendly on
+    // the field is frozen first: the Gattlings, the squad and the landed second
+    // Apocalypse would otherwise open fire on the plant and the tank, and the
+    // plant's hit-point delta would be gunfire plus the landing.
+    const armThree = 'Arm 3 (drop-on-building AC-1, AC-2): an enemy tank dropped\nonto an enemy power plant dies; the plant takes its hit points';
+    await caption(page, armThree);
+    await castFreeze(page, 'guns');
+    await castFreeze(page, 'squad');
+    await castFreeze(page, 'victim2');
+    // The plant's top-left cell is 7 east of the Magnetron on its row: the
+    // 2x2 foundation covers columns 7-8 of rows 6-7, the arm 1 cells the IFV
+    // and the first tank died on. Every straight line from the tank at 10,6 to
+    // a ring-1 cell of the lifter at 0,6 is within 3.5/9 of a cell of row 6 at
+    // those columns, so the drag cannot skirt the plant (the shore scenario's
+    // "two cells" argument); the plant is nowhere near the lifter's ring 1, so
+    // it never steals the pull destination.
+    const cast3 = await spawnCast(page, {
+        victim3: ['HTNK', ObjectType.Vehicle, 10, 6, 'enemy'],
+    }, { merge: true, freeze: ['victim3'] });
+    log(`  arm 3 cast ${JSON.stringify(cast3)}`);
+    const plantTile = { rx: cast1.lifter[2] + 7, ry: cast1.lifter[3] };
+    const spawnedPlant = orFail(await spawnOnTile(page, PLANT, ObjectType.Building, plantTile, { house: 'enemy' }),
+        `spawn ${PLANT}`);
+    const plant = await addToCast(page, 'plant', spawnedPlant.id);
+    log(`  plant ${JSON.stringify(plant)}`);
+    expect(plant.foundation.width >= 2,
+        'the plant spans at least two columns, so the drag line cannot skirt it diagonally', plant);
+    const thirdId = await castRebind(page, 'victim', 'victim3');
+    log(`  the faller of drop 3 is #${thirdId}`);
+    await stage(page, ['lifter', 'victim', 'plant', 'squad', 'guns'], { expect, section, log });
+    await markAction(page, { caption: armThree, lead: 500 });
+    await castSelect(page, ['plant', 'victim', 'lifter']);
+
+    const start3 = await magnetronState(page);
+    const plantBefore = await buildingState(page, 'plant');
+    table('  arm 3 before', [
+        { what: 'tank', id: thirdId, at: start3.vic.join(','), hp: start3.hp, dead: start3.dead },
+        { what: 'plant', id: plantBefore.id, at: plantBefore.at.join(','), hp: plantBefore.hp, dead: plantBefore.dead },
+    ], ['what', 'id', 'at', 'hp', 'dead']);
+    log(`  rules: FallingDamageMultiplier=${plantBefore.multiplier}, CurrentStrengthDamage=${plantBefore.currentStrengthDamage},`
+        + ` CrushWarhead=${plantBefore.crushWarhead}, ${PLANT} Strength=${plantBefore.strength}`);
+    expect(!start3.dead && !start3.held && start3.target === null && start3.tasks === 0,
+        'the third tank starts alive, unlifted, and the Magnetron holds no target before the order',
+        { held: start3.held, target: start3.target, tasks: start3.tasks, hp: start3.hp });
+    expect(plantBefore.strength > start3.hp && plantBefore.hp === plantBefore.strength,
+        `the plant is stronger than the tank's blow (${plantBefore.strength} > ${start3.hp}), so it survives with a readable hp drop`,
+        { strength: plantBefore.strength, hp: plantBefore.hp, fallerHp: start3.hp });
+
+    const spy = await spyBuildingDamage(page, 'plant');
+    log(`  recording the plant's hits and heals from tick ${spy.tick}`);
+    await caption(page, 'Drop 3: onto an enemy power plant (drop-on-building AC-1, AC-2)\nStopped over the plant, the tank falls onto it');
+    await castAttack(page, 'lifter', 'victim');
+    const crossing = await stopWhenOver(page, 'plant', { maxMs: CROSSING_MS, keep: 10 });
+    const dropped3 = crossing.stopped;
+    section('drop 3 - onto a building');
+    table(`  the pull, the last ${crossing.recent.length} of ${crossing.taken} in-page samples (~15 ms apart)`, crossing.recent,
+        ['t', 'held', 'elev', 'vic', 'lift', 'hp', 'dead', 'over']);
+    expect(!!dropped3,
+        `the third tank was stopped while hanging over a plant cell [${crossing.cells.join(' ')}]`,
+        dropped3 ?? { cellsSeen: crossing.seen, plantCells: crossing.cells, samples: crossing.taken, lastSamples: crossing.recent });
+    const pullTicks = dropped3.t - start3.t;
+    log(`  stopped over ${dropped3.vic} at elevation ${dropped3.elev}, faller hp ${dropped3.hp};`
+        + ` the pull took ${pullTicks} ticks (${(pullTicks / TICKS_PER_SECOND).toFixed(2)} s at ${TICKS_PER_SECOND} ticks/s)`);
+    const landed3 = await waitForLanding(page);
+    expect(!!landed3, 'it comes down', landed3);
+    const fallTicks = landed3.t - dropped3.t;
+    log(`  touchdown after ${fallTicks} ticks (${(fallTicks / TICKS_PER_SECOND).toFixed(2)} s)`);
+    await page.waitForTimeout(600);
+    const faller3 = await magnetronState(page);
+    const plantAfter = await buildingState(page, 'plant');
+    const recorded = await buildingHits(page, 'plant');
+    const expected3 = Math.trunc(dropped3.hp * plantBefore.multiplier);
+    table('  arm 3 after drop 3', [
+        { what: 'tank', id: thirdId, at: faller3.vic.join(','), hp: faller3.hp, dead: faller3.dead, hits: '-', heals: '-' },
+        { what: 'plant', id: plantAfter.id, at: plantAfter.at.join(','), hp: plantAfter.hp, dead: plantAfter.dead,
+          hits: recorded.hits.map((h) => `${h.amount}@${h.tick} by ${h.source}`).join('; ') || 'none', heals: healsLine(recorded.heals) },
+    ], ['what', 'id', 'at', 'hp', 'dead', 'hits', 'heals']);
+    expect(faller3.dead && faller3.hp === 0,
+        'drop-on-building AC-1: the tank set down on a building is destroyed on touchdown',
+        { dead: faller3.dead, hp: faller3.hp, at: faller3.vic, plantCells: crossing.cells });
+    log(`  the plant: ${plantBefore.hp} -> ${plantAfter.hp}; hits ${JSON.stringify(recorded.hits)}, heals ${healsLine(recorded.heals)}`
+        + ` (expected one hit of ${expected3} = trunc(${dropped3.hp} x ${plantBefore.multiplier}))`);
+    expect(recorded.hits.length === 1 && recorded.hits[0].amount === expected3,
+        `drop-on-building AC-2: the plant takes exactly one hit of trunc(faller hp x FallingDamageMultiplier) = ${expected3}`,
+        { hits: recorded.hits, heals: recorded.heals, before: plantBefore.hp, after: plantAfter.hp, fallerHpAtDrop: dropped3.hp, multiplier: plantBefore.multiplier, expected: expected3 });
+    expect(!plantAfter.dead && plantAfter.hp > 0,
+        'drop-on-building AC-2: the plant is still standing', { hp: plantAfter.hp, dead: plantAfter.dead });
+
+    await caption(page, 'Done: drop 1 killed both enemy tanks and promoted the Magnetron,\ndrop 2 crushed one rifleman and the tank walked away,\ndrop 3 killed the tank on the plant and the plant stands');
 }

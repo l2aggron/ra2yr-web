@@ -5,7 +5,11 @@ import '@/game/gameobject/trait/HarvesterTrait';
 import { readFileSync } from 'fs';
 import { AirstrikeTrait } from '@/game/gameobject/trait/AirstrikeTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
+import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
+import { NotifyUnspawn } from '@/game/gameobject/trait/interface/NotifyUnspawn';
+import { NotifyTargetChange } from '@/game/gameobject/trait/interface/NotifyTargetChange';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
+import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { IniFile } from '@/data/IniFile';
 import { TechnoRules } from '@/game/rules/TechnoRules';
 import { AudioVisualRules } from '@/game/rules/AudioVisualRules';
@@ -127,6 +131,14 @@ const colorAdd = parseColorAdd(ini.getSection('ColorAdd')!);
 
 const MAP_SIZE = { width: 30, height: 30 };
 const TARGET_TILE = { x: 15, y: 15 };
+// Player.startLocation is an INDEX into map.startingLocations (Game.ts, the
+// MCV placement loop), never a coordinate pair.
+const START_LOCATIONS = [
+    { x: 1, y: 1 },
+    { x: 28, y: 28 },
+];
+const START_NW = 0;
+const START_SE = 1;
 
 function makePlane(rules: any, owner: any, id: number) {
     const tasks: any[] = [];
@@ -148,19 +160,36 @@ function makePlane(rules: any, owner: any, id: number) {
         unitOrderTrait: {
             tasks,
             cancelled,
-            // The real TaskRunner starts a task before anything can cancel it;
-            // mirror that so Task.cancel takes its running branch.
+            // The real TaskRunner starts a group the first time it is the
+            // front-most unfinished task; its children start one at a time as
+            // the group is ticked, so only the first child (the move) is
+            // running when a retarget lands. A group queued behind a
+            // Cancelling one (it is blocking) stays NotStarted, children and
+            // all, until the cancelled move has finished its stop manoeuvre.
             addTask: (task: any) => {
-                task.status = TaskStatus.Running;
-                task.children.forEach((child: any) => (child.status = TaskStatus.Running));
+                const blocked = tasks.some((other: any) => other.status !== TaskStatus.Finished &&
+                    other.status !== TaskStatus.Cancelled);
+                if (!blocked) {
+                    task.status = TaskStatus.Running;
+                    task.children[0].status = TaskStatus.Running;
+                }
                 tasks.push(task);
             },
+            removeTask: (task: any) => {
+                const index = tasks.indexOf(task);
+                if (index !== -1) {
+                    tasks.splice(index, 1);
+                }
+            },
+            // The real UnitOrderTrait.cancelAllTasks only flags the tasks; a
+            // Cancelling group stays in the list and the TaskRunner keeps
+            // ticking it, so its not-started children still get started and
+            // ticked once the cancelled move finishes its stop manoeuvre.
             cancelAllTasks: () => {
                 tasks.forEach((task: any) => {
                     task.cancel();
                     cancelled.push(task);
                 });
-                tasks.length = 0;
             },
         },
     };
@@ -208,6 +237,7 @@ function makeFakeGame() {
         },
         map: {
             tileOccupation: {},
+            startingLocations: START_LOCATIONS,
             getTileZone: () => 0,
             isWithinHardBounds: (vec: any) => inBounds(vec.x / 256, vec.y / 256),
             tiles: {
@@ -229,10 +259,10 @@ function makeFakeGame() {
     } as any;
 }
 
-function makeBoris(elite: boolean) {
+function makeBoris(elite: boolean, { startLocation = START_NW, isAi = false } = {}) {
     return {
         rules: borisRules,
-        owner: { startLocation: { x: 1, y: 1 } },
+        owner: { startLocation, isAi },
         isDestroyed: false,
         veteranTrait: { isElite: () => elite },
     };
@@ -270,10 +300,10 @@ function tick(trait: any, boris: any, game: any, count = 1) {
     }
 }
 
-function launch(elite: boolean) {
+function launch(elite: boolean, borisOptions?: { startLocation?: number; isAi?: boolean }) {
     const game = makeFakeGame();
     const trait = new AirstrikeTrait();
-    const boris = makeBoris(elite);
+    const boris = makeBoris(elite, borisOptions);
     const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
     expect(trait.canStartMission(boris, building, game)).toBe(true);
     trait.startMission(boris, building, game);
@@ -342,6 +372,27 @@ describe('Boris airstrike - team size by elite state (AC-2)', () => {
     });
 });
 
+describe('Boris airstrike - the entry edge (SPEC-AIR-9)', () => {
+    test('a north-west start sends the team in from the north or west edge', () => {
+        const { trait } = launch(false, { startLocation: START_NW });
+        const tile = trait.getPlanes()[0].obj.tile;
+        expect(tile.rx === 0 || tile.ry === 0).toBe(true);
+    });
+
+    test('a south-east start sends the team in from the south or east edge', () => {
+        const { trait } = launch(false, { startLocation: START_SE });
+        const tile = trait.getPlanes()[0].obj.tile;
+        expect([tile.rx, tile.ry, tile.rx === MAP_SIZE.width - 1 || tile.ry === MAP_SIZE.height - 1]).toEqual([tile.rx, tile.ry, true]);
+    });
+
+    test('an owner without a start location gets the edge nearest the target', () => {
+        const { trait } = launch(false, { startLocation: undefined as any });
+        expect(trait.getPlanes().length).toBe(2);
+        const tile = trait.getPlanes()[0].obj.tile;
+        expect(tile.rx === 0 || tile.ry === 0 || tile.rx === MAP_SIZE.width - 1 || tile.ry === MAP_SIZE.height - 1).toBe(true);
+    });
+});
+
 describe('Boris airstrike - the recharge starts with the last plane (AC-3)', () => {
     test('AC-3 the clock is stamped when the last plane is gone and lasts AirstrikeRechargeTime', () => {
         const { game, trait, boris, building } = launch(false);
@@ -395,7 +446,88 @@ describe('Boris airstrike - retarget in flight (AC-4, AC-5)', () => {
         // Every plane got a fresh flight towards the new target.
         for (const plane of planesBefore) {
             expect(plane.unitOrderTrait.cancelled.length).toBe(1);
-            expect(plane.unitOrderTrait.tasks.length).toBe(1);
+            expect(plane.unitOrderTrait.tasks.length).toBe(2);
+            expect(plane.unitOrderTrait.tasks[0].isCancelling()).toBe(true);
+        }
+    });
+
+    test('AC-4 the superseded flight finishing its cancelled move does not unspawn the plane', () => {
+        const { game, trait, boris } = launch(false);
+        const other = makeBuilding(game.tileAt(20, 18));
+        trait.startMission(boris, other, game);
+        for (const plane of trait.getPlanes()) {
+            const superseded = plane.obj.unitOrderTrait.cancelled[0];
+            // What TaskRunner.tickChildren does once the cancelled MoveTask has
+            // finished: the group's next child is started and ticked.
+            const oldUnspawn = superseded.children[superseded.children.length - 1];
+            oldUnspawn.status = TaskStatus.Running;
+            oldUnspawn.onTick(plane.obj);
+            expect(plane.obj.isSpawned).toBe(true);
+        }
+        tick(trait, boris, game);
+        expect(trait.getPlanes().length).toBe(2);
+        expect(trait.isOnMission()).toBe(true);
+    });
+
+    test('AC-4 the re-pointed lane passes over the new target before the exit tile', () => {
+        const { game, trait, boris } = launch(false);
+        const other = makeBuilding(game.tileAt(20, 18));
+        trait.startMission(boris, other, game);
+        for (const plane of trait.getPlanes()) {
+            const flight = plane.obj.unitOrderTrait.tasks[1];
+            const waypoints = flight.children
+                .filter((child: any) => child instanceof MoveTask)
+                .map((child: any) => [child['targetTile'].rx, child['targetTile'].ry]);
+            expect(waypoints.length).toBe(2);
+            expect(waypoints[0]).toEqual([20, 18]);
+            const [exitX, exitY] = waypoints[1];
+            expect(exitX < 0 || exitY < 0 || exitX >= MAP_SIZE.width || exitY >= MAP_SIZE.height).toBe(true);
+        }
+    });
+
+    // Task.cancel on a NotStarted task with children sets Cancelled and throws
+    // "Should't have any children before starting a task"; Game.update has no
+    // catch, so before the fix a second flare inside the ~120-tick stop window
+    // halted the sim (weekend play report, finding 1).
+    function laneOf(flight: any) {
+        return flight.children
+            .filter((child: any) => child instanceof MoveTask)
+            .map((child: any) => [child['targetTile'].rx, child['targetTile'].ry]);
+    }
+
+    test('AC-4 a second re-point before the first re-point group starts does not throw', () => {
+        const { game, trait, boris } = launch(false);
+        const second = makeBuilding(game.tileAt(20, 18));
+        const third = makeBuilding(game.tileAt(10, 22));
+        trait.startMission(boris, second, game);
+        expect(() => trait.startMission(boris, third, game)).not.toThrow();
+        expect(trait.getTarget()).toBe(third);
+        for (const plane of trait.getPlanes()) {
+            const tasks = plane.obj.unitOrderTrait.tasks;
+            // The original flight is still Cancelling; the superseded NotStarted
+            // group is gone from the list; the live flight is the newest one.
+            expect(tasks.length).toBe(2);
+            expect(tasks[0].isCancelling()).toBe(true);
+            expect(tasks[1]).toBe(plane.flight);
+            expect(tasks[1].status).toBe(TaskStatus.NotStarted);
+            expect(laneOf(plane.flight)[0]).toEqual([10, 22]);
+        }
+    });
+
+    test('AC-4 a third re-point in the same window is handled the same way', () => {
+        const { game, trait, boris } = launch(false);
+        trait.startMission(boris, makeBuilding(game.tileAt(20, 18)), game);
+        trait.startMission(boris, makeBuilding(game.tileAt(10, 22)), game);
+        const fourth = makeBuilding(game.tileAt(22, 8));
+        expect(() => trait.startMission(boris, fourth, game)).not.toThrow();
+        expect(trait.getTarget()).toBe(fourth);
+        for (const plane of trait.getPlanes()) {
+            const tasks = plane.obj.unitOrderTrait.tasks;
+            expect(tasks.length).toBe(2);
+            expect(tasks[1]).toBe(plane.flight);
+            expect(laneOf(plane.flight)[0]).toEqual([22, 8]);
+            // Only the original (running) flight was ever cancelled.
+            expect(plane.obj.unitOrderTrait.cancelled.length).toBe(1);
         }
     });
 
@@ -440,18 +572,126 @@ describe('Boris airstrike - the target marker (AC-6, AC-7)', () => {
         }
     });
 
-    test('AC-7 losing the target mid-flight plays the abort sound and tears the strike down', () => {
+    test('AC-7 losing the target mid-flight tears the strike down without a sound (SPEC-AIR-24)', () => {
         const { game, trait, boris, building } = launch(false);
         tick(trait, boris, game, 3);
         building.isDestroyed = true;
         trait[NotifyTick.onTick](boris, game);
+        trait[NotifyTick.onTick](boris, game);
         const sounds = game.dispatched.filter((event: any) => event instanceof TriggerSoundFxEvent);
-        expect(sounds.map((event: any) => event.soundId)).toEqual(['MIGMove', 'MIGMissionAborted']);
+        expect(sounds.map((event: any) => event.soundId)).toEqual(['MIGMove']);
         expect(trait.getTarget()).toBeUndefined();
         expect(building.airstrikeMark).toBeUndefined();
         expect(trait.getPlanes().every((plane: any) => plane.retreating)).toBe(true);
-        // The abort fires once; the planes then fly out and dissolve the team.
+    });
+});
+
+describe('Boris airstrike - the designator loses its target (SPEC-AIR-27)', () => {
+    test('dropping the target mid-flight sends the planes home and keeps the strike on mission', () => {
+        const { game, trait, boris, building } = launch(false);
+        tick(trait, boris, game, 3);
+        trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
+        expect(trait.getPlanes().every((plane: any) => plane.retreating)).toBe(true);
+        expect(trait.getTarget()).toBeUndefined();
+        expect(building.airstrikeMark).toBeUndefined();
+        expect(trait.isOnMission()).toBe(true);
+        // ClearTarget is silent: no abort sound on this path.
+        const sounds = game.dispatched.filter((event: any) => event instanceof TriggerSoundFxEvent);
+        expect(sounds.map((event: any) => event.soundId)).toEqual(['MIGMove']);
+    });
+
+    test('switching to a second building clears the strike, and the next flare re-points the same planes', () => {
+        const { game, trait, boris, building } = launch(false);
+        const planesBefore = trait.getPlanes().map((plane: any) => plane.obj);
+        const other = makeBuilding(game.tileAt(20, 18));
+        trait[NotifyTargetChange.onTargetChange](boris, game, other);
+        expect(trait.getTarget()).toBeUndefined();
+        expect(building.airstrikeMark).toBeUndefined();
+        expect(trait.isOnMission()).toBe(true);
+        expect(trait.canStartMission(boris, other, game)).toBe(true);
+        trait.startMission(boris, other, game);
+        expect(trait.getPlanes().map((plane: any) => plane.obj)).toEqual(planesBefore);
+        expect(game.spawned.length).toBe(2);
+        expect(trait.getTarget()).toBe(other);
+        expect(other.airstrikeMark.color).toEqual([24, 0, 0]);
+        expect(trait.getPlanes().every((plane: any) => !plane.retreating)).toBe(true);
+    });
+
+    test('after a run that left the target alive, dropping the target still clears the mark (F1)', () => {
+        const { game, trait, boris, building } = launch(false);
+        for (const plane of trait.getPlanes()) {
+            plane.obj.isSpawned = false;
+        }
+        game.currentTick = 40;
         trait[NotifyTick.onTick](boris, game);
-        expect(game.dispatched.filter((event: any) => event instanceof TriggerSoundFxEvent).length).toBe(2);
+        // RemoveAircraft @0x41DC80 never touches Target: the mark outlives the team.
+        expect(trait.isOnMission()).toBe(false);
+        expect(trait.getTarget()).toBe(building);
+        expect(building.airstrikeMark.source).toBe(trait);
+        trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
+        expect(trait.getTarget()).toBeUndefined();
+        expect(building.airstrikeMark).toBeUndefined();
+        expect(trait.getTeamDissolveFrame()).toBe(40);
+    });
+
+    test('re-assigning the same target is a no-op', () => {
+        const { game, trait, boris, building } = launch(false);
+        trait[NotifyTargetChange.onTargetChange](boris, game, building);
+        expect(trait.getTarget()).toBe(building);
+        expect(building.airstrikeMark.source).toBe(trait);
+        expect(trait.getPlanes().some((plane: any) => plane.retreating)).toBe(false);
+        for (const plane of trait.getPlanes()) {
+            expect(plane.obj.unitOrderTrait.cancelled.length).toBe(0);
+        }
+    });
+});
+
+describe('Boris airstrike - the designator dies (AC-12, SPEC-AIR-22, SPEC-AIR-23)', () => {
+    test('a human-owned designator dying plays the abort sound and sends the planes home', () => {
+        const { game, trait, boris, building } = launch(false, { isAi: false });
+        tick(trait, boris, game, 3);
+        const planes = trait.getPlanes().slice();
+        trait[NotifyDestroy.onDestroy](boris, game);
+        const sounds = game.dispatched.filter((event: any) => event instanceof TriggerSoundFxEvent);
+        expect(sounds.map((event: any) => event.soundId)).toEqual(['MIGMove', 'MIGMissionAborted']);
+        expect(sounds[1].tile).toBe(planes[0].obj.tile);
+        expect(planes.every((plane: any) => plane.retreating)).toBe(true);
+        expect(trait.getTarget()).toBeUndefined();
+        expect(building.airstrikeMark).toBeUndefined();
+        // Retail unlinks every plane and stamps the recharge clock.
+        expect(trait.isOnMission()).toBe(false);
+        expect(trait.getTeamDissolveFrame()).toBe(game.currentTick);
+    });
+
+    test('a destroyed designator that is then unspawned is handled once', () => {
+        const { game, trait, boris } = launch(false, { isAi: false });
+        trait[NotifyDestroy.onDestroy](boris, game);
+        trait[NotifyUnspawn.onUnspawn](boris, game);
+        const sounds = game.dispatched.filter((event: any) => event instanceof TriggerSoundFxEvent);
+        expect(sounds.map((event: any) => event.soundId)).toEqual(['MIGMove', 'MIGMissionAborted']);
+    });
+
+    test('a designator going into limbo (transport, bunker) only clears its target, silently (F2)', () => {
+        const { game, trait, boris, building } = launch(false, { isAi: false });
+        tick(trait, boris, game, 3);
+        const planes = trait.getPlanes().slice();
+        trait[NotifyUnspawn.onUnspawn](boris, game);
+        const sounds = game.dispatched.filter((event: any) => event instanceof TriggerSoundFxEvent);
+        expect(sounds.map((event: any) => event.soundId)).toEqual(['MIGMove']);
+        expect(planes.every((plane: any) => plane.retreating)).toBe(true);
+        expect(trait.getTarget()).toBeUndefined();
+        expect(building.airstrikeMark).toBeUndefined();
+        expect(trait.isOnMission()).toBe(true);
+        expect(trait.getTeamDissolveFrame()).toBeUndefined();
+    });
+
+    test('an AI-owned designator dying is silent', () => {
+        const { game, trait, boris, building } = launch(false, { isAi: true });
+        const planes = trait.getPlanes().slice();
+        trait[NotifyDestroy.onDestroy](boris, game);
+        const sounds = game.dispatched.filter((event: any) => event instanceof TriggerSoundFxEvent);
+        expect(sounds.map((event: any) => event.soundId)).toEqual(['MIGMove']);
+        expect(planes.every((plane: any) => plane.retreating)).toBe(true);
+        expect(building.airstrikeMark).toBeUndefined();
     });
 });

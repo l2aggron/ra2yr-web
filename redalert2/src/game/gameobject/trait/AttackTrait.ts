@@ -14,6 +14,7 @@ import { MoveResult } from "@/game/gameobject/trait/MoveTrait";
 import { MovementZone } from "@/game/type/MovementZone";
 import { Coords } from "@/game/Coords";
 import { NotifyTeleport } from "@/game/gameobject/trait/interface/NotifyTeleport";
+import { NotifyTargetChange } from "@/game/gameobject/trait/interface/NotifyTargetChange";
 import { VhpScan } from "@/game/type/VhpScan";
 import { LosHelper } from "@/game/gameobject/unit/LosHelper";
 import { Vector2 } from "@/game/math/Vector2";
@@ -40,6 +41,23 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     constructor(e: any, t: any) {
         this.rangeHelper = new RangeHelper(t);
         this.losHelper = new LosHelper(e, t);
+    }
+    /**
+     * The one place `currentTarget` is written - retail's
+     * `TechnoClass::SetTarget` (@0x6FCDB0). Traits that hold state keyed on the
+     * target (the airstrike's laser link) hear about a change of object here;
+     * a cell target counts as "no object".
+     */
+    setCurrentTarget(obj: any, target: any, game: any): void {
+        const previousObj = this.currentTarget?.obj;
+        this.currentTarget = target;
+        const nextObj = target?.obj;
+        if (previousObj === nextObj) {
+            return;
+        }
+        obj.traits.filter(NotifyTargetChange).forEach((trait: NotifyTargetChange) => {
+            trait[NotifyTargetChange.onTargetChange](obj, game, nextObj);
+        });
     }
     isIdle(): boolean {
         return this.attackState === AttackState.Idle;
@@ -388,7 +406,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     [NotifyTeleport.onBeforeTeleport](e: any, t: any, i: any, r: boolean): void {
         if (!r) {
             this.attackState = AttackState.Idle;
-            this.currentTarget = undefined;
+            this.setCurrentTarget(e, undefined, t);
             this.retaliateTarget = undefined;
             this.opportunityFireTask = undefined;
         }

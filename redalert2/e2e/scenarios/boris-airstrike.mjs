@@ -1,0 +1,668 @@
+// Boris' MiG airstrike, end to end in the running game, in one scene: a rookie
+// strike (two BPLN from the owner's map edge, the painted building tinted red,
+// Maverick3 hits, the recharge clock stamped once the last plane is gone), an
+// elite strike (four planes), a retarget in flight (the same planes re-pointed,
+// the mark moved), and the designator dying in flight (planes sent home, the
+// abort sound).
+//
+// Why grouped: every phase reuses one designator, one pair of target tiles and
+// one camera; splitting them would cost four boots to observe one
+// `AirstrikeTrait`. The planes spawn on the owner's map edge (SPEC-AIR-9), so
+// the stage is laid out toward that edge: the targets sit ~9 and ~15 tiles in
+// from it on one lane, Boris between them within [Flare] Range=12, and the
+// frame holds Boris, both targets AND the tile the team will spawn on, so the
+// planes are on camera from their first tick.
+//
+// The order is a normal Attack order (`ActionsApi.orderUnits`), NOT a forced
+// primary-weapon attack: `AttackTrait.selectWeaponFromList` picks `[BORIS]
+// Secondary=Flare` against a hostile building, and each flare detonation is
+// what calls `AirstrikeTrait.startMission` (`Warhead::ApplyDamage` @0x469753).
+//
+// Discharges the live half of kflow/tasks/ACTIVE/yr-boris-airstrike-retail:
+// AC-8 (rookie strike), AC-9 (elite strike), AC-10 (retarget in flight),
+// AC-11 (target mark and tint), AC-12 (planes and sounds), against
+// SPEC-AIR-6/8/9/10/13/17/18/19/20/22/23 in kflow/specs/airstrike.md.
+//
+// Retail reference: AirstrikeClass::SpawnAircraft @0x41D860, ReassignTarget
+// @0x41DA20, ClearTarget @0x41DB40, InvalidatePointer @0x41D540, RemoveAircraft
+// @0x41DC80; HouseClass::SendAirstrikePlanes @0x65E850 (the owner's edge).
+//
+// Knob: `E2E_AIR_PHASES=1,2,4` runs only the named phases (the atomic grain for
+// debugging a red grouped run); every phase needs phase 1's stage, so 1 is
+// always run. Default: all four.
+import {
+    EventType, ObjectType, OrderType,
+    spawnCast, spawnOnTile, castSelect, orderUnits,
+    sample, markAction, caption, revealCast, frameCast,
+} from '../lib/game.mjs';
+
+export const description =
+    "Boris airstrike: two MiGs from the owner's edge bomb the painted building, four when elite, re-pointed on retarget, sent home when the laser drops";
+
+const POLL_MS = 200;
+/** Ticks per second at game speed 6 (the runner asserts the multiplier). */
+const TICKS_PER_SECOND = 60;
+/** How long one strike gets from the order to the last plane leaving. */
+const STRIKE_POLLS = 400;
+/** How long the flare gets to land and the team to appear. */
+const LAUNCH_POLLS = 100;
+/**
+ * One Maverick3 hit on the target: [Maverick3] Damage=750 through [MIGWH]
+ * Verses 50 % against [NAPSYA] Armor=concrete. The Psychic Amplifier (1000 hp,
+ * no SuperWeapon, no DeathWeapon) is the target because it survives the first
+ * pair of hits, so the table shows the damage per missile: a 750-hp NAPOWR
+ * dies on the first one and shows nothing, and the 1000-hp NANRCT carries
+ * DeathWeapon=NukePayload, whose blast killed Boris eight tiles away.
+ * The planes of a team fly the same lane in step, so both drop in one tick
+ * and one sample sees 2 x 375.
+ */
+const EXPECTED_HIT = 375;
+const TARGET_TYPE = 'NAPSYA';
+/**
+ * [BORIS] EliteAirstrikeRechargeTime=50 -- the clock every phase after the
+ * first waits on, since Boris is promoted right after the rookie strike
+ * (AirstrikeRechargeTime=100 is the rookie clock the unit tests pin).
+ */
+const ELITE_RECHARGE = 50;
+
+const seconds = (ticks) => Number((ticks / TICKS_PER_SECOND).toFixed(2));
+
+const PHASES = new Set((process.env.E2E_AIR_PHASES ?? '1,2,3,4').split(',').map((phase) => Number(phase.trim())));
+PHASES.add(1);
+
+/**
+ * Hook the sim's event bus once: every `TriggerSoundFx` (MIGMove,
+ * MIGMissionAborted), every BPLN spawn with the tick and the tile -- so the
+ * entry edge is read off the spawn itself rather than off a sample taken up
+ * to 200 ms (12 ticks of flight) later -- and every `InflictDamage` on a
+ * target building, because a team's four missiles land inside ten ticks and
+ * a 200 ms sample sees only the sum (or a destroyed building).
+ */
+const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, targetType]) => {
+    const game = window.__ra2debug.game;
+    if (window.__e2eAir) return true;
+    // `GameEventBus.subscribe` returns the unsubscriber; cleanup runs them.
+    const air = { sounds: [], spawns: [], hits: [], unsubscribers: [] };
+    air.unsubscribers.push(game.events.subscribe(soundType, (event) => {
+        air.sounds.push({ soundId: event.soundId, tick: game.currentTick });
+    }));
+    air.unsubscribers.push(game.events.subscribe(spawnType, (event) => {
+        const object = event.gameObject;
+        if (object?.name !== 'BPLN') return;
+        air.spawns.push({ id: object.id, rx: object.tile.rx, ry: object.tile.ry, tick: game.currentTick });
+    }));
+    air.unsubscribers.push(game.events.subscribe(damageType, (event) => {
+        if (event.target?.name !== targetType) return;
+        air.hits.push({
+            tick: game.currentTick, target: event.target.id, damage: event.damageHitPoints,
+            hp: event.target.healthTrait.getHitPoints(),
+        });
+    }));
+    window.__e2eAir = air;
+    return true;
+}, [EventType.TriggerSoundFx, EventType.ObjectSpawn, EventType.InflictDamage, TARGET_TYPE]);
+
+/** Everything the strike, its target and the renderer say at one instant. */
+const strikeProbe = ([targetKey]) => {
+    const debug = window.__ra2debug;
+    const game = debug.game;
+    const cast = window.__e2eCast;
+    const boris = cast.boris;
+    const target = cast[targetKey];
+    const manager = debug.renderableManager;
+    const trait = boris?.airstrikeTrait;
+    const entries = trait?.getPlanes?.() ?? [];
+    const planes = game.getWorld().getAllObjects()
+        .filter((object) => object.name === 'BPLN' && object.isSpawned)
+        .map((plane) => {
+            const renderable = manager.getRenderableByGameObject(plane);
+            const entry = entries.find((candidate) => candidate.obj === plane);
+            return {
+                id: plane.id, rx: plane.tile.rx, ry: plane.tile.ry,
+                placeholder: !!renderable?.placeholder,
+                retreating: entry ? entry.retreating : null,
+                ammo: entry ? entry.ammo : null,
+            };
+        });
+    const targetAlive = !!target && !target.isDestroyed && target.isSpawned;
+    const renderable = targetAlive ? manager.getRenderableByGameObject(target) : undefined;
+    const tinted = renderable
+        ? !renderable.shpExtraLight.equals(renderable.baseShpExtraLight)
+            || !renderable.vxlExtraLight.equals(renderable.baseVxlExtraLight)
+        : null;
+    const ring = game.getWorld().getAllObjects().some((object) => object.name === 'RING1');
+    return {
+        tick: game.currentTick,
+        borisAlive: !!boris && !boris.isDestroyed && boris.isSpawned,
+        onMission: !!trait?.isOnMission(),
+        dissolve: trait?.getTeamDissolveFrame() ?? null,
+        strikeTarget: trait?.getTarget()?.id ?? null,
+        targetAlive,
+        hp: targetAlive ? target.healthTrait.getHitPoints() : null,
+        marked: targetAlive ? !!target.airstrikeMark : null,
+        tinted,
+        planes: planes.length,
+        planeIds: planes.map((plane) => plane.id),
+        planeTiles: planes.map((plane) => `${plane.rx},${plane.ry}`),
+        placeholders: planes.filter((plane) => plane.placeholder).length,
+        retreating: planes.map((plane) => plane.retreating),
+        ammo: planes.map((plane) => plane.ammo),
+        ring1: ring,
+        sounds: window.__e2eAir.sounds.map((sound) => sound.soundId),
+        spawns: window.__e2eAir.spawns.length,
+    };
+};
+
+const COLUMNS = ['t', 'tick', 'borisAlive', 'onMission', 'dissolve', 'strikeTarget', 'hp', 'marked', 'tinted',
+    'planes', 'planeIds', 'planeTiles', 'ammo', 'retreating', 'placeholders', 'sounds'];
+
+/** Put a spawned object into the page-side cast so frameCast and the probe see it. */
+const addToCast = (page, key, id) => page.evaluate(([name, objectId]) => {
+    const object = window.__ra2debug.game.getObjectById(objectId);
+    if (!object) throw new Error(`no object #${objectId} to register as '${name}'`);
+    window.__e2eCast[name] = object;
+    // The lane the planes fly is the CENTRE tile's row or column
+    // (AirstrikeTrait reads `target.centerTile ?? target.tile`).
+    const centre = object.centerTile ?? object.tile;
+    return {
+        key: name, id: object.id, name: object.name,
+        tile: `${object.tile.rx},${object.tile.ry}`,
+        centre: { rx: centre.rx, ry: centre.ry },
+    };
+}, [key, id]);
+
+/**
+ * The anchor `spawnCast` measured its offsets from, so buildings can share it,
+ * and which way the map's centre lies from it: a start location sits near a
+ * map edge, so a stage laid out toward the centre stays inside the playable
+ * area (a target on an edge tile is in unexplored shroud forever) and the
+ * camera can frame it without the edge clamp pushing someone off screen.
+ */
+const castAnchor = (page) => page.evaluate(() => {
+    const game = window.__ra2debug.game;
+    const anchor = window.__ra2debug.localPlayer.getOwnedObjects()
+        .find((object) => object.isUnit?.() && object.isSpawned);
+    const size = game.map.tiles.getMapSize();
+    return {
+        rx: anchor.tile.rx, ry: anchor.tile.ry,
+        sx: anchor.tile.rx <= size.width / 2 ? 1 : -1,
+        sy: anchor.tile.ry <= size.height / 2 ? 1 : -1,
+    };
+});
+
+/** Spawn an enemy target building on the first of `tiles` that takes it. */
+async function placeTarget(page, key, tiles, log) {
+    let last = null;
+    for (const tile of tiles) {
+        last = await spawnOnTile(page, TARGET_TYPE, ObjectType.Building, tile, { house: 'enemy' });
+        if (!last.error) {
+            const member = await addToCast(page, key, last.id);
+            log(`  ${key}: ${last.name}#${last.id} of ${last.house} at ${tile.rx},${tile.ry}, centre ${member.centre.rx},${member.centre.ry}`);
+            return { ...last, tile, centre: member.centre };
+        }
+        log(`  ${key} refused at ${tile.rx},${tile.ry}: ${last.error}`);
+    }
+    throw new Error(`could not place ${key}: ${last?.error}`);
+}
+
+const castIds = (page) => page.evaluate(() => {
+    const cast = window.__e2eCast;
+    const ids = {};
+    for (const [key, member] of Object.entries(cast)) {
+        if (key !== 'game' && member?.id !== undefined) ids[key] = member.id;
+    }
+    return ids;
+});
+
+/** Is the cast member still a live object in the sim? */
+const alive = (page, key) => page.evaluate((name) => {
+    const member = window.__e2eCast[name];
+    return !!member && !member.isDestroyed && member.isSpawned;
+}, key);
+
+const dropLog = (page) => page.evaluate(() => {
+    const air = window.__e2eAir;
+    const out = { sounds: air.sounds.slice(), spawns: air.spawns.slice(), hits: air.hits.slice() };
+    air.sounds.length = 0;
+    air.spawns.length = 0;
+    air.hits.length = 0;
+    return out;
+});
+
+/**
+ * The map edge `AirstrikeTrait.chooseEntryPoint` picks: the one nearest the
+ * owner's start location (`Player.startLocation` is an index into
+ * `map.startingLocations`). Computed here from the same inputs so the
+ * scenario asserts the rule, not the code.
+ */
+const expectedEdge = (page) => page.evaluate(() => {
+    const debug = window.__ra2debug;
+    const game = debug.game;
+    const size = game.map.tiles.getMapSize();
+    const start = game.map.startingLocations[debug.localPlayer.startLocation];
+    const edges = [
+        { edge: 'north', distance: start.y },
+        { edge: 'south', distance: size.height - 1 - start.y },
+        { edge: 'west', distance: start.x },
+        { edge: 'east', distance: size.width - 1 - start.x },
+    ];
+    const nearest = edges.reduce((best, edge) => edge.distance < best.distance ? edge : best);
+    return { start, size, edges, edge: nearest.edge };
+});
+
+/**
+ * Two tiles of the lane a plane for `centre` flies, computed before any plane
+ * exists so the framing can include them:
+ *
+ * - `spawn`: where the team appears. `AirstrikeTrait.computeFlightPath` walks
+ *   the lane in from the edge point and takes the first tile inside the map's
+ *   HARD bounds (`Map.isWithinHardBounds` on the tile's centre, in leptons) --
+ *   the full map, border included.
+ * - `entry`: the first lane tile inside the map's LOCAL size, the rectangle
+ *   the camera can pan over (`WorldView.updatePanLimits` clamps the pan to
+ *   `MapBounds.getLocalSize()`, in dx/dy tile units). A spawn tile in the
+ *   border outside it can never be on screen, whatever the zoom: the pan
+ *   clamp stops at the local edge before the border comes into view.
+ *
+ * `spawnInLocal` says which case this map is; the numbers are logged either
+ * way so the framing verdict is checkable.
+ */
+const laneTiles = (page, centre, edge) => page.evaluate(([target, side]) => {
+    const game = window.__ra2debug.game;
+    const size = game.map.tiles.getMapSize();
+    const local = game.map.mapBounds.getLocalSize();
+    const inHardBounds = (rx, ry) => game.map.isWithinHardBounds({ x: (rx + 0.5) * 256, y: (ry + 0.5) * 256 });
+    const inLocal = (rx, ry) => {
+        const tile = game.map.tiles.getByMapCoords(rx, ry) ?? game.map.tiles.getPlaceholderTile(rx, ry);
+        return tile.dx >= local.x && tile.dx < local.x + local.width
+            && tile.dy >= local.y && tile.dy < local.y + local.height;
+    };
+    const step = { north: [0, 1], south: [0, -1], west: [1, 0], east: [-1, 0] }[side];
+    let rx = side === 'west' ? 0 : side === 'east' ? size.width - 1 : target.rx;
+    let ry = side === 'north' ? 0 : side === 'south' ? size.height - 1 : target.ry;
+    let spawn = null;
+    let entry = null;
+    for (let i = 0; i < size.width + size.height && !(spawn && entry); i++) {
+        if (!spawn && inHardBounds(rx, ry)) spawn = { rx, ry };
+        if (!entry && inLocal(rx, ry)) entry = { rx, ry };
+        rx += step[0];
+        ry += step[1];
+    }
+    if (!spawn || !entry) throw new Error(`no lane tiles on the ${side} lane of ${target.rx},${target.ry}`);
+    const spawnTile = game.map.tiles.getByMapCoords(spawn.rx, spawn.ry) ?? game.map.tiles.getPlaceholderTile(spawn.rx, spawn.ry);
+    return {
+        spawn, entry, local,
+        spawnDxDy: { dx: spawnTile.dx, dy: spawnTile.dy },
+        spawnInLocal: inLocal(spawn.rx, spawn.ry),
+    };
+}, [centre, edge]);
+
+/** Is `tile` inside the tile rectangle `frameCast` framed? */
+const inFramedBox = (tile, box) =>
+    tile.rx >= box.minRx && tile.rx <= box.maxRx && tile.ry >= box.minRy && tile.ry <= box.maxRy;
+
+/** Distance of a tile from a named map edge, and whether it lies beyond the target toward it. */
+const edgeCheck = (spawn, edge, size, target) => {
+    switch (edge) {
+        case 'north': return { distance: spawn.ry, beyond: spawn.ry < target.ry, lane: spawn.rx === target.rx };
+        case 'south': return { distance: size.height - 1 - spawn.ry, beyond: spawn.ry > target.ry, lane: spawn.rx === target.rx };
+        case 'west': return { distance: spawn.rx, beyond: spawn.rx < target.rx, lane: spawn.ry === target.ry };
+        default: return { distance: size.width - 1 - spawn.rx, beyond: spawn.rx > target.rx, lane: spawn.ry === target.ry };
+    }
+};
+
+/** Chebyshev tiles between a plane and the target. */
+const tilesOut = (planeTile, target) => {
+    const [rx, ry] = planeTile.split(',').map(Number);
+    return Math.max(Math.abs(rx - target.rx), Math.abs(ry - target.ry));
+};
+
+/** Order Boris onto `targetKey` and sample until the team has appeared. */
+async function launch(page, targetKey, log) {
+    const ids = await castIds(page);
+    await orderUnits(page, [ids.boris], OrderType.Attack, ids[targetKey]);
+    const rows = await sample(page, strikeProbe, {
+        every: POLL_MS, times: LAUNCH_POLLS, arg: [targetKey],
+        until: (row) => row.planes > 0,
+    });
+    const first = rows.find((row) => row.planes > 0);
+    log(`  ${targetKey}: ${first ? `${first.planes} plane(s) up at tick ${first.tick}` : 'no plane appeared'} after ${rows.length} polls`);
+    return rows;
+}
+
+/** Keep sampling until the strike is over (not on mission, no plane left). */
+const untilOver = (page, targetKey, polls = STRIKE_POLLS) => sample(page, strikeProbe, {
+    every: POLL_MS, times: polls, arg: [targetKey],
+    until: (row, rows) => rows.length > 2 && !row.onMission && row.planes === 0,
+});
+
+/** Wait until the recharge has run out: dissolve + recharge <= tick. */
+const untilReady = (page, targetKey, recharge) => sample(page, strikeProbe, {
+    every: POLL_MS, times: 60, arg: [targetKey],
+    until: (row) => row.dissolve !== null && row.dissolve + recharge <= row.tick,
+});
+
+export async function run({ page, expect, table, section, log }) {
+    await installLog(page);
+
+    // ------------------------------------------------------------- the stage
+    // The planes enter from the owner's edge, so the stage lies toward it: two
+    // targets on one lane 9 tiles along the edge from the MCV, ~3 and ~9 tiles
+    // in from the edge of the pannable map (the local size; the hard-bounds
+    // border beyond it, where the team spawns, is 6-7 tiles wide on this map
+    // and the camera can never show it), Boris between them 5 tiles aside
+    // (inside [Flare] Range=12 of both), so a retarget is a visible turn and
+    // the whole visible flight from the map edge to the second target fits one
+    // frame. Along the edge the stage is laid toward the map's centre
+    // (`sx`/`sy` flip the quadrant), so it stays inside the playable area.
+    const anchor = await castAnchor(page);
+    const edge = await expectedEdge(page);
+    log(`  owner start ${JSON.stringify(edge.start)} on a ${edge.size.width}x${edge.size.height} map -> nearest edge ${edge.edge}`);
+    const laneIsColumn = edge.edge === 'north' || edge.edge === 'south';
+    const laneOrigin = laneIsColumn
+        ? { rx: anchor.rx + 9 * anchor.sx, ry: anchor.ry }
+        : { rx: anchor.rx, ry: anchor.ry + 9 * anchor.sy };
+    const laneEdge = await laneTiles(page, laneOrigin, edge.edge);
+    const inward = edge.edge === 'north' || edge.edge === 'west' ? 1 : -1;
+    /** `deep` tiles in from the pannable map's edge on the lane, `along` tiles from the anchor toward the centre along it. */
+    const at = (deep, along) => laneIsColumn
+        ? { rx: anchor.rx + along * anchor.sx, ry: laneEdge.entry.ry + inward * deep }
+        : { rx: laneEdge.entry.rx + inward * deep, ry: anchor.ry + along * anchor.sy };
+    const borisTile = at(6, 4);
+    log(`  cast anchor tile ${anchor.rx},${anchor.ry}; stage toward the ${edge.edge} edge (pannable from ${laneEdge.entry.rx},${laneEdge.entry.ry} on the lane), along it toward the centre (${anchor.sx},${anchor.sy})`);
+    // Boris first: `spawnCast` creates the page-side cast the targets join.
+    const cast = await spawnCast(page, {
+        boris: ['BORIS', ObjectType.Infantry, borisTile.rx - anchor.rx, borisTile.ry - anchor.ry],
+    });
+    log(`  cast ${JSON.stringify(cast)}`);
+    const tilesA = [at(3, 9), at(4, 9), at(3, 10), at(5, 9), at(4, 8), at(5, 10)];
+    const tilesB = [at(9, 9), at(10, 9), at(9, 10), at(11, 9), at(10, 8), at(11, 10)];
+    const targetA = await placeTarget(page, 'targetA', tilesA, log);
+    const targetB = await placeTarget(page, 'targetB', tilesB, log);
+
+    /**
+     * Reveal and frame Boris, both targets and, per target lane, the spawn
+     * tile when the camera can reach it, else the first lane tile it can: the
+     * planes are then on screen from the first tick they are on the visible
+     * map. The extent is logged with the spawn tile's dx/dy against the local
+     * size, so a spawn the camera cannot reach is a stated number, not a waiver.
+     */
+    const stageCamera = async () => {
+        const lanes = {};
+        const extraTiles = [];
+        for (const key of ['targetA', 'targetB']) {
+            const centre = (await addToCast(page, key, (await castIds(page))[key])).centre;
+            const lane = await laneTiles(page, centre, edge.edge);
+            lanes[key] = lane;
+            const wanted = lane.spawnInLocal ? lane.spawn : lane.entry;
+            if (!extraTiles.some((tile) => tile.rx === wanted.rx && tile.ry === wanted.ry)) extraTiles.push(wanted);
+            log(`  ${key} lane: spawn ${lane.spawn.rx},${lane.spawn.ry} (dx/dy ${lane.spawnDxDy.dx},${lane.spawnDxDy.dy}; `
+                + `local size x ${lane.local.x}..${lane.local.x + lane.local.width - 1}, y ${lane.local.y}..${lane.local.y + lane.local.height - 1}) `
+                + `${lane.spawnInLocal ? 'is on the pannable map' : `is in the border the camera cannot pan to; first pannable lane tile ${lane.entry.rx},${lane.entry.ry}`}`);
+        }
+        const revealed = await revealCast(page, null, { extraTiles });
+        const framed = await frameCast(page, null, { padding: 0.5, extraTiles });
+        const limits = await page.evaluate(() => window.__ra2debug.worldScene.cameraPan.getPanLimits());
+        log(`  framing tiles ${JSON.stringify(extraTiles)}; revealed ${JSON.stringify(revealed.shrouded)}; framed ${JSON.stringify(framed)}; pan limits ${JSON.stringify(limits)}`);
+        return { lanes, extraTiles, revealed, framed };
+    };
+    let stage = await stageCamera();
+    section('framing');
+    expect(stage.revealed.clear, 'nobody sits in unexplored shroud, the lane tiles included', stage.revealed);
+    expect(stage.framed.visible, 'Boris, both target tiles and the lane tiles are on screen', stage.framed);
+    await castSelect(page, ['boris', 'targetA']);
+
+    /**
+     * Put `key` back if a strike destroyed it: on its own tile first (free
+     * again by now), else a fallback -- which moves the stage, so the camera
+     * is re-staged and must still hold everyone.
+     */
+    const ensureTarget = async (key, original, tiles) => {
+        if (await alive(page, key)) return;
+        log(`  ${key} was destroyed; a fresh one takes its tile`);
+        const placed = await placeTarget(page, key, [original.tile, ...tiles], log);
+        if (placed.tile.rx === original.tile.rx && placed.tile.ry === original.tile.ry) return;
+        stage = await stageCamera();
+        expect(stage.revealed.clear && stage.framed.visible, `the re-staged ${key} and everyone else are on screen`,
+            { revealed: stage.revealed.shrouded, framed: stage.framed });
+    };
+
+    /**
+     * Every plane is on camera (README: every asserted actor on screen): it
+     * spawned on the lane tile the framing predicted, inside the framed box
+     * when the camera can reach the spawn tile, and either way it was sampled
+     * inside the box while flying in -- so the planes the numbers are about
+     * are the planes the recording shows.
+     */
+    const expectSpawnsFramed = (targetKey, spawns, rows) => {
+        const lane = stage.lanes[targetKey];
+        const box = stage.framed.box;
+        expect(spawns.length > 0 && spawns.every((spawn) => spawn.rx === lane.spawn.rx && spawn.ry === lane.spawn.ry),
+            `every plane spawned on the predicted lane tile ${lane.spawn.rx},${lane.spawn.ry}`, { spawns, lane });
+        if (lane.spawnInLocal) {
+            expect(spawns.every((spawn) => inFramedBox(spawn, box)), 'every plane spawned inside the framed viewport', { spawns, box });
+        } else {
+            log(`  spawn tile ${lane.spawn.rx},${lane.spawn.ry} is in the unpannable border; the framed box starts at the lane's first pannable tile ${lane.entry.rx},${lane.entry.ry}`);
+        }
+        const seenInBox = rows.filter((row) => row.planeTiles.some((tile) => {
+            const [rx, ry] = tile.split(',').map(Number);
+            return inFramedBox({ rx, ry }, box);
+        }));
+        expect(seenInBox.length > 0, 'the planes were sampled inside the framed viewport on their way in',
+            { samplesInBox: seenInBox.length, firstTiles: rows.find((row) => row.planes > 0)?.planeTiles, box });
+    };
+
+    await markAction(page, {
+        caption: `Boris airstrike -- AC-8 rookie strike: 2 MiGs bomb the painted building\nthe MiGs enter from the owner's map edge (${edge.edge}, at that side of the frame)`,
+    });
+
+    // ------------------------------------------------------------- phase 1
+    section('phase 1: rookie strike (AC-8, AC-11, AC-12; SPEC-AIR-6/8/9/10/17/18/20)');
+    const launched1 = await launch(page, 'targetA', log);
+    const strike1 = [...launched1, ...(await untilOver(page, 'targetA'))];
+    table('  the rookie strike on targetA', strike1, COLUMNS);
+    const log1 = await dropLog(page);
+    log(`  sounds ${JSON.stringify(log1.sounds)}; spawns ${JSON.stringify(log1.spawns)}`);
+
+    const seen1 = strike1.filter((row) => row.planes > 0);
+    const maxPlanes1 = Math.max(0, ...strike1.map((row) => row.planes));
+    expect(maxPlanes1 === 2 && log1.spawns.length === 2, 'a rookie Boris sends exactly 2 BPLN',
+        { maxPlanes: maxPlanes1, spawned: log1.spawns.length, ids: log1.spawns.map((spawn) => spawn.id) });
+    expect(seen1.every((row) => row.placeholders === 0), 'no plane is drawn as a placeholder (the BPLN voxel loaded)',
+        { placeholders: seen1.map((row) => row.placeholders) });
+    const edges1 = log1.spawns.map((spawn) => ({ ...spawn, ...edgeCheck(spawn, edge.edge, edge.size, targetA.centre) }));
+    expect(edges1.every((spawn) => spawn.distance <= 8 && spawn.beyond && spawn.lane),
+        `both planes spawn on the ${edge.edge} edge, on the target's lane`,
+        { edge: edge.edge, spawns: edges1, targetCentre: targetA.centre });
+    expectSpawnsFramed('targetA', log1.spawns, strike1);
+    const marked1 = strike1.filter((row) => row.marked === true);
+    expect(marked1.length > 0, 'the target carries the airstrike mark while the strike is on it',
+        { markedPolls: marked1.length });
+    expect(marked1.every((row) => row.tinted === true), 'and its extra light differs from the base light while marked',
+        { tinted: marked1.map((row) => row.tinted) });
+    const hpBefore1 = strike1[0].hp;
+    const hpAfter1 = strike1[strike1.length - 1].hp;
+    // A Maverick3 is the only thing that hits for hundreds: the flare is
+    // [Flare] Damage=1, and Boris' own AKM (which he turns on the second
+    // building once the first is gone) lands for single digits.
+    const missiles1 = log1.hits.filter((hit) => hit.target === targetA.id && hit.damage >= 100);
+    log(`  hits on targetA ${JSON.stringify(log1.hits)}`);
+    expect(missiles1.length >= 2 && missiles1.every((hit) => hit.damage === EXPECTED_HIT),
+        `every Maverick3 hit takes ${EXPECTED_HIT} hp (750 at 50 % vs concrete), at least one per plane`,
+        { hpBefore: hpBefore1, hpAfter: hpAfter1, missiles: missiles1 });
+    expect(missiles1.length <= 4 && missiles1[missiles1.length - 1].hp === 0,
+        'two planes x Burst 2 is the ceiling, and the target is destroyed by them',
+        { missiles: missiles1.length, hpAfterLast: missiles1[missiles1.length - 1].hp });
+    const last1 = strike1[strike1.length - 1];
+    const firstPlaneRow = strike1.find((row) => row.planes > 0);
+    const lastPlaneRow = [...strike1].reverse().find((row) => row.planes > 0);
+    expect(last1.planes === 0 && !last1.onMission, 'every plane left the map and the strike is over',
+        { planes: last1.planes, onMission: last1.onMission, tick: last1.tick });
+    expect(last1.dissolve !== null && last1.dissolve >= lastPlaneRow.tick,
+        'teamDissolveFrame is stamped only after the last plane is gone (SPEC-AIR-10)',
+        { dissolve: last1.dissolve, lastPlaneSeenTick: lastPlaneRow.tick });
+    expect(last1.marked !== true, 'the mark is cleared when the strike ends', { marked: last1.marked, targetAlive: last1.targetAlive });
+    expect(log1.sounds.some((sound) => sound.soundId === 'MIGMove'), 'MIGMove played on launch (SPEC-AIR-8)',
+        { sounds: log1.sounds });
+    expect(strike1.every((row) => !row.ring1), 'no RING1 object exists at any sample (SPEC-AIR-18)');
+    const flight1 = last1.tick - firstPlaneRow.tick;
+    log(`  rookie strike: planes first seen tick ${firstPlaneRow.tick}, over at tick ${last1.tick} `
+        + `(${flight1} ticks = ${seconds(flight1)} s at speed 6); dissolve stamped ${last1.dissolve}`);
+
+    // ------------------------------------------------------------- phase 2
+    // Promoted before any later phase: every phase after the first is elite,
+    // so its recharge is ELITE_RECHARGE and its team is four.
+    const promoted = await page.evaluate(() => {
+        const cast = window.__e2eCast;
+        cast.boris.veteranTrait.promote(2, cast.game);
+        return { elite: cast.boris.veteranTrait.isElite() };
+    });
+    if (PHASES.has(2)) {
+    section('phase 2: elite strike (AC-9; SPEC-AIR-6/11)');
+    await caption(page, 'Boris airstrike -- AC-9 elite strike: 4 MiGs\nBoris promoted to elite, recharge 50 ticks');
+    expect(promoted.elite, 'Boris is elite after the promotion', promoted);
+    const ready2 = await untilReady(page, 'targetA', ELITE_RECHARGE);
+    log(`  recharge: dissolve ${ready2[ready2.length - 1].dissolve}, ready at tick ${ready2[ready2.length - 1].tick}`);
+    await ensureTarget('targetA', targetA, tilesA);
+    await castSelect(page, ['boris', 'targetA']);
+    const launched2 = await launch(page, 'targetA', log);
+    const strike2 = [...launched2, ...(await untilOver(page, 'targetA'))];
+    table('  the elite strike on targetA', strike2, COLUMNS);
+    const log2 = await dropLog(page);
+    log(`  sounds ${JSON.stringify(log2.sounds)}; spawns ${JSON.stringify(log2.spawns)}`);
+    const maxPlanes2 = Math.max(0, ...strike2.map((row) => row.planes));
+    expect(maxPlanes2 === 4 && log2.spawns.length === 4, 'an elite Boris sends exactly 4 BPLN',
+        { maxPlanes: maxPlanes2, spawned: log2.spawns.length, ids: log2.spawns.map((spawn) => spawn.id) });
+    const edges2 = log2.spawns.map((spawn) => ({ ...spawn, ...edgeCheck(spawn, edge.edge, edge.size, targetA.centre) }));
+    expect(edges2.every((spawn) => spawn.distance <= 8 && spawn.beyond),
+        `all four spawn on the ${edge.edge} edge`, { edge: edge.edge, spawns: edges2 });
+    expectSpawnsFramed('targetA', log2.spawns, strike2);
+    const last2 = strike2[strike2.length - 1];
+    expect(last2.planes === 0 && !last2.onMission && last2.dissolve > last1.dissolve,
+        'the elite strike ends and re-stamps the clock', { dissolve: last2.dissolve, previous: last1.dissolve });
+    expect(log2.sounds.some((sound) => sound.soundId === 'MIGMove'), 'MIGMove played again', { sounds: log2.sounds });
+
+    } else log('  phase 2 skipped (E2E_AIR_PHASES)');
+
+    // ------------------------------------------------------------- phase 3
+    if (PHASES.has(3)) {
+    section('phase 3: retarget in flight (AC-10; SPEC-AIR-13/19)');
+    await caption(page, 'Boris airstrike -- AC-10 retarget in flight\nBoris switches to the second building; the same MiGs turn onto it');
+    await untilReady(page, 'targetA', ELITE_RECHARGE);
+    await ensureTarget('targetA', targetA, tilesA);
+    await ensureTarget('targetB', targetB, tilesB);
+    await castSelect(page, ['boris', 'targetA', 'targetB']);
+    const launched3 = await launch(page, 'targetA', log);
+    // One more sample after the spawn (~12 ticks; the target is only ~9 tiles
+    // in from the spawn tile on this stage): it proves the planes were still
+    // out of drop range when the order changed, and the retarget lands inside
+    // the ~120-tick stop window in which a further re-point once threw
+    // (Task.cancel on the queued flight; closed in AirstrikeTrait.flyTo).
+    const settle3 = await sample(page, strikeProbe, { every: POLL_MS, times: 1, arg: ['targetA'] });
+    const before3 = settle3[settle3.length - 1];
+    const outAtRetarget = before3.planeTiles.map((tile) => tilesOut(tile, targetA.centre));
+    const idsBefore = before3.planeIds.slice();
+    const ids3 = await castIds(page);
+    await orderUnits(page, [ids3.boris], OrderType.Attack, ids3.targetB);
+    const retarget3 = await sample(page, strikeProbe, {
+        every: POLL_MS, times: STRIKE_POLLS, arg: ['targetB'],
+        until: (row, rows) => rows.length > 2 && !row.onMission && row.planes === 0,
+    });
+    const strike3 = [...launched3, ...settle3, ...retarget3];
+    table('  the strike re-pointed from targetA to targetB', strike3, COLUMNS);
+    const log3 = await dropLog(page);
+    log(`  sounds ${JSON.stringify(log3.sounds)}; spawns ${JSON.stringify(log3.spawns)}`);
+    const markA3 = await page.evaluate(() => {
+        const target = window.__e2eCast.targetA;
+        return { alive: !!target && !target.isDestroyed && target.isSpawned, marked: !!target?.airstrikeMark };
+    });
+    expect(outAtRetarget.every((distance) => distance >= 5), 'the planes were still at least 5 tiles out (drop range is 2) when Boris switched target',
+        { tilesOut: outAtRetarget, planeTiles: before3.planeTiles, targetCentre: targetA.centre });
+    const repointed = retarget3.find((row) => row.strikeTarget === ids3.targetB);
+    expect(!!repointed, 'the strike now flies at targetB', { strikeTargets: retarget3.map((row) => row.strikeTarget).slice(0, 12) });
+    expect(repointed.planeIds.length === idsBefore.length && repointed.planeIds.every((id) => idsBefore.includes(id)),
+        'the same plane objects continue -- no second team', { before: idsBefore, after: repointed.planeIds });
+    expect(log3.spawns.length === 4, 'exactly one team was spawned for the whole phase', { spawned: log3.spawns.length });
+    expectSpawnsFramed('targetA', log3.spawns, strike3);
+    expect(retarget3.some((row) => row.marked === true && row.tinted === true), 'the mark (and its tint) moved to targetB',
+        { marked: retarget3.map((row) => row.marked).slice(0, 12) });
+    expect(!markA3.marked, "targetA's mark is cleared", markA3);
+    const missilesB = log3.hits.filter((hit) => hit.damage >= 100 && hit.target === ids3.targetB);
+    const missilesA = log3.hits.filter((hit) => hit.damage >= 100 && hit.target === ids3.targetA);
+    log(`  hits ${JSON.stringify(log3.hits)}`);
+    expect(missilesB.length >= 1 && missilesA.length === 0, 'the re-pointed planes hit targetB and never targetA',
+        { onB: missilesB.length, onA: missilesA.length, hpSeriesB: [...new Set(retarget3.map((row) => row.hp))] });
+
+    } else log('  phase 3 skipped (E2E_AIR_PHASES)');
+
+    // ------------------------------------------------------------- phase 4
+    if (PHASES.has(4)) {
+    section('phase 4: designator dies in flight (AC-12; SPEC-AIR-22/23)');
+    await caption(page, 'Boris airstrike -- AC-12 Boris lost in flight\nthe MiGs are sent home; MIGMissionAborted');
+    await untilReady(page, 'targetA', ELITE_RECHARGE);
+    await ensureTarget('targetA', targetA, tilesA);
+    await castSelect(page, ['boris', 'targetA']);
+    const launched4 = await launch(page, 'targetA', log);
+    await sample(page, strikeProbe, { every: POLL_MS, times: 2, arg: ['targetA'] });
+    const gone = await page.evaluate(() => {
+        const cast = window.__e2eCast;
+        const game = cast.game;
+        const boris = cast.boris;
+        // Hold the trait's own plane entries: the teardown empties the list.
+        const entries = boris.airstrikeTrait.getPlanes().slice();
+        const tick = game.currentTick;
+        // Killed, not unspawned: retail's InvalidatePointer runs for the
+        // designator's death, and a death is what the recording shows.
+        game.destroyObject(boris, undefined, false);
+        return {
+            tick,
+            retreating: entries.map((entry) => entry.retreating),
+            planes: entries.map((entry) => entry.obj.id),
+            onMission: boris.airstrikeTrait.isOnMission(),
+            dissolve: boris.airstrikeTrait.getTeamDissolveFrame(),
+            target: boris.airstrikeTrait.getTarget()?.id ?? null,
+        };
+    });
+    log(`  Boris killed at tick ${gone.tick}: ${JSON.stringify(gone)}`);
+    const after4 = await sample(page, strikeProbe, {
+        every: POLL_MS, times: STRIKE_POLLS, arg: ['targetA'],
+        until: (row) => row.planes === 0,
+    });
+    const strike4 = [...launched4, ...after4];
+    table('  the strike after Boris is gone', strike4, COLUMNS);
+    const log4 = await dropLog(page);
+    log(`  sounds ${JSON.stringify(log4.sounds)}`);
+    expect(gone.planes.length === 4 && gone.retreating.every((flag) => flag === true),
+        'every plane of the team is retreating the moment Boris is gone', gone);
+    expect(!gone.onMission && gone.dissolve === gone.tick && gone.target === null,
+        'the strike is torn down and the clock stamped at that tick', gone);
+    expect(log4.sounds.some((sound) => sound.soundId === 'MIGMissionAborted'), 'MIGMissionAborted played (SPEC-AIR-23)',
+        { sounds: log4.sounds });
+    const missiles4 = log4.hits.filter((hit) => hit.damage >= 100);
+    expect(missiles4.length === 0, 'the abandoned target takes no missile', { hits: log4.hits });
+    const last4 = strike4[strike4.length - 1];
+    expect(last4.planes === 0, 'the planes leave the map', { planes: last4.planes, tick: last4.tick });
+    expectSpawnsFramed('targetA', log4.spawns, strike4);
+
+    } else log('  phase 4 skipped (E2E_AIR_PHASES)');
+
+    // ------------------------------------------------------------- cleanup
+    await page.evaluate(() => {
+        const cast = window.__e2eCast;
+        const game = cast.game;
+        for (const key of ['targetA', 'targetB']) {
+            const target = cast[key];
+            if (target && !target.isDestroyed && target.isSpawned) game.destroyObject(target, undefined, true);
+        }
+        for (const plane of game.getWorld().getAllObjects().filter((object) => object.name === 'BPLN' && object.isSpawned)) {
+            game.unspawnObject(plane);
+        }
+        // Boris survives when phase 4 is skipped; the log's three bus handlers
+        // would otherwise outlive the scenario.
+        const boris = cast.boris;
+        if (boris && !boris.isDestroyed && boris.isSpawned) game.unspawnObject(boris);
+        for (const unsubscribe of window.__e2eAir?.unsubscribers ?? []) unsubscribe();
+        delete window.__e2eAir;
+        return true;
+    });
+}

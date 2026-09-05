@@ -96,7 +96,7 @@ export class AttackTask extends Task {
     public onTargetChange(obj: any): void {
         const attackTrait = obj.attackTrait;
         const target = this.target;
-        attackTrait.currentTarget = target;
+        attackTrait.setCurrentTarget(obj, target, this.game);
         this.lastValidTargetPosition = target.obj
             ? { tile: target.tile, onBridge: target.getBridge() }
             : undefined;
@@ -206,7 +206,7 @@ export class AttackTask extends Task {
             obj.turretTrait.desiredFacing = obj.direction;
         }
         obj.attackTrait.attackState = AttackState.Idle;
-        obj.attackTrait.currentTarget = undefined;
+        obj.attackTrait.setCurrentTarget(obj, undefined, this.game);
         const prismType = this.game.rules.general.prism.type;
         if (obj.isBuilding() &&
             obj.name === prismType &&
@@ -522,7 +522,7 @@ export class AttackTask extends Task {
                             else {
                                 fallbackTarget = this.game.createTarget(this.lastValidTargetPosition!.onBridge, this.lastValidTargetPosition!.tile);
                             }
-                            attackTrait.currentTarget = fallbackTarget;
+                            attackTrait.setCurrentTarget(obj, fallbackTarget, this.game);
                             moveTask.retarget(fallbackTarget.tile, fallbackTarget.isBridge());
                             this.updateTargetLines(fallbackTarget, false);
                         }

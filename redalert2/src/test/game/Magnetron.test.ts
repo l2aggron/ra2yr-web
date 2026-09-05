@@ -1469,6 +1469,26 @@ describe('the faller fate follows the cell (SPEC-MAG-48..50, 52)', () => {
         expect(game.destroyed.map((entry: any) => entry.obj)).toEqual([victim]);
     });
 
+    test('a drop that destroys the building still destroys the faller', () => {
+        // AC-3 of yr-magnetron-drop-on-building. The verdict is taken BEFORE
+        // the crush: a building weaker than the blow is gone from the cell by
+        // the time the faller would be asked again, and retail never asks again.
+        const game = fakeGame({ fallingDamageMultiplier: 1, currentStrengthDamage: true });
+        const victim = fakeVictim({ strength: 400, hitPoints: 300 });
+        const building = fakeBystander(200, { building: true });
+        const lifter = placeLifter(game, channelAt(fakeLifter(60), victim));
+        game.map.put(victim.tile, victim, building);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        stopAndDropOn(trait, victim, lifter, LandType.Clear);
+
+        expect(building.damage).toHaveLength(1);
+        expect(building.damage[0].amount).toBe(300);
+        expect(building.isDestroyed).toBe(true);
+        expect(victim.isDestroyed).toBe(true);
+        expect(game.destroyed.map((entry: any) => entry.obj)).toEqual([building, victim]);
+    });
+
     test('the lethal drop credits the Magnetron veterancy', () => {
         // AC-5. Game.destroyObject runs registerKillCredit for killer.obj, and
         // the Magnetron is that object (BeingManipulatedBy owns the bullets).

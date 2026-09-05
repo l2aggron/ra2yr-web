@@ -5,6 +5,7 @@ import { TriggerSoundFxEvent } from "@/game/event/TriggerSoundFxEvent";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { TaskGroup } from "@/game/gameobject/task/system/TaskGroup";
+import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { CollisionType } from "@/game/gameobject/unit/CollisionType";
@@ -12,6 +13,9 @@ import { UnlandableTrait } from "@/game/gameobject/trait/UnlandableTrait";
 import { AirstrikeTargetMark } from "@/game/gameobject/trait/AirstrikeTargetMark";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
+import { NotifyDestroy } from "@/game/gameobject/trait/interface/NotifyDestroy";
+import { NotifyUnspawn } from "@/game/gameobject/trait/interface/NotifyUnspawn";
+import { NotifyTargetChange } from "@/game/gameobject/trait/interface/NotifyTargetChange";
 import { Vector2 } from "@/game/math/Vector2";
 import { bresenham } from "@/util/bresenham";
 
@@ -47,7 +51,7 @@ interface StrikePlane {
  * because the recharge clock only starts once the last plane of the team is
  * gone (`RemoveAircraft` @0x41DC80).
  */
-export class AirstrikeTrait implements NotifyTick {
+export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn, NotifyTargetChange {
     private onMission = false;
     /** Frame the last plane of the previous team left; unset before the first. */
     private teamDissolveFrame?: number;
@@ -165,10 +169,11 @@ export class AirstrikeTrait implements NotifyTick {
         }
         const target = this.target;
         const targetAlive = !!target && !target.isDestroyed && target.isSpawned;
-        // ObjectClass::CleanupAirstrikeTarget (@0x41D540): the target vanishing
-        // plays the abort sound and tears the strike down.
+        // AirstrikeClass::InvalidatePointer (@0x41D540), the target branch:
+        // the target vanishing reaches ClearTarget only - no abort sound (that
+        // sits in the owner branch, see onDesignatorGone).
         if (target && !targetAlive) {
-            this.abortStrike(game);
+            this.clearTarget();
         }
         const rangeHelper = new RangeHelper(game.map.tileOccupation);
         const targetTile = targetAlive ? (target.centerTile ?? target.tile) : undefined;
@@ -224,22 +229,41 @@ export class AirstrikeTrait implements NotifyTick {
             dropCooldownTicks: 0,
             retreating: false,
         };
-        this.flyTo(strikePlane, toTile, game);
+        this.flyTo(strikePlane, [toTile], game);
         this.planes.push(strikePlane);
     }
 
     /**
-     * Give a plane a flight down its lane and off the map. The trait owns these
-     * planes, so the flight is non-cancellable against outside orders and the
-     * trait lifts its own flag when it retasks one.
+     * Give a plane a flight down its lane and off the map: one `MoveTask` per
+     * waypoint, then the unspawn. The trait owns these planes, so the flight is
+     * non-cancellable against outside orders and the trait lifts its own flag
+     * when it retasks one.
+     *
+     * `UnitOrderTrait.cancelAllTasks` only flags the old group Cancelling; the
+     * `TaskRunner` keeps ticking it, and once its `MoveTask` has finished its
+     * stop manoeuvre the group starts its not-yet-started `CallbackTask` too.
+     * The unspawn callback therefore checks that its flight is still the
+     * plane's current one, or a re-pointed plane vanishes two seconds later.
+     *
+     * That stop manoeuvre takes ~120 ticks, and the Cancelling group is
+     * blocking, so a flight queued behind it stays NotStarted for the whole
+     * window. A further re-point inside it must not cancel that queued group:
+     * `Task.cancel` throws on a NotStarted task with children and the sim
+     * halts. A superseded flight that never started is dropped from the
+     * plane's task list instead - its callback can then never run.
      */
-    private flyTo(plane: StrikePlane, toTile: any, game: any): void {
+    private flyTo(plane: StrikePlane, waypoints: any[], game: any): void {
         if (plane.flight) {
-            plane.flight.cancellable = true;
-            plane.obj.unitOrderTrait.cancelAllTasks();
+            if (plane.flight.status === TaskStatus.NotStarted) {
+                plane.obj.unitOrderTrait.removeTask(plane.flight);
+            }
+            else {
+                plane.flight.cancellable = true;
+                plane.obj.unitOrderTrait.cancelAllTasks();
+            }
         }
-        const flight = new TaskGroup(new MoveTask(game, toTile, false, { allowOutOfBoundsTarget: true }), new CallbackTask((obj: any) => {
-            if (!obj.isDestroyed) {
+        const flight: TaskGroup = new TaskGroup(...waypoints.map((tile) => new MoveTask(game, tile, false, { allowOutOfBoundsTarget: true })), new CallbackTask((obj: any) => {
+            if (plane.flight === flight && !obj.isDestroyed) {
                 game.unspawnObject(obj);
             }
         })).setCancellable(false);
@@ -273,19 +297,26 @@ export class AirstrikeTrait implements NotifyTick {
                 continue;
             }
             plane.burstsLeft = 0;
-            this.flyTo(plane, flightPath.toTile, game);
+            plane.retreating = false;
+            // The cancelled move carries the plane on down its OLD heading
+            // before the new group starts, so a single straight leg to the
+            // exit tile would miss the target: fly to the target first, then
+            // out along the current-tile -> target heading.
+            this.flyTo(plane, [targetTile, flightPath.toTile], game);
         }
     }
 
     /**
      * `AirstrikeClass::ClearTarget` (@0x41DB40) - the teardown, reached only
-     * from the abort paths (the target vanishing, or a retarget onto a
+     * from the abort paths (the target vanishing, the designator dropping or
+     * switching its own target, the designator dying, or a retarget onto a
      * half-spent flight). It is deliberately NOT the normal end of a run: it
      * nulls `Target`, and with `Target` null the readiness gate's
      * `pTarget != Target` clause would wave every designation through and the
      * recharge would never bite.
      */
     private clearTarget(): void {
+        // With no planes out (a finished run) only the link and the mark go.
         // If one plane is out of ammo they all are: a strike is never left half
         // armed to be re-aimed later.
         if (this.planes.some((plane) => plane.ammo <= 0)) {
@@ -301,12 +332,62 @@ export class AirstrikeTrait implements NotifyTick {
         this.target = undefined;
     }
 
-    private abortStrike(game: any): void {
-        const sound = game.rules.audioVisual.airstrikeAbortSound;
-        if (sound && this.planes.length) {
-            game.events.dispatch(new TriggerSoundFxEvent(sound, this.planes[0].obj.tile));
+    /**
+     * `TechnoClass::SetTarget` (@0x6FCDB0 +0x2A, `gamemd.exe.asm:1319918`):
+     * when the designator's own target changes or is dropped while it owns a
+     * strike whose `Owner` is itself, `AirstrikeClass::ClearTarget` runs - the
+     * planes retreat and the target link goes, but `IsOnMission` stays set, so
+     * the next flare on a NEW target passes the readiness gate and
+     * `ResetTarget` re-points the same planes. Re-assigning the target the
+     * strike already flies at is a no-op. The asm gates only on
+     * `Airstrike->Owner == this`, never on IsOnMission: a finished run leaves
+     * `Target` and the mark in place (`RemoveAircraft` @0x41DC80 never touches
+     * Target), and it is this path that finally clears them.
+     */
+    [NotifyTargetChange.onTargetChange](gameObject: any, game: any, target: any): void {
+        if (!this.target || target === this.target) {
+            return;
         }
         this.clearTarget();
+    }
+
+    [NotifyDestroy.onDestroy](gameObject: any, game: any): void {
+        this.onDesignatorGone(gameObject, game);
+    }
+
+    /**
+     * Unspawn is also limbo (boarding a transport, a bunker, a hospital), which
+     * in retail only runs `SetTarget(NULL)` on the designator -> a silent
+     * `ClearTarget`; the abort sound and the teardown belong to the owner-death
+     * branch (`onDestroy`). After a destroy this is a no-op: the target is gone.
+     */
+    [NotifyUnspawn.onUnspawn](gameObject: any, game: any): void {
+        if (!this.target) {
+            return;
+        }
+        this.clearTarget();
+    }
+
+    /**
+     * `AirstrikeClass::InvalidatePointer` (@0x41D540), the owner branch
+     * (`out/AirstrikeClass_InvalidatePointer_0x41D540.c:35-56`): the abort
+     * sound plays at the first live plane, only for a human house; then
+     * `ClearTarget` and `RemoveAircraft` for every plane, which stamps the
+     * recharge clock.
+     */
+    private onDesignatorGone(gameObject: any, game: any): void {
+        if (!this.onMission) {
+            return;
+        }
+        const firstAlive = this.planes.find((plane) => !plane.obj.isDestroyed && plane.obj.isSpawned);
+        const sound = game.rules.audioVisual.airstrikeAbortSound;
+        if (sound && firstAlive && !gameObject.owner?.isAi) {
+            game.events.dispatch(new TriggerSoundFxEvent(sound, firstAlive.obj.tile));
+        }
+        this.clearTarget();
+        for (const plane of this.planes.slice()) {
+            this.removeAircraft(plane, game);
+        }
     }
 
     /**
@@ -369,16 +450,17 @@ export class AirstrikeTrait implements NotifyTick {
 
     /**
      * Retail spawns the team on the OWNING house's map edge
-     * (`HouseClass::SendAirstrikePlanes` @0x65E850 reads `HouseClass::Edge` and
-     * calls `PickCellOnEdge`). This engine models no house edge, so the edge is
-     * derived from the owner's starting waypoint; a player without one falls
-     * back to the edge nearest the target, which is what this used to do
-     * unconditionally. The lane itself stays the target's own row or column.
+     * (`HouseClass::SendAirstrikePlanes` @0x65E850 reads `HouseClass+0x1E0
+     * StartingEdge`, derived from the start position by `GetTransitionCount`
+     * @0x50DA80, and only the cell along that edge is random - `PickCellOnEdge`).
+     * This engine models no house edge, so the edge is the one nearest the
+     * owner's starting location; a player without one falls back to the edge
+     * nearest the target. The lane itself stays the target's own row or column.
      */
     private chooseEntryPoint(designator: any, targetTile: any, game: any): Vector2 | undefined {
         const mapSize = game.map.tiles.getMapSize();
         const targetCoords = new Vector2(targetTile.rx, targetTile.ry);
-        const anchor = designator.owner?.startLocation ?? { x: targetTile.rx, y: targetTile.ry };
+        const anchor = this.resolveStartLocation(designator.owner, game) ?? { x: targetTile.rx, y: targetTile.ry };
         const candidates = [
             { point: new Vector2(targetTile.rx, 0), distanceToOwner: anchor.y },
             { point: new Vector2(targetTile.rx, mapSize.height - 1), distanceToOwner: mapSize.height - 1 - anchor.y },
@@ -389,6 +471,22 @@ export class AirstrikeTrait implements NotifyTick {
             return undefined;
         }
         return candidates.reduce((closest, candidate) => candidate.distanceToOwner < closest.distanceToOwner ? candidate : closest).point;
+    }
+
+    /**
+     * `Player.startLocation` is an index into `map.startingLocations` (see the
+     * MCV placement loop in `Game.ts`), not a coordinate pair.
+     */
+    private resolveStartLocation(owner: any, game: any): { x: number; y: number } | undefined {
+        const index = owner?.startLocation;
+        if (typeof index !== "number") {
+            return undefined;
+        }
+        const location = game.map.startingLocations?.[index];
+        if (!location || typeof location.x !== "number" || typeof location.y !== "number") {
+            return undefined;
+        }
+        return location;
     }
 
     /**

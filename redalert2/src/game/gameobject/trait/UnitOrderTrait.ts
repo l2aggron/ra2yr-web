@@ -179,6 +179,21 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
     addTasks(...tasks: Task[]): void {
         tasks.forEach(task => this.addTask(task));
     }
+    /**
+     * Drop a task that has not started yet. A NotStarted group cannot be
+     * cancelled (Task.cancel throws when it still has children), so a queued
+     * task its owner no longer wants is removed rather than cancelled - the
+     * same treatment addOrder gives the queue.
+     */
+    removeTask(task: Task): void {
+        if (task.status !== TaskStatus.NotStarted) {
+            throw new Error(`Attempted to remove a task with status ${TaskStatus[task.status]}`);
+        }
+        const index = this.tasks.indexOf(task);
+        if (index !== -1) {
+            this.tasks.splice(index, 1);
+        }
+    }
     addTaskToFront(task: Task): void {
         this.tasks.unshift(task);
     }

@@ -193,6 +193,7 @@ export class Building {
     currentAnimType: any;
     lastHasC4Charge: any;
     lastInvulnerable: any;
+    lastAirstrikeMark: any;
     lastWarpedOut: any;
     lastAttackState: any;
     lastFactoryStatus: any;
@@ -287,6 +288,33 @@ export class Building {
             (this.aggregatedImageData = M),
             (this.withPosition = new R.WithPosition());
     }
+    /**
+     * The laser designator's mark (Techno.airstrikeMark, set by AirstrikeTrait)
+     * tints the building with its [ColorAdd] triple at a constant intensity.
+     * Retail animates the intensity from the mark's timer through
+     * TechnoClass::GetAirstrikeTintIntensity @0x70E4B0; that curve is not
+     * implemented. The Iron Curtain keeps precedence: while it is active its
+     * shimmer owns the extra light and the mark is left for when it ends.
+     * `lightWritten` says the highlight/Iron Curtain block just rewrote the
+     * extra light this frame, so a standing mark has to be laid on again.
+     */
+    updateAirstrikeTint(invulnerable: boolean, lightWritten: boolean) {
+        if (invulnerable) {
+            return;
+        }
+        const mark = this.gameObject.airstrikeMark;
+        if (mark) {
+            if (mark !== this.lastAirstrikeMark || lightWritten) {
+                x.ExtraLightHelper.colorAddVxl(this.vxlExtraLight, this.baseVxlExtraLight, mark.color);
+                x.ExtraLightHelper.colorAddShp(this.shpExtraLight, this.baseShpExtraLight, mark.color);
+            }
+        }
+        else if (this.lastAirstrikeMark && !lightWritten) {
+            this.vxlExtraLight.copy(this.baseVxlExtraLight);
+            this.shpExtraLight.copy(this.baseShpExtraLight);
+        }
+        this.lastAirstrikeMark = mark;
+    }
     updateBaseLight() {
         (this.baseShpExtraLight = this.lighting
             .compute(this.objectArt.lightingType, this.gameObject.tile)
@@ -300,6 +328,9 @@ export class Building {
         this.updateBaseLight(),
             this.vxlExtraLight.copy(this.baseVxlExtraLight),
             this.shpExtraLight.copy(this.baseShpExtraLight),
+            // The copy above erased a standing airstrike mark; forget it so the
+            // next update lays the tint on again.
+            (this.lastAirstrikeMark = undefined),
             this.plugins.forEach((e) => e.updateLighting?.());
     }
     get3DObject() {
@@ -480,6 +511,7 @@ export class Building {
                                 x.ExtraLightHelper.ironCurtainShp(this.shpExtraLight, this.baseShpExtraLight, this.invulnAnimRunner.getValue()))
                             : (x.ExtraLightHelper.multiplyVxl(this.vxlExtraLight, this.baseVxlExtraLight, this.lighting.getAmbientIntensity(), n),
                                 x.ExtraLightHelper.multiplyShp(this.shpExtraLight, this.baseShpExtraLight, n)));
+            this.updateAirstrikeTint(s, r || t || s);
             var a, n = this.gameObject.warpedOutTrait.isActive();
             if (n !== this.lastWarpedOut) {
                 let t = (this.lastWarpedOut = n) ? 0.5 : 1;

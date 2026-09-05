@@ -12,6 +12,7 @@ export { AnimationType } from '../../src/engine/renderable/entity/building/Anima
 export { GameSpeed } from '../../src/game/GameSpeed.ts';
 export { LandType } from '../../src/game/type/LandType.ts';
 export { HarvesterStatus } from '../../src/game/gameobject/trait/HarvesterTrait.ts';
+export { EventType } from '../../src/game/event/EventType.ts';
 import { IsoCoords } from '../../src/engine/IsoCoords.ts';
 
 /**
@@ -394,9 +395,13 @@ export const captionOff = (page) => page.evaluate(() => {
  *
  * Call this after spawn, before `frameCast`. The rule the recording has to
  * satisfy is `clear && visible`, not camera arithmetic alone.
+ *
+ * `extraTiles` (`[{ rx, ry }]`) are places the scenario asserts on that hold
+ * no cast member yet -- the tile a spawned-in team will appear on -- revealed
+ * and reported like a member under the key `tile:<rx>,<ry>`.
  */
-export async function revealCast(page, keys = null) {
-    await page.evaluate((wanted) => {
+export async function revealCast(page, keys = null, { extraTiles = [] } = {}) {
+    await page.evaluate(([wanted, extras]) => {
         const debug = window.__ra2debug;
         const cast = window.__e2eCast;
         if (!cast) throw new Error('revealCast: no cast on the page (spawnCast first)');
@@ -413,15 +418,27 @@ export async function revealCast(page, keys = null) {
                 shroud.revealAround(unit.tile, radius);
             }
         }
+        for (const extra of extras) {
+            const tile = debug.game.map.tiles.getByMapCoords(extra.rx, extra.ry);
+            if (!tile) throw new Error(`revealCast: no tile at ${extra.rx},${extra.ry}`);
+            shroud.revealAround(tile, 4);
+        }
         return true;
-    }, keys);
+    }, [keys, extraTiles]);
     await page.waitForTimeout(500);
-    return page.evaluate((wanted) => {
+    return page.evaluate(([wanted, extras]) => {
         const debug = window.__ra2debug;
         const shroud = debug.game.mapShroudTrait.getPlayerShroud(debug.localPlayer);
         const cast = window.__e2eCast;
         const names = wanted ?? Object.keys(cast).filter((key) => key !== 'game');
         const members = [];
+        for (const extra of extras) {
+            const tile = debug.game.map.tiles.getByMapCoords(extra.rx, extra.ry);
+            members.push({
+                key: `tile:${extra.rx},${extra.ry}`, id: null, unit: null,
+                rx: extra.rx, ry: extra.ry, shrouded: !tile || shroud.isShrouded(tile, 0),
+            });
+        }
         for (const name of names) {
             const member = cast[name];
             for (const unit of Array.isArray(member) ? member : [member]) {
@@ -446,7 +463,7 @@ export async function revealCast(page, keys = null) {
             shrouded: members.filter((row) => row.shrouded).map((row) => row.key),
             clear: members.every((row) => !row.shrouded),
         };
-    }, keys);
+    }, [keys, extraTiles]);
 }
 
 /**
@@ -471,9 +488,13 @@ export async function revealCast(page, keys = null) {
  * at this moment; reveal them with `revealCast` first. A scenario that asserts
  * on something must fail loudly when `visible` is false, rather than record
  * numbers about actors nobody can see.
+ *
+ * `extraTiles` (`[{ rx, ry }]`) widen the box to places that hold no cast
+ * member yet (see `revealCast`). The returned `box` is the tile rectangle that
+ * was framed, so a scenario can check later arrivals against it.
  */
-export async function frameCast(page, keys = null, { padding = 0.85 } = {}) {
-    const box = await page.evaluate((wanted) => {
+export async function frameCast(page, keys = null, { padding = 0.85, extraTiles = [] } = {}) {
+    const box = await page.evaluate(([wanted, extras]) => {
         const debug = window.__ra2debug;
         const cast = window.__e2eCast;
         if (!cast) throw new Error('frameCast: no cast on the page (spawnCast first)');
@@ -508,6 +529,12 @@ export async function frameCast(page, keys = null, { padding = 0.85 } = {}) {
                 }
             }
         }
+        for (const extra of extras) {
+            const tile = debug.game.map.tiles.getByMapCoords(extra.rx, extra.ry);
+            if (!tile) throw new Error(`frameCast: no tile at ${extra.rx},${extra.ry}`);
+            tiles.push({ rx: extra.rx, ry: extra.ry, z: tile.z ?? 0 });
+            if (shroud.isShrouded(tile, 0)) shrouded.push(`tile:${extra.rx},${extra.ry}`);
+        }
         const scene = debug.worldScene;
         return {
             minRx: Math.min(...tiles.map((tile) => tile.rx)),
@@ -519,7 +546,7 @@ export async function frameCast(page, keys = null, { padding = 0.85 } = {}) {
             count: units.length,
             shrouded: [...new Set(shrouded)],
         };
-    }, keys);
+    }, [keys, extraTiles]);
 
     IsoCoords.init({ x: 0, y: 0 });
     // The iso projection turns a rectangle of tiles into a diamond, so the screen
@@ -565,6 +592,7 @@ export async function frameCast(page, keys = null, { padding = 0.85 } = {}) {
 
     return {
         cast: box.count,
+        box: { minRx: box.minRx, maxRx: box.maxRx, minRy: box.minRy, maxRy: box.maxRy },
         extent,
         zoom: { wanted: Number(want.toFixed(4)), got: zoom },
         pan: framed.pan,

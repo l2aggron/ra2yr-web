@@ -404,7 +404,9 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
         isBuilding: () => false, isAircraft: () => false, isTechno: () => true,
         getFoundation: () => ({ width: 1, height: 1 }),
         attackTrait: {
-            attackState: AttackState.Idle, currentTarget: undefined,
+            attackState: AttackState.Idle, currentTarget: undefined as any,
+            // AttackTask writes its target through the trait's own setter.
+            setCurrentTarget(_obj: any, target: any) { this.currentTarget = target; },
             isDisabled: () => false, isOnCooldown: () => false,
             selectWeaponVersus: () => undefined, expirePassiveScanCooldown: () => undefined,
         },
