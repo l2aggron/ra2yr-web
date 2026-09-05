@@ -4,24 +4,33 @@
 // Why this exists: the play report has an AI harvester that lost its place
 // at the refinery and never moved again. The unit tests pin the task logic;
 // this scenario is the running game's own answer -- six loaded miners queued
-// on one pad, packed on its exit cells, sampled once a second, with a freeze detector that names the
-// miner, its tile and its status the moment one of them stops changing while
-// ore is still on the field.
+// on one pad, packed on its exit cells, sampled about once a second of game
+// time, with a freeze detector that names the miner, its tile and its status
+// the moment one of them stops changing while the dock makes no progress.
+//
+// The crowd shape is the HYPOTHESIS the scene was built to trigger (while A
+// unloads, B holds the queueing cell and late arrivals bail CloseEnough on
+// the pad's exit cells, so A cannot leave) -- not an established mechanism:
+// the unfixed engine did NOT stall under it (all six unloaded in 88.9 s; see
+// kflow/wiki/hypothesis-harvester-pad-exit-box.md). The scenario is kept as
+// a regression guard over the queue's observable contract, AC-2/3/4/8/9.
 //
 // The scene: one NAREFN for the local player near the MCV, six HARV spawned
-// on the cells east of its foundation (MINER_LAYOUT), each with `harvesterTrait.ore`
-// set to Storage and a Dock order on the refinery (DockOrder.process pushes
-// ReturnOreTask with explicitOrder=true, so HarvesterTooFarDistance does not
-// park anyone). An Allied GI stands further east for act 2, out of its own
-// weapon range from every miner until it is told to fire.
+// on the cells east of its foundation (MINER_LAYOUT), each with
+// `harvesterTrait.ore` set to Storage and a Dock order on the refinery
+// (DockOrder.process pushes ReturnOreTask with explicitOrder=true, so
+// HarvesterTooFarDistance does not park anyone). Act 2 spawns three fresh
+// miners and a Grizzly beside the one that waits.
 //
-// Game time is read off `game.currentTick`; at speed 6 the sim runs 60 ticks
-// a second, so every budget below is in ticks and printed next to seconds.
+// Game time is read off `game.currentTick`; the tick rate is read back from
+// the running game (`gameSpeedState`, 60/s at speed 6), so every budget below
+// is in ticks of that rate and printed next to seconds.
 import {
     ObjectType, OrderType, HarvesterStatus,
     caption, markAction, revealCast, frameCast, spawnOnTile, castAttack, castSelect,
-    orderUnits, orFail,
+    orFail,
 } from '../lib/game.mjs';
+import { gameSpeedState } from '../lib/browser.mjs';
 import { BuildStatus } from '../../src/game/gameobject/BuildStatus.ts';
 import { TiberiumType } from '../../src/engine/type/TiberiumType.ts';
 
@@ -35,13 +44,14 @@ const MINER = 'HARV';
 /**
  * Act 2's shooter: a Grizzly (300 hp, heavy armour, 90mm range 5). A GI died
  * to the miners' return fire before it landed one shot; the Grizzly survives
- * long enough to hit once, and is then sent away, because 90mm at 65 a shot
+ * long enough to hit once, and is then removed from the map, because 90mm at 65 a shot
  * would kill a 1000 hp miner well inside the act.
  */
 const ATTACKER = 'MTNK';
-/** Cells from the victim the shooter spawns at, and how far it withdraws after the first hit. */
+/** Cells from the victim the shooter spawns at. */
 const SHOOTER_GAP = 4;
-const SHOOTER_RETREAT = 15;
+/** Samples the victim is watched after the shooter is removed: its hp must not fall further. */
+const CEASEFIRE_SAMPLES = 3;
 /**
  * The crowd. Six miners packed on the cells directly east of the foundation:
  * two columns, x = rx+width (the pad's exit column: the queueing cell and the
@@ -56,27 +66,53 @@ const MINER_LAYOUT = [
 ];
 const MINERS = MINER_LAYOUT.length;
 
-/** Ticks per second the sim runs at game speed 6 (README, "Speed"). */
-const TICKS_PER_SECOND = 60;
-const seconds = (ticks) => Number((ticks / TICKS_PER_SECOND).toFixed(1));
-
-/** The reporting period, and the budgets in game ticks. */
-const SAMPLE_MS = 1000;
-const ACT1_TICKS = 180 * TICKS_PER_SECOND;
-const FREEZE_TICKS = 30 * TICKS_PER_SECOND;
-const LEAVE_PAD_TICKS = 10 * TICKS_PER_SECOND;
-const RESERVE_TICKS = 5 * TICKS_PER_SECOND;
-const ATTACK_TICKS = 30 * TICKS_PER_SECOND;
+/**
+ * The budgets, in seconds of game time. They become ticks once the running
+ * game has said what it ticks at (`setTickRate`, from `gameSpeedState`): 60/s
+ * at speed 6, and an `E2E_GAME_SPEED` override scales every budget and every
+ * printed second with it.
+ */
+const ACT1_SECONDS = 180;
+const FREEZE_SECONDS = 30;
+const LEAVE_PAD_SECONDS = 10;
+const RESERVE_SECONDS = 5;
+const ATTACK_SECONDS = 30;
 /** Act 2: three fresh miners on the first cells of MINER_LAYOUT; the waiter must show within this. */
 const ACT2_MINERS = 3;
-const ACT2_WAITER_TICKS = 10 * TICKS_PER_SECOND;
-const ACT2_TICKS = 120 * TICKS_PER_SECOND;
+const ACT2_WAITER_SECONDS = 10;
+const ACT2_SECONDS = 120;
+/**
+ * AC-2 dwell: a non-holder waiter may cross the pad or an exit cell, not camp
+ * on it. Ten seconds, not five: a waiter that loses a strict move re-enters
+ * the refinery scan for 5 s (SPEC-HARV-4, HarvesterTrait's LookingForRefinery
+ * period) before it is re-tasked, and the sample grain adds up to one period
+ * on top (measured 181 ticks under load). A dwell past that is a real camp.
+ */
+const EXIT_DWELL_SECONDS = 10;
+
+let TICKS_PER_SECOND = 60;
+let ACT1_TICKS, FREEZE_TICKS, LEAVE_PAD_TICKS, RESERVE_TICKS, ATTACK_TICKS,
+    ACT2_WAITER_TICKS, ACT2_TICKS, EXIT_DWELL_TICKS;
+function setTickRate(ticksPerSecond) {
+    TICKS_PER_SECOND = ticksPerSecond;
+    ACT1_TICKS = ACT1_SECONDS * ticksPerSecond;
+    FREEZE_TICKS = FREEZE_SECONDS * ticksPerSecond;
+    LEAVE_PAD_TICKS = LEAVE_PAD_SECONDS * ticksPerSecond;
+    RESERVE_TICKS = RESERVE_SECONDS * ticksPerSecond;
+    ATTACK_TICKS = ATTACK_SECONDS * ticksPerSecond;
+    ACT2_WAITER_TICKS = ACT2_WAITER_SECONDS * ticksPerSecond;
+    ACT2_TICKS = ACT2_SECONDS * ticksPerSecond;
+    EXIT_DWELL_TICKS = EXIT_DWELL_SECONDS * ticksPerSecond;
+}
+setTickRate(TICKS_PER_SECOND);
+const seconds = (ticks) => Number((ticks / TICKS_PER_SECOND).toFixed(1));
+
+/** The reporting period in wall ms; at speed 6 that is about 61 ticks of game time per sample. */
+const SAMPLE_MS = 1000;
 /** A loaded MovingToRefinery miner counts as a waiter for AC-3 only within this
  *  Chebyshev distance of the pad: ReturnOreTask asks for the reservation once
  *  the harvester is near the refinery, so one still on the road is not queued. */
 const WAITER_RADIUS = 6;
-/** AC-2 dwell: a non-holder waiter may cross the pad or an exit cell, not camp on it. */
-const EXIT_DWELL_TICKS = 5 * TICKS_PER_SECOND;
 /** The refinery build-up has to finish before a Dock order on it is valid. */
 const BUILDUP_POLLS = 120;
 const CREDITS = 10000;
@@ -215,10 +251,15 @@ const sameCell = (a, b) => a.rx === b.rx && a.ry === b.ry;
 
 /**
  * The freeze detector. A miner that still carries ore and whose tile AND
- * status have not changed for FREEZE_TICKS, while any miner still holds ore,
- * is frozen: that is the bug, and it is what the unit tests cannot see.
- * Returns the first frozen miner, or null.
+ * status have not changed for FREEZE_TICKS is frozen ONLY IF the dock made no
+ * progress over that same window -- the holder (`reservedBy`) and the docked
+ * set never changed. A parked waiter legitimately sits still in
+ * MovingToRefinery for its whole wait, and the sixth of six waits 25-30 s in
+ * a healthy queue; what marks the bug is everyone standing while the dock
+ * goes nowhere. Returns the first frozen miner, or null; still miners whose
+ * dock did move are kept in `stillMiners` for diagnosis.
  */
+const stillMiners = [];
 function frozenMiner(rows) {
     const last = rows[rows.length - 1];
     if (!last.miners.some((miner) => miner.ore > 0)) return null;
@@ -226,18 +267,29 @@ function frozenMiner(rows) {
         if (miner.ore === 0 || !miner.alive) continue;
         // Walk back to the last sample where this miner looked different.
         let since = last.tick;
+        let sinceIndex = rows.length - 1;
         for (let index = rows.length - 2; index >= 0; index--) {
             const earlier = rows[index].miners.find((entry) => entry.id === miner.id);
             if (!earlier || !sameCell(earlier, miner) || earlier.status !== miner.status) break;
             since = rows[index].tick;
+            sinceIndex = index;
         }
         const still = last.tick - since;
-        if (still >= FREEZE_TICKS) {
-            return {
-                id: miner.id, tile: `${miner.rx},${miner.ry}`, status: statusName(miner.status),
-                ore: miner.ore, stillTicks: still, stillSeconds: seconds(still),
-            };
+        if (still < FREEZE_TICKS) continue;
+        const dockStates = new Set(rows.slice(sinceIndex)
+            .map((row) => JSON.stringify([row.reservedBy, row.docked])));
+        const report = {
+            id: miner.id, tile: `${miner.rx},${miner.ry}`, status: statusName(miner.status),
+            ore: miner.ore, stillTicks: still, stillSeconds: seconds(still),
+            sinceTick: since, dockStatesSeen: dockStates.size,
+        };
+        if (dockStates.size > 1) {
+            if (!stillMiners.some((entry) => entry.id === miner.id && entry.sinceTick === since)) {
+                stillMiners.push(report);
+            }
+            continue;
         }
+        return report;
     }
     return null;
 }
@@ -328,6 +380,22 @@ function exitDwells(rows, forbidden) {
     return dwells;
 }
 
+/**
+ * Take the shooter off the map. The local player's action queue cannot order
+ * an enemy unit and no move task can be built from this side of the bridge,
+ * so the one deterministic way to stop its fire is to unspawn it -- the way
+ * slave-miner-economy despawns what would keep acting.
+ */
+const removeShooter = (page) => page.evaluate(() => {
+    const cast = window.__e2eCast;
+    const shooter = cast.shooter;
+    if (!shooter || !shooter.isSpawned) return { removed: false };
+    shooter.unitOrderTrait.cancelAllTasks();
+    cast.game.unspawnObject(shooter);
+    shooter.dispose?.();
+    return { removed: true, id: shooter.id };
+});
+
 /** Sample the queue every SAMPLE_MS until `until(rows)` or the tick budget runs out. */
 async function watchQueue(page, { budgetTicks, until, each = null }) {
     const rows = [];
@@ -347,6 +415,10 @@ async function watchQueue(page, { budgetTicks, until, each = null }) {
 // ----------------------------------------------------------------------- run
 
 export async function run({ page, expect, table, section, log }) {
+    const speed = await gameSpeedState(page);
+    setTickRate(speed.ticksPerSecond);
+    log(`  game speed ${speed.speed} (lobby ${speed.lobbySpeed}): ${TICKS_PER_SECOND} ticks/s;`
+        + ` freeze ${FREEZE_TICKS} ticks, act 1 ${ACT1_TICKS} ticks`);
     section('staging one refinery and six full miners');
     const home = await mcvTile(page);
     await openCast(page);
@@ -465,13 +537,15 @@ export async function run({ page, expect, table, section, log }) {
     const early = rows[Math.min(2, rows.length - 1)];
     expect(early.miners.every((miner) => miner.status !== HarvesterStatus.Idle
         && miner.status !== HarvesterStatus.LookingForOreSite && miner.status !== HarvesterStatus.Harvesting),
-        'every miner is heading for the refinery two seconds after the order',
+        'every miner is heading for the refinery by the third sample after the order',
         minerRows(early));
 
     section('AC-8: no miner freezes; every miner unloads');
+    table('  still miners whose dock kept moving (diagnosis, not a failure)', stillMiners,
+        ['id', 'tile', 'status', 'ore', 'sinceTick', 'stillTicks', 'stillSeconds', 'dockStatesSeen']);
     expect(frozen === null,
-        `no miner stood still for ${seconds(FREEZE_TICKS)} s (${FREEZE_TICKS} ticks) with ore on the field (AC-8)`,
-        frozen ?? { samples: rows.length });
+        `no loaded miner stood still for ${seconds(FREEZE_TICKS)} s (${FREEZE_TICKS} ticks) while the dock made no progress (AC-8)`,
+        frozen ?? { samples: rows.length, stillButServed: stillMiners.length });
     expect(last.miners.every((miner) => miner.ore === 0),
         `all ${MINERS} miners reached ore 0 within ${seconds(ACT1_TICKS)} s (${ACT1_TICKS} ticks) (AC-8)`,
         { elapsed: `${last.t} s (${Math.round(last.t * TICKS_PER_SECOND)} ticks)`,
@@ -504,9 +578,9 @@ export async function run({ page, expect, table, section, log }) {
     // a loaded miner is heading for it: every maximal run of consecutive
     // samples with the dock free (available > 0, nobody reserved) and at least
     // one MovingToRefinery miner with ore within WAITER_RADIUS of the pad.
-    // The slack is one sample period,
-    // because a run's true start is anywhere inside the gap before its first
-    // sample.
+    // The slack is one sample period (~1 s of game time at speed 6, ~61 ticks
+    // as measured), because a run's true start is anywhere inside the gap
+    // before its first sample.
     const { freeRuns, reReservations } = freeDockRuns(rows, padTile);
     const samplePeriod = rows.length > 1
         ? Math.max(...rows.slice(1).map((row, index) => row.tick - rows[index].tick)) : 0;
@@ -645,6 +719,8 @@ export async function run({ page, expect, table, section, log }) {
     const startHp = victim.hp;
     let firstHitTick = null;
     let movedAfterHit = false;
+    let samplesAfterHit = 0;
+    const hpAfterHit = [];
     const victimNow = (row) => row.miners.find((miner) => miner.id === victim.id);
     const underFire = await watchQueue(page, {
         budgetTicks: 2 * ATTACK_TICKS,
@@ -654,27 +730,31 @@ export async function run({ page, expect, table, section, log }) {
             if (firstHitTick === null && now.hp < startHp) {
                 firstHitTick = row.tick;
                 // One hit is the whole point; a Grizzly left firing would kill
-                // the miner inside the act. Send it SHOOTER_RETREAT cells away
-                // on the away side -- possibly out of the frame, which is fine:
-                // no assertion reads the shooter after this point.
-                await orderUnits(page, [shooter.id], OrderType.Move,
-                    victim.rx + SHOOTER_RETREAT * away.x, victim.ry + SHOOTER_RETREAT * (away.y || 0));
-                log(`  first hit at tick ${row.tick} (hp ${now.hp}); the ${ATTACKER} withdraws`);
+                // the miner inside the act (90mm is 65 a shot). It is removed
+                // from the map on this sample, and the victim's hp is watched
+                // for CEASEFIRE_SAMPLES more samples to prove the fire stopped.
+                const removed = await removeShooter(page);
+                log(`  first hit at tick ${row.tick} (hp ${now.hp}); the ${ATTACKER} is removed: ${JSON.stringify(removed)}`);
             } else if (firstHitTick === null && row.attacker?.alive) {
                 // Keep the pressure on until the hit: a unit that lost its
                 // target order idles.
                 await castAttack(page, 'shooter', 'victim');
+            } else if (firstHitTick !== null) {
+                samplesAfterHit++;
+                hpAfterHit.push({ tick: row.tick, hp: now.hp });
             }
             if (firstHitTick !== null && (!sameCell(now, victim) || now.status !== victim.status)) {
                 movedAfterHit = true;
             }
         },
         // The 30 s budget counts from the first hit; a shooter that never
-        // lands one is given the same 30 s from the start.
+        // lands one is given the same 30 s from the start. After the hit the
+        // watch runs at least CEASEFIRE_SAMPLES samples for the ceasefire check.
         until: (row) => frozen !== null
             || (firstHitTick === null && row.t * TICKS_PER_SECOND >= ATTACK_TICKS)
-            || (firstHitTick !== null && (movedAfterHit || victimNow(row).ore === 0
-                || row.tick - firstHitTick >= ATTACK_TICKS)),
+            || (firstHitTick !== null && samplesAfterHit >= CEASEFIRE_SAMPLES
+                && (movedAfterHit || victimNow(row).ore === 0
+                    || row.tick - firstHitTick >= ATTACK_TICKS)),
     });
     table('  the miner under fire', underFire.map((row) => {
         const now = row.miners.find((miner) => miner.id === victim.id);
@@ -688,8 +768,13 @@ export async function run({ page, expect, table, section, log }) {
     const finalVictim = underFire[underFire.length - 1].miners.find((miner) => miner.id === victim.id);
     expect(hit, `the ${ATTACKER} actually hit the waiting miner (AC-9 precondition)`,
         { startHp, minHp: Math.min(...underFire.map((row) => row.miners.find((miner) => miner.id === victim.id).hp)) });
-    expect(finalVictim.alive, 'the miner survived the fire (the attacker was chosen too weak to kill it)',
+    expect(finalVictim.alive, 'the miner survived the fire (the shooter was removed after its first hit)',
         { hp: finalVictim.hp, startHp });
+    const ceasefire = hpAfterHit.slice(0, CEASEFIRE_SAMPLES);
+    expect(ceasefire.length >= 2 && ceasefire[0].hp <= ceasefire[ceasefire.length - 1].hp,
+        `the victim's hp stopped falling once the ${ATTACKER} was removed`
+        + ` (the sample after the hit vs ${CEASEFIRE_SAMPLES - 1} samples later)`,
+        { hpAfterHit: ceasefire });
     expect(moved,
         `the attacked waiter changed tile or status within ${seconds(ATTACK_TICKS)} s (${ATTACK_TICKS} ticks) of the first hit (AC-9)`,
         { firstHitTick, lastTick: underFire[underFire.length - 1].tick, from: { tile: `${victim.rx},${victim.ry}`, status: statusName(victim.status) },
@@ -697,23 +782,38 @@ export async function run({ page, expect, table, section, log }) {
     expect(frozen === null, 'and the freeze detector stayed quiet under fire (AC-9)', frozen ?? { samples: underFire.length });
 
     // The act ends with the cycle complete: all three act-2 miners paid in.
+    // "Paid in" is the FIRST sample a miner is seen at ore 0 -- the end state
+    // is no use, exactly as in act 1: a miner that unloaded early is back on
+    // the ore field with fresh bails by the time the last one empties.
     await caption(page, 'AC-9: the three act-2 miners finish their cycle');
+    const firstZero = new Map();
+    const noteZeros = (row) => {
+        for (const miner of row.miners) {
+            if (reloaded.includes(miner.id) && miner.ore === 0 && !firstZero.has(miner.id)) {
+                firstZero.set(miner.id, row.tick);
+            }
+        }
+    };
+    for (const row of [...waiting, ...underFire]) noteZeros(row);
     const act2Rows = await watchQueue(page, {
         budgetTicks: ACT2_TICKS,
-        each: (row, all) => { frozen = frozenMiner(all); },
-        until: (row) => frozen !== null
-            || row.miners.filter((miner) => reloaded.includes(miner.id)).every((miner) => miner.ore === 0),
+        each: (row, all) => { frozen = frozenMiner(all); noteZeros(row); },
+        until: () => frozen !== null || firstZero.size === reloaded.length,
     });
-    const act2Last = act2Rows[act2Rows.length - 1];
+    const act2Last = act2Rows[act2Rows.length - 1] ?? underFire[underFire.length - 1];
     const act2Final = act2Last.miners.filter((miner) => reloaded.includes(miner.id));
+    const zeros = reloaded.map((id) => ({
+        id, firstZeroTick: firstZero.get(id) ?? null,
+        seconds: firstZero.has(id) ? seconds(firstZero.get(id) - act2StartTick) : null,
+    }));
+    table('  act-2 miners: first sample at ore 0', zeros, ['id', 'firstZeroTick', 'seconds']);
     table('  act-2 miners at the end', act2Final.map((miner) => ({
         id: miner.id, tile: `${miner.rx},${miner.ry}`, status: statusName(miner.status), ore: miner.ore, hp: miner.hp,
     })), ['id', 'tile', 'status', 'ore', 'hp']);
     expect(frozen === null, 'no act-2 miner froze while the cycle completed (AC-9)', frozen ?? { samples: act2Rows.length });
-    expect(act2Final.every((miner) => miner.ore === 0),
-        `all ${ACT2_MINERS} act-2 miners reached ore 0 within ${seconds(ACT2_TICKS)} s (${ACT2_TICKS} ticks) (AC-9)`,
-        { elapsed: `${seconds(act2Last.tick - act2StartTick)} s (${act2Last.tick - act2StartTick} ticks)`,
-          miners: act2Final.map((miner) => ({ id: miner.id, ore: miner.ore, status: statusName(miner.status) })) });
+    expect(firstZero.size === reloaded.length,
+        `all ${ACT2_MINERS} act-2 miners were seen at ore 0 within ${seconds(ACT2_TICKS)} s (${ACT2_TICKS} ticks) (AC-9)`,
+        { elapsed: `${seconds(act2Last.tick - act2StartTick)} s (${act2Last.tick - act2StartTick} ticks)`, zeros });
 
     await caption(page, 'Done: six loads paid in, the queue never froze\nthe tables above hold the numbers');
     await page.waitForTimeout(2000);
