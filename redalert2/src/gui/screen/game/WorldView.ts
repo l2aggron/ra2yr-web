@@ -18,6 +18,7 @@ import { SuperWeaponFxHandler } from '@/engine/renderable/fx/handler/SuperWeapon
 import { CrateFxHandler } from '@/engine/renderable/fx/handler/CrateFxHandler';
 import { BeaconFxHandler } from '@/engine/renderable/fx/handler/BeaconFxHandler';
 import { ParasiteSparkFxHandler } from '@/engine/renderable/fx/handler/ParasiteSparkFxHandler';
+import { MindControlOverloadSparkFxHandler } from '@/engine/renderable/fx/handler/MindControlOverloadSparkFxHandler';
 import { VxlBuilderFactory } from '@/engine/renderable/builder/VxlBuilderFactory';
 export class WorldView {
     private disposables = new CompositeDisposable();
@@ -194,6 +195,9 @@ export class WorldView {
         const parasiteSparkFxHandler = new ParasiteSparkFxHandler(this.game, renderableManager as any);
         parasiteSparkFxHandler.init();
         this.disposables.add(parasiteSparkFxHandler);
+        const mindControlOverloadSparkFxHandler = new MindControlOverloadSparkFxHandler(this.game, renderableManager as any);
+        mindControlOverloadSparkFxHandler.init();
+        this.disposables.add(mindControlOverloadSparkFxHandler);
         const handleLightingChange = (lightingData: any) => {
             worldScene.applyLighting(lighting);
             renderableManager.updateLighting();

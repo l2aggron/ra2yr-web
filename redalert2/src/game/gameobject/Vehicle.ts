@@ -199,6 +199,21 @@ export class Vehicle extends Techno {
         };
     }
     /**
+     * Starts a rock at an exact tilt speed, bypassing TechnoClass::Rock: retail
+     * CaptureManagerClass::HandleOverload (0x471A50) writes
+     * RockingSidewaysPerFrame (+0x330) directly with +-0.015 (tier 1) or +-0.03,
+     * so there is no distance falloff, no Weight division and no 0.01 floor.
+     * UpdateBodyTilt then integrates it like any other rock.
+     */
+    applyRockingSpeed(facing: number, speed: number): void {
+        this.rocking = {
+            facing: facing,
+            angle: 0,
+            speed: speed,
+            seq: ++this.rockingSeq
+        };
+    }
+    /**
      * One logical frame of retail's TechnoClass::UpdateBodyTilt (0x70B570): the
      * tilt integrates the speed, the speed is pulled towards level hard (0.005)
      * once the body is on its way back and resisted gently (0.002) while it is

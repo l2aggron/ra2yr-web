@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Resume a Claude Code session by itself once the 5-hour usage window rolls over.
 
@@ -60,6 +60,29 @@
 .PARAMETER DryRun
     Do everything except actually launching `claude --resume`.
 
+.PARAMETER PromptFile
+    A UTF-8 file whose whole content is the prompt - for a prompt too long or too
+    punctuated to survive a command line. Wins over -Prompt when both are given.
+
+.PARAMETER PermissionFlag
+    Passed to `claude --resume` verbatim. Defaults to --dangerously-skip-permissions
+    because the orchestrator it resumes runs in bypass mode and a headless resume
+    in any other class cannot run a single python/git call: on 2026-09-05 the
+    resume fired to the second, the resumed turn found every tool gated, wrote a
+    note and exited 0, and the run stood still for two and a half hours. Pass ''
+    to resume in the default class.
+
+.PARAMETER TickEvery
+    Minutes between repeated headless resumes after the first successful one
+    (0 = resume once and go back to watching). A ScheduleWakeup armed inside the
+    interactive session does not fire while the session is rate-limited and was
+    observed to stay queued until the user's next message, so the loop that has
+    to keep a dispatch run ticking through a quiet window is this one.
+
+.PARAMETER UntilJournal
+    A file whose content containing "run-closed" stops the watchdog (the dispatch
+    run journal). Without it the watchdog stands down after -MaxWatchHours.
+
 .PARAMETER TestResume
     Skip the watch and the sleep and run the resume immediately, then exit.
     The only way to find out whether the resume half works without waiting for a
@@ -83,6 +106,7 @@
 param(
     [string] $SessionId,
     [string] $Prompt,
+    [string] $PromptFile,
     [string] $RepoPath,
     [int]    $PollSec       = 20,
     [int]    $BufferSec     = 90,
@@ -90,7 +114,10 @@ param(
     [string] $LogPath,
     [switch] $DryRun,
     [switch] $TestResume,
-    [string] $SimulateMarker
+    [string] $SimulateMarker,
+    [string] $PermissionFlag = '--dangerously-skip-permissions',
+    [int]    $TickEvery     = 0,
+    [string] $UntilJournal
 )
 
 $ErrorActionPreference = 'Stop'
@@ -207,6 +234,7 @@ if ($SimulateMarker) {
 }
 
 # ---------------------------------------------------------------- resolve inputs
+if ($PromptFile) { $Prompt = (Get-Content -Path $PromptFile -Raw -Encoding UTF8).Trim() }
 if (-not $Prompt) { throw '-Prompt is required (the continuation prompt for the resumed session).' }
 
 if (-not $RepoPath) { $RepoPath = Split-Path -Parent $PSScriptRoot }
@@ -245,85 +273,49 @@ if ($TestResume) {
     $hit = [pscustomobject]@{ ResetAt = (Get-Date); Kind = 'test'; Source = '-TestResume' }
 }
 
-# ---------------------------------------------------------------- phase 1: watch
-# Only bytes appended from now on count: a marker from an earlier window must not
-# fire the watchdog the instant it starts.
-$offset   = (Get-Item $transcript).Length
-$deadline = (Get-Date).AddHours($MaxWatchHours)
-
-while (-not $hit -and (Get-Date) -lt $deadline) {
-    Start-Sleep -Seconds $PollSec
-
-    $len = (Get-Item $transcript).Length
-    if ($len -lt $offset) {
-        Write-Log 'transcript shrank - re-baselining offset'
-        $offset = $len
-        continue
+function Find-LimitInText {
+    # The plain-text twin of Find-LimitMarker for what a headless `claude -p`
+    # prints: no transcript JSON there, only the CLI's own sentence.
+    param([string] $Text)
+    if (-not $Text) { return $null }
+    if ($Text -notmatch '(?i)(session limit|usage limit|rate[ _-]?limit|HTTP 429|\b429\b)') { return $null }
+    $m = [regex]::Match($Text, 'resets\s+(?<clock>\d{1,2}(?::\d{2})?\s*(?:am|pm))', 'IgnoreCase')
+    if ($m.Success) {
+        $clock = ($m.Groups['clock'].Value -replace '\s+', '')
+        if ($clock -notmatch ':') { $clock = $clock -replace '(\d+)(am|pm)', '$1:00$2' }
+        $resetAt = Resolve-ClockTime -Clock $clock -Now (Get-Date)
+        if ($resetAt) {
+            return [pscustomobject]@{ ResetAt = $resetAt; Kind = 'clock-text'; Source = ("tick output '" + $clock + "'") }
+        }
     }
-    if ($len -eq $offset) { continue }
-
-    # Read-share the file: the CLI is appending to it while we read.
-    $stream = [System.IO.File]::Open($transcript, 'Open', 'Read', 'ReadWrite')
-    try {
-        $null = $stream.Seek($offset, 'Begin')
-        $reader = New-Object System.IO.StreamReader($stream)
-        $chunk = $reader.ReadToEnd()
-    } finally {
-        $stream.Dispose()
-    }
-    $offset = $len
-
-    $hit = Find-LimitMarker -Chunk $chunk
-    if ($hit) {
-        Write-Log ("LIMIT HIT - type={0}, resets {1:yyyy-MM-dd HH:mm:ss} (via {2})" -f `
-            $hit.Kind, $hit.ResetAt, $hit.Source)
-        break
-    }
+    return [pscustomobject]@{ ResetAt = (Get-Date).AddHours(1); Kind = 'undated'; Source = 'limit phrase in tick output, no reset time - flat 60 min' }
 }
 
-if (-not $hit) {
-    Write-Log ("no limit within {0}h - standing down, nothing to resume" -f $MaxWatchHours)
-    exit 0
-}
-
-# ---------------------------------------------------------------- phase 2: sleep
-$wakeAt  = if ($TestResume) { Get-Date } else { $hit.ResetAt.AddSeconds($BufferSec) }
-$waitSec = [int][math]::Max(0, ($wakeAt - (Get-Date)).TotalSeconds)
-Write-Log ("sleeping {0:n1} min, waking at {1:yyyy-MM-dd HH:mm:ss}" -f ($waitSec / 60.0), $wakeAt)
-Start-Sleep -Seconds $waitSec
-
-# ---------------------------------------------------------------- phase 3: resume
-$claude = Get-Command claude -ErrorAction SilentlyContinue
-if (-not $claude) {
-    Write-Log 'FATAL: claude is not on PATH - cannot resume'
-    exit 1
-}
-
-if ($DryRun) {
-    Write-Log ("DRY RUN - would run: claude --resume {0} -p <prompt>  (cwd {1})" -f $SessionId, $RepoPath)
-    exit 0
-}
-
-$attempt = 0
-while ($attempt -lt 6) {
-    $attempt++
-    Write-Log ("resume attempt {0}" -f $attempt)
+# ---------------------------------------------------------------- resume helper
+function Invoke-Resume {
+    param([string] $Sid, [string] $Text, [string] $Cwd)
     # Start-Process with all three streams redirected, rather than the call
     # operator. Two things went wrong before, both invisible: `2>&1` on a native
     # exe under $ErrorActionPreference='Stop' becomes a terminating error and
     # killed the script mid-line, and an inherited stdin left `claude` waiting on
     # a console that a detached process does not have - the same command from a
-    # shell with a real stdin returns in seconds. NUL as stdin settles it.
+    # shell with a real stdin returns in seconds. A real empty file as stdin
+    # settles it ('NUL' as a path fails the call outright).
     $outFile = [System.IO.Path]::GetTempFileName()
     $errFile = [System.IO.Path]::GetTempFileName()
-    # A real empty file, not 'NUL': Start-Process wants a path it can open, and
-    # the device name fails the call outright (exit 1, no output at all).
     $inFile  = [System.IO.Path]::GetTempFileName()
+    # Start-Process joins -ArgumentList with spaces and quotes nothing, so an
+    # unquoted prompt arrives as one word per argument and any `--word` in it
+    # is parsed as a CLI option (measured 2026-09-05: `error: unknown option
+    # '--json'` from a prompt that mentioned `claude agents --json`).
+    $quoted = '"' + ($Text -replace '"', '\"') + '"'
+    $argList = @('--resume', $Sid, '-p', $quoted)
+    if ($PermissionFlag) { $argList += $PermissionFlag }
     $code = 1
     try {
-        $proc = Start-Process -FilePath $claude.Source `
-            -ArgumentList @('--resume', $SessionId, '-p', $Prompt) `
-            -WorkingDirectory $RepoPath -NoNewWindow -Wait -PassThru `
+        $proc = Start-Process -FilePath $script:ClaudeExe `
+            -ArgumentList $argList `
+            -WorkingDirectory $Cwd -NoNewWindow -Wait -PassThru `
             -RedirectStandardInput $inFile `
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
         $code = $proc.ExitCode
@@ -333,20 +325,145 @@ while ($attempt -lt 6) {
     $stdout = (Get-Content -Path $outFile -Raw -ErrorAction SilentlyContinue)
     $stderr = (Get-Content -Path $errFile -Raw -ErrorAction SilentlyContinue)
     Remove-Item -Path $outFile, $errFile, $inFile -Force -ErrorAction SilentlyContinue
-
     $detail = ''
     if ($stdout) { $detail = $stdout.Trim() }
     if ($stderr) { $detail = ($detail + ' || stderr: ' + $stderr.Trim()).Trim(' |') }
     if (-not $detail) { $detail = '(the CLI said nothing at all)' }
-    if ($detail.Length -gt 400) { $detail = $detail.Substring(0, 400) + ' ...' }
-    Write-Log ("exit {0}: {1}" -f $code, $detail)
-    if ($code -eq 0) {
-        Write-Log 'resumed - watchdog done'
-        exit 0
-    }
-    Write-Log 'resume failed - retrying in 10 min'
-    Start-Sleep -Seconds 600
+    $shown = $detail
+    if ($shown.Length -gt 400) { $shown = $shown.Substring(0, 400) + ' ...' }
+    Write-Log ("exit {0}: {1}" -f $code, $shown)
+    return [pscustomobject]@{ Code = $code; Detail = $detail }
 }
 
-Write-Log 'FATAL: gave up after 6 resume attempts'
-exit 1
+function Test-RunClosed {
+    if (-not $UntilJournal) { return $false }
+    if (-not (Test-Path $UntilJournal)) { return $false }
+    return ((Get-Content -Path $UntilJournal -Raw -ErrorAction SilentlyContinue) -match 'run-closed')
+}
+
+$script:ClaudeExe = $null
+$claudeCmd = Get-Command claude -ErrorAction SilentlyContinue
+if ($claudeCmd) { $script:ClaudeExe = $claudeCmd.Source }
+
+# ---------------------------------------------------------------- the loop
+# watch -> sleep -> resume -> (tick every -TickEvery min while watching) -> repeat.
+# A run that outlives one window hits the next one too; the watchdog does not
+# stand down after the first resume, only on run-closed or -MaxWatchHours.
+$offset   = (Get-Item $transcript).Length
+$deadline = (Get-Date).AddHours($MaxWatchHours)
+$nextTick = $null
+if ($TickEvery -gt 0) {
+    # The ticks are the run's heartbeat, not a post-limit courtesy: they start now.
+    $nextTick = (Get-Date).AddMinutes($TickEvery)
+    Write-Log ("ticking every {0} min from the start" -f $TickEvery)
+}
+
+while ((Get-Date) -lt $deadline) {
+    # ------------------------------------------------------------ phase 1: watch
+    # Only bytes appended from now on count: a marker from an earlier window must
+    # not fire the watchdog the instant it starts.
+    while (-not $hit -and (Get-Date) -lt $deadline) {
+        if (Test-RunClosed) { Write-Log 'run-closed in the journal - standing down'; exit 0 }
+        if ($nextTick -and (Get-Date) -ge $nextTick) {
+            if (-not $script:ClaudeExe) { Write-Log 'FATAL: claude is not on PATH - cannot tick'; exit 1 }
+            Write-Log 'tick'
+            $r = Invoke-Resume -Sid $SessionId -Text $Prompt -Cwd $RepoPath
+            $nextTick = (Get-Date).AddMinutes($TickEvery)
+            $tickHit = Find-LimitInText -Text $r.Detail
+            if ($tickHit) {
+                $hit = $tickHit
+                Write-Log ("LIMIT HIT in a tick - type={0}, resets {1:yyyy-MM-dd HH:mm:ss} (via {2})" -f `
+                    $hit.Kind, $hit.ResetAt, $hit.Source)
+                break
+            }
+            continue
+        }
+        Start-Sleep -Seconds $PollSec
+
+        $len = (Get-Item $transcript).Length
+        if ($len -lt $offset) {
+            Write-Log 'transcript shrank - re-baselining offset'
+            $offset = $len
+            continue
+        }
+        if ($len -eq $offset) { continue }
+
+        # Read-share the file: the CLI is appending to it while we read.
+        $stream = [System.IO.File]::Open($transcript, 'Open', 'Read', 'ReadWrite')
+        try {
+            $null = $stream.Seek($offset, 'Begin')
+            $reader = New-Object System.IO.StreamReader($stream)
+            $chunk = $reader.ReadToEnd()
+        } finally {
+            $stream.Dispose()
+        }
+        $offset = $len
+
+        $hit = Find-LimitMarker -Chunk $chunk
+        if ($hit) {
+            Write-Log ("LIMIT HIT - type={0}, resets {1:yyyy-MM-dd HH:mm:ss} (via {2})" -f `
+                $hit.Kind, $hit.ResetAt, $hit.Source)
+            break
+        }
+    }
+
+    if (-not $hit) {
+        Write-Log ("no limit within {0}h - standing down" -f $MaxWatchHours)
+        exit 0
+    }
+
+    # ------------------------------------------------------------ phase 2: sleep
+    $wakeAt  = if ($TestResume) { Get-Date } else { $hit.ResetAt.AddSeconds($BufferSec) }
+    $waitSec = [int][math]::Max(0, ($wakeAt - (Get-Date)).TotalSeconds)
+    Write-Log ("sleeping {0:n1} min, waking at {1:yyyy-MM-dd HH:mm:ss}" -f ($waitSec / 60.0), $wakeAt)
+    Start-Sleep -Seconds $waitSec
+    $hit = $null
+
+    # ------------------------------------------------------------ phase 3: resume
+    if (-not $script:ClaudeExe) {
+        Write-Log 'FATAL: claude is not on PATH - cannot resume'
+        exit 1
+    }
+    if ($DryRun) {
+        Write-Log ("DRY RUN - would run: claude --resume {0} -p <prompt> {1}  (cwd {2})" -f $SessionId, $PermissionFlag, $RepoPath)
+        exit 0
+    }
+
+    $attempt = 0
+    $resumed = $false
+    while ($attempt -lt 6) {
+        $attempt++
+        Write-Log ("resume attempt {0}" -f $attempt)
+        $r = Invoke-Resume -Sid $SessionId -Text $Prompt -Cwd $RepoPath
+        if ($r.Code -eq 0) {
+            $again = Find-LimitInText -Text $r.Detail
+            if ($again) {
+                # Woke early, or the window moved: sleep again instead of counting
+                # a limited turn as a resume.
+                $hit = $again
+                Write-Log ("still limited - resets {0:yyyy-MM-dd HH:mm:ss}" -f $hit.ResetAt)
+                break
+            }
+            $resumed = $true
+            break
+        }
+        Write-Log 'resume failed - retrying in 10 min'
+        Start-Sleep -Seconds 600
+    }
+    if ($hit) { continue }
+    if (-not $resumed) {
+        Write-Log 'FATAL: gave up after 6 resume attempts'
+        exit 1
+    }
+    if ($TestResume) {
+        Write-Log 'resumed - test done'
+        exit 0
+    }
+    Write-Log 'resumed'
+    if ($TickEvery -gt 0) { $nextTick = (Get-Date).AddMinutes($TickEvery) }
+    # Back to watching: the run continues, the next window will come.
+    $offset = (Get-Item $transcript).Length
+}
+
+Write-Log ("{0}h reached - standing down" -f $MaxWatchHours)
+exit 0

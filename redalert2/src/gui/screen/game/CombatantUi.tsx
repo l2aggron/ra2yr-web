@@ -469,7 +469,11 @@ export class CombatantUi {
     }
     private activateSpecialMode(superWeaponRules: any): void {
         this.specialMode?.dispose();
-        const specialMode = SpecialActionMode.factory(this.game.rules.superWeaponRules, superWeaponRules, this.superWeaponFxHandler, this.pointer, this.eva);
+        const specialMode = SpecialActionMode.factory(this.game.rules.superWeaponRules, superWeaponRules, this.superWeaponFxHandler, this.pointer, this.eva, {
+            worldScene: this.worldScene,
+            playerColor: this.player.color.asHex(),
+            targetLines: this.worldInteractionFactory.generalOptions.targetLines,
+        });
         this.specialMode = specialMode;
         specialMode.onExecute.subscribe(({ tile, tile2 }) => {
             this.pushAction(ActionType.ActivateSuperWeapon, (action: any) => {

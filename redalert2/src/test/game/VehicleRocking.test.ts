@@ -104,6 +104,35 @@ describe('Vehicle.applyRocking — retail TechnoClass::Rock 0x70B280', () => {
     });
 });
 
+describe('Vehicle.applyRockingSpeed — retail HandleOverload 0x471A50 writes RockingSidewaysPerFrame directly', () => {
+    const applyRockingSpeed = (self: any, facing: number, speed: number) =>
+        (Vehicle.prototype as any).applyRockingSpeed.call(self, facing, speed);
+
+    test('applyRockingSpeed integrates a 0.03 rock', () => {
+        const mastermind = vehicle(3.5);
+        applyRockingSpeed(mastermind, 90, 0.03);
+        expect(mastermind.rocking.speed).toBe(0.03);
+        expect(mastermind.rocking.facing).toBe(90);
+        expect(mastermind.rocking.seq).toBe(1);
+        const angles = rockToLevel(mastermind);
+        expect(angles.length).toBeGreaterThan(0);
+        expect(Math.max(...angles)).toBeGreaterThan(0.03);
+        expect(Math.max(...angles)).toBeLessThanOrEqual(ROCK_MAX_ANGLE);
+        expect(mastermind.rocking).toBeUndefined();
+    });
+
+    test('applyRockingSpeed ignores Weight and the 0.01 floor', () => {
+        // Weight=8 refuses a drone tick in applyRocking; the overload write does not care.
+        const heavy = vehicle(8);
+        applyRockingSpeed(heavy, -90, 0.015);
+        expect(heavy.rocking.speed).toBe(0.015);
+        expect(heavy.rocking.facing).toBe(-90);
+        const light = vehicle(0.5);
+        applyRockingSpeed(light, 90, 0.015);
+        expect(light.rocking.speed).toBe(0.015);
+    });
+});
+
 describe('Vehicle rocking decay — retail TechnoClass::UpdateBodyTilt 0x70B570', () => {
     test('a Rhino rocked by a drone tick swings out and back in 21 frames, peaking at 8.6 degrees', () => {
         const rhino = vehicle(3.5);

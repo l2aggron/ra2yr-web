@@ -4,6 +4,7 @@ import { NotifyTick } from './interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
 import { MindControlOverloadEvent } from '@/game/event/MindControlOverloadEvent';
+import { MindControlOverloadDamageEvent } from '@/game/event/MindControlOverloadDamageEvent';
 export class MindControllerTrait {
     private gameObject: GameObject;
     private maxCapacity: number;
@@ -80,6 +81,17 @@ export class MindControllerTrait {
         if (!this.overloadSoundPlayed) {
             this.overloadSoundPlayed = true;
             game.events.dispatch(new MindControlOverloadEvent(gameObject));
+        }
+        // Retail spawns the five DefaultSparkSystem bursts on every damaging
+        // tick, the lethal one included - the fx layer does that off this event.
+        game.events.dispatch(new MindControlOverloadDamageEvent(gameObject, tier, damage));
+        // Retail: if (damageState > 0 && Owner->IsAlive) write
+        // RockingSidewaysPerFrame = +-(tier == 1 ? 0.015 : 0.03), sign by
+        // Random(0,100) < 50 - a direct write, not TechnoClass::Rock. The
+        // visual rides the same countdown as the damage; there is no timer of
+        // its own.
+        if (!gameObject.isDestroyed && tier > 0 && gameObject.isVehicle()) {
+            gameObject.applyRockingSpeed(game.generateRandom() < 0.5 ? -90 : 90, tier === 1 ? 0.015 : 0.03);
         }
     }
     getHash(): number {

@@ -24,14 +24,23 @@ const noTraits = { filter: () => [] };
 function makeController(overload = RETAIL, capacity = 3, infinite = true) {
     const destroyed: any[] = [];
     const events: any[] = [];
+    const rocks: Array<[number, number]> = [];
+    // Deterministic stand-in for the lockstep PRNG (Game.generateRandom); the
+    // rock-sign tests flip it.
+    const random = { value: 0.9 };
     const game: any = {
         rules: { combatDamage: { mindControlOverload: overload } },
+        generateRandom: () => random.value,
         traits: noTraits,
         events: { dispatch: (event: any) => { events.push(event); } },
         changeObjectOwner: () => undefined,
         destroyObject: (obj: any) => { destroyed.push(obj); obj.isDestroyed = true; },
     };
-    const mastermind: any = { name: 'MIND', isDestroyed: false, traits: noTraits };
+    const mastermind: any = {
+        name: 'MIND', isDestroyed: false, traits: noTraits,
+        isVehicle: () => true,
+        applyRockingSpeed: (facing: number, speed: number) => { rocks.push([facing, speed]); },
+    };
     mastermind.healthTrait = new HealthTrait(500, mastermind, 0.67, 0.33);
     const trait = new MindControllerTrait(mastermind, capacity, infinite);
     mastermind.mindControllerTrait = trait;
@@ -42,7 +51,8 @@ function makeController(overload = RETAIL, capacity = 3, infinite = true) {
     };
     const tick = (n: number) => { for (let i = 0; i < n; i++) trait[NotifyTick.onTick](mastermind, game); };
     const overloadCues = () => events.filter((event) => event.type === EventType.MindControlOverload);
-    return { trait, mastermind, game, control, tick, destroyed, overloadCues, hp: () => mastermind.healthTrait.getHitPoints() };
+    const damageEvents = () => events.filter((event) => event.type === EventType.MindControlOverloadDamage);
+    return { trait, mastermind, game, control, tick, destroyed, overloadCues, damageEvents, rocks, random, hp: () => mastermind.healthTrait.getHitPoints() };
 }
 
 describe('CombatDamageRules overload lists (AC-1)', () => {
@@ -234,5 +244,92 @@ describe('SoundHandler overload sound (round4 AC-3, AC-4)', () => {
         const { handler, played } = handlerWithLog();
         (handler as any).handleMindControlOverloadSound({ type: EventType.MindControlOverload, target: target(false) });
         expect(played).toEqual(['MasterMindOverloadVoice']);
+    });
+});
+
+// Task yr-mastermind-overload-anim: retail HandleOverload @0x471A50 spawns the
+// spark burst on every damaging tick (the fx layer does that off a
+// MindControlOverloadDamage event) and writes RockingSidewaysPerFrame directly:
+// +-0.015 in tier 1, +-0.03 above, sign by Random(0,100) < 50, only while alive.
+describe('overload visual (round5)', () => {
+    test('round5 AC-1: one damage event per damaging tick', () => {
+        const c = makeController();
+        c.control(4);
+        c.tick(31 + 61 + 61);
+        expect(c.hp()).toBe(350);
+        expect(c.damageEvents()).toHaveLength(3);
+        for (const event of c.damageEvents()) {
+            expect(event.target).toBe(c.mastermind);
+            expect(event.tier).toBe(1);
+            expect(event.damage).toBe(50);
+        }
+        // AC-10: the cue is still once per episode.
+        expect(c.overloadCues()).toHaveLength(1);
+        const seven = makeController();
+        seven.control(7);
+        seven.tick(31);
+        expect(seven.damageEvents()).toHaveLength(1);
+        expect(seven.damageEvents()[0].tier).toBe(2);
+        expect(seven.damageEvents()[0].damage).toBe(100);
+    });
+    test('round5 AC-2: harmless tier is silent', () => {
+        const c = makeController();
+        c.control(3);
+        c.tick(300);
+        expect(c.damageEvents()).toHaveLength(0);
+        expect(c.rocks).toHaveLength(0);
+        expect(c.overloadCues()).toHaveLength(0);
+    });
+    test('round5 AC-3: release ends the visual', () => {
+        const c = makeController();
+        c.control(4);
+        c.tick(31);
+        expect(c.damageEvents()).toHaveLength(1);
+        expect(c.rocks).toHaveLength(1);
+        c.trait.cleanTarget(c.trait.getTargets()[0]);
+        c.tick(61);
+        expect(c.hp()).toBe(450);
+        expect(c.damageEvents()).toHaveLength(1);
+        expect(c.rocks).toHaveLength(1);
+        // the harmless expiry cleared the episode: re-overloading plays the cue again
+        c.control(1);
+        c.tick(31);
+        expect(c.damageEvents()).toHaveLength(2);
+        expect(c.rocks).toHaveLength(2);
+        expect(c.overloadCues()).toHaveLength(2);
+    });
+    test('round5 AC-4: lethal tick sparks, does not rock', () => {
+        const c = makeController();
+        c.control(11);
+        c.tick(31);
+        expect(c.destroyed).toEqual([c.mastermind]);
+        expect(c.damageEvents()).toHaveLength(1);
+        expect(c.damageEvents()[0].tier).toBe(3);
+        expect(c.damageEvents()[0].damage).toBe(500);
+        expect(c.rocks).toHaveLength(0);
+        c.tick(200);
+        expect(c.damageEvents()).toHaveLength(1);
+        expect(c.rocks).toHaveLength(0);
+    });
+    test('round5 AC-5: rock speed by tier, sign by the lockstep random', () => {
+        const four = makeController();
+        four.random.value = 0.9;
+        four.control(4);
+        four.tick(31);
+        expect(four.rocks).toEqual([[90, 0.015]]);
+        four.random.value = 0.1;
+        four.tick(61);
+        expect(four.rocks).toEqual([[90, 0.015], [-90, 0.015]]);
+        const seven = makeController();
+        seven.random.value = 0.1;
+        seven.control(7);
+        seven.tick(31);
+        expect(seven.rocks).toEqual([[-90, 0.03]]);
+        const ten = makeController();
+        ten.mastermind.healthTrait = new HealthTrait(5000, ten.mastermind, 0.67, 0.33);
+        ten.random.value = 0.5;
+        ten.control(11);
+        ten.tick(31);
+        expect(ten.rocks).toEqual([[90, 0.03]]);
     });
 });

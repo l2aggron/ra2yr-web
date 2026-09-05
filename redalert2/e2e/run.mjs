@@ -83,7 +83,10 @@ async function runScenario(entry) {
                 const menu = await toMenu(page, { shell: module.shell ?? true });
                 log(`  menu: ${menu.slice(0, 100)}`);
                 if (boot === 'skirmish') {
-                    const speed = await toSkirmish(page, { frame: module.frame ?? true });
+                    // E2E_MAP wins over the scenario's own `map` export; neither
+                    // set, the lobby opens on whatever it remembers.
+                    const map = config.map ?? module.map ?? null;
+                    const speed = await toSkirmish(page, { frame: module.frame ?? true, map });
                     log(`  skirmish running at speed ${config.gameSpeed}`
                         + ` (lobby ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);
                 }

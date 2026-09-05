@@ -12,6 +12,8 @@ import { BoxIntersectObject3D } from "@/engine/renderable/entity/BoxIntersectObj
 import { MathUtils as EngineMathUtils } from "@/engine/gfx/MathUtils";
 import { MapSurface, MAGIC_OFFSET } from "@/engine/renderable/entity/map/MapSurface";
 import { wallTypes } from "@/game/map/wallTypes";
+import { ReachLimitedShadowMaterial } from "@/engine/gfx/material/ReachLimitedShadowMaterial";
+import { computeShadowReach } from "@/engine/renderable/ShadowCamera";
 import * as THREE from "three";
 interface GameObject {
     id: string;
@@ -331,7 +333,7 @@ export class Overlay {
         geometry.applyMatrix4(new THREE.Matrix4()
             .makeTranslation(width / 2, MAGIC_OFFSET, height / 2)
             .multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2)));
-        const material = new THREE.ShadowMaterial();
+        const material = new ReachLimitedShadowMaterial({ reach: computeShadowReach() });
         material.transparent = true;
         material.opacity = 0.5;
         const mesh = new THREE.Mesh(geometry, material);

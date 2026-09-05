@@ -199,3 +199,100 @@ describe('bridge deck shadow receiver (yr-bridge-shadows)', () => {
         expect(disposed).toBe(2);
     });
 });
+
+// Task yr-bridge-shadows, round 2: the ground ghost.
+//
+// The deck receiver stopped the bridge shadow from being MISSING, but the
+// ground quad is still a receiver underneath it, and the same caster projects
+// onto it too -- ~1.7 tiles down-right along the light. Retail draws a ground
+// unit's shadow flat at its own coordinate and nothing else, so that second
+// copy is a ghost. ReachLimitedShadowMaterial cuts it by refusing occluders
+// that are further than SHADOW_REACH_TILE_HEIGHTS above the receiving fragment.
+
+const { shadowReachDepth, ReachLimitedShadowMaterial } = await import('@/engine/gfx/material/ReachLimitedShadowMaterial');
+const { LIGHT_OFFSET, SHADOW_CAMERA_NEAR, SHADOW_CAMERA_FAR, computeShadowReach } = await import('@/engine/renderable/WorldScene');
+
+describe('ground ghost suppression (yr-bridge-shadows)', () => {
+    test('the reach is the NDC depth of three tile-heights along the light', () => {
+        const reach = shadowReachDepth(3, LIGHT_OFFSET, SHADOW_CAMERA_NEAR, SHADOW_CAMERA_FAR);
+        expect(reach).toBeCloseTo(0.00363, 4);
+        expect(computeShadowReach()).toBeCloseTo(reach, 10);
+    });
+
+    test('the reach grows with the height it stands for', () => {
+        const at = (h: number) => shadowReachDepth(h, LIGHT_OFFSET, SHADOW_CAMERA_NEAR, SHADOW_CAMERA_FAR);
+        expect(at(4)).toBeGreaterThan(at(3));
+        expect(at(3)).toBeGreaterThan(at(2.5));
+    });
+
+    test('the bridge deck is out of reach and a tank body is inside it', () => {
+        // The deck sits 4 tile-heights up; that gap in shadow-map depth is
+        // 0.0048 NDC (WorldScene's ortho span is 59733 world units). The reach
+        // has to fall short of it -- that inequality IS the fix -- while still
+        // covering a caster standing on the receiving surface.
+        const DECK_DEPTH_GAP = 0.0048;
+        const at = (h: number) => shadowReachDepth(h, LIGHT_OFFSET, SHADOW_CAMERA_NEAR, SHADOW_CAMERA_FAR);
+        expect(at(4)).toBeGreaterThanOrEqual(DECK_DEPTH_GAP * 0.99);
+        expect(computeShadowReach()).toBeLessThan(DECK_DEPTH_GAP);
+        expect(computeShadowReach()).toBeGreaterThan(at(2.5));
+    });
+
+    test('the material is a ShadowMaterial carrying the reach as a uniform', () => {
+        const material = new ReachLimitedShadowMaterial({ opacity: 0.5, reach: 0.001 });
+        expect(material).toBeInstanceOf(THREE.ShadowMaterial);
+        expect(material.opacity).toBe(0.5);
+        expect(material.uniforms.shadowReach.value).toBe(0.001);
+        // WebGLPrograms.js:60 picks the ShaderLib entry via shaderIDs[material.type];
+        // only "ShadowMaterial" maps to 'shadow'. A renamed type takes the custom
+        // branch with no shaders and onBeforeCompile never runs.
+        expect(material.type).toBe('ShadowMaterial');
+    });
+
+    test('clone() keeps the reach (Material.clone calls new this.constructor())', () => {
+        const clone = new ReachLimitedShadowMaterial({ opacity: 0.5, reach: 0.001 }).clone();
+        expect(clone).toBeInstanceOf(ReachLimitedShadowMaterial);
+        expect(clone.uniforms.shadowReach.value).toBe(0.001);
+        expect(clone.opacity).toBe(0.5);
+    });
+
+    test('it forces its own program: the cache key differs from the stock one', () => {
+        const key = new ReachLimitedShadowMaterial({ reach: 0.001 }).customProgramCacheKey();
+        expect(typeof key).toBe('string');
+        expect(key.length).toBeGreaterThan(0);
+        expect(key).not.toBe(new THREE.ShadowMaterial().customProgramCacheKey());
+    });
+
+    test('onBeforeCompile replaces the stock mask with a two-compare mask', () => {
+        const material = new ReachLimitedShadowMaterial({ reach: 0.002 });
+        const shader: any = {
+            vertexShader: THREE.ShaderLib.shadow.vertexShader,
+            fragmentShader: THREE.ShaderLib.shadow.fragmentShader,
+            uniforms: {},
+        };
+        material.onBeforeCompile(shader, null as any);
+        expect(shader.fragmentShader).not.toContain('opacity * ( 1.0 - getShadowMask() )');
+        expect(shader.fragmentShader).toContain('uniform float shadowReach;');
+        expect(shader.fragmentShader).toContain('getReachLimitedShadowMask()');
+        // One compare against the fragment's own depth, one against that depth
+        // pulled `shadowReach` towards the light.
+        const compares = shader.fragmentShader.match(/getShadow\( directionalShadowMap/g) ?? [];
+        expect(compares.length).toBe(2);
+        expect(shader.uniforms.shadowReach).toBeDefined();
+        expect(shader.uniforms.shadowReach.value).toBe(0.002);
+    });
+
+    test('both receivers are reach-limited at the scene reach', () => {
+        const tiles = [{ rx: 1, ry: 1, z: 0, rampType: 0 }];
+        const surface = new MapSurface({ tiles: { forEach: (fn: any) => tiles.forEach(fn) } } as any, {} as any);
+        surface.create3DObject();
+        const ground = (surface.get3DObject() as THREE.Mesh).material as any;
+        expect(ground).toBeInstanceOf(ReachLimitedShadowMaterial);
+        expect(ground.uniforms.shadowReach.value).toBe(computeShadowReach());
+
+        const { renderable } = makeBridgeOverlay('high');
+        renderable.create3DObject();
+        const deck = deckReceiversOf(renderable)[0].material as any;
+        expect(deck).toBeInstanceOf(ReachLimitedShadowMaterial);
+        expect(deck.uniforms.shadowReach.value).toBe(computeShadowReach());
+    });
+});

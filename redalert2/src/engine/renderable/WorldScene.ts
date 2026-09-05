@@ -11,6 +11,8 @@ import { MeshBatchManager } from '../gfx/batch/MeshBatchManager';
 import { BoxedVar } from '../../util/BoxedVar';
 import { setMeshLineViewportResolution } from './fx/MeshLineResolution';
 import * as THREE from 'three';
+import { LIGHT_OFFSET, SHADOW_CAMERA_NEAR, SHADOW_CAMERA_FAR } from './ShadowCamera';
+export { LIGHT_OFFSET, SHADOW_CAMERA_NEAR, SHADOW_CAMERA_FAR, computeShadowReach } from './ShadowCamera';
 const AMBIENT_LIGHT_INTENSITY = 0.8;
 const CAMERA_FAR = 16000;
 const SHADOW_QUALITY_MAP = new Map([
@@ -44,9 +46,6 @@ export function computeShadowMapSize(quality: ShadowQuality, options: {
     const budget = options.coarsePointer ? TOUCH_SHADOW_MAP_LIMIT : DESKTOP_SHADOW_MAP_LIMIT;
     return Math.min(SHADOW_MAP_BASE_SIZE * multiplier, budget, options.maxTextureSize);
 }
-// Offset from the shadow-casting light to its target. Constant, so the shadow
-// camera's orientation never changes and its basis can be computed once.
-const LIGHT_OFFSET = new THREE.Vector3(-87.012, 204.338, 195.409);
 // World-space slack added around the visible rect so off-screen objects still
 // cast into it. The light extrudes a caster horizontally by ~1.05x its height;
 // 1600 leptons covers the tallest building plus its shadow skirt.
@@ -251,10 +250,9 @@ export class WorldScene extends RenderableContainer {
         const enableShadows = quality !== ShadowQuality.Off;
         light.castShadow = enableShadows;
         if (enableShadows) {
-            const worldScale = Coords.ISO_WORLD_SCALE;
             const shadowCamera = light.shadow.camera as THREE.OrthographicCamera;
-            shadowCamera.near = -4000 * worldScale;
-            shadowCamera.far = 3000 * worldScale;
+            shadowCamera.near = SHADOW_CAMERA_NEAR;
+            shadowCamera.far = SHADOW_CAMERA_FAR;
             // The touch budget is 1024 rather than 2048 because updateShadowCamera()
             // fits the ortho box to the visible rect instead of covering 233
             // tiles of map: texel density is several times higher than it was at

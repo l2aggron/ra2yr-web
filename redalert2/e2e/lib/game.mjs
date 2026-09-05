@@ -127,41 +127,111 @@ export const spawnOnTile = (page, name, objectType, tile, { house = 'local' } = 
     }, [name, objectType, tile.rx, tile.ry, house]);
 
 /**
- * Spawn a named cast for the local player at cell offsets from a unit it
- * already owns, and keep it in the page as `window.__e2eCast` -- the sim
- * objects never cross the bridge, so scenarios address them by key afterwards.
+ * Spawn a named cast at cell offsets from an anchor, and keep it in the page as
+ * `window.__e2eCast` -- the sim objects never cross the bridge, so scenarios
+ * address them by key afterwards.
  *
- * `cast` is `{ key: [rulesName, objectType, dx, dy], ... }`; a value that is an
- * array of such tuples becomes an array of units under that key.
+ * `cast` is `{ key: [rulesName, objectType, dx, dy, house?], ... }`; a value
+ * that is an array of such tuples becomes an array of units under that key.
+ * `house` is `'local'` (default) or `'enemy'` -- the first hostile combatant,
+ * resolved the way `spawnOnTile` does -- for a victim whose kill has to score.
+ *
+ * The anchor is the first unit the local player owns (the MCV, where the
+ * runner's camera already sits); `options.anchor = { rx, ry }` puts the cast
+ * at a chosen tile instead, for a scene whose geometry the scenario found
+ * in-page (a shoreline, say) rather than wherever the start location is.
+ * `options.merge = true` adds the new members to the cast already on the page
+ * instead of replacing it -- for a scenario that stages its second arm only
+ * after the first arm's enemies are dead.
+ * `options.freeze = [keys]` applies `castFreeze` to those members inside this
+ * same evaluate, before the page gets a tick back: an enemy spawned in range
+ * of a friendly gun otherwise fires in the ticks between two bridge calls, and
+ * the friendly's RETALIATION ignores CanPassiveAquire -- on 2026-09-05 a
+ * Magnetron lifted its Grizzly before the scenario had ordered anything.
  */
-export const spawnCast = (page, cast) => page.evaluate((spec) => {
+export const spawnCast = (page, cast, { anchor = null, merge = false, freeze = [] } = {}) => page.evaluate(([spec, at, keep, still]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
     const me = debug.localPlayer;
-    const anchor = me.getOwnedObjects().find((object) => object.isUnit?.() && object.isSpawned);
-    if (!anchor) throw new Error('no owned unit to anchor the cast on');
-    const make = ([unitName, type, dx, dy]) => {
+    let origin = at;
+    if (!origin) {
+        const first = me.getOwnedObjects().find((object) => object.isUnit?.() && object.isSpawned);
+        if (!first) throw new Error('no owned unit to anchor the cast on');
+        origin = { rx: first.tile.rx, ry: first.tile.ry };
+    }
+    const houses = {
+        local: me,
+        enemy: game.playerList.getCombatants().find((candidate) =>
+            candidate !== me && !candidate.isObserver && !game.alliances.areAllied(candidate, me)),
+    };
+    const make = ([unitName, type, dx, dy, house = 'local']) => {
+        const player = houses[house];
+        if (!player) throw new Error(`no ${house} house in this skirmish`);
         const rules = game.rules.getObject(unitName, type);
-        const unit = game.createUnitForPlayer(rules, me);
-        const tile = game.map.tiles.getByMapCoords(anchor.tile.rx + dx, anchor.tile.ry + dy);
-        if (!tile) throw new Error(`no tile at +${dx},${dy} from the anchor`);
+        const unit = game.createUnitForPlayer(rules, player);
+        const tile = game.map.tiles.getByMapCoords(origin.rx + dx, origin.ry + dy);
+        if (!tile) throw new Error(`no tile at +${dx},${dy} from the anchor ${origin.rx},${origin.ry}`);
         game.spawnObject(unit, tile);
         return unit;
     };
-    const members = { game };
+    const members = keep && window.__e2eCast ? window.__e2eCast : { game };
     const report = {};
     for (const [key, value] of Object.entries(spec)) {
         if (Array.isArray(value[0])) {
             members[key] = value.map(make);
-            report[key] = members[key].map((unit) => [unit.id, unit.name, unit.tile.rx, unit.tile.ry]);
+            report[key] = members[key].map((unit) => [unit.id, unit.name, unit.tile.rx, unit.tile.ry, unit.owner.name]);
         } else {
             members[key] = make(value);
-            report[key] = [members[key].id, members[key].name, members[key].tile.rx, members[key].tile.ry];
+            report[key] = [members[key].id, members[key].name, members[key].tile.rx, members[key].tile.ry, members[key].owner.name];
+        }
+    }
+    for (const key of still) {
+        const member = members[key];
+        if (!member) throw new Error(`spawnCast: freeze names no cast member '${key}'`);
+        for (const unit of Array.isArray(member) ? member : [member]) {
+            unit.unitOrderTrait.cancelAllTasks();
+            unit.moveTrait?.setDisabled(true);
+            unit.attackTrait?.setDisabled(true);
         }
     }
     window.__e2eCast = members;
     return report;
-}, cast);
+}, [cast, anchor, merge, freeze]);
+
+/**
+ * Make cast key `key` refer to the member currently under `source`, so a probe
+ * written against a fixed key (`magnetronState` reads `victim`) follows the
+ * scenario onto its next subject -- a second faller after the first one died.
+ */
+export const castRebind = (page, key, source) => page.evaluate(([to, from]) => {
+    const cast = window.__e2eCast;
+    if (!cast[from]) throw new Error(`castRebind: no cast member '${from}'`);
+    cast[to] = cast[from];
+    return cast[to].id;
+}, [key, source]);
+
+/**
+ * Cancel a cast member's tasks and disable its move and attack traits, so a
+ * unit the AI house owns stays on the tile the scenario put it on and shoots
+ * nobody -- a prop, not a combatant. MagnetizedTrait moves a held victim by
+ * writing its position, not through MoveTrait, so a frozen victim is still
+ * dragged; it only skips the disables it would otherwise apply itself.
+ *
+ * This does nothing about what OTHER units do to the frozen one: the local
+ * player's own units open fire on an enemy in sight, so a scenario with an
+ * enemy prop keeps every friendly gun off the field until the prop is gone.
+ * And it runs a bridge call after the spawn -- ticks in which the prop may
+ * already have fired; `spawnCast({ freeze })` closes that gap.
+ */
+export const castFreeze = (page, who) => page.evaluate((key) => {
+    const member = window.__e2eCast[key];
+    for (const unit of Array.isArray(member) ? member : [member]) {
+        unit.unitOrderTrait.cancelAllTasks();
+        unit.moveTrait?.setDisabled(true);
+        unit.attackTrait?.setDisabled(true);
+    }
+    return true;
+}, who);
 
 /** Force-fire cast member `who`'s primary weapon at cast member `target`. */
 export const castAttack = (page, who, target) => page.evaluate(([source, destination]) => {

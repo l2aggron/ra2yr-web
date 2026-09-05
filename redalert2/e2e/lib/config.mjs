@@ -89,6 +89,12 @@ export const config = {
     // skirmish lobby's own default is not. GameSpeed.computeGameSpeed turns it
     // into the tick multiplier the sim actually carries.
     gameSpeed: num(process.env.E2E_GAME_SPEED, 6),
+    // The map the skirmish boots, as the map list names it (`bayopigs.map`;
+    // an .mmx/.yro ships a .pkt whose section name, lowercased, plus `.map` is
+    // the name -- MapManifest.fromIni). Unset: the scenario's own `map` export,
+    // else whatever the profile's lobby remembers (`_r_lastMap`) or the first
+    // Battle map -- the scenarios that do not care keep that.
+    map: process.env.E2E_MAP || null,
     // Camera zoom the game is framed at from its first frame (CameraZoom.MAX_ZOOM
     // is 2); a scenario that measures the zoom itself exports `frame = false`.
     zoom: num(process.env.E2E_ZOOM, 2),

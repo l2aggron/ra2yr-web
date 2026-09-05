@@ -62,7 +62,7 @@ describe('drain link frees the target\'s controlled units (AC-3)', () => {
         tower.drainableTrait.startDrain({ id: 1 }, game);
         expect(released).toBe(1);
 
-        const controller = new MindControllerTrait({ name: 'MIND' } as any, Number.POSITIVE_INFINITY);
+        const controller = new MindControllerTrait({ name: 'MIND', isVehicle: () => true } as any, Number.POSITIVE_INFINITY);
         const restored: string[] = [];
         for (const name of ['A', 'B']) {
             controller.control({ name, isDisposed: false, mindControllableTrait: { controlBy: () => undefined, restore: () => { restored.push(name); } } } as any, game);

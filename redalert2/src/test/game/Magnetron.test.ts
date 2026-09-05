@@ -23,6 +23,11 @@ import { WarheadRules } from '@/game/rules/WarheadRules';
 import { ArmorType } from '@/game/type/ArmorType';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
+import { SpeedType } from '@/game/type/SpeedType';
+import { Traits } from '@/game/Traits';
+import { VeteranTrait } from '@/game/gameobject/trait/VeteranTrait';
+import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
+import { registerKillCredit } from '@/game/gameobject/KillCredit';
 
 // Task yr-magnetron-lift. Retail [MagneticBeam]/[LocomotorBeam] piggyback the
 // jumpjet locomotor onto the victim, so the lift height, climb rate and pull
@@ -74,7 +79,21 @@ function fakeMap() {
         isWithinHardBounds: () => true,
         tiles: { getByMapCoords: (rx: number, ry: number) => tileAt(rx, ry) },
         mapBounds: { isWithinBounds: () => true },
-        terrain: { getPassableSpeed: () => 1 },
+        // Land-aware the way [Water]/[Clear] speed tables are: water carries
+        // only Hover/Float/Amphibious, land carries everything but Float.
+        terrain: {
+            getPassableSpeed: (tile: any, speedType: SpeedType) => {
+                // Winged flies over anything - which is exactly why retail
+                // asks Wheel for a dropped aircraft, not Winged.
+                if (speedType === SpeedType.Winged) {
+                    return 1;
+                }
+                if (tile.landType === LandType.Water) {
+                    return [SpeedType.Hover, SpeedType.Float, SpeedType.Amphibious].includes(speedType) ? 1 : 0;
+                }
+                return speedType === SpeedType.Float ? 0 : 1;
+            },
+        },
         tileOccupation: {
             occupyTileRange: (tile: any, obj: any) => {
                 occupied.add(obj);
@@ -109,15 +128,23 @@ function fakeGame(overrides: {
     // What the landing destroyed, in order - the raw HealthTrait never does
     // this, which is the whole point of routing the crush through a warhead.
     const destroyed: any[] = [];
-    return {
+    const game: any = {
         map,
         destroyed,
         traits: { filter: () => [] as any[] },
         events: { dispatch: () => { } },
+        // Never friendly, so VeteranTrait scores every kill.
+        areFriendly: () => false,
+        addObjectTrait: (obj: any, trait: any) => obj.traits.add(trait),
+        // Mirrors Game.destroyObject: the flag, the record, then the kill
+        // credit to whoever the weaponInfo names.
         destroyObject: (obj: any, weaponInfo: any) => {
             obj.isDestroyed = true;
             obj.isSpawned = false;
             destroyed.push({ obj, weaponInfo });
+            if (weaponInfo?.obj) {
+                registerKillCredit(weaponInfo.obj, obj, weaponInfo.weapon, game);
+            }
         },
         rules: {
             combatDamage: {
@@ -136,6 +163,7 @@ function fakeGame(overrides: {
             },
         },
     };
+    return game;
 }
 
 /** A minimal ObjectPosition stand-in: leptons in, world/tile out. */
@@ -159,7 +187,7 @@ function fakePosition(rx: number, ry: number) {
     };
 }
 
-function fakeVictim(opts: { strength?: number; hitPoints?: number; rx?: number; ry?: number } = {}) {
+function fakeVictim(opts: { strength?: number; hitPoints?: number; rx?: number; ry?: number; speedType?: SpeedType } = {}) {
     const damage: { amount: number; source: any }[] = [];
     let moveDisabled = false;
     let attackDisabled = false;
@@ -169,10 +197,19 @@ function fakeVictim(opts: { strength?: number; hitPoints?: number; rx?: number; 
         isSpawned: true,
         isDestroyed: false,
         isTechno: () => true,
+        isVehicle: () => true,
+        isInfantry: () => false,
+        isBuilding: () => false,
+        isAircraft: () => false,
+        veteranLevel: VeteranLevel.None,
         zone: ZoneType.Ground,
         onBridge: false,
         rules: {
             strength: opts.strength ?? 400,
+            speedType: opts.speedType ?? SpeedType.Track,
+            cost: 900,
+            dontScore: false,
+            insignificant: false,
             jumpjetHeight: 500,
             jumpjetClimb: 5,
             jumpjetCrash: 5,
@@ -202,23 +239,24 @@ function fakeVictim(opts: { strength?: number; hitPoints?: number; rx?: number; 
  * points really move, because the crush now runs the real Warhead path and
  * that path only destroys a target whose health has actually reached zero.
  */
-function fakeBystander(hitPoints = 1000) {
+function fakeBystander(hitPoints = 1000, kind: { vehicle?: boolean; building?: boolean } = {}) {
     const damage: { amount: number; source: any }[] = [];
     let remaining = hitPoints;
     return {
-        name: 'GI',
+        name: kind.vehicle ? 'MTNK' : kind.building ? 'GAPOWR' : 'GI',
         isSpawned: true,
         isDestroyed: false,
         isTechno: () => true,
-        isUnit: () => false,
-        isVehicle: () => false,
+        isUnit: () => !kind.building,
+        isVehicle: () => !!kind.vehicle,
         isInfantry: () => false,
-        isBuilding: () => false,
+        isBuilding: () => !!kind.building,
         isAircraft: () => false,
         isOverlay: () => false,
         isTerrain: () => false,
         isBridge: () => false,
-        rules: { armor: ArmorType.None },
+        rules: { armor: ArmorType.None, insignificant: false, fraidycat: false },
+        owner: { name: 'allies', isCombatant: () => true },
         zone: ZoneType.Ground,
         healthTrait: {
             get health() { return (remaining / hitPoints) * 100; },
@@ -235,7 +273,8 @@ function fakeBystander(hitPoints = 1000) {
 
 function fakeLifter(rx = 6, ry = 0) {
     const owner = { name: 'yuri' };
-    const weapon = { rules: { rof: ROF, name: 'MagneticBeam', isMagBeam: true } };
+    // A real Weapon carries its warhead; VeteranTrait reads warhead.rules.parasite.
+    const weapon = { rules: { rof: ROF, name: 'MagneticBeam', isMagBeam: true }, warhead: { rules: { parasite: false, isLocomotor: true } } };
     const lifter: any = {
         id: 3,
         name: 'TELE',
@@ -243,6 +282,18 @@ function fakeLifter(rx = 6, ry = 0) {
         isSpawned: true,
         isDestroyed: false,
         isTechno: () => true,
+        isUnit: () => true,
+        isVehicle: () => true,
+        isInfantry: () => false,
+        // registerKillCredit walks the killer's traits; a real VeteranTrait
+        // goes in here when a test wants the promotion (see trainLifter).
+        traits: new Traits(),
+        rules: { cost: 1000, veteranAbilities: new Set(), eliteAbilities: new Set() },
+        unitOrderTrait: { getTasks: () => [] as any[], isIdle: () => false },
+        resetGuardModeToIdle: () => undefined,
+        get veteranLevel(): VeteranLevel {
+            return this.veteranTrait ? this.veteranTrait.veteranLevel : VeteranLevel.None;
+        },
         zone: ZoneType.Ground,
         primaryWeapon: weapon,
         position: fakePosition(rx, ry),
@@ -264,7 +315,6 @@ function fakeLifter(rx = 6, ry = 0) {
                 this.currentTarget = undefined;
             },
         },
-        unitOrderTrait: { getTasks: () => [] as any[] },
     };
     // Every real Techno exposes its cell; the pull destination is searched from
     // the lifter's cell outward (JumpjetLocomotionClass::MoveTo 0x54B1C0).
@@ -1202,6 +1252,7 @@ function fakeAircraft(opts: {
     victim.name = opts.airportBound ? 'ORCA' : 'SHAD';
     victim.isAircraft = () => true;
     victim.isVehicle = () => false;
+    victim.rules.speedType = SpeedType.Winged;
     victim.rules.airportBound = !!opts.airportBound;
     victim.crashableTrait = {
         crash: (source: any) => {
@@ -1290,5 +1341,189 @@ describe('aircraft lift (SPEC-MAG-54..56)', () => {
         expect(second.crashed).toHaveLength(0);
         expect(first.magnetizedTrait.isActive()).toBe(false);
         expect(second.magnetizedTrait.isActive()).toBe(true);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Task yr-magnetron-faller-fate: what the FALLER suffers is decided by the cell
+// it comes down on (JumpjetLocomotionClass Crashing handler 0x54CA90).
+// ---------------------------------------------------------------------------
+
+/** A Magnetron with a live VeteranTrait whose one kill is enough to promote. */
+function trainLifter(lifter: any): any {
+    const veteranRules: any = {
+        veteranRatio: 0.5,
+        veteranCap: VeteranLevel.Elite,
+        veteranSpeed: 1,
+        veteranArmor: 1,
+        veteranCombat: 1,
+        veteranROF: 1,
+        veteranSight: 1,
+    };
+    lifter.veteranTrait = new VeteranTrait(lifter, veteranRules);
+    lifter.traits.add(lifter.veteranTrait);
+    return lifter;
+}
+
+/**
+ * Stop-drop the victim where it hangs, then set the landing cell's land type
+ * once horizontal motion has ended (fakePosition mints a fresh tile on every
+ * tile change, so the land type has to go on the FINAL tile).
+ */
+function stopAndDropOn(trait: MagnetizedTrait, victim: any, lifter: any, landType: LandType) {
+    tick(trait, victim, 5);
+    lifter.attackTrait.currentTarget = undefined;
+    tick(trait, victim, 1);
+    victim.tile.landType = landType;
+    tick(trait, victim, 400);
+}
+
+describe('the faller fate follows the cell (SPEC-MAG-48..50, 52)', () => {
+    test('a non-amphibious vehicle dropped on water is destroyed', () => {
+        // AC-1. IsCellOccupied 0x73F0A0 asks GroundType[Water].Cost[Track],
+        // which is 0, and the blocked-over-water branch sinks the faller,
+        // crediting the manipulating Magnetron.
+        const game = fakeGame();
+        const victim = fakeVictim({ speedType: SpeedType.Track });
+        const lifter = placeLifter(game, channelAt(fakeLifter(60), victim));
+        const trait = new MagnetizedTrait();
+        game.map.tileOccupation.occupyTileRange(victim.tile, victim);
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        stopAndDropOn(trait, victim, lifter, LandType.Water);
+
+        expect(trait.isActive()).toBe(false);
+        expect(victim.isDestroyed).toBe(true);
+        expect(game.destroyed).toHaveLength(1);
+        expect(game.destroyed[0].obj).toBe(victim);
+        expect(game.destroyed[0].weaponInfo.obj).toBe(lifter);
+        // No warhead on the way down: retail sinks it, it does not shoot it.
+        expect(victim.damage).toHaveLength(0);
+    });
+
+    test('a hover vehicle dropped on water survives', () => {
+        // AC-1 control: water is passable for Hover, so the cell is clear.
+        const game = fakeGame();
+        const victim = fakeVictim({ speedType: SpeedType.Hover });
+        const lifter = placeLifter(game, channelAt(fakeLifter(60), victim));
+        const trait = new MagnetizedTrait();
+        game.map.tileOccupation.occupyTileRange(victim.tile, victim);
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        stopAndDropOn(trait, victim, lifter, LandType.Water);
+
+        expect(victim.isDestroyed).toBe(false);
+        expect(game.destroyed).toHaveLength(0);
+        expect(victim.zone).toBe(ZoneType.Water);
+    });
+
+    test('a ship set down on land is destroyed', () => {
+        // AC-2. Cost[Float] on [Clear] is 0: blocked over land is the Crush +
+        // C4 bullet pair followed by UnInit.
+        const game = fakeGame();
+        const victim = fakeVictim({ speedType: SpeedType.Float });
+        const lifter = placeLifter(game, channelAt(fakeLifter(60), victim));
+        const trait = new MagnetizedTrait();
+        game.map.tileOccupation.occupyTileRange(victim.tile, victim);
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        stopAndDropOn(trait, victim, lifter, LandType.Clear);
+
+        expect(victim.isDestroyed).toBe(true);
+        expect(game.destroyed.map((entry: any) => entry.obj)).toEqual([victim]);
+        expect(game.destroyed[0].weaponInfo.obj).toBe(lifter);
+    });
+
+    test('a drop onto another vehicle destroys the faller and still crushes the vehicle', () => {
+        // AC-3 + AC-3b. A Unit in the landing cell kills the faller outright
+        // (0x54CA90, before any passability question), and the crush bullet
+        // at the ground point still lands on what is underneath.
+        const game = fakeGame({ fallingDamageMultiplier: 1, currentStrengthDamage: true });
+        const victim = fakeVictim({ strength: 400, hitPoints: 300 });
+        const under = fakeBystander(200, { vehicle: true });
+        const lifter = placeLifter(game, channelAt(fakeLifter(60), victim));
+        game.map.put(victim.tile, victim, under);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        stopAndDropOn(trait, victim, lifter, LandType.Clear);
+
+        expect(under.damage).toHaveLength(1);
+        expect(under.damage[0].amount).toBe(300);
+        expect(under.isDestroyed).toBe(true);
+        expect(victim.isDestroyed).toBe(true);
+        expect(game.destroyed.map((entry: any) => entry.obj)).toEqual([under, victim]);
+    });
+
+    test('a drop onto a building destroys the faller', () => {
+        // AC-3, the Building arm of the same test at 0x54CA90.
+        const game = fakeGame();
+        const victim = fakeVictim({ strength: 400, hitPoints: 300 });
+        const building = fakeBystander(1000, { building: true });
+        const lifter = placeLifter(game, channelAt(fakeLifter(60), victim));
+        game.map.put(victim.tile, victim, building);
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        stopAndDropOn(trait, victim, lifter, LandType.Clear);
+
+        expect(building.damage).toHaveLength(1);
+        expect(building.damage[0].amount).toBe(300);
+        expect(building.isDestroyed).toBe(false);
+        expect(victim.isDestroyed).toBe(true);
+        expect(game.destroyed.map((entry: any) => entry.obj)).toEqual([victim]);
+    });
+
+    test('the lethal drop credits the Magnetron veterancy', () => {
+        // AC-5. Game.destroyObject runs registerKillCredit for killer.obj, and
+        // the Magnetron is that object (BeingManipulatedBy owns the bullets).
+        // The fake destroyObject mirrors that registerKillCredit call, so the
+        // production contribution pinned here is `source.obj === lifter`; the
+        // promotion itself exercises the real VeteranTrait as an integration check.
+        const game = fakeGame();
+        const victim = fakeVictim({ speedType: SpeedType.Track });
+        const lifter = placeLifter(game, channelAt(trainLifter(fakeLifter(60)), victim));
+        const trait = new MagnetizedTrait();
+        game.map.tileOccupation.occupyTileRange(victim.tile, victim);
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        expect(lifter.veteranLevel).toBe(VeteranLevel.None);
+        stopAndDropOn(trait, victim, lifter, LandType.Water);
+
+        expect(victim.isDestroyed).toBe(true);
+        expect(lifter.veteranLevel).toBe(VeteranLevel.Veteran);
+    });
+
+    test('an aircraft dropped on water is destroyed (judged as Wheel)', () => {
+        // AC-1, the aircraft arm of 0x54CA90: the cell is asked with
+        // SpeedType 2 = Wheel, not the aircraft's own Winged. Winged is
+        // passable everywhere in the fake table, so with `rules.speedType`
+        // in place of the Wheel substitution this aircraft would survive.
+        const game = fakeGame();
+        const victim = fakeAircraft({ airportBound: false });
+        const lifter = placeLifter(game, channelAt(fakeLifter(60), victim));
+        const trait = new MagnetizedTrait();
+        game.map.tileOccupation.occupyTileRange(victim.tile, victim);
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        stopAndDropOn(trait, victim, lifter, LandType.Water);
+
+        expect(victim.crashed).toHaveLength(0);
+        expect(victim.isDestroyed).toBe(true);
+        expect(game.destroyed.map((entry: any) => entry.obj)).toEqual([victim]);
+    });
+
+    test('a dead lifter still drowns its catch, uncredited', () => {
+        // AC-6. The cell decides the fate whether or not the Magnetron is
+        // alive to be credited; with no lifter there is no killer to name.
+        const game = fakeGame();
+        const victim = fakeVictim({ speedType: SpeedType.Track });
+        const lifter = placeLifter(game, channelAt(fakeLifter(60), victim));
+        const trait = new MagnetizedTrait();
+        game.map.tileOccupation.occupyTileRange(victim.tile, victim);
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 5);
+        lifter.isDestroyed = true;
+        tick(trait, victim, 1);
+        victim.tile.landType = LandType.Water;
+        tick(trait, victim, 400);
+
+        expect(victim.isDestroyed).toBe(true);
+        expect(game.destroyed).toHaveLength(1);
+        expect(game.destroyed[0].obj).toBe(victim);
+        expect(game.destroyed[0].weaponInfo).toBeUndefined();
     });
 });

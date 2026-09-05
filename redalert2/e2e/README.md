@@ -59,6 +59,7 @@ first failed expectation and prints the numbers that decided it.
 | `E2E_HEADLESS` | off | run headless (falls back to SwiftShader — do not use for renderer questions) |
 | `E2E_SAMPLE_MS` | `1000` | the reporting period a scenario samples at |
 | `E2E_GAME_SPEED` | `6` | game speed every scenario runs at (the speed network games use; the skirmish lobby's own default is 5) |
+| `E2E_MAP` | the scenario's `map` export, else the lobby's remembered map | map file name the skirmish boots on, as `MapList.getByName` knows it (`bayopigs.map`; an `.mmx`/`.yro` archive's `.pkt` section name, lowercased, plus `.map`). Set through localStorage `_r_lastMap` (`StorageKey.LastMap`) before the lobby opens; the boot fails if the lobby reports another map. It overrides the map for EVERY scenario in the run, including the ones whose casts are laid out by MCV-relative offsets and tuned to their default map, so it is meant for a single-scenario run |
 | `E2E_ZOOM` | `2` | camera zoom the game is framed at from its first frame (the engine's maximum is 2); see **Framing** |
 | `E2E_BOOT_TIMEOUT_MS` | `300000` | how long a cold boot may take before the scenario fails |
 | `E2E_CLOSE_TIMEOUT_MS` | `30000` | how long a browser gets to exit before it is killed over CDP |
@@ -163,6 +164,7 @@ export const description = 'one line, shown by --list';
 export const boot = 'skirmish';        // optional, see below
 export const shell = false;            // optional: boot on the plain URL
 export const frame = false;            // optional: leave the camera at zoom 1, see Framing
+export const map = 'bayopigs.map';     // optional: the map to boot (E2E_MAP overrides); see the env table
 export const consoleFilter = /drain/;  // optional: page console lines to echo
 
 export async function run({ page, context, config, expect, table, section, log, sample, launch }) {
@@ -196,7 +198,12 @@ second load of the plain URL on the already-seeded profile.
   `saveVideo` (the cut and the crop).
 - `lib/game.mjs` — wrappers over `__ra2debug.helpers` and `actionsApi`, spawn
   helpers (`spawnOnTile` for either house, `spawnAdjacentPair`, `spawnCast` +
-  `castAttack` / `castStop` for a named cast kept in the page), `markAction`
+  `castAttack` / `castStop` / `castFreeze` / `castRebind` for a named cast kept
+  in the page -- a cast row takes an optional fifth element `'enemy'` to spawn
+  that member for the hostile house, and `spawnCast(page, cast, { anchor:
+  { rx, ry } })` places the cast at a tile the scenario chose instead of
+  beside the MCV, `{ merge: true }` adds to the cast already on the page),
+  `markAction`
   / `frameOn` for the recording's cut and the camera, the `sample(page,
   probe, { every, times, until, arg })` loop, and the engine enums
   re-exported from `src/` so a renumbering cannot desync a scenario.

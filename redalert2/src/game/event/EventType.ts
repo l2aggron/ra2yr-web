@@ -64,5 +64,6 @@ export enum EventType {
     TriggerAnim = 62,
     TriggerText = 63,
     TimerExpire = 64,
-    MindControlOverload = 65
+    MindControlOverload = 65,
+    MindControlOverloadDamage = 66
 }

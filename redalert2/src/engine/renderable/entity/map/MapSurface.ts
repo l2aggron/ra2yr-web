@@ -2,6 +2,8 @@ import * as Coords from "@/game/Coords";
 import * as rampHeights from "@/game/theater/rampHeights";
 import * as BufferGeometryUtils from "@/engine/gfx/BufferGeometryUtils";
 import { CompositeDisposable } from "@/util/disposable/CompositeDisposable";
+import { ReachLimitedShadowMaterial } from "@/engine/gfx/material/ReachLimitedShadowMaterial";
+import { computeShadowReach } from "@/engine/renderable/ShadowCamera";
 import * as THREE from "three";
 export const MAGIC_OFFSET = 0.05;
 export class MapSurface {
@@ -56,7 +58,7 @@ export class MapSurface {
         // return 0 from normalize(vec3(0)) hide the defect, which is why iOS
         // never showed it.)
         mergedGeometry.computeVertexNormals();
-        const material = new THREE.ShadowMaterial();
+        const material = new ReachLimitedShadowMaterial({ reach: computeShadowReach() });
         material.transparent = true;
         material.opacity = 0.5;
         const mesh = new THREE.Mesh(mergedGeometry, material);

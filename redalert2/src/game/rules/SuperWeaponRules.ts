@@ -3,6 +3,8 @@ export class SuperWeaponRules {
     public index: number;
     public disableableFromShell: boolean;
     public isPowered: boolean;
+    /** [SW] LineMultiplier=: rings per cell of the armed range indicator; <= 0 draws one circle of radius Range. */
+    public lineMultiplier: number;
     public name: string;
     public preClick: boolean;
     public preDependent?: SuperWeaponType;
@@ -25,6 +27,7 @@ export class SuperWeaponRules {
         this.preDependent = ini.getEnum("PreDependent", SuperWeaponType, undefined);
         this.postClick = ini.getBool("PostClick");
         this.range = ini.getNumber("Range");
+        this.lineMultiplier = ini.getNumber("LineMultiplier", 0);
         this.rechargeTime = ini.getNumber("RechargeTime", 5);
         this.showTimer = ini.getBool("ShowTimer");
         this.sidebarImage = ini.getString("SidebarImage").toLowerCase();

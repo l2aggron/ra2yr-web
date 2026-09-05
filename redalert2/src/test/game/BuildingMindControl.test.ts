@@ -174,7 +174,7 @@ function fakeBuilding(rules: TechnoRules, owner: any, buildStatus = BuildStatus.
 }
 
 function fakeController(owner: any) {
-    const controller: any = { name: 'YURIPR', owner, isDestroyed: false };
+    const controller: any = { name: 'YURIPR', owner, isDestroyed: false, isVehicle: () => false };
     controller.mindControllerTrait = new MindControllerTrait(controller, 1, false);
     return controller;
 }

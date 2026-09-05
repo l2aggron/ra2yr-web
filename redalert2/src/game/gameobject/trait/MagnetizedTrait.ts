@@ -324,12 +324,27 @@ export class MagnetizedTrait {
     }
 
     /**
-     * The victim comes down. FallingDamageMultiplier and CurrentStrengthDamage
-     * size the damage the dropped unit DOES, not what it takes - the rules
-     * comment is explicit ("the damage a dropped unit does will be based off of
-     * its current strength") and retail spends it as an absolute-damage warhead
-     * on the landing cell. So the faller itself takes nothing; whatever it comes
-     * down on takes its weight.
+     * The victim comes down. Two separate questions, as in retail's Crashing
+     * handler (JumpjetLocomotionClass 0x54CA90):
+     *
+     * What the faller DOES is FallingDamageMultiplier x its strength (current
+     * or type, per CurrentStrengthDamage - "the damage a dropped unit does will
+     * be based off of its current strength"), spent as an absolute-damage Crush
+     * bullet on the landing cell (SPEC-MAG-13); on clear ground it takes
+     * nothing back (SPEC-MAG-21).
+     *
+     * What the faller TAKES is decided by the cell alone, never by a warhead:
+     * a Unit or Building already in the cell kills it outright with no
+     * passability question asked (SPEC-MAG-50, 52); otherwise IsCellOccupied
+     * (UnitClass 0x73F0A0) asks GroundType[LandType].Cost[SpeedType] == 0 with
+     * the faller's OWN SpeedType - an aircraft is asked with Wheel instead of
+     * Winged - and a blocked cell over water sinks it (IsSinking, SPEC-MAG-48)
+     * while a blocked cell on land removes it after the crush and C4 bullets
+     * (UnInit, SPEC-MAG-49). A clear cell leaves it grounded and unharmed.
+     * Both deaths are credited to the manipulating Magnetron, so the removal
+     * goes through Game.destroyObject with the lifter as the killer rather
+     * than through Warhead.inflictDamage on the faller, whose Verses could
+     * zero it.
      */
     private land(gameObject: any): void {
         const game = this.game;
@@ -342,6 +357,47 @@ export class MagnetizedTrait {
         if (gameObject.isDestroyed) {
             return;
         }
+        // Decided BEFORE the crush: the crush may destroy the vehicle under
+        // the faller and empty the cell, and retail asks the question first.
+        const doomed = !this.canRestOn(game, gameObject);
+        // Retail's landing bullets are owned by TechnoClass::BeingManipulatedBy,
+        // so the Magnetron is credited with whatever the drop kills.
+        const source: any = lifter && !lifter.isDestroyed
+            ? { player: lifter.owner, weapon: lifter.primaryWeapon, obj: lifter }
+            : undefined;
+        this.crush(game, gameObject, lifter, source);
+        if (doomed && !gameObject.isDestroyed) {
+            game.destroyObject(gameObject, source);
+        }
+    }
+
+    /**
+     * The cell test of the Crashing handler 0x54CA90: a Unit or Building in
+     * the cell blocks unconditionally, then IsCellOccupied 0x73F0A0 asks the
+     * land's Cost for the faller's own SpeedType, with Wheel standing in for
+     * an aircraft. bridgeLevel is false on purpose: refresh() clears onBridge
+     * and land() reads tile.landType, so the faller comes down at ground level.
+     * Vehicles are named explicitly because Terrain.isBlockerObject never
+     * counts them; buildings, terrain objects and walls come out of the
+     * default blocker check.
+     */
+    private canRestOn(game: any, gameObject: any): boolean {
+        const speedType = gameObject.isAircraft() ? SpeedType.Wheel : gameObject.rules.speedType;
+        if (speedType === undefined) {
+            // Unreachable for anything liftable - TechnoRules always defaults
+            // SpeedType - so a hit here is a real gap, not a quiet pass.
+            console.error('[MagnetizedTrait] faller has no SpeedType, sparing it', gameObject.name ?? gameObject.rules?.name);
+            return true;
+        }
+        const tile = gameObject.tile;
+        const passable = game.map.terrain.getPassableSpeed(tile, speedType, gameObject.isInfantry(), false) > 0;
+        const occupied = game.map.getGroundObjectsOnTile(tile).some((obj: any) => obj !== gameObject &&
+            !obj.isDestroyed && obj.isTechno() && (obj.isBuilding() || obj.isVehicle()));
+        return passable && !occupied;
+    }
+
+    /** The damage the faller does to whatever it comes down on. */
+    private crush(game: any, gameObject: any, lifter: any, source: any): void {
         const combatDamage = game.rules.combatDamage;
         const basis = combatDamage.currentStrengthDamage
             ? gameObject.healthTrait.getHitPoints()
@@ -352,11 +408,6 @@ export class MagnetizedTrait {
         if (damage <= 0) {
             return;
         }
-        // Retail's landing bullets are owned by TechnoClass::BeingManipulatedBy,
-        // so the Magnetron is credited with whatever the drop kills.
-        const source: any = lifter && !lifter.isDestroyed
-            ? { player: lifter.owner, weapon: lifter.primaryWeapon, obj: lifter }
-            : undefined;
         // One warhead for the whole landing, not one per victim.
         const warhead = this.getCrushWarhead(game);
         if (!warhead) {

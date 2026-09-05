@@ -9,6 +9,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright';
 import { config, pageUrl } from './config.mjs';
+// The engine's own key, not a mirrored string, so a rename cannot desync the harness.
+import { StorageKey } from '../../src/LocalPrefs.ts';
 import { GameSpeed, panTo } from './game.mjs';
 
 /**
@@ -354,6 +356,26 @@ export async function setLobbySpeed(page, speed = config.gameSpeed) {
     return speed;
 }
 
+/**
+ * Choose the map the skirmish lobby opens on, BEFORE entering it.
+ *
+ * The lobby has no map api on `__ra2debug`; `PregameController.initOptions`
+ * (src/gui/screen/mainMenu/lobby/PregameController.ts) resolves the map from
+ * `localPrefs.getItem(StorageKey.LastMap)` -- the localStorage key `_r_lastMap`
+ * (src/LocalPrefs.ts) -- through `MapList.getByName`, and falls back to the
+ * first Battle map when the name resolves to nothing. So the name goes into
+ * localStorage while the page sits in the main menu (same origin), and
+ * `toSkirmish` checks `gameOpts.mapName` once the lobby is up, because a
+ * misspelt name silently boots the wrong map otherwise.
+ */
+export async function setLobbyMap(page, map) {
+    await page.evaluate(([key, fileName]) => {
+        localStorage.setItem(key, fileName);
+        return fileName;
+    }, [StorageKey.LastMap, map]);
+    return map;
+}
+
 /** What the running game is actually ticking at, read back rather than assumed. */
 export const gameSpeedState = (page) => page.evaluate(() => {
     const game = window.__ra2debug.game;
@@ -410,10 +432,19 @@ export async function frameGame(page, zoom = config.zoom) {
  * the read-back is checked through the engine's own `GameSpeed.computeGameSpeed`
  * rather than a mirrored table.
  */
-export async function toSkirmish(page, { speed = config.gameSpeed, frame = true } = {}) {
+export async function toSkirmish(page, { speed = config.gameSpeed, frame = true, map = null } = {}) {
+    if (map) await setLobbyMap(page, map);
     await click(page, 'Skirmish');
     await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
     await page.waitForTimeout(3000);
+    if (map) {
+        const loaded = await page.evaluate(() => window.__ra2debug.skirmishLobby.gameOpts?.mapName ?? null);
+        if ((loaded ?? '').toLowerCase() !== map.toLowerCase()) {
+            throw new Error(`the lobby opened on map "${loaded}", not the requested "${map}"`
+                + ' (the name must be one MapList.getByName accepts, e.g. bayopigs.map)');
+        }
+        console.log(`  map: ${loaded} (requested)`);
+    }
     await setLobbySpeed(page, speed);
     await page.evaluate(() => window.__ra2debug.skirmishLobby.startGame());
     await page.waitForFunction(
