@@ -102,24 +102,30 @@ const FAST_POLLS = 900;
  * Two engine numbers set the floor, not just `DROP_RANGE_TILES = 2`:
  *
  *  - `AirstrikeTrait.getStopManoeuvreTiles` -- a plane closer to the target
- *    than its own TURN RADIUS counts as PAST the target and keeps its outbound
- *    lane instead of turning, because it could not come round inside that
- *    distance. `speed / degToRad(rot)` for a MiG ([BPLN] Speed=16 -> 40.96
- *    leptons a tick, ROT=5) is 3.26 tiles. Breaking inside the margin is a
- *    plane that correctly does NOT reverse;
+ *    than its own TURN DIAMETER counts as PAST the target and keeps its
+ *    outbound lane instead of turning, because coming round through 180 degrees
+ *    it carries up to `2 * speed / degToRad(rot)` along its original heading:
+ *    6.52 tiles for a MiG ([BPLN] Speed=16 -> 40.96 leptons a tick, ROT=2).
+ *    Breaking inside the margin is a plane that correctly does NOT reverse. The
+ *    bound was the radius (3.26) until this scenario measured excursions of 5
+ *    tiles and the engine was corrected;
  *  - the ~12 ticks (measured) between the Move order and `clearTarget` actually
  *    running, in which the plane covers ~2 tiles at 40.96 leptons a tick.
  *
- * 9 tiles at the sampled break therefore leaves ~7 when the teardown reads the
- * plane's tile -- nearly 4 tiles clear of the margin, and still on camera now
- * that the targets sit 15 tiles in from the frame's first lane tile. The lane
- * is the target's own row or column, so this Chebyshev distance IS the
- * along-lane distance the trait measures.
+ * 10 tiles at the sampled break therefore leaves ~9 when the teardown reads the
+ * plane's tile -- 2.5 clear of the 6.52 margin at the worst end of the window
+ * -- and the break is still on camera now that the targets sit 15 tiles in from
+ * the frame's first lane tile. (The floor was 9 against the old radius bound;
+ * the diameter bound needs the extra tile.) The lane is the target's own row or
+ * column, so this Chebyshev distance IS the along-lane distance the trait
+ * measures.
  */
-const BREAK_MIN_TILES = 9;
+const BREAK_MIN_TILES = 10;
 /** ... and no further out than this, so the break is on camera rather than out
- *  in the unpannable border the team spawns in. */
-const BREAK_MAX_TILES = 12;
+ *  in the unpannable border the team spawns in. The window has to be at least
+ *  as wide as the team's own fan (up to 3 tiles), because the approach stops
+ *  when the LAST plane is inside it and the assertion is on the FIRST. */
+const BREAK_MAX_TILES = 13;
 /** The approach is polled faster than the phases' own grid so the break lands
  *  in the window between BREAK_MAX_TILES and BREAK_MIN_TILES: a MiG covers
  *  ~1.9 tiles in a 200 ms poll and only ~1 in a 100 ms one. */
@@ -1060,7 +1066,7 @@ export async function run({ page, expect, table, section, log }) {
     const outAtBreak = before5.planeTiles.map((tile) => tilesOut(tile, targetA.centre));
     expect(before5.planes > 0 && outAtBreak.every((distance) => distance >= BREAK_MIN_TILES),
         `every plane is still at least ${BREAK_MIN_TILES} tiles out when the channel breaks -- clear of the `
-        + 'drop range (2) AND of the 3.26-tile turn-radius margin that makes a plane count as past the target',
+        + 'drop range (2) AND of the 6.52-tile turn-diameter margin that makes a plane count as past the target',
         { tilesOut: outAtBreak, planeTiles: before5.planeTiles, targetCentre: targetA.centre });
     expect(before5.marked === true && before5.retreating.every((flag) => flag === false),
         'the target is still marked and no plane is retreating yet', before5);
