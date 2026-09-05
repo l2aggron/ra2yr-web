@@ -148,7 +148,17 @@ function world(opts: WorldOpts = {}) {
         createTarget: (obj: any, tile: any) => ({ obj, tile }),
         getCivilianPlayer: () => civilian,
         createUnitForPlayer: (rules: any, player: any) => {
-            const unit = { name: rules.name, rules, owner: player, isInfantry: () => true };
+            // The bridge-level fields a freshly constructed Infantry carries;
+            // AnimToInfantryTrait writes all three before the spawn.
+            const unit = {
+                name: rules.name,
+                rules,
+                owner: player,
+                onBridge: false,
+                zone: ZoneType.Ground,
+                position: { tileElevation: 0 },
+                isInfantry: () => true,
+            };
             created.push(unit);
             return unit;
         },

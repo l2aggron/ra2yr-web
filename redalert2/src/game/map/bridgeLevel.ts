@@ -51,6 +51,36 @@ export function isBelowDeck(elevation: number, deckElevation: number): boolean {
 }
 
 /**
+ * Put an object on the deck of `tile`, or on its ground when `bridge` is
+ * undefined. The three fields move together -- the OnBridge mark, the
+ * elevation the deck adds, and the zone read off the layer the object ends up
+ * on -- and Game.ts:396-401 (map load) is the reference for the triple; this is
+ * the same placement, in one callable place.
+ *
+ * MUST be called BEFORE the object is given its tile: assigning
+ * `position.tile` recomputes the world position from the elevation already
+ * stored (ObjectPosition.ts:199-205), so an elevation set afterwards leaves the
+ * object drawn at the old height.
+ *
+ * The zone comes from `getTileZone(tile, useBaseLandType)` with
+ * `useBaseLandType = !bridge`: on the deck the road under the object is
+ * `onBridgeLandType`, underneath it is the cell's own land
+ * (TileOccupation.ts:116-118). Note GameMap.getTileZone names that parameter
+ * `includeAdjacent` (GameMap.ts:204), which it is not.
+ */
+export function placeOnBridgeLevel<Z>(map: {
+    getTileZone(tile: BridgeTile, useBaseLandType?: boolean): Z;
+}, obj: {
+    onBridge: boolean;
+    zone: Z;
+    position: { tileElevation: number };
+}, tile: BridgeTile, bridge: Bridge | undefined): void {
+    obj.onBridge = !!bridge;
+    obj.position.tileElevation = bridge?.tileElevation ?? 0;
+    obj.zone = map.getTileZone(tile, !bridge);
+}
+
+/**
  * Retail TechnoClass::GetFireError 0x6FC0B0: a shot between the two sides of a
  * bridge deck is ILLEGAL when the shooter and the target disagree about
  * OnBridge, BOTH cells carry a deck, and the shooter is not in the air. Retail

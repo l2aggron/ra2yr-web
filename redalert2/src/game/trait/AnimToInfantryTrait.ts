@@ -1,5 +1,6 @@
 import { ObjectType } from '@/engine/type/ObjectType';
 import { getAnimDurationTicks } from '@/game/art/animDuration';
+import { deckBridgeOnTile, placeOnBridgeLevel } from '@/game/map/bridgeLevel';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
 import { SpeedType } from '@/game/type/SpeedType';
 import { NotifyTick } from './interface/NotifyTick';
@@ -109,6 +110,16 @@ export class AnimToInfantryTrait {
             // last frame and tries again, so the unit arrives late, not never.
             return false;
         }
+        // Retail AnimClass::Update 0x423AC0 (AnimClass_Update_0x423AC0.c:541-554)
+        // re-reads the cell after Unlimbo and, when the cell carries a bridge
+        // and its floor is STRICTLY below the animation's Z, marks the new man
+        // OnBridge. The animation's Z is the victim's own Location
+        // (InfantryClass_ReceiveDamage_0x517FA0.c:303-306,347-350), which our
+        // pending entry does not carry - `entry.onBridge`, captured from the
+        // victim, stands in for that comparison. `deckBridgeOnTile` keeps the
+        // strictness: a low bridge lies at tileElevation 0, is not above the
+        // floor, and so produces no mark.
+        placeOnBridgeLevel(game.map, entry.product, entry.tile, entry.onBridge ? deckBridgeOnTile(game.map.tileOccupation, entry.tile) : undefined);
         game.spawnObject(entry.product, entry.tile);
         return true;
     }

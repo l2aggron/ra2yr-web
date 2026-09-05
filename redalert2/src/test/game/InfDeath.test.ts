@@ -7,7 +7,8 @@ import { ObjectType } from '@/engine/type/ObjectType';
 import { InfDeathType } from '@/game/gameobject/infantry/InfDeathType';
 import { getDeathAnim, getDeathSequence } from '@/game/gameobject/infantry/sequenceMap';
 import { SequenceType } from '@/game/art/SequenceType';
-import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { ZoneType, getZoneType } from '@/game/gameobject/unit/ZoneType';
+import { LandType } from '@/game/type/LandType';
 import { GeneralRules } from '@/game/rules/GeneralRules';
 import { WarheadRules } from '@/game/rules/WarheadRules';
 import { AnimToInfantryTrait } from '@/game/trait/AnimToInfantryTrait';
@@ -72,17 +73,31 @@ const warheadRules = (name: string) => new WarheadRules(ini.getSection(name));
 const BRUTE_RULES = { name: 'BRUTE', type: ObjectType.Infantry };
 
 function makeTile(rx: number, ry: number) {
-    return { rx, ry, z: 0, dx: rx, dy: rx + ry, onBridgeLandType: undefined };
+    return { rx, ry, z: 0, dx: rx, dy: rx + ry, landType: LandType.Clear, onBridgeLandType: undefined };
 }
 
 interface WorldOpts {
     /** Cells whose land will not take a man on foot. */
     unwalkable?: string[];
-    /** Cells findObstacles reports as taken. */
+    /**
+     * Cells findObstacles reports as taken, keyed the way `obstacleKey` builds
+     * them: `"4,4"` blocks the ground, `"4,4@bridge"` blocks the deck above it.
+     */
     obstructed?: string[];
     /** Cells holding a building. */
     buildings?: string[];
+    /**
+     * Cells carrying a bridge overlay, by the overlay's tileElevation: 4 is a
+     * high bridge (Game.ts:252), 0 a low one lying on the ground. The land
+     * under a raised deck is beach - the Water zone - and the deck itself is
+     * road, so a zone read off the wrong layer is visible in the result.
+     */
+    bridges?: Record<string, number>;
 }
+
+/** Ground and deck are separate layers to `findObstacles`, so they key apart. */
+const obstacleKey = (tile: any, onBridge: boolean | undefined) =>
+    tile.rx + ',' + tile.ry + (onBridge ? '@bridge' : '');
 
 function world(opts: WorldOpts = {}) {
     const tiles = new Map<string, any>();
@@ -95,6 +110,17 @@ function world(opts: WorldOpts = {}) {
     const unwalkable = new Set(opts.unwalkable ?? []);
     const obstructed = new Set(opts.obstructed ?? []);
     const buildings = new Set(opts.buildings ?? []);
+    for (const [cell, tileElevation] of Object.entries(opts.bridges ?? {})) {
+        if (tileElevation > 0) {
+            const tile = tiles.get(cell);
+            tile.landType = LandType.Beach;
+            tile.onBridgeLandType = LandType.Road;
+        }
+    }
+    const bridgeOnTile = (tile: any) => {
+        const tileElevation = opts.bridges?.[key(tile)];
+        return tileElevation === undefined ? undefined : { tileElevation, isBridge: () => true };
+    };
     const created: any[] = [];
     const spawned: { obj: any; tile: any }[] = [];
     const destroyed: any[] = [];
@@ -121,14 +147,15 @@ function world(opts: WorldOpts = {}) {
         map: {
             tiles: { getByMapCoords: (x: number, y: number) => tiles.get(x + ',' + y) },
             mapBounds: { isWithinBounds: () => true },
-            tileOccupation: { getBridgeOnTile: () => undefined, getObjectsOnTile: () => [] },
+            tileOccupation: { getBridgeOnTile: bridgeOnTile, getObjectsOnTile: () => [] },
             terrain: {
                 getPassableSpeed: (tile: any) => (unwalkable.has(key(tile)) ? 0 : 1),
-                findObstacles: (node: any) => (obstructed.has(key(node.tile)) ? [{ obj: {}, static: true }] : []),
+                findObstacles: (node: any) => (obstructed.has(obstacleKey(node.tile, node.onBridge)) ? [{ obj: {}, static: true }] : []),
             },
             getObjectsOnTile: () => [],
             getGroundObjectsOnTile: (tile: any) => (buildings.has(key(tile)) ? [{ isBuilding: () => true }] : []),
-            getTileZone: () => ZoneType.Ground,
+            // Mirrors TileOccupation.getTileZone (TileOccupation.ts:116-118).
+            getTileZone: (tile: any, useBaseLandType: boolean = false) => getZoneType(useBaseLandType ? tile.landType : (tile.onBridgeLandType ?? tile.landType)),
         },
         alliances: { areAllied: () => false },
         gameOpts: { destroyableBridges: true },
@@ -137,7 +164,17 @@ function world(opts: WorldOpts = {}) {
         events: { dispatch: () => undefined },
         getCivilianPlayer: () => civilian,
         createUnitForPlayer: (rules: any, player: any) => {
-            const unit = { name: rules.name, rules, owner: player, isInfantry: () => true };
+            // What a freshly constructed Infantry carries: on the ground, at
+            // elevation 0, in the Ground zone.
+            const unit = {
+                name: rules.name,
+                rules,
+                owner: player,
+                onBridge: false,
+                zone: ZoneType.Ground,
+                position: { tileElevation: 0 },
+                isInfantry: () => true,
+            };
             created.push(unit);
             return unit;
         },
@@ -387,5 +424,85 @@ describe('AC-6 a mutator cannot reach a man off the ground', () => {
         const warhead = new Warhead(warheadRules('VirusGas') as any);
 
         expect(warhead.computeDamage(100, falling as any, game)).toBe(100);
+    });
+});
+
+// Task yr-mutator-bridge-spawn-level: a Brute made out of a man who was
+// standing on a raised bridge deck belongs ON the deck, not on the ground
+// under it. Retail AnimClass::Update 0x423AC0
+// (AnimClass_Update_0x423AC0.c:541-554) re-reads the cell after Unlimbo and
+// sets OnBridge when the animation's Z sits strictly above the cell's floor.
+
+/** The Brute the mutation of `victim` produced, once its animation has run. */
+function mutateOnTile(opts: WorldOpts, cell: string, victimOverrides: any = {}) {
+    const w = world(opts);
+    const victim = infantryAt(w.tiles.get(cell), victimOverrides);
+    kill(w.game, 'Mutate', victim, { name: 'yuri', isCombatant: () => true });
+    w.tick(61);
+    return w;
+}
+
+describe('yr-mutator-bridge-spawn-level: the Brute inherits the bridge level of the victim', () => {
+    test('AC-1 a man mutated on a raised deck yields a Brute marked onBridge', () => {
+        const { spawned } = mutateOnTile({ bridges: { '4,4': 4 } }, '4,4', { onBridge: true, tileElevation: 4 });
+
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].obj.onBridge).toBe(true);
+    });
+
+    test('AC-2 the Brute stands at the deck elevation, not on the ground', () => {
+        const { spawned } = mutateOnTile({ bridges: { '4,4': 4 } }, '4,4', { onBridge: true, tileElevation: 4 });
+
+        expect(spawned[0].obj.position.tileElevation).toBe(4);
+    });
+
+    test('AC-3 the Brute takes its zone from the layer it stands on', () => {
+        // A road deck over a beach: the two layers disagree about the zone, so
+        // the assertion can tell which one was read.
+        const opts = { bridges: { '4,4': 4 } };
+        expect(getZoneType(LandType.Beach)).toBe(ZoneType.Water);
+        expect(getZoneType(LandType.Road)).toBe(ZoneType.Ground);
+
+        const onDeck = mutateOnTile(opts, '4,4', { onBridge: true, tileElevation: 4 });
+        expect(onDeck.tiles.get('4,4').landType).toBe(LandType.Beach);
+        expect(onDeck.spawned[0].obj.zone).toBe(ZoneType.Ground);
+
+        // The same cell from underneath: now the beach is what counts.
+        const underDeck = mutateOnTile(opts, '4,4');
+        expect(underDeck.spawned[0].obj.zone).toBe(ZoneType.Water);
+    });
+
+    test('AC-4 a man not on a bridge yields a Brute on the ground', () => {
+        const plain = mutateOnTile({}, '4,4');
+
+        expect(plain.spawned[0].obj.onBridge).toBe(false);
+        expect(plain.spawned[0].obj.position.tileElevation).toBe(0);
+
+        // Standing UNDER a deck is the same case: the cell carries a bridge,
+        // the man does not, so the Brute stays on the floor of the cell.
+        const underDeck = mutateOnTile({ bridges: { '4,4': 4 } }, '4,4');
+
+        expect(underDeck.spawned[0].obj.onBridge).toBe(false);
+        expect(underDeck.spawned[0].obj.position.tileElevation).toBe(0);
+    });
+
+    test('AC-5 a low bridge lies on the ground, so it makes no OnBridge', () => {
+        // Retail compares the cell floor with the animation Z strictly
+        // (AnimClass_Update_0x423AC0.c:547-554); a deck at tileElevation 0 is
+        // not above anything, so the mark is never set. Deliberate - do not
+        // "fix" this into a >= comparison.
+        const { spawned } = mutateOnTile({ bridges: { '4,4': 0 } }, '4,4', { onBridge: true });
+
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].obj.onBridge).toBe(false);
+        expect(spawned[0].obj.position.tileElevation).toBe(0);
+    });
+
+    test('AC-6 a blocked cell under a free deck does not delay the Brute', () => {
+        const { spawned } = mutateOnTile({ bridges: { '4,4': 4 }, obstructed: ['4,4'] }, '4,4', { onBridge: true, tileElevation: 4 });
+
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].obj.onBridge).toBe(true);
+        expect(spawned[0].obj.position.tileElevation).toBe(4);
     });
 });
