@@ -61,10 +61,12 @@ export function isBelowDeck(elevation: number, deckElevation: number): boolean {
  * two agree; for an object being moved between layers they do not, so a caller
  * converting an existing hand-rolled placement has to check which it wants.
  *
- * MUST be called BEFORE the object is given its tile: assigning
- * `position.tile` recomputes the world position from the elevation already
- * stored (ObjectPosition.ts:199-205), so an elevation set afterwards leaves the
- * object drawn at the old height.
+ * Order relative to assigning the tile does NOT matter. `set tileElevation`
+ * (ObjectPosition.ts:72-79) calls `updateWorldPosition` and dispatches
+ * `onPositionChange` whenever `_tile` is already set, so an elevation assigned
+ * after the tile moves the drawn object too. The scenario for this change
+ * relies on exactly that: its RED override sets the elevation on an
+ * already-spawned Brute and watches the sprite follow.
  *
  * The zone comes from `getTileZone(tile, useBaseLandType)`: standing on a
  * bridge the land underfoot is `onBridgeLandType`, off it the cell's own land
