@@ -6,7 +6,7 @@ export class DockableTrait {
     public reservedDock?: any;
     [NotifyUnspawn.onUnspawn](target: any): void {
         this.undock(target);
-        this.reservedDock?.dockTrait.unreserveDockForUnit(target);
+        this.unreserve(target);
     }
     [NotifyOwnerChange.onChange](target: any): void {
         if (target.owner !== this.dock?.owner) {

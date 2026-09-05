@@ -100,11 +100,12 @@ export class ReturnOreTask extends Task {
                 if (unit.tile !== queueingTile) {
                     this.children.push(unit.rules.teleporter
                         ? new TeleportMoveToRefineryTask(this.game, this.target, dockingTile, queueingTile, () => this.chronoMinerCanTeleport(unit, dockingTile, this.target))
-                        // closeEnoughTiles 0: a waiter that stopped one cell
-                        // short of its free cell would stand on the pad's exit
-                        // and box the unloading harvester in (the observed
-                        // four-harvester freeze).
-                        : new MoveTask(this.game, queueingTile, false, { closeEnoughTiles: 0 }), new CallbackTask(() => {
+                        // closeEnoughTiles 0 + strict: a waiter that stopped one
+                        // cell short of its free cell would stand on the pad's
+                        // exit and box the unloading harvester in (the observed
+                        // four-harvester freeze). A strict failure lands in the
+                        // Fail -> LookingForRefinery branch below and re-polls.
+                        : new MoveTask(this.game, queueingTile, false, { closeEnoughTiles: 0, strictCloseEnough: true }), new CallbackTask(() => {
                         if (unit.moveTrait.lastMoveResult === MoveResult.Fail) {
                             harvesterTrait.status = HarvesterStatus.LookingForRefinery;
                         }
@@ -199,9 +200,7 @@ export class ReturnOreTask extends Task {
         harvesterTrait.ore = 0;
         harvesterTrait.gems = 0;
         if (unit.unitOrderTrait.getTasks().length === 1) {
-            // The pad is a foundation cell; the departure move keeps the link
-            // to the refinery so the pad column stays open behind it.
-            unit.unitOrderTrait.addTask(new GatherOreTask(this.game, undefined, false, [this.target]));
+            unit.unitOrderTrait.addTask(new GatherOreTask(this.game));
         }
         return true;
     }
@@ -236,8 +235,25 @@ export class ReturnOreTask extends Task {
         // island of its own in the shared graph. Reachability is decided on
         // the queueing tile beside the foundation, which is where the
         // harvester drives first anyway.
-        return unit.rules.teleporter ||
-            !!this.findReachableQueueingTile(unit, refinery, islandIdMap);
+        // Cheap island/height check only: the obstacle-checked search for a
+        // free waiting cell runs when the task actually picks one.
+        if (unit.rules.teleporter) {
+            return true;
+        }
+        const isReachable = (tile: any) => this.isReachableQueueingTile(tile, unit, refinery, islandIdMap);
+        const queueingTile = this.findArtQueueingTile(refinery);
+        if (queueingTile && isReachable(queueingTile)) {
+            return true;
+        }
+        return !!new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, refinery.tile, refinery.getFoundation(), 1, 1, isReachable).getNextTile();
+    }
+    private findArtQueueingTile(refinery: any): any {
+        if (!refinery.art.queueingCell) {
+            return undefined;
+        }
+        const queueingPos = new Vector2(refinery.tile.rx, refinery.tile.ry)
+            .add(refinery.art.queueingCell);
+        return this.game.map.tiles.getByMapCoords(queueingPos.x, queueingPos.y);
     }
     /**
      * Where a harvester waits for the dock. Retail refuses every radio link
@@ -249,15 +265,19 @@ export class ReturnOreTask extends Task {
     private findReachableQueueingTile(unit: any, refinery: any = this.target, islandIdMap: any = this.getIslandIdMap(unit)): any {
         const exits = this.findPadExitTiles(refinery);
         const isValid = (tile: any) => this.isValidQueueingTile(tile, unit, refinery, islandIdMap, exits);
-        if (refinery.art.queueingCell) {
-            const queueingPos = new Vector2(refinery.tile.rx, refinery.tile.ry)
-                .add(refinery.art.queueingCell);
-            const queueingTile = this.game.map.tiles.getByMapCoords(queueingPos.x, queueingPos.y);
-            if (queueingTile) {
-                const tile = new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, queueingTile, { width: 1, height: 1 }, 0, QUEUEING_SEARCH_RADIUS, isValid).getNextTile();
-                if (tile) {
-                    return tile;
-                }
+        const queueingTile = this.findArtQueueingTile(refinery);
+        // Already on a valid waiting cell within the search ring: stay put
+        // (retail: within 3 cells of the refinery the harvester does not move),
+        // otherwise every poll would shuffle the waiter inward as cells free up.
+        if (queueingTile &&
+            Math.max(Math.abs(unit.tile.rx - queueingTile.rx), Math.abs(unit.tile.ry - queueingTile.ry)) <= QUEUEING_SEARCH_RADIUS &&
+            isValid(unit.tile)) {
+            return unit.tile;
+        }
+        if (queueingTile) {
+            const tile = new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, queueingTile, { width: 1, height: 1 }, 0, QUEUEING_SEARCH_RADIUS, isValid).getNextTile();
+            if (tile) {
+                return tile;
             }
         }
         return new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, refinery.tile, refinery.getFoundation(), 1, QUEUEING_SEARCH_RADIUS, isValid).getNextTile();
@@ -274,6 +294,11 @@ export class ReturnOreTask extends Task {
             return exits;
         }
         exits.add(pad);
+        // ceiling: the exit set is one ring deep, so ring-2 cells (pad.ry±2 in
+        // column pad.rx+1) remain valid waiting cells and eight or more waiters
+        // can wall the departure off again; exclude the whole column
+        // x = pad.rx+1 within QUEUEING_SEARCH_RADIUS, or make MoveTask push a
+        // waiting harvester aside, if a bot ever fields that many per refinery.
         const foundation = refinery.getFoundation();
         const inFoundation = (rx: number, ry: number) => rx >= refinery.tile.rx && rx < refinery.tile.rx + foundation.width &&
             ry >= refinery.tile.ry && ry < refinery.tile.ry + foundation.height;
@@ -300,18 +325,18 @@ export class ReturnOreTask extends Task {
             ? this.game.map.terrain.getIslandIdMap(speedType, isInfantry)
             : undefined;
     }
+    private isReachableQueueingTile(tile: any, unit: any, refinery: any, islandIdMap: any): boolean {
+        return unit.zone === ZoneType.Air ||
+            (islandIdMap?.get(tile, false) === islandIdMap?.get(unit.tile, unit.onBridge) &&
+                Math.abs(tile.z - refinery.tile.z) < 2 &&
+                !tile.onBridgeLandType);
+    }
     private isValidQueueingTile(tile: any, unit: any, refinery: any, islandIdMap: any, exits: Set<any>): boolean {
-        if (exits.has(tile)) {
-            return false;
-        }
-        if (unit.zone === ZoneType.Air) {
-            return true;
-        }
-        return islandIdMap?.get(tile, false) === islandIdMap?.get(unit.tile, unit.onBridge) &&
-            Math.abs(tile.z - refinery.tile.z) < 2 &&
-            !tile.onBridgeLandType &&
+        return !exits.has(tile) &&
+            this.isReachableQueueingTile(tile, unit, refinery, islandIdMap) &&
             // a free cell, as MoveToDockTask.isValidQueueingTile requires
-            !this.game.map.terrain.findObstacles({ tile, onBridge: undefined }, unit).length;
+            (unit.zone === ZoneType.Air ||
+                !this.game.map.terrain.findObstacles({ tile, onBridge: undefined }, unit).length);
     }
     private findRefineryDockingTile(refinery: any): any {
         const dockingPos = {

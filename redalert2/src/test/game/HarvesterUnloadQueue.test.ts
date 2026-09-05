@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 // AttackTrait sits in an import cycle (MoveTask <-> harvester tasks); loading
 // HarvesterTrait first gives the order the app's own entry point produces.
 import { HarvesterTrait, HarvesterStatus } from '@/game/gameobject/trait/HarvesterTrait';
-import { GatherOreTask } from '@/game/gameobject/task/harvester/GatherOreTask';
 import { ReturnOreTask } from '@/game/gameobject/task/harvester/ReturnOreTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { CallbackTask } from '@/game/gameobject/task/system/CallbackTask';
@@ -186,6 +185,19 @@ describe('waiting for a dock', () => {
         expect(move.options?.closeEnoughTiles).toBe(0);
     });
 
+    test('a waiter already on a valid cell stays put (AC-2)', () => {
+        const w = world();
+        const docked = w.harvester('A', PAD.rx, PAD.ry);
+        w.refinery.dockTrait.dockUnitAt(docked, 0);
+        // ring 2 around the queueing cell, off the exits, cells inward are free
+        const unit = w.harvester('H', 16, 21);
+        const task = startReturn(w, unit);
+        expect(task.onTick(unit)).toBe(false);
+        expect(task.children.some((c: any) => c instanceof MoveTask)).toBe(false);
+        expect(task.children[0]).toBeInstanceOf(WaitTicksTask);
+        expect(unit.tile).toBe(w.tileAt(16, 21));
+    });
+
     test('dock freed: reserve and move (AC-3)', () => {
         const w = world();
         const docked = w.harvester('A', PAD.rx, PAD.ry);
@@ -253,26 +265,5 @@ describe('DockableTrait on teleport (AC-7)', () => {
         w.refinery.dockTrait.reserveDockAt(unit, 0);
         unit.traits.get(DockableTrait)[NotifyTeleport.onBeforeTeleport](unit, w.game, w.tileAt(30, 30), true);
         expect(w.refinery.dockTrait.hasReservedDockForUnit(unit)).toBe(true);
-    });
-});
-
-describe('the departure leg (AC-4 support)', () => {
-    test('the gather queued after unloading ignores the refinery on its first move', () => {
-        const w = world();
-        w.tileAt(17, 21).landType = LandType.Tiberium;
-        const unit = w.harvester('H', PAD.rx, PAD.ry);
-        const task = startReturn(w, unit);
-        (task as any).target = w.refinery;
-        w.refinery.dockTrait.dockUnitAt(unit, 0);
-        unit.harvesterTrait.status = HarvesterStatus.Unloading;
-        expect(task.onTick(unit)).toBe(true);
-        expect(w.owner.credits).toBe(250);
-        const gather = unit.unitOrderTrait.getTasks()[1] as any;
-        expect(gather).toBeInstanceOf(GatherOreTask);
-        gather.onStart(unit);
-        expect(gather.onTick(unit)).toBe(false);
-        const move = firstMove(gather) as any;
-        expect(at(move.targetTile, { rx: 17, ry: 21 })).toBe(true);
-        expect(move.options?.ignoredBlockers).toContain(w.refinery);
     });
 });
