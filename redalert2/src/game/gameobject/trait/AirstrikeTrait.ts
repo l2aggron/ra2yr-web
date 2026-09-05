@@ -1,6 +1,5 @@
 import { Coords } from "@/game/Coords";
 import { ObjectType } from "@/engine/type/ObjectType";
-import { Warhead } from "@/game/Warhead";
 import { TriggerSoundFxEvent } from "@/game/event/TriggerSoundFxEvent";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
@@ -8,7 +7,6 @@ import { TaskGroup } from "@/game/gameobject/task/system/TaskGroup";
 import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
-import { CollisionType } from "@/game/gameobject/unit/CollisionType";
 import { UnlandableTrait } from "@/game/gameobject/trait/UnlandableTrait";
 import { AirstrikeTargetMark } from "@/game/gameobject/trait/AirstrikeTargetMark";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
@@ -58,6 +56,8 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     private target?: any;
     private planeRules?: any;
     private weaponRules?: any;
+    /** The map edge this team flew in from; a broken channel sends it back. */
+    private entryPoint?: Vector2;
     private planes: StrikePlane[] = [];
 
     isOnMission(): boolean {
@@ -144,6 +144,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             ? game.rules.getWeapon(planeRules.primary)
             : undefined;
         this.onMission = true;
+        this.entryPoint = entryPoint;
         this.planes = [];
         for (let i = 0; i < planeCount; i++) {
             this.launchPlane(designator, targetTile, entryPoint, game);
@@ -173,7 +174,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         // the target vanishing reaches ClearTarget only - no abort sound (that
         // sits in the owner branch, see onDesignatorGone).
         if (target && !targetAlive) {
-            this.clearTarget();
+            this.clearTarget(game);
         }
         const rangeHelper = new RangeHelper(game.map.tileOccupation);
         const targetTile = targetAlive ? (target.centerTile ?? target.tile) : undefined;
@@ -195,7 +196,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             if (plane.burstsLeft <= 0) {
                 plane.burstsLeft = Math.max(1, this.weaponRules?.burst ?? 1);
             }
-            this.dropBombs(gameObject, target, game);
+            this.dropBombs(plane, target, game);
             plane.burstsLeft--;
             // Weapon.fire uses the weapon's own ROF as the between-burst delay
             // for an aircraft; the airstrike run follows the same rule.
@@ -279,7 +280,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     private resetTarget(target: any, game: any): void {
         const first = this.planes[0];
         if (first && this.planes.some((plane) => plane.ammo !== first.ammo)) {
-            this.clearTarget();
+            this.clearTarget(game);
             return;
         }
         this.unmarkTarget(this.target);
@@ -315,7 +316,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * `pTarget != Target` clause would wave every designation through and the
      * recharge would never bite.
      */
-    private clearTarget(): void {
+    private clearTarget(game: any): void {
         // With no planes out (a finished run) only the link and the mark go.
         // If one plane is out of ammo they all are: a strike is never left half
         // armed to be re-aimed later.
@@ -325,11 +326,37 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             }
         }
         for (const plane of this.planes) {
+            // @0x41DB40 walks the plane chain and, per plane, assigns mission 4
+            // (Retreat) - `(*vtable + 0x1e8)(4,0)` - and SetTarget(NULL). Only
+            // flagging the plane would leave it on its launch lane, flying on
+            // over the abandoned target: the wiki's "the MiGs simply turn back"
+            // is a new flight, not a cancelled attack.
+            if (!plane.retreating && !plane.obj.isDestroyed && plane.obj.isSpawned) {
+                this.retreatPlane(plane, game);
+            }
             plane.retreating = true;
             plane.burstsLeft = 0;
         }
         this.unmarkTarget(this.target);
         this.target = undefined;
+    }
+
+    /**
+     * Turn one plane around: `computeFlightPath` walks FROM its second argument
+     * THROUGH its first out to the hard bounds, so passing the team's entry
+     * point as the "target" gives the lane home. A plane sitting exactly on the
+     * entry point has no heading to derive and keeps the flight it has.
+     */
+    private retreatPlane(plane: StrikePlane, game: any): void {
+        if (!this.entryPoint) {
+            return;
+        }
+        const planeCoords = new Vector2(plane.obj.tile.rx, plane.obj.tile.ry);
+        const flightPath = this.computeFlightPath(this.entryPoint, planeCoords, game);
+        if (!flightPath) {
+            return;
+        }
+        this.flyTo(plane, [flightPath.toTile], game);
     }
 
     /**
@@ -348,7 +375,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         if (!this.target || target === this.target) {
             return;
         }
-        this.clearTarget();
+        this.clearTarget(game);
     }
 
     [NotifyDestroy.onDestroy](gameObject: any, game: any): void {
@@ -365,7 +392,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         if (!this.target) {
             return;
         }
-        this.clearTarget();
+        this.clearTarget(game);
     }
 
     /**
@@ -384,7 +411,10 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         if (sound && firstAlive && !gameObject.owner?.isAi) {
             game.events.dispatch(new TriggerSoundFxEvent(sound, firstAlive.obj.tile));
         }
-        this.clearTarget();
+        // ClearTarget first, while every plane is still in the list: the
+        // retreat flight it issues then runs on the plane's own unitOrderTrait
+        // and outlives the designator.
+        this.clearTarget(game);
         for (const plane of this.planes.slice()) {
             this.removeAircraft(plane, game);
         }
@@ -434,18 +464,23 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         }
     }
 
-    private dropBombs(designator: any, target: any, game: any): void {
+    /**
+     * The run is the plane firing its own `[BPLN] Primary=Maverick3`: going
+     * through `Weapon.fire` is what creates the `AirToGroundMissile` (DRAGON)
+     * projectile at the artmd.ini `[BPLN] PrimaryFireFLH=25,100,0` muzzle point
+     * and dispatches the `WeaponFireEvent` that `Report=MigAttack` hangs off.
+     *
+     * The two burst counters coexist deliberately: this trait keeps the run's
+     * shot count (`[Maverick3] Burst=2`) and cadence (`ROF=10`) and only borrows
+     * `Weapon.fire` for the individual shot, because `Weapon.fire`'s own
+     * aircraft branch overrides `Burst` and hands a `Fighter=yes` plane a single
+     * shot per run - half the strike, and a different damage total.
+     *
+     * A plane type with no primary weapon fires nothing, as in retail.
+     */
+    private dropBombs(plane: StrikePlane, target: any, game: any): void {
         const targetTile = target.centerTile ?? target.tile;
-        const weaponRules = this.weaponRules;
-        const warheadName = weaponRules?.warhead ?? game.rules.combatDamage.c4Warhead;
-        const damage = weaponRules?.damage ?? 120;
-        const warhead = new Warhead(game.rules.getWarhead(warheadName));
-        const targetZone = game.map.getTileZone(targetTile);
-        warhead.detonate(game, damage, targetTile, 0, target.position.worldPosition.clone(), targetZone, CollisionType.None, game.createTarget(target, targetTile), {
-            player: designator.owner,
-            obj: designator.isDestroyed ? undefined : designator,
-            weapon: undefined,
-        } as any, false, undefined, undefined);
+        plane.obj.primaryWeapon?.fire(game.createTarget(target, targetTile), game);
     }
 
     /**
