@@ -125,7 +125,13 @@ export class AnimToInfantryTrait {
             // last frame and tries again, so the unit arrives late, not never.
             return false;
         }
-        placeOnBridgeLevel(game.map, entry.product, entry.tile, deck);
+        // The mark and the height follow retail's strict comparison, but the
+        // ZONE follows the surface the man was standing on: off a LOW bridge he
+        // gets no mark, and reading the water it spans instead of its road
+        // would make him a naval-layer object
+        // (Target.usesGroundLayerUnderBridge, Target.ts:93) that can never
+        // rejoin the deck every other unit on that span walks.
+        placeOnBridgeLevel(game.map, entry.product, entry.tile, deck, entry.onBridge);
         game.spawnObject(entry.product, entry.tile);
         return true;
     }

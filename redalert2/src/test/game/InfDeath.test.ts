@@ -111,7 +111,12 @@ function world(opts: WorldOpts = {}) {
     const obstructed = new Set(opts.obstructed ?? []);
     const buildings = new Set(opts.buildings ?? []);
     for (const [cell, tileElevation] of Object.entries(opts.bridges ?? {})) {
-        if (tileElevation > 0) {
+        // Every bridge overlay declares Land=Road, the low ones included
+        // ([LOBRDG01..] in rulesmd.ini), and the water or beach it spans stays
+        // the cell's own land. Both layers are set whatever the elevation, so a
+        // zone read off the wrong one is visible in the result for a low bridge
+        // exactly as it is for a high one.
+        {
             const tile = tiles.get(cell);
             tile.landType = LandType.Beach;
             tile.onBridgeLandType = LandType.Road;
@@ -496,6 +501,29 @@ describe('yr-mutator-bridge-spawn-level: the Brute inherits the bridge level of 
         expect(spawned).toHaveLength(1);
         expect(spawned[0].obj.onBridge).toBe(false);
         expect(spawned[0].obj.position.tileElevation).toBe(0);
+    });
+
+    test('AC-9 a low bridge is gated on the ground, because that is where the Brute lands', () => {
+        // The obstacle test and the placement have to name the same layer. A
+        // low bridge yields no OnBridge mark (AC-5), so the man comes down on
+        // the cell floor and it is the floor that has to be clear - asking the
+        // deck instead would clear him against a layer he never reaches.
+        const { spawned } = mutateOnTile({ bridges: { '4,4': 0 }, obstructed: ['4,4'] }, '4,4', { onBridge: true });
+
+        expect(spawned).toHaveLength(0);
+    });
+
+    test('AC-10 a Brute off a low bridge stands on the bridge, not in the water it spans', () => {
+        // The mark follows retail's strict comparison and is not set here, but
+        // the man was standing on the road surface, so that is the land his
+        // zone is read from - the same Ground every other unit crossing that
+        // bridge carries. Reading the span's own water instead would make him a
+        // naval-layer object (Target.usesGroundLayerUnderBridge) that can never
+        // rejoin the deck.
+        const { spawned } = mutateOnTile({ bridges: { '4,4': 0 } }, '4,4', { onBridge: true });
+
+        expect(getZoneType(LandType.Beach)).toBe(ZoneType.Water);
+        expect(spawned[0].obj.zone).toBe(ZoneType.Ground);
     });
 
     test('AC-6 a blocked cell under a free deck does not delay the Brute', () => {

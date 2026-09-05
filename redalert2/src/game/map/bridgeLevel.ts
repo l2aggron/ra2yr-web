@@ -66,11 +66,19 @@ export function isBelowDeck(elevation: number, deckElevation: number): boolean {
  * stored (ObjectPosition.ts:199-205), so an elevation set afterwards leaves the
  * object drawn at the old height.
  *
- * The zone comes from `getTileZone(tile, useBaseLandType)` with
- * `useBaseLandType = !bridge`: on the deck the road under the object is
- * `onBridgeLandType`, underneath it is the cell's own land
+ * The zone comes from `getTileZone(tile, useBaseLandType)`: standing on a
+ * bridge the land underfoot is `onBridgeLandType`, off it the cell's own land
  * (TileOccupation.ts:116-118). Note GameMap.getTileZone names that parameter
  * `includeAdjacent` (GameMap.ts:204), which it is not.
+ *
+ * `onBridgeLayer` is which surface the object stands on, and it defaults to
+ * "the one it is marked onto". The two come apart only where the OnBridge mark
+ * is withheld from an object that is nonetheless on a bridge -- a LOW bridge,
+ * whose deck lies at the cell floor and so never earns the mark
+ * (SPEC-BRDG-26). Reading such an object's zone off the water the bridge spans
+ * would classify it as naval (`Target.usesGroundLayerUnderBridge`,
+ * Target.ts:93) and it could never rejoin the deck the rest of the traffic
+ * walks; the surface underfoot is road either way.
  */
 export function placeOnBridgeLevel<Z>(map: {
     getTileZone(tile: BridgeTile, useBaseLandType?: boolean): Z;
@@ -78,10 +86,10 @@ export function placeOnBridgeLevel<Z>(map: {
     onBridge: boolean;
     zone: Z;
     position: { tileElevation: number };
-}, tile: BridgeTile, bridge: Bridge | undefined): void {
+}, tile: BridgeTile, bridge: Bridge | undefined, onBridgeLayer: boolean = !!bridge): void {
     obj.onBridge = !!bridge;
     obj.position.tileElevation = bridge?.tileElevation ?? 0;
-    obj.zone = map.getTileZone(tile, !bridge);
+    obj.zone = map.getTileZone(tile, !onBridgeLayer);
 }
 
 /**
