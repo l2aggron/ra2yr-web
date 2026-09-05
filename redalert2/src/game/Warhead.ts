@@ -509,24 +509,45 @@ export class Warhead {
         const processedObjects = new Set<GameObject>();
         const objectDistances = new Map<GameObject, number[]>();
         const rangeHelper = new RangeHelper(gameWorld.map.tileOccupation as any);
+        // Retail MapClass::DamageArea 0x489280 (gamemd.exe.c:110080, :110115)
+        // never consults the collision that produced the blast. It classifies by
+        // the detonation's OWN altitude over the blast cell -
+        // `blastZ > BridgeHeight/2 + Cell::GetGroundHeight(cell)`, BridgeHeight
+        // = 416 leptons = BridgeLevels(4) * LevelHeight(104) - and then admits
+        // only that side's occupant chain: cell->AltObject (+0xE8) above the
+        // threshold, cell->FirstObject (+0xE4) at or below. Our equivalent of
+        // BridgeHeight is the deck overlay's own tileElevation (Game.ts:252),
+        // so the threshold is half of it. A cell with no raised deck has no
+        // second chain, and `undefined` keeps the split out of the way of every
+        // ordinary detonation.
+        const deckElevation = gameWorld.map.getObjectsOnTile(centerTile)
+            .find(obj => obj.isOverlay() && obj.isBridge())?.tileElevation ?? 0;
+        const blastOnBridge = deckElevation > 0 ? elevation > deckElevation / 2 : undefined;
         const tileFinder = new RadialTileFinder(gameWorld.map.tiles as any, gameWorld.map.mapBounds as any, centerTile as any, { width: 1, height: 1 }, 0, Math.ceil(cellSpread), () => true);
         let currentTile: any;
         while ((currentTile = tileFinder.getNextTile())) {
             for (const obj of gameWorld.map.getObjectsOnTile(currentTile)) {
                 if (processedObjects.has(obj) && !obj.isBuilding())
                     continue;
-                if (collisionType === CollisionType.UnderBridge && obj.isUnit() && (obj as UnitObject).onBridge)
+                // The deck's own overlay belongs to the on-deck chain; every
+                // other overlay (walls, ore, low-bridge heads) stands on the
+                // ground under it. A flyer stands on neither, so the split
+                // leaves it alone - retail keeps air objects out of both cell
+                // chains, and filtering them here would make every AA burst
+                // over a bridge harmless.
+                if (blastOnBridge !== undefined && obj.zone !== ZoneType.Air &&
+                    blastOnBridge !== (obj.isOverlay() ? obj.isBridge() : !!obj.onBridge))
                     continue;
                 if (sourceObj && obj.isTechno() && obj.rules.typeImmune && obj.owner === sourcePlayer && obj.name === sourceObj.name)
                     continue;
                 if (!this.canDamage(obj, currentTile, zone))
                     continue;
-                if (obj.isOverlay()) {
-                    if ((!collisionType && Math.abs(obj.tileElevation - elevation) > 0.1) ||
-                        (collisionType === CollisionType.OnBridge && !obj.isBridge())) {
-                        continue;
-                    }
-                }
+                // Off a bridge cell an overlay is only reached by a blast at its
+                // own elevation; on one, the deck classification has decided
+                // already and this altitude match would only re-litigate it.
+                if (obj.isOverlay() && blastOnBridge === undefined && !collisionType &&
+                    Math.abs(obj.tileElevation - elevation) > 0.1)
+                    continue;
                 let distance: number;
                 if (obj.isBuilding()) {
                     distance = currentTile === centerTile ? 0 : rangeHelper.distance3(currentTile as any, centerCoords) / Coords.LEPTONS_PER_TILE;
