@@ -878,27 +878,76 @@ describe('Boris airstrike - which planes turn back (AC-13, SPEC-AIR-30)', () => 
         });
     });
 
-    test('AC-13 a plane inside the stop-manoeuvre margin counts as past', () => {
-        // One tile short of the target. [BPLN] Speed=16 is 40.96 leptons/tick
-        // (ObjectRules.iniSpeedToLeptonsPerTick, 256*16/100); braking at the
-        // WingedLocomotor's 2 leptons/tick covers ~1.6 tiles, plus the one path
-        // tile the cancelling MoveTask is committed to - ~2.6 tiles of
-        // carry-forward, so this plane would cross the target after the break.
-        const { planes, launchFlights } = launchAndBreak(TARGET_TILE.y - 1);
+    /**
+     * The load-bearing number of the two-lane rule, recomputed here from the
+     * same inputs the trait uses, so changing either the rules or the formula
+     * goes red rather than silently widening the band:
+     * a cancelled cruise-speed flight holds `rules.speed` and turns at
+     * `rules.rot` (`WingedLocomotor.ts:295` short-circuits the braking flag away
+     * when the cancel destination is outside the turn circle), so the bound on
+     * how far it carries forward is the turn radius
+     * `speed / degToRad(rot)` (`TargetUtil.computeTurnCircle`, `TargetUtil.ts:22`).
+     */
+    const MARGIN_TILES = planeRules.speed / ((planeRules.rot * Math.PI) / 180) / 256;
+
+    test('AC-13 the margin is the plane turn radius, ~3.26 tiles for a MiG', () => {
+        // [BPLN] Speed=16 -> 256*16/100 leptons a tick
+        // (ObjectRules.iniSpeedToLeptonsPerTick, TechnoRules.ts:634).
+        expect(planeRules.speed).toBeCloseTo(40.96, 6);
+        // [BPLN] ROT=2 -> 2/256*360 degrees a tick (ObjectRules.iniRotToDegsPerTick).
+        expect(planeRules.rot).toBeCloseTo(2.8125, 6);
+        expect(MARGIN_TILES).toBeCloseTo(3.2594, 3);
+    });
+
+    test('AC-13 a plane inside the margin counts as past', () => {
+        // Three tiles short: inside the turn radius, so by the time the retreat
+        // leg starts the plane would already have crossed the target.
+        const shortBy = Math.floor(MARGIN_TILES);
+        expect(shortBy).toBe(3);
+        const { planes, launchFlights } = launchAndBreak(TARGET_TILE.y - shortBy);
         planes.forEach((plane: any, index: number) => {
             expect(plane.flight).toBe(launchFlights[index]);
             expect(plane.retreating).toBe(true);
         });
     });
 
-    // 4 tiles is the bound the live scenario breaks the channel at
-    // (BREAK_MIN_TILES in e2e/scenarios/boris-airstrike.mjs), so the margin has
-    // to stay well inside it.
-    test('AC-13 a plane four tiles short of the target still turns back', () => {
-        const { planes, launchFlights, building } = launchAndBreak(TARGET_TILE.y - 4);
+    // One tile past the margin turns back; the live scenario breaks the channel
+    // no nearer than BREAK_MIN_TILES = 6 (e2e/scenarios/boris-airstrike.mjs), so
+    // phase 5 sits well outside the band either way.
+    test('AC-13 a plane just outside the margin still turns back', () => {
+        const shortBy = Math.ceil(MARGIN_TILES);
+        expect(shortBy).toBe(4);
+        const { planes, launchFlights, building } = launchAndBreak(TARGET_TILE.y - shortBy);
         planes.forEach((plane: any, index: number) => {
             expect(plane.flight).not.toBe(launchFlights[index]);
             expectHeadingAwayFromTarget(laneTiles(plane.flight), plane.obj.tile, building.centerTile);
+        });
+    });
+
+    test('AC-13 a plane the re-point skipped is judged against the lane it is actually on', () => {
+        // resetTarget skips a plane with no ammo, so its lane keeps pointing at
+        // the target it actually flew at - which is the flight the retreat has
+        // to reason about, not the target the strike moved to without it.
+        const { game, trait, boris, building } = launch(false, { startLocation: START_NW });
+        const planes = trait.getPlanes();
+        for (const plane of planes) {
+            plane.obj.position.tile = building.centerTile;
+        }
+        tick(trait, boris, game, 13);
+        expect(planes.every((plane: any) => plane.ammo === 0)).toBe(true);
+        const other = makeBuilding(game.tileAt(20, 18));
+        const flightsBefore = planes.map((plane: any) => plane.flight);
+        trait.startMission(boris, other, game);
+        expect(trait.getTarget()).toBe(other);
+        planes.forEach((plane: any, index: number) => {
+            expect(plane.lane.targetTile).toBe(building.centerTile);
+            expect(plane.flight).toBe(flightsBefore[index]);
+        });
+        trait[NotifyTargetChange.onTargetChange](boris, game, undefined);
+        planes.forEach((plane: any, index: number) => {
+            // Over its own target and spent: it is leaving already.
+            expect(plane.flight).toBe(flightsBefore[index]);
+            expect(plane.retreating).toBe(true);
         });
     });
 

@@ -16,6 +16,7 @@ import { NotifyUnspawn } from "@/game/gameobject/trait/interface/NotifyUnspawn";
 import { NotifyTargetChange } from "@/game/gameobject/trait/interface/NotifyTargetChange";
 import { Vector2 } from "@/game/math/Vector2";
 import { bresenham } from "@/util/bresenham";
+import { degToRad } from "@/game/math/geometry";
 
 // Retail AirstrikeClass::SpawnAircraft (@0x41D860) and ReassignTarget
 // (@0x41DA20) both call StartAirstrikeTimer(100000) on a building target. The
@@ -25,12 +26,6 @@ const TARGET_MARK_TIMER_TICKS = 100000;
 const TARGET_MARK_TINT_STAGE = 1;
 // How close a plane has to be to its target before it starts its bombing run.
 const DROP_RANGE_TILES = 2;
-// Leptons of speed a plane sheds per tick while braking: `WingedLocomotor`
-// steps `currentHorizSpeed` down by 2 a tick (`WingedLocomotor.ts:283`).
-const AIR_BRAKING_LEPTONS_PER_TICK = 2;
-// The cancelling `MoveTask` finishes the path step it is already on before it
-// stops, so the plane carries forward one tile on top of its braking distance.
-const STOP_MANOEUVRE_PATH_TILES = 1;
 
 interface StrikePlane {
     obj: any;
@@ -299,6 +294,10 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         const targetTile = target.centerTile ?? target.tile;
         const targetCoords = new Vector2(targetTile.rx, targetTile.ry);
         for (const plane of this.planes) {
+            // A plane this loop skips keeps its old `lane`, target tile and all,
+            // on purpose: it is not flying at the strike's new target, and the
+            // teardown's short/past decision has to be taken against the flight
+            // the plane is actually on.
             if (plane.ammo <= 0) {
                 continue;
             }
@@ -395,19 +394,36 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     }
 
     /**
-     * How far, in tiles, a plane carries forward once its flight is cancelled:
-     * the braking distance from its own `Speed` (`[BPLN] Speed=16`, which
-     * `ObjectRules.iniSpeedToLeptonsPerTick` turns into 40.96 leptons a tick)
-     * at the locomotor's fixed deceleration, plus the path step the cancelling
-     * move is committed to - ~2.6 tiles for a MiG, well inside the 4 tiles the
-     * live scenario breaks the channel at. This is a margin against the engine's
-     * stop manoeuvre, not a retail number - retail's `Mission::Retreat`
-     * (@0x41DB40) turns the plane where it stands.
+     * A bound, in tiles, on how far a plane carries forward after its flight is
+     * cancelled and before its heading has actually come round: the radius of
+     * the turn it flies.
+     *
+     * `WingedLocomotor` only sheds speed (2 leptons a tick,
+     * `WingedLocomotor.ts:284`) while `deceleratingToTurn`, and the `||` at
+     * `WingedLocomotor.ts:295` short-circuits that flag away in exactly the case
+     * this margin guards - a cancel at cruise speed whose destination lies
+     * outside the turn circle. The plane then holds `rules.speed` and turns at
+     * `rules.rot`, so the bound is that turn circle's radius,
+     * `speed / degToRad(rot)` (`TargetUtil.computeTurnCircle`, `TargetUtil.ts:22`,
+     * called from `WingedLocomotor.ts:292-294`). For a MiG: `[BPLN] Speed=16` ->
+     * 40.96 leptons a tick (`ObjectRules.iniSpeedToLeptonsPerTick`) and `ROT=2`
+     * -> 2.8125 degrees a tick, so 834 leptons = ~3.26 tiles - inside the 6
+     * tiles the live scenario breaks the channel at (`BREAK_MIN_TILES`), and
+     * wider than the ~1.6-tile braking distance of the case that does
+     * decelerate.
+     *
+     * This is a margin against THIS engine's stop manoeuvre, not a retail
+     * number: retail's `Mission::Retreat` (@0x41DB40) turns the plane where it
+     * stands. A type with `ROT=0` cannot turn at all, and its infinite radius
+     * correctly means it is never asked to turn back.
      */
     private getStopManoeuvreTiles(plane: StrikePlane): number {
         const speed = plane.obj.rules.speed ?? 0;
-        const brakingLeptons = (speed * speed) / (2 * AIR_BRAKING_LEPTONS_PER_TICK);
-        return brakingLeptons / Coords.LEPTONS_PER_TILE + STOP_MANOEUVRE_PATH_TILES;
+        const rot = plane.obj.rules.rot ?? 0;
+        if (rot <= 0) {
+            return Number.POSITIVE_INFINITY;
+        }
+        return speed / degToRad(rot) / Coords.LEPTONS_PER_TILE;
     }
 
     /**
