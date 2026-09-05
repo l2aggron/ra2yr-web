@@ -662,7 +662,10 @@ export async function run({ page, expect, table, section, log, sample, config })
         expect(ac21.lost > 0, 'AC-21: and loses hit points to the shells that stopped on it', ac21);
     } finally {
         table('  phases (speed 6 = 60 ticks/s)', phases, ['phase', 'tick', 'seconds']);
-        await stopShotRecorder(page).catch(() => {});
+        // Teardown runs after a failed assertion too, when the page may already
+        // be gone; a recorder that cannot be detached costs nothing, and letting
+        // it throw here would replace the real failure with a teardown error.
+        await stopShotRecorder(page).catch((error) => log(`  (could not stop the shot recorder: ${error})`));
         await page.evaluate(() => {
             const cast = window.__e2eCast;
             if (!cast) return;
