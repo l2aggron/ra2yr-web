@@ -14,6 +14,10 @@ export { LandType } from '../../src/game/type/LandType.ts';
 export { HarvesterStatus } from '../../src/game/gameobject/trait/HarvesterTrait.ts';
 export { EventType } from '../../src/game/event/EventType.ts';
 import { IsoCoords } from '../../src/engine/IsoCoords.ts';
+// A re-export creates no local binding, and `boardTransport` below needs the
+// VALUES of these two enums, so they are imported as well.
+import { OrderType as OrderTypeValue } from '../../src/game/order/OrderType.ts';
+import { EventType as EventTypeValue } from '../../src/game/event/EventType.ts';
 
 /**
  * Evaluate `probe` in the page every `every` ms, `times` times, collecting the
@@ -313,6 +317,68 @@ export const castStop = (page, who) => page.evaluate((key) => {
     }
     return true;
 }, who);
+
+/**
+ * Walk a passenger into a transport, and say which route got it there.
+ *
+ * Boarding is SETUP, not a criterion: it must not be able to fail a run. The
+ * ordered route is tried first because it is the one a player uses; when the
+ * pathing does not deliver inside `polls` polls of `pollMs`, the scripted load
+ * reproduces `EnterTransportTask`'s EnterTransport state exactly
+ * (`src/game/gameobject/task/EnterTransportTask.ts`: limbo with
+ * `inTransport: true`, dispatch EnterTransportEvent + EnterObjectEvent, push
+ * onto `transportTrait.units`). Which route ran is handed to `log`, because a
+ * scenario whose numbers came off a scripted load has to say so.
+ * `kflow/tasks/BACKLOG/yr-battle-bunker-entry-flake` is the same shape of
+ * flake, and it cost another task a whole run.
+ */
+export async function boardTransport(page, passengerKey, transportKey,
+    { log = () => {}, polls = 80, pollMs = config.sampleMs } = {}) {
+    const state = await page.evaluate(([p, t]) => {
+        const cast = window.__e2eCast;
+        return {
+            passenger: cast[p].id,
+            transport: cast[t].id,
+            aboard: cast[t].transportTrait.units.length,
+            already: cast[t].transportTrait.units.includes(cast[p]),
+        };
+    }, [passengerKey, transportKey]);
+    if (state.already) {
+        log(`  ${passengerKey} is already aboard ${transportKey}`);
+        return { route: 'already', polls: 0 };
+    }
+    await orderUnits(page, [state.passenger], OrderTypeValue.EnterTransport, state.transport);
+    for (let poll = 0; poll < polls; poll++) {
+        await page.waitForTimeout(pollMs);
+        const aboard = await page.evaluate((t) =>
+            window.__e2eCast[t].transportTrait.units.length, transportKey);
+        if (aboard > state.aboard) {
+            log(`  ${passengerKey} boarded ${transportKey} by ORDER after ${poll + 1} polls `
+                + `(${((poll + 1) * pollMs) / 1000}s)`);
+            return { route: 'order', polls: poll + 1 };
+        }
+    }
+    const scripted = await page.evaluate(([p, t, enterTransport, enterObject]) => {
+        const game = window.__ra2debug.game;
+        const cast = window.__e2eCast;
+        const unit = cast[p];
+        const transport = cast[t];
+        unit.unitOrderTrait.cancelAllTasks();
+        const controlGroup = game.getUnitSelection().getOrCreateSelectionModel(unit).getControlGroupNumber();
+        game.limboObject(unit, { selected: false, controlGroup, inTransport: true });
+        // The event classes do not exist on this side of the bridge, and
+        // GameEventBus keys purely off `event.type`, so the two shapes
+        // EnterTransportEvent(target) and EnterObjectEvent(target, source) are
+        // reproduced literally.
+        game.events.dispatch({ type: enterTransport, target: transport });
+        game.events.dispatch({ type: enterObject, target: transport, source: unit });
+        transport.transportTrait.units.push(unit);
+        return { aboard: transport.transportTrait.units.length, limboed: !unit.isSpawned };
+    }, [passengerKey, transportKey, EventTypeValue.EnterTransport, EventTypeValue.EnterObject]);
+    log(`  ${passengerKey} did not board ${transportKey} by order in `
+        + `${(polls * pollMs) / 1000}s -- SCRIPTED load used: ${JSON.stringify(scripted)}`);
+    return { route: 'scripted', polls, ...scripted };
+}
 
 /**
  * When the scenario's action began, for the recording's cut: `frameOn` sets

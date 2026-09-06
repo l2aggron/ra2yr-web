@@ -138,6 +138,9 @@ __stripped_output.js
 _temp_builtIn/
 
 #शंकर 
-# Live e2e scenarios: browser profiles and run output stay local
-e2e/.profiles/
-e2e/out/
+# Live e2e scenarios: browser profiles and run output stay local. The globs
+# cover the per-scenario/per-worker variants E2E_PROFILES_DIR and E2E_OUT_DIR
+# point at when several runs share this machine (e2e/.profiles-<slug>/,
+# e2e/out-<slug>/).
+e2e/.profiles*/
+e2e/out*/

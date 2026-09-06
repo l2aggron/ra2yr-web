@@ -47,7 +47,7 @@
 // wrong", legibly, and not as a behaviour failure.
 import {
     ObjectType, OrderType, EventType,
-    spawnCast, castAttack, castSelect, castFreeze, castStop, orderUnits,
+    spawnCast, castAttack, castSelect, castFreeze, castStop, orderUnits, boardTransport,
     sample, markAction, caption, captionOff, revealCast, frameCast,
 } from '../lib/game.mjs';
 
@@ -430,68 +430,6 @@ const firePhaseProbe = () => {
     };
 };
 
-// ------------------------------------------------------------------- boarding
-
-/**
- * Walk a passenger into the transport, and say which route got it there.
- *
- * Boarding is SETUP, not a criterion: it must not be able to fail the run.  The
- * ordered route is tried first because it is the one a player uses; when the
- * pathing does not deliver inside a generous budget, the scripted load
- * reproduces `EnterTransportTask`'s EnterTransport state exactly
- * (`src/game/gameobject/task/EnterTransportTask.ts`: limbo with
- * `inTransport: true`, dispatch EnterTransportEvent + EnterObjectEvent, push
- * onto `transportTrait.units`).  Which route ran is logged.
- * `kflow/tasks/BACKLOG/yr-battle-bunker-entry-flake` is the same shape of
- * flake, and it cost another task a whole run.
- */
-async function boardTransport(page, passengerKey, transportKey, log) {
-    const state = await page.evaluate(([p, t]) => {
-        const cast = window.__e2eCast;
-        return {
-            passenger: cast[p].id,
-            transport: cast[t].id,
-            aboard: cast[t].transportTrait.units.length,
-            already: cast[t].transportTrait.units.includes(cast[p]),
-        };
-    }, [passengerKey, transportKey]);
-    if (state.already) {
-        log(`  ${passengerKey} is already aboard ${transportKey}`);
-        return { route: 'already', polls: 0 };
-    }
-    await orderUnits(page, [state.passenger], OrderType.EnterTransport, state.transport);
-    for (let poll = 0; poll < BOARD_POLLS; poll++) {
-        await page.waitForTimeout(POLL_MS);
-        const aboard = await page.evaluate((t) =>
-            window.__e2eCast[t].transportTrait.units.length, transportKey);
-        if (aboard > state.aboard) {
-            log(`  ${passengerKey} boarded ${transportKey} by ORDER after ${poll + 1} polls `
-                + `(${((poll + 1) * POLL_MS) / 1000}s)`);
-            return { route: 'order', polls: poll + 1 };
-        }
-    }
-    const scripted = await page.evaluate(([p, t, enterTransport, enterObject]) => {
-        const game = window.__ra2debug.game;
-        const cast = window.__e2eCast;
-        const unit = cast[p];
-        const transport = cast[t];
-        unit.unitOrderTrait.cancelAllTasks();
-        const controlGroup = game.getUnitSelection().getOrCreateSelectionModel(unit).getControlGroupNumber();
-        game.limboObject(unit, { selected: false, controlGroup, inTransport: true });
-        // The event classes do not exist on this side of the bridge, and
-        // GameEventBus keys purely off `event.type`, so the two shapes
-        // EnterTransportEvent(target) and EnterObjectEvent(target, source) are
-        // reproduced literally.
-        game.events.dispatch({ type: enterTransport, target: transport });
-        game.events.dispatch({ type: enterObject, target: transport, source: unit });
-        transport.transportTrait.units.push(unit);
-        return { aboard: transport.transportTrait.units.length, limboed: !unit.isSpawned };
-    }, [passengerKey, transportKey, EventType.EnterTransport, EventType.EnterObject]);
-    log(`  ${passengerKey} did not board ${transportKey} by order in `
-        + `${(BOARD_POLLS * POLL_MS) / 1000}s -- SCRIPTED load used: ${JSON.stringify(scripted)}`);
-    return { route: 'scripted', polls: BOARD_POLLS, ...scripted };
-}
-
 // ---------------------------------------------------------------------- tables
 
 const ERASE_COLUMNS = ['t', 'tick', 'riddenHp', 'riddenDead', 'riddenWarped', 'footHp', 'footDead',
@@ -580,7 +518,8 @@ export async function run({ page, expect, table, section, log }) {
     const pinned = await pinInPlace(page, 'fortress');
     log(`  the Fortress is pinned to ${pinned.tile} (moveTrait disabled: ${pinned.moveDisabled}); `
         + 'its attack trait is untouched, because a disabled one silences the gunners');
-    await boardTransport(page, 'legionnaire', 'fortress', log);
+    await boardTransport(page, 'legionnaire', 'fortress',
+        { log, polls: BOARD_POLLS, pollMs: POLL_MS });
 
     const loaded = await transportState(page);
     log(`  the loaded transport ${JSON.stringify(loaded)}`);
@@ -703,8 +642,11 @@ export async function run({ page, expect, table, section, log }) {
     expect(gunfire1.length === 0,
         'and no GUNFIRE muzzle flash: NeutronRifle brings neither Anim nor OpenToppedAnim',
         { gunfire: gunfire1.length, anims: seen1.anims.map((row) => row.name) });
+    // The Fortress's MoveTrait was disabled by `pinInPlace` before the phase, so
+    // this guards the STAGE, not the behaviour: it says the geometry every range
+    // assertion above rests on did not drift while the erase ran.
     expect(phase1.every((row) => row.fortTile === phase1[0].fortTile),
-        'the Fortress never drove anywhere',
+        'the Fortress held its tile for the whole window, so the measured geometry stands',
         { tiles: [...new Set(phase1.map((row) => row.fortTile))] });
 
     // The foot control has done its job; frozen from here so it cannot acquire
@@ -835,7 +777,8 @@ export async function run({ page, expect, table, section, log }) {
     // flashes landed in the bridge calls between boarding and the mark.
     const beforeInitiate = await currentTick(page);
     await castThaw(page, 'initiate');
-    await boardTransport(page, 'initiate', 'fortress', log);
+    await boardTransport(page, 'initiate', 'fortress',
+        { log, polls: BOARD_POLLS, pollMs: POLL_MS });
 
     const cast3 = await spawnCast(page, {
         plink: ['HTNK', ObjectType.Vehicle, ...cell(-10, -3), 'enemy'],
@@ -843,10 +786,15 @@ export async function run({ page, expect, table, section, log }) {
     log(`  phase 3 cast ${JSON.stringify(cast3)}`);
     const revealed3 = await revealCast(page, ['plink']);
     expect(revealed3.clear, 'phase 3\'s target is out of the shroud', revealed3);
-    expect(plinkTile.rx >= framed.box.minRx && plinkTile.rx <= framed.box.maxRx
-        && plinkTile.ry >= framed.box.minRy && plinkTile.ry <= framed.box.maxRy,
+    // `plinkTile` was an INPUT to `frameCast` above, so measuring it against the
+    // box built from it can never fail; and `spawnObject` is free to put the
+    // vehicle down on a neighbouring tile. The check is therefore where the
+    // target ACTUALLY landed, as the spawn report gives it back.
+    const plinkAt = { rx: cast3.plink[2], ry: cast3.plink[3] };
+    expect(plinkAt.rx >= framed.box.minRx && plinkAt.rx <= framed.box.maxRx
+        && plinkAt.ry >= framed.box.minRy && plinkAt.ry <= framed.box.maxRy,
         'and it stands inside the box the camera was framed on',
-        { plinkTile, box: framed.box });
+        { wanted: plinkTile, actual: plinkAt, box: framed.box });
 
     const armed = await transportState(page);
     const plinkDistance = await castDistance(page, 'fortress', 'plink');
@@ -902,8 +850,14 @@ export async function run({ page, expect, table, section, log }) {
     expect(rapidShots.length === 0,
         'the transport\'s own [20mmRapid] fired EXACTLY zero times -- the control this leg needs',
         { rapid: rapidShots.length, ownRange: armed.ownRange, plinkDistance, fires: firesInWindow.length });
-    expect(gunfireAnims.length === jabShots.length,
-        'every PsychicJab shot drew exactly one GUNFIRE muzzle flash',
+    // One of tolerance, because the two counts are sliced at the same tick out of
+    // different clocks: a WeaponFire is a sim-tick row, its muzzle flash is drawn
+    // on a render frame, so a shot straddling `phase3Mark` contributes to one
+    // count and not the other. That is the same straddle `beforeInitiate` above
+    // exists for. With the Projectile branch reverted this reads 0 against ~32,
+    // which no slack of one can hide.
+    expect(Math.abs(gunfireAnims.length - jabShots.length) <= 1,
+        'every PsychicJab shot drew exactly one GUNFIRE muzzle flash (+-1 across the phase mark)',
         { gunfire: gunfireAnims.length, jab: jabShots.length, animNames });
     expect(worstOffset !== null && worstOffset <= FLASH_LIMIT_LEPTONS,
         'every flash is drawn at the Fortress, inside two tiles of it',

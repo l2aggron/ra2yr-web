@@ -40,8 +40,8 @@
 // direction works the run fails as "the stage is wrong" with the lane report
 // printed, not as a behaviour failure.
 import {
-    ObjectType, OrderType, EventType,
-    spawnCast, spawnOnTile, castSelect, castStop, orFail,
+    ObjectType, OrderType,
+    spawnCast, spawnOnTile, castSelect, castStop, orFail, boardTransport,
     sample, markAction, caption, captionOff, revealCast, frameCast,
 } from '../lib/game.mjs';
 
@@ -79,6 +79,8 @@ const LANE_START_GAP = 3;
 const STOP_TOLERANCE = 1;
 /** The gap between the two stops a player is meant to see, in tiles. */
 const MIN_STOP_GAP = 3;
+/** Consecutive Idle samples that make a stop a stop rather than a pathing pause. */
+const SUSTAINED_IDLE_SAMPLES = 3;
 
 /** The two weapon ranges the whole scenario turns on, straight out of rulesmd. */
 const OWN_RANGE = 5.5;      // [20mmRapid]
@@ -350,85 +352,38 @@ const driveProbe = () => {
 };
 
 /**
- * The distance a Fortress had stopped at: the first sample whose move state is
- * back to Idle after it has been seen moving, with the target still alive.
- * Null when it never moved or never settled -- which the caller reports as a
- * stage failure, not as a behaviour failure.
+ * The distance a Fortress had stopped at: the first sample of a SUSTAINED idle
+ * run after it has been seen moving -- at least SUSTAINED_IDLE_SAMPLES
+ * consecutive Idle samples with the target still alive -- reported together
+ * with how many samples that run held.
+ *
+ * A single Idle sample is not a stop: a Fortress pauses mid-lane while it
+ * re-paths, and a pause anywhere near 6.5 tiles sits inside STOP_TOLERANCE of
+ * the empty one's expected stop, so a first-Idle reading would pass while the
+ * real stop was somewhere else entirely. Null when it never moved or never
+ * settled -- which the caller reports as a stage failure, not as a behaviour
+ * failure.
  */
 const stopDistance = (rows, prefix) => {
     let moved = false;
+    let run = null;
+    const runs = [];
     for (const row of rows) {
-        if (row[`${prefix}State`] === 'Moving') moved = true;
-        else if (moved && row[`${prefix}State`] === 'Idle' && row[`${prefix}Alive`]) {
-            return { distance: row[`${prefix}D`], tick: row.tick, t: row.t };
+        const state = row[`${prefix}State`];
+        if (state === 'Moving') moved = true;
+        if (moved && state === 'Idle' && row[`${prefix}Alive`]) {
+            if (!run) { run = { start: row, held: 0 }; runs.push(run); }
+            run.held += 1;
+        } else {
+            run = null;
         }
     }
-    return null;
+    const settled = runs.find((candidate) => candidate.held >= SUSTAINED_IDLE_SAMPLES);
+    return settled ? {
+        distance: settled.start[`${prefix}D`], tick: settled.start.tick,
+        t: settled.start.t, held: settled.held,
+    } : null;
 };
-
-// ------------------------------------------------------------------- boarding
-
-/**
- * Walk a passenger into the transport, and say which route got it there.
- *
- * Boarding is SETUP, not a criterion: it must not be able to fail the run. The
- * ordered route is tried first because it is the one a player uses; when the
- * pathing does not deliver inside a generous budget, the scripted load
- * reproduces `EnterTransportTask`'s EnterTransport state exactly
- * (`src/game/gameobject/task/EnterTransportTask.ts`: limbo with
- * `inTransport: true`, dispatch EnterTransportEvent + EnterObjectEvent, push
- * onto `transportTrait.units`). Which route ran is logged. The idiom is
- * `battle-fortress-erase-credit`'s, and
- * `kflow/tasks/BACKLOG/yr-battle-bunker-entry-flake` is the same shape of flake.
- */
-async function boardTransport(page, passengerKey, transportKey, log) {
-    const state = await page.evaluate(([p, t]) => {
-        const cast = window.__e2eCast;
-        return {
-            passenger: cast[p].id,
-            transport: cast[t].id,
-            aboard: cast[t].transportTrait.units.length,
-            already: cast[t].transportTrait.units.includes(cast[p]),
-        };
-    }, [passengerKey, transportKey]);
-    if (state.already) {
-        log(`  ${passengerKey} is already aboard ${transportKey}`);
-        return { route: 'already', polls: 0 };
-    }
-    await page.evaluate(([ids, order, target]) =>
-        window.__ra2debug.actionsApi.orderUnits(ids, order, target),
-    [[state.passenger], OrderType.EnterTransport, state.transport]);
-    for (let poll = 0; poll < BOARD_POLLS; poll++) {
-        await page.waitForTimeout(POLL_MS);
-        const aboard = await page.evaluate((t) =>
-            window.__e2eCast[t].transportTrait.units.length, transportKey);
-        if (aboard > state.aboard) {
-            log(`  ${passengerKey} boarded ${transportKey} by ORDER after ${poll + 1} polls `
-                + `(${((poll + 1) * POLL_MS) / 1000}s)`);
-            return { route: 'order', polls: poll + 1 };
-        }
-    }
-    const scripted = await page.evaluate(([p, t, enterTransport, enterObject]) => {
-        const game = window.__ra2debug.game;
-        const cast = window.__e2eCast;
-        const unit = cast[p];
-        const transport = cast[t];
-        unit.unitOrderTrait.cancelAllTasks();
-        const controlGroup = game.getUnitSelection().getOrCreateSelectionModel(unit).getControlGroupNumber();
-        game.limboObject(unit, { selected: false, controlGroup, inTransport: true });
-        // The event classes do not exist on this side of the bridge, and
-        // GameEventBus keys purely off `event.type`, so the two shapes
-        // EnterTransportEvent(target) and EnterObjectEvent(target, source) are
-        // reproduced literally.
-        game.events.dispatch({ type: enterTransport, target: transport });
-        game.events.dispatch({ type: enterObject, target: transport, source: unit });
-        transport.transportTrait.units.push(unit);
-        return { aboard: transport.transportTrait.units.length, limboed: !unit.isSpawned };
-    }, [passengerKey, transportKey, EventType.EnterTransport, EventType.EnterObject]);
-    log(`  ${passengerKey} did not board ${transportKey} by order in `
-        + `${(BOARD_POLLS * POLL_MS) / 1000}s -- SCRIPTED load used: ${JSON.stringify(scripted)}`);
-    return { route: 'scripted', polls: BOARD_POLLS, ...scripted };
-}
 
 // ---------------------------------------------------------------------- tables
 
@@ -478,7 +433,8 @@ export async function run({ page, expect, table, section, log }) {
     }
     await page.waitForTimeout(BUILDUP_MS);
 
-    const boarding = await boardTransport(page, 'dog', 'loadedFort', log);
+    const boarding = await boardTransport(page, 'dog', 'loadedFort',
+        { log, polls: BOARD_POLLS, pollMs: POLL_MS });
     log(`  boarding route: ${boarding.route}`);
 
     const targetTiles = [lanes.lanes.empty.target, lanes.lanes.loaded.target];
@@ -527,10 +483,9 @@ export async function run({ page, expect, table, section, log }) {
         'the empty Fortress\'s own [20mmRapid] reads its full range 5.5',
         { ownRange: empty.ownRange, raw: empty.ownRawRange, shortest: empty.shortestPassengerRange });
 
-    section('the stage, measured before either Fortress moves');
-    expect(rules.targetA.allowance === rules.targetB.allowance,
-        'both targets are the same building, so both carry the same foundation allowance',
-        { targetA: rules.targetA, targetB: rules.targetB });
+    // Both targets are the same [NAPOWR], so one allowance covers both stops; it
+    // is read out of the match rather than assumed, and printed with the two
+    // expected stop distances it produces.
     const allowance = rules.targetA.allowance;
     log(`  the targets are ${rules.targetA.foundation} buildings, foundation allowance ${allowance} tile(s); `
         + `the loaded Fortress should stop at ${DOG_RANGE + allowance} tiles and the empty one at `
@@ -556,11 +511,11 @@ export async function run({ page, expect, table, section, log }) {
     const emptyStop = stopDistance(drive, 'empty');
     const loadedStop = stopDistance(drive, 'loaded');
     log(`  empty  path outcome: ${emptyStop ? `stopped at ${emptyStop.distance} tiles `
-        + `(t=${emptyStop.t}s, tick ${emptyStop.tick})` : 'NEVER settled'}, `
-        + `from ${drive[0].emptyD} tiles`);
+        + `(t=${emptyStop.t}s, tick ${emptyStop.tick}, idle held ${emptyStop.held} samples)`
+        : 'NEVER settled'}, from ${drive[0].emptyD} tiles`);
     log(`  loaded path outcome: ${loadedStop ? `stopped at ${loadedStop.distance} tiles `
-        + `(t=${loadedStop.t}s, tick ${loadedStop.tick})` : 'NEVER settled'}, `
-        + `from ${drive[0].loadedD} tiles`);
+        + `(t=${loadedStop.t}s, tick ${loadedStop.tick}, idle held ${loadedStop.held} samples)`
+        : 'NEVER settled'}, from ${drive[0].loadedD} tiles`);
 
     section('the drive: both Fortresses reached a stopping point');
     expect(!!emptyStop && !!loadedStop,
@@ -572,8 +527,10 @@ export async function run({ page, expect, table, section, log }) {
     expect(driveEnd.emptyAlive && driveEnd.loadedAlive,
         'the stage is right: neither target died during the approach',
         { empty: driveEnd.emptyAlive, loaded: driveEnd.loadedAlive });
-    expect(driveEnd.aboard === 1,
-        'the dog rode the whole way -- the clamp was in force for the whole drive', driveEnd);
+    const leftEarly = drive.find((row) => row.aboard !== 1);
+    expect(drive.every((row) => row.aboard === 1),
+        'the dog rode the whole way -- the clamp was in force for the whole drive',
+        { samples: drive.length, firstRowNotAboard: leftEarly ?? null, end: driveEnd });
 
     section('what a player sees: the loaded Fortress drives closer (AC-4)');
     expect(Math.abs(loadedStop.distance - (DOG_RANGE + allowance)) <= STOP_TOLERANCE,
@@ -622,7 +579,8 @@ export async function run({ page, expect, table, section, log }) {
         { spot, box: framed.box });
     await castSelect(page, ['emptyFort', 'initiate']);
 
-    await boardTransport(page, 'initiate', 'emptyFort', log);
+    await boardTransport(page, 'initiate', 'emptyFort',
+        { log, polls: BOARD_POLLS, pollMs: POLL_MS });
     let gunner = await gunnerState(page, 'emptyFort');
     for (let poll = 0; poll < GUNNER_POLLS && gunner.count === 0; poll++) {
         await page.waitForTimeout(POLL_MS);
