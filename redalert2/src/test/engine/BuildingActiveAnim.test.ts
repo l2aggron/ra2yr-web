@@ -87,7 +87,7 @@ function makeBuilding(options: {
 const visibilities = (animObjects: Map<number, any[]>) =>
     animObjects.get(AnimationType.ACTIVE)!.map((slot) => slot.get3DObject().visible);
 
-describe('refinery ore gauge (AC-4)', () => {
+describe('refinery ore gauge (yr-building-art-gaps AC-2)', () => {
     test('a refinery shows exactly one of its four ACTIVE lamps', () => {
         const { building, animObjects } = makeBuilding({ refinery: true, slotCount: 4 });
         building.setActiveAnimationVisible();
@@ -122,7 +122,7 @@ describe('refinery ore gauge (AC-4)', () => {
     });
 });
 
-describe('refineryOreGaugeSlot (AC-5)', () => {
+describe('refineryOreGaugeSlot (yr-building-art-gaps AC-2)', () => {
     const STORAGE = 200; // [GAREFN]/[NAREFN] Storage
 
     test('an empty refinery sits on the first lamp', () => {
@@ -161,7 +161,7 @@ describe('refineryOreGaugeSlot (AC-5)', () => {
 // reverse. Our port drew both members at once, so deploying the reactor and
 // walking the five men out changed nothing on screen.
 
-describe('absorbActiveSlot (AC-3)', () => {
+describe('absorbActiveSlot (yr-unload-animation-missing AC-3)', () => {
     test('an empty absorber sits on the first ACTIVE slot', () => {
         expect(absorbActiveSlot(0, 2)).toBe(0);
     });
@@ -182,7 +182,7 @@ describe('absorbActiveSlot (AC-3)', () => {
     });
 });
 
-describe('Bio Reactor occupancy anim (AC-3)', () => {
+describe('Bio Reactor occupancy anim (yr-unload-animation-missing AC-3)', () => {
     test('an empty absorber draws only its first ACTIVE slot', () => {
         const { building, animObjects } = makeBuilding({
             refinery: false,
@@ -319,7 +319,7 @@ const absorberOptions = {
     extraPower: 100,
 };
 
-describe('Bio Reactor occupancy latch (AC-8)', () => {
+describe('Bio Reactor occupancy latch (yr-unload-animation-missing AC-8)', () => {
     test('the drawn slot follows the passenger count across update ticks', () => {
         const { building, animObjects } = makeUpdatableBuilding({
             ...absorberOptions,
@@ -351,7 +351,7 @@ describe('Bio Reactor occupancy latch (AC-8)', () => {
 // Retail's gate is FOUR conditions (@0x4509D0:59-60), and the fourth is
 // `CurrentBState != 0` -- not the construction state. Ours is currentAnimType
 // === IDLE: while a buildup or an unbuild owns the slots, they stay hidden.
-describe('occupancy recompute during buildup/unbuild (AC-7)', () => {
+describe('occupancy recompute during buildup/unbuild (yr-unload-animation-missing AC-7)', () => {
     test('a reactor under construction does not draw an ActiveAnim over its buildup', () => {
         const { building, animObjects } = makeUpdatableBuilding({
             ...absorberOptions,
@@ -392,7 +392,7 @@ describe('occupancy recompute during buildup/unbuild (AC-7)', () => {
 // A destroyed building never leaves IDLE -- setAnimation throws on zero health
 // and updateFinishedAnimTransition early-returns on isDestroyed -- so the IDLE
 // test alone does not keep the latch off the rubble.
-describe('occupancy recompute on the destruction tick (AC-7)', () => {
+describe('occupancy recompute on the destruction tick (yr-unload-animation-missing AC-7)', () => {
     test('a reactor destroyed while occupied draws no ActiveAnim over its rubble', () => {
         const { building, animObjects, destroy } = makeUpdatableBuilding({
             ...absorberOptions,

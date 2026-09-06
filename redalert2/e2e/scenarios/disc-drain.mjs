@@ -13,13 +13,27 @@
 // one machine, and the transitions need the disc to already be where the
 // previous phase left it.
 //
-// Discharges the live half of the REVIEW checks on
-// kflow/tasks/REVIEW/yr-disk-drain-cell-break (the DISKRAY loop plays and
-// stops with the link, the old mind-control beam is gone, the disc sits on the
-// exact retail coordinate of a 2x2 and a 4x3, two discs stack on one point, an
-// idle disc drains nothing on its own, a long approach behaves) and re-runs
-// the house-wide animation rule of kflow/tasks/REVIEW/yr-disc-drain-power-anim
-// (SPEC-DRAIN-3/5/7/15/17/19/20/21/22/23, SPEC-TSPIN-2, SPEC-LASER-2).
+// Runs at game speed 6 -- the speed network games run at, not the skirmish
+// default of 5 (`E2E_GAME_SPEED` defaults to 6 in `e2e/lib/config.mjs`); the
+// run logs the speed it actually booted at and reports every duration in ticks
+// next to seconds, because the one number this scenario turns on -- the
+// 16-tick cell test -- is 0.27 s at speed 6 (60 ticks/s) and 0.36 s at the
+// skirmish default of 5 (45 ticks/s, `GameSpeed.computeGameSpeed`), so a
+// seconds-only report of the break would read as a different rule per speed.
+//
+// Discharges the live checks of kflow/tasks/ACTIVE/yr-disk-drain-cell-break:
+//   AC-1 phase 6  the link is released on the 16-tick cell test, not by range
+//   AC-4 phase 6  the link ends within 16 ticks of the disc leaving the cell
+//   AC-5 phases 3, 6  a looping DISKRAY and no mind-control beam while the
+//                     link holds; both gone once it ends
+//   AC-6 phase 1  a disc idling one tile off an enemy plant (inside the drain
+//                 weapon's Range=1.5) holds no target and never moves
+//   AC-7 the stage  the run opens framed and out of the shroud, and every
+//                   phase captions its behaviour and the criterion it settles
+// and re-runs the house-wide animation rule of
+// kflow/tasks/REVIEW/yr-disc-drain-power-anim, plus the coordinate, stacking
+// and beam claims that carry no AC of their own
+// (SPEC-DRAIN-3/5/7/12/15/16/17/19/20/21/22/23, SPEC-TSPIN-2, SPEC-LASER-2).
 //
 // Retail reference: TechnoClass drain-link start 0x70FD70 (`GetCell()->
 // GetBuilding() == target`), UnitClass::Update 0x7360C0 (the 16-tick cell
@@ -29,7 +43,7 @@
 import {
     AnimationState, AnimationType, LandType, ObjectType, OrderType, PowerLevel,
     spawnCast, spawnOnTile, orderUnits, orFail, despawnOwned,
-    sample, markAction, caption, frameCast,
+    sample, markAction, caption, frameCast, revealCast,
 } from '../lib/game.mjs';
 
 export const description =
@@ -47,6 +61,14 @@ const BREAK_POLLS = 60;
 const HOLD_POLLS = 8;
 /** Buildings spawn in BuildUp; give the sequence time before reading anims. */
 const BUILDUP_MS = 6000;
+
+/**
+ * Retail's cell test period for a held drain link, mirrored from
+ * `DrainTrait.CELL_CHECK_PERIOD` (UnitClass::Update 0x7360C0). Not imported:
+ * a scenario file cannot pull `.ts` in, and this is the number the assertion
+ * of AC-4 is stated in -- 16 ticks, 267 ms at speed 6.
+ */
+const CELL_CHECK_PERIOD = 16;
 
 const LEPTONS = 256;
 /** Retail's building coordinate: Location + Foundation x 128 - 128 leptons. */
@@ -442,24 +464,36 @@ async function approachAndLink(page, unitKey, targetKey, log, { polls = APPROACH
         rows.push(row);
         if (row.linked && linkedAt === null) {
             linkedAt = row;
-            log(`  ${unitKey} linked to #${row.drainTarget} after ${row.t}s (tick ${row.tick}, tile ${row.tile})`);
+            log(`  ${unitKey} linked to #${row.drainTarget} after ${row.t}s = `
+                + `${row.tick - rows[0].tick} ticks (tick ${row.tick}, tile ${row.tile})`);
         }
         const previous = rows[rows.length - 2];
         still = previous && previous.x === row.x && previous.y === row.y ? still + 1 : 0;
         // The second disc onto an already drained building never gets a link
         // (SPEC-DRAIN-3), so it is watched for the parking spot alone.
         if ((linkedAt !== null || (!requireLink && row.over)) && still >= 3) {
-            log(`  ${unitKey} came to rest at ${row.x},${row.y} after ${row.t}s`);
+            log(`  ${unitKey} came to rest at ${row.x},${row.y} after ${row.t}s = `
+                + `${row.tick - rows[0].tick} ticks (tick ${row.tick})`);
             return { rows, linked: linkedAt !== null, linkedAt, settled: row };
         }
     }
-    log(`  ${unitKey} never linked-and-settled on ${targetKey} in ${polls} polls`);
+    log(`  ${unitKey} never linked-and-settled on ${targetKey} in ${polls} polls = `
+        + `${rows[rows.length - 1].tick - rows[0].tick} ticks`);
     return { rows, linked: linkedAt !== null, linkedAt, settled: rows[rows.length - 1] };
 }
 
-export async function run({ page, expect, table, section, log }) {
+export async function run({ page, config, expect, table, section, log }) {
     // ------------------------------------------------------------- the stage
-    await markAction(page, { caption: 'Floating Disc drain\nbuilding the stage' });
+    // The speed the run actually booted at, read from the sim rather than
+    // assumed: `game.speed.value` is the multiplier over the base 15 ticks/s,
+    // so speed 6 -- the speed network games run at -- is x4 = 60 ticks/s and
+    // the 16-tick cell test of phase 6 is 0.27 s of wall time.
+    const multiplier = await page.evaluate(() => window.__ra2debug.game.speed.value);
+    const ticksPerSecond = multiplier * 15;
+    log(`  game speed ${config.gameSpeed} (E2E_GAME_SPEED; x${multiplier} = ${ticksPerSecond} ticks/s); `
+        + `polling every ${POLL_MS} ms, so one poll spans ~${Math.round((POLL_MS / 1000) * ticksPerSecond)} ticks`
+        + ` and the ${CELL_CHECK_PERIOD}-tick cell test is `
+        + `${((CELL_CHECK_PERIOD / ticksPerSecond) * 1000).toFixed(0)} ms`);
 
     const anchor = await castAnchor(page);
     const at = (dx, dy) => ({ rx: anchor.rx + anchor.sx * dx, ry: anchor.ry + anchor.sy * dy });
@@ -499,8 +533,13 @@ export async function run({ page, expect, table, section, log }) {
     // would have to pick the plant for the claim to mean anything.
     const idleTile = { rx: built.plant.tile.rx - 1, ry: built.plant.tile.ry };
     const discB = orFail(await spawnOnTile(page, 'DISK', ObjectType.Vehicle, idleTile), 'spawn discB');
-    await addToCast(page, 'discB', discB.id);
-    log(`  discB#${discB.id} parked at ${discB.tile.rx},${discB.tile.ry}, one tile off the plant`);
+    const discBCast = await addToCast(page, 'discB', discB.id);
+    // The tile it actually came down on, in `discProbe`'s own `rx,ry` form:
+    // AC-6's "never moved" half is asserted against this, not against the tile
+    // that was asked for -- `spawnOnTile` echoes its own argument back, while
+    // `addToCast` reads `object.tile` off the live object.
+    const idleBTile = `${discBCast.tile.rx},${discBCast.tile.ry}`;
+    log(`  discB#${discB.id} parked at ${idleBTile}, one tile off the plant`);
 
     // The disc's laser needs a target that is NOT drainable, or the weapon
     // selection hands it the drain weapon instead (SPEC-DRAIN-9). Far enough
@@ -511,16 +550,42 @@ export async function run({ page, expect, table, section, log }) {
     log(`  laser target ${rhinoCast.name}#${rhinoCast.id} of ${rhinoCast.owner} at `
         + `${rhinoCast.tile.rx},${rhinoCast.tile.ry}`);
 
+    // Reveal, then frame, then mark: the recording opens on the framed and
+    // unshrouded stage rather than on the black map the spawns landed in.
+    // `revealCast` is the standing check -- it walks every cast member and each
+    // building's whole foundation, which the per-spawn `reveal` above (a single
+    // radius around the top-left tile) does not promise; the two are not
+    // redundant, the local one is what keeps an attack order from being dropped
+    // for shroud the moment a building appears.
+    section('the stage -- framed and out of the shroud (AC-7)');
+    const revealed = await revealCast(page);
+    log(`  revealed ${JSON.stringify(revealed)}`);
+    expect(revealed.clear, 'every cast member of the drain stage is out of the shroud', revealed);
+
     const framed = await frameCast(page);
     log(`  framed ${JSON.stringify(framed)}`);
-    section('framing');
     expect(framed.fits, 'the whole stage fits the viewport at the zoom that took', framed);
+    // `visible` is the criterion, not `fits`: a map-edge clamp on the camera pan
+    // can hold `fits` true with an actor pushed off screen.
     expect(framed.visible, 'every actor of the drain stage is on screen', framed);
+
+    await markAction(page, {
+        caption: `disc-drain · game speed ${config.gameSpeed}`
+            + '\nAC-7 · framed and unshrouded stage',
+    });
 
     await page.waitForTimeout(BUILDUP_MS);
 
+    // The YAPOWR as it looks with no link anywhere on the map -- the baseline
+    // phase 4 compares the drained YAPOWR against (SPEC-DRAIN-23). Taken here,
+    // before the spin watch opens, so it costs the run nothing extra and stays
+    // out of phase 1's rendered-frame window.
+    const bioBefore = await buildingPhase(page, 'bio');
+    table('  YAPOWR before any link exists (the SPEC-DRAIN-23 baseline)', bioBefore, BUILDING_COLUMNS);
+
     // ------------------------------------------------- phase 1: the permaspin
-    await caption(page, 'Phase 1: the idle permaspin\n[DISK] TurretSpins -- 11.25 deg per tick, a turn in 32');
+    await caption(page, 'Phase 1 · AC-6 · an idle disc drains nothing'
+        + '\nand it permaspins: 11.25 deg per tick, a turn in 32 (SPEC-TSPIN-2)');
     await watchSpin(page, 'discA');
     const idle = await sample(page, discProbe, { every: POLL_MS, times: HOLD_POLLS, arg: ['discA', 'plant'] });
     const idleB = await sample(page, discProbe, { every: POLL_MS, times: HOLD_POLLS, arg: ['discB', 'plant'] });
@@ -530,7 +595,7 @@ export async function run({ page, expect, table, section, log }) {
     log(`  spin watch: ${spin.frames} rendered frames, ${spin.facings.length} distinct facings, `
         + `${spin.rotations.length} distinct turret rotations, turret ${spin.hasTurret ? 'present' : 'MISSING'}`);
 
-    section('phase 1 -- the permaspin (SPEC-TSPIN-2)');
+    section('phase 1 -- the idle disc (AC-6) and the permaspin (SPEC-TSPIN-2)');
     expect(spin.frames >= 30, 'the spin was watched over enough rendered frames',
         { frames: spin.frames });
     expect(spin.offGrid.length === 0, 'every sim facing sits on retail 1/256 grid stepped by 8 (11.25 deg)',
@@ -546,13 +611,22 @@ export async function run({ page, expect, table, section, log }) {
         'discB really idles OFF the plant, inside the drain weapon\'s 1.5 cells',
         { tiles: [...new Set(idleB.map((row) => row.tile))], plant: built.plant.tile });
     expect(idleB.every((row) => row.drainTarget === null) && idle.every((row) => row.drainTarget === null),
-        'a disc left idle one tile from an enemy power plant drains nothing on its own (SPEC-DRAIN-12, -17)',
+        'a disc left idle one tile from an enemy power plant drains nothing on its own (AC-6; SPEC-DRAIN-12, -17)',
         { discB: idleB.map((row) => row.drainTarget), discA: idle.map((row) => row.drainTarget) });
-    expect(spin.movedTiles === 0, 'and it never left its tile to go and get one',
+    // AC-6's second half, and it has to be measured on discB: discA is the disc
+    // the spin watch follows, and it sits at the cast anchor nowhere near the
+    // plant, so its stillness says nothing about passive acquisition.
+    expect(idleB.every((row) => row.tile === idleBTile),
+        'and discB never left the tile it was parked on to go and get one (AC-6)',
+        { spawnedOn: idleBTile, tiles: [...new Set(idleB.map((row) => row.tile))],
+            plant: built.plant.tile });
+    expect(spin.movedTiles === 0,
+        'the spinning discA held its tile too: a permaspin is rotation, not movement (SPEC-TSPIN-2)',
         { framesOffStart: spin.movedTiles });
 
     // ------------------------------------------------- phase 2: the DiskLaser
-    await caption(page, 'Phase 2: the DiskLaser beam\n[DiskLaser] DiskLaser=yes, LaserInnerColor 216,0,184');
+    await caption(page, 'Phase 2 · SPEC-LASER-2 · the DiskLaser beam'
+        + '\n[DiskLaser] DiskLaser=yes, LaserInnerColor 216,0,184');
     await orderAttack(page, 'discA', 'rhino');
     const beams = [];
     for (let poll = 0; poll < APPROACH_POLLS; poll++) {
@@ -565,15 +639,21 @@ export async function run({ page, expect, table, section, log }) {
         if (row.fx_laser.visible > 0) break;
     }
     const withBeam = beams.filter((row) => row.fx_laser.total > 0);
-    table('  the scene while the disc engages the Rhino',
-        beams.slice(-6).map((row) => ({
-            t: row.t, lasers: row.fx_laser.total, visible: row.fx_laser.visible,
-            colors: [...new Set(row.fx_laser.colors)].join(','), mclinks: row.fx_mclink.total,
-        })), ['t', 'lasers', 'visible', 'colors', 'mclinks']);
+    // `sceneProbe` reads the three.js scene, not the sim, so it carries no tick
+    // of its own; the tick column is the poll's wall time at the speed this run
+    // booted at, which is what makes a beam latency comparable between speeds.
+    const beamTicks = (seconds) => Math.round(seconds * ticksPerSecond);
+    table(`  the scene while the disc engages the Rhino (speed ${config.gameSpeed}`
+        + `, ${ticksPerSecond} ticks/s)`,
+    beams.slice(-6).map((row) => ({
+        t: row.t, ticks: beamTicks(row.t), lasers: row.fx_laser.total, visible: row.fx_laser.visible,
+        colors: [...new Set(row.fx_laser.colors)].join(','), mclinks: row.fx_mclink.total,
+    })), ['t', 'ticks', 'lasers', 'visible', 'colors', 'mclinks']);
 
     section('phase 2 -- the beam (SPEC-LASER-2)');
     expect(withBeam.length > 0, 'the disc drew a beam when it fired',
-        { polls: beams.length, seconds: beams[beams.length - 1]?.t });
+        { polls: beams.length, seconds: beams[beams.length - 1]?.t,
+            ticks: beamTicks(beams[beams.length - 1]?.t ?? 0) });
     expect(withBeam.some((row) => row.fx_laser.visible > 0), 'and the beam mesh was visible',
         { visible: withBeam.map((row) => row.fx_laser.visible) });
     const beamColors = [...new Set(withBeam.flatMap((row) => row.fx_laser.colors))];
@@ -583,7 +663,8 @@ export async function run({ page, expect, table, section, log }) {
     await page.evaluate(() => window.__e2eCast.discA.unitOrderTrait.cancelAllTasks());
 
     // -------------------------------------- phase 3: the link on the 2x2 plant
-    await caption(page, 'Phase 3: the drain link\nthe disc must be OVER the foundation to link');
+    await caption(page, 'Phase 3 · AC-5 · the link: DISKRAY on, no mc beam'
+        + '\nit starts only OVER the foundation (SPEC-DRAIN-17)');
     const approach = await approachAndLink(page, 'discA', 'plant', log);
     table('  discA flying onto the GAPOWR', approach.rows.slice(-8), DISC_COLUMNS);
     expect(approach.linked, 'the disc linked to the 2x2 plant', {
@@ -592,7 +673,7 @@ export async function run({ page, expect, table, section, log }) {
 
     const settledA = approach.settled;
     const wantPlant = retailCoord(built.plant);
-    section('phase 3 -- the coordinate and the link (SPEC-DRAIN-19, -17, -15)');
+    section('phase 3 -- the coordinate and the link (AC-5; SPEC-DRAIN-19, -17, -15)');
     // The link claims come before the parking claim on purpose: the link is
     // what happens first, and a broken hover-park would otherwise mask the
     // "never linked off the foundation" reading behind a coordinate failure.
@@ -613,14 +694,15 @@ export async function run({ page, expect, table, section, log }) {
     const linkedScene = await page.evaluate(sceneProbe, [['anim_DISKRAY', 'fx_mclink']]);
     log(`  scene while linked: ${JSON.stringify(linkedScene)}`);
     expect(linkedScene.anim_DISKRAY.visible > 0,
-        'the looping DISKRAY drain anim is in the scene and visible while the link holds (SPEC-DRAIN-15)',
+        'the looping DISKRAY drain anim is in the scene and visible while the link holds (AC-5; SPEC-DRAIN-15)',
         linkedScene.anim_DISKRAY);
     expect(linkedScene.fx_mclink.total === 0,
-        'and the borrowed mind-control beam is not drawn at all',
+        'and the borrowed mind-control beam is not drawn at all (AC-5)',
         linkedScene.fx_mclink);
 
     // ------------------------ phase 4: what one link does to a whole house
-    await caption(page, 'Phase 4: one link, three plants\nthe drain flag is house-wide, not per building');
+    await caption(page, 'Phase 4 · SPEC-DRAIN-21 · one link, three plants'
+        + '\nthe drain flag is house-wide, not per building');
     const plantDrained = await buildingPhase(page, 'plant');
     const reactorDrained = await buildingPhase(page, 'reactor');
     const bioDrained = await buildingPhase(page, 'bio');
@@ -652,14 +734,32 @@ export async function run({ page, expect, table, section, log }) {
     expect(reactorDrained.every((row) => row.lowPowerSlots > 0 && row.lowPowerVisible === row.lowPowerSlots),
         'the NANRCT shows its LowPower art in place of the stopped slots',
         { visible: reactorDrained.map((row) => row.lowPowerVisible), slots: reactorDrained[0].lowPowerSlots });
-    expect(allVisible(bioDrained) && !anyPaused(bioDrained) && framesMoved(bioDrained),
+    // The baseline has to be worth comparing against: a YAPOWR drawing no
+    // ACTIVE slot at all would satisfy the identity below with 0 === 0.
+    expect(bioBefore.every((row) => row.activeSlots > 0 && row.activeVisible > 0) && !anyPaused(bioBefore),
+        'the undrained YAPOWR baseline draws a running ACTIVE look at all',
+        { slots: bioBefore.map((row) => row.activeSlots),
+            visible: bioBefore.map((row) => row.activeVisible),
+            states: bioBefore.map((row) => row.states) });
+    // An identity against that baseline, not a slot count: YAPOWR may
+    // legitimately draw one of its two ACTIVE looks rather than both, and what
+    // SPEC-DRAIN-23 claims is that the drain changes NOTHING -- the rules key
+    // `PoweredSpecial=yes` without the matching art key -- not that any
+    // particular number of slots is on screen. Pinning the number would redden
+    // on an art change that the clause does not speak about.
+    expect(bioDrained.every((row) => row.activeSlots === bioBefore[0].activeSlots
+            && row.activeVisible === bioBefore[0].activeVisible)
+            && !anyPaused(bioDrained) && framesMoved(bioDrained),
         'the YAPOWR keeps turning: the rules key without the art key changes nothing',
-        { visible: bioDrained.map((row) => row.activeVisible),
+        { baselineSlots: bioBefore[0].activeSlots, baselineVisible: bioBefore[0].activeVisible,
+            slots: bioDrained.map((row) => row.activeSlots),
+            visible: bioDrained.map((row) => row.activeVisible),
             states: bioDrained.map((row) => row.states),
             frames: bioDrained.map((row) => row.activeFrames) });
 
     // ------------------------------- phase 5: two discs on one building
-    await caption(page, 'Phase 5: two discs, one point\nretail stacks them; only one holds the link');
+    await caption(page, 'Phase 5 · SPEC-DRAIN-20 · two discs, one point'
+        + '\nretail stacks them; only one holds the link');
     const second = await approachAndLink(page, 'discB', 'plant', log, { requireLink: false });
     table('  discB joining discA on the plant', second.rows.slice(-8), DISC_COLUMNS);
     const pair = await page.evaluate(() => {
@@ -692,7 +792,8 @@ export async function run({ page, expect, table, section, log }) {
         { a: pair.a.drainTarget, b: pair.b.drainTarget, plant: built.plant.id });
 
     // ------------------------------------------- phase 6: the cell break
-    await caption(page, 'Phase 6: the link breaks off the cell\nno range test -- every 16 ticks, whose cell is this?');
+    await caption(page, 'Phase 6 · AC-1 · AC-4 · AC-5 · the cell break'
+        + '\nno range test: every 16 ticks, whose cell is this?');
     const holder = pair.a.drainTarget !== null ? 'discA' : 'discB';
     const passenger = holder === 'discA' ? 'discB' : 'discA';
     log(`  ${holder} holds the link; ordering it one tile off the foundation`);
@@ -714,22 +815,71 @@ export async function run({ page, expect, table, section, log }) {
     table(`  ${holder} leaving the plant`, breaking.slice(0, 12), DISC_COLUMNS);
     log(`  link watch: ${JSON.stringify(link)}`);
 
-    section('phase 6 -- the 16-tick cell test (SPEC-DRAIN-7)');
-    expect(link.firstOffTick !== null, 'the disc really left the foundation',
+    section(`phase 6 -- the ${CELL_CHECK_PERIOD}-tick cell test (AC-1, AC-4, AC-5; SPEC-DRAIN-7)`);
+    expect(link.firstOffTick !== null, 'the disc really left the foundation (AC-4)',
         { lastOver: link.lastOverTick, firstOff: link.firstOffTick, frames: link.frames });
-    expect(link.firstUnlinkedTick !== null, 'and the link really ended',
+    expect(link.firstUnlinkedTick !== null, 'and the link really ended (AC-4)',
         { lastLinked: link.lastLinkedTick, firstUnlinked: link.firstUnlinkedTick });
+    // The grace below is derived from `requestAnimationFrame` samples, so a run
+    // that rendered a handful of coarse frames could straddle the departure and
+    // the release in one of them and collapse a 40-tick violation to `grace = 0`.
+    // What forbids that is sampling DENSITY, not a frame count: unlike phase 1's
+    // fixed window, this one is self-terminating -- it exits at the first poll
+    // where the disc is off and unlinked -- so an absolute floor both passes a
+    // long, sparsely sampled watch (the collapse case itself) and reddens a
+    // short, perfectly resolved one. One rendered frame per two ticks watched is
+    // the quantity that actually makes a single frame too short to span the
+    // departure and the release, and it holds at any game speed and any window
+    // length; the small absolute floor below it only catches a watch that
+    // rendered essentially nothing.
+    expect(link.frames * 2 >= link.firstUnlinkedTick - link.startTick,
+        'the break was sampled densely enough to resolve it -- at least one rendered frame per two ticks watched',
+        { frames: link.frames, ticksWatched: link.firstUnlinkedTick - link.startTick,
+            startTick: link.startTick, firstUnlinkedTick: link.firstUnlinkedTick });
+    expect(link.frames >= 8, 'and the break was watched over rendered frames at all',
+        { frames: link.frames, startTick: link.startTick });
     const grace = link.firstUnlinkedTick - link.firstOffTick;
-    // The load-bearing half of SPEC-DRAIN-7: there is no range test. The disc
-    // spends the whole approach and the move-off inside and then outside the
-    // weapon's 1.5 cells, and NOTHING happens to the link until its own cell
-    // stops being the plant's.
-    expect(grace >= 0, 'the link was never released before the disc left the foundation -- no range test',
+    log(`  the link outlived the disc's departure by ${grace} ticks = `
+        + `${((grace / ticksPerSecond) * 1000).toFixed(0)} ms at speed ${config.gameSpeed}; `
+        + `the cell test runs every ${CELL_CHECK_PERIOD} ticks `
+        + `(${((CELL_CHECK_PERIOD / ticksPerSecond) * 1000).toFixed(0)} ms)`);
+    // What `grace >= 0` actually bites is a release fired while the disc was
+    // still standing on the foundation -- a link torn down on the move ORDER
+    // rather than on the cell test. It is NOT the no-range-test claim: a
+    // weapon-range release fires strictly after the disc leaves the building,
+    // so it would yield a positive grace and slip past this leg.
+    expect(grace >= 0,
+        'the link survived the move order itself -- it outlived the disc\'s departure from the foundation',
         { firstOffTick: link.firstOffTick, firstUnlinkedTick: link.firstUnlinkedTick, graceTicks: grace });
-    // Not `> 0`: the release lands on the first `currentTick % 16 == 2` after
-    // the disc leaves, so a departure on that very tick is a legal grace of 0.
-    expect(grace <= 16, 'and it died on the next cell test, inside the retail 16-tick window',
-        { graceTicks: grace, framesLinkedOffFoundation: link.framesLinkedOffFoundation });
+    // Deliberately `>= 0` and not `> 0`, against the round-5 brief: the release
+    // lands on the first `currentTick % 16 == CELL_CHECK_PHASE` after the disc
+    // leaves (`DrainTrait.ts:83`), so a departure that happens ON that tick is
+    // released in the same tick and a grace of 0 is retail-legal, not a defect.
+    // Demanding `> 0` would make the test fail on 1 run in 16 for a correct
+    // engine -- it would be a test of tick phase, not of the rule.
+    //
+    // The window is where AC-1 lives, together with the unit-level range
+    // counter ('AC-2: no weapon-range test remains' in
+    // src/test/game/FloatingDiscDrain.test.ts): the disc spends the approach
+    // and the move-off inside and then outside the weapon's 1.5 cells, and
+    // nothing happens to the link until its own cell stops being the plant's,
+    // at which point the very next cell test kills it. This window bounds WHEN
+    // the release happened, not WHAT decided it -- a range test with a reach of
+    // about a cell would also fire inside 16 ticks, since the disc crosses a
+    // tile in far less than that; what excludes a range test is the unit-level
+    // range-read counter cited above, not this bound. The exact period -- 16 and
+    // not 8 -- is pinned in the unit test ('AC-1: the period is exactly 16
+    // ticks'), which drives `currentTick` by hand; a live bound cannot. One
+    // break samples a recurrence exactly once, so a live assertion on the period
+    // is only right for the departure phases where a period-8 engine agrees with
+    // a period-16 one -- about half of them -- and tick-aligning the watcher
+    // would not change that, so do not "improve" this into a tick-aligned probe.
+    expect(grace <= CELL_CHECK_PERIOD,
+        'and it died on the next cell test, inside the retail '
+        + `${CELL_CHECK_PERIOD}-tick window -- the link is held by the cell, not by range (AC-1, AC-4)`,
+        { graceTicks: grace, graceMs: Math.round((grace / ticksPerSecond) * 1000),
+            windowTicks: CELL_CHECK_PERIOD, gameSpeed: config.gameSpeed, ticksPerSecond,
+            framesLinkedOffFoundation: link.framesLinkedOffFoundation });
 
     const released = await buildingPhase(page, 'plant');
     const reactorReleased = await buildingPhase(page, 'reactor');
@@ -752,10 +902,15 @@ export async function run({ page, expect, table, section, log }) {
         { visible: reactorReleased.map((row) => row.activeVisible),
             lowPower: reactorReleased.map((row) => row.lowPowerVisible) });
     expect(afterScene.anim_DISKRAY.visible === 0,
-        'the DISKRAY loop stopped with the link (SPEC-DRAIN-15)', afterScene.anim_DISKRAY);
+        'the DISKRAY loop stopped with the link (AC-5; SPEC-DRAIN-15)', afterScene.anim_DISKRAY);
+    // AC-5's second half is about BOTH marks: the mind-control beam the drain
+    // used to borrow must be absent after the break as it was during it.
+    expect(afterScene.fx_mclink.total === 0,
+        'and no mind-control beam appeared when the link ended either (AC-5)', afterScene.fx_mclink);
 
     // ------------------------------------- phase 7: the 4x3 refinery
-    await caption(page, 'Phase 7: a 4x3 foundation\nthe coordinate is foundation x 128, not the centre tile');
+    await caption(page, 'Phase 7 · SPEC-DRAIN-19 · a 4x3 foundation'
+        + '\nthe coordinate is foundation x 128, not the centre tile');
     await page.evaluate((key) => window.__e2eCast[key].unitOrderTrait.cancelAllTasks(), passenger);
     const refinery = await approachAndLink(page, holder, 'refinery', log);
     table(`  ${holder} flying onto the GAREFN`, refinery.rows.slice(-8), DISC_COLUMNS);
@@ -773,8 +928,8 @@ export async function run({ page, expect, table, section, log }) {
 
     // -------------------------------- phase 8: the building it cannot reach
     const far = orFail(await farPlantSpot(page), 'find a far building spot');
-    await caption(page, `Phase 8: a building ${far.distance} tiles away`
-        + `\n${far.water} water tiles on the way; the approach must not stop at weapon range`);
+    await caption(page, `Phase 8 · SPEC-DRAIN-16 · a plant ${far.distance} tiles away`
+        + `\n${far.water} water tiles on the way; no stopping at weapon range`);
     log(`  far spot ${far.rx},${far.ry}: ${far.distance} tiles from the anchor, `
         + `${far.water} water tiles on the straight line`);
     const farSpawn = orFail(await spawnOnTile(page, 'GAPOWR', ObjectType.Building, far, { house: 'enemy' }),
@@ -794,21 +949,38 @@ export async function run({ page, expect, table, section, log }) {
     // draining disc does is a different question from this one -- measured
     // while writing this scenario, such a disc does not move at all.
     await page.evaluate((key) => window.__e2eCast[key].unitOrderTrait.cancelAllTasks(), passenger);
+    // Reveal before framing here too (AC-7): the local `reveal` above cleared a
+    // radius around the plant's top-left tile for the ORDER, `revealCast` is
+    // what promises the disc AND the plant's whole 2x2 are out of the black for
+    // the camera -- the crossing is asserted on, so it may not happen in the
+    // shroud any more than off screen.
+    const farRevealed = await revealCast(page, [passenger, 'far']);
+    log(`  revealed for the crossing ${JSON.stringify(farRevealed)}`);
+    expect(farRevealed.clear, 'the crossing disc and the far plant are both out of the shroud (AC-7)',
+        farRevealed);
     const farFramed = await frameCast(page, [passenger, 'far']);
     log(`  reframed on the crossing ${JSON.stringify(farFramed)}`);
-    expect(farFramed.visible, 'the disc and the far plant are both on screen for the crossing', farFramed);
+    expect(farFramed.visible,
+        'the disc and the far plant are both on screen for the crossing (AC-7)', farFramed);
 
     const crossingStart = await page.evaluate(discProbe, [passenger, 'far']);
     expect(crossingStart.drainTarget === null, 'the disc that flies the crossing starts free of any link',
         crossingStart);
     const crossing = await approachAndLink(page, passenger, 'far', log, { polls: APPROACH_POLLS * 2 });
     const wantFar = retailCoord(built.far);
+    const crossingStartTick = crossing.rows[0].tick;
     const distances = crossing.rows.map((row) => ({
-        t: row.t, tile: row.tile, over: row.over, tasks: row.tasks, drainTarget: row.drainTarget,
+        t: row.t, ticks: row.tick - crossingStartTick,
+        tile: row.tile, over: row.over, tasks: row.tasks, drainTarget: row.drainTarget,
+        // Carried over explicitly: the last assertion of the phase filters on
+        // `linked`, and `discProbe` reports only `drainTarget` -- a row without
+        // this field made that filter read `undefined` and pass on anything.
+        linked: row.drainTarget === built.far.id,
         toCoord: Math.round(Math.hypot(row.x - wantFar.x, row.y - wantFar.y)),
     }));
-    table('  the crossing, in leptons to the target coordinate', distances,
-        ['t', 'tile', 'toCoord', 'over', 'tasks', 'drainTarget']);
+    table(`  the crossing, in leptons to the target coordinate (speed ${config.gameSpeed}`
+        + `, ${ticksPerSecond} ticks/s)`, distances,
+    ['t', 'ticks', 'tile', 'toCoord', 'over', 'tasks', 'drainTarget']);
 
     section('phase 8 -- a building across the map (SPEC-DRAIN-19, -16)');
     const startDistance = distances[0].toCoord;
@@ -837,5 +1009,6 @@ export async function run({ page, expect, table, section, log }) {
     });
     const ids = await page.evaluate(() => [window.__e2eCast.discA.id, window.__e2eCast.discB.id]);
     await despawnOwned(page, ids);
-    await caption(page, 'Done');
+    await caption(page, 'disc-drain · done'
+        + '\nAC-1 · AC-4 · AC-5 · AC-6 · AC-7 discharged');
 }

@@ -238,20 +238,63 @@ describe('round4: the link is held by the cell, not by range (AC-1, AC-2)', () =
         expect(s.trait.getTarget()).toBeUndefined();
         expect(s.victim.powerTrait.isLowPower()).toBe(false);
     });
+    test('AC-1: the period is exactly 16 ticks, not merely "at most 16"', () => {
+        // The live scenario can only bound the grace (`grace <= 16`), which a
+        // period of 8 or 4 satisfies just as well. Here `currentTick` is driven
+        // by hand, so the release tick is a literal: the link starts at tick 0,
+        // the disc goes off-cell at tick 3, and the next `% 16 == 2` is tick 18.
+        // A period of 8 would test at tick 10 and kill the link seven ticks
+        // early, reddening the "still linked at 17" leg; a period of 32 would
+        // not test until tick 34, reddening the "gone at 18" leg.
+        const s = scenario({ refinery: false, resourceDestination: false, power: 200 });
+        expect(s.game.currentTick).toBe(0);
+        s.trait.startDrain(s.building, s.weapon, s.game);
+        // tick 2 is a cell test and the disc is still over the building
+        s.tick(3);
+        expect(s.game.currentTick).toBe(3);
+        expect(s.trait.getTarget()).toBe(s.building);
+        s.trait.overTarget = false;
+        // 14 ticks of grace: 4 through 17 carry no cell test at all
+        s.tick(14);
+        expect(s.game.currentTick).toBe(17);
+        expect(s.trait.getTarget()).toBe(s.building);
+        expect(s.victim.powerTrait.isLowPower()).toBe(true);
+        // and tick 18 is the next one
+        s.tick(1);
+        expect(s.game.currentTick).toBe(18);
+        expect(s.trait.getTarget()).toBeUndefined();
+        expect(s.victim.powerTrait.isLowPower()).toBe(false);
+    });
     test('AC-2: no weapon-range test remains', () => {
         // A real DrainTrait (no isOverTarget override) with a tileOccupation
         // that answers "yes, that building is on this tile" keeps the link no
         // matter how far the weapon would reach - the weapon is not consulted.
+        // `range` is a counting accessor rather than a number, so `rangeReads`
+        // says exactly one thing: whether the link path read
+        // `weapon.rules.range`. It does NOT catch a release that measured a
+        // distance without consulting the weapon - that implementation reads
+        // nothing and leaves the counter at 0. What catches that one is the
+        // pair of cell-test legs below (the link survives 64 ticks while the
+        // cell answers "yes" and dies within 16 of it answering "no", both
+        // decided by the tileOccupation stub alone) plus the fixture itself:
+        // neither the disc nor the building carries a `tile` or a `position`,
+        // so any geometry would throw rather than pass.
         const s = scenario({ refinery: false, resourceDestination: false, power: 200 });
         const real = new DrainTrait(s.disc);
         s.disc.drainTrait = real;
         s.game.map.tileOccupation.isTileOccupiedBy = (tile: any, obj: any) => obj === s.building;
-        real.startDrain(s.building, { rules: { drainWeapon: true, range: 0 } }, s.game);
+        let rangeReads = 0;
+        const weaponRules: any = { drainWeapon: true, get range() { rangeReads++; return 0; } };
+        real.startDrain(s.building, { rules: weaponRules }, s.game);
         s.tick(64);
         expect(real.getTarget()).toBe(s.building);
+        // the link path must not consult the weapon range
+        expect(rangeReads).toBe(0);
         s.game.map.tileOccupation.isTileOccupiedBy = () => false;
         s.tick(16);
         expect(real.getTarget()).toBeUndefined();
+        // nor may the release path
+        expect(rangeReads).toBe(0);
     });
     test('the money follows the global frame and ResourceDestination, not the refinery role', () => {
         // [YAREFN] carries Drainable and ResourceDestination but not Refinery.
@@ -526,6 +569,59 @@ describe('yr-disk-drain-hover: the drain link needs the disc over the building',
         expect(s.disc.drainTrait.getTarget()).toBeUndefined();
         expect(s.victim.powerTrait.isLowPower()).toBe(false);
     });
+    test('a 1x1 target holds the link only while the disc is on its single tile', () => {
+        // SPEC-DRAIN-7, the sharpest reading of UnitClass::Update @0x7360C0:
+        // with one foundation tile there is no slack at all - the cell test
+        // that follows the disc off the building is the same one that would
+        // have held it over any tile of a bigger plant.
+        const s = hoverScenario({ discAt: [10, 10], withApproach: false, foundation: { width: 1, height: 1 } });
+        expect(s.disc.tile).toBe(s.plant.tile);
+        s.disc.drainTrait.startDrain(s.plant, s.weapon, s.game);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        for (let i = 0; i < 64; i++) {
+            s.game.currentTick++;
+            s.disc.drainTrait[NotifyTick.onTick](s.disc, s.game);
+        }
+        // four cell tests passed on the one tile the building occupies
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        expect(s.victim.powerTrait.isLowPower()).toBe(true);
+        // One tile east is already off the whole building.
+        s.disc.tile = s.at(11, 10);
+        for (let i = 0; i < 16; i++) {
+            s.game.currentTick++;
+            s.disc.drainTrait[NotifyTick.onTick](s.disc, s.game);
+        }
+        expect(s.disc.drainTrait.getTarget()).toBeUndefined();
+        expect(s.victim.powerTrait.isLowPower()).toBe(false);
+    });
+    test('a 3x2 foundation holds the link from a tile that is neither its centre nor its coordinate', () => {
+        // The mixed odd/even case: the coordinate spot floors into (11,11) and
+        // `centerTile` is (11,10), so (12,11) is a plain foundation tile and
+        // nothing else. The cell test asks only "is the drained building on
+        // this cell", so the link is indifferent to which tile that is.
+        const s = hoverScenario({ discAt: [10, 10], withApproach: false, foundation: { width: 3, height: 2 } });
+        expect(s.plant.centerTile).toBe(s.at(11, 10));
+        expect(s.plant.getFoundationCenterSpot(s.game.map.tiles).tile).toBe(s.at(11, 11));
+        // the link starts on the top-left tile
+        s.disc.drainTrait.startDrain(s.plant, s.weapon, s.game);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        // and then the disc drifts to the far corner of the foundation
+        s.disc.tile = s.at(12, 11);
+        for (let i = 0; i < 64; i++) {
+            s.game.currentTick++;
+            s.disc.drainTrait[NotifyTick.onTick](s.disc, s.game);
+        }
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        expect(s.victim.powerTrait.isLowPower()).toBe(true);
+        // One tile further south is off the 3x2 entirely.
+        s.disc.tile = s.at(12, 12);
+        for (let i = 0; i < 16; i++) {
+            s.game.currentTick++;
+            s.disc.drainTrait[NotifyTick.onTick](s.disc, s.game);
+        }
+        expect(s.disc.drainTrait.getTarget()).toBeUndefined();
+        expect(s.victim.powerTrait.isLowPower()).toBe(false);
+    });
 });
 
 // Task yr-disk-drain-park-center: the disc parks over the building's own
@@ -704,5 +800,44 @@ describe('yr-disk-drain-park-exact: the disc parks on the building coordinate', 
         const plainMove = new MoveInWeaponRangeTask(s.game, spot.tile, false, s.weapon);
         plainMove.onStart(s.disc);
         expect(plainMove.canStopAtTile(s.disc, spot.tile, false)).toBe(false);
+    });
+});
+
+describe('yr-disk-drain-cell-break: an idle disc does not acquire a power plant (AC-6)', () => {
+    // The stock sections, verbatim from
+    // kflow/sources/gamemd-decompile/cache/rulesmd.ini: [GAPOWR] (line 11649)
+    // is Drainable=yes, Power=200, ThreatPosed=0 (line 11671); [GAPILL] (line
+    // 12043) is the contrast, ThreatPosed=30 (line 12074). The rules go through
+    // TechnoRules rather than being hand-rolled, so the fact under test - that
+    // a stock power plant poses no threat - is READ from the ini instead of
+    // being supplied by the test: a rules layer that stopped parsing
+    // ThreatPosed, or defaulted it above the threshold, reddens this.
+    const ini = new IniFile(
+        '[GAPOWR]\nCost=800\nPower=200\nDrainable=yes\nThreatPosed=0\n'
+        + '[GAPILL]\nCost=500\nPower=0\nIsBaseDefense=yes\nThreatPosed=30\n');
+    const stock = (section: string, index: number): any => ({
+        name: section,
+        owner: { isNeutral: false },
+        rules: new TechnoRules(ObjectType.Building, ini.getSection(section), index, {}),
+        isBuilding: () => true,
+    });
+    test('a Drainable building with ThreatPosed=0 is not passively acquirable', () => {
+        // The source-level leg of AC-6, "a disc left idle one tile off an enemy
+        // power plant drains nothing on its own": the live scenario asserts the
+        // behaviour, this pins the mechanism that produces it.
+        // canPassiveAcquire's `threat > 1` clause is what keeps every passive
+        // scan off the plant - no drain-specific special case exists in retail
+        // TechnoClass::Greatest_Threat.
+        const attackTrait = new AttackTrait({} as any, {} as any);
+        const world: any = { rules: { general: { paradrop: { paradropPlane: 'PDPLANE' } } } };
+        const plant = stock('GAPOWR', 0);
+        // the fixture really is the drainable plant the scenario parks a disc next to
+        expect(plant.rules.drainable).toBe(true);
+        // ThreatPosed=0 - invisible to a passive scan even though it is drainable
+        expect(attackTrait.canPassiveAcquire(plant, world)).toBe(false);
+        // a defence above the threshold is acquired as usual
+        const pillbox = stock('GAPILL', 1);
+        expect(pillbox.rules.drainable).toBe(false);
+        expect(attackTrait.canPassiveAcquire(pillbox, world)).toBe(true);
     });
 });

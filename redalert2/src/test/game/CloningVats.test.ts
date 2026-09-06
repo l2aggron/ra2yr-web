@@ -418,5 +418,12 @@ describe('retail has no Cloneable key (AC-6)', () => {
         };
         walk(join(import.meta.dir, '..', '..', 'game'));
         expect(hits).toEqual([]);
-    });
+        // 60s: this test reads every .ts under src/game synchronously, which is
+        // ~1.5s on an idle box and ~15s when the machine is loaded - past bun's
+        // 5s default, so it failed the whole suite for load rather than for the
+        // thing it asserts. The scan is the assertion, so the bound moves, not
+        // the check.
+        // ceiling: a source-text grep as a unit test; a lint rule over src/game
+        // would assert the same absence without the per-run I/O.
+    }, 60_000);
 });

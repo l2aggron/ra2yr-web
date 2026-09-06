@@ -15,6 +15,413 @@ this repository.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning is [semantic](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Not released: `redalert2/package.json` still says `0.7.1`. Blocks marked
+**[OPEN QUESTION]** are unresolved; settle each and delete its block before this
+section is cut as a version. Which task each entry came from, and whether it has
+passed the user's review gate, is in
+[`kflow/wiki/unreleased-0-8-0-provenance.md`](kflow/wiki/unreleased-0-8-0-provenance.md).
+
+Thirty-nine behaviours, in four clusters. Bridges get their whole vocabulary for
+the first time — who can shoot whom across a deck, where a bullet stops, which
+side of the deck a blast kills, which layer a unit is drawn on and where its
+shadow lands. The Magnetron becomes an attack rather than a timer: it lifts
+aircraft, its hold can be shot at, its drop kills what it lands on and what it
+drops. Boris' airstrike, driven from its ini keys in 0.7.x, is now checked
+against the decompile — the right entry edge, a tint on the target, a sound, a
+retreat that does not fly back over the wreck. And a long tail of things that
+never rendered at all: the Terror Drone's sparks, the Mastermind's overload, the
+Psychic Dominator's dish, the Bio Reactor's occupancy look.
+
+### Fixed
+
+- **A computer-controlled unit sniped from outside its sight never turned
+  round.** Retail `TechnoClass::ReceiveDamage` (`0x701900`) drops a retaliation
+  beyond weapon range only for a house that `IsControlledByHuman`, and only past
+  `Sight + 0.5` cells; an AI house has no distance term at all. The port applied
+  the human cut-off to every house.
+- **Harvesters boxed each other in at a busy refinery.** A refused harvester
+  aimed at the single art `QueueingCell`, so late arrivals parked "close enough"
+  on the pad's own exit cells and the unloading harvester could not leave — four
+  bot harvesters standing forever, each holding a live task. Retail
+  (`Mission_Harvest` status 2) parks a refused harvester on a *free* cell near
+  the refinery and re-asks for the dock every ~15 frames. The waiting cell is now
+  a ring search that skips occupied cells, the pad and its exits; a waiter
+  already on a valid cell stays put; a teleport without `keepDock` releases the
+  dock reservation.
+- **A power plant under a Floating Disc drain kept turning.** Retail keeps a
+  second power-online test beside the brownout: a `PoweredSpecial=yes` building
+  is offline while its owner is blacked out or one of the owner's power producers
+  is being drained (`BuildingClass::IsPoweredActive 0x4555D0` on
+  `HouseClass::IsBeingDrained` set by `0x508C30`), and `UpdatePowerAnims
+  0x4549B0` then clears every anim slot whose art declares `<Prop>PoweredSpecial`
+  and plays the `LowPower` family instead. Stock art puts that flag on exactly
+  the `ActiveAnim` of `GAPOWR`, `NAPOWR` and `NANRCT`. The port parsed none of
+  it. `YAPOWR` declares no flag and keeps animating, as in retail.
+- **No building's power output had ever followed its health.**
+  `HealthTrait.applyHitPoints` notified the world traits with the *object*-trait
+  `NotifyHealthChange` symbol, while the world `PowerTrait` listens on the world
+  family's own separate symbol — a different module with its own `Symbol()` call
+  — so the world pass matched nobody and `PowerTrait`'s `onChange` arm never ran.
+  Found by driving the game: a Bio Reactor shot from 700 to 350 hit points with
+  five men aboard kept paying 650 where the spec wants `trunc(0.5 × 650) = 325`.
+  Stated plainly, because it is a live economy change: every building whose
+  output scales with health now does, for every house, damaged ordinary power
+  plants included.
+> **[OPEN QUESTION — settle before cutting 0.8.0]** No task document claims this
+> change. It was recovered from `yr-bio-reactor-data-driven`'s `### Verified
+> (agent)` narrative, and it is the largest balance change in the release —
+> every damaged building of every house now pays less. Confirm it is intended
+> and give it an owning task, or revert it.
+
+- **The Bio Reactor showed both of its two looks at once, so deploying it
+  changed nothing on screen.** `[YAPOWR]` declares `ActiveAnim=YAPOWR_A` for the
+  empty reactor and `ActiveAnimTwo=YAPOWR_B` for the garrisoned one, and retail
+  draws exactly one: `BuildingClass::UpdateAnimations @0x4509D0:59-73` destroys
+  slot 4 and plays slot 3 below one passenger, and the reverse at one or more.
+  The renderable read no occupancy at all and ran both members together. Retail's
+  gate has two further conditions this release also carries: the recompute stays
+  out of the construction state (`CurrentBState`, `@0x4509D0:59-60`), so no
+  building's `ActiveAnim`s are drawn over its own buildup or unbuild strip, and a
+  destroyed building is excluded, so an occupied reactor killed on the tick no
+  longer draws `YAPOWR_A` over its own rubble.
+- **The tank bunker's back half was drawn in front of the tank inside it.**
+  `SpecialAnimTwo=NATBNK_B` is retail's "anim behind" (`ZAdjust=-10`) and was
+  landing 6.1 view units *in front* of the dug-in occupant: `animSortKey = ySort
+  - zAdjust` negates `ZAdjust`, which orders a building's own layers correctly
+  and inverts the occupant-relative case.
+- **An infested vehicle took damage in silence.** Retail
+  `ParasiteClass::Update` (`0x629FD0`) spawns a particle system at the victim on
+  every damage tick of a non-organic parasite, and since `[DroneJump]` has no
+  `Anim=` and `[Parasite]` no `AnimList`, that burst plus the rocking tilt is the
+  *whole* visual of an infestation. The port modelled the burst in
+  `ParasiteSparkFxHandler` and never constructed it — `WorldView` built the other
+  five fx handlers and not this one.
+- **Nothing in the game ever rocked.** De-obfuscation had folded two identifiers
+  into one module-level `P` in the vehicle renderable: it started as `PI/4`, the
+  rock amplitude, and was overwritten with the highlight intensity on every
+  vehicle's first update — zero, globally and for good. Every rocker path
+  (parasite, warhead `Rocker`, wall crush) computed a tilt that was drawn as
+  nothing. The sim now owns the rock on retail's model: `TechnoClass::Rock`
+  (`0x70B280`) sets a tilt speed of `(0.04 - 0.000025 × dist) × magnitude /
+  Weight`, nothing under 0.01, saturating at 0.05, and `UpdateBodyTilt`
+  (`0x70B570`) integrates it once a frame; an infested Rhino peaks at 8.6° over
+  21 frames.
+- **A Mastermind overloading itself showed nothing on the hull.**
+  `CaptureManagerClass::HandleOverload` (`0x471A50`) does two visible things on
+  every damaging tick that the port skipped: five `DefaultSparkSystem` bursts at
+  the controller (±200 leptons in the ground plane, raised 100) and a direct
+  write of `RockingSidewaysPerFrame` of ±0.015 (tier 1) or ±0.03, sign by a 50 %
+  roll, when the hit leaves the unit alive.
+- **The Magnetron's hold was not an attack, so the turret snapped away and Stop
+  did nothing.** `GetFireError` (`0x6FC0B0`) answers `REARM(3)` for the holder —
+  a soft error `ValidateAttackTarget` (`0x7087C0`) never drops a target on — so
+  in retail the attack stays alive, the turret keeps facing the victim, and no
+  second beam is fired; every `ReleaseLocomotor` caller is an end of that attack,
+  `EnterIdleMode` (`0x7389BF`, the Stop order) included. The port read the victim
+  as an illegal target from the first tick.
+- **A lifted victim could not be shot, and it flew onto the Magnetron itself.**
+  The port took the victim out of its cell, and `Warhead.detonate` enumerates the
+  raw occupation set, so a unit in no cell was invisible to every warhead. Retail
+  never flies the victim onto the lifter either: `ImbueLocomotor` (`0x710000`)
+  sets the lifter as destination, but `JumpjetLocomotionClass::MoveTo`
+  (`0x54B1C0`) replaces it with `MapClass::NearByLocation` (`0x56DC20`), a spiral
+  from the lifter's own cell keeping only cells `IsClearToMove` accepts with
+  occupants counted — and the Magnetron occupies ring 0. The victim now keeps its
+  cell while airborne and lands beside the lifter.
+- **A Magnetron and its victim walked across the map in a lift-drop-lift
+  chain.** The arrival release in retail's Cruising handler (`0x54C1CB`: `push 1;
+  call 0x70FEE0`) clears the lifter's target — of eleven release sites only
+  `BulletClass::Detonate` passes 0 — after which `Mission_Attack` (`0x4D4DC0`)
+  goes to `EnterIdleMode`, and `[TELE] CanPassiveAquire=no` keeps the idle
+  Magnetron from picking the same tank back up. The port dropped the victim and
+  left the attack order standing, so the tank sat inside `MinimumRange=3` and the
+  ordinary attack loop backed the Magnetron off and re-fired.
+- **A Magnetron drop dealt lethal damage and killed nobody.**
+  `MagnetizedTrait.land()` spent it through `HealthTrait.inflictDamage`, which
+  only moves hit points; every kill in the engine runs through
+  `Warhead.inflictDamage`. The crush now goes through `[CombatDamage]
+  CrushWarhead`. The same run exposed why it read as "0 hit points and alive":
+  `FallingDamageMultiplier` and `CurrentStrengthDamage` were read from
+  `[General]`, where the stock 1.001 rules do not keep them, so the damage was
+  sized off the faller's *maximum* strength — exactly 400 against a 400-hit-point
+  target. Both keys moved to `CombatDamageRules`.
+> **[OPEN QUESTION — settle before cutting 0.8.0]** Its stub
+> `kflow/tasks/BACKLOG/yr-magnetron-landing-kill/` is still `status: backlog`
+> with no `## What shipped`, while master carries the fix its Goal asks for.
+> Either the task is done and nobody recorded it, or what shipped is not what it
+> asked for. Compare `yr-magnetron-drop-on-building`, which did get a
+> `## Finding` saying its ask had already landed.
+
+- **The dropped vehicle always survived, whatever it landed on.** Retail's
+  Crashing handler (`0x54CA90`) kills a dropped vehicle when a Unit or Building
+  sits in the cell, or when the cell's land Cost for the faller's own `SpeedType`
+  is zero — water for a tank, land for a ship, `Wheel` standing in for an
+  aircraft (`0x54CA90:99-103`); only clear passable ground leaves it unharmed. A
+  beach-side drop used to park a Grizzly afloat and the Magnetron's kill credit
+  never fired. The verdict is taken *before* the crush, so an emptied cell cannot
+  save the faller, and the removal goes through `Game.destroyObject` with the
+  lifter as killer, so veterancy is credited.
+- **Boris' MiGs always came from the north.** `chooseEntryPoint` read
+  `Player.startLocation` — an index into `map.startingLocations` — as
+  coordinates, so every distance was `NaN` and the owner-edge choice fell through
+  to the same edge every time.
+- **The designated building showed no tint, and the strike was silent.** Nothing
+  rendered `Techno.airstrikeMark`, and `TriggerActionFxHandler` was never
+  constructed, so `TriggerSoundFx` and `TriggerAnim` went nowhere. The mark is
+  now drawn as the `[ColorAdd]` triple applied as extra light at constant
+  intensity — it survives a global relight and yields to the Iron Curtain — and a
+  `TriggerSoundFx` carrying no tile plays on the effect channel instead of
+  warning.
+- **The planes flew on to a target Boris had stopped painting, and could cross
+  it twice on the way out.** `TechnoClass::SetTarget` (`0x6FCDB0`) calls
+  `AirstrikeClass::ClearTarget` (`0x41DB40`) when the designator's target
+  changes, and retail re-tasks the survivors toward the edge they entered from
+  with mission Retreat; the port only flipped a flag, so the run was
+  indistinguishable from a delivered strike. The retreat is now drawn off the
+  stored launch lane rather than a ray through the entry point — the commonest
+  abort of all, the strike's own bomb killing the building, used to turn every
+  plane back over the wreck. A plane past the target keeps its outbound leg, with
+  a margin of the turn radius plus the break lag, speed-proportional and clamped
+  to half the approach; the abort sound belongs to the designator's death alone,
+  and a limbo (`NotifyUnspawn` from `Game.limboObject`) clears silently.
+- **Re-pointing a strike lost the team, and two quick flares halted the sim.**
+  The cancelled flight's unspawn callback still fired once its `MoveTask`
+  finished its stop manoeuvre, so every re-pointed team vanished, and the new
+  lane ran straight from the plane to the exit tile, missing the second building
+  by eight tiles. A second re-point inside the ~120 ticks the cancelled task
+  takes to stop hit `Task.cancel` on a `NotStarted` `TaskGroup` with children,
+  which throws — and with `Flare` ROF at 60, two quick target clicks did it.
+- **The bombing run fired no missile.** It detonated a bare warhead, so no
+  `AirToGroundMissile` was created, no `PrimaryFireFLH` muzzle point was used and
+  no `WeaponFireEvent` went out for `[Maverick3] Report=MigAttack`. The run now
+  fires the plane's own primary weapon through the normal path, with the trait
+  still owning the `Burst`/ROF cadence.
+- **An elite strike entered as one aircraft.** The whole team shared one entry
+  cell and every plane released on the same tick; retail picks a cell per plane
+  inside the spawn loop. Retail also selects the designator only against a
+  building whose type has `CanC4=yes`, where the port selected against any
+  building.
+> **[OPEN QUESTION — settle before cutting 0.8.0]** Round 1 of Boris' airstrike
+> (`f723a84`, 2026-09-02 — the strike driven from its six ini keys) is an
+> ancestor of the 0.7.1 mirror commit and was released without a changelog
+> entry. The bullets above are round 2 only. Fold round 1 into this section
+> retroactively, or leave 0.7.x as shipped?
+
+- **A superweapon building that holds no super weapon kept its dish shut for the
+  whole match.** The charge arm bailed out when `getSuperWeapon()` was undefined,
+  so the building held `SuperAnim` — the shut one-frame dish. ModEnc's
+  `ChargedAnimTime` says retail does not check whether the weapon exists and
+  enters the `SuperAnimThree` phase straight after buildup, the open looping
+  dish. That state is reached by a captured superweapon building and by every one
+  of them in a superweapons-off lobby, and a Psychic Dominator frozen shut is
+  exactly what was reported.
+- **All six superweapon buildings kept their lights blinking through a
+  brownout.** `setPowered` let the SUPER branch swallow the `ActiveAnim`
+  handling, while every other building stops them; `ActiveAnimPowered` defaults
+  to yes and none of the six overrides it.
+- **An animation whose art is missing stayed in the world, invisible and
+  permanent.** `createMainObject` caught `MissingImageError`, warned once and
+  returned undefined; the `Animation` was then never built, so `isAnimFinished()`
+  compared undefined to `STOPPED` and was false forever, and `TransientAnim`
+  never removed the object. Measured rather than suspected — the Dominator
+  scenario was run with `createMainObject` forced to return undefined for
+  `PDFXCLD`, and the obvious assertions stayed green for the full eight seconds.
+- **A unit under a bridge and a unit on it traded fire forever, and neither
+  died.** `RangeHelper` carried no bridge term at all, so a unit under a deck
+  acquired and aimed at anything above it, and the one gate that existed ended
+  the task, so the pair re-acquired each other on every scan. The three rules of
+  `TechnoClass::CheckTargetLOS` (`0x6F7220`, `gamemd.exe.c:628380-628464`) are
+  ported: a floor target in a bridge cell is measured at deck height, a shooter
+  in a bridge cell below the deck reaches nothing at or above it, and an arcing
+  weapon may not lob more than three levels onto a bridge cell. The gate runs on
+  all three paths into firing and at acquisition, so a pair that can never trade
+  fire is never acquired, and a shooter is measured at its real firing position
+  rather than at ground height in a bare cell.
+- **A shell crossing a bridge flew straight through the deck.** The
+  deck-crossing test looked up the bridge only on the tile the projectile
+  entered; retail's `BulletClass::Update` (`0x4666E0`,
+  `gamemd.exe.c:82608-82624`) tests the cell it *left* as well. Nothing clamped
+  the bullet afterwards either — `Projectile.update` repositioned for
+  `CollisionType.Wall` only — so a bridge hit detonated wherever the step
+  happened to end, a level under or over the deck.
+- **A blast on a bridge killed what stood underneath it.** The filter skipped
+  on-bridge units for an `UnderBridge` collision, had no converse rule, and was
+  inert whenever `collisionType` was `None` — which is every superweapon,
+  `CellSpread` splash and debris chunk. Retail's `MapClass::DamageArea`
+  (`0x489280`, `gamemd.exe.c:110080`, `:110120`) never consults the collision: it
+  classifies by the detonation's own altitude over the blast cell, admitting the
+  on-deck chain above half the deck elevation and the ground chain at or below
+  it. Air-zone objects stay exempt, as retail keeps them out of both chains.
+- **A click near the end of a bridge sent the unit onto the bridge.** The deck
+  pick was screen proximity with nothing to lose to: any pixel within 72 px of a
+  deck's drawn centre chose the deck, even with the pointer on ordinary ground —
+  and the bank cell one step beyond a high-bridge head stands at the deck plane
+  and carries no bridge, so the order was silently retargeted one cell up-span
+  with the cursor, `isValid`, `isAllowed` and `isEligibleTile` all happy about
+  the wrong tile. A deck is now taken only where it is at least as close as the
+  hovered ground tile's own projected centre and the pointer resolved onto it;
+  ties go to the deck, measured live at two zooms.
+- **The deck sprite painted over a unit standing level with it.** Bridge
+  overlays draw with `depthTest` off, and the draw bucket keyed on the `onBridge`
+  flag — which the cell just beyond a bridge head does not carry even though it
+  stands at the deck plane, so driving across the head made the sprite pop. The
+  bucket is now a height test over the 3×3 around the unit's tile, lifting only
+  over decks drawn behind-or-level with the unit in isometric order (a deck in
+  front must never occlude, since it draws without depth testing).
+- **A vehicle on a bridge cast its shadow on the ground beneath it.** A high
+  deck sits four tile-heights above the ground quad, and one shadow map darkens
+  every receiver behind a caster along the light, so a tank on the deck also
+  darkened the terrain 1.7 tiles down-right of it. Retail draws a ground unit's
+  shadow flat at its own coordinate (`LocomotionClass::Shadow_Point 0x55A8C0` →
+  `ObjectClass::GetHeight 0x5F5F40`, which subtracts `BridgeHeight` when
+  `OnBridge`). Both receivers now use a reach-limited `ShadowMaterial` that
+  ignores occluders past a set height.
+- **Tall vehicles lost the far end of their shadow.** The two taps of the
+  reach-limited mask share one `vDirectionalShadowCoord.xy`, so they are two
+  points on one light ray: descending `h` costs `h / cos(light, up)`, and the
+  shader multiplied by `cos` instead. That made the reach short by `cos² =
+  0.4771`, so the stated 3 tile-heights acted as 1.43 — a Rhino at 1.15 fitted
+  under the broken ceiling, an MCV at 1.88 lost 55 % of its ground shadow and a
+  Battle Fortress at 2.29 lost 38 %, each truncated at the far down-light end.
+  The reach is now 3.5, inside the window a census of every casting type gives:
+  3.16 (`CARRIER`, the tallest ground caster) to 4.00 (the high bridge deck).
+- **A complex building's shadow was dragged off its plane by its own art.**
+  Retail draws the two halves of an animation layer with two sort keys:
+  `AnimClass::Render` (`0x422CA0`) feeds the slot's `ZAdjust` to the body blit
+  (`gamemd.exe.c:31424`) while the shadow blit (`:31443-31462`) deliberately
+  omits it and takes `-2 - ZCoordToScreenY(GetHeight())`, so every layer's shadow
+  lands on one common height-derived plane. Both art-key depth sites here
+  translated the layer container, which carries the colour mesh *and* its sibling
+  shadow mesh. The Psychic Amplifier shows it worst — that building's whole
+  silhouette is authored into its `ActiveAnim`'s shadow half, and
+  `ActiveAnimZAdjust=-60` ranks the slot.
+- **A Brute mutated on a bridge appeared on the ground under the deck.** Retail
+  `AnimClass::Update` (`0x423AC0`) re-reads the cell after `Unlimbo` and marks
+  the new man `OnBridge` when the cell carries a bridge whose floor is strictly
+  below the animation's Z; the trait here captured the victim's bridge state for
+  the obstacle test and then dropped it at `spawnObject`, which sets only the
+  tile. The mark, the deck elevation and the zone now move together. The zone is
+  read off the surface underfoot rather than off the mark, because a low bridge
+  withholds the mark under retail's strict test — deriving the zone from that
+  absent mark read the *water* the bridge spans, which made the Brute a naval
+  object, unable to rejoin the deck and without its death sequence.
+- **The cursor picked the wrong tile away from the centre of the screen at any
+  zoom but 1.** The engine carried two pointer inverses: `RaycastHelper` goes
+  through the real camera and is right at every zoom, while
+  `MapTileIntersectHelper` and the iso fallback in `WorldViewportHelper` used the
+  raw camera pan with no zoom term at all. The error is `|point − viewportCentre|
+  × (zoom − 1)` — zero at the centre, 8 tiles at the corner measured at zoom 2 —
+  which is why the 1:1 pixel-scale option could not fix cursor precision: the
+  pointer path never reads the pixel ratio. Both hand-rolled inverses now un-zoom
+  about the world-viewport centre and add the pan the camera actually applied,
+  taken from `WorldScene.getSnappedPan()`.
+- **Under pointer lock the software cursor ran slower than the mouse.** The
+  position accumulated `movementX/Y` — CSS pixels — into logical pixels, so in
+  Native pixel scale 300 px of mouse moved it 200 px on screen. Every mouse
+  position now derives from the client rect rather than `offsetX`, which only
+  Chromium un-transforms.
+
+### Added
+
+- **The Magnetron can lift aircraft.** Retail capture is Unit *or* Aircraft:
+  `ReleaseLocomotor` sets `IsCrashing` on any airborne victim, and
+  `FlyLocomotion` wrecks `AirportBound` types and lands the rest, while arrival
+  puts every type down intact. A prerequisite came out of the same work —
+  `MoveTrait` now skips locomotor ticks while movement is disabled, without which
+  `WingedLocomotor.tickStationary` crashed a Harrier the moment the hold lifted
+  it off the ground.
+- **Pulsing range rings under an armed superweapon cursor.** Stock YR 1.001
+  draws a house-coloured ring set of the superweapon's `Range` key under the
+  pointer while Action Lines is on
+  (`TacticalClass::DrawPlacementCircles 0x6DBE20`); `SpecialActionMode` only set
+  the cursor, so the Genetic Mutator and Psychic Dominator showed nothing on the
+  terrain. `floor(LineMultiplier·Range)+1` circles of radii `i/LM` tiles, the
+  player colour lerped toward black by retail's `Color_Lerp` (`0x6612C0`,
+  `c += w·(0−c)/256`, counter ±10 a frame), each ring one step ahead of the
+  previous. Note that these are the weapon's `Range`, not the effect footprint —
+  5 cells for the Mutator, 1.4 for the Dominator.
+- **A HUD Scale control, back in Native pixel scale.** In Native the logical
+  viewport is the window in device pixels, and browser page zoom moves
+  `devicePixelRatio` and the CSS window size by reciprocal factors — measured:
+  zoom 1.25 took dpr 1.5 to 1.875 and `innerWidth` 1186 to 949, product unchanged
+  — so page zoom could never move the layout, and the OS display scale cannot be
+  recovered from the DOM at all. The game therefore owns the gesture: Ctrl+wheel
+  walks a UI scale through Chromium's own presets, Ctrl+0 resets, and Options
+  shows it as **HUD Scale**. Scaled mode is untouched and keeps the browser's
+  zoom.
+
+### Changed
+
+- **The Psychic Dominator runs off its animations instead of an invented
+  countdown.** Retail's state machine (`0x53AE50` / `0x53AF40` / `0x53B080`) has
+  no tick countdown: the blast fires when `DominatorFirstAnim` reaches
+  `DominatorFireAtPercentage` of its frames — at the latest when that anim runs
+  out — the damage is `DominatorWarhead` over its own `CellSpread`, and the
+  capture sweeps `min(DominatorCaptureRange, 10)` cells with the
+  `CanBePermaMindControlled` predicate, creating no controller link and consuming
+  no capacity. The sequence ends off the second anim's own tail. The invented
+  45-tick deferment and 30-tick blast shield are gone, and the capture footprint
+  is retail's `CellSpreadCount` (9/21/37) rather than a Chebyshev square.
+- **Area guard scans twice a unit's range, capped at 16 cells.** Retail
+  `GetGuardRange(1)` (`0x707E60`): `GuardRange` when the type sets one, else the
+  longer of the two weapon slots, doubled and capped at 4096 leptons; the port
+  had `min(15, 2g−1)` over a selected-weapon-only maximum. The plain idle reach
+  stays the weapon range, which is retail's `ThreatType::Range` scan falling
+  through to `IsCloseEnough`.
+
+### Tooling and verification (not player-facing)
+
+- **Live checks became committed scenarios.** `redalert2/e2e/` now carries a
+  shared Playwright driver (`bun run e2e [--list] [name …]`, a persistent profile
+  per scenario, `__ra2debug` wrappers, engine enums re-exported from `src/` so a
+  renumbering cannot desync a scenario, a fail-fast `expect`/`table` reporter,
+  every knob from the environment) and roughly three dozen scenarios covering the
+  behaviours above. Before this, every fix was proved by a probe written into the
+  session scratchpad and gone with it.
+- **A run leaves a watchable recording.** `E2E_VIDEO=1` records the scenario's
+  context to `e2e/out/<name>-<timestamp>.webm`; `setLobbySpeed` drives the lobby
+  slider and the boot fails if the read-back tick multiplier disagrees;
+  `markAction` plus an ffmpeg cut drop the boot; `frameCast`/`revealCast` put
+  every actor on screen and out of the shroud before the mark; captions are
+  written through the game's own debug-text HUD (raised to 20 px, previous lines
+  sliding down and greying rather than being replaced) so a clip says what it is
+  proving.
+> **[OPEN QUESTION — settle before cutting 0.8.0]** The debug-text HUD raised to
+> 20 px is an in-game element (`src/gui/.../DebugText.ts`), not test scaffolding.
+> It is filed here because it was raised to make recordings readable, and no task
+> claims it. Move it to **Fixed** as player-facing, or leave it as tooling?
+
+- **A limit watchdog that actually resumes.** A detached PowerShell process
+  reads `quotaLimits.resetsAt` and `rateLimitType` out of the transcript, sleeps
+  out the five-hour window and resumes the session — in the orchestrator's own
+  permission class, through `Start-Process` with stdout, stderr and stdin
+  redirected to real files — and it keeps ticking rather than standing down after
+  one wake. `-TestResume` runs the action path on demand, which is what the first
+  version lacked: it detected a real limit to the second and then failed six
+  resumes in silence.
+- **Agent and hook rollout under `.claude/`.** A `safe-destructive` hook that
+  denies the shapes the CLI's own guard would stop to ask a human about; the
+  `implementer` agent type (Opus 5, medium effort) and the fan-out-free
+  `doc-worker`; the dispatch prompt template taken from konung-flow after the
+  `.md` form broke every spawn.
+- **Checks that could not fail, fixed.** `framesOf` built its pattern with `\d`
+  inside a template literal, so every "real artmd section" superweapon test ran
+  against a one-frame fallback instead of the frame counts it quoted; the
+  Dominator's dish is now pinned against the real transition table with all six
+  buildings' `LoopCount=-1` read from the ini rather than retyped; the drain
+  round's AC-2 counts reads of the weapon range instead of relying on a fixture
+  that crashed; a break watch gates on sampling *density* rather than an absolute
+  frame count; pixel assertions are fractions of the box actually read rather
+  than absolute counts against a viewport-clamped strip; the `Cloneable` source
+  scan got a timeout that fits what it does.
+- **Stale baselines swept out of the criteria.** Forty task documents and
+  thirty-five `kflow/specs/` verify lines no longer quote a fixed typecheck count
+  as the target; they name the measurement. Every `AC-<n>` id in
+  `BuildingActiveAnim.test.ts` and in `building-anim-layers.md` now names its
+  owning task, after two tasks' numbering had collided in one file.
+
 ## [0.7.1] — 2026-09-03
 
 ### Fixed
