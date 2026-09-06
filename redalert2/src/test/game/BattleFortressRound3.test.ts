@@ -12,6 +12,8 @@ import { TemporalTrait } from '@/game/gameobject/trait/TemporalTrait';
 import { VeteranTrait } from '@/game/gameobject/trait/VeteranTrait';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { NotifyTargetDestroy } from '@/game/trait/interface/NotifyTargetDestroy';
+import { registerKillCredit } from '@/game/gameobject/KillCredit';
+import { Traits } from '@/game/Traits';
 import { IniFile } from '@/data/IniFile';
 import { WeaponRules } from '@/game/rules/WeaponRules';
 
@@ -163,20 +165,29 @@ describe('mind-control links of passengers (AC-4, AC-5, AC-6)', () => {
 });
 
 describe('temporal erase credit (round4 AC-1, AC-2)', () => {
-    // One promotion is enough to see the score land: cost 100 x ratio 1 gives a
-    // threshold of 101, and the victim is worth 1000.
-    const veteranRules: any = { veteranRatio: 1, veteranCap: VeteranLevel.Veteran, veteranSpeed: 1, veteranArmor: 1, veteranCombat: 1, veteranROF: 1, veteranSight: 1 };
+    // No promotion may happen here: the tests read the raw score off the trait,
+    // and a promotion would subtract the threshold from it. Trainable objects
+    // cost 100, so a ratio of 100 puts the threshold at 10001 - out of reach of
+    // the largest score under test (an elite victim worth 1000 x 3).
+    const veteranRules: any = { veteranRatio: 100, veteranCap: VeteranLevel.Elite, veteranSpeed: 1, veteranArmor: 1, veteranCombat: 1, veteranROF: 1, veteranSight: 1 };
     const abilities = () => ({ cost: 100, veteranAbilities: new Set(), eliteAbilities: new Set() });
+    // VeteranTrait keeps the score in a private `xp`; the tests read it directly
+    // because the trait exposes no getter and a saturated isMaxLevel() cannot
+    // tell the retail number from any number at all.
+    const score = (obj: any) => obj.veteranTrait.xp;
 
     function trainable(name: string) {
         const obj: any = {
-            name, owner: { name: name + '-owner' }, rules: abilities(), traits: noTraits,
+            name, owner: { name: name + '-owner' }, rules: abilities(), traits: new Traits(),
             isDestroyed: false, isCrashing: false, veteranLevel: VeteranLevel.None,
             isTechno: () => true, isInfantry: () => name === 'legionnaire',
             unitOrderTrait: { getCurrentTask: () => undefined, isIdle: () => false },
             resetGuardModeToIdle: () => undefined,
         };
         obj.veteranTrait = new VeteranTrait(obj, veteranRules);
+        // registerKillCredit walks the credited object's traits, so the trait
+        // has to be reachable there and not only as a property.
+        obj.traits.add(obj.veteranTrait);
         return obj;
     }
 
@@ -186,8 +197,16 @@ describe('temporal erase credit (round4 AC-1, AC-2)', () => {
             rules: { general: { cloakDelay: 30 } },
             events: { dispatch: () => undefined },
             areFriendly: () => false,
-            addObjectTrait: () => undefined,
-            destroyObject: (target: any, credit: any) => { destroyed.push({ target, credit }); },
+            addObjectTrait: (obj: any, trait: any) => obj.traits.add(trait),
+            // Mirrors Game.destroyObject: record the call, then run the real
+            // kill-credit routine for whoever the credit names, so the test
+            // exercises the scoring instead of only the hand-off.
+            destroyObject: (target: any, credit: any) => {
+                destroyed.push({ target, credit });
+                if (credit?.obj) {
+                    registerKillCredit(credit.obj, target, credit.weapon, world);
+                }
+            },
         };
         const victim: any = {
             name: 'victim', rules: { cost: 1000, veteranAbilities: new Set(), eliteAbilities: new Set() },
@@ -204,33 +223,61 @@ describe('temporal erase credit (round4 AC-1, AC-2)', () => {
         return { world, victim, legionnaire, transport, destroyed };
     }
 
-    test('AC-1/AC-2: the erase promotes the passenger and credits the transport', () => {
-        const s = eraseScenario();
-        // A gunner weapon: fired by the transport, its effect run by the passenger.
-        const weapon: any = { rules: { damage: 20 }, gameObject: s.transport, effectSource: s.legionnaire };
+    // A gunner weapon: fired by the transport, its effect run by the passenger.
+    const gunnerWeapon = (s: any) => ({ rules: { damage: 20 }, warhead: { rules: { temporal: true } }, gameObject: s.transport, effectSource: s.legionnaire });
+
+    function erase(s: any, weapon: any) {
         s.legionnaire.temporalTrait.updateTarget(s.victim, weapon, s.world);
         s.victim.temporalTrait[NotifyTick.onTick](s.victim, s.world);
-        expect(s.legionnaire.veteranTrait.isMaxLevel()).toBe(true);
+    }
+
+    test('AC-1: the erasing passenger scores the victim\'s raw cost', () => {
+        const s = eraseScenario();
+        erase(s, gunnerWeapon(s));
+        // Retail TemporalClass::Update @0x71A760: Veterancy.Add(ownCost,
+        // TargetType->GetCost) - the raw cost, no open-topped test, no scaling.
+        expect(score(s.legionnaire)).toBe(1000);
+        expect(s.legionnaire.veteranTrait.veteranLevel).toBe(VeteranLevel.None);
+    });
+
+    test('AC-2: the same erase scores the transport as the destroyer', () => {
+        const s = eraseScenario();
+        erase(s, gunnerWeapon(s));
         expect(s.destroyed).toHaveLength(1);
         expect(s.destroyed[0].target).toBe(s.victim);
         expect(s.destroyed[0].credit.obj).toBe(s.transport);
         expect(s.destroyed[0].credit.player).toBe(s.transport.owner);
+        expect(score(s.transport)).toBe(1000);
+        expect(s.transport.veteranTrait.veteranLevel).toBe(VeteranLevel.None);
     });
 
-    test('on foot the eraser is both the promoted and the credited object', () => {
+    test('AC-7a: an elite victim pays the eraser 1000 and the transport 3000', () => {
         const s = eraseScenario();
-        const weapon: any = { rules: { damage: 20 }, gameObject: s.legionnaire };
-        s.legionnaire.temporalTrait.updateTarget(s.victim, weapon, s.world);
-        s.victim.temporalTrait[NotifyTick.onTick](s.victim, s.world);
-        expect(s.legionnaire.veteranTrait.isMaxLevel()).toBe(true);
+        s.victim.veteranLevel = VeteranLevel.Elite;
+        erase(s, gunnerWeapon(s));
+        // The two roles are paid by different rules: TemporalClass::Update hands
+        // over the raw cost, RegisterDestruction @0x702D40 scales it by the
+        // victim's rank (cost x (level + 1)).
+        expect(score(s.legionnaire)).toBe(1000);
+        expect(score(s.transport)).toBe(3000);
+        expect(s.legionnaire.veteranTrait.veteranLevel).toBe(VeteranLevel.None);
+        expect(s.transport.veteranTrait.veteranLevel).toBe(VeteranLevel.None);
+    });
+
+    test('AC-7b: on foot the eraser fills both roles and is scored twice', () => {
+        const s = eraseScenario();
+        erase(s, { rules: { damage: 20 }, warhead: { rules: { temporal: true } }, gameObject: s.legionnaire });
         expect(s.destroyed[0].credit.obj).toBe(s.legionnaire);
+        // 1000 direct from Veterancy.Add, 1000 again through RegisterDestruction.
+        expect(score(s.legionnaire)).toBe(2000);
+        expect(s.legionnaire.veteranTrait.veteranLevel).toBe(VeteranLevel.None);
     });
 
     test('AC-2: a temporal kill scores through the normal destroy path', () => {
         const s = eraseScenario();
         const weapon: any = { warhead: { rules: { temporal: true } } };
         s.transport.veteranTrait[NotifyTargetDestroy.onDestroy](s.transport, s.victim, weapon, s.world);
-        expect(s.transport.veteranTrait.isMaxLevel()).toBe(true);
+        expect(score(s.transport)).toBe(1000);
     });
 
     test('a parasite kill by an organic host still scores nothing', () => {
@@ -238,7 +285,7 @@ describe('temporal erase credit (round4 AC-1, AC-2)', () => {
         const weapon: any = { warhead: { rules: { parasite: true } } };
         s.legionnaire.rules.organic = true;
         s.legionnaire.veteranTrait[NotifyTargetDestroy.onDestroy](s.legionnaire, s.victim, weapon, s.world);
-        expect(s.legionnaire.veteranTrait.isMaxLevel()).toBe(false);
+        expect(score(s.legionnaire)).toBe(0);
     });
 });
 
