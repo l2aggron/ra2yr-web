@@ -36,20 +36,27 @@ import * as THREE from 'three';
  * ending the wave - which is why the magnetic beam lives as long as the firer
  * keeps its target while a laser wave dies after 80 frames.
  *
+ * Lifetime is a LINK, not a shot (WaveClass::Update @0x760F50). While the wave
+ * travels, every frame recomputes the quad from the firer's live muzzle
+ * (GetFLH) to the target's live coords; the wave sets IsTraveling = 0 and
+ * ShouldEnd = 1 the moment `!Target || !Owner || Owner->Target != this->Target`,
+ * and from then on the geometry is frozen while the near pair catches up. That
+ * is what a `MagneticWaveLink` models here: one band per firer that stands for
+ * the whole attack and retracts only when the attack ends.
+ *
  * Fill (WaveClass::Draw slot @0x75F9F0 case 3 -> 0x7602E0, per pixel 0x760190).
  * The quad is scanline-filled; each pixel is looked up in a 300x300 table of
  * round(sqrt(row^2 + col^2)) built at 0x75F020 - the radial distance in screen
  * pixels from the wave's start point - and that distance, offset by WaveEC, in
  * a 496-entry table of round(sin(i * 0.1) * 12 + 0.49). The absolute value of
- * that, clamped to 9, is a level 0..9 which picks a brightness multiplier from
- * 110 + 8 * level and a sampling offset of 0..2 pixels along the beam's facing.
- * The pixel written is the BACKGROUND pixel, displaced by that offset and
- * brightened by that multiplier: the wave has no colour and no palette of its
- * own, and MagnaBeamColor is never read (it is read at exactly one site in the
- * binary, the RadBeam eruption @0x6FD620). Reproduced here as an additive band
- * carrying the ripple, because a true background refraction needs a render
- * target this renderer does not keep; the tint stays MagnaBeamColor, which is
- * this engine's deliberate stand-in for a colour retail does not name.
+ * that, clamped to 9, is a level 0..9 which picks a brightness multiplier
+ * m = 110 + 8 * level (the table at 0x75F020 steps `for (m = 110; m < 214;
+ * m += 8)`). The pixel written is the BACKGROUND pixel, brightened per channel
+ * by red * (1 + m/512), green unchanged, blue * (1 + m/64), each clamped at
+ * 255: the wave has no colour and no palette of its own, and MagnaBeamColor is
+ * never read by it (its one reader in the binary is the RadBeam eruption
+ * @0x6FD620). Reproduced here as a multiplicative blend against whatever is
+ * already in the framebuffer, which is the same operation.
  */
 
 /** Half-width of the band in leptons - table row 3 at 0xB45CA0, both ends. */
@@ -68,7 +75,7 @@ const MUZZLE_LIFT = 50;
 /** UpdateWave advances MatrixScale1/2 by 0.05 a frame - 20 frames end to end. */
 const PROGRESS_PER_FRAME = 0.05;
 
-/** Frames the band needs to reach the target, retail's shot-shaped hold. */
+/** Frames the band needs to reach the target, and to retract once ending. */
 export const MAGNETIC_WAVE_EXTEND_FRAMES = 1 / PROGRESS_PER_FRAME;
 
 /** WaveEC out of the ctor, and the value it is reset to on reaching 20. */
@@ -82,6 +89,13 @@ const WAVE_EC_END = 20;
  */
 const LEPTONS_PER_PIXEL = Coords.ISO_WORLD_SCALE;
 
+/**
+ * The band sits above the ground layers (MapTileLayer -2, MapSurface 5) and
+ * below the overlay lines and the shroud, so the terrain it multiplies is
+ * already in the framebuffer when it draws.
+ */
+const BAND_RENDER_ORDER = 6;
+
 const VERTEX_SHADER = `
 varying vec3 vWorldPos;
 void main() {
@@ -90,39 +104,60 @@ void main() {
 }
 `;
 
-/**
- * How much of the tint the brightest ring adds. Retail multiplies the terrain it
- * covers (up to ~3.8x in one channel); an additive band that reached 1.0 would
- * clip to flat white over dark ground and swallow the ripple, so the peak sits
- * below saturation and the ratio between ring and trough is what carries.
- */
-const BAND_STRENGTH = 0.8;
-
 // Mirrors Voxel_BlendColor @0x760190: level = |trunc(sin(d * 0.1) * 12 + 0.49)|
-// clamped to 9, brightness = 110 + 8 * level. |trunc(s)| is floor(|s|), and the
-// multiplier is normalised against its own peak (182) because retail scales the
-// background where this scales an additive band.
+// clamped to 9, m = 110 + 8 * level, and the background is scaled per channel by
+// magneticWaveGain(level). The mesh is drawn twice with dst * (1 + s), so each
+// pass carries s = sqrt(gain) - 1 and the pair lands on dst * gain.
+// Retail also samples the background pixel displaced 0-2 px along the beam's
+// facing; that displacement is NOT modelled here - it needs a readback of the
+// framebuffer this renderer does not keep, and it shifts the sampled pixel
+// rather than its brightness.
 const FRAGMENT_SHADER = `
-uniform vec3 uColor;
 uniform vec3 uOrigin;
 uniform float uPhase;
 uniform float uLeptonsPerPixel;
-uniform float uStrength;
 varying vec3 vWorldPos;
 void main() {
     float d = length(vWorldPos - uOrigin) / uLeptonsPerPixel;
     float s = sin((uPhase + d) * 0.1) * 12.0 + 0.49;
     float level = min(floor(abs(s)), 9.0);
-    float intensity = (110.0 + 8.0 * level) / 182.0;
-    gl_FragColor = vec4(uColor, intensity * uStrength);
+    float m = 110.0 + 8.0 * level;
+    vec3 gain = vec3(1.0 + m / 512.0, 1.0, 1.0 + m / 64.0);
+    gl_FragColor = vec4(sqrt(gain) - 1.0, 1.0);
 }
 `;
+
+/**
+ * The per-channel factor retail multiplies the background by at ripple level
+ * 0..9 - red * (1 + m/512), green untouched, blue * (1 + m/64), m = 110 + 8 *
+ * level. The `(char)` cast on the blue term in the decompile is unresolved; this
+ * ships the plain linear gain, clamped by the framebuffer itself.
+ */
+export function magneticWaveGain(level: number): [number, number, number] {
+    const m = 110 + 8 * Math.min(Math.max(level, 0), 9);
+    return [1 + m / 512, 1, 1 + m / 64];
+}
 
 export interface MagneticWaveCorners {
     startSide1: THREE.Vector3;
     startSide2: THREE.Vector3;
     endSide1: THREE.Vector3;
     endSide2: THREE.Vector3;
+}
+
+export interface MagneticWaveEndpoints {
+    source: THREE.Vector3;
+    target: THREE.Vector3;
+}
+
+/**
+ * What keeps the band alive: the firer's live muzzle and the target's live
+ * coords, plus the predicate WaveClass::Update tests every frame. A wave with no
+ * link stands until someone calls `requestEnd` on it.
+ */
+export interface MagneticWaveLink {
+    endpoints(): MagneticWaveEndpoints | undefined;
+    alive(): boolean;
 }
 
 /**
@@ -163,11 +198,11 @@ interface Container {
 export class MagneticWaveFx {
     private sourcePos: THREE.Vector3;
     private targetPos: THREE.Vector3;
-    private color: THREE.Color;
     private gameSpeed: { value: number };
-    private holdSeconds: number;
+    private link?: MagneticWaveLink;
     private container?: Container;
-    private mesh?: THREE.Mesh;
+    private group?: THREE.Group;
+    private material?: THREE.ShaderMaterial;
     private positions = new Float32Array(12);
     private firstUpdateMillis?: number;
     private ending = false;
@@ -176,42 +211,41 @@ export class MagneticWaveFx {
     private tail = 0;
     private waveEc = WAVE_EC_START;
     private finished = false;
+    private onDisposed?: () => void;
 
     /**
-     * `holdSeconds` of 0 makes the wave persistent, the way retail's magnetic
-     * wave outlives its own WaveEC: it extends and then stays until whoever
-     * created it calls `requestEnd`. Any other value is how long the band holds
-     * before the near end starts catching up - a shot rather than a link.
+     * With a `link` the wave is retail's: it re-reads the two endpoints every
+     * frame while travelling and ends itself the frame the link stops being
+     * alive. Without one it stands until someone calls `requestEnd`.
      */
-    constructor(sourcePos: THREE.Vector3, targetPos: THREE.Vector3, color: THREE.Color, gameSpeed: {
+    constructor(sourcePos: THREE.Vector3, targetPos: THREE.Vector3, gameSpeed: {
         value: number;
-    }, holdSeconds: number) {
+    }, link?: MagneticWaveLink) {
         this.sourcePos = sourcePos.clone();
         this.sourcePos.y += MUZZLE_LIFT;
         this.targetPos = targetPos.clone();
-        this.color = color;
         this.gameSpeed = gameSpeed;
-        this.holdSeconds = holdSeconds;
+        this.link = link;
     }
 
     setContainer(container: Container): void {
         this.container = container;
     }
 
-    get3DObject(): THREE.Mesh | undefined {
-        return this.mesh;
+    /** Called once the wave is gone, so its owner can drop its reference. */
+    setOnDispose(callback: () => void): void {
+        this.onDisposed = callback;
+    }
+
+    get3DObject(): THREE.Group | undefined {
+        return this.group;
     }
 
     create3DObject(): void {
-        if (!this.mesh) {
-            this.mesh = this.createObject();
-            this.mesh.name = "fx_magwave";
+        if (!this.group) {
+            this.group = this.createObject();
+            this.group.name = "fx_magwave";
         }
-    }
-
-    updateEndpoints(sourcePos: THREE.Vector3, targetPos: THREE.Vector3): void {
-        this.sourcePos.set(sourcePos.x, sourcePos.y + MUZZLE_LIFT, sourcePos.z);
-        this.targetPos.copy(targetPos);
     }
 
     /** Retail's ShouldEnd: the near end catches up and the wave then dies. */
@@ -232,14 +266,26 @@ export class MagneticWaveFx {
         return { head: this.head, tail: this.tail };
     }
 
+    /** The two coords the quad is currently built from; frozen once ending. */
+    getEndpoints(): MagneticWaveEndpoints {
+        return { source: this.sourcePos.clone(), target: this.targetPos.clone() };
+    }
+
     update(timeMillis: number): void {
         if (this.firstUpdateMillis === undefined) {
             this.firstUpdateMillis = timeMillis;
         }
         const elapsedSeconds = (timeMillis - this.firstUpdateMillis) / 1000;
         const frames = elapsedSeconds * GameSpeed.BASE_TICKS_PER_SECOND * this.gameSpeed.value;
-        if (this.holdSeconds && elapsedSeconds >= this.holdSeconds) {
-            this.requestEnd();
+        if (!this.ending && this.link) {
+            const endpoints = this.link.alive() ? this.link.endpoints() : undefined;
+            if (endpoints) {
+                this.sourcePos.set(endpoints.source.x, endpoints.source.y + MUZZLE_LIFT, endpoints.source.z);
+                this.targetPos.copy(endpoints.target);
+            }
+            else {
+                this.requestEnd();
+            }
         }
         if (this.ending) {
             if (this.endFrames === undefined) {
@@ -252,9 +298,7 @@ export class MagneticWaveFx {
         }
         this.waveEc = this.countDownWaveEc(frames);
         if (this.ending && this.tail >= this.head) {
-            this.finished = true;
-            this.container?.remove(this);
-            this.dispose();
+            this.removeAndDispose();
             return;
         }
         this.writeCorners();
@@ -267,10 +311,13 @@ export class MagneticWaveFx {
     }
 
     dispose(): void {
-        if (this.mesh) {
-            this.mesh.geometry.dispose();
-            (this.mesh.material as THREE.Material).dispose();
+        if (this.group) {
+            const mesh = this.group.children[0] as THREE.Mesh;
+            mesh.geometry.dispose();
         }
+        this.material?.dispose();
+        this.onDisposed?.();
+        this.onDisposed = undefined;
     }
 
     /**
@@ -286,24 +333,27 @@ export class MagneticWaveFx {
         return WAVE_EC_RESET - ((frames - firstLeg) % cycle);
     }
 
-    private createObject(): THREE.Mesh {
+    private createObject(): THREE.Group {
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
         geometry.setIndex([0, 1, 2, 2, 1, 3]);
         const material = new THREE.ShaderMaterial({
             uniforms: {
-                uColor: { value: this.color.clone() },
                 uOrigin: { value: this.sourcePos.clone() },
                 uPhase: { value: this.waveEc },
                 uLeptonsPerPixel: { value: LEPTONS_PER_PIXEL },
-                uStrength: { value: BAND_STRENGTH },
             },
             vertexShader: VERTEX_SHADER,
             fragmentShader: FRAGMENT_SHADER,
             transparent: true,
             depthWrite: false,
             side: THREE.DoubleSide,
-            blending: THREE.AdditiveBlending,
+            // dst * s + dst * 1 = dst * (1 + s): retail scales the background it
+            // covers rather than laying colour over it.
+            blending: THREE.CustomBlending,
+            blendEquation: THREE.AddEquation,
+            blendSrc: THREE.DstColorFactor,
+            blendDst: THREE.OneFactor,
             // The band lies flat and its target end sits on the ground when the
             // victim is a building, so it needs pulling out of the terrain's
             // depth range rather than fighting it.
@@ -311,8 +361,18 @@ export class MagneticWaveFx {
             polygonOffsetFactor: -4,
             polygonOffsetUnits: -4,
         });
+        this.material = material;
         this.writeCorners();
-        return new THREE.Mesh(geometry, material);
+        const group = new THREE.Group();
+        // Two draws of the same quad and material: (1 + s) applied twice is the
+        // gain retail applies once, without a float render target to square in.
+        for (let i = 0; i < 2; i++) {
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.renderOrder = BAND_RENDER_ORDER;
+            group.add(mesh);
+        }
+        group.renderOrder = BAND_RENDER_ORDER;
+        return group;
     }
 
     private writeCorners(): void {
@@ -323,9 +383,10 @@ export class MagneticWaveFx {
             this.positions[3 * i + 1] = points[i].y;
             this.positions[3 * i + 2] = points[i].z;
         }
-        if (this.mesh) {
-            (this.mesh.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-            const uniforms = (this.mesh.material as THREE.ShaderMaterial).uniforms;
+        if (this.group) {
+            const geometry = (this.group.children[0] as THREE.Mesh).geometry;
+            (geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+            const uniforms = this.material!.uniforms;
             uniforms.uOrigin.value.copy(this.sourcePos);
             uniforms.uPhase.value = this.waveEc;
         }

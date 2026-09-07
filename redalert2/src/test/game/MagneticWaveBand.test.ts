@@ -7,8 +7,9 @@ import {
     MAGNETIC_WAVE_MIN_LENGTH,
     magneticWaveCorners,
     magneticWaveFits,
+    magneticWaveGain,
 } from '@/engine/renderable/fx/MagneticWaveFx';
-import { MagnetBeamPlugin } from '@/engine/renderable/entity/plugin/MagnetBeamPlugin';
+import { MagnetronWaveRegistry } from '@/engine/renderable/fx/MagnetronWave';
 import { GameSpeed } from '@/game/GameSpeed';
 
 // Task yr-magnetron-beam-band: the user asked for the beam the original draws.
@@ -22,6 +23,12 @@ import { GameSpeed } from '@/game/GameSpeed';
 // and once ShouldEnd is set the near pair follows until it catches up and the
 // wave dies. WaveEC, the phase of the per-pixel ripple, starts at 100 and drops
 // one a frame; for the Magnetron alone it resets to 64 at 20 rather than ending.
+//
+// Task yr-magnetron-beam-continuity: TechnoClass::Fire @0x6FDD50 creates the
+// wave only when the firer has none (`this->Wave == NULL`), and WaveClass::Update
+// @0x760F50 ends it when the firer's target is no longer the wave's - so the
+// band is one continuous link per firer for as long as the attack lasts, not a
+// per-shot flash.
 
 const MILLIS_PER_FRAME = 1000 / GameSpeed.BASE_TICKS_PER_SECOND;
 
@@ -100,7 +107,7 @@ describe('the magnetic wave is retail\'s band, not a hairline', () => {
     });
 
     test('AC-3: the band extends over 20 frames and then stands at full length', () => {
-        const fx = new MagneticWaveFx(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1000, 0, 0), new THREE.Color(1, 1, 1), { value: 1 }, 0);
+        const fx = new MagneticWaveFx(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1000, 0, 0), { value: 1 });
         fx.create3DObject();
         runFrames(fx, 5);
         expect(fx.getProgress().head).toBeCloseTo(0.25, 6);
@@ -111,7 +118,7 @@ describe('the magnetic wave is retail\'s band, not a hairline', () => {
     });
 
     test('AC-4: the phase is WaveEC - one a frame from 100, resetting to 64 at 20', () => {
-        const fx = new MagneticWaveFx(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1000, 0, 0), new THREE.Color(1, 1, 1), { value: 1 }, 0);
+        const fx = new MagneticWaveFx(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1000, 0, 0), { value: 1 });
         fx.create3DObject();
         fx.update(0);
         expect(fx.getPhase()).toBe(100);
@@ -126,9 +133,9 @@ describe('the magnetic wave is retail\'s band, not a hairline', () => {
         expect(fx.getPhase()).toBeCloseTo(54, 6);
     });
 
-    test('AC-5: a persistent wave holds until it is ended, then retracts and removes itself', () => {
+    test('AC-5: a linkless wave holds until it is ended, then retracts and removes itself', () => {
         const scene = fakeScene();
-        const fx = new MagneticWaveFx(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1000, 0, 0), new THREE.Color(1, 1, 1), { value: 1 }, 0);
+        const fx = new MagneticWaveFx(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1000, 0, 0), { value: 1 });
         fakeRenderableManager(scene).addEffect(fx);
         let frame = runFrames(fx, 200);
         expect(scene.objects.size).toBe(1);
@@ -141,66 +148,174 @@ describe('the magnetic wave is retail\'s band, not a hairline', () => {
         expect(fx.isFinished()).toBe(true);
         expect(scene.objects.size).toBe(0);
     });
+});
 
-    test('AC-5: a shot-shaped wave holds for its own duration and then goes', () => {
-        const scene = fakeScene();
-        const holdSeconds = MAGNETIC_WAVE_EXTEND_FRAMES / GameSpeed.BASE_TICKS_PER_SECOND;
-        const fx = new MagneticWaveFx(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1000, 0, 0), new THREE.Color(1, 1, 1), { value: 1 }, holdSeconds);
-        fakeRenderableManager(scene).addEffect(fx);
-        const frame = runFrames(fx, MAGNETIC_WAVE_EXTEND_FRAMES - 1);
-        expect(fx.getProgress().head).toBeCloseTo(0.95, 6);
-        expect(scene.objects.size).toBe(1);
+// --- yr-magnetron-beam-continuity ------------------------------------------
+
+const MUZZLE = new THREE.Vector3(0, 0, 0);
+const VICTIM = new THREE.Vector3(1000, 0, 0);
+
+function fakeTarget(obj: any, tile: any, at: THREE.Vector3) {
+    return { obj, tile, getWorldCoords: () => at };
+}
+
+function scenario() {
+    const scene = fakeScene();
+    const manager = fakeRenderableManager(scene);
+    const registry = new MagnetronWaveRegistry();
+    const tile = { rx: 5, ry: 5 };
+    const victim: any = { isDestroyed: false, position: { worldPosition: VICTIM.clone() } };
+    const target = fakeTarget(victim, tile, victim.position.worldPosition);
+    const firer: any = {
+        isSpawned: true,
+        isDestroyed: false,
+        position: { worldPosition: MUZZLE.clone() },
+        primaryWeapon: undefined,
+        attackTrait: { currentTarget: target },
+    };
+    const shoot = () => {
+        const fx = registry.acquire(firer, firer.attackTrait.currentTarget ?? target, MUZZLE.clone(), { value: 1 });
+        if (fx) {
+            manager.addEffect(fx);
+        }
+        return fx;
+    };
+    return { scene, registry, firer, victim, target, tile, shoot };
+}
+
+describe('one band per firer, for as long as the attack lasts', () => {
+    test('AC-1/AC-5: a second shot while the firer\'s wave lives creates no new wave', () => {
+        const s = scenario();
+        const first = s.shoot();
+        expect(first).toBeDefined();
+        expect(s.scene.objects.size).toBe(1);
+        // Retail's gate is `Weapon->IsMagBeam && this->Wave == NULL`.
+        expect(s.shoot()).toBeUndefined();
+        expect(s.scene.objects.size).toBe(1);
+        // Every tick of the first 40 holds exactly one band, re-firing throughout.
+        for (let frame = 0; frame <= 40; frame++) {
+            first!.update(frame * MILLIS_PER_FRAME);
+            expect(s.shoot()).toBeUndefined();
+            expect(s.scene.objects.size).toBe(1);
+        }
+    });
+
+    test('AC-1: the wave outlives 40 frames while the firer keeps its target', () => {
+        const s = scenario();
+        const fx = s.shoot()!;
+        runFrames(fx, 200);
+        expect(fx.isFinished()).toBe(false);
+        expect(s.scene.objects.size).toBe(1);
+        expect(fx.getProgress().head).toBe(1);
+        expect(fx.getProgress().tail).toBe(0);
+    });
+
+    test('AC-2: clearing the target retracts the band over 20 frames and removes it', () => {
+        const s = scenario();
+        const fx = s.shoot()!;
+        const frame = runFrames(fx, 60);
+        s.firer.attackTrait.currentTarget = undefined;
+        const after = runFrames(fx, 10, frame);
+        expect(fx.getProgress().tail).toBeCloseTo(0.5, 6);
+        expect(fx.isFinished()).toBe(false);
+        runFrames(fx, MAGNETIC_WAVE_EXTEND_FRAMES, after);
+        expect(fx.isFinished()).toBe(true);
+        expect(s.scene.objects.size).toBe(0);
+    });
+
+    test('AC-2: retargeting, a dead firer and a dead victim each end the band', () => {
+        const breakers = [
+            (s: ReturnType<typeof scenario>) => {
+                s.firer.attackTrait.currentTarget = fakeTarget({ isDestroyed: false }, { rx: 9, ry: 9 }, VICTIM.clone());
+            },
+            (s: ReturnType<typeof scenario>) => { s.firer.isDestroyed = true; },
+            (s: ReturnType<typeof scenario>) => { s.victim.isDestroyed = true; },
+        ];
+        for (const breakLink of breakers) {
+            const s = scenario();
+            const fx = s.shoot()!;
+            const frame = runFrames(fx, 60);
+            breakLink(s);
+            runFrames(fx, 2 * MAGNETIC_WAVE_EXTEND_FRAMES, frame);
+            expect(fx.isFinished()).toBe(true);
+            expect(s.scene.objects.size).toBe(0);
+        }
+    });
+
+    test('AC-2: a wave that has ended no longer blocks the next shot', () => {
+        const s = scenario();
+        const fx = s.shoot()!;
+        const frame = runFrames(fx, 60);
+        s.firer.attackTrait.currentTarget = undefined;
         runFrames(fx, 2 * MAGNETIC_WAVE_EXTEND_FRAMES, frame);
         expect(fx.isFinished()).toBe(true);
-        expect(scene.objects.size).toBe(0);
+        s.firer.attackTrait.currentTarget = s.target;
+        expect(s.shoot()).toBeDefined();
+        expect(s.scene.objects.size).toBe(1);
+    });
+
+    test('AC-2: a still-retracting wave blocks the next shot (retail\'s Wave != NULL)', () => {
+        const s = scenario();
+        const fx = s.shoot()!;
+        const frame = runFrames(fx, 60);
+        s.firer.attackTrait.currentTarget = undefined;
+        runFrames(fx, 4, frame);
+        expect(fx.isFinished()).toBe(false);
+        s.firer.attackTrait.currentTarget = s.target;
+        expect(s.shoot()).toBeUndefined();
+    });
+
+    test('AC-2: the endpoints follow the muzzle and the victim, then freeze on ending', () => {
+        const s = scenario();
+        const fx = s.shoot()!;
+        let frame = runFrames(fx, 30);
+        s.firer.position.worldPosition.set(120, 0, 0);
+        s.victim.position.worldPosition.set(1400, 0, 60);
+        frame = runFrames(fx, 1, frame);
+        expect(fx.getEndpoints().source.x).toBeCloseTo(120, 6);
+        expect(fx.getEndpoints().target.x).toBeCloseTo(1400, 6);
+        expect(fx.getEndpoints().target.z).toBeCloseTo(60, 6);
+        s.firer.attackTrait.currentTarget = undefined;
+        frame = runFrames(fx, 1, frame);
+        s.firer.position.worldPosition.set(500, 0, 0);
+        s.victim.position.worldPosition.set(2000, 0, 0);
+        runFrames(fx, 5, frame);
+        // Once ending, UpdateWave stops recomputing the quad from the two coords.
+        expect(fx.getEndpoints().source.x).toBeCloseTo(120, 6);
+        expect(fx.getEndpoints().target.x).toBeCloseTo(1400, 6);
+    });
+
+    test('AC-1: a shot under 240 leptons draws nothing at all', () => {
+        const s = scenario();
+        s.victim.position.worldPosition.set(100, 0, 0);
+        expect(s.shoot()).toBeUndefined();
+        expect(s.scene.objects.size).toBe(0);
     });
 });
 
-describe('the hold beam draws the band', () => {
-    function scenario(lifterAt: THREE.Vector3, victimAt: THREE.Vector3) {
-        const scene = fakeScene();
-        const lifter: any = {
-            isDestroyed: false,
-            position: { worldPosition: lifterAt },
-            primaryWeapon: undefined,
-        };
-        let held: any = lifter;
-        const victim: any = {
-            isDestroyed: false,
-            position: { worldPosition: victimAt },
-            magnetizedTrait: { getLifter: () => held },
-        };
-        const plugin = new MagnetBeamPlugin(victim, [255, 200, 255], { value: 1 });
-        plugin.onCreate(fakeRenderableManager(scene));
-        return { plugin, scene, letGo: () => { held = undefined; } };
-    }
-
-    test('AC-6: a held victim gets one band, named fx_magwave', () => {
-        const s = scenario(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1000, 0, 0));
-        s.plugin.update();
-        s.plugin.update();
-        expect(s.scene.objects.size).toBe(1);
-        const fx: MagneticWaveFx = [...s.scene.objects][0];
-        expect(fx.get3DObject()!.name).toBe('fx_magwave');
+describe('the band is retail\'s background modulation', () => {
+    test('AC-6: the per-level gain is (1 + m/512, 1, 1 + m/64), m = 110 + 8 * level', () => {
+        expect(magneticWaveGain(0)[0]).toBeCloseTo(1.21484375, 6);
+        expect(magneticWaveGain(0)[1]).toBe(1);
+        expect(magneticWaveGain(0)[2]).toBeCloseTo(2.71875, 6);
+        expect(magneticWaveGain(9)[0]).toBeCloseTo(1.35546875, 6);
+        expect(magneticWaveGain(9)[1]).toBe(1);
+        expect(magneticWaveGain(9)[2]).toBeCloseTo(3.84375, 6);
     });
 
-    test('AC-6: a victim closer than 240 leptons draws nothing at all', () => {
-        const s = scenario(new THREE.Vector3(0, 0, 0), new THREE.Vector3(100, 0, 0));
-        s.plugin.update();
-        expect(s.scene.objects.size).toBe(0);
-    });
-
-    test('AC-6: letting go retracts the band instead of blinking it out', () => {
-        const s = scenario(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1000, 0, 0));
-        s.plugin.update();
-        const fx: MagneticWaveFx = [...s.scene.objects][0];
-        const frame = runFrames(fx, 200);
-        s.letGo();
-        s.plugin.update();
-        expect(s.scene.objects.size).toBe(1);
-        expect(fx.isFinished()).toBe(false);
-        runFrames(fx, MAGNETIC_WAVE_EXTEND_FRAMES, frame);
-        expect(fx.isFinished()).toBe(true);
-        expect(s.scene.objects.size).toBe(0);
+    test('AC-6: the band multiplies the background - DstColor/One, drawn twice', () => {
+        const fx = new MagneticWaveFx(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1000, 0, 0), { value: 1 });
+        fx.create3DObject();
+        const group = fx.get3DObject()!;
+        expect(group.name).toBe('fx_magwave');
+        // dst * (1 + s) per pass, twice, so the pair reaches dst * (1 + s)^2.
+        expect(group.children).toHaveLength(2);
+        const material = (group.children[0] as THREE.Mesh).material as THREE.ShaderMaterial;
+        expect(material.blending).toBe(THREE.CustomBlending);
+        expect(material.blendSrc).toBe(THREE.DstColorFactor);
+        expect(material.blendDst).toBe(THREE.OneFactor);
+        expect(material.depthWrite).toBe(false);
+        // No MagnaBeamColor: the wave has no colour of its own in the binary.
+        expect(material.uniforms.uColor).toBeUndefined();
     });
 });

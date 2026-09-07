@@ -10,7 +10,7 @@ import { GameSpeed } from "@/game/GameSpeed";
 import { LineTrailFx } from "@/engine/renderable/fx/LineTrailFx";
 import { SparkFx } from "@/engine/renderable/fx/SparkFx";
 import { RadBeamFx } from "@/engine/renderable/fx/RadBeamFx";
-import { MagneticWaveFx, MAGNETIC_WAVE_EXTEND_FRAMES, magneticWaveFits } from "@/engine/renderable/fx/MagneticWaveFx";
+import { magnetronWaves } from "@/engine/renderable/fx/MagnetronWave";
 import { BlobShadow } from "@/engine/renderable/entity/unit/BlobShadow";
 import { NukeLightingFx } from "@/engine/gfx/lighting/NukeLightingFx";
 import { BatchedMesh } from "@/engine/gfx/batch/BatchedMesh";
@@ -361,21 +361,15 @@ export class Projectile {
             renderableManager.addEffect(teslaFx);
         }
         if (weaponRules.isMagBeam) {
-            // Retail TechnoClass::Fire 0x6FF647 spawns a WaveClass of
-            // WaveType::Magnetron for every IsMagBeam shot - it hangs off the
-            // weapon flag, not off the lift, which is why the Magnetron's
-            // anti-building MagneShake draws one too although it lifts nothing.
-            // Retail's wave then lives as long as the firer keeps that target;
-            // a projectile renderable has no such signal, so the shot holds for
-            // the 20 frames the band needs to reach the target and retracts over
-            // the 20 after that - the shape UpdateWave 0x762AF0 gives it.
-            const startPos = this.gameObject.position.worldPosition.clone();
-            const endPos = this.gameObject.target.getWorldCoords().clone();
-            if (magneticWaveFits(startPos, endPos)) {
-                const color = new THREE.Color(...this.rules.audioVisual.magnaBeamColor.map((c: number) => c / 255));
-                const holdSeconds = MAGNETIC_WAVE_EXTEND_FRAMES /
-                    (GameSpeed.BASE_TICKS_PER_SECOND * this.gameSpeed.value);
-                const magBeamFx = new MagneticWaveFx(startPos, endPos, color, this.gameSpeed, holdSeconds);
+            // Retail TechnoClass::Fire 0x6FDD50 spawns a WaveClass of
+            // WaveType::Magnetron for every IsMagBeam shot that finds the firer
+            // without one - it hangs off the weapon flag and off the FIRER, not
+            // off the lift, which is why the Magnetron's anti-building
+            // MagneShake draws one too although it lifts nothing, and why the
+            // repeat shots of a burst add nothing. The wave then lives as long
+            // as the firer keeps that target; the registry owns that lifetime.
+            const magBeamFx = magnetronWaves.acquire(this.gameObject.fromObject, this.gameObject.target, this.gameObject.position.worldPosition.clone(), this.gameSpeed);
+            if (magBeamFx) {
                 renderableManager.addEffect(magBeamFx);
             }
         }
