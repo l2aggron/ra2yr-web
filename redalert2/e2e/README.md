@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03 19:57:20 (+04:00), Thursday
-updated: 2026-09-04 02:55:09 (+04:00), Friday
+updated: 2026-09-07 20:47:48 (+04:00), Monday
 ---
 # Live scenarios
 
@@ -72,6 +72,20 @@ first failed expectation and prints the numbers that decided it.
 
 A few scenarios read a knob of their own, named in their header comment
 (`E2E_POLL_MS`, `E2E_POLLS`, `E2E_MAXIMIZE`, `E2E_SETTLE_MS`).
+`scroll-stripe-pixel-grid` has two:
+
+| variable | meaning |
+|---|---|
+| `E2E_PX_FORCE_ZOOM` | writes `cameraZoom.zoom` straight past `zoomOnDeviceGrid`, so the ground lattice sits off the device-pixel grid. This is the scenario's RED knob: `E2E_PX_FORCE_ZOOM=1.0 E2E_DSF=1.25` reproduces the defect it exists for -- 671 pixels over 22 rows, 74 in the worst row, against a floor of 3 |
+| `E2E_PX_HIDE` | comma-separated scene object names hidden for the pixel readback, overriding the default (`map_surface_shadow,bridge_deck_shadow`). For diagnosing which layer a mismatch comes from; a green run leaves it unset |
+
+`scroll-stripe-pixel-grid` is also the one scenario that wants running **twice**,
+once at the machine's own display scale and once at `E2E_DSF=1.25`: the runner
+takes one display scale per process (`config.dsf` is a launch flag), and the
+scale decides both the layout AC-1 measures and the pixel ratio the Scaled mode
+picks up. The three pixel ratios it walks (Native at UI scale 1 and 1.25,
+Scaled) are reached in-run, because Native mode holds `activePixelRatio` at
+exactly 1 whatever the display scale.
 
 Headed with `--use-angle=d3d11` is the default on purpose: headless Chromium
 renders through SwiftShader and answers renderer questions differently from the
