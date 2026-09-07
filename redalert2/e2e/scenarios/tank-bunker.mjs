@@ -11,21 +11,34 @@
 // must be driven and not assigned. Splitting them into atomic scenarios would
 // cost four boots to observe one machine.
 //
-// Discharges the live half of the REVIEW checks on
-// kflow/tasks/REVIEW/yr-tank-bunker-visuals (the bunker stays open through an
-// engagement; a walled-in bunker still gets its tank out; the dug-in tank keeps
-// its approach facing) and re-runs the buildup claim of
-// kflow/tasks/REVIEW/yr-buildup-anim-defects live (SPEC-TBNK-8/8a/9/9a/11/13/
-// 13a/15/16/17/23).
+// Discharges the live half of the checks on kflow/tasks/.../yr-tank-bunker-visuals
+// (the bunker stays open through an engagement; a walled-in bunker still gets
+// its tank out; the dug-in tank keeps its approach facing) and re-runs the
+// buildup claim of yr-buildup-anim-defects live.
+//
+// Acceptance criteria discharged: AC-1 (the occupant has a live, visible,
+// centred renderable while it is stored), AC-2 (the open pair on entry, the
+// closing pair once on release), AC-2a (a never-manned bunker hides all four
+// SPECIAL slots), AC-3 (the occupant draws between NATBNK_A and NATBNK_B).
+// AC-4 is `bun test` + typecheck and is not a live check.
+// Spec clauses: SPEC-TBNK-1, -3, -8, -8a, -9, -9a, -10, -11, -13, -13a, -23,
+// -39, -40, -41.
 //
 // Retail reference: BuildingClass::UpdateBunker @0x458E50 (drive in, halves up),
 // EmptyBunker @0x4595C0 (manual undeploy: tank back on the building coordinate,
 // move to the free cell nearest {x-1, y+1}), UnloadBunker @0x4593A0.
+//
+// Run it at the speed network games use (6), assets from the main checkout:
+//
+//   RA2_HTTP=1 RA2_GAMERES_DIR="<main>/gameres-export" bun --bun vite --port 4065
+//   E2E_PORT=4065 E2E_GAME_SPEED=6 bun run e2e tank-bunker
+//   # add E2E_VIDEO=1 for the captioned recording
 import {
     AnimationType, ObjectType, OrderType,
     spawnCast, spawnOnTile, castAttack, castSelect, orderUnits, orFail,
-    sample, markAction, caption, frameCast,
+    sample, markAction, caption, frameCast, revealCast,
 } from '../lib/game.mjs';
+import { gameSpeedState } from '../lib/browser.mjs';
 
 export const description =
     'Tank Bunker: buildup, empty, driven entry from two sides, firing while dug in, undeploy, and a walled-in release';
@@ -97,6 +110,7 @@ const stageProbe = ([bunkerKey]) => {
     }));
     const occupant = bunker.tankBunkerTrait?.getUnit();
     const occupantRenderable = occupant ? manager.getRenderableByGameObject(occupant) : undefined;
+    const occupantObject = occupantRenderable?.get3DObject?.();
     const leptons = (unit) => unit?.position?.tile
         ? {
             x: unit.position.tile.rx * 256 + unit.position.getTileOffset().x,
@@ -125,9 +139,21 @@ const stageProbe = ([bunkerKey]) => {
         occupantId: occupant?.id ?? null,
         occupantSpawned: !!occupant?.isSpawned,
         occupantInWorld: occupant ? game.getWorld().hasObjectId(occupant.id) : null,
-        occupantDepth: viewDepth(occupantRenderable?.get3DObject?.()),
+        occupantDepth: viewDepth(occupantObject),
+        // AC-1's "drawn": a stored occupant keeps a live renderable that is
+        // still in the scene graph and still flagged visible. `isSpawned` is
+        // false by then, so nothing else in this probe would notice a
+        // renderable that had been hidden or detached instead of re-parented.
+        occupantVisible: occupantObject ? !!occupantObject.visible : null,
+        occupantParented: occupantObject ? !!occupantObject.parent : null,
         occupantAt: leptons(occupant),
         occupantFacing: occupant ? Math.round(occupant.direction) : null,
+        // Retail's NATBNK has no MuzzleFlashN keys, so the building itself must
+        // draw no flash when its passenger fires: `Building.update` only builds
+        // one when `objectArt.muzzleFlash` is set, and keeps what it made in
+        // `muzzleAnims` (Building.ts:559,1080).
+        muzzleFlashArt: renderable.objectArt?.muzzleFlash ?? null,
+        muzzleAnims: renderable.muzzleAnims?.length ?? 0,
     };
 };
 
@@ -180,6 +206,8 @@ const watchBunker = (page, key) => page.evaluate((name) => {
     const seen = {
         frames: 0, attackStates: {}, phases: {}, openFrames: {},
         framesNotOpen: 0, framesShowingClosingPair: 0, animTypes: {},
+        framesOccupantHidden: 0, framesOccupantUnparented: 0, framesWithNoOccupant: 0,
+        muzzleAnimsPeak: 0,
     };
     window.__e2eWatch = seen;
     const step = () => {
@@ -194,6 +222,19 @@ const watchBunker = (page, key) => page.evaluate((name) => {
         bump(seen.openFrames, renderable.animations.get(specials[0])?.getCurrentFrame?.());
         if (!(visible[0] && visible[1])) seen.framesNotOpen++;
         if (visible[2] || visible[3]) seen.framesShowingClosingPair++;
+        // AC-1 on every rendered frame, not just at the sampled polls: the
+        // occupant is out of the simulation, so only its 3D object says whether
+        // anything is on screen between the halves.
+        const occupant = bunker.tankBunkerTrait?.getUnit();
+        const occupantObject = occupant
+            ? debug.renderableManager.getRenderableByGameObject(occupant)?.get3DObject?.()
+            : undefined;
+        if (!occupantObject) seen.framesWithNoOccupant++;
+        else {
+            if (!occupantObject.visible) seen.framesOccupantHidden++;
+            if (!occupantObject.parent) seen.framesOccupantUnparented++;
+        }
+        seen.muzzleAnimsPeak = Math.max(seen.muzzleAnimsPeak, renderable.muzzleAnims?.length ?? 0);
         requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
@@ -249,7 +290,8 @@ const parkingSpot = (page, key) => page.evaluate((name) => {
 }, key);
 
 const SPECIAL_COLUMNS = ['t', 'tick', 'phase', 'occupied', 'attackState',
-    'specialVisible', 'specialStates', 'specialFrames', 'occupantSpawned', 'occupantFacing'];
+    'specialVisible', 'specialStates', 'specialFrames',
+    'occupantSpawned', 'occupantVisible', 'occupantFacing'];
 const BUILDUP_COLUMNS = ['t', 'tick', 'buildStatus', 'animType', 'mainVisible',
     'buildupVisible', 'buildupState', 'buildupFrames', 'specialVisible'];
 const UNIT_COLUMNS = ['t', 'tick', 'spawned', 'tile', 'at', 'facing', 'tasks', 'hp'];
@@ -324,20 +366,28 @@ async function undeploy(page, bunkerKey, unitKey, polls) {
     return { bunkers, units };
 }
 
-export async function run({ page, expect, table, section, log }) {
+export async function run({ page, config, expect, table, section, log }) {
     // ------------------------------------------------------------- the stage
-    await markAction(page, { caption: 'Tank Bunker (NATBNK)\nbuilding the stage' });
+    // The harness set the lobby to E2E_GAME_SPEED before the game started; the
+    // multiplier read back here is what proves the setting took. Everything
+    // below -- the drive-in polls, the hold frame, the closing count-down -- is
+    // measured at that speed.
+    const speed = await gameSpeedState(page);
+    section('the speed the harness set');
+    log(`  game speed 6 (tick multiplier ${speed.speed}, ${speed.ticksPerSecond} ticks/s)`);
+    expect(speed.speed === 4 && config.gameSpeed === 6,
+        'the game runs at speed 6 (60 ticks/s -> multiplier 4)', speed);
 
     // Two bunkers and four vehicles on one screen. The vehicles bracket both
     // bunker footprints, which is what lets the camera be framed once, before
     // the bunkers exist, and never moved again.
     const cast = await spawnCast(page, {
         // Drives into the west bunker first, from the west.
-        driverWest: ['HTNK', ObjectType.Vehicle, 2, 0],
+        driverWest: ['HTNK', ObjectType.Vehicle, -4, 0],
         // Drives into the same bunker afterwards, from the south.
-        driverSouth: ['HTNK', ObjectType.Vehicle, 7, 4],
+        driverSouth: ['HTNK', ObjectType.Vehicle, 1, 4],
         // Drives into the walled bunker.
-        driverWalled: ['HTNK', ObjectType.Vehicle, 7, 7],
+        driverWalled: ['HTNK', ObjectType.Vehicle, 1, 7],
     });
     log(`  cast ${JSON.stringify(cast)}`);
 
@@ -348,7 +398,15 @@ export async function run({ page, expect, table, section, log }) {
     // The dug-in tank's target: an unarmed enemy building, so the engagement
     // lasts as long as the scenario wants it to and nothing shoots the bunker
     // down mid-measurement.
-    const enemy = orFail(await spawnOnTile(page, 'NAPOWR', ObjectType.Building, at(11, -1), { house: 'enemy' }),
+    //
+    // South-EAST of the bunker rather than due east, because the screen x of a
+    // tile is (rx - ry): a target five tiles east widens the cast's screen
+    // extent by five tiles, and the camera cannot then centre on the cast --
+    // the start location sits at a pan limit (the game's own centring on the
+    // MCV is already clamped by about 100 px), so the slack around the box is
+    // all there is. Measured: due east gave extent 690 px, margin 175 and a
+    // clamp of 178..208, i.e. `frameCast.visible` false in both start corners.
+    const enemy = orFail(await spawnOnTile(page, 'NAPOWR', ObjectType.Building, at(2, 2), { house: 'enemy' }),
         'spawn the enemy power plant');
     log(`  enemy target ${enemy.name}#${enemy.id} of ${enemy.house} at ${enemy.tile.rx},${enemy.tile.ry}`);
     await addToCast(page, 'target', enemy.id);
@@ -356,7 +414,7 @@ export async function run({ page, expect, table, section, log }) {
     // The south-west side of the walled bunker's exit, boxed in with wall
     // sections: retail EmptyBunker asks for the free cell nearest
     // {cell.x-1, cell.y+1}, so these are exactly the cells it wants first.
-    const wallCells = [[1, 7], [1, 8], [2, 8], [3, 8], [0, 7], [0, 8], [1, 6], [0, 6]];
+    const wallCells = [[-5, 7], [-5, 8], [-4, 8], [-3, 8], [-6, 7], [-6, 8], [-5, 6], [-6, 6]];
     const walls = [];
     for (const [dx, dy] of wallCells) {
         const wall = await spawnOnTile(page, 'NAWALL', ObjectType.Building, at(dx, dy));
@@ -370,32 +428,38 @@ export async function run({ page, expect, table, section, log }) {
     expect(walls.length >= 6, 'the walled bunker really is boxed in on its south-west side', { walls });
     await addToCast(page, 'wallCorner', walls[walls.length - 1].id);
 
-    // Framed BEFORE the bunkers exist, on a cast that already brackets both of
-    // their footprints; the second framing below proves the bunkers changed
-    // nothing, so the camera is set once and never moves.
-    const framed = await frameCast(page);
+    // Framed BEFORE the bunkers exist, with the ground both 2x2 footprints will
+    // stand on handed in as extra tiles, so the box is the one the whole run
+    // uses; the second framing below proves the bunkers changed nothing, so the
+    // camera is set once and never moves. Order is the one the Verify gate asks
+    // for -- spawn, reveal, frame, mark -- so the recording opens on a lit,
+    // framed scene and nothing asserted on happens in the black.
+    const bunkerFootprints = [
+        at(0, -1), at(1, -1), at(0, 0), at(1, 0),
+        at(-4, 6), at(-3, 6), at(-4, 7), at(-3, 7),
+    ];
+    const revealed = await revealCast(page, null, { extraTiles: bunkerFootprints });
+    log(`  revealed ${JSON.stringify(revealed)}`);
+    const framed = await frameCast(page, null, { extraTiles: bunkerFootprints });
     log(`  framed ${JSON.stringify(framed)}`);
     section('framing');
-    expect(framed.fits, 'the whole stage fits in the viewport at the zoom that took', framed);
+    expect(revealed.clear, 'every actor is out of the shroud', revealed);
     expect(framed.visible, 'every actor is on screen', framed);
+    await markAction(page, {
+        caption: 'tank-bunker · the stage: two NATBNKs, three tanks, a walled exit · AC-1 AC-2 AC-2a AC-3',
+    });
 
     // ------------------------------------------------------------- buildup
-    await caption(page, 'Phase 1: the NATBNK buildup\nthe construction sequence draws at the body depth');
-    const bunkerWest = orFail(await spawnOnTile(page, 'NATBNK', ObjectType.Building, at(6, -1)),
+    await caption(page,
+        'tank-bunker · buildup: the construction sequence draws at the body depth · SPEC-TBNK-8a');
+    const bunkerWest = orFail(await spawnOnTile(page, 'NATBNK', ObjectType.Building, at(0, -1)),
         'spawn the west bunker');
-    const bunkerWalled = orFail(await spawnOnTile(page, 'NATBNK', ObjectType.Building, at(2, 6)),
+    const bunkerWalled = orFail(await spawnOnTile(page, 'NATBNK', ObjectType.Building, at(-4, 6)),
         'spawn the walled bunker');
     await addToCast(page, 'bunker', bunkerWest.id);
     await addToCast(page, 'walledBunker', bunkerWalled.id);
     log(`  bunker#${bunkerWest.id} at ${bunkerWest.tile.rx},${bunkerWest.tile.ry}; `
         + `walledBunker#${bunkerWalled.id} at ${bunkerWalled.tile.rx},${bunkerWalled.tile.ry}`);
-
-    const reframed = await frameCast(page);
-    expect(reframed.visible, 'both bunkers are inside the frame the stage was set to', reframed);
-    expect(reframed.zoom.got === framed.zoom.got
-        && reframed.pan.x === framed.pan.x && reframed.pan.y === framed.pan.y,
-        'adding the bunkers moved neither zoom nor pan (one camera for the whole run)',
-        { before: { zoom: framed.zoom.got, pan: framed.pan }, after: { zoom: reframed.zoom.got, pan: reframed.pan } });
 
     const buildup = await sample(page, stageProbe, {
         every: POLL_MS, times: BUILDUP_POLLS, arg: ['bunker'],
@@ -433,11 +497,28 @@ export async function run({ page, expect, table, section, log }) {
         'once built, the buildup is hidden and the finished sprite is shown',
         { buildupVisible: finished.map((row) => row.buildupVisible), mainVisible: finished.map((row) => row.mainVisible) });
 
+    // The bunkers joined the cast after the first framing, so the shroud and the
+    // frame are asked again -- AFTER the buildup sample, because `revealCast`
+    // waits a tick for `MapShroud.update` and the buildup anim is over in about
+    // half a second at speed 6: asking first cost the sample its first polls.
+    // The ground both footprints stand on was revealed and framed as extra tiles
+    // already, so nothing is in the black meanwhile.
+    const revealedAgain = await revealCast(page);
+    log(`  revealed with the bunkers ${JSON.stringify(revealedAgain)}`);
+    const reframed = await frameCast(page);
+    expect(revealedAgain.clear, 'both bunker foundations are out of the shroud too', revealedAgain);
+    expect(reframed.visible, 'both bunkers are inside the frame the stage was set to', reframed);
+    expect(reframed.zoom.got === framed.zoom.got
+        && reframed.pan.x === framed.pan.x && reframed.pan.y === framed.pan.y,
+        'adding the bunkers moved neither zoom nor pan (one camera for the whole run)',
+        { before: { zoom: framed.zoom.got, pan: framed.pan }, after: { zoom: reframed.zoom.got, pan: reframed.pan } });
+
     // --------------------------------------------------------- empty at rest
-    await caption(page, 'Phase 2: the empty bunker\nnever manned, so all four SPECIAL halves stay hidden');
+    await caption(page,
+        'tank-bunker · vacant bunker, all four SPECIAL slots hidden · AC-2a, SPEC-TBNK-10');
     const empty = await sample(page, stageProbe, { every: SLOW_MS, times: 5, arg: ['bunker'] });
     table('  the empty bunker at rest', empty, SPECIAL_COLUMNS);
-    section('empty at rest (SPEC-TBNK-8a, SPEC-TBNK-10)');
+    section('empty at rest (AC-2a, SPEC-TBNK-8a, SPEC-TBNK-10)');
     expect(empty.every((row) => row.specialVisible.length === 4),
         'the bunker has all four SPECIAL slots', { slots: empty[0].specialVisible.length });
     expect(empty.every((row) => row.specialVisible.every((visible) => visible === false)),
@@ -451,20 +532,21 @@ export async function run({ page, expect, table, section, log }) {
         + `retail's exit cell ${spot.exitWanted}`);
 
     // ------------------------------------------------- drive in from the west
-    await caption(page, 'Phase 3: a tank drives in from the west\nthe last leg onto the bunker coordinate is driven');
+    await caption(page,
+        'tank-bunker · tank drives in from the west, walls rise · AC-1 AC-2, SPEC-TBNK-39');
     await castSelect(page, 'driverWest');
     const westEntry = await driveIn(page, 'driverWest', 'bunker', log);
     table('  the western tank driving in', westEntry.units, UNIT_COLUMNS);
     table('  the bunker while it drives in', westEntry.bunkers.slice(-8), SPECIAL_COLUMNS);
 
-    section('the drive in (SPEC-TBNK-1, -3, -8, -15)');
+    section('the drive in (AC-1, AC-2, SPEC-TBNK-1, -3, -8, -39)');
     expect(westEntry.stored, 'the western tank reaches the bunker and is stored',
         { polls: westEntry.units.length, last: westEntry.units.at(-1) });
     const westMoving = westEntry.units.filter((row) => row.spawned);
     const jump = biggestJump(westMoving);
     log(`  approach: ${movingPolls(westMoving)} of ${westMoving.length - 1} polls moved it, `
         + `biggest single-poll step ${jump} leptons`);
-    // Before SPEC-TBNK-15 the tank was assigned onto the foundation centre in
+    // Before SPEC-TBNK-39 the tank was assigned onto the foundation centre in
     // one frame -- measured at 229x128 leptons, 262 of travel in a single tick.
     expect(jump < LEPTONS_PER_TILE,
         'no single poll moves the tank a whole cell: the entry is driven, not assigned',
@@ -484,6 +566,26 @@ export async function run({ page, expect, table, section, log }) {
         && !stored.specialVisible[CLOSE_FRONT] && !stored.specialVisible[CLOSE_BACK],
         'the open pair is shown and the closing pair hidden (SPEC-TBNK-8)',
         { phase: stored.phase, visible: stored.specialVisible });
+    // AC-1: the tank stops existing for the simulation and has to keep on
+    // existing for the eye -- a live renderable, still in the scene graph, still
+    // visible, sitting on the bunker's own coordinate (asserted above).
+    expect(stored.occupantVisible === true && stored.occupantParented === true,
+        'the stored occupant keeps a live, visible, parented renderable (AC-1)',
+        { visible: stored.occupantVisible, parented: stored.occupantParented,
+            depth: stored.occupantDepth });
+    // The wiki claim: the halves rise once the tank is ON the pad, not while it
+    // is still driving up to it. Every poll before the storing one is the
+    // approach, and none of them may show a half.
+    const beforeStore = westEntry.bunkers.slice(0, -1);
+    expect(beforeStore.every((row) => row.specialVisible.every((visible) => visible === false)),
+        'no half is raised while the tank is still driving up: the walls rise only once it is stored',
+        { polls: beforeStore.length,
+            raisedAt: beforeStore.filter((row) => row.specialVisible.some(Boolean)).map((row) => row.t) });
+    // and then they climb, from the start of the anim to the LoopCount=-1 hold
+    // frame -- the same series the second entry re-asserts below.
+    expect(stored.specialFrames[OPEN_FRONT] <= 2,
+        'the opening pair starts near frame 0 at the moment of the store (AC-2)',
+        { atStore: stored.specialFrames[OPEN_FRONT] });
 
     // The approach facing, kept for the comparison against the southern entry.
     // Only the stored value is asserted on: the tank is still turning on the
@@ -494,7 +596,8 @@ export async function run({ page, expect, table, section, log }) {
         + `=> ${westStoredFacing} dug in`);
 
     // ------------------------------------------------------- the engagement
-    await caption(page, 'Phase 4: the dug-in tank fires\nthe bunker must stay open for the whole engagement');
+    await caption(page,
+        'tank-bunker · occupied: tank between the halves, bunker holds open under fire · AC-1 AC-2 AC-3');
     // The opening pair is still climbing to its LoopCount=-1 hold frame right
     // after the store; the engagement is about what the SHOTS do to it, so it
     // starts once the halves have settled.
@@ -509,7 +612,7 @@ export async function run({ page, expect, table, section, log }) {
     log(`  the enemy plant: ${targetBefore.hp} -> ${targetAfter.hp} hit points`);
     log(`  per rendered frame over the engagement: ${JSON.stringify(watched)}`);
 
-    section('firing while dug in (SPEC-TBNK-11)');
+    section('firing while dug in (AC-1, AC-2, SPEC-TBNK-11)');
     // Without this the whole phase would pass on a bunker that never fired a
     // shot -- and it is exactly the SPECIAL_SHOOT -> IDLE fall-through that
     // used to slam the bunker shut.
@@ -538,16 +641,43 @@ export async function run({ page, expect, table, section, log }) {
     expect(Object.keys(watched.openFrames).length === 1 && `${holdFrame}` in watched.openFrames,
         'the open halves hold their one frame on every rendered frame: the shots never restart them',
         { holdFrame, framesSeen: watched.openFrames });
+    // The other half of the climb the store began: frame <= 2 there, the hold
+    // frame here, so the first entry's rise is measured end to end, not just
+    // the second one's.
+    expect(holdFrame >= 9,
+        'the first entry climbed from frame 0 to the hold frame 9 (AC-2)',
+        { holdFrame, atStore: stored.specialFrames[OPEN_FRONT] });
+    // AC-1 per rendered frame: nothing hides or detaches the dug-in tank while
+    // it shoots -- a 200 ms poll would not see a frame of it.
+    expect(watched.framesWithNoOccupant === 0
+        && watched.framesOccupantHidden === 0 && watched.framesOccupantUnparented === 0,
+        'the dug-in tank is drawn on EVERY rendered frame of the engagement (AC-1)',
+        { framesWithNoOccupant: watched.framesWithNoOccupant,
+            framesHidden: watched.framesOccupantHidden,
+            framesUnparented: watched.framesOccupantUnparented, frames: watched.frames });
+    // Retail's NATBNK art carries no MuzzleFlashN keys, so the bunker itself
+    // must not draw a flash for its passenger's shots: `Building.update` gates
+    // the anim on `objectArt.muzzleFlash` (Building.ts:559).
+    const muzzle = firing.at(-1);
+    log(`  NATBNK muzzleFlash art: ${JSON.stringify(muzzle.muzzleFlashArt)}; `
+        + `muzzle anims created: ${muzzle.muzzleAnims} (peak over the engagement `
+        + `${watched.muzzleAnimsPeak})`);
+    expect(!muzzle.muzzleFlashArt?.length && muzzle.muzzleAnims === 0
+        && watched.muzzleAnimsPeak === 0,
+        'no muzzle flash is drawn for [NATBNK] (no MuzzleFlashN) · AC-2 context',
+        { muzzleFlashArt: muzzle.muzzleFlashArt, anims: muzzle.muzzleAnims,
+            peak: watched.muzzleAnimsPeak });
 
     // ---------------------------------------------------------- the undeploy
-    await caption(page, 'Phase 5: undeploy\nthe closing halves run once and the tank drives out');
+    await caption(page,
+        'tank-bunker · undeploy: closing pair plays once, tank drives out · AC-2, SPEC-TBNK-40');
     const undeployed = await undeploy(page, 'bunker', 'driverWest', EXIT_POLLS);
     const closing = undeployed.bunkers;
     const exit = undeployed.units;
     table('  the bunker closing', closing.slice(0, 12), SPECIAL_COLUMNS);
     table('  the released tank driving out', exit.filter((_, index) => index % 3 === 0), UNIT_COLUMNS);
 
-    section('the undeploy (SPEC-TBNK-9, -16, -17)');
+    section('the undeploy (AC-2, SPEC-TBNK-9, -40, -41)');
     const closingPolls = closing.filter((row) => row.phase === 2);
     expect(closingPolls.length >= 2, 'the bunker enters phase Closing',
         { phases: closing.map((row) => row.phase) });
@@ -568,12 +698,12 @@ export async function run({ page, expect, table, section, log }) {
 
     const released = exit.find((row) => row.spawned);
     expect(!!released && !released.destroyed,
-        'the tank is back on the map alive (SPEC-TBNK-16)', released ?? exit.at(-1));
+        'the tank is back on the map alive (SPEC-TBNK-40)', released ?? exit.at(-1));
     const releasedOff = distance(released.at, spot);
     expect(releasedOff < LEPTONS_PER_TILE,
         'released exactly where it was drawn, on the bunker\'s own coordinate: no exit teleport',
         { at: released.at, bunkerCoord: { x: spot.x, y: spot.y }, offLeptons: Number((releasedOff ?? 0).toFixed(1)) });
-    // The measured defect SPEC-TBNK-17 closed: the exit move sat behind an
+    // The measured defect SPEC-TBNK-41 closed: the exit move sat behind an
     // EnterBunkerTask that never finished, and the tank stood still for 7.4 s.
     const drove = exit.filter((row) => distance(row.at, released.at) > LEPTONS_PER_TILE / 2);
     expect(drove.length >= 1,
@@ -581,11 +711,12 @@ export async function run({ page, expect, table, section, log }) {
         { firstMoveAt: drove[0]?.t ?? null, lastPollAt: exit.at(-1).t, from: released.at, to: exit.at(-1).at });
     log(`  the released tank ended on tile ${exit.at(-1).tile} (retail's exit cell is ${spot.exitWanted})`);
     expect(exit.at(-1).tile === spot.exitWanted,
-        'on retail\'s exit cell {x-1, y+1} (SPEC-TBNK-16)',
+        'on retail\'s exit cell {x-1, y+1} (SPEC-TBNK-40)',
         { ended: exit.at(-1).tile, wanted: spot.exitWanted, series: exit.map((row) => row.tile) });
 
     // ------------------------------------------------ drive in from the south
-    await caption(page, 'Phase 6: a second tank drives in from the south\nthe halves rise again, from frame 0');
+    await caption(page,
+        'tank-bunker · second entry from the south: the halves replay from frame 0 · AC-2');
     await castSelect(page, 'driverSouth');
     const southEntry = await driveIn(page, 'driverSouth', 'bunker', log);
     table('  the southern tank driving in', southEntry.units.filter((_, index) => index % 3 === 0), UNIT_COLUMNS);
@@ -630,7 +761,8 @@ export async function run({ page, expect, table, section, log }) {
         { dugIn: westStoredFacing, retailSouth: 180 });
 
     // ---------------------------------------------------- the walled bunker
-    await caption(page, 'Phase 7: a bunker walled in on its south-west\nthe tank still comes out alive');
+    await caption(page,
+        'tank-bunker · walled-in bunker still releases its tank alive · AC-2, SPEC-TBNK-23');
     await castSelect(page, 'driverWalled');
     const walledEntry = await driveIn(page, 'driverWalled', 'walledBunker', log);
     section('the walled bunker (SPEC-TBNK-23)');
@@ -669,7 +801,7 @@ export async function run({ page, expect, table, section, log }) {
     //
     // NATBNK_A is retail's "Anim in front of tank" and NATBNK_B its "anim
     // behind"; the occupant has to be drawn between them.
-    section('the sandwich (SPEC-TBNK-13, -13a)');
+    section('the sandwich (AC-3, SPEC-TBNK-13, -13a)');
     table('  the SPECIAL keys as parsed', stored.specialKeys, ['name', 'ySort', 'zAdjust', 'occupantKey']);
     log(`  view depths (larger = further from the camera): NATBNK_A ${stored.specialDepths[OPEN_FRONT]}, `
         + `occupant ${stored.occupantDepth}, NATBNK_B ${stored.specialDepths[OPEN_BACK]}, `
@@ -682,5 +814,6 @@ export async function run({ page, expect, table, section, log }) {
         { occupant: stored.occupantDepth, back: stored.specialDepths[OPEN_BACK],
             aheadOfTheTankBy: Number((stored.occupantDepth - stored.specialDepths[OPEN_BACK]).toFixed(1)) });
 
-    await caption(page, 'Done: the tables above say what each state did');
+    await caption(page,
+        'tank-bunker · done: the tables above say what each state did · AC-1 AC-2 AC-2a AC-3');
 }
