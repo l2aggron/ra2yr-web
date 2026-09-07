@@ -1,7 +1,8 @@
 // The browser half: fetches Models from the server, drives render.mjs, and
 // turns drags into edits. Every geometric decision lives in render.mjs; this
 // file only wires the DOM to it.
-import { sceneAt, renderMap, describeStep, trayMembers, project, unproject } from './render.mjs';
+import { sceneAt, renderMap, describeStep, trayMembers, helperFrame, spanEdits, project, unproject }
+    from './render.mjs';
 
 const $ = (id) => document.getElementById(id);
 const CELL = 60;
@@ -160,6 +161,7 @@ function renderMapPane() {
         const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
         title.textContent = draggable
             ? `${m.key} — drag to move (rewrites the literals in the file)`
+                + (m.frame ? `; the file says ${m.frame}, so the run shifts it further` : '')
             : 'position computed at run time — describe the change in the note';
         el.append(title);
     }
@@ -191,6 +193,20 @@ function renderDetail() {
         parts.push(`<h2>code — ${step.lines} lines${step.spawnsInPage ? ', spawns in-page' : ''}</h2>`);
         if (step.comment) parts.push(`<pre>${esc(step.comment)}</pre>`);
         if (step.excerpt) parts.push(`<pre>${esc(step.excerpt)}</pre>`);
+    }
+    if (step?.kind === 'spawn') {
+        // A helper-frame member's offsets are the helper's numbers, not the
+        // anchor's: say so where the drag happens, or a reader reads the map
+        // as absolute cells.
+        const framed = (step.members ?? []).filter((m) => m.frame);
+        if (framed.length) {
+            const frames = [...new Set(framed.map((m) => m.frame))];
+            const terms = helperFrame(framed[0].frame)?.terms ?? [];
+            parts.push(`<h2>helper frame</h2><pre>${esc(frames.join('\n'))}</pre>`);
+            parts.push(`<p class="muted">the offsets on the map are this helper's arguments`
+                + `${terms.length ? ` — the run adds ${esc(terms.join(' '))}` : ''}, `
+                + 'and a drag rewrites them.</p>');
+        }
     }
     if (step?.context) parts.push(`<h2>context</h2><pre>${esc(step.context)}</pre>`);
     $('detail').innerHTML = parts.join('');
@@ -263,15 +279,9 @@ function renderEdits() {
     }).join('');
 }
 
-function editPayload() {
-    const spans = [];
-    for (const e of state.edits.values()) {
-        if (!e.spans) continue;
-        spans.push({ span: e.spans.dx, value: e.to.dx });
-        spans.push({ span: e.spans.dy, value: e.to.dy });
-    }
-    return spans;
-}
+// The rule lives in render.mjs so it is unit-tested (ui.test.mjs) rather than
+// re-derived here.
+const editPayload = () => spanEdits([...state.edits.values()]);
 
 async function applyEdits() {
     $('apply-error').textContent = '';

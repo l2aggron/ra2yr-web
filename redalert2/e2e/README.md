@@ -66,6 +66,13 @@ time) is drawn dashed or listed in the "computed at run time" tray and cannot
 be dragged: describe the change in the step's note instead, and **Copy prompt**
 hands you the notes and the drags as one instruction for an agent to implement.
 
+A cast spread from a local helper (`...cell(-5, 0)`, where
+`const cell = (dx, dy) => [dx + LEAN, dy - LEAN]` leans the whole stage by an
+amount the page decides) is drawn and dragged in the helper's own frame: the
+member is labelled with a trailing `~`, its step says `at cell(-5, 0) — +LEAN at
+run time`, the detail pane under the map prints the helper's line, and a drag
+rewrites the call's arguments rather than the offsets the run ends up at.
+
 Notes are per step, kept in the browser's `localStorage`; pending drags are
 not persisted -- a reload re-extracts the file. The prompt text comes from the
 server (`POST /api/scenario/:name/prompt`), so its wording lives in

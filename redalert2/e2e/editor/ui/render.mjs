@@ -74,6 +74,24 @@ export function sceneAt(model, stepId) {
     };
 }
 
+/**
+ * The span splices one pending drag asks for. `spans.literal` is the number
+ * WRITTEN in the file, which is the member's offset only when the tuple states
+ * it in the anchor's frame: through a helper it is the call argument, and for a
+ * tile derived from another member it is the delta. The value written is
+ * therefore the movement applied to the literal, never the new offset.
+ */
+export function spanEdits(edits) {
+    const out = [];
+    for (const edit of edits ?? []) {
+        if (!edit.spans) continue;
+        const base = edit.spans.literal ?? edit.from;
+        out.push({ span: edit.spans.dx, value: base.dx + (edit.to.dx - edit.from.dx) });
+        out.push({ span: edit.spans.dy, value: base.dy + (edit.to.dy - edit.from.dy) });
+    }
+    return out;
+}
+
 /** Members the map cannot place: no offset and no ring -- the run-time tray. */
 export function trayMembers(scene) {
     return (scene.members ?? []).filter((m) => !m.offset && !m.ring);
@@ -169,7 +187,7 @@ function label(m, opts, opacity) {
     const p = project(m.offset.dx, m.offset.dy, opts);
     const y = p.y + (isBuilding(m) ? QUARTER(opts.cell) * (m.foundation?.h ?? 1) : QUARTER(opts.cell)) + 10;
     return `<text class="glyph-label" x="${round(p.x)}" y="${round(y)}" text-anchor="middle" opacity="${opacity}">`
-        + `<tspan class="glyph-key" x="${round(p.x)}">${esc(memberId(m))}</tspan>`
+        + `<tspan class="glyph-key" x="${round(p.x)}">${esc(memberId(m))}${m.frame ? '~' : ''}</tspan>`
         + `<tspan class="glyph-name" x="${round(p.x)}" dy="11">${esc(m.name ?? m.rules)}</tspan></text>`;
 }
 
@@ -311,7 +329,35 @@ export function renderMap(scene, { projection = 'iso', cell = 60 } = {}) {
         + '</svg>';
 }
 
+/**
+ * The helper a member's tuple was spread from, read back off its `frame` line:
+ * the name it is called by and the terms the run adds that this parse could not
+ * evaluate. `cell = (dx, dy) => [dx + LEAN, dy - LEAN]` -> `cell` and `+LEAN`,
+ * one entry per identifier, signed the way it first appears.
+ */
+export function helperFrame(frame) {
+    const line = String(frame ?? '').trim();
+    if (!line) return null;
+    const name = line.match(/^([A-Za-z_$][\w$]*)/)?.[1] ?? 'helper';
+    const parameters = (line.match(/\(([^)]*)\)/)?.[1] ?? '')
+        .split(',').map((each) => each.trim()).filter(Boolean);
+    const terms = [];
+    for (const term of line.match(/[+-]\s*[A-Za-z_$][\w$.]*/g) ?? []) {
+        const sign = term[0];
+        const id = term.slice(1).trim();
+        if (parameters.includes(id)) continue;
+        if (terms.some((each) => each.slice(1) === id)) continue;
+        terms.push(`${sign}${id}`);
+    }
+    return { name, terms };
+}
+
 const placement = (m) => {
+    if (m.offset && m.frame) {
+        const helper = helperFrame(m.frame);
+        const added = helper.terms.length ? ` — ${helper.terms.join(' ')} at run time` : '';
+        return `at ${helper.name}(${m.offset.dx}, ${m.offset.dy})${added}`;
+    }
     if (m.offset) return `at anchor +(${m.offset.dx},${m.offset.dy})`;
     if (m.tile) return `at tile (${m.tile.rx},${m.tile.ry})`;
     if (m.ring) return `in a ring ${m.ring.min}-${m.ring.max} cells from the anchor`;
@@ -335,7 +381,7 @@ export function describeStep(step, model) {
             const first = members[0];
             if (!first) return `spawn \`${step.key}\``;
             const count = members.length > 1 ? `${members.length}x ` : '';
-            const where = members.length > 1 && members.every((m) => m.offset)
+            const where = members.length > 1 && members.every((m) => m.offset && !m.frame)
                 ? `at anchor ${members.map((m) => `+(${m.offset.dx},${m.offset.dy})`).join(' ')}`
                 : placement(first);
             const frozen = (step.freeze ?? []).includes(step.key) ? ', frozen' : '';

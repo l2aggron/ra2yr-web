@@ -152,9 +152,11 @@ test('a negative literal keeps its sign inside the span, and an unresolved tuple
     const source = `import { ObjectType, spawnCast, spawnOnTile } from '../lib/game.mjs';
 const cell = (dx, dy) => [dx, dy];
 export async function run({ page }) {
+    // tune is decided in the page, so the helper's argument is not a literal
+    // the editor can own -- unlike cell(-6, -1), which folds to its own frame.
     await spawnCast(page, {
         back: ['E1', ObjectType.Infantry, -6, -1],
-        made: ['E1', ObjectType.Infantry, ...cell(-6, -1)],
+        made: ['E1', ObjectType.Infantry, ...cell(-6, tune)],
     }, { anchor: { rx: 40, ry: 50 } });
     await spawnOnTile(page, 'NAWALL', ObjectType.Building, somewhere);
 }
@@ -168,7 +170,7 @@ export async function run({ page }) {
     const made = one(model, 'made');
     expect(made.offset).toBeNull();
     expect(made.spans).toBeNull();
-    expect(made.tileText).toContain('cell(-6, -1)');
+    expect(made.tileText).toContain('cell(-6, tune)');
     expect(model.warnings.length).toBeGreaterThan(0);
 
     expect(model.anchor).toEqual({ kind: 'tile', rx: 40, ry: 50, text: '{ rx: 40, ry: 50 }' });
@@ -267,4 +269,99 @@ test('prompt: an applied edit and a note read as one bullet each', () => {
     expect(notApplied).toContain('— not applied, edit the file');
 
     expect(buildPrompt(model, { edits: [], notes: [] })).toBe('');
+});
+
+// ---------------------------------------------------------- helper-frame casts
+//
+// Three scenarios build their tuples through a local `cell(dx, dy)` arrow whose
+// body adds a run-time constant (`LEAN`, decided by which map corner the start
+// location landed in). The numbers in the file are the helper's own frame, and
+// that is what the editor moves.
+
+test('AC-7: a cast built through a cell() helper folds to the numbers in the file', () => {
+    const file = path.join(scenariosDir, 'battle-fortress-erase-credit.mjs');
+    const text = fs.readFileSync(file, 'utf8');
+    const model = extractScenario(file, { rules });
+    expect(model.warnings.filter((w) => /does not fold/.test(w))).toEqual([]);
+
+    const fortress = one(model, 'fortress');
+    expect(fortress.rules).toBe('BFRT');
+    expect(fortress.type).toBe('Vehicle');
+    expect(fortress.offset).toEqual({ dx: -5, dy: 0 });
+    expect(fortress.frame).toContain('LEAN');
+    expect(fortress.frame).toBe('cell = (dx, dy) => [dx + LEAN, dy - LEAN]');
+    expect(fortress.spans.literal).toEqual({ dx: -5, dy: 0 });
+    // The spans are the ARGUMENTS of the call, sign included.
+    expect(text.slice(...fortress.spans.dx)).toBe('-5');
+    expect(text.slice(...fortress.spans.dy)).toBe('0');
+
+    // A tuple with the house after the spread still reads its house.
+    const ridden = one(model, 'ridden1');
+    expect(ridden.offset).toEqual({ dx: -11, dy: 0 });
+    expect(ridden.house).toBe('enemy');
+});
+
+test('AC-7: yuri-power-garrison folds its array-valued gis rows through the helper', () => {
+    const model = extractScenario(path.join(scenariosDir, 'yuri-power-garrison.mjs'), { rules });
+    expect(model.warnings.filter((w) => /does not fold/.test(w))).toEqual([]);
+
+    const gis = membersOf(model, 'gis');
+    expect(gis.length).toBeGreaterThanOrEqual(3);
+    const offsets = gis.map((member) => member.offset);
+    expect(offsets).toContainEqual({ dx: -6, dy: -1 });
+    expect(offsets).toContainEqual({ dx: -6, dy: 0 });
+    expect(offsets).toContainEqual({ dx: -6, dy: 1 });
+    for (const member of gis) {
+        expect(member.frame).toContain('LEAN');
+        expect(member.spans.literal).toEqual(member.offset);
+    }
+});
+
+test('AC-7: a helper called with run-time tiles stays unresolved and keeps the warning', () => {
+    const model = extractScenario(path.join(scenariosDir, 'battle-fortress-passenger-range.mjs'), { rules });
+    expect(model.warnings.some((w) => /does not fold/.test(w))).toBe(true);
+    const fort = one(model, 'emptyFort');
+    expect(fort.offset).toBeNull();
+    expect(fort.spans).toBeNull();
+    expect(fort.frame).toBeNull();
+    expect(fort.rules).toBe('BFRT');
+});
+
+test('AC-7: a helper that is not slope-1 in its parameter is not folded', () => {
+    const source = `import { ObjectType, spawnCast } from '../lib/game.mjs';
+export async function run({ page }) {
+    const scaled = (dx, dy) => [2 * dx, dy];
+    const swapped = (dx, dy) => [dy + K, dx];
+    const twice = (dx, dy) => [dx + dx, dy];
+    const plain = (dx, dy) => [dx + K, dy - K];
+    await spawnCast(page, {
+        a: ['E1', ObjectType.Infantry, ...scaled(1, 2)],
+        b: ['E1', ObjectType.Infantry, ...swapped(1, 2)],
+        c: ['E1', ObjectType.Infantry, ...twice(1, 2)],
+        d: ['E1', ObjectType.Infantry, ...plain(1, 2)],
+    });
+}
+`;
+    const model = extractText(source, { name: 'slopes', rules: null });
+    for (const key of ['a', 'b', 'c']) {
+        expect(one(model, key).offset).toBeNull();
+        expect(one(model, key).frame).toBeNull();
+    }
+    expect(model.warnings.filter((w) => /does not fold/.test(w))).toHaveLength(3);
+    const d = one(model, 'd');
+    expect(d.offset).toEqual({ dx: 1, dy: 2 });
+    expect(d.frame).toBe('plain = (dx, dy) => [dx + K, dy - K]');
+});
+
+test('AC-7: a plain tuple carries frame null and the literal it was read from', () => {
+    const model = extractScenario(path.join(scenariosDir, 'magnetron-lifted-takes-fire.mjs'), { rules });
+    const victim = one(model, 'victim');
+    expect(victim.frame).toBeNull();
+    expect(victim.spans.literal).toEqual({ dx: 9, dy: 6 });
+
+    // The plant's spans point at the delta from the lifter, not at its offset.
+    const drop = extractScenario(path.join(scenariosDir, 'magnetron-drop-on-building.mjs'), { rules });
+    const plant = one(drop, 'plant');
+    expect(plant.offset).toEqual({ dx: 6, dy: 6 });
+    expect(plant.spans.literal).toEqual({ dx: 6, dy: 0 });
 });

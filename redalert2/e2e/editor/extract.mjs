@@ -14,6 +14,26 @@
 // back to the exact literal it came from -- through a `const` when that is
 // where it lives -- so a scenario keeps its comments, its formatting and the
 // name it gave the number.
+//
+// A Member's placement fields, and how they relate:
+//
+//   offset  { dx, dy } | null  where the member stands, in the anchor's frame
+//                              when `frame` is null, in the helper's frame when
+//                              it is not
+//   spans   { dx: [from, to], dy: [from, to], sharedWith: [], literal }
+//                              the byte ranges an edit rewrites, and `literal`
+//                              -- the number CURRENTLY WRITTEN at each of them.
+//                              `literal` equals `offset` for a plain tuple and
+//                              for a `const LIFTER = [0, 6]`; it is the call
+//                              argument for a helper-built tuple, and the delta
+//                              for a tile derived from another member. An edit
+//                              therefore writes `literal + (to - from)`, never
+//                              the new offset.
+//   frame   string | null      the source line of the helper the tuple was
+//                              spread from (`cell = (dx, dy) => [dx + LEAN,
+//                              dy - LEAN]`), so a reader knows the run adds a
+//                              term this parse cannot evaluate. null for an
+//                              ordinary tuple.
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
@@ -99,6 +119,11 @@ function fold(node, scope, sf) {
             return { k: 'bool', v: false, node };
         case ts.SyntaxKind.ParenthesizedExpression:
             return fold(node.expression, scope, sf);
+        case ts.SyntaxKind.ArrowFunction:
+        case ts.SyntaxKind.FunctionExpression:
+            // Not a value the editor can print, but binding it is what lets a
+            // tuple spread from `...cell(-5, 0)` find the helper it came from.
+            return { k: 'fn', node };
         case ts.SyntaxKind.PrefixUnaryExpression: {
             if (node.operator !== ts.SyntaxKind.MinusToken) return null;
             const inner = fold(node.operand, scope, sf);
@@ -198,7 +223,7 @@ function foldTileComponent(node, scope, sf) {
         while (ts.isElementAccessExpression(base)) base = base.expression;
         if (ts.isPropertyAccessExpression(base) && ts.isIdentifier(base.expression)
             && /^cast/i.test(base.expression.text)) {
-            return { member: base.name.text, delta: 0, node: null };
+            return { member: base.name.text, delta: 0, node: null, literal: null };
         }
         return null;
     }
@@ -210,6 +235,7 @@ function foldTileComponent(node, scope, sf) {
                 member: base.member,
                 delta: horizontal ? base.dx : base.dy,
                 node: horizontal ? base.dxNode : base.dyNode,
+                literal: horizontal ? base.dxLiteral : base.dyLiteral,
             };
         }
         return null;
@@ -222,7 +248,12 @@ function foldTileComponent(node, scope, sf) {
         const added = fold(node.right, scope, sf);
         if (!left || added?.k !== 'num') return null;
         // The added constant is the editable half; the member reference is not.
-        return { member: left.member, delta: left.delta + sign * added.v, node: added.node };
+        // `literal` is what the node itself holds, which is the delta only when
+        // nothing was added before it.
+        return {
+            member: left.member, delta: left.delta + sign * added.v,
+            node: added.node, literal: added.v,
+        };
     }
     return null;
 }
@@ -246,8 +277,105 @@ function foldTile(node, scope, sf) {
     if (!x || !y || x.member !== y.member) return null;
     return {
         k: 'tile', member: x.member, dx: x.delta, dy: y.delta,
-        dxNode: x.node, dyNode: y.node, node,
+        dxNode: x.node, dyNode: y.node,
+        dxLiteral: x.literal, dyLiteral: y.literal, node,
     };
+}
+
+// ------------------------------------------------------ helper-frame tuples
+//
+// Three scenarios build their cast through a local arrow:
+//
+//   const LEAN = 4 * map.lean;                       // decided in the page
+//   const cell = (dx, dy) => [dx + LEAN, dy - LEAN];
+//   fortress: ['BFRT', ObjectType.Vehicle, ...cell(-5, 0)],
+//
+// `LEAN` only exists once the game has booted, so the absolute tile is
+// unknowable here -- but the numbers the author writes and reads, and the ones
+// an editor has any business moving, are the ARGUMENTS. Folding the helper to
+// its own frame gives the editor those numbers plus the helper's source line,
+// which is what tells a reader that the run shifts the whole stage on top.
+
+/** The two-element array literal a helper's body is, or returns; else null. */
+function helperArray(fn) {
+    let body = fn.body;
+    if (!body) return null;
+    if (ts.isBlock(body)) {
+        const statements = body.statements.filter((each) => !ts.isEmptyStatement(each));
+        if (statements.length !== 1 || !ts.isReturnStatement(statements[0])) return null;
+        body = statements[0].expression;
+    }
+    while (body && ts.isParenthesizedExpression(body)) body = body.expression;
+    if (!body || !ts.isArrayLiteralExpression(body)) return null;
+    if (body.elements.length !== 2 || body.elements.some(ts.isSpreadElement)) return null;
+    return body;
+}
+
+/**
+ * Split `dx + LEAN - 1` into signed terms. Returns false for anything that is
+ * not a sum or difference -- `2 * dx` scales the parameter, and a scaled
+ * parameter is not a frame the editor can move a cell in.
+ */
+function signedTerms(node, sign, out) {
+    if (ts.isParenthesizedExpression(node)) return signedTerms(node.expression, sign, out);
+    if (ts.isBinaryExpression(node)) {
+        const kind = node.operatorToken.kind;
+        if (kind === ts.SyntaxKind.PlusToken) {
+            return signedTerms(node.left, sign, out) && signedTerms(node.right, sign, out);
+        }
+        if (kind === ts.SyntaxKind.MinusToken) {
+            return signedTerms(node.left, sign, out) && signedTerms(node.right, -sign, out);
+        }
+        return false;
+    }
+    if (ts.isPrefixUnaryExpression(node)) {
+        if (node.operator === ts.SyntaxKind.MinusToken) return signedTerms(node.operand, -sign, out);
+        if (node.operator === ts.SyntaxKind.PlusToken) return signedTerms(node.operand, sign, out);
+        return false;
+    }
+    out.push({ node, sign });
+    return true;
+}
+
+/**
+ * Is `element` the parameter `name` plus terms that do not depend on any
+ * parameter? Exactly one term must be `name` with coefficient +1 (so `dy` in
+ * the dx slot, `2 * dx` and `dx + dx` are all refused); every other term is a
+ * numeric literal or an identifier/property this parse treats as an unknown
+ * but call-invariant constant.
+ */
+function slopeOneIn(element, name, parameters) {
+    const terms = [];
+    if (!signedTerms(element, 1, terms)) return false;
+    let carried = 0;
+    for (const term of terms) {
+        const isName = ts.isIdentifier(term.node) && term.node.text === name;
+        if (isName) {
+            if (term.sign !== 1) return false;
+            carried += 1;
+            continue;
+        }
+        if (ts.isIdentifier(term.node)) {
+            // Another parameter in this slot is a frame the editor cannot map
+            // a cell onto; an unrelated identifier is a run-time constant.
+            if (parameters.includes(term.node.text)) return false;
+            continue;
+        }
+        if (ts.isNumericLiteral(term.node) || ts.isPropertyAccessExpression(term.node)) continue;
+        return false;
+    }
+    return carried === 1;
+}
+
+/** A call argument the editor may own: a numeric literal, sign included. */
+function argumentLiteral(node) {
+    if (!node) return null;
+    if (ts.isNumericLiteral(node)) return { value: Number(node.text), node };
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken
+        && ts.isNumericLiteral(node.operand)) {
+        return { value: -Number(node.operand.text), node };
+    }
+    return null;
 }
 
 // ------------------------------------------------------- statement unwrapping
@@ -673,6 +801,61 @@ class Extractor {
         for (const member of step.members) this.model.cast[member.key] = member;
     }
 
+    /**
+     * The arrow or function a name is bound to here, with the declaration the
+     * `frame` line is read off. A local `const cell = ...` shadows a top-level
+     * one, which is why the scope is asked first.
+     */
+    resolveHelper(name, scope) {
+        const bound = scope.get(name);
+        const node = bound?.k === 'fn' ? bound.node : this.topFunctions.get(name);
+        if (!node) return null;
+        const declaration = node.parent && ts.isVariableDeclaration(node.parent) ? node.parent : node;
+        return { node, declaration };
+    }
+
+    /**
+     * `['BFRT', ObjectType.Vehicle, ...cell(-5, 0), 'enemy']` -> the tuple as
+     * the helper's own frame, or null when the helper does not translate its
+     * parameters one cell for one cell. The spread's two slots become the call
+     * arguments -- the literals in the file -- so the rest of `tupleMember`
+     * reads a helper-built tuple exactly like a plain one.
+     */
+    foldHelperSpread(node, scope) {
+        const sf = this.sf;
+        if (!ts.isArrayLiteralExpression(node)) return null;
+        const spreads = node.elements.filter(ts.isSpreadElement);
+        if (spreads.length !== 1) return null;
+        const call = spreads[0].expression;
+        if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) return null;
+        if (call.arguments.length !== 2) return null;
+
+        const helper = this.resolveHelper(call.expression.text, scope);
+        if (!helper) return null;
+        const parameters = helper.node.parameters ?? [];
+        if (parameters.length !== 2 || parameters.some((each) => !ts.isIdentifier(each.name))) return null;
+        const names = parameters.map((each) => each.name.text);
+        const body = helperArray(helper.node);
+        if (!body) return null;
+        if (!body.elements.every((element, at) => slopeOneIn(element, names[at], names))) return null;
+
+        const literals = call.arguments.map(argumentLiteral);
+        if (literals.some((each) => each === null)) return null;
+
+        const items = [];
+        for (const element of node.elements) {
+            if (element === spreads[0]) {
+                for (const literal of literals) items.push(num(literal.value, literal.node));
+                continue;
+            }
+            items.push(fold(element, scope, sf));
+        }
+        return {
+            value: { k: 'arr', items, node },
+            frame: clip(squash(helper.declaration.getText(sf)), 120),
+        };
+    }
+
     /** `['TELE', ObjectType.Vehicle, 0, 6, 'enemy']` -> a Member. */
     tupleMember(node, key, index, scope) {
         const sf = this.sf;
@@ -680,10 +863,17 @@ class Extractor {
             key, index,
             rules: null, type: null, house: 'local', name: null,
             foundation: { w: 1, h: 1 },
-            offset: null, tile: null, tileText: null, ring: null, spans: null,
+            offset: null, tile: null, tileText: null, ring: null, spans: null, frame: null,
         };
-        const value = fold(node, scope, sf);
+        let value = fold(node, scope, sf);
         const source = squash(node.getText(sf));
+        if (value?.k !== 'arr') {
+            const helper = this.foldHelperSpread(node, scope);
+            if (helper) {
+                value = helper.value;
+                member.frame = helper.frame;
+            }
+        }
         if (value?.k !== 'arr') {
             // A tuple built through a helper (`...cell(-6, -1)`) has no offsets
             // this parse can move, but the type and the house sit BEFORE the
@@ -704,7 +894,12 @@ class Extractor {
         member.house = asString(house) === 'enemy' ? 'enemy' : 'local';
         if (dx?.k === 'num' && dy?.k === 'num') {
             member.offset = { dx: dx.v, dy: dy.v };
-            member.spans = { dx: spanOf(sf, dx.node), dy: spanOf(sf, dy.node), sharedWith: [] };
+            member.spans = {
+                dx: spanOf(sf, dx.node), dy: spanOf(sf, dy.node), sharedWith: [],
+                // Both the plain tuple and the helper call write the offset
+                // itself: the helper's frame is the frame `offset` is stated in.
+                literal: { dx: dx.v, dy: dy.v },
+            };
         } else {
             member.tileText = source;
         }
@@ -777,7 +972,7 @@ class Extractor {
             house: asString(houseOption?.props?.get('house')) === 'enemy' ? 'enemy' : 'local',
             name: null, foundation: { w: 1, h: 1 },
             offset: null, tile: null, tileText: squash(args[3]?.getText(sf) ?? ''),
-            ring: null, spans: null,
+            ring: null, spans: null, frame: null,
         };
         const tile = args[3] ? foldTile(args[3], scope, sf) : null;
         if (tile) {
@@ -786,7 +981,12 @@ class Extractor {
                 member.offset = { dx: base.offset.dx + tile.dx, dy: base.offset.dy + tile.dy };
             }
             if (tile.dxNode && tile.dyNode) {
-                member.spans = { dx: spanOf(sf, tile.dxNode), dy: spanOf(sf, tile.dyNode), sharedWith: [] };
+                member.spans = {
+                    dx: spanOf(sf, tile.dxNode), dy: spanOf(sf, tile.dyNode), sharedWith: [],
+                    // The span holds the delta from the other member, not the
+                    // member's own offset: an edit adds the change to THIS.
+                    literal: { dx: tile.dxLiteral, dy: tile.dyLiteral },
+                };
             }
         } else {
             const literal = args[3] ? fold(args[3], scope, sf) : null;
@@ -817,7 +1017,7 @@ class Extractor {
         ].map((each) => this.decorate({
             key, index: each.index, rules: each.rules, type, house: each.house,
             name: null, foundation: { w: 1, h: 1 },
-            offset: null, tile: null, tileText: null, ring, spans: null,
+            offset: null, tile: null, tileText: null, ring, spans: null, frame: null,
         }));
         const step = this.push('spawn', statement, context, {
             key, members, via: 'spawnAdjacentPair', freeze: [], merge: true, anchor: null,
@@ -841,7 +1041,7 @@ class Extractor {
                 max: asNumber(props.get('maxRing')) ?? 12,
                 gap: null,
             },
-            spans: null,
+            spans: null, frame: null,
         });
         const step = this.push('spawn', statement, context, {
             key, members: [member], via: 'spawnForEnemy', freeze: [], merge: true, anchor: null,
@@ -877,7 +1077,7 @@ class Extractor {
         const member = this.decorate({
             key, index: null, rules: squash(args[2]?.getText(sf) ?? '?'), type: null, house: 'local',
             name: null, foundation: { w: 1, h: 1 },
-            offset: null, tile: null, tileText: null, ring: null, spans: null,
+            offset: null, tile: null, tileText: null, ring: null, spans: null, frame: null,
         });
         const step = this.push('spawn', statement, context, {
             key, members: [member], via: 'addToCast', freeze: [], merge: true, anchor: null,

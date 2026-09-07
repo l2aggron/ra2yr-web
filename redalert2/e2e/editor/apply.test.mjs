@@ -117,3 +117,30 @@ test('AC-5: CRLF line endings survive an edit', () => {
     expect(after).toContain('ObjectType.Vehicle, 5, 2');
     fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('AC-8: moving a helper-frame member rewrites the call argument and nothing else', () => {
+    const file = tempCopy('battle-fortress-erase-credit.mjs');
+    const original = fs.readFileSync(file, 'utf8');
+    const before = extractScenario(file, { rules });
+    const fortress = member(before, 'fortress');
+    expect(fortress.offset).toEqual({ dx: -5, dy: 0 });
+    // The span covers the sign, so the write is `-5` -> `-6`, not `5` -> `6`.
+    expect(original.slice(...fortress.spans.dx)).toBe('-5');
+
+    const model = applyToFile(file, [{ span: fortress.spans.dx, value: -6 }], { rules });
+
+    const after = fs.readFileSync(file, 'utf8');
+    const [start, end] = fortress.spans.dx;
+    expect(after.slice(0, start)).toBe(original.slice(0, start));
+    expect(after.slice(start, start + 2)).toBe('-6');
+    expect(after.slice(start + 2)).toBe(original.slice(end));
+
+    expect(member(model, 'fortress').offset).toEqual({ dx: -6, dy: 0 });
+    const reread = extractScenario(file, { rules });
+    expect(member(reread, 'fortress').offset).toEqual({ dx: -6, dy: 0 });
+    expect(member(reread, 'fortress').spans.literal).toEqual({ dx: -6, dy: 0 });
+    // Its neighbour, spread from its own call, did not move.
+    expect(member(reread, 'legionnaire').offset).toEqual({ dx: -4, dy: 0 });
+
+    fs.rmSync(path.dirname(file), { recursive: true, force: true });
+});

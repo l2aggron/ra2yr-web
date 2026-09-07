@@ -2,7 +2,7 @@
 // fixtures below are hand-written Models shaped exactly like extract.mjs
 // promises, so the UI can be built and checked before the data half lands.
 import { test, expect } from 'bun:test';
-import { sceneAt, renderMap, describeStep, project, unproject } from './ui/render.mjs';
+import { sceneAt, renderMap, describeStep, spanEdits, project, unproject } from './ui/render.mjs';
 
 const member = (key, rules, name, dx, dy, extra = {}) => ({
     key,
@@ -153,4 +153,74 @@ test('unproject: inverts the projection back to the cell under a point', () => {
             expect(unproject(p.x, p.y, { projection, cell: 60 })).toEqual({ dx, dy });
         }
     }
+});
+
+// A member whose tuple was built through a `cell(dx, dy)` helper: the offsets
+// are the helper's own frame, and a run-time term is added on top of them.
+function helperFramed() {
+    const fortress = member('fortress', 'BFRT', 'Battle Fortress', -5, 0, {
+        spans: { dx: [10, 12], dy: [14, 15], sharedWith: [], literal: { dx: -5, dy: 0 } },
+    });
+    fortress.frame = 'cell = (dx, dy) => [dx + LEAN, dy - LEAN]';
+    const plain = member('plink', 'HTNK', 'Apocalypse Tank', 2, 3);
+    plain.frame = null;
+    plain.spans.literal = { dx: 2, dy: 3 };
+    const steps = [
+        { id: 'f0', kind: 'spawn', line: { from: 10, to: 10 }, context: null, note: '', key: 'fortress', members: [fortress], via: 'spawnCast', freeze: [], merge: false, anchor: null },
+        { id: 'f1', kind: 'spawn', line: { from: 11, to: 11 }, context: null, note: '', key: 'plink', members: [plain], via: 'spawnCast', freeze: [], merge: true, anchor: null },
+    ];
+    return {
+        name: 'battle-fortress-erase-credit', file: 'e2e/scenarios/battle-fortress-erase-credit.mjs',
+        description: 'A ridden Battle Fortress', map: null, boot: 'skirmish', frame: true,
+        header: '', anchor: { kind: 'mcv' }, rules: { available: true, dir: 'gameres-export' },
+        steps, cast: { fortress, plink: plain }, warnings: [],
+    };
+}
+
+test('a helper-frame member is labelled with a ~ and described in the helper call', () => {
+    const model = helperFramed();
+    const line = (id) => describeStep(model.steps.find((s) => s.id === id), model);
+    expect(line('f0')).toBe('spawn `fortress` — Battle Fortress (BFRT), local, '
+        + 'at cell(-5, 0) — +LEAN at run time');
+    // A plain member keeps the wording the rest of the editor was built on.
+    expect(line('f1')).toBe('spawn `plink` — Apocalypse Tank (HTNK), local, at anchor +(2,3)');
+
+    const svg = renderMap(sceneAt(model, 'f1'), { projection: 'grid', cell: 60 });
+    expect(svg).toContain('>fortress~<');
+    expect(svg).toContain('>plink<');
+    expect(svg).not.toContain('>plink~<');
+});
+
+test('spanEdits writes the movement onto the literal in the file, not the new offset', () => {
+    // A helper-frame member: the literal IS the offset, so the two agree.
+    const framed = {
+        key: 'fortress', index: null, spans: { dx: [10, 12], dy: [14, 15], sharedWith: [], literal: { dx: -5, dy: 0 } },
+        from: { dx: -5, dy: 0 }, to: { dx: -6, dy: 0 },
+    };
+    expect(spanEdits([framed])).toEqual([
+        { span: [10, 12], value: -6 },
+        { span: [14, 15], value: 0 },
+    ]);
+
+    // A tile derived from another member: the span holds the DELTA, so a move
+    // of +1 cell writes delta+1 rather than the member's absolute offset.
+    const derived = {
+        key: 'plant', index: null, spans: { dx: [20, 21], dy: [23, 24], sharedWith: [], literal: { dx: 6, dy: 0 } },
+        from: { dx: 6, dy: 6 }, to: { dx: 7, dy: 6 },
+    };
+    expect(spanEdits([derived])).toEqual([
+        { span: [20, 21], value: 7 },
+        { span: [23, 24], value: 0 },
+    ]);
+
+    // A model from before `literal` existed still moves to the new offset.
+    const legacy = {
+        key: 'victim', index: null, spans: { dx: [30, 31], dy: [33, 34], sharedWith: [] },
+        from: { dx: 9, dy: 6 }, to: { dx: 11, dy: 4 },
+    };
+    expect(spanEdits([legacy])).toEqual([
+        { span: [30, 31], value: 11 },
+        { span: [33, 34], value: 4 },
+    ]);
+    expect(spanEdits([{ key: 'x', spans: null, from: { dx: 0, dy: 0 }, to: { dx: 1, dy: 0 } }])).toEqual([]);
 });
