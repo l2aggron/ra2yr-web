@@ -14,7 +14,7 @@
 //         a whole number of device pixels inside that backing store;
 //   AC-2  the live scene holds no THREE.AxesHelper (the unit test
 //         `WorldSceneDebugGeometry.test.ts` is the static half);
-//   AC-3b one device pixel of pan is a RIGID translation of the frame, over
+//   AC-6 one device pixel of pan is a RIGID translation of the frame, over
 //         explored ground with the shroud boundary inside the rect. The
 //         criterion, as the task doc states it: no row of the difference image
 //         holds more than 8 mismatched pixels and the total stays under 0.1 % of
@@ -22,7 +22,7 @@
 //         quantisation (delta 1), float32 quad-edge ties <= 3 per row; defect
 //         signature 74. This is the round-3 instrument: a zoom off the ground
 //         lattice re-rasterises whole rows instead of moving them;
-//   AC-3a a fully covered map reads 0 non-black pixels, at zoom 1 and one wheel
+//   AC-5 a fully covered map reads 0 non-black pixels, at zoom 1 and one wheel
 //         notch in. This is the round-2 instrument: the shroud diamonds only
 //         cover the ground because each one ends exactly where its neighbour
 //         begins;
@@ -44,14 +44,14 @@
 //
 // writes `cameraZoom.zoom` directly, bypassing `zoomOnDeviceGrid`, so the ground
 // lattice sits off the device grid exactly as it did before round 3. Measured
-// 2026-09-07: at ratio 1 (still on the grid) AC-3b stays at 0 and 1 pixel, and
+// 2026-09-07: at ratio 1 (still on the grid) AC-6 stays at 0 and 1 pixel, and
 // at ratio 1.25 with the same forced zoom it goes red at 671 pixels over 22
 // rows, 74 of them in one row, against a floor of 3 -- the row-of-dots signature
 // the task exists for.
 //
 // A forced-zoom run does NOT stop at the first red phase: it catches each
 // failure, keeps the numbers it printed and carries on, so one RED run
-// demonstrates AC-3a and AC-3b at every configuration and ends with a summary
+// demonstrates AC-5 and AC-6 at every configuration and ends with a summary
 // naming each phase that failed. A normal run stops at the first failure, as
 // every other scenario does.
 //
@@ -75,7 +75,7 @@ export const shell = false;
 
 const LEPTONS_PER_TILE = Coords.LEPTONS_PER_TILE;
 const WORLD_Y_PER_LEVEL = Coords.tileHeightToWorld(1);
-// How far past the world rect a tile still has to be unexplored for AC-3a: a
+// How far past the world rect a tile still has to be unexplored for AC-5: a
 // tile's own quad is 60 logical px wide and 30 tall, so a tile centre two tiles
 // outside the rect can still paint inside it.
 const COVER_MARGIN_TILES = 2;
@@ -83,7 +83,7 @@ const COVER_MARGIN_TILES = 2;
 const BACKING_BOUND = 1e-4;
 // Wheel notches taken in and back out when checking the zoom returns.
 const WHEEL_NOTCHES = 3;
-// Hidden for the AC-3b renders, and for those only.
+// Hidden for the AC-6 renders, and for those only.
 //
 // These two are the scene's SHADOW RECEIVERS: a plane whose fragments each test
 // the directional light's shadow map. That test is not translation-invariant --
@@ -585,11 +585,11 @@ export async function run({ page, config, expect: expectOne, table, section, log
         + ` world viewport ${layout.worldViewport}, game speed ${config.gameSpeed}`);
     if (FORCE_ZOOM !== null) {
         log(`  E2E_PX_FORCE_ZOOM=${FORCE_ZOOM}: the zoom is written past zoomOnDeviceGrid.`
-            + ' This is the RED run -- AC-3a and AC-3b are EXPECTED to fail.');
+            + ' This is the RED run -- AC-5 and AC-6 are EXPECTED to fail.');
     }
 
     // --- the scene ---------------------------------------------------------
-    // Three tanks in a tight cluster, frozen: AC-3b needs explored ground with
+    // Three tanks in a tight cluster, frozen: AC-6 needs explored ground with
     // a shroud boundary in the same rect, and nothing in the scene may move
     // between the two renders it compares.
     const cast = await spawnCast(page, {
@@ -681,8 +681,8 @@ export async function run({ page, config, expect: expectOne, table, section, log
         expect(state.axes === 0, `${label}: AC-2 the live world scene holds no AxesHelper`,
             { axesHelpers: state.axes, objectTypes: state.sceneObjectTypes });
 
-        // --- AC-3b: one device pixel of pan is a rigid translation ----------
-        await caption(page, 'AC-3b: one device pixel of pan must MOVE the frame, not redraw it\n'
+        // --- AC-6: one device pixel of pan is a rigid translation ----------
+        await caption(page, 'AC-6: one device pixel of pan must MOVE the frame, not redraw it\n'
             + `${label}: no row over ${RIGID_ROW_FLOOR} mismatched px, total under`
             + ` ${RIGID_TOTAL_FRACTION * 100}% of the rect`
             + ` (floors: 1-LSB, quad-edge ties <= 3/row; defect 74)`);
@@ -695,7 +695,7 @@ export async function run({ page, config, expect: expectOne, table, section, log
         await page.evaluate(() => { window.__ra2debug.unitSelection.deselectAll(); });
         const onScreen = await castInRect(page);
         expect(onScreen.every((row) => row.inside),
-            `${label}: AC-3b every cast member is inside the world rect at zoom ${round(zoomAtOne, 4)}`,
+            `${label}: AC-6 every cast member is inside the world rect at zoom ${round(zoomAtOne, 4)}`,
             { outside: onScreen.filter((row) => !row.inside).map((row) => row.key), rows: onScreen });
         const ground = await probe(page, {
             op: 'ground', marginTiles: 0,
@@ -704,7 +704,7 @@ export async function run({ page, config, expect: expectOne, table, section, log
         log(`  ground in the rect: ${ground.inside} tiles, ${ground.explored} explored,`
             + ` ${ground.shrouded} unexplored (tick ${ground.tick})`);
         expect(ground.explored > 0 && ground.shrouded > 0,
-            `${label}: AC-3b the shroud boundary is inside the rect (explored AND unexplored tiles project into it)`,
+            `${label}: AC-6 the shroud boundary is inside the rect (explored AND unexplored tiles project into it)`,
             { explored: ground.explored, unexplored: ground.shrouded,
                 exploredSample: ground.exploredSample, shroudedSample: ground.shroudedSample });
 
@@ -715,7 +715,7 @@ export async function run({ page, config, expect: expectOne, table, section, log
                 // In forced-zoom mode `expect` collects instead of throwing, so
                 // this has to stop the phase itself: everything below reads
                 // `shift.best`, which a failed step never produced.
-                expect(false, `${label}: AC-3b the camera can step one device pixel along ${axis}`, shift);
+                expect(false, `${label}: AC-6 the camera can step one device pixel along ${axis}`, shift);
                 continue;
             }
             shiftRows.push({
@@ -733,23 +733,23 @@ export async function run({ page, config, expect: expectOne, table, section, log
                     shift.best.rows, ['row', 'count']);
             }
             expect(shift.noise <= NOISE_FLOOR,
-                `${label}: AC-3b the renderer agrees with itself -- two renders of the SAME camera match`,
+                `${label}: AC-6 the renderer agrees with itself -- two renders of the SAME camera match`,
                 { differingPixels: shift.noise, maxChannelDelta: shift.noiseMaxDelta, floor: NOISE_FLOOR });
             expect(Math.abs(shift.direction) === 1
                 && shift.best.mismatched < shift.otherDirection,
-            `${label}: AC-3b the camera moved exactly one device pixel along ${axis},`
+            `${label}: AC-6 the camera moved exactly one device pixel along ${axis},`
                 + ' and the frame moved the way the pan says',
             { direction: shift.direction, mismatchThatWay: shift.best.mismatched,
                 mismatchTheOtherWay: shift.otherDirection,
                 deviceDelta: shift.deviceDelta, sign: shift.sign });
             expect(shift.unshifted > 0,
-                `${label}: AC-3b the ${axis} step really changed the frame`,
+                `${label}: AC-6 the ${axis} step really changed the frame`,
                 { changedPixels: shift.unshifted, otherDirection: shift.otherDirection,
                     deviceDelta: shift.deviceDelta });
             const worstRow = shift.best.rows.length ? shift.best.rows[0].count : 0;
             const totalCeiling = Math.round(shift.rect.width * shift.rect.height * RIGID_TOTAL_FRACTION);
             expect(shift.best.mismatched <= totalCeiling && worstRow <= RIGID_ROW_FLOOR,
-                `${label}: AC-3b one device pixel of ${axis} pan is a rigid translation of the frame`,
+                `${label}: AC-6 one device pixel of ${axis} pan is a rigid translation of the frame`,
                 { mismatch: shift.best.mismatched, ceiling: totalCeiling,
                     worstRow, rowFloor: RIGID_ROW_FLOOR,
                     differingAtAll: shift.best.count, otherDirection: shift.otherDirection,
@@ -759,8 +759,8 @@ export async function run({ page, config, expect: expectOne, table, section, log
                     worstRows: shift.best.rows, zoom: round(shift.zoom, 6), ratio: round(shift.ratio, 6) });
         }
 
-        // --- AC-3a: a covered map is black ---------------------------------
-        await caption(page, 'AC-3a: the black IS the subject\n'
+        // --- AC-5: a covered map is black ---------------------------------
+        await caption(page, 'AC-5: the black IS the subject\n'
             + `${label}: fully covered ground must read 0 non-black pixels`);
         const lit = await probe(page, {
             op: 'ground', marginTiles: COVER_MARGIN_TILES,
@@ -788,10 +788,10 @@ export async function run({ page, config, expect: expectOne, table, section, log
             // means no explored tile either, and a black frame proves nothing
             // about ground that is not there.
             expect(covered.inside > 0,
-                `${label} (${phase}): AC-3a the rect actually covers ground`,
+                `${label} (${phase}): AC-5 the rect actually covers ground`,
                 { tilesInReach: covered.inside, rect: covered.rect, zoom: round(covered.zoom, 6) });
             expect(covered.explored === 0,
-                `${label} (${phase}): AC-3a nothing was uncovered -- every tile the rect can reach is Unexplored`,
+                `${label} (${phase}): AC-5 nothing was uncovered -- every tile the rect can reach is Unexplored`,
                 { tilesInReach: covered.inside, explored: covered.explored, sample: covered.exploredSample });
             const pixels = await probe(page, { op: 'pixels', threshold: 0 });
             coverRows.push({
@@ -806,7 +806,7 @@ export async function run({ page, config, expect: expectOne, table, section, log
                     pixels.rows, ['row', 'count']);
             }
             expect(pixels.nonBlack === 0,
-                `${label} (${phase}): AC-3a a fully covered rect reads 0 non-black pixels`,
+                `${label} (${phase}): AC-5 a fully covered rect reads 0 non-black pixels`,
                 { nonBlack: pixels.nonBlack, rowsAffected: pixels.rowsWithAny, maxChannel: pixels.maxChannel,
                     worstRows: pixels.rows, zoom: round(pixels.zoom, 6), ratio: round(pixels.ratio, 6) });
         }
@@ -850,9 +850,9 @@ export async function run({ page, config, expect: expectOne, table, section, log
     table('  AC-1: the canvas against the box it is displayed in', layoutRows,
         ['config', 'ratio', 'three', 'dpr', 'backing', 'displayed',
             'backingOverDeviceX', 'backingOverDeviceY', 'worldRect', 'zoom']);
-    table('  AC-3a: non-black pixels over a fully covered map (rows are GL rows, bottom-up)', coverRows,
+    table('  AC-5: non-black pixels over a fully covered map (rows are GL rows, bottom-up)', coverRows,
         ['config', 'phase', 'zoom', 'ratio', 'rect', 'tilesInReach', 'nonBlack', 'rows', 'maxChannel', 'tick']);
-    table('  AC-3b: pixels where a one-device-pixel pan is not a translation'
+    table('  AC-6: pixels where a one-device-pixel pan is not a translation'
         + ' (rows/columns are GL, bottom-up)', shiftRows,
     ['config', 'axis', 'zoom', 'ratio', 'panPerDevicePx', 'sign', 'changedUnshifted',
         'direction', 'differing', 'mismatch', 'worstRow', 'rows', 'maxDelta', 'noise', 'hidden',
