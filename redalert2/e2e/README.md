@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03 19:57:20 (+04:00), Thursday
-updated: 2026-09-07 21:12:45 (+04:00), Monday
+updated: 2026-09-08 01:33 (+0400)
 ---
 # Live scenarios
 
@@ -77,6 +77,31 @@ Notes are per step, kept in the browser's `localStorage`; pending drags are
 not persisted -- a reload re-extracts the file. The prompt text comes from the
 server (`POST /api/scenario/:name/prompt`), so its wording lives in
 `e2e/editor/prompt.mjs` alone.
+
+The Slave Miner comes in the grouped/atomic pair the repo rule asks for:
+
+- `slave-miner-economy` — the grouped run. One Yuri base, one boot: the packed
+  miner already satisfying PROC, the drive and deploy, the workforce and the
+  art it works in (Shovel while digging, Carry while walking loaded), a killed
+  slave coming back exactly `SlaveRegenRate` ticks later, the enslaved slave
+  ignoring a move order, the ordered relocation with its chosen deploy cell
+  taken away mid-drive, the freed slave obeying again, the workforce following,
+  and the unordered relocation when the patch runs out.
+- `slave-miner-order-lockout-cursor` — the atomic run for the INTERFACE half:
+  the same slave selected with a real mouse click answers `SlaveWorkerSelect`
+  and never `SlaveFreedSelect`, is offered no Move or attack cursor over ground
+  or over an enemy, and takes nothing from either mouse button -- with a free
+  unit put through the same hovers and the same click as the positive control.
+
+Both stage the same scene, and both pin the map AND the start position
+(`SCENE_MAP` / `SCENE_START_POS` in `lib/slaveMiner.mjs`, written as
+`_r_lastMap` and `_r_lastStartPos` before the lobby is built). They boot on
+`'menu'`, so the runner's own `map` handling never reaches them and they apply
+it themselves -- `E2E_MAP` still wins. The pinning is not cosmetic: the scene
+is surveyed outward from the MCV, so an unpinned `RANDOM_START_POS` dropped the
+base on different terrain every boot and picked a different patch axis,
+different plantable cells and a different building layout, which is what made
+the economy run fail on the map rather than on the miner (2026-09-07).
 
 ## Environment
 
@@ -258,6 +283,17 @@ second load of the plain URL on the already-seeded profile.
   `enterDocumentFullscreen` built on it).
 - `lib/magnetron.mjs`, `lib/targeting.mjs` — the state probe and the in-page api
   their subsystem's scenarios share.
+- `lib/slaveMiner.mjs` — the Yuri staging both slave-miner scenarios share: the
+  lobby walk onto Yuri on a pinned map and a pinned start position, the
+  deterministic two-patch scene around that start location, `clearOre` (ore
+  grows and spreads, and the long scan is 48 cells, so the sweep is repeated
+  right before the miner is asked to find ore on its own), the miner/workforce
+  probes and the `[General]` slave-miner keys.
+- `lib/cursor.mjs` — the real cursor: `hoverOnTile` calibrates screen-to-tile
+  live and aims at a named cell, `hoverOnObject` aims at the point an
+  object is drawn at (`objectClickPoint`, which works for the enemy's units
+  too, unlike the owner-scoped debug helper), and `pointerType` reads the
+  cursor the game is showing.
 - `lib/report.mjs` — `expect` (fails fast, prints the deciding numbers),
   `expectClose`, `expectEqual`, `table`, `section`, `log`.
 - `lib/config.mjs` — everything the environment can change.

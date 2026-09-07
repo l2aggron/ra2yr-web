@@ -1,50 +1,52 @@
 // The Slave Miner economy, end to end, in one Yuri base
-// (SPEC-SLAV-4/5/6, 14..21, 27..30, and the sidebar's PrerequisiteProcAlternate).
+// (SPEC-SLAV-4/5/6, 14..22, 27..30, and the sidebar's PrerequisiteProcAlternate).
 //
 // Why this exists: [[yr-slave-miner-retail]] and
 // [[yr-sidebar-refresh-proc-alternate]] each left review checks that only the
 // running game can answer -- an enslaved slave ignoring an order, a miner
 // packing up on its own when its patch runs out, the workforce following it,
-// and the War Factory cameo surviving the morph. They are all facts about ONE
-// scene, so they are measured in one continuous run rather than in five
-// scenarios that each pay a boot.
+// the art a slave digs and carries with, a killed slave coming back on its own
+// timer, and the War Factory cameo surviving the morph. They are all facts
+// about ONE scene, so they are measured in one continuous run rather than in
+// eight scenarios that each pay a boot.
 //
 // The scene is deterministic on purpose: every ore overlay within
 // `CLEAR_RADIUS` of the start is removed and two patches are planted at
 // `ORE_DISTANCE` on opposite sides of the base, `2 * ORE_DISTANCE` apart --
 // wider than `SlaveMinerShortScan` (8), so the miner standing at one patch
 // genuinely has no ore in its short scan once that patch is mined out, and
-// the long scan can only find the other one.
+// the long scan can only find the other one. The staging itself lives in
+// `lib/slaveMiner.mjs`, which `slave-miner-order-lockout-cursor` shares.
 //
 // Retail reference: SlaveManagerClass::ProcessDeployAction 0x6AFD60 (the
-// relocation), ProcessSlaves 0x6AF6C0 (the workforce), [General]
-// SlaveMinerShortScan=8 / SlaveMinerLongScan=48 / SlaveMinerScanCorrection=3,
-// [General] PrerequisiteProcAlternate=SMIN, [SLAV] IsSelectableCombatant=no.
+// relocation), ProcessSlaves 0x6AF6C0 (the workforce), LostSlave 0x6B0A20 (the
+// respawn timer), [General] SlaveMinerShortScan=8 / SlaveMinerLongScan=48 /
+// SlaveMinerScanCorrection=3, [General] PrerequisiteProcAlternate=SMIN,
+// [SLAV] IsSelectableCombatant=no, [YAREFN] SlaveRegenRate.
 import {
-    ObjectType, OrderType, LandType, HarvesterStatus,
-    caption, markAction, frameCast, selectUnits, orFail,
+    ObjectType, OrderType, HarvesterStatus, LandType,
+    caption, markAction, frameCast, revealCast, selectUnits, spawnOnTile,
 } from '../lib/game.mjs';
-import { toMenu, toSkirmish, click } from '../lib/browser.mjs';
-import { OreSpread } from '../../src/game/map/OreSpread.ts';
-import { OverlayTibType } from '../../src/engine/type/OverlayTibType.ts';
+import {
+    ORE_DISTANCE, PATCH_REACH, FRAME_PADDINGS, ringDistance,
+    SCENE_MAP, toYuriSkirmish, stageYuriScene, plantOre, clearOre,
+    readMiner, readSlaves, orderAtTile, readGeneralKeys,
+} from '../lib/slaveMiner.mjs';
+import { SequenceType } from '../../src/game/art/SequenceType.ts';
 
 export const description =
-    'A Yuri base end to end: enslaved slaves take no orders, the miner relocates itself, '
+    'A Yuri base end to end: enslaved slaves take no orders, dig with Shovel and carry with Carry, '
+    + 'a killed one comes back on SlaveRegenRate, the miner relocates itself around a blocked cell, '
     + 'the workforce follows it, and the War Factory cameo never blinks out';
 
 // The scenario walks the lobby itself: the local player has to be Yuri, and
 // the country is a saved preference the lobby reads before it exists.
 export const boot = 'menu';
 
-/** Tiles from the base to each ore patch; the two patches are twice this apart. */
-const ORE_DISTANCE = 6;
-/** Every ore overlay this far from the start is removed, so only the plants count. */
-const CLEAR_RADIUS = 30;
-/** A patch is a square of this side; at least MIN_ORE_TILES of it must take. */
-const PATCH_SIDE = 3;
-const MIN_ORE_TILES = 5;
-/** Bails per planted cell (TiberiumTrait.maxBails - 1 is the ceiling). */
-const ORE_VALUE = 10;
+// The map and the start position are pinned (`SCENE_MAP`): the scene is
+// surveyed outward from the MCV, so a different spawn is a different scene.
+// `E2E_MAP` still wins, for trying the staging somewhere else.
+export const map = SCENE_MAP;
 
 const POLL_MS = 250;
 /** Deploy, drive and build-up budgets, in polls. */
@@ -57,370 +59,27 @@ const LOCKOUT_POLLS = 20;
 const SETTLE_POLLS = 24;
 /** ...and the ceiling on waiting for the carrier's delivery inside that. */
 const DELIVERY_POLLS = 120;
+/** The art section: how often and how long the workforce's sequences are read. */
+const ART_POLL_MS = 200;
+const ART_POLLS = 40;
+/** The respawn section: how long a killed slave is waited for, in ms of wall time. */
+const REGEN_WATCH_MS = 14000;
 /**
- * How far from a patch centre a miner may park and still count as "beside" it.
- * `findDeployableCell` searches rings from the targeted ore cell, and the patch
- * itself is unbuildable, so the answer sits just outside the patch square.
+ * Ticks of slack around `SlaveRegenRate` the verdict allows. The trait notices
+ * the loss on the first building tick AFTER the kill and counts from there, so
+ * the measured delta may miss the nominal rate by a tick or two in either
+ * direction; anything wider than this would be a different timer, not a
+ * sampling artefact.
  */
-const PATCH_REACH = 4;
+const REGEN_SLACK = 20;
 /** The states in which a slave is paying its load in at the refinery. */
 const UNLOADING = [HarvesterStatus.Docking, HarvesterStatus.PreparingToUnload,
     HarvesterStatus.Unloading];
+/** 1x1 buildings tried, in order, when a cell has to be made undeployable. */
+const BLOCKERS = ['YAWALL', 'GAWALL', 'NAWALL', 'GAPILL', 'CAFNCB'];
 
-/**
- * Zoom fractions `frameCast` is asked for, in order. The first one that gets
- * the whole cast on screen is kept -- see the framing section in run().
- */
-const FRAME_PADDINGS = [0.85, 0.7, 0.55, 0.45, 0.35];
-
-/**
- * Cells apart the way the engine counts them: `RadialTileFinder` walks rings,
- * so `SlaveMinerShortScan` 8 means a Chebyshev 8, not a Euclidean one. The
- * first run of this scenario parked a second miner at Euclidean 10 from a
- * patch, which is ring 7 -- inside the short scan -- so that miner deployed
- * itself mid-run and the workforce check counted ten slaves instead of five.
- */
-const ringDistance = (a, b) => Math.max(Math.abs(a.rx - b.rx), Math.abs(a.ry - b.ry));
-
-// --------------------------------------------------------------- lobby setup
-
-/**
- * Into a skirmish the local player plays as Yuri.
- *
- * The country is not a lobby api: `PregameController.initOptions` reads
- * `StorageKey.LastPlayerCountry` (`_r_lastCountry` in localStorage) when it
- * builds `gameOpts`, and the lobby is built the moment Skirmish is clicked. So
- * the list of countries is read out of the lobby once, the preference is
- * written, and the page is reloaded so the next lobby is built with it.
- */
-async function toYuriSkirmish(page, log) {
-    await click(page, 'Skirmish');
-    await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
-    await page.waitForTimeout(3000);
-    const countries = await page.evaluate(() =>
-        window.__ra2debug.skirmishLobby.formModel?.availablePlayerCountries ?? []);
-    // The form list prepends Random and Observer to the playable countries,
-    // and countryId indexes the playable ones.
-    const countryId = countries.findIndex((name) => /yuri/i.test(name)) - 2;
-    if (countryId < 0) {
-        throw new Error(`no Yuri country in the lobby list [${countries.join(', ')}]`);
-    }
-    log(`  lobby countries [${countries.join(', ')}] -> Yuri is countryId ${countryId}`);
-    await page.evaluate((id) => localStorage.setItem('_r_lastCountry', String(id)), countryId);
-    await toMenu(page);
-    const state = await toSkirmish(page);
-    const country = await page.evaluate(() => window.__ra2debug.localPlayer.country?.name ?? null);
-    if (!/yuri/i.test(country ?? '')) {
-        throw new Error(`the local player is ${country}, not Yuri -- the saved country did not take`);
-    }
-    log(`  local player plays ${country}`);
-    return state;
-}
-
-// ------------------------------------------------------------------- staging
-
-/**
- * Clear the map's own ore around the start and choose the axis the two patches
- * will sit on: the first of the four cardinal directions where both patch
- * squares hold enough plantable cells and the miner has somewhere to deploy.
- * Returns the cells to plant (with their `dx`/`dy`, which decide the overlay
- * id) so the caller can compute the ids with the engine's own `OreSpread`.
- */
-const surveyScene = (page, cfg) => page.evaluate((c) => {
-    const debug = window.__ra2debug;
-    const game = debug.game;
-    const me = debug.localPlayer;
-    const anchor = me.getOwnedObjects().find((o) => o.isUnit?.() && o.isSpawned && o.isVehicle?.());
-    if (!anchor) return { error: 'the local player owns no spawned vehicle to anchor the scene on' };
-    const home = { rx: anchor.tile.rx, ry: anchor.tile.ry };
-    const tileAt = (rx, ry) => game.map.tiles.getByMapCoords(rx, ry);
-
-    // The map's own ore would decide the relocation instead of the plants.
-    let cleared = 0;
-    const doomed = [];
-    for (let dx = -c.clearRadius; dx <= c.clearRadius; dx++) {
-        for (let dy = -c.clearRadius; dy <= c.clearRadius; dy++) {
-            const tile = tileAt(home.rx + dx, home.ry + dy);
-            if (!tile || tile.landType !== c.tiberium) continue;
-            for (const object of game.map.tileOccupation.getObjectsOnTile(tile)) {
-                if (object.isOverlay?.() && object.isTiberium?.()) doomed.push(object);
-            }
-        }
-    }
-    for (const overlay of doomed) {
-        game.unspawnObject(overlay);
-        cleared++;
-    }
-
-    const worker = game.getConstructionWorker(me);
-    const canPlace = (name, tile) => {
-        if (!tile) return false;
-        try {
-            return !!worker.canPlaceAt(name, tile, { ignoreAdjacent: true });
-        } catch (error) {
-            // canPlaceAt walks the foundation and throws at the map edge; that
-            // cell simply is not a candidate.
-            return false;
-        }
-    };
-    const plantable = (tile) => !!tile
-        && c.clearLand.includes(tile.landType)
-        && !game.map.tileOccupation.getGroundObjectsOnTile(tile)
-            .find((object) => !object.isSmudge() && !object.isUnit());
-    const patchCells = (centre) => {
-        const cells = [];
-        const half = (c.patchSide - 1) / 2;
-        for (let dx = -half; dx <= half; dx++) {
-            for (let dy = -half; dy <= half; dy++) {
-                const tile = tileAt(centre.rx + dx, centre.ry + dy);
-                if (plantable(tile)) cells.push({ rx: tile.rx, ry: tile.ry, dx: tile.dx, dy: tile.dy });
-            }
-        }
-        return cells;
-    };
-    /** The nearest cell to `from` (within `radius`) where `name` can be placed. */
-    const placementNear = (name, from, radius) => {
-        for (let ring = 0; ring <= radius; ring++) {
-            for (let dx = -ring; dx <= ring; dx++) {
-                for (let dy = -ring; dy <= ring; dy++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-                    const tile = tileAt(from.rx + dx, from.ry + dy);
-                    if (canPlace(name, tile)) return { rx: tile.rx, ry: tile.ry };
-                }
-            }
-        }
-        return null;
-    };
-
-    const minerRules = game.rules.getObject(c.minerName, c.vehicleType);
-    const deployedName = minerRules.deploysInto;
-    if (!deployedName) return { error: `${c.minerName} declares no DeploysInto` };
-
-    const tried = [];
-    for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const centreA = { rx: home.rx + ux * c.oreDistance, ry: home.ry + uy * c.oreDistance };
-        const centreB = { rx: home.rx - ux * c.oreDistance, ry: home.ry - uy * c.oreDistance };
-        const cellsA = patchCells(centreA);
-        const cellsB = patchCells(centreB);
-        const start = placementNear(deployedName, { rx: home.rx + ux * 2, ry: home.ry + uy * 2 }, 3);
-        tried.push({ axis: `${ux},${uy}`, a: cellsA.length, b: cellsB.length, start: !!start });
-        if (cellsA.length < c.minOre || cellsB.length < c.minOre || !start) continue;
-        return {
-            home,
-            axis: { x: ux, y: uy },
-            perp: { x: -uy, y: ux },
-            deployedName,
-            centreA, centreB, cellsA, cellsB,
-            minerCell: start,
-            cleared,
-            tried,
-        };
-    }
-    return { error: `no axis holds two plantable patches and a deploy cell: ${JSON.stringify(tried)}` };
-}, cfg);
-
-/**
- * Put the surveyed ore on the map with the engine's own overlay ids, and skip
- * any cell that still carries some -- so the same call plants a patch and,
- * later, restocks it. Five slaves strip a nine-cell patch of its eleven bails
- * apiece in well under a minute of wall time, and a patch that empties on its
- * own would set the miner relocating before the scenario asks it to.
- */
-const plantOre = (page, cells, overlayType) => page.evaluate(([wanted, overlayName]) => {
-    const game = window.__ra2debug.game;
-    let planted = 0;
-    let kept = 0;
-    for (const cell of wanted) {
-        const tile = game.map.tiles.getByMapCoords(cell.rx, cell.ry);
-        if (tile.landType === cell.tiberium) { kept++; continue; }
-        const name = game.rules.getOverlayName(cell.id);
-        const overlay = game.createObject(overlayName, name);
-        overlay.overlayId = cell.id;
-        overlay.value = cell.value;
-        try {
-            game.spawnObject(overlay, tile);
-        } catch (error) {
-            overlay.dispose?.();
-            continue;
-        }
-        if (tile.landType === cell.tiberium) planted++;
-    }
-    return { planted, kept, ore: planted + kept };
-}, [cells, overlayType]);
-
-/**
- * Raise the base and the cast: a construction yard, a power plant, a barracks
- * and the war factory whose cameo the sidebar checks watch, plus the working
- * miner itself, and a surveyor standing at each patch so `frameCast` frames
- * the whole corridor the miner will cross.
- */
-const spawnScene = (page, cfg) => page.evaluate((c) => {
-    const debug = window.__ra2debug;
-    const game = debug.game;
-    const me = debug.localPlayer;
-    const scene = c.scene;
-    const tileAt = (rx, ry) => game.map.tiles.getByMapCoords(rx, ry);
-    const at = (alongAxis, alongPerp) => ({
-        rx: scene.home.rx + scene.axis.x * alongAxis + scene.perp.x * alongPerp,
-        ry: scene.home.ry + scene.axis.y * alongAxis + scene.perp.y * alongPerp,
-    });
-    const worker = game.getConstructionWorker(me);
-    const canPlace = (name, tile) => {
-        if (!tile) return false;
-        try {
-            return !!worker.canPlaceAt(name, tile, { ignoreAdjacent: true });
-        } catch (error) {
-            return false;
-        }
-    };
-    const placeBuilding = (name, from) => {
-        for (let ring = 0; ring <= 8; ring++) {
-            for (let dx = -ring; dx <= ring; dx++) {
-                for (let dy = -ring; dy <= ring; dy++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-                    const tile = tileAt(from.rx + dx, from.ry + dy);
-                    if (!canPlace(name, tile)) continue;
-                    // Buildings do not go through createUnitForPlayer (it takes
-                    // units only); createObject + changeObjectOwner is the path
-                    // the map loader itself uses.
-                    const building = game.createObject(c.buildingType, name);
-                    game.changeObjectOwner(building, me);
-                    try {
-                        game.spawnObject(building, tile);
-                    } catch (error) {
-                        building.dispose?.();
-                        continue;
-                    }
-                    return building;
-                }
-            }
-        }
-        return null;
-    };
-    const placeUnit = (name, type, from) => {
-        for (let ring = 0; ring <= 5; ring++) {
-            for (let dx = -ring; dx <= ring; dx++) {
-                for (let dy = -ring; dy <= ring; dy++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-                    const tile = tileAt(from.rx + dx, from.ry + dy);
-                    if (!tile) continue;
-                    const unit = game.createUnitForPlayer(game.rules.getObject(name, type), me);
-                    try {
-                        game.spawnObject(unit, tile);
-                        return unit;
-                    } catch (error) {
-                        unit.dispose?.();
-                    }
-                }
-            }
-        }
-        return null;
-    };
-
-    const members = { game };
-    const report = {};
-    const fail = [];
-    for (const [key, name, along, across] of c.buildings) {
-        const building = placeBuilding(name, at(along, across));
-        if (!building) { fail.push(name); continue; }
-        members[key] = building;
-        report[key] = [building.id, building.name, building.tile.rx, building.tile.ry];
-    }
-    if (fail.length) return { error: `could not place ${fail.join(', ')}` };
-
-    // The miner starts packed, in the middle of its own base. It is given its
-    // harvest order before the framing, because its own kick (SPEC-SLAV-32)
-    // fires SlaveMinerKickFrameDelay = 150 ticks after the spawn and would
-    // otherwise choose the destination itself.
-    const miner = placeUnit(c.minerName, c.vehicleType, at(0, 2));
-    if (!miner) return { error: `could not spawn the ${c.minerName}` };
-    members.miner = miner;
-    report.miner = [miner.id, miner.name, miner.tile.rx, miner.tile.ry];
-
-    const surveyors = [];
-    for (const along of [c.oreDistance, -c.oreDistance]) {
-        const surveyor = placeUnit(c.surveyorName, c.infantryType, at(along, 1));
-        if (!surveyor) return { error: `could not spawn a ${c.surveyorName} surveyor` };
-        surveyors.push(surveyor);
-    }
-    members.surveyors = surveyors;
-    report.surveyors = surveyors.map((unit) => [unit.id, unit.name, unit.tile.rx, unit.tile.ry]);
-
-    window.__e2eCast = members;
-    window.__e2eScene = {
-        ...scene,
-        minerName: c.minerName,
-        tiberium: c.tiberium,
-        // Away from the ore in both axes, so a slave working a patch cannot
-        // drift toward it by chance and read as obedience.
-        orderTile: at(-(c.oreDistance), -4),
-    };
-    return { report };
-}, cfg);
-
-// -------------------------------------------------------------------- probes
-
-/** The one Slave Miner on the field, mobile or deployed, and the sidebar. */
-const minerProbe = () => {
-    const debug = window.__ra2debug;
-    const game = debug.game;
-    const me = debug.localPlayer;
-    const scene = window.__e2eScene;
-    const miner = me.getOwnedObjects(true).find((object) => object.isSpawned
-        && !object.isDestroyed
-        && (object.name === scene.minerName || object.name === scene.deployedName));
-    const miners = me.getOwnedObjects(true).filter((object) => object.isSpawned
-        && !object.isDestroyed
-        && (object.name === scene.minerName || object.name === scene.deployedName));
-    const sidebar = debug.gameScreen?.playerUi?.sidebarModel;
-    const cameos = sidebar
-        ? sidebar.tabs.flatMap((tab) => tab.items.map((item) => item.target?.rules?.name))
-        : [];
-    return {
-        tick: game.currentTick,
-        miner: miner ? miner.name : '-',
-        id: miner ? miner.id : null,
-        rx: miner ? miner.tile.rx : null,
-        ry: miner ? miner.tile.ry : null,
-        deployed: !!miner && !miner.isVehicle?.(),
-        miners: miners.length,
-        tasks: miner ? miner.unitOrderTrait.getTasks().length : 0,
-        onOre: !!miner && miner.tile.landType === scene.tiberium,
-        warFactory: cameos.includes('YAWEAP'),
-        cameos: cameos.length,
-        credits: me.credits,
-    };
-};
-
-/** Every slave the local player owns, and what it is doing. */
-const slaveProbe = () => {
-    const debug = window.__ra2debug;
-    const me = debug.localPlayer;
-    return me.getOwnedObjects(true)
-        .filter((object) => object.isSpawned && !object.isDestroyed
-            && object.isInfantry?.() && object.rules.slaved)
-        .map((slave) => ({
-            id: slave.id,
-            rx: slave.tile.rx,
-            ry: slave.tile.ry,
-            enslaved: !!slave.slaveOwnerMiner
-                && slave.slaveOwnerMiner.isSpawned && !slave.slaveOwnerMiner.isDestroyed,
-            status: slave.harvesterTrait?.status ?? null,
-            empty: slave.harvesterTrait ? slave.harvesterTrait.isEmpty() : null,
-            site: slave.harvesterTrait?.lastOreSite
-                ? { rx: slave.harvesterTrait.lastOreSite.rx, ry: slave.harvesterTrait.lastOreSite.ry }
-                : null,
-        }));
-};
-
-const readMiner = (page) => page.evaluate(minerProbe);
-const readSlaves = (page) => page.evaluate(slaveProbe);
-
-/** Order through the same api the UI uses, at a map cell rather than an object. */
-const orderAtTile = (page, ids, orderType, tile) =>
-    page.evaluate(([unitIds, order, rx, ry]) =>
-        window.__ra2debug.actionsApi.orderUnits(unitIds, order, rx, ry),
-    [ids, orderType, tile.rx, tile.ry]);
+/** The house's purse, read on its own: the delivery check waits on it. */
+const readCredits = (page) => page.evaluate(() => window.__ra2debug.localPlayer.credits);
 
 /** Take the ore off `cells` -- the patch the miner is standing on runs out. */
 const mineOut = (page, cells) => page.evaluate((wanted) => {
@@ -437,13 +96,98 @@ const mineOut = (page, cells) => page.evaluate((wanted) => {
     return { removed: doomed.length };
 }, cells);
 
-const despawn = (page, id) => page.evaluate((unitId) => {
-    const game = window.__ra2debug.game;
-    const object = game.getObjectById(unitId);
-    game.unspawnObject(object);
-    object.dispose?.();
-    return true;
-}, id);
+/**
+ * The cell the miner is currently driving to: the `targetTile` of the first
+ * `MoveTask` anywhere in its task tree. That is the deploy cell
+ * `findDeployableCell` picked when the order was given, and SPEC-SLAV-20 is
+ * about what happens when it is taken before the miner gets there.
+ */
+const readMinerMoveTarget = (page) => page.evaluate(() => {
+    const debug = window.__ra2debug;
+    const scene = window.__e2eScene;
+    const miner = debug.localPlayer.getOwnedObjects(true).find((object) => object.isSpawned
+        && !object.isDestroyed && object.name === scene.minerName);
+    if (!miner) return null;
+    const walk = (tasks) => {
+        for (const task of tasks ?? []) {
+            if (task.targetTile) {
+                return {
+                    rx: task.targetTile.rx, ry: task.targetTile.ry,
+                    task: task.constructor?.name ?? '?',
+                };
+            }
+            const found = walk(task.children);
+            if (found) return found;
+        }
+        return null;
+    };
+    return walk(miner.unitOrderTrait.getTasks());
+});
+
+/**
+ * Put a 1x1 building on `tile` so `ConstructionWorker.isTileBuildable` refuses
+ * it (any ground object that is not a smudge does). A building rather than a
+ * unit on purpose: a unit is pushed aside by the arriving miner, and the cell
+ * would be free again by the time the deploy re-checks it.
+ */
+const blockCell = async (page, tile) => {
+    const candidates = await page.evaluate(([names, type]) => {
+        const game = window.__ra2debug.game;
+        return names.filter((name) => {
+            // `Art.getObject` REGISTERS defaulted art for a name the rules do
+            // not have, so it answers for anything; the rules are the ones that
+            // know whether the building exists at all.
+            if (!game.rules.hasObject(name, type) || !game.art.hasObject(name, type)) return false;
+            const art = game.art.getObject(name, type);
+            return art.foundation.width === 1 && art.foundation.height === 1;
+        });
+    }, [BLOCKERS, ObjectType.Building]);
+    for (const name of candidates) {
+        const placed = await spawnOnTile(page, name, ObjectType.Building, tile);
+        if (!placed.error) return { ...placed, candidates };
+    }
+    return { error: `none of [${candidates.join(', ')}] could be placed`, candidates };
+};
+
+/**
+ * Kill a slave and watch the roster from INSIDE the page, once per tick: the
+ * verdict is a tick count, and a poll over the bridge every 250 ms cannot see
+ * one. `game.currentTick` only advances on a tick, so a 4 ms interval samples
+ * every distinct tick without assuming how many of them a frame runs.
+ */
+const killSlaveAndWatch = (page, victimId) => page.evaluate((id) => {
+    const debug = window.__ra2debug;
+    const game = debug.game;
+    const me = debug.localPlayer;
+    const count = () => me.getOwnedObjects(true).filter((object) => object.isSpawned
+        && !object.isDestroyed && object.isInfantry?.() && object.rules.slaved).length;
+    const before = count();
+    game.destroyObject(game.getObjectById(id), undefined);
+    const killTick = game.currentTick;
+    const rows = [];
+    let lastTick = -1;
+    const timer = setInterval(() => {
+        const tick = game.currentTick;
+        if (tick === lastTick) return;
+        lastTick = tick;
+        rows.push({ tick, slaves: count() });
+    }, 4);
+    window.__e2eRegen = { rows, killTick, before, after: count(), timer };
+    return { killTick, before, after: window.__e2eRegen.after };
+}, victimId);
+
+const readRegenWatch = (page) => page.evaluate(() => {
+    const watch = window.__e2eRegen;
+    clearInterval(watch.timer);
+    const first = watch.rows.find((row) => row.slaves >= watch.before);
+    return {
+        killTick: watch.killTick, before: watch.before, after: watch.after,
+        samples: watch.rows.length,
+        last: watch.rows[watch.rows.length - 1] ?? null,
+        firstFull: first ?? null,
+        rows: watch.rows,
+    };
+});
 
 /**
  * Poll the miner (and the sidebar with it) until `done(row)` or the budget
@@ -470,63 +214,16 @@ async function watchMiner(page, { polls, done, each = null }) {
 
 // ---------------------------------------------------------------------- run
 
-export async function run({ page, expect, table, section, log }) {
-    await toYuriSkirmish(page, log);
+export async function run({ page, config, expect, table, section, log }) {
+    await toYuriSkirmish(page, log, { map: config.map ?? map });
 
     section('staging a Yuri base');
-    const scene = orFail(await surveyScene(page, {
-        clearRadius: CLEAR_RADIUS,
-        oreDistance: ORE_DISTANCE,
-        patchSide: PATCH_SIDE,
-        minOre: MIN_ORE_TILES,
-        minerName: 'SMIN',
-        vehicleType: ObjectType.Vehicle,
-        tiberium: LandType.Tiberium,
-        clearLand: [LandType.Clear, LandType.Road, LandType.Rough],
-    }), 'survey the scene');
-    log(`  home ${scene.home.rx},${scene.home.ry}; axis ${scene.axis.x},${scene.axis.y};`
-        + ` ${scene.cleared} map ore overlays cleared within ${CLEAR_RADIUS} tiles`);
-    log(`  patch A ${scene.centreA.rx},${scene.centreA.ry} (${scene.cellsA.length} cells),`
-        + ` patch B ${scene.centreB.rx},${scene.centreB.ry} (${scene.cellsB.length} cells);`
-        + ` ${scene.minerName ?? 'SMIN'} deploys into ${scene.deployedName}`);
-
-    const withIds = (cells) => cells.map((cell) => ({
-        rx: cell.rx, ry: cell.ry, value: ORE_VALUE, tiberium: LandType.Tiberium,
-        id: OreSpread.calculateOverlayId(OverlayTibType.Ore, cell),
-    }));
-    const oreA = withIds(scene.cellsA);
-    const oreB = withIds(scene.cellsB);
-    // Both patches are kept stocked for as long as the scenario needs them:
-    // five slaves strip a patch faster than the run takes, and a patch that
-    // empties on its own sets the miner relocating before it is asked to.
-    const restock = () => Promise.all([
-        plantOre(page, oreA, ObjectType.Overlay),
-        plantOre(page, oreB, ObjectType.Overlay),
-    ]);
-    const plantedA = await plantOre(page, oreA, ObjectType.Overlay);
-    const plantedB = await plantOre(page, oreB, ObjectType.Overlay);
-    log(`  planted ${plantedA.planted} ore cells at patch A and ${plantedB.planted} at patch B`);
-    expect(plantedA.ore >= MIN_ORE_TILES && plantedB.ore >= MIN_ORE_TILES,
-        'both patches took the ore they were planted with',
-        { a: plantedA.ore, b: plantedB.ore, wanted: MIN_ORE_TILES });
-
-    const staged = orFail(await spawnScene(page, {
-        scene,
-        buildings: [
-            ['conyard', 'YACNST', -2, -4],
-            ['power', 'YAPOWR', 2, -4],
-            ['barracks', 'YABRCK', -2, 4],
-            ['warFactory', 'YAWEAP', 2, 4],
-        ],
-        minerName: 'SMIN',
-        surveyorName: 'INIT',
-        vehicleType: ObjectType.Vehicle,
-        buildingType: ObjectType.Building,
-        infantryType: ObjectType.Infantry,
-        oreDistance: ORE_DISTANCE,
-        tiberium: LandType.Tiberium,
-    }), 'raise the base');
-    log(`  cast ${JSON.stringify(staged.report)}`);
+    const general = await readGeneralKeys(page);
+    log(`  [General] SlaveMinerShortScan=${general.shortScan}`
+        + ` SlaveMinerLongScan=${general.longScan}`
+        + ` SlaveMinerScanCorrection=${general.scanCorrection}`
+        + ` SlaveMinerKickFrameDelay=${general.kickFrameDelay}`);
+    const { scene, staged, oreA, oreB, restock } = await stageYuriScene(page, { expect, log });
 
     // Read the sidebar and commit the order before anything slow: the miner
     // is the only PROC source on the field and it is still a vehicle, which is
@@ -535,12 +232,19 @@ export async function run({ page, expect, table, section, log }) {
     const packed = await readMiner(page);
     await selectUnits(page, [staged.report.miner[0]]);
     await orderAtTile(page, [staged.report.miner[0]], OrderType.Gather, scene.cellsA[0]);
+    // One read of the sidebar with the miner on its way, taken here rather than
+    // fished out of the poll loop below: the drive to the near patch is three
+    // tiles and can be over before the framing and the 1.5 s of `markAction`
+    // are, which left the drive with zero samples on the run of 2026-09-07.
+    const driving = await readMiner(page);
 
     // The start location is wherever the map put it, and near an edge the pan
     // clamps: the camera cannot centre on the scene and part of the cast falls
     // off screen at the zoom that would otherwise fit. Backing the zoom off
     // widens the slack faster than the clamp grows, so the first padding that
     // gets everyone on screen is the one the run is watched at.
+    const revealed = await revealCast(page);
+    log(`  revealed ${revealed.members.length} actors, shrouded [${revealed.shrouded.join(', ')}]`);
     let framed = null;
     for (const padding of FRAME_PADDINGS) {
         framed = await frameCast(page, null, { padding });
@@ -549,6 +253,7 @@ export async function run({ page, expect, table, section, log }) {
         if (framed.visible) break;
     }
     section('framing');
+    expect(revealed.clear, 'every actor is out of the shroud before the run starts', revealed);
     expect(framed.fits, 'the whole scene fits in the viewport at the zoom that took', framed);
     expect(framed.visible, 'every actor is on screen (any map-edge clamp stayed inside the slack)', framed);
 
@@ -587,11 +292,12 @@ export async function run({ page, expect, table, section, log }) {
         });
     expect(!deployed.onOre, 'and beside it, never on an ore cell (SPEC-SLAV-15/19)',
         { onOre: deployed.onOre });
-    const whilePacked = deployRows.filter((row) => !row.deployed);
-    expect(whilePacked.length > 0 && whilePacked.every((row) => row.warFactory),
-        'and the cameo stood on the packed miner for the whole drive',
+    const whilePacked = [driving, ...deployRows.filter((row) => !row.deployed)];
+    expect(!driving.deployed && whilePacked.every((row) => row.warFactory),
+        'and the cameo stood on the packed miner while it drove',
         { samples: whilePacked.length,
-          without: whilePacked.filter((row) => !row.warFactory).length });
+          without: whilePacked.filter((row) => !row.warFactory).length,
+          driving });
 
     // The slaves arrive on the build-up, a few ticks after the morph.
     await page.waitForTimeout(4000);
@@ -607,12 +313,94 @@ export async function run({ page, expect, table, section, log }) {
     expect(workforce.every((slave) => slave.enslaved), 'every one of them is enslaved to it',
         workforce.map((slave) => slave.enslaved));
 
+    // ------------------------------------------------ the art a slave works in
+    await caption(page, 'AC-4: the workforce at the near patch\nShovel while it digs, Carry while it walks its load');
+    const artRows = [];
+    const lastSeen = new Map();
+    for (let poll = 0; poll < ART_POLLS; poll++) {
+        await page.waitForTimeout(ART_POLL_MS);
+        await restock();
+        for (const slave of await readSlaves(page)) {
+            const was = lastSeen.get(slave.id);
+            const settled = !!was && was.status === slave.status
+                && was.moving === slave.moving && was.empty === slave.empty;
+            lastSeen.set(slave.id, slave);
+            artRows.push({
+                poll, id: slave.id, status: slave.status, empty: slave.empty,
+                moving: slave.moving, seq: slave.seq, settled,
+            });
+        }
+    }
+    // A renderable follows the sim by up to a frame, so only a state that has
+    // held for a whole poll is asked what art it is playing: a sample taken
+    // inside the transition would be measuring the lag, not the choice.
+    const settledArt = artRows.filter((row) => row.settled);
+    const digging = settledArt.filter((row) => row.status === HarvesterStatus.Harvesting);
+    const carrying = settledArt.filter((row) => row.moving && row.empty === false);
+    table('  what the workforce renderables are playing', everyNth(artRows, 9),
+        ['poll', 'id', 'status', 'empty', 'moving', 'seq', 'settled']);
+    section('a slave digs with Shovel and walks its load with Carry (AC-4)');
+    log(`  SequenceType Shovel=${SequenceType.Shovel} Carry=${SequenceType.Carry}`
+        + ` Walk=${SequenceType.Walk} Ready=${SequenceType.Ready};`
+        + ` ${settledArt.length} settled samples of ${artRows.length},`
+        + ` ${digging.length} harvesting, ${carrying.length} moving loaded`);
+    expect(digging.length > 0 && digging.every((row) => row.seq === SequenceType.Shovel),
+        'every settled sample of a slave in HarvesterStatus.Harvesting was playing Shovel',
+        { samples: digging.length, wanted: SequenceType.Shovel,
+          sequences: [...new Set(digging.map((row) => row.seq))] });
+    expect(carrying.length > 0 && carrying.every((row) => row.seq === SequenceType.Carry),
+        'and every settled sample of a loaded slave on the move was playing Carry',
+        { samples: carrying.length, wanted: SequenceType.Carry,
+          sequences: [...new Set(carrying.map((row) => row.seq))] });
+
+    // ---------------------------------- a killed slave comes back by itself
+    await caption(page, 'SPEC-SLAV-22: one slave is killed\nthe miner rebuilds it on SlaveRegenRate, and not before');
+    const regenRate = await page.evaluate(([name, type]) =>
+        window.__ra2debug.game.rules.getObject(name, type).slaveRegenRate,
+    [scene.deployedName, ObjectType.Building]);
+    const roster = await readSlaves(page);
+    // Never the slave the lockout section is about to hijack (workforce[0]).
+    const victim = roster[roster.length - 1];
+    const killed = await killSlaveAndWatch(page, victim.id);
+    log(`  [${scene.deployedName}] SlaveRegenRate=${regenRate} ticks`
+        + ` (${(regenRate / 60).toFixed(2)} s at 60 ticks/s);`
+        + ` killed slave ${victim.id} at tick ${killed.killTick}:`
+        + ` ${killed.before} -> ${killed.after} slaves`);
+    const regenUntil = Date.now() + REGEN_WATCH_MS;
+    while (Date.now() < regenUntil) {
+        await page.waitForTimeout(POLL_MS);
+        await restock();
+    }
+    const regen = await readRegenWatch(page);
+    const early = regen.rows.filter((row) => row.tick < killed.killTick + regenRate - REGEN_SLACK);
+    table('  the roster after the kill, every 40th tick',
+        regen.rows.filter((row, index) => index % 40 === 0), ['tick', 'slaves']);
+    section('a killed slave comes back SlaveRegenRate ticks later (SPEC-SLAV-22)');
+    expect(killed.after === killed.before - 1, 'the kill took the roster down by one',
+        { before: killed.before, after: killed.after });
+    expect(early.length > 0 && early.every((row) => row.slaves === killed.before - 1),
+        `the roster stayed at ${killed.before - 1} for the whole timer`,
+        { samples: early.length, counts: [...new Set(early.map((row) => row.slaves))],
+          upTo: killed.killTick + regenRate - REGEN_SLACK });
+    expect(regen.firstFull !== null,
+        'and the workforce was full again before the watch ran out',
+        { samples: regen.samples, last: regen.last, wanted: killed.before });
+    const regenDelta = regen.firstFull.tick - killed.killTick;
+    log(`  the roster was ${killed.before} again at tick ${regen.firstFull.tick}:`
+        + ` ${regenDelta} ticks (${(regenDelta / 60).toFixed(2)} s) after the kill,`
+        + ` SlaveRegenRate is ${regenRate} (${(regenRate / 60).toFixed(2)} s)`);
+    expect(Math.abs(regenDelta - regenRate) <= REGEN_SLACK,
+        'the gap is SlaveRegenRate, not some other timer',
+        { measured: regenDelta, slaveRegenRate: regenRate, slack: REGEN_SLACK,
+          killTick: killed.killTick, fullAt: regen.firstFull.tick });
+
     // ------------------------------------------- an enslaved slave takes none
     await caption(page, 'An enslaved slave is ordered to march off\nit may be selected, but it takes no order');
     const subject = workforce[0];
     const orderTile = await page.evaluate(() => window.__e2eScene.orderTile);
     const selection = await selectUnits(page, [subject.id]);
     const startDistance = ringDistance(subject, orderTile);
+    const master = await readMiner(page);
     await orderAtTile(page, [subject.id], OrderType.Move, orderTile);
     const lockout = [];
     for (let poll = 0; poll < LOCKOUT_POLLS; poll++) {
@@ -621,17 +409,37 @@ export async function run({ page, expect, table, section, log }) {
         const slaves = await readSlaves(page);
         const now = slaves.find((slave) => slave.id === subject.id);
         if (!now) break;
-        lockout.push({ ...now, toTarget: ringDistance(now, orderTile) });
+        lockout.push({
+            ...now,
+            toTarget: ringDistance(now, orderTile),
+            toMaster: ringDistance(now, master),
+        });
     }
     table('  the enslaved slave under a move order', lockout,
-        ['id', 'rx', 'ry', 'enslaved', 'status', 'toTarget']);
+        ['id', 'rx', 'ry', 'enslaved', 'status', 'toTarget', 'toMaster']);
     section('an enslaved slave is selectable but takes no orders (SPEC-SLAV-4/5)');
     expect(selection.includes(subject.id), 'it is in the selection the click would make',
         { selected: selection, subject: subject.id });
+    // Not "it never gets closer to the target": a slave's own cycle -- ore
+    // cell, refinery, ore cell -- moves it a couple of cells in every
+    // direction, and on the first run of this scenario that drift alone took
+    // 2 rings off a Chebyshev distance of 11 and read as obedience. What
+    // obedience would look like is LEAVING the master: the whole harvest
+    // cycle happens inside SlaveMinerShortScan of it, and the ordered cell is
+    // further away than that. The positive control is the freed slave below,
+    // which does walk there.
     const closest = Math.min(...lockout.map((row) => row.toTarget));
-    expect(closest >= startDistance - 1,
-        'it never walks toward the cell it was ordered to',
-        { start: startDistance, closest, target: orderTile });
+    const furthestFromMaster = Math.max(...lockout.map((row) => row.toMaster));
+    log(`  it started ${startDistance} rings from the ordered cell and got no closer`
+        + ` than ${closest}; it never left ring ${furthestFromMaster} around its master`
+        + ` at ${master.rx},${master.ry} (SlaveMinerShortScan ${general.shortScan})`);
+    expect(furthestFromMaster <= general.shortScan,
+        'it never left its master\'s short scan -- it worked the patch instead of marching off',
+        { furthest: furthestFromMaster, shortScan: general.shortScan,
+          master: { rx: master.rx, ry: master.ry } });
+    expect(closest > general.shortScan,
+        'and it never came anywhere near the cell it was ordered to',
+        { start: startDistance, closest, shortScan: general.shortScan, target: orderTile });
     expect(lockout.every((row) => row.enslaved),
         'and it is still enslaved throughout', lockout.map((row) => row.enslaved));
 
@@ -661,12 +469,23 @@ export async function run({ page, expect, table, section, log }) {
     let wentMobile = false;
     let freedOrdered = false;
     let carried = false;
+    let blockTarget = null;
+    let blocked = null;
     const freed = [];
     const orderRows = await watchMiner(page, {
         polls: RELOCATE_POLLS,
         each: async (row) => {
             await restock();
             if (!row.deployed) wentMobile = true;
+            // SPEC-SLAV-20: take the cell it chose to deploy on away from it
+            // while it is still driving there.
+            if (!row.deployed && !blockTarget) {
+                const target = await readMinerMoveTarget(page);
+                if (target && ringDistance(target, scene.centreB) <= PATCH_REACH) {
+                    blockTarget = target;
+                    blocked = await blockCell(page, target);
+                }
+            }
             const slaves = await readSlaves(page);
             const carrier = slaves.find((slave) => slave.id === loadedId);
             if (carrier && carrier.empty === false) carried = true;
@@ -697,6 +516,23 @@ export async function run({ page, expect, table, section, log }) {
         });
     expect(!afterOrder.onOre, 'and beside it, never on an ore cell (SPEC-SLAV-15/19)',
         { onOre: afterOrder.onOre });
+
+    section('the cell it aimed at, taken mid-drive, does not stop it (SPEC-SLAV-20)');
+    log(`  it was driving to ${JSON.stringify(blockTarget)};`
+        + ` the blocker put there: ${JSON.stringify(blocked)}`);
+    expect(blockTarget !== null,
+        'the drive was caught with a move target to take away from it', { blockTarget });
+    expect(!!blocked && !blocked.error,
+        'a 1x1 building took that cell while the miner was still on its way', blocked);
+    expect(!(afterOrder.rx === blockTarget.rx && afterOrder.ry === blockTarget.ry),
+        'and it deployed on another cell, not the one that was taken',
+        { deployedAt: { rx: afterOrder.rx, ry: afterOrder.ry }, blocked: blockTarget });
+    expect(ringDistance(afterOrder, scene.centreB) <= PATCH_REACH && !afterOrder.onOre,
+        'still beside the far patch and still off the ore',
+        { at: { rx: afterOrder.rx, ry: afterOrder.ry }, patchB: scene.centreB,
+          rings: ringDistance(afterOrder, scene.centreB), onOre: afterOrder.onOre });
+
+    section('it really crossed the base');
     expect(ringDistance(afterOrder, oldSite) >= ORE_DISTANCE,
         'it really crossed the base rather than shuffling in place',
         {
@@ -729,6 +565,7 @@ export async function run({ page, expect, table, section, log }) {
     const carrierTrail = [];
     let delivered = false;
     let migrated = false;
+    let paid = false;
     let afterMove = [];
     for (let poll = 0; poll < DELIVERY_POLLS; poll++) {
         await page.waitForTimeout(POLL_MS);
@@ -745,7 +582,11 @@ export async function run({ page, expect, table, section, log }) {
         // move order, not by the relocation.
         migrated = afterMove.filter((slave) => slave.id !== subject.id)
             .every((slave) => slave.site && ringDistance(slave.site, scene.centreB) <= PATCH_REACH);
-        if (delivered && migrated && poll >= SETTLE_POLLS) break;
+        // `Unloading` is not `paid`: the bails are credited as they drain, and
+        // breaking out the moment the status appears reads the purse a second
+        // before it moves (measured 2026-09-07: 11400 -> 11400).
+        paid = (await readCredits(page)) > afterOrder.credits;
+        if (delivered && migrated && paid && poll >= SETTLE_POLLS) break;
     }
     const afterCredits = (await readMiner(page)).credits;
     table('  the workforce after the redeploy', afterMove,
@@ -778,9 +619,21 @@ export async function run({ page, expect, table, section, log }) {
     await caption(page, 'The far patch runs out\nnobody orders the miner: it must pack up by itself');
     const restockedA = await plantOre(page, oreA, ObjectType.Overlay);
     const removed = await mineOut(page, scene.cellsB);
-    log(`  patch B: ${removed.removed} ore overlays removed;`
-        + ` patch A restocked to ${restockedA.ore} cells`);
     const beforeAuto = await readMiner(page);
+    // Ore grows and spreads while the run is under way, and the long scan
+    // reaches 48 cells: without a fresh sweep the miner can find a patch the
+    // scene never planted, and did (2026-09-07, deployed nine rings from
+    // patch A). Everything but patch A goes, so the long scan has one answer.
+    const swept = await clearOre(page, {
+        centre: { rx: beforeAuto.rx, ry: beforeAuto.ry },
+        radius: general.longScan,
+        keep: oreA,
+        tiberium: LandType.Tiberium,
+    });
+    log(`  patch B: ${removed.removed} ore overlays removed;`
+        + ` patch A restocked to ${restockedA.ore} cells;`
+        + ` ${swept.removed} other ore overlays swept within the long scan`
+        + ` (${general.longScan}) of the miner`);
 
     let autoMobile = false;
     const autoRows = await watchMiner(page, {

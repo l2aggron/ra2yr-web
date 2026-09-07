@@ -88,6 +88,7 @@ import {
     AnimationType, EventType, ObjectType,
     spawnOnTile, revealCast, frameCast, markAction, caption, sample,
 } from '../lib/game.mjs';
+import { hoverOnTile } from '../lib/cursor.mjs';
 import { Coords } from '../../src/game/Coords.ts';
 import { SuperWeaponType } from '../../src/game/type/SuperWeaponType.ts';
 import { SuperWeaponStatus } from '../../src/game/SuperWeapon.ts';
@@ -1032,77 +1033,6 @@ const centreDelta = (position, tile) => {
     const want = Coords.tile3dToWorld(tile.rx + 0.5, tile.ry + 0.5, tile.z ?? 0);
     return Math.hypot(position[0] - want.x, position[1] - want.y, position[2] - want.z);
 };
-
-/** The canvas point at a fraction of its box, for a real mouse move or click. */
-const canvasPoint = (page, fx, fy) => page.evaluate(([x, y]) => {
-    const rect = document.querySelector('#ra2web-root canvas').getBoundingClientRect();
-    return { x: rect.left + rect.width * x, y: rect.top + rect.height * y };
-}, [fx, fy]);
-
-const readHover = () => {
-    const tile = window.__ra2debug.worldInteraction?.getCurrentHover?.()?.tile;
-    return tile ? { rx: tile.rx, ry: tile.ry, z: tile.z } : null;
-};
-
-/** Move the real mouse to an absolute page point and read the tile it hovers. */
-async function hoverPoint(page, point) {
-    await page.mouse.move(point.x, point.y, { steps: 3 });
-    await page.waitForTimeout(150);
-    const tile = await page.evaluate(readHover);
-    if (!tile) throw new Error(`the cursor at ${JSON.stringify(point)} is over no tile`);
-    return tile;
-}
-
-/**
- * Aim the real cursor at a NAMED tile, and report the point and the cell it
- * actually landed on.
- *
- * Not the canvas centre: which cell that is depends on where `frameCast` left
- * the camera, and a map-edge clamp moves it several tiles off the cast -- the
- * first run of phase 2 hovered 67,25 with the cast at 71..75,17..20.
- * Screen-to-tile is affine (an iso projection plus a pan), so probe moves of a
- * known pixel step give the 2x2 that maps pixels to cells, and inverting it
- * turns the wanted cell into a cursor offset. It is calibrated live rather than
- * computed from `IsoCoords` because the page's CSS pixels and the engine's
- * device pixels differ by the device scale factor.
- *
- * The 2x2 is estimated from INTEGER cell readings, so it carries a rounding
- * error; the probes straddle the centre to double the baseline and the
- * correction is applied repeatedly. A cursor that still has not landed exactly
- * is not an error -- `onTarget` says so and the caller fires at the cell the
- * cursor really holds, which is on screen by construction. Asserting the exact
- * cell instead would make the scenario fail over a pixel, not over the game.
- */
-async function hoverOnTile(page, target) {
-    const base = await canvasPoint(page, 0.5, 0.5);
-    const STEP = 160;
-    const atBase = await hoverPoint(page, base);
-    const right = await hoverPoint(page, { x: base.x + STEP, y: base.y });
-    const left = await hoverPoint(page, { x: base.x - STEP, y: base.y });
-    const down = await hoverPoint(page, { x: base.x, y: base.y + STEP });
-    const up = await hoverPoint(page, { x: base.x, y: base.y - STEP });
-    const span = 2 * STEP;
-    const m = [
-        [(right.rx - left.rx) / span, (down.rx - up.rx) / span],
-        [(right.ry - left.ry) / span, (down.ry - up.ry) / span],
-    ];
-    const det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
-    if (!det) {
-        throw new Error(`the cursor-to-tile map is degenerate: ${JSON.stringify({ atBase, right, left, down, up })}`);
-    }
-    let point = { ...base };
-    let tile = atBase;
-    for (let attempt = 0; attempt < 6 && (tile.rx !== target.rx || tile.ry !== target.ry); attempt++) {
-        const wantRx = target.rx - tile.rx;
-        const wantRy = target.ry - tile.ry;
-        point = {
-            x: point.x + (m[1][1] * wantRx - m[0][1] * wantRy) / det,
-            y: point.y + (-m[1][0] * wantRx + m[0][0] * wantRy) / det,
-        };
-        tile = await hoverPoint(page, point);
-    }
-    return { point, tile, onTarget: tile.rx === target.rx && tile.ry === target.ry };
-}
 
 /** Reveal a bare tile (no cast member sits on it) and report whether it took. */
 const revealTile = (page, tile) => revealCast(page, [], { extraTiles: [{ rx: tile.rx, ry: tile.ry }] });
