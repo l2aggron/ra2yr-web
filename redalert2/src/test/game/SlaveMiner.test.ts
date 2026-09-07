@@ -18,6 +18,7 @@ import { PointerType } from '@/engine/type/PointerType';
 import { SlaveMinerTrait } from '@/game/gameobject/trait/SlaveMinerTrait';
 import { UndeployIntoTask } from '@/game/gameobject/task/morph/UndeployIntoTask';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
+import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { NotifyBuildStatus } from '@/game/gameobject/trait/interface/NotifyBuildStatus';
 import { BuildStatus } from '@/game/gameobject/Building';
 import { LandType } from '@/game/type/LandType';
@@ -26,6 +27,9 @@ import { canTakeOrders } from '@/game/gameobject/unit/isEnslaved';
 import { DefaultActionHandler, ActionFilter } from '@/gui/screen/game/worldInteraction/DefaultActionHandler';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 import { ObjectType } from '@/engine/type/ObjectType';
+import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
+import { Task } from '@/game/gameobject/task/system/Task';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 
 // Task yr-slave-miner-retail: the Slave Miner economy as retail plays it.
 
@@ -913,5 +917,269 @@ describe('AC-8 a mobile Slave Miner puts itself back to work', () => {
         const { queued, tick } = mobile([5], { owner: { isCombatant: () => false, isAi: false } });
         tick(600);
         expect(queued).toEqual([]);
+    });
+});
+
+// --- rework round 4 -----------------------------------------------------
+// C&C wiki [Slave] (kflow/sources/cnc-wiki-slave-wikitext.md:51): "If their
+// miner is destroyed the slaves ... become controllable by whichever player
+// destroyed their miner." Here that hand-over is NotifyDestroy.onDestroy.
+
+describe('AC-9 killing the miner frees its slaves to the killer', () => {
+    const house = (name: string, overrides: any = {}) => ({
+        name,
+        isCombatant: () => true,
+        isNeutral: false,
+        defeated: false,
+        removeOwnedObject: () => undefined,
+        ...overrides,
+    });
+
+    const workforce = (owner: any) => {
+        const tiles = oreRow([]);
+        const spawned: any[] = [];
+        const context: any = {
+            currentTick: 1,
+            rules: {
+                hasObject: () => true,
+                getObject: () => ({ name: 'SLAV', speedType: 0 }),
+                general: { slaveMinerShortScan: 8, slaveMinerLongScan: 48, slaveMinerScanCorrection: 3 },
+            },
+            map: {
+                tiles,
+                mapBounds: { isWithinBounds: () => true },
+                terrain: { getPassableSpeed: () => 1, findObstacles: () => [] },
+            },
+            getWorld: () => ({ getAllObjects: () => [] }),
+            createUnitForPlayer: (rules: any, forOwner: any) => ({
+                name: 'SLAV', rules, owner: forOwner,
+                isSpawned: false, isDestroyed: false, isDisposed: false,
+                isInfantry: () => true,
+                dispose: () => undefined,
+            }),
+            spawnObject: (slave: any) => {
+                slave.isSpawned = true;
+                spawned.push(slave);
+            },
+        };
+        const building: any = {
+            id: 1,
+            name: 'YAREFN',
+            tile: tiles.getByMapCoords(40, 0),
+            getFoundation: () => ({ width: 1, height: 1 }),
+            buildStatus: BuildStatus.Ready,
+            isSpawned: true,
+            isDestroyed: false,
+            owner,
+            rules: { enslaves: 'SLAV', slavesNumber: 5, slaveRegenRate: 500 },
+            unitOrderTrait: { hasTasks: () => false, addTasks: () => undefined },
+        };
+        const trait: any = new SlaveMinerTrait();
+        trait[NotifyBuildStatus.onStatusChange](BuildStatus.BuildUp, building, context);
+        const world = {
+            changeObjectOwner: (obj: any, newOwner: any) => { obj.owner = newOwner; },
+        };
+        /** Kills the miner and answers with the house each slave now serves. */
+        const kill = (attacker: any) => {
+            building.isDestroyed = true;
+            trait[NotifyDestroy.onDestroy](building, world, attacker);
+            return spawned.map((slave: any) => slave.owner.name);
+        };
+        return { spawned, kill, building };
+    };
+
+    const yuri = house('yuri');
+
+    test('the whole surviving workforce answers to the house that killed the miner', () => {
+        const allies = house('allies');
+        const { kill } = workforce(yuri);
+        expect(kill({ obj: { owner: allies } })).toEqual(['allies', 'allies', 'allies', 'allies', 'allies']);
+    });
+
+    test('kill credit assigned to a player hands the slaves to that player', () => {
+        // The credit carries a house directly when no object is behind the kill
+        // (a superweapon, an expiring parasite).
+        const soviets = house('soviets');
+        expect(workforce(yuri).kill({ player: soviets })).toEqual(Array(5).fill('soviets'));
+        expect(workforce(yuri).kill({ owner: soviets })).toEqual(Array(5).fill('soviets'));
+    });
+
+    test('a slave that died with the miner is not handed over, the living ones are', () => {
+        const allies = house('allies');
+        const { kill, spawned } = workforce(yuri);
+        spawned[0].isDestroyed = true;
+        spawned[1].isDisposed = true;
+        expect(kill({ obj: { owner: allies } }))
+            .toEqual(['yuri', 'yuri', 'allies', 'allies', 'allies']);
+    });
+
+    test('nobody to credit the kill to leaves the workforce where it was', () => {
+        expect(workforce(yuri).kill(undefined)).toEqual(Array(5).fill('yuri'));
+        expect(workforce(yuri).kill({})).toEqual(Array(5).fill('yuri'));
+    });
+
+    test('the owner killing its own miner keeps its slaves - it liberates nobody', () => {
+        expect(workforce(yuri).kill({ obj: { owner: yuri } })).toEqual(Array(5).fill('yuri'));
+    });
+
+    test('a defeated or non-combatant killer inherits nothing', () => {
+        expect(workforce(yuri).kill({ obj: { owner: house('allies', { defeated: true }) } }))
+            .toEqual(Array(5).fill('yuri'));
+        expect(workforce(yuri).kill({ obj: { owner: house('neutral', { isCombatant: () => false }) } }))
+            .toEqual(Array(5).fill('yuri'));
+    });
+
+    test('the dead miner keeps no claim on the slaves it lost', () => {
+        const allies = house('allies');
+        const { kill, spawned, building } = workforce(yuri);
+        kill({ obj: { owner: allies } });
+        // isEnslaved reads the back-reference, and the miner behind it is dead,
+        // so the freed slaves take orders from their new owner.
+        expect(spawned.every((slave: any) => slave.slaveOwnerMiner === building)).toBe(true);
+        expect(spawned.some((slave: any) => isEnslaved(slave))).toBe(false);
+        expect(spawned.every((slave: any) => canTakeOrders(slave))).toBe(true);
+    });
+});
+
+// AC-10: the user's live cancel case. A miner running [MoveTask,
+// DeployIntoTask] from a gather order and then told to move somewhere else must
+// drop the deploy it never started, cancel the drive it was on, and owe a full
+// [General]SlaveMinerKickFrameDelay of idling before it wakes itself up again -
+// the counter must not carry over the ticks it banked before the order.
+
+describe('AC-10 a fresh order cancels the queued deploy and restarts the kick delay', () => {
+    const orderStub = (tasks: any[] = []) => ({
+        orderType: 1,
+        onAdd: () => undefined,
+        isValid: () => true,
+        isAllowed: () => true,
+        process: () => tasks,
+    });
+
+    /** A task that runs for `ticks` ticks and then reports itself finished. */
+    class ScriptedTask extends Task {
+        private remaining: number;
+        constructor(ticks: number) {
+            super();
+            this.remaining = ticks;
+        }
+        onTick(): boolean {
+            // A cancelled task stops at the next tick, the way MoveTask does.
+            return this.isCancelling() || --this.remaining <= 0;
+        }
+    }
+
+    const mobileMiner = (oreColumns: number[], startRx = 0) => {
+        const tiles = oreRow(oreColumns);
+        const game: any = {
+            rules: {
+                general: {
+                    slaveMinerShortScan: 8,
+                    slaveMinerLongScan: 48,
+                    slaveMinerScanCorrection: 3,
+                    slaveMinerKickFrameDelay: 150,
+                },
+            },
+            map: { tiles, mapBounds: { isWithinBounds: () => true } },
+            getConstructionWorker: () => ({
+                canPlaceAt: (_name: string, tile: any) => tile.landType !== LandType.Tiberium,
+            }),
+        };
+        const unit: any = {
+            name: 'SMIN',
+            isVehicle: () => true,
+            isSpawned: true,
+            tile: tiles.getByMapCoords(startRx, 0),
+            getFoundation: () => ({ width: 1, height: 1 }),
+            rules: { enslaves: 'SLAV', deploysInto: 'YAREFN' },
+            owner: { isCombatant: () => true, isAi: false },
+            moveTrait: { isDisabled: () => false },
+            traits: { filter: () => [] },
+            resetGuardModeToIdle: () => undefined,
+        };
+        unit.unitOrderTrait = new UnitOrderTrait(unit);
+        // The self-kick's own tasks are recorded instead of queued: driving a
+        // real MoveTask needs a locomotor, and what is under test is when the
+        // kick fires, not what its drive does.
+        const kicked: any[] = [];
+        unit.unitOrderTrait.addTasks = (...tasks: any[]) => { kicked.push(...tasks); };
+        const slaveTrait: any = new SlaveMinerTrait();
+        // The order trait runs first, so tasks the self-kick queues are not
+        // ticked in the same frame they were queued.
+        const tick = (count: number) => {
+            for (let i = 0; i < count; i++) {
+                (unit.unitOrderTrait as any)[NotifyTick.onTick](unit, 1);
+                slaveTrait[NotifyTick.onTick](unit, game);
+            }
+        };
+        const tasks = () => unit.unitOrderTrait.getTasks();
+        const taskTypes = () => tasks().map((task: any) => task.constructor);
+        const kickedTypes = () => kicked.map((task: any) => task.constructor);
+        return { unit, game, tick, tasks, taskTypes, kickedTypes };
+    };
+
+    test('the not-started DeployIntoTask is dropped and the running drive is cancelled', () => {
+        const { unit, game, tasks, taskTypes } = mobileMiner([5]);
+        const move = new MoveTask(game, unit.tile, false);
+        const deploy = new DeployIntoTask(game, 8);
+        unit.unitOrderTrait.addTask(move);
+        unit.unitOrderTrait.addTask(deploy);
+        (move as any).status = TaskStatus.Running;
+
+        unit.unitOrderTrait.addOrder(orderStub([new ScriptedTask(1)]) as any, false);
+
+        expect(taskTypes()).toEqual([MoveTask]);
+        expect(tasks()[0]).toBe(move);
+        expect((move as any).status).toBe(TaskStatus.Cancelling);
+    });
+
+    test('a queued order leaves the deploy alone - only a fresh order clears the plan', () => {
+        const { unit, game, tasks, taskTypes } = mobileMiner([5]);
+        const move = new MoveTask(game, unit.tile, false);
+        const deploy = new DeployIntoTask(game, 8);
+        unit.unitOrderTrait.addTask(move);
+        unit.unitOrderTrait.addTask(deploy);
+        (move as any).status = TaskStatus.Running;
+
+        unit.unitOrderTrait.addOrder(orderStub([new ScriptedTask(1)]) as any, true);
+
+        expect(taskTypes()).toEqual([MoveTask, DeployIntoTask]);
+        expect(tasks()[1]).toBe(deploy);
+        expect((move as any).status).toBe(TaskStatus.Running);
+    });
+
+    test('after the new order finishes the miner owes a full kick delay, not the ticks it banked', () => {
+        const { unit, tick, tasks, taskTypes, kickedTypes } = mobileMiner([5]);
+        // 100 ticks of idling before the player interferes: two thirds of the
+        // way to the self-kick.
+        tick(100);
+        expect(kickedTypes()).toEqual([]);
+
+        const drive = new ScriptedTask(10000);
+        const queuedDeploy = new ScriptedTask(10000);
+        unit.unitOrderTrait.addTask(drive);
+        unit.unitOrderTrait.addTask(queuedDeploy);
+        tick(1);
+        expect((drive as any).status).toBe(TaskStatus.Running);
+
+        // The fresh move order: the deploy it never started is discarded, the
+        // drive is cancelled, and the replacement runs for 20 ticks.
+        unit.unitOrderTrait.addOrder(orderStub([new ScriptedTask(20)]) as any, false);
+        expect(taskTypes()).toEqual([ScriptedTask]);
+        expect(tasks()[0]).toBe(drive);
+        // The cancelled drive ends on the first of these ticks and the
+        // replacement runs its 20, so the last 5 are already idle ones.
+        tick(25);
+        expect(taskTypes()).toEqual([]);
+
+        // Had the counter kept the 100 ticks banked before the order, the miner
+        // would kick itself inside this block, 45 ticks after the order ended.
+        tick(50);
+        expect(kickedTypes()).toEqual([]);
+        // 149 idle ticks since the order ended: still one short.
+        tick(94);
+        expect(kickedTypes()).toEqual([]);
+        tick(1);
+        expect(kickedTypes()).toEqual([MoveTask, DeployIntoTask]);
     });
 });
