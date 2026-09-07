@@ -133,11 +133,17 @@ const RIGID_TOTAL_FRACTION = 0.001;
 // Two renders of the same camera, back to back: the renderer is deterministic
 // here (measured 0 on every run but one, which had a single pixel off by 1).
 const NOISE_FLOOR = 2;
-// Written straight into `cameraZoom.zoom`, bypassing the device-grid snap. The
-// RED knob; unset in every green run. Validated here rather than at the point of
-// use: a NaN or a zero would be written into the camera and every number the run
-// prints would be about a camera nobody asked for.
-const FORCE_ZOOM = (() => {
+/**
+ * The zoom written straight into `cameraZoom.zoom`, bypassing the device-grid
+ * snap: the RED knob, unset in every green run.
+ *
+ * Validated rather than taken as read -- a NaN or a zero would be written into
+ * the camera and every number the run printed would be about a camera nobody
+ * asked for -- but validated inside `run`, not at module load: the runner
+ * imports every scenario to build `--list`, so a throw out here would take down
+ * a listing that has nothing to do with this knob.
+ */
+function parseForceZoom() {
     const raw = process.env.E2E_PX_FORCE_ZOOM;
     if (raw === undefined || raw === '') return null;
     const value = Number(raw);
@@ -145,7 +151,7 @@ const FORCE_ZOOM = (() => {
         throw new Error(`E2E_PX_FORCE_ZOOM must be a finite zoom above 0, got '${raw}'`);
     }
     return value;
-})();
+}
 
 const round = (value, digits = 4) =>
     (value === null || value === undefined ? null : Number(value.toFixed(digits)));
@@ -483,7 +489,6 @@ const probe = (page, arg) => page.evaluate((options) => {
 /** Where every cast member lands inside the world rect, and whether it is in it. */
 const castInRect = (page) => page.evaluate(() => {
     const debug = window.__ra2debug;
-    const three = debug.renderer.renderer;
     const worldScene = debug.worldScene;
     const camera = worldScene.camera;
     const Vector3 = camera.position.constructor;
@@ -558,6 +563,7 @@ const canvasCentre = (page) => page.evaluate(() => {
 });
 
 export async function run({ page, config, expect: expectOne, table, section, log }) {
+    const FORCE_ZOOM = parseForceZoom();
     // A forced-zoom run is a demonstration, not a gate: stopping at the first
     // red phase would leave the other criterion and the other configurations
     // unmeasured, which is exactly what happened the first time this knob was
@@ -729,10 +735,13 @@ export async function run({ page, config, expect: expectOne, table, section, log
             expect(shift.noise <= NOISE_FLOOR,
                 `${label}: AC-3b the renderer agrees with itself -- two renders of the SAME camera match`,
                 { differingPixels: shift.noise, maxChannelDelta: shift.noiseMaxDelta, floor: NOISE_FLOOR });
-            expect(Math.abs(shift.direction) === 1,
-                `${label}: AC-3b the camera moved exactly one device pixel along ${axis},`
-                + ' and the frame must have moved the way the pan says',
-                { direction: shift.direction, deviceDelta: shift.deviceDelta, sign: shift.sign });
+            expect(Math.abs(shift.direction) === 1
+                && shift.best.mismatched < shift.otherDirection,
+            `${label}: AC-3b the camera moved exactly one device pixel along ${axis},`
+                + ' and the frame moved the way the pan says',
+            { direction: shift.direction, mismatchThatWay: shift.best.mismatched,
+                mismatchTheOtherWay: shift.otherDirection,
+                deviceDelta: shift.deviceDelta, sign: shift.sign });
             expect(shift.unshifted > 0,
                 `${label}: AC-3b the ${axis} step really changed the frame`,
                 { changedPixels: shift.unshifted, otherDirection: shift.otherDirection,

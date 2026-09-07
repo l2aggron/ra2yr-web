@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03 19:57:20 (+04:00), Thursday
-updated: 2026-09-07 20:47:48 (+04:00), Monday
+updated: 2026-09-07 21:12:45 (+04:00), Monday
 ---
 # Live scenarios
 
@@ -77,7 +77,7 @@ A few scenarios read a knob of their own, named in their header comment
 | variable | meaning |
 |---|---|
 | `E2E_PX_FORCE_ZOOM` | writes `cameraZoom.zoom` straight past `zoomOnDeviceGrid`, so the ground lattice sits off the device-pixel grid. This is the scenario's RED knob: `E2E_PX_FORCE_ZOOM=1.0 E2E_DSF=1.25` reproduces the defect it exists for -- 671 pixels over 22 rows, 74 in the worst row, against a floor of 3 |
-| `E2E_PX_HIDE` | comma-separated scene object names hidden for the pixel readback, overriding the default (`map_surface_shadow,bridge_deck_shadow`). For diagnosing which layer a mismatch comes from; a green run leaves it unset |
+| `E2E_PX_HIDE` | comma-separated scene object names (trimmed) hidden for the pixel readback, overriding the default. Only an **unset** variable takes the default `map_surface_shadow,bridge_deck_shadow`; an explicitly empty value hides nothing, which is how a run asks what those receivers contribute. For diagnosing which layer a mismatch comes from; a green run leaves it unset |
 
 `scroll-stripe-pixel-grid` is also the one scenario that wants running **twice**,
 once at the machine's own display scale and once at `E2E_DSF=1.25`: the runner
