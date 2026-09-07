@@ -96,9 +96,11 @@ const WHEEL_NOTCHES = 3;
 // restored inside the same evaluate, so a failed run cannot leave the world
 // without its shadows -- which is why `bridge-end-cells` hides the same two
 // objects for its own readback.
-const HIDE_FOR_PIXELS = process.env.E2E_PX_HIDE
-    ? process.env.E2E_PX_HIDE.split(',').filter(Boolean)
-    : ['map_surface_shadow', 'bridge_deck_shadow'];
+// An unset knob takes the default; an empty one means "hide nothing", which is
+// how a run asks what the receivers actually contribute.
+const HIDE_FOR_PIXELS = process.env.E2E_PX_HIDE === undefined
+    ? ['map_surface_shadow', 'bridge_deck_shadow']
+    : process.env.E2E_PX_HIDE.split(',').map((name) => name.trim()).filter(Boolean);
 // A channel one step off is the same colour quantised the other way, not the
 // frame drawing something else: at ratio 1, zoom 1, a one-device-pixel pan left
 // 105 such pixels, EVERY one of them off by exactly 1 and none by more, spread
@@ -132,8 +134,18 @@ const RIGID_TOTAL_FRACTION = 0.001;
 // here (measured 0 on every run but one, which had a single pixel off by 1).
 const NOISE_FLOOR = 2;
 // Written straight into `cameraZoom.zoom`, bypassing the device-grid snap. The
-// RED knob; unset in every green run.
-const FORCE_ZOOM = process.env.E2E_PX_FORCE_ZOOM ? Number(process.env.E2E_PX_FORCE_ZOOM) : null;
+// RED knob; unset in every green run. Validated here rather than at the point of
+// use: a NaN or a zero would be written into the camera and every number the run
+// prints would be about a camera nobody asked for.
+const FORCE_ZOOM = (() => {
+    const raw = process.env.E2E_PX_FORCE_ZOOM;
+    if (raw === undefined || raw === '') return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value <= 0) {
+        throw new Error(`E2E_PX_FORCE_ZOOM must be a finite zoom above 0, got '${raw}'`);
+    }
+    return value;
+})();
 
 const round = (value, digits = 4) =>
     (value === null || value === undefined ? null : Number(value.toFixed(digits)));
@@ -159,7 +171,14 @@ const probe = (page, arg) => page.evaluate((options) => {
     const gl = three.getContext();
     const Vector3 = camera.position.constructor;
     const canvas = three.domElement;
-    const ratio = debug.renderer.pixelRatio ?? three.getPixelRatio();
+    // No fallback to three's own ratio: AC-1 asks whether the renderer's ratio
+    // is the one three draws with, and a fallback would have it compare three
+    // to itself and pass whatever happened.
+    if (typeof debug.renderer.pixelRatio !== 'number') {
+        throw new Error('probe: Renderer has no numeric pixelRatio field; the AC-1 comparison'
+            + ' would be three against itself');
+    }
+    const ratio = debug.renderer.pixelRatio;
 
     // `computeSceneViewport` (`src/engine/gfx/Renderer.ts:89-107`) reproduced
     // line for line: the `page.evaluate` boundary takes a source string with no
@@ -228,13 +247,10 @@ const probe = (page, arg) => page.evaluate((options) => {
                 x: canvas.width / (box.width * window.devicePixelRatio),
                 y: canvas.height / (box.height * window.devicePixelRatio),
             },
-            viewport: { x: vp.x, y: vp.y, width: vp.width, height: vp.height },
             rect,
             rectInsideBacking: rect.x >= 0 && rect.y >= 0
                 && rect.x + rect.width <= canvas.width && rect.y + rect.height <= canvas.height,
             zoom,
-            pan: worldScene.cameraPan.getPan(),
-            snappedPan: worldScene.getSnappedPan(),
             axes,
             sceneObjectTypes: types.size,
             tick: debug.game.currentTick,
@@ -311,138 +327,154 @@ const probe = (page, arg) => page.evaluate((options) => {
         const cameraPan = worldScene.cameraPan;
         const perDevicePx = 1 / (zoom * ratio);
         const start = cameraPan.getPan();
-        // Start ON the device grid, or the snap swallows the step: the pan the
-        // camera is drawn with is `round(pan x zoom x ratio)`, so a step of one
-        // device pixel from a fractional pan can land back on the same frame.
-        const grid = (value) => Math.round(value * zoom * ratio) / (zoom * ratio);
-        const base = { x: grid(start.x), y: grid(start.y) };
-        cameraPan.setPan(base);
-        worldScene.updateCamera(cameraPan.getPan(), zoom);
-        const before = worldScene.getSnappedPan();
-        const a = renderRect();
-        // The noise floor: the SAME camera rendered twice. Anything above zero
-        // here is the renderer disagreeing with itself, and the shift counts
-        // below cannot be read as camera behaviour until it is zero.
-        const again = renderRect();
-        let noise = 0;
-        let noiseMaxDelta = 0;
-        for (let i = 0; i < a.length; i += 4) {
-            const delta = Math.max(
-                Math.abs(a[i] - again[i]),
-                Math.abs(a[i + 1] - again[i + 1]),
-                Math.abs(a[i + 2] - again[i + 2]),
-            );
-            if (delta > 0) {
-                noise++;
-                if (delta > noiseMaxDelta) noiseMaxDelta = delta;
-            }
-        }
-
-        // The map edge clamps the pan, so the direction that actually moves is
-        // whichever one the limits allow; both are a rigid translation.
-        let moved = null;
-        for (const sign of [1, -1]) {
-            const next = options.axis === 'x'
-                ? { x: base.x + sign * perDevicePx, y: base.y }
-                : { x: base.x, y: base.y + sign * perDevicePx };
-            cameraPan.setPan(next);
+        // Everything from here on runs inside a try: an early return or a throw
+        // must not leave the world without its shadow receivers or the camera on
+        // a pan the scenario invented. Measured 2026-09-07: the `!moved` return
+        // below skipped the restore and the recording lost its shadows.
+        try {
+            // Start ON the device grid, or the snap swallows the step: the pan the
+            // camera is drawn with is `round(pan x zoom x ratio)`, so a step of one
+            // device pixel from a fractional pan can land back on the same frame.
+            const grid = (value) => Math.round(value * zoom * ratio) / (zoom * ratio);
+            const base = { x: grid(start.x), y: grid(start.y) };
+            cameraPan.setPan(base);
             worldScene.updateCamera(cameraPan.getPan(), zoom);
-            const after = worldScene.getSnappedPan();
-            const deviceDelta = {
-                x: (after.x - before.x) * zoom * ratio,
-                y: (after.y - before.y) * zoom * ratio,
-            };
-            const along = options.axis === 'x' ? deviceDelta.x : deviceDelta.y;
-            const across = options.axis === 'x' ? deviceDelta.y : deviceDelta.x;
-            if (Math.abs(Math.abs(along) - 1) < 1e-6 && Math.abs(across) < 1e-6) {
-                moved = { sign, deviceDelta };
-                break;
+            const before = worldScene.getSnappedPan();
+            const a = renderRect();
+            // The noise floor: the SAME camera rendered twice. Anything above zero
+            // here is the renderer disagreeing with itself, and the shift counts
+            // below cannot be read as camera behaviour until it is zero.
+            const again = renderRect();
+            let noise = 0;
+            let noiseMaxDelta = 0;
+            for (let i = 0; i < a.length; i += 4) {
+                const delta = Math.max(
+                    Math.abs(a[i] - again[i]),
+                    Math.abs(a[i + 1] - again[i + 1]),
+                    Math.abs(a[i + 2] - again[i + 2]),
+                );
+                if (delta > 0) {
+                    noise++;
+                    if (delta > noiseMaxDelta) noiseMaxDelta = delta;
+                }
             }
-        }
-        if (!moved) {
-            cameraPan.setPan(start);
-            worldScene.updateCamera(cameraPan.getPan(), zoom);
-            return {
-                error: 'the pan limits would not let the camera move one device pixel on this axis',
-                axis: options.axis, base, perDevicePx, zoom, ratio,
-            };
-        }
-        const b = renderRect();
 
-        // The 1 px border of the rect is excluded: the scissor edge is where a
-        // fragment is half covered by construction, and it is not what the
-        // criterion is about. So is the column (or row) the shift leaves with no
-        // counterpart in the other frame.
-        const border = 1;
-        const mismatchFor = (shift) => {
-            let count = 0;
-            let maxDelta = 0;
-            let big = 0;
-            const samples = [];
-            const perRow = new Array(rect.height).fill(0);
-            const perColumn = new Array(rect.width).fill(0);
-            const dx = options.axis === 'x' ? shift : 0;
-            const dy = options.axis === 'y' ? shift : 0;
-            const x0 = border + Math.max(0, dx);
-            const x1 = rect.width - border + Math.min(0, dx);
-            const y0 = border + Math.max(0, dy);
-            const y1 = rect.height - border + Math.min(0, dy);
-            for (let y = y0; y < y1; y++) {
-                for (let x = x0; x < x1; x++) {
-                    const bi = (y * rect.width + x) * 4;
-                    const ai = ((y - dy) * rect.width + (x - dx)) * 4;
-                    const delta = Math.max(
-                        Math.abs(a[ai] - b[bi]),
-                        Math.abs(a[ai + 1] - b[bi + 1]),
-                        Math.abs(a[ai + 2] - b[bi + 2]),
-                    );
-                    if (delta > 0) {
-                        count++;
-                        if (delta > maxDelta) maxDelta = delta;
-                        // Only a difference bigger than one least-significant
-                        // bit is content: see QUANT_TOLERANCE.
-                        if (delta > options.quantTolerance) {
-                            big++;
-                            perRow[y]++;
-                            perColumn[x]++;
-                            if (samples.length < 6) {
-                                samples.push({ x, y, delta,
-                                    a: [a[ai], a[ai + 1], a[ai + 2]], b: [b[bi], b[bi + 1], b[bi + 2]] });
+            // The map edge clamps the pan, so the direction that actually moves is
+            // whichever one the limits allow; both are a rigid translation.
+            let moved = null;
+            for (const sign of [1, -1]) {
+                const next = options.axis === 'x'
+                    ? { x: base.x + sign * perDevicePx, y: base.y }
+                    : { x: base.x, y: base.y + sign * perDevicePx };
+                cameraPan.setPan(next);
+                worldScene.updateCamera(cameraPan.getPan(), zoom);
+                const after = worldScene.getSnappedPan();
+                const deviceDelta = {
+                    x: (after.x - before.x) * zoom * ratio,
+                    y: (after.y - before.y) * zoom * ratio,
+                };
+                const along = options.axis === 'x' ? deviceDelta.x : deviceDelta.y;
+                const across = options.axis === 'x' ? deviceDelta.y : deviceDelta.x;
+                if (Math.abs(Math.abs(along) - 1) < 1e-6 && Math.abs(across) < 1e-6) {
+                    moved = { sign, deviceDelta };
+                    break;
+                }
+            }
+            if (!moved) {
+                return {
+                    error: 'the pan limits would not let the camera move one device pixel on this axis',
+                    axis: options.axis, base, perDevicePx, zoom, ratio,
+                };
+            }
+            const b = renderRect();
+
+            // The 1 px border of the rect is excluded: the scissor edge is where a
+            // fragment is half covered by construction, and it is not what the
+            // criterion is about. So is the column (or row) the shift leaves with no
+            // counterpart in the other frame.
+            const border = 1;
+            const mismatchFor = (shift) => {
+                let count = 0;
+                let maxDelta = 0;
+                let big = 0;
+                const samples = [];
+                const perRow = new Array(rect.height).fill(0);
+                const perColumn = new Array(rect.width).fill(0);
+                const dx = options.axis === 'x' ? shift : 0;
+                const dy = options.axis === 'y' ? shift : 0;
+                const x0 = border + Math.max(0, dx);
+                const x1 = rect.width - border + Math.min(0, dx);
+                const y0 = border + Math.max(0, dy);
+                const y1 = rect.height - border + Math.min(0, dy);
+                for (let y = y0; y < y1; y++) {
+                    for (let x = x0; x < x1; x++) {
+                        const bi = (y * rect.width + x) * 4;
+                        const ai = ((y - dy) * rect.width + (x - dx)) * 4;
+                        const delta = Math.max(
+                            Math.abs(a[ai] - b[bi]),
+                            Math.abs(a[ai + 1] - b[bi + 1]),
+                            Math.abs(a[ai + 2] - b[bi + 2]),
+                        );
+                        if (delta > 0) {
+                            count++;
+                            if (delta > maxDelta) maxDelta = delta;
+                            // Only a difference bigger than one least-significant
+                            // bit is content: see QUANT_TOLERANCE.
+                            if (delta > options.quantTolerance) {
+                                big++;
+                                perRow[y]++;
+                                perColumn[x]++;
+                                if (samples.length < 6) {
+                                    samples.push({ x, y, delta,
+                                        a: [a[ai], a[ai + 1], a[ai + 2]], b: [b[bi], b[bi + 1], b[bi + 2]] });
+                                }
                             }
                         }
                     }
                 }
-            }
-            const rows = perRow
-                .map((n, row) => ({ row, count: n }))
-                .filter((entry) => entry.count > 0)
-                .sort((first, second) => second.count - first.count)
-                .slice(0, 8);
-            const columns = perColumn
-                .map((n, column) => ({ column, count: n }))
-                .filter((entry) => entry.count > 0)
-                .sort((first, second) => second.count - first.count)
-                .slice(0, 8);
-            return { shift, count, moved: big, rows, rowsWithAny: perRow.filter((n) => n > 0).length,
-                columns, columnsWithAny: perColumn.filter((n) => n > 0).length, maxDelta, samples };
-        };
+                const rows = perRow
+                    .map((n, row) => ({ row, count: n }))
+                    .filter((entry) => entry.count > 0)
+                    .sort((first, second) => second.count - first.count)
+                    .slice(0, 8);
+                const columns = perColumn
+                    .map((n, column) => ({ column, count: n }))
+                    .filter((entry) => entry.count > 0)
+                    .sort((first, second) => second.count - first.count)
+                    .slice(0, 8);
+                return { shift, count, mismatched: big, rows, rowsWithAny: perRow.filter((n) => n > 0).length,
+                    columns, columnsWithAny: perColumn.filter((n) => n > 0).length, maxDelta, samples };
+            };
 
-        const still = mismatchFor(0);
-        const candidates = [mismatchFor(1), mismatchFor(-1)];
-        const best = candidates[0].moved <= candidates[1].moved ? candidates[0] : candidates[1];
-
-        cameraPan.setPan(start);
-        worldScene.updateCamera(cameraPan.getPan(), zoom);
-        for (const object of hidden) object.visible = true;
-        return {
-            axis: options.axis, zoom, ratio, rect, hidden: hidden.length,
-            perDevicePx, sign: moved.sign, deviceDelta: moved.deviceDelta,
-            unshifted: still.count,
-            noise, noiseMaxDelta,
-            best,
-            candidates: candidates.map((entry) => ({ shift: entry.shift, moved: entry.moved, count: entry.count })),
-            tick: debug.game.currentTick,
-        };
+            // WHICH way the frame must have moved is not a choice between two
+            // measurements -- taking the smaller count would let a frame that did
+            // not move at all pass as one that moved the other way. It follows from
+            // the pan: a larger pan.x walks the camera right, so the world walks one
+            // device pixel LEFT, i.e. -1 along GL x; a larger pan.y walks the camera
+            // down the screen, so the world walks UP, which is +1 along GL y because
+            // readPixels rows run bottom-up. The other direction's count is kept as
+            // `otherDirection` -- it is the sanity number, hundreds of thousands of
+            // pixels, that says the frame really moved.
+            const expected = options.axis === 'x'
+                ? -Math.round(moved.deviceDelta.x)
+                : Math.round(moved.deviceDelta.y);
+            const still = mismatchFor(0);
+            const best = mismatchFor(expected);
+            const other = mismatchFor(-expected);
+            return {
+                axis: options.axis, zoom, ratio, rect, hidden: hidden.length,
+                perDevicePx, sign: moved.sign, deviceDelta: moved.deviceDelta,
+                direction: expected, otherDirection: other.mismatched,
+                unshifted: still.count,
+                noise, noiseMaxDelta,
+                best,
+                tick: debug.game.currentTick,
+            };
+        } finally {
+            cameraPan.setPan(start);
+            worldScene.updateCamera(cameraPan.getPan(), zoom);
+            for (const object of hidden) object.visible = true;
+        }
     }
 
     throw new Error(`probe: unknown op '${options.op}'`);
@@ -455,7 +487,10 @@ const castInRect = (page) => page.evaluate(() => {
     const worldScene = debug.worldScene;
     const camera = worldScene.camera;
     const Vector3 = camera.position.constructor;
-    const ratio = debug.renderer.pixelRatio ?? three.getPixelRatio();
+    if (typeof debug.renderer.pixelRatio !== 'number') {
+        throw new Error('castInRect: Renderer has no numeric pixelRatio field');
+    }
+    const ratio = debug.renderer.pixelRatio;
     const vp = worldScene.viewport;
     const width = Math.max(1, Math.round(vp.width * ratio));
     const height = Math.max(1, Math.round(vp.height * ratio));
@@ -671,36 +706,45 @@ export async function run({ page, config, expect: expectOne, table, section, log
             const shift = await probe(page, { op: 'shift', axis, hide: HIDE_FOR_PIXELS,
                 quantTolerance: QUANT_TOLERANCE });
             if (shift.error) {
+                // In forced-zoom mode `expect` collects instead of throwing, so
+                // this has to stop the phase itself: everything below reads
+                // `shift.best`, which a failed step never produced.
                 expect(false, `${label}: AC-3b the camera can step one device pixel along ${axis}`, shift);
+                continue;
             }
             shiftRows.push({
                 config: label, axis, zoom: round(shift.zoom, 6), ratio: round(shift.ratio, 6),
                 panPerDevicePx: round(shift.perDevicePx, 6), sign: shift.sign,
                 changedUnshifted: shift.unshifted, noise: shift.noise, noiseMaxDelta: shift.noiseMaxDelta,
                 maxDelta: shift.best.maxDelta,
-                shift: shift.best.shift, differing: shift.best.count, mismatch: shift.best.moved,
+                direction: shift.direction, differing: shift.best.count, mismatch: shift.best.mismatched,
                 rows: shift.best.rowsWithAny,
                 worstRow: shift.best.rows.length ? shift.best.rows[0].count : 0, hidden: shift.hidden,
-                bothShifts: shift.candidates.map((entry) => `${entry.shift}:${entry.moved}`).join(' '),
+                otherDirection: shift.otherDirection,
             });
             if (shift.best.rows.length) {
-                table(`  ${label} ${axis}: rows where the shifted frame disagrees`,
+                table(`  ${label} ${axis}: GL rows (bottom-up) where the shifted frame disagrees`,
                     shift.best.rows, ['row', 'count']);
             }
             expect(shift.noise <= NOISE_FLOOR,
                 `${label}: AC-3b the renderer agrees with itself -- two renders of the SAME camera match`,
                 { differingPixels: shift.noise, maxChannelDelta: shift.noiseMaxDelta, floor: NOISE_FLOOR });
+            expect(Math.abs(shift.direction) === 1,
+                `${label}: AC-3b the camera moved exactly one device pixel along ${axis},`
+                + ' and the frame must have moved the way the pan says',
+                { direction: shift.direction, deviceDelta: shift.deviceDelta, sign: shift.sign });
             expect(shift.unshifted > 0,
                 `${label}: AC-3b the ${axis} step really changed the frame`,
-                { changedPixels: shift.unshifted, deviceDelta: shift.deviceDelta });
+                { changedPixels: shift.unshifted, otherDirection: shift.otherDirection,
+                    deviceDelta: shift.deviceDelta });
             const worstRow = shift.best.rows.length ? shift.best.rows[0].count : 0;
             const totalCeiling = Math.round(shift.rect.width * shift.rect.height * RIGID_TOTAL_FRACTION);
-            expect(shift.best.moved <= totalCeiling && worstRow <= RIGID_ROW_FLOOR,
+            expect(shift.best.mismatched <= totalCeiling && worstRow <= RIGID_ROW_FLOOR,
                 `${label}: AC-3b one device pixel of ${axis} pan is a rigid translation of the frame`,
-                { mismatch: shift.best.moved, ceiling: totalCeiling,
+                { mismatch: shift.best.mismatched, ceiling: totalCeiling,
                     worstRow, rowFloor: RIGID_ROW_FLOOR,
-                    differingAtAll: shift.best.count,
-                    shift: shift.best.shift, rowsAffected: shift.best.rowsWithAny,
+                    differingAtAll: shift.best.count, otherDirection: shift.otherDirection,
+                    direction: shift.direction, rowsAffected: shift.best.rowsWithAny,
                     maxChannelDelta: shift.best.maxDelta, samples: shift.best.samples,
                     columnsAffected: shift.best.columnsWithAny, worstColumns: shift.best.columns,
                     worstRows: shift.best.rows, zoom: round(shift.zoom, 6), ratio: round(shift.ratio, 6) });
@@ -731,6 +775,12 @@ export async function run({ page, config, expect: expectOne, table, section, log
                 op: 'ground', marginTiles: COVER_MARGIN_TILES,
                 leptonsPerTile: LEPTONS_PER_TILE, worldYPerLevel: WORLD_Y_PER_LEVEL,
             });
+            // Without this the phase passes on an empty rect: no tile in reach
+            // means no explored tile either, and a black frame proves nothing
+            // about ground that is not there.
+            expect(covered.inside > 0,
+                `${label} (${phase}): AC-3a the rect actually covers ground`,
+                { tilesInReach: covered.inside, rect: covered.rect, zoom: round(covered.zoom, 6) });
             expect(covered.explored === 0,
                 `${label} (${phase}): AC-3a nothing was uncovered -- every tile the rect can reach is Unexplored`,
                 { tilesInReach: covered.inside, explored: covered.explored, sample: covered.exploredSample });
@@ -743,7 +793,8 @@ export async function run({ page, config, expect: expectOne, table, section, log
                 tick: pixels.tick,
             });
             if (pixels.rows.length) {
-                table(`  ${label} (${phase}): rows holding non-black pixels`, pixels.rows, ['row', 'count']);
+                table(`  ${label} (${phase}): GL rows (bottom-up) holding non-black pixels`,
+                    pixels.rows, ['row', 'count']);
             }
             expect(pixels.nonBlack === 0,
                 `${label} (${phase}): AC-3a a fully covered rect reads 0 non-black pixels`,
@@ -790,11 +841,13 @@ export async function run({ page, config, expect: expectOne, table, section, log
     table('  AC-1: the canvas against the box it is displayed in', layoutRows,
         ['config', 'ratio', 'three', 'dpr', 'backing', 'displayed',
             'backingOverDeviceX', 'backingOverDeviceY', 'worldRect', 'zoom']);
-    table('  AC-3a: non-black pixels over a fully covered map', coverRows,
+    table('  AC-3a: non-black pixels over a fully covered map (rows are GL rows, bottom-up)', coverRows,
         ['config', 'phase', 'zoom', 'ratio', 'rect', 'tilesInReach', 'nonBlack', 'rows', 'maxChannel', 'tick']);
-    table('  AC-3b: pixels where a one-device-pixel pan is not a translation', shiftRows,
-        ['config', 'axis', 'zoom', 'ratio', 'panPerDevicePx', 'sign', 'changedUnshifted',
-            'shift', 'differing', 'mismatch', 'worstRow', 'rows', 'maxDelta', 'noise', 'hidden', 'bothShifts']);
+    table('  AC-3b: pixels where a one-device-pixel pan is not a translation'
+        + ' (rows/columns are GL, bottom-up)', shiftRows,
+    ['config', 'axis', 'zoom', 'ratio', 'panPerDevicePx', 'sign', 'changedUnshifted',
+        'direction', 'differing', 'mismatch', 'worstRow', 'rows', 'maxDelta', 'noise', 'hidden',
+        'otherDirection']);
     table('  the wheel returns to the zoom it started from', zoomRows,
         ['config', 'start', 'atNotches', 'back', 'notches']);
 

@@ -30,7 +30,12 @@ const { ShadowQuality } = await import('@/engine/renderable/entity/unit/ShadowQu
 const VIEWPORT = { x: 0, y: 0, width: 1184, height: 642 };
 
 const SRC_ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const SKIP_DIRS = new Set(['test', 'node_modules']);
+// `src/test` by PATH, not by name: a `src/engine/.../test/` helper directory
+// would otherwise be skipped silently and could hide an AxesHelper from the
+// sweep. `node_modules` is skipped wherever it appears, because a vendored copy
+// is not ours to fix.
+const TEST_ROOT = join(fileURLToPath(new URL('../../', import.meta.url)), 'test');
+const SKIP_DIR_NAMES = new Set(['node_modules']);
 const SOURCE_EXTENSIONS = /\.(ts|tsx|js|jsx|mjs)$/;
 
 /** Every source file under `src/`, excluding `src/test/`. */
@@ -38,7 +43,7 @@ function sourceFiles(dir: string, found: string[] = []): string[] {
     for (const entry of readdirSync(dir)) {
         const path = join(dir, entry);
         if (statSync(path).isDirectory()) {
-            if (SKIP_DIRS.has(entry)) continue;
+            if (SKIP_DIR_NAMES.has(entry) || path === TEST_ROOT) continue;
             sourceFiles(path, found);
         } else if (SOURCE_EXTENSIONS.test(entry)) {
             found.push(path);
