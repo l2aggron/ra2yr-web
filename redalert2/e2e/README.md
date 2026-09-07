@@ -47,6 +47,30 @@ bun run e2e                         # all of them, one browser at a time
 Exit code is 0 only if every selected scenario passed. A scenario stops at its
 first failed expectation and prints the numbers that decided it.
 
+## Scenario editor
+
+A read-and-nudge view of the scenarios in this folder: `bun run e2e:editor`
+serves it on `E2E_EDITOR_PORT` (default 4070, 127.0.0.1 only). Left pane the
+scenario list, middle the header comment ("why") and the numbered steps, right
+the cast drawn on the map -- iso like the game, or a plain grid -- with the
+selected step's action on it (an attack arrow, an order arrow, a highlight ring
+on the keys a `stop`/`select` names). Each scenario is re-extracted on the
+request, so an edit made in an editor shows on a reload.
+
+What can be dragged: a member whose position is a literal offset in the file
+(`spawnCast` / `spawnOnTile` rows). The drag snaps to the cell under the
+pointer, and **Apply to file** rewrites those numeric literals -- nothing else
+in the file is touched, and the next `bun run e2e <name>` runs the new
+geometry. A member the file computes in the page (a ring, a tile derived at run
+time) is drawn dashed or listed in the "computed at run time" tray and cannot
+be dragged: describe the change in the step's note instead, and **Copy prompt**
+hands you the notes and the drags as one instruction for an agent to implement.
+
+Notes are per step, kept in the browser's `localStorage`; pending drags are
+not persisted -- a reload re-extracts the file. The prompt text comes from the
+server (`POST /api/scenario/:name/prompt`), so its wording lives in
+`e2e/editor/prompt.mjs` alone.
+
 ## Environment
 
 | variable | default | meaning |

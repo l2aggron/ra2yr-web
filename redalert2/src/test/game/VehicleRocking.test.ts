@@ -22,11 +22,14 @@ const applyRocking = (self: any, facing: number, magnitude: number, distance: nu
 
 const tick = (self: any) => (Vehicle.prototype as any).tickRocking.call(self);
 
-const vehicle = (weight: number, consideredAircraft = false) => ({
-    rules: { weight, consideredAircraft },
-    rocking: undefined as any,
-    rockingSeq: 0,
-});
+// Built on the prototype: applyRocking delegates to applyRockingSpeed, so the
+// fixture has to carry the real method rather than a bag of fields.
+const vehicle = (weight: number, consideredAircraft = false): any =>
+    Object.assign(Object.create(Vehicle.prototype), {
+        rules: { weight, consideredAircraft },
+        rocking: undefined as any,
+        rockingSeq: 0,
+    });
 
 /** Runs a rock to completion, returning the tilt seen on each tick. */
 function rockToLevel(self: any, limit = 500): number[] {
@@ -82,7 +85,7 @@ describe('Vehicle.applyRocking — retail TechnoClass::Rock 0x70B280', () => {
         expect(disc.rocking).toBeUndefined();
     });
 
-    test('a fresh rock restarts the tilt and bumps the sequence the renderer keys on', () => {
+    test('a repeated drone tick keeps the tilt and bumps the sequence the renderer keys on', () => {
         const rhino = vehicle(3.5);
         applyRocking(rhino, 90, 1.5, 2);
         expect(rhino.rocking.seq).toBe(1);
@@ -90,18 +93,21 @@ describe('Vehicle.applyRocking — retail TechnoClass::Rock 0x70B280', () => {
         tick(rhino);
         expect(rhino.rocking.angle).toBeGreaterThan(0);
         const midway = rhino.rocking.angle;
-        // Same facing again: retail restarts the rock, it does not let the old one run out.
+        // Rock (asm:1342739-1342742) writes only RockingSidewaysPerFrame (+0x330);
+        // it never touches the angle at +0x328/+0x32C, so a rock landing mid-swing
+        // keeps the tilt the body already has and only refreshes the speed.
         applyRocking(rhino, 90, 1.5, 2);
         expect(rhino.rocking.seq).toBe(2);
-        expect(rhino.rocking.angle).toBe(0);
-        expect(rhino.rocking.angle).not.toBe(midway);
+        expect(rhino.rocking.angle).toBe(midway);
         // The counter is per vehicle, not per rock, so a rock that starts on the
         // very tick the previous one ended still reads as a new one.
         rockToLevel(rhino);
         expect(rhino.rocking).toBeUndefined();
         applyRocking(rhino, -90, 1.5, 2);
         expect(rhino.rocking.seq).toBe(3);
+        expect(rhino.rocking.angle).toBe(0);
     });
+
 });
 
 describe('Vehicle.applyRockingSpeed — retail HandleOverload 0x471A50 writes RockingSidewaysPerFrame directly', () => {
@@ -130,6 +136,108 @@ describe('Vehicle.applyRockingSpeed — retail HandleOverload 0x471A50 writes Ro
         const light = vehicle(0.5);
         applyRockingSpeed(light, 90, 0.015);
         expect(light.rocking.speed).toBe(0.015);
+    });
+});
+
+describe('the tilt state has one writer — Rock 0x70B280 and HandleOverload 0x471A50 both only set the speed', () => {
+    const applyRockingSpeed = (self: any, facing: number, speed: number) =>
+        (Vehicle.prototype as any).applyRockingSpeed.call(self, facing, speed);
+
+    /** The speed Rock computes for a Rhino ([HTNK] Weight=3.5) taking a drone tick. */
+    const DRONE_TICK_SPEED = ((0.04 - 0.000025 * 2) * 1.5) / 3.5;
+
+    // AC-12
+    test('a second overload write on the same side keeps the angle and overwrites the speed', () => {
+        const mastermind = vehicle(3.5);
+        applyRockingSpeed(mastermind, 90, 0.03);
+        for (let i = 0; i < 5; i++) {
+            tick(mastermind);
+        }
+        const midway = mastermind.rocking.angle;
+        expect(midway).toBeCloseTo(0.158, 6);
+        expect(mastermind.rocking.speed).toBeLessThan(0.03);
+        applyRockingSpeed(mastermind, 90, 0.03);
+        expect(mastermind.rocking.angle).toBe(midway);
+        expect(mastermind.rocking.speed).toBe(0.03);
+        expect(mastermind.rocking.facing).toBe(90);
+        expect(mastermind.rocking.seq).toBe(2);
+        // The refreshed speed pushes the hull past the peak a single 0.03 rock reaches.
+        const angles = rockToLevel(mastermind);
+        expect(Math.max(...angles)).toBeGreaterThan(0.354);
+        expect(Math.max(...angles)).toBeLessThanOrEqual(ROCK_MAX_ANGLE);
+        expect(mastermind.rocking).toBeUndefined();
+    });
+
+    // AC-13
+    test('an opposite-side write mid-swing drives the hull back through level and ends the rock', () => {
+        const mastermind = vehicle(3.5);
+        applyRockingSpeed(mastermind, 90, 0.03);
+        for (let i = 0; i < 5; i++) {
+            tick(mastermind);
+        }
+        const midway = mastermind.rocking.angle;
+        applyRockingSpeed(mastermind, -90, 0.03);
+        // The pivot stays where the tilt is measured from; only the sign flips.
+        expect(mastermind.rocking.facing).toBe(90);
+        expect(mastermind.rocking.angle).toBe(midway);
+        expect(mastermind.rocking.speed).toBe(-0.03);
+        expect(mastermind.rocking.seq).toBe(2);
+        const angles = rockToLevel(mastermind);
+        for (let i = 1; i < angles.length; i++) {
+            expect(angles[i]).toBeLessThanOrEqual(angles[i - 1]);
+        }
+        expect(Math.min(...angles)).toBeGreaterThanOrEqual(0);
+        expect(mastermind.rocking).toBeUndefined();
+        // A fresh 0.03 rock takes 32 frames; being knocked back cuts it short.
+        const fresh = vehicle(3.5);
+        applyRockingSpeed(fresh, 90, 0.03);
+        expect(angles.length).toBeLessThan(rockToLevel(fresh).length);
+    });
+
+    test('an opposite-side write at level restarts the rock about the other pivot', () => {
+        const mastermind = vehicle(3.5);
+        applyRockingSpeed(mastermind, 90, 0.03);
+        applyRockingSpeed(mastermind, -90, 0.03);
+        expect(mastermind.rocking.facing).toBe(-90);
+        expect(mastermind.rocking.angle).toBe(0);
+        expect(mastermind.rocking.speed).toBe(0.03);
+        expect(mastermind.rocking.seq).toBe(2);
+    });
+
+    test('a same-side write while the hull is coming back down restarts the swing without resetting the angle', () => {
+        const mastermind = vehicle(3.5);
+        applyRockingSpeed(mastermind, 90, 0.03);
+        while (mastermind.rocking.speed >= 0 || mastermind.rocking.angle <= 0) {
+            tick(mastermind);
+            expect(mastermind.rocking).toBeDefined();
+        }
+        const comingDown = mastermind.rocking.angle;
+        expect(comingDown).toBeGreaterThan(0);
+        expect(mastermind.rocking.speed).toBeLessThan(0);
+        applyRockingSpeed(mastermind, 90, 0.03);
+        expect(mastermind.rocking.angle).toBe(comingDown);
+        expect(mastermind.rocking.speed).toBe(0.03);
+        expect(mastermind.rocking.seq).toBe(2);
+        const angles = rockToLevel(mastermind);
+        expect(Math.max(...angles)).toBeGreaterThan(comingDown);
+        expect(Math.max(...angles)).toBeLessThanOrEqual(ROCK_MAX_ANGLE);
+        expect(Math.min(...angles)).toBeGreaterThanOrEqual(0);
+        expect(mastermind.rocking).toBeUndefined();
+    });
+
+    // AC-14
+    test('Rock and the overload write are one path', () => {
+        const droneRocked = vehicle(3.5);
+        applyRocking(droneRocked, 90, 1.5, 2);
+        const directlyWritten = vehicle(3.5);
+        applyRockingSpeed(directlyWritten, 90, DRONE_TICK_SPEED);
+        expect(droneRocked.rocking).toEqual(directlyWritten.rocking);
+        // The 0.01 floor stays in the Rock entry, not in the shared writer.
+        const heavy = vehicle(8);
+        applyRocking(heavy, 90, 1.5, 2);
+        expect(heavy.rocking).toBeUndefined();
+        applyRockingSpeed(heavy, 90, 0.00749);
+        expect(heavy.rocking.speed).toBe(0.00749);
     });
 });
 

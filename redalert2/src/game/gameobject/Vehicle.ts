@@ -176,11 +176,14 @@ export class Vehicle extends Techno {
         super.update(deltaTime);
     }
     /**
-     * Starts a rock, as retail's TechnoClass::Rock (0x70B280) does: the tilt
+     * Computes a rock, as retail's TechnoClass::Rock (0x70B280) does: the tilt
      * speed falls off with the distance to the rock source and with the unit's
      * Weight, and a unit too heavy for the blow (under 0.01 rad/frame) does not
-     * rock at all. `facing` is the direction of the rock relative to the hull,
-     * which is what picks the pivot edge on the render side.
+     * rock at all. Retail's Rock stores only RockingForwardsPerFrame (+0x334)
+     * and RockingSidewaysPerFrame (+0x330) and never touches the tilt angles
+     * (asm:1342739-1342742), so it hands the speed to the single writer below
+     * instead of restarting the tilt. `facing` is the direction of the rock
+     * relative to the hull, which is what picks the pivot edge on the render side.
      */
     applyRocking(facing: number, magnitude: number, sourceDistance: number): void {
         if (this.rules.consideredAircraft) {
@@ -191,21 +194,43 @@ export class Vehicle extends Techno {
         if (!(speed >= ROCK_MIN_SPEED)) {
             return;
         }
-        this.rocking = {
-            facing: facing,
-            angle: 0,
-            speed: Math.min(speed, ROCK_MAX_SPEED),
-            seq: ++this.rockingSeq
-        };
+        this.applyRockingSpeed(facing, Math.min(speed, ROCK_MAX_SPEED));
     }
     /**
-     * Starts a rock at an exact tilt speed, bypassing TechnoClass::Rock: retail
-     * CaptureManagerClass::HandleOverload (0x471A50) writes
-     * RockingSidewaysPerFrame (+0x330) directly with +-0.015 (tier 1) or +-0.03,
-     * so there is no distance falloff, no Weight division and no 0.01 floor.
-     * UpdateBodyTilt then integrates it like any other rock.
+     * Writes the tilt speed — the one entry the integrator sees, shared by
+     * TechnoClass::Rock and by retail CaptureManagerClass::HandleOverload
+     * (0x471A50), which writes RockingSidewaysPerFrame (+0x330) directly with
+     * +-0.015 (tier 1) or +-0.03, with no distance falloff, no Weight division
+     * and no 0.01 floor. Retail keeps one tilt state per unit, so a write that
+     * lands while a rock is still in flight and carries the live rock's own
+     * facing leaves the current angle alone and only replaces the speed; a write
+     * on the exact opposite facing does the same with the sign flipped, which is
+     * what knocks the hull back through level.
+     * ceiling: one tilt axis, matched on an exact facing (delta 0 or 180). Retail
+     * composes sideways (+0x330) and forwards (+0x334) independently, so a rock
+     * from a perpendicular side restarts the tilt here instead of adding to it —
+     * and so does any other facing, including a near one: Warhead.rockVehicle
+     * passes an arbitrary float facing, so a second blast from roughly the same
+     * side restarts the swing from level rather than refreshing it.
      */
     applyRockingSpeed(facing: number, speed: number): void {
+        const live = this.rocking;
+        if (live) {
+            const delta = ((facing - live.facing) % 360 + 360) % 360;
+            if (delta === 0) {
+                live.speed = speed;
+                live.seq = ++this.rockingSeq;
+                return;
+            }
+            // At level there is no tilt to preserve, and a negative angle about the
+            // live pivot would draw the hull dipping through the ground on the far
+            // side; the same tilt is a fresh rock about the opposite pivot.
+            if (delta === 180 && live.angle !== 0) {
+                live.speed = -speed;
+                live.seq = ++this.rockingSeq;
+                return;
+            }
+        }
         this.rocking = {
             facing: facing,
             angle: 0,

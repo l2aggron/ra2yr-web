@@ -178,6 +178,44 @@ export const buildingHits = (page, key) => page.evaluate((name) => {
     return { hits: [...record.hits], heals: [...record.heals] };
 }, key);
 
+/**
+ * Every magnetic-wave mesh the world scene currently holds, with the color the
+ * shader is actually tinted with, plus [AudioVisual] MagnaBeamColor read from
+ * the rules for the comparison (never hard-coded).
+ *
+ * The meshes are `fx_magwave` (MagneticWaveFx.create3DObject), and there can be
+ * more than one: MagnetBeamPlugin keeps a persistent band while
+ * MagnetizedTrait.getLifter() answers, and Projectile.ts draws a second,
+ * per-shot wave for 40 frames off the IsMagBeam weapon flag (SPEC-MAG-60) -- so
+ * "the beam is drawn" is `waves.length >= 1`, never `=== 1`.
+ *
+ * `uColor` is a THREE.Color; the plugin builds it as MagnaBeamColor / 255, so
+ * the comparison is against `magnaBeamColor.map((c) => c / 255)`.
+ */
+export const beamState = (page) => page.evaluate(() => {
+    const debug = window.__ra2debug;
+    const game = debug.game;
+    const waves = [];
+    const walk = (object) => {
+        if (object.name === 'fx_magwave') {
+            const color = object.material?.uniforms?.uColor?.value ?? null;
+            waves.push({
+                uuid: object.uuid,
+                visible: object.visible,
+                color: color ? { r: color.r, g: color.g, b: color.b } : null,
+            });
+        }
+        object.children?.forEach(walk);
+    };
+    const root = debug.worldScene?.scene ?? null;
+    if (root) walk(root);
+    return {
+        t: game.currentTick,
+        waves,
+        magnaBeamColor: [...game.rules.audioVisual.magnaBeamColor],
+    };
+});
+
 /** One line for a table cell: `8, 8, 2 by <source>` or `none`. */
 export const healsLine = (heals) => heals.length
     ? `${heals.map((h) => h.amount).join(', ')} by ${[...new Set(heals.map((h) => h.source))].join('/')}`

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<link rel="icon" href="data:,">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>e2e scenario editor</title>
+<link rel="stylesheet" href="/ui/editor.css" />
+</head>
+<body>
+<header id="top">
+    <span class="brand">e2e scenario editor</span>
+    <span id="rules-state" class="pill">rules: ?</span>
+    <span id="banner" class="banner" hidden></span>
+</header>
+
+<main>
+    <section id="pane-list" class="pane">
+        <div class="pane-head">
+            <input id="filter" type="search" placeholder="filter scenarios" autocomplete="off" />
+        </div>
+        <ul id="scenarios" class="scenarios"></ul>
+    </section>
+
+    <section id="pane-steps" class="pane">
+        <div class="pane-head">
+            <h1 id="scenario-name">—</h1>
+            <button id="why-toggle" type="button" class="toggle" aria-expanded="false">why</button>
+        </div>
+        <pre id="header-comment" class="header-comment" hidden></pre>
+        <ol id="steps" class="steps" tabindex="0"></ol>
+    </section>
+
+    <section id="pane-map" class="pane">
+        <div class="pane-head toolbar">
+            <button type="button" id="proj-iso" class="toggle on">iso</button>
+            <button type="button" id="proj-grid" class="toggle">grid</button>
+            <span class="sep"></span>
+            <button type="button" id="zoom-out" title="zoom out">−</button>
+            <span id="zoom-level">100%</span>
+            <button type="button" id="zoom-in" title="zoom in">+</button>
+        </div>
+        <div id="map" class="map-host"></div>
+        <div id="tray" class="tray" hidden>
+            <h2>computed at run time</h2>
+            <ul id="tray-list"></ul>
+        </div>
+        <div id="detail" class="detail"></div>
+        <ul id="warnings" class="warnings"></ul>
+    </section>
+</main>
+
+<footer id="bottom">
+    <div class="edits-col">
+        <h2>pending edits</h2>
+        <ul id="edits" class="edits"><li class="muted">drag a member on the map</li></ul>
+        <div class="row">
+            <button id="apply" type="button" disabled>Apply to file</button>
+            <button id="copy-prompt" type="button">Copy prompt</button>
+            <span id="apply-error" class="error"></span>
+        </div>
+    </div>
+    <div class="note-col">
+        <h2>note for <span id="note-step" class="mono">—</span></h2>
+        <textarea id="note" placeholder="what should change here, in words (kept in this browser)"></textarea>
+    </div>
+    <div class="prompt-col">
+        <h2>prompt</h2>
+        <pre id="prompt" class="prompt"></pre>
+    </div>
+</footer>
+
+<script type="module" src="/ui/editor.js"></script>
+</body>
+</html>

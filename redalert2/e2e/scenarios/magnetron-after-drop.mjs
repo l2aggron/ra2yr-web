@@ -1,5 +1,9 @@
 // What the Magnetron does AFTER it drops its victim (SPEC-MAG-9/28).
 //
+// Discharges the post-drop idle of yr-magnetron-lift, the check that used to be
+// a human one: after one drop the Magnetron stands idle and the tank stays where
+// it landed until ordered again (SPEC-MAG-31..35).
+//
 // Retail ends the engagement on arrival. The Cruising handler 0x54BFF0 releases
 // with the target flag set (`mov ecx,[eax+2B0h]; push 1; call 0x70FEE0` at
 // 0x54C1CB), and that flag makes TechnoClass::ReleaseLocomotor 0x70FEE0 finish
@@ -10,7 +14,10 @@
 // TechnoTypeClass+0xD99) keeps the idle Magnetron from picking the same tank
 // back up. Without that the standing order survives the drop, the victim is
 // inside [MagneticBeam] MinimumRange=3, and the pair walks across the map.
-import { ObjectType, spawnCast, castAttack, castSelect, markAction } from '../lib/game.mjs';
+import {
+    ObjectType, spawnCast, castAttack, castSelect, markAction,
+    revealCast, frameCast, caption,
+} from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 import { magnetronState } from '../lib/magnetron.mjs';
 
@@ -31,17 +38,30 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(speed.speed === 4 && config.gameSpeed === 6,
         'the game runs at speed 6 (60 ticks/s -> multiplier 4)', speed);
 
-    await markAction(page);
     const cast = await spawnCast(page, {
         lifter: ['TELE', ObjectType.Vehicle, 0, 6],
         victim: ['HTNK', ObjectType.Vehicle, 9, 6],
     });
     log(`  cast ${JSON.stringify(cast)}`);
+
+    const revealed = await revealCast(page);
+    const framed = await frameCast(page);
+    log(`  framed ${JSON.stringify(framed)}`);
+    section('framing');
+    expect(revealed.clear, 'every actor is out of the shroud', revealed);
+    expect(framed.visible, 'every actor is on screen (a map-edge clamp stayed inside the slack)', framed);
+    expect(framed.shrouded.length === 0, 'and nobody is left in the black at framing time', framed);
+
     await castSelect(page, 'victim');
+    await markAction(page, {
+        caption: 'magnetron-after-drop\nthe old human check of yr-magnetron-lift: after one drop the Magnetron stands idle\nand the tank stays where it landed until ordered again (SPEC-MAG-31..35)',
+    });
+
     const weapon = await castAttack(page, 'lifter', 'victim');
     expect(weapon === 'MagneticBeam', 'the Magnetron opens with its magnetic beam', { weapon });
 
     // Wait for the lift, then for the drop (the hold ending).
+    await caption(page, 'magnetron-after-drop\nthe one engagement: the beam lifts the tank and carries it in (SPEC-MAG-9)');
     let lifted = null;
     for (let i = 0; i < 80 && !lifted; i++) {
         await page.waitForTimeout(POLL_MS);
@@ -87,11 +107,13 @@ export async function run({ page, config, expect, table, section, log }) {
 
     // Retail's SetTarget(NULL): the attack is over the moment the victim arrives.
     section('the drop');
+    await caption(page, 'magnetron-after-drop\nthe arrival ends the engagement: no target, no task, no victim link (SPEC-MAG-31/32)');
     expect(dropped.target === null, 'the drop clears the Magnetron target', { target: dropped.target });
     expect(dropped.tasks === 0, 'the drop ends the attack task', { tasks: dropped.tasks });
     expect(dropped.magnetronVictim === null, 'the Magnetron drops its victim link',
         { magnetronVictim: dropped.magnetronVictim });
 
+    await caption(page, 'magnetron-after-drop\nthe watch: ~30 s with nobody ordered -- the Magnetron must never lift it again (SPEC-MAG-33..35)');
     const after = [];
     for (let i = 0; i < WATCH_SAMPLES; i++) {
         await page.waitForTimeout(POLL_MS);
@@ -127,4 +149,6 @@ export async function run({ page, config, expect, table, section, log }) {
         { elev: last.elev, hp: last.hp });
     expect(!(last.vic[0] === last.lift[0] && last.vic[1] === last.lift[1]),
         'the drop cell is NOT the Magnetron cell', { victim: last.vic, lifter: last.lift });
+
+    await caption(page, `Done: ${ticks} ticks (~${seconds} s at speed 6) after the drop --\nthe Magnetron idle, the tank still where it landed (SPEC-MAG-31..35)`);
 }

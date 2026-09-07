@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 // AttackTrait sits in an import cycle (MoveTask <-> harvester tasks); loading
 // HarvesterTrait first gives the order the app's own entry point produces.
-import '@/game/gameobject/trait/HarvesterTrait';
+import { HarvesterTrait } from '@/game/gameobject/trait/HarvesterTrait';
+import { GatherOreTask } from '@/game/gameobject/task/harvester/GatherOreTask';
+import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
+import { GameSpeed } from '@/game/GameSpeed';
 import { MagnetizedTrait } from '@/game/gameobject/trait/MagnetizedTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
@@ -1433,7 +1436,7 @@ describe('the faller fate follows the cell (SPEC-MAG-48..50, 52)', () => {
     });
 
     test('a drop onto another vehicle destroys the faller and still crushes the vehicle', () => {
-        // AC-3 + AC-3b. A Unit in the landing cell kills the faller outright
+        // AC-3 + AC-8. A Unit in the landing cell kills the faller outright
         // (0x54CA90, before any passability question), and the crush bullet
         // at the ground point still lands on what is underneath.
         const game = fakeGame({ fallingDamageMultiplier: 1, currentStrengthDamage: true });
@@ -1546,5 +1549,95 @@ describe('the faller fate follows the cell (SPEC-MAG-48..50, 52)', () => {
         expect(game.destroyed).toHaveLength(1);
         expect(game.destroyed[0].obj).toBe(victim);
         expect(game.destroyed[0].weaponInfo).toBeUndefined();
+    });
+});
+
+// AC-6: a harvester that was lifted has to go back to work on its own. The
+// release path is the real one - MagnetizedTrait.reset undoes the move disable
+// it applied, and HarvesterTrait's Idle re-arm (which skips a unit that cannot
+// move) then picks the harvester up on its next 20 s scan.
+const REARM_TICKS = 20 * GameSpeed.BASE_TICKS_PER_SECOND;
+
+/** fakeGame plus the two rules sections GatherOreTask reads on construction. */
+function harvesterGame() {
+    const game = fakeGame();
+    game.rules.ai = { tiberiumNearScan: 5, tiberiumFarScan: 20 };
+    game.rules.general = { closeEnough: 2 };
+    return game;
+}
+
+/**
+ * The ordinary victim, plus what a harvester needs: a combatant owner with a
+ * refinery to unload into, a real UnitOrderTrait and a real HarvesterTrait.
+ */
+function fakeHarvesterVictim() {
+    const victim = fakeVictim();
+    victim.name = 'HARV';
+    victim.owner = {
+        name: 'allies',
+        isCombatant: () => true,
+        buildings: new Set<any>([{ rules: { refinery: true } }]),
+    };
+    victim.traits = { filter: () => [] as any[] };
+    victim.resetGuardModeToIdle = () => undefined;
+    victim.unitOrderTrait = new UnitOrderTrait(victim);
+    victim.harvesterTrait = new HarvesterTrait(10);
+    return victim;
+}
+
+/** One game tick for both traits, in the order the game ticks them. */
+function tickHarvester(trait: MagnetizedTrait, victim: any, game: any, count: number) {
+    for (let i = 0; i < count; i++) {
+        (trait as any)[NotifyTick.onTick](victim);
+        victim.harvesterTrait[NotifyTick.onTick](victim, game);
+    }
+}
+
+describe('a released harvester gathers again (AC-6)', () => {
+    test('a held harvester never re-arms, however long the hold lasts', () => {
+        const game = harvesterGame();
+        const victim = fakeHarvesterVictim();
+        // Far enough that the pull cannot arrive and end the hold on its own.
+        const lifter = placeLifter(game, channelAt(fakeLifter(60), victim));
+        game.map.tileOccupation.occupyTileRange(victim.tile, victim);
+        const trait = new MagnetizedTrait();
+
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        expect(victim.moveTrait.isDisabled()).toBe(true);
+
+        tickHarvester(trait, victim, game, 2 * REARM_TICKS);
+        expect(trait.isActive()).toBe(true);
+        expect(victim.unitOrderTrait.getTasks()).toHaveLength(0);
+    });
+
+    test('once the lifter dies the harvester lands and gathers again', () => {
+        const game = harvesterGame();
+        const victim = fakeHarvesterVictim();
+        const lifter = placeLifter(game, channelAt(fakeLifter(60), victim));
+        game.map.tileOccupation.occupyTileRange(victim.tile, victim);
+        const trait = new MagnetizedTrait();
+
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tickHarvester(trait, victim, game, 2 * REARM_TICKS);
+        expect(victim.unitOrderTrait.getTasks()).toHaveLength(0);
+
+        // TechnoClass::PointerExpired 0x7077C0: the lifter leaves the field.
+        lifter.isDestroyed = true;
+        lifter.isSpawned = false;
+        // The fall keeps the harvester disabled, so the re-gather window is
+        // counted from the LANDING, not from the lifter's death.
+        for (let i = 0; i < 200 && trait.isActive(); i++) {
+            tickHarvester(trait, victim, game, 1);
+        }
+        expect(trait.isActive()).toBe(false);
+        expect(victim.position.tileElevation).toBe(0);
+        expect(victim.moveTrait.isDisabled()).toBe(false);
+        expect(victim.zone).toBe(ZoneType.Ground);
+        expect(victim.unitOrderTrait.getTasks()).toHaveLength(0);
+
+        tickHarvester(trait, victim, game, REARM_TICKS + 2);
+        const tasks = victim.unitOrderTrait.getTasks();
+        expect(tasks).toHaveLength(1);
+        expect(tasks[0]).toBeInstanceOf(GatherOreTask);
     });
 });

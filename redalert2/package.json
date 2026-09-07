@@ -11,6 +11,7 @@
     "test": "bun test",
     "typecheck:entry": "bun --bun tsc -p tsconfig.build.json",
     "e2e": "bun e2e/run.mjs",
+    "e2e:editor": "bun e2e/editor/server.mjs",
     "preview": "bun --bun vite preview",
     "live:runtime": "bun scripts/live-interaction-runtime.mjs",
     "live:runtime:build": "bun --bun vite build && bun scripts/live-interaction-runtime.mjs",

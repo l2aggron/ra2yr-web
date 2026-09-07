@@ -582,8 +582,17 @@ export async function revealCast(page, keys = null, { extraTiles = [] } = {}) {
  * `extraTiles` (`[{ rx, ry }]`) widen the box to places that hold no cast
  * member yet (see `revealCast`). The returned `box` is the tile rectangle that
  * was framed, so a scenario can check later arrivals against it.
+ *
+ * `maxZoom` is the ceiling the framing may zoom IN to; the default 2 is the
+ * product clamp `CameraZoom.MAX_ZOOM` (`CameraZoom.ts:68`), which `setZoom`
+ * enforces unless `runtimeVars.freeCamera` is set (`CameraZoom.ts:92-94`). A
+ * value above 2 therefore turns the free camera on for the rest of the run --
+ * which ALSO lifts the pan limits (`CameraPan.ts:46`), so the camera may then
+ * be panned past the map edge and `panTo` no longer clamps. That is what a
+ * small cast wants: at zoom 2 a two-unit scene is a pair of specks, and the
+ * recording is evidence a human reads.
  */
-export async function frameCast(page, keys = null, { padding = 0.85, extraTiles = [] } = {}) {
+export async function frameCast(page, keys = null, { padding = 0.85, extraTiles = [], maxZoom = 2 } = {}) {
     const box = await page.evaluate(([wanted, extras]) => {
         const debug = window.__ra2debug;
         const cast = window.__e2eCast;
@@ -654,15 +663,18 @@ export async function frameCast(page, keys = null, { padding = 0.85, extraTiles 
         (box.viewport.width * padding) / Math.max(extent.width, 1),
         (box.viewport.height * padding) / Math.max(extent.height, 1),
     );
-    // No clamping here: setZoom already snaps onto the device-pixel grid and
+    // No clamping DOWN here: setZoom already snaps onto the device-pixel grid and
     // clamps to [minZoom, MAX_ZOOM] (CameraZoom.ts:92-94), and minZoom is private
     // and below 1. Clamping on this side would floor the zoom at 1 and defeat the
-    // whole point when the cast is too wide to fit at 1.
-    const zoom = await page.evaluate((wanted) => {
-        const cameraZoom = window.__ra2debug.worldScene.cameraZoom;
-        cameraZoom.setZoom(wanted);
+    // whole point when the cast is too wide to fit at 1. The only ceiling applied
+    // is `maxZoom`, and only above the product clamp does it need the free camera.
+    const zoom = await page.evaluate(([wanted, ceiling]) => {
+        const debug = window.__ra2debug;
+        if (ceiling > 2) debug.runtimeVars.freeCamera.value = true;
+        const cameraZoom = debug.worldScene.cameraZoom;
+        cameraZoom.setZoom(Math.min(wanted, ceiling));
         return cameraZoom.getZoom();
-    }, want);
+    }, [want, maxZoom]);
 
     const centre = { rx: (box.minRx + box.maxRx + 1) / 2 - 0.5, ry: (box.minRy + box.maxRy + 1) / 2 - 0.5 };
     const framed = await panTo(page, centre);
