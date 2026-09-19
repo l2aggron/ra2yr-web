@@ -2,6 +2,7 @@ import { GasParticleSystem } from "@/game/gas/GasParticleSystem";
 import { GasParticleType } from "@/game/gas/GasParticle";
 import { NotifyTick } from "@/game/trait/interface/NotifyTick";
 import { Warhead } from "@/game/Warhead";
+import { Coords } from "@/game/Coords";
 import { getAnimDurationTicks } from "@/game/art/animDuration";
 interface TrackedAnimation {
     spawnsParticle: GasParticleType;
@@ -41,8 +42,12 @@ export class GasCloudTrait {
      * emits at its own middle frame. WHICH animation to play for a given event
      * -- e.g. VIRUSD on a Virus kill -- is a companion task's job; an art name
      * with no SpawnsParticle is a no-op here, same as any other animation.
+     * The emission location is always the anim's own tile centre - never a
+     * separately supplied point - so the spawned particle's birth cell and its
+     * first location agree (GasParticle's damage tick resolves the cell from
+     * location, not from the birth-tile record).
      */
-    playAnimation(animName: string, tile: any, location: { x: number; y: number }, game: any): void {
+    playAnimation(animName: string, tile: any, game: any): void {
         const art = game.art.getAnimation(animName);
         if (!art.spawnsParticle) {
             return;
@@ -52,7 +57,7 @@ export class GasCloudTrait {
             numParticles: art.numParticles,
             durationTicks: getAnimDurationTicks(art),
             tile,
-            location,
+            location: Coords.tileToWorld(tile.rx + 0.5, tile.ry + 0.5),
         }, game);
     }
     /** [Particles] -> GasParticleType, resolving Warhead and the NextParticle chain (SPEC-GAS-6/21/22). */

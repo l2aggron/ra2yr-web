@@ -1,9 +1,9 @@
 import { Warhead } from "@/game/Warhead";
+import { Coords } from "@/game/Coords";
 import { clamp } from "@/util/math";
 import { getWindVector } from "@/game/gas/windTable";
-// The particle-type keys this file needs (kflow/tasks/ACTIVE/yr-gas-cloud-particles
-// change set #1). Rules parsing of [Particles] itself belongs to a companion
-// task; this is the shape that parsing is expected to produce.
+// The particle-type keys this file needs: the shape ParticleRules.ts parses
+// [Particles] into, adapted by GasCloudTrait.resolveParticleType.
 export interface GasParticleType {
     maxDC: number;
     maxEC: number;
@@ -27,6 +27,7 @@ export class GasParticle {
     constructor(
         public readonly id: number,
         public readonly type: GasParticleType,
+        /** The cell the particle was born over. Kept for that spawn record only (AC-9) - the damage tick re-resolves the current cell from `location` on every tick, since drift and wind move the two apart over the particle's life. */
         public readonly tile: any,
         public location: { x: number; y: number },
         public velocity: { x: number; y: number },
@@ -36,11 +37,12 @@ export class GasParticle {
         this.remainingDC = type.maxDC;
     }
     /**
-     * Retail order (0x62BD50 body, then Dispatch's own `if (--RemainingEC ==
-     * 0) expired = 1`): the EC countdown is read here first because the state
-     * counter's age (`MaxEC - RemainingEC`) must already reflect this tick,
-     * and an EC-expiring tick does no further work - its location must stay
-     * exactly where NextParticle succession expects to find it.
+     * Deliberately not retail's own order (0x62BD50 body, then Dispatch's
+     * `if (--RemainingEC == 0) expired = 1`): decrementing first here, rather
+     * than after the body runs, matches this engine's AC-30/AC-32 state-timing
+     * tests exactly but means the tick that empties RemainingEC does no
+     * drift/damage/move of its own - a real, accepted simplification, not
+     * retail's own sequencing.
      */
     tick(game: any, house: any): void {
         this.remainingEC--;
@@ -81,6 +83,13 @@ export class GasParticle {
         }
         this.remainingDC = this.type.maxDC;
         const warhead = this.type.warhead;
+        // 0x62C200: MapClass::GetCellAt(this->Location) - the cell is
+        // re-derived from where the particle is NOW, not from `this.tile`
+        // (its birth cell), so drift and wind carry the damage with it.
+        const tile = game.map.tiles.getByMapCoords(
+            Math.floor(this.location.x / Coords.LEPTONS_PER_TILE),
+            Math.floor(this.location.y / Coords.LEPTONS_PER_TILE),
+        );
         // Kill credit is 'attacker NULL': weaponInfo carries the system's
         // owning house and no obj, the shape Game.destroyObject already
         // credits (SPEC-GAS-7/8/9/10 - no AltObject list, the tick is
@@ -89,8 +98,8 @@ export class GasParticle {
         // other damage source, including the InfDeath pick the Virus
         // mutate-death stub keys off.
         const killer = house ? { player: house } : undefined;
-        for (const obj of game.map.getObjectsOnTile(this.tile)) {
-            if (!warhead.canDamage(obj, this.tile, obj.zone)) {
+        for (const obj of game.map.getObjectsOnTile(tile)) {
+            if (!warhead.canDamage(obj, tile, obj.zone)) {
                 continue;
             }
             const damage = warhead.computeDamage(this.type.damage, obj, game);
@@ -103,7 +112,10 @@ export class GasParticle {
     /** 0x62BD50 step 3: state advance + EndStateAI wrap/expire. */
     private advanceState(): void {
         const age = this.type.maxEC - this.remainingEC;
-        const divisor = (this.id & 1) + this.type.stateAIAdvance;
+        // Floored to 1: a StateAIAdvance=0 particle would otherwise divide by
+        // zero on an even id (age % 0 is NaN, which never equals 0), stalling
+        // the state counter - and DeleteOnStateLimit with it - forever.
+        const divisor = Math.max(1, (this.id & 1) + this.type.stateAIAdvance);
         if (age % divisor !== 0) {
             return;
         }

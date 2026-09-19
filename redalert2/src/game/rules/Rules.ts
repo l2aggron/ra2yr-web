@@ -557,19 +557,23 @@ export class Rules {
     private readParticleSystems(): void {
         this.particleSystemTypes.forEach(name => {
             const section = this.ini.getSection(name);
-            if (!section) {
-                throw new Error("Missing rules section for particle system type " + name);
+            if (section) {
+                this.particleSystemRules.set(name, new ParticleSystemRules().readIni(section));
             }
-            this.particleSystemRules.set(name, new ParticleSystemRules().readIni(section));
+            else {
+                this.logger?.debug(`Particle system "${name}" has no rules section`);
+            }
         });
     }
     private readParticles(): void {
         this.particleTypes.forEach(name => {
             const section = this.ini.getSection(name);
-            if (!section) {
-                throw new Error("Missing rules section for particle type " + name);
+            if (section) {
+                this.particleRules.set(name, new ParticleRules().readIni(section));
             }
-            this.particleRules.set(name, new ParticleRules().readIni(section));
+            else {
+                this.logger?.debug(`Particle "${name}" has no rules section`);
+            }
         });
     }
     private buildWeaponsList(): void {
