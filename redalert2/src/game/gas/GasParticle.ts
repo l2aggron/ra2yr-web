@@ -90,6 +90,14 @@ export class GasParticle {
             Math.floor(this.location.x / Coords.LEPTONS_PER_TILE),
             Math.floor(this.location.y / Coords.LEPTONS_PER_TILE),
         );
+        // Off the tile array (drifted past the map edge) there is no cell and
+        // so nothing to damage this tick. The MaxDC reload above has already
+        // run, so the cadence is unaffected. Retail's GetCellAt 0x565730 is
+        // understood (YRpp MapClass::InvalidCell, not re-read in our
+        // decompile) to return an empty dummy cell there - same outcome.
+        if (!tile) {
+            return;
+        }
         // Kill credit is 'attacker NULL': weaponInfo carries the system's
         // owning house and no obj, the shape Game.destroyObject already
         // credits (SPEC-GAS-7/8/9/10 - no AltObject list, the tick is
@@ -111,12 +119,18 @@ export class GasParticle {
     }
     /** 0x62BD50 step 3: state advance + EndStateAI wrap/expire. */
     private advanceState(): void {
-        const age = this.type.maxEC - this.remainingEC;
+        // Retail: (Fetch_ID() + (MaxEC - RemainingEC)) % ((Fetch_ID() & 1) + StateAIAdvance).
+        // The id term phases each particle's steps so a cloud does not
+        // animate in lockstep; `this.id` is the system's deterministic
+        // sequential id standing in for Fetch_ID(). The numerator may be
+        // negative (RemainingEC starts above MaxEC); JS `%` truncates like C,
+        // and -0 === 0, so the retail comparison holds unchanged.
+        const phase = this.id + this.type.maxEC - this.remainingEC;
         // Floored to 1: a StateAIAdvance=0 particle would otherwise divide by
         // zero on an even id (age % 0 is NaN, which never equals 0), stalling
         // the state counter - and DeleteOnStateLimit with it - forever.
         const divisor = Math.max(1, (this.id & 1) + this.type.stateAIAdvance);
-        if (age % divisor !== 0) {
+        if (phase % divisor !== 0) {
             return;
         }
         this.state++;

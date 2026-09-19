@@ -454,6 +454,63 @@ describe('AC-14: the per-cell damage tick fires every MaxDC frames, the first Ma
         particle.tick(game, house);
         expect(victim.healthTrait.health).toBe(90);
     });
+    test('gap: a particle drifted off the tile array skips the damage for that tick and keeps its MaxDC cadence', () => {
+        const cell = tileOf();
+        const victim = gasVictim(cell);
+        cell.objects.push(victim);
+        const type = dummyType({ maxDC: 30, damage: 5 });
+        const particle = makeParticle(type, cell);
+        let onMap = false;
+        const game = makeGame({
+            map: {
+                // The real TileOccupation dereferences tile.rx, so an
+                // undefined tile throws exactly as production would.
+                getObjectsOnTile: (tile: any) => { void tile.rx; return tile.objects; },
+                tiles: { getByMapCoords: () => (onMap ? cell : undefined) },
+            },
+        });
+        const house = { name: 'GasHouse' };
+
+        for (let i = 0; i < 30; i++) {
+            game.currentTick++;
+            expect(() => particle.tick(game, house)).not.toThrow();
+        }
+        expect(victim.healthTrait.health).toBe(100);
+
+        onMap = true;
+        for (let i = 0; i < 29; i++) {
+            game.currentTick++;
+            particle.tick(game, house);
+        }
+        expect(victim.healthTrait.health).toBe(100);
+        game.currentTick++;
+        particle.tick(game, house);
+        expect(victim.healthTrait.health).toBe(95);
+    });
+
+    test('through GasCloudTrait the first damage lands MaxDC frames after the emitting tick', () => {
+        const cell = tileOf();
+        const victim = gasVictim(cell);
+        cell.objects.push(victim);
+        const type = dummyType({ maxDC: 30, damage: 5 });
+        const { game } = makeTrackedGame({ homeTile: cell });
+        const trait = new GasCloudTrait({ name: 'GasHouse' });
+
+        trait.trackAnimation({ spawnsParticle: type, numParticles: 1, durationTicks: 2, tile: cell, location: { x: 0, y: 0 } }, game);
+        game.currentTick++;
+        trait[NotifyTick.onTick](game);
+        expect(trait.system.particles).toHaveLength(1);
+
+        for (let i = 0; i < 29; i++) {
+            game.currentTick++;
+            trait[NotifyTick.onTick](game);
+        }
+        expect(victim.healthTrait.health).toBe(100);
+
+        game.currentTick++;
+        trait[NotifyTick.onTick](game);
+        expect(victim.healthTrait.health).toBe(95);
+    });
 });
 
 describe('AC-15: the tick never touches an object outside the particle\'s own cell', () => {
@@ -846,16 +903,41 @@ describe('AC-30: the state counter advances every StateAIAdvance frames of age, 
         const type = dummyType({ stateAIAdvance: 4, endStateAI: 9999, deleteOnStateLimit: false, windEffect: 0 });
         const particle = new GasParticle(1, type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, type.maxEC);
         const game = makeGame({ generateRandomInt: (_min: number, max: number) => max });
+        const stepTicks: number[] = [];
 
-        for (let i = 0; i < 4; i++) {
+        for (let i = 1; i <= 20; i++) {
             game.currentTick++;
+            const before = particle.state;
             particle.tick(game, { name: 'GasHouse' });
+            if (particle.state !== before) {
+                stepTicks.push(i);
+            }
         }
-        expect(particle.state).toBe(0);
+        expect(stepTicks.length).toBeGreaterThan(1);
+        for (let k = 1; k < stepTicks.length; k++) {
+            expect(stepTicks[k] - stepTicks[k - 1]).toBe(5);
+        }
+    });
 
-        game.currentTick++;
-        particle.tick(game, { name: 'GasHouse' });
-        expect(particle.state).toBe(1);
+    test('the particle id phases the step: (id + age) % divisor, so equal-parity ids step on different frames', () => {
+        const type = dummyType({ stateAIAdvance: 4, endStateAI: 9999, deleteOnStateLimit: false, windEffect: 0 });
+        const game = makeGame({ generateRandomInt: (_min: number, max: number) => max });
+        const firstStep = (id: number) => {
+            const particle = new GasParticle(id, type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, type.maxEC);
+            for (let i = 1; i <= 10; i++) {
+                particle.tick(game, { name: 'GasHouse' });
+                if (particle.state > 0) {
+                    return i;
+                }
+            }
+            return -1;
+        };
+        // divisor 4 for even ids: age where (id + age) % 4 == 0.
+        expect(firstStep(0)).toBe(4);
+        expect(firstStep(2)).toBe(2);
+        // divisor 5 for odd ids.
+        expect(firstStep(1)).toBe(4);
+        expect(firstStep(3)).toBe(2);
     });
 
     test('gap: StateAIAdvance=0 on an even id does not stall the counter with a divide-by-zero', () => {

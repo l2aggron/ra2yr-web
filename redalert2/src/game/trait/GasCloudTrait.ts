@@ -81,7 +81,14 @@ export class GasCloudTrait {
             nextParticleOffset: rules.nextParticle ? { x: offsetX ?? 0, y: offsetY ?? 0 } : undefined,
         };
     }
+    /**
+     * The system ticks first, then this frame's emissions are added: a
+     * particle is not ticked on the frame it is born, so its first damage
+     * tick lands exactly MaxDC frames after emission (AC-14) and it keeps its
+     * full RemainingEC.
+     */
     [NotifyTick.onTick](game: any): void {
+        this.system[NotifyTick.onTick](game);
         for (const entry of this.tracked) {
             if (!entry.emitted && game.currentTick >= entry.middleTick) {
                 for (let i = 0; i < entry.anim.numParticles; i++) {
@@ -91,6 +98,5 @@ export class GasCloudTrait {
             }
         }
         this.tracked = this.tracked.filter(entry => !entry.emitted);
-        this.system[NotifyTick.onTick](game);
     }
 }
