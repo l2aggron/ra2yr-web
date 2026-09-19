@@ -62,7 +62,7 @@ export class CsfFile {
         stream.readInt32();
         this.language = stream.readInt32() as CsfLanguage;
         console.log(`[CsfFile] Header parsed. Stream position: ${stream.position}, Declared labels: ${numLabels}, Declared lang ID: ${this.language}`);
-        for (let i = 0; i < numLabels; i++) {
+        entryLoop: for (let i = 0; i < numLabels; i++) {
             if (stream.position + 4 > stream.byteLength) {
                 console.error(`[CsfFile] Entry ${i}/${numLabels}: Not enough data for LBL magic. Stopping.`);
                 break;
@@ -90,6 +90,23 @@ export class CsfFile {
             const labelName = stream.readString(labelNameLength);
             if (numPairs !== 1) {
                 console.warn(`[CsfFile] Entry ${i}/${numLabels}: Label '${labelName}' has ${numPairs} pairs (expected 1). Treating as empty string.`);
+                // Each declared pair still occupies a (length, chars) block on disk;
+                // it must be skipped byte-for-byte or every label that follows desyncs.
+                for (let p = 0; p < numPairs; p++) {
+                    if (stream.position + 4 > stream.byteLength) {
+                        console.error(`[CsfFile] Entry ${i}/${numLabels} ('${labelName}'): Not enough data for pair ${p}/${numPairs} length. Stopping.`);
+                        break entryLoop;
+                    }
+                    const pairLength = stream.readInt32();
+                    const pairBytes = pairLength * 2;
+                    if (pairLength < 0 || stream.position + pairBytes > stream.byteLength) {
+                        console.error(`[CsfFile] Entry ${i}/${numLabels} ('${labelName}'): Invalid or out-of-range pair ${p}/${numPairs} length ${pairLength}. Stopping.`);
+                        break entryLoop;
+                    }
+                    if (pairBytes > 0) {
+                        stream.readUint8Array(pairBytes);
+                    }
+                }
                 this.data[labelName.toUpperCase()] = "";
                 continue;
             }

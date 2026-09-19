@@ -35,12 +35,12 @@ export class Strings {
         this.data[key.toLowerCase()] = value;
     }
     public has(key: string): boolean {
-        return !!this.data[key.toLowerCase()];
+        return this.data[key.toLowerCase()] !== undefined;
     }
     public get(key: string, ...args: any[]): string {
         const name = String(key);
         let value = this.data[name.toLowerCase()];
-        if (value) {
+        if (value !== undefined) {
             if (typeof value !== 'string') {
                 console.warn(`Invalid string value for name "${key}"`);
                 return key as unknown as string;
