@@ -102,6 +102,9 @@ describe('TransientAnim.update() with only a report sound (AC-1, AC-2)', () => {
     });
 });
 
+// ceiling: keeping Anim's single firing point means art with both StartSound
+// and Report now plays only StartSound, where retail plays both -- the cost
+// of one firing point, pinned here.
 describe('TransientAnim.update() with both startSound and report (AC-3, AC-4)', () => {
     test('the start frame plays startSound exactly once, never report', () => {
         const worldSound = makeWorldSound();

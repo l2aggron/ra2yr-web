@@ -258,9 +258,6 @@ export class Anim {
     isAnimFinished(): boolean {
         return this.imageMissing || this.animation?.getState() === AnimationState.STOPPED;
     }
-    isAnimNotStarted(): boolean {
-        return this.animation?.getState() === AnimationState.NOT_STARTED;
-    }
     endAnimationLoop(): void {
         this.animation?.endLoopAndPlayToEnd();
     }
