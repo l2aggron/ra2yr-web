@@ -65,3 +65,22 @@ export class AnimFrameClock {
         return this.frameCount - this.currentFrame;
     }
 }
+
+export interface DeployAnimArt {
+    getNumber(key: string, defaultValue: number): number;
+}
+
+/**
+ * Retail `UnitClass::Deploy`/`Undeploy`: the transition completes when
+ * `Animation.Value` (which starts at `Start` and advances by 1 every
+ * `900 / Rate` ticks) reaches `End + Start - offset` - `Start` cancels out, so
+ * this is `(End - offset)` anim frames of `900 / Rate` ticks each. `offset` is
+ * 1 for deploy, 2 for undeploy.
+ */
+export const getDeployTransitionTicks = (anim: DeployAnimArt, offset: number): number => {
+    const defaultRate = 60 * GameSpeed.BASE_TICKS_PER_SECOND;
+    const rate = anim.getNumber("Rate", defaultRate);
+    const ticksPerFrame = GameSpeed.BASE_TICKS_PER_SECOND / (rate / 60);
+    const end = anim.getNumber("End", offset);
+    return Math.max(0, end - offset) * ticksPerFrame;
+};

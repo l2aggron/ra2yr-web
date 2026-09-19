@@ -98,8 +98,15 @@ export class DeployOrder extends Order {
         if ((sourceObject.isInfantry() || sourceObject.isVehicle()) && sourceObject.deployerTrait) {
             return [
                 new CallbackTask(() => {
-                    sourceObject.deployerTrait.toggleDeployed();
-                    this.game.events.dispatch(new UnitDeployUndeployEvent(sourceObject, sourceObject.deployerTrait.isDeployed() ? "undeploy" : "deploy"));
+                    const deployerTrait = sourceObject.deployerTrait;
+                    deployerTrait.toggleDeployed();
+                    // A simple deployer may only just have latched a pending
+                    // landing or a timed transition; it dispatches its own
+                    // UnitDeployUndeployEvent once the transition actually
+                    // starts (see DeployerTrait's NotifyTick.onTick).
+                    if (!deployerTrait.isTransitioning() && !deployerTrait.isDescending()) {
+                        this.game.events.dispatch(new UnitDeployUndeployEvent(sourceObject, deployerTrait.isDeployed() ? "undeploy" : "deploy"));
+                    }
                 }),
             ];
         }

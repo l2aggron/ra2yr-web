@@ -28,6 +28,11 @@ interface GameObject {
     stance?: StanceType;
     dockTrait?: DockTrait;
     art: Art;
+    deployerTrait?: DeployerTrait;
+}
+interface DeployerTrait {
+    isDescending(): boolean;
+    cancelPendingDeploy(): void;
 }
 interface Tile {
     onBridgeLandType?: boolean;
@@ -44,6 +49,8 @@ interface GameObjectRules {
     jumpjetSpeed: number;
     jumpjetTurnRate: number;
     crate?: boolean;
+    isSimpleDeployer?: boolean;
+    deployToLand?: boolean;
 }
 interface UnitOrderTrait {
     getCurrentTask(): Task | undefined;
@@ -134,8 +141,14 @@ export class JumpjetLocomotor {
                             game.map.terrain.getPassableSpeed(gameObject.tile, SpeedType.Foot, true, !!gameObject.tile.onBridgeLandType) &&
                         0 ===
                             game.map.terrain.findObstacles({ tile: gameObject.tile, onBridge: bridge }, gameObject).length));
+            // Retail JumpjetLocomotionClass::Cruising/Hovering: IsSimpleDeployer +
+            // DeployToLand hovers on arrival instead of landing, and only descends
+            // once a deploy is pending (the InAir latch, mirrored by DeployerTrait).
+            const hoversUntilDeploy = !!gameObject.rules.isSimpleDeployer && !!gameObject.rules.deployToLand;
+            const deployPending = !!gameObject.deployerTrait?.isDescending();
+            const shouldLand = canLand && (!hoversUntilDeploy || deployPending);
             let targetHeight: number;
-            if (canLand) {
+            if (shouldLand) {
                 const tileHeight = gameObject.tile.z + (bridge?.tileElevation ?? 0);
                 targetHeight = Coords.tileHeightToWorld(tileHeight);
             }
@@ -148,16 +161,7 @@ export class JumpjetLocomotor {
                         .reduce((max, obj) => Math.max(max, obj.tileElevation + obj.art.height), 0);
                 targetHeight = Coords.tileHeightToWorld(maxObjectHeight) + gameObject.rules.jumpjetHeight;
             }
-            const currentHeight = gameObject.position.worldPosition.y;
-            if (targetHeight !== currentHeight) {
-                const climbRate = gameObject.rules.jumpjetClimb;
-                const heightDiff = Math.abs(targetHeight - currentHeight);
-                const climbAmount = Math.sign(targetHeight - currentHeight) * Math.min(climbRate, heightDiff);
-                const oldElevation = gameObject.tileElevation;
-                gameObject.position.moveByLeptons3(new Vector3(0, climbAmount, 0));
-                gameObject.moveTrait.handleElevationChange(oldElevation, game);
-            }
-            else if (canLand) {
+            const land = () => {
                 gameObject.zone = ZoneType.Ground;
                 gameObject.onBridge = !!bridge;
                 game.events.dispatch(new ObjectLandEvent(gameObject));
@@ -167,6 +171,23 @@ export class JumpjetLocomotor {
                 if (crate) {
                     game.crateGeneratorTrait.pickupCrate(gameObject, crate, game);
                 }
+            };
+            const currentHeight = gameObject.position.worldPosition.y;
+            if (targetHeight !== currentHeight) {
+                const climbRate = gameObject.rules.jumpjetClimb;
+                const heightDiff = Math.abs(targetHeight - currentHeight);
+                const climbAmount = Math.sign(targetHeight - currentHeight) * Math.min(climbRate, heightDiff);
+                const oldElevation = gameObject.tileElevation;
+                gameObject.position.moveByLeptons3(new Vector3(0, climbAmount, 0));
+                gameObject.moveTrait.handleElevationChange(oldElevation, game);
+                // Retail's Descending(4) grounds the same frame it reaches height 0 -
+                // a forced deploy descent does not wait an extra tick to touch down.
+                if (shouldLand && deployPending && gameObject.position.worldPosition.y === targetHeight) {
+                    land();
+                }
+            }
+            else if (shouldLand) {
+                land();
             }
         }
     }
@@ -178,6 +199,10 @@ export class JumpjetLocomotor {
     onNewWaypoint(gameObject: GameObject, param2: any, param3: any): void {
         this.currentMoveDir = FacingUtil.toMapCoords(gameObject.direction);
         this.cancelDestLeptons = undefined;
+        // Retail JumpjetLocomotionClass::MoveTo: a move order during the landing cancels the deploy.
+        if (gameObject.deployerTrait?.isDescending()) {
+            gameObject.deployerTrait.cancelPendingDeploy();
+        }
     }
     tick(gameObject: GameObject, param2: any, destination: Vector2, isCancel: boolean): TickResult {
         if (gameObject.zone !== ZoneType.Air) {

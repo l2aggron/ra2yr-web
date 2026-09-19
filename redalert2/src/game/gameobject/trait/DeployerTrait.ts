@@ -1,5 +1,8 @@
 import { StanceType } from "../infantry/StanceType";
 import { NotifyTick } from "./interface/NotifyTick";
+import { ZoneType } from "../unit/ZoneType";
+import { UnitDeployUndeployEvent } from "@/game/event/UnitDeployUndeployEvent";
+import { getDeployTransitionTicks, DeployAnimArt } from "@/game/art/animDuration";
 enum DeployFireState {
     None = 0,
     PreparingToFire = 1,
@@ -8,10 +11,13 @@ enum DeployFireState {
 }
 interface GameObject {
     isInfantry(): boolean;
+    isVehicle(): boolean;
     stance: StanceType;
     ammo: number;
+    zone: ZoneType;
     art: {
         fireUp: number;
+        deployingAnim?: DeployAnimArt;
     };
     isFiring: boolean;
     onBridge: boolean;
@@ -23,6 +29,8 @@ interface GameObject {
     };
     rules: {
         undeployDelay?: number;
+        isSimpleDeployer?: boolean;
+        deployToLand?: boolean;
     };
 }
 interface Weapon {
@@ -51,6 +59,9 @@ interface GameContext {
         };
     };
     createTarget(bridge: any, tile: any): any;
+    events: {
+        dispatch(event: any): void;
+    };
 }
 export class DeployerTrait implements NotifyTick {
     private gameObject: GameObject;
@@ -61,11 +72,30 @@ export class DeployerTrait implements NotifyTick {
     private deployFireCount: number = 0;
     private deployWeapon?: Weapon;
     private undeployDelay?: number;
+    // Retail UnitClass::InAir: a deploy was requested while above the ground on
+    // a DeployToLand vehicle - land first, the anim starts only once grounded.
+    private pendingLanding: boolean = false;
+    private deploying: boolean = false;
+    private undeploying: boolean = false;
+    private transitionTicksRemaining: number = 0;
+    private transitionDispatched: boolean = false;
     constructor(gameObject: GameObject) {
         this.gameObject = gameObject;
     }
     isDeployed(): boolean {
         return this.deployed;
+    }
+    /** Mid-transition (deploying or undeploying), timed by DeployingAnim. */
+    isTransitioning(): boolean {
+        return this.deploying || this.undeploying;
+    }
+    /** Latched "land first" - a deploy is pending and waiting to reach the ground. */
+    isDescending(): boolean {
+        return this.pendingLanding;
+    }
+    /** Retail JumpjetLocomotionClass::MoveTo: a move order during the landing cancels the deploy. */
+    cancelPendingDeploy(): void {
+        this.pendingLanding = false;
     }
     setDeployed(deployed: boolean): void {
         const wasDeployed = this.deployed;
@@ -95,9 +125,53 @@ export class DeployerTrait implements NotifyTick {
         }
     }
     toggleDeployed(): void {
+        if (this.isTransitioning() || this.pendingLanding) {
+            return;
+        }
+        const gameObject = this.gameObject;
+        if (gameObject.isVehicle() && gameObject.rules.isSimpleDeployer) {
+            const deploying = !this.deployed;
+            if (deploying && gameObject.rules.deployToLand && gameObject.zone !== ZoneType.Ground) {
+                this.pendingLanding = true;
+                return;
+            }
+            this.beginTransition(deploying);
+            return;
+        }
         this.setDeployed(!this.isDeployed());
     }
+    /** Retail UnitClass::Deploy/Undeploy: DeployingAnim (if any) times the transition. */
+    private beginTransition(deploying: boolean): void {
+        this.deploying = deploying;
+        this.undeploying = !deploying;
+        this.transitionDispatched = false;
+        const anim = this.gameObject.art.deployingAnim;
+        this.transitionTicksRemaining = anim ? getDeployTransitionTicks(anim, deploying ? 1 : 2) : 0;
+    }
     [NotifyTick.onTick](gameObject: GameObject, context: GameContext): void {
+        if (this.pendingLanding) {
+            if (gameObject.zone === ZoneType.Ground) {
+                this.pendingLanding = false;
+                this.beginTransition(true);
+            }
+            return;
+        }
+        if (this.isTransitioning()) {
+            if (!this.transitionDispatched) {
+                this.transitionDispatched = true;
+                context.events.dispatch(new UnitDeployUndeployEvent(gameObject, this.deploying ? "deploy" : "undeploy"));
+            }
+            if (this.transitionTicksRemaining > 0) {
+                this.transitionTicksRemaining--;
+            }
+            if (this.transitionTicksRemaining <= 0) {
+                const wasDeploying = this.deploying;
+                this.deploying = false;
+                this.undeploying = false;
+                this.setDeployed(wasDeploying);
+            }
+            return;
+        }
         if (this.undeployDelay !== undefined) {
             if (this.undeployDelay > 0) {
                 this.undeployDelay--;
@@ -171,12 +245,26 @@ export class DeployerTrait implements NotifyTick {
         return weapon.getCooldownTicks();
     }
     getHash(): number {
-        return this.deployed ? 1 : 0;
+        return (this.deployed ? 1 : 0) +
+            (this.pendingLanding ? 2 : 0) +
+            (this.deploying ? 4 : 0) +
+            (this.undeploying ? 8 : 0) +
+            this.transitionTicksRemaining;
     }
     debugGetState(): {
         deployed: boolean;
+        pendingLanding: boolean;
+        deploying: boolean;
+        undeploying: boolean;
+        transitionTicksRemaining: number;
     } {
-        return { deployed: this.deployed };
+        return {
+            deployed: this.deployed,
+            pendingLanding: this.pendingLanding,
+            deploying: this.deploying,
+            undeploying: this.undeploying,
+            transitionTicksRemaining: this.transitionTicksRemaining,
+        };
     }
     dispose(): void {
         this.gameObject = undefined as any;
