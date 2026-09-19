@@ -935,4 +935,29 @@ describe('yr-drain-house-power-output: PowerTrait reports 0 while drained', () =
         expect(change).toBeDefined();
         expect(change!.power).toBe(0);
     });
+
+    test('debugGetState exposes the unmasked rawPower while drained, for desync dumps', () => {
+        const s = drainScenario();
+        const plant = producer(200);
+        s.powerTrait.updateFrom(plant, 'add', s.world);
+        s.powerTrait.setDrained(plant, true, s.world);
+        expect(s.powerTrait.debugGetState().power).toBe(0);
+        expect(s.powerTrait.debugGetState().rawPower).toBe(200);
+    });
+
+    test('getHash tracks the unmasked rawPower while drained, so a desync in the producers stays visible', () => {
+        const low = drainScenario();
+        const lowPlant = producer(200);
+        low.powerTrait.updateFrom(lowPlant, 'add', low.world);
+        low.powerTrait.setDrained(lowPlant, true, low.world);
+
+        const high = drainScenario();
+        const highPlant = producer(300);
+        high.powerTrait.updateFrom(highPlant, 'add', high.world);
+        high.powerTrait.setDrained(highPlant, true, high.world);
+
+        expect(low.powerTrait.debugGetState().power).toBe(0);
+        expect(high.powerTrait.debugGetState().power).toBe(0);
+        expect(low.powerTrait.getHash()).not.toBe(high.powerTrait.getHash());
+    });
 });

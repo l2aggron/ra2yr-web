@@ -183,10 +183,14 @@ export class PowerTrait {
         }
     }
     getHash(): number {
-        return fnv32a([this.power, this.drain, this.drainedBuildings.size]);
+        // rawPower, not the masked `power`: a house with a drained producer
+        // hashes 0 for `power` on every client alike, so hashing that value
+        // would hide a desync in the accumulated producer contributions
+        // until the drain is released.
+        return fnv32a([this.rawPower, this.drain, this.drainedBuildings.size]);
     }
     debugGetState() {
-        return { power: this.power, drain: this.drain };
+        return { power: this.power, rawPower: this.rawPower, drain: this.drain };
     }
     dispose() {
         this.player = undefined;
