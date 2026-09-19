@@ -4,3 +4,7 @@
 *.sh  text eol=lf
 *.ps1 text eol=crlf
 *.cmd text eol=crlf
+# Obsidian's update-time-on-edit hashes vault.read() as LF. If git
+# checks these out as CRLF (core.autocrlf), the hash misses and the
+# plugin restamps `updated` to mtime on the next open.
+*.md  text eol=lf
