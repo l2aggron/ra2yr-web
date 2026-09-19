@@ -424,9 +424,12 @@ export class GameLoader {
                         filesToAdd.push(`${unloadingImageName}.vxl`);
                         // A simple deployer (e.g. the Siege Chopper) draws its
                         // turret from UnloadingClass too, unlike a harvester's
-                        // "full" overlay body, which has none.
+                        // "full" overlay body, which has none. Vehicle builds
+                        // this set with the deployer's own turretCount (its
+                        // TurretCount is fixed by class), so preload the same
+                        // count here or the two disagree when they differ.
                         if (obj.isSimpleDeployer && unloadingUnit.turret) {
-                            for (let i = 0; i < unloadingUnit.turretCount; ++i) {
+                            for (let i = 0; i < obj.turretCount; ++i) {
                                 filesToAdd.push(`${unloadingImageName}tur${i || ''}.vxl`);
                             }
                             const unloadingBarrelFile = `${unloadingImageName}barl.vxl`;

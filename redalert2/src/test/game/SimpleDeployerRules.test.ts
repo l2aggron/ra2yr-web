@@ -71,8 +71,10 @@ describe('Vehicle body/turret voxel selection while deployed', () => {
         const voxelFiles = new Map<string, { tag: string }>([
             ['schp.vxl', tagged('schp-body')],
             ['schptur.vxl', tagged('schp-turret')],
+            ['schpbarl.vxl', tagged('schp-barrel')],
             ['schd.vxl', tagged('schd-body')],
             ['schdtur.vxl', tagged('schd-turret')],
+            ['schdbarl.vxl', tagged('schd-barrel')],
         ]);
         const vxlBuilderFactory = {
             create: (vxl: { tag: string }) => ({
@@ -106,7 +108,7 @@ describe('Vehicle body/turret voxel selection while deployed', () => {
                 name: 'SCHP',
                 harvesterTrait: undefined,
                 deployerTrait: { isDeployed: () => deployed },
-                turretTrait: {},
+                turretTrait: { facing: 0 },
                 turretNo: 0,
             },
             voxels: { get: (file: string) => voxelFiles.get(file) },
@@ -115,6 +117,8 @@ describe('Vehicle body/turret voxel selection while deployed', () => {
             palette: {},
             vxlBuilderFactory,
             vxlBuilders: [] as any[],
+            tiltObj: new THREE.Object3D(),
+            dirWrapObj: new THREE.Object3D(),
         } as any;
     }
 
@@ -180,5 +184,22 @@ describe('Vehicle body/turret voxel selection while deployed', () => {
         expect(stub.harvesterAltVxl.visible).toBe(false);
         expect(stub.turret.visible).toBe(true);
         expect(stub.deployedTurret.visible).toBe(false);
+    });
+
+    // Previous review round: the deployed turret/barrel were added as siblings
+    // but never rotated/pitched, so a deployed unit's SCHD turret stayed frozen
+    // at rotation 0 while it tracked and fired at targets off to the side.
+    test('AC-17 follow-up: the deployed turret and barrel track the same facing as the live one', () => {
+        const stub = makeStub(true);
+        Vehicle.prototype.createMainObject.call(stub);
+        Vehicle.prototype.updateBodyVxl.call(stub);
+
+        stub.gameObject.turretTrait.facing = 90;
+        Vehicle.prototype.updateVxlRotation.call(stub, 0, true);
+
+        expect(stub.deployedTurret.rotation.y).toBe(stub.turret.rotation.y);
+        expect(stub.deployedTurret.rotation.y).not.toBe(0);
+        expect(stub.deployedBarrel.rotation.y).toBe(stub.barrel.rotation.y);
+        expect(stub.deployedBarrel.rotation.x).toBe(stub.barrel.rotation.x);
     });
 });

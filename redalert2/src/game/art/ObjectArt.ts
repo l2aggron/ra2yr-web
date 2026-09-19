@@ -12,6 +12,7 @@ import { FlhCoords } from "@/game/art/FlhCoords";
 import { Vector2 } from "@/game/math/Vector2";
 import { Vector3 } from "@/game/math/Vector3";
 import { SequenceType } from "@/game/art/SequenceType";
+import { DeployAnimArt } from "@/game/art/animDuration";
 interface ArtSection {
     getString(key: string, defaultValue?: string): string | undefined;
     getBool(key: string, defaultValue?: boolean): boolean;
@@ -55,6 +56,9 @@ export class ObjectArt {
     public image: string = "";
     public report?: string;
     public rotors?: Rotor[];
+    // Resolved once by ObjectFactory from TechnoRules.deployingAnim's own art
+    // section (this class has no DeployingAnim key of its own to read).
+    public deployingAnim?: DeployAnimArt;
     public noHva: boolean = false;
     public startSound?: string;
     public muzzleFlash?: MuzzleFlash[];

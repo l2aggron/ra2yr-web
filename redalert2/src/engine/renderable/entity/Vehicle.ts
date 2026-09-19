@@ -526,6 +526,10 @@ export class Vehicle {
                 const turretRotation = THREE.MathUtils.degToRad(i - e);
                 this.turret.rotation.y = turretRotation;
                 this.turret.updateMatrix();
+                if (this.deployedTurret) {
+                    this.deployedTurret.rotation.y = turretRotation;
+                    this.deployedTurret.updateMatrix();
+                }
             }
             if (this.barrel) {
                 // Retail pitches barrels toward the target's elevation.
@@ -548,6 +552,12 @@ export class Vehicle {
                     this.barrel.rotation.y = THREE.MathUtils.degToRad(i - e);
                     this.barrel.rotation.x = -newPitch;
                     this.barrel.updateMatrix();
+                    if (this.deployedBarrel) {
+                        this.deployedBarrel.rotation.order = "YXZ";
+                        this.deployedBarrel.rotation.y = THREE.MathUtils.degToRad(i - e);
+                        this.deployedBarrel.rotation.x = -newPitch;
+                        this.deployedBarrel.updateMatrix();
+                    }
                 }
             }
         }

@@ -30,7 +30,8 @@ export class MoveOrder extends Order {
         this.forceMove = forceMove;
     }
     getPointerType(isMini: boolean): PointerType {
-        if (this.sourceObject.isVehicle() && this.sourceObject.deployerTrait?.isDeployed()) {
+        if (this.sourceObject.isVehicle() &&
+            (this.sourceObject.deployerTrait?.isDeployed() || this.sourceObject.deployerTrait?.isTransitioning())) {
             return isMini ? PointerType.NoActionMini : PointerType.NoMove;
         }
         let canMove = this.isAllowed();
@@ -106,7 +107,7 @@ export class MoveOrder extends Order {
             return false;
         }
         if (this.sourceObject.isVehicle() &&
-            this.sourceObject.deployerTrait?.isDeployed()) {
+            (this.sourceObject.deployerTrait?.isDeployed() || this.sourceObject.deployerTrait?.isTransitioning())) {
             return false;
         }
         const isShrouded = this.game.mapShroudTrait

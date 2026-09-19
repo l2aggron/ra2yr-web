@@ -63,6 +63,7 @@ function createVehicle(deployed: boolean, overrides: any = {}) {
         moveTrait: { isDisabled: () => false, collisionState: undefined, moveState: undefined },
         deployerTrait: {
             isDeployed: () => deployed,
+            isTransitioning: () => false,
             setDeployed: () => {
                 throw new Error('setDeployed should not be called on a vehicle');
             },
@@ -101,6 +102,27 @@ describe('AC-13/AC-15: deployed vehicle refuses a move order', () => {
         const order = createOrder(vehicle);
         expect(order.isAllowed()).toBe(true);
         expect(order.getPointerType(false)).toBe(PointerType.Move);
+    });
+
+    // Previous review round: the deploying/undeploying transition (~45 ticks,
+    // DeployerTrait.beginTransition) is neither deployed nor undeployed, so
+    // checking only isDeployed() let a move order queue mid-transition and the
+    // jumpjet take off while setDeployed(true) landed later - a deployed
+    // chopper flying across the map. isAllowed/getPointerType must also refuse
+    // while isTransitioning() is true.
+    test('a vehicle mid-deploy transition also refuses the move order (not deployed yet, but transitioning)', () => {
+        const vehicle = createVehicle(false, {
+            deployerTrait: {
+                isDeployed: () => false,
+                isTransitioning: () => true,
+                setDeployed: () => {
+                    throw new Error('setDeployed should not be called on a vehicle');
+                },
+            },
+        });
+        const order = createOrder(vehicle);
+        expect(order.isAllowed()).toBe(false);
+        expect(order.getPointerType(false)).toBe(PointerType.NoMove);
     });
 });
 
