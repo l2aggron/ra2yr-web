@@ -25,6 +25,7 @@ import * as InvulnerableAnimRunner from "@/engine/renderable/entity/Invulnerable
 import * as GameSpeed from "@/game/GameSpeed";
 import * as BoxIntersectObject3D from "@/engine/renderable/entity/BoxIntersectObject3D";
 import * as RotorHelper from "@/engine/renderable/entity/unit/RotorHelper";
+import * as DeployedVoxelClass from "@/engine/renderable/entity/unit/deployedVoxelClass";
 import * as ExtraLightHelper from "@/engine/renderable/entity/unit/ExtraLightHelper";
 import * as DebugRenderable from "@/engine/renderable/DebugRenderable";
 import * as GfxMathUtils from "@/engine/gfx/MathUtils";
@@ -57,6 +58,7 @@ const g = RotorHelper;
 const A = ExtraLightHelper;
 const b = DebugRenderable;
 const R = GfxMathUtils;
+const k = DeployedVoxelClass;
 let I: any;
 enum SquidGrabAnimType {
     Grab = 0,
@@ -126,6 +128,9 @@ interface GameObjectInterface {
     turretNo: number;
     veteranLevel: any;
     harvesterTrait?: any;
+    deployerTrait?: {
+        isDeployed(): boolean;
+    };
     airSpawnTrait?: {
         availableSpawns: number;
     };
@@ -756,7 +761,9 @@ export class Vehicle {
     createMainObject() {
         let n = new THREE.Object3D();
         if (((n.matrixAutoUpdate = !1), this.objectArt.isVoxel)) {
-            var o = !this.objectArt.noHva, e = this.objectArt.imageName.toLowerCase(), t = e + ".vxl", r = this.voxels.get(t);
+            var o = !this.objectArt.noHva;
+            const deployedImageName = k.getDeployedVoxelImageName(this.gameObject, this.objectRules, this.rules);
+            var e = (deployedImageName ?? this.objectArt.imageName).toLowerCase(), t = e + ".vxl", r = this.voxels.get(t);
             if (r) {
                 var s = o ? this.voxelAnims.get(e + ".hva") : void 0;
                 let i = (this.bodyVxlBuilder =

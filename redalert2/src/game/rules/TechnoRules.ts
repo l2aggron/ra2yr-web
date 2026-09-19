@@ -229,6 +229,18 @@ export class TechnoRules extends ObjectRules {
     declare movementZone: MovementZone;
     declare fearless: boolean;
     declare deployer: boolean;
+    // Retail YR TechnoTypeClass+0x8FA, a byte of its own next to Deployer
+    // (+0x8F9): [SCHP] carries IsSimpleDeployer=yes with no Deployer key at
+    // all. TechnoClass::Mission_Guard @0x6F4A30 ORs the two to decide whether
+    // a unit can deploy at all, but they stay separate flags here too, since
+    // only IsSimpleDeployer switches the rendered voxel to UnloadingClass.
+    declare isSimpleDeployer: boolean;
+    // Retail YR TechnoTypeClass+0x8FB: a simple deployer that must be over
+    // land (not a bridge or shore tile) to deploy, e.g. the Siege Chopper.
+    declare deployToLand: boolean;
+    // Retail YR TechnoTypeClass string: the animation played while a simple
+    // deployer transitions between its flying and deployed states.
+    declare deployingAnim: string;
     declare deployFire: boolean;
     declare deployFireWeapon: number;
     declare openTransportWeapon: number;
@@ -635,9 +647,10 @@ export class TechnoRules extends ObjectRules {
         this.speed = ObjectRules.iniSpeedToLeptonsPerTick(this.ini.getNumber("Speed"), speedMultiplier);
         this.movementZone = this.ini.getEnum("MovementZone", MovementZone, MovementZone.Normal);
         this.fearless = this.ini.getBool("Fearless");
-        // YR introduced IsSimpleDeployer (Siege Chopper) alongside RA2's
-        // Deployer key; both mark a unit that toggles deployed state.
-        this.deployer = this.ini.getBool("Deployer") || this.ini.getBool("IsSimpleDeployer");
+        this.deployer = this.ini.getBool("Deployer");
+        this.isSimpleDeployer = this.ini.getBool("IsSimpleDeployer");
+        this.deployToLand = this.ini.getBool("DeployToLand");
+        this.deployingAnim = this.ini.getString("DeployingAnim");
         this.deployFire = this.ini.getBool("DeployFire");
         this.deployFireWeapon = this.ini.getNumber("DeployFireWeapon", WeaponType.Secondary);
         this.openTransportWeapon = this.ini.getNumber("OpenTransportWeapon", -1);

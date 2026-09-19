@@ -418,9 +418,22 @@ export class GameLoader {
                     if (obj.spawns && obj.noSpawnAlt) {
                         filesToAdd.push(`${imageName}wo.vxl`);
                     }
-                    if (obj.harvester && obj.unloadingClass && rules.hasObject(obj.unloadingClass, ObjectType.Vehicle)) {
+                    if ((obj.harvester || obj.isSimpleDeployer) && obj.unloadingClass && rules.hasObject(obj.unloadingClass, ObjectType.Vehicle)) {
                         const unloadingUnit = rules.getObject(obj.unloadingClass, ObjectType.Vehicle);
-                        filesToAdd.push(`${unloadingUnit.imageName.toLowerCase()}.vxl`);
+                        const unloadingImageName = unloadingUnit.imageName.toLowerCase();
+                        filesToAdd.push(`${unloadingImageName}.vxl`);
+                        // A simple deployer (e.g. the Siege Chopper) draws its
+                        // turret from UnloadingClass too, unlike a harvester's
+                        // "full" overlay body, which has none.
+                        if (obj.isSimpleDeployer && unloadingUnit.turret) {
+                            for (let i = 0; i < unloadingUnit.turretCount; ++i) {
+                                filesToAdd.push(`${unloadingImageName}tur${i || ''}.vxl`);
+                            }
+                            const unloadingBarrelFile = `${unloadingImageName}barl.vxl`;
+                            if (voxels.has(unloadingBarrelFile)) {
+                                filesToAdd.push(unloadingBarrelFile);
+                            }
+                        }
                     }
                     if (obj.turret) {
                         for (let i = 0; i < obj.turretCount; ++i) {

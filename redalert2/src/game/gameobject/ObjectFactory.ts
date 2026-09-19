@@ -147,7 +147,8 @@ export class ObjectFactory {
                     gameObject.traits.add(new GattlingTrait());
                 }
             }
-            if ((gameObject.isInfantry() || gameObject.isVehicle()) && gameObject.rules.deployer) {
+            if ((gameObject.isInfantry() || gameObject.isVehicle()) &&
+                (gameObject.rules.deployer || gameObject.rules.isSimpleDeployer)) {
                 gameObject.deployerTrait = new DeployerTrait(gameObject);
                 gameObject.traits.add(gameObject.deployerTrait);
             }
