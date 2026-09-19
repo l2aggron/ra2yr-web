@@ -195,6 +195,25 @@ describe('AC-4 the weapon index does not change the answer', () => {
     });
 });
 
+describe('yr-open-transport-weapon AC-9: OpenTransportWeapon leaves occupy-firing alone', () => {
+    // A garrisoned occupant is never "riding an open-topped transport", so
+    // BuildingClass::GetWeapon @0x4526F0 (occupied firing) and
+    // TechnoClass::SelectWeapon's OpenTransportWeapon branch (open-topped riding,
+    // gated on InOpenToppedTransport) are disjoint code paths in retail; declaring
+    // the key on an Occupier=yes infantry must not touch OccupyWeapon selection.
+    const e1WithOpenTransportWeapon = infantryRules(
+        E1_INI.replace(/^EliteOccupyWeapon=.*\n/m, (line) => `${line}OpenTransportWeapon=1\n`),
+        'E1',
+        4,
+    );
+
+    test('a GI declaring OpenTransportWeapon still fires UCPara while garrisoned', () => {
+        expect(e1WithOpenTransportWeapon.openTransportWeapon).toBe(1);
+        const building = garrison([occupant(e1WithOpenTransportWeapon)]);
+        expect(building.armedTrait.primaryWeapon.name).toBe('UCPara');
+    });
+});
+
 describe('AC-5 the installed weapon is recomputed when the occupant set changes', () => {
     test('evicting the man whose turn it is leaves a surviving occupant\'s weapon', () => {
         const building = garrison([occupant(e1), occupant(init)]);

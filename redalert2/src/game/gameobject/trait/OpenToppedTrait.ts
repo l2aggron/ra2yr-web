@@ -139,14 +139,18 @@ export class OpenToppedTrait implements NotifyTick {
         return tiles <= game.rules.combatDamage.openToppedWarpDistance;
     }
     /**
-     * The passenger weapon a gunner proxies: retail InfantryClass::GetDeployWeaponIndex
-     * returns DeployFireWeapon while inOpenToppedTransport (GI -> Para, Guardian GI ->
-     * MissileLauncher), otherwise the primary.
+     * The passenger weapon a gunner proxies: retail TechnoClass::SelectWeapon
+     * 0x6F3330 / InfantryClass::SelectWeapon 0x5218E0 pick the passenger's
+     * OpenTransportWeapon index (0=Primary, 1=Secondary) while riding, never
+     * DeployFireWeapon (that only applies to the deployed animation sequences).
+     * -1, the retail default, falls through to the primary.
      */
     protected gunnerWeaponOf(passenger: any): any {
-        return passenger.rules?.deployFire
-            ? (passenger.armedTrait?.getDeployFireWeapon() ?? passenger.primaryWeapon)
-            : passenger.primaryWeapon;
+        const index = passenger.rules?.openTransportWeapon ?? -1;
+        if (index === -1 || index === WeaponType.Primary) {
+            return passenger.primaryWeapon;
+        }
+        return index === WeaponType.Secondary ? passenger.secondaryWeapon : undefined;
     }
     protected canFireFromInside(unit: any): boolean {
         const weapon = this.gunnerWeaponOf(unit);

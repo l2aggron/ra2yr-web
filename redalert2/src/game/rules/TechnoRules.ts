@@ -231,6 +231,7 @@ export class TechnoRules extends ObjectRules {
     declare deployer: boolean;
     declare deployFire: boolean;
     declare deployFireWeapon: number;
+    declare openTransportWeapon: number;
     declare undeployDelay: number;
     declare fraidycat: boolean;
     declare isHuman: boolean;
@@ -639,6 +640,7 @@ export class TechnoRules extends ObjectRules {
         this.deployer = this.ini.getBool("Deployer") || this.ini.getBool("IsSimpleDeployer");
         this.deployFire = this.ini.getBool("DeployFire");
         this.deployFireWeapon = this.ini.getNumber("DeployFireWeapon", WeaponType.Secondary);
+        this.openTransportWeapon = this.ini.getNumber("OpenTransportWeapon", -1);
         this.undeployDelay = this.ini.getNumber("UndeployDelay");
         this.fraidycat = this.ini.getBool("Fraidycat", false);
         this.isHuman = !this.ini.getBool("NotHuman");

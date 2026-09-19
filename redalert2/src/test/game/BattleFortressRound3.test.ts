@@ -46,21 +46,23 @@ function scenario(passengers: any[]) {
     return { game, transport, trait, tick: () => trait[NotifyTick.onTick](transport, game) };
 }
 
-describe('deploy-fire weapon from inside (AC-1)', () => {
-    test('GI proxies Para (its deploy weapon), a plain rifleman its primary', () => {
+describe('deploy-fire weapon from inside (yr-open-transport-weapon AC-6)', () => {
+    // Task yr-open-transport-weapon, SPEC-OT-20: DeployFireWeapon never drives the
+    // open-topped gunner choice - OpenTransportWeapon does, and -1 (undeclared,
+    // retail's default) falls through to the Primary, whatever DeployFire says.
+    test('a GI with no OpenTransportWeapon key proxies its primary, not its deploy weapon; a plain rifleman its primary too', () => {
         const m60 = { rules: { name: 'M60', fireInTransport: true }, warhead: { rules: {} } };
         const para = { rules: { name: 'Para', fireInTransport: true }, warhead: { rules: {} } };
-        const gi = { id: 1, isInfantry: () => true, rules: { deployFire: true }, primaryWeapon: m60, secondaryWeapon: para, armedTrait: { getDeployFireWeapon: () => para } };
-        const conscript = { id: 2, isInfantry: () => true, rules: { deployFire: false }, primaryWeapon: { rules: { name: 'M1Carbine' }, warhead: { rules: {} } } };
+        const gi = { id: 1, isInfantry: () => true, rules: { deployFire: true, openTransportWeapon: -1 }, primaryWeapon: m60, secondaryWeapon: para, armedTrait: { getDeployFireWeapon: () => para } };
+        const conscript = { id: 2, isInfantry: () => true, rules: { deployFire: false, openTransportWeapon: -1 }, primaryWeapon: { rules: { name: 'M1Carbine' }, warhead: { rules: {} } } };
         const s = scenario([gi, conscript]);
         s.tick();
-        expect(s.trait.created).toEqual(['Para', 'M1Carbine']);
-        // a promoted GI swaps to ParaE: the gunner is rebuilt on the deploy weapon's name
+        expect(s.trait.created).toEqual(['M60', 'M1Carbine']);
+        // even a promoted GI (new deploy weapon name) stays on its unchanged primary: no rebuild
         gi.armedTrait = { getDeployFireWeapon: () => ({ rules: { name: 'ParaE', fireInTransport: true }, warhead: { rules: {} } }) };
         s.tick();
-        // the rebuilt gunner re-enters at the end of the list; order is not part of the contract
-        expect(new Set(s.trait.getGunners().map((g) => g.weapon.rules.name))).toEqual(new Set(['ParaE', 'M1Carbine']));
-        expect(s.trait.getGunners()).toHaveLength(2);
+        expect(s.trait.getGunners().map((g) => g.weapon.rules.name)).toEqual(['M60', 'M1Carbine']);
+        expect(s.trait.created).toEqual(['M60', 'M1Carbine']);
     });
 });
 
