@@ -46,6 +46,7 @@ import { Debris } from "@/game/gameobject/Debris";
 import { DebrisRules } from "@/game/rules/DebrisRules";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { SensorsTrait } from "@/game/gameobject/trait/SensorsTrait";
+import { resolveDeployingAnimArt } from "@/game/art/animDuration";
 export class ObjectFactory {
     private tiles: any;
     private tileOccupation: any;
@@ -149,6 +150,7 @@ export class ObjectFactory {
             }
             if ((gameObject.isInfantry() || gameObject.isVehicle()) &&
                 (gameObject.rules.deployer || gameObject.rules.isSimpleDeployer)) {
+                gameObject.art.deployingAnim = resolveDeployingAnimArt(gameObject.rules.deployingAnim, artIni);
                 gameObject.deployerTrait = new DeployerTrait(gameObject);
                 gameObject.traits.add(gameObject.deployerTrait);
             }

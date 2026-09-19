@@ -105,7 +105,7 @@ export class DeployOrder extends Order {
                     // UnitDeployUndeployEvent once the transition actually
                     // starts (see DeployerTrait's NotifyTick.onTick).
                     if (!deployerTrait.isTransitioning() && !deployerTrait.isDescending()) {
-                        this.game.events.dispatch(new UnitDeployUndeployEvent(sourceObject, deployerTrait.isDeployed() ? "undeploy" : "deploy"));
+                        this.game.events.dispatch(new UnitDeployUndeployEvent(sourceObject, deployerTrait.isDeployed() ? "deploy" : "undeploy"));
                     }
                 }),
             ];

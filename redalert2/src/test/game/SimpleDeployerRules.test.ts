@@ -121,19 +121,64 @@ describe('Vehicle body/turret voxel selection while deployed', () => {
     test('AC-16: a deployed unit takes its body voxel from UnloadingClass', () => {
         const stub = makeStub(true);
         Vehicle.prototype.createMainObject.call(stub);
-        expect(stub.mainVxl.userData.tag).toBe('schd-body');
+        Vehicle.prototype.updateBodyVxl.call(stub);
+        expect(stub.harvesterAltVxl.userData.tag).toBe('schd-body');
+        expect(stub.harvesterAltVxl.visible).toBe(true);
+        expect(stub.mainVxl.visible).toBe(false);
     });
 
     test('AC-17: a deployed unit takes its turret voxel from UnloadingClass', () => {
         const stub = makeStub(true);
         Vehicle.prototype.createMainObject.call(stub);
-        expect(stub.turret.userData.tag).toBe('schd-turret');
+        Vehicle.prototype.updateBodyVxl.call(stub);
+        expect(stub.deployedTurret.userData.tag).toBe('schd-turret');
+        expect(stub.deployedTurret.visible).toBe(true);
+        expect(stub.turret.visible).toBe(false);
     });
 
     test('an undeployed unit still renders its own body and turret voxels', () => {
         const stub = makeStub(false);
         Vehicle.prototype.createMainObject.call(stub);
+        Vehicle.prototype.updateBodyVxl.call(stub);
         expect(stub.mainVxl.userData.tag).toBe('schp-body');
+        expect(stub.mainVxl.visible).toBe(true);
         expect(stub.turret.userData.tag).toBe('schp-turret');
+        expect(stub.turret.visible).toBe(true);
+    });
+
+    // Blocker (previous review round): the swap must happen live, from a
+    // running game's deploy transition - not only for a unit spawned already
+    // deployed. createMainObject builds both sets once; updateBodyVxl (which
+    // Vehicle.update() calls every tick) is what actually swaps them.
+    test('a live deploy swaps both body and turret to UnloadingClass without rebuilding the object', () => {
+        const stub = makeStub(false);
+        Vehicle.prototype.createMainObject.call(stub);
+        Vehicle.prototype.updateBodyVxl.call(stub);
+        expect(stub.mainVxl.visible).toBe(true);
+        expect(stub.turret.visible).toBe(true);
+
+        stub.gameObject.deployerTrait.isDeployed = () => true;
+        Vehicle.prototype.updateBodyVxl.call(stub);
+
+        expect(stub.mainVxl.visible).toBe(false);
+        expect(stub.harvesterAltVxl.userData.tag).toBe('schd-body');
+        expect(stub.harvesterAltVxl.visible).toBe(true);
+        expect(stub.turret.visible).toBe(false);
+        expect(stub.deployedTurret.userData.tag).toBe('schd-turret');
+        expect(stub.deployedTurret.visible).toBe(true);
+    });
+
+    test('a live undeploy swaps back to the vehicle\'s own body and turret', () => {
+        const stub = makeStub(true);
+        Vehicle.prototype.createMainObject.call(stub);
+        Vehicle.prototype.updateBodyVxl.call(stub);
+
+        stub.gameObject.deployerTrait.isDeployed = () => false;
+        Vehicle.prototype.updateBodyVxl.call(stub);
+
+        expect(stub.mainVxl.visible).toBe(true);
+        expect(stub.harvesterAltVxl.visible).toBe(false);
+        expect(stub.turret.visible).toBe(true);
+        expect(stub.deployedTurret.visible).toBe(false);
     });
 });

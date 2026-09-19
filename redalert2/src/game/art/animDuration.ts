@@ -70,6 +70,20 @@ export interface DeployAnimArt {
     getNumber(key: string, defaultValue: number): number;
 }
 
+interface AnimRegistry {
+    getAnimation(name: string): { art: DeployAnimArt };
+}
+
+/**
+ * A vehicle/infantry's own art.ini section knows nothing about DeployingAnim
+ * (it names a different object, of type Animation); ObjectFactory calls this
+ * once at construction to resolve TechnoRules.deployingAnim's own art
+ * section, which DeployerTrait then feeds to getDeployTransitionTicks.
+ */
+export const resolveDeployingAnimArt = (deployingAnimName: string | undefined, art: AnimRegistry): DeployAnimArt | undefined => {
+    return deployingAnimName ? art.getAnimation(deployingAnimName).art : undefined;
+};
+
 /**
  * Retail `UnitClass::Deploy`/`Undeploy`: the transition completes when
  * `Animation.Value` (which starts at `Start` and advances by 1 every
@@ -79,8 +93,15 @@ export interface DeployAnimArt {
  */
 export const getDeployTransitionTicks = (anim: DeployAnimArt, offset: number): number => {
     const defaultRate = 60 * GameSpeed.BASE_TICKS_PER_SECOND;
-    const rate = anim.getNumber("Rate", defaultRate);
+    let rate = anim.getNumber("Rate", defaultRate);
+    if (rate <= 0) {
+        // A non-positive Rate would never advance the frame; retail's own default steps one frame per tick.
+        console.warn(`getDeployTransitionTicks: art Rate=${rate} is not positive, using the default ${defaultRate}.`);
+        rate = defaultRate;
+    }
     const ticksPerFrame = GameSpeed.BASE_TICKS_PER_SECOND / (rate / 60);
-    const end = anim.getNumber("End", offset);
+    const start = anim.getNumber("Start", 0);
+    // Mirrors AnimFrameClock's own fallback when the art declares no End.
+    const end = anim.getNumber("End", start + ASSUMED_ANIM_FRAMES - 1);
     return Math.max(0, end - offset) * ticksPerFrame;
 };

@@ -126,6 +126,11 @@ export class JumpjetLocomotor {
         this.currentMoveDir = new Vector2();
     }
     static tickStationary(gameObject: GameObject, game: Game): void {
+        // ceiling: this only runs for zone === Air, so once an undeploy
+        // completes and the object is grounded, it stays in ZoneType.Ground
+        // - unlike retail's SetDestination(own cell, true), nothing here
+        // lifts it back off on its own; a move order (which routes through
+        // JumpjetLocomotor.tick instead) is what sets zone back to Air.
         if (gameObject.zone === ZoneType.Air) {
             const bridge = gameObject.tile.onBridgeLandType
                 ? game.map.tileOccupation.getBridgeOnTile(gameObject.tile)

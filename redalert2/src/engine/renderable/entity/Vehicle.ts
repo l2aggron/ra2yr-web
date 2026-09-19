@@ -12,7 +12,6 @@ import * as AnimProps from "@/engine/AnimProps";
 import * as IniSection from "@/data/IniSection";
 import * as SimpleRunner from "@/engine/animation/SimpleRunner";
 import * as MathUtils from "@/util/math";
-import * as ObjectType from "@/engine/type/ObjectType";
 import * as SpeedType from "@/game/type/SpeedType";
 import * as HighlightAnimRunner from "@/engine/renderable/entity/HighlightAnimRunner";
 import * as VeteranLevel from "@/game/gameobject/unit/VeteranLevel";
@@ -43,7 +42,6 @@ const C = AnimProps;
 const E = IniSection;
 const x = SimpleRunner;
 const h = MathUtils;
-const i = ObjectType;
 const s = SpeedType;
 const T = HighlightAnimRunner;
 const O = VeteranLevel;
@@ -185,6 +183,8 @@ export class Vehicle {
     turret?: any;
     allTurrets?: any[];
     barrel?: any;
+    deployedTurret?: any;
+    deployedBarrel?: any;
     rotors?: any[];
     shpRenderable?: any;
     placeholder?: any;
@@ -762,8 +762,12 @@ export class Vehicle {
         let n = new THREE.Object3D();
         if (((n.matrixAutoUpdate = !1), this.objectArt.isVoxel)) {
             var o = !this.objectArt.noHva;
-            const deployedImageName = k.getDeployedVoxelImageName(this.gameObject, this.objectRules, this.rules);
-            var e = (deployedImageName ?? this.objectArt.imageName).toLowerCase(), t = e + ".vxl", r = this.voxels.get(t);
+            // The object's own body/turret are always built; a deployer additionally
+            // gets a hidden UnloadingClass ("deployed") body and turret set next to
+            // them, and updateBodyVxl() toggles which is visible every tick - a
+            // build-time-only substitution here would never reflect a live deploy.
+            const unloadingImageName = k.getUnloadingClassImageName(this.objectRules, this.rules);
+            var e = this.objectArt.imageName.toLowerCase(), t = e + ".vxl", r = this.voxels.get(t);
             if (r) {
                 var s = o ? this.voxelAnims.get(e + ".hva") : void 0;
                 let i = (this.bodyVxlBuilder =
@@ -798,25 +802,21 @@ export class Vehicle {
                 else
                     console.warn(`<${this.gameObject.name}>: Couldn't find noSpawnAlt image "${i}"`);
             }
-            if (this.gameObject.harvesterTrait &&
-                this.objectRules.unloadingClass) {
-                var c = this.rules.hasObject(this.objectRules.unloadingClass, i.ObjectType.Vehicle)
-                    ? this.rules
-                        .getObject(this.objectRules.unloadingClass, i.ObjectType.Vehicle)
-                        .imageName.toLowerCase()
-                    : void 0, a = c ? this.voxels.get(c + ".vxl") : void 0;
+            if ((this.gameObject.harvesterTrait || this.gameObject.deployerTrait) &&
+                unloadingImageName) {
+                var a = this.voxels.get(unloadingImageName + ".vxl");
                 if (a) {
-                    l = o ? this.voxelAnims.get(c + ".hva") : void 0;
+                    var l = o ? this.voxelAnims.get(unloadingImageName + ".hva") : void 0;
                     let e = this.vxlBuilderFactory.create(a, l, this.paletteRemaps, this.palette);
                     this.vxlBuilders.push(e);
                     var g = (this.harvesterAltVxl = e.build());
                     (g.visible = !1), n.add(g);
                 }
                 else
-                    console.warn(`<${this.gameObject.name}>: Couldn't find UnloadingClass image "${c}.vxl"`);
+                    console.warn(`<${this.gameObject.name}>: Couldn't find UnloadingClass image "${unloadingImageName}.vxl"`);
             }
             if (this.gameObject.turretTrait) {
-                c = this.objectArt.turretOffset;
+                let c = this.objectArt.turretOffset;
                 let t = n;
                 if (c) {
                     let e = new THREE.Object3D();
@@ -863,6 +863,48 @@ export class Vehicle {
                     this.vxlBuilders.push(e);
                     var g = (this.barrel = e.build());
                     t.add(g);
+                }
+                if (unloadingImageName && this.gameObject.deployerTrait) {
+                    // A deployer's own turret is fixed by its class (Siege Chopper is
+                    // always TurretCount=1); the deployed variant follows the same
+                    // count, matching the harvester body's UnloadingClass image.
+                    let deployedTurretParts: any[] = [];
+                    for (let a = 0; a < this.objectRules.turretCount; ++a) {
+                        let i = unloadingImageName + `tur${a || ""}.vxl`;
+                        var h = this.voxels.get(i);
+                        if (h) {
+                            var u = o ? this.voxelAnims.get(i.replace(".vxl", ".hva")) : void 0;
+                            let e = this.vxlBuilderFactory.create(h, u, this.paletteRemaps, this.palette);
+                            this.vxlBuilders.push(e);
+                            deployedTurretParts.push(e.build());
+                        }
+                        else
+                            console.warn(`<${this.gameObject.name}>: Missing deployed turret file "${i}"`);
+                    }
+                    if (deployedTurretParts.length) {
+                        let deployedTurret: any;
+                        if (deployedTurretParts.length > 1) {
+                            deployedTurret = new THREE.Object3D();
+                            deployedTurret.matrixAutoUpdate = !1;
+                            deployedTurretParts.forEach((part) => deployedTurret.add(part));
+                        }
+                        else {
+                            deployedTurret = deployedTurretParts[0];
+                        }
+                        this.deployedTurret = deployedTurret;
+                        deployedTurret.visible = !1;
+                        t.add(deployedTurret);
+                    }
+                    let deployedBarrelFile = unloadingImageName + "barl.vxl";
+                    let deployedBarrelVxl = this.voxels.get(deployedBarrelFile);
+                    if (deployedBarrelVxl) {
+                        let deployedBarrelHva = o ? this.voxelAnims.get(deployedBarrelFile.replace(".vxl", ".hva")) : void 0;
+                        let builder = this.vxlBuilderFactory.create(deployedBarrelVxl, deployedBarrelHva, this.paletteRemaps, this.palette);
+                        this.vxlBuilders.push(builder);
+                        this.deployedBarrel = builder.build();
+                        this.deployedBarrel.visible = !1;
+                        t.add(this.deployedBarrel);
+                    }
                 }
             }
         }
@@ -913,16 +955,24 @@ export class Vehicle {
         });
     }
     updateBodyVxl() {
+        const deployed = !!this.gameObject.deployerTrait?.isDeployed();
         var e = !!this.noSpawnAltVxl &&
             !this.gameObject.airSpawnTrait.availableSpawns, t = !!this.harvesterAltVxl &&
-            !!this.gameObject.harvesterTrait &&
-            [
-                r.HarvesterStatus.PreparingToUnload,
-                r.HarvesterStatus.Unloading,
-            ].includes(this.gameObject.harvesterTrait.status);
+            ((!!this.gameObject.harvesterTrait &&
+                [
+                    r.HarvesterStatus.PreparingToUnload,
+                    r.HarvesterStatus.Unloading,
+                ].includes(this.gameObject.harvesterTrait.status)) ||
+                deployed);
         this.noSpawnAltVxl && (this.noSpawnAltVxl.visible = e),
             this.harvesterAltVxl && (this.harvesterAltVxl.visible = t),
             this.mainVxl && (this.mainVxl.visible = !e && !t);
+        if (this.deployedTurret || this.deployedBarrel) {
+            this.turret && (this.turret.visible = !deployed);
+            this.barrel && (this.barrel.visible = !deployed);
+            this.deployedTurret && (this.deployedTurret.visible = deployed);
+            this.deployedBarrel && (this.deployedBarrel.visible = deployed);
+        }
     }
     isSinker() {
         return (this.gameObject.zone === M.ZoneType.Water &&

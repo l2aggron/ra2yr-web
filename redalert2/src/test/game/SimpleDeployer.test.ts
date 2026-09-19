@@ -12,6 +12,8 @@ import { UnitDeployUndeployEvent } from '@/game/event/UnitDeployUndeployEvent';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 import { Vector2 } from '@/game/math/Vector2';
 import { Vector3 } from '@/game/math/Vector3';
+import { resolveDeployingAnimArt, getDeployTransitionTicks } from '@/game/art/animDuration';
+import { DeployOrder } from '@/game/order/DeployOrder';
 
 // Task yr-simple-deployer-retail (deploy-state part). Retail's IsSimpleDeployer
 // (the Siege Chopper) hovers on arrival, only lands to answer a pending
@@ -101,6 +103,99 @@ function idleTick(scenario: ReturnType<typeof buildAirborneScenario>) {
     JumpjetLocomotor.tickStationary(scenario.gameObject, scenario.game);
     scenario.trait[NotifyTick.onTick](scenario.gameObject, scenario.context);
 }
+
+// Regression (previous review round, "major"): DeployerTrait reads
+// gameObject.art.deployingAnim, but nothing in production ever put anything
+// there - ObjectArt has no such field on its own, and TechnoRules.deployingAnim
+// is only the anim's *name*. ObjectFactory now resolves it through the art
+// registry (Art.getAnimation), the same way GasCloudTrait/PsychicDominatorEffect
+// resolve any other named animation.
+describe('resolveDeployingAnimArt: the production glue between TechnoRules.deployingAnim and DeployerTrait', () => {
+    test('a declared DeployingAnim name resolves through the art registry', () => {
+        const schpdepl = deployingAnimArt(6);
+        const art = { getAnimation: (name: string) => ({ art: name === 'SCHPDEPL' ? schpdepl : undefined }) };
+        const resolved = resolveDeployingAnimArt('SCHPDEPL', art as any);
+        expect(resolved).toBe(schpdepl);
+        expect(getDeployTransitionTicks(resolved!, 1)).toBe(45);
+    });
+
+    test('no DeployingAnim key never touches the art registry', () => {
+        let called = false;
+        const art = { getAnimation: () => { called = true; return { art: undefined }; } };
+        expect(resolveDeployingAnimArt(undefined, art as any)).toBeUndefined();
+        expect(called).toBe(false);
+    });
+});
+
+describe('getDeployTransitionTicks: End/Rate defaults mirror AnimFrameClock', () => {
+    test('a non-positive Rate falls back to the default instead of an infinite transition', () => {
+        const art = deployingAnimArt(6, 0);
+        // The default rate is 900 (one anim frame per tick, retail's own default).
+        expect(getDeployTransitionTicks(art, 1)).toBe(getDeployTransitionTicks(deployingAnimArt(6, 900), 1));
+    });
+
+    test('a missing End falls back to ASSUMED_ANIM_FRAMES, not to 0 ticks', () => {
+        const section = new IniSection('NOEND');
+        section.set('Rate', '100');
+        expect(getDeployTransitionTicks(section, 1)).toBeGreaterThan(0);
+    });
+});
+
+// Regression (previous review round, "minor"): DeployOrder's legacy path
+// (infantry, or any vehicle whose deployerTrait completes instantly - no
+// isSimpleDeployer transition pending) read isDeployed() *after*
+// toggleDeployed() already flipped it, so it dispatched the type for the
+// state it just LEFT, not the one it entered - a chopper that just deployed
+// sent "undeploy" and got its UndeploySound.
+describe('DeployOrder dispatches the deploy type it just entered, not the one it left', () => {
+    function fakeDeployerTrait() {
+        let deployed = false;
+        return {
+            toggleDeployed: () => { deployed = !deployed; },
+            isDeployed: () => deployed,
+            isTransitioning: () => false,
+            isDescending: () => false,
+        };
+    }
+
+    test('deploying an infantry unit dispatches "deploy", not "undeploy"', () => {
+        const dispatched: any[] = [];
+        const game: any = { events: { dispatch: (e: any) => dispatched.push(e) } };
+        const sourceObject: any = {
+            isInfantry: () => true,
+            isVehicle: () => false,
+            isBuilding: () => false,
+            deployerTrait: fakeDeployerTrait(),
+        };
+        const order = new DeployOrder(game, false);
+        order.set(sourceObject, undefined);
+        const [task] = order.process()!;
+        task.onTick(sourceObject);
+
+        expect(dispatched).toHaveLength(1);
+        expect(dispatched[0].deployType).toBe('deploy');
+    });
+
+    test('undeploying that same unit next dispatches "undeploy"', () => {
+        const dispatched: any[] = [];
+        const game: any = { events: { dispatch: (e: any) => dispatched.push(e) } };
+        const deployerTrait = fakeDeployerTrait();
+        deployerTrait.toggleDeployed();
+        const sourceObject: any = {
+            isInfantry: () => true,
+            isVehicle: () => false,
+            isBuilding: () => false,
+            deployerTrait,
+        };
+        const order = new DeployOrder(game, false);
+        order.set(sourceObject, undefined);
+        const [task] = order.process()!;
+        task.onTick(sourceObject);
+
+        expect(dispatched).toHaveLength(1);
+        expect(dispatched[0].deployType).toBe('undeploy');
+    });
+});
 
 describe('AC-4: a DeployToLand vehicle with no deploy pending hovers instead of landing', () => {
     test('height and zone stay exactly where they started over dozens of idle ticks', () => {

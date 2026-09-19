@@ -125,6 +125,11 @@ export class DeployerTrait implements NotifyTick {
         }
     }
     toggleDeployed(): void {
+        // ceiling: a second deploy press while pendingLanding is latched is a
+        // no-op rather than a cancel. If the target tile stops being landable
+        // mid-descent, the latch only clears once the tile is landable again
+        // or a move order arrives (JumpjetLocomotor.onNewWaypoint) - a stuck
+        // deploy press otherwise has no way to back out on its own.
         if (this.isTransitioning() || this.pendingLanding) {
             return;
         }
