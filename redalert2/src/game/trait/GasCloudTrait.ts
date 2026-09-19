@@ -60,7 +60,7 @@ export class GasCloudTrait {
             location: Coords.tileToWorld(tile.rx + 0.5, tile.ry + 0.5),
         }, game);
     }
-    /** [Particles] -> GasParticleType, resolving Warhead and the NextParticle chain (SPEC-GAS-6/21/22). */
+    /** [Particles] -> GasParticleType, resolving Warhead and the NextParticle chain (SPEC-GAS-1/15/26). */
     private resolveParticleType(name: string, game: any, seen: Set<string> = new Set()): GasParticleType {
         if (seen.has(name)) {
             throw new Error(`Particle type "${name}" NextParticle chain cycles back to itself`);
