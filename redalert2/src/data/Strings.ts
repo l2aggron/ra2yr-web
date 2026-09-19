@@ -35,7 +35,7 @@ export class Strings {
         this.data[key.toLowerCase()] = value;
     }
     public has(key: string): boolean {
-        return this.data[key.toLowerCase()] !== undefined;
+        return !!this.data[key.toLowerCase()];
     }
     public get(key: string, ...args: any[]): string {
         const name = String(key);

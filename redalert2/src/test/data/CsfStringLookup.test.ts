@@ -19,11 +19,31 @@ function writeCsfValue(stream: DataStream, value: string): void {
     }
 }
 
+interface CsfPairSpec {
+    value?: string;
+    strwExtra?: string;
+}
+
 interface CsfLabelSpec {
     name: string;
     value?: string;
     numPairs?: number;
     strwExtra?: string;
+    // Explicit per-pair values, for entries declaring more than one pair where each
+    // pair's contents (and STRW-ness) need to be controlled individually.
+    pairs?: CsfPairSpec[];
+}
+
+// Writes one on-disk value block: a 4-byte flags/magic word (0, or the STRW magic),
+// the wide-char value, and — for a STRW pair — a trailing (length, ASCII chars)
+// extra string. This is the full shape of a "pair" as CsfFile.readValueBlock reads it.
+function writeCsfPair(stream: DataStream, pair: CsfPairSpec): void {
+    stream.writeInt32(pair.strwExtra !== undefined ? STRW_FLAG : 0);
+    writeCsfValue(stream, pair.value ?? '');
+    if (pair.strwExtra !== undefined) {
+        stream.writeInt32(pair.strwExtra.length);
+        stream.writeString(pair.strwExtra);
+    }
 }
 
 // Assembles a minimal, well-formed CSF buffer: header + one entry per label, in
@@ -38,22 +58,25 @@ function buildCsfBuffer(labels: CsfLabelSpec[]): ArrayBuffer {
     stream.writeInt32(CsfLanguage.EnglishUS);
     for (const label of labels) {
         stream.writeInt32(0); // LBL magic, unread
-        const numPairs = label.numPairs ?? 1;
+        const pairs = label.pairs ?? [{ value: label.value, strwExtra: label.strwExtra }];
+        const numPairs = label.pairs ? label.pairs.length : (label.numPairs ?? 1);
         stream.writeInt32(numPairs);
         stream.writeInt32(label.name.length);
         stream.writeString(label.name);
-        if (numPairs === 1) {
-            stream.writeInt32(label.strwExtra !== undefined ? STRW_FLAG : 0);
-            writeCsfValue(stream, label.value ?? '');
-            if (label.strwExtra !== undefined) {
-                stream.writeInt32(label.strwExtra.length);
-                stream.writeString(label.strwExtra);
+        if (label.pairs) {
+            // Explicit pairs given: write exactly those, each a full value block.
+            for (const pair of pairs) {
+                writeCsfPair(stream, pair);
             }
         }
+        else if (numPairs === 1) {
+            writeCsfPair(stream, { value: label.value ?? '', strwExtra: label.strwExtra });
+        }
         else {
-            // A real entry that declares N pairs carries N value blocks on disk.
+            // A real entry that declares N pairs carries N full value blocks on disk,
+            // each with its own flags/magic word, not just a bare (length, chars) pair.
             for (let p = 0; p < numPairs; p++) {
-                writeCsfValue(stream, label.value ?? 'AA');
+                writeCsfPair(stream, { value: label.value ?? 'AA' });
             }
         }
     }
@@ -104,6 +127,23 @@ describe('an entry carrying a STRW extra wide-string (AC-4)', () => {
         ]);
         const strings = new Strings(csf);
         expect(strings.get('GUI:MainMenu')).toBe('Main Menu');
+    });
+
+    test('labels declared after a multi-pair entry with a STRW pair still load (AC-3 x AC-4)', () => {
+        const csf = loadCsf([
+            {
+                name: 'GUI:Weird',
+                pairs: [
+                    { value: 'AA', strwExtra: 'SpeakerName' },
+                    { value: 'BB' },
+                ],
+            },
+            { name: 'GUI:MainMenu', value: 'Main Menu' },
+            { name: 'GUI:Options', value: 'Options' },
+        ]);
+        const strings = new Strings(csf);
+        expect(strings.get('GUI:MainMenu')).toBe('Main Menu');
+        expect(strings.get('GUI:Options')).toBe('Options');
     });
 });
 

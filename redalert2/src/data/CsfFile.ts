@@ -89,81 +89,85 @@ export class CsfFile {
             }
             const labelName = stream.readString(labelNameLength);
             if (numPairs !== 1) {
-                console.warn(`[CsfFile] Entry ${i}/${numLabels}: Label '${labelName}' has ${numPairs} pairs (expected 1). Treating as empty string.`);
-                // Each declared pair still occupies a (length, chars) block on disk;
-                // it must be skipped byte-for-byte or every label that follows desyncs.
+                console.warn(`[CsfFile] Entry ${i}/${numLabels}: Label '${labelName}' has ${numPairs} pairs (expected 1). Using first pair's value.`);
+                // Each declared pair is a full value block on disk (flags/magic, length,
+                // chars, and an optional STRW extra string), not just a (length, chars)
+                // pair; every one must be read in full or every label that follows desyncs.
+                let firstValue = "";
                 for (let p = 0; p < numPairs; p++) {
-                    if (stream.position + 4 > stream.byteLength) {
-                        console.error(`[CsfFile] Entry ${i}/${numLabels} ('${labelName}'): Not enough data for pair ${p}/${numPairs} length. Stopping.`);
+                    const pairValue = this.readValueBlock(stream, i, numLabels, labelName, p, numPairs);
+                    if (pairValue === undefined) {
                         break entryLoop;
                     }
-                    const pairLength = stream.readInt32();
-                    const pairBytes = pairLength * 2;
-                    if (pairLength < 0 || stream.position + pairBytes > stream.byteLength) {
-                        console.error(`[CsfFile] Entry ${i}/${numLabels} ('${labelName}'): Invalid or out-of-range pair ${p}/${numPairs} length ${pairLength}. Stopping.`);
-                        break entryLoop;
-                    }
-                    if (pairBytes > 0) {
-                        stream.readUint8Array(pairBytes);
+                    if (p === 0) {
+                        firstValue = pairValue;
                     }
                 }
-                this.data[labelName.toUpperCase()] = "";
+                this.data[labelName.toUpperCase()] = firstValue;
                 continue;
             }
-            if (stream.position + 4 > stream.byteLength) {
-                console.error(`[CsfFile] Entry ${i}/${numLabels} ('${labelName}'): Not enough data for valueFlagsOrMagic. Stopping.`);
+            const value = this.readValueBlock(stream, i, numLabels, labelName, 0, 1);
+            if (value === undefined) {
                 break;
             }
-            const valueFlagsOrMagic = stream.readInt32();
-            if (stream.position + 4 > stream.byteLength) {
-                console.error(`[CsfFile] Entry ${i}/${numLabels} ('${labelName}'): Not enough data for charsOrPairsLength. Stopping.`);
-                break;
-            }
-            const charsOrPairsLength = stream.readInt32();
-            if (charsOrPairsLength < 0) {
-                console.error(`[CsfFile] Entry ${i}/${numLabels} ('${labelName}'): Negative charsOrPairsLength ${charsOrPairsLength}. Stopping.`);
-                break;
-            }
-            const bytesToReadForValue = charsOrPairsLength * 2;
-            if (bytesToReadForValue < 0) {
-                console.error(`[CsfFile] Entry ${i}/${numLabels} ('${labelName}'): Negative bytesToReadForValue ${bytesToReadForValue}. Stopping.`);
-                break;
-            }
-            if (stream.position + bytesToReadForValue > stream.byteLength) {
-                console.error(`[CsfFile] Entry ${i}/${numLabels} ('${labelName}'): bytesToReadForValue ${bytesToReadForValue} would read past EOF. Pos: ${stream.position}, Total: ${stream.byteLength}. Stopping.`);
-                break;
-            }
-            let actualValueString = "";
-            if (bytesToReadForValue > 0) {
-                const valueBytesRaw = stream.readUint8Array(bytesToReadForValue);
-                const valueBytesDecoded = xorDecodeArray(valueBytesRaw);
-                actualValueString = byteArrayToUnicodeString(valueBytesDecoded);
-            }
-            this.data[labelName.toUpperCase()] = actualValueString;
-            if (valueFlagsOrMagic === CSF_LABEL_HAS_VALUE_MAGIC) {
-                if (stream.position + 4 > stream.byteLength) {
-                    console.warn(`[CsfFile] Entry ${i}/${numLabels} ('${labelName}'): Not enough data for extraWstrLenBytes field (STRW). Assuming no extra string.`);
-                }
-                else {
-                    const extraWstrLenBytes = stream.readInt32();
-                    if (extraWstrLenBytes < 0) {
-                        console.error(`[CsfFile] Entry ${i}/${numLabels} ('${labelName}'): Invalid STRW extraWstrLenBytes ${extraWstrLenBytes}. Stopping.`);
-                        break;
-                    }
-                    if (extraWstrLenBytes > 0) {
-                        if (stream.position + extraWstrLenBytes > stream.byteLength) {
-                            console.error(`[CsfFile] Entry ${i}/${numLabels} ('${labelName}'): STRW extraWstrLenBytes ${extraWstrLenBytes} would read past EOF. Stopping.`);
-                            break;
-                        }
-                        stream.readString(extraWstrLenBytes);
-                    }
-                }
-            }
+            this.data[labelName.toUpperCase()] = value;
         }
         if (this.language === CsfLanguage.Unknown || this.language === 0) {
             this.autoDetectLocale();
         }
         console.log(`[CsfFile] Finished parsing ${file.filename}. Loaded ${Object.keys(this.data).length} labels. Detected/Set language: ${CsfLanguage[this.language]} (${this.getIsoLocale() || 'N/A'})`);
+    }
+    // Reads one value block: a 4-byte flags/magic word, a wide-char length, that many
+    // XOR-encoded UTF-16LE chars, and — when the magic marks it a STRW value — a trailing
+    // (length, ASCII chars) extra string. Every declared pair on disk has this full shape,
+    // not just the (length, chars) part, so this is shared between the single-pair and
+    // multi-pair (odd numPairs) parse paths. Returns undefined on a truncated/invalid
+    // stream, in which case the caller must stop parsing.
+    private readValueBlock(stream: DataStream, entryIndex: number, numLabels: number, labelName: string, pairIndex: number, numPairs: number): string | undefined {
+        if (stream.position + 4 > stream.byteLength) {
+            console.error(`[CsfFile] Entry ${entryIndex}/${numLabels} ('${labelName}'): Not enough data for value flags/magic (pair ${pairIndex}/${numPairs}). Stopping.`);
+            return undefined;
+        }
+        const valueFlagsOrMagic = stream.readInt32();
+        if (stream.position + 4 > stream.byteLength) {
+            console.error(`[CsfFile] Entry ${entryIndex}/${numLabels} ('${labelName}'): Not enough data for value length (pair ${pairIndex}/${numPairs}). Stopping.`);
+            return undefined;
+        }
+        const charsOrPairsLength = stream.readInt32();
+        if (charsOrPairsLength < 0) {
+            console.error(`[CsfFile] Entry ${entryIndex}/${numLabels} ('${labelName}'): Negative value length ${charsOrPairsLength} (pair ${pairIndex}/${numPairs}). Stopping.`);
+            return undefined;
+        }
+        const bytesToReadForValue = charsOrPairsLength * 2;
+        if (stream.position + bytesToReadForValue > stream.byteLength) {
+            console.error(`[CsfFile] Entry ${entryIndex}/${numLabels} ('${labelName}'): value length ${bytesToReadForValue} bytes would read past EOF (pair ${pairIndex}/${numPairs}). Pos: ${stream.position}, Total: ${stream.byteLength}. Stopping.`);
+            return undefined;
+        }
+        let actualValueString = "";
+        if (bytesToReadForValue > 0) {
+            const valueBytesRaw = stream.readUint8Array(bytesToReadForValue);
+            const valueBytesDecoded = xorDecodeArray(valueBytesRaw);
+            actualValueString = byteArrayToUnicodeString(valueBytesDecoded);
+        }
+        if (valueFlagsOrMagic === CSF_LABEL_HAS_VALUE_MAGIC) {
+            if (stream.position + 4 > stream.byteLength) {
+                console.warn(`[CsfFile] Entry ${entryIndex}/${numLabels} ('${labelName}'): Not enough data for extraWstrLenBytes field (STRW, pair ${pairIndex}/${numPairs}). Assuming no extra string.`);
+                return actualValueString;
+            }
+            const extraWstrLenBytes = stream.readInt32();
+            if (extraWstrLenBytes < 0) {
+                console.error(`[CsfFile] Entry ${entryIndex}/${numLabels} ('${labelName}'): Invalid STRW extraWstrLenBytes ${extraWstrLenBytes} (pair ${pairIndex}/${numPairs}). Stopping.`);
+                return undefined;
+            }
+            if (extraWstrLenBytes > 0) {
+                if (stream.position + extraWstrLenBytes > stream.byteLength) {
+                    console.error(`[CsfFile] Entry ${entryIndex}/${numLabels} ('${labelName}'): STRW extraWstrLenBytes ${extraWstrLenBytes} would read past EOF (pair ${pairIndex}/${numPairs}). Stopping.`);
+                    return undefined;
+                }
+                stream.readString(extraWstrLenBytes);
+            }
+        }
+        return actualValueString;
     }
     private autoDetectLocale(): void {
         const introTheme = this.data["THEME:INTRO"];
