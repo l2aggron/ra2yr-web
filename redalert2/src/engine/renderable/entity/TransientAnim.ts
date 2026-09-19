@@ -6,12 +6,6 @@ export class TransientAnim extends Anim {
         this.container = c;
     }
     update(e: number): void {
-        if (this.isAnimNotStarted()) {
-            const report = this.objectArt.report;
-            if (report) {
-                this.worldSound?.playEffect(report, this.getPosition());
-            }
-        }
         super.update(e);
         if (this.isAnimFinished()) {
             this.remove();
