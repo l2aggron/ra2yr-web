@@ -9,7 +9,12 @@ export enum PowerLevel {
 }
 export class PowerTrait {
     private player: any;
+    // Masked output: 0 while a producer is drained, matching retail
+    // HouseClass::UpdatePower @0x508C30 which reads GetPowerOutput() as 0
+    // while IsBeingDrained and derives Low/Normal from that same value.
     private power: number;
+    // True output, unmasked, kept so a released drain can restore `power`.
+    private rawPower: number;
     private drain: number;
     private level: PowerLevel;
     private blackoutFrames: number;
@@ -22,6 +27,7 @@ export class PowerTrait {
     constructor(player: any) {
         this.player = player;
         this.power = 0;
+        this.rawPower = 0;
         this.drain = 0;
         this.level = PowerLevel.Normal;
         this.blackoutFrames = 0;
@@ -50,6 +56,7 @@ export class PowerTrait {
             this.drainedBuildings.delete(building);
         }
         if (wasDrained !== this.isDrained()) {
+            this.power = this.isDrained() ? 0 : this.rawPower;
             this.updateLevel(world);
             world.traits.filter(NotifyPower).forEach((trait: any) => {
                 trait[NotifyPower.onPowerChange](this.player, world);
@@ -142,8 +149,9 @@ export class PowerTrait {
                 drainDelta = -previous.drain;
             }
         }
-        this.power += powerDelta;
+        this.rawPower += powerDelta;
         this.drain += drainDelta;
+        this.power = this.isDrained() ? 0 : this.rawPower;
         this.updateLevel(world);
         world.traits.filter(NotifyPower).forEach((trait: any) => {
             trait[NotifyPower.onPowerChange](this.player, world);
@@ -152,7 +160,11 @@ export class PowerTrait {
     }
     private updateLevel(world: any) {
         const oldLevel = this.level;
-        this.level = this.power >= this.drain && !this.blackoutFrames && !this.drainedBuildings.size
+        // `power` is already masked to 0 while drained, so a drained house
+        // with any drain > 0 fails this comparison on its own (AC-4) and one
+        // with no drain at all still reads Normal (AC-5) - no separate
+        // drainedBuildings special case needed here.
+        this.level = this.power >= this.drain && !this.blackoutFrames
             ? PowerLevel.Normal
             : PowerLevel.Low;
         if (this.level !== oldLevel) {

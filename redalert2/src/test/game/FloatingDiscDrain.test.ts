@@ -10,6 +10,7 @@ import { CombatDamageRules } from '@/game/rules/CombatDamageRules';
 import { DrainTrait } from '@/game/gameobject/trait/DrainTrait';
 import { DrainableTrait } from '@/game/gameobject/trait/DrainableTrait';
 import { PowerTrait } from '@/game/player/trait/PowerTrait';
+import { PowerChangeEvent } from '@/game/event/PowerChangeEvent';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { Weapon } from '@/game/Weapon';
@@ -390,6 +391,10 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
     const victim: any = { name: 'victim', credits: 1000 };
     victim.powerTrait = new PowerTrait(victim);
     victim.powerTrait.updateFrom({ rules: { power: 200 }, healthTrait: { health: 100 } }, 'add', game);
+    // A consumer alongside the drained plant, so the house's total drain is
+    // positive (AC-4) rather than 0 (AC-5), and isLowPower() below is
+    // exercising the drain-forces-Low path, not the drain-with-no-load one.
+    victim.powerTrait.updateFrom({ rules: { power: -100 }, healthTrait: { health: 100 } }, 'add', game);
     const owner: any = { name: 'yuri', credits: 0 };
     // The building sits with its top-left tile on (10,10). `centerTile` is
     // derived the way Game.doSpawnObject does it from ObjectArt.foundationCenter:
@@ -839,5 +844,95 @@ describe('yr-disk-drain-cell-break: an idle disc does not acquire a power plant 
         const pillbox = stock('GAPILL', 1);
         expect(pillbox.rules.drainable).toBe(false);
         expect(attackTrait.canPassiveAcquire(pillbox, world)).toBe(true);
+    });
+});
+
+// Task yr-drain-house-power-output: retail HouseClass::UpdatePower @0x508C30
+// reads GetPowerOutput as 0 while `IsBeingDrained` and derives its Low/Normal
+// verdict from that comparison, rather than testing "is being drained" on its
+// own. PowerTrait.setDrained/updateFrom exercised directly, without a live
+// DrainTrait, since these ACs are about PowerTrait's own bookkeeping.
+
+describe('yr-drain-house-power-output: PowerTrait reports 0 while drained', () => {
+    function drainScenario() {
+        const events: any[] = [];
+        const world: any = { traits: { filter: () => [] }, events: { dispatch: (e: any) => events.push(e) } };
+        const owner: any = { name: 'victim' };
+        const powerTrait = new PowerTrait(owner);
+        return { world, events, powerTrait };
+    }
+    const producer = (power: number) => ({ rules: { power }, healthTrait: { health: 100 } });
+
+    test('AC-1: a drained producer forces the house output to 0', () => {
+        const s = drainScenario();
+        const plant = producer(200);
+        s.powerTrait.updateFrom(plant, 'add', s.world);
+        expect(s.powerTrait.debugGetState().power).toBe(200);
+        s.powerTrait.setDrained(plant, true, s.world);
+        expect(s.powerTrait.debugGetState().power).toBe(0);
+    });
+
+    test('AC-2: adding, updating and removing producers keeps the output at 0 while drained', () => {
+        const s = drainScenario();
+        const plant = producer(200);
+        s.powerTrait.updateFrom(plant, 'add', s.world);
+        s.powerTrait.setDrained(plant, true, s.world);
+        expect(s.powerTrait.debugGetState().power).toBe(0);
+
+        const second = producer(150);
+        s.powerTrait.updateFrom(second, 'add', s.world);
+        expect(s.powerTrait.debugGetState().power).toBe(0);
+
+        second.rules.power = 300;
+        s.powerTrait.updateFrom(second, 'update', s.world);
+        expect(s.powerTrait.debugGetState().power).toBe(0);
+
+        s.powerTrait.updateFrom(second, 'remove', s.world);
+        expect(s.powerTrait.debugGetState().power).toBe(0);
+    });
+
+    test('AC-3: releasing the last drain restores the summed output', () => {
+        const s = drainScenario();
+        const plant = producer(200);
+        const second = producer(150);
+        s.powerTrait.updateFrom(plant, 'add', s.world);
+        s.powerTrait.updateFrom(second, 'add', s.world);
+        s.powerTrait.setDrained(plant, true, s.world);
+        expect(s.powerTrait.debugGetState().power).toBe(0);
+        s.powerTrait.setDrained(plant, false, s.world);
+        expect(s.powerTrait.debugGetState().power).toBe(350);
+    });
+
+    test('AC-4: a drained producer with a positive total drain reads Low', () => {
+        const s = drainScenario();
+        const plant = producer(200);
+        const consumer = producer(-100); // negative power counts as drain
+        s.powerTrait.updateFrom(plant, 'add', s.world);
+        s.powerTrait.updateFrom(consumer, 'add', s.world);
+        expect(s.powerTrait.isLowPower()).toBe(false);
+        s.powerTrait.setDrained(plant, true, s.world);
+        expect(s.powerTrait.debugGetState().drain).toBe(100);
+        expect(s.powerTrait.isLowPower()).toBe(true);
+    });
+
+    test('AC-5: a drained producer with no drain at all reads Normal', () => {
+        const s = drainScenario();
+        const plant = producer(200);
+        s.powerTrait.updateFrom(plant, 'add', s.world);
+        expect(s.powerTrait.isLowPower()).toBe(false);
+        s.powerTrait.setDrained(plant, true, s.world);
+        expect(s.powerTrait.debugGetState().drain).toBe(0);
+        expect(s.powerTrait.isLowPower()).toBe(false);
+    });
+
+    test('AC-6: the PowerChangeEvent from setDrained carries a power of 0', () => {
+        const s = drainScenario();
+        const plant = producer(200);
+        s.powerTrait.updateFrom(plant, 'add', s.world);
+        s.events.length = 0;
+        s.powerTrait.setDrained(plant, true, s.world);
+        const change = s.events.find((e: any) => e instanceof PowerChangeEvent) as PowerChangeEvent | undefined;
+        expect(change).toBeDefined();
+        expect(change!.power).toBe(0);
     });
 });

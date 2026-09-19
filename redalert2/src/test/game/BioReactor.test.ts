@@ -502,6 +502,29 @@ describe('AC-5: every ending hands the men back alive', () => {
     });
 });
 
+// Task yr-drain-house-power-output: the blackout arm of HouseClass::UpdatePower
+// @0x508C30 stays a check of its own, independent of the output/drain
+// comparison the drain arm now drives.
+
+describe('AC-7: a blackout forces Low whatever the output and drain are', () => {
+    test('a comfortable power surplus still reads Low while blacked out', () => {
+        const owner = house('Yuri');
+        owner.powerTrait = new PowerTrait(owner);
+        owner.powerTrait.updateFrom(reactor('GAPOWR', 0), 'add', noopWorld);
+        expect(owner.powerTrait.isLowPower()).toBe(false);
+        owner.powerTrait.setBlackoutFor(60, noopWorld);
+        expect(owner.powerTrait.isLowPower()).toBe(true);
+    });
+
+    test('a house with no producers at all still reads Low while blacked out', () => {
+        const owner = house('Allies');
+        owner.powerTrait = new PowerTrait(owner);
+        expect(owner.powerTrait.isLowPower()).toBe(false);
+        owner.powerTrait.setBlackoutFor(60, noopWorld);
+        expect(owner.powerTrait.isLowPower()).toBe(true);
+    });
+});
+
 describe('AC-6: absorbed men are not garrison occupants', () => {
     test('the reactor gets an AbsorbTrait and no GarrisonTrait, and stays unarmed', () => {
         const s = scenario();
