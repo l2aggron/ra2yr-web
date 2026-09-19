@@ -1,0 +1,789 @@
+import { describe, expect, test } from 'bun:test';
+// Warhead sits in the task-module import cycle; HarvesterTrait first gives the app's load order.
+import '@/game/gameobject/trait/HarvesterTrait';
+import { IniFile } from '@/data/IniFile';
+import { WarheadRules } from '@/game/rules/WarheadRules';
+import { Warhead } from '@/game/Warhead';
+import { GeneralRules } from '@/game/rules/GeneralRules';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { NotifyTick } from '@/game/trait/interface/NotifyTick';
+import { GasParticle } from '@/game/gas/GasParticle';
+import { GasParticleSystem } from '@/game/gas/GasParticleSystem';
+import { GasCloudTrait } from '@/game/trait/GasCloudTrait';
+import { getWindVector } from '@/game/gas/windTable';
+
+// Task yr-gas-cloud-particles (gas-sim slice): the global gas system, the
+// anim-middle-frame emission hook, particle lifetime/state/drift/wind, and the
+// per-cell MaxDC damage tick with kill credit. kflow/tasks/ACTIVE/
+// yr-gas-cloud-particles/yr-gas-cloud-particles.md and kflow/specs/gas-clouds.md
+// carry the retail decompile this is modelled on.
+
+const VIRUS_GAS_INI = `[VirusGas]
+CellSpread=1
+PercentAtMax=1
+Poison=yes
+Verses=100%,100%,100%,50%,50%,50%,0%,0%,0%,100%,0%
+`;
+
+const virusGasWarhead = new Warhead(new WarheadRules(new IniFile(VIRUS_GAS_INI).getSection('VirusGas') as any));
+
+/** A [VirusCloud1]-shaped particle type, everything overridable per test. */
+function dummyType(overrides: any = {}) {
+    return {
+        maxDC: 30,
+        maxEC: 1000,
+        damage: 5,
+        warhead: virusGasWarhead,
+        windEffect: 0,
+        stateAIAdvance: 4,
+        endStateAI: 20,
+        deleteOnStateLimit: false,
+        nextParticle: undefined,
+        nextParticleOffset: undefined,
+        ...overrides,
+    };
+}
+
+/** A cell that reports whatever objects the test put on it. */
+function tileOf(objects: any[] = []) {
+    return { objects };
+}
+
+/** A generic damageable techno standing on `tile` - not infantry, not a building. */
+function gasVictim(tile: any, overrides: any = {}) {
+    const health = overrides.health ?? 100;
+    const obj: any = {
+        name: 'victim',
+        tile,
+        zone: ZoneType.Ground,
+        isSpawned: true,
+        isDisposed: false,
+        isDestroyed: false,
+        isCrashing: false,
+        rules: {
+            armor: 'none',
+            warpable: true,
+            immune: false,
+            immuneToRadiation: false,
+            immuneToPsionics: false,
+            immuneToPsionicWeapons: false,
+            immuneToPoison: false,
+            invisibleInGame: false,
+            insignificant: false,
+            wall: false,
+            typeImmune: false,
+            fraidycat: false,
+        },
+        owner: { isCombatant: () => true },
+        isTechno: () => true,
+        isUnit: () => true,
+        isInfantry: () => false,
+        isBuilding: () => false,
+        isAircraft: () => false,
+        isVehicle: () => true,
+        isOverlay: () => false,
+        isTerrain: () => false,
+        isBridge: () => false,
+        moveTrait: { reservedPathNodes: [] },
+        warpedOutTrait: { isInvulnerable: () => false },
+        invulnerableTrait: { isActive: () => false },
+        crateBonuses: { armor: 1 },
+        onAttack: () => undefined,
+        applyRocking: () => undefined,
+        ...overrides,
+    };
+    obj.healthTrait = {
+        health,
+        hitPoints: health,
+        getHitPoints() { return this.hitPoints; },
+        inflictDamage(amount: number) {
+            this.hitPoints = Math.max(0, this.hitPoints - amount);
+            this.health = this.hitPoints;
+        },
+        healBy: () => undefined,
+    };
+    return obj;
+}
+
+function makeGame(overrides: any = {}) {
+    return {
+        currentTick: 0,
+        generateRandomInt: (min: number) => min,
+        rules: { general: { windDirection: 0 } },
+        gameOpts: { destroyableBridges: true },
+        traits: { filter: () => [] },
+        events: { dispatch: () => undefined },
+        destroyObject: () => undefined,
+        map: { getObjectsOnTile: () => [] },
+        ...overrides,
+    };
+}
+
+/** A game world that records every kill and every cell the damage tick looked at. */
+function makeTrackedGame(overrides: any = {}) {
+    const destroyed: any[] = [];
+    const tileQueries: any[] = [];
+    const game = makeGame({
+        destroyObject: (obj: any, killer: any) => destroyed.push({ obj, killer }),
+        map: {
+            getObjectsOnTile: (tile: any) => {
+                tileQueries.push(tile);
+                return tile.objects ?? [];
+            },
+        },
+        ...overrides,
+    });
+    return { game, destroyed, tileQueries };
+}
+
+function makeParticle(type: any, tile: any, id: number = 0) {
+    return new GasParticle(id, type, tile, { x: 0, y: 0 }, { x: 0, y: 0 }, 0, type.maxEC);
+}
+
+/** A small deterministic generator: the same seed replays the same sequence. */
+function seededRng(seed: number) {
+    let state = seed >>> 0;
+    return (min: number, max: number) => {
+        state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+        return min + (state % (max - min + 1));
+    };
+}
+
+describe('AC-7: exactly one gas particle system holds every emitted particle', () => {
+    test('two separate SpawnsParticle emissions land in the very same system instance', () => {
+        const trait = new GasCloudTrait({ name: 'GasHouse' });
+        const game = makeGame();
+        const type = dummyType({ maxDC: 9999 });
+
+        trait.trackAnimation({ spawnsParticle: type, numParticles: 3, durationTicks: 4, tile: tileOf(), location: { x: 0, y: 0 } }, game);
+        for (let i = 0; i < 2; i++) {
+            game.currentTick++;
+            trait[NotifyTick.onTick](game);
+        }
+        const systemAfterFirst = trait.system;
+        expect(systemAfterFirst.particles).toHaveLength(3);
+
+        trait.trackAnimation({ spawnsParticle: type, numParticles: 2, durationTicks: 4, tile: tileOf(), location: { x: 5, y: 5 } }, game);
+        for (let i = 0; i < 2; i++) {
+            game.currentTick++;
+            trait[NotifyTick.onTick](game);
+        }
+
+        expect(trait.system).toBe(systemAfterFirst);
+        expect(trait.system.particles).toHaveLength(5);
+    });
+});
+
+describe('AC-8: the global system never expires, with or without particles', () => {
+    test('thousands of empty ticks change nothing, and the system still works afterwards', () => {
+        const system = new GasParticleSystem({ name: 'GasHouse' });
+        const game = makeGame();
+
+        for (let i = 0; i < 3000; i++) {
+            game.currentTick++;
+            system[NotifyTick.onTick](game);
+        }
+        expect(system.particles).toHaveLength(0);
+
+        const type = dummyType({ maxEC: 2 });
+        const p = system.spawnParticle(type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, game);
+        game.currentTick++;
+        system[NotifyTick.onTick](game);
+        game.currentTick++;
+        system[NotifyTick.onTick](game);
+
+        expect(system.particles).not.toContain(p);
+    });
+});
+
+describe('AC-9: an animation with SpawnsParticle emits NumParticles at its own middle frame', () => {
+    test('exactly NumParticles particles appear on the tick the middle frame is reached, at the anim\'s own location', () => {
+        const trait = new GasCloudTrait({ name: 'GasHouse' });
+        const game = makeGame();
+        const type = dummyType({ maxDC: 9999 });
+        const tile = tileOf();
+
+        trait.trackAnimation({ spawnsParticle: type, numParticles: 3, durationTicks: 60, tile, location: { x: 7, y: 9 } }, game);
+
+        for (let i = 0; i < 29; i++) {
+            game.currentTick++;
+            trait[NotifyTick.onTick](game);
+        }
+        expect(trait.system.particles).toHaveLength(0);
+
+        game.currentTick++;
+        trait[NotifyTick.onTick](game);
+
+        expect(trait.system.particles).toHaveLength(3);
+        for (const p of trait.system.particles) {
+            expect(p.tile).toBe(tile);
+            expect(p.location).toEqual({ x: 7, y: 9 });
+            expect(p.type).toBe(type);
+        }
+    });
+});
+
+describe('AC-10: no further particles are emitted after the middle frame', () => {
+    test('ticking well past the middle frame emits nothing more', () => {
+        const trait = new GasCloudTrait({ name: 'GasHouse' });
+        const game = makeGame();
+        const type = dummyType({ maxDC: 9999 });
+
+        trait.trackAnimation({ spawnsParticle: type, numParticles: 3, durationTicks: 60, tile: tileOf(), location: { x: 0, y: 0 } }, game);
+
+        for (let i = 0; i < 30; i++) {
+            game.currentTick++;
+            trait[NotifyTick.onTick](game);
+        }
+        expect(trait.system.particles).toHaveLength(3);
+
+        for (let i = 0; i < 90; i++) {
+            game.currentTick++;
+            trait[NotifyTick.onTick](game);
+        }
+        expect(trait.system.particles).toHaveLength(3);
+    });
+});
+
+describe('AC-11: a fresh particle\'s lifetime lands in [MaxEC, 2×MaxEC − 1]', () => {
+    test('every draw across a spread of RNG outcomes stays in range', () => {
+        const maxEC = 37;
+        const type = dummyType({ maxEC });
+        const rng = seededRng(1);
+        const game = makeGame({ generateRandomInt: rng });
+        const system = new GasParticleSystem({ name: 'GasHouse' });
+
+        for (let i = 0; i < 200; i++) {
+            const p = system.spawnParticle(type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, game);
+            expect(p.remainingEC).toBeGreaterThanOrEqual(maxEC);
+            expect(p.remainingEC).toBeLessThanOrEqual(2 * maxEC - 1);
+        }
+    });
+});
+
+describe('AC-12: the lifetime is drawn from the synchronised RNG', () => {
+    test('two identically seeded runs draw the identical sequence of lifetimes', () => {
+        const type = dummyType({ maxEC: 41 });
+        const drawSequence = () => {
+            const game = makeGame({ generateRandomInt: seededRng(99) });
+            const system = new GasParticleSystem({ name: 'GasHouse' });
+            return Array.from({ length: 10 }, () =>
+                system.spawnParticle(type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, game).remainingEC);
+        };
+
+        const first = drawSequence();
+        const second = drawSequence();
+        expect(second).toEqual(first);
+        // Not every draw is the same number - otherwise a constant would pass too.
+        expect(new Set(first).size).toBeGreaterThan(1);
+    });
+});
+
+describe('AC-13: a particle whose remaining lifetime reaches 0 is removed', () => {
+    test('after exactly RemainingEC ticks the particle is gone from the system', () => {
+        const type = dummyType({ maxEC: 4 });
+        const game = makeGame({ generateRandomInt: () => 0 });
+        const system = new GasParticleSystem({ name: 'GasHouse' });
+        const p = system.spawnParticle(type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, game);
+        expect(p.remainingEC).toBe(4);
+
+        for (let i = 0; i < 3; i++) {
+            game.currentTick++;
+            system[NotifyTick.onTick](game);
+        }
+        expect(system.particles).toContain(p);
+
+        game.currentTick++;
+        system[NotifyTick.onTick](game);
+        expect(system.particles).not.toContain(p);
+    });
+});
+
+describe('AC-14: the per-cell damage tick fires every MaxDC frames, the first MaxDC frames after creation', () => {
+    test('no damage before MaxDC frames; exactly one Damage at MaxDC, another at 2×MaxDC', () => {
+        const cell = tileOf();
+        const victim = gasVictim(cell);
+        cell.objects.push(victim);
+        const type = dummyType({ maxDC: 30, damage: 5 });
+        const particle = makeParticle(type, cell);
+        const { game } = makeTrackedGame();
+        const house = { name: 'GasHouse' };
+
+        for (let i = 0; i < 29; i++) {
+            game.currentTick++;
+            particle.tick(game, house);
+        }
+        expect(victim.healthTrait.health).toBe(100);
+
+        game.currentTick++;
+        particle.tick(game, house);
+        expect(victim.healthTrait.health).toBe(95);
+
+        for (let i = 0; i < 29; i++) {
+            game.currentTick++;
+            particle.tick(game, house);
+        }
+        expect(victim.healthTrait.health).toBe(95);
+
+        game.currentTick++;
+        particle.tick(game, house);
+        expect(victim.healthTrait.health).toBe(90);
+    });
+});
+
+describe('AC-15: the tick never touches an object outside the particle\'s own cell', () => {
+    test('a neighbouring cell that the warhead CellSpread would otherwise reach is not queried nor damaged', () => {
+        const ownCell = tileOf();
+        const neighborCell = tileOf();
+        const victim = gasVictim(ownCell);
+        const neighbor = gasVictim(neighborCell);
+        ownCell.objects.push(victim);
+        neighborCell.objects.push(neighbor);
+        const type = dummyType({ maxDC: 1 });
+        const particle = makeParticle(type, ownCell);
+        const { game, tileQueries } = makeTrackedGame();
+
+        game.currentTick++;
+        particle.tick(game, { name: 'GasHouse' });
+
+        expect(victim.healthTrait.health).toBeLessThan(100);
+        expect(neighbor.healthTrait.health).toBe(100);
+        expect(tileQueries).not.toContain(neighborCell);
+    });
+});
+
+describe('AC-16: the tick damages the system\'s own house exactly like anyone else', () => {
+    test('an object owned by the gas house still takes the tick', () => {
+        const cell = tileOf();
+        const house = { name: 'GasHouse', isCombatant: () => true };
+        const ownUnit = gasVictim(cell, { owner: house });
+        cell.objects.push(ownUnit);
+        const type = dummyType({ maxDC: 1 });
+        const particle = makeParticle(type, cell);
+        const { game } = makeTrackedGame();
+
+        game.currentTick++;
+        particle.tick(game, house);
+
+        expect(ownUnit.healthTrait.health).toBeLessThan(100);
+    });
+});
+
+describe('AC-17: Damage=0 applies no damage at all', () => {
+    test('200 ticks of a Damage=0 particle leave health untouched', () => {
+        const cell = tileOf();
+        const victim = gasVictim(cell);
+        cell.objects.push(victim);
+        const type = dummyType({ maxDC: 1, damage: 0 });
+        const particle = makeParticle(type, cell);
+        const { game } = makeTrackedGame();
+
+        for (let i = 0; i < 200; i++) {
+            game.currentTick++;
+            particle.tick(game, { name: 'GasHouse' });
+        }
+
+        expect(victim.healthTrait.health).toBe(100);
+    });
+});
+
+describe('AC-18: ImmuneToPoison zeroes the tick against a matching Poison warhead', () => {
+    test('the immune object takes zero while a non-immune one in the same cell takes it in full', () => {
+        const cell = tileOf();
+        const immune = gasVictim(cell, { rules: { ...gasVictim(cell).rules, immuneToPoison: true } });
+        const normal = gasVictim(cell);
+        cell.objects.push(immune, normal);
+        const type = dummyType({ maxDC: 1 });
+        const particle = makeParticle(type, cell);
+        const { game } = makeTrackedGame();
+
+        game.currentTick++;
+        particle.tick(game, { name: 'GasHouse' });
+
+        expect(immune.healthTrait.health).toBe(100);
+        expect(normal.healthTrait.health).toBeLessThan(100);
+    });
+});
+
+describe('AC-19: a gas-tick kill is credited to the system\'s owning house', () => {
+    test('the destroyed callback receives the owning house as the killer\'s player', () => {
+        const cell = tileOf();
+        const house = { name: 'GasHouse' };
+        const victim = gasVictim(cell, { health: 5 });
+        cell.objects.push(victim);
+        const type = dummyType({ maxDC: 1, damage: 5 });
+        const particle = makeParticle(type, cell);
+        const { game, destroyed } = makeTrackedGame();
+
+        game.currentTick++;
+        particle.tick(game, house);
+
+        expect(destroyed).toHaveLength(1);
+        expect(destroyed[0].obj).toBe(victim);
+        expect(destroyed[0].killer?.player).toBe(house);
+    });
+});
+
+describe('AC-20: a gas-tick kill records no attacking object', () => {
+    test('the killer carries no obj', () => {
+        const cell = tileOf();
+        const house = { name: 'GasHouse' };
+        const victim = gasVictim(cell, { health: 5 });
+        cell.objects.push(victim);
+        const type = dummyType({ maxDC: 1, damage: 5 });
+        const particle = makeParticle(type, cell);
+        const { game, destroyed } = makeTrackedGame();
+
+        game.currentTick++;
+        particle.tick(game, house);
+
+        expect(destroyed).toHaveLength(1);
+        expect(destroyed[0].killer?.obj).toBeUndefined();
+    });
+});
+
+describe('AC-21: a NextParticle successor is created at Location + NextParticleOffset', () => {
+    test('the successor appears where the expired particle stood, offset by NextParticleOffset', () => {
+        const successorType = dummyType({ maxDC: 9999, maxEC: 9999, nextParticle: undefined });
+        const type = dummyType({ maxDC: 9999, maxEC: 9999, nextParticle: successorType, nextParticleOffset: { x: 5, y: -3 } });
+        const game = makeGame({ generateRandomInt: (_min: number, max: number) => max });
+        const system = new GasParticleSystem({ name: 'GasHouse' });
+        const tile = tileOf();
+        const p = system.spawnParticle(type, tile, { x: 10, y: 20 }, { x: 1, y: -1 }, 2, game);
+        p.remainingEC = 1;
+
+        game.currentTick++;
+        system[NotifyTick.onTick](game);
+
+        expect(system.particles).toHaveLength(1);
+        const successor = system.particles[0];
+        expect(successor).not.toBe(p);
+        expect(successor.type).toBe(successorType);
+        expect(successor.location).toEqual({ x: 15, y: 17 });
+    });
+});
+
+describe('AC-22: the successor inherits speed and velocity', () => {
+    test('the successor carries the expired particle\'s own speed and velocity vector', () => {
+        const successorType = dummyType({ maxDC: 9999, maxEC: 9999, nextParticle: undefined });
+        const type = dummyType({ maxDC: 9999, maxEC: 9999, nextParticle: successorType, nextParticleOffset: { x: 0, y: 0 } });
+        const game = makeGame({ generateRandomInt: (_min: number, max: number) => max });
+        const system = new GasParticleSystem({ name: 'GasHouse' });
+        const p = system.spawnParticle(type, tileOf(), { x: 0, y: 0 }, { x: 2, y: -2 }, 3, game);
+        p.remainingEC = 1;
+
+        game.currentTick++;
+        system[NotifyTick.onTick](game);
+
+        const successor = system.particles[0];
+        expect(successor.velocity).toEqual({ x: 2, y: -2 });
+        expect(successor.speed).toBe(3);
+    });
+});
+
+describe('AC-23: no NextParticle means no successor', () => {
+    test('an expiring particle with no NextParticle leaves nothing behind', () => {
+        const type = dummyType({ maxDC: 9999, maxEC: 9999, nextParticle: undefined });
+        const game = makeGame({ generateRandomInt: (_min: number, max: number) => max });
+        const system = new GasParticleSystem({ name: 'GasHouse' });
+        const p = system.spawnParticle(type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, game);
+        p.remainingEC = 1;
+
+        game.currentTick++;
+        system[NotifyTick.onTick](game);
+
+        expect(system.particles).toHaveLength(0);
+    });
+});
+
+describe('AC-24: the velocity drift steps one axis by -1..+1, 1-in-8, even frames only', () => {
+    // The "always minimum" RNG stub is this codebase's deterministic-trigger
+    // convention (BulletFuse.test.ts, InfDeath.test.ts): a 1-in-N gate written as
+    // generateRandomInt(0, N-1) === 0 always fires under it, and the -1..+1 draw
+    // is biased to its lowest value, -1.
+    test('a triggered even frame changes exactly one velocity axis by 1', () => {
+        const type = dummyType({ windEffect: 0 });
+        const particle = makeParticle(type, tileOf());
+        const game = makeGame({ generateRandomInt: (min: number) => min, currentTick: 2 });
+
+        particle.tick(game, { name: 'GasHouse' });
+
+        const changedX = particle.velocity.x !== 0;
+        const changedY = particle.velocity.y !== 0;
+        expect(changedX !== changedY).toBe(true);
+        expect(Math.abs(particle.velocity.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(particle.velocity.y)).toBeLessThanOrEqual(1);
+        expect(particle.velocity.x + particle.velocity.y).toBe(-1);
+    });
+
+    test('the drift never fires on an odd frame, however the RNG rolls', () => {
+        const type = dummyType({ windEffect: 0 });
+        const particle = makeParticle(type, tileOf());
+        const game = makeGame({ generateRandomInt: (min: number) => min, currentTick: 3 });
+
+        particle.tick(game, { name: 'GasHouse' });
+
+        expect(particle.velocity).toEqual({ x: 0, y: 0 });
+    });
+});
+
+describe('AC-25: velocity stays clamped to [-2, 2]', () => {
+    test('repeated triggered drift saturates and goes no further', () => {
+        const type = dummyType({ windEffect: 0 });
+        const particle = makeParticle(type, tileOf());
+        const game = makeGame({ generateRandomInt: (min: number) => min });
+
+        for (let i = 0; i < 5; i++) {
+            game.currentTick += 2;
+            particle.tick(game, { name: 'GasHouse' });
+        }
+
+        expect(Math.abs(particle.velocity.x)).toBeLessThanOrEqual(2);
+        expect(Math.abs(particle.velocity.y)).toBeLessThanOrEqual(2);
+        expect(particle.velocity.x + particle.velocity.y).toBe(-2);
+    });
+});
+
+describe('AC-26: velocity is added to location on odd frames only', () => {
+    test('an even-frame tick leaves location unchanged; the following odd frame applies velocity in full', () => {
+        const type = dummyType({ windEffect: 0 });
+        const particle = new GasParticle(0, type, tileOf(), { x: 10, y: 10 }, { x: 2, y: -1 }, 0, type.maxEC);
+        // Always the range maximum: never satisfies a low-bound-equality gate, so the drift never fires here.
+        const game = makeGame({ generateRandomInt: (_min: number, max: number) => max, currentTick: 4 });
+
+        particle.tick(game, { name: 'GasHouse' });
+        expect(particle.location).toEqual({ x: 10, y: 10 });
+        expect(particle.velocity).toEqual({ x: 2, y: -1 });
+
+        game.currentTick = 5;
+        particle.tick(game, { name: 'GasHouse' });
+        expect(particle.location).toEqual({ x: 12, y: 9 });
+    });
+});
+
+describe('AC-27: WindEffect=N moves the particle by one wind vector every 10/N frames', () => {
+    test('WindEffect=2 steps every 5th frame and none in between', () => {
+        const windDirection = 3;
+        const type = dummyType({ windEffect: 2 });
+        const particle = new GasParticle(0, type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, type.maxEC);
+        const game = makeGame({ generateRandomInt: (_min: number, max: number) => max, rules: { general: { windDirection } } });
+        const wind = getWindVector(windDirection);
+
+        for (let tick = 1; tick <= 4; tick++) {
+            game.currentTick = tick;
+            particle.tick(game, { name: 'GasHouse' });
+            expect(particle.location).toEqual({ x: 0, y: 0 });
+        }
+
+        game.currentTick = 5;
+        particle.tick(game, { name: 'GasHouse' });
+        expect(particle.location).toEqual(wind);
+
+        for (let tick = 6; tick <= 9; tick++) {
+            game.currentTick = tick;
+            particle.tick(game, { name: 'GasHouse' });
+        }
+        expect(particle.location).toEqual(wind);
+
+        game.currentTick = 10;
+        particle.tick(game, { name: 'GasHouse' });
+        expect(particle.location).toEqual({ x: wind.x * 2, y: wind.y * 2 });
+    });
+
+    test('a fractional 10/N cadence still steps on an integer schedule (WindEffect=3, every 3rd frame)', () => {
+        const windDirection = 3;
+        const type = dummyType({ windEffect: 3 });
+        const particle = new GasParticle(0, type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, type.maxEC);
+        const game = makeGame({ generateRandomInt: (_min: number, max: number) => max, rules: { general: { windDirection } } });
+        const wind = getWindVector(windDirection);
+
+        for (let tick = 1; tick <= 2; tick++) {
+            game.currentTick = tick;
+            particle.tick(game, { name: 'GasHouse' });
+        }
+        expect(particle.location).toEqual({ x: 0, y: 0 });
+
+        game.currentTick = 3;
+        particle.tick(game, { name: 'GasHouse' });
+        expect(particle.location).toEqual(wind);
+
+        for (let tick = 4; tick <= 5; tick++) {
+            game.currentTick = tick;
+            particle.tick(game, { name: 'GasHouse' });
+        }
+        expect(particle.location).toEqual(wind);
+
+        game.currentTick = 6;
+        particle.tick(game, { name: 'GasHouse' });
+        expect(particle.location).toEqual({ x: wind.x * 2, y: wind.y * 2 });
+    });
+});
+
+describe('AC-28: WindEffect=0 disables wind entirely', () => {
+    test('200 ticks of a WindEffect=0 particle leave it exactly where it started', () => {
+        const type = dummyType({ windEffect: 0 });
+        const particle = new GasParticle(0, type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, type.maxEC);
+        const game = makeGame({ generateRandomInt: (_min: number, max: number) => max, rules: { general: { windDirection: 3 } } });
+
+        for (let tick = 1; tick <= 200; tick++) {
+            game.currentTick = tick;
+            particle.tick(game, { name: 'GasHouse' });
+        }
+
+        expect(particle.location).toEqual({ x: 0, y: 0 });
+    });
+});
+
+describe('AC-29: the wind displacement is the vector selected by [General] WindDirection', () => {
+    test('the wind table gives different directions different vectors', () => {
+        const vectors = new Set(Array.from({ length: 8 }, (_, direction) => JSON.stringify(getWindVector(direction))));
+        expect(vectors.size).toBeGreaterThan(1);
+    });
+
+    test('two scenarios differing only in WindDirection displace a particle differently', () => {
+        const type = dummyType({ windEffect: 10 }); // cadence 10/10 = 1: every frame
+        const particleA = new GasParticle(0, type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, type.maxEC);
+        const particleB = new GasParticle(0, type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, type.maxEC);
+        const neverDrift = (_min: number, max: number) => max;
+        const gameA = makeGame({ generateRandomInt: neverDrift, currentTick: 1, rules: { general: { windDirection: 1 } } });
+        const gameB = makeGame({ generateRandomInt: neverDrift, currentTick: 1, rules: { general: { windDirection: 5 } } });
+
+        particleA.tick(gameA, { name: 'GasHouse' });
+        particleB.tick(gameB, { name: 'GasHouse' });
+
+        expect(particleA.location).toEqual(getWindVector(1));
+        expect(particleB.location).toEqual(getWindVector(5));
+        expect(particleA.location).not.toEqual(particleB.location);
+    });
+
+    test('GeneralRules parses [General] WindDirection', () => {
+        const GENERAL_INI = `[General]
+PrerequisitePower=GAPOWR,NAPOWR,NANRCT,YAPOWR;gs NAAPWR
+PrerequisiteFactory=GAWEAP,NAWEAP,YAWEAP
+PrerequisiteBarracks=NAHAND,GAPILE,YABRCK
+PrerequisiteRadar=GAAIRC,NARADR,AMRADR,NAPSIS
+PrerequisiteTech=GATECH,NATECH,YATECH
+PrerequisiteProc=GAREFN,NAREFN,YAREFN
+ParadropPlane=BADR
+WindDirection=3
+`;
+        const general = new GeneralRules();
+        general.readIni(new IniFile(GENERAL_INI).getSection('General') as any);
+        expect(general.windDirection).toBe(3);
+    });
+});
+
+describe('AC-30: the state counter advances every StateAIAdvance frames of age, +1 for an odd id', () => {
+    test('an even-id particle steps once every StateAIAdvance ticks', () => {
+        const type = dummyType({ stateAIAdvance: 4, endStateAI: 9999, deleteOnStateLimit: false, windEffect: 0 });
+        const particle = new GasParticle(0, type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, type.maxEC);
+        const game = makeGame({ generateRandomInt: (_min: number, max: number) => max });
+
+        for (let i = 0; i < 4; i++) {
+            game.currentTick++;
+            particle.tick(game, { name: 'GasHouse' });
+        }
+        expect(particle.state).toBe(1);
+
+        for (let i = 0; i < 4; i++) {
+            game.currentTick++;
+            particle.tick(game, { name: 'GasHouse' });
+        }
+        expect(particle.state).toBe(2);
+    });
+
+    test('an odd-id particle steps once every StateAIAdvance+1 ticks', () => {
+        const type = dummyType({ stateAIAdvance: 4, endStateAI: 9999, deleteOnStateLimit: false, windEffect: 0 });
+        const particle = new GasParticle(1, type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, type.maxEC);
+        const game = makeGame({ generateRandomInt: (_min: number, max: number) => max });
+
+        for (let i = 0; i < 4; i++) {
+            game.currentTick++;
+            particle.tick(game, { name: 'GasHouse' });
+        }
+        expect(particle.state).toBe(0);
+
+        game.currentTick++;
+        particle.tick(game, { name: 'GasHouse' });
+        expect(particle.state).toBe(1);
+    });
+});
+
+describe('AC-31: without DeleteOnStateLimit the state wraps at EndStateAI and the particle survives', () => {
+    test('the counter cycles back to 0 and keeps ticking', () => {
+        const type = dummyType({ stateAIAdvance: 1, endStateAI: 3, deleteOnStateLimit: false, windEffect: 0 });
+        const particle = new GasParticle(0, type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, type.maxEC);
+        const game = makeGame({ generateRandomInt: (_min: number, max: number) => max });
+
+        const states: number[] = [];
+        for (let i = 0; i < 5; i++) {
+            game.currentTick++;
+            particle.tick(game, { name: 'GasHouse' });
+            states.push(particle.state);
+        }
+
+        expect(states).toEqual([1, 2, 0, 1, 2]);
+        expect(particle.expired).toBe(false);
+    });
+});
+
+describe('AC-32: DeleteOnStateLimit expires the particle exactly when state reaches EndStateAI', () => {
+    test('the particle expires ahead of its remaining lifetime', () => {
+        const type = dummyType({ stateAIAdvance: 1, endStateAI: 3, deleteOnStateLimit: true, windEffect: 0, maxEC: 1000 });
+        const particle = new GasParticle(0, type, tileOf(), { x: 0, y: 0 }, { x: 0, y: 0 }, 0, 1000);
+        const game = makeGame({ generateRandomInt: (_min: number, max: number) => max });
+
+        for (let i = 0; i < 2; i++) {
+            game.currentTick++;
+            particle.tick(game, { name: 'GasHouse' });
+        }
+        expect(particle.expired).toBe(false);
+
+        game.currentTick++;
+        particle.tick(game, { name: 'GasHouse' });
+        expect(particle.expired).toBe(true);
+        expect(particle.remainingEC).toBeGreaterThan(0);
+    });
+});
+
+describe('GasCloudTrait.playAnimation: the art SpawnsParticle name resolves through the rules particle table', () => {
+    test('emits NumParticles at the middle frame, with the warhead and NextParticle chain resolved from Rules', () => {
+        const successorRules = { maxDC: 5, maxEC: 50, damage: 0, warhead: 'VirusGas', windEffect: 0, stateAIAdvance: 4, endStateAI: 20, deleteOnStateLimit: true, nextParticle: '', nextParticleOffset: [] };
+        const particleRules = { maxDC: 30, maxEC: 1000, damage: 5, warhead: 'VirusGas', windEffect: 0, stateAIAdvance: 4, endStateAI: 20, deleteOnStateLimit: false, nextParticle: 'VirusCloudD1', nextParticleOffset: [1, -1] };
+        const rules = {
+            getParticle: (name: string) => name === 'VirusCloud1' ? particleRules : successorRules,
+            getWarhead: (name: string) => new WarheadRules(new IniFile(VIRUS_GAS_INI).getSection(name) as any),
+        };
+        const art = { spawnsParticle: 'VirusCloud1', numParticles: 3, art: { getNumber: (_key: string, defaultValue: number) => defaultValue } };
+        const game = makeTrackedGame({ rules, art: { getAnimation: () => art }, currentTick: 0 }).game;
+        const trait = new GasCloudTrait({ name: 'GasHouse' });
+
+        trait.playAnimation('VIRUSD', tileOf(), { x: 7, y: 9 }, game);
+        for (let i = 0; i < 30; i++) {
+            game.currentTick++;
+            trait[NotifyTick.onTick](game);
+        }
+
+        expect(trait.system.particles).toHaveLength(3);
+        const spawned = trait.system.particles[0].type;
+        expect(spawned.maxDC).toBe(30);
+        expect(spawned.warhead).toBeInstanceOf(Warhead);
+        expect(spawned.nextParticle?.maxDC).toBe(5);
+        expect(spawned.nextParticle?.deleteOnStateLimit).toBe(true);
+        expect(spawned.nextParticleOffset).toEqual({ x: 1, y: -1 });
+    });
+
+    test('an animation with no SpawnsParticle is a no-op', () => {
+        const art = { spawnsParticle: undefined, numParticles: 0, art: { getNumber: (_key: string, defaultValue: number) => defaultValue } };
+        const game = makeTrackedGame({ art: { getAnimation: () => art }, currentTick: 0 }).game;
+        const trait = new GasCloudTrait({ name: 'GasHouse' });
+
+        trait.playAnimation('SOMEANIM', tileOf(), { x: 0, y: 0 }, game);
+        for (let i = 0; i < 30; i++) {
+            game.currentTick++;
+            trait[NotifyTick.onTick](game);
+        }
+
+        expect(trait.system.particles).toHaveLength(0);
+    });
+});

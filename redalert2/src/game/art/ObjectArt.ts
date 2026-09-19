@@ -553,4 +553,10 @@ export class ObjectArt {
         translucency = (Math.floor(translucency / 25) * 25) / 100;
         return translucency;
     }
+    get spawnsParticle(): string | undefined {
+        return this.art.getString("SpawnsParticle") || undefined;
+    }
+    get numParticles(): number {
+        return this.art.getNumber("NumParticles", 0);
+    }
 }

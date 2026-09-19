@@ -32,6 +32,7 @@ import { StalemateDetectTrait } from './trait/StalemateDetectTrait';
 import { GameOptSanitizer } from './gameopts/GameOptSanitizer';
 import { GameOptRandomGen } from './gameopts/GameOptRandomGen';
 import { MapLightingTrait } from './trait/MapLightingTrait';
+import { GasCloudTrait } from './trait/GasCloudTrait';
 import { Prng } from './Prng';
 import { Ai } from './ai/Ai';
 import { BotFactory } from './bot/BotFactory';
@@ -127,6 +128,12 @@ export class GameFactory {
         const mapLightingTrait: MapLightingTrait = new MapLightingTrait(rules.audioVisual as any, gameMap.getLighting());
         (game as any).mapLightingTrait = mapLightingTrait;
         game.traits.add(mapLightingTrait);
+        // SPEC-GAS-3: one global gas particle system for the scenario, owned
+        // by nobody - retail's [GasCloudSys] instance has no OwnerHouse, so a
+        // gas-tick kill scores for nobody either (GasParticle.applyDamageTick).
+        const gasCloudTrait: GasCloudTrait = new GasCloudTrait(undefined);
+        (game as any).gasCloudTrait = gasCloudTrait;
+        game.traits.add(gasCloudTrait);
         game.traits.add(new SuperWeaponsTrait());
         game.traits.add(new SharedDetectDisguiseTrait());
         game.traits.add(new SharedDetectCloakTrait());

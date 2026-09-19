@@ -160,6 +160,10 @@ export class GeneralRules {
     public threat!: ThreatRules;
     public v3Rocket!: MissileRules;
     public veteran!: VeteranRules;
+    // Retail [General] WindDirection (Rules+0x7AC): the index into the gas
+    // particle mover's WindTableX/Y (0x836664 / 0x836684) - see
+    // redalert2/src/game/gas/windTable.ts.
+    public windDirection!: number;
     public readIni(ini: IniReader): void {
         this.aircraftFogReveal = ini.getNumber('AircraftFogReveal');
         this.alliedDisguise = ini.getString('AlliedDisguise');
@@ -249,6 +253,7 @@ export class GeneralRules {
         this.unitsUnsellable = ini.getBool('UnitsUnsellable');
         this.v3Rocket = new MissileRules('V3Rocket').readIni(ini);
         this.veteran = new VeteranRules().readIni(ini);
+        this.windDirection = ini.getNumber('WindDirection');
         this.wallBuildSpeedCoefficient = ini.getFixed('WallBuildSpeedCoefficient');
         this.readPrereqCategories(ini);
         this.readSecretLabLists(ini);

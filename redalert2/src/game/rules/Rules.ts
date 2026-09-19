@@ -14,6 +14,8 @@ import { ProjectileRules } from "@/game/rules/ProjectileRules";
 import { ObjectRulesFactory } from "@/game/rules/ObjectRulesFactory";
 import { CombatDamageRules } from "@/game/rules/CombatDamageRules";
 import { TiberiumRules } from "@/game/rules/TiberiumRules";
+import { ParticleSystemRules } from "@/game/rules/ParticleSystemRules";
+import { ParticleRules } from "@/game/rules/ParticleRules";
 import { AiRules } from "@/game/rules/AiRules";
 import { ElevationModelRules } from "@/game/rules/ElevationModelRules";
 import { RadiationRules } from "@/game/rules/RadiationRules";
@@ -66,6 +68,8 @@ export class Rules {
     private warheadTypes = new Map<number, string>();
     private tiberiumTypes = new Map<number, string>();
     private superWeaponTypes = new Map<number, string>();
+    private particleSystemTypes = new Map<number, string>();
+    private particleTypes = new Map<number, string>();
     private countryTypes = new Map<number, string>();
     readonly weaponTypes = new Map<number, string>();
     private allObjectRules = new Map<ObjectType, Map<string, ObjectRules>>();
@@ -97,6 +101,8 @@ export class Rules {
     private landRules = new Map<LandType, LandRules>();
     private tiberiumRules = new Map<string, TiberiumRules>();
     private superWeaponRules = new Map<string, SuperWeaponRules>();
+    private particleSystemRules = new Map<string, ParticleSystemRules>();
+    private particleRules = new Map<string, ParticleRules>();
     private cachedWeaponRules = new Map<string, WeaponRules>();
     private cachedProjectileRules = new Map<string, ProjectileRules>();
     constructor(ini: IniFile, logger?: Logger) {
@@ -272,6 +278,20 @@ export class Rules {
         }
         return this.superWeaponRules.get(name)!;
     }
+    getParticleSystem(name: string): ParticleSystemRules {
+        const rules = this.particleSystemRules.get(name);
+        if (!rules) {
+            throw new Error(`Unknown particle system type "${name}"`);
+        }
+        return rules;
+    }
+    getParticle(name: string): ParticleRules {
+        const rules = this.particleRules.get(name);
+        if (!rules) {
+            throw new Error(`Unknown particle type "${name}"`);
+        }
+        return rules;
+    }
     getIni(): IniFile {
         return this.ini;
     }
@@ -307,6 +327,8 @@ export class Rules {
         this.readObjectTypes("Warheads", this.warheadTypes);
         this.readObjectTypes("Tiberiums", this.tiberiumTypes);
         this.readObjectTypes("SuperWeaponTypes", this.superWeaponTypes);
+        this.readObjectTypes("ParticleSystems", this.particleSystemTypes);
+        this.readObjectTypes("Particles", this.particleTypes);
         this.allObjectRules
             .set(ObjectType.Building, this.buildingRules)
             .set(ObjectType.Infantry, this.infantryRules)
@@ -329,6 +351,8 @@ export class Rules {
         this.readPowerups();
         this.readTiberiums();
         this.readSuperWeapons();
+        this.readParticleSystems();
+        this.readParticles();
         this.buildWeaponsList();
     }
     private readAudioVisual(): void {
@@ -528,6 +552,24 @@ export class Rules {
                 throw new Error("Missing rules section for superweapon type " + name);
             }
             this.superWeaponRules.set(name, new SuperWeaponRules(id).readIni(section));
+        });
+    }
+    private readParticleSystems(): void {
+        this.particleSystemTypes.forEach(name => {
+            const section = this.ini.getSection(name);
+            if (!section) {
+                throw new Error("Missing rules section for particle system type " + name);
+            }
+            this.particleSystemRules.set(name, new ParticleSystemRules().readIni(section));
+        });
+    }
+    private readParticles(): void {
+        this.particleTypes.forEach(name => {
+            const section = this.ini.getSection(name);
+            if (!section) {
+                throw new Error("Missing rules section for particle type " + name);
+            }
+            this.particleRules.set(name, new ParticleRules().readIni(section));
         });
     }
     private buildWeaponsList(): void {
