@@ -25,6 +25,9 @@ export class MoveAsideTask extends Task {
         if (this.timeoutTicks > 40 || this.resolved || this.isCancelling()) {
             return true;
         }
+        if (unit.isVehicle() && unit.deployerTrait?.isDeployed()) {
+            return true;
+        }
         const map = this.game.map;
         const moveHelper = new MovePositionHelper(map);
         const bridge = unit.onBridge ? map.tileOccupation.getBridgeOnTile(unit.tile) : undefined;
