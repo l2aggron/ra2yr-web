@@ -17,7 +17,8 @@ export interface Gunner {
  * target (retail TechnoClass::EnteredOpenTopped — passengers keep their
  * targeting, shots originate at the transport). Passengers are limboed and
  * never ticked, so the transport hosts one gunner per passenger: a Weapon
- * built from the passenger's primary with the transport as shooter, plus
+ * built from the slot gunnerWeaponOf picks (the passenger's OpenTransportWeapon
+ * index, primary or secondary) with the transport as shooter, plus
  * [CombatDamage] OpenToppedRangeBonus / OpenToppedDamageMultiplier. A gunner
  * prefers the transport's ordered target when it can engage it, otherwise
  * scans for its own. The transport keeps its own weapons.
@@ -33,18 +34,18 @@ export class OpenToppedTrait implements NotifyTick {
         return this.gunners.length > 0;
     }
     /**
-     * The shortest primary range among the transport's passengers, or undefined
-     * when none of them is armed. Retail TechnoClass::GetWeaponRange @0x7012C0
-     * walks the passenger list, skips anyone without a weapon and takes the
-     * minimum; the transport's own range is then clamped to it (Weapon.range).
-     * Read off the passengers rather than the gunners so a passenger whose
-     * weapon cannot fire from inside still shortens the approach, as retail's
-     * walk does.
+     * The shortest range among the transport's passengers' gunner weapons (the
+     * OpenTransportWeapon slot, primary or secondary), or undefined when none of
+     * them is armed. Retail TechnoClass::GetWeaponRange @0x7012C0 walks the
+     * passenger list, skips anyone without a weapon and takes the minimum; the
+     * transport's own range is then clamped to it (Weapon.range). Read off the
+     * passengers rather than the gunners so a passenger whose weapon cannot fire
+     * from inside still shortens the approach, as retail's walk does.
      */
     getShortestPassengerRange(transport: any): number | undefined {
         let shortest: number | undefined;
         for (const passenger of transport.transportTrait?.units ?? []) {
-            const range = passenger.primaryWeapon?.range;
+            const range = this.gunnerWeaponOf(passenger)?.range;
             if (range !== undefined && (shortest === undefined || range < shortest)) {
                 shortest = range;
             }
@@ -141,16 +142,18 @@ export class OpenToppedTrait implements NotifyTick {
     /**
      * The passenger weapon a gunner proxies: retail TechnoClass::SelectWeapon
      * 0x6F3330 / InfantryClass::SelectWeapon 0x5218E0 pick the passenger's
-     * OpenTransportWeapon index (0=Primary, 1=Secondary) while riding, never
-     * DeployFireWeapon (that only applies to the deployed animation sequences).
-     * -1, the retail default, falls through to the primary.
+     * OpenTransportWeapon index while riding, never DeployFireWeapon (that only
+     * applies to the deployed animation sequences). -1, the retail default,
+     * falls through to the primary. Mirrors ArmedTrait.getDeployFireWeapon: index
+     * 0 is the Primary, any other declared index is the Secondary (the engine
+     * only carries two weapon slots).
      */
     protected gunnerWeaponOf(passenger: any): any {
         const index = passenger.rules?.openTransportWeapon ?? -1;
         if (index === -1 || index === WeaponType.Primary) {
             return passenger.primaryWeapon;
         }
-        return index === WeaponType.Secondary ? passenger.secondaryWeapon : undefined;
+        return passenger.secondaryWeapon;
     }
     protected canFireFromInside(unit: any): boolean {
         const weapon = this.gunnerWeaponOf(unit);

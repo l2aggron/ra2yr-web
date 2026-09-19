@@ -111,6 +111,15 @@ describe('AC-6: OpenTransportWeapon=-1 AND DeployFire=yes still falls through to
     });
 });
 
+describe('an out-of-range index (WeaponCount/gattling types, out of scope) still resolves to Secondary', () => {
+    test('OpenTransportWeapon=2 mirrors ArmedTrait.getDeployFireWeapon: any non-zero index is the Secondary', () => {
+        const gattling = passenger(7, 2, { deployFire: false, secondary: para });
+        const s = scenario([gattling]);
+        s.tick();
+        expect(s.trait.created).toEqual(['Para']);
+    });
+});
+
 describe('AC-7: OpenTransportWeapon naming a slot the passenger does not carry creates no gunner', () => {
     test('OpenTransportWeapon=1 with no Secondary leaves the passenger unarmed inside the transport', () => {
         const noSecondary = passenger(5, 1, { deployFire: false, secondary: undefined });

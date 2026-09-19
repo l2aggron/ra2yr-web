@@ -330,6 +330,13 @@ describe('the transport closes to passenger range (round4 Known gap)', () => {
         expect(trait.getShortestPassengerRange({ transportTrait: { units: [] } })).toBeUndefined();
         expect(trait.getShortestPassengerRange({})).toBeUndefined();
     });
+    test('getShortestPassengerRange reads the slot the passenger actually fires with, not always the primary', () => {
+        const trait = new OpenToppedTrait();
+        // OpenTransportWeapon=1: this passenger fires its Secondary from inside, so the
+        // approach must clamp to the Secondary's (shorter) range, not the unused Primary.
+        const secondaryShooter = { rules: { openTransportWeapon: 1 }, primaryWeapon: { range: 9 }, secondaryWeapon: { range: 3 } };
+        expect(trait.getShortestPassengerRange({ transportTrait: { units: [secondaryShooter] } })).toBe(3);
+    });
     test('OpenToppedAnim parses (the muzzle substitute for anim-less weapons)', () => {
         const ini = new IniFile('[PsychicJab]\nDamage=10\nOpenToppedAnim=GUNFIRE\n[M60]\nDamage=15\n');
         expect(new WeaponRules(ini.getSection('PsychicJab') as any).openToppedAnim).toBe('GUNFIRE');
