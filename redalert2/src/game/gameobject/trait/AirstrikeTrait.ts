@@ -625,10 +625,10 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     }
 
     private findMarkCandidate(target: any, game: any): AirstrikeTrait | undefined {
-        const objects = game.getWorld?.().getAllObjects() ?? [];
+        const objects = game.getWorld().getAllObjects();
         let found: AirstrikeTrait | undefined;
         for (const obj of objects) {
-            const candidate = obj.traits?.find(AirstrikeTrait);
+            const candidate = obj.traits.find(AirstrikeTrait);
             if (candidate && candidate !== this && candidate.getTarget() === target) {
                 found = candidate;
             }

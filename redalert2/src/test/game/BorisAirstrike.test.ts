@@ -234,6 +234,7 @@ function makeFakeGame() {
         spawned,
         fired,
         events: { dispatch: (event: any) => dispatched.push(event) },
+        getWorld: () => ({ getAllObjects: () => [] }),
         rules: {
             audioVisual,
             colorAdd,
