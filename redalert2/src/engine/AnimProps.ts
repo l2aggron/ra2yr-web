@@ -26,7 +26,10 @@ export class AnimProps {
         this.frameCount = typeof frameCountOrShpFile === "number"
             ? frameCountOrShpFile
             : this.shadow
-                ? frameCountOrShpFile.numImages / 2
+                // Floor, like ShadowRenderable's sibling split: retail truncates
+                // (`cdq; sub eax,edx; sar eax,1` in the SHP loader, gamemd.exe
+                // 0x426B50). Stock data is always even; a mod can be odd.
+                ? Math.floor(frameCountOrShpFile.numImages / 2)
                 : frameCountOrShpFile.numImages;
         this.end = this.art.getNumber("End", this.frameCount - 1);
         const randomRateArray = this.art.getNumberArray("RandomRate").sort();

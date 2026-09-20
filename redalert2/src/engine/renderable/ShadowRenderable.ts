@@ -117,4 +117,3 @@ export class ShadowRenderable {
         this.builder?.dispose();
     }
 }
-

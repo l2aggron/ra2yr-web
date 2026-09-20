@@ -230,6 +230,18 @@ describe('AC-5 an explicit End= is not halved', () => {
         expect(props.end).toBe(11);
     });
 
+    // Review round 2, minor 2: the sibling split in ShadowRenderable was floored in
+    // round 1 and this one was not, so an odd-frame Shadow=yes SHP (no stock case -
+    // all 69 measured are even - but reachable from a mod) fed a fractional
+    // frameCount straight into Animation. Retail truncates: the SHP loader does
+    // `cdq; sub eax,edx; sar eax,1` (gamemd.exe 0x426B50).
+    test('an odd-frame Shadow=yes SHP truncates rather than going fractional', () => {
+        const props = new AnimProps(fakeArt({ Shadow: true }) as any, makeShpFile(23) as any);
+        expect(props.frameCount).toBe(11);
+        expect(Number.isInteger(props.frameCount)).toBe(true);
+        expect(props.end).toBe(10);
+    });
+
     test('[NAMISL_F]-shaped art: Shadow=yes, End=15', () => {
         const props = new AnimProps(fakeArt({ Shadow: true, End: 15 }) as any, makeShpFile(60) as any);
         expect(props.end).toBe(15);
@@ -269,6 +281,31 @@ describe('AC-7 Shadow=no (or undeclared) builds no shadow mesh at all', () => {
     test('the real ShpRenderable.factory builds no shadowRenderable when hasShadow=false', () => {
         const renderable = ShpRenderable.factory(makeShpFile(60), palette, new THREE.Camera(), { x: 0, y: 0 }, false) as any;
         expect(renderable.shadowRenderable).toBeUndefined();
+    });
+
+    // Review round 2, minor 1: every assertion above rides the fake, whose own
+    // setFrame calls computeShadowFrameNo directly - so production's forwarding
+    // (ShpRenderable.setFrame -> shadowRenderable.setBaseFrame) could be deleted
+    // and this file would stay green. Nothing else in the suite references
+    // setBaseFrame. No canvas is needed to pin it.
+    test('ShpRenderable.setFrame forwards the colour frame to its shadowRenderable', () => {
+        const seen: number[] = [];
+        const builder: any = {
+            frame: -1,
+            getFrame() { return this.frame; },
+            setFrame(f: number) { this.frame = f; },
+        };
+        const shadow: any = {
+            setBaseFrame: (f: number) => seen.push(f),
+            setBatched() { }, setSize() { }, setFrameOffset() { },
+        };
+        const renderable = new ShpRenderable(builder, shadow);
+
+        renderable.setFrame(3);
+        expect(seen).toEqual([3]);
+
+        // and it is the base frame, not the shadow frame: the numImages/2 offset
+        // is ShadowRenderable's own job, pinned separately at the AC-2 test above.
     });
 
     test('Shadow key entirely absent from the art section: same as Shadow=no', () => {
