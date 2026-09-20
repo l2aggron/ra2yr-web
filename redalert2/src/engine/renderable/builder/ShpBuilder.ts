@@ -163,6 +163,7 @@ export class ShpBuilder {
         };
     }
     getGeometryCacheKey(frameNo) {
+        const align = this.align ? this.align : (this.uiAnchorCompensation ? { x: 0, y: -1 } : { x: 1, y: -1 });
         return (frameNo +
             this.frameOffset +
             "_" +
@@ -178,7 +179,13 @@ export class ShpBuilder {
             "_" +
             this.depth +
             "_" +
-            this.depthOffset);
+            this.depthOffset +
+            "_" +
+            align.x +
+            "_" +
+            align.y +
+            "_" +
+            this.scale);
     }
     setFrame(frameNo) {
         if (this.frameNo !== frameNo) {
