@@ -111,6 +111,24 @@ const stageProbe = ([bunkerKey]) => {
     const occupant = bunker.tankBunkerTrait?.getUnit();
     const occupantRenderable = occupant ? manager.getRenderableByGameObject(occupant) : undefined;
     const occupantObject = occupantRenderable?.get3DObject?.();
+    // A vehicle is not hidden at its root: `get3DObject()` hands back the
+    // `BoxIntersectObject3D` the picker uses (Vehicle.ts:288), and the body is
+    // switched off deeper, on `mainObj` (Vehicle.ts:398), which hangs off it
+    // through tiltObj/dirWrapObj/rockingTiltObj (Vehicle.ts:715-725). "Drawn"
+    // therefore means the body's own flag AND every flag between it and the
+    // root: one `false` anywhere on that chain and nothing reaches the screen.
+    const drawn = (renderable) => {
+        const root = renderable?.get3DObject?.();
+        if (!root) return null;
+        const body = renderable.mainObj ?? root;
+        const bodyVisible = !!body.visible;
+        let visible = bodyVisible && !!root.visible;
+        for (let node = body.parent; node && node !== root.parent; node = node.parent) {
+            if (!node.visible) visible = false;
+        }
+        return { visible, bodyVisible, rootVisible: !!root.visible, body: renderable.mainObj ? 'mainObj' : 'root' };
+    };
+    const occupantDrawn = drawn(occupantRenderable);
     const leptons = (unit) => unit?.position?.tile
         ? {
             x: unit.position.tile.rx * 256 + unit.position.getTileOffset().x,
@@ -141,10 +159,12 @@ const stageProbe = ([bunkerKey]) => {
         occupantInWorld: occupant ? game.getWorld().hasObjectId(occupant.id) : null,
         occupantDepth: viewDepth(occupantObject),
         // AC-1's "drawn": a stored occupant keeps a live renderable that is
-        // still in the scene graph and still flagged visible. `isSpawned` is
-        // false by then, so nothing else in this probe would notice a
-        // renderable that had been hidden or detached instead of re-parented.
-        occupantVisible: occupantObject ? !!occupantObject.visible : null,
+        // still in the scene graph and visible all the way down to its body.
+        // `isSpawned` is false by then, so nothing else in this probe would
+        // notice a renderable hidden or detached instead of re-parented.
+        occupantVisible: occupantDrawn ? occupantDrawn.visible : null,
+        occupantBodyVisible: occupantDrawn ? occupantDrawn.bodyVisible : null,
+        occupantBodyIs: occupantDrawn ? occupantDrawn.body : null,
         occupantParented: occupantObject ? !!occupantObject.parent : null,
         occupantAt: leptons(occupant),
         occupantFacing: occupant ? Math.round(occupant.direction) : null,
