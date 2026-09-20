@@ -7,9 +7,12 @@ import { ActionType } from '@/game/action/ActionType';
 import { OrderType } from '@/game/order/OrderType';
 import { Target, TargetBridgeMode } from '@/game/Target';
 import { MoveOrder } from '@/game/order/MoveOrder';
+import { LandType } from '@/game/type/LandType';
 
-function fakeTile(rx: number, ry: number, onBridgeLandType?: number) {
-    return { rx, ry, landType: 0, onBridgeLandType };
+// onBridgeLandType only needs to be defined (Target.ts checks `!== undefined`);
+// the actual LandType value carried there is irrelevant to these tests.
+function fakeTile(rx: number, ry: number, onBridgeLandType?: LandType) {
+    return { rx, ry, landType: LandType.Clear, onBridgeLandType };
 }
 
 // A bridge overlay shaped like Target.ts expects one, so a leftover "pass the
@@ -48,7 +51,7 @@ function createHarness(bridgeTile?: { rx: number; ry: number }, bridge?: any) {
         map: {
             tiles: {
                 getByMapCoords: (x: number, y: number) =>
-                    (x < 0 || y < 0 ? undefined : fakeTile(x, y, bridgeTile && x === bridgeTile.rx && y === bridgeTile.ry ? 1 : undefined)),
+                    (x < 0 || y < 0 ? undefined : fakeTile(x, y, bridgeTile && x === bridgeTile.rx && y === bridgeTile.ry ? LandType.Road : undefined)),
             },
             tileOccupation,
         },
