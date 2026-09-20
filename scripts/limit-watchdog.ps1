@@ -79,6 +79,15 @@
     observed to stay queued until the user's next message, so the loop that has
     to keep a dispatch run ticking through a quiet window is this one.
 
+.PARAMETER HeartbeatMin
+    Minutes between progress lines logged WHILE a resume is running (0 = none).
+    A resume is a blocking headless run that can last hours, and until now it
+    logged nothing between 'resume attempt 1' and its exit code: on 2026-09-20
+    a resume fired at 12:21, did four tasks' worth of work, and said nothing
+    until 17:33 - five hours that read as a dead watchdog. Each line reports how
+    long the resume has run and how much the session transcript has grown, which
+    is the cheapest available proof that the resumed run is alive and working.
+
 .PARAMETER UntilJournal
     A file whose content containing "run-closed" stops the watchdog (the dispatch
     run journal). Without it the watchdog stands down after -MaxWatchHours.
@@ -117,6 +126,7 @@ param(
     [string] $SimulateMarker,
     [string] $PermissionFlag = '--dangerously-skip-permissions',
     [int]    $TickEvery     = 0,
+    [int]    $HeartbeatMin  = 5,
     [string] $UntilJournal
 )
 
@@ -265,6 +275,7 @@ Write-Log '=== limit-watchdog armed ==='
 Write-Log ("session    : {0}" -f $SessionId)
 Write-Log ("repo       : {0}" -f $RepoPath)
 Write-Log ("transcript : {0}" -f $transcript)
+$script:TranscriptPath = $transcript
 Write-Log ("log        : {0}" -f $LogPath)
 Write-Log ("poll {0}s, buffer {1}s, stand down after {2}h" -f $PollSec, $BufferSec, $MaxWatchHours)
 
@@ -313,11 +324,41 @@ function Invoke-Resume {
     if ($PermissionFlag) { $argList += $PermissionFlag }
     $code = 1
     try {
+        # No -Wait: the wait is ours, so the run can be reported on while it lasts.
         $proc = Start-Process -FilePath $script:ClaudeExe `
             -ArgumentList $argList `
-            -WorkingDirectory $Cwd -NoNewWindow -Wait -PassThru `
+            -WorkingDirectory $Cwd -NoNewWindow -PassThru `
             -RedirectStandardInput $inFile `
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        # Cache the handle before waiting: a process started without -Wait does not
+        # populate ExitCode unless its handle has been touched, and the watchdog then
+        # reads an empty code and calls a successful resume a failure. Caught by the
+        # -TestResume of 2026-09-20: the resume answered in 30 s and was logged as
+        # 'exit : ' followed by the answer, then 'resume failed - retrying in 10 min'.
+        $null = $proc.Handle
+        $began = Get-Date
+        $baseline = 0
+        if ($script:TranscriptPath -and (Test-Path $script:TranscriptPath)) {
+            $baseline = (Get-Item $script:TranscriptPath).Length
+        }
+        $nextBeat = if ($HeartbeatMin -gt 0) { $began.AddMinutes($HeartbeatMin) } else { $null }
+        while (-not $proc.HasExited) {
+            Start-Sleep -Seconds 10
+            if ($nextBeat -and (Get-Date) -ge $nextBeat) {
+                $grown = 0
+                if ($script:TranscriptPath -and (Test-Path $script:TranscriptPath)) {
+                    $grown = (Get-Item $script:TranscriptPath).Length - $baseline
+                }
+                $mins = ((Get-Date) - $began).TotalMinutes
+                if ($grown -gt 0) {
+                    Write-Log ('resume alive - {0:N0} min in, transcript +{1:N0} KB' -f $mins, ($grown / 1KB))
+                } else {
+                    Write-Log ('resume running - {0:N0} min in, transcript has not grown' -f $mins)
+                }
+                $nextBeat = (Get-Date).AddMinutes($HeartbeatMin)
+            }
+        }
+        $proc.WaitForExit()
         $code = $proc.ExitCode
     } catch {
         Write-Log ("resume could not be launched: {0}" -f $_.Exception.Message)
