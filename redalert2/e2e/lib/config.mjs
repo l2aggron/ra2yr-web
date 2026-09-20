@@ -72,14 +72,42 @@ export const config = {
     windowPos: process.env.E2E_WINDOW_POS ?? 'secondary',
     headless: bool(process.env.E2E_HEADLESS),
     // Persistent profiles keep the OPFS seed of gameres-export between runs
-    // (?shell=1 reseeds from scratch otherwise, ~1 min per run).
+    // (?shell=1 reseeds from scratch otherwise, ~26 s per run on a healthy server).
     profilesDir: process.env.E2E_PROFILES_DIR ?? path.join(e2eDir, '.profiles'),
+    // ONE profile for every scenario that does not ask for its own.
+    //
+    // It used to be one per scenario, which meant 42 full copies of the 720 MB
+    // bundle in OPFS: measured 2026-09-20, `.profiles` held 46.8 GB in 120 393
+    // files, most of them half-seeded. Nothing wanted that isolation -- the
+    // scenarios read a profile for its SEED, and the one that genuinely needs a
+    // private profile (browser-zoom-invariance writes a zoom level into it and
+    // wipes it every run) already names its own. What the seed is bound to is the
+    // ORIGIN, not the scenario: changing E2E_PORT invalidates every profile's
+    // OPFS, so a run on another port pays the seed again whatever this says.
+    //
+    // A Chromium locks its profile directory, so concurrent runs need their own:
+    // that is what E2E_PROFILES_DIR is for (one per worktree), not a name per
+    // scenario.
+    profile: process.env.E2E_PROFILE || 'shared',
     // Boot from a cold profile has to unpack the game resources into OPFS --
     // a minute on a quiet machine, several when the disk is busy. Bounded so a
     // boot that is never going to happen ends as a failed scenario rather than
     // a browser window nobody closed, and `toMenu` prints its progress every
     // 30 s so a slow one is explained while it is still waiting.
     bootTimeoutMs: num(process.env.E2E_BOOT_TIMEOUT_MS, 300_000),
+    // How long the OPFS seed may copy nothing at all before the boot is called
+    // stuck. This is the number that separates a hang from a slow seed: the seed
+    // publishes a byte counter (window.__ra2seed) that advances chunk by chunk, so
+    // even the 269 MB ra2.mix keeps it moving -- 1-4 s per big file on a healthy
+    // server. Standing still for this long is not slowness, and saying so beats
+    // waiting out bootTimeoutMs with nothing to report.
+    seedStallMs: num(process.env.E2E_SEED_STALL_MS, 45_000),
+    // The floor the dev server has to clear on /gameres/ before a sweep starts.
+    // A healthy vite serves it at 250-370 MB/s; one whose watcher is choking on
+    // the profile store served the same file at 1.67-3.75 MB/s, which turns the
+    // 720 MB seed into 7-12 minutes and times out every cold profile. Two orders
+    // of magnitude apart, so the threshold does not have to be delicate.
+    minServeMbps: num(process.env.E2E_MIN_SERVE_MBPS, 30),
     // Playwright's context.close() has no timeout of its own, and a Chromium
     // that refuses to exit then stops the whole run dead.
     closeTimeoutMs: num(process.env.E2E_CLOSE_TIMEOUT_MS, 30_000),

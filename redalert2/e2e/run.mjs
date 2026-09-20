@@ -80,7 +80,14 @@ async function runScenario(entry) {
     // ten does not survive. The boot alone is retried once; once module.run has
     // started, anything that happens is the scenario's answer.
     for (let attempt = 0; attempt < 2; attempt++) {
-        const { context, page, video, windowSize } = await launch({ profile: name, log: module.consoleFilter ?? null });
+        // One seeded profile for everyone, unless the scenario asks for its own
+        // (`export const profile = '<name>'`): see config.profile. The scenario
+        // name used to be the default here, which meant 42 copies of the 720 MB
+        // OPFS bundle on disk and a full reseed for every scenario that had never
+        // run before.
+        const { context, page, video, windowSize } = await launch({
+            profile: module.profile ?? config.profile, log: module.consoleFilter ?? null,
+        });
         let booted = false;
         // The recording keeps what follows the action mark -- where the
         // scenario's `markAction` / `frameOn` put it, else the start of `run`
@@ -147,8 +154,8 @@ No argument runs every scenario, one browser at a time.
 
 env: E2E_PORT E2E_HOST E2E_DSF E2E_WINDOW E2E_WINDOW_POS E2E_HEADLESS E2E_SAMPLE_MS
      E2E_GAME_SPEED E2E_ZOOM E2E_VIDEO E2E_FFMPEG E2E_OUT_DIR E2E_BOOT_TIMEOUT_MS
-     E2E_CLOSE_TIMEOUT_MS E2E_SETTLE_BETWEEN_MS E2E_PROFILES_DIR
-     E2E_GAMERES_DIR`);
+     E2E_CLOSE_TIMEOUT_MS E2E_SETTLE_BETWEEN_MS E2E_PROFILES_DIR E2E_PROFILE
+     E2E_SEED_STALL_MS E2E_MIN_SERVE_MBPS E2E_GAMERES_DIR`);
     process.exit(0);
 }
 
@@ -181,6 +188,56 @@ if (!(await serverIsUp())) {
     console.error(`  ${serverCommand()}\n`);
     console.error('Port 4000 is the operator\'s server; pick your own with E2E_PORT.');
     process.exit(1);
+}
+
+/**
+ * What the dev server actually serves `/gameres/` at, in MB/s.
+ *
+ * Not a nicety: a vite whose watcher is choking (the profile store used to sit
+ * unignored inside its root) keeps answering every request and just goes 100x
+ * slower, so the only symptom reaching the runner was every cold profile timing
+ * out mid-seed. Measured 2026-09-21: healthy 250-370 MB/s, choking 1.67-3.75.
+ * The probe file is the biggest one under 20 MB, read from the manifest rather
+ * than hardcoded, so it costs a fraction of a second when the server is well.
+ */
+async function serveRate() {
+    const manifest = await (await fetch(`${pageUrl('')}gameres/manifest.json`)).json();
+    const probe = manifest.files
+        .filter((file) => file.size < 20 * 1024 * 1024)
+        .sort((a, b) => b.size - a.size)[0];
+    if (!probe) return null;
+    // Time the SECOND read. The first one carries a cold connection and the
+    // server's first touch of the file, which measured 1.12 s against a server
+    // that then did the same 17.8 MB in 0.055 s -- a 20x error, right across the
+    // threshold, in the direction that stops a healthy run.
+    const url = `${pageUrl('')}gameres/${probe.path}`;
+    await (await fetch(url)).arrayBuffer();
+    const started = Date.now();
+    const body = await (await fetch(url)).arrayBuffer();
+    const seconds = (Date.now() - started) / 1000;
+    return { path: probe.path, mb: body.byteLength / 1048576, mbps: body.byteLength / 1048576 / seconds, seconds };
+}
+
+const rate = await serveRate().catch((error) => {
+    log(`  (could not measure the server's throughput: ${String(error).slice(0, 160)})`);
+    return null;
+});
+if (rate) {
+    console.log(`server: ${rate.mbps.toFixed(0)} MB/s on /gameres/`
+        + ` (${rate.mb.toFixed(1)} MB in ${rate.seconds.toFixed(2)} s)`);
+    if (rate.mbps < config.minServeMbps) {
+        console.error(`\nThe dev server serves /gameres/ at ${rate.mbps.toFixed(1)} MB/s,`
+            + ` under the ${config.minServeMbps} MB/s floor (E2E_MIN_SERVE_MBPS).`);
+        const seedSeconds = Math.round(720 / rate.mbps);
+        console.error(`At that rate the 720 MB OPFS seed alone takes ${seedSeconds} s`
+            + (seedSeconds * 1000 > config.bootTimeoutMs
+                ? `, past E2E_BOOT_TIMEOUT_MS (${config.bootTimeoutMs} ms): every cold profile times out mid-seed.`
+                : `, and the boot on top of it is what E2E_BOOT_TIMEOUT_MS (${config.bootTimeoutMs} ms) has to cover.`));
+        console.error('Restart it — a long-lived dev server degrades, and one watching the profile store');
+        console.error('degrades permanently:\n');
+        console.error(`  ${serverCommand()}\n`);
+        process.exit(1);
+    }
 }
 
 const failed = [];

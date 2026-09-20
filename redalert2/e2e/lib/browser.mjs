@@ -283,21 +283,66 @@ async function dismissAudioPrompt(page) {
 const atMenu = (page, timeout) => page.waitForFunction(
     () => /Skirmish/i.test(document.getElementById('ra2web-root')?.innerText ?? ''), null, { timeout });
 
+const mb = (bytes) => (bytes / 1048576).toFixed(0);
+
+/** The boot's state in one line, for a progress tick or a failure message. */
+const seedLine = (seed) => {
+    if (!seed) return 'the seed has not started (no window.__ra2seed yet)';
+    if (seed.done) return `the seed is done (${mb(seed.totalBytes)} MB, ${seed.wroteFiles} written); the app is loading`;
+    return `the seed is at ${mb(seed.copiedBytes)} / ${mb(seed.totalBytes)} MB, on ${seed.file}`;
+};
+
 /**
- * Wait for the shell to reach the menu (or its audio prompt), saying how long it
- * has been at it. The first run of a fresh profile seeds gameres-export into
- * OPFS and legitimately takes minutes; without this line that is
- * indistinguishable from a hang for whoever is looking at the window.
+ * Wait for the shell to reach the menu (or its audio prompt), and fail by the
+ * seed standing still rather than by the blanket timeout.
+ *
+ * A cold profile copies 720 MB into OPFS, so a boot that takes a while is not by
+ * itself a defect -- but neither was there any way to tell one from a hang:
+ * `waitForFunction` waited out E2E_BOOT_TIMEOUT_MS whatever happened, and on
+ * 2026-09-20 that turned a starved dev server into 20 scenarios' worth of
+ * identical 300 s timeouts with nothing said about why. The seed now publishes a
+ * byte counter that advances chunk by chunk (`window.__ra2seed`, iosSeed.ts), so
+ * "has not copied a byte in E2E_SEED_STALL_MS" is a real, named verdict. The
+ * counter only gates while a seed is actually running: once it reports done the
+ * app is loading the resources, which moves nothing and can take its time.
  */
-async function waitForShell(page, timeout) {
+export async function waitForShell(page, timeout) {
     const started = Date.now();
+    let copied = -1;
+    let advancedAt = Date.now();
+    let seed = null;
     const ticker = setInterval(() => console.log(
-        `  (still booting after ${Math.round((Date.now() - started) / 1000)} s`
-        + ' -- a cold profile seeds gameres-export into OPFS on its first run)'), 30_000);
+        `  (still booting after ${Math.round((Date.now() - started) / 1000)} s -- ${seedLine(seed)})`), 30_000);
     try {
-        await page.waitForFunction(
-            () => /Skirmish|OK/.test(document.getElementById('ra2web-root')?.innerText ?? ''),
-            null, { timeout });
+        for (;;) {
+            // A page that is navigating (the seed reloads once after a fresh
+            // copy) answers nothing for a moment; that is not a verdict.
+            const state = await page.evaluate(() => ({
+                ui: document.getElementById('ra2web-root')?.innerText ?? '',
+                seed: window.__ra2seed ?? null,
+            })).catch(() => null);
+            if (state && /Skirmish|OK/.test(state.ui)) return;
+            seed = state?.seed ?? seed;
+            const seeding = !!seed && !seed.done;
+            // Any change counts, not just growth: the seed reloads the page once
+            // after a fresh copy (iosSeed resets the memory high-water mark), and
+            // the counter on the new window starts from zero.
+            const now = state?.seed?.copiedBytes ?? null;
+            if (!seeding || (now !== null && now !== copied)) {
+                if (now !== null) copied = now;
+                advancedAt = Date.now();
+            } else if (Date.now() - advancedAt > config.seedStallMs) {
+                const stood = Math.round((Date.now() - advancedAt) / 1000);
+                throw new Error(`the OPFS seed is stuck: ${seedLine(seed)}, and has not advanced for ${stood} s`
+                    + ` (E2E_SEED_STALL_MS=${config.seedStallMs}). A dev server whose watcher is choking on the`
+                    + ' profile store serves /gameres/ at a couple of MB/s; check it before blaming the scenario.');
+            }
+            if (Date.now() - started > timeout) {
+                throw new Error(`the shell did not reach the menu within ${Math.round(timeout / 1000)} s`
+                    + ` (E2E_BOOT_TIMEOUT_MS): ${seedLine(seed)}`);
+            }
+            await page.waitForTimeout(1000);
+        }
     } finally {
         clearInterval(ticker);
     }
