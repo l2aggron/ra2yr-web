@@ -69,7 +69,9 @@ export class ShadowRenderable {
         this.builder?.setFrameOffset(offset);
     }
     computeShadowFrameNo(frameNo: number): number {
-        return frameNo < this.shpFile.numImages ? this.shpFile.numImages / 2 + frameNo : 1;
+        // Floor: retail's SHP-half split truncates (`cdq; sub eax,edx; sar eax,1`),
+        // and stock data is always even, but a mod could feed an odd frame count.
+        return frameNo < this.shpFile.numImages ? Math.floor(this.shpFile.numImages / 2) + frameNo : 1;
     }
     create3DObject(): void {
         if (!this.object3d) {
@@ -115,3 +117,4 @@ export class ShadowRenderable {
         this.builder?.dispose();
     }
 }
+

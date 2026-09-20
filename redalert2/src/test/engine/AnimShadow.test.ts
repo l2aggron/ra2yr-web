@@ -15,7 +15,7 @@ IsoCoords.init({ x: 0, y: 0 });
 // `Anim.createMainObject` never passed `hasShadow` into `ShpRenderable.factory`
 // (Anim.ts: `ShpRenderable.factory(shpFile, this.palette, this.camera, offset)`),
 // so a standalone anim whose art declares `Shadow=yes` (e.g. [SCHPDEPL], the
-// deploy anim of the Battle Fortress, rulesmd.ini:10934) never got the theatre
+// deploy anim of the Siege Chopper, rulesmd.ini:10934) never got the shadow
 // half of its SHP drawn as a shadow at all - retail's second blit in
 // AnimClass::Render (0x422CA0, gamemd.exe.c:31443-31462) has no counterpart
 // here. `ShpRenderable`/`ShadowRenderable` already do the right thing once
@@ -148,6 +148,14 @@ describe('AC-1 a Shadow=yes anim gets a shadow half built alongside its colour m
             restore();
         }
     });
+
+    test('the real ShpRenderable.factory builds a shadowRenderable when hasShadow=true', () => {
+        // No build() call here (see the header comment on the headless canvas wall),
+        // so this hits the real factory, not the fake above - it pins the contract
+        // the fake stands in for, in case the factory ever stops honouring arg 5.
+        const renderable = ShpRenderable.factory(makeShpFile(22), palette, new THREE.Camera(), { x: 0, y: 0 }, true) as any;
+        expect(renderable.shadowRenderable).toBeDefined();
+    });
 });
 
 describe('AC-2 the shadow mesh tracks numImages/2 + the current colour frame', () => {
@@ -179,6 +187,13 @@ describe('AC-2 the shadow mesh tracks numImages/2 + the current colour frame', (
         } finally {
             restore();
         }
+    });
+
+    test('an odd frame count floors the split instead of yielding a fractional frame', () => {
+        // No stock Shadow=yes SHP is odd-sized (all 69 measured are even), but
+        // ShadowRenderable must not hand ShpFile.getImage a non-integer index.
+        const shadowRenderable = new ShadowRenderable(makeShpFile(23), new THREE.Camera(), { x: 0, y: 0 });
+        expect(shadowRenderable.computeShadowFrameNo(3)).toBe(14);
     });
 });
 
@@ -249,6 +264,11 @@ describe('AC-7 Shadow=no (or undeclared) builds no shadow mesh at all', () => {
         } finally {
             restore();
         }
+    });
+
+    test('the real ShpRenderable.factory builds no shadowRenderable when hasShadow=false', () => {
+        const renderable = ShpRenderable.factory(makeShpFile(60), palette, new THREE.Camera(), { x: 0, y: 0 }, false) as any;
+        expect(renderable.shadowRenderable).toBeUndefined();
     });
 
     test('Shadow key entirely absent from the art section: same as Shadow=no', () => {
