@@ -781,6 +781,12 @@ export class Projectile extends GameObject {
                 (targetObj?.isVehicle() || targetObj?.isAircraft()) &&
                 !targetObj.isDestroyed &&
                 targetObj.magnetizedTrait &&
+                // Retail's capture branch gates on IsAttackedByLocomotor (target
+                // +0x6AD) being clear. ReleaseLocomotor starts the fall but does
+                // not clear that flag - only landing (End_Piggyback) does - so a
+                // victim already falling after release stays "attacked" and this
+                // beam must not re-imbue it, per MagnetizedTrait.isActive().
+                !targetObj.magnetizedTrait.isActive() &&
                 warhead.canDamage(targetObj, detonationTile, detonationZone) &&
                 !targetObj.invulnerableTrait.isActive()) {
                 targetObj.magnetizedTrait.refresh(targetObj, game, lifter, this.fromWeapon);
