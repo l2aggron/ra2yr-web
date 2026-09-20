@@ -34,10 +34,10 @@ export class AnimProps {
         this.end = this.art.getNumber("End", this.frameCount - 1);
         const randomRateArray = this.art.getNumberArray("RandomRate").sort();
         if (randomRateArray.length === 2) {
-            this.rate = getRandomInt(randomRateArray[0], randomRateArray[1]) / 60;
+            this.rate = AnimProps.convertRate(getRandomInt(randomRateArray[0], randomRateArray[1]));
         }
         else {
-            this.rate = this.art.getNumber("Rate", 60 * AnimProps.defaultRate) / 60;
+            this.rate = AnimProps.convertRate(this.art.getNumber("Rate", 60 * AnimProps.defaultRate));
         }
         this.start = this.art.getNumber("Start", 0);
         this.loopStart = this.art.getNumber("LoopStart", 0);
@@ -47,6 +47,17 @@ export class AnimProps {
         this.randomLoopDelay = randomLoopDelayArray.length === 2
             ? [randomLoopDelayArray[0], randomLoopDelayArray[1]]
             : undefined;
+    }
+    /**
+     * Retail's `AnimTypeClass::LoadFromINI` (gamemd.exe 0x427D00) converts the
+     * `Rate` key once, at load, with a truncating `idiv`: `floor(900 / rateKey)`
+     * ticks per frame. `rateKey <= 0` skips the division and stores 0 directly
+     * (the `test ecx, ecx; jle` branch), and any `rateKey > 900` truncates to 0
+     * on its own, so both mean "never advance" rather than "every tick".
+     */
+    private static convertRate(rateKey: number): number {
+        const ticksPerFrame = rateKey > 0 ? Math.floor(900 / rateKey) : 0;
+        return ticksPerFrame > 0 ? GameSpeed.BASE_TICKS_PER_SECOND / ticksPerFrame : 0;
     }
     getArt(): IniSection {
         return this.art;

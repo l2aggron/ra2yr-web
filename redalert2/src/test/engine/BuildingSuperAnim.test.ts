@@ -697,3 +697,43 @@ describe('the weaponless dish under the real transition table (D2)', () => {
         expect(dishVisible(0)).toBe(true);
     });
 });
+
+// ---------------------------------------------------------------------------
+// Task yr-anim-rate-truncation, AC-4.
+//
+// [GACSPH_E] above -- the shut-dish state every SUPERWEAPON_ART entry's slot 0
+// plays -- carries `Rate=0`. A real render loop must never let that slot reach
+// STOPPED: retail's `AnimClass::Update` (gamemd.exe 0x423AC0) takes the
+// `test eax, eax; jz loc_424560` branch straight to its epilogue whenever the
+// converted ticks-per-frame is 0, never touching the sequence-end code that
+// would otherwise decrement `RemainingIterations` and mark the object for
+// removal. The section here has the same shape as [GACSPH_E] (Rate=0, ground
+// layer, shadowed) but with more than one frame, so a converted rate that
+// wrongly comes out non-zero would show up by actually leaving frame 0 below.
+describe('AC-4 Rate=0 never reaches STOPPED, even inside a real building render loop', () => {
+    test('a frozen dish animation stays RUNNING on its start frame forever', () => {
+        const iniText = `[FROZEN_DISH]
+Start=0
+End=5
+LoopStart=0
+LoopEnd=5
+LoopCount=-1
+Rate=0
+Layer=ground
+NewTheater=yes
+Shadow=yes
+`;
+        const props = new AnimProps(new IniFile(iniText).getSection('FROZEN_DISH') as any, 6);
+        const speed = new BoxedVar(GameSpeed.computeGameSpeed(6));
+        const animation = new Animation(props, speed);
+        animation.start(0);
+        const start = animation.getCurrentFrame();
+
+        for (let time = 100; time <= 30000; time += 100) {
+            animation.update(time);
+            expect(animation.getState()).not.toBe(AnimationState.STOPPED);
+            expect(animation.getCurrentFrame()).toBe(start);
+        }
+        expect(animation.getState()).toBe(AnimationState.RUNNING);
+    });
+});
