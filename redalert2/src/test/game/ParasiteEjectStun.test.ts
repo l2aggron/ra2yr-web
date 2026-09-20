@@ -3,13 +3,15 @@ import '@/game/gameobject/trait/HarvesterTrait';
 import { describe, expect, test } from 'bun:test';
 import { ParasiteableTrait } from '@/game/gameobject/trait/ParasiteableTrait';
 import { NotifyTeleport } from '@/game/gameobject/trait/interface/NotifyTeleport';
+import { NotifyAttack } from '@/game/gameobject/trait/interface/NotifyAttack';
+import { NotifyHeal } from '@/game/gameobject/trait/interface/NotifyHeal';
 
-// Task yr-drone-eject-stun-duration: retail's ParasiteClass exit
-// (gamemd.exe teleport branch) holds an evicted parasite still for
+// Task yr-drone-eject-stun-duration: retail's ParasiteClass::ExitUnit
+// (gamemd.exe 0x62A4A0:148-153) holds an evicted parasite still for
 // 3 * the infesting weapon's raw rules ROF ticks, not a hardcoded ten
-// seconds. Teleport eviction is used as the trigger here because, unlike
-// the sonic/heal eviction paths, it skips RadialTileFinder and drops the
-// parasite straight back on the host's own tile.
+// seconds. Teleport eviction is used as the trigger for most cases here
+// because, unlike the sonic/heal eviction paths, it skips RadialTileFinder
+// and drops the parasite straight back on the host's own tile.
 
 /** Counts how many ticks a WaitTicksTask-derived task stays not-done. */
 function countTicks(task: any): number {
@@ -23,11 +25,12 @@ function countTicks(task: any): number {
     return ticks;
 }
 
-function setup(rof: number, options: { submergible?: boolean; rofGetter?: number } = {}) {
+function setup(rof: number, options: { submergible?: boolean; rofGetter?: number; route?: 'teleport' | 'sonic' | 'organicHeal' } = {}) {
+    const route = options.route ?? 'teleport';
     const tasks: any[] = [];
     const cooldowns: number[] = [];
     const parasite: any = {
-        rules: { organic: false, speedType: 'Track' },
+        rules: { organic: route === 'organicHeal', speedType: 'Track' },
         isDestroyed: false,
         isInfantry: () => false,
         isVehicle: () => true,
@@ -43,15 +46,25 @@ function setup(rof: number, options: { submergible?: boolean; rofGetter?: number
             setCooldown: (ticks: number) => cooldowns.push(ticks),
         };
     }
+    // A tile-shaped object rather than a bare string, since the sonic and
+    // organic-heal routes run evictOrDestroyParasite's RadialTileFinder search
+    // (the teleport route skips it, per ParasiteableTrait.ts:213).
+    const hostTile: any = { rx: 5, ry: 5 };
     const host: any = {
-        tile: 'hostTile',
+        tile: hostTile,
         onBridge: false,
         isDestroyed: false,
         position: { subCell: 0 },
+        isAircraft: () => false,
     };
     const gameState: any = {
         map: {
-            terrain: { getPassableSpeed: () => 1 },
+            terrain: {
+                getPassableSpeed: () => 1,
+                findObstacles: () => [],
+            },
+            tiles: { getByMapCoords: (x: number, y: number) => ({ rx: x, ry: y }) },
+            mapBounds: { isWithinBounds: () => true },
             getObjectsOnTile: () => [],
             getTileZone: () => 0,
             tileOccupation: { getBridgeOnTile: () => ({ tileElevation: 0 }) },
@@ -68,7 +81,30 @@ function setup(rof: number, options: { submergible?: boolean; rofGetter?: number
     }
     const trait = new ParasiteableTrait(host);
     trait.infest(parasite, weapon);
-    trait[NotifyTeleport.onBeforeTeleport](host, gameState, 'fromTile', 'toTile');
+    switch (route) {
+        case 'sonic': {
+            const attacker: any = {
+                weapon: {
+                    rules: { damage: 0 },
+                    warhead: {
+                        rules: { sonic: true },
+                        canDamage: () => false,
+                        computeDamage: () => 0,
+                        inflictDamage: () => undefined,
+                    },
+                },
+            };
+            trait[NotifyAttack.onAttack](host, attacker, gameState);
+            break;
+        }
+        case 'organicHeal': {
+            const healer: any = { rules: {} };
+            trait[NotifyHeal.onHeal](host, gameState, 10, healer);
+            break;
+        }
+        default:
+            trait[NotifyTeleport.onBeforeTeleport](host, gameState, 'fromTile', 'toTile');
+    }
     return { tasks, cooldowns };
 }
 
@@ -96,6 +132,18 @@ describe('ParasiteableTrait stuns an evicted parasite for 3 x the infesting weap
         expect(cooldowns.length).toBe(1);
         expect(cooldowns[0]).toBe(180);
         expect(cooldowns[0]).not.toBe(150);
+    });
+
+    test('AC-2 sonic route: a sonic warhead hit that evicts a parasite stuns it for 3 x ROF too', () => {
+        const { tasks } = setup(60, { route: 'sonic' });
+        expect(tasks.length).toBe(1);
+        expect(countTicks(tasks[0])).toBe(180);
+    });
+
+    test('AC-2 organic-heal route: healing a host past an organic parasite stuns it for 3 x ROF too', () => {
+        const { tasks } = setup(60, { route: 'organicHeal' });
+        expect(tasks.length).toBe(1);
+        expect(countTicks(tasks[0])).toBe(180);
     });
 
     test('AC-4: a veteran/elite parasite still stuns for 3 x the raw rules ROF, unscaled by the veteran ROF multiplier', () => {

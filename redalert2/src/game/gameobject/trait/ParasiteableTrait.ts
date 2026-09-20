@@ -191,8 +191,11 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
             this.stunParasite(parasite, weapon, gameState);
         }
     }
+    // ceiling: only the organic heal, sonic hit and teleport routes call this —
+    // the host's death (onDestroy) and the crashing host (onTick) still place a
+    // parasite with no stun, unlike retail's ExitUnit, which stuns every placement.
     private stunParasite(parasite: any, weapon: any, gameState: any): void {
-        // Retail's ParasiteClass exit (gamemd.exe teleport branch) stuns for
+        // Retail's ParasiteClass::ExitUnit (gamemd.exe 0x62A4A0:148-153) stuns for
         // 3 * the infesting weapon's raw rules ROF, reading WeaponTypeClass::ROF
         // rather than TechnoClass::GetROF, so veterancy never scales the stun.
         const stunTicks = 3 * weapon.rules.rof;
