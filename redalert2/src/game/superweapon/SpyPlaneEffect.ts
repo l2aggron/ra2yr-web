@@ -1,9 +1,7 @@
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Coords } from "@/game/Coords";
 import { TriggerSoundFxEvent } from "@/game/event/TriggerSoundFxEvent";
-import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
-import { TaskGroup } from "@/game/gameobject/task/system/TaskGroup";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { Vector2 } from "@/game/math/Vector2";
@@ -32,6 +30,15 @@ interface SpyPlaneState {
     plane: any;
     leg: SpyPlaneLeg;
     ticksUntilReveal: number;
+    /**
+     * The single `MoveTask` the sortie gives the plane. Retail's approach
+     * mission re-points the plane itself at the hand-off (`SetDestination`,
+     * `AircraftClass_Mission_SpyPlaneApproach_0x4155F0.c`), so the overfly leg
+     * is this same task with a new target - not a second task queued behind a
+     * still-running blocking one. It is also the effect's handle on "is this
+     * plane still flying our sortie".
+     */
+    flight: MoveTask;
 }
 
 /** Soviet Spy Plane (radar SW in YR): a real SPYP sortie, not an instant disc. */
@@ -54,8 +61,9 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
             plane.position.tileElevation = Coords.worldToTileHeight(plane.rules.flightLevel ?? gameAny.rules.general.flightLevel);
             plane.zone = ZoneType.Air;
             plane.onBridge = false;
-            plane.unitOrderTrait.addTask(new MoveTask(game, this.tile, false, { allowOutOfBoundsTarget: true }));
-            this.planes.push({ plane, leg: "approach", ticksUntilReveal: gameAny.rules.audioVisual.spyPlaneCameraFrames });
+            const flight = new MoveTask(game, this.tile, false, { allowOutOfBoundsTarget: true });
+            plane.unitOrderTrait.addTask(flight);
+            this.planes.push({ plane, leg: "approach", ticksUntilReveal: gameAny.rules.audioVisual.spyPlaneCameraFrames, flight });
         }
     }
 
@@ -65,6 +73,27 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
         for (const state of this.planes.slice()) {
             const plane = state.plane;
             if (plane.isDestroyed || plane.isCrashing || !plane.isSpawned) {
+                this.planes.splice(this.planes.indexOf(state), 1);
+                continue;
+            }
+            // The sortie ends the way retail's does: the overfly leg carries the
+            // plane off the map, and the plane is gone once it is past the map's
+            // hard bounds. Driving the unspawn from here rather than from a
+            // CallbackTask queued behind the flight keeps it out of reach of
+            // `UnitOrderTrait.addOrder`, which deletes NotStarted tasks
+            // (UnitOrderTrait.ts:137) and used to strand the effect for the rest
+            // of the match when the player gave the plane an order.
+            if (state.leg === "overfly" && !this.isWithinHardBounds(plane.tile, gameAny)) {
+                gameAny.unspawnObject(plane);
+                this.planes.splice(this.planes.indexOf(state), 1);
+                continue;
+            }
+            // A spy plane is an ordinary selectable aircraft, so the player can
+            // take it over: `addOrder` drops our flight if it has not started
+            // and cancels it if it has. Either way the plane is no longer flying
+            // the sortie - the effect stops revealing through it and releases
+            // it, instead of waiting on a mission it no longer commands.
+            if (plane.unitOrderTrait.getCurrentTask() !== state.flight || state.flight.isCancelling()) {
                 this.planes.splice(this.planes.indexOf(state), 1);
                 continue;
             }
@@ -81,11 +110,15 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
                 if (distanceTiles <= OVERFLY_HANDOFF_TILES) {
                     state.leg = "overfly";
                     state.ticksUntilReveal = OVERFLY_REVEAL_TICKS;
-                    const exitTile = this.pickOverflyExit(plane.tile, gameAny);
-                    plane.unitOrderTrait.addTask(new TaskGroup(
-                        new MoveTask(game, exitTile, false, { allowOutOfBoundsTarget: true }),
-                        new CallbackTask((obj: any) => gameAny.unspawnObject(obj)),
-                    ).setCancellable(false));
+                    // Retail re-points the plane on the same tick it switches
+                    // missions (`SetDestination(random edge cell, 1)`), so the
+                    // approach move is re-targeted - the idiom ParadropEffect
+                    // (ParadropEffect.ts:172-174) uses for its own turn-around.
+                    // Queueing a second task instead would leave it NotStarted
+                    // behind the still-running blocking approach move, and the
+                    // plane would fly the last 3 tiles to the target and stop
+                    // there before heading out.
+                    state.flight.updateTarget(this.pickOverflyExit(plane.tile, gameAny), false);
                 }
             } else if (distanceTiles <= (plane.primaryWeapon?.range ?? Number.POSITIVE_INFINITY)) {
                 // AircraftClass_Mission_SpyPlaneOverfly_0x4157C0: the same weapon-Range
@@ -162,9 +195,9 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
      * hands `onTick` the real `Game`, so the draw uses its sim RNG the same way
      * `ParadropEffect.onTick` (line 82) draws its own spawn point. The plane is
      * then flown past that cell to the first tile outside the map's hard
-     * bounds - `AirstrikeTrait.computeFlightPath`'s exit search - so the queued
-     * `MoveTask` actually completes and the trailing `CallbackTask` unspawns
-     * the plane instead of it idling forever on the border cell.
+     * bounds - `AirstrikeTrait.computeFlightPath`'s exit search - so it really
+     * leaves the map (where `onTick` unspawns it) instead of idling forever on
+     * the border cell.
      */
     private pickOverflyExit(fromTile: any, game: any): any {
         const mapSize = game.map.tiles.getMapSize();

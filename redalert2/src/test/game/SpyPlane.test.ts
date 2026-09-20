@@ -12,6 +12,7 @@ import { MapShroud, ShroudType } from '@/game/map/MapShroud';
 import { SpyPlaneEffect } from '@/game/superweapon/SpyPlaneEffect';
 import { SuperWeaponType } from '@/game/type/SuperWeaponType';
 import { TriggerSoundFxEvent } from '@/game/event/TriggerSoundFxEvent';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 
 // Task yr-spy-plane-flyover. Retail SuperClass::Launch case 8 (0x6CD66F) spawns
 // one hardcoded SPYP per [General] AllyParaDropInf entry on Mission::SpyplaneApproach
@@ -133,11 +134,22 @@ function makePlane(rules: any, weaponRules: any, owner: any, id: number) {
             setActiveFor: (...args: any[]) => invulnerableCalls.push(args),
             isActive: () => false,
         },
+        // Mirrors the real UnitOrderTrait: getCurrentTask is the HEAD of the
+        // list (UnitOrderTrait.ts:170), and simulatePlayerOrder reproduces
+        // addOrder(order, queued=false) (UnitOrderTrait.ts:135-139) - the
+        // NotStarted filter plus cancel of what survives.
         unitOrderTrait: {
             tasks,
             addTask: (task: any) => tasks.push(task),
-            getCurrentTask: () => tasks[tasks.length - 1],
+            getCurrentTask: () => tasks[0],
+            getTasks: () => [...tasks],
             hasTasks: () => tasks.length > 0,
+            simulatePlayerOrder: () => {
+                const kept = tasks.filter((task: any) => task.status !== TaskStatus.NotStarted);
+                tasks.length = 0;
+                tasks.push(...kept);
+                tasks.forEach((task: any) => task.cancel());
+            },
         },
     };
     return plane;
@@ -449,19 +461,39 @@ describe('Spy Plane overfly - the 3-cell hand-off and its own reveal cadence (AC
         expect(lastTargetTile(plane2).rx).toBeGreaterThan(MAP_SIZE - 1);
     });
 
-    test('AC-10/AC-14 the overfly leg unspawns the plane once its flight off the map completes, finishing the effect', () => {
+    test('AC-10 the hand-off re-points the approach MoveTask instead of queueing a second leg behind it', () => {
+        // Retail's approach mission calls SetDestination on the plane itself at
+        // the 768-lepton mark (AircraftClass_Mission_SpyPlaneApproach_0x4155F0.c);
+        // a task queued behind the still-running approach move (Task.blocking
+        // defaults to true) would only start after the plane had flown the rest
+        // of the way to the target and stopped there.
+        const { game, effect, targetTile } = launch(['GIParadrop'], [5]);
+        const plane = game.spawned[0];
+        const approach = plane.unitOrderTrait.tasks[0];
+        expect(plane.unitOrderTrait.tasks.length).toBe(1);
+        expect(approach.targetTile).toBe(targetTile);
+
+        const near = game.tileAt(targetTile.rx - 2, targetTile.ry);
+        plane.position.tile = near;
+        tick(effect, game, 16);
+
+        expect(plane.unitOrderTrait.tasks.length).toBe(1);
+        expect(plane.unitOrderTrait.tasks[0]).toBe(approach);
+        expect(approach.targetTile).not.toBe(targetTile);
+        expect(beyondHardBounds(approach.targetTile)).toBe(true);
+    });
+
+    test('AC-10/AC-14 an overflying plane that crosses the map\'s hard bounds is unspawned, finishing the effect', () => {
         const { game, effect, targetTile } = launch(['GIParadrop'], [5]);
         const plane = game.spawned[0];
         const near = game.tileAt(targetTile.rx - 2, targetTile.ry);
         plane.position.tile = near;
         tick(effect, game, 16);
-        const group = plane.unitOrderTrait.tasks[plane.unitOrderTrait.tasks.length - 1];
-        expect(group.children.length).toBe(2);
-        // The real TaskRunner starts the MoveTask, then the CallbackTask once it
-        // finishes; simulate that hand-off directly against the real CallbackTask.
-        group.children[1].onTick(plane);
-        expect(plane.isSpawned).toBe(false);
+        expect(plane.isSpawned).toBe(true);
+
+        plane.position.tile = game.tileAt(-1, targetTile.ry);
         expect(tick(effect, game, 1)).toBe(true);
+        expect(plane.isSpawned).toBe(false);
     });
 
     test('AC-11 once overflying, 9 ticks reveal three discs, one every 3 ticks', () => {
@@ -567,6 +599,41 @@ describe('Spy Plane - the launch finishes once every plane is gone (AC-14)', () 
         const { game, effect } = launch(['GIParadrop'], [5]);
         game.spawned[0].isSpawned = false;
         expect(tick(effect, game, 1)).toBe(true);
+    });
+
+    test('AC-14 a player order on the not-yet-started flight finishes the effect instead of stranding it', () => {
+        // UnitOrderTrait.addOrder drops NotStarted tasks and cancels the rest,
+        // so a spy plane the player retasks is no longer under the effect's
+        // command; the effect must let it go rather than wait forever on a
+        // flight it does not own.
+        const { game, effect } = launch(['GIParadrop'], [5]);
+        const plane = game.spawned[0];
+        expect(tick(effect, game, 1)).toBe(false);
+        plane.unitOrderTrait.simulatePlayerOrder();
+        expect(plane.unitOrderTrait.tasks.length).toBe(0);
+        expect(tick(effect, game, 1)).toBe(true);
+        expect(plane.isSpawned).toBe(true);
+    });
+
+    test('AC-14 a player order on a running flight (cancelled, not dropped) finishes the effect too', () => {
+        const { game, effect } = launch(['GIParadrop'], [5]);
+        const plane = game.spawned[0];
+        const flight = plane.unitOrderTrait.tasks[0];
+        flight.status = TaskStatus.Running;
+        plane.unitOrderTrait.simulatePlayerOrder();
+        expect(flight.status).toBe(TaskStatus.Cancelling);
+        expect(tick(effect, game, 1)).toBe(true);
+    });
+
+    test('AC-14 a retasked plane stops revealing', () => {
+        const { game, effect, targetTile } = launch(['GIParadrop'], [5]);
+        const plane = game.spawned[0];
+        const spot = game.tileAt(targetTile.rx - 9, targetTile.ry);
+        plane.position.tile = spot;
+        tick(effect, game, 15);
+        plane.unitOrderTrait.simulatePlayerOrder();
+        tick(effect, game, 1);
+        expect(isRevealed(game.shroud, spot.rx, spot.ry)).toBe(false);
     });
 
     test('AC-14 the launch keeps running while at least one plane of the team survives', () => {
