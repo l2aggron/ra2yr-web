@@ -18,7 +18,7 @@
 // read at launch, so each zoom needs its own browser -- hence `boot: 'self'`.
 import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { pageUrl } from '../lib/config.mjs';
+import { config as e2eConfig, pageUrl } from '../lib/config.mjs';
 import { closeContext } from '../lib/browser.mjs';
 import { expectClose } from '../lib/report.mjs';
 
@@ -37,8 +37,18 @@ function writeZoom(profilesDir, factor) {
     if (!existsSync(prefs)) return false;
     const data = JSON.parse(readFileSync(prefs, 'utf-8'));
     data.partition = data.partition ?? {};
+    // Keyed by the host this run will NAVIGATE to, not by a fixed name.
+    // Chromium's per-host zoom is keyed by the host string, and `localhost` and
+    // `127.0.0.1` are two different keys: this was hardcoded to `localhost`
+    // when config.host still defaulted to it, and d0b19ad7 (2026-09-05) moved
+    // the default to `127.0.0.1` so the probe would find a server whatever
+    // localhost resolved to. From that commit the zoom was written under a host
+    // the scenario never opened, so no zoom was ever applied and the scenario
+    // has been reporting `devicePixelRatio scales with the page zoom` as a
+    // failure ever since -- a rotted scenario reading as a finding about the
+    // engine.
     data.partition.per_host_zoom_levels = {
-        x: { localhost: { last_modified: '13431824062114040', zoom_level: zoomLevel(factor) } },
+        x: { [e2eConfig.host]: { last_modified: '13431824062114040', zoom_level: zoomLevel(factor) } },
     };
     writeFileSync(prefs, JSON.stringify(data), 'utf-8');
     return true;
