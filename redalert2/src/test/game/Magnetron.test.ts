@@ -289,6 +289,10 @@ function fakeLifter(rx = 6, ry = 0) {
         isUnit: () => true,
         isVehicle: () => true,
         isInfantry: () => false,
+        // A vehicle, not a building - only needed when a test drives the
+        // victim to rest on the lifter's own cell (the AC-1/AC-2/AC-4 bugs)
+        // and canRestOn's bystander check reaches the lifter itself.
+        isBuilding: () => false,
         // registerKillCredit walks the killer's traits; a real VeteranTrait
         // goes in here when a test wants the promotion (see trainLifter).
         traits: new Traits(),
@@ -1639,5 +1643,238 @@ describe('a released harvester gathers again (AC-6)', () => {
         const tasks = victim.unitOrderTrait.getTasks();
         expect(tasks).toHaveLength(1);
         expect(tasks[0]).toBeInstanceOf(GatherOreTask);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Task yr-magnetron-drop-on-lifter-cell. Bay of Pigs, 2026-09-05: a Magnetron
+// lifted a Grizzly, let it go, and its beam caught the same tank again while
+// it was still falling. The recorded sample: vic [80,167] == lift [80,167],
+// elevation 0, alive 1800 ticks afterwards - the victim settled ON the
+// Magnetron's own cell.
+// ---------------------------------------------------------------------------
+
+/**
+ * Blocks every cell on rings 1..maxRing around the lifter's tile (ring 0 is
+ * left alone - the lifter itself already occupies it in the normal case).
+ * Pushed past MAX_DESTINATION_RINGS (32, private to MagnetizedTrait), this
+ * leaves findPullDestination with no candidate at all.
+ */
+function boxInAllRings(game: any, lifter: any, maxRing: number) {
+    const base = lifter.position.tile;
+    for (let ring = 1; ring <= maxRing; ring++) {
+        for (let dx = -ring; dx <= ring; dx++) {
+            for (let dy = -ring; dy <= ring; dy++) {
+                if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) {
+                    continue;
+                }
+                const tile = game.map.tiles.getByMapCoords(base.rx + dx, base.ry + dy);
+                game.map.put(tile, { name: 'wall', isTechno: () => true, zone: ZoneType.Ground });
+            }
+        }
+    }
+}
+
+describe('a re-hit mid-fall must never settle the victim on the Magnetron cell (AC-1)', () => {
+    test('a genuine release followed by a re-hit while still falling re-lifts, and never ends on the Magnetron cell', () => {
+        // Bay of Pigs 2026-09-05: vic [80,167] == lift [80,167], elevation 0,
+        // alive 1800 ticks. Reproduced with a GENUINE release (the Stop order,
+        // exactly as AC-3's own test and the AC-9 e2e scenario's castStop
+        // drive it) so the fall AC-1's own wording presupposes ("отпускает
+        // её") actually happens, then a beam re-hit once the victim is
+        // already falling - the way the recorded replay's second beam did.
+        // The Magnetron sits far enough away that boxing every cell around IT
+        // in, for the re-hit's search only, cannot also wall in the cell the
+        // victim itself is hanging over.
+        const game = fakeGame();
+        const victim = fakeVictim({ rx: 0, ry: 0 });
+        const lifter = placeLifter(game, channelAt(fakeLifter(100, 0), victim));
+        const trait = new MagnetizedTrait();
+
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 40);
+        expect(victim.position.tileElevation).toBeGreaterThan(0);
+        expect(victim.tile.rx).toBe(0);
+
+        // The Stop order: a genuine release, not the boxed-in stall AC-2's own
+        // test drives (there the hold never ends without this trigger).
+        lifter.attackTrait.currentTarget = undefined;
+        tick(trait, victim, 1);
+        expect(trait.getLifter()).toBeUndefined();
+        const heightAtRelease = victim.position.tileElevation;
+        expect(heightAtRelease).toBeGreaterThan(0);
+
+        // Every cell around the Magnetron is blocked by the time the beam
+        // catches the victim again - findPullDestination has nowhere to send
+        // it (AC-2), so the re-hit must not fall back onto the Magnetron cell.
+        boxInAllRings(game, lifter, 35);
+        channelAt(lifter, victim);
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        // The re-hit must actually re-lift: a refresh() that still
+        // early-returns on `if (this.active)` without telling falling apart
+        // from held leaves the victim falling right through this call.
+        expect(trait.getLifter()).toBe(lifter);
+        tick(trait, victim, 1);
+        expect(victim.position.tileElevation).toBeGreaterThan(heightAtRelease);
+
+        // Nothing to pull toward: end the second hold the same way, and let
+        // it fall the rest of the way down.
+        lifter.attackTrait.currentTarget = undefined;
+        let i = 0;
+        for (; i < 900 && trait.isActive(); i++) {
+            tick(trait, victim, 1);
+        }
+        expect(i).toBeLessThan(900);
+        expect(trait.isActive()).toBe(false);
+        expect(victim.position.tileElevation).toBe(0);
+        expect(victim.tile.rx === lifter.tile.rx && victim.tile.ry === lifter.tile.ry).toBe(false);
+    });
+});
+
+describe('no free cell in range means no drop point at all, never the Magnetron cell (AC-2)', () => {
+    test('a Magnetron boxed in past MAX_DESTINATION_RINGS never gives the victim a drop point', () => {
+        // Retail: MapClass::NearByLocation writes CellStruct::Empty when its
+        // candidate set is empty, and JumpjetLocomotionClass::MoveTo does not
+        // write a locomotor Destination on that answer - there is no fallback
+        // to the search's own centre (the Magnetron).
+        const game = fakeGame();
+        const victim = fakeVictim({ rx: 0, ry: 0 });
+        const lifter = placeLifter(game, channelAt(fakeLifter(10, 0), victim));
+        boxInAllRings(game, lifter, 35);
+        const trait = new MagnetizedTrait();
+
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        // A real destination 10 tiles away at 14 leptons/tick would have long
+        // since been reached (~183 ticks); with none, the hold cannot arrive
+        // and nothing here ever ends it.
+        tick(trait, victim, 900);
+        expect(trait.isActive()).toBe(true);
+        expect(trait.getLifter()).toBe(lifter);
+    });
+});
+
+describe('with no destination the victim never drifts sideways (AC-3)', () => {
+    test('a boxed-in Magnetron leaves the victim hanging over its own cell, and it falls straight down on release', () => {
+        const game = fakeGame();
+        const victim = fakeVictim({ rx: 0, ry: 0 });
+        const lifter = placeLifter(game, channelAt(fakeLifter(10, 0), victim));
+        boxInAllRings(game, lifter, 35);
+        const trait = new MagnetizedTrait();
+        const startTile = victim.tile;
+
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 900);
+        // No cell to pull toward: the victim never leaves its own column.
+        expect(victim.tile.rx).toBe(startTile.rx);
+        expect(victim.tile.ry).toBe(startTile.ry);
+
+        // Release it: it falls straight down onto the cell it has been
+        // hanging over the whole time, never the Magnetron's.
+        lifter.attackTrait.currentTarget = undefined;
+        tick(trait, victim, 400);
+        expect(trait.isActive()).toBe(false);
+        expect(victim.position.tileElevation).toBe(0);
+        expect(victim.tile.rx).toBe(startTile.rx);
+        expect(victim.tile.ry).toBe(startTile.ry);
+    });
+});
+
+describe("the Magnetron's own cell stays excluded even while it is airborne (AC-4)", () => {
+    test('an airborne Magnetron standing on its own cell is never picked as the drop point', () => {
+        // Retail's UnitClass::MarkAllOccupationBits sets the unit's
+        // OccupationFlags bit under its coordinate with no height or layer
+        // test at all, and MapClass::CanPlaceAt refuses any cell with a
+        // nonzero OccupationFlags - zone has nothing to do with it.
+        const game = fakeGame();
+        const victim = fakeVictim({ rx: 5, ry: 0 });
+        const lifter = fakeLifter(0, 0);
+        lifter.zone = ZoneType.Air;
+        game.map.tileOccupation.occupyTileRange(lifter.tile, lifter);
+        channelAt(lifter, victim);
+        const trait = new MagnetizedTrait();
+
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        expect(trait.isActive()).toBe(true);
+        tick(trait, victim, 900);
+        expect(trait.isActive()).toBe(false);
+        expect(victim.tile.rx === lifter.tile.rx && victim.tile.ry === lifter.tile.ry).toBe(false);
+    });
+});
+
+describe('release breaks the lifter link immediately, not at landing (AC-5)', () => {
+    test('the moment the hold ends, lifter.magnetronVictim is cleared although the victim is still airborne', () => {
+        // TechnoClass::ReleaseLocomotor 0x70FEE0 clears LocomotorTarget on
+        // both sides at the release itself (0x2AC / 0x2B0), not once the
+        // victim eventually lands.
+        const game = fakeGame();
+        const victim = fakeVictim();
+        const lifter = placeLifter(game, channelAt(fakeLifter(60), victim));
+        const trait = new MagnetizedTrait();
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 40);
+        expect(lifter.magnetronVictim).toBe(victim);
+
+        // The Stop order: the attack ends, but the victim keeps falling.
+        lifter.attackTrait.currentTarget = undefined;
+        tick(trait, victim, 1);
+        expect(trait.isActive()).toBe(true);
+        expect(victim.position.tileElevation).toBeGreaterThan(0);
+        // The link must be gone right now, not once it lands.
+        expect(lifter.magnetronVictim).toBeUndefined();
+    });
+});
+
+describe('a falling victim is illegal for a non-AA weapon, even for the Magnetron that dropped it (AC-6)', () => {
+    test('canTarget refuses the falling victim although a stale lifter link still points at it', () => {
+        // [MagneticBeam] Projectile=InvisibleHigh, whose AA= is unset;
+        // TechnoClass::GetFireError 0x6FC0B0 answers ILLEGAL(5) for any
+        // airborne target once LocomotorTarget != target - which is what a
+        // falling victim always is, the stale link notwithstanding.
+        const ini = new IniFile('[InvisibleHigh]\nInviso=yes\nImage=none\nSubjectToElevation=yes\n');
+        const projectileRules = new ProjectileRules(ObjectType.Projectile, ini.getSection('InvisibleHigh'), 0, {});
+        const magnetron: any = {
+            name: 'TELE',
+            owner: { name: 'yuri' },
+            rules: {
+                navalTargeting: NavalTargeting.UnderwaterNever,
+                landTargeting: LandTargeting.LandOk,
+            },
+            isAircraft: () => false,
+            isBuilding: () => false,
+            isUnit: () => true,
+            isInfantry: () => false,
+            isVehicle: () => true,
+            isTechno: () => true,
+        };
+        const targeting = new WeaponTargeting(
+            WeaponType.Primary,
+            projectileRules as any,
+            { damage: 5000 } as any,
+            {} as any,
+            magnetron,
+            { prism: { type: 'GAPRIS' } } as any,
+        );
+        const victim: any = {
+            name: 'HTNK',
+            owner: { name: 'allies' },
+            rules: {},
+            zone: ZoneType.Air,
+            isUnit: () => true,
+            isInfantry: () => false,
+            isVehicle: () => true,
+            isAircraft: () => false,
+            isBuilding: () => false,
+            isTechno: () => true,
+            // Falling: getLifter() answers undefined the moment the hold
+            // ends, regardless of any stale magnetronVictim link (AC-5).
+            magnetizedTrait: { getLifter: () => undefined },
+        };
+        const alliances: any = { areFriendly: () => false, alliances: { haveSharedIntel: () => true } };
+        const context: any = { landType: LandType.Clear };
+
+        // The link was supposed to be cleared at release (AC-5); this proves
+        // the targeting rule holds even where it was not.
+        magnetron.magnetronVictim = victim;
+        expect(targeting.canTarget(victim, context, alliances, false, false)).toBe(false);
     });
 });

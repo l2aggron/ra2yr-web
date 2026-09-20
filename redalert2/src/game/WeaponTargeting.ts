@@ -165,9 +165,18 @@ export class WeaponTargeting {
                 // target only on ILLEGAL or CANT. Without it a Magnetron drops
                 // its own target the tick after the lift: the attack ends, the
                 // turret snaps back to rest and nothing is left to release the
-                // hold.
-                return (this.gameObject as any).magnetronVictim === target ||
-                    this.projectileRules.isAntiAir;
+                // hold. Read off the victim's own trait, not the firer's
+                // magnetronVictim field: that field is cleared at release (see
+                // MagnetizedTrait.startFalling), but a stale copy of it must
+                // never re-legalize a victim that is already falling, so
+                // getLifter() - which answers undefined for a falling victim
+                // regardless of any stale link - is the source of truth once
+                // the trait exists.
+                const magnetizedTrait = (target as any).magnetizedTrait;
+                const isHeldByThis = magnetizedTrait
+                    ? magnetizedTrait.getLifter() === this.gameObject
+                    : (this.gameObject as any).magnetronVictim === target;
+                return isHeldByThis || this.projectileRules.isAntiAir;
             }
             if (this.weaponType === WeaponType.Secondary &&
                 this.projectileRules.isAntiAir &&

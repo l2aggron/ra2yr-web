@@ -90,11 +90,17 @@ export class MagnetizedTrait {
         // A Magnetron that closed on its target fires the moment the target is
         // in range, so it is usually still rolling when the beam lands. That
         // motion predates the capture and is not the order retail releases on.
-        if (this.active) {
+        // A held (active, not yet falling) victim is a genuine no-op, matching
+        // retail's ImbueLocomotor early return on IsAttackedByLocomotor. But a
+        // victim already RELEASED and falling (active, falling) is fair game
+        // for a fresh capture - the Bay of Pigs replay's second beam hit it
+        // exactly there - so that case falls through and re-lifts.
+        if (this.active && !this.falling) {
             return;
         }
         this.active = true;
         this.falling = false;
+        this.crashRate = 0;
         if (gameObject.moveTrait && !gameObject.moveTrait.isDisabled()) {
             gameObject.moveTrait.setDisabled(true);
             this.disabledMove = true;
@@ -127,9 +133,18 @@ export class MagnetizedTrait {
      * 0x56E7C0 -> CellClass::IsClearToMove 0x4834A0, which is called with
      * ignoreInfantry = ignoreVehicles = false and refuses any cell whose
      * OccupationFlags are set. Ring 0 is the Magnetron own cell and the
-     * Magnetron occupies it, so the destination is always a FREE cell beside
-     * the lifter. Deviation: retail picks `candidates[frame % count]` within the
-     * first successful ring; this takes the first the finder yields, which is
+     * Magnetron occupies it - by UnitClass::MarkAllOccupationBits 0x7441B0,
+     * which sets the bit under the unit's coordinate with no height or layer
+     * test, so an airborne Magnetron standing on its own cell excludes it
+     * exactly as a grounded one would (candidates are checked against the RAW
+     * occupation, map.getObjectsOnTile, not the ground-only view) - so the
+     * destination is always a FREE cell beside the lifter. When no ring up to
+     * MAX_DESTINATION_RINGS has one, MapClass::NearByLocation writes
+     * CellStruct::Empty and JumpjetLocomotionClass::MoveTo never assigns a
+     * locomotor Destination on that answer - there is no fallback to the
+     * search's own centre (the Magnetron), so this returns undefined instead.
+     * Deviation: retail picks `candidates[frame % count]` within the first
+     * successful ring; this takes the first the finder yields, which is
      * deterministic without reproducing retail frame counter.
      */
     private findPullDestination(game: any, lifter: any, victim: any): Vector2 | undefined {
@@ -140,10 +155,13 @@ export class MagnetizedTrait {
         const map = game.map;
         const terrain = map.terrain;
         const finder = new RadialTileFinder(map.tiles, map.mapBounds, tile, { width: 1, height: 1 }, 0, MAX_DESTINATION_RINGS, (candidate: any) => !map
-            .getGroundObjectsOnTile(candidate)
+            .getObjectsOnTile(candidate)
             .some((obj: any) => obj !== victim && obj.isTechno()) &&
             terrain.getPassableSpeed(candidate, SpeedType.Hover, false, false) > 0);
-        const found = finder.getNextTile() ?? tile;
+        const found = finder.getNextTile();
+        if (!found) {
+            return undefined;
+        }
         const half = Coords.LEPTONS_PER_TILE / 2;
         return new Vector2(found.rx * Coords.LEPTONS_PER_TILE + half, found.ry * Coords.LEPTONS_PER_TILE + half);
     }
@@ -173,7 +191,21 @@ export class MagnetizedTrait {
             this.crashOnCancel(this.victim);
             return;
         }
+        this.startFalling();
+    }
+
+    /**
+     * TechnoClass::ReleaseLocomotor 0x70FEE0 clears LocomotorTarget on both
+     * sides - the lifter's +0x2AC and the victim's +0x2B0 - at the release
+     * itself, while the victim is still airborne, not once it lands. reset()
+     * (called from land()) clears the same field, but that is too late for a
+     * victim that is merely falling.
+     */
+    private startFalling(): void {
         this.falling = true;
+        if (this.lifter?.magnetronVictim === this.victim) {
+            this.lifter.magnetronVictim = undefined;
+        }
     }
 
     /**
@@ -205,7 +237,7 @@ export class MagnetizedTrait {
                     this.crashOnCancel(gameObject);
                     return;
                 }
-                this.falling = true;
+                this.startFalling();
             }
             else {
                 this.climb(gameObject);
@@ -228,7 +260,7 @@ export class MagnetizedTrait {
                     // CanPassiveAcquireTargets 0x7091D0 reads
                     // TechnoTypeClass+0xD99), so the player has to re-order it.
                     this.lifter.attackTrait.dropTarget(this.lifter, gameObject);
-                    this.falling = true;
+                    this.startFalling();
                 }
                 else {
                     return;
@@ -392,7 +424,7 @@ export class MagnetizedTrait {
         const tile = gameObject.tile;
         const passable = game.map.terrain.getPassableSpeed(tile, speedType, gameObject.isInfantry(), false) > 0;
         const occupied = game.map.getGroundObjectsOnTile(tile).some((obj: any) => obj !== gameObject &&
-            !obj.isDestroyed && obj.isTechno() && (obj.isBuilding() || obj.isVehicle()));
+            !obj.isDestroyed && obj.isTechno() && (obj.isBuilding?.() || obj.isVehicle?.()));
         return passable && !occupied;
     }
 
