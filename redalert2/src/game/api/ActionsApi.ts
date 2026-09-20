@@ -173,6 +173,11 @@ export class ActionsApi {
             let targetObject: any;
             let targetTile: any;
             if (targetY !== undefined) {
+                // A tile target is a LOCATION, not the bridge structure: leave
+                // targetObject undefined and let TargetBridgeMode.Bridge
+                // re-attach the bridge via the tile (see Target.ts). Passing
+                // the bridge as an object makes MoveOrder.isValid() treat it
+                // as an overlay object and drop the order.
                 targetObject = undefined;
                 const tile = this.game.map.tiles.getByMapCoords(targetX, targetY);
                 if (!tile) {
@@ -183,11 +188,6 @@ export class ActionsApi {
                     return;
                 }
                 targetTile = tile;
-                // A tile target is a LOCATION, not the bridge structure: leave
-                // targetObject undefined and let TargetBridgeMode.Bridge
-                // re-attach the bridge via the tile (see Target.ts). Passing
-                // the bridge as an object makes MoveOrder.isValid() treat it
-                // as an overlay object and drop the order.
             }
             else {
                 if (!this.game.getWorld().hasObjectId(targetX)) {
