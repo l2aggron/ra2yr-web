@@ -7,8 +7,7 @@ import { NotifyHeal } from './interface/NotifyHeal';
 import { NotifyDamage } from './interface/NotifyDamage';
 import { NotifyTeleport } from './interface/NotifyTeleport';
 import { NotifyTick } from './interface/NotifyTick';
-import { WaitMinutesTask } from '../task/system/WaitMinutesTask';
-import { GameSpeed } from '../../GameSpeed';
+import { WaitTicksTask } from '../task/system/WaitTicksTask';
 import { RadialTileFinder } from '../../map/tileFinder/RadialTileFinder';
 import { AttackTask } from '../task/AttackTask';
 const getRockingTicks = (): number => ROCKING_TICKS + 2;
@@ -122,8 +121,9 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
         }
         if (this.parasite.rules.organic) {
             const parasite = this.parasite;
+            const weapon = this.parasiteWeapon;
             this.evictOrDestroyParasite(target, gameState);
-            this.stunParasite(parasite, gameState);
+            this.stunParasite(parasite, weapon, gameState);
         }
         else {
             this.parasite.deathType = DeathType.None;
@@ -144,8 +144,9 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
             return;
         }
         const parasite = this.parasite;
+        const weapon = this.parasiteWeapon;
         this.evictOrDestroyParasite(target, gameState);
-        this.stunParasite(parasite, gameState);
+        this.stunParasite(parasite, weapon, gameState);
         const warhead = attacker.weapon.warhead;
         if (warhead.canDamage(parasite, parasite.tile, parasite.zone)) {
             const damage = warhead.computeDamage(attacker.weapon.rules.damage, parasite, gameState);
@@ -184,17 +185,22 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
             return;
         this.parasiteWeapon.expireCooldown();
         const parasite = this.parasite;
+        const weapon = this.parasiteWeapon;
         this.evictOrDestroyParasite(target, gameState, true);
         if (!parasite.isDestroyed) {
-            this.stunParasite(parasite, gameState);
+            this.stunParasite(parasite, weapon, gameState);
         }
     }
-    private stunParasite(parasite: any, gameState: any): void {
-        parasite.unitOrderTrait.addTaskToFront(new WaitMinutesTask(10 / 60).setCancellable(false));
+    private stunParasite(parasite: any, weapon: any, gameState: any): void {
+        // Retail's ParasiteClass exit (gamemd.exe teleport branch) stuns for
+        // 3 * the infesting weapon's raw rules ROF, reading WeaponTypeClass::ROF
+        // rather than TechnoClass::GetROF, so veterancy never scales the stun.
+        const stunTicks = 3 * weapon.rules.rof;
+        parasite.unitOrderTrait.addTaskToFront(new WaitTicksTask(stunTicks).setCancellable(false));
         if (parasite.isVehicle() && parasite.submergibleTrait) {
             parasite.submergibleTrait.emerge(parasite, gameState);
             parasite.cloakableTrait?.uncloak(gameState);
-            parasite.submergibleTrait.setCooldown(10 * GameSpeed.BASE_TICKS_PER_SECOND);
+            parasite.submergibleTrait.setCooldown(stunTicks);
         }
     }
     private evictOrDestroyParasite(host: any, gameState: any, teleporting: boolean = false): void {
