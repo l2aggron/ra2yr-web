@@ -3,6 +3,7 @@ import { NotifyTick } from "./interface/NotifyTick";
 import { ZoneType } from "../unit/ZoneType";
 import { UnitDeployUndeployEvent } from "@/game/event/UnitDeployUndeployEvent";
 import { getDeployTransitionTicks, DeployAnimArt } from "@/game/art/animDuration";
+import { fnv32a } from "@/util/math";
 enum DeployFireState {
     None = 0,
     PreparingToFire = 1,
@@ -250,11 +251,17 @@ export class DeployerTrait implements NotifyTick {
         return weapon.getCooldownTicks();
     }
     getHash(): number {
-        return (this.deployed ? 1 : 0) +
-            (this.pendingLanding ? 2 : 0) +
-            (this.deploying ? 4 : 0) +
-            (this.undeploying ? 8 : 0) +
-            this.transitionTicksRemaining;
+        // The state flags and the transition counter are separate terms: added
+        // together they collide (deployed with 0 ticks left summed to the same
+        // number as undeployed with 1 tick left), and a collision is a desync
+        // the check cannot see.
+        return fnv32a([
+            this.deployed ? 1 : 0,
+            this.pendingLanding ? 1 : 0,
+            this.deploying ? 1 : 0,
+            this.undeploying ? 1 : 0,
+            this.transitionTicksRemaining,
+        ]);
     }
     debugGetState(): {
         deployed: boolean;

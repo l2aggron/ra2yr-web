@@ -441,3 +441,43 @@ describe('AC-18, AC-19: a move order mid-descent cancels the pending deploy', ()
         expect(scenario.gameObject.position.worldPosition.y).toBe(HOVER_HEIGHT);
     });
 });
+
+// Review round 4 [minor]: getHash() summed the raw transition counter into the
+// state bits, so states that differ in the simulation shared a hash and a
+// desync between them went undetected. The state and the counter are separate
+// terms now, the way every other trait's fnv32a hash is built.
+describe('DeployerTrait.getHash: distinct simulation states hash distinctly', () => {
+    function traitInState(state: Record<string, unknown>): DeployerTrait {
+        const trait: any = new DeployerTrait({
+            isInfantry: () => false,
+            isVehicle: () => true,
+            rules: {},
+        } as any);
+        Object.assign(trait, state);
+        return trait as DeployerTrait;
+    }
+
+    test('deployed with no ticks left does not collide with undeployed with one tick left', () => {
+        const deployed = traitInState({ deployed: true, transitionTicksRemaining: 0 });
+        const counting = traitInState({ deployed: false, transitionTicksRemaining: 1 });
+        expect(deployed.getHash()).not.toBe(counting.getHash());
+    });
+
+    test('a mid-deploy tick 0 does not collide with a pending landing carrying two ticks', () => {
+        const deploying = traitInState({ deploying: true, transitionTicksRemaining: 0 });
+        const landing = traitInState({ pendingLanding: true, transitionTicksRemaining: 2 });
+        expect(deploying.getHash()).not.toBe(landing.getHash());
+    });
+
+    test('the same state on two traits hashes identically', () => {
+        const a = traitInState({ deploying: true, transitionTicksRemaining: 27 });
+        const b = traitInState({ deploying: true, transitionTicksRemaining: 27 });
+        expect(a.getHash()).toBe(b.getHash());
+    });
+
+    test('one tick of transition progress changes the hash', () => {
+        const a = traitInState({ deploying: true, transitionTicksRemaining: 27 });
+        const b = traitInState({ deploying: true, transitionTicksRemaining: 26 });
+        expect(a.getHash()).not.toBe(b.getHash());
+    });
+});

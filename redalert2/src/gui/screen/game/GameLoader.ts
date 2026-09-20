@@ -1,6 +1,7 @@
 import { DataStream } from '@/data/DataStream';
 import { Palette } from '@/data/Palette';
 import { OperationCanceledError } from '@puzzl/core/lib/async/cancellation';
+import { getDeployedVoxelClass } from '@/engine/renderable/entity/unit/deployedVoxelClass';
 import { ResourceType, theaterSpecificResources } from '@/engine/resourceConfigs';
 import { Engine } from '@/engine/Engine';
 import { TheaterType } from '@/engine/TheaterType';
@@ -418,7 +419,12 @@ export class GameLoader {
                     if (obj.spawns && obj.noSpawnAlt) {
                         filesToAdd.push(`${imageName}wo.vxl`);
                     }
-                    if ((obj.harvester || obj.isSimpleDeployer) && obj.unloadingClass && rules.hasObject(obj.unloadingClass, ObjectType.Vehicle)) {
+                    // The deployed set is decided by the one predicate
+                    // Vehicle.createMainObject builds it with, so the preload
+                    // and the build cannot drift apart (a Deployer=yes vehicle
+                    // gets neither).
+                    const deployedVoxelClass = getDeployedVoxelClass(obj, rules);
+                    if ((obj.harvester || deployedVoxelClass) && obj.unloadingClass && rules.hasObject(obj.unloadingClass, ObjectType.Vehicle)) {
                         const unloadingUnit = rules.getObject(obj.unloadingClass, ObjectType.Vehicle);
                         const unloadingImageName = unloadingUnit.imageName.toLowerCase();
                         filesToAdd.push(`${unloadingImageName}.vxl`);
@@ -428,7 +434,7 @@ export class GameLoader {
                         // this set with the deployer's own turretCount (its
                         // TurretCount is fixed by class), so preload the same
                         // count here or the two disagree when they differ.
-                        if (obj.isSimpleDeployer && unloadingUnit.turret) {
+                        if (deployedVoxelClass && unloadingUnit.turret) {
                             for (let i = 0; i < obj.turretCount; ++i) {
                                 filesToAdd.push(`${unloadingImageName}tur${i || ''}.vxl`);
                             }

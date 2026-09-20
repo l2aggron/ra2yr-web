@@ -25,7 +25,13 @@ export class MoveAsideTask extends Task {
         if (this.timeoutTicks > 40 || this.resolved || this.isCancelling()) {
             return true;
         }
-        if (unit.isVehicle() && unit.deployerTrait?.isDeployed()) {
+        // Retail UnitClass::Mission_Move @0x740A90 refuses a move for
+        // `!Deployed && !Deploying && !Undeploying` alike: a deployer that is
+        // mid-transition is grounded and holds its tile, so it is not pushable
+        // either. Without the transition half, a push lifts it with the
+        // jumpjet and the deploy completes in mid-air.
+        if (unit.isVehicle() &&
+            (unit.deployerTrait?.isDeployed() || unit.deployerTrait?.isTransitioning())) {
             return true;
         }
         const map = this.game.map;

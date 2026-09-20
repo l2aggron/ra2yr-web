@@ -142,6 +142,7 @@ interface GameObjectInterface {
 export class Vehicle {
     gameObject: GameObjectInterface;
     rules: any;
+    art: any;
     imageFinder: any;
     voxels: any;
     voxelAnims: any;
@@ -227,6 +228,9 @@ export class Vehicle {
     constructor(e, t, i, r, s, a, n, o, l, c, h, u, d, g, p, m, f, deckNeighbourhood?: DeckNeighbourhood) {
         (this.gameObject = e),
             (this.rules = t),
+            // The art collection, for art entries other than this object's own
+            // (the deployed UnloadingClass entry's TurretOffset).
+            (this.art = i),
             (this.imageFinder = r),
             (this.voxels = a),
             (this.voxelAnims = n),
@@ -777,6 +781,14 @@ export class Vehicle {
             // them, and updateBodyVxl() toggles which is visible every tick - a
             // build-time-only substitution here would never reflect a live deploy.
             const unloadingImageName = k.getUnloadingClassImageName(this.objectRules, this.rules);
+            // One predicate for the deployed set, shared with GameLoader's
+            // voxel preload: an IsSimpleDeployer with a usable UnloadingClass.
+            const deployedVoxelClass = k.getDeployedVoxelClass(this.objectRules, this.rules, this.art);
+            // The harvester's "full" body uses the same UnloadingClass key but
+            // is not a deploy: it keeps its own gate.
+            const altBodyImageName = this.gameObject.harvesterTrait
+                ? unloadingImageName
+                : deployedVoxelClass?.imageName;
             var e = this.objectArt.imageName.toLowerCase(), t = e + ".vxl", r = this.voxels.get(t);
             if (r) {
                 var s = o ? this.voxelAnims.get(e + ".hva") : void 0;
@@ -812,18 +824,17 @@ export class Vehicle {
                 else
                     console.warn(`<${this.gameObject.name}>: Couldn't find noSpawnAlt image "${i}"`);
             }
-            if ((this.gameObject.harvesterTrait || this.gameObject.deployerTrait) &&
-                unloadingImageName) {
-                var a = this.voxels.get(unloadingImageName + ".vxl");
+            if (altBodyImageName) {
+                var a = this.voxels.get(altBodyImageName + ".vxl");
                 if (a) {
-                    var l = o ? this.voxelAnims.get(unloadingImageName + ".hva") : void 0;
+                    var l = o ? this.voxelAnims.get(altBodyImageName + ".hva") : void 0;
                     let e = this.vxlBuilderFactory.create(a, l, this.paletteRemaps, this.palette);
                     this.vxlBuilders.push(e);
                     var g = (this.harvesterAltVxl = e.build());
                     (g.visible = !1), n.add(g);
                 }
                 else
-                    console.warn(`<${this.gameObject.name}>: Couldn't find UnloadingClass image "${unloadingImageName}.vxl"`);
+                    console.warn(`<${this.gameObject.name}>: Couldn't find UnloadingClass image "${altBodyImageName}.vxl"`);
             }
             if (this.gameObject.turretTrait) {
                 let c = this.objectArt.turretOffset;
@@ -874,13 +885,27 @@ export class Vehicle {
                     var g = (this.barrel = e.build());
                     t.add(g);
                 }
-                if (unloadingImageName && this.gameObject.deployerTrait) {
+                if (deployedVoxelClass) {
+                    // The deployed entry ([SCHD]) carries its own TurretOffset;
+                    // hanging its turret off the deployer's ([SCHP]) puts it at
+                    // the flying model's height. Retail's draw routine
+                    // @0x73B470 reads the deployed art for the turret too.
+                    let deployedTurretParent = n;
+                    const deployedTurretOffset = deployedVoxelClass.turretOffset;
+                    if (deployedTurretOffset) {
+                        const deployedTurretContainer = new THREE.Object3D();
+                        deployedTurretContainer.matrixAutoUpdate = !1;
+                        deployedTurretContainer.position.z = -deployedTurretOffset;
+                        deployedTurretContainer.updateMatrix();
+                        n.add(deployedTurretContainer);
+                        deployedTurretParent = deployedTurretContainer;
+                    }
                     // A deployer's own turret is fixed by its class (Siege Chopper is
                     // always TurretCount=1); the deployed variant follows the same
                     // count, matching the harvester body's UnloadingClass image.
                     let deployedTurretParts: any[] = [];
                     for (let a = 0; a < this.objectRules.turretCount; ++a) {
-                        let i = unloadingImageName + `tur${a || ""}.vxl`;
+                        let i = deployedVoxelClass.imageName + `tur${a || ""}.vxl`;
                         var h = this.voxels.get(i);
                         if (h) {
                             var u = o ? this.voxelAnims.get(i.replace(".vxl", ".hva")) : void 0;
@@ -903,9 +928,9 @@ export class Vehicle {
                         }
                         this.deployedTurret = deployedTurret;
                         deployedTurret.visible = !1;
-                        t.add(deployedTurret);
+                        deployedTurretParent.add(deployedTurret);
                     }
-                    let deployedBarrelFile = unloadingImageName + "barl.vxl";
+                    let deployedBarrelFile = deployedVoxelClass.imageName + "barl.vxl";
                     let deployedBarrelVxl = this.voxels.get(deployedBarrelFile);
                     if (deployedBarrelVxl) {
                         let deployedBarrelHva = o ? this.voxelAnims.get(deployedBarrelFile.replace(".vxl", ".hva")) : void 0;
@@ -913,7 +938,7 @@ export class Vehicle {
                         this.vxlBuilders.push(builder);
                         this.deployedBarrel = builder.build();
                         this.deployedBarrel.visible = !1;
-                        t.add(this.deployedBarrel);
+                        deployedTurretParent.add(this.deployedBarrel);
                     }
                 }
             }

@@ -14,6 +14,39 @@ interface RulesLookup {
  * UnloadingClass. Vehicle builds this alongside the object's own voxels and
  * toggles visibility every tick, since a deploy can start or end mid-game.
  */
+interface ArtLookup {
+    getObject(name: string, type: ObjectType.ObjectType): { turretOffset?: number };
+}
+
+export interface DeployedVoxelClass {
+    /** Lowercased image name to build the deployed body/turret/barrel filenames from. */
+    imageName: string;
+    /** The DEPLOYED art entry's own TurretOffset, not the deployer's. */
+    turretOffset?: number;
+}
+
+/**
+ * The single predicate deciding whether an object draws a deployed voxel set,
+ * shared by Vehicle (which builds it) and GameLoader (which preloads it) so
+ * the two cannot drift apart. Retail only ever swaps art for an
+ * `IsSimpleDeployer` vehicle: `Deployer=yes` on a vehicle is inert code
+ * (UnitClass::Deploy @0x739AC0 reads IsSimpleDeployer alone), so such a
+ * vehicle gets no deployed set even if it declares an UnloadingClass.
+ */
+export function getDeployedVoxelClass(objectRules: { unloadingClass: string; isSimpleDeployer?: boolean }, rules: RulesLookup, art?: ArtLookup): DeployedVoxelClass | undefined {
+    if (!objectRules.isSimpleDeployer) {
+        return undefined;
+    }
+    const imageName = getUnloadingClassImageName(objectRules, rules);
+    if (!imageName) {
+        return undefined;
+    }
+    return {
+        imageName,
+        turretOffset: art?.getObject(objectRules.unloadingClass, ObjectType.ObjectType.Vehicle)?.turretOffset,
+    };
+}
+
 export function getUnloadingClassImageName(objectRules: { unloadingClass: string }, rules: RulesLookup): string | undefined {
     if (!objectRules.unloadingClass) {
         return undefined;

@@ -142,6 +142,26 @@ describe('AC-14: deployed vehicle keeps itself deployed and in place under a mov
         expect(vehicle.deployerTrait.isDeployed()).toBe(true);
     });
 
+    // Review round 4 [major]: the ~45-tick deploy transition is neither
+    // deployed nor undeployed, but the chopper is already grounded and holds
+    // its tile. A push that slips through the guard hands it a MoveTask, the
+    // jumpjet lifts it, and DeployerTrait.onTick then completes the deploy in
+    // mid-air. MoveOrder already refuses mid-transition; this sibling path
+    // must refuse it too.
+    test('a vehicle mid-deploy transition is neither pushed aside nor given a move task', () => {
+        const vehicle = createVehicle(false, {
+            deployerTrait: {
+                isDeployed: () => false,
+                isTransitioning: () => true,
+                setDeployed: () => {
+                    throw new Error('setDeployed should not be called on a vehicle');
+                },
+            },
+        });
+        const task = runMoveAside(vehicle);
+        expect(task.children.length).toBe(0);
+    });
+
     test('an undeployed vehicle in the same spot is still pushed aside normally', () => {
         const vehicle = createVehicle(false);
         const task = runMoveAside(vehicle);

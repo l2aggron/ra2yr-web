@@ -4,6 +4,7 @@ import { IniSection } from '@/data/IniSection';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { TechnoRules } from '@/game/rules/TechnoRules';
 import { Vehicle } from '@/engine/renderable/entity/Vehicle';
+import { getDeployedVoxelClass } from '@/engine/renderable/entity/unit/deployedVoxelClass';
 
 // Task yr-simple-deployer-retail: YR's [SCHP] carries `IsSimpleDeployer=yes`
 // with no `Deployer=` key at all (rulesmd.ini), and TechnoTypeClass keeps the
@@ -67,7 +68,12 @@ describe('Vehicle body/turret voxel selection while deployed', () => {
         return { tag };
     }
 
-    function makeStub(deployed: boolean) {
+    // SCHP's own TurretOffset vs the deployed SCHD entry's: the two art
+    // entries are separate objects in retail and carry their own offsets.
+    const SCHP_TURRET_OFFSET = 100;
+    const SCHD_TURRET_OFFSET = 40;
+
+    function makeStub(deployed: boolean, opts: { isSimpleDeployer?: boolean } = {}) {
         const voxelFiles = new Map<string, { tag: string }>([
             ['schp.vxl', tagged('schp-body')],
             ['schptur.vxl', tagged('schp-turret')],
@@ -91,11 +97,12 @@ describe('Vehicle body/turret voxel selection while deployed', () => {
                 isVoxel: true,
                 noHva: true,
                 imageName: 'SCHP',
-                turretOffset: undefined,
+                turretOffset: SCHP_TURRET_OFFSET,
                 rotors: undefined,
             },
             objectRules: {
                 unloadingClass: 'SCHD',
+                isSimpleDeployer: opts.isSimpleDeployer ?? true,
                 turretCount: 1,
                 spawns: undefined,
                 noSpawnAlt: undefined,
@@ -103,6 +110,12 @@ describe('Vehicle body/turret voxel selection while deployed', () => {
             rules: {
                 hasObject: (name: string) => name === 'SCHD',
                 getObject: (name: string) => ({ imageName: 'SCHD' }),
+            },
+            art: {
+                getObject: (name: string) => ({
+                    imageName: name,
+                    turretOffset: name === 'SCHD' ? SCHD_TURRET_OFFSET : SCHP_TURRET_OFFSET,
+                }),
             },
             gameObject: {
                 name: 'SCHP',
@@ -186,6 +199,31 @@ describe('Vehicle body/turret voxel selection while deployed', () => {
         expect(stub.deployedTurret.visible).toBe(false);
     });
 
+    // Review round 4 [minor]: Vehicle built the deployed set for any vehicle
+    // carrying a deployerTrait, while the GameLoader preload warmed the voxels
+    // only for an IsSimpleDeployer one - so a modded `Deployer=yes` vehicle
+    // took the deployed path uncached and warned on every spawn. One
+    // predicate now decides both: getDeployedVoxelClass().
+    test('a vehicle that is not a simple deployer builds no deployed voxel set at all', () => {
+        const stub = makeStub(false, { isSimpleDeployer: false });
+        Vehicle.prototype.createMainObject.call(stub);
+        expect(stub.deployedTurret).toBeUndefined();
+        expect(stub.deployedBarrel).toBeUndefined();
+        expect(stub.harvesterAltVxl).toBeUndefined();
+    });
+
+    // Review round 4 [minor]: the deployed turret and barrel were parented to
+    // the container positioned from the UNdeployed art's TurretOffset, so the
+    // SCHD turret sat at the SCHP offset. Retail's draw routine reads the
+    // deployed entry's own art for the turret as well as the body.
+    test("AC-17 follow-up: the deployed turret and barrel hang off the deployed art's own TurretOffset", () => {
+        const stub = makeStub(true);
+        Vehicle.prototype.createMainObject.call(stub);
+        expect(stub.turret.parent.position.z).toBe(-SCHP_TURRET_OFFSET);
+        expect(stub.deployedTurret.parent.position.z).toBe(-SCHD_TURRET_OFFSET);
+        expect(stub.deployedBarrel.parent.position.z).toBe(-SCHD_TURRET_OFFSET);
+    });
+
     // Previous review round: the deployed turret/barrel were added as siblings
     // but never rotated/pitched, so a deployed unit's SCHD turret stayed frozen
     // at rotation 0 while it tracked and fired at targets off to the side.
@@ -201,5 +239,33 @@ describe('Vehicle body/turret voxel selection while deployed', () => {
         expect(stub.deployedTurret.rotation.y).not.toBe(0);
         expect(stub.deployedBarrel.rotation.y).toBe(stub.barrel.rotation.y);
         expect(stub.deployedBarrel.rotation.x).toBe(stub.barrel.rotation.x);
+    });
+});
+
+// The one predicate GameLoader's voxel preload and Vehicle's voxel build both
+// call, so the preload cannot warm a set the build never makes (or the other
+// way round).
+describe('getDeployedVoxelClass: the shared deployed-set predicate', () => {
+    const rulesLookup = {
+        hasObject: (name: string) => name === 'SCHD',
+        getObject: () => ({ imageName: 'SCHD' }),
+    } as any;
+    const artLookup = { getObject: () => ({ turretOffset: 40 }) } as any;
+
+    test('an IsSimpleDeployer with a resolvable UnloadingClass yields its image name and the deployed art offset', () => {
+        const deployedClass = getDeployedVoxelClass({ unloadingClass: 'SCHD', isSimpleDeployer: true }, rulesLookup, artLookup);
+        expect(deployedClass).toEqual({ imageName: 'schd', turretOffset: 40 });
+    });
+
+    test('a vehicle without IsSimpleDeployer gets no deployed set even with an UnloadingClass', () => {
+        expect(getDeployedVoxelClass({ unloadingClass: 'SCHD', isSimpleDeployer: false }, rulesLookup, artLookup)).toBeUndefined();
+    });
+
+    test('an IsSimpleDeployer whose UnloadingClass does not resolve gets no deployed set', () => {
+        expect(getDeployedVoxelClass({ unloadingClass: 'NOPE', isSimpleDeployer: true }, rulesLookup, artLookup)).toBeUndefined();
+    });
+
+    test('no art collection still yields the image name, with no offset', () => {
+        expect(getDeployedVoxelClass({ unloadingClass: 'SCHD', isSimpleDeployer: true }, rulesLookup)).toEqual({ imageName: 'schd', turretOffset: undefined });
     });
 });
