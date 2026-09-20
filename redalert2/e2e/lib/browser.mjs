@@ -73,7 +73,7 @@ function placeWindow(windowPos, window, log) {
  */
 export async function launch({
     profile = 'default', log = null, window = config.window, dsf = config.dsf,
-    record = true, attempts = 3,
+    record = true, attempts = 3, resetState = true,
 } = {}) {
     const profileDir = path.join(config.profilesDir, profile);
     fs.mkdirSync(profileDir, { recursive: true });
@@ -91,14 +91,32 @@ export async function launch({
 
     let lastError = null;
     for (let attempt = 0; attempt < attempts; attempt++) {
-        const context = await chromium.launchPersistentContext(profileDir, {
-            headless: config.headless,
-            viewport: null,
-            args,
-            ...(recordVideo ? { recordVideo } : {}),
-            ...(config.headless ? {} : { ignoreDefaultArgs: ['--headless'] }),
-        });
-        const page = context.pages()[0] ?? (await context.newPage());
+        // Inside the retry, not above it: a Chromium that loses the race for the
+        // profile lock can die before launchPersistentContext returns, and that
+        // throw used to walk straight out of the retry loop it was written for.
+        // Measured 2026-09-21 - browser-zoom-invariance, which wipes its profile
+        // and opens four browsers back to back, failed a whole run on
+        // "persistentContext: Target page, context or browser has been closed"
+        // without a single retry.
+        let context;
+        let page;
+        try {
+            context = await chromium.launchPersistentContext(profileDir, {
+                headless: config.headless,
+                viewport: null,
+                args,
+                ...(recordVideo ? { recordVideo } : {}),
+                ...(config.headless ? {} : { ignoreDefaultArgs: ['--headless'] }),
+            });
+            page = context.pages()[0] ?? (await context.newPage());
+        } catch (error) {
+            lastError = error;
+            console.log(`  (launch attempt ${attempt + 1} never opened a context: `
+                + `${String(error).slice(0, 120)})`);
+            if (context) await closeContext(context);
+            await new Promise((resolve) => setTimeout(resolve, 2000 * (attempt + 1)));
+            continue;
+        }
         try {
             // Prove the browser is really up before handing it over. A Chromium
             // that lost the race for the profile lock -- the previous scenario's
@@ -107,6 +125,7 @@ export async function launch({
             // navigation, which reads as a defect in the scenario.
             await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: 15_000 });
             await page.evaluate(() => 1);
+            if (resetState) await resetProfileState(page);
         } catch (error) {
             lastError = error;
             console.log(`  (launch attempt ${attempt + 1} did not come up: `
@@ -125,6 +144,36 @@ export async function launch({
         return { context, page, video: page.video() ?? null, windowSize: placed.window };
     }
     throw lastError;
+}
+
+/**
+ * Clear the profile's localStorage, so every scenario starts from the same
+ * lobby state, and only the OPFS seed survives from the run before.
+ *
+ * Only 9 of 43 scenarios declare a `map`; the rest open on whatever
+ * `_r_lastMap` remembers, else the first Battle map (`PregameController.
+ * initOptions`). With a profile per scenario that was harmless-ish -- a fresh
+ * profile meant the first Battle map. Sharing one profile made it the PREVIOUS
+ * scenario's map, and the sweep of 2026-09-21 01:00 caught it immediately:
+ * boris-airstrike, which had passed the night before, opened on a map where its
+ * MCV sat at 136,218 and reported `maxPlanes: 0`.
+ *
+ * Clearing restores the fresh-profile default for every scenario, every run,
+ * whichever order they ran in -- which is stronger than what the per-scenario
+ * profiles gave, since those remembered across runs too. A scenario that needs
+ * a particular map says so (`export const map`); a scenario that needs to keep
+ * state across launches passes `resetState: false`.
+ *
+ * Done on a page of the same ORIGIN that is not the app: `/gameres/manifest.json`
+ * is served by the dev middleware and boots nothing, so the clear lands before
+ * anything has read a preference.
+ */
+async function resetProfileState(page) {
+    await page.goto(pageUrl('gameres/manifest.json'), { waitUntil: 'domcontentloaded', timeout: 15_000 });
+    await page.evaluate(() => {
+        localStorage.clear();
+        sessionStorage.clear();
+    });
 }
 
 /**

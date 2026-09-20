@@ -70,6 +70,14 @@ async function runScenario(entry) {
         } catch (error) {
             console.log(`=== ${name}: FAIL — ${failureReason(error)}`);
             return false;
+        } finally {
+            // The same settle the managed path gets. Without it two `boot: 'self'`
+            // scenarios in a row start the second one into the moment the first
+            // one's Chromium is still dying, and the profile-lock race that
+            // settleBetweenMs exists for takes the second scenario down --
+            // measured 2026-09-21, opfs-seed-resume after browser-zoom-invariance,
+            // "goto: Target page, context or browser has been closed".
+            await settle(config.settleBetweenMs);
         }
     }
 
