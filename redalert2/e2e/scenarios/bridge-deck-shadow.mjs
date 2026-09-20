@@ -984,14 +984,10 @@ export async function run({ page, expect, table, section, log, sample, config })
         const axisWord = cast.axis === 'rx' ? ['west', 'east'] : ['north', 'south'];
         // One leg per crossing, bank to bank, with `useBridge` left on Auto:
         // both endpoints are plain ground carrying no bridge, so there is
-        // nothing to disambiguate. A staged leg to the mid-span deck cell with
-        // `useBridge: true` does NOT work -- measured 2026-09-05: the order
-        // resolves its target to the bridge OBJECT (ActionsApi.ts:189-202) and
-        // the tank stops five cells short of the cell, Idle with an empty task
-        // list. The span cannot be routed around anyway: the pathfinder's own
-        // bank-to-bank answer is asserted above to run over the deck, and the
-        // per-crossing coverage check below fails if any deck step went
-        // unsampled with `onBridge` true.
+        // nothing to disambiguate. The span cannot be routed around anyway:
+        // the pathfinder's own bank-to-bank answer is asserted above to run
+        // over the deck, and the per-crossing coverage check below fails if
+        // any deck step went unsampled with `onBridge` true.
         const legs = [
             { name: `crossing 1 of 2: ${axisWord[0]} bank -> ${axisWord[1]} bank`, target: bankBTile, crossing: 1 },
             { name: `crossing 2 of 2: back to the ${axisWord[0]} bank`, target: bankATile, crossing: 2 },

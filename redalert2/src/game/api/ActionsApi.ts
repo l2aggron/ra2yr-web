@@ -32,9 +32,6 @@ interface Game {
         tiles: {
             getByMapCoords(x: number, y: number): any;
         };
-        tileOccupation: {
-            getBridgeOnTile(tile: any): any;
-        };
     };
     getWorld(): {
         hasObjectId(id: number): boolean;
@@ -186,9 +183,11 @@ export class ActionsApi {
                     return;
                 }
                 targetTile = tile;
-                if (useBridge) {
-                    targetObject = this.game.map.tileOccupation.getBridgeOnTile(tile);
-                }
+                // A tile target is a LOCATION, not the bridge structure: leave
+                // targetObject undefined and let TargetBridgeMode.Bridge
+                // re-attach the bridge via the tile (see Target.ts). Passing
+                // the bridge as an object makes MoveOrder.isValid() treat it
+                // as an overlay object and drop the order.
             }
             else {
                 if (!this.game.getWorld().hasObjectId(targetX)) {

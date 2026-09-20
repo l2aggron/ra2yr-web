@@ -55,7 +55,7 @@ export const clickPoint = (page, name) =>
  *
  * With `targetY` omitted, `targetX` is an object id -- the object-target call
  * every existing caller makes. Passing both makes it a TILE target
- * (`ActionsApi.ts:170` branches on `targetY !== undefined`), which is the only
+ * (`ActionsApi.ts:167` branches on `targetY !== undefined`), which is the only
  * way to order a Move: `orderUnits(page, ids, OrderType.Move, rx, ry)`.
  */
 export const orderUnits = (page, unitIds, orderType, targetX, targetY, useBridge) =>
@@ -69,7 +69,7 @@ export const orderUnits = (page, unitIds, orderType, targetX, targetY, useBridge
  * is what the UI uses for a move order on the ground.
  *
  * `useBridge` picks the destination's layer (`TargetBridgeMode`,
- * `ActionsApi.ts:189-202`): `true` pins the order to the bridge deck over the
+ * `ActionsApi.ts:199-202`): `true` pins the order to the bridge deck over the
  * tile, `false` to the ground under it, omitted leaves it on `Auto`. Without it
  * a Move onto a high bridge cell is free to route around the span, which is
  * exactly what a scenario about driving ACROSS the bridge must not allow.
