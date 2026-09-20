@@ -390,7 +390,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             plane.retreating = true;
             plane.burstsLeft = 0;
         }
-        this.unmarkTarget(this.target);
+        this.releaseTarget(this.target, game);
         this.target = undefined;
     }
 
@@ -598,6 +598,42 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         if (target?.airstrikeMark?.source === this) {
             target.airstrikeMark = undefined;
         }
+    }
+
+    /**
+     * `AirstrikeClass::ClearTarget` (@0x41DB40): besides the plain unmark,
+     * this branch scans `AirstrikeClass::Array` for another live instance
+     * still aimed at the same building and hands the mark on to it instead of
+     * clearing it. The scan reassigns on every match rather than stopping at
+     * the first (`out/AirstrikeClass_ClearTarget_0x41DB40.c:44-50`), so the
+     * last-enumerated candidate wins; the predicate is only `candidate !==
+     * this && candidate target === building` - no owner, no IsOnMission. The
+     * mark's `color`, `tintStage` and `timerTicks` are left untouched, only
+     * `source` moves; `ResetTarget` (@0x41DA20) has no such scan and keeps
+     * calling the plain `unmarkTarget` above.
+     */
+    private releaseTarget(target: any, game: any): void {
+        if (!target || target.airstrikeMark?.source !== this) {
+            return;
+        }
+        const candidate = this.findMarkCandidate(target, game);
+        if (candidate) {
+            target.airstrikeMark.source = candidate;
+            return;
+        }
+        target.airstrikeMark = undefined;
+    }
+
+    private findMarkCandidate(target: any, game: any): AirstrikeTrait | undefined {
+        const objects = game.getWorld?.().getAllObjects() ?? [];
+        let found: AirstrikeTrait | undefined;
+        for (const obj of objects) {
+            const candidate = obj.traits?.find(AirstrikeTrait);
+            if (candidate && candidate !== this && candidate.getTarget() === target) {
+                found = candidate;
+            }
+        }
+        return found;
     }
 
     /**

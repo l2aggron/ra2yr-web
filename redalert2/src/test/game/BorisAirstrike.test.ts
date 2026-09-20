@@ -1113,3 +1113,169 @@ describe('Boris airstrike - the designator is only picked against a CanC4 buildi
         expect(select(infantry)).toBe(akm);
     });
 });
+
+describe('Boris airstrike - the target mark inherits to another live strike (AC-1..AC-10)', () => {
+    // AirstrikeClass::ClearTarget @0x41DB40 walks AirstrikeClass::Array (the
+    // live-instance registry a designator's ctor/dtor maintain, see
+    // out/AirstrikeClass_ctor_0x41D380.c:22-26) for another instance whose own
+    // Target is the same building. SlaveMinerTrait's own candidate scan
+    // (context.getWorld().getAllObjects()) is this engine's equivalent
+    // registry, so the fake designator below carries a `traits.find` that
+    // hands back its own AirstrikeTrait, the way a real Techno's trait
+    // container would.
+    function makeGameWithWorld() {
+        const game = makeFakeGame();
+        const worldObjects: any[] = [];
+        game.getWorld = () => ({ getAllObjects: () => worldObjects.slice() });
+        return { game, worldObjects };
+    }
+
+    // Every call makes a brand new owner object (via makeBoris), so two
+    // strikes from two calls already stand for two different houses - the
+    // scan never has to be told they are hostile or allied.
+    function strikeOn(game: any, building: any, worldObjects: any[], options?: { elite?: boolean; startLocation?: number }) {
+        const trait = new AirstrikeTrait();
+        const designator: any = makeBoris(options?.elite ?? false, { startLocation: options?.startLocation ?? START_NW });
+        designator.traits = { find: (cls: any) => (cls === AirstrikeTrait ? trait : undefined) };
+        trait.startMission(designator, building, game);
+        worldObjects.push(designator);
+        return { trait, designator };
+    }
+
+    test('SPEC-AIR-34 releasing a marked building hands the mark to another live strike still aimed at it', () => {
+        const { game, worldObjects } = makeGameWithWorld();
+        const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+        const { trait: keeper } = strikeOn(game, building, worldObjects);
+        const { trait: holder, designator: holderDesignator } = strikeOn(game, building, worldObjects);
+        expect(building.airstrikeMark.source).toBe(holder);
+        holder[NotifyTargetChange.onTargetChange](holderDesignator, game, undefined);
+        expect(holder.getTarget()).toBeUndefined();
+        expect(keeper.getTarget()).toBe(building);
+        expect(building.airstrikeMark).toBeDefined();
+        expect(building.airstrikeMark.source).toBe(keeper);
+    });
+
+    test('SPEC-AIR-35 releasing a marked building with no other live strike aimed at it removes the mark', () => {
+        const { game, worldObjects } = makeGameWithWorld();
+        const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+        const { trait: holder, designator: holderDesignator } = strikeOn(game, building, worldObjects);
+        expect(building.airstrikeMark.source).toBe(holder);
+        holder[NotifyTargetChange.onTargetChange](holderDesignator, game, undefined);
+        expect(building.airstrikeMark).toBeUndefined();
+    });
+
+    test('SPEC-AIR-36 the inherited mark colour is the global LaserTargetColor, regardless of house - even a hostile one', () => {
+        const { game, worldObjects } = makeGameWithWorld();
+        const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+        // Two unrelated houses (nothing links them as allies): the scan's
+        // predicate never reads an owner at all.
+        const { trait: enemy } = strikeOn(game, building, worldObjects, { startLocation: START_NW });
+        const { trait: holder, designator: holderDesignator } = strikeOn(game, building, worldObjects, { startLocation: START_SE });
+        expect(holder).not.toBe(enemy);
+        holder[NotifyTargetChange.onTargetChange](holderDesignator, game, undefined);
+        expect(building.airstrikeMark.source).toBe(enemy);
+        expect(building.airstrikeMark.color).toEqual([24, 0, 0]);
+    });
+
+    test('SPEC-AIR-37 with two or more live candidates the mark goes to the last one in world enumeration order', () => {
+        const { game, worldObjects } = makeGameWithWorld();
+        const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+        const { trait: first } = strikeOn(game, building, worldObjects);
+        const { trait: second } = strikeOn(game, building, worldObjects);
+        const { trait: holder, designator: holderDesignator } = strikeOn(game, building, worldObjects);
+        expect(building.airstrikeMark.source).toBe(holder);
+        holder[NotifyTargetChange.onTargetChange](holderDesignator, game, undefined);
+        // Both `first` and `second` still target the building; the retail scan
+        // never breaks on the first match, it keeps reassigning through the
+        // whole array, so the LATER-appearing designator (`second`) wins.
+        expect(building.airstrikeMark.source).toBe(second);
+        expect(building.airstrikeMark.source).not.toBe(first);
+    });
+
+    test('SPEC-AIR-38 a candidate that already finished its own run still inherits the mark', () => {
+        const { game, worldObjects } = makeGameWithWorld();
+        const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+        const { trait: finished, designator: finishedDesignator } = strikeOn(game, building, worldObjects);
+        for (const plane of finished.getPlanes()) {
+            plane.obj.isSpawned = false;
+        }
+        game.currentTick = 60;
+        finished[NotifyTick.onTick](finishedDesignator, game);
+        // RemoveAircraft never touches Target: the finished strike still
+        // targets the building, but is no longer on its mission.
+        expect(finished.isOnMission()).toBe(false);
+        expect(finished.getTarget()).toBe(building);
+        const { trait: holder, designator: holderDesignator } = strikeOn(game, building, worldObjects);
+        expect(building.airstrikeMark.source).toBe(holder);
+        holder[NotifyTargetChange.onTargetChange](holderDesignator, game, undefined);
+        expect(building.airstrikeMark.source).toBe(finished);
+    });
+
+    test('SPEC-AIR-39 the inherited mark keeps its timerTicks unchanged', () => {
+        const { game, worldObjects } = makeGameWithWorld();
+        const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+        const { trait: keeper } = strikeOn(game, building, worldObjects);
+        const { trait: holder, designator: holderDesignator } = strikeOn(game, building, worldObjects);
+        // Simulate an aged mark: frames have already ticked off the timer.
+        building.airstrikeMark.timerTicks = 43210;
+        holder[NotifyTargetChange.onTargetChange](holderDesignator, game, undefined);
+        expect(building.airstrikeMark.source).toBe(keeper);
+        expect(building.airstrikeMark.timerTicks).toBe(43210);
+    });
+
+    test('SPEC-AIR-40 the inherited mark keeps its tintStage unchanged', () => {
+        const { game, worldObjects } = makeGameWithWorld();
+        const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+        const { trait: keeper } = strikeOn(game, building, worldObjects);
+        const { trait: holder, designator: holderDesignator } = strikeOn(game, building, worldObjects);
+        // Simulate a mark part-way through its tint animation.
+        building.airstrikeMark.tintStage = 3;
+        holder[NotifyTargetChange.onTargetChange](holderDesignator, game, undefined);
+        expect(building.airstrikeMark.source).toBe(keeper);
+        expect(building.airstrikeMark.tintStage).toBe(3);
+    });
+
+    test('SPEC-AIR-41 marking an already-marked building again replaces the mark instead of inheriting it', () => {
+        const { game, worldObjects } = makeGameWithWorld();
+        const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+        const { trait: first } = strikeOn(game, building, worldObjects);
+        // Age the first mark so a preserved value would be observably different
+        // from a fresh one.
+        building.airstrikeMark.timerTicks = 1;
+        building.airstrikeMark.tintStage = 9;
+        const { trait: second } = strikeOn(game, building, worldObjects);
+        expect(first.getTarget()).toBe(building);
+        expect(building.airstrikeMark.source).toBe(second);
+        expect(building.airstrikeMark.timerTicks).toBe(100000);
+        expect(building.airstrikeMark.tintStage).toBe(1);
+    });
+
+    test('SPEC-AIR-42 a candidate whose designator is no longer in the world does not inherit the mark', () => {
+        const { game, worldObjects } = makeGameWithWorld();
+        const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+        const { trait: goneCandidate, designator: goneDesignator } = strikeOn(game, building, worldObjects);
+        // The designator's own dtor drops it from AirstrikeClass::Array; here
+        // that is simply no longer being enumerated by getAllObjects().
+        worldObjects.splice(worldObjects.indexOf(goneDesignator), 1);
+        const { trait: holder, designator: holderDesignator } = strikeOn(game, building, worldObjects);
+        expect(goneCandidate.getTarget()).toBe(building);
+        holder[NotifyTargetChange.onTargetChange](holderDesignator, game, undefined);
+        expect(building.airstrikeMark).toBeUndefined();
+    });
+
+    test('SPEC-AIR-43 retargeting the same strike to a new building clears the old mark without handing it off', () => {
+        const { game, worldObjects } = makeGameWithWorld();
+        const buildingA = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+        const buildingB = makeBuilding(game.tileAt(20, 18));
+        const { trait: other } = strikeOn(game, buildingA, worldObjects);
+        const { trait: mover, designator: moverDesignator } = strikeOn(game, buildingA, worldObjects);
+        expect(buildingA.airstrikeMark.source).toBe(mover);
+        expect(other.getTarget()).toBe(buildingA);
+        // ResetTarget, not ClearTarget: no array scan on this path at all.
+        mover.startMission(moverDesignator, buildingB, game);
+        expect(mover.getTarget()).toBe(buildingB);
+        expect(buildingA.airstrikeMark).toBeUndefined();
+        expect(buildingB.airstrikeMark.source).toBe(mover);
+        expect(other.getTarget()).toBe(buildingA);
+    });
+});
