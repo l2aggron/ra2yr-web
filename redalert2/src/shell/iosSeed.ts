@@ -4,11 +4,31 @@ import { GameResSource } from '../engine/gameRes/GameResSource';
 declare global {
     interface Window {
         __RA2_SHELL__?: { platform: string; version: string };
+        __ra2seed?: SeedProgress;
     }
 }
 
 interface SeedManifest {
     files: { path: string; size: number }[];
+}
+
+/**
+ * What the seed has copied so far, published for anything watching the boot.
+ *
+ * `copiedBytes` counts skipped files whole and streaming ones chunk by chunk, so
+ * it advances while a single big file copies -- which matters because two files
+ * carry 64% of the bundle (ra2.mix 269 MB, ra2md.mix 195 MB). A counter that only
+ * moved between files stood still for minutes on those two, and a watcher could
+ * not tell that from a hang. `at` is the wall clock of the last advance.
+ */
+export interface SeedProgress {
+    copiedBytes: number;
+    totalBytes: number;
+    /** The file being copied, or null once the seed is done. */
+    file: string | null;
+    wroteFiles: number;
+    done: boolean;
+    at: number;
 }
 
 /**
@@ -233,10 +253,29 @@ async function loadSeedManifest(): Promise<SeedManifest | undefined> {
     return await response.json();
 }
 
+/** Redrawing the overlay on every chunk is thousands of layouts per big file. */
+const PROGRESS_REDRAW_MS = 200;
+
 async function runSeed(manifest: SeedManifest, onProgress: (text: string) => void): Promise<number> {
     const totalBytes = manifest.files.reduce((sum, f) => sum + f.size, 0);
     let copiedBytes = 0;
     let wroteFiles = 0;
+    let drawnAt = 0;
+    const publish = (file: string | null, done = false) => {
+        window.__ra2seed = { copiedBytes, totalBytes, file, wroteFiles, done, at: Date.now() };
+    };
+    const report = (file: string | null, force: boolean) => {
+        publish(file);
+        const now = Date.now();
+        if (!force && now - drawnAt < PROGRESS_REDRAW_MS) {
+            return;
+        }
+        drawnAt = now;
+        onProgress(
+            `Preparing game files... ${(copiedBytes / 1048576).toFixed(0)} / ${(totalBytes / 1048576).toFixed(0)} MB`,
+        );
+    };
+    publish(manifest.files[0]?.path ?? null);
     const root = await navigator.storage.getDirectory();
     for (const file of manifest.files) {
         const segments = file.path.split('/');
@@ -251,6 +290,7 @@ async function runSeed(manifest: SeedManifest, onProgress: (text: string) => voi
             .catch(() => undefined);
         if (existing && existing.size === file.size) {
             copiedBytes += file.size;
+            publish(file.path);
             continue;
         }
         const response = await fetch(`/gameres/${file.path}`);
@@ -259,15 +299,27 @@ async function runSeed(manifest: SeedManifest, onProgress: (text: string) => voi
         }
         const handle = await dir.getFileHandle(fileName, { create: true });
         const writable = await handle.createWritable();
-        await response.body!.pipeTo(writable);
-        copiedBytes += file.size;
+        // Count the bytes as they pass rather than after the file lands: the
+        // progress this publishes is the only thing that separates a stuck seed
+        // from one working through a 269 MB file, for the harness and for whoever
+        // is watching the window.
+        const started = copiedBytes;
+        const counted = new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, controller) {
+                copiedBytes += chunk.byteLength;
+                report(file.path, false);
+                controller.enqueue(chunk);
+            },
+        });
+        await response.body!.pipeThrough(counted).pipeTo(writable);
+        // The manifest size is the truth; chunk arithmetic only has to be live.
+        copiedBytes = started + file.size;
         wroteFiles++;
-        onProgress(
-            `Preparing game files... ${(copiedBytes / 1048576).toFixed(0)} / ${(totalBytes / 1048576).toFixed(0)} MB`,
-        );
+        report(file.path, true);
     }
     const config = String(GameResSource.Local);
     localStorage.setItem(StorageKey.GameRes, config);
+    publish(null, true);
     console.log(`[iosSeed] Seeded ${manifest.files.length} files (${totalBytes} bytes, ${wroteFiles} written) from shell bundle`);
     return wroteFiles;
 }
