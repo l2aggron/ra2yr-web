@@ -281,8 +281,9 @@ second load of the plain URL on the already-seeded profile.
   `setUiScale`, `ctrlWheel`, `parkCamera`, and the two capabilities Chromium
   grants only to a trusted gesture (`withUserGesture`, and `lockPointer` /
   `enterDocumentFullscreen` built on it).
-- `lib/magnetron.mjs`, `lib/targeting.mjs` — the state probe and the in-page api
-  their subsystem's scenarios share.
+- `lib/magnetron.mjs`, `lib/targeting.mjs`, `lib/superweapon.mjs` — the state
+  probe, the in-page api and the arm/hover/drop calls their subsystem's
+  scenarios share (`superweapon-range-indicator`, `superweapon-cursors`).
 - `lib/slaveMiner.mjs` — the Yuri staging both slave-miner scenarios share: the
   lobby walk onto Yuri on a pinned map and a pinned start position, the
   deterministic two-patch scene around that start location, `clearOre` (ore

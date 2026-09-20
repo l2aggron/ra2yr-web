@@ -10,10 +10,10 @@
 // and the Action-Lines-off hover. Runs at game speed 6 (the harness default,
 // E2E_GAME_SPEED); tick counts are reported next to seconds.
 //
-// The mode is armed through CombatantUi.activateSpecialMode -- the very call
-// the sidebar's cameo click makes once the weapon is Ready -- with the Ready
-// check satisfied by charging the spawned building's superweapon to zero.
+// Arming, hovering and dropping the mode are shared with superweapon-cursors:
+// e2e/lib/superweapon.mjs.
 import { ObjectType, spawnOnTile, revealCast, frameCast, markAction, caption, sample } from '../lib/game.mjs';
+import { arm, hoverAt, dropMode } from '../lib/superweapon.mjs';
 import { Coords } from '../../src/game/Coords.ts';
 
 export const description =
@@ -53,61 +53,6 @@ const registerCast = (page, ids) => page.evaluate((wanted) => {
     return Object.keys(cast);
 }, ids);
 
-/** Arm `special` the way the sidebar does; returns the rules the rings read. */
-const arm = (page, special) => page.evaluate((name) => {
-    const debug = window.__ra2debug;
-    const rules = debug.game.rules.getSuperWeapon(name);
-    const trait = debug.localPlayer.superWeaponsTrait;
-    let owned = trait.get(name);
-    const granted = !owned;
-    if (!owned) {
-        // The e2e lobby runs with the Superweapons option off, so the spawned
-        // building grants nothing (SuperWeaponTrait.ts:30). Grant the weapon the
-        // way a crate or a trigger does (CrateGeneratorTrait.ts:419), Ready at
-        // once -- CombatantUi drops the mode on the next frame if the player does
-        // not hold a weapon of the armed type (CombatantUi.tsx:190-197).
-        owned = debug.game.createSuperWeapon(name, debug.localPlayer, true);
-        trait.add(owned);
-    } else if (owned.chargeTicks > 0) {
-        // The sidebar only arms a Ready weapon (CombatantUi.tsx:409).
-        owned.chargeTicks = 0;
-        owned.status = 1; /* SuperWeaponStatus.Ready */
-    }
-    debug.gameScreen.playerUi.activateSpecialMode(rules);
-    const mode = debug.worldInteraction.getMode();
-    return {
-        armed: mode?.superWeaponType === rules.type,
-        range: rules.range, lineMultiplier: rules.lineMultiplier,
-        expectedRings: rules.lineMultiplier > 0 ? Math.floor(rules.lineMultiplier * rules.range) + 1 : 1,
-        granted,
-    };
-}, special);
-
-const canvasPoint = (page, fx, fy) => page.evaluate(([x, y]) => {
-    const rect = document.querySelector('#ra2web-root canvas').getBoundingClientRect();
-    return { x: rect.left + rect.width * x, y: rect.top + rect.height * y };
-}, [fx, fy]);
-
-const readHover = () => {
-    const debug = window.__ra2debug;
-    const tile = debug.worldInteraction?.getCurrentHover?.()?.tile;
-    return tile ? { rx: tile.rx, ry: tile.ry, z: tile.z } : null;
-};
-
-/** Move the real mouse to a canvas point and wait for the hover to settle on a tile. */
-async function hoverAt(page, fx, fy) {
-    const point = await canvasPoint(page, fx, fy);
-    await page.mouse.move(point.x, point.y, { steps: 3 });
-    let previous = null;
-    for (let i = 0; i < 12; i++) {
-        await page.waitForTimeout(150);
-        const current = await page.evaluate(readHover);
-        if (previous && current && JSON.stringify(current) === JSON.stringify(previous)) return { point, tile: current };
-        previous = current;
-    }
-    throw new Error(`hover never settled on a tile at ${JSON.stringify(point)}`);
-}
-
 /** What the world scene holds under the name the indicator gives itself. */
 const readIndicator = () => {
     const found = [];
@@ -137,11 +82,6 @@ const readIndicator = () => {
         })(),
     };
 };
-
-const dropMode = (page) => page.evaluate(() => {
-    window.__ra2debug.worldInteraction.setMode(undefined);
-    return window.__ra2debug.worldInteraction.getMode() === undefined;
-});
 
 const setTargetLines = (page, on) => page.evaluate((value) => {
     const option = window.__ra2debug.gameScreen.playerUi.worldInteractionFactory.generalOptions.targetLines;
