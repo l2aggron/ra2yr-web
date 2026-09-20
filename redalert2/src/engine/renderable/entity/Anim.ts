@@ -233,9 +233,9 @@ export class Anim {
             }
             throw error;
         }
-        const renderable = ShpRenderable.factory(shpFile, this.palette, this.camera, offset);
-        renderable.setFlat(this.objectArt.flat);
         const animProps = new AnimProps(this.objectArt.art, shpFile);
+        const renderable = ShpRenderable.factory(shpFile, this.palette, this.camera, offset, animProps.shadow);
+        renderable.setFlat(this.objectArt.flat);
         this.animation = new Animation(animProps, this.gameSpeed as any);
         this.animationRunner = new SimpleRunner();
         this.animationRunner.animation = this.animation;
