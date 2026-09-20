@@ -121,6 +121,7 @@ function makePlane(rules: any, weaponRules: any, owner: any, id: number) {
         rules,
         owner,
         isDestroyed: false,
+        isCrashing: false,
         isSpawned: false,
         position: { tile: undefined as any, tileElevation: 0 },
         get tile() {
@@ -162,6 +163,10 @@ function makeFakeGame(owner: any, { spypRules, weaponRules, paradrop, audioVisua
     const dispatched: any[] = [];
     const spawned: any[] = [];
     let nextId = 1;
+    // Tiles half a cell inside [0, MAP_SIZE) are within the map's hard bounds -
+    // the same `world coords / LEPTONS_PER_TILE` check BorisAirstrike.test.ts's
+    // fake uses for the identical `Map.isWithinHardBounds` call.
+    const inHardBounds = (x: number, y: number) => x >= 0 && y >= 0 && x < MAP_SIZE && y < MAP_SIZE;
     return {
         currentTick: 0,
         tileAt,
@@ -170,6 +175,8 @@ function makeFakeGame(owner: any, { spypRules, weaponRules, paradrop, audioVisua
         shroud,
         events: { dispatch: (event: any) => dispatched.push(event) },
         mapShroudTrait: { getPlayerShroud: (player: any) => (player === owner ? shroud : undefined) },
+        generateRandomInt: (min: number) => min,
+        unspawnObject: (obj: any) => { obj.isSpawned = false; },
         rules: {
             audioVisual,
             general: { paradrop, flightLevel: 800 },
@@ -189,6 +196,7 @@ function makeFakeGame(owner: any, { spypRules, weaponRules, paradrop, audioVisua
         },
         map: {
             startingLocations: START_LOCATIONS,
+            isWithinHardBounds: (vec: any) => inHardBounds(vec.x / 256, vec.y / 256),
             tiles: {
                 getMapSize: () => ({ width: MAP_SIZE, height: MAP_SIZE }),
                 getByMapCoords: (x: number, y: number) =>
@@ -216,11 +224,11 @@ function tick(effect: SpyPlaneEffect, game: any, count = 1): boolean {
     return finished;
 }
 
-function launch(infEntries: string[], numEntries: number[], options: { startLocation?: number; range?: number; spypDeclared?: boolean } = {}) {
+function launch(infEntries: string[], numEntries: number[], options: { startLocation?: number; range?: number; spypDeclared?: boolean; audioVisualExtra?: string } = {}) {
     const owner = makeOwner(options.startLocation ?? START_NW);
     const { spypRules, weaponRules } = buildAircraft(options.range ?? SPYP_WEAPON_RANGE);
     const paradrop = buildParadrop(infEntries, numEntries);
-    const audioVisual = buildAudioVisual();
+    const audioVisual = buildAudioVisual(options.audioVisualExtra);
     const game = makeFakeGame(owner, { spypRules, weaponRules, paradrop, audioVisual, spypDeclared: options.spypDeclared ?? true });
     const targetTile = game.tileAt(TARGET_TILE.x, TARGET_TILE.y);
     const effect = new SpyPlaneEffect(SuperWeaponType.SpyPlane, owner, targetTile);
@@ -233,12 +241,16 @@ function launch(infEntries: string[], numEntries: number[], options: { startLoca
     return { game, effect, owner, targetTile, spypRules, weaponRules, audioVisual };
 }
 
+/** The plane's next waypoint - the task itself for a plain MoveTask, or its
+ *  first child's for the TaskGroup(MoveTask, CallbackTask) the overfly leg queues. */
 function lastTargetTile(plane: any) {
     const tasks = plane.unitOrderTrait.tasks;
-    return tasks[tasks.length - 1]?.['targetTile'];
+    const last = tasks[tasks.length - 1];
+    const move = last?.children?.length ? last.children[0] : last;
+    return move?.['targetTile'];
 }
 
-const onEdge = (tile: any) => tile.rx === 0 || tile.ry === 0 || tile.rx === MAP_SIZE - 1 || tile.ry === MAP_SIZE - 1;
+const beyondHardBounds = (tile: any) => tile.rx < 0 || tile.ry < 0 || tile.rx > MAP_SIZE - 1 || tile.ry > MAP_SIZE - 1;
 
 describe('AudioVisualRules - SpyPlaneCameraFrames/SpyPlaneCamera (AC-1, AC-2)', () => {
     test('AC-1 SpyPlaneCameraFrames parses from [AudioVisual]', () => {
@@ -301,11 +313,14 @@ describe('Spy Plane approach - periodic corridor reveal gated by weapon range (A
         const cameraFrames = game.rules.audioVisual.spyPlaneCameraFrames;
         expect(cameraFrames).toBe(16);
 
-        // Distances 9, 6, 4 tiles from target: inside the Range=10 weapon reach,
-        // outside the 3-tile overfly hand-off, at every checkpoint.
+        // Three points 9 tiles from target, 90 degrees apart around it: inside
+        // the Range=10 weapon reach and outside the 3-tile overfly hand-off at
+        // every checkpoint, and each pair far enough apart (radius 3's disc
+        // reaches out to sqrt(10) =~ 3.16 tiles) that one checkpoint's reveal
+        // cannot bleed into the next one's "not yet revealed" check.
         const p1 = game.tileAt(targetTile.rx - 9, targetTile.ry);
-        const p2 = game.tileAt(targetTile.rx - 6, targetTile.ry);
-        const p3 = game.tileAt(targetTile.rx - 4, targetTile.ry);
+        const p2 = game.tileAt(targetTile.rx, targetTile.ry - 9);
+        const p3 = game.tileAt(targetTile.rx + 9, targetTile.ry);
 
         plane.position.tile = p1;
         tick(effect, game, cameraFrames - 1);
@@ -325,8 +340,27 @@ describe('Spy Plane approach - periodic corridor reveal gated by weapon range (A
         tick(effect, game, 1);
         expect(isRevealed(game.shroud, p3.rx, p3.ry)).toBe(true);
 
-        // A 3-tile disc, not the engine's old radius-7 circle.
-        expect(isRevealed(game.shroud, p1.rx - 4, p1.ry)).toBe(false);
+        // A disc of radius 3, not the engine's old radius-7 circle and not the
+        // radius-1 regression a prior round shipped: exactly 3 tiles out is
+        // revealed, 4 tiles out is not.
+        expect(isRevealed(game.shroud, p3.rx - 3, p3.ry)).toBe(true);
+        expect(isRevealed(game.shroud, p3.rx - 4, p3.ry)).toBe(false);
+    });
+
+    test('AC-7 a reveal due on the exact tick the plane crosses into the overfly hand-off is not lost', () => {
+        // Retail's approach mission tests its weapon Range (and reveals) before
+        // it ever tests the 768-lepton hand-off distance, so a checkpoint due
+        // on the very tick the plane crosses under 3 tiles still fires.
+        const { game, effect, targetTile } = launch(['GIParadrop'], [5]);
+        const plane = game.spawned[0];
+        const cameraFrames = game.rules.audioVisual.spyPlaneCameraFrames;
+        const approaching = game.tileAt(targetTile.rx - 9, targetTile.ry);
+        plane.position.tile = approaching;
+        tick(effect, game, cameraFrames - 1);
+        const crossing = game.tileAt(targetTile.rx - 2, targetTile.ry);
+        plane.position.tile = crossing;
+        tick(effect, game, 1);
+        expect(isRevealed(game.shroud, crossing.rx, crossing.ry)).toBe(true);
     });
 
     test('AC-8 a plane farther than the weapon Range reveals nothing', () => {
@@ -349,10 +383,22 @@ describe('Spy Plane approach - periodic corridor reveal gated by weapon range (A
         expect(sounds[0].soundId).toBe(audioVisual.spyPlaneCamera);
         expect(sounds[0].tile).toBe(p1);
     });
+
+    test('AC-9 an absent spyPlaneCamera reveals but plays no sound', () => {
+        const { game, effect, targetTile } = launch(['GIParadrop'], [5], { audioVisualExtra: 'SpyPlaneCameraFrames=16\n' });
+        expect(game.rules.audioVisual.spyPlaneCamera).toBe('');
+        const plane = game.spawned[0];
+        const p1 = game.tileAt(targetTile.rx - 9, targetTile.ry);
+        plane.position.tile = p1;
+        tick(effect, game, 16);
+        expect(isRevealed(game.shroud, p1.rx, p1.ry)).toBe(true);
+        const sounds = game.dispatched.filter((event: any) => event instanceof TriggerSoundFxEvent);
+        expect(sounds.length).toBe(0);
+    });
 });
 
 describe('Spy Plane overfly - the 3-cell hand-off and its own reveal cadence (AC-10, AC-11)', () => {
-    test('AC-10 within 3 tiles of the target the plane is retasked to a random map edge', () => {
+    test('AC-10 within 3 tiles of the target the plane is retasked off the map', () => {
         const { game, effect, targetTile } = launch(['GIParadrop'], [5]);
         const plane = game.spawned[0];
         const near = game.tileAt(targetTile.rx - 2, targetTile.ry);
@@ -360,7 +406,41 @@ describe('Spy Plane overfly - the 3-cell hand-off and its own reveal cadence (AC
         tick(effect, game, 16);
         const destination = lastTargetTile(plane);
         expect(destination).not.toBe(targetTile);
-        expect(onEdge(destination)).toBe(true);
+        expect(beyondHardBounds(destination)).toBe(true);
+    });
+
+    test('AC-10 the exit edge follows the sim RNG draw (PickCellOnEdge), not a fixed heading', () => {
+        const { game, effect, targetTile } = launch(['GIParadrop'], [5]);
+        const plane = game.spawned[0];
+        const near = game.tileAt(targetTile.rx - 2, targetTile.ry);
+
+        plane.position.tile = near;
+        game.generateRandomInt = (min: number) => min; // edge 0 (north), coordinate 0
+        tick(effect, game, 16);
+        expect(lastTargetTile(plane).ry).toBeLessThan(0);
+
+        const { game: game2, effect: effect2, targetTile: targetTile2 } = launch(['GIParadrop'], [5]);
+        const plane2 = game2.spawned[0];
+        const near2 = game2.tileAt(targetTile2.rx - 2, targetTile2.ry);
+        plane2.position.tile = near2;
+        game2.generateRandomInt = (_min: number, max: number) => max; // edge 3 (east), coordinate max
+        tick(effect2, game2, 16);
+        expect(lastTargetTile(plane2).rx).toBeGreaterThan(MAP_SIZE - 1);
+    });
+
+    test('AC-10/AC-14 the overfly leg unspawns the plane once its flight off the map completes, finishing the effect', () => {
+        const { game, effect, targetTile } = launch(['GIParadrop'], [5]);
+        const plane = game.spawned[0];
+        const near = game.tileAt(targetTile.rx - 2, targetTile.ry);
+        plane.position.tile = near;
+        tick(effect, game, 16);
+        const group = plane.unitOrderTrait.tasks[plane.unitOrderTrait.tasks.length - 1];
+        expect(group.children.length).toBe(2);
+        // The real TaskRunner starts the MoveTask, then the CallbackTask once it
+        // finishes; simulate that hand-off directly against the real CallbackTask.
+        group.children[1].onTick(plane);
+        expect(plane.isSpawned).toBe(false);
+        expect(tick(effect, game, 1)).toBe(true);
     });
 
     test('AC-11 once overflying, 9 ticks reveal three discs, one every 3 ticks', () => {
@@ -400,7 +480,7 @@ describe('Spy Plane - a destroyed plane stops revealing and the launch is unaffe
         expect(game.spawned.length).toBe(2);
         const [dead, alive] = game.spawned;
         const deadTile = game.tileAt(targetTile.rx - 9, targetTile.ry);
-        const aliveTile = game.tileAt(targetTile.rx - 6, targetTile.ry);
+        const aliveTile = game.tileAt(targetTile.rx - 4, targetTile.ry);
         dead.position.tile = deadTile;
         alive.position.tile = aliveTile;
         dead.isDestroyed = true;
@@ -409,6 +489,16 @@ describe('Spy Plane - a destroyed plane stops revealing and the launch is unaffe
         expect(isRevealed(game.shroud, aliveTile.rx, aliveTile.ry)).toBe(true);
         const sounds = game.dispatched.filter((event: any) => event instanceof TriggerSoundFxEvent);
         expect(sounds.length).toBe(1);
+    });
+
+    test('AC-12 a plane crashing before its checkpoint issues no further reveal', () => {
+        const { game, effect, targetTile } = launch(['GIParadrop'], [5]);
+        const plane = game.spawned[0];
+        const tile = game.tileAt(targetTile.rx - 9, targetTile.ry);
+        plane.position.tile = tile;
+        plane.isCrashing = true;
+        tick(effect, game, 16);
+        expect(isRevealed(game.shroud, tile.rx, tile.ry)).toBe(false);
     });
 });
 

@@ -1,13 +1,16 @@
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Coords } from "@/game/Coords";
 import { TriggerSoundFxEvent } from "@/game/event/TriggerSoundFxEvent";
+import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
+import { TaskGroup } from "@/game/gameobject/task/system/TaskGroup";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { Vector2 } from "@/game/math/Vector2";
 import { SideType } from "@/game/SideType";
 import { Game } from "@/game/Game";
 import { SuperWeaponEffect } from "@/game/superweapon/SuperWeaponEffect";
+import { bresenham } from "@/util/bresenham";
 
 // Retail hardcodes the Spy Plane's aircraft type and squad list
 // (SuperClass::Launch case 8, @0x6CD66F): one SPYP per [General]
@@ -16,10 +19,10 @@ const SPYP_TYPE = "SPYP";
 // AircraftClass_Mission_SpyPlaneApproach_0x4155F0: the approach hands off to
 // the overfly leg within 768 leptons (3 cells) of the target.
 const OVERFLY_HANDOFF_TILES = 3;
-// The corridor the plane's camera uncovers at each checkpoint: a disc 3 tiles
-// across (the plane's own tile plus its ring of neighbours, i.e. radius 1 in
-// MapShroud.revealAround terms), not the engine's old instant radius-7 circle.
-const REVEAL_RADIUS_TILES = 1;
+// The corridor the plane's camera uncovers at each checkpoint: retail's
+// LastSightRange(0) + 3, a MapShroud.revealAround radius of 3 tiles - not the
+// engine's old instant radius-7 circle.
+const REVEAL_RADIUS_TILES = 3;
 // Retail's overfly reveal cadence, once the plane is past the target.
 const OVERFLY_REVEAL_TICKS = 3;
 
@@ -60,19 +63,28 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
         const shroud = gameAny.mapShroudTrait.getPlayerShroud(this.owner);
         for (const state of this.planes.slice()) {
             const plane = state.plane;
-            if (plane.isDestroyed || !plane.isSpawned) {
+            if (plane.isDestroyed || plane.isCrashing || !plane.isSpawned) {
                 this.planes.splice(this.planes.indexOf(state), 1);
                 continue;
             }
             const distanceTiles = this.tileDistance(plane.tile, this.tile);
             if (state.leg === "approach") {
+                // AircraftClass_Mission_SpyPlaneApproach_0x4155F0: the range test
+                // (and its reveal) runs unconditionally, and only then does the
+                // mission test the 768-lepton hand-off distance - so a reveal due
+                // on the very tick the plane crosses the hand-off threshold still
+                // fires, instead of being swallowed by the leg switch.
+                if (distanceTiles <= (plane.primaryWeapon?.range ?? Number.POSITIVE_INFINITY)) {
+                    this.tickReveal(state, plane, shroud, gameAny, gameAny.rules.audioVisual.spyPlaneCameraFrames, true);
+                }
                 if (distanceTiles <= OVERFLY_HANDOFF_TILES) {
                     state.leg = "overfly";
                     state.ticksUntilReveal = OVERFLY_REVEAL_TICKS;
-                    const exitTile = this.computeOverflyExit(plane.tile, this.tile, gameAny);
-                    plane.unitOrderTrait.addTask(new MoveTask(game, exitTile, false, { allowOutOfBoundsTarget: true }));
-                } else if (distanceTiles <= (plane.primaryWeapon?.range ?? 0)) {
-                    this.tickReveal(state, plane, shroud, gameAny, gameAny.rules.audioVisual.spyPlaneCameraFrames, true);
+                    const exitTile = this.pickOverflyExit(plane.tile, gameAny);
+                    plane.unitOrderTrait.addTask(new TaskGroup(
+                        new MoveTask(game, exitTile, false, { allowOutOfBoundsTarget: true }),
+                        new CallbackTask((obj: any) => gameAny.unspawnObject(obj)),
+                    ).setCancellable(false));
                 }
             } else {
                 this.tickReveal(state, plane, shroud, gameAny, OVERFLY_REVEAL_TICKS, false);
@@ -88,7 +100,7 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
         }
         state.ticksUntilReveal = interval;
         shroud?.revealAround(plane.tile, REVEAL_RADIUS_TILES);
-        if (isApproach) {
+        if (isApproach && game.rules.audioVisual.spyPlaneCamera) {
             game.events.dispatch(new TriggerSoundFxEvent(game.rules.audioVisual.spyPlaneCamera, plane.tile));
         }
     }
@@ -127,37 +139,37 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
     }
 
     /**
-     * The overfly leg carries the plane on past the target and off the map.
-     * Retail sends it to a random edge cell; superweapon effects here have no
-     * RNG plumbed in (unlike unit AI, which ticks through `Game`), so the exit
-     * point instead continues the plane's own approach heading out to the far
-     * edge - deterministic, and visually the same "flies over and off" shape.
-     * ceiling: always the cell straight ahead of the approach heading, never a
-     * different edge. Upgrade: thread `Game.generateRandomInt` through once
-     * `SuperWeaponEffect` exposes it to `onTick`.
+     * The overfly leg carries the plane on past the target and off the map, to
+     * `PickCellOnEdge`'s random cell on a random edge. `SuperWeaponsTrait`
+     * hands `onTick` the real `Game`, so the draw uses its sim RNG the same way
+     * `ParadropEffect.onTick` (line 82) draws its own spawn point. The plane is
+     * then flown past that cell to the first tile outside the map's hard
+     * bounds - `AirstrikeTrait.computeFlightPath`'s exit search - so the queued
+     * `MoveTask` actually completes and the trailing `CallbackTask` unspawns
+     * the plane instead of it idling forever on the border cell.
      */
-    private computeOverflyExit(fromTile: any, targetTile: any, game: any): any {
+    private pickOverflyExit(fromTile: any, game: any): any {
         const mapSize = game.map.tiles.getMapSize();
-        const heading = new Vector2(targetTile.rx, targetTile.ry).sub(new Vector2(fromTile.rx, fromTile.ry));
+        const maxX = mapSize.width - 1;
+        const maxY = mapSize.height - 1;
+        const edge = game.generateRandomInt(0, 3);
+        const edgeCell = edge === 0 ? new Vector2(game.generateRandomInt(0, maxX), 0)
+            : edge === 1 ? new Vector2(game.generateRandomInt(0, maxX), maxY)
+            : edge === 2 ? new Vector2(0, game.generateRandomInt(0, maxY))
+            : new Vector2(maxX, game.generateRandomInt(0, maxY));
+        const heading = edgeCell.clone().sub(new Vector2(fromTile.rx, fromTile.ry));
         if (!heading.length()) {
             heading.set(1, 0);
         }
-        const maxX = mapSize.width - 1;
-        const maxY = mapSize.height - 1;
-        let scale = Number.POSITIVE_INFINITY;
-        if (heading.x > 0) {
-            scale = Math.min(scale, (maxX - targetTile.rx) / heading.x);
-        } else if (heading.x < 0) {
-            scale = Math.min(scale, (0 - targetTile.rx) / heading.x);
-        }
-        if (heading.y > 0) {
-            scale = Math.min(scale, (maxY - targetTile.ry) / heading.y);
-        } else if (heading.y < 0) {
-            scale = Math.min(scale, (0 - targetTile.ry) / heading.y);
-        }
-        const exit = new Vector2(targetTile.rx, targetTile.ry).add(heading.clone().multiplyScalar(scale)).round();
-        exit.x = Math.max(0, Math.min(maxX, exit.x));
-        exit.y = Math.max(0, Math.min(maxY, exit.y));
-        return game.map.tiles.getByMapCoords(exit.x, exit.y) ?? game.map.tiles.getPlaceholderTile(exit.x, exit.y);
+        const endPoint = edgeCell.clone().add(heading.clone().setLength(heading.length() + mapSize.width + mapSize.height)).floor();
+        const pathTiles = bresenham(edgeCell.x, edgeCell.y, endPoint.x, endPoint.y)
+            .map((point: any) => game.map.tiles.getByMapCoords(point.x, point.y) ?? game.map.tiles.getPlaceholderTile(point.x, point.y));
+        const exitIndex = pathTiles.findIndex((tile: any) => !this.isWithinHardBounds(tile, game));
+        return exitIndex === -1 ? pathTiles[pathTiles.length - 1] : pathTiles[exitIndex];
+    }
+
+    private isWithinHardBounds(tile: any, game: any): boolean {
+        const worldCoords = Coords.tileToWorld(tile.rx + 0.5, tile.ry + 0.5);
+        return game.map.isWithinHardBounds(new Vector2(worldCoords.x, worldCoords.y));
     }
 }
