@@ -40,6 +40,21 @@ export default defineConfig({
         port: devPort,
         strictPort: true,
         https: useHttp ? undefined : (manualHttpsConfig ?? {}),
+        watch: {
+            // The live scenarios park Chromium profiles and recordings INSIDE this
+            // root, and a seeded profile is ~1 GB of OPFS in tens of thousands of
+            // files that churn for as long as a browser is up. Watching that costs
+            // the dev server its event loop, and the only symptom is the server
+            // going slow: measured 2026-09-21, writing 20 000 files under
+            // e2e/.profiles took this server from 323 MB/s to 3.75 MB/s on the same
+            // file, and the server that ran a 42-scenario sweep sat at 1.67 MB/s
+            // burning 285% of a core while idle. The 720 MB OPFS seed then needs
+            // 7-12 minutes against a 300 s boot timeout, so every cold profile times
+            // out mid-seed and leaves a partial one behind for the next scenario to
+            // add to. Nothing under these paths is ever a source file.
+            // Globs mirror .gitignore's `e2e/.profiles*/` and `e2e/out*/`.
+            ignored: ['**/e2e/.profiles*/**', '**/e2e/out*/**'],
+        },
         headers: {
             'Cross-Origin-Embedder-Policy': 'require-corp',
             'Cross-Origin-Opener-Policy': 'same-origin',
