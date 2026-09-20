@@ -138,12 +138,25 @@ export async function run({ page, config, expect, table, section, log }) {
     }
     table('  after the second hit, every 5th sample', watched.filter((_, i) => i % 5 === 0).map((state) => ({
         t: state.t, held: state.held, elev: state.elev, hp: state.hp,
-        vic: state.vic, lift: state.lift, dead: state.dead,
-    })), ['t', 'held', 'elev', 'hp', 'vic', 'lift', 'dead']);
+        vic: state.vic, lift: state.lift, magnetronVictim: state.magnetronVictim, dead: state.dead,
+    })), ['t', 'held', 'elev', 'hp', 'vic', 'lift', 'magnetronVictim', 'dead']);
 
     const last = watched.at(-1);
     const ticks = last.t - falling.t;
     log(`  watched ${ticks} ticks after the second hit; last sample ${JSON.stringify(last)}`);
+
+    section('the AC-5 link stays clear for every sample caught still falling (AC-5)');
+    // held && beam === null && elev > 0 is "already falling" (the same idiom
+    // the wait loop above uses); on that state lifter.magnetronVictim must be
+    // null the whole way down, not just at the instant of release - a bug
+    // that leaves the link up (round 2's original review found exactly this:
+    // the passing recording it flagged carried `held:true,beam:null` together
+    // with a live magnetronVictim) would show up right here.
+    const fallingButLinked = watched.filter((state) => state.held && state.beam === null &&
+        state.elev > 0 && !state.dead && state.magnetronVictim !== null);
+    expect(fallingButLinked.length === 0,
+        'lifter.magnetronVictim is null on every sample caught still falling',
+        fallingButLinked[0] ?? { samples: watched.length });
 
     section('the tank never rests on the Magnetron cell');
     // The exact live observation: vic == lift at elevation 0, alive. Checked

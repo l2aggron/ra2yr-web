@@ -74,9 +74,28 @@ export class MagnetizedTrait {
      * IsAttackedByLocomotor, and only landing clears that flag).
      */
     refresh(gameObject: any, game: any, lifter: any, weapon?: any): void {
+        // A repeat hit on a victim this trait already has - held OR falling -
+        // is a true no-op, matching retail's ImbueLocomotor early return on
+        // IsAttackedByLocomotor (target +0x6AD), which ReleaseLocomotor sets
+        // but does not clear; only End_Piggyback (landing) does. The gate the
+        // Magnetron's OWN beam is checked against lives one level up, in
+        // Projectile.ts's IsLocomotor branch (`!magnetizedTrait.isActive()`),
+        // so this method never sees a call for a falling victim in production;
+        // this guard is what makes a DIRECT call - a bare unit test, or any
+        // future caller that skips that gate - refuse one too, ahead of the
+        // steal logic and the assignments below so neither runs either.
+        if (this.active) {
+            return;
+        }
         // One victim per Magnetron: taking a new one lets the old one go, the
         // way retail releases from BulletClass::Detonate when the Magnetron
-        // fires a locomotor beam at something else.
+        // fires a locomotor beam at something else. In production this is
+        // already done: Projectile.ts's own pre-release clears
+        // lifter.magnetronVictim before it ever calls refresh(), so
+        // `previous` is normally undefined here. This stays reachable only
+        // for a caller that reaches refresh() directly, without going
+        // through that gate first - which is how the direct-call tests below
+        // exercise it.
         const previous = lifter?.magnetronVictim;
         if (previous && previous !== gameObject) {
             previous.magnetizedTrait?.letGo();
@@ -88,18 +107,6 @@ export class MagnetizedTrait {
         this.lifter = lifter;
         this.victim = gameObject;
         this.beamWeapon = weapon;
-        // A repeat hit on a victim this trait already has - held OR falling -
-        // is a no-op, matching retail's ImbueLocomotor early return on
-        // IsAttackedByLocomotor (target +0x6AD), which ReleaseLocomotor sets
-        // but does not clear; only End_Piggyback (landing) does. The gate the
-        // Magnetron's OWN beam is checked against lives one level up, in
-        // Projectile.ts's IsLocomotor branch (`!magnetizedTrait.isActive()`),
-        // so this method never sees a call for a falling victim in production;
-        // it still refuses one directly, the way a bare-unit-test call would
-        // exercise it, rather than trusting every future caller to gate first.
-        if (this.active) {
-            return;
-        }
         this.active = true;
         this.falling = false;
         if (gameObject.moveTrait && !gameObject.moveTrait.isDisabled()) {
@@ -147,13 +154,14 @@ export class MagnetizedTrait {
      * Deviation: retail picks `candidates[frame % count]` within the first
      * successful ring; this takes the first the finder yields, which is
      * deterministic without reproducing retail frame counter.
-     * The candidate filter reads the RAW per-tile set (map.getObjectsOnTile),
-     * the same one AC-4 relies on to keep an airborne Magnetron's own cell
-     * excluded - so any OTHER airborne techno caught mid-flight over a
-     * candidate also blocks it. Unconfirmed against the decompile for an
-     * AircraftClass in flight specifically (only UnitClass::
-     * MarkAllOccupationBits was read); recorded here as the consequence of
-     * reusing AC-4's occupancy view rather than a ground-only one.
+     * ceiling: the candidate filter reads the RAW per-tile set
+     * (map.getObjectsOnTile), the same one AC-4 relies on to keep an
+     * airborne Magnetron's own cell excluded - so any OTHER airborne techno
+     * caught mid-flight over a candidate also blocks it. Unconfirmed against
+     * the decompile for an AircraftClass in flight specifically (only
+     * UnitClass::MarkAllOccupationBits was read); recorded here as the
+     * consequence of reusing AC-4's occupancy view rather than a
+     * ground-only one.
      */
     private findPullDestination(game: any, lifter: any, victim: any): Vector2 | undefined {
         const tile = lifter?.tile;

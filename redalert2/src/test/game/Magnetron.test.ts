@@ -1676,9 +1676,14 @@ describe('refresh() itself refuses a victim it already has, held or falling', ()
         const heightAtRelease = victim.position.tileElevation;
         expect(heightAtRelease).toBeGreaterThan(0);
 
+        // The link is already gone (AC-5, cleared by the Stop above); a true
+        // no-op means the repeat call below must not bring it back.
+        expect(lifter.magnetronVictim).toBeUndefined();
+
         channelAt(lifter, victim);
         trait.refresh(victim, game, lifter, lifter.weapon);
         expect(trait.getLifter()).toBeUndefined();
+        expect(lifter.magnetronVictim).toBeUndefined();
         tick(trait, victim, 1);
         expect(victim.position.tileElevation).toBeLessThan(heightAtRelease);
     });
@@ -1751,7 +1756,15 @@ describe('a re-hit mid-fall must never settle the victim on the Magnetron cell (
         // bypasses it.
         const game = fakeGame();
         const victim = fakeVictim({ rx: 0, ry: 0 });
-        const lifter = placeLifter(game, channelAt(fakeLifter(100, 0), victim));
+        // 6 tiles: the same offset "one beam hit holds the victim for the
+        // whole climb and the whole pull" (above) uses to reach a stable
+        // near-lifter gap by tick 300. A lifter 100 tiles off (the previous
+        // setup) made the final assertion below vacuous - the victim is still
+        // below the half-height drag gate at tick 40 (see below) and never
+        // gets within 100 tiles of the lifter for the rest of the test, so it
+        // could not land on the lifter's cell whatever findPullDestination
+        // answered.
+        const lifter = placeLifter(game, channelAt(fakeLifter(6, 0), victim));
         const trait = new MagnetizedTrait();
         victim.magnetizedTrait = trait;
         victim.invulnerableTrait = { isActive: () => false };
@@ -1759,7 +1772,20 @@ describe('a re-hit mid-fall must never settle the victim on the Magnetron cell (
         trait.refresh(victim, game, lifter, lifter.weapon);
         tick(trait, victim, 40);
         expect(victim.position.tileElevation).toBeGreaterThan(0);
+        // Still below the half-height drag gate (climb() reaches it at tick
+        // 50 with these rules), so no horizontal pull has started yet.
         expect(victim.tile.rx).toBe(0);
+
+        // Let the pull run most of the way in (measured: by tick 150 the
+        // victim is one diagonal step from the lifter's own tile, still
+        // short of the arrival ring - it does not naturally release before
+        // the Stop below fires). That is the closeness the Bay of Pigs
+        // replay recorded, and it is what actually exercises the ring-0
+        // exclusion this test guards: a buggy fallback to the lifter's own
+        // tile would have dragged the victim onto it well before this point.
+        tick(trait, victim, 110);
+        expect(trait.isActive()).toBe(true);
+        expect(victim.tile.rx === lifter.tile.rx && victim.tile.ry === lifter.tile.ry).toBe(false);
 
         // The Stop order: a genuine release, not the boxed-in stall AC-2's own
         // test drives (there the hold never ends without this trigger).
