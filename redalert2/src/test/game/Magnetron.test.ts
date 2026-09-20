@@ -790,6 +790,8 @@ describe('why the hold died on its own (rework round 1 root cause, revised round
         // which is the rule that makes the Magnetron + Gattling combo work at
         // all, and the rule any OTHER shooter obeys.
         victim.zone = ZoneType.Air;
+        let held = false;
+        victim.magnetizedTrait = { isHeldBy: (obj: any) => held && obj === magnetron };
         expect(targeting.canTarget(victim, context, alliances, false, false)).toBe(false);
         // Retail's one exception: the firer that is holding this very victim.
         // TechnoClass::GetFireError 0x6FC0B0 answers
@@ -799,10 +801,11 @@ describe('why the hold died on its own (rework round 1 root cause, revised round
         // Magnetron loses its own target the tick after the lift: the attack
         // ends, AttackTask.onEnd snaps the turret back to rest, and nothing is
         // left to release the hold on a Stop order.
-        magnetron.magnetronVictim = victim;
+        held = true;
         expect(targeting.canTarget(victim, context, alliances, false, false)).toBe(true);
-        // Only for ITS victim, not for any other airborne unit.
-        const otherFlyer = { ...victim, zone: ZoneType.Air };
+        // Only for ITS victim, not for any other airborne unit - a separate
+        // object gets its own (inactive) trait, the way every real victim does.
+        const otherFlyer = { ...victim, zone: ZoneType.Air, magnetizedTrait: { isHeldBy: () => false } };
         expect(targeting.canTarget(otherFlyer as any, context, alliances, false, false)).toBe(false);
     });
 
@@ -1654,6 +1657,33 @@ describe('a released harvester gathers again (AC-6)', () => {
 // Magnetron's own cell.
 // ---------------------------------------------------------------------------
 
+describe('refresh() itself refuses a victim it already has, held or falling', () => {
+    test('a direct refresh() call on an already-falling victim is a no-op', () => {
+        // Belt-and-braces coverage for MagnetizedTrait's OWN guard, separate
+        // from the production gate in Projectile.ts (AC-7/AC-8): even called
+        // directly, bypassing that gate, refresh() must not re-lift a victim
+        // it is already tracking as falling.
+        const game = fakeGame();
+        const victim = fakeVictim({ rx: 0, ry: 0 });
+        const lifter = placeLifter(game, channelAt(fakeLifter(100, 0), victim));
+        const trait = new MagnetizedTrait();
+
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        tick(trait, victim, 40);
+        lifter.attackTrait.currentTarget = undefined;
+        tick(trait, victim, 1);
+        expect(trait.getLifter()).toBeUndefined();
+        const heightAtRelease = victim.position.tileElevation;
+        expect(heightAtRelease).toBeGreaterThan(0);
+
+        channelAt(lifter, victim);
+        trait.refresh(victim, game, lifter, lifter.weapon);
+        expect(trait.getLifter()).toBeUndefined();
+        tick(trait, victim, 1);
+        expect(victim.position.tileElevation).toBeLessThan(heightAtRelease);
+    });
+});
+
 /**
  * Blocks every cell on rings 1..maxRing around the lifter's tile (ring 0 is
  * left alone - the lifter itself already occupies it in the normal case).
@@ -1669,27 +1699,62 @@ function boxInAllRings(game: any, lifter: any, maxRing: number) {
                     continue;
                 }
                 const tile = game.map.tiles.getByMapCoords(base.rx + dx, base.ry + dy);
-                game.map.put(tile, { name: 'wall', isTechno: () => true, zone: ZoneType.Ground });
+                game.map.put(tile, {
+                    name: 'wall', isTechno: () => true, zone: ZoneType.Ground,
+                    isBuilding: () => false, isVehicle: () => false,
+                });
             }
         }
     }
 }
 
+/**
+ * The IsLocomotor branch of Projectile.detonate, driven against the REAL
+ * MagnetizedTrait already on `victim` (unlike detonateBeamOn above, which
+ * stubs the trait out) - the AC-1 replay needs the actual production gate
+ * chain (Projectile.ts's `!isActive()` test, then MagnetizedTrait.refresh's
+ * own `if (this.active) return`) to run, not a direct trait.refresh() call
+ * that bypasses both.
+ */
+function detonateLocomotorBeamOn(game: any, lifter: any, victim: any) {
+    const projectile: any = Object.create(Projectile.prototype);
+    projectile.rules = { shrapnelCount: 0, shrapnelWeapon: undefined };
+    projectile.fromObject = lifter;
+    projectile.fromPlayer = lifter.owner;
+    projectile.fromWeapon = {
+        type: WeaponType.Primary,
+        rules: { rof: ROF, damage: 5000, limboLaunch: false, isMagBeam: true },
+        warhead: { rules: { isLocomotor: true }, canDamage: () => true },
+    };
+    projectile.baseDamageMultiplier = 1;
+    projectile.veteranDamageMult = 1;
+    projectile.position = fakePosition(victim.tile.rx, victim.tile.ry);
+    Object.defineProperty(projectile, 'tile', { get: () => projectile.position.tile });
+    Object.defineProperty(projectile, 'tileElevation', { get: () => 0 });
+    projectile.collisionHelper = { computeDetonationZone: () => ZoneType.Ground };
+    projectile.target = { obj: victim, tile: projectile.position.tile };
+    // isPrismSupportBeam reads this even though the weapon is Primary, not
+    // Secondary, and so never actually reaches it - same as detonateBeamOn.
+    projectile.detonate({ ...game, rules: { ...game.rules, general: { prism: { type: 'GAPRIS' } } } });
+}
+
 describe('a re-hit mid-fall must never settle the victim on the Magnetron cell (AC-1)', () => {
-    test('a genuine release followed by a re-hit while still falling re-lifts, and never ends on the Magnetron cell', () => {
+    test('a genuine release followed by a re-hit while still falling does not re-lift, and never ends on the Magnetron cell', () => {
         // Bay of Pigs 2026-09-05: vic [80,167] == lift [80,167], elevation 0,
         // alive 1800 ticks. Reproduced with a GENUINE release (the Stop order,
         // exactly as AC-3's own test and the AC-9 e2e scenario's castStop
         // drive it) so the fall AC-1's own wording presupposes ("отпускает
         // её") actually happens, then a beam re-hit once the victim is
-        // already falling - the way the recorded replay's second beam did.
-        // The Magnetron sits far enough away that boxing every cell around IT
-        // in, for the re-hit's search only, cannot also wall in the cell the
-        // victim itself is hanging over.
+        // already falling - through Projectile.detonate, the way the
+        // recorded replay's second beam actually reached MagnetizedTrait
+        // (AC-7/AC-8's own gate), not a raw trait.refresh() call that
+        // bypasses it.
         const game = fakeGame();
         const victim = fakeVictim({ rx: 0, ry: 0 });
         const lifter = placeLifter(game, channelAt(fakeLifter(100, 0), victim));
         const trait = new MagnetizedTrait();
+        victim.magnetizedTrait = trait;
+        victim.invulnerableTrait = { isActive: () => false };
 
         trait.refresh(victim, game, lifter, lifter.weapon);
         tick(trait, victim, 40);
@@ -1704,21 +1769,21 @@ describe('a re-hit mid-fall must never settle the victim on the Magnetron cell (
         const heightAtRelease = victim.position.tileElevation;
         expect(heightAtRelease).toBeGreaterThan(0);
 
-        // Every cell around the Magnetron is blocked by the time the beam
-        // catches the victim again - findPullDestination has nowhere to send
-        // it (AC-2), so the re-hit must not fall back onto the Magnetron cell.
-        boxInAllRings(game, lifter, 35);
+        // The beam catches the still-falling victim again. AC-7/AC-8's gate
+        // (Projectile.ts's `!magnetizedTrait.isActive()`) must refuse it -
+        // isActive() is still true, ReleaseLocomotor's flag survives the
+        // release - so this must NOT re-lift, whatever findPullDestination
+        // would have answered.
         channelAt(lifter, victim);
-        trait.refresh(victim, game, lifter, lifter.weapon);
-        // The re-hit must actually re-lift: a refresh() that still
-        // early-returns on `if (this.active)` without telling falling apart
-        // from held leaves the victim falling right through this call.
-        expect(trait.getLifter()).toBe(lifter);
+        detonateLocomotorBeamOn(game, lifter, victim);
+        expect(trait.getLifter()).toBeUndefined();
+        expect(trait.isActive()).toBe(true);
         tick(trait, victim, 1);
-        expect(victim.position.tileElevation).toBeGreaterThan(heightAtRelease);
+        // No renewed climb: the fall that was already under way just
+        // continues, it never jumps back up toward a fresh hold.
+        expect(victim.position.tileElevation).toBeLessThan(heightAtRelease);
 
-        // Nothing to pull toward: end the second hold the same way, and let
-        // it fall the rest of the way down.
+        // Let the one hold's fall finish out.
         lifter.attackTrait.currentTarget = undefined;
         let i = 0;
         for (; i < 900 && trait.isActive(); i++) {
@@ -1865,15 +1930,16 @@ describe('a falling victim is illegal for a non-AA weapon, even for the Magnetro
             isAircraft: () => false,
             isBuilding: () => false,
             isTechno: () => true,
-            // Falling: getLifter() answers undefined the moment the hold
-            // ends, regardless of any stale magnetronVictim link (AC-5).
-            magnetizedTrait: { getLifter: () => undefined },
+            // Falling: isHeldBy() answers false the moment the hold ends,
+            // regardless of any stale magnetronVictim link (AC-5).
+            magnetizedTrait: { isHeldBy: () => false },
         };
         const alliances: any = { areFriendly: () => false, alliances: { haveSharedIntel: () => true } };
         const context: any = { landType: LandType.Clear };
 
         // The link was supposed to be cleared at release (AC-5); this proves
-        // the targeting rule holds even where it was not.
+        // the targeting rule holds even where it was not - the stale field
+        // is no longer even read (WeaponTargeting reads the trait only).
         magnetron.magnetronVictim = victim;
         expect(targeting.canTarget(victim, context, alliances, false, false)).toBe(false);
     });

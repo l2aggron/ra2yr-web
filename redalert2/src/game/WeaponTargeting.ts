@@ -167,15 +167,13 @@ export class WeaponTargeting {
                 // turret snaps back to rest and nothing is left to release the
                 // hold. Read off the victim's own trait, not the firer's
                 // magnetronVictim field: that field is cleared at release (see
-                // MagnetizedTrait.startFalling), but a stale copy of it must
-                // never re-legalize a victim that is already falling, so
-                // getLifter() - which answers undefined for a falling victim
-                // regardless of any stale link - is the source of truth once
-                // the trait exists.
+                // MagnetizedTrait.startFalling), so a stale copy of it must
+                // never re-legalize a victim that is already falling.
+                // isHeldBy() - active, not falling, this firer - is the source
+                // of truth; only vehicles and aircraft ever get the trait
+                // (ObjectFactory), so anything else airborne here needs AA=.
                 const magnetizedTrait = (target as any).magnetizedTrait;
-                const isHeldByThis = magnetizedTrait
-                    ? magnetizedTrait.getLifter() === this.gameObject
-                    : (this.gameObject as any).magnetronVictim === target;
+                const isHeldByThis = !!magnetizedTrait?.isHeldBy(this.gameObject);
                 return isHeldByThis || this.projectileRules.isAntiAir;
             }
             if (this.weaponType === WeaponType.Secondary &&

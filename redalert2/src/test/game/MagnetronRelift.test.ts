@@ -86,6 +86,43 @@ describe('AC-7: the capture branch does not resume the hold on an already-fallin
     });
 });
 
+describe('a beam that lands on an ineligible target still frees the firer\'s own previous victim', () => {
+    test('the previous victim is released even though the new target is refused by the AC-7 gate', () => {
+        // Retail releases the firer's CURRENT victim before it even tests the
+        // new target for capture (BulletClass::Detonate 0x4690B0:227-229), so
+        // this must not wait for shouldLetGo() to catch up a tick later.
+        const previousTrait = new MagnetizedTrait();
+        const previous: any = {
+            id: 5,
+            isDestroyed: false,
+            isVehicle: () => true,
+            isAircraft: () => false,
+            magnetizedTrait: previousTrait,
+        };
+        const lifter = fakeShooter(1);
+        previousTrait.refresh(previous, {}, lifter, { rules: { isMagBeam: true } });
+        expect(previousTrait.isActive()).toBe(true);
+        expect(previousTrait.getLifter()).toBe(lifter);
+        expect((lifter as any).magnetronVictim).toBe(previous);
+
+        // The same Magnetron's beam now lands on a DIFFERENT target that the
+        // AC-7 gate refuses (already falling), so refresh() never runs for it.
+        const fallingTarget: any = {
+            id: 9,
+            isDestroyed: false,
+            isVehicle: () => true,
+            isAircraft: () => false,
+            invulnerableTrait: { isActive: () => false },
+            magnetizedTrait: { isActive: () => true, refresh: () => undefined },
+        };
+        detonateLocomotorBeamOn(fallingTarget, lifter);
+
+        // The old victim must be let go on this same hit, not left held.
+        expect(previousTrait.getLifter()).toBeUndefined();
+        expect((lifter as any).magnetronVictim).toBeUndefined();
+    });
+});
+
 describe("AC-8: a falling victim never becomes the new shooter's magnetronVictim", () => {
     test('the real MagnetizedTrait link is not re-formed on the branch that must not run', () => {
         const trait = new MagnetizedTrait();

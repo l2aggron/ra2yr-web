@@ -776,20 +776,31 @@ export class Projectile extends GameObject {
             // lifts your own tanks (and parked aircraft) too.
             shouldDetonate = false;
             const lifter = this.fromObject;
-            if (lifter &&
-                !lifter.isDestroyed &&
-                (targetObj?.isVehicle() || targetObj?.isAircraft()) &&
-                !targetObj.isDestroyed &&
-                targetObj.magnetizedTrait &&
-                // Retail's capture branch gates on IsAttackedByLocomotor (target
-                // +0x6AD) being clear. ReleaseLocomotor starts the fall but does
-                // not clear that flag - only landing (End_Piggyback) does - so a
-                // victim already falling after release stays "attacked" and this
-                // beam must not re-imbue it, per MagnetizedTrait.isActive().
-                !targetObj.magnetizedTrait.isActive() &&
-                warhead.canDamage(targetObj, detonationTile, detonationZone) &&
-                !targetObj.invulnerableTrait.isActive()) {
-                targetObj.magnetizedTrait.refresh(targetObj, game, lifter, this.fromWeapon);
+            if (lifter && !lifter.isDestroyed) {
+                // Retail releases the firer's CURRENT victim before it even
+                // tests the new target for capture (`if (firer->LocomotorTarget)
+                // ReleaseLocomotor()` at BulletClass::Detonate 0x4690B0:227-229)
+                // - so a beam that lands on a target the capture gate below
+                // refuses (already held or falling) still frees the old victim
+                // on this same hit, not a tick late through shouldLetGo().
+                const previous = lifter.magnetronVictim;
+                if (previous && previous !== targetObj) {
+                    previous.magnetizedTrait?.letGo();
+                }
+                if ((targetObj?.isVehicle() || targetObj?.isAircraft()) &&
+                    !targetObj.isDestroyed &&
+                    targetObj.magnetizedTrait &&
+                    // Retail's capture branch gates on IsAttackedByLocomotor
+                    // (target +0x6AD) being clear. ReleaseLocomotor starts the
+                    // fall but does not clear that flag - only landing
+                    // (End_Piggyback) does - so a victim already falling after
+                    // release stays "attacked" and this beam must not re-imbue
+                    // it, per MagnetizedTrait.isActive().
+                    !targetObj.magnetizedTrait.isActive() &&
+                    warhead.canDamage(targetObj, detonationTile, detonationZone) &&
+                    !targetObj.invulnerableTrait.isActive()) {
+                    targetObj.magnetizedTrait.refresh(targetObj, game, lifter, this.fromWeapon);
+                }
             }
         }
         if (warhead.rules.airstrike) {

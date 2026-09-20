@@ -69,8 +69,9 @@ export class MagnetizedTrait {
 
     /**
      * A beam hit. The first one lifts the victim out of its cell and opens the
-     * link; a repeat hit on a victim already held is a no-op, as it is in retail
-     * (ImbueLocomotor returns early on IsAttackedByLocomotor).
+     * link; a repeat hit on a victim this trait already has - held or falling
+     * - is a no-op, as it is in retail (ImbueLocomotor returns early on
+     * IsAttackedByLocomotor, and only landing clears that flag).
      */
     refresh(gameObject: any, game: any, lifter: any, weapon?: any): void {
         // One victim per Magnetron: taking a new one lets the old one go, the
@@ -87,20 +88,20 @@ export class MagnetizedTrait {
         this.lifter = lifter;
         this.victim = gameObject;
         this.beamWeapon = weapon;
-        // A Magnetron that closed on its target fires the moment the target is
-        // in range, so it is usually still rolling when the beam lands. That
-        // motion predates the capture and is not the order retail releases on.
-        // A held (active, not yet falling) victim is a genuine no-op, matching
-        // retail's ImbueLocomotor early return on IsAttackedByLocomotor. But a
-        // victim already RELEASED and falling (active, falling) is fair game
-        // for a fresh capture - the Bay of Pigs replay's second beam hit it
-        // exactly there - so that case falls through and re-lifts.
-        if (this.active && !this.falling) {
+        // A repeat hit on a victim this trait already has - held OR falling -
+        // is a no-op, matching retail's ImbueLocomotor early return on
+        // IsAttackedByLocomotor (target +0x6AD), which ReleaseLocomotor sets
+        // but does not clear; only End_Piggyback (landing) does. The gate the
+        // Magnetron's OWN beam is checked against lives one level up, in
+        // Projectile.ts's IsLocomotor branch (`!magnetizedTrait.isActive()`),
+        // so this method never sees a call for a falling victim in production;
+        // it still refuses one directly, the way a bare-unit-test call would
+        // exercise it, rather than trusting every future caller to gate first.
+        if (this.active) {
             return;
         }
         this.active = true;
         this.falling = false;
-        this.crashRate = 0;
         if (gameObject.moveTrait && !gameObject.moveTrait.isDisabled()) {
             gameObject.moveTrait.setDisabled(true);
             this.disabledMove = true;
@@ -146,6 +147,13 @@ export class MagnetizedTrait {
      * Deviation: retail picks `candidates[frame % count]` within the first
      * successful ring; this takes the first the finder yields, which is
      * deterministic without reproducing retail frame counter.
+     * The candidate filter reads the RAW per-tile set (map.getObjectsOnTile),
+     * the same one AC-4 relies on to keep an airborne Magnetron's own cell
+     * excluded - so any OTHER airborne techno caught mid-flight over a
+     * candidate also blocks it. Unconfirmed against the decompile for an
+     * AircraftClass in flight specifically (only UnitClass::
+     * MarkAllOccupationBits was read); recorded here as the consequence of
+     * reusing AC-4's occupancy view rather than a ground-only one.
      */
     private findPullDestination(game: any, lifter: any, victim: any): Vector2 | undefined {
         const tile = lifter?.tile;
@@ -178,6 +186,17 @@ export class MagnetizedTrait {
      */
     getLifter(): any {
         return this.falling || !this.beamWeapon?.rules.isMagBeam ? undefined : this.lifter;
+    }
+
+    /**
+     * Is `obj` the Magnetron currently holding this victim - still airborne
+     * and not yet falling? Unlike getLifter(), this does not depend on the
+     * weapon having drawn a beam (IsMagBeam): it is "am I still this firer's
+     * legal target", the question WeaponTargeting asks, not "should a beam be
+     * rendered".
+     */
+    isHeldBy(obj: any): boolean {
+        return this.active && !this.falling && this.lifter === obj;
     }
 
     /** Break the link and start the fall. */
@@ -424,7 +443,7 @@ export class MagnetizedTrait {
         const tile = gameObject.tile;
         const passable = game.map.terrain.getPassableSpeed(tile, speedType, gameObject.isInfantry(), false) > 0;
         const occupied = game.map.getGroundObjectsOnTile(tile).some((obj: any) => obj !== gameObject &&
-            !obj.isDestroyed && obj.isTechno() && (obj.isBuilding?.() || obj.isVehicle?.()));
+            !obj.isDestroyed && obj.isTechno() && (obj.isBuilding() || obj.isVehicle()));
         return passable && !occupied;
     }
 
