@@ -15,6 +15,12 @@ export class AudioVisualRules {
     // (@0x41D860) and when the strike's target vanishes (@0x41D540).
     public airstrikeAttackVoice: string = '';
     public airstrikeAbortSound: string = '';
+    // [AudioVisual] SpyPlaneCameraFrames / SpyPlaneCamera - the ticks between
+    // the Spy Plane's approach camera flashes, and the sound each one plays
+    // (AircraftClass_Mission_SpyPlaneApproach_0x4155F0). Retail rules.ini
+    // omits SpyPlaneCameraFrames; the exe hardcodes 16 when the key is absent.
+    public spyPlaneCameraFrames: number = 16;
+    public spyPlaneCamera: string = '';
     private chronoBlast: string = '';
     private chronoBlastDest: string = '';
     private chronoPlacement: string = '';
@@ -66,6 +72,8 @@ export class AudioVisualRules {
         this.laserTargetColor = ini.getNumber("LaserTargetColor");
         this.airstrikeAttackVoice = str("AirstrikeAttackVoice");
         this.airstrikeAbortSound = str("AirstrikeAbortSound");
+        this.spyPlaneCameraFrames = ini.getNumber("SpyPlaneCameraFrames", 16);
+        this.spyPlaneCamera = str("SpyPlaneCamera");
         this.chronoBlast = str("ChronoBlast", "CHRONOFD");
         this.chronoBlastDest = str("ChronoBlastDest", "CHRONOTG");
         this.chronoPlacement = str("ChronoPlacement", "CHRONOAR");
