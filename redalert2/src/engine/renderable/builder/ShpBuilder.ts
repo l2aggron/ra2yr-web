@@ -142,6 +142,9 @@ export class ShpBuilder {
         ShpBuilder.prepareTexture(this.shpFile);
         this.atlas = ShpBuilder.textureCache.get(this.shpFile);
     }
+    getEffectiveAlign() {
+        return this.align ? this.align : (this.uiAnchorCompensation ? { x: 0, y: -1 } : { x: 1, y: -1 });
+    }
     getSpriteGeometryOptions(frameNo) {
         frameNo += this.frameOffset;
         const image = this.shpFile.getImage(frameNo);
@@ -149,12 +152,11 @@ export class ShpBuilder {
             x: image.x - Math.floor(this.shpSize.width / 2) + Math.floor(this.offset.x),
             y: image.y - Math.floor(this.shpSize.height / 2) + Math.floor(this.offset.y),
         };
-        const align = this.align ? this.align : (this.uiAnchorCompensation ? { x: 0, y: -1 } : { x: 1, y: -1 });
         return {
             texture: this.atlas.getTexture(),
             textureArea: this.atlas.getTextureArea(frameNo),
             flat: this.flat,
-            align: align,
+            align: this.getEffectiveAlign(),
             offset: offset,
             camera: this.camera,
             depth: this.depth,
@@ -163,7 +165,7 @@ export class ShpBuilder {
         };
     }
     getGeometryCacheKey(frameNo) {
-        const align = this.align ? this.align : (this.uiAnchorCompensation ? { x: 0, y: -1 } : { x: 1, y: -1 });
+        const align = this.getEffectiveAlign();
         return (frameNo +
             this.frameOffset +
             "_" +
