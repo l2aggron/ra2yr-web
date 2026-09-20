@@ -1,13 +1,24 @@
 // The Magnetron's beam is a CHANNELLED attack, and the drop point is a cell
 // beside the Magnetron -- never the Magnetron itself (SPEC-MAG-4/9/13/26).
 //
-// Discharges yr-magnetron-lift AC-1 (the lift), AC-2 in its observable half
-// (the victim closes on the lifter while it hangs), AC-3 (the beam stops, the
-// victim falls) and AC-5 (the beam is drawn in [AudioVisual] MagnaBeamColor,
-// SPEC-MAG-16/19). The other half of AC-2 -- that the victim neither moves nor
-// fires on its own -- is not decided here: `magnetronState` reads `tasks` and
-// `target` off the LIFTER, so there is no victim-side order state to assert on
-// from a scenario; the unit tests in src/test/game/Magnetron.test.ts pin it.
+// Two id spaces meet in this file, so every assertion says which one it is in:
+//
+//   * the LIFT criteria (yr-magnetron-lift AC-1 the lift, AC-2 the pull, AC-3
+//     the release and the drop cell) -- unchanged, labelled `AC-n`;
+//   * the BEAM criteria (yr-magnetron-beam-continuity) -- labelled `beam AC-n`.
+//     beam AC-1 one band per firer from the shot to the end of the attack,
+//     beam AC-2 the retraction happens at the end of the attack and nowhere
+//     else, beam AC-3 the band extends once over 20 frames then stands,
+//     beam AC-5 exactly one band on every tick of the first 40 of the pull,
+//     beam AC-6 the band is retail's background modulation (CustomBlending,
+//     DstColor/One) with no MagnaBeamColor tint.
+//
+// beam AC-6 REPLACES the lift's old AC-5 colour check. Retail's WaveClass never
+// reads [AudioVisual] MagnaBeamColor (its only reader is the RadBeam eruption
+// @0x6FD620): the magnetic wave brightens the BACKGROUND it covers per channel
+// and has no colour of its own (SPEC-MAG-69, superseding SPEC-MAG-19's tint).
+// The key is still parsed and still reported next to the blend factors, so a
+// regression that re-introduces a tint is visible in the same table.
 //
 // Retail: the hold is opened by TechnoClass::ImbueLocomotor 0x710000 and closed
 // only by TechnoClass::ReleaseLocomotor 0x70FEE0, whose callers are the ends of
@@ -19,27 +30,59 @@
 // SpeedType::Hover / MovementZone::Fly -- and that refuses the Magnetron's own,
 // occupied, cell (CellClass::IsClearToMove 0x4834A0, ignoreVehicles = false).
 import {
-    ObjectType, spawnCast, castAttack, castStop, castSelect, markAction,
+    ObjectType, spawnCast, castStop, castSelect, markAction,
     revealCast, frameCast, caption,
 } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
-import { magnetronState, beamState } from '../lib/magnetron.mjs';
+import { magnetronState, beamState, beamCountPerTick, attackAndSample, BLEND } from '../lib/magnetron.mjs';
 
 export const description =
-    'Magnetron hold: the beam lifts a tank, the attack task runs for the whole hold, Stop drops it '
-    + 'where it hangs, and never onto the Magnetron cell';
+    'Magnetron hold: one continuous band lifts a tank from the shot to the Stop, the attack task runs for '
+    + 'the whole hold, and Stop drops it where it hangs -- never onto the Magnetron cell';
 
-const HOLD_SAMPLES = 20;
+/**
+ * The hold loop's budget. The channel is SHORT -- the pull ends itself on
+ * arrival about 200 ticks (3.3 s) after the shot, and the release the Stop is
+ * supposed to cause has to happen inside it: a loop of 20 quarter-second polls
+ * left the Stop 800 ticks after the beam was already off, which is how the
+ * first run of this rewrite found the band gone before it ever pressed S.
+ */
+const HOLD_SAMPLES = 6;
+const HOLD_POLL_MS = 150;
+/** The polls the landing phases may take, where there is no hurry. */
 const POLL_MS = 250;
-// The tint the renderer must use is MagnaBeamColor / 255; a shader uniform is a
-// float, so the comparison needs a tolerance rather than equality.
-const COLOR_EPS = 1e-3;
+/**
+ * Ticks the per-tick sampler records once the band exists. beam AC-5 is about
+ * the first 40; the extra rows show the band standing at full length past the
+ * 20-frame extension, and every tick spent here is a tick of the channel the
+ * Stop still has to fit into.
+ */
+const OPENING_TICKS = 45;
+/** Retail extends 0.05 a frame: full length in 20 frames, plus a frame of slack. */
+const EXTEND_DEADLINE = 25;
+/** beam AC-5's window: the count must be 1 on every one of these. */
+const OPENING_WINDOW = 40;
+/**
+ * How long the sampler waits for the shot: the victim is 9 cells away and the
+ * Magnetron drives into range before it fires.
+ */
+const APPROACH_MS = 20_000;
+/** Ticks sampled after the Stop, and the deadline the band must be gone by. */
+const RETRACT_TICKS = 60;
+/**
+ * Retail retracts 0.05 a frame, so a full-length band is gone in 20 frames; the
+ * slack covers the frame the end of the attack is noticed on.
+ */
+const RETRACT_DEADLINE = 30;
 
 /** Chebyshev tile distance between the victim and the lifter in one sample. */
 const gap = (state) => Math.max(
     Math.abs(state.vic[0] - state.lift[0]),
     Math.abs(state.vic[1] - state.lift[1]),
 );
+
+/** `1111111...` -- the per-tick counts as one readable cell. */
+const countsLine = (rows) => rows.map((row) => row.count).join('');
 
 export async function run({ page, config, expect, table, section, log }) {
     // The harness set the lobby to E2E_GAME_SPEED before the game started; the
@@ -65,23 +108,80 @@ export async function run({ page, config, expect, table, section, log }) {
 
     await castSelect(page, 'victim');
     await markAction(page, {
-        caption: 'magnetron-hold-and-release\nthe beam lifts a tank, Stop drops it where it hangs (AC-1, AC-2, AC-3, AC-5)',
+        caption: 'magnetron-hold-and-release\none band from the shot to the Stop, then the tank falls'
+            + ' (AC-1, AC-2, AC-3; beam AC-1, AC-2, AC-3, AC-5, AC-6)',
     });
 
-    const weapon = await castAttack(page, 'lifter', 'victim');
-    expect(weapon === 'MagneticBeam', 'the Magnetron opens with its magnetic beam', { weapon });
+    // ------------------------------------------------- the opening 40 ticks
+    await caption(page, 'magnetron-hold-and-release\nbeam AC-5, AC-1, AC-3: the pull opens with ONE band,'
+        + ' extending once over 20 frames (SPEC-MAG-69)');
+    section('beam AC-5: one band on every tick of the first 40 of the pull');
+    // The order and the sampling share ONE evaluate: with the caption's round
+    // trip between them the first row landed 31 frames after the shot, past the
+    // whole extension, and the opening frames are the window beam AC-5 is about.
+    // The sampler starts counting on the tick the band appears, which is the
+    // shot -- not the tick the order was given, in case the firer has to close.
+    const { attack, rows: opening } = await attackAndSample(page, 'lifter', 'victim', OPENING_TICKS,
+        { waitMs: APPROACH_MS });
+    expect(attack.weapon === 'MagneticBeam', 'the Magnetron opens with its magnetic beam', attack);
+    expect(opening.length > 0,
+        `a band was drawn within ${APPROACH_MS / 1000} s of the attack order`, { rows: opening.length });
+    expect(opening.length >= OPENING_WINDOW,
+        `the sampler saw at least ${OPENING_WINDOW} ticks of it`,
+        { rows: opening.length, span: opening.at(-1).tick - opening[0].tick });
+    table('  the first ticks of the band, every 4th row', opening.filter((_, i) => i % 4 === 0),
+        ['tick', 'count', 'groups', 'head', 'tail', 'ending', 'phase']);
+    log(`  per-tick band count from tick ${opening[0].tick}: ${countsLine(opening)}`);
+    const opened = opening.slice(0, OPENING_WINDOW);
+    expect(opened.every((row) => row.count === 1),
+        `beam AC-5: exactly one band on every one of the first ${OPENING_WINDOW} ticks -- never two`,
+        { bad: opened.filter((row) => row.count !== 1).slice(0, 5), counts: countsLine(opened) });
+    expect(opening.every((row) => row.count === 1),
+        'beam AC-1: and it stays exactly one for every tick sampled',
+        { bad: opening.filter((row) => row.count !== 1).slice(0, 5), counts: countsLine(opening) });
+    expect(opening.every((row) => row.groups === row.count),
+        'the scene graph holds one fx_magwave group per band (the two meshes are one band)',
+        opening.find((row) => row.groups !== row.count) ?? { rows: opening.length });
 
-    await caption(page, 'magnetron-hold-and-release\nAC-1 lift, AC-2 pull: the tank leaves the ground and closes on the lifter (SPEC-MAG-4)');
+    section('beam AC-3: the band extends once over 20 frames, then stands');
+    const heads = opening.map((row) => row.head);
+    const fullAt = opening.find((row) => row.head === 1);
+    expect(heads[0] < 1,
+        'beam AC-3: the band is caught extending -- the first tick of it is not already full length',
+        { firstHead: heads[0], heads: heads.slice(0, 25).join(' ') });
+    expect(fullAt && fullAt.tick - opening[0].tick <= EXTEND_DEADLINE,
+        `beam AC-3: it reaches full length within ${EXTEND_DEADLINE} ticks (retail: 0.05 a frame, 20 frames)`,
+        { ticks: fullAt ? fullAt.tick - opening[0].tick : null, heads: heads.slice(0, 30).join(' ') });
+    expect(heads.every((head, i) => i === 0 || head >= heads[i - 1]),
+        'beam AC-3: head only ever grows -- the band extends once, it does not restart',
+        { heads: heads.join(' '), fellBack: opening.filter((row, i) => i > 0 && row.head < heads[i - 1]).slice(0, 5) });
+    expect(heads.at(-1) === 1,
+        `beam AC-3: it stands at full length by tick ${opening.at(-1).tick}`
+        + ` (${opening.at(-1).tick - opening[0].tick} ticks after the shot)`,
+        { head: heads.at(-1), heads: heads.join(' ') });
+    expect(opening.every((row) => row.tail === 0 && row.ending === false),
+        'beam AC-2: nothing retracts while the attack is alive',
+        opening.find((row) => row.tail !== 0 || row.ending !== false) ?? { rows: opening.length });
+
+    // ------------------------------------------------------------- the hold
+    // One caption for the whole hold window: the channel is ~200 ticks end to
+    // end and every caption costs a round trip out of it, so the lift half and
+    // the band half of this phase are read off the same frames.
+    await caption(page, 'magnetron-hold-and-release\nAC-1 lift, AC-2 pull, beam AC-1, beam AC-6:'
+        + ' the tank hangs and closes on the lifter under ONE band,\nblend DstColor/One, no MagnaBeamColor tint (SPEC-MAG-4, SPEC-MAG-69)');
     const held = [];
     const beams = [];
-    for (let i = 0; i < 60 && held.length < HOLD_SAMPLES; i++) {
-        await page.waitForTimeout(POLL_MS);
+    // The loop ends as soon as it has its samples OR the channel does -- the
+    // Stop below must land while the beam is still on, and the pull ends itself
+    // on arrival.
+    for (let i = 0; i < 12 && held.length < HOLD_SAMPLES; i++) {
+        await page.waitForTimeout(HOLD_POLL_MS);
         const state = await magnetronState(page);
         if (state.held) held.push(state);
-        // Sampled from inside the hold loop, because by the time the loop has
-        // its 20 samples the beam may already be off: the wave has to be read
+        // Sampled from inside the hold loop, because the wave has to be read
         // while `beam !== null`, not after.
         if (state.held && state.beam !== null && beams.length < 6) beams.push(await beamState(page));
+        if (held.length && state.beam === null) break;
     }
     table('  while held', held,
         ['t', 'hp', 'elev', 'held', 'vic', 'lift', 'tasks', 'target', 'magnetronVictim']);
@@ -120,42 +220,76 @@ export async function run({ page, config, expect, table, section, log }) {
         log(`  the channel spans ${span} ticks (~${(span / 60).toFixed(1)} s at 60 ticks/s, speed 6)`);
     }
 
-    section('AC-5: the beam is drawn in MagnaBeamColor');
-    await caption(page, 'magnetron-hold-and-release\nAC-5: beam drawn in MagnaBeamColor (SPEC-MAG-16/19)');
-    // One more live read under the AC-5 caption, so the recording shows the wave
-    // while the assertion is being made; it only counts while the beam is on.
-    for (let i = 0; i < 6 && beams.length < 10; i++) {
-        const state = await magnetronState(page);
-        if (state.beam === null) break;
-        beams.push(await beamState(page));
-        await page.waitForTimeout(POLL_MS);
-    }
-    const wanted = beams[0] ? beams[0].magnaBeamColor.map((component) => component / 255) : null;
-    table('  the wave meshes while the beam is on', beams.map((sample) => ({
-        t: sample.t, waves: sample.waves.length,
-        color: sample.waves.map((wave) => wave.color
-            ? [wave.color.r, wave.color.g, wave.color.b].map((c) => +c.toFixed(3)).join(',')
-            : 'none').join(' | ') || '-',
-    })), ['t', 'waves', 'color']);
+    // ------------------------------- the band through the hold, and its blend
+    // The reads themselves happened inside the hold loop above, under the
+    // caption that names these two: the assertions are made here, but nothing
+    // is polled, because the Stop below still has to land inside the channel.
+    section('beam AC-1 and AC-6: one band, drawn as retail background modulation');
+    table('  the band while the beam is on', beams.map((sample) => ({
+        t: sample.t, bands: sample.waves.length, groups: sample.groups,
+        meshes: sample.waves.map((wave) => wave.meshes).join('|') || '-',
+        head: sample.waves.map((wave) => wave.head).join('|') || '-',
+        tail: sample.waves.map((wave) => wave.tail).join('|') || '-',
+        blend: sample.waves.map((wave) => `${wave.blending}:${wave.blendSrc}/${wave.blendDst}`).join('|') || '-',
+        tint: sample.waves.map((wave) => (wave.color ? 'TINTED' : 'none')).join('|') || '-',
+    })), ['t', 'bands', 'groups', 'meshes', 'head', 'tail', 'blend', 'tint']);
+    log(`  wanted blend: blending=${BLEND.custom} (CustomBlending), src=${BLEND.dstColor} (DstColor),`
+        + ` dst=${BLEND.one} (One), equation=${BLEND.add} (AddEquation)`);
     log(`  [AudioVisual] MagnaBeamColor=${beams[0]?.magnaBeamColor.join(',') ?? 'unread'}`
-        + ` -> shader ${wanted ? wanted.map((c) => c.toFixed(3)).join(',') : 'unread'}`);
+        + ' -- parsed, and NOT read by the wave (SPEC-MAG-69)');
     expect(beams.length > 0, 'the beam was sampled while it was on', { samples: beams.length });
-    // >= 1, never === 1: Projectile.ts draws a second per-shot wave for 40
-    // frames off the IsMagBeam weapon flag (a known divergence, SPEC-MAG-60).
-    expect(beams.every((sample) => sample.waves.length >= 1),
-        'AC-5: a magnetic wave is drawn for the whole hold',
-        beams.find((sample) => sample.waves.length < 1) ?? { samples: beams.length });
-    expect(beams.every((sample) => sample.waves.every((wave) => wave.color
-        && Math.abs(wave.color.r - wanted[0]) < COLOR_EPS
-        && Math.abs(wave.color.g - wanted[1]) < COLOR_EPS
-        && Math.abs(wave.color.b - wanted[2]) < COLOR_EPS)),
-        'AC-5: every wave is tinted with [AudioVisual] MagnaBeamColor / 255',
-        { wanted, seen: beams.flatMap((sample) => sample.waves.map((wave) => wave.color)) });
+    expect(beams.every((sample) => sample.waves.length === 1),
+        'beam AC-1: exactly one band is drawn for the whole hold',
+        beams.find((sample) => sample.waves.length !== 1) ?? { samples: beams.length });
+    expect(beams.every((sample) => sample.waves.every((wave) => wave.meshes === 2)),
+        'the one band is two draws of one quad (retail gain needs the pair)',
+        beams.find((sample) => sample.waves.some((wave) => wave.meshes !== 2)) ?? { samples: beams.length });
+    expect(beams.every((sample) => sample.waves.every((wave) => wave.tail === 0 && wave.ending === false)),
+        'beam AC-2: no retraction anywhere in the hold',
+        beams.find((sample) => sample.waves.some((wave) => wave.tail !== 0)) ?? { samples: beams.length });
+    expect(beams.every((sample) => sample.waves.every((wave) =>
+        wave.blending === BLEND.custom
+        && wave.blendSrc === BLEND.dstColor
+        && wave.blendDst === BLEND.one
+        && wave.blendEquation === BLEND.add)),
+        'beam AC-6: the band multiplies the background -- CustomBlending, DstColor x One',
+        { wanted: { blending: BLEND.custom, blendSrc: BLEND.dstColor, blendDst: BLEND.one, blendEquation: BLEND.add },
+            seen: beams.flatMap((sample) => sample.waves.map((wave) => ({
+                blending: wave.blending, blendSrc: wave.blendSrc, blendDst: wave.blendDst, blendEquation: wave.blendEquation }))) });
+    expect(beams.every((sample) => sample.waves.every((wave) => wave.color === null)),
+        'beam AC-6: the shader carries no colour uniform -- MagnaBeamColor tints nothing',
+        { magnaBeamColor: beams[0]?.magnaBeamColor,
+            seen: beams.flatMap((sample) => sample.waves.map((wave) => wave.color)) });
 
-    section('Stop (the S key) releases it on the spot');
-    await caption(page, 'magnetron-hold-and-release\nAC-3 release: Stop ends the beam and the tank falls from where it hangs (SPEC-MAG-9/13)');
-    const beforeStop = held.at(-1);
+    // ---------------------------------------------------------- the release
+    section('Stop (the S key) releases it on the spot, and the band retracts');
+    await caption(page, 'magnetron-hold-and-release\nAC-3 release, beam AC-2: Stop ends the attack --'
+        + ' the band freezes and retracts 0.05/frame, the tank falls (SPEC-MAG-9/13)');
+    const beforeStop = await magnetronState(page);
+    // The Stop only decides anything while the attack is still on: retail ends
+    // the wave on arrival too, and a Stop pressed after that would be watching
+    // an end it did not cause.
+    expect(beforeStop.held && beforeStop.beam !== null,
+        'the Stop lands inside the channel -- the beam is still on when S is pressed',
+        beforeStop);
     await castStop(page, 'lifter');
+    const retract = await beamCountPerTick(page, RETRACT_TICKS);
+    table('  after the Stop, every 2nd row', retract.filter((_, i) => i % 2 === 0),
+        ['tick', 'count', 'groups', 'head', 'tail', 'ending', 'phase']);
+    log(`  per-tick band count from the Stop at tick ${retract[0]?.tick}: ${countsLine(retract)}`);
+    const retracting = retract.filter((row) => row.count === 1 && row.tail > 0);
+    const gone = retract.find((row) => row.count === 0);
+    expect(retract.every((row) => row.count <= 1),
+        'beam AC-2: the ending band is still the one band -- the Stop draws nothing new',
+        retract.find((row) => row.count > 1) ?? { rows: retract.length });
+    expect(retracting.length > 0,
+        'beam AC-2: the band retracts on the Stop (tail rises from the muzzle)',
+        { tails: retract.map((row) => row.tail).join(' ') });
+    expect(!!gone && gone.tick - retract[0].tick <= RETRACT_DEADLINE,
+        `beam AC-2: and it is gone within ${RETRACT_DEADLINE} ticks of the Stop (retail: 20 frames at 0.05 a frame)`,
+        { stopTick: retract[0]?.tick, goneTick: gone?.tick,
+            ticks: gone ? gone.tick - retract[0].tick : null, counts: countsLine(retract) });
+
     let released = null;
     for (let i = 0; i < 12 && !released; i++) {
         await page.waitForTimeout(POLL_MS);
@@ -170,14 +304,10 @@ export async function run({ page, config, expect, table, section, log }) {
         'it falls from where it was, not from over the Magnetron',
         { stoppedOver: beforeStop.vic, fellAt: released.vic });
 
-    await caption(page, 'magnetron-hold-and-release\nAC-5: the wave ends with the hold -- nothing drawn after the release (SPEC-MAG-16/19)');
-    // A second of grace: the persistent band goes with MagnetizedTrait.getLifter(),
-    // the per-shot wave of the last beam shot retracts over 40 frames (~0.7 s at
-    // speed 6), and both have to be gone.
-    await page.waitForTimeout(1200);
     const quiet = await beamState(page);
-    log(`  after the release: ${quiet.waves.length} wave meshes at tick ${quiet.t}`);
-    expect(quiet.waves.length === 0, 'AC-5: no magnetic wave is drawn once the beam is off', quiet);
+    log(`  after the release: ${quiet.waves.length} bands, ${quiet.groups} fx_magwave groups at tick ${quiet.t}`);
+    expect(quiet.waves.length === 0 && quiet.groups === 0,
+        'beam AC-2: nothing is drawn once the attack is over', quiet);
 
     section('the landing');
     await caption(page, 'magnetron-hold-and-release\nAC-3: it comes down beside the Magnetron, never onto its own cell (SPEC-MAG-26)');
@@ -194,5 +324,6 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(landed.inGroundLayer === true, 'it is back in the ground layer', landed);
     log(`  lift to landing: ${landed.t - held[0].t} ticks (~${((landed.t - held[0].t) / 60).toFixed(1)} s at 60 ticks/s, speed 6)`);
 
-    await caption(page, 'Done: lifted, held in a MagnaBeamColor beam, dropped on Stop\nand landed intact beside the Magnetron (AC-1, AC-2, AC-3, AC-5)');
+    await caption(page, 'Done: one band from the shot to the Stop, retracted once on the Stop,'
+        + '\nand the tank landed intact beside the Magnetron (AC-1, AC-2, AC-3; beam AC-1, AC-2, AC-3, AC-5, AC-6)');
 }
