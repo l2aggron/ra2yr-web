@@ -45,8 +45,9 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
         }
         const planeRules = gameAny.rules.getObject(SPYP_TYPE, ObjectType.Aircraft);
         const squads = gameAny.rules.general.paradrop.getParadropSquads(SideType.GDI);
-        const entryTile = this.chooseEntryTile(gameAny);
+        const edge = this.chooseEntryEdge(gameAny);
         for (let i = 0; i < squads.length; i++) {
+            const entryTile = this.pickEntryTileOnEdge(edge, gameAny);
             const plane = gameAny.createUnitForPlayer(planeRules, this.owner);
             gameAny.spawnObject(plane, entryTile);
             plane.direction = FacingUtil.fromMapCoords(new Vector2(this.tile.rx, this.tile.ry).sub(new Vector2(entryTile.rx, entryTile.ry)));
@@ -86,7 +87,11 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
                         new CallbackTask((obj: any) => gameAny.unspawnObject(obj)),
                     ).setCancellable(false));
                 }
-            } else {
+            } else if (distanceTiles <= (plane.primaryWeapon?.range ?? Number.POSITIVE_INFINITY)) {
+                // AircraftClass_Mission_SpyPlaneOverfly_0x4157C0: the same weapon-Range
+                // test as the approach leg (line 77) gates the overfly reveal too, so
+                // only the stretch of the flight path inside that radius around the
+                // target is uncovered, not the whole path out to the exit edge.
                 this.tickReveal(state, plane, shroud, gameAny, OVERFLY_REVEAL_TICKS, false);
             }
         }
@@ -115,18 +120,31 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
      * the edge is the one nearest the owner's starting location - the same
      * approximation AirstrikeTrait uses for the laser-designated airstrike.
      */
-    private chooseEntryTile(game: any): any {
+    private chooseEntryEdge(game: any): { fixedAxis: "x" | "y"; fixedValue: number; freeMax: number } {
         const mapSize = game.map.tiles.getMapSize();
         const targetTile = this.tile;
         const anchor = this.resolveStartLocation(game) ?? { x: targetTile.rx, y: targetTile.ry };
         const candidates = [
-            { x: targetTile.rx, y: 0, distanceToOwner: anchor.y },
-            { x: targetTile.rx, y: mapSize.height - 1, distanceToOwner: mapSize.height - 1 - anchor.y },
-            { x: 0, y: targetTile.ry, distanceToOwner: anchor.x },
-            { x: mapSize.width - 1, y: targetTile.ry, distanceToOwner: mapSize.width - 1 - anchor.x },
+            { fixedAxis: "y" as const, fixedValue: 0, freeMax: mapSize.width - 1, distanceToOwner: anchor.y },
+            { fixedAxis: "y" as const, fixedValue: mapSize.height - 1, freeMax: mapSize.width - 1, distanceToOwner: mapSize.height - 1 - anchor.y },
+            { fixedAxis: "x" as const, fixedValue: 0, freeMax: mapSize.height - 1, distanceToOwner: anchor.x },
+            { fixedAxis: "x" as const, fixedValue: mapSize.width - 1, freeMax: mapSize.height - 1, distanceToOwner: mapSize.width - 1 - anchor.x },
         ];
-        const closest = candidates.reduce((a, b) => (b.distanceToOwner < a.distanceToOwner ? b : a));
-        return game.map.tiles.getByMapCoords(closest.x, closest.y) ?? game.map.tiles.getPlaceholderTile(closest.x, closest.y);
+        return candidates.reduce((a, b) => (b.distanceToOwner < a.distanceToOwner ? b : a));
+    }
+
+    /**
+     * `PickCellOnEdge` is called once per plane inside retail's spawn loop
+     * (`HouseClass_SendSpyPlanes_0x65EAB0.c:28-32`): the edge itself is fixed
+     * by `StartingEdge`, but the cell along it is drawn fresh for every plane,
+     * so a multi-plane launch spreads across the edge instead of stacking on
+     * one cell.
+     */
+    private pickEntryTileOnEdge(edge: { fixedAxis: "x" | "y"; fixedValue: number; freeMax: number }, game: any): any {
+        const free = game.generateRandomInt(0, edge.freeMax);
+        const x = edge.fixedAxis === "x" ? edge.fixedValue : free;
+        const y = edge.fixedAxis === "y" ? edge.fixedValue : free;
+        return game.map.tiles.getByMapCoords(x, y) ?? game.map.tiles.getPlaceholderTile(x, y);
     }
 
     /** `Player.startLocation` is an index into `map.startingLocations`, not a coordinate pair. */

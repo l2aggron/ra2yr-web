@@ -292,6 +292,27 @@ describe('Spy Plane launch - spawn edge and flight order (AC-4, AC-5, AC-6)', ()
         expect(tile.rx === MAP_SIZE - 1 || tile.ry === MAP_SIZE - 1).toBe(true);
     });
 
+    test('AC-4 two planes of one launch draw their own cell along the edge (PickCellOnEdge per plane)', () => {
+        // HouseClass_SendSpyPlanes_0x65EAB0.c:28-32 calls PickCellOnEdge once per
+        // plane inside the spawn loop: the edge is fixed by StartingEdge, but the
+        // cell along it is drawn fresh every time, so a two-plane launch does not
+        // stack both planes on one cell.
+        const owner = makeOwner(START_NW);
+        const { spypRules, weaponRules } = buildAircraft();
+        const paradrop = buildParadrop(['GIParadrop', 'Engineer'], [5, 3]);
+        const audioVisual = buildAudioVisual();
+        const game = makeFakeGame(owner, { spypRules, weaponRules, paradrop, audioVisual });
+        const targetTile = game.tileAt(TARGET_TILE.x, TARGET_TILE.y);
+        let calls = 0;
+        game.generateRandomInt = () => (calls++ === 0 ? 5 : 40);
+        const effect = new SpyPlaneEffect(SuperWeaponType.SpyPlane, owner, targetTile);
+        effect.onStart(game);
+        expect(game.spawned.length).toBe(2);
+        const [first, second] = game.spawned;
+        expect(first.tile.ry).toBe(second.tile.ry);
+        expect(first.tile.rx).not.toBe(second.tile.rx);
+    });
+
     test('AC-5 every plane is ordered to fly to the target tile', () => {
         const { game, targetTile } = launch(['GIParadrop', 'Engineer'], [5, 3]);
         expect(game.spawned.length).toBe(2);
@@ -450,9 +471,14 @@ describe('Spy Plane overfly - the 3-cell hand-off and its own reveal cadence (AC
         plane.position.tile = near;
         tick(effect, game, 16);
 
-        const q1 = game.tileAt(10, 10);
-        const q2 = game.tileAt(10, 20);
-        const q3 = game.tileAt(10, 30);
+        // AircraftClass_Mission_SpyPlaneOverfly_0x4157C0.c:16-18 gates the
+        // overfly reveal by the same weapon Range test as the approach, so
+        // these checkpoints stay inside Range=10 (but still more than 3 tiles
+        // out, past the hand-off) - unlike the far corridor a wider draw would
+        // leave dark under the fix for the missing-gate finding.
+        const q1 = game.tileAt(targetTile.rx - 9, targetTile.ry);
+        const q2 = game.tileAt(targetTile.rx, targetTile.ry - 9);
+        const q3 = game.tileAt(targetTile.rx + 9, targetTile.ry);
 
         plane.position.tile = q1;
         tick(effect, game, 2);
@@ -471,6 +497,22 @@ describe('Spy Plane overfly - the 3-cell hand-off and its own reveal cadence (AC
         expect(isRevealed(game.shroud, q3.rx, q3.ry)).toBe(false);
         tick(effect, game, 1);
         expect(isRevealed(game.shroud, q3.rx, q3.ry)).toBe(true);
+    });
+
+    test('AC-11 once overflying, a plane farther than the weapon Range reveals nothing', () => {
+        // Same weapon-Range gate as the approach (AC-8): without it, the plane
+        // would uncover the whole corridor out to the exit edge instead of just
+        // the stretch within Range of the target.
+        const { game, effect, targetTile } = launch(['GIParadrop'], [5]);
+        const plane = game.spawned[0];
+        const near = game.tileAt(targetTile.rx - 2, targetTile.ry);
+        plane.position.tile = near;
+        tick(effect, game, 1); // crosses the 3-tile hand-off, retasked to overfly
+
+        const far = game.tileAt(targetTile.rx - 40, targetTile.ry);
+        plane.position.tile = far;
+        tick(effect, game, 9);
+        expect(isRevealed(game.shroud, far.rx, far.ry)).toBe(false);
     });
 });
 
