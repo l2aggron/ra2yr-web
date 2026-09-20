@@ -199,7 +199,6 @@ export async function run({ page, config, expect, table, section, log }) {
 
     // ----------------------------------------- the relocation, then the cancel
     await caption(page, 'SPEC-SLAV-32: harvest order on the FAR patch\nit queues MoveTask + DeployIntoTask and drives');
-    const minerId = staged.report.miner[0];
     await selectUnits(page, [minerId]);
     const before = await readMiner(page);
     const startCell = { rx: before.rx, ry: before.ry };

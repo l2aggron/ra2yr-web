@@ -185,7 +185,21 @@ if (!(await serverIsUp())) {
 
 const failed = [];
 for (const entry of selected) {
-    const ok = await runScenario(await load(entry));
+    // A scenario that does not even import used to throw straight out of this loop,
+    // so one unparseable file killed the whole sweep: every scenario after it was
+    // skipped and the summary never printed. Measured 2026-09-20 - a duplicate
+    // `const` in slave-miner-relocation-cancel took superweapon-cursors down with
+    // it, and the run read as a crash rather than as one red scenario.
+    let loaded;
+    try {
+        loaded = await load(entry);
+    } catch (error) {
+        log(`\n=== ${entry.name}: FAILED TO LOAD`);
+        log(`  ${error?.stack ?? error}`);
+        failed.push(entry.name);
+        continue;
+    }
+    const ok = await runScenario(loaded);
     if (!ok) failed.push(entry.name);
 }
 
