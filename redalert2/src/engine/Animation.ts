@@ -46,10 +46,16 @@ export class Animation {
     update(time: number): void {
         const deltaTime = (time - this.time) / 1000;
         const rate = this.props.rate * this.speed.value;
-        const framesToAdvance = Math.floor(deltaTime * rate);
+        // A tiny epsilon guards against fp rounding pushing a genuine integer
+        // number of frames (e.g. tick 12 at Rate=200) just under that integer,
+        // which would silently delay a frame step by one tick.
+        const framesToAdvance = Math.floor(deltaTime * rate + 1e-9);
         if (framesToAdvance < 1)
             return;
-        this.time = time;
+        // Advance this.time by exactly the time the advanced frames consumed,
+        // not to `time` itself, so the leftover fraction of a tick isn't
+        // dropped and doesn't accumulate into a permanent phase drift.
+        this.time += (framesToAdvance / rate) * 1000;
         if (this.state === AnimationState.PAUSED)
             return;
         if (this.delayFrames > 0) {

@@ -50,41 +50,34 @@ describe('AC-2 Animation advances exactly one frame per floor(900/Rate) ticks at
     // 60 ticks/second at speed 6.
     const tickMs = 1000 / 60;
 
-    test('Rate=350 (2 ticks/frame): the first new frame lands on the 2nd tick, the second on the 4th', () => {
+    test('Rate=350 (2 ticks/frame): frame start+N lands on tick 2N, for 60 ticks straight', () => {
         const props = propsFor('[TEST]\nRate=350\n', 'TEST');
         const animation = new Animation(props, speed);
         animation.start(0);
         const start = animation.getCurrentFrame();
 
-        animation.update(1 * tickMs);
-        expect(animation.getCurrentFrame()).toBe(start);
-
-        animation.update(2 * tickMs);
-        expect(animation.getCurrentFrame()).toBe(start + 1);
-
-        animation.update(3 * tickMs);
-        expect(animation.getCurrentFrame()).toBe(start + 1);
-
-        animation.update(4 * tickMs);
-        expect(animation.getCurrentFrame()).toBe(start + 2);
+        for (let tick = 1; tick <= 60; tick++) {
+            animation.update(tick * tickMs);
+            const expectedFrame = start + Math.floor(tick / 2);
+            expect(animation.getCurrentFrame()).toBe(expectedFrame);
+        }
     });
 
-    test('Rate=200 (the most common stock value, 4 ticks/frame): steps every 4 ticks, not 4.5', () => {
+    test('Rate=200 (the most common stock value, 4 ticks/frame): steps every 4 ticks, not 4.5, for 400 ticks straight', () => {
         const props = propsFor('[TEST]\nRate=200\n', 'TEST');
         const animation = new Animation(props, speed);
         animation.start(0);
         const start = animation.getCurrentFrame();
 
-        animation.update(3 * tickMs);
-        expect(animation.getCurrentFrame()).toBe(start);
-
-        // If the conversion still divided by 60 (the old, wrong formula), this
-        // would need tick 5 (900/200/60*... ~= 4.5 ticks), not tick 4.
-        animation.update(4 * tickMs);
-        expect(animation.getCurrentFrame()).toBe(start + 1);
-
-        animation.update(8 * tickMs);
-        expect(animation.getCurrentFrame()).toBe(start + 2);
+        // If the conversion still divided by 60 (the old, wrong formula), or
+        // the animation lost the fractional tick between updates, 400 ticks
+        // would yield fewer than 100 frames (89, with the pre-fix drift).
+        for (let tick = 1; tick <= 400; tick++) {
+            animation.update(tick * tickMs);
+            const expectedFrame = start + Math.floor(tick / 4);
+            expect(animation.getCurrentFrame()).toBe(expectedFrame);
+        }
+        expect(animation.getCurrentFrame()).toBe(start + 100);
     });
 });
 

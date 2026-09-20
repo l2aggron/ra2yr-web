@@ -663,9 +663,10 @@ describe('the weaponless dish under the real transition table (D2)', () => {
             building.updateSuperWeaponChargeAnim(0);
             expect(building.currentAnimType).toBe(AnimationType.SUPER_CHARGE_LOOP);
             expect(dishVisible(2)).toBe(true);
-            // 30 s at speed 6 -- the slowest of the six ([NAMISL_G], 200/60 * 4
-            // = 13.3 fps over 2 frames) passes its loop ~200 times, and every
-            // one of the six is far past a full SuperAnimFour (<= 32 frames).
+            // 30 s at speed 6 -- the slowest of the six ([NAMISL_G], Rate=200 ->
+            // floor(900/200) = 4 ticks/frame -> 15 fps over 2 frames) passes its
+            // loop ~225 times, and every one of the six is far past a full
+            // SuperAnimFour (<= 32 frames).
             const seen = new Set<number>();
             for (let time = 100; time <= 30000; time += 100) {
                 frame(time);

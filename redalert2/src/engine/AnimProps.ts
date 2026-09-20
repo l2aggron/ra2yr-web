@@ -37,7 +37,10 @@ export class AnimProps {
             this.rate = AnimProps.convertRate(getRandomInt(randomRateArray[0], randomRateArray[1]));
         }
         else {
-            this.rate = AnimProps.convertRate(this.art.getNumber("Rate", 60 * AnimProps.defaultRate));
+            // 900 is the retail default `Rate` key itself (AnimTypeClass::AnimTypeClass,
+            // gamemd.exe 0x427530: `mov dword ptr [esi+2B0h], 1` stores 1 tick/frame),
+            // not derived from AnimProps.defaultRate/BASE_TICKS_PER_SECOND.
+            this.rate = AnimProps.convertRate(this.art.getNumber("Rate", 900));
         }
         this.start = this.art.getNumber("Start", 0);
         this.loopStart = this.art.getNumber("LoopStart", 0);
@@ -51,9 +54,12 @@ export class AnimProps {
     /**
      * Retail's `AnimTypeClass::LoadFromINI` (gamemd.exe 0x427D00) converts the
      * `Rate` key once, at load, with a truncating `idiv`: `floor(900 / rateKey)`
-     * ticks per frame. `rateKey <= 0` skips the division and stores 0 directly
-     * (the `test ecx, ecx; jle` branch), and any `rateKey > 900` truncates to 0
-     * on its own, so both mean "never advance" rather than "every tick".
+     * ticks per frame. `rateKey < -1` or `rateKey === 0` skips the division and
+     * stores 0 directly (the `test ecx, ecx; jle` branch), and any
+     * `rateKey > 900` truncates to 0 on its own, so both mean "never advance"
+     * rather than "every tick". `rateKey === -1` is retail's own sentinel for
+     * "key not present" and is out of scope here (no acceptance criterion
+     * covers it; see the task's negative-Rate assumption).
      */
     private static convertRate(rateKey: number): number {
         const ticksPerFrame = rateKey > 0 ? Math.floor(900 / rateKey) : 0;
