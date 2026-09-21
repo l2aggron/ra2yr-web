@@ -199,6 +199,14 @@ export async function run({ page, config, expect, table, section, log }) {
 
     // ----------------------------------------- the relocation, then the cancel
     await caption(page, 'SPEC-SLAV-32: harvest order on the FAR patch\nit queues MoveTask + DeployIntoTask and drives');
+    // The release `holdMiner`'s own doc-comment promises ("one call before the
+    // gather order") and that was never written: committed as found on
+    // 2026-09-20. Without it the miner's moveTrait stays disabled, GatherOrder.
+    // isValid rejects the order outright (src/game/order/GatherOrder.ts:41-44),
+    // and the miner stands on its spawn cell for all 300 polls -- so the
+    // cancelled relocation this scenario exists to measure never happened, and
+    // the red it reported was about nothing.
+    log(`  the miner is released before the order: ${JSON.stringify(await holdMiner(page, minerId, false))}`);
     await selectUnits(page, [minerId]);
     const before = await readMiner(page);
     const startCell = { rx: before.rx, ry: before.ry };
