@@ -9,6 +9,7 @@ import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { UnlandableTrait } from "@/game/gameobject/trait/UnlandableTrait";
 import { AirstrikeTargetMark } from "@/game/gameobject/trait/AirstrikeTargetMark";
+import { tickAirstrikeTintPulse } from "@/game/gameobject/trait/AirstrikeTintPulse";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { NotifyDestroy } from "@/game/gameobject/trait/interface/NotifyDestroy";
@@ -22,8 +23,10 @@ import { degToRad } from "@/game/math/geometry";
 // (@0x41DA20) both call StartAirstrikeTimer(100000) on a building target. The
 // frame count is hardcoded in the exe; no ini key stands behind it.
 const TARGET_MARK_TIMER_TICKS = 100000;
-// The tint stage the mark starts on (@0x41D860 writes 1 to the target's stage).
-const TARGET_MARK_TINT_STAGE = 1;
+// The tint stage the mark starts on: StartAirstrikeTimer (@0x70E300) writes 0
+// to the target's stage, `0070E30C`, before it charges the timer - the pulse
+// automaton (AirstrikeTintPulse.ts) takes it to stage 1 on the next tick.
+const TARGET_MARK_TINT_STAGE = 0;
 // How close a plane has to be to its target before it starts its bombing run.
 const DROP_RANGE_TILES = 2;
 // Ticks between the order that breaks the channel and the teardown that reads
@@ -175,9 +178,6 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     }
 
     [NotifyTick.onTick](gameObject: any, game: any): void {
-        if (!this.onMission) {
-            return;
-        }
         const target = this.target;
         const targetAlive = !!target && !target.isDestroyed && target.isSpawned;
         // AirstrikeClass::InvalidatePointer (@0x41D540), the target branch:
@@ -185,6 +185,17 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         // sits in the owner branch, see onDesignatorGone).
         if (target && !targetAlive) {
             this.clearTarget(game);
+        }
+        else if (targetAlive && target.airstrikeMark?.source === this) {
+            // TechnoClass::UpdateAirstrikeTintStage's gate (@0x70E920,
+            // `0070E929-0070E968`) checks only WhatAmI()/Airstrike/Target, never
+            // IsOnMission - the mark keeps pulsing after the run finishes, and
+            // follows the mark to whichever strike ends up owning it.
+            target.airstrikeMark.timerTicks--;
+            tickAirstrikeTintPulse(target.airstrikeMark, game);
+        }
+        if (!this.onMission) {
+            return;
         }
         const rangeHelper = new RangeHelper(game.map.tileOccupation);
         const targetTile = targetAlive ? (target.centerTile ?? target.tile) : undefined;
@@ -589,6 +600,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             source: this,
             color,
             tintStage: TARGET_MARK_TINT_STAGE,
+            tintTicks: 0,
             timerTicks: TARGET_MARK_TIMER_TICKS,
         };
         target.airstrikeMark = mark;

@@ -30,6 +30,7 @@ import * as DeathType from "@/game/gameobject/common/DeathType";
 import * as InvulnerableAnimRunner from "@/engine/renderable/entity/InvulnerableAnimRunner";
 import * as BuildingShpHelper from "@/engine/renderable/entity/building/BuildingShpHelper";
 import * as ExtraLightHelper from "@/engine/renderable/entity/unit/ExtraLightHelper";
+import { getAirstrikeTintIntensity } from "@/game/gameobject/trait/AirstrikeTintPulse";
 import * as AlphaRenderable from "@/engine/renderable/AlphaRenderable";
 import * as DebugRenderable from "@/engine/renderable/DebugRenderable";
 import * as MathUtils from "@/engine/gfx/MathUtils";
@@ -291,13 +292,15 @@ export class Building {
     }
     /**
      * The laser designator's mark (Techno.airstrikeMark, set by AirstrikeTrait)
-     * tints the building with its [ColorAdd] triple at a constant intensity.
-     * Retail animates the intensity from the mark's timer through
-     * TechnoClass::GetAirstrikeTintIntensity @0x70E4B0; that curve is not
-     * implemented. The Iron Curtain keeps precedence: while it is active its
-     * shimmer owns the extra light and the mark is left for when it ends.
-     * `lightWritten` says the highlight/Iron Curtain block just rewrote the
-     * extra light this frame, so a standing mark has to be laid on again.
+     * tints the building with its [ColorAdd] triple, scaled by the mark's own
+     * pulse (TechnoClass::GetAirstrikeTintIntensity @0x70E4B0, driven off
+     * tintStage/tintTicks by AirstrikeTintPulse.ts) - a steady tint would be
+     * stage 6, ratio 1. The curve moves every frame, so the tint is recomputed
+     * every frame rather than cached against the mark's identity. The Iron
+     * Curtain keeps precedence: while it is active its shimmer owns the extra
+     * light and the mark is left for when it ends. `lightWritten` says the
+     * highlight/Iron Curtain block just rewrote the extra light this frame, so
+     * a standing mark has to be laid on again.
      */
     updateAirstrikeTint(invulnerable: boolean, lightWritten: boolean) {
         if (invulnerable) {
@@ -305,10 +308,11 @@ export class Building {
         }
         const mark = this.gameObject.airstrikeMark;
         if (mark) {
-            if (mark !== this.lastAirstrikeMark || lightWritten) {
-                x.ExtraLightHelper.colorAddVxl(this.vxlExtraLight, this.baseVxlExtraLight, mark.color);
-                x.ExtraLightHelper.colorAddShp(this.shpExtraLight, this.baseShpExtraLight, mark.color);
-            }
+            const f = getAirstrikeTintIntensity(mark.tintStage ?? 0, mark.tintTicks ?? 0, 256);
+            const ratio = f / 256;
+            const scaledColor = mark.color.map((c: number) => c * ratio);
+            x.ExtraLightHelper.colorAddVxl(this.vxlExtraLight, this.baseVxlExtraLight, scaledColor);
+            x.ExtraLightHelper.colorAddShp(this.shpExtraLight, this.baseShpExtraLight, scaledColor);
         }
         else if (this.lastAirstrikeMark && !lightWritten) {
             this.vxlExtraLight.copy(this.baseVxlExtraLight);
