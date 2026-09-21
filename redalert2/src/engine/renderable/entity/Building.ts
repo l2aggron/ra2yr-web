@@ -308,6 +308,11 @@ export class Building {
         }
         const mark = this.gameObject.airstrikeMark;
         if (mark) {
+            // ceiling: the 256 fed in is a neutral base so the call only computes
+            // `f` in its own 1/256 units; retail's 2000 clamp (in light units)
+            // never fires here because the real base brightness (Intensity_Normal,
+            // CellClass+0x10A) is not decompiled yet. Swap in the real base once
+            // the cell-light path is, and the clamp starts doing real work.
             const f = getAirstrikeTintIntensity(mark.tintStage, mark.tintTicks, 256);
             const ratio = f / 256;
             const scaledColor = mark.color.map((c: number) => c * ratio);

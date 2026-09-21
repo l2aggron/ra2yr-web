@@ -230,10 +230,11 @@ function makeFakeGame() {
     return {
         currentTick: 0,
         tileAt,
-        // Sync-critical: the real Game.generateRandomInt always resolves to
-        // Prng.generateRandomInt. A test double for the airstrike pulse's
-        // stage-2 -> 3 transition (AirstrikeTintPulse.ts) needs a real
-        // deterministic RNG, not a silent fallback.
+        // Fixed low-bound stub: this file never asserts on the exact tintTicks
+        // the airstrike pulse's stage-2 -> 3 transition (AirstrikeTintPulse.ts)
+        // draws, only that the machine keeps moving, so a constant, non-throwing
+        // return is enough here. AirstrikeTintPulse.test.ts pins the draw's own
+        // bounds and inclusive range (15..25) against a controlled double.
         generateRandomInt: (min: number, max: number) => min,
         dispatched,
         spawned,

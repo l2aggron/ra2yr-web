@@ -10,8 +10,9 @@ const { ExtraLightHelper } = await import('@/engine/renderable/entity/unit/Extra
 // Task yr-boris-airstrike-retail, fix 5. A building painted by Boris' laser
 // carries Techno.airstrikeMark with the [ColorAdd] triple named by
 // LaserTargetColor (HighRed=24,0,0 in the 5-6-5 domain). The renderable tints
-// the building with that colour at a constant intensity; the Iron Curtain
-// keeps precedence; the base light comes back when the mark clears.
+// the building with that colour, scaled every frame by the mark's tint-stage
+// curve; tintStage 6 is the curve's steady middle (f = 256, ratio 1.0). The
+// Iron Curtain keeps precedence; the base light comes back when the mark clears.
 
 const HIGH_RED = [24, 0, 0];
 
@@ -31,7 +32,7 @@ function makeBuilding(mark?: any) {
 }
 
 describe('airstrike target mark tint', () => {
-    test('a marked building is tinted red at a constant intensity', () => {
+    test('a marked building is tinted red at tint stage 6, the curve\'s steady middle', () => {
         const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
         building.updateAirstrikeTint(false, false);
         expect(building.vxlExtraLight.x).toBeGreaterThan(1);
