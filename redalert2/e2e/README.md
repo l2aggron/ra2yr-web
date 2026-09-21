@@ -123,7 +123,11 @@ the economy run fail on the map rather than on the miner (2026-09-07).
 | `E2E_VIDEO` | off | `1` records each scenario to `e2e/out/<scenario>-<timestamp>.webm`, cut to the action and cropped to the canvas; `raw` keeps the uncut recording next to it as `-raw.webm` |
 | `E2E_FFMPEG` | `ffmpeg` | the ffmpeg that cuts and crops the recording (Playwright ships one under `ms-playwright/ffmpeg-*/` if PATH has none) |
 | `E2E_OUT_DIR` | the **main** checkout's `e2e/out` | where recordings land. The default is resolved through `git rev-parse --git-common-dir`, so a scenario run inside a worktree still writes to the one directory the operator watches — a recording left beside its branch dies with the worktree, and one did. Set it explicitly only when a run genuinely wants its own directory. |
-| `E2E_PROFILES_DIR` | `e2e/.profiles` | where persistent browser profiles live |
+| `E2E_PROFILES_DIR` | `e2e/.profiles` | where persistent browser profiles live. This is what separates CONCURRENT runs -- Chromium locks a profile directory, so a second run against the same one fails its launches with `Extension State/LOCK: Device or resource busy` |
+| `E2E_PROFILE` | `shared` | the profile every scenario uses unless it exports its own (`export const profile`). One profile, one copy of the 720 MB OPFS seed: it used to be the scenario's name, which meant 42 copies -- 46.8 GB in 120 393 files, most of them half-seeded |
+| `E2E_COUNTRY` | `0` | the player's country, as the INDEX the lobby saves (`_r_lastCountry`). Written during the profile reset, because `PregameController.initOptions` reads it before a lobby exists to resolve a name against and falls back to a RANDOM side without it. `0` resolves to Americans here; `toSkirmish` logs the name it got, so every run states the side it played |
+| `E2E_SEED_STALL_MS` | `45000` | how long the OPFS seed may copy nothing before the boot fails with "the OPFS seed is stuck". The seed publishes a byte counter that advances chunk by chunk (`window.__ra2seed`), so even the 269 MB `ra2.mix` keeps it moving -- standing still this long is not slowness. See **The OPFS seed** |
+| `E2E_MIN_SERVE_MBPS` | `30` | the floor the dev server must clear on `/gameres/` before a sweep starts. Healthy is 250-370 MB/s; a server whose watcher is choking served the same file at 1.67 |
 | `E2E_GAMERES_DIR` | `<repo>/gameres-export` | only used to print the dev-server command |
 
 A few scenarios read a knob of their own, named in their header comment
@@ -163,6 +167,30 @@ because Playwright records the window's size and the ~90 px Chromium's own
 chrome takes come out as a grey band under the canvas. The raw recording is deleted unless
 `E2E_VIDEO=raw`; when the cut fails (no ffmpeg, an ffmpeg error) the raw file
 is kept under the final name and the reason is printed, not hidden.
+
+## The OPFS seed
+
+A cold profile copies the 720 MB `gameres-export` bundle into the browser's
+origin-private storage before the game can start -- about 26 s against a healthy
+dev server. Three things follow that are worth knowing before reading a red run:
+
+- **The seed resumes.** It compares each file's size against the manifest and
+  fetches only what is missing, so a run killed mid-copy costs the file that was
+  in flight and nothing else.
+- **A seeded profile belongs to an ORIGIN.** Changing `E2E_PORT` invalidates
+  every profile's OPFS and the next run pays the seed again, silently.
+- **A stuck seed names itself.** `waitForShell` watches `window.__ra2seed` and
+  fails with `the OPFS seed is stuck: at X / Y MB, on <file>, and has not
+  advanced for N s` instead of waiting out `E2E_BOOT_TIMEOUT_MS` with nothing to
+  report. If you see it, suspect the dev server before the scenario.
+
+The usual reason a seed goes slow is the dev server's file watcher: the profile
+store and `out/` are ignored in `vite.config.ts` precisely because watching them
+costs the server its event loop and drops `/gameres/` from ~320 MB/s to under 4.
+A long-lived server can also simply degrade; the runner's throughput check at the
+start of a sweep exists to say so before 43 scenarios pay for it.
+
+`bun run e2e opfs-seed-resume` is the scenario that pins all of this.
 
 ## Speed
 
@@ -235,6 +263,7 @@ export const boot = 'skirmish';        // optional, see below
 export const shell = false;            // optional: boot on the plain URL
 export const frame = false;            // optional: leave the camera at zoom 1, see Framing
 export const map = 'bayopigs.map';     // optional: the map to boot (E2E_MAP overrides); see the env table
+export const profile = 'my-profile';   // optional: a profile of its own instead of the shared one
 export const consoleFilter = /drain/;  // optional: page console lines to echo
 
 export async function run({ page, context, config, expect, table, section, log, sample, launch }) {
