@@ -89,6 +89,22 @@ export const config = {
     // that is what E2E_PROFILES_DIR is for (one per worktree), not a name per
     // scenario.
     profile: process.env.E2E_PROFILE || 'shared',
+    // The player's country, as the INDEX the lobby saves (`_r_lastCountry`).
+    //
+    // `PregameController.initOptions` falls back to RANDOM_COUNTRY_ID when
+    // nothing is saved, so a profile with no memory of a country picks a
+    // different side every run -- measured 2026-09-21: the same start tile
+    // booted SMCV 8 times, AMCV 7 and PCV once across one sweep. Harmless so
+    // far (all 43 scenarios were written side-independent, and none of the
+    // sweep's failures tracked the side), but a reproducible harness does not
+    // leave a die rolling: the index is written during the profile reset, so
+    // every run gets the same side unless a scenario says otherwise.
+    //
+    // An index, not a name, because initOptions reads it BEFORE a lobby exists
+    // to resolve a name against -- it only validates `index < countries.length`,
+    // so 0 is always valid. `toSkirmish` logs the name it resolved to, so the
+    // run states which side it played rather than leaving it to be inferred.
+    country: process.env.E2E_COUNTRY ?? '0',
     // Boot from a cold profile has to unpack the game resources into OPFS --
     // a minute on a quiet machine, several when the disk is busy. Bounded so a
     // boot that is never going to happen ends as a failed scenario rather than

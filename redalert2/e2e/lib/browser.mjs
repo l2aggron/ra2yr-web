@@ -170,10 +170,13 @@ export async function launch({
  */
 async function resetProfileState(page) {
     await page.goto(pageUrl('gameres/manifest.json'), { waitUntil: 'domcontentloaded', timeout: 15_000 });
-    await page.evaluate(() => {
+    await page.evaluate(([countryKey, country]) => {
         localStorage.clear();
         sessionStorage.clear();
-    });
+        // Everything else is better off at its default; the country is not,
+        // because the default IS a die roll (config.country says why).
+        localStorage.setItem(countryKey, country);
+    }, [StorageKey.LastPlayerCountry, String(config.country)]);
 }
 
 /**
@@ -531,6 +534,19 @@ export async function toSkirmish(page, { speed = config.gameSpeed, frame = true,
     await click(page, 'Skirmish');
     await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
     await page.waitForTimeout(3000);
+    // Say which side this run played. The index goes in before the lobby exists
+    // (resetProfileState), so this is the read-back, and a run that somehow got
+    // RANDOM is worth seeing in the log rather than inferring from the MCV.
+    const country = await page.evaluate(() => {
+        const lobby = window.__ra2debug.skirmishLobby;
+        const id = lobby.gameOpts?.humanPlayers?.[0]?.countryId;
+        // formModel.availablePlayerCountries is the UI list: Random, Observer,
+        // then the countries the id indexes into.
+        const names = lobby.formModel?.availablePlayerCountries ?? [];
+        return { id, name: id >= 0 ? (names[id + 2] ?? null) : null };
+    });
+    console.log(`  country: ${country.name ?? `id ${country.id}`}`
+        + (country.id < 0 ? ' (RANDOM -- this run is not reproducible)' : ''));
     if (map) {
         const loaded = await page.evaluate(() => window.__ra2debug.skirmishLobby.gameOpts?.mapName ?? null);
         if ((loaded ?? '').toLowerCase() !== map.toLowerCase()) {
