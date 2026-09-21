@@ -561,7 +561,9 @@ describe('Boris airstrike - the target marker (AC-6, AC-7)', () => {
         const { game, trait, building } = launch(false);
         expect(building.airstrikeMark).toBeDefined();
         expect(building.airstrikeMark.color).toEqual([24, 0, 0]);
-        expect(building.airstrikeMark.tintStage).toBe(1);
+        // AC-2 (yr-airstrike-tint-pulse): StartAirstrikeTimer @0x70E300 writes
+        // AirstrikeTintStage = 0 before it charges the timer, not 1.
+        expect(building.airstrikeMark.tintStage).toBe(0);
         expect(building.airstrikeMark.timerTicks).toBe(100000);
         expect(building.airstrikeMark.source).toBe(trait);
         // Nothing but the launch sound is dispatched - no marker animation.
@@ -1248,7 +1250,8 @@ describe('Boris airstrike - the target mark inherits to another live strike (AC-
         expect(first.getTarget()).toBe(building);
         expect(building.airstrikeMark.source).toBe(second);
         expect(building.airstrikeMark.timerTicks).toBe(100000);
-        expect(building.airstrikeMark.tintStage).toBe(1);
+        // AC-2 (yr-airstrike-tint-pulse): a fresh mark starts on stage 0.
+        expect(building.airstrikeMark.tintStage).toBe(0);
     });
 
     test('SPEC-AIR-42 a candidate whose designator is no longer in the world does not inherit the mark', () => {
@@ -1278,5 +1281,77 @@ describe('Boris airstrike - the target mark inherits to another live strike (AC-
         expect(buildingA.airstrikeMark).toBeUndefined();
         expect(buildingB.airstrikeMark.source).toBe(mover);
         expect(other.getTarget()).toBe(buildingA);
+    });
+});
+
+describe('Airstrike tint pulse - timer and stage plumbing (yr-airstrike-tint-pulse)', () => {
+    test('AC-1 timerTicks counts down by one every tick while the mark stands', () => {
+        const { game, trait, boris, building } = launch(false);
+        expect(building.airstrikeMark.timerTicks).toBe(100000);
+        tick(trait, boris, game, 7);
+        expect(building.airstrikeMark.timerTicks).toBe(100000 - 7);
+    });
+
+    test('AC-2 a freshly placed mark starts on tint stage 0', () => {
+        const { building } = launch(false);
+        expect(building.airstrikeMark.tintStage).toBe(0);
+    });
+
+    test('AC-18 the pulse keeps advancing after the run finishes and onMission drops', () => {
+        const { game, trait, boris, building } = launch(false);
+        for (const plane of trait.getPlanes()) {
+            plane.obj.isSpawned = false;
+        }
+        game.currentTick = 60;
+        trait[NotifyTick.onTick](boris, game);
+        // RemoveAircraft @0x41DC80 never touches Target: the mark outlives the team.
+        expect(trait.isOnMission()).toBe(false);
+        expect(building.airstrikeMark).toBeDefined();
+        const timerBefore = building.airstrikeMark.timerTicks;
+        tick(trait, boris, game, 20);
+        // The gate at @0x70E920 checks WhatAmI()/Airstrike/Target only, never
+        // IsOnMission, so the countdown and the stage automaton both keep moving.
+        expect(building.airstrikeMark.timerTicks).toBe(timerBefore - 20);
+        expect(building.airstrikeMark.tintStage).toBeGreaterThan(0);
+    });
+
+    test('AC-19 a mark handed to a surviving strike via releaseTarget keeps pulsing without a restart', () => {
+        const game = makeFakeGame();
+        const worldObjects: any[] = [];
+        game.getWorld = () => ({ getAllObjects: () => worldObjects.slice() });
+        const building = makeBuilding(game.tileAt(TARGET_TILE.x, TARGET_TILE.y));
+
+        const keeperTrait = new AirstrikeTrait();
+        const keeperDesignator = makeBoris(false, { startLocation: START_NW });
+        keeperDesignator.traits = { find: (cls: any) => (cls === AirstrikeTrait ? keeperTrait : undefined) };
+        keeperTrait.startMission(keeperDesignator, building, game);
+        worldObjects.push(keeperDesignator);
+
+        const holderTrait = new AirstrikeTrait();
+        const holderDesignator = makeBoris(false, { startLocation: START_SE });
+        holderDesignator.traits = { find: (cls: any) => (cls === AirstrikeTrait ? holderTrait : undefined) };
+        holderTrait.startMission(holderDesignator, building, game);
+        worldObjects.push(holderDesignator);
+        expect(building.airstrikeMark.source).toBe(holderTrait);
+
+        // Prove the pulse actually ran before the hand-off, so the checks below
+        // cannot pass on a mark that was never moving in the first place.
+        tick(holderTrait, holderDesignator, game, 20);
+        expect(building.airstrikeMark.timerTicks).toBe(100000 - 20);
+        expect(building.airstrikeMark.tintStage).toBeGreaterThan(0);
+        const timerBefore = building.airstrikeMark.timerTicks;
+        const stageBefore = building.airstrikeMark.tintStage;
+        const ticksBefore = building.airstrikeMark.tintTicks;
+
+        // AirstrikeClass::ClearTarget @0x41DB40 only ever rewrites `source`.
+        holderTrait[NotifyTargetChange.onTargetChange](holderDesignator, game, undefined);
+        expect(building.airstrikeMark.source).toBe(keeperTrait);
+        expect(building.airstrikeMark.timerTicks).toBe(timerBefore);
+        expect(building.airstrikeMark.tintStage).toBe(stageBefore);
+        expect(building.airstrikeMark.tintTicks).toBe(ticksBefore);
+
+        // And the pulse carries on afterwards, now driven by the new owner.
+        tick(keeperTrait, keeperDesignator, game, 5);
+        expect(building.airstrikeMark.timerTicks).toBe(timerBefore - 5);
     });
 });

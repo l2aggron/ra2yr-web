@@ -86,4 +86,36 @@ describe('airstrike target mark tint', () => {
         building.updateAirstrikeTint(true, true);
         expect(building.vxlExtraLight.toArray()).toEqual([2, 0.65, 0.5]);
     });
+
+    // Task yr-airstrike-tint-pulse. The intensity curve TechnoClass::
+    // GetAirstrikeTintIntensity @0x70E4B0 scales the [ColorAdd] tint by a
+    // per-stage multiplier f, in 1/256ths (256 = 1.0x): stage 6 (the pulse's
+    // steady middle) is exactly today's constant tint; stage 2 doubles it.
+    test('AC-16 the tint scales with the stage multiplier f/256', () => {
+        const stageSix = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
+        stageSix.updateAirstrikeTint(false, false);
+        const baseline = new THREE.Vector3(1, 1, 1);
+        ExtraLightHelper.colorAddVxl(baseline, new THREE.Vector3(1, 1, 1), HIGH_RED);
+        // f(stage 6) = 256 -> ratio 1: the same tint the constant mark gives today.
+        expect(stageSix.vxlExtraLight.x).toBeCloseTo(baseline.x);
+
+        const stageTwo = makeBuilding({ color: HIGH_RED, tintStage: 2, tintTicks: 1 });
+        stageTwo.updateAirstrikeTint(false, false);
+        // f(stage 2) = 512 -> ratio 2: twice the extra light over the base.
+        const deltaSix = stageSix.vxlExtraLight.x - 1;
+        const deltaTwo = stageTwo.vxlExtraLight.x - 1;
+        expect(deltaTwo).toBeCloseTo(2 * deltaSix);
+    });
+
+    test('AC-17 the tint is recomputed every frame, not cached against the mark identity', () => {
+        const mark = { color: HIGH_RED, tintStage: 1, tintTicks: 1 };
+        const building = makeBuilding(mark);
+        building.updateAirstrikeTint(false, false);
+        const atTintTicksOne = building.vxlExtraLight.x;
+        // Same mark object, same stage, only the pulse's own remainder moves -
+        // exactly what a real tick does without swapping the mark reference.
+        mark.tintTicks = 6;
+        building.updateAirstrikeTint(false, false);
+        expect(building.vxlExtraLight.x).not.toBeCloseTo(atTintTicksOne, 5);
+    });
 });
