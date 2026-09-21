@@ -32,7 +32,7 @@ function makeBuilding(mark?: any) {
 
 describe('airstrike target mark tint', () => {
     test('a marked building is tinted red at a constant intensity', () => {
-        const building = makeBuilding({ color: HIGH_RED });
+        const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
         building.updateAirstrikeTint(false, false);
         expect(building.vxlExtraLight.x).toBeGreaterThan(1);
         expect(building.vxlExtraLight.y).toBe(1);
@@ -46,8 +46,8 @@ describe('airstrike target mark tint', () => {
         expect(building.vxlExtraLight.x).toBeCloseTo(expectedVxl.x);
     });
 
-    test('the tint is applied once, not re-applied every frame', () => {
-        const building = makeBuilding({ color: HIGH_RED });
+    test('recomputing an unchanged mark is idempotent', () => {
+        const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
         building.updateAirstrikeTint(false, false);
         const once = building.vxlExtraLight.x;
         building.updateAirstrikeTint(false, false);
@@ -55,7 +55,7 @@ describe('airstrike target mark tint', () => {
     });
 
     test('the base light comes back when the mark clears', () => {
-        const building = makeBuilding({ color: HIGH_RED });
+        const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
         building.updateAirstrikeTint(false, false);
         building.gameObject.airstrikeMark = undefined;
         building.updateAirstrikeTint(false, false);
@@ -64,7 +64,7 @@ describe('airstrike target mark tint', () => {
     });
 
     test('the tint is re-applied after another light write in the same frame', () => {
-        const building = makeBuilding({ color: HIGH_RED });
+        const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
         building.updateAirstrikeTint(false, false);
         building.vxlExtraLight.set(1, 1, 1);
         building.updateAirstrikeTint(false, true);
@@ -72,7 +72,7 @@ describe('airstrike target mark tint', () => {
     });
 
     test('a global lighting change does not erase a standing mark (F3)', () => {
-        const building = makeBuilding({ color: HIGH_RED });
+        const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
         building.updateAirstrikeTint(false, false);
         building.updateLighting();
         building.updateAirstrikeTint(false, false);
@@ -81,7 +81,7 @@ describe('airstrike target mark tint', () => {
     });
 
     test('an Iron-Curtained building keeps its Iron Curtain tint', () => {
-        const building = makeBuilding({ color: HIGH_RED });
+        const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
         building.vxlExtraLight.set(2, 0.65, 0.5);
         building.updateAirstrikeTint(true, true);
         expect(building.vxlExtraLight.toArray()).toEqual([2, 0.65, 0.5]);

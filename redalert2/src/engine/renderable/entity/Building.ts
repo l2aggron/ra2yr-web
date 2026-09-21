@@ -308,7 +308,7 @@ export class Building {
         }
         const mark = this.gameObject.airstrikeMark;
         if (mark) {
-            const f = getAirstrikeTintIntensity(mark.tintStage ?? 0, mark.tintTicks ?? 0, 256);
+            const f = getAirstrikeTintIntensity(mark.tintStage, mark.tintTicks, 256);
             const ratio = f / 256;
             const scaledColor = mark.color.map((c: number) => c * ratio);
             x.ExtraLightHelper.colorAddVxl(this.vxlExtraLight, this.baseVxlExtraLight, scaledColor);

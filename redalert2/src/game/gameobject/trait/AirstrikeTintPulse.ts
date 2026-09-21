@@ -9,7 +9,7 @@ import { AirstrikeTargetMark } from "@/game/gameobject/trait/AirstrikeTargetMark
  * `timerTicks` (the countdown to 30 that opens the closing flash) and 10 is
  * terminal.
  */
-export function tickAirstrikeTintPulse(mark: AirstrikeTargetMark, game: { generateRandomInt?: (min: number, max: number) => number }): void {
+export function tickAirstrikeTintPulse(mark: AirstrikeTargetMark, game: { generateRandomInt: (min: number, max: number) => number }): void {
     const stage = mark.tintStage;
     // 0070E984-0070E9AF: stage 0 always starts the pulse, no gate at all.
     if (stage === 0) {
@@ -45,11 +45,8 @@ export function tickAirstrikeTintPulse(mark: AirstrikeTargetMark, game: { genera
         case 2:
             // 0070EA31-0070EA62: Randomizer::RandomRanged(-5, 5) @0x65C7E0, both
             // bounds included.
-            // ceiling: a caller with no RNG (a test double that never drives a
-            // mark this far) gets the midpoint instead of a crash; every real
-            // Game.generateRandomInt is always defined.
             mark.tintStage = 3;
-            mark.tintTicks = 20 + (game.generateRandomInt?.(-5, 5) ?? 0);
+            mark.tintTicks = 20 + game.generateRandomInt(-5, 5);
             break;
         case 3:
             // 0070EA6B-0070EABE
