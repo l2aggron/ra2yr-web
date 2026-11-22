@@ -12,6 +12,7 @@ import { ProjectileRules } from '@/game/rules/ProjectileRules';
 import { Traits } from '@/game/Traits';
 import { Vector2 } from '@/game/math/Vector2';
 import { Vector3 } from '@/game/math/Vector3';
+import { Weapon } from '@/game/Weapon';
 import { WeaponType } from '@/game/WeaponType';
 
 // Task yr-bullet-fuse-keys. Retail reads the proximity fuse off `Arm` plus the
@@ -109,6 +110,30 @@ SubjectToWalls=no
 Inviso=yes
 Arm=9999999
 Image=none
+
+[HeatSeeker]
+Arm=2
+Shadow=no
+Proximity=yes
+Ranged=yes
+Image=DRAGON
+ROT=8
+SubjectToCliffs=no
+SubjectToElevation=no
+SubjectToWalls=no
+
+[JUMP]
+Image=DRONP ;Hmm...Requires an Image entry to get at Rotates=.  Violates the same name default rule
+AA=no
+Arm=2
+ROT=8 ;requires to use Rotates
+Shadow=no
+Proximity=yes
+Ranged=yes
+FirersPalette=yes ; Borrows the convertClass from the firing unit - gets house color too
+SubjectToCliffs=no
+SubjectToElevation=no
+SubjectToWalls=yes
 
 [MedusaProjectile]
 Arm=1
@@ -278,7 +303,9 @@ function fakeTile(rx: number, ry: number) {
 
 function fakeGame(overrides: { gravity?: number; randomInts?: number[] } = {}) {
     const queue = [...(overrides.randomInts ?? [])];
+    const randomIntCalls: [number, number][] = [];
     return {
+        randomIntCalls,
         rules: {
             audioVisual: { gravity: overrides.gravity ?? 6 },
             general: { prism: { type: undefined } },
@@ -303,7 +330,10 @@ function fakeGame(overrides: { gravity?: number; randomInts?: number[] } = {}) {
             veteranDamageMult: 1,
             isShrapnel: false,
         }),
-        generateRandomInt: (min: number, max: number) => queue.length ? queue.shift()! : min,
+        generateRandomInt: (min: number, max: number) => {
+            randomIntCalls.push([min, max]);
+            return queue.length ? queue.shift()! : min;
+        },
         generateRandom: () => 0,
     };
 }
@@ -393,6 +423,8 @@ describe('the fuse in flight: Ranged gates it, Dropping ignores it (AC-4, AC-5)'
         const aim = new Vector3(6 * Coords.LEPTONS_PER_TILE, 0, 0);
         const targetPoint = new Vector3(3 * Coords.LEPTONS_PER_TILE, 0, 0);
         const p = fakeProjectile(rules, { aimPoint: aim, maxSpeed: 100 });
+        // The fuse records the target's point at launch, so the target is there.
+        p.target = { obj: undefined, tile: fakeTile(3, 0), getWorldCoords: () => targetPoint.clone() };
         p.fuse = new BulletFuse(new Vector3(0, 0, 0), targetPoint, rules.arm ?? 0);
         let detonatedAt: { x: number; tick: number } | undefined;
         let tick = 0;
@@ -422,8 +454,9 @@ describe('the fuse in flight: Ranged gates it, Dropping ignores it (AC-4, AC-5)'
 
     test('AC-4: the arming delay holds the fuse shut past the hit radius', () => {
         // 100 leptons a tick, target point 768 out: tick 8 puts the bullet 32
-        // leptons past it, inside the 64-lepton hit radius.
-        expect(flyPast({ iniRot: 0, ranged: true, arm: 2 })).toEqual({ x: 800, tick: 8 });
+        // leptons past it, inside the 64-lepton hit radius, and the Hit puts
+        // it on the target (BulletClass::Update 0x4666E0, AC-8).
+        expect(flyPast({ iniRot: 0, ranged: true, arm: 2 })).toEqual({ x: 768, tick: 8 });
         // Arm=9 is still shut on tick 8; by the time it opens, the bullet is
         // past the point and can only report the receding miss.
         const late = flyPast({ iniRot: 0, ranged: true, arm: 9 });
@@ -458,8 +491,7 @@ describe('an aircraft target arms the fuse at once (AC-6)', () => {
 
 describe('Cluster repeats the detonation (AC-3)', () => {
     /** Detonates a bullet once and returns where each blast landed. */
-    function blasts(rules: Record<string, any>, randomInts: number[] = []) {
-        const game = fakeGame({ randomInts });
+    function blasts(rules: Record<string, any>, randomInts: number[] = [], game = fakeGame({ randomInts })) {
         const p = fakeProjectile(rules);
         const points: Vector3[] = [];
         p.fromWeapon.warhead = {
@@ -477,8 +509,13 @@ describe('Cluster repeats the detonation (AC-3)', () => {
 
     test('Cluster=3 detonates three times, each 256-512 leptons from the last', () => {
         // generateRandomInt is fed (distance, bearing) per hop.
-        const points = blasts({ cluster: 3 }, [0x100, 0, 0x200, 90]);
+        const game = fakeGame({ randomInts: [0x100, 0, 0x200, 90] });
+        const points = blasts({ cluster: 3 }, [], game);
         expect(points).toHaveLength(3);
+        // AC-12: each hop draws its distance from generateRandomInt(0x100, 0x200)
+        // (BulletClass::Explode 0x468D80) and then a bearing from (0, 360); the
+        // queued values above would pass any bounds, so the bounds are asserted.
+        expect(game.randomIntCalls).toEqual([[0x100, 0x200], [0, 360], [0x100, 0x200], [0, 360]]);
         for (let i = 1; i < points.length; i++) {
             const hop = points[i].clone().sub(points[i - 1]).length();
             expect(hop).toBeGreaterThanOrEqual(0x100);
@@ -555,5 +592,230 @@ describe('VeryHigh raises the homing cruise altitude (AC-1 wiring)', () => {
         // Retail 0x5B20F0 raises the climb threshold from 3 cells to 6.
         expect(climb({ veryHigh: true }, 4)).toBe(0);
         expect(climb({}, 4)).toBeGreaterThan(0);
+    });
+});
+
+describe('a fused bullet is put on the live target (AC-8..AC-11)', () => {
+    // Retail BulletClass::Update 0x4666E0 (BulletClass_Update_0x4666E0.c:682-714)
+    // moves a fused bullet onto Target before Explode; the fuse point itself is
+    // the target's position at launch (BulletClass::MoveTo 0x468670).
+
+    /** One tile object per cell, so `detonationTile === targetObj.tile` can hold. */
+    function tileRegistry() {
+        const tiles = new Map<string, any>();
+        return (world: Vector3) => {
+            const rx = Math.floor(world.x / Coords.LEPTONS_PER_TILE);
+            const ry = Math.floor(world.z / Coords.LEPTONS_PER_TILE);
+            const key = `${rx},${ry}`;
+            if (!tiles.has(key)) {
+                tiles.set(key, fakeTile(rx, ry));
+            }
+            return tiles.get(key);
+        };
+    }
+
+    /** A spawned ground vehicle whose tile follows its world position. */
+    function vehicleAt(start: Vector3, tileAt: (world: Vector3) => any): any {
+        const world = start.clone();
+        return {
+            isUnit: () => true,
+            isVehicle: () => true,
+            isInfantry: () => false,
+            isAircraft: () => false,
+            isDestroyed: false,
+            isCrashing: false,
+            isSpawned: true,
+            position: { worldPosition: world },
+            get tile() { return tileAt(world); },
+        };
+    }
+
+    /** Points the bullet's tile at the registry, so it shares tile objects with the vehicle. */
+    function useRegistry(p: any, tileAt: (world: Vector3) => any) {
+        Object.defineProperty(p.position, 'tile', { get: () => tileAt(p.position.worldPosition) });
+    }
+
+    /** Rotating the flight vector leaves float noise in the 1e-13 range. */
+    function expectAt(actual: Vector3 | undefined, expected: Vector3 | number[]) {
+        expect(actual).toBeDefined();
+        const [x, y, z] = Array.isArray(expected) ? expected : [expected.x, expected.y, expected.z];
+        expect(actual!.x).toBeCloseTo(x, 6);
+        expect(actual!.y).toBeCloseTo(y, 6);
+        expect(actual!.z).toBeCloseTo(z, 6);
+    }
+
+    /**
+     * A homing bullet launched down +x at a vehicle 384 leptons out that drives
+     * away at `drive` leptons a tick. The fuse records the launch-time point,
+     * as onSpawn does; the bullet accelerates 3 leptons a tick per tick and
+     * passes through that point (Hit on tick 15 at x = 360, the vehicle 300
+     * leptons further on). `collideOnTick` makes the obstacle check report a
+     * collision on that tick only.
+     */
+    function chase(rules: Record<string, any>, drive = 20, collideOnTick?: { tick: number; collision: { type: CollisionType; target?: any } }) {
+        const tileAt = tileRegistry();
+        const launchPoint = new Vector3(384, 0, 0);
+        const vehicle = vehicleAt(launchPoint, tileAt);
+        const p = fakeProjectile(rules, { maxSpeed: 60 });
+        useRegistry(p, tileAt);
+        p.target = { obj: vehicle, tile: tileAt(launchPoint), getWorldCoords: () => vehicle.position.worldPosition };
+        // Launched pointing at the target, so the flight is a straight line.
+        p.homingMoveDir = new Vector3(1, 0, 0);
+        p.fuse = new BulletFuse(p.position.worldPosition, launchPoint, rules.arm);
+        let checks = 0;
+        p.collisionHelper.checkCollisions = () => (++checks === collideOnTick?.tick ? collideOnTick.collision : { type: CollisionType.None });
+        let detonatedAt: Vector3 | undefined;
+        let detonatedWith: CollisionType | undefined;
+        p.detonate = (_game: any, collisionType: CollisionType) => {
+            detonatedAt ??= p.position.worldPosition.clone();
+            detonatedWith ??= collisionType;
+        };
+        const game = fakeGame();
+        let tick = 0;
+        while (tick < 30 && !detonatedAt) {
+            tick++;
+            vehicle.position.worldPosition.x += drive;
+            p.update(game);
+        }
+        return { detonatedAt, detonatedWith, tick, vehicle: vehicle.position.worldPosition.clone(), launchPoint };
+    }
+
+    test('AC-8: [HeatSeeker] at a vehicle that drove off detonates on the vehicle, not at the launch point', () => {
+        const { detonatedAt, vehicle, launchPoint } = chase({ ...projectileRules('HeatSeeker') });
+        expect(detonatedAt).toBeDefined();
+        // By the fuse tick the vehicle is more than a cell past the launch point.
+        expect(vehicle.distanceTo(launchPoint)).toBeGreaterThan(Coords.LEPTONS_PER_TILE);
+        expectAt(detonatedAt, vehicle);
+    });
+
+    test('AC-9: in flight a Missed verdict detonates where the fuse fired, a Hit in the same scene does not', () => {
+        // Arm=17 opens the fuse one tick after the bullet passed the launch
+        // point (x = 459, 75 leptons past), so it can only report the receding
+        // miss on the next tick (x = 513). Arm=2 gets the Hit on tick 15.
+        const hit = chase({ ...projectileRules('HeatSeeker') });
+        const miss = chase({ ...projectileRules('HeatSeeker'), arm: 17 });
+        expectAt(hit.detonatedAt, hit.vehicle);
+        expectAt(miss.detonatedAt, [513, 0, 0]);
+        expect(miss.detonatedAt!.distanceTo(miss.vehicle)).toBeGreaterThan(128);
+    });
+
+    test('AC-9: only a Hit moves the bullet; Missed and Flying leave it, however close', () => {
+        const target = new Vector3(1000, 0, 1000);
+        function fused(verdict: FuseVerdict, offset: Vector3) {
+            const p = fakeProjectile({ ...projectileRules('HeatSeeker') }, { start: target.clone().add(offset) });
+            p.target = { obj: undefined, tile: fakeTile(3, 3), getWorldCoords: () => target.clone() };
+            const moved = p.moveOntoFusedTarget(fakeGame(), verdict);
+            expectAt(p.position.worldPosition, moved ? target : target.clone().add(offset));
+            return moved;
+        }
+        expect(fused(FuseVerdict.Missed, new Vector3(10, 0, 0))).toBe(false);
+        expect(fused(FuseVerdict.Flying, new Vector3(10, 0, 0))).toBe(false);
+        expect(fused(FuseVerdict.Hit, new Vector3(5000, 0, 0))).toBe(true);
+    });
+
+    test('AC-10: Airburst=yes or Inaccurate=yes leaves the fused bullet where the fuse fired', () => {
+        const plain = chase({ ...projectileRules('HeatSeeker') });
+        expectAt(plain.detonatedAt, plain.vehicle);
+        for (const key of ['airburst', 'inaccurate']) {
+            const { detonatedAt, launchPoint } = chase({ ...projectileRules('HeatSeeker'), [key]: true });
+            // Still inside the 64-lepton hit radius of the launch point.
+            expectAt(detonatedAt, [360, 0, 0]);
+            expect(detonatedAt!.distanceTo(launchPoint)).toBeLessThan(64);
+        }
+    });
+
+    /** A wall object standing off the bullet's line, where the wall snap would put it. */
+    const wallAt = (x: number, z: number) => ({ isBuilding: () => false, position: { worldPosition: new Vector3(x, 0, z) } });
+
+    test('AC-8: a homing Hit on the tick it also hits a wall or the ground still ends on the live target', () => {
+        // Retail BulletClass_Update_0x4666E0.c:676 sends a collided bullet into
+        // the move block, and the move (:713-714) follows the collision's own
+        // SetLocation (:643/:650), so the move wins.
+        for (const collision of [
+            { type: CollisionType.Wall, target: wallAt(370, 50) },
+            { type: CollisionType.Ground },
+        ]) {
+            const run = chase({ ...projectileRules('HeatSeeker') }, 20, { tick: 15, collision });
+            expect(run.tick).toBe(15);
+            expectAt(run.detonatedAt, run.vehicle);
+            // The blast is on the target, so the stale collision is dropped.
+            expect(run.detonatedWith).toBe(CollisionType.None);
+        }
+    });
+
+    test('AC-8: a non-homing Ranged Hit on the tick it also hits a wall or the ground still ends on the live target', () => {
+        for (const collision of [
+            { type: CollisionType.Wall, target: wallAt(900, 0) },
+            { type: CollisionType.Ground },
+        ]) {
+            // The flyPast scene: 100 leptons a tick at an aim point 6 tiles out,
+            // the fuse point 3 tiles out; the Hit comes on tick 8 at x = 800.
+            // The target drives off sideways at 20 leptons a tick.
+            const targetPoint = new Vector3(3 * Coords.LEPTONS_PER_TILE, 0, 0);
+            const vehicle = vehicleAt(targetPoint, tileRegistry());
+            const p = fakeProjectile({ iniRot: 0, ranged: true, arm: 2 }, { aimPoint: new Vector3(6 * Coords.LEPTONS_PER_TILE, 0, 0), maxSpeed: 100 });
+            p.target = { obj: vehicle, tile: fakeTile(3, 0), getWorldCoords: () => vehicle.position.worldPosition };
+            p.fuse = new BulletFuse(new Vector3(0, 0, 0), targetPoint, 2);
+            let checks = 0;
+            p.collisionHelper.checkCollisions = () => (++checks === 8 ? collision : { type: CollisionType.None });
+            let detonatedAt: Vector3 | undefined;
+            let detonatedWith: CollisionType | undefined;
+            p.detonate = (_game: any, collisionType: CollisionType) => {
+                detonatedAt ??= p.position.worldPosition.clone();
+                detonatedWith ??= collisionType;
+            };
+            const game = fakeGame();
+            for (let tick = 0; tick < 12 && !detonatedAt; tick++) {
+                vehicle.position.worldPosition.z += 20;
+                p.update(game);
+            }
+            expect(checks).toBe(8);
+            expectAt(detonatedAt, [768, 0, 160]);
+            expect(detonatedWith).toBe(CollisionType.None);
+        }
+    });
+
+    test('AC-11: a Terror Drone ([JUMP]) fused against a vehicle that drove on infests it', () => {
+        const tileAt = tileRegistry();
+        // The vehicle starts in cell (0,0) and drives 10 leptons a tick into
+        // cell (1,0); the drone's fuse fires on tick 7 at x = 184, still in
+        // cell (0,0), while the vehicle stands at x = 300.
+        const launchPoint = new Vector3(230, 0, 128);
+        const vehicle = vehicleAt(launchPoint, tileAt);
+        const infested: any[] = [];
+        vehicle.parasiteableTrait = { infest: (drone: any) => infested.push(drone) };
+        const p = fakeProjectile({ ...projectileRules('JUMP') }, { start: new Vector3(100, 0, 128), maxSpeed: 30 });
+        useRegistry(p, tileAt);
+        p.target = { obj: vehicle, tile: tileAt(launchPoint), getWorldCoords: () => vehicle.position.worldPosition };
+        p.homingMoveDir = new Vector3(1, 0, 0);
+        const drone = { isUnit: () => true, isDestroyed: false, isAircraft: () => false };
+        p._fromObject = drone;
+        // [DroneJump]: Damage=50, Speed=30, Warhead=Parasite, LimboLaunch=yes.
+        // detonate insists on a real Weapon for the infest call.
+        const weapon = Object.create(Weapon.prototype);
+        Object.defineProperties(weapon, {
+            type: { value: WeaponType.Primary },
+            rules: { value: { damage: 50, limboLaunch: true, isSonic: false } },
+            speed: { value: 30 },
+            damage: { value: 50 },
+            warhead: { value: { rules: { parasite: true }, canDamage: () => true, computeDamage: (d: number) => d } },
+        });
+        p.fromWeapon = weapon;
+        p.fuse = new BulletFuse(p.position.worldPosition, launchPoint, p.rules.arm);
+        let detonationTile: any;
+        const realDetonate = p.detonate.bind(p);
+        p.detonate = (game: any, collisionType: CollisionType) => {
+            detonationTile ??= p.tile;
+            realDetonate(game, collisionType);
+        };
+        const game = fakeGame();
+        for (let tick = 0; tick < 10 && !detonationTile; tick++) {
+            vehicle.position.worldPosition.x += 10;
+            p.update(game);
+        }
+        expect(p.rules.iniRot).toBe(8);
+        expect(p.rules.arm).toBe(2);
+        expect(detonationTile).toBe(vehicle.tile);
+        expect(infested).toEqual([drone]);
     });
 });

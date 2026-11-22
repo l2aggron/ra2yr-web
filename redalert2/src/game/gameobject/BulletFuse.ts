@@ -20,9 +20,15 @@ export enum FuseVerdict {
  * distances, which is why the first armed tick can never report a miss.
  */
 export class BulletFuse {
-    /** BulletData::Advance: a halved distance under 64 counts as a hit. */
+    /**
+     * BulletData::Advance: compared against the HALVED distance - a halved
+     * distance under 32 (a real distance under 64 leptons) counts as a hit.
+     */
     static readonly HIT_RADIUS = 0x20;
-    /** BulletData::Advance: a halved distance under 512 can count as a miss. */
+    /**
+     * BulletData::Advance: compared against the HALVED distance - a halved
+     * distance under 256 (a real distance under 512 leptons) can count as a miss.
+     */
     static readonly MISS_RADIUS = 0x100;
 
     private readonly location: Vector3;

@@ -390,15 +390,28 @@ export class Projectile extends GameObject {
                 this.position.moveByLeptons3(toTarget);
                 shouldDetonate = true;
             }
-            if (this.checkFuse()) {
+            const verdict = this.checkFuse();
+            let movedOntoTarget = false;
+            if (verdict !== FuseVerdict.Flying) {
                 shouldDetonate = true;
+                // Retail runs the move after a same-tick collision's own
+                // SetLocation (BulletClass_Update_0x4666E0.c:643/:650 vs
+                // :713-714), so the move wins over the wall and deck snaps.
+                movedOntoTarget = this.moveOntoFusedTarget(game, verdict);
+                if (movedOntoTarget) {
+                    // The blast is at the target now, not where the bullet
+                    // collided: the detonation zone comes from the new spot.
+                    collisionType = CollisionType.None;
+                }
             }
             if (shouldDetonate) {
-                if (collisionTarget && collisionType === CollisionType.Wall) {
-                    const wallPos = collisionTarget.position.worldPosition;
-                    this.position.moveByLeptons3(wallPos.clone().sub(this.position.worldPosition));
+                if (!movedOntoTarget) {
+                    if (collisionTarget && collisionType === CollisionType.Wall) {
+                        const wallPos = collisionTarget.position.worldPosition;
+                        this.position.moveByLeptons3(wallPos.clone().sub(this.position.worldPosition));
+                    }
+                    this.snapToBridgeDeck(collisionType, collisionTarget);
                 }
-                this.snapToBridgeDeck(collisionType, collisionTarget);
                 this.collisionType = collisionType;
                 this.detonate(game, collisionType);
             }
@@ -459,11 +472,25 @@ export class Projectile extends GameObject {
             else {
                 shouldDetonate = true;
             }
-            if (this.checkFuse()) {
+            const verdict = this.checkFuse();
+            let movedOntoTarget = false;
+            if (verdict !== FuseVerdict.Flying) {
                 shouldDetonate = true;
+                // Retail's move runs after a same-tick collision's SetLocation
+                // (BulletClass_Update_0x4666E0.c:643/:650 vs :713-714): it wins.
+                movedOntoTarget = this.moveOntoFusedTarget(game, verdict);
+                if (movedOntoTarget) {
+                    // The blast is at the target now, not where the bullet
+                    // collided: the detonation zone comes from the new spot.
+                    collisionType = CollisionType.None;
+                }
             }
             if (shouldDetonate) {
-                if (collisionType) {
+                if (movedOntoTarget) {
+                    // The fuse already put the bullet on the live target: no
+                    // collision snap, overshoot or aim-point snap moves it off again.
+                }
+                else if (collisionType) {
                     if (collisionTarget && collisionType === CollisionType.Wall) {
                         const wallPos = collisionTarget.isBuilding()
                             ? Coords.tile3dToWorld(collisionTarget.tile.rx + 0.5, collisionTarget.tile.ry + 0.5, collisionTarget.tile.z)
@@ -551,17 +578,64 @@ export class Projectile extends GameObject {
         return game.rules.audioVisual.gravity * (this.rules.floater ? 0.5 : 1);
     }
     /**
-     * One tick of the proximity fuse; true means detonate here. Retail
-     * BulletClass::Update 0x4666E0 runs it for every homing bullet but only for
-     * a non-homing one that declares `Ranged=yes`, and `Dropping=yes` makes the
-     * bullet fly on through any verdict.
+     * One tick of the proximity fuse; anything but Flying means detonate here.
+     * Retail BulletClass::Update 0x4666E0 runs it for every homing bullet but
+     * only for a non-homing one that declares `Ranged=yes`, and `Dropping=yes`
+     * makes the bullet fly on through any verdict.
      */
-    private checkFuse(): boolean {
+    private checkFuse(): FuseVerdict {
         if (!this.fuse || (this.iniRot < 1 && !this.rules.ranged)) {
-            return false;
+            return FuseVerdict.Flying;
         }
         const verdict = this.fuse.advance(this.position.worldPosition);
-        return verdict !== FuseVerdict.Flying && !this.rules.dropping;
+        return this.rules.dropping ? FuseVerdict.Flying : verdict;
+    }
+    /**
+     * Retail BulletClass::Update 0x4666E0 (BulletClass_Update_0x4666E0.c:682-714)
+     * puts a fused bullet onto its target's live position (`Target->vt+0x48`
+     * into `SetLocation` `vt+0x1b4`) before `Explode` 0x468D80. The fuse point
+     * itself was recorded at launch, so without this a missile at a target that
+     * moved since would burst where the target used to be.
+     *
+     * The block runs when there is a target, the verdict is Hit or `local_199`
+     * is set, and the type is neither `Airburst` (+0x294) nor `Inaccurate`
+     * (+0x2a2). So a Missed verdict never moves the bullet here. A collision
+     * on the same tick does not stop it: :676 sends a collided bullet into the
+     * block too, and the move comes after the collision's own SetLocation.
+     * There is no target-lock condition either - a chronoshifted target still
+     * pulls the bullet in.
+     *
+     * Not modelled:
+     * - `local_199` (set at :365 when the cell under the bullet holds its own
+     *   firer), which lets a Missed verdict in too, gated by the distance
+     *   (vertical difference halved, cut to a third) against
+     *   `max(128, 2 * |velocity|)`.
+     * - :667-672 turn a Missed verdict into Hit when the firer's type has byte
+     *   +0xD94 set (the spec's JumpJet quirk; possibly BalloonHover -
+     *   unresolved), so for such a firer retail moves a Missed bullet too.
+     * - :676 skips a Dropping bullet only when nothing collided; with a
+     *   collision a Dropping Hit would still move. checkFuse reports Flying
+     *   for every Dropping bullet, and no stock non-Airburst type drops.
+     * - Retail moves to `vt+0x48`, a coordinate getter that is not resolved;
+     *   it is `getWorldCoords()` here.
+     *
+     * @returns whether the bullet was moved
+     */
+    private moveOntoFusedTarget(game: any, verdict: FuseVerdict): boolean {
+        if (verdict !== FuseVerdict.Hit || this.rules.airburst || this.rules.inaccurate) {
+            return false;
+        }
+        // Retail clears Target when the object dies; a limboed one is gone too.
+        const targetObj = this.target.obj;
+        if (targetObj && (targetObj.isDestroyed || !targetObj.isSpawned)) {
+            return false;
+        }
+        const targetPos = this.target.getWorldCoords();
+        if (!game.map.isWithinHardBounds(targetPos)) {
+            return false;
+        }
+        this.position.moveByLeptons3(targetPos.clone().sub(this.position.worldPosition));
+        return true;
     }
     private isInHomingRange(targetPos: Vector3, game: any): boolean {
         let inRange = true;
