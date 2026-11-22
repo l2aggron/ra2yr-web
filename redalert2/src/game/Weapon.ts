@@ -313,10 +313,17 @@ export class Weapon {
         return Math.floor(rateOfFire);
     }
     /**
-     * The damage one shot carries before crate, veterancy and warhead terms.
-     * Retail TechnoClass::Fire @0x6FE3E3 multiplies it by
-     * [CombatDamage]OccupyDamageMultiplier for an occupy-firing building and
-     * truncates the product there, ahead of every other modifier.
+     * The damage one shot carries before the crate, veterancy and warhead terms
+     * that Projectile.computeBaseDamage applies.
+     * Retail TechnoClass::Fire @0x6FE3E3 (gamemd.exe.asm:1322115-1322181)
+     * applies house firepower x crate and truncates, then veterancy and
+     * truncates, then the [CombatDamage]OccupyDamageMultiplier (x1.2f) for an
+     * occupy-firing building.
+     * ceiling: ours truncates damage x 1.2f first, then multiplies by
+     * baseDamageMultiplier and veteranDamageMult without intermediate
+     * truncation. The result differs only for an occupy-firing building with
+     * veterancy or a house firepower bonus. Upgrade path: move the multiplier
+     * into computeBaseDamage after those terms.
      */
     get damage(): number {
         const garrisonTrait = this.gameObject.garrisonTrait;

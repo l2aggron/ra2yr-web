@@ -570,6 +570,7 @@ export class Game {
         const projectileRules = this.rules.getProjectile(projectileName);
         const warheadRules = this.rules.getWarhead(weaponRules.warhead);
         const weapon = {
+            damage: weaponRules.damage,
             minRange: 0,
             projectileRules: projectileRules,
             range: Number.POSITIVE_INFINITY,

@@ -40,8 +40,10 @@ export class CombatDamageRules {
     // Urban combat: retail keeps the three Occupy* keys in [CombatDamage] as
     // well (rulesmd.ini:836-838). The RulesClass constructor defaults are 1.0f,
     // 1.0f and 5 (gamemd.exe.asm:1062441-1062444). The two multipliers are held
-    // as float32 in retail, which decides F2I(30 x 1.2) = 36 rather than 35 -
-    // GarrisonTrait rounds them back to float32 where the formulas use them.
+    // as float32 in retail. For an integer damage the float32 rounding changes
+    // nothing (30 x 1.2 is 36 in JS doubles as well); it matters on the ROF
+    // side, e.g. trunc(20 / fround(1.2)). GarrisonTrait rounds them back to
+    // float32 where the formulas use them.
     public occupyDamageMultiplier: number = 1;
     public occupyRofMultiplier: number = 1;
     public occupyWeaponRange: number = 5;
