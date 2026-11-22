@@ -312,7 +312,7 @@ export class GameApi {
             return this.game.generateRandomInt(min, max);
         }
         const random = this.generateRandom();
-        return Math.round(random * (max - min)) + min;
+        return Math.floor(random * (max - min + 1)) + min;
     }
     generateRandom(): number {
         return this.useGameRandom
