@@ -4,12 +4,12 @@ import { TriggerCondition } from "@/game/trigger/TriggerCondition";
 export class DestroyedAllUnitsCondition extends TriggerCondition {
     private allDestroyed: boolean;
     private houseId: number;
-    constructor(params: any[], trigger: any) {
-        super(params, trigger);
+    constructor(event: any, trigger: any) {
+        super(event, trigger);
         this.allDestroyed = false;
-        this.houseId = Number(params[1]);
+        this.houseId = Number(event.params[1]);
     }
-    check(events: any[], context: any): boolean {
+    check(_context: any, events: any[]): boolean {
         if (this.allDestroyed) {
             return true;
         }

@@ -1,8 +1,8 @@
 import { EventType } from "@/game/event/EventType";
 import { TriggerCondition } from "@/game/trigger/TriggerCondition";
 export class DestroyedOrCapturedCondition extends TriggerCondition {
-    check(events: any[], targets: any[]) {
-        return targets
+    check(_context: any, events: any[]) {
+        return events
             .filter((event) => {
             if (event.type !== EventType.ObjectDestroy &&
                 event.type !== EventType.ObjectOwnerChange) {
