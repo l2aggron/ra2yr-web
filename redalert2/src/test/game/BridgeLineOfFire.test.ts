@@ -200,6 +200,13 @@ describe('SPEC bridge line of fire: TechnoClass::GetFireError @0x6FC0B0', () => 
         const beside = unit(map, 2, 0, 0, 0);
         expect((crossFireTask(map, beside) as any).isBridgeCrossFireIllegal(shooter)).toBe(false);
     });
+
+    test('the opposite-sides rule needs a bridge cell at both ends, reversed: unbridged shooter, bridged target', () => {
+        const map = new BridgeMap().bridge(2, 0);
+        const shooter = unit(map, 0, 0, 0, 0);
+        const onDeck = unit(map, 2, 0, 0, DECK);
+        expect((crossFireTask(map, onDeck) as any).isBridgeCrossFireIllegal(shooter)).toBe(false);
+    });
 });
 
 // ---------------------------------------------------------------- the passive scan
@@ -244,6 +251,21 @@ describe('SPEC bridge line of fire: passive acquisition', () => {
         const candidate = unit(map, 2, 0, 0, DECK, { primaryWeapon: weapon, secondaryWeapon: undefined });
         const trait = new AttackTrait({} as any, map.tileOccupation);
         expect(trait.scanForTarget(scanner, weapon, worldWith(candidate)).target).toBeUndefined();
+    });
+
+    // The range gate lets a shooter standing ON the deck shoot at anything, so
+    // here only the isCrossDeckShot clause of scanForTarget can refuse.
+    test('the passive scan refuses a cross-deck candidate by the fire gate alone', () => {
+        const weapon = weaponOf(6);
+        const map = new BridgeMap().bridge(0, 0).bridge(2, 0);
+        const onDeckScanner = unit(map, 0, 0, 0, DECK, { primaryWeapon: weapon, secondaryWeapon: undefined });
+        const sameDeck = unit(map, 2, 0, 0, DECK, { primaryWeapon: weapon, secondaryWeapon: undefined });
+        const below = unit(map, 2, 0, 0, 0, { primaryWeapon: weapon, secondaryWeapon: undefined });
+        const trait = new AttackTrait({} as any, map.tileOccupation);
+        // Control: a candidate on the same side of the deck is acquired, so the
+        // range gate and the fake are not what refuses the other one.
+        expect(trait.scanForTarget(onDeckScanner, weapon, worldWith(sameDeck)).target).toBe(sameDeck);
+        expect(trait.scanForTarget(onDeckScanner, weapon, worldWith(below)).target).toBeUndefined();
     });
 });
 
