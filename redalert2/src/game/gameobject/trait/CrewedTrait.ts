@@ -1,4 +1,5 @@
 import { NotifySell } from "@/game/gameobject/trait/interface/NotifySell";
+import { isCrushKill } from "@/game/gameobject/unit/crush";
 import { NotifyDestroy } from "@/game/gameobject/trait/interface/NotifyDestroy";
 import { SideType } from "@/game/SideType";
 import { ObjectType } from "@/engine/type/ObjectType";
@@ -10,7 +11,10 @@ export class CrewedTrait {
         this.spawnSurvivors(target, context);
     }
     [NotifyDestroy.onDestroy](target: any, context: any, damageInfo: any, isSell: boolean): void {
+        // Retail spawns the crew in UnitClass::ReceiveDamage (Crewed +0xCCD,
+        // UnitClass_ReceiveDamage_0x737C90.c:263), which a crush never calls.
         if (!isSell &&
+            !isCrushKill(damageInfo) &&
             !(damageInfo?.obj === target && damageInfo.weapon?.rules.suicide) &&
             !(target.isVehicle() && target.moveTrait.isMoving()) &&
             !target.crashableTrait) {

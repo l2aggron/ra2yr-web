@@ -24,19 +24,105 @@ interface CrushObject {
     isInfantry?(): boolean;
     stance?: StanceType;
     invulnerableTrait?: { isActive(): boolean };
+    deployerTrait?: { isDeployedUncrushable(): boolean };
+    magnetizedTrait?: { isActive(): boolean };
 }
 
 /**
- * Retail InfantryClass::SequenceAI (0x520AE0) raises TechnoClass+0x2A4 on the
- * deploy sequence and clears it on undeploy, but only for a type that states
- * `DeployedCrushable=no`. The engine already flips the stance on exactly those
- * two transitions (DeployerTrait.setDeployed), so the flag is derived from it
- * rather than stored a second time.
+ * Retail TechnoClass+0x2A4, the deployed-uncrushable flag. InfantryClass::
+ * SequenceAI (0x520AE0) writes it when a sequence ENDS, and only for a type
+ * that states `DeployedCrushable=no`: the end of Deploy (0x1B) sets it, the end
+ * of Undeploy (0x1F) clears it (InfantryClass_SequenceAI_0x520AE0.c:126-137).
+ * The stance flips at the order instead, so the flag is DeployerTrait's own
+ * timed state, not the stance.
  */
 export function isDeployedUncrushable(target: CrushObject): boolean {
     return (!!target.isInfantry?.() &&
-        target.stance === StanceType.Deployed &&
-        target.rules.deployedCrushable === false);
+        target.rules.deployedCrushable === false &&
+        !!target.deployerTrait?.isDeployedUncrushable());
+}
+
+/**
+ * Retail UnitClass::TryCrushCell (0x7416A0) skips a victim whose IsFallingDown
+ * (ObjectClass+0x8D) is set: a paradropping infantryman, and an object a
+ * Magnetron holds or has let go of. In this engine the Magnetron's victim is
+ * airborne from the lift to the landing (MagnetizedTrait), so its active state
+ * is the falling state.
+ */
+export function isFallingDown(target: CrushObject): boolean {
+    return ((!!target.isInfantry?.() && target.stance === StanceType.Paradrop) ||
+        !!target.magnetizedTrait?.isActive());
+}
+
+/**
+ * The killer info the crush pass hands Game.destroyObject. `crush` marks the
+ * cause: retail's crush is Destroy -> RegisterDestruction -> Mark -> Limbo ->
+ * UnInit with no ReceiveDamage, so whatever the damage path does at death
+ * (DieSound, DeathWeapon, crew, debris) does not happen. DeathType.Crush alone
+ * cannot say so: the Chronosphere landing sets it too (ChronoSphereEffect) to
+ * drop the infantry death sequence, and that kill is not a crush.
+ */
+export interface CrushKiller {
+    player: any;
+    obj: any;
+    crush: true;
+}
+
+export function crushKiller(crusher: { owner: any }): CrushKiller {
+    return { player: crusher.owner, obj: crusher, crush: true };
+}
+
+export function isCrushKill(killer: unknown): boolean {
+    return (killer as Partial<CrushKiller> | undefined)?.crush === true;
+}
+
+interface ForwardsTilter {
+    rocking?: { facing: number; speed: number };
+    applyRockingSpeed(facing: number, speed: number): void;
+}
+
+/**
+ * Retail TechnoClass+0x334 RockingForwardsPerFrame ("positive pushes ass up")
+ * on this engine's one-axis rocker: a rock at facing 0 pivots on the front edge
+ * and lifts the rear, a rock at facing 180 lifts the nose (Warhead.rockVehicle
+ * passes the direction away from the blast). A speed already in flight on that
+ * axis is kept and offset, as retail's `+=` does.
+ */
+function writeForwardsTilt(vehicle: ForwardsTilter, speed: (current: number) => number): void {
+    const live = vehicle.rocking;
+    const current = live?.facing === 0 ? live.speed : live?.facing === 180 ? -live.speed : 0;
+    const next = speed(current);
+    if (live?.facing === 180) {
+        vehicle.applyRockingSpeed(180, -next);
+    }
+    else if (live?.facing === 0 || next >= 0) {
+        vehicle.applyRockingSpeed(0, next);
+    }
+    else {
+        vehicle.applyRockingSpeed(180, -next);
+    }
+}
+
+/**
+ * Retail UnitClass::UpdatePosition (0x739EC0) on the wall crush:
+ * `RockingForwardsPerFrame += 0.02` (UnitClass_FUN739ec0_0x739EC0.c:505), with
+ * no TiltsWhenCrushes test.
+ */
+export const WALL_CRUSH_TILT_SPEED = 0.02;
+export function tiltOnWallCrush(vehicle: ForwardsTilter): void {
+    writeForwardsTilt(vehicle, (current) => current + WALL_CRUSH_TILT_SPEED);
+}
+
+/**
+ * Retail DriveLocomotionClass::ProcessCollision (0x4B0F20) as the crusher
+ * enters a cell holding a `Wall=yes` overlay: `RockingForwardsPerFrame =
+ * -0.05`, nose up, only WHEN the type states TiltsWhenCrushes (+0xD2B,
+ * DriveLocomotionClass_ProcessCollision_0x4B0F20.c:514-519). This is the one
+ * reader of the key on the wall path.
+ */
+export const WALL_APPROACH_TILT_SPEED = -0.05;
+export function tiltOnWallApproach(vehicle: ForwardsTilter): void {
+    writeForwardsTilt(vehicle, () => WALL_APPROACH_TILT_SPEED);
 }
 
 /**

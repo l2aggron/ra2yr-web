@@ -1,4 +1,5 @@
 import { SpeedType } from '@/game/type/SpeedType';
+import { crushesAllWalls } from '@/game/gameobject/unit/crush';
 import { TiberiumTrait } from '@/game/gameobject/trait/TiberiumTrait';
 import { TiberiumType } from '@/engine/type/TiberiumType';
 import { Vector2 } from '@/game/math/Vector2';
@@ -126,6 +127,9 @@ export class MapApi {
                 })
                 : undefined,
             maxExpandedNodes: options?.maxExpandedNodes,
+            // The mover's MovementZone, when the caller has it: a CrusherAll
+            // mover (Battle Fortress) paths over walls (CellClass::IsClearToMove 0x4834A0).
+            crushesAllWalls: crushesAllWalls(options?.movementZone),
         });
         return path.map(node => ({ tile: node.tile, onBridge: !!node.onBridge }));
     }

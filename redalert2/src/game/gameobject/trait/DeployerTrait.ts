@@ -4,6 +4,7 @@ import { ZoneType } from "../unit/ZoneType";
 import { UnitDeployUndeployEvent } from "@/game/event/UnitDeployUndeployEvent";
 import { getDeployTransitionTicks, DeployAnimArt } from "@/game/art/animDuration";
 import { fnv32a } from "@/util/math";
+import { SequenceType } from "@/game/art/SequenceType";
 enum DeployFireState {
     None = 0,
     PreparingToFire = 1,
@@ -19,6 +20,7 @@ interface GameObject {
     art: {
         fireUp: number;
         deployingAnim?: DeployAnimArt;
+        sequences?: Map<SequenceType, { frameCount: number }>;
     };
     isFiring: boolean;
     onBridge: boolean;
@@ -32,6 +34,7 @@ interface GameObject {
         undeployDelay?: number;
         isSimpleDeployer?: boolean;
         deployToLand?: boolean;
+        deployedCrushable?: boolean;
     };
 }
 interface Weapon {
@@ -80,11 +83,45 @@ export class DeployerTrait implements NotifyTick {
     private undeploying: boolean = false;
     private transitionTicksRemaining: number = 0;
     private transitionDispatched: boolean = false;
+    // Retail TechnoClass+0x2A4: raised when the Deploy sequence ends, dropped
+    // when the Undeploy sequence ends (see isDeployedUncrushable).
+    private deployedUncrushable: boolean = false;
+    private uncrushableTicksRemaining: number = 0;
     constructor(gameObject: GameObject) {
         this.gameObject = gameObject;
     }
     isDeployed(): boolean {
         return this.deployed;
+    }
+    /**
+     * Retail TechnoClass+0x2A4, read by ObjectClass::IsCrushable 0x5F6CD0.
+     * InfantryClass::SequenceAI (0x520AE0) writes it as a sequence ends, and
+     * only for `DeployedCrushable=no`: Deploy (0x1B) ending sets it, Undeploy
+     * (0x1F) ending clears it (InfantryClass_SequenceAI_0x520AE0.c:126-137). So
+     * the infantryman is crushable for the whole deploy animation and still
+     * uncrushable for the whole undeploy animation. The sequence runs one frame
+     * per tick here, as the renderer plays Deploy and Undeploy.
+     * ceiling: no sim-side sequence player, the frame count stands in for it; an
+     * interrupted sequence (killed mid-deploy) is not modelled.
+     */
+    isDeployedUncrushable(): boolean {
+        return this.deployedUncrushable;
+    }
+    private startUncrushableTransition(deployed: boolean): void {
+        const gameObject = this.gameObject;
+        if (!gameObject.isInfantry() || gameObject.rules.deployedCrushable !== false) {
+            return;
+        }
+        const sequence = gameObject.art.sequences?.get(deployed ? SequenceType.Deploy : SequenceType.Undeploy);
+        this.uncrushableTicksRemaining = sequence?.frameCount ?? 0;
+        if (this.uncrushableTicksRemaining <= 0) {
+            this.deployedUncrushable = deployed;
+        }
+    }
+    private tickUncrushableTransition(): void {
+        if (this.uncrushableTicksRemaining > 0 && --this.uncrushableTicksRemaining === 0) {
+            this.deployedUncrushable = this.deployed;
+        }
     }
     /** Mid-transition (deploying or undeploying), timed by DeployingAnim. */
     isTransitioning(): boolean {
@@ -104,6 +141,7 @@ export class DeployerTrait implements NotifyTick {
             const gameObject = this.gameObject;
             if (gameObject.isInfantry()) {
                 gameObject.stance = deployed ? StanceType.Deployed : StanceType.None;
+                this.startUncrushableTransition(deployed);
             }
             if (deployed) {
                 this.deployFireState = DeployFireState.PreparingToFire;
@@ -155,6 +193,7 @@ export class DeployerTrait implements NotifyTick {
         this.transitionTicksRemaining = anim ? getDeployTransitionTicks(anim, deploying ? 1 : 2) : 0;
     }
     [NotifyTick.onTick](gameObject: GameObject, context: GameContext): void {
+        this.tickUncrushableTransition();
         if (this.pendingLanding) {
             if (gameObject.zone === ZoneType.Ground) {
                 this.pendingLanding = false;
@@ -261,6 +300,8 @@ export class DeployerTrait implements NotifyTick {
             this.deploying ? 1 : 0,
             this.undeploying ? 1 : 0,
             this.transitionTicksRemaining,
+            this.deployedUncrushable ? 1 : 0,
+            this.uncrushableTicksRemaining,
         ]);
     }
     debugGetState(): {

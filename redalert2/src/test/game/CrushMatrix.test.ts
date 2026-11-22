@@ -14,7 +14,7 @@ import { Terrain } from '@/game/map/Terrain';
 import { MoveTrait } from '@/game/gameobject/trait/MoveTrait';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 import { EventType } from '@/game/event/EventType';
-import { CRUSH_RANGE_LEPTONS_SQ, tileCenterLeptons } from '@/game/gameobject/unit/crush';
+import { CRUSH_RANGE_LEPTONS_SQ, WALL_CRUSH_TILT_SPEED, crushKiller, isCrushKill, tileCenterLeptons } from '@/game/gameobject/unit/crush';
 import { Coords } from '@/game/Coords';
 
 // Task yr-crush-matrix-omnicrusher / hypothesis-crush-matrix: retail's crush is
@@ -172,6 +172,12 @@ interface ActorOptions {
     stance?: StanceType;
     ironCurtained?: boolean;
     offset?: { x: number; y: number };
+    /** DeployerTrait's deployed-uncrushable flag (retail TechnoClass+0x2A4). */
+    deployedUncrushable?: boolean;
+    /** Held or dropped by a Magnetron (MagnetizedTrait active). */
+    magnetized?: boolean;
+    /** A rock already in flight, in Vehicle.rocking's shape. */
+    rocking?: { facing: number; speed: number };
 }
 
 function actor(rules: any, kind: 'vehicle' | 'infantry' | 'building' | 'overlay', options: ActorOptions = {}) {
@@ -190,12 +196,20 @@ function actor(rules: any, kind: 'vehicle' | 'infantry' | 'building' | 'overlay'
         infDeathType: undefined as any,
         position: { worldPosition: { x: CENTER.x + offset.x, y: 0, z: CENTER.y + offset.y }, tileElevation: 0 },
         invulnerableTrait: { isActive: () => !!options.ironCurtained },
+        deployerTrait: { isDeployedUncrushable: () => !!options.deployedUncrushable },
+        magnetizedTrait: { isActive: () => !!options.magnetized },
         crusher: !!rules.crusher,
         crateBonuses: { speed: 1 },
         healthTrait: { health: 100 },
         traits: { filter: () => [] },
-        applyRocking(_x: number, _y: number) { (this as any).rocked = true; },
-        rocked: false,
+        rocking: options.rocking ? { ...options.rocking } : undefined as { facing: number; speed: number } | undefined,
+        /** Vehicle.applyRockingSpeed's contract: same facing keeps the rock and replaces its speed. */
+        applyRockingSpeed(facing: number, speed: number) {
+            const live = (this as any).rocking;
+            if (live && (facing - live.facing) % 360 === 0) live.speed = speed;
+            else if (live && ((facing - live.facing) % 360 + 360) % 360 === 180) live.speed = -speed;
+            else (this as any).rocking = { facing, speed };
+        },
         isUnit: () => kind === 'vehicle' || kind === 'infantry',
         isVehicle: () => kind === 'vehicle',
         isInfantry: () => kind === 'infantry',
@@ -220,6 +234,7 @@ function actor(rules: any, kind: 'vehicle' | 'infantry' | 'building' | 'overlay'
 function crushPass(crusherRules: any, victims: any[], crusherOptions: ActorOptions = {}) {
     const crusher: any = actor(crusherRules, 'vehicle', { owner: 'me', ...crusherOptions });
     const destroyed: any[] = [];
+    const killers: any[] = [];
     const game: any = {
         currentTick: 1,
         map: {
@@ -237,12 +252,12 @@ function crushPass(crusherRules: any, victims: any[], crusherOptions: ActorOptio
         traits: { filter: () => [] },
         crateGeneratorTrait: { pickupCrate: () => {} },
         areFriendly: (a: any, b: any) => a.owner === b.owner,
-        destroyObject: (obj: any) => { obj.isDestroyed = true; destroyed.push(obj); },
+        destroyObject: (obj: any, killer: any) => { obj.isDestroyed = true; destroyed.push(obj); killers.push(killer); },
     };
     const trait = new MoveTrait(crusher, game.map.tileOccupation);
     crusher.moveTrait = trait;
     trait.handleTileChange(TILE, undefined, false, game);
-    return { crusher, destroyed };
+    return { crusher, destroyed, killers };
 }
 
 const noopSubscribe = { subscribe: () => {} };
@@ -312,7 +327,7 @@ describe('an ordinary Crusher=yes tank', () => {
         const conscript = actor(CONSCRIPT, 'infantry');
         const tank = actor(RHINO, 'vehicle');
         const standingGgi = actor(GUARDIAN_GI, 'infantry');
-        const deployedGgi = actor(GUARDIAN_GI, 'infantry', { stance: StanceType.Deployed });
+        const deployedGgi = actor(GUARDIAN_GI, 'infantry', { stance: StanceType.Deployed, deployedUncrushable: true });
         const { destroyed } = crushPass(RHINO, [conscript, tank, standingGgi, deployedGgi]);
         expect(destroyed).toEqual([conscript, standingGgi]);
         expect(conscript.deathType).toBe(DeathType.Crush);
@@ -325,6 +340,16 @@ describe('an ordinary Crusher=yes tank', () => {
         const theirs = actor(CONSCRIPT, 'infantry', { owner: 'enemy' });
         const { destroyed } = crushPass(RHINO, [mine, theirs]);
         expect(destroyed).toEqual([theirs]);
+    });
+
+    test('AC-16: a falling victim is skipped - a paradropping one and one a Magnetron dropped', () => {
+        // UnitClass_TryCrushCell_0x7416A0.c:55 skips IsFallingDown (+0x8D).
+        const paradropping = actor(CONSCRIPT, 'infantry', { stance: StanceType.Paradrop });
+        const dropped = actor(CONSCRIPT, 'infantry', { magnetized: true });
+        const droppedTank = actor(RHINO, 'vehicle', { magnetized: true });
+        const standing = actor(CONSCRIPT, 'infantry');
+        expect(crushPass(RHINO, [paradropping, dropped, standing]).destroyed).toEqual([standing]);
+        expect(crushPass(BATTLE_FORTRESS, [droppedTank]).destroyed).toEqual([]);
     });
 
     test('AC-5: an iron-curtained victim is not crushed, by either branch', () => {
@@ -349,7 +374,7 @@ describe('the Battle Fortress (OmniCrusher=yes)', () => {
     });
 
     test('AC-4: a deployed DeployedCrushable=no infantry is crushed anyway', () => {
-        const deployedGgi = actor(GUARDIAN_GI, 'infantry', { stance: StanceType.Deployed });
+        const deployedGgi = actor(GUARDIAN_GI, 'infantry', { stance: StanceType.Deployed, deployedUncrushable: true });
         expect(crushPass(BATTLE_FORTRESS, [deployedGgi]).destroyed).toEqual([deployedGgi]);
     });
 
@@ -416,13 +441,23 @@ describe('walls (AC-7)', () => {
         expect(terrain.isBlockerObject(sandbags, TILE, false, SpeedType.Foot, true, false)).toBe(true);
     });
 
-    test('the rocking on a wall crush is gated on TiltsWhenCrushes', () => {
+    test('AC-18: the wall crush adds 0.02 to the forwards tilt and reads no TiltsWhenCrushes', () => {
+        // UnitClass_FUN739ec0_0x739EC0.c:505 - `in_ECX[0xcd] += 0.02`, +0x334
+        // RockingForwardsPerFrame, with no read of +0xD2B on that path.
+        expect(WALL_CRUSH_TILT_SPEED).toBe(0.02);
         const tilting = crushPass(RHINO, [actor(SANDBAGS, 'overlay')]);
-        expect(tilting.crusher.rocked).toBe(true);
+        expect(tilting.crusher.rocking).toEqual({ facing: 0, speed: 0.02 });
         const stiffIni = new IniFile('[HTNK]\nCrusher=yes\nMovementZone=Destroyer\nTiltsWhenCrushes=no\n');
         const stiff = new TechnoRules(ObjectType.Vehicle, stiffIni.getSection('HTNK') as any, 0, {});
         expect(stiff.tiltsWhenCrushes).toBe(false);
-        expect(crushPass(stiff, [actor(SANDBAGS, 'overlay')]).crusher.rocked).toBe(false);
+        expect(crushPass(stiff, [actor(SANDBAGS, 'overlay')]).crusher.rocking).toEqual({ facing: 0, speed: 0.02 });
+        // `+=`: the nose-up rock of the approach (-0.05, a facing-180 rock here)
+        // is kept and offset, not restarted.
+        const climbing = crushPass(RHINO, [actor(SANDBAGS, 'overlay')], { rocking: { facing: 180, speed: 0.05 } });
+        expect(climbing.crusher.rocking.facing).toBe(180);
+        expect(climbing.crusher.rocking.speed).toBeCloseTo(0.03, 10);
+        // A crushed techno rocks nothing on this path.
+        expect(crushPass(RHINO, [actor(CONSCRIPT, 'infantry')]).crusher.rocking).toBeUndefined();
     });
 });
 
@@ -455,8 +490,36 @@ describe('the crush event itself', () => {
                 rules: { dieSound: 'GuardianGIDie', crushSound: 'InfantrySquish', spawned: false },
                 owner: {}, position: { worldPosition: { x: 9, y: 9, z: 9 } },
             },
-            attackerInfo: { obj: { position: { worldPosition: crusherPosition } } },
+            attackerInfo: crushKiller({ owner: {}, position: { worldPosition: crusherPosition } }),
         });
         expect(played).toEqual([{ sound: 'InfantrySquish', position: crusherPosition }]);
+    });
+
+    test('AC-13: a Chronosphere landing kill keeps its DieSound, at the victim', () => {
+        // ChronoSphereEffect sets DeathType.Crush on the infantry it lands on
+        // (to drop the death sequence) and kills with { player, obj: teleported }.
+        const played: { sound: string; position: any }[] = [];
+        const worldSound = { playEffect: (sound: string, position: any) => played.push({ sound, position }) };
+        const handler: any = new SoundHandler({} as any, worldSound as any, { play: () => undefined } as any,
+            undefined as any, undefined as any, undefined as any, undefined as any, undefined as any);
+        const victimPosition = { x: 9, y: 9, z: 9 };
+        handler.handleObjectDestroySound({
+            type: EventType.ObjectDestroy,
+            target: {
+                isTechno: () => true, isBuilding: () => false, isUnit: () => true,
+                deathType: DeathType.Crush,
+                rules: { dieSound: 'GuardianGIDie', crushSound: 'InfantrySquish', spawned: false },
+                owner: {}, position: { worldPosition: victimPosition },
+            },
+            attackerInfo: { player: {}, obj: { position: { worldPosition: { x: 1, y: 2, z: 3 } } } },
+        });
+        expect(played).toEqual([{ sound: 'GuardianGIDie', position: victimPosition }]);
+    });
+
+    test('the crush pass hands destroyObject the crush killer info', () => {
+        const conscript = actor(CONSCRIPT, 'infantry');
+        const { crusher, killers } = crushPass(RHINO, [conscript]);
+        expect(killers).toEqual([{ player: 'me', obj: crusher, crush: true }]);
+        expect(isCrushKill(killers[0])).toBe(true);
     });
 });

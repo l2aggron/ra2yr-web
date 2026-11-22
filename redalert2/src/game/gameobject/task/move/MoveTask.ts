@@ -26,10 +26,11 @@ import type { Tile } from "@/game/map/Tile";
 import type { GameObject } from "@/game/gameobject/GameObject";
 import type { Bridge } from "@/game/gameobject/Bridge";
 import type { Unit } from "@/game/gameobject/Unit";
+import type { Vehicle } from "@/game/gameobject/Vehicle";
 import type { Locomotor } from "@/game/gameobject/locomotor/Locomotor";
 import type { Weapon } from "@/game/gameobject/Weapon";
 import { Target } from "@/game/Target";
-import { crushesAllWalls } from "@/game/gameobject/unit/crush";
+import { crushesAllWalls, isCrushableBy, tiltOnWallApproach } from "@/game/gameobject/unit/crush";
 const VELOCITY_FACTOR = 1.5;
 const MAX_PLANNING_TICKS = 200;
 const WAIT_TICKS = 40;
@@ -209,7 +210,7 @@ export class MoveTask extends Task {
             const bridge = canUseBridgeLayer
                 ? map.tileOccupation.getBridgeOnTile(tile)
                 : undefined;
-            return (map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), !!bridge, ignoredBlockers) > 0 &&
+            return (map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), !!bridge, ignoredBlockers, false, crushesAllWalls(unit.rules.movementZone)) > 0 &&
                 !map.terrain
                     .findObstacles({ tile, onBridge: bridge }, unit)
                     .find((obstacle) => !ignoredBlockers?.includes(obstacle.obj)));
@@ -251,7 +252,7 @@ export class MoveTask extends Task {
             .getObjectsOnTile(startTile)
             .find((obj) => obj.isBuilding());
         if (startBuilding &&
-            !this.game.map.terrain.getPassableSpeed(startTile, unit.rules.speedType, unit.isInfantry(), false)) {
+            !this.game.map.terrain.getPassableSpeed(startTile, unit.rules.speedType, unit.isInfantry(), false, [], false, crushesAllWalls(unit.rules.movementZone))) {
             const isIgnored = this.options?.ignoredBlockers?.includes(startBuilding);
             if (!isIgnored) {
                 plan.ignoredBlockers.push(startBuilding);
@@ -587,7 +588,7 @@ export class MoveTask extends Task {
                     }
                 }
                 for (const node of pathToCheck) {
-                    if (!map.terrain.getPassableSpeed(node.tile, unit.rules.speedType, unit.isInfantry(), !!node.onBridge, this.options?.ignoredBlockers)) {
+                    if (!map.terrain.getPassableSpeed(node.tile, unit.rules.speedType, unit.isInfantry(), !!node.onBridge, this.options?.ignoredBlockers, false, crushesAllWalls(unit.rules.movementZone))) {
                         if (this.options?.stopOnBlocker &&
                             map.terrain
                                 .findObstacles(node, unit)
@@ -630,22 +631,14 @@ export class MoveTask extends Task {
                             unit.moveTrait.moveState = MoveState.ReachedNextWaypoint;
                             return this.onTick(unit);
                         }
-                        const crossableWall = crushesAllWalls(unit.rules.movementZone) &&
-                            obstacle.obj.isOverlay() &&
-                            obstacle.obj.rules.wall;
-                        if (obstacle.obj.rules.crushable || crossableWall) {
-                            if (unit.crusher &&
-                                (crossableWall ||
-                                    ([SpeedType.Track, SpeedType.Hover].includes(unit.rules.speedType) &&
-                                        (!obstacle.obj.isTechno() || !this.game.areFriendly(obstacle.obj, unit))))) {
-                                continue;
-                            }
-                            if (!obstacle.obj.isTechno()) {
-                                this.needsPathUpdate = true;
-                                unit.moveTrait.currentWaypoint = undefined;
-                                unit.moveTrait.moveState = MoveState.ReachedNextWaypoint;
-                                return this.onTick(unit);
-                            }
+                        if (this.canDriveOver(unit, obstacle.obj)) {
+                            continue;
+                        }
+                        if (obstacle.obj.isOverlay()) {
+                            this.needsPathUpdate = true;
+                            unit.moveTrait.currentWaypoint = undefined;
+                            unit.moveTrait.moveState = MoveState.ReachedNextWaypoint;
+                            return this.onTick(unit);
                         }
                         if (obstacle.obj.isTerrain()) {
                             if (!unit.isInfantry()) {
@@ -869,6 +862,15 @@ export class MoveTask extends Task {
                         return false;
                     }
                 }
+                if (unit.crusher &&
+                    unit.isVehicle() &&
+                    unit.rules.tiltsWhenCrushes &&
+                    pathToCheck.some((node) => !node.onBridge &&
+                        map
+                            .getGroundObjectsOnTile(node.tile)
+                            .some((obj) => obj.isOverlay() && obj.rules.wall))) {
+                    tiltOnWallApproach(unit as unknown as Vehicle);
+                }
                 if (unit.crusher && currentVelocity) {
                     const currentIndex = this.path!.indexOf(unit.moveTrait.currentWaypoint!);
                     if (currentIndex > 0) {
@@ -878,9 +880,7 @@ export class MoveTask extends Task {
                             .filter((obj) => obj.isInfantry() &&
                             obj.onBridge === !!nextNode.onBridge &&
                             !this.game.areFriendly(obj, unit))) {
-                            if (!crushable.unitOrderTrait.hasTasks()) {
-                                crushable.unitOrderTrait.addTask(new ScatterTask(this.game, undefined, undefined));
-                            }
+                            this.scatterAhead(crushable);
                         }
                     }
                 }
@@ -948,6 +948,53 @@ export class MoveTask extends Task {
         }
         return false;
     }
+    /**
+     * Retail UnitClass::IsCellOccupied (gamemd.exe 0x73F0A0,
+     * out/UnitClass_EvaluateTarget_0x73F0A0.c): an enemy techno in the cell
+     * ahead lets a `Crusher=yes` mover in only WHEN ObjectClass::IsCrushable
+     * accepts it (:317-319), with no SpeedType test; any other techno stays a
+     * blocker. A wall overlay lets it in WHEN it is `Crushable=yes` and the
+     * mover is a crusher, or WHEN the mover's MovementZone is CrusherAll
+     * (:136-139). Only a vehicle: FootClass::TryCrushCell (0x41C130) is empty,
+     * so an infantryman never crushes what it walks into.
+     */
+    private canDriveOver(unit: Unit, obj: GameObject): boolean {
+        if (obj.isOverlay()) {
+            return ((unit.crusher && !!obj.rules.crushable) ||
+                (crushesAllWalls(unit.rules.movementZone) && !!obj.rules.wall));
+        }
+        return obj.isTechno() && unit.isVehicle() && unit.crusher && isCrushableBy(obj, unit, this.game);
+    }
+    /**
+     * Retail TryCrushCell(cell, warn=1) -> CellClass::ScatterContent with
+     * ignoreMission=1: the infantryman scatters whatever it is doing, then
+     * carries on with it. Busy with a move or an attack, its task is resumed
+     * after the scatter, the way ExitFactoryTask clears a ramp; one scatter at
+     * a time, so a crusher warning every tick does not stack them.
+     */
+    private scatterAhead(infantry: GameObject): void {
+        const orders = infantry.unitOrderTrait;
+        const tasks = orders.getTasks();
+        if (tasks.some((task: Task) => task instanceof ScatterTask)) {
+            return;
+        }
+        const scatter = new ScatterTask(this.game, undefined, undefined);
+        const current = tasks[0];
+        if (!current) {
+            orders.addTask(scatter);
+            return;
+        }
+        // Resumable: the task's own class knows how to restart itself (MoveTask,
+        // AttackMoveTask, AttackTask, AttackMoveTargetTask) - not a subclass that
+        // only inherits MoveTask's, such as ExitFactoryTask.
+        const resumable = Object.prototype.hasOwnProperty.call(Object.getPrototypeOf(current), "duplicate");
+        if (resumable && current.isRunning() && current.cancellable) {
+            const resumed = (current as any).duplicate();
+            current.cancel();
+            orders.addTaskNext(resumed);
+            orders.addTaskNext(scatter);
+        }
+    }
     private selectWeaponVsObstacle(unit: Unit, target: GameObject): Weapon | undefined {
         if (this.game.areFriendly(target, unit) ||
             !unit.attackTrait ||
@@ -983,9 +1030,10 @@ export class MoveTask extends Task {
         else {
             const forceGroundLayer = Target.usesGroundLayerUnderBridge(unit);
             const unitOnBridge = forceGroundLayer ? false : unit.onBridge;
+            const crossesAllWalls = crushesAllWalls(unit.rules.movementZone);
             const islandMap = !this.options?.ignoredBlockers?.length &&
-                map.terrain.getPassableSpeed(unit.tile, unit.rules.speedType, unit.isInfantry(), unitOnBridge)
-                ? this.game.map.terrain.getIslandIdMap(unit.rules.speedType, unit.isInfantry())
+                map.terrain.getPassableSpeed(unit.tile, unit.rules.speedType, unit.isInfantry(), unitOnBridge, [], false, crossesAllWalls)
+                ? this.game.map.terrain.getIslandIdMap(unit.rules.speedType, unit.isInfantry(), crossesAllWalls)
                 : undefined;
             const unitIslandId = islandMap?.get(unit.tile, unitOnBridge);
             const moveHelper = new MovePositionHelper(map);

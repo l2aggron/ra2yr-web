@@ -1,4 +1,5 @@
 import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
+import { isCrushKill } from '@/game/gameobject/unit/crush';
 import { EventType } from '@/game/event/EventType';
 import { SoundKey } from '@/engine/sound/SoundKey';
 import { ChannelType } from '@/engine/sound/ChannelType';
@@ -12,7 +13,6 @@ import { OrderFeedbackType } from '@/game/order/OrderFeedbackType';
 import { QueueType, QueueStatus } from '@/game/player/production/ProductionQueue';
 import { isGattlingSpinningUp } from '@/game/gameobject/trait/GattlingTrait';
 import { isEnslaved, canTakeOrders } from '@/game/gameobject/unit/isEnslaved';
-import { DeathType } from '@/game/gameobject/common/DeathType';
 
 const detectedSuperWeaponEvaByType = new Map([
     [SuperWeaponType.MultiMissile, 'EVA_NuclearSiloDetected'],
@@ -351,10 +351,12 @@ export class SoundHandler {
         const target = event.target;
         let sound: string | undefined;
         let position = target.position.worldPosition;
-        if (target.deathType === DeathType.Crush) {
+        if (isCrushKill(event.attackerInfo)) {
             // Retail UnitClass::TryCrushCell (0x7416A0) plays the VICTIM's
             // CrushSound at the CRUSHER's location. A crush deals no damage, so
-            // the DieSound the damage path would play never happens.
+            // the DieSound the damage path would play never happens. Keyed on
+            // the crush pass's killer info, not on DeathType.Crush, which the
+            // Chronosphere landing also sets on a kill that keeps its DieSound.
             sound = target.rules.crushSound;
             position = (event.attackerInfo?.obj ?? target).position.worldPosition;
         }

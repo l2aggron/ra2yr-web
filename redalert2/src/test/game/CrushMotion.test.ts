@@ -1,0 +1,642 @@
+import { describe, expect, spyOn, test } from 'bun:test';
+// HarvesterTrait first breaks the MoveTask import cycle (same trick as the other MoveTask tests).
+import '@/game/gameobject/trait/HarvesterTrait';
+import { IniFile } from '@/data/IniFile';
+import { ObjectType } from '@/engine/type/ObjectType';
+import { TerrainType } from '@/engine/type/TerrainType';
+import { TechnoRules } from '@/game/rules/TechnoRules';
+import { OverlayRules } from '@/game/rules/OverlayRules';
+import { LandType } from '@/game/type/LandType';
+import { SpeedType } from '@/game/type/SpeedType';
+import { MovementZone } from '@/game/type/MovementZone';
+import { StanceType } from '@/game/gameobject/infantry/StanceType';
+import { DeathType } from '@/game/gameobject/common/DeathType';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { Terrain } from '@/game/map/Terrain';
+import { TileOccupation } from '@/game/map/TileOccupation';
+import { TileCollection } from '@/game/map/TileCollection';
+import { ObjectPosition } from '@/game/gameobject/ObjectPosition';
+import { MoveTrait } from '@/game/gameobject/trait/MoveTrait';
+import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
+import { DeployerTrait } from '@/game/gameobject/trait/DeployerTrait';
+import { ArmedTrait } from '@/game/gameobject/trait/ArmedTrait';
+import { CrewedTrait } from '@/game/gameobject/trait/CrewedTrait';
+import { SpawnDebrisTrait } from '@/game/gameobject/trait/SpawnDebrisTrait';
+import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
+import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
+import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
+import { Task } from '@/game/gameobject/task/system/Task';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
+import { SequenceReader } from '@/game/art/SequenceReader';
+import { MapApi } from '@/game/api/MapApi';
+import { Vector3 } from '@/game/math/Vector3';
+import { crushKiller, isCrushableBy } from '@/game/gameobject/unit/crush';
+
+// Task yr-crush-matrix-omnicrusher, work order 2026-11-22 (AC-8..AC-12,
+// AC-14, AC-15, AC-17, AC-18). These drive the real MoveTask over a real
+// Terrain + TileOccupation, so the crush is reached the way a move order
+// reaches it: the collision gate, the per-tick path check, the warn pass and
+// MoveTrait.handleTileChange in that order. Retail references:
+// UnitClass::IsCellOccupied 0x73F0A0 (out/UnitClass_EvaluateTarget_0x73F0A0.c)
+// for the gate, CellClass::IsClearToMove 0x4834A0 for walls,
+// UnitClass::TryCrushCell 0x7416A0 for the crush and the warn pass.
+
+/** Verbatim excerpt of kflow/sources/gamemd-decompile/cache/rulesmd.ini. */
+const RULES_INI = `
+[BFRT]
+Name=Battle Fortress
+Strength=600
+Armor=heavy
+Speed=4
+Crusher=yes
+OmniCrusher=yes;gs can crush things not normally crushable
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
+MovementZone=CrusherAll;gs OmniCrush handles crushing tanks and such, this handles walls
+OmniCrushResistant=yes; so Crusher can crush Crushable, OmniCrusher trumps Crushable=no, and then OmniCrushResistant trumps OmniCrusher
+
+[HTNK]
+Name=Rhino Heavy Tank
+Strength=400
+Armor=heavy
+Speed=6
+Crusher=yes
+CrushSound=TankCrush
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Destroyer
+
+[GGI]
+Name=Guardian GI
+CrushSound=InfantrySquish
+Strength=100
+Armor=none
+Speed=3
+Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Infantry
+Deployer=yes
+Crushable=yes
+DeployedCrushable=no
+
+[E1]
+Name=GI
+CrushSound=InfantrySquish
+Strength=125
+Armor=none
+Speed=4
+Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Infantry
+Deployer=yes
+Crushable=yes
+
+[IVAN]
+Name=Crazy Ivan    ;locked
+Strength=125
+Primary=IvanBomber
+Explodes=yes
+Armor=none
+CrushSound=InfantrySquish
+Speed=4
+Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Infantry
+
+[DTRUCK]
+Name=Demolitions Truck
+Primary=Demobomb
+Strength=150
+Armor=light
+Speed=5 ;changed on 11/29 from 6 to 5
+Crusher=no
+Crewed=no
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Normal
+MaxDebris=2
+DebrisTypes=TIRE
+DeathWeapon=Demobomb
+Explodes=yes
+
+[TRUCKA]
+Name=Truck
+Strength=200
+Armor=light
+Speed=4
+Crusher=no
+Crewed=yes
+CrushSound=TankCrush
+Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Normal
+MaxDebris=2
+DebrisTypes=TIRE
+
+[CAKRMW]
+Name=Kremlen Walls
+Strength=300
+Armor=wood
+CrushSound=WallCrushKremlin
+Crushable=no
+Wall=yes
+`;
+
+/** Verbatim excerpt of kflow/sources/gamemd-decompile/cache/artmd.ini. */
+const GGI_SEQUENCE_INI = `
+[GuardianGISequence]
+Ready=0,1,1
+Deploy=300,15,0
+Deployed=315,1,1
+Undeploy=180,2,2
+`;
+
+const ini = new IniFile(RULES_INI);
+const technoRules = (name: string, type: ObjectType) => new TechnoRules(type, ini.getSection(name) as any, 0, {});
+const BATTLE_FORTRESS = technoRules('BFRT', ObjectType.Vehicle);
+const RHINO = technoRules('HTNK', ObjectType.Vehicle);
+const GUARDIAN_GI = technoRules('GGI', ObjectType.Infantry);
+const GI = technoRules('E1', ObjectType.Infantry);
+const CRAZY_IVAN = technoRules('IVAN', ObjectType.Infantry);
+const DEMO_TRUCK = technoRules('DTRUCK', ObjectType.Vehicle);
+const TRUCK = technoRules('TRUCKA', ObjectType.Vehicle);
+const KREMLIN_WALL = new OverlayRules(ObjectType.Overlay, ini.getSection('CAKRMW') as any, 0, {});
+const GGI_SEQUENCES = new SequenceReader().readIni(new IniFile(GGI_SEQUENCE_INI).getSection('GuardianGISequence') as any);
+
+const noopEvent = { subscribe: () => {}, unsubscribe: () => {} };
+let nextId = 1;
+
+/** A width x height map of clear ground, with the real TileOccupation and Terrain on it. */
+function makeWorld(width: number, height: number) {
+    const tiles: any[] = [];
+    const tilesByRxy: any[] = new Array(width * height);
+    for (let ry = 0; ry < height; ry++) {
+        for (let rx = 0; rx < width; rx++) {
+            const tile = {
+                rx, ry, dx: rx - ry + height, dy: rx + ry, z: 0, rampType: 0, id: rx + '_' + ry,
+                landType: LandType.Clear, onBridgeLandType: undefined, terrainType: TerrainType.Clear,
+            };
+            tiles.push(tile);
+            tilesByRxy[rx + ry * width] = tile;
+        }
+    }
+    const collection: any = Object.create(TileCollection.prototype);
+    collection.tiles = tiles;
+    collection.tilesByRxy = tilesByRxy;
+    collection.rSize = { width, height };
+    // TileCollection's own lookup wraps a negative rx onto the row above; a
+    // real map never asks off its border, this small test map does.
+    collection.getByMapCoords = (x: number, y: number) =>
+        x < 0 || y < 0 || x >= width || y >= height ? undefined : tilesByRxy[x + y * width];
+    const occupation = new TileOccupation(collection);
+    const mapBounds = {
+        isWithinBounds: (t: any) => !!t && t.rx >= 0 && t.ry >= 0 && t.rx < width && t.ry < height,
+        onLocalResize: noopEvent,
+    };
+    const landRules = { getLandRules: (landType: LandType) => ({ getSpeedModifier: () => (landType === LandType.Wall ? 0 : 1) }) };
+    const terrain = new Terrain(collection, 'temperate' as any, mapBounds as any, occupation as any, landRules as any);
+    const destroyed: any[] = [];
+    const killers: any[] = [];
+    const game: any = {
+        currentTick: 0,
+        map: {
+            tiles: collection,
+            mapBounds,
+            tileOccupation: occupation,
+            terrain,
+            technosByTile: { updateObject: () => {} },
+            getObjectsOnTile: (t: any) => occupation.getObjectsOnTile(t),
+            getGroundObjectsOnTile: (t: any) => occupation.getGroundObjectsOnTile(t),
+            isWithinBounds: (t: any) => mapBounds.isWithinBounds(t),
+            getTheaterType: () => 'temperate',
+        },
+        rules: landRules,
+        alliances: { haveSharedIntel: (a: any, b: any) => a === b },
+        areFriendly: (a: any, b: any) => a.owner === b.owner,
+        events: { dispatch: () => {} },
+        traits: { filter: () => [] },
+        crateGeneratorTrait: { pickupCrate: () => {}, peekInsideCrate: () => undefined },
+        createTarget: (obj: any, tile: any) => ({ obj, tile }),
+        /** Game.destroyObject's order: flag, the victim's NotifyDestroy traits, then off the map. */
+        destroyObject(obj: any, killer: any) {
+            obj.isDestroyed = true;
+            obj.traits.filter(NotifyDestroy).forEach((trait: any) => trait[NotifyDestroy.onDestroy](obj, game, killer, false));
+            destroyed.push(obj);
+            killers.push(killer);
+            occupation.unoccupyTileRange(obj.tile, obj);
+            obj.isSpawned = false;
+        },
+    };
+    const tileAt = (rx: number, ry: number) => tilesByRxy[rx + ry * width];
+    return { game, terrain, occupation, tileAt, destroyed, killers };
+}
+
+type World = ReturnType<typeof makeWorld>;
+
+function traitList(traits: any[]) {
+    return {
+        filter: (iface: any) => traits.filter((t) => Object.values(iface).some((sym: any) => typeof t[sym] === 'function')),
+    };
+}
+
+interface UnitOptions {
+    owner?: string;
+    stance?: StanceType;
+    ironCurtained?: boolean;
+    deployedUncrushable?: boolean;
+    traits?: any[];
+}
+
+function spawnUnit(world: World, rules: any, kind: 'vehicle' | 'infantry', rx: number, ry: number, options: UnitOptions = {}) {
+    const position = new ObjectPosition(world.game.map.tiles, world.occupation as any);
+    const obj: any = {
+        id: nextId++,
+        name: rules.name,
+        rules,
+        owner: options.owner ?? 'enemy',
+        isSpawned: true,
+        isDestroyed: false,
+        deathType: undefined as DeathType | undefined,
+        infDeathType: undefined,
+        position,
+        onBridge: false,
+        zone: ZoneType.Ground,
+        direction: 0,
+        stance: options.stance ?? StanceType.None,
+        crusher: !!rules.crusher,
+        crateBonuses: { speed: 1 },
+        healthTrait: { health: 100 },
+        traits: traitList(options.traits ?? []),
+        invulnerableTrait: { isActive: () => !!options.ironCurtained },
+        deployerTrait: { isDeployedUncrushable: () => !!options.deployedUncrushable },
+        rocking: undefined as { facing: number; speed: number } | undefined,
+        rockingWrites: [] as { facing: number; speed: number }[],
+        /** Vehicle.applyRockingSpeed's contract, minus the integrator. */
+        applyRockingSpeed(facing: number, speed: number) {
+            const live = this.rocking;
+            const delta = live ? ((facing - live.facing) % 360 + 360) % 360 : -1;
+            if (live && delta === 0) live.speed = speed;
+            else if (live && delta === 180) live.speed = -speed;
+            else this.rocking = { facing, speed };
+            this.rockingWrites.push({ ...this.rocking! });
+        },
+        get tile() { return position.tile; },
+        get tileElevation() { return position.tileElevation; },
+        getFoundation: () => ({ width: 1, height: 1 }),
+        isUnit: () => true,
+        isVehicle: () => kind === 'vehicle',
+        isInfantry: () => kind === 'infantry',
+        isAircraft: () => false,
+        isBuilding: () => false,
+        isOverlay: () => false,
+        isTerrain: () => false,
+        isTechno: () => true,
+        isSmudge: () => false,
+    };
+    position.tile = world.tileAt(rx, ry);
+    position.subCell = 0;
+    obj.moveTrait = new MoveTrait(obj, world.occupation as any);
+    obj.unitOrderTrait = new UnitOrderTrait(obj);
+    world.occupation.occupyTileRange(obj.tile, obj);
+    return obj;
+}
+
+function spawnOverlay(world: World, rules: any, rx: number, ry: number) {
+    const obj: any = {
+        id: nextId++,
+        name: rules.name,
+        rules,
+        owner: 'neutral',
+        isSpawned: true,
+        isDestroyed: false,
+        tile: world.tileAt(rx, ry),
+        traits: traitList([]),
+        getFoundation: () => ({ width: 1, height: 1 }),
+        isUnit: () => false,
+        isVehicle: () => false,
+        isInfantry: () => false,
+        isAircraft: () => false,
+        isBuilding: () => false,
+        isOverlay: () => true,
+        isTerrain: () => false,
+        isTechno: () => false,
+        isSmudge: () => false,
+        isBridge: () => false,
+        isHighBridge: () => false,
+        isTiberium: () => false,
+        isBridgePlaceholder: () => false,
+    };
+    world.occupation.occupyTileRange(obj.tile, obj);
+    return obj;
+}
+
+/** Straight-line stand-in for the drive locomotor: 32 leptons a tick toward the waypoint. */
+const SPEED_LEPTONS = 32;
+function straightLocomotor() {
+    return {
+        ignoresTerrain: false,
+        allowOutOfBounds: false,
+        onNewWaypoint: () => undefined,
+        tick(unit: any, waypoint: { x: number; y: number }) {
+            const pos = unit.position.worldPosition;
+            const dx = waypoint.x - pos.x;
+            const dz = waypoint.y - pos.z;
+            const dist = Math.hypot(dx, dz);
+            const step = dist <= SPEED_LEPTONS ? 1 : SPEED_LEPTONS / dist;
+            const distance = new Vector3(dx * step, 0, dz * step);
+            unit.moveTrait.velocity.set(distance.x, 0, distance.z);
+            return { distance, done: dist <= SPEED_LEPTONS };
+        },
+    };
+}
+
+/**
+ * Orders `mover` to (rx, ry) and ticks its UnitOrderTrait - TaskRunner ->
+ * MoveTask.onStart/onTick - for up to `maxTicks`. Returns the tiles it stood on
+ * and how many paths the planner computed.
+ */
+function drive(world: World, mover: any, rx: number, ry: number, maxTicks = 300) {
+    let pathComputations = 0;
+    const computePath = world.terrain.computePath.bind(world.terrain);
+    (world.terrain as any).computePath = (...args: any[]) => {
+        pathComputations++;
+        return (computePath as any)(...args);
+    };
+    mover.moveTrait.locomotor = straightLocomotor();
+    const task = new MoveTask(world.game, world.tileAt(rx, ry), false);
+    mover.unitOrderTrait.addTask(task);
+    const visited: string[] = [mover.tile.id];
+    let ticks = 0;
+    while (ticks < maxTicks && mover.unitOrderTrait.hasTasks()) {
+        world.game.currentTick = ++ticks;
+        mover.unitOrderTrait[NotifyTick.onTick](mover, 1);
+        if (visited[visited.length - 1] !== mover.tile.id) {
+            visited.push(mover.tile.id);
+        }
+    }
+    return { visited, pathComputations, ticks, finished: task.status === TaskStatus.Finished };
+}
+
+describe('the collision gate asks the crush predicate (AC-8, AC-9)', () => {
+    test('AC-8: a Battle Fortress drives into an enemy Rhino in its way and crushes it', () => {
+        // A one-cell corridor: there is no way round the Rhino.
+        const world = makeWorld(12, 1);
+        const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 1, 0, { owner: 'me' });
+        const rhino = spawnUnit(world, RHINO, 'vehicle', 5, 0);
+        const run = drive(world, bfrt, 9, 0);
+        expect(run.visited).toContain('5_0');
+        expect(bfrt.tile.id).toBe('9_0');
+        expect(run.finished).toBe(true);
+        expect(rhino.isDestroyed).toBe(true);
+        expect(rhino.deathType).toBe(DeathType.Crush);
+        expect(world.killers).toEqual([crushKiller(bfrt)]);
+    });
+
+    test('AC-9: a Rhino never enters the tile of a deployed Guardian GI or of an iron-curtained GI', () => {
+        for (const victimOptions of [
+            { rules: GUARDIAN_GI, options: { stance: StanceType.Deployed, deployedUncrushable: true } },
+            { rules: GI, options: { ironCurtained: true } },
+        ]) {
+            const world = makeWorld(12, 1);
+            const rhino = spawnUnit(world, RHINO, 'vehicle', 1, 0, { owner: 'me' });
+            const victim = spawnUnit(world, victimOptions.rules, 'infantry', 5, 0, victimOptions.options);
+            const run = drive(world, rhino, 9, 0);
+            expect(run.visited).not.toContain('5_0');
+            expect(victim.isDestroyed).toBe(false);
+        }
+    });
+
+    test('AC-9: the same Rhino still drives over a standing, crushable enemy GI', () => {
+        const world = makeWorld(12, 1);
+        const rhino = spawnUnit(world, RHINO, 'vehicle', 1, 0, { owner: 'me' });
+        const gi = spawnUnit(world, GI, 'infantry', 5, 0);
+        drive(world, rhino, 9, 0);
+        expect(rhino.tile.id).toBe('9_0');
+        expect(gi.isDestroyed).toBe(true);
+    });
+});
+
+describe('a CrusherAll mover over a Kremlin wall line (AC-10, AC-18)', () => {
+    function walledWorld() {
+        const world = makeWorld(10, 5);
+        const walls = [0, 1, 2, 3, 4].map((ry) => spawnOverlay(world, KREMLIN_WALL, 5, ry));
+        return { world, walls };
+    }
+
+    test('AC-10: the Battle Fortress reaches the far side over the wall without a replan loop', () => {
+        const { world, walls } = walledWorld();
+        const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 2, 2, { owner: 'me' });
+        const run = drive(world, bfrt, 8, 2);
+        expect(run.finished).toBe(true);
+        expect(bfrt.tile.id).toBe('8_2');
+        expect(run.visited.some((id) => id.startsWith('5_'))).toBe(true);
+        expect(walls.filter((w) => w.isDestroyed)).toHaveLength(1);
+        expect(run.pathComputations).toBe(1);
+    });
+
+    test('AC-10: every passability query of the move carries the CrusherAll bit', () => {
+        const { world } = walledWorld();
+        const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 2, 2, { owner: 'me' });
+        const spy = spyOn(world.terrain, 'getPassableSpeed');
+        const computePathSpy = spyOn(world.terrain, 'computePath');
+        drive(world, bfrt, 8, 2);
+        expect(spy.mock.calls.length).toBeGreaterThan(0);
+        expect(spy.mock.calls.every((call: any[]) => call[6] === true)).toBe(true);
+        expect(computePathSpy.mock.calls.every((call: any[]) => call[6]?.crushesAllWalls === true)).toBe(true);
+    });
+
+    test('AC-10: a Rhino ordered the same way never enters a wall tile', () => {
+        const { world, walls } = walledWorld();
+        const rhino = spawnUnit(world, RHINO, 'vehicle', 2, 2, { owner: 'me' });
+        const run = drive(world, rhino, 8, 2);
+        expect(run.visited.some((id) => id.startsWith('5_'))).toBe(false);
+        expect(walls.every((w) => !w.isDestroyed)).toBe(true);
+    });
+
+    test("AC-10: the bot's findPath crosses the wall line only for a CrusherAll mover", () => {
+        const { world } = walledWorld();
+        const mapApi = new MapApi(world.game);
+        const start = { tile: world.tileAt(2, 2), onBridge: false };
+        const end = { tile: world.tileAt(8, 2), onBridge: false };
+        const crusherPath = mapApi.findPath(SpeedType.Track, start, end, { movementZone: MovementZone.CrusherAll });
+        expect(crusherPath[0].tile).toBe(end.tile);
+        expect(crusherPath.some((node: any) => node.tile.rx === 5)).toBe(true);
+        const rhinoPath = mapApi.findPath(SpeedType.Track, start, end, { movementZone: MovementZone.Destroyer, bestEffort: false });
+        expect(rhinoPath.some((node: any) => node.tile.rx === 5)).toBe(false);
+    });
+
+    test('AC-18: nose-up -0.05 on the approach (TiltsWhenCrushes), then +0.02 on the crush (ungated)', () => {
+        const { world } = walledWorld();
+        const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 2, 2, { owner: 'me' });
+        drive(world, bfrt, 8, 2);
+        // DriveLocomotionClass_ProcessCollision_0x4B0F20.c:514-519: +0x334 = -0.05
+        // (0xbd4ccccd), a facing-180 rock here; 0x739EC0.c:505: += 0.02.
+        expect(bfrt.rockingWrites[0]).toEqual({ facing: 180, speed: 0.05 });
+        const crush = bfrt.rockingWrites[bfrt.rockingWrites.length - 1];
+        expect(crush.facing).toBe(180);
+        expect(crush.speed).toBeCloseTo(0.03, 10);
+
+        const stiffIni = new IniFile(RULES_INI.replace('[BFRT]\n', '[BFRT]\nTiltsWhenCrushes=no\n'));
+        const stiffRules = new TechnoRules(ObjectType.Vehicle, stiffIni.getSection('BFRT') as any, 0, {});
+        expect(stiffRules.tiltsWhenCrushes).toBe(false);
+        const second = walledWorld();
+        const stiff = spawnUnit(second.world, stiffRules, 'vehicle', 2, 2, { owner: 'me' });
+        drive(second.world, stiff, 8, 2);
+        expect(stiff.rockingWrites).toEqual([{ facing: 0, speed: 0.02 }]);
+    });
+});
+
+class BusyTask extends Task {
+    duplicate(): BusyTask {
+        return new BusyTask();
+    }
+    onTick(): boolean {
+        return false;
+    }
+}
+
+describe('the warn pass scatters busy infantry too (AC-17)', () => {
+    test('AC-17: every enemy infantryman ahead gets one scatter, and a busy one resumes its task after it', () => {
+        const world = makeWorld(12, 1);
+        const rhino = spawnUnit(world, RHINO, 'vehicle', 1, 0, { owner: 'me' });
+        const idle = spawnUnit(world, GI, 'infantry', 4, 0);
+        const busy = spawnUnit(world, GI, 'infantry', 6, 0);
+        const busyTask = new BusyTask();
+        busyTask.status = TaskStatus.Running;
+        busy.unitOrderTrait.addTask(busyTask);
+        const alreadyScattering = spawnUnit(world, GI, 'infantry', 7, 0);
+        alreadyScattering.unitOrderTrait.addTask(new ScatterTask(world.game));
+        // Last in line: an own-house infantryman is a blocker the Rhino stops at.
+        const own = spawnUnit(world, GI, 'infantry', 9, 0, { owner: 'me' });
+        // The infantry are never ticked here: what the warn pass queued stays put.
+        drive(world, rhino, 10, 0);
+
+        expect(idle.unitOrderTrait.getTasks().map((t: any) => t.constructor)).toEqual([ScatterTask]);
+        const busyTasks = busy.unitOrderTrait.getTasks();
+        expect(busyTasks.map((t: any) => t.constructor)).toEqual([BusyTask, ScatterTask, BusyTask]);
+        expect(busyTasks[0]).toBe(busyTask);
+        expect(busyTask.status).toBe(TaskStatus.Cancelling);
+        expect(busyTasks[2]).not.toBe(busyTask);
+        expect(alreadyScattering.unitOrderTrait.getTasks().filter((t: any) => t instanceof ScatterTask)).toHaveLength(1);
+        // Retail scatters its own infantry too; this engine keeps the alliance
+        // test (crush.md, Known gaps). The Rhino may still push it aside
+        // (MoveAsideTask), which is the ordinary friendly-blocker path.
+        expect(own.unitOrderTrait.getTasks().some((t: any) => t instanceof ScatterTask)).toBe(false);
+    });
+});
+
+describe('a crush death skips the damage path (AC-11, AC-12)', () => {
+    function deathWeaponTrait() {
+        const trait: any = Object.create(ArmedTrait.prototype);
+        trait.fired = 0;
+        trait.deathWeapon = { fire: () => { trait.fired++; } };
+        return trait;
+    }
+    const weaponKill = (obj: any) => ({
+        player: obj.owner, obj,
+        weapon: { warhead: { rules: { temporal: false } }, rules: { suicide: false } },
+    });
+
+    test('AC-11: a crushed Crazy Ivan and a crushed Demolition Truck do not fire their death weapon', () => {
+        expect(CRAZY_IVAN.crushable).toBe(true);
+        expect(DEMO_TRUCK.crushable).toBe(false);
+        const world = makeWorld(14, 1);
+        const rhino = spawnUnit(world, RHINO, 'vehicle', 1, 0, { owner: 'me' });
+        const ivanBomb = deathWeaponTrait();
+        const ivan = spawnUnit(world, CRAZY_IVAN, 'infantry', 4, 0, { traits: [ivanBomb] });
+        drive(world, rhino, 6, 0);
+        expect(ivan.isDestroyed).toBe(true);
+        expect(ivanBomb.fired).toBe(0);
+
+        const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 7, 0, { owner: 'me' });
+        const demobomb = deathWeaponTrait();
+        const truck = spawnUnit(world, DEMO_TRUCK, 'vehicle', 10, 0, { traits: [demobomb] });
+        drive(world, bfrt, 12, 0);
+        expect(truck.isDestroyed).toBe(true);
+        expect(demobomb.fired).toBe(0);
+
+        // The same trait still fires on a weapon kill: the gate is the crush, not the trait.
+        const control = deathWeaponTrait();
+        const shot = spawnUnit(makeWorld(2, 1), DEMO_TRUCK, 'vehicle', 0, 0, { traits: [control] });
+        control[NotifyDestroy.onDestroy](shot, world.game, weaponKill(rhino));
+        expect(control.fired).toBe(1);
+    });
+
+    test('AC-12: a crushed crewed truck spawns no crew and no debris', () => {
+        expect(TRUCK.crewed).toBe(true);
+        const spawnSurvivors = spyOn(CrewedTrait.prototype as any, 'spawnSurvivors').mockImplementation(() => {});
+        const handleDestroy = spyOn(SpawnDebrisTrait.prototype as any, 'handleDestroy').mockImplementation(() => {});
+        try {
+            const world = makeWorld(12, 1);
+            const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 1, 0, { owner: 'me' });
+            const truck = spawnUnit(world, TRUCK, 'vehicle', 5, 0, { traits: [new CrewedTrait(), new SpawnDebrisTrait()] });
+            drive(world, bfrt, 9, 0);
+            expect(truck.isDestroyed).toBe(true);
+            expect(spawnSurvivors).not.toHaveBeenCalled();
+            expect(handleDestroy).not.toHaveBeenCalled();
+
+            // Control: a weapon kill of the same truck does both.
+            const other = makeWorld(2, 1);
+            const shot = spawnUnit(other, TRUCK, 'vehicle', 0, 0, { traits: [new CrewedTrait(), new SpawnDebrisTrait()] });
+            other.game.destroyObject(shot, weaponKill(bfrt));
+            expect(spawnSurvivors).toHaveBeenCalledTimes(1);
+            expect(handleDestroy).toHaveBeenCalledTimes(1);
+        }
+        finally {
+            spawnSurvivors.mockRestore();
+            handleDestroy.mockRestore();
+        }
+    });
+});
+
+describe('the deployed-uncrushable flag follows the sequences (AC-14, AC-15)', () => {
+    function guardianGi() {
+        const ggi: any = {
+            rules: GUARDIAN_GI,
+            owner: 'enemy',
+            stance: StanceType.None,
+            art: { fireUp: 0, sequences: GGI_SEQUENCES },
+            isInfantry: () => true,
+            isVehicle: () => false,
+            isTechno: () => true,
+            isBuilding: () => false,
+            invulnerableTrait: { isActive: () => false },
+        };
+        ggi.deployerTrait = new DeployerTrait(ggi);
+        return ggi;
+    }
+    const rhino = { rules: RHINO, owner: 'me' };
+    const game = { areFriendly: (a: any, b: any) => a.owner === b.owner };
+    const tick = (ggi: any) => ggi.deployerTrait[NotifyTick.onTick](ggi, {} as any);
+
+    test('AC-14: crushable for the whole Deploy sequence (15 frames), uncrushable once it ends', () => {
+        expect(GGI_SEQUENCES.get(GGI_SEQUENCES.keys().next().value!)).toBeDefined();
+        const ggi = guardianGi();
+        ggi.deployerTrait.setDeployed(true);
+        expect(ggi.stance).toBe(StanceType.Deployed);
+        for (let frame = 1; frame < 15; frame++) {
+            expect(isCrushableBy(ggi, rhino, game)).toBe(true);
+            tick(ggi);
+        }
+        expect(isCrushableBy(ggi, rhino, game)).toBe(true);
+        tick(ggi);
+        expect(isCrushableBy(ggi, rhino, game)).toBe(false);
+    });
+
+    test('AC-15: still uncrushable for the whole Undeploy sequence (2 frames), crushable once it ends', () => {
+        const ggi = guardianGi();
+        ggi.deployerTrait.setDeployed(true);
+        for (let i = 0; i < 15; i++) tick(ggi);
+        expect(isCrushableBy(ggi, rhino, game)).toBe(false);
+        ggi.deployerTrait.setDeployed(false);
+        expect(ggi.stance).toBe(StanceType.None);
+        expect(isCrushableBy(ggi, rhino, game)).toBe(false);
+        tick(ggi);
+        expect(isCrushableBy(ggi, rhino, game)).toBe(false);
+        tick(ggi);
+        expect(isCrushableBy(ggi, rhino, game)).toBe(true);
+    });
+
+    test('AC-14: a DeployedCrushable=yes infantry never raises the flag', () => {
+        const gi: any = { ...guardianGi(), rules: GI };
+        gi.deployerTrait = new DeployerTrait(gi);
+        gi.deployerTrait.setDeployed(true);
+        for (let i = 0; i < 20; i++) tick(gi);
+        expect(gi.deployerTrait.isDeployedUncrushable()).toBe(false);
+        expect(isCrushableBy(gi, rhino, game)).toBe(true);
+    });
+});

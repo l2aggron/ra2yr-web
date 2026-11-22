@@ -1,4 +1,5 @@
 import { Weapon } from "@/game/Weapon";
+import { isCrushKill } from "@/game/gameobject/unit/crush";
 import { WeaponType } from "@/game/WeaponType";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { NotifyDestroy } from "@/game/gameobject/trait/interface/NotifyDestroy";
@@ -207,6 +208,13 @@ export class ArmedTrait implements NotifyTick, NotifyDestroy {
         if (!this.deathWeapon)
             return;
         if (context?.weapon?.warhead.rules.temporal)
+            return;
+        // A crush never reaches the death weapon: retail fires it from
+        // TechnoClass::ReceiveDamage (0x70D690 at
+        // TechnoClass_ReceiveDamage_0x701900.c:465), and the crush calls
+        // Destroy -> UnInit without it. The C&C wiki agrees: a crushed Crazy
+        // Ivan or Demolition Truck does not go off.
+        if (isCrushKill(context))
             return;
         if (gameObject.crashableTrait && !gameObject.isCrashing)
             return;

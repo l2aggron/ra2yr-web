@@ -104,7 +104,7 @@ export class ExpansionMission extends Mission {
                             selectedMcvUnit.rules.speedType!,
                             toPathNode(selectedMcvUnit.tile, !!selectedMcvUnit.onBridge),
                             toPathNode(t, false),
-                            { bestEffort: true, maxExpandedNodes: 1500 },
+                            { bestEffort: true, maxExpandedNodes: 1500, movementZone: selectedMcvUnit.rules.movementZone },
                         );
                         return path.length > 0;
                     } catch (_err) {

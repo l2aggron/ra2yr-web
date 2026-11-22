@@ -17,7 +17,7 @@ import { EnterTileEvent } from "@/game/event/EnterTileEvent";
 import { Vector3 } from "@/game/math/Vector3";
 import { NotifyElevationChange } from "@/game/trait/interface/NotifyElevationChange";
 import { Target } from "@/game/Target";
-import { isCrushableBy, isCrushableOverlay, tileCenterLeptons, withinCrushRange } from "@/game/gameobject/unit/crush";
+import { crushKiller, isCrushableBy, isCrushableOverlay, isFallingDown, tiltOnWallCrush, tileCenterLeptons, withinCrushRange } from "@/game/gameobject/unit/crush";
 interface GameObject {
     rules: any;
     veteranTrait?: any;
@@ -47,7 +47,8 @@ interface GameObject {
     isInfantry(): boolean;
     isTechno(): boolean;
     isOverlay(): boolean;
-    applyRocking(facing: number, magnitude: number, sourceDistance: number): void;
+    rocking?: { facing: number; speed: number };
+    applyRockingSpeed(facing: number, speed: number): void;
 }
 interface TileOccupation {
     unoccupyTileRange(tile: any, obj: GameObject): void;
@@ -258,7 +259,7 @@ export class MoveTrait {
                     .filter(obj => (!obj.isUnit() || obj.onBridge === gameObject.onBridge) &&
                     (obj.isOverlay()
                         ? isCrushableOverlay(obj, gameObject)
-                        : !(obj.isInfantry() && obj.stance === StanceType.Paradrop) &&
+                        : !isFallingDown(obj) &&
                             withinCrushRange(tileCenter, obj) &&
                             isCrushableBy(obj, gameObject, gameState, teleporting)));
                 for (const crushable of crushableObjects) {
@@ -266,19 +267,15 @@ export class MoveTrait {
                         if (crushable.isInfantry()) {
                             crushable.infDeathType = InfDeathType.None;
                         }
-                        if (gameObject.isVehicle() &&
-                            crushable.isOverlay() &&
-                            crushable.rules.wall &&
-                            gameObject.rules.tiltsWhenCrushes) {
-                            // Retail has no TechnoClass::Rock call on the crush
-                            // path (the only three are 0x4690B0, 0x489280 and
-                            // 0x629FD0), so the magnitude here is the port's own:
-                            // picked to keep the wall-crush tilt it had before the
-                            // rocker moved onto retail's model.
-                            gameObject.applyRocking(0, 2, 2);
+                        if (gameObject.isVehicle() && crushable.isOverlay()) {
+                            // Retail UpdatePosition 0x739EC0 adds 0.02 to the
+                            // forwards tilt on every overlay crush and reads no
+                            // TiltsWhenCrushes; that key gates only the nose-up
+                            // tilt on the approach (MoveTask, tiltOnWallApproach).
+                            tiltOnWallCrush(gameObject);
                         }
                         crushable.deathType = DeathType.Crush;
-                        gameState.destroyObject(crushable, { player: gameObject.owner, obj: gameObject });
+                        gameState.destroyObject(crushable, crushKiller(gameObject));
                     }
                 }
             }

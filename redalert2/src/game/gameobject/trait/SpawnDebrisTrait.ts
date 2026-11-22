@@ -1,4 +1,5 @@
 import { ObjectType } from '@/engine/type/ObjectType';
+import { isCrushKill } from '@/game/gameobject/unit/crush';
 import { DeathType } from '@/game/gameobject/common/DeathType';
 import { NotifyCrash } from '@/game/gameobject/trait/interface/NotifyCrash';
 import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
@@ -9,7 +10,11 @@ export class SpawnDebrisTrait {
         this.handleDestroy(gameObject, world);
     }
     [NotifyDestroy.onDestroy](gameObject: GameObject, world: World, context?: any): void {
+        // Retail throws the debris from TechnoClass::ReceiveDamage
+        // (TechnoClass_ReceiveDamage_0x701900.c:355-400), which a crush never
+        // calls; an overlay's debris (a bridge) is not on that path.
         if (!context?.weapon?.warhead.rules.temporal &&
+            !(isCrushKill(context) && !gameObject.isOverlay()) &&
             !gameObject.isCrashing &&
             gameObject.deathType !== DeathType.Sink &&
             gameObject.isSpawned) {
