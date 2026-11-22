@@ -8,7 +8,7 @@ interface MeshBatch {
     receiveShadow: boolean;
     renderOrder: number;
     clippingPlanes: THREE.Plane[];
-    setMeshes(meshes: BatchedMesh[]): void;
+    setMeshes(meshes: BatchedMesh[], camera?: THREE.Camera): void;
     dispose(): void;
 }
 export class MeshBatchManager extends RenderableContainer {
@@ -36,13 +36,13 @@ export class MeshBatchManager extends RenderableContainer {
         }
         super.create3DObject();
     }
-    updateMeshes(): void {
+    updateMeshes(camera?: THREE.Camera): void {
         const container = this.renderableContainer.get3DObject();
         if (!container)
             return;
         const meshes = this.collectMeshes(container);
         const groupedMeshes = this.groupMeshesByBatchKey(meshes);
-        const usedBatchCounts = this.fillBatches(groupedMeshes);
+        const usedBatchCounts = this.fillBatches(groupedMeshes, camera);
         this.cleanUnusedBatches(usedBatchCounts);
     }
     private collectMeshes(container: THREE.Object3D): BatchedMesh[] {
@@ -55,7 +55,7 @@ export class MeshBatchManager extends RenderableContainer {
         });
         return meshes;
     }
-    private fillBatches(groupedMeshes: Map<string, BatchedMesh[]>): Map<string, number> {
+    private fillBatches(groupedMeshes: Map<string, BatchedMesh[]>, camera?: THREE.Camera): Map<string, number> {
         const usedBatchCounts = new Map<string, number>([...this.batches.keys()].map(key => [key, 0]));
         for (const [batchKey, meshes] of groupedMeshes) {
             if (meshes.length === 0) {
@@ -82,7 +82,7 @@ export class MeshBatchManager extends RenderableContainer {
                     this.add(batch as any);
                     this.processRenderQueue();
                 }
-                batch.setMeshes(batchMeshes);
+                batch.setMeshes(batchMeshes, camera);
                 batchIndex++;
             }
             usedBatchCounts.set(batchKey, batchIndex);

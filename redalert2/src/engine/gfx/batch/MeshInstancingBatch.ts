@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { InstancedMesh } from './InstancedMesh';
+import { isPaletteMaterial } from './instancingShader';
 export class MeshInstancingBatch {
     public maxInstances: number;
     private target?: THREE.Object3D;
@@ -35,7 +36,12 @@ export class MeshInstancingBatch {
     set clippingPlanes(value: THREE.Plane[]) {
         this._clippingPlanes = value;
         if (this.instancedMesh) {
-            (this.instancedMesh.material as any).clippingPlanes = value;
+            this.applyClippingPlanes(this.instancedMesh);
+        }
+    }
+    private applyClippingPlanes(mesh: InstancedMesh): void {
+        for (const material of [mesh.material as THREE.Material, mesh.customDepthMaterial, mesh.customDistanceMaterial]) {
+            if (material) material.clippingPlanes = this._clippingPlanes;
         }
     }
     get renderOrder(): number {
@@ -60,17 +66,18 @@ export class MeshInstancingBatch {
             }
         }
     }
-    setMeshes(meshes: any[]): void {
+    setMeshes(meshes: any[], camera?: THREE.Camera): void {
         if (meshes.length > this.maxInstances) {
             throw new RangeError('Meshes array exceeds max number of instances');
         }
         if (meshes.length > 0) {
-            const hasPalette = !!meshes[0].material.palette;
+            const hasPalette = isPaletteMaterial(meshes[0].material);
             if (!this.instancedMesh) {
                 this.instancedMesh = new InstancedMesh(meshes[0].geometry, meshes[0].material, this.maxInstances, true);
                 this.instancedMesh.castShadow = this._castShadow;
+                this.instancedMesh.receiveShadow = this._receiveShadow;
                 this.instancedMesh.renderOrder = this._renderOrder;
-                (this.instancedMesh.material as any).clippingPlanes = this._clippingPlanes;
+                this.applyClippingPlanes(this.instancedMesh);
                 if (hasPalette) {
                     const geometry = this.instancedMesh.geometry as THREE.InstancedBufferGeometry;
                     geometry.setAttribute('instancePaletteOffset', new THREE.InstancedBufferAttribute(new Float32Array(this.maxInstances), 1));
@@ -80,7 +87,7 @@ export class MeshInstancingBatch {
                     this.target.add(this.instancedMesh);
                 }
             }
-            this.instancedMesh.updateFromMeshes(meshes);
+            this.instancedMesh.updateFromMeshes(meshes, camera);
         }
         else {
             if (this.instancedMesh) {

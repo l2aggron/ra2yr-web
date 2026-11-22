@@ -1,0 +1,109 @@
+import { describe, expect, mock, test } from 'bun:test';
+import * as THREE from 'three';
+
+// TextureUtils builds an HTMLCanvasElement; bun test has no DOM and the palette
+// texture is irrelevant to what is under test (matrices, material flags).
+const texture = new THREE.Texture();
+mock.module('@/engine/gfx/TextureUtils', () => ({
+    TextureUtils: { textureFromPalettes: () => texture },
+}));
+
+const { VxlBatchedBuilder } = await import('@/engine/renderable/builder/VxlBatchedBuilder');
+const { MeshInstancingBatch } = await import('@/engine/gfx/batch/MeshInstancingBatch');
+
+const HVA_FRAME_MS = 125;
+const palette = { hash: 1 } as any;
+
+function build(opts: { hva?: boolean } = {}) {
+    const matrices = [new THREE.Matrix4(), new THREE.Matrix4().makeTranslation(0, 0, 10)];
+    const section = {
+        name: 'prop',
+        transfMatrix: new THREE.Matrix4(),
+        scaleHvaMatrix: (m: THREE.Matrix4) => m.clone(),
+    };
+    const hva = opts.hva === false ? undefined
+        : { sections: [{ getMatrix: (i: number) => matrices[i], matrices }] } as any;
+    const builder = new VxlBatchedBuilder(
+        { sections: [section] } as any, hva, [palette], palette,
+        { get: () => new THREE.BoxGeometry(1, 1, 1) } as any, { rotation: { y: 0 } } as any);
+    const root = builder.build();
+    root.updateMatrixWorld(true); // one forced pass at build
+    return { builder, root, mesh: builder.getSection('prop') as any };
+}
+
+// What the instancing batch uploads for this section: one setMeshes pass.
+// Returns the distance of the uploaded instance translation from the origin.
+function uploadedOffset(root: THREE.Object3D, mesh: any): number {
+    // As in production (WorldScene): no force, so only matrixWorldNeedsUpdate re-derives a world matrix.
+    root.updateMatrixWorld(false);
+    const batch = new MeshInstancingBatch(1);
+    batch.create3DObject();
+    batch.setMeshes([mesh]);
+    const instanced = batch.get3DObject()!.children[0] as THREE.Mesh;
+    const a = instanced.geometry.getAttribute('instanceMatrix3') as THREE.InstancedBufferAttribute;
+    return Math.hypot(a.getX(0), a.getY(0), a.getZ(0));
+}
+
+describe('VxlBatchedBuilder.updateHvaAnimation', () => {
+    test('two HVA frames give two different matrices on the instance the batch uploads', () => {
+        const { builder, root, mesh } = build();
+        const seen: number[] = [];
+        for (const t of [0, HVA_FRAME_MS, 2 * HVA_FRAME_MS, 3 * HVA_FRAME_MS]) {
+            builder.updateHvaAnimation(t);
+            seen.push(uploadedOffset(root, mesh));
+        }
+        // Frame 1 moves the section away from frame 0 and frame 2 returns to it (no drift).
+        expect(seen[1]).not.toBe(seen[0]);
+        expect(seen[2]).toBeCloseTo(seen[0], 6);
+        expect(seen[3]).toBeCloseTo(seen[1], 6);
+    });
+
+    test('an excluded (rotor-driven) section is left alone', () => {
+        const { builder, mesh } = build();
+        builder.updateHvaAnimation(HVA_FRAME_MS, new Set(['prop']));
+        expect(mesh.matrix.elements[14]).toBe(0);
+    });
+
+    test('a single-frame or absent HVA is a no-op', () => {
+        const { builder } = build({ hva: false });
+        expect(() => builder.updateHvaAnimation(HVA_FRAME_MS)).not.toThrow();
+    });
+});
+
+describe('VxlBatchedBuilder material transparency', () => {
+    test('an opaque unit uses an opaque material, a translucent one a transparent material', () => {
+        const { builder, mesh } = build();
+        expect(mesh.material.transparent).toBe(false);
+        builder.setOpacity(0.5);
+        expect(mesh.material.transparent).toBe(true);
+        builder.setOpacity(1);
+        expect(mesh.material.transparent).toBe(false);
+    });
+
+    test('a translucent material does not write depth, an opaque one does', () => {
+        const { builder, mesh } = build();
+        expect(mesh.material.depthWrite).toBe(true);
+        builder.setOpacity(0.5);
+        expect(mesh.material.depthWrite).toBe(false);
+        builder.setOpacity(1);
+        expect(mesh.material.depthWrite).toBe(true);
+    });
+
+    test('fading one unit does not make another unit sharing the palette transparent', () => {
+        const a = build();
+        const b = build();
+        a.builder.setOpacity(0.5);
+        expect(a.mesh.material.transparent).toBe(true);
+        expect(b.mesh.material.transparent).toBe(false);
+    });
+
+    test('a unit created already translucent starts with a transparent material', () => {
+        const builder = new VxlBatchedBuilder(
+            { sections: [{ name: 's', transfMatrix: new THREE.Matrix4(), scaleHvaMatrix: (m: any) => m }] } as any,
+            undefined, [palette], palette,
+            { get: () => new THREE.BoxGeometry(1, 1, 1) } as any, { rotation: { y: 0 } } as any);
+        builder.setOpacity(0.5);
+        builder.build();
+        expect((builder.getSection('s') as any).material.transparent).toBe(true);
+    });
+});

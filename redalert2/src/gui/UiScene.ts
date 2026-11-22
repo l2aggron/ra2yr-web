@@ -76,7 +76,7 @@ export class UiScene extends UiObject {
         super.update(deltaTime);
         this.scene.updateMatrixWorld(false);
         if (this.meshBatchManager) {
-            this.meshBatchManager.updateMeshes();
+            this.meshBatchManager.updateMeshes(this.camera);
         }
     }
     get menuViewport(): {

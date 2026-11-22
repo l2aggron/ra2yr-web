@@ -1,23 +1,13 @@
 import * as THREE from 'three';
-const depthMaterial = new THREE.MeshDepthMaterial();
-depthMaterial.depthPacking = THREE.RGBADepthPacking;
-(depthMaterial as any).clipping = true;
-(depthMaterial as any).defines = { INSTANCE_TRANSFORM: "" };
-const distanceShader = THREE.ShaderLib.distance;
-const distanceUniforms = THREE.UniformsUtils.clone(distanceShader.uniforms);
-const distanceDefines = { USE_SHADOWMAP: "", INSTANCE_TRANSFORM: "" };
-const distanceMaterial = new THREE.ShaderMaterial({
-    defines: distanceDefines,
-    uniforms: distanceUniforms,
-    vertexShader: distanceShader.vertexShader,
-    fragmentShader: distanceShader.fragmentShader,
-    clipping: true,
-});
+import { installInstancingShader, isPaletteMaterial } from './instancingShader';
 export class InstancedMesh extends THREE.Mesh {
     public maxInstances: number;
     public uniformScale: boolean;
     public useInstanceColor: boolean;
     private instanceMatrixAttributes: THREE.InstancedBufferAttribute[];
+    private inverseWorldMatrix = new THREE.Matrix4();
+    private localInstanceMatrix = new THREE.Matrix4();
+    private cameraForward = new THREE.Vector3();
     constructor(geometry: THREE.BufferGeometry, material: THREE.Material, maxInstances: number, uniformScale: boolean, useInstanceColor: boolean = false) {
         const instancedGeometry = new THREE.InstancedBufferGeometry();
         (instancedGeometry as any).copy(geometry);
@@ -26,10 +16,10 @@ export class InstancedMesh extends THREE.Mesh {
         this.uniformScale = uniformScale;
         this.useInstanceColor = useInstanceColor;
         this.initAttributes(this.geometry as THREE.InstancedBufferGeometry);
-        this.material = this.decorateMaterial(material.clone());
+        this.material = this.decorateMaterial(material.clone(), isPaletteMaterial(material));
         this.frustumCulled = false;
-        this.customDepthMaterial = depthMaterial;
-        this.customDistanceMaterial = distanceMaterial;
+        this.customDepthMaterial = this.decorateMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
+        this.customDistanceMaterial = this.decorateMaterial(new THREE.MeshDistanceMaterial());
     }
     private initAttributes(geometry: THREE.InstancedBufferGeometry): void {
         const attributes: Array<{
@@ -69,7 +59,7 @@ export class InstancedMesh extends THREE.Mesh {
             .fill(0)
             .map((_, i) => geometry.getAttribute("instanceMatrix" + i) as THREE.InstancedBufferAttribute);
     }
-    private decorateMaterial(material: THREE.Material): THREE.Material {
+    private decorateMaterial(material: THREE.Material, palette = false): THREE.Material {
         const mat = material as any;
         if (!mat.defines) {
             mat.defines = {};
@@ -88,6 +78,7 @@ export class InstancedMesh extends THREE.Mesh {
             delete mat.defines.INSTANCE_COLOR;
         }
         mat.defines.INSTANCE_OPACITY = "";
+        installInstancingShader(material, palette);
         return material;
     }
     public setRenderCount(count: number): void {
@@ -102,45 +93,61 @@ export class InstancedMesh extends THREE.Mesh {
             this.instanceMatrixAttributes[row].setXYZW(index, matrix.elements[offset++], matrix.elements[offset++], matrix.elements[offset++], matrix.elements[offset]);
         }
     }
-    public updateFromMeshes(meshes: any[]): void {
+    // Three 0.183 uploads instance attributes during the scene walk, before
+    // onBeforeRender runs, so the translucent order must be written here, from the
+    // camera that draws this batch (the caller has already updated it and the scene).
+    public updateFromMeshes(meshes: any[], camera?: THREE.Camera): void {
         if (meshes.length === 0)
             return;
-        const hasPalette = !!meshes[0].material.palette;
+        if (camera && (this.material as THREE.Material).transparent) {
+            // Translucent instances share one draw call, so draw order alone keeps a
+            // farther unit visible behind a nearer one; three sorts objects, not instances.
+            // ceiling: O(n log n) per transparent batch per frame, only while a translucent unit exists.
+            camera.getWorldDirection(this.cameraForward);
+            const forward = this.cameraForward;
+            const depths = new Map<any, number>();
+            for (const mesh of meshes) {
+                const e = mesh.matrixWorld.elements;
+                depths.set(mesh, e[12] * forward.x + e[13] * forward.y + e[14] * forward.z);
+            }
+            meshes = [...meshes].sort((m1, m2) => depths.get(m2)! - depths.get(m1)!);
+        }
+        this.writeInstances(meshes);
+    }
+    private writeInstances(meshes: any[]): void {
+        const hasPalette = isPaletteMaterial(meshes[0].material);
         const attributes = (this.geometry as THREE.InstancedBufferGeometry).attributes;
         const opacityAttr = attributes.instanceOpacity as THREE.InstancedBufferAttribute;
         const paletteOffsetAttr = attributes.instancePaletteOffset as THREE.InstancedBufferAttribute;
         const extraLightAttr = attributes.instanceExtraLight as THREE.InstancedBufferAttribute;
+        // Source matrices are in world space; the batch can have a transformed parent.
+        this.updateWorldMatrix(true, false);
+        this.inverseWorldMatrix.copy(this.matrixWorld).invert();
         for (let i = 0, len = meshes.length; i < len; i++) {
             const mesh = meshes[i];
-            this.setMatrixAt(i, mesh.matrixWorld);
-            const opacity = mesh.getOpacity();
-            if (opacityAttr.getX(i) !== opacity) {
-                opacityAttr.setX(i, opacity);
-                opacityAttr.needsUpdate = true;
-            }
+            this.localInstanceMatrix.multiplyMatrices(this.inverseWorldMatrix, mesh.matrixWorld);
+            this.setMatrixAt(i, this.localInstanceMatrix);
+            opacityAttr.setX(i, mesh.getOpacity());
             if (hasPalette) {
-                const paletteIndex = mesh.getPaletteIndex();
-                if (paletteOffsetAttr.getX(i) !== paletteIndex) {
-                    paletteOffsetAttr.setX(i, paletteIndex);
-                    paletteOffsetAttr.needsUpdate = true;
-                }
+                paletteOffsetAttr.setX(i, mesh.getPaletteIndex());
                 const extraLight = mesh.getExtraLight();
-                const x = Math.fround(extraLight.x);
-                const y = Math.fround(extraLight.y);
-                const z = Math.fround(extraLight.z);
-                if (x !== extraLightAttr.getX(i) || y !== extraLightAttr.getY(i) || z !== extraLightAttr.getZ(i)) {
-                    extraLightAttr.setXYZ(i, x, y, z);
-                    extraLightAttr.needsUpdate = true;
-                }
+                extraLightAttr.setXYZ(i, extraLight.x, extraLight.y, extraLight.z);
             }
         }
         this.setRenderCount(meshes.length);
-        for (const attr of this.instanceMatrixAttributes) {
+        // Upload only the live range, not the full maxInstances slots.
+        const uploaded = [...this.instanceMatrixAttributes, opacityAttr];
+        if (hasPalette) uploaded.push(paletteOffsetAttr, extraLightAttr);
+        for (const attr of uploaded) {
+            attr.clearUpdateRanges();
+            attr.addUpdateRange(0, meshes.length * attr.itemSize);
             attr.needsUpdate = true;
         }
     }
     public dispose(): void {
         this.geometry.dispose();
         (this.material as THREE.Material).dispose();
+        this.customDepthMaterial?.dispose();
+        this.customDistanceMaterial?.dispose();
     }
 }

@@ -379,7 +379,7 @@ export class WorldScene extends RenderableContainer {
         }
         this._onCameraUpdate.dispatch(this, deltaTime);
         this.scene.updateMatrixWorld(false);
-        this.meshBatchManager?.updateMeshes();
+        this.meshBatchManager?.updateMeshes(this.camera);
     }
     dispose(): void {
         if (this.shadowQualityListener) {
