@@ -11,7 +11,7 @@
 //     frames on everything in its own cell (kflow/specs/gas-clouds.md).
 //   - InfDeath 9 (:303-363): the GENDEATH anim, owned by the killer and given
 //     the killer's colour-scheme LightConvert; it marks its cell's occupation
-//     bits (:341) and AnimClass::Update re-marks them every frame until the
+//     bits (:368) and AnimClass::Update re-marks them every frame until the
 //     product is placed (AnimClass_Update_0x423AC0.c:83-88, :510).
 //   - InfDeath 10 (:382-389): one `new AnimClass(InfantryBrute = BRUTDIE)`.
 //
@@ -299,7 +299,7 @@ export async function run({ page, expect, section, log, table }) {
     const gasHits = a.hits.filter((h) => h.by === null && h.weapon === null);
     table('  hits on the bystander', a.hits.map((h) => ({ ...h, after: at(h.tick - death.tick) })), ['after', 'by', 'house', 'weapon', 'hp']);
     expect(bystanderAfter.hp < bystanderBefore.hp, `AC-7: the bystander lost HP to the cloud (${bystanderBefore.hp} -> ${bystanderAfter.hp})`, { bystanderBefore, bystanderAfter });
-    expect(gasHits.length > 0 && gasHits.length === a.hits.length,
+    expect(gasHits.length > 0 && gasHits.length === a.hits.length && gasHits.every((h) => !h.house),
         'AC-7: every hit on the bystander is a gas pulse: no attacking object, no weapon, no house (gas-clouds SPEC-GAS-10)', a.hits);
     const firstPulse = gasHits[0] && firstParticles ? gasHits[0].tick - firstParticles.tick : null;
     log(`  first gas pulse ${gasHits[0] ? at(gasHits[0].tick - death.tick) : '-'} after the death, ${firstPulse === null ? '-' : at(firstPulse)} after the emission`);
@@ -343,6 +343,18 @@ export async function run({ page, expect, section, log, table }) {
         return window.__ra2debug.game.currentTick;
     }, [SuperWeaponType.GeneticConverter, T.rx, T.ry]);
     const mutated = await waitUntil(page, () => window.__vd.destroys.find((d) => d.key === 'mutant') ?? null, { label: 'the mutation kill' });
+    // The IFV is judged BEFORE the Brute is awaited: with the hold gone the IFV
+    // parks on the cell, the Brute never lands, and a throwing wait would hide
+    // this assertion's own failure.
+    const heldUntil = mutated.tick + GENDEATH_TICKS;
+    await waitTicks(page, mutated.tick, GENDEATH_TICKS - 1);
+    const held = await snapshot(page);
+    const during = held.ifv.filter((s) => s.tick > mutated.tick && s.tick < heldUntil);
+    const entered = during.filter((s) => s.rx === T.rx && s.ry === T.ry);
+    const cells = [...new Set(held.ifv.filter((s) => s.tick >= mutated.tick).map((s) => `${s.rx - T.rx},${s.ry - T.ry}`))];
+    log(`  IFV cells relative to T from the death on: ${JSON.stringify(cells)}; ${during.length} ticks sampled during GENDEATH`);
+    expect(during.length >= GENDEATH_TICKS - 2, 'AC-9: the IFV was sampled on every tick of GENDEATH', { sampled: during.length });
+    expect(entered.length === 0, 'AC-9: the IFV did not enter the death cell while GENDEATH played', entered.slice(0, 5));
     const brute = await waitUntil(page, () => window.__vd.spawns[0] ?? null, { label: 'the Brute', timeoutTicks: 300 });
     await waitTicks(page, brute.tick, 30);
     const c = await snapshot(page);
@@ -352,12 +364,6 @@ export async function run({ page, expect, section, log, table }) {
     expect(c.ordered && c.ordered.tick === mutated.tick, 'AC-9: the IFV was ordered onto the death cell on the death tick', c.ordered);
     expect(brute.rx === T.rx && brute.ry === T.ry && brute.ownerIsLocal, 'AC-9: the Brute lands on the death cell, owned by the firing house', brute);
     expect(sinceDeath === GENDEATH_TICKS, `AC-9: the Brute lands on schedule, ${at(GENDEATH_TICKS)} after the death (not delayed by the IFV)`, { sinceDeath });
-    const during = c.ifv.filter((s) => s.tick > mutated.tick && s.tick < brute.tick);
-    const entered = during.filter((s) => s.rx === T.rx && s.ry === T.ry);
-    const cells = [...new Set(c.ifv.filter((s) => s.tick >= mutated.tick).map((s) => `${s.rx - T.rx},${s.ry - T.ry}`))];
-    log(`  IFV cells relative to T from the death on: ${JSON.stringify(cells)}; ${during.length} ticks sampled during GENDEATH`);
-    expect(during.length >= GENDEATH_TICKS - 2, 'AC-9: the IFV was sampled on every tick of GENDEATH', { sampled: during.length });
-    expect(entered.length === 0, 'AC-9: the IFV did not enter the death cell while GENDEATH played', entered.slice(0, 5));
     const gendeath = c.renders.filter((r) => r.name === 'GENDEATH');
     const tint = await paletteCheck(page, 'GENDEATH');
     log(`  GENDEATH renders ${JSON.stringify(gendeath)}; palette ${JSON.stringify(tint)}; victim remap house ${mutated.remapHouse}`);

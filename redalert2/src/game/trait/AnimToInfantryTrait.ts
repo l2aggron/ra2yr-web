@@ -66,12 +66,16 @@ export class AnimToInfantryTrait {
         if (!this.findNearbyLocation(tile, game)) {
             return false;
         }
-        // InfantryClass_ReceiveDamage_0x517FA0.c:341: the GENDEATH anim marks
+        // InfantryClass_ReceiveDamage_0x517FA0.c:368: the GENDEATH anim marks
         // its cell's occupation bits (AnimClass::MarkAllOccupationBits 0x426270),
-        // on the deck when its Z is above the ground (0x426270's height test),
         // and AnimClass::Update re-marks them every frame
         // (AnimClass_Update_0x423AC0.c:83-88) until the product is placed.
-        const reservedOnDeck = onBridge && !!deckBridgeOnTile(game.map.tileOccupation, tile);
+        // The hold is filed under the layer a land vehicle asks for
+        // (`!!getBridgeOnTile`, MoveTask.ts:210-213, Terrain.ts:374,400), a LOW
+        // bridge included: retail writes the alt flags (+0x128) only for a raised
+        // deck, and +0x124 otherwise, which is what a retail vehicle on a low
+        // bridge reads.
+        const reservedOnDeck = onBridge && !!game.map.tileOccupation.getBridgeOnTile(tile);
         game.map.terrain.reserveCell(tile, reservedOnDeck);
         this.pending.push({
             animName,

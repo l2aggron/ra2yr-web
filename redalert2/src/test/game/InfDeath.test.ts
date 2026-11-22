@@ -707,7 +707,7 @@ describe('AC-9 a scheduled mutation holds the death cell until the Brute is plac
         const { game, tiles, spawned, reserved, tick } = world();
         kill(game, 'Mutate', infantryAt(tiles.get('4,4')), { name: 'yuri', isCombatant: () => true });
 
-        // 0x517FA0.c:341 marks the cell; AnimClass_Update_0x423AC0.c:83-88 re-marks it each frame.
+        // 0x517FA0.c:368 marks the cell; AnimClass_Update_0x423AC0.c:83-88 re-marks it each frame.
         expect(reserved.get('4,4')).toBe(1);
         tick(60);
         expect(reserved.get('4,4')).toBe(1);
@@ -735,6 +735,40 @@ describe('AC-9 a scheduled mutation holds the death cell until the Brute is plac
         kill(game, 'Mutate', infantryAt(tiles.get('4,4')), { name: 'yuri', isCombatant: () => true });
 
         expect(reserved.size).toBe(0);
+    });
+
+    // Retail 0x426270 writes the alt flags only for a raised-deck cell (flag 0x100); a land vehicle
+    // crossing a LOW bridge reads the bridge layer (MoveTask.ts:210-213), so the hold goes there.
+    test('the hold is filed under the layer a vehicle asks for: low bridge and raised deck on the bridge layer, under-deck on the ground', () => {
+        const low = world({ bridges: { '4,4': 0 } });
+        kill(low.game, 'Mutate', infantryAt(low.tiles.get('4,4'), { onBridge: true }), { name: 'yuri', isCombatant: () => true });
+        expect([...low.reserved.keys()]).toEqual(['4,4@bridge']);
+
+        const deck = world({ bridges: { '4,4': 4 } });
+        kill(deck.game, 'Mutate', infantryAt(deck.tiles.get('4,4'), { onBridge: true, tileElevation: 4 }), { name: 'yuri', isCombatant: () => true });
+        expect([...deck.reserved.keys()]).toEqual(['4,4@bridge']);
+
+        const under = world({ bridges: { '4,4': 4 } });
+        kill(under.game, 'Mutate', infantryAt(under.tiles.get('4,4')), { name: 'yuri', isCombatant: () => true });
+        expect([...under.reserved.keys()]).toEqual(['4,4']);
+
+        low.tick(61);
+        expect(low.reserved.size).toBe(0);
+    });
+
+    test('Terrain: a hold on a low-bridge cell blocks a vehicle on the bridge layer only', () => {
+        const noop = { subscribe: () => {} };
+        const terrain = new Terrain(
+            { forEach: () => {} } as any,
+            'temperate' as any,
+            { isWithinBounds: () => true, onLocalResize: noop } as any,
+            { onChange: noop, getObjectsOnTile: () => [] } as any,
+            { getLandRules: () => ({ getSpeedModifier: () => 1 }) } as any,
+        );
+        const cell: any = { rx: 4, ry: 4, landType: LandType.Beach, onBridgeLandType: LandType.Road };
+        terrain.reserveCell(cell, true);
+        expect(terrain.getPassableSpeed(cell, SpeedType.Track, false, true)).toBe(0);
+        expect(terrain.getPassableSpeed(cell, SpeedType.Track, false, false)).toBe(1);
     });
 
     test('Terrain: a reserved cell is impassable to a vehicle, open to infantry, and per layer', () => {

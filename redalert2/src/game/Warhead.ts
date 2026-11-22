@@ -477,7 +477,8 @@ export class Warhead {
         // GENDEATH anim gets the killer's house and `LightConvert (+0xD4) =
         // ColorSchemes[house->ColorSchemeIndex]->+0x30C`, which AnimClass::Render
         // draws with (asm loc_4232A3). The renderer remaps the anim with it.
-        infantry.deathAnimRemapHouse = weaponInfo?.player;
+        // The house is the attacker's owner first (:353-363), the argument house otherwise.
+        infantry.deathAnimRemapHouse = weaponInfo?.obj?.owner ?? weaponInfo?.player;
     }
     /**
      * The InfDeath=8 death of InfantryClass::ReceiveDamage @0x517FA0, in
