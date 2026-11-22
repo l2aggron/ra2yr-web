@@ -1,3 +1,4 @@
+import { buildingSelectionBoxSegments } from '@/engine/renderable/entity/buildingSelectionBox';
 import { TextureAtlas } from '../../gfx/TextureAtlas';
 import { IndexedBitmap } from '../../../data/Bitmap';
 import { SpriteUtils } from '../../gfx/SpriteUtils';
@@ -276,10 +277,8 @@ export class PipOverlay {
             if (this.gameObject.isBuilding()) {
                 this.healthBar = this.createBuildingHealthBar(this.gameObject);
                 rootObj.add(this.healthBar);
-                if (this.gameObject.art.height >= 1) {
-                    this.selectionBox = this.createBuildingSelectionBox(this.gameObject) as any;
-                    rootObj.add(this.selectionBox);
-                }
+                this.selectionBox = this.createBuildingSelectionBox(this.gameObject) as any;
+                rootObj.add(this.selectionBox);
                 const occupationInfo = this.createBuildingOccupationInfo(this.gameObject);
                 if (occupationInfo) {
                     rootObj.add(occupationInfo);
@@ -520,40 +519,25 @@ export class PipOverlay {
         return texture;
     }
     private createBuildingSelectionBox(gameObject: GameObject): THREE.Object3D {
-        const container = new THREE.Object3D();
-        container.matrixAutoUpdate = false;
-        const foundation = gameObject.art.foundation;
+        const { foundation, height } = gameObject.art;
         const tileSize = Coords.getWorldTileSize();
-        const corners: [
-            number,
-            number
-        ][] = [
-            [0, 0], [0, 1], [1, 1], [1, 0]
-        ];
-        corners.forEach(([x, z], index) => {
-            const cornerMesh = this.createBuildingSelectionCornerMesh();
-            cornerMesh.matrixAutoUpdate = false;
-            cornerMesh.position.set(x * tileSize * foundation.width, Coords.tileHeightToWorld(gameObject.art.height), z * tileSize * foundation.height);
-            cornerMesh.rotation.y = (index * Math.PI) / 2;
-            cornerMesh.scale.set(((index % 2 === 0 ? foundation.width : foundation.height) / 4) * Coords.getWorldTileSize(), Coords.tileHeightToWorld(gameObject.art.height / 4), ((index % 2 === 0 ? foundation.height : foundation.width) / 4) * Coords.getWorldTileSize());
-            cornerMesh.updateMatrix();
-            container.add(cornerMesh);
-        });
-        return container;
-    }
-    private createBuildingSelectionCornerMesh(): THREE.LineSegments {
-        const positions = [
-            0, 0, 0, 1, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1,
-        ];
-        const colors = new Array(positions.length).fill(1);
+        const positions: number[] = [];
+        for (const [from, to] of buildingSelectionBoxSegments(foundation.width, foundation.height, height)) {
+            for (const [x, y, z] of [from, to]) {
+                positions.push(x * tileSize, Coords.tileHeightToWorld(y), z * tileSize);
+            }
+        }
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
-        geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 3));
-        const material = new THREE.LineBasicMaterial({
-            vertexColors: true,
-        });
+        geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(positions.length).fill(1), 3));
+        const material = new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false });
         this.disposables.add(geometry, material);
-        return new THREE.LineSegments(geometry, material);
+        const lines = new THREE.LineSegments(geometry, material);
+        lines.name = 'building_selection_box';
+        lines.matrixAutoUpdate = false;
+        // Retail draws the bracket in the 2D overlay pass, over the sprite: same as every other pip element.
+        lines.renderOrder = 999999;
+        return lines;
     }
     /**
      * Occupancy pips. A garrison counts its occupants against
