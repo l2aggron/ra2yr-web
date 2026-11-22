@@ -6,6 +6,7 @@ import { deckBridgeOnTile, hasDeck } from '@/game/map/bridgeLevel';
 interface TileOccupation {
     getObjectsOnTile(tile: any): any[];
     getBridgeOnTile(tile: any): any;
+    getBridgeOverlayOnTile(tile: any): any;
 }
 interface CollisionOptions {
     walls?: boolean;
@@ -46,6 +47,9 @@ export class CollisionHelper {
                 return { type: CollisionType.Wall, target: unit };
             }
         }
+        // A low bridge makes its cell road (TileOccupation.computeTileLandType),
+        // so a Level=yes projectile meets it here, as shore, like retail's
+        // LandType test does.
         if (options.shore && sourceTile.landType !== LandType.Water) {
             return { type: CollisionType.Shore };
         }
@@ -84,9 +88,6 @@ export class CollisionHelper {
                     : { type: CollisionType.OnBridge, target: deckBridge };
             }
         }
-        if (bridge?.isLowBridge() && options.shore) {
-            return { type: CollisionType.UnderBridge, target: bridge };
-        }
         if (options.cliffs) {
             const heightDiff = sourceTile.z - target.tile.z;
             if (source.tileElevation < 0 && heightDiff >= 4) {
@@ -96,7 +97,7 @@ export class CollisionHelper {
         return { type: CollisionType.None };
     }
     computeDetonationZone(tile: any, height: number, collisionType: CollisionType): ZoneType {
-        const bridge = this.tileOccupation.getBridgeOnTile(tile);
+        const bridge = this.tileOccupation.getBridgeOverlayOnTile(tile);
         if (collisionType === CollisionType.None && height > 1.5 + (bridge?.tileElevation ?? 0)) {
             return ZoneType.Air;
         }

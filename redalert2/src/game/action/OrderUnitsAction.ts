@@ -180,9 +180,7 @@ export class OrderUnitsAction extends Action {
                             return;
                         }
                         const bridgeOnTile = bridge
-                            ? (bridge.isHighBridge()
-                                ? this.map.tileOccupation.getBridgeOnTile(position)
-                                : bridge)
+                            ? this.map.tileOccupation.getBridgeOnTile(position)
                             : undefined;
                         // A move target is a LOCATION, not the bridge structure: leave
                         // obj undefined and let TargetBridgeMode.Bridge re-attach the

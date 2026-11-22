@@ -47,7 +47,7 @@ interface TileOccupation {
         subscribe(handler: (event: TileOccupationUpdateEvent) => void): void;
         unsubscribe(handler: (event: TileOccupationUpdateEvent) => void): void;
     };
-    getBridgeOnTile(tile: Tile): BridgeObject | null;
+    getBridgeOverlayOnTile(tile: Tile): BridgeObject | null | undefined;
     getGroundObjectsOnTile(tile: Tile): GameObject[];
 }
 interface Rules {
@@ -322,7 +322,7 @@ export class Bridges {
         const finder = new RadialTileFinder(this.tiles, this.mapBounds, centerTile, { width: 1, height: 1 }, 1, 3, (tile: Tile) => {
             if (tile.z !== centerTile.z)
                 return false;
-            const bridge = this.tileOccupation.getBridgeOnTile(tile);
+            const bridge = this.tileOccupation.getBridgeOverlayOnTile(tile);
             return (!!bridge?.isLowBridge() && this.getPieceAtTile(bridge.tile)?.headType !== BridgeHeadType.None) ||
                 !!this.tileSets.isHighBridgeBoundaryTile(tile.tileNum);
         }, false);
@@ -335,7 +335,7 @@ export class Bridges {
         let isStartHead: boolean;
         let endTile: Tile;
         let headType: HighBridgeHeadType | undefined;
-        const isHighBridge = !this.tileOccupation.getBridgeOnTile(foundTile);
+        const isHighBridge = !this.tileOccupation.getBridgeOverlayOnTile(foundTile);
         if (isHighBridge) {
             const boundary = this.findHighBridgeBoundary(foundTile);
             if (!boundary)
@@ -351,7 +351,7 @@ export class Bridges {
             headType = boundary.headType;
         }
         else {
-            const bridge = this.tileOccupation.getBridgeOnTile(foundTile)!;
+            const bridge = this.tileOccupation.getBridgeOverlayOnTile(foundTile)!;
             startTile = bridge.tile;
             const piece = this.getPieceAtTile(startTile);
             if (!piece)

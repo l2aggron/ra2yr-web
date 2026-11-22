@@ -390,7 +390,7 @@ export class Terrain {
         const elevationDiff = Math.abs(tile.z + (bridge?.tileElevation ?? 0) -
             (neighborTile.z + (neighborBridge?.tileElevation ?? 0)));
         if (elevationDiff > maxElevationDiff) {
-            if ((!neighborBridge?.isHighBridge() && !bridge?.isHighBridge()) ||
+            if ((!neighborBridge && !bridge) ||
                 Math.abs(tile.z - neighborTile.z) !== 0 ||
                 !graph.hasNode(this.getNodeId(tile, false))) {
                 return;
@@ -570,8 +570,10 @@ export class Terrain {
             return false;
         }
         if (obj.isOverlay()) {
-            if ((bridgeLevel && obj.isBridge()) ||
-                (!bridgeLevel && obj.isHighBridge()) ||
+            // A bridge never blocks: a high bridge is the deck above or the
+            // span over the ground, and a low bridge IS the ground of its cell
+            // (TileOccupation.computeTileLandType, SPEC-BRDG-29).
+            if (obj.isBridge() ||
                 obj.isTiberium() ||
                 obj.rules.crate ||
                 obj.isBridgePlaceholder()) {

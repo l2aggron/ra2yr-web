@@ -70,11 +70,10 @@ export class AnimToInfantryTrait {
         // its cell's occupation bits (AnimClass::MarkAllOccupationBits 0x426270),
         // and AnimClass::Update re-marks them every frame
         // (AnimClass_Update_0x423AC0.c:83-88) until the product is placed.
-        // The hold is filed under the layer a land vehicle asks for
-        // (`!!getBridgeOnTile`, MoveTask.ts:210-213, Terrain.ts:374,400), a LOW
-        // bridge included: retail writes the alt flags (+0x128) only for a raised
-        // deck, and +0x124 otherwise, which is what a retail vehicle on a low
-        // bridge reads.
+        // The hold is filed under the layer the man stands on: retail writes the
+        // alt flags (+0x128) only for a raised deck and +0x124 otherwise, and
+        // getBridgeOnTile answers only for a raised deck (a low bridge is the
+        // cell's ground, SPEC-BRDG-29).
         const reservedOnDeck = onBridge && !!game.map.tileOccupation.getBridgeOnTile(tile);
         game.map.terrain.reserveCell(tile, reservedOnDeck);
         this.pending.push({
@@ -147,9 +146,10 @@ export class AnimToInfantryTrait {
         // OnBridge. The animation's Z is the victim's own Location
         // (InfantryClass_ReceiveDamage_0x517FA0.c:303-306,347-350), which our
         // pending entry does not carry - `entry.onBridge`, captured from the
-        // victim, stands in for that comparison. `deckBridgeOnTile` keeps the
-        // strictness: a low bridge lies at tileElevation 0, is not above the
-        // floor, and so produces no mark.
+        // victim, stands in for that comparison. A man on a low bridge is not
+        // marked in the first place (the low bridge is his cell's ground,
+        // SPEC-BRDG-29), and `deckBridgeOnTile` keeps the strictness for a
+        // deck that was destroyed during the animation.
         //
         // Derived ONCE, because the obstacle test below and the placement have
         // to be talking about the same layer: the deck can be destroyed during
@@ -161,17 +161,11 @@ export class AnimToInfantryTrait {
             // last frame and tries again, so the unit arrives late, not never.
             return false;
         }
-        // The mark and the height follow retail's strict comparison, but the
-        // ZONE follows the surface the man was standing on: off a LOW bridge he
-        // gets no mark, and reading the water it spans instead of its road
-        // would make him a naval-layer object
-        // (Target.usesGroundLayerUnderBridge, Target.ts:93) that can never
-        // rejoin the deck every other unit on that span walks.
         // AnimClass_Update_0x423AC0.c:510 unmarks the cell just before the
         // Unlimbo; a failed attempt above keeps the hold, which is retail's
         // re-mark on the next frame (:83-88).
         this.releaseCell(entry, game);
-        placeOnBridgeLevel(game.map, entry.product, entry.tile, deck, entry.onBridge);
+        placeOnBridgeLevel(game.map, entry.product, entry.tile, deck);
         game.spawnObject(entry.product, entry.tile);
         return true;
     }

@@ -174,6 +174,7 @@ function makeWorld(rx: number, ry: number) {
     const tileOccupation = {
         getObjectsOnTile: objectsOn,
         getBridgeOnTile: () => undefined,
+        getBridgeOverlayOnTile: () => undefined,
     };
     const live = new Set<any>();
     const spawned: any[] = [];

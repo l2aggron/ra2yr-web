@@ -57,6 +57,7 @@ function world() {
     const tileOccupation = {
         getBridgeOnTile: () => undefined,
         getObjectsOnTile: () => [],
+        getBridgeOverlayOnTile: () => undefined,
     };
     const game: any = {
         currentTick: 0,

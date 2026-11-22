@@ -97,26 +97,53 @@ export class TileOccupation {
             if (obj.isOverlay() && obj.isTiberium()) {
                 return LandType.Tiberium;
             }
+            // A LOW bridge replaces the land of its cell ([LOBRDG01..] Land=Road,
+            // NoUseTileLandType=true): the cell itself is road, one layer, as in
+            // retail. A high bridge keeps the land under it (NoUseTileLandType=no)
+            // and adds its deck as a second layer, see computeOnBridgeLandType.
+            // ceiling: keyed on isHighBridge(), not on the NoUseTileLandType key
+            // itself. OverlayRules reads that key with `!!getString`, so "false"
+            // parses as true, and ObjectArt picks the overlay palette from it:
+            // fixing the parse recolours the 10 overlays that set it false. The
+            // upgrade is `getBool("NoUseTileLandType", true)` there, with a render
+            // check, then `obj.rules.noUseTileLandType` here.
             if (obj.isOverlay() &&
                 obj.rules.land !== LandType.Clear &&
-                !obj.isBridge() &&
+                !obj.isHighBridge() &&
                 !obj.isBridgePlaceholder()) {
                 return obj.rules.land;
             }
         }
         return baseLandType;
     }
+    /**
+     * The land of the bridge layer, defined only where a RAISED deck stands
+     * over the cell. Retail has a second layer only there: the OnBridge mark is
+     * set on a 4-level drop into a cell carrying the bridge flag 0x100
+     * (DriveLocomotionClass_ProcessCollision_0x4B0F20.c:455-463) and the second
+     * occupation byte is read only at Level + 4 (CellClass_IsClearToMove_0x4834A0.c).
+     * A low bridge is the cell's own ground (computeTileLandType).
+     */
     computeOnBridgeLandType(tile: any): LandType | undefined {
-        for (const obj of this.tileOccupation[tile.rx]?.[tile.ry] ?? []) {
-            if (obj.isOverlay() && obj.isBridge()) {
-                return obj.isHighBridge() ? LandType.Road : obj.rules.land;
-            }
-        }
+        return this.getBridgeOnTile(tile) ? LandType.Road : undefined;
     }
     getTileZone(tile: any, useBaseLandType: boolean = false): ZoneType {
         return getZoneType(useBaseLandType ? tile.landType : (tile.onBridgeLandType ?? tile.landType));
     }
+    /**
+     * The bridge an object on this cell can stand ON, as a layer apart from the
+     * ground: a high bridge's deck. A low bridge lies on the ground and is the
+     * ground (computeTileLandType), so it is not returned here; every caller
+     * that decides `onBridge`, a path layer or a deck height reads this one
+     * definition. Code that needs the overlay itself, low or high (to damage,
+     * repair or pick it), asks getBridgeOverlayOnTile.
+     */
     getBridgeOnTile(tile: any) {
+        const bridge = this.getBridgeOverlayOnTile(tile);
+        return bridge?.isHighBridge() ? bridge : undefined;
+    }
+    /** The bridge overlay lying on this cell, low or high. */
+    getBridgeOverlayOnTile(tile: any) {
         for (const obj of this.tileOccupation[tile.rx]?.[tile.ry] ?? []) {
             if (obj.isOverlay() && obj.isBridge()) {
                 return obj;

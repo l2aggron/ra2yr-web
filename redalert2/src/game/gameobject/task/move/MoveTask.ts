@@ -387,10 +387,7 @@ export class MoveTask extends Task {
         if (unit.zone !== ZoneType.Air &&
             unit.rules.tooBigToFitUnderBridge &&
             !onBridge &&
-            tile.onBridgeLandType &&
-            this.game.map.tileOccupation
-                .getBridgeOnTile(tile)
-                ?.isHighBridge()) {
+            tile.onBridgeLandType !== undefined) {
             return false;
         }
         if (!this.isCancelling() &&
@@ -523,8 +520,7 @@ export class MoveTask extends Task {
                     this.log(unit, "bail_no_free_dest");
                     return true;
                 }
-                const newBridge = !Target.usesGroundLayerUnderBridge(unit) &&
-                    (!relocBridge || relocBridge.isHighBridge())
+                const newBridge = !Target.usesGroundLayerUnderBridge(unit)
                     ? map.tileOccupation.getBridgeOnTile(newTile)
                     : undefined;
                 this.updateTarget(newTile, !!newBridge);
@@ -1065,8 +1061,7 @@ export class MoveTask extends Task {
             const unitIslandId = islandMap?.get(unit.tile, unitOnBridge);
             const moveHelper = new MovePositionHelper(map);
             const finder = new RadialTileFinder(map.tiles, map.mapBounds, preferredTile, { width: 1, height: 1 }, 0, 5, (tile) => {
-                const bridge = !forceGroundLayer &&
-                    (!preferredBridge || preferredBridge.isHighBridge())
+                const bridge = !forceGroundLayer
                     ? map.tileOccupation.getBridgeOnTile(tile)
                     : undefined;
                 return (!this.unreachableTargets.find((target) => target.tile === tile && target.toBridge === !!bridge) &&

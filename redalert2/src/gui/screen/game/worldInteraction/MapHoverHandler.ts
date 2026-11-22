@@ -138,7 +138,7 @@ export class MapHoverHandler {
                 }
                 tile = tile ?? gameObject.tile;
             }
-            const bridge = this.map.tileOccupation.getBridgeOnTile(tile);
+            const bridge = this.map.tileOccupation.getBridgeOverlayOnTile(tile);
             if (this.currentHoverEntity.gameObject.isOverlay?.() && this.currentHoverEntity.gameObject.isBridge?.() && !bridge) {
                 this.currentHoverEntity = undefined;
             }
@@ -241,8 +241,7 @@ export class MapHoverHandler {
             if (!tile) {
                 return;
             }
-            const bridge = this.map.tileOccupation.getBridgeOnTile(tile);
-            if (!bridge?.isHighBridge?.()) {
+            if (!this.map.tileOccupation.getBridgeOnTile(tile)) {
                 return;
             }
             const key = `${tile.rx},${tile.ry}`;

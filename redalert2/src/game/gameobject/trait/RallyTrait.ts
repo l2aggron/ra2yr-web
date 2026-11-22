@@ -53,12 +53,9 @@ export class RallyTrait {
         }
     }
     findRallyPointforUnit(unit: GameObject, targetTile: Tile, map: GameMap, checkBuildings: boolean, targetElevation?: number): Tile {
-        const bridge = unit.rules.naval ? undefined : map.tileOccupation.getBridgeOnTile(targetTile);
         const isFlying = unit.rules.movementZone === MovementZone.Fly;
         const finder = new RadialTileFinder(map.tiles, map.mapBounds, targetTile, { width: 1, height: 1 }, 0, 5, (tile) => {
-            const tileBridge = !bridge || bridge.isHighBridge()
-                ? map.tileOccupation.getBridgeOnTile(tile)
-                : undefined;
+            const tileBridge = map.tileOccupation.getBridgeOnTile(tile);
             return (!(isFlying ? [] : map.terrain.findObstacles({ tile, onBridge: tileBridge }, unit as any)).length &&
                 (targetElevation === undefined || Math.abs(targetElevation - (tile.z + (tileBridge?.tileElevation ?? 0))) < 4) &&
                 (!checkBuildings || !map.getObjectsOnTile(tile).find(obj => obj.isBuilding() && !obj.isDestroyed)) &&

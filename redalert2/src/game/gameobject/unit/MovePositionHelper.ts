@@ -124,23 +124,24 @@ export class MovePositionHelper {
     // beneath a HIGH bridge at ground level, so the deck above must not be treated as a
     // layer it has to match — otherwise the destination tile fails the elevation check
     // and the unit is bumped to the open water beside the bridge instead of stopping
-    // under it. Low bridges sit at water level and still block, so only ignore high ones.
+    // under it. Only a high bridge is a bridge layer (a low one is its cell's ground,
+    // SPEC-BRDG-29), so any bridge here is a deck.
     // Units flagged tooBigToFitUnderBridge genuinely can't stop under a high bridge
     // (MoveTask.canStopAtTile rejects it), so keep treating the deck as a blocker for
     // them — otherwise they'd be sent under the deck only to bounce back out to the side.
     private eligibilityBridge(obj: GameObject, tileBridge: Bridge | undefined): Bridge | undefined {
-        return tileBridge?.isHighBridge?.() &&
+        return tileBridge &&
             Target.usesGroundLayerUnderBridge(obj) &&
             !(obj as any).rules?.tooBigToFitUnderBridge
             ? undefined
             : tileBridge;
     }
     public isEligibleTile(tile: Tile, tileBridge: Bridge | undefined, sourceBridge: Bridge | undefined, targetTile: Tile): boolean {
-        if (sourceBridge?.isHighBridge() || tileBridge?.isHighBridge()) {
+        if (sourceBridge || tileBridge) {
             return (tile.z + (tileBridge?.tileElevation ?? 0) ===
                 targetTile.z + (sourceBridge?.tileElevation ?? 0));
         }
-        return (!sourceBridge && !tileBridge) || Math.abs(tile.z - targetTile.z) < 2;
+        return Math.abs(tile.z - targetTile.z) < 2;
     }
     private clusterObjects(objects: GameObject[]): Cluster[] {
         const tileGroups = new Map<string, GameObject[]>();

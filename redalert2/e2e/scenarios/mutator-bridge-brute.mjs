@@ -59,6 +59,7 @@
 import {
     ObjectType, revealCast, frameCast, markAction, caption, castSelect, castFreeze,
 } from '../lib/game.mjs';
+import { labelBodies, labelsOff } from '../lib/bodyLabels.mjs';
 
 export const description =
     'A GI mutated by the Genetic Mutator on a high bridge leaves his Brute drawn on the deck, not on the ground under it';
@@ -295,6 +296,39 @@ const findBrute = (page, bruteName) => page.evaluate((name) => {
     };
 }, bruteName);
 
+/**
+ * Every infantryman the world spawns from here on, with the tick, owner and
+ * layer it arrived with: the record that settles who each body on screen is.
+ * The 2026-09-07 review asked whether the second Brute under the deck was a
+ * duplicate made by the mutation; this ledger answers it from the engine's own
+ * spawn event rather than from the scenario's account of itself.
+ */
+const startSpawnLedger = (page) => page.evaluate(() => {
+    const world = window.__ra2debug.game.getWorld();
+    window.__e2eSpawnLedger = [];
+    window.__e2eSpawnLedgerSub = (object) => {
+        if (!object?.isInfantry?.()) return;
+        window.__e2eSpawnLedger.push({
+            id: object.id, name: object.name, owner: object.owner?.name,
+            tick: window.__ra2debug.game.currentTick,
+            cell: `${object.tile.rx},${object.tile.ry}`,
+            layer: object.onBridge ? 'deck' : 'ground',
+            tileElevation: Number(object.tileElevation.toFixed(2)),
+        });
+    };
+    world.onObjectSpawned.subscribe(window.__e2eSpawnLedgerSub);
+    return true;
+});
+
+const readSpawnLedger = (page) => page.evaluate(() => window.__e2eSpawnLedger ?? []);
+
+const stopSpawnLedger = (page) => page.evaluate(() => {
+    if (!window.__e2eSpawnLedgerSub) return false;
+    window.__ra2debug.game.getWorld().onObjectSpawned.unsubscribe(window.__e2eSpawnLedgerSub);
+    window.__e2eSpawnLedgerSub = null;
+    return true;
+});
+
 /** A second Brute, placed on the cell's FLOOR: the measured ground-plane body. */
 const stageGroundControl = (page, bruteName) => page.evaluate(([name, infantryType]) => {
     const debug = window.__ra2debug;
@@ -305,6 +339,7 @@ const stageGroundControl = (page, bruteName) => page.evaluate(([name, infantryTy
     cast.control = control;
     return {
         id: control.id, rx: control.tile.rx, ry: control.tile.ry,
+        owner: control.owner.name, tick: game.currentTick,
         onBridge: !!control.onBridge,
         tileElevation: Number(control.tileElevation.toFixed(3)),
         worldY: Number(control.position.worldPosition.y.toFixed(2)),
@@ -450,6 +485,7 @@ export async function run({ page, expect, table, section, log, sample, config })
         // from 59,53 to 59,54 by the time the Mutator went off, which moves the
         // whole measurement to a cell the framing was not asserted on.
         await castFreeze(page, 'victim');
+        await labelBodies(page, { victim: 'GI hit by the Mutator' });
 
         await castSelect(page, ['victim']);
         const reveal = await revealCast(page, ['victim']);
@@ -477,6 +513,7 @@ export async function run({ page, expect, table, section, log, sample, config })
         section('AC-7: the Genetic Mutator is fired at the man on the deck');
         await caption(page, 'mutator-bridge-brute | AC-7\n'
             + 'Genetic Mutator fired at the deck: the GI mutates into a Brute');
+        await startSpawnLedger(page);
         const fired = await fireMutator(page, geometry.cell);
         log(`  Genetic Mutator launched at ${fired.target} on tick ${fired.tick}`);
         const watching = await sample(page, cellState, {
@@ -494,6 +531,7 @@ export async function run({ page, expect, table, section, log, sample, config })
             { brute, lastSample: watching[watching.length - 1], ticks: mutatedAt - fired.tick });
         log(`  brute ${JSON.stringify(brute)} (${mutatedAt - fired.tick} ticks`
             + ` = ${seconds(mutatedAt - fired.tick)} s after the launch)`);
+        await labelBodies(page, { brute: 'Brute made by the Mutator' });
         expect(brute.rx === geometry.cell.rx && brute.ry === geometry.cell.ry,
             'the Brute arrived in the very cell the Mutator was fired at and the camera was framed on,'
             + ' not in a NearByLocation fallback somewhere else',
@@ -514,10 +552,20 @@ export async function run({ page, expect, table, section, log, sample, config })
 
         // ------------------------------------------------- the ground control
         section("the control body: a second Brute on the same cell's floor");
-        await caption(page, 'mutator-bridge-brute | AC-7\n'
-            + 'a second Brute is placed on the floor of the same cell: the ground-level reference');
+        await caption(page, 'mutator-bridge-brute | AC-7 (rework item 1)\n'
+            + 'the test places its OWN control Brute on the floor below: a reference, not a duplicate');
         const control = await stageGroundControl(page, bruteName);
         log(`  control ${JSON.stringify(control)}`);
+        await labelBodies(page, { control: 'control Brute placed by the test (floor reference)' });
+        const ledger = await readSpawnLedger(page);
+        await stopSpawnLedger(page);
+        table('  every infantryman spawned since the shot (engine spawn event)', ledger,
+            ['id', 'name', 'owner', 'tick', 'cell', 'layer', 'tileElevation']);
+        const brutes = ledger.filter((row) => row.name === bruteName);
+        expect(brutes.length === 2 && brutes[0].id === brute.id && brutes[1].id === control.id
+            && brutes[1].tick === control.tick && brutes[0].tick < brutes[1].tick,
+            'rework item 1: the mutation made exactly ONE Brute; the second body is the control the test placed'
+            + ` itself, ${control.tick - brutes[0]?.tick} ticks later`, { brutes, brute: brute.id, control });
         // Neither body may wander between the framing and the readback either.
         await castFreeze(page, 'brute');
         await castFreeze(page, 'control');
@@ -580,6 +628,8 @@ export async function run({ page, expect, table, section, log, sample, config })
         // with a teardown error.
         await removeGroundPlacementOverride(page)
             .catch((error) => log(`  (could not detach the placement override: ${error})`));
+        await stopSpawnLedger(page).catch((error) => log(`  (could not detach the spawn ledger: ${error})`));
+        await labelsOff(page).catch((error) => log(`  (could not remove the body labels: ${error})`));
         await page.evaluate(() => {
             const cast = window.__e2eCast;
             if (!cast) return;

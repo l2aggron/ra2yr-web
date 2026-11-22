@@ -1,7 +1,8 @@
 import { ObjectType } from "@/engine/type/ObjectType";
 import { BridgeOverlayTypes } from "@/game/map/BridgeOverlayTypes";
 import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
-import { ZoneType } from "@/game/gameobject/unit/ZoneType";
+import { ZoneType, getZoneType } from "@/game/gameobject/unit/ZoneType";
+import { getLandType } from "@/game/type/LandType";
 import { DeathType } from "@/game/gameobject/common/DeathType";
 export class CabHutTrait {
     private gameObject: any;
@@ -56,11 +57,15 @@ export class CabHutTrait {
                 unitsToScatter.forEach((unit: any) => unit.unitOrderTrait.addTask(new ScatterTask(context)));
             }
             else {
+                // The repaired low bridge is the ground of its cell (road,
+                // SPEC-BRDG-29): a unit in the gap that can stand on road stays,
+                // on the ground layer; one that cannot is destroyed. Retail's
+                // repair path was not read for this (not in the decompile set).
                 for (const obj of context.map.getGroundObjectsOnTile(pieceTile)) {
                     if (obj.isUnit()) {
-                        if (context.map.terrain.getPassableSpeed(pieceTile, obj.rules.speedType, obj.isInfantry(), true)) {
-                            obj.zone = ZoneType.Ground;
-                            obj.onBridge = true;
+                        if (context.map.terrain.getPassableSpeed(pieceTile, obj.rules.speedType, obj.isInfantry(), false)) {
+                            obj.onBridge = false;
+                            obj.zone = context.map.getTileZone(pieceTile);
                         }
                         else if (!obj.isDestroyed) {
                             context.destroyObject(obj, { player });
@@ -74,8 +79,10 @@ export class CabHutTrait {
         const pieces = this.getBridgePieces();
         if (pieces) {
             for (const piece of pieces) {
+                // The water under a low bridge is the terrain's own: the bridge
+                // itself makes its cell road (TileOccupation.computeTileLandType).
                 if ((piece.obj.isLowBridge() &&
-                    context.map.getTileZone(piece.obj.tile, true) !== ZoneType.Water) ||
+                    getZoneType(getLandType(piece.obj.tile.terrainType)) !== ZoneType.Water) ||
                     piece.obj.isDestroyed) {
                     continue;
                 }

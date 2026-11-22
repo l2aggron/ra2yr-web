@@ -397,11 +397,13 @@ export class Game {
                 }
                 let onBridge = false;
                 if (techno.onBridge) {
-                    if (tile.onBridgeLandType === undefined) {
-                        console.warn(`Cannot place unit "${techno.name}" on a bridge because no bridge was found at ${tile.rx}, ${tile.ry}`);
-                    }
-                    else {
+                    // A low bridge is its cell's own ground (TileOccupation.computeTileLandType):
+                    // a unit the map marks as on one simply stands on that ground.
+                    if (tile.onBridgeLandType !== undefined) {
                         onBridge = true;
+                    }
+                    else if (!this.map.tileOccupation.getBridgeOverlayOnTile(tile)) {
+                        console.warn(`Cannot place unit "${techno.name}" on a bridge because no bridge was found at ${tile.rx}, ${tile.ry}`);
                     }
                 }
                 obj.onBridge = onBridge;

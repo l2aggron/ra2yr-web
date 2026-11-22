@@ -139,7 +139,9 @@ describe('AC-16 / AC-17 CrashableTrait', () => {
 describe('AC-18 / AC-19 CabHutTrait.demolishBridge', () => {
     const piece = (opts: { low: boolean; water?: boolean; destroyed?: boolean }) => ({
         obj: {
-            tile: { water: !!opts.water },
+            // A low bridge makes its own cell road (SPEC-BRDG-29), so whether it
+            // spans water is the terrain's call, not the cell's land.
+            tile: { terrainType: opts.water ? TerrainType.Water : TerrainType.Clear, landType: opts.low ? LandType.Road : LandType.Water },
             isLowBridge: () => opts.low,
             isDestroyed: !!opts.destroyed,
             deathType: undefined as any,
@@ -152,7 +154,7 @@ describe('AC-18 / AC-19 CabHutTrait.demolishBridge', () => {
         };
         const destroyedCalls: any[] = [];
         const context: any = {
-            map: { getTileZone: (tile: any) => (tile.water ? ZoneType.Water : ZoneType.Ground) },
+            map: { getTileZone: (tile: any) => (tile.landType === LandType.Water ? ZoneType.Water : ZoneType.Ground) },
             destroyObject: (obj: any, attacker: any, flag: any) => destroyedCalls.push([obj, attacker, flag]),
         };
         const hut: any = new CabHutTrait({ tile: { rx: 0, ry: 0 } }, bridges);

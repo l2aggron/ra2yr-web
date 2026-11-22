@@ -39,12 +39,15 @@ export class BridgeTrait {
             const landType = getLandType(tile.terrainType);
             const landRules = a.rules.getLandRules(landType);
             a.map.getGroundObjectsOnTile(tile).forEach((obj: any) => {
+                // A low bridge is its cell's ground (TileOccupation.computeTileLandType),
+                // so nobody on it carries the OnBridge mark: every ground unit in the
+                // cell is standing on it.
                 if (obj.isUnit() &&
-                    (obj.onBridge || obj.moveTrait.reservedPathNodes.some((node: any) => node.onBridge === s)) &&
+                    (s.isLowBridge() || obj.onBridge || obj.moveTrait.reservedPathNodes.some((node: any) => node.onBridge === s)) &&
                     !obj.isDestroyed) {
                     if ((s.isLowBridge() && landRules.getSpeedModifier(obj.rules.speedType) > 0) ||
                         (obj.isInfantry() && obj.stance === StanceType.Paradrop)) {
-                        if (obj.onBridge) {
+                        if (obj.onBridge || s.isLowBridge()) {
                             obj.onBridge = false;
                             obj.zone = getZoneType(landType);
                         }

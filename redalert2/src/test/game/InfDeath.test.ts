@@ -123,20 +123,23 @@ function world(opts: WorldOpts = {}) {
     const obstructed = new Set(opts.obstructed ?? []);
     const buildings = new Set(opts.buildings ?? []);
     for (const [cell, tileElevation] of Object.entries(opts.bridges ?? {})) {
-        // Every bridge overlay declares Land=Road, the low ones included
-        // ([LOBRDG01..] in rulesmd.ini), and the water or beach it spans stays
-        // the cell's own land. Both layers are set whatever the elevation, so a
-        // zone read off the wrong one is visible in the result for a low bridge
-        // exactly as it is for a high one.
-        {
-            const tile = tiles.get(cell);
+        // As TileOccupation builds them (SPEC-BRDG-29): a raised deck keeps the
+        // beach under it as the cell's land and adds a road layer above; a low
+        // bridge ([LOBRDG01..] Land=Road, NoUseTileLandType=true) turns the
+        // cell itself into road and adds no layer.
+        const tile = tiles.get(cell);
+        if (tileElevation > 0) {
             tile.landType = LandType.Beach;
             tile.onBridgeLandType = LandType.Road;
         }
+        else {
+            tile.landType = LandType.Road;
+        }
     }
+    // TileOccupation.getBridgeOnTile: only a raised deck is a bridge layer.
     const bridgeOnTile = (tile: any) => {
         const tileElevation = opts.bridges?.[key(tile)];
-        return tileElevation === undefined ? undefined : { tileElevation, isBridge: () => true };
+        return tileElevation === undefined || tileElevation <= 0 ? undefined : { tileElevation, isBridge: () => true };
     };
     const created: any[] = [];
     const spawned: { obj: any; tile: any }[] = [];
@@ -550,14 +553,18 @@ describe('yr-mutator-bridge-spawn-level: the Brute inherits the bridge level of 
 
     test('AC-5 a low bridge lies on the ground, so it makes no OnBridge', () => {
         // Retail compares the cell floor with the animation Z strictly
-        // (AnimClass_Update_0x423AC0.c:547-554); a deck at tileElevation 0 is
-        // not above anything, so the mark is never set. Deliberate - do not
-        // "fix" this into a >= comparison.
-        const { spawned } = mutateOnTile({ bridges: { '4,4': 0 } }, '4,4', { onBridge: true });
+        // (AnimClass_Update_0x423AC0.c:547-554); a low bridge is not above
+        // anything, so the mark is never set. The man on it carries no mark
+        // either (SPEC-BRDG-29), and a stale mark over a cell without a raised
+        // deck - a deck destroyed during the animation - is not passed on.
+        // Deliberate - do not "fix" this into a >= comparison.
+        for (const victim of [{}, { onBridge: true }]) {
+            const { spawned } = mutateOnTile({ bridges: { '4,4': 0 } }, '4,4', victim);
 
-        expect(spawned).toHaveLength(1);
-        expect(spawned[0].obj.onBridge).toBe(false);
-        expect(spawned[0].obj.position.tileElevation).toBe(0);
+            expect(spawned).toHaveLength(1);
+            expect(spawned[0].obj.onBridge).toBe(false);
+            expect(spawned[0].obj.position.tileElevation).toBe(0);
+        }
     });
 
     test('AC-9 a low bridge is gated on the ground, because that is where the Brute lands', () => {
@@ -565,19 +572,17 @@ describe('yr-mutator-bridge-spawn-level: the Brute inherits the bridge level of 
         // low bridge yields no OnBridge mark (AC-5), so the man comes down on
         // the cell floor and it is the floor that has to be clear - asking the
         // deck instead would clear him against a layer he never reaches.
-        const { spawned } = mutateOnTile({ bridges: { '4,4': 0 }, obstructed: ['4,4'] }, '4,4', { onBridge: true });
+        const { spawned } = mutateOnTile({ bridges: { '4,4': 0 }, obstructed: ['4,4'] }, '4,4');
 
         expect(spawned).toHaveLength(0);
     });
 
     test('AC-10 a Brute off a low bridge stands on the bridge, not in the water it spans', () => {
-        // The mark follows retail's strict comparison and is not set here, but
-        // the man was standing on the road surface, so that is the land his
-        // zone is read from - the same Ground every other unit crossing that
-        // bridge carries. Reading the span's own water instead would make him a
-        // naval-layer object (Target.usesGroundLayerUnderBridge) that can never
-        // rejoin the deck.
-        const { spawned } = mutateOnTile({ bridges: { '4,4': 0 } }, '4,4', { onBridge: true });
+        // The low bridge made its cell road (SPEC-BRDG-29), so the cell's own
+        // land is the bridge's surface - the same Ground every other unit
+        // crossing that bridge carries. Reading the span's water instead would
+        // make him a naval-layer object (Target.usesGroundLayerUnderBridge).
+        const { spawned } = mutateOnTile({ bridges: { '4,4': 0 } }, '4,4');
 
         expect(getZoneType(LandType.Beach)).toBe(ZoneType.Water);
         expect(spawned[0].obj.zone).toBe(ZoneType.Ground);
@@ -737,12 +742,12 @@ describe('AC-9 a scheduled mutation holds the death cell until the Brute is plac
         expect(reserved.size).toBe(0);
     });
 
-    // Retail 0x426270 writes the alt flags only for a raised-deck cell (flag 0x100); a land vehicle
-    // crossing a LOW bridge reads the bridge layer (MoveTask.ts:210-213), so the hold goes there.
-    test('the hold is filed under the layer a vehicle asks for: low bridge and raised deck on the bridge layer, under-deck on the ground', () => {
+    // Retail 0x426270 writes the alt flags only for a raised-deck cell (flag 0x100), and a low
+    // bridge is its cell's own ground (SPEC-BRDG-29), so a hold there goes on the ground layer.
+    test('the hold is filed under the layer the man stands on: raised deck on the bridge layer, low bridge and under-deck on the ground', () => {
         const low = world({ bridges: { '4,4': 0 } });
-        kill(low.game, 'Mutate', infantryAt(low.tiles.get('4,4'), { onBridge: true }), { name: 'yuri', isCombatant: () => true });
-        expect([...low.reserved.keys()]).toEqual(['4,4@bridge']);
+        kill(low.game, 'Mutate', infantryAt(low.tiles.get('4,4')), { name: 'yuri', isCombatant: () => true });
+        expect([...low.reserved.keys()]).toEqual(['4,4']);
 
         const deck = world({ bridges: { '4,4': 4 } });
         kill(deck.game, 'Mutate', infantryAt(deck.tiles.get('4,4'), { onBridge: true, tileElevation: 4 }), { name: 'yuri', isCombatant: () => true });
@@ -756,7 +761,7 @@ describe('AC-9 a scheduled mutation holds the death cell until the Brute is plac
         expect(low.reserved.size).toBe(0);
     });
 
-    test('Terrain: a hold on a low-bridge cell blocks a vehicle on the bridge layer only', () => {
+    test('Terrain: a hold on a low-bridge cell blocks a vehicle on the ground, the only layer there', () => {
         const noop = { subscribe: () => {} };
         const terrain = new Terrain(
             { forEach: () => {} } as any,
@@ -765,10 +770,11 @@ describe('AC-9 a scheduled mutation holds the death cell until the Brute is plac
             { onChange: noop, getObjectsOnTile: () => [] } as any,
             { getLandRules: () => ({ getSpeedModifier: () => 1 }) } as any,
         );
-        const cell: any = { rx: 4, ry: 4, landType: LandType.Beach, onBridgeLandType: LandType.Road };
-        terrain.reserveCell(cell, true);
+        // A low bridge's cell as TileOccupation builds it: road, no bridge layer.
+        const cell: any = { rx: 4, ry: 4, landType: LandType.Road, onBridgeLandType: undefined };
+        terrain.reserveCell(cell, false);
+        expect(terrain.getPassableSpeed(cell, SpeedType.Track, false, false)).toBe(0);
         expect(terrain.getPassableSpeed(cell, SpeedType.Track, false, true)).toBe(0);
-        expect(terrain.getPassableSpeed(cell, SpeedType.Track, false, false)).toBe(1);
     });
 
     test('Terrain: a reserved cell is impassable to a vehicle, open to infantry, and per layer', () => {
