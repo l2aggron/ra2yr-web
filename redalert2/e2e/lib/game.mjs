@@ -111,7 +111,10 @@ export const spawnForEnemy = (page, name, objectType, { minRing = 3, maxRing = 1
                     lastError = String(error);
                     // The tile did not take the object; try the next one. The
                     // reason is reported if every candidate fails.
-                    try { object.dispose(); } catch (disposeError) { lastError += ` | dispose: ${disposeError}`; }
+                    // changeObjectOwner enrolled it in the enemy's owned list; a
+                    // discarded object left there makes removeAllPlayerAssets
+                    // throw when the enemy is defeated.
+                    try { object.owner?.removeOwnedObject(object); object.dispose(); } catch (disposeError) { lastError += ` | dispose: ${disposeError}`; }
                 }
             }
         }

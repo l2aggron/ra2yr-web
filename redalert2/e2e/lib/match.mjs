@@ -225,15 +225,20 @@ export const spawnForce = (page, at, units, key = 'force') => page.evaluate(([ce
             const tile = game.map.tiles.getByMapCoords(center.rx + dx, center.ry + dy);
             if (!tile) continue;
             const unit = game.createUnitForPlayer(rules, me);
+            // createUnitForPlayer already enrolled the unit in me's owned list.
+            // A discarded unit must leave it, or it stays owned while neither
+            // spawned nor in limbo, and removeAllPlayerAssets throws "should be
+            // in limbo but has no limboData" when this house is defeated.
+            const discard = () => { me.removeOwnedObject(unit); unit.dispose(); };
             if (!(game.map.terrain.getPassableSpeed(tile, unit.rules.speedType, false, false) > 0)) {
-                unit.dispose();
+                discard();
                 continue;
             }
             try {
                 game.spawnObject(unit, tile);
             } catch (error) {
                 // The engine refused the tile (occupied); the next candidate is tried.
-                unit.dispose();
+                discard();
                 continue;
             }
             taken.add(cell);
