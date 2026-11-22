@@ -156,6 +156,34 @@ export const spawnOnTile = (page, name, objectType, tile, { house = 'local' } = 
     }, [name, objectType, tile.rx, tile.ry, house]);
 
 /**
+ * Spawn an overlay (a wall section, say) on each of `tiles` (`[{ rx, ry }]`),
+ * the way the map loader does (`Game.ts` overlay pass): `createObject` with
+ * `ObjectType.Overlay`, `overlayId` from the rules, then `spawnObject`. Overlays
+ * are cell data, not cast members, so they are not on `__e2eCast`; read them
+ * back with `overlaysOnTile`. Returns the spawned count per tile.
+ */
+export const spawnOverlays = (page, name, tiles) => page.evaluate(([overlayName, list]) => {
+    const game = window.__ra2debug.game;
+    const id = game.rules.getOverlayId(overlayName);
+    return list.map(({ rx, ry }) => {
+        const tile = game.map.tiles.getByMapCoords(rx, ry);
+        if (!tile) throw new Error(`spawnOverlays: no tile at ${rx},${ry}`);
+        const overlay = game.createObject(4 /* ObjectType.Overlay */, overlayName);
+        overlay.overlayId = id;
+        overlay.value = 0;
+        game.spawnObject(overlay, tile);
+        return game.map.getGroundObjectsOnTile(tile).filter((object) => object.isOverlay?.() && object.name === overlayName).length;
+    });
+}, [name, tiles]);
+
+/** Names of the overlays currently standing on `tile`. */
+export const overlaysOnTile = (page, tile) => page.evaluate(([rx, ry]) => {
+    const game = window.__ra2debug.game;
+    const at = game.map.tiles.getByMapCoords(rx, ry);
+    return game.map.getGroundObjectsOnTile(at).filter((object) => object.isOverlay?.() && !object.isDestroyed).map((object) => object.name);
+}, [tile.rx, tile.ry]);
+
+/**
  * Spawn a named cast at cell offsets from an anchor, and keep it in the page as
  * `window.__e2eCast` -- the sim objects never cross the bridge, so scenarios
  * address them by key afterwards.
