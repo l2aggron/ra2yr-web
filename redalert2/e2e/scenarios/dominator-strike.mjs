@@ -109,6 +109,20 @@ const POLL_MS = 150;
 const POLLS = 54;
 /** AC-5 compares samples this many polls apart, i.e. 300 ms. */
 const FRAME_GAP = 2;
+/** The show phase (AC-11): poll cadence, hold before the shot and after the end, poll cap. */
+const SHOW_POLL_MS = 100;
+const SHOW_LEAD_MS = 3000;
+const SHOW_TAIL_MS = 2500;
+const SHOW_MAX_POLLS = 120;
+/** Retail frame counts of the two sprites (pdfxcld.shp, pdfxloc.shp) and the measured ticks they play for at speed 6. */
+const HEAD_FRAMES = 60;
+const RING_FRAMES = 21;
+const HEAD_MIN_TICKS = 120;
+const HEAD_MAX_TICKS = 260;
+const HEAD_MIN_FRAME_TRAVEL = 30;
+const RING_LAG_TICKS = [28, 44];
+const RING_MIN_TICKS = 30;
+const RING_MAX_TICKS = 100;
 /** AC-1's window: one second at speed 6. */
 const TICKS_PER_SECOND = 60;
 /** AC-4's tolerance: half a tile in world units (Coords.LEPTONS_PER_TILE / 2). */
@@ -1901,6 +1915,104 @@ export async function run({ page, config, expect, table, section, log }) {
     // `weaponlessShut` is the open state fading into the shut one, differenced
     // against the OPEN baseline: its peak is the open-vs-shut difference.
     assertDishPixels('AC-10 case B (superweapons off)', weaponlessShut, weaponlessIdle);
+
+    // ------------------------------------------------------- the show (AC-11)
+    //
+    // The recording the owner could not judge (2026-09-07) was the whole run with
+    // the strike buried inside it, and the cut opened after the strike. The cut
+    // starts at the LAST `markAction`, so this is the last phase and the only one
+    // the clip contains: one strike on an otherwise quiet, framed scene, a caption
+    // redrawn every poll that names the animation phase in play, its frame and its
+    // tick offset, and a held first and last second. It reads engine state only
+    // (no isolation reads that pull the sprites out of the frame), so what the
+    // camera records is what a player sees. The same series is asserted: the
+    // phases' presence and timing are decided here, the human look is only
+    // "does it read like retail".
+    section('the show (AC-11): one strike, captioned per animation phase');
+    const showTile = { rx: targetTile.rx, ry: targetTile.ry, z: targetTile.z };
+    const showRevealed = await revealCast(page, [], { extraTiles: [showTile] });
+    expect(showRevealed.clear, 'the show: the struck tile is out of the shroud', showRevealed);
+    const showFramed = await frameCast(page, [], { extraTiles: [showTile, { rx: showTile.rx - 2, ry: showTile.ry + 2 }, { rx: showTile.rx + 2, ry: showTile.ry - 2 }] });
+    expect(showFramed.visible, 'the show: the struck tile is on screen', showFramed);
+    const showReady = await readyWeapon(page, SPECIAL, SuperWeaponStatus.Ready);
+    expect(showReady.isReady, 'the show: the Dominator is Ready before the shot', showReady);
+    await markAction(page, {
+        lead: SHOW_LEAD_MS,
+        caption: `dominator-strike · AC-11 the strike, as a player sees it\ncharged Psychic Dominator, target cell ${showTile.rx},${showTile.ry}`
+            + `\nnext: head ${anims.first} descends, then ring ${anims.second} lands`,
+    });
+    await installSpy(page, EventType.TriggerAnim);
+    const showFireTick = await page.evaluate(() => window.__ra2debug.game.currentTick);
+    await page.evaluate(([type, rx, ry]) => {
+        window.__ra2debug.actionsApi.activateSuperWeapon(type, { rx, ry });
+        return true;
+    }, [SuperWeaponType.PsychicDominator, showTile.rx, showTile.ry]);
+    const showRows = [];
+    let showSeenHead = false;
+    for (let index = 0; index < SHOW_MAX_POLLS; index++) {
+        const row = await page.evaluate(strikeProbe, [anims.first, anims.second, null, null]);
+        showRows.push({ ...row, offset: row.tick - showFireTick });
+        const headNow = row.headVisible > 0;
+        showSeenHead ||= headNow;
+        const phase = row.ringVisible > 0
+            ? `PHASE 2 · AC-3 ring ${anims.second} lands, frame ${row.ringFrame}/${RING_FRAMES}`
+                + (headNow ? ` (head still on, frame ${row.headFrame}/${HEAD_FRAMES})` : '')
+            : headNow
+                ? `PHASE 1 · AC-2 head ${anims.first} descends, frame ${row.headFrame}/${HEAD_FRAMES} (AC-5 advancing)`
+                : showSeenHead ? 'PHASE 3 · both animations finished and removed' : 'fired, waiting for the head';
+        await caption(page, `dominator-strike · AC-11 +${((row.tick - showFireTick) / TICKS_PER_SECOND).toFixed(2)} s`
+            + ` (tick +${row.tick - showFireTick})\n${phase}`
+            + `\nAC-4 on cell ${showTile.rx},${showTile.ry} · speed ${config.gameSpeed}`);
+        if (showSeenHead && row.headCount === 0 && row.ringCount === 0) break;
+        await page.waitForTimeout(SHOW_POLL_MS);
+    }
+    const showEvents = await spyEvents(page);
+    await disposeSpy(page);
+    await page.waitForTimeout(SHOW_TAIL_MS);
+
+    const showHead = showEvents.find((event) => event.name === anims.first);
+    const showRing = showEvents.find((event) => event.name === anims.second);
+    const headRows = showRows.filter((row) => row.headVisible > 0);
+    const ringRows2 = showRows.filter((row) => row.ringVisible > 0);
+    const lastRow = showRows.at(-1);
+    log(`  show: head event +${showHead ? showHead.tick - showFireTick : '-'} ticks, ring event`
+        + ` +${showRing ? showRing.tick - showFireTick : '-'} ticks; head drawn on ${headRows.length} polls`
+        + ` (+${headRows[0]?.offset}..+${headRows.at(-1)?.offset} ticks), ring on ${ringRows2.length} polls`
+        + ` (+${ringRows2[0]?.offset}..+${ringRows2.at(-1)?.offset} ticks)`);
+    table('  the show, one row per poll', showRows,
+        ['offset', 'tick', 'headCount', 'headFrame', 'headVisible', 'headMeshes', 'ringCount', 'ringFrame', 'ringVisible', 'ringMeshes']);
+    expect(showHead && showHead.tick - showFireTick <= TICKS_PER_SECOND / 4,
+        'AC-1: the head event is dispatched within 15 ticks of the shot', { showHead, showFireTick });
+    expect(headRows.length > 0 && headRows[0].offset <= TICKS_PER_SECOND / 2,
+        'AC-2: the head is drawn (visible through every ancestor, imaged, geometry) within half a second of the shot',
+        { first: headRows[0] ?? null });
+    expect(headRows.every((row) => row.headImaged > 0 && row.headMeshes > 0),
+        'AC-2: and on every poll it plays it holds an SHP and drawable geometry',
+        { series: headRows.map((row) => [row.headImaged, row.headMeshes]) });
+    const headSpan = (headRows.at(-1)?.offset ?? 0) - (headRows[0]?.offset ?? 0);
+    expect(headSpan >= HEAD_MIN_TICKS && headSpan <= HEAD_MAX_TICKS,
+        `AC-2: the head plays for ${HEAD_MIN_TICKS}..${HEAD_MAX_TICKS} ticks (60 frames of Rate=300 at speed 6, ~180 ticks)`,
+        { headSpan });
+    const headFrames = headRows.map((row) => row.headFrame).filter((frame) => frame !== null);
+    expect(headFrames.length > 4 && headFrames.every((frame, i) => i === 0 || frame >= headFrames[i - 1])
+        && headFrames.at(-1) - headFrames[0] >= HEAD_MIN_FRAME_TRAVEL,
+    `AC-5: the head's frame counter only moves forward and travels >= ${HEAD_MIN_FRAME_TRAVEL} frames`, { headFrames });
+    expect(showRing && showRing.tick - showHead.tick >= RING_LAG_TICKS[0] && showRing.tick - showHead.tick <= RING_LAG_TICKS[1],
+        `AC-3: the ring fires ${RING_LAG_TICKS[0]}..${RING_LAG_TICKS[1]} ticks after the head (DominatorFireAtPercentage=${anims.fireAtPercentage}, measured 35)`,
+        { head: showHead?.tick, ring: showRing?.tick });
+    expect(ringRows2.length > 0 && ringRows2.every((row) => row.ringImaged > 0 && row.ringMeshes > 0),
+        'AC-3: the ring is drawn, imaged and holds geometry on every poll it plays', { ringRows: ringRows2.length });
+    expect(ringRows2.length > 0 && ringRows2[0].headVisible > 0 && ringRows2[0].offset > headRows[0].offset,
+        'AC-3: the ring lands while the head is still on screen, after it started', { ring: ringRows2[0]?.offset, head: headRows[0]?.offset });
+    const ringSpan = (ringRows2.at(-1)?.offset ?? 0) - (ringRows2[0]?.offset ?? 0);
+    expect(ringSpan >= RING_MIN_TICKS && ringSpan <= RING_MAX_TICKS,
+        `AC-3: the ring plays for ${RING_MIN_TICKS}..${RING_MAX_TICKS} ticks (21 frames, ~63 ticks)`, { ringSpan });
+    expect(lastRow.headCount === 0 && lastRow.ringCount === 0,
+        'both animations are removed when finished (AC-6 behaviour, live)', { lastRow });
+    await caption(page, 'dominator-strike · AC-11 done: head and ring both played and were removed'
+        + '\nretail also draws an IonBlastClass screen shockwave; ours does not (SPEC-SW-21,'
+        + '\nstub yr-dominator-ion-blast-shockwave)');
+    await page.waitForTimeout(SHOW_TAIL_MS);
 
     const endTick = await page.evaluate(() => window.__ra2debug.game.currentTick);
     const seconds = (Date.now() - startedAt) / 1000;
