@@ -9,7 +9,7 @@
 // The port's defect this pins: the sim rock existed but the renderable's
 // amplitude had been zeroed by a collapsed identifier, so the hull never left
 // level -- which is why the drawn tilt is asserted here and not only the sim's.
-import { OrderType, ObjectType, sample, spawnAdjacentPair, orFail, orderUnits, selectUnits, markAction } from '../lib/game.mjs';
+import { OrderType, ObjectType, sample, spawnAdjacentPair, orFail, orderUnits, selectUnits, markAction, revealCast, frameCast } from '../lib/game.mjs';
 
 export const description =
     'Terror Drone infesting a Rhino: the sim starts a rock on every damage tick and the drawn hull '
@@ -58,9 +58,7 @@ const probe = (tankId) => {
 };
 
 export async function run({ page, expect, table, section, log }) {
-    // Six tiles apart, so the drone's run to the tank is watchable; the spawn
-    // itself is in the footage too.
-    await markAction(page);
+    // Six tiles apart, so the drone's run to the tank is watchable.
     const setup = orFail(
         await spawnAdjacentPair(page, { gap: DRONE_GAP, own: 'DRON', enemy: VICTIM, objectType: ObjectType.Vehicle }),
         'setup');
@@ -69,6 +67,16 @@ export async function run({ page, expect, table, section, log }) {
         + ` ${setup.ownTile.rx},${setup.ownTile.ry}`);
     // Selected, so its health bar shows the damage ticks.
     await selectUnits(page, [setup.enemyId]);
+
+    await page.evaluate(([droneId, tankId]) => {
+        const game = window.__ra2debug.game;
+        window.__e2eCast = { game, drone: game.getObjectById(droneId), tank: game.getObjectById(tankId) };
+    }, [setup.ownId, setup.enemyId]);
+    const reveal = await revealCast(page);
+    const framed = await frameCast(page);
+    expect(reveal.clear, 'every actor is out of the shroud', { shrouded: reveal.shrouded });
+    expect(framed.visible, 'every actor is on screen', framed);
+    await markAction(page, { caption: 'Terror Drone victim rocks once per damage tick, 8.6 degree peak - AC-6' });
 
     await orderUnits(page, [setup.ownId], OrderType.Attack, setup.enemyId);
 
