@@ -7,6 +7,7 @@ import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { NotifyDamage } from "@/game/gameobject/trait/interface/NotifyDamage";
 import { TaskRunner } from "@/game/gameobject/task/system/TaskRunner";
+import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { Target } from "@/game/Target";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
@@ -38,6 +39,11 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     private losHelper: LosHelper;
     private opportunityFireTask?: any;
     private retaliateTarget?: any;
+    /** The attack an order override queued (see `overrideOrderWithAttack`), and on whom, until it leaves the queue. */
+    private overrideAttackTask?: any;
+    private overrideAttacker?: any;
+    /** The order the override queued behind that attack: retail's one saved order. */
+    private overrideResumedTask?: any;
     private currentTarget?: any;
     private tileOccupation: any;
     constructor(e: any, t: any) {
@@ -311,11 +317,17 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                 this.retaliateTarget = undefined;
                 if (n.isValidTarget(o)) {
                     const weapon = this.selectWeaponVersus(a, o, n, false);
-                    if (weapon) {
+                    const busy = a.unitOrderTrait.hasTasks();
+                    if (weapon && busy && this.isAnsweringOverride(a, o)) {
+                        // The attacker is already being answered by an earlier override.
+                    }
+                    else if (weapon && busy && this.canOverrideOrder(a)) {
+                        this.overrideOrderWithAttack(a, o, weapon, n);
+                    }
+                    else if (weapon) {
                         // A unit that is busy shoots back without dropping what it
                         // was doing: the retaliation runs as opportunity fire, so
                         // a harvester's GatherOreTask survives the exchange.
-                        const busy = a.unitOrderTrait.hasTasks();
                         const task = this.createAttackTask(n, o, o.tile, weapon, {
                             holdGround: busy || a.rules.movementZone === MovementZone.Fly,
                             disallowTurning: busy,
@@ -484,6 +496,91 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             return true;
         }
         return this.rangeHelper.isInWeaponRange(e, attacker, weapon, world.rules);
+    }
+    /**
+     * Retail TechnoClass::ReceiveDamage @0x701900 answers a hit that passed
+     * CanRetaliate @0x7087C0 (and, for a human house, the distance gate above)
+     * with `Override_Mission(Attack, attacker, 0)` (vtable +0x1F4;
+     * gamemd.exe.c:636004). FootClass::Override_Mission @0x4D8F40 saves the
+     * NavCom and TechnoClass's @0x7013A0 the TarCom, so the running order is
+     * suspended, the attack runs as a full one (approach included), and the
+     * restore @0x4D8F80 / @0x7013E0 puts the order back afterwards.
+     *
+     * There is one saved order, not a stack: both Override_Mission halves
+     * overwrite it with no guard (gamemd.exe.c:180616 `+362 = +361`, :635091
+     * `+174 = +173`). A second attacker overriding a running answer saves
+     * Attack(first attacker), and the order before it is lost.
+     *
+     * Only an AI house reaches this with an order running: for a human house
+     * CanRetaliate demands Guard / Area_Guard / Patrol (or a building) unless
+     * [CombatDamage] PlayerReturnFire=yes, and retail ships `no` — a human
+     * unit on an order keeps it, and the engine's opportunity fire stands in
+     * for the passive scan retail runs on a Move (SPEC-TGT-11).
+     *
+     * ceiling: the order is suspended only when its task can be restarted
+     * (UnitOrderTrait.canResume: move, attack-move, attack). A harvest, an
+     * enter or a deploy keeps the opportunity-fire answer, and so does an
+     * aircraft; retail overrides those missions too and restores them. The
+     * saved order lives in the task queue, so "one saved order" holds only
+     * for orders this trait suspended; a task queued behind the order by
+     * someone else (a queued order) still runs afterwards.
+     */
+    canOverrideOrder(unit: any): boolean {
+        if (!unit.owner.isAi ||
+            !unit.isUnit() ||
+            unit.rules.movementZone === MovementZone.Fly ||
+            !unit.moveTrait ||
+            unit.moveTrait.isDisabled()) {
+            return false;
+        }
+        const orders = unit.unitOrderTrait;
+        const current = orders.getCurrentTask();
+        return !!current && current.isRunning() && current.cancellable && orders.canResume(current);
+    }
+    /**
+     * Suspend the running order and attack `attacker` first: the same
+     * duplicate-cancel-requeue the ramp scatter uses (ExitFactoryTask,
+     * MoveTask.scatterAhead), so a move finishes its step before the attack
+     * starts and the order restarts once the attack is over.
+     *
+     * When the running task is itself an override attack, its duplicate
+     * becomes the saved order and the order saved behind it is dropped, as
+     * retail overwrites its single saved mission: the queue stays
+     * [attack, resumed order] however many attackers take turns.
+     */
+    private overrideOrderWithAttack(unit: any, attacker: any, weapon: any, game: any): void {
+        const orders = unit.unitOrderTrait;
+        const current = orders.getCurrentTask();
+        if (current === this.overrideAttackTask &&
+            this.overrideResumedTask?.status === TaskStatus.NotStarted &&
+            orders.getTasks().includes(this.overrideResumedTask)) {
+            orders.removeTask(this.overrideResumedTask);
+        }
+        const resumed = current.duplicate();
+        const attack = this.createAttackTask(game, attacker, attacker.tile, weapon, {
+            holdGround: false,
+            disallowTurning: false,
+        });
+        current.cancel();
+        orders.addTaskNext(resumed);
+        orders.addTaskNext(attack);
+        this.overrideAttackTask = attack;
+        this.overrideAttacker = attacker;
+        this.overrideResumedTask = resumed;
+    }
+    /**
+     * The unit is already answering `attacker` (its attack holds it, or an
+     * override attack waits in the queue): a further hit must not suspend the
+     * order again and restart the same attack.
+     */
+    private isAnsweringOverride(unit: any, attacker: any): boolean {
+        if (this.overrideAttackTask && !unit.unitOrderTrait.getTasks().includes(this.overrideAttackTask)) {
+            this.overrideAttackTask = undefined;
+            this.overrideAttacker = undefined;
+            this.overrideResumedTask = undefined;
+        }
+        return !!unit.owner.isAi &&
+            (this.currentTarget?.obj === attacker || this.overrideAttacker === attacker);
     }
     /**
      * Retail TechnoClass::CanRetaliate @0x7087C0. What a unit is busy doing is

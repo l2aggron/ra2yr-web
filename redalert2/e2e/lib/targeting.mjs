@@ -59,6 +59,52 @@ export const installProbe = (page, corridor = 20) => page.evaluate((length) => {
         },
         dist: (a, b) => Math.max(Math.abs(a.tile.rx - b.tile.rx), Math.abs(a.tile.ry - b.tile.ry)),
         sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        tick: () => game.currentTick,
+        /** Wait `ticks` sim ticks (not wall time), polling every 50 ms. */
+        async waitTicks(ticks) {
+            const until = game.currentTick + ticks;
+            while (game.currentTick < until) await api.sleep(50);
+        },
+        /** A stand-in that neither moves nor shoots: the shot it "fires" is `hit`. */
+        freeze(unit) {
+            unit.unitOrderTrait.cancelAllTasks();
+            unit.moveTrait?.setDisabled(true);
+            unit.attackTrait?.setDisabled(true);
+        },
+        /**
+         * One hit on `victim` credited to `attacker`'s primary weapon, through
+         * the same `inflictDamage` a landed shot calls -- so the measurement is
+         * the retaliation alone, with no projectile flight and no line of fire.
+         */
+        hit(victim, attacker, damage = 20) {
+            victim.healthTrait.inflictDamage(damage, { obj: attacker, weapon: attacker.primaryWeapon }, game);
+        },
+        /**
+         * Order `units` through the hostile bot's OWN ActionsApi -- the object
+         * the built-in bot issues every order with (BotManager.init gives each
+         * bot one) -- so the order reaches the unit by the bot's route.
+         */
+        botOrder(units, orderType, rx, ry) {
+            const bot = game.botManager?.bots?.get(enemy);
+            if (!bot?.actionsApi) throw new Error(`the hostile house ${enemy.name} has no running bot`);
+            bot.actionsApi.orderUnits(units.map((unit) => unit.id), orderType, rx, ry);
+        },
+        /** Count every order that reaches `unit` from now on, whoever issued it. */
+        countOrders(unit) {
+            const orders = unit.unitOrderTrait;
+            const original = orders.addOrder.bind(orders);
+            const seen = { count: 0, types: [] };
+            orders.addOrder = (order, queued) => {
+                seen.count++;
+                seen.types.push(order.orderType);
+                return original(order, queued);
+            };
+            return seen;
+        },
+        /** Name the actors for revealCast / frameCast (game.mjs reads window.__e2eCast). */
+        cast(members) {
+            window.__e2eCast = { game, ...members };
+        },
     };
     window.__aq = api;
 
@@ -79,3 +125,27 @@ export const installProbe = (page, corridor = 20) => page.evaluate((length) => {
     }
     throw new Error('no free corridor near the start position');
 }, corridor);
+
+/**
+ * Frame the whole corridor once, before anyone stands on it, and lift the
+ * shroud along it: every row of a sweep then plays inside one fixed view, and
+ * the recording never pans. Returns the reveal and the frame for the
+ * scenario to assert (`clear`, `visible`) before it calls `markAction`.
+ */
+export async function stageCorridor(page, corridor, length, { revealCast, frameCast }) {
+    const tiles = [];
+    for (let k = 0; k <= length; k += 4) tiles.push({ rx: corridor.rx + k, ry: corridor.ry });
+    tiles.push({ rx: corridor.rx + length, ry: corridor.ry });
+    await page.evaluate(() => window.__aq.cast({}));
+    const reveal = await revealCast(page, [], { extraTiles: tiles });
+    // One tile of margin above and below the row, so the hulls are not cut.
+    // Near a map edge the pan clamp can push the row off screen at the first
+    // zoom; a smaller padding zooms out until the whole row is visible.
+    const extraTiles = [...tiles, { rx: corridor.rx, ry: corridor.ry - 2 }, { rx: corridor.rx + length, ry: corridor.ry + 2 }];
+    let frame;
+    for (const padding of [0.85, 0.7, 0.55, 0.45]) {
+        frame = await frameCast(page, [], { extraTiles, padding });
+        if (frame.visible) break;
+    }
+    return { reveal, frame };
+}

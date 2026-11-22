@@ -703,7 +703,9 @@ export async function frameCast(page, keys = null, { padding = 0.85, extraTiles 
             if (!member) throw new Error(`frameCast: no cast member '${name}'`);
             for (const unit of Array.isArray(member) ? member : [member]) units.push(unit);
         }
-        if (!units.length) throw new Error('frameCast: the named members are empty');
+        // A scene staged member by member (a distance sweep) frames its ground
+        // before anyone stands on it: extraTiles alone are then the box.
+        if (!units.length && !extras.length) throw new Error('frameCast: the named members are empty');
         const tiles = [];
         const shrouded = [];
         const shroud = debug.game.mapShroudTrait.getPlayerShroud(debug.localPlayer);
