@@ -329,7 +329,7 @@ export class TechnoRules extends ObjectRules {
     declare unnatural: boolean;
     declare natural: boolean;
     declare buildTimeMultiplier: number;
-    declare mindControlRingOffset: number;
+    declare leptonMindControlOffset: number;
     declare allowedToStartInMultiplayer: boolean;
     declare rot: number;
     declare jumpjetAccel: number;
@@ -745,10 +745,11 @@ export class TechnoRules extends ObjectRules {
         this.unnatural = this.ini.getBool("Unnatural");
         this.natural = this.ini.getBool("Natural");
         this.buildTimeMultiplier = this.ini.getFixed("BuildTimeMultiplier", 1);
-        // TechnoTypeClass+0x3DC. CaptureManagerClass::DrawLinks @0x472160 adds
-        // it to the victim's Z before drawing the link, so the line ends at the
-        // control ring instead of the unit's feet. No stock type writes the key.
-        this.mindControlRingOffset = this.ini.getNumber("MindControlRingOffset", 0);
+        // TechnoTypeClass+0x3DC (default 0x46 at 0x710D28). CaptureManagerClass::
+        // DrawLinks @0x472160 adds it to the victim's Z before drawing the link
+        // line. The control ring's own offset is the separate key
+        // MindControlRingOffset (+0x60C), which nothing reads yet.
+        this.leptonMindControlOffset = this.ini.getNumber("LeptonMindControlOffset", 70);
         this.allowedToStartInMultiplayer = this.ini.getBool("AllowedToStartInMultiplayer", true);
         this.rot = ObjectRules.iniRotToDegsPerTick(this.ini.getNumber("ROT", 0));
         this.jumpjetAccel = this.ini.getNumber("JumpJetAccel", 2);

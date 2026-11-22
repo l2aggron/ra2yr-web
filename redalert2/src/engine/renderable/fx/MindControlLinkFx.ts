@@ -4,16 +4,14 @@ export class MindControlLinkFx {
     private sourcePos: THREE.Vector3;
     private targetPos: THREE.Vector3;
     private color: THREE.Color;
-    private heightTiles: number;
     private colorAnimProgress: number = 0;
     private container?: any;
     private lineMesh?: THREE.Line;
     private lastUpdate?: number;
-    constructor(sourcePos: THREE.Vector3, targetPos: THREE.Vector3, color: THREE.Color, heightTiles: number) {
+    constructor(sourcePos: THREE.Vector3, targetPos: THREE.Vector3, color: THREE.Color) {
         this.sourcePos = sourcePos;
         this.targetPos = targetPos;
         this.color = color;
-        this.heightTiles = heightTiles;
     }
     setContainer(container: any): void {
         this.container = container;
@@ -33,7 +31,7 @@ export class MindControlLinkFx {
         this.targetPos = targetPos;
         if (hasChanged && this.lineMesh) {
             this.lineMesh.geometry.dispose();
-            this.lineMesh.geometry = this.createLineGeometry(this.sourcePos, this.targetPos, this.heightTiles, this.color, this.colorAnimProgress);
+            this.lineMesh.geometry = this.createLineGeometry(this.sourcePos, this.targetPos, this.color, this.colorAnimProgress);
         }
     }
     update(timeMillis: number): void {
@@ -44,10 +42,10 @@ export class MindControlLinkFx {
         this.colorAnimProgress -= Math.floor(this.colorAnimProgress);
         this.lastUpdate = timeMillis;
         this.lineMesh!.geometry.dispose();
-        this.lineMesh!.geometry = this.createLineGeometry(this.sourcePos, this.targetPos, this.heightTiles, this.color, this.colorAnimProgress);
+        this.lineMesh!.geometry = this.createLineGeometry(this.sourcePos, this.targetPos, this.color, this.colorAnimProgress);
     }
     private createObject(): THREE.Line {
-        const geometry = this.createLineGeometry(this.sourcePos, this.targetPos, this.heightTiles, this.color, this.colorAnimProgress);
+        const geometry = this.createLineGeometry(this.sourcePos, this.targetPos, this.color, this.colorAnimProgress);
         const material = new THREE.LineBasicMaterial({
             vertexColors: true,
             transparent: true
@@ -56,7 +54,7 @@ export class MindControlLinkFx {
         line.renderOrder = 1000000;
         return line;
     }
-    private createLineGeometry(source: THREE.Vector3, target: THREE.Vector3, heightTiles: number, color: THREE.Color, animProgress: number): THREE.BufferGeometry {
+    private createLineGeometry(source: THREE.Vector3, target: THREE.Vector3, color: THREE.Color, animProgress: number): THREE.BufferGeometry {
         const white = new THREE.Color(0xFFFFFF);
         const colorAnimPos = 1.5 * animProgress;
         const distanceTiles = target.clone().sub(source).length() / Coords.LEPTONS_PER_TILE;
@@ -67,8 +65,6 @@ export class MindControlLinkFx {
         for (let i = 0; i < numPoints; i++) {
             const t = numPoints === 1 ? 0 : i / (numPoints - 1);
             tempVec.lerpVectors(source, target, t);
-            tempVec.y += Coords.LEPTONS_PER_TILE / 4 +
-                heightTiles * Coords.LEPTONS_PER_TILE * Math.sin(t * Math.PI);
             positions[3 * i] = tempVec.x;
             positions[3 * i + 1] = tempVec.y;
             positions[3 * i + 2] = tempVec.z;

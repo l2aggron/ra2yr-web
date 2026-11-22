@@ -11,7 +11,7 @@ import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 // node on `Owner->IsSelected || node->Unit->IsSelected || node LinkDrawTimer`.
 // There is no owner, viewer, shroud or intel test on that path, the line leaves
 // the controller at AlternateFLH[node % 5] and ends at the victim's coords
-// raised by MindControlRingOffset, and it is painted in the CONTROLLER's house
+// raised by LeptonMindControlOffset (TechnoTypeClass+0x3DC; not the ring key), and it is painted in the CONTROLLER's house
 // colour (Owner->Owner, HouseClass+0x56F9).
 
 // artmd.ini [MIND] - "scatter the mind control lines".
@@ -190,12 +190,32 @@ describe('mind control link visibility (retail DrawLinks per-node gate)', () => 
         }
     });
 
-    test('AC-10: MindControlRingOffset raises the victim end', () => {
+    test('AC-10: LeptonMindControlOffset raises the victim end', () => {
         const s = scenario();
-        s.victim1.rules = { mindControlRingOffset: 120 };
+        s.victim1.rules = { leptonMindControlOffset: 120, mindControlRingOffset: 999 };
         s.selected.add(s.victim1);
         s.plugin.update();
         expect((s.links()[0] as any).targetPos.y).toBe(120);
+    });
+
+    test('AC-12: the line is a straight beam from the emission point to the victim end (retail 0x704E40 interpolates the two)', () => {
+        const s = scenario({ flhTable: MIND_ALTERNATE_FLH });
+        s.selected.add(s.controller);
+        s.plugin.update();
+        expect(s.linkCount()).toBe(3);
+        for (const fx of s.links() as any[]) {
+            fx.create3DObject();
+            const position = fx.get3DObject().geometry.getAttribute('position');
+            const n = position.count;
+            expect(n).toBeGreaterThan(2);
+            const vertex = (i: number) => new THREE.Vector3(position.getX(i), position.getY(i), position.getZ(i));
+            expect(vertex(0).distanceTo(fx.sourcePos)).toBeLessThan(1e-3);
+            expect(vertex(n - 1).distanceTo(fx.targetPos)).toBeLessThan(1e-3);
+            for (let i = 1; i < n - 1; i++) {
+                const expected = new THREE.Vector3().lerpVectors(fx.sourcePos, fx.targetPos, i / (n - 1));
+                expect(vertex(i).distanceTo(expected)).toBeLessThan(1e-3);
+            }
+        }
     });
 
     test('AC-11: a forced link is drawn with neither end selected', () => {

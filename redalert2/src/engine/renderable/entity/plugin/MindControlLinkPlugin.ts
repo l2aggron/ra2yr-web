@@ -91,12 +91,12 @@ export class MindControlLinkPlugin {
         for (const { target, flhIndex } of drawn) {
             const sourcePos = this.getEmissionPoint(flhIndex);
             const targetPos = target.position.worldPosition.clone();
-            // MindControlRingOffset (TechnoTypeClass+0x3DC) raises the victim
-            // end to meet the control ring. No stock type writes the key.
-            targetPos.y += target.rules?.mindControlRingOffset ?? 0;
+            // LeptonMindControlOffset (TechnoTypeClass+0x3DC, default 70) raises
+            // the victim end, as DrawLinks @0x472160 does with its Z.
+            targetPos.y += target.rules?.leptonMindControlOffset ?? 0;
             let link = this.links.get(target);
             if (!link) {
-                link = new MindControlLinkFx(sourcePos, targetPos, color, 2);
+                link = new MindControlLinkFx(sourcePos, targetPos, color);
                 this.links.set(target, link);
                 this.renderableManager?.addEffect(link);
             }
