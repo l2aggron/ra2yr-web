@@ -1,5 +1,6 @@
 import { ObjectType } from '@/engine/type/ObjectType';
 import { getAnimDurationTicks } from '@/game/art/animDuration';
+import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { deckBridgeOnTile, placeOnBridgeLevel } from '@/game/map/bridgeLevel';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
 import { SpeedType } from '@/game/type/SpeedType';
@@ -100,10 +101,23 @@ export class AnimToInfantryTrait {
             return true;
         }
         if (!entry.product) {
-            // Retail falls back to the Civilian house when the animation has no
-            // owner - an unowned GENDEATH still produces a Brute.
-            const owner = entry.owner ?? game.getCivilianPlayer();
-            entry.product = game.createUnitForPlayer(game.rules.getObject(typeName, ObjectType.Infantry), owner);
+            // Retail AnimClass_Update_0x423AC0.c:513: `if (!Owner ||
+            // Owner->+0x1F5) Owner = the Civilian house`, asked when the
+            // animation ends. +0x1F5 is HouseClass::Defeated (YRpp
+            // HouseClass.h:847), so an unowned GENDEATH, or one whose house
+            // was defeated during the animation, still produces a Brute -
+            // a civilian one.
+            const owner = entry.owner && !entry.owner.defeated ? entry.owner : game.getCivilianPlayer();
+            const product = game.createUnitForPlayer(game.rules.getObject(typeName, ObjectType.Infantry), owner);
+            // Wiki-backed only (cnc-wiki-genetic-mutator-wikitext.md:62): the
+            // Brute starts veteran when its owner can train veteran infantry of
+            // that type. The retail site was not read; this is the rule every
+            // other unit the engine hands a house follows (ParadropEffect.ts:146,
+            // FactoryTrait.ts:186). The Civilian house trains nothing.
+            if (owner.isCombatant() && product.rules.trainable && owner.canProduceVeteran(product.rules)) {
+                product.veteranTrait?.setVeteranLevel(VeteranLevel.Veteran);
+            }
+            entry.product = product;
         }
         // Retail AnimClass::Update 0x423AC0 (AnimClass_Update_0x423AC0.c:541-554)
         // re-reads the cell after Unlimbo and, when the cell carries a bridge

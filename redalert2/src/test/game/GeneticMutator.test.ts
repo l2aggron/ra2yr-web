@@ -16,6 +16,11 @@ import { AnimToInfantryTrait } from '@/game/trait/AnimToInfantryTrait';
 import { NotifyTick } from '@/game/trait/interface/NotifyTick';
 import { GeneticConverterEffect } from '@/game/superweapon/GeneticConverterEffect';
 import { Warhead } from '@/game/Warhead';
+import { TechnoRules } from '@/game/rules/TechnoRules';
+import { AudioVisualRules } from '@/game/rules/AudioVisualRules';
+import { SuperWeaponType } from '@/game/type/SuperWeaponType';
+import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
+import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 
 // Task yr-genetic-mutator-retail: the Mutator is a MutateExplosionWarhead blast
 // for a literal 10000, and the Brute arrives through InfDeath=9 and the
@@ -23,7 +28,8 @@ import { Warhead } from '@/game/Warhead';
 
 // Verbatim from kflow/sources/gamemd-decompile/cache/rulesmd.ini: [General]
 // lines 146, 258, 484-489, 530 and 559-561; [SpecialWeapons] 582-590;
-// [MutateExplosion] 27236-27240 and [Mutate] 27232-27234.
+// [AudioVisual] 595, 723; [JUMPJET] 3916, 3921, 3925, 3928; [DOG] 4368,
+// 4371, 4379, 4380; [MutateExplosion] 27236-27240 and [Mutate] 27232-27234.
 // `ParadropPlane` is not in retail's [General] at all, but GeneralRules.readIni
 // refuses a section without it, so it is scaffolding.
 const RULES_INI = `[General]
@@ -50,6 +56,19 @@ EMPulseWarhead=EMPuls   ; warhead used by falling nuke missile
 EMPulseProjectile=PulsPr ; nuclear missile (from silo) projectile to launch
 MutateWarhead=Mutate
 MutateExplosionWarhead=MutateExplosion
+
+[AudioVisual]
+GeneticMutatorActivateSound=GeneticMutatorActivate
+
+[JUMPJET]
+JumpJet=yes
+Strength=125
+Armor=none
+
+[DOG]
+NotHuman=yes
+Strength=100
+Armor=none
 
 [Mutate]
 Verses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%
@@ -83,6 +102,13 @@ interface WorldOpts {
     mutateExplosion?: boolean;
     /** Cells findObstacles reports as taken. */
     obstructed?: string[];
+    /** Cells that carry a raised bridge deck (tileElevation 4). */
+    decks?: string[];
+}
+
+/** A house that fires the Mutator; `veteran` is what its canProduceVeteran answers. */
+function house(name = 'yuri', veteran = false) {
+    return { name, defeated: false, isCombatant() { return !this.defeated; }, canProduceVeteran: () => veteran };
 }
 
 function world(opts: WorldOpts = {}) {
@@ -95,6 +121,7 @@ function world(opts: WorldOpts = {}) {
     }
     const key = (tile: any) => tile.rx + ',' + tile.ry;
     const obstructed = new Set(opts.obstructed ?? []);
+    const decks = new Set(opts.decks ?? []);
     const objectsByTile = new Map<string, any[]>();
     const events: any[] = [];
     const created: any[] = [];
@@ -102,7 +129,8 @@ function world(opts: WorldOpts = {}) {
     const destroyed: any[] = [];
     const civilian = { name: 'civilian', isCombatant: () => false };
     const animToInfantryTrait = new AnimToInfantryTrait();
-    const productRules = (name: string) => ({ name, type: ObjectType.Infantry });
+    // [BRUTE] sets no Trainable=, so it keeps TechnoRules' infantry default of yes.
+    const productRules = (name: string) => ({ name, type: ObjectType.Infantry, trainable: true });
     const game: any = {
         currentTick: 0,
         animToInfantryTrait,
@@ -127,7 +155,7 @@ function world(opts: WorldOpts = {}) {
             tiles: { getByMapCoords: (x: number, y: number) => tiles.get(x + ',' + y) },
             mapBounds: { isWithinBounds: () => true },
             tileOccupation: {
-                getBridgeOnTile: () => undefined,
+                getBridgeOnTile: (tile: any) => (decks.has(key(tile)) ? { tileElevation: 4 } : undefined),
                 getObjectsOnTile: (tile: any) => objectsByTile.get(key(tile)) ?? [],
                 getGroundObjectsOnTile: (tile: any) => objectsByTile.get(key(tile)) ?? [],
                 calculateTilesForGameObject: (tile: any) => [tile],
@@ -158,6 +186,8 @@ function world(opts: WorldOpts = {}) {
                 zone: ZoneType.Ground,
                 position: { tileElevation: 0 },
                 isInfantry: () => true,
+                veteranLevel: 0,
+                veteranTrait: { setVeteranLevel(level: number) { unit.veteranLevel = level; } },
             };
             created.push(unit);
             return unit;
@@ -200,6 +230,7 @@ function techno(kind: 'infantry' | 'vehicle' | 'building', tile: any, armor: Arm
             armor,
             strength,
             isHuman: true,
+            jumpJet: false,
             fraidycat: false,
             insignificant: false,
             typeImmune: false,
@@ -281,7 +312,7 @@ describe('AC-1 the Mutator keys parse from the sections retail states them in', 
 describe('AC-2 MutateExplosion=yes applies 10000 with MutateExplosionWarhead', () => {
     test('one detonation, the literal 10000, on the target cell, sourced to the firer', () => {
         const { game, tiles } = world();
-        const owner = { name: 'yuri', isCombatant: () => true };
+        const owner = house();
         const target = tiles.get('6,6');
 
         const calls = fire(game, owner, target);
@@ -296,19 +327,20 @@ describe('AC-2 MutateExplosion=yes applies 10000 with MutateExplosionWarhead', (
     test('the launch animation is [General] IonBlast', () => {
         const { game, tiles, events } = world();
 
-        fire(game, { name: 'yuri', isCombatant: () => true }, tiles.get('6,6'));
+        fire(game, house(), tiles.get('6,6'));
 
         const anims = events.filter((event) => event.type === EventType.TriggerAnim).map((event) => event.name);
         expect(anims).toEqual(['RING1']);
     });
 
-    test('the blast reaches [MutateExplosion] CellSpread=5, not a radius of 4', () => {
+    test('the reach is [MutateExplosion] CellSpread=5, not a radius of 4', () => {
         const { game, tiles, place, destroyed } = world();
-        // PercentAtMax=1, so the far edge takes the same damage as the centre.
+        // 10000 kills a 100-strength man at any falloff, so this pins the
+        // reach (CellSpread) and says nothing about PercentAtMax.
         const atSpread = place(techno('infantry', tiles.get('11,6'), ArmorType.None, 100));
         const pastSpread = place(techno('infantry', tiles.get('12,6'), ArmorType.None, 100));
 
-        fire(game, { name: 'yuri', isCombatant: () => true }, tiles.get('6,6'));
+        fire(game, house(), tiles.get('6,6'));
 
         expect(destroyed).toEqual([atSpread]);
         expect(pastSpread.healthTrait.getHitPoints()).toBe(100);
@@ -323,7 +355,7 @@ describe('AC-3 the Mutator leaves vehicles and buildings alone', () => {
         const tank = place(techno('vehicle', epicentre, ArmorType.Heavy, 400));
         const structure = place(techno('building', epicentre, ArmorType.Concrete, 1000));
 
-        fire(game, { name: 'yuri', isCombatant: () => true }, epicentre);
+        fire(game, house(), epicentre);
 
         expect(destroyed).toEqual([victim]);
         expect(tank.healthTrait.getHitPoints()).toBe(400);
@@ -336,7 +368,7 @@ describe('AC-3 the Mutator leaves vehicles and buildings alone', () => {
         const victim = place(techno('infantry', epicentre, ArmorType.None, 100));
         victim.rules.immuneToPsionics = true;
 
-        fire(game, { name: 'yuri', isCombatant: () => true }, epicentre);
+        fire(game, house(), epicentre);
 
         expect(destroyed).toContain(victim);
         expect(victim.infDeathType).toBe(InfDeathType.Mutate);
@@ -347,7 +379,7 @@ describe('AC-4 the product comes from the animation, owned by the firer', () => 
     test('an infantryman in the blast becomes a BRUTE owned by the firing house', () => {
         const { game, tiles, place, spawned, tick } = world();
         const epicentre = tiles.get('6,6');
-        const owner = { name: 'yuri', isCombatant: () => true };
+        const owner = house();
         const victim = place(techno('infantry', epicentre, ArmorType.None, 100));
 
         fire(game, owner, epicentre);
@@ -368,7 +400,7 @@ describe('AC-5 a blocked cell delays the product rather than dropping it', () =>
         const epicentre = tiles.get('6,6');
         place(techno('infantry', epicentre, ArmorType.None, 100));
 
-        fire(game, { name: 'yuri', isCombatant: () => true }, epicentre);
+        fire(game, house(), epicentre);
         tick(63);
         expect(spawned).toHaveLength(0);
 
@@ -387,7 +419,7 @@ describe('AC-6 no hardcoded product and no hardcoded radius', () => {
         const epicentre = tiles.get('6,6');
         place(techno('infantry', epicentre, ArmorType.None, 100));
 
-        fire(game, { name: 'yuri', isCombatant: () => true }, epicentre);
+        fire(game, house(), epicentre);
         tick(61);
 
         expect(spawned).toHaveLength(1);
@@ -398,14 +430,164 @@ describe('AC-6 no hardcoded product and no hardcoded radius', () => {
         const { game, tiles, place, destroyed } = world({ mutateExplosion: false });
         const epicentre = tiles.get('6,6');
         const inside = place(techno('infantry', tiles.get('7,7'), ArmorType.None, 125));
+        // Distance 2 is the first ring outside the 3x3 block.
+        const atTwo = place(techno('infantry', tiles.get('8,6'), ArmorType.None, 100));
         const outside = place(techno('infantry', tiles.get('9,6'), ArmorType.None, 100));
 
-        const calls = fire(game, { name: 'yuri', isCombatant: () => true }, epicentre);
+        const calls = fire(game, house(), epicentre);
 
         // The manual branch never goes through DamageArea.
         expect(calls).toHaveLength(0);
         expect(destroyed).toEqual([inside]);
+        expect(atTwo.healthTrait.getHitPoints()).toBe(100);
         expect(outside.healthTrait.getHitPoints()).toBe(100);
         expect(inside.infDeathType).toBe(InfDeathType.Mutate);
+    });
+});
+
+describe('AC-7 a non-human killed by InfDeath=9 dies without a Brute', () => {
+    test('[DOG] NotHuman=yes parses to a non-human type', () => {
+        const dog = new TechnoRules(ObjectType.Infantry, ini.getSection('DOG') as any, 0, {} as any);
+        expect(dog.isHuman).toBe(false);
+    });
+
+    test('a dog in the blast dies, the man beside it still mutates', () => {
+        const { game, tiles, place, destroyed, spawned, tick } = world();
+        const epicentre = tiles.get('6,6');
+        const dog = place(techno('infantry', epicentre, ArmorType.None, 100));
+        dog.rules.isHuman = false;
+        const man = place(techno('infantry', tiles.get('7,6'), ArmorType.None, 100));
+
+        fire(game, house(), epicentre);
+        tick(61);
+
+        expect(destroyed).toContain(dog);
+        expect(destroyed).toContain(man);
+        // One product, on the man's cell: the dog left nothing behind.
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].tile).toBe(tiles.get('7,6'));
+    });
+});
+
+describe('AC-8 a grounded JumpJet infantryman killed by InfDeath=9 dies without a Brute', () => {
+    test('[JUMPJET] JumpJet=yes parses (TechnoTypeClass+0xD94)', () => {
+        const rocketeer = new TechnoRules(ObjectType.Infantry, ini.getSection('JUMPJET') as any, 0, {} as any);
+        expect(rocketeer.jumpJet).toBe(true);
+        expect(new TechnoRules(ObjectType.Infantry, ini.getSection('DOG') as any, 0, {} as any).jumpJet).toBe(false);
+    });
+
+    test('a landed Rocketeer explodes instead of mutating', () => {
+        const { game, tiles, place, destroyed, spawned, tick } = world();
+        const epicentre = tiles.get('6,6');
+        const rocketeer = place(techno('infantry', epicentre, ArmorType.None, 125));
+        rocketeer.rules.jumpJet = true;
+
+        fire(game, house(), epicentre);
+        tick(61);
+
+        expect(destroyed).toEqual([rocketeer]);
+        // Retail 0x517FA0.c:178-183 plays [General] InfantryExplode, which is
+        // this engine's InfDeath=3 (ExplodeAlt), not the Die2 fallback.
+        expect(rocketeer.infDeathType).toBe(InfDeathType.ExplodeAlt);
+        expect(spawned).toHaveLength(0);
+    });
+});
+
+describe('AC-9 the Brute is veteran when its owner can produce veteran infantry of that type', () => {
+    test('a house that can train veteran Brutes gets a veteran Brute', () => {
+        const { game, tiles, place, spawned, tick } = world();
+        const epicentre = tiles.get('6,6');
+        place(techno('infantry', epicentre, ArmorType.None, 100));
+
+        fire(game, house('yuri', true), epicentre);
+        tick(61);
+
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].obj.veteranLevel).toBe(VeteranLevel.Veteran);
+    });
+
+    test('a house that cannot gets a rookie Brute', () => {
+        const { game, tiles, place, spawned, tick } = world();
+        const epicentre = tiles.get('6,6');
+        place(techno('infantry', epicentre, ArmorType.None, 100));
+
+        fire(game, house('yuri', false), epicentre);
+        tick(61);
+
+        expect(spawned[0].obj.veteranLevel).toBe(VeteranLevel.None);
+    });
+
+    test('an owner defeated during the animation hands the Brute to the Civilian house', () => {
+        const { game, tiles, place, spawned, tick, civilian } = world();
+        const epicentre = tiles.get('6,6');
+        const owner = house('yuri', true);
+        place(techno('infantry', epicentre, ArmorType.None, 100));
+
+        fire(game, owner, epicentre);
+        owner.defeated = true;
+        tick(61);
+
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].obj.owner).toBe(civilian);
+        expect(spawned[0].obj.veteranLevel).toBe(VeteranLevel.None);
+    });
+});
+
+describe('AC-10 the MutateExplosion=no sweep ignores defences and takes the deck layer', () => {
+    test('a veteran, an Iron-Curtained and a 0%-Verses man each take their whole Strength', () => {
+        const { game, tiles, place, destroyed } = world({ mutateExplosion: false });
+        const epicentre = tiles.get('6,6');
+        const veteran = place(techno('infantry', epicentre, ArmorType.None, 125));
+        veteran.veteranTrait = { getVeteranArmorMultiplier: () => 1.5 };
+        const curtained = place(techno('infantry', tiles.get('7,6'), ArmorType.None, 125));
+        curtained.invulnerableTrait = { isActive: () => true };
+        // An armour the warhead's Verses give 0% - IgnoreDefenses skips Verses too.
+        const armoured = place(techno('infantry', tiles.get('5,6'), ArmorType.Light, 125));
+
+        fire(game, house(), epicentre);
+
+        expect(destroyed).toEqual(expect.arrayContaining([veteran, curtained, armoured]));
+        expect(destroyed).toHaveLength(3);
+    });
+
+    test('on a bridge cell only the deck occupants are swept', () => {
+        const { game, tiles, place, destroyed } = world({ mutateExplosion: false, decks: ['6,6'] });
+        const epicentre = tiles.get('6,6');
+        const onDeck = place(techno('infantry', epicentre, ArmorType.None, 125));
+        onDeck.onBridge = true;
+        const underneath = place(techno('infantry', epicentre, ArmorType.None, 125));
+
+        fire(game, house(), epicentre);
+
+        expect(destroyed).toEqual([onDeck]);
+        expect(underneath.healthTrait.getHitPoints()).toBe(125);
+    });
+});
+
+describe('AC-11 the launch plays [AudioVisual] GeneticMutatorActivateSound at the target cell', () => {
+    test('the key parses off [AudioVisual]', () => {
+        const audioVisual = new AudioVisualRules().readIni(ini.getSection('AudioVisual') as any);
+        expect(audioVisual.geneticMutatorActivateSound).toBe('GeneticMutatorActivate');
+    });
+
+    test('a Mutator activation plays the sound at the centre of the target cell', () => {
+        const played: { key: any; position: any; player: any }[] = [];
+        const worldSound = { playEffect: (key: any, position: any, player: any) => { played.push({ key, position, player }); } };
+        const game = {
+            rules: { audioVisual: { geneticMutatorActivateSound: 'GeneticMutatorActivate' } },
+            map: { tileOccupation: { getBridgeOnTile: () => undefined } },
+        };
+        const handler = new SoundHandler(game, worldSound, { play: () => undefined }, undefined, undefined, undefined, undefined, undefined);
+        const owner = house();
+        const atTile = makeTile(6, 7);
+
+        (handler as any).handleSuperWeaponActivateSound({
+            type: EventType.SuperWeaponActivate, target: SuperWeaponType.GeneticConverter, owner, atTile, noSfxWarning: false,
+        });
+
+        expect(played).toHaveLength(1);
+        expect(played[0].key).toBe('GeneticMutatorActivate');
+        expect(played[0].position).toEqual(Coords.tile3dToWorld(6.5, 7.5, 0));
+        expect(played[0].player).toBe(owner);
     });
 });

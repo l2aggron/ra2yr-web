@@ -8,6 +8,7 @@ import { aiUiNames } from '@/game/gameopts/constants';
 import { Coords } from '@/game/Coords';
 import { PowerupType } from '@/game/type/PowerupType';
 import { SuperWeaponType } from '@/game/type/SuperWeaponType';
+import { deckElevationOnTile } from '@/game/map/bridgeLevel';
 import { RadarEventType } from '@/game/rules/general/RadarRules';
 import { OrderFeedbackType } from '@/game/order/OrderFeedbackType';
 import { QueueType, QueueStatus } from '@/game/player/production/ProductionQueue';
@@ -326,10 +327,28 @@ export class SoundHandler {
                 this.worldSound.playEffect(sound, Coords.tile3dToWorld(event.atTile.rx, event.atTile.ry, event.atTile.z), event.owner);
             }
         }
+        if (event.target === SuperWeaponType.GeneticConverter) {
+            this.playGeneticMutatorActivateSound(event);
+        }
         const message = superWeaponActivateMessageByType.get(event.target);
         if (message) {
             this.messageList.addSystemMessage(this.strings.get(message), this.player ?? 'grey');
         }
+    }
+    /**
+     * Retail SuperClass::Launch case 9 (SuperClass_Launch_0x6CC390.c:794-797):
+     * the EVA line is gated on MuteSWLaunches, the sound is not - it plays
+     * [AudioVisual] GeneticMutatorActivateSound at the target cell's coords,
+     * raised to the deck when the cell carries a bridge (:781-783).
+     */
+    private playGeneticMutatorActivateSound(event: any): void {
+        const sound = this.game.rules.audioVisual.geneticMutatorActivateSound;
+        if (!sound) {
+            return;
+        }
+        const tile = event.atTile;
+        const z = deckElevationOnTile(this.game.map.tileOccupation, tile) ?? tile.z;
+        this.worldSound.playEffect(sound, Coords.tile3dToWorld(tile.rx + 0.5, tile.ry + 0.5, z), event.owner);
     }
     private handleLightningStormManifestSound(event: any): void {
         this.messageList.addSystemMessage(this.strings.get('TXT_LIGHTNING_STORM'), this.player ?? 'grey');

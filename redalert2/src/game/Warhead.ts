@@ -93,6 +93,8 @@ interface GameObjectRules {
     insignificant: boolean;
     typeImmune: boolean;
     wall: boolean;
+    isHuman: boolean;
+    jumpJet: boolean;
 }
 interface WarheadRules {
     temporal: boolean;
@@ -315,16 +317,23 @@ export class Warhead {
     versesAgainst(target: GameObject): number {
         return this.rules.verses.get(target.rules.armor) ?? 1;
     }
+    /**
+     * Retail InfantryClass::ReceiveDamage @0x517FA0, before the InfDeath
+     * switch: `if (pWH->InfDeath == 9 && this->GetHeight() > 0) *pDamage = 0`
+     * (InfantryClass_ReceiveDamage_0x517FA0.c:66-69). A mutator cannot reach a
+     * man off the ground - a paradropper still in the air, or a jumpjet
+     * infantryman. A man on a bridge stands on his surface, so his height is 0
+     * and he mutates normally. The test is not under IgnoreDefenses, so the
+     * defence-ignoring sweep of the Genetic Mutator asks it too.
+     */
+    isOutOfMutateReach(target: GameObject): boolean {
+        return (this.rules.infDeath === InfDeathType.Mutate &&
+            target.isInfantry() &&
+            (target.onBridge ? 0 : target.tileElevation) > 0);
+    }
     computeDamage(baseDamage: number, target: GameObject, gameWorld: GameWorld, isWeatherStorm = false): number {
         let damage = baseDamage;
-        // Retail InfantryClass::ReceiveDamage @0x517FA0, before the InfDeath
-        // switch: `if (pWH->InfDeath == 9 && this->GetHeight() > 0) *pDamage = 0`.
-        // A mutator cannot reach a man off the ground - a paradropper still in
-        // the air, or a jumpjet infantryman. A man on a bridge stands on his
-        // surface, so his height is 0 and he mutates normally.
-        if (this.rules.infDeath === InfDeathType.Mutate &&
-            target.isInfantry() &&
-            (target.onBridge ? 0 : target.tileElevation) > 0) {
+        if (this.isOutOfMutateReach(target)) {
             return 0;
         }
         if (damage > 0 && target.isTechno() && (target as TechnoObject).invulnerableTrait.isActive()) {
@@ -409,12 +418,8 @@ export class Warhead {
             if (target.isInfantry()) {
                 const infantry = target as InfantryObject;
                 infantry.infDeathType = this.rules.infDeath;
-                // Retail's guarded InfDeath=9 arm: the mutation animation
-                // replaces the death when the cell allows it, and falls through
-                // to an ordinary Die2 death when it does not.
-                if (this.rules.infDeath === InfDeathType.Mutate &&
-                    !gameWorld.animToInfantryTrait.scheduleMutation(target, weaponInfo?.player, gameWorld)) {
-                    infantry.infDeathType = InfDeathType.Explode;
+                if (this.rules.infDeath === InfDeathType.Mutate) {
+                    this.mutateOrDie(infantry, weaponInfo, gameWorld);
                 }
             }
             if (this.rules.temporal) {
@@ -429,6 +434,33 @@ export class Warhead {
             return true;
         }
         return false;
+    }
+    /**
+     * The InfDeath=9 death of InfantryClass::ReceiveDamage @0x517FA0, in
+     * retail's order. Two type tests run before the InfDeath switch and so
+     * before the mutation arm (InfantryClass_ReceiveDamage_0x517FA0.c):
+     * - :178-183 a `JumpJet=yes` type (TechnoTypeClass+0xD94) plays
+     *   [General] InfantryExplode (Rules+0x9C) whatever the warhead;
+     * - :221-239 a `NotHuman=yes` type (InfantryTypeClass+0xEAD) plays the
+     *   Die1 sequence. The death type stays Mutate, which
+     *   sequenceMap.getDeathSequence already maps to Die1 for a non-human.
+     * Neither reaches GENDEATH, so neither leaves a Brute. Only a human
+     * reaches the guarded arm: the mutation animation replaces the death when
+     * the cell allows it, and an ordinary Die2 death plays when it does not.
+     */
+    private mutateOrDie(infantry: InfantryObject, weaponInfo: WeaponInfo | undefined, gameWorld: GameWorld): void {
+        if (infantry.rules.jumpJet) {
+            // ExplodeAlt is this engine's InfDeath=3, the arm that draws
+            // [General] InfantryExplode (sequenceMap.getDeathAnim).
+            infantry.infDeathType = InfDeathType.ExplodeAlt;
+            return;
+        }
+        if (!infantry.rules.isHuman) {
+            return;
+        }
+        if (!gameWorld.animToInfantryTrait.scheduleMutation(infantry, weaponInfo?.player, gameWorld)) {
+            infantry.infDeathType = InfDeathType.Explode;
+        }
     }
     /**
      * Retail TechnoClass::ReceiveDamage @0x701B67 swaps the hit between a bunker

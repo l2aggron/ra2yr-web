@@ -219,6 +219,8 @@ export class TechnoRules extends ObjectRules {
     declare landable: boolean;
     declare airportBound: boolean;
     declare balloonHover: boolean;
+    /** `JumpJet=`, retail TechnoTypeClass+0xD94 (the ReadBool at 0x7151EC stores there, byte-checked at 0x715200). */
+    declare jumpJet: boolean;
     declare hoverAttack: boolean;
     declare omniFire: boolean;
     declare fighter: boolean;
@@ -605,6 +607,7 @@ export class TechnoRules extends ObjectRules {
         this.landable = landable;
         this.airportBound = this.ini.getBool("AirportBound");
         this.balloonHover = this.ini.getBool("BalloonHover");
+        this.jumpJet = this.ini.getBool("JumpJet");
         this.hoverAttack = this.ini.getBool("HoverAttack");
         this.omniFire = this.ini.getBool("OmniFire");
         this.fighter = this.ini.getBool("Fighter");
