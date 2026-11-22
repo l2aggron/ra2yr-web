@@ -413,6 +413,26 @@ describe('AC-5 a blocked cell delays the product rather than dropping it', () =>
     });
 });
 
+describe('AC-5 owner re-asked on retry', () => {
+    test('an owner defeated while a blocked cell delays the spawn hands a Civilian Brute', () => {
+        const { game, tiles, place, spawned, tick, obstructed, civilian } = world({ obstructed: ['6,6'] });
+        const epicentre = tiles.get('6,6');
+        const owner = house('yuri', true);
+        place(techno('infantry', epicentre, ArmorType.None, 100));
+
+        fire(game, owner, epicentre);
+        tick(63);
+        expect(spawned).toHaveLength(0);
+        owner.defeated = true;
+        obstructed.delete('6,6');
+        tick(1);
+
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].obj.owner).toBe(civilian);
+        expect(spawned[0].obj.veteranLevel).toBe(VeteranLevel.None);
+    });
+});
+
 describe('AC-6 no hardcoded product and no hardcoded radius', () => {
     test('AnimToInfantry=E1 makes an E1', () => {
         const { game, tiles, place, spawned, tick } = world({ animToInfantry: 'E1' });
@@ -564,6 +584,19 @@ describe('AC-10 the MutateExplosion=no sweep ignores defences and takes the deck
     });
 });
 
+describe('AC-10 low bridge', () => {
+    test('a man marked onBridge on a cell with no raised deck is swept like a ground man', () => {
+        const { game, tiles, place, destroyed } = world({ mutateExplosion: false });
+        const epicentre = tiles.get('6,6');
+        const lowBridgeWalker = place(techno('infantry', epicentre, ArmorType.None, 125));
+        lowBridgeWalker.onBridge = true;
+
+        fire(game, house(), epicentre);
+
+        expect(destroyed).toEqual([lowBridgeWalker]);
+    });
+});
+
 describe('AC-11 the launch plays [AudioVisual] GeneticMutatorActivateSound at the target cell', () => {
     test('the key parses off [AudioVisual]', () => {
         const audioVisual = new AudioVisualRules().readIni(ini.getSection('AudioVisual') as any);
@@ -589,5 +622,22 @@ describe('AC-11 the launch plays [AudioVisual] GeneticMutatorActivateSound at th
         expect(played[0].key).toBe('GeneticMutatorActivate');
         expect(played[0].position).toEqual(Coords.tile3dToWorld(6.5, 7.5, 0));
         expect(played[0].player).toBe(owner);
+    });
+
+    test('a cell with a raised deck plays the sound at the deck height', () => {
+        const played: any[] = [];
+        const worldSound = { playEffect: (key: any, position: any) => { played.push({ key, position }); } };
+        const game = {
+            rules: { audioVisual: { geneticMutatorActivateSound: 'GeneticMutatorActivate' } },
+            map: { tileOccupation: { getBridgeOnTile: () => ({ tileElevation: 4 }) } },
+        };
+        const handler = new SoundHandler(game, worldSound, { play: () => undefined }, undefined, undefined, undefined, undefined, undefined);
+
+        (handler as any).handleSuperWeaponActivateSound({
+            type: EventType.SuperWeaponActivate, target: SuperWeaponType.GeneticConverter, owner: house(), atTile: makeTile(6, 7), noSfxWarning: false,
+        });
+
+        expect(played).toHaveLength(1);
+        expect(played[0].position).toEqual(Coords.tile3dToWorld(6.5, 7.5, 4));
     });
 });

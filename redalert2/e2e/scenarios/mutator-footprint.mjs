@@ -15,8 +15,8 @@
 //
 // One flat open area, speed 6 = 60 ticks/s. The cast, by distance from the
 // target cell T (the man's measured distance is printed and is what decides):
-//   GIs (enemy) at 0, 3 and 5 cells on the axes and one on the (3,4) diagonal
-//   (distance 5); one GI at 6 cells; an own-house GI; an enemy Attack Dog; an
+//   GIs (enemy) at 0, 3 and 5 cells on the axes and one on the (3,3) diagonal
+//   (4.24 cells, a clear margin inside 5); one GI at 6 cells; an own-house GI; an enemy Attack Dog; an
 //   enemy Rocketeer on the ground; an enemy Rhino; an enemy Tesla Reactor; an
 //   enemy IFV with a GI aboard; an enemy Battle Bunker with a GI inside.
 // The weapon is granted the way a crate does and armed through the sidebar's
@@ -250,7 +250,7 @@ export async function run({ page, expect, section, log, table }) {
         gi0: ['E1', ObjectType.Infantry, 0, 0, 'enemy'],
         gi3: ['E1', ObjectType.Infantry, 0, -3, 'enemy'],
         gi5: ['E1', ObjectType.Infantry, -5, 0, 'enemy'],
-        diag5: ['E1', ObjectType.Infantry, 3, 4, 'enemy'],
+        diag4: ['E1', ObjectType.Infantry, 3, 3, 'enemy'],
         gi6: ['E1', ObjectType.Infantry, 6, 0, 'enemy'],
         own: ['E1', ObjectType.Infantry, -1, 1],
         dog: ['DOG', ObjectType.Infantry, 1, -1, 'enemy'],
@@ -259,7 +259,7 @@ export async function run({ page, expect, section, log, table }) {
         ifv: ['FV', ObjectType.Vehicle, -2, 2, 'enemy'],
         passenger: ['E1', ObjectType.Infantry, -3, 3, 'enemy'],
         occupant: ['E1', ObjectType.Infantry, -4, -1, 'enemy'],
-    }, { anchor: T, freeze: ['gi0', 'gi3', 'gi5', 'diag5', 'gi6', 'own', 'dog', 'rocketeer', 'tank', 'ifv', 'passenger', 'occupant'] });
+    }, { anchor: T, freeze: ['gi0', 'gi3', 'gi5', 'diag4', 'gi6', 'own', 'dog', 'rocketeer', 'tank', 'ifv', 'passenger', 'occupant'] });
     log(`  cast ${JSON.stringify(cast)}`);
     const reactor = orFail(await spawnOnTile(page, 'NAPOWR', ObjectType.Building, at(2, -3), { house: 'enemy' }), 'NAPOWR');
     const bunker = orFail(await spawnOnTile(page, 'NABNKR', ObjectType.Building, at(-3, -3), { house: 'enemy' }), 'NABNKR');
@@ -315,7 +315,7 @@ export async function run({ page, expect, section, log, table }) {
     log(`  framed ${JSON.stringify({ zoom: framed.zoom, box: framed.box, margin: framed.margin })}`);
     expect(framed.visible, 'every actor and the target cell are inside the viewport', framed);
     expect(framed.shrouded.length === 0, 'frameCast agrees nobody is in the black', framed);
-    await markAction(page, { caption: 'mutator-footprint AC-12\nGIs at 0, 3, 5, 5 (diagonal) and 6 cells; own GI, dog, Rocketeer,\nRhino, reactor, loaded IFV, garrisoned bunker' });
+    await markAction(page, { caption: 'mutator-footprint AC-12\nGIs at 0, 3, 5, 4.2 (diagonal) and 6 cells; own GI, dog, Rocketeer,\nRhino, reactor, loaded IFV, garrisoned bunker' });
 
     const before = await census(page, T);
     const staging = await snapshot(page);
@@ -354,10 +354,14 @@ export async function run({ page, expect, section, log, table }) {
     const eva = launch.evas.filter((e) => e.name === 'EVA_GeneticMutatorActivated');
     expect(eva.length === 1, 'AC-11: the EVA line EVA_GeneticMutatorActivated plays once', launch.evas);
     // [GENDEATH] carries StartSound=GeneticMutatorActivate too (artmd.ini), so
-    // every mutation replays the same sample from its death animation. The
-    // launch's own play is the one on the launch tick, from SoundHandler.
-    const sound = launch.sounds.filter((s) => s.name === 'GeneticMutatorActivate' && s.tick === launchTick);
-    const deathAnimSounds = launch.sounds.filter((s) => s.name === 'GeneticMutatorActivate' && s.tick !== launchTick);
+    // every mutation replays the same sample from its death animation (the
+    // deaths land on the launch tick too, so a tick alone cannot tell them
+    // apart). The launch's own play is the one at the target cell's centre;
+    // the GENDEATH plays land at world 0,0 (known gap, stub
+    // anim-startsound-at-origin).
+    const atCentre = (s) => s.x === before.centre.x && s.z === before.centre.z;
+    const sound = launch.sounds.filter((s) => s.name === 'GeneticMutatorActivate' && s.tick === launchTick && atCentre(s));
+    const deathAnimSounds = launch.sounds.filter((s) => s.name === 'GeneticMutatorActivate' && !atCentre(s));
     log(`  GENDEATH StartSound plays (not the launch's): ${JSON.stringify(deathAnimSounds)}`);
     expect(sound.length === 1 && sound[0].x === before.centre.x && sound[0].z === before.centre.z,
         'AC-11: GeneticMutatorActivateSound (GeneticMutatorActivate) plays once on the launch tick, at the target cell\'s centre', { sound, centre: before.centre });
@@ -369,7 +373,7 @@ export async function run({ page, expect, section, log, table }) {
     await page.waitForTimeout(1500);
     const rows = Object.values(mid.rows).map((row) => ({ ...row, hpBefore: before.rows[row.key].hp }));
     table(`  ${early - fired} ticks (${secs(early - fired)}) after the launch`, rows, ['key', 'name', 'dist', 'hpBefore', 'hp', 'alive', 'infDeathType']);
-    const men = ['gi0', 'gi3', 'gi5', 'diag5', 'own', 'dog', 'rocketeer'];
+    const men = ['gi0', 'gi3', 'gi5', 'diag4', 'own', 'dog', 'rocketeer'];
     for (const key of men) {
         const row = mid.rows[key];
         expect(before.rows[key].dist <= CELL_SPREAD, `AC-2: ${key} stood within CellSpread ${CELL_SPREAD} (measured ${before.rows[key].dist})`, before.rows[key]);
@@ -394,16 +398,17 @@ export async function run({ page, expect, section, log, table }) {
     const brutes = after.spawns.filter((s) => s.name === 'BRUTE');
     table(`  Brutes spawned within ${late - fired} ticks (${secs(late - fired)})`,
         brutes.map((b) => ({ ...b, tick: b.tick - fired, at: `${b.rx - T.rx},${b.ry - T.ry}` })), ['id', 'tick', 'owner', 'ownerIsLocal', 'veteran', 'at']);
-    const humans = ['gi0', 'gi3', 'gi5', 'diag5', 'own'];
+    const humans = ['gi0', 'gi3', 'gi5', 'diag4', 'own'];
     expect(brutes.length === humans.length, `AC-4: exactly ${humans.length} Brutes appear, one per human victim (dog and Rocketeer leave none)`, brutes);
     expect(brutes.every((b) => b.ownerIsLocal), 'AC-4: every Brute is owned by the firing house (the local player)', brutes);
     const victimTiles = await page.evaluate((keys) => keys.map((key) => {
         const unit = window.__e2eCast[key];
         return { key, rx: unit.tile.rx, ry: unit.tile.ry };
     }), [...humans, 'dog', 'rocketeer']);
-    const near = (b, v) => Math.max(Math.abs(b.rx - v.rx), Math.abs(b.ry - v.ry)) <= 2;
+    // The product spawns on the victim's own tile (AnimToInfantryTrait.ts:149).
+    const onTile = (b, v) => b.rx === v.rx && b.ry === v.ry;
     for (const v of victimTiles.filter((t) => humans.includes(t.key))) {
-        expect(brutes.some((b) => near(b, v)), `AC-4: a Brute stands within two cells of ${v.key}'s death cell`, { victim: v, brutes });
+        expect(brutes.filter((b) => onTile(b, v)).length === 1, `AC-4: exactly one Brute stands on ${v.key}'s death cell`, { victim: v, brutes });
     }
     const dogTile = victimTiles.find((t) => t.key === 'dog');
     const rocketeerTile = victimTiles.find((t) => t.key === 'rocketeer');

@@ -17,10 +17,13 @@ interface PendingAnim {
     ticksLeft: number;
     /**
      * Created on the first placement attempt and kept across retries, so a
-     * blocked cell costs no extra object ids - retail holds the same
-     * InfantryClass across the frames its Unlimbo keeps failing.
+     * blocked cell costs no extra object ids. Retail builds a fresh
+     * InfantryClass on every attempt; the cache is rebuilt whenever the owner
+     * retail would ask again (see `productOwner`) is a different house.
      */
     product?: any;
+    /** The house `product` was built for; a change of answer rebuilds the product. */
+    productOwner?: any;
 }
 
 /**
@@ -100,14 +103,16 @@ export class AnimToInfantryTrait {
             console.warn(`[AnimToInfantryTrait] ${entry.animName} MakeInfantry=${index} names "${typeName}", which is not an infantry type; nothing created.`);
             return true;
         }
-        if (!entry.product) {
+        // Retail AnimClass_Update_0x423AC0.c:513 asks this on EVERY attempt,
+        // including each retry after `--Animation` (:537-539), so the owner
+        // can change between a blocked attempt and the one that lands.
+        const owner = entry.owner && !entry.owner.defeated ? entry.owner : game.getCivilianPlayer();
+        if (!entry.product || entry.productOwner !== owner) {
             // Retail AnimClass_Update_0x423AC0.c:513: `if (!Owner ||
-            // Owner->+0x1F5) Owner = the Civilian house`, asked when the
-            // animation ends. +0x1F5 is HouseClass::Defeated (YRpp
+            // Owner->+0x1F5) Owner = the Civilian house`. +0x1F5 is HouseClass::Defeated (YRpp
             // HouseClass.h:847), so an unowned GENDEATH, or one whose house
             // was defeated during the animation, still produces a Brute -
             // a civilian one.
-            const owner = entry.owner && !entry.owner.defeated ? entry.owner : game.getCivilianPlayer();
             const product = game.createUnitForPlayer(game.rules.getObject(typeName, ObjectType.Infantry), owner);
             // Wiki-backed only (cnc-wiki-genetic-mutator-wikitext.md:62): the
             // Brute starts veteran when its owner can train veteran infantry of
@@ -118,6 +123,7 @@ export class AnimToInfantryTrait {
                 product.veteranTrait?.setVeteranLevel(VeteranLevel.Veteran);
             }
             entry.product = product;
+            entry.productOwner = owner;
         }
         // Retail AnimClass::Update 0x423AC0 (AnimClass_Update_0x423AC0.c:541-554)
         // re-reads the cell after Unlimbo and, when the cell carries a bridge

@@ -56,13 +56,17 @@ export class GeneticConverterEffect extends SuperWeaponEffect {
      * Strength as damage from MutateWarhead - a guaranteed kill at exactly full
      * health. Unreachable in stock rules, and so never checked against retail.
      *
-     * The damage call passes IgnoreDefenses, so no Verses, veteran armour,
+     * The damage call passes IgnoreDefenses (`.text:006CDA19-006CDA29`:
+     * `push 0; push 1; push 0; push WH; push 0; push &dmg` = IgnoreDefenses=1,
+     * attacker null, house from [ebx+2Ch]), so no Verses, veteran armour,
      * prone factor or Iron Curtain scales it (TechnoClass_ReceiveDamage_0x701900.c:59,89,101,
      * InfantryClass_ReceiveDamage_0x517FA0.c:58). The InfDeath=9 height test
      * (:66-69) is not under that flag and still applies. On a cell that carries
      * a bridge deck (`Flags & 0x100`) retail walks the deck's object chain
      * (`cell+0xE8`) instead of the ground's (`+0xE4`)
-     * (SuperClass_Launch_0x6CC390.c:806-819), so only one layer is swept.
+     * (SuperClass_Launch_0x6CC390.c:806-819), so only one layer is swept. A cell WITHOUT a raised deck always walks the
+     * ground chain, and the engine marks low-bridge walkers `onBridge`, so there
+     * the layer is not filtered (a low-bridge man dies like any ground man).
      */
     private sweepCells(game: Game): void {
         const warhead = this.getWarhead(game, game.rules.specialWeapons.mutateWarhead);
@@ -76,7 +80,7 @@ export class GeneticConverterEffect extends SuperWeaponEffect {
         while ((tile = tileFinder.getNextTile())) {
             const deckLayer = !!deckBridgeOnTile(game.map.tileOccupation, tile);
             for (const object of game.map.getGroundObjectsOnTile(tile)) {
-                if (object.isInfantry() && object.tile === tile && !object.isDestroyed && !!object.onBridge === deckLayer) {
+                if (object.isInfantry() && object.tile === tile && !object.isDestroyed && (!deckLayer || !!object.onBridge)) {
                     victims.push(object);
                 }
             }
