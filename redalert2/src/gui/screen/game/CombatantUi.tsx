@@ -38,9 +38,8 @@ import { ObjectType } from '@/engine/type/ObjectType';
  * Whether spawning or removing this object can change what the player is able
  * to build, and therefore has to force a sidebar availability re-read.
  */
-export function affectsAvailableObjects(gameObject: any, player: any, generalRules: any): boolean {
+export function affectsAvailableObjectsByType(gameObject: any, generalRules: any): boolean {
     return !!(gameObject.isTechno?.() &&
-        gameObject.owner === player &&
         (gameObject.isBuilding?.() ||
             Number.isFinite(gameObject.rules.buildLimit) ||
             (gameObject.isVehicle?.() && gameObject.transportTrait) ||
@@ -52,6 +51,39 @@ export function affectsAvailableObjects(gameObject: any, player: any, generalRul
             // refreshes only on the building half and leaves the sidebar
             // showing no refinery.
             generalRules.prerequisiteProcAlternate.includes(gameObject.name)));
+}
+export function affectsAvailableObjects(gameObject: any, player: any, generalRules: any): boolean {
+    return gameObject.owner === player && affectsAvailableObjectsByType(gameObject, generalRules);
+}
+/** An owner change moves the object into or out of the local player's tech set. */
+export function ownerChangeAffectsAvailableObjects(target: any, prevOwner: any, player: any, generalRules: any): boolean {
+    return (prevOwner === player || target.owner === player) && affectsAvailableObjectsByType(target, generalRules);
+}
+/**
+ * Runs the EVA availability comparison once per synchronous burst of world
+ * events. A morph (unspawn building, spawn vehicle) would otherwise reset the
+ * baseline on the removal and announce the unchanged set on the spawn.
+ */
+export function createCoalescedAvailabilityAnnouncer(getAvailable: () => any[], announce: (available: any[]) => void) {
+    let pending = false;
+    let disposed = false;
+    return {
+        schedule(): void {
+            if (pending) {
+                return;
+            }
+            pending = true;
+            queueMicrotask(() => {
+                pending = false;
+                if (!disposed) {
+                    announce(getAvailable());
+                }
+            });
+        },
+        dispose(): void {
+            disposed = true;
+        },
+    };
 }
 export class CombatantUi {
     private readonly disposables = new CompositeDisposable();
@@ -150,10 +182,12 @@ export class CombatantUi {
         this.disposables.dispose();
     }
     private initGameEventListeners(): void {
+        const evaAnnouncer = createCoalescedAvailabilityAnnouncer(() => this.player.production.getAvailableObjects(), (available) => this.soundHandler.handleAvailableObjectsUpdate?.(available));
+        this.disposables.add(() => evaAnnouncer.dispose());
         const updateAvailableObjects = (gameObject: any) => {
             if (affectsAvailableObjects(gameObject, this.player, this.game.rules.general)) {
                 this.sidebarModel.updateAvailableObjects(this.game.art);
-                this.soundHandler.handleAvailableObjectsUpdate?.(this.player.production.getAvailableObjects());
+                evaAnnouncer.schedule();
             }
         };
         const world = this.game.getWorld();
@@ -170,10 +204,9 @@ export class CombatantUi {
                 this.sidebarModel.updateAvailableObjects(this.game.art);
             }
         }), this.game.events.subscribe(EventType.ObjectOwnerChange, (event: any) => {
-            if (event.target.isBuilding?.() &&
-                (event.prevOwner === this.player || event.target.owner === this.player)) {
+            if (ownerChangeAffectsAvailableObjects(event.target, event.prevOwner, this.player, this.game.rules.general)) {
                 this.sidebarModel.updateAvailableObjects(this.game.art);
-                this.soundHandler.handleAvailableObjectsUpdate?.(this.player.production.getAvailableObjects());
+                evaAnnouncer.schedule();
             }
         }));
         this.player.production.onQueueUpdate.subscribe((queue: any) => {
