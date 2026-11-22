@@ -1,3 +1,4 @@
+import '@/game/gameobject/trait/HarvesterTrait';
 import { describe, expect, test } from 'bun:test';
 import { IniFile } from '@/data/IniFile';
 import { CombatDamageRules } from '@/game/rules/CombatDamageRules';
@@ -21,7 +22,7 @@ import { WeaponRules } from '@/game/rules/WeaponRules';
 const RETAIL = { count: [3, 6, 10, 50], damage: [0, 50, 100, 500], frames: [30, 60, 60, 60] };
 const noTraits = { filter: () => [] };
 
-function makeController(overload = RETAIL, capacity = 3, infinite = true) {
+function makeController(overload = RETAIL, capacity = 3, infinite = true, verses = 1) {
     const destroyed: any[] = [];
     const events: any[] = [];
     const rocks: Array<[number, number]> = [];
@@ -29,7 +30,15 @@ function makeController(overload = RETAIL, capacity = 3, infinite = true) {
     // rock-sign tests flip it.
     const random = { value: 0.9 };
     const game: any = {
-        rules: { combatDamage: { mindControlOverload: overload } },
+        rules: {
+            combatDamage: { mindControlOverload: overload, c4Warhead: 'Super' },
+            // Must be asked for the rules' C4Warhead key ('Super' in retail).
+            getWarhead: (name: string) => {
+                if (name !== 'Super') throw new Error('Unknown warhead ' + name);
+                return { name, verses: new Map([['heavy', verses]]) };
+            },
+        },
+        gameOpts: { destroyableBridges: true },
         generateRandom: () => random.value,
         traits: noTraits,
         events: { dispatch: (event: any) => { events.push(event); } },
@@ -38,7 +47,11 @@ function makeController(overload = RETAIL, capacity = 3, infinite = true) {
     };
     const mastermind: any = {
         name: 'MIND', isDestroyed: false, traits: noTraits,
-        isVehicle: () => true,
+        isVehicle: () => true, isUnit: () => true, isTechno: () => true,
+        isAircraft: () => false, isOverlay: () => false, isInfantry: () => false,
+        isBuilding: () => false, isTerrain: () => false,
+        rules: { armor: 'heavy' }, crateBonuses: { armor: 1 },
+        invulnerableTrait: { isActive: () => false },
         applyRockingSpeed: (facing: number, speed: number) => { rocks.push([facing, speed]); },
     };
     mastermind.healthTrait = new HealthTrait(500, mastermind, 0.67, 0.33);
@@ -141,6 +154,37 @@ describe('MindControllerTrait overload', () => {
         sixty.control(60);
         sixty.tick(31);
         expect(sixty.destroyed).toHaveLength(1);
+    });
+    test('AC-10: overload goes through the C4 warhead - an armor crate halves it, an invulnerable hull takes none', () => {
+        // Wiki (Mastermind, Overloaded): "if it collected an armor crate, the
+        // damage is halved". Retail HandleOverload calls ReceiveDamage with
+        // Rules->C4Warhead, so crate armor, veterancy and invulnerability apply.
+        const crate = makeController();
+        crate.mastermind.crateBonuses.armor = 2;
+        crate.control(4);
+        crate.tick(31);
+        expect(crate.hp()).toBe(475);
+        // Verses of the C4 warhead against the controller's armor: 50% halves it.
+        const soft = makeController(RETAIL, 3, true, 0.5);
+        soft.control(4);
+        soft.tick(31);
+        expect(soft.hp()).toBe(475);
+        const both = makeController(RETAIL, 3, true, 0.5);
+        both.mastermind.crateBonuses.armor = 2;
+        both.control(4);
+        both.tick(31);
+        expect(both.hp()).toBe(488);
+        // A mod with no C4Warhead section burns raw instead of crashing the tick.
+        const bare = makeController();
+        bare.game.rules.getWarhead = () => { throw new Error('Unknown warhead'); };
+        bare.control(4);
+        bare.tick(31);
+        expect(bare.hp()).toBe(450);
+        const curtain = makeController();
+        curtain.mastermind.invulnerableTrait.isActive = () => true;
+        curtain.control(4);
+        curtain.tick(31);
+        expect(curtain.hp()).toBe(500);
     });
     test('round4 AC-2: the countdown runs on through a tier change and is never reset', () => {
         const c = makeController();

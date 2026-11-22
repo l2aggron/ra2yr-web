@@ -3,6 +3,7 @@ import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyTick } from './interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { Warhead } from '@/game/Warhead';
 import { MindControlOverloadEvent } from '@/game/event/MindControlOverloadEvent';
 import { MindControlOverloadDamageEvent } from '@/game/event/MindControlOverloadDamageEvent';
 export class MindControllerTrait {
@@ -70,7 +71,10 @@ export class MindControllerTrait {
         }
         if (gameObject.healthTrait) {
             // Self-inflicted: no attacker, so no retaliation and no kill credit.
-            gameObject.healthTrait.inflictDamage(damage, undefined as any, game);
+            // Retail ReceiveDamage(OverloadDamage, Rules->C4Warhead, no attacker):
+            // Verses, veteran and crate armor and invulnerability all apply
+            // (wiki: an armor crate halves the burn).
+            gameObject.healthTrait.inflictDamage(this.applyC4Defenses(damage, gameObject, game), undefined as any, game);
             if (!gameObject.healthTrait.health) {
                 this.diedOfOverload = true;
                 game.destroyObject(gameObject, undefined);
@@ -93,6 +97,23 @@ export class MindControllerTrait {
         if (!gameObject.isDestroyed && tier > 0 && gameObject.isVehicle()) {
             gameObject.applyRockingSpeed(game.generateRandom() < 0.5 ? -90 : 90, tier === 1 ? 0.015 : 0.03);
         }
+    }
+    private c4Warhead?: Warhead;
+    /**
+     * The overload damage after the C4 warhead's defenses. Rules.getWarhead
+     * throws on an unknown section; a mod without [CombatDamage] C4Warhead must
+     * not crash the tick, so it logs and burns raw (ceiling: no armor, Verses or
+     * invulnerability for that mod).
+     */
+    private applyC4Defenses(damage: number, gameObject: GameObject, game: any): number {
+        try {
+            this.c4Warhead ??= new Warhead(game.rules.getWarhead(game.rules.combatDamage.c4Warhead));
+        }
+        catch (e) {
+            console.error('[MindControllerTrait] overload: C4Warhead unavailable, applying raw damage', e);
+            return damage;
+        }
+        return this.c4Warhead.computeDamage(damage, gameObject, game);
     }
     getHash(): number {
         return this.overloadTimer;
