@@ -1,3 +1,4 @@
+import { Coords } from "@/game/Coords";
 export enum AnimationType {
     IDLE = 0,
     PRODUCTION = 1,
@@ -28,19 +29,65 @@ export enum AnimationType {
     LOW_POWER = 21
 }
 /**
- * Whether an anim type stands in for the building's own sprite, so the sprite
- * must be hidden while it plays. Only the buildup pair does: `Buildup` is a
- * full-building sequence and the finished sprite is what it builds up to.
- *
- * `DeployingAnim` / `RoofDeployingAnim` (the war-factory door) are overlays,
- * not replacements. Measured on all three war factories: their SHP frame 0
- * carries the roof and the front wall but neither the base platform nor the
- * gate, and its bounds sit strictly inside the building's own (GAWEAP
- * 175x128 at x51 vs 199x128 at x51; YAWEAP 129x155 at x75 vs 177x155 at x63).
- * Hiding the building for them punched a hole in the factory — platform,
- * machinery and gate gone, the bib strip left floating — for the whole second
- * and a half a vehicle takes to drive out.
+ * Whether an anim type stands in for the whole building, bib and turret
+ * included. Only the buildup pair does: `Buildup` is a full-building sequence
+ * and the finished sprite is what it builds up to.
  */
 export function animReplacesBuildingSprite(animType: AnimationType): boolean {
     return animType === AnimationType.BUILDUP || animType === AnimationType.UNBUILD;
+}
+/** The two door looks of a war factory. */
+export function isFactoryDoorAnim(animType: AnimationType): boolean {
+    return animType === AnimationType.FACTORY_DEPLOYING ||
+        animType === AnimationType.FACTORY_ROOF_DEPLOYING;
+}
+/**
+ * Whether the body sprite is hidden while this anim type is up.
+ *
+ * Besides the buildup pair, the war-factory door: `BuildingClass::DrawIt`
+ * (gamemd.exe 0x43D290, block 0x43D692, `cmp eax, 10h` at 0x43D69C) swaps the shape it is
+ * about to draw for `DeployingAnim` (type+0x14E4) or `RoofDeployingAnim`
+ * (type+0x14FC) while the mission is Unload, so the body is not drawn at all.
+ * Each door SHP is the whole factory with the door section cut away; the bib
+ * (type+0x1518) is a separate blit and stays.
+ */
+export function animHidesBuildingBody(animType: AnimationType): boolean {
+    return animReplacesBuildingSprite(animType) || isFactoryDoorAnim(animType);
+}
+/**
+ * The frame of a door layer: retail draws `min(GetProductionFrame, frames / 2)`
+ * (0x43D290, around 0x43D7C0). For a war factory `GetProductionFrame` is 0, or
+ * 1 at or below ConditionYellow. `LoopStart`/`LoopEnd` of the door section are
+ * never read: the door is a plain SHP (`BuildingTypeClass::LoadAnimations`),
+ * not an AnimType.
+ */
+export function factoryDoorFrame(shpFrameCount: number, damaged: boolean): number {
+    return Math.min(damaged ? 1 : 0, Math.floor(shpFrameCount / 2));
+}
+/**
+ * Which door a delivered unit takes: the roof for `JumpJet` (TechnoType+0xD94)
+ * or `BalloonHover` (+0xD6A), the front otherwise (0x43D290, 0x43D348-0x43D386).
+ */
+export function factoryDoorAnimFor(unitRules?: {
+    jumpJet?: boolean;
+    balloonHover?: boolean;
+}): AnimationType {
+    return unitRules?.jumpJet || unitRules?.balloonHover
+        ? AnimationType.FACTORY_ROOF_DEPLOYING
+        : AnimationType.FACTORY_DEPLOYING;
+}
+/**
+ * How far towards the camera a door layer is drawn, in world units. Retail
+ * passes the door shape to the blit with ZAdjust -20 (front) or -40 (roof)
+ * (`BuildingClass::Draw` 0x43D290, the `v63` assignments), draws the floor layer
+ * at 0, and gives a unit tethered to an unloading building -3 (0x704350). The
+ * result is floor < unit < door. gamemd.exe holds no `ZAdjust` key for any of
+ * the four door shapes, so the rank built from `[NAWEAP] UnderDoorAnimZAdjust=-45`
+ * does not apply here.
+ */
+export function factoryDoorLayerDepth(animType: AnimationType, isFloorLayer: boolean): number {
+    if (isFloorLayer) {
+        return 0;
+    }
+    return (animType === AnimationType.FACTORY_ROOF_DEPLOYING ? 40 : 20) * Coords.COS_ISO_CAMERA_ALPHA;
 }

@@ -575,29 +575,23 @@ export class Building {
             }
             var l = this.gameObject.factoryTrait;
             if (l) {
-                var c = l.status;
-                if (this.lastFactoryStatus !== c &&
-                    !this.gameObject.isDestroyed) {
-                    o = this.lastFactoryStatus;
-                    if (((this.lastFactoryStatus = c), void 0 !== o)) {
-                        let e, t = false;
-                        [
-                            S.FactoryType.BuildingType,
-                            S.FactoryType.NavalUnitType,
-                        ].includes(l.type)
-                            ? (e = A.AnimationType.PRODUCTION)
-                            : l.type === S.FactoryType.UnitType
-                                ? ((e = l.deliveringUnit?.rules.consideredAircraft
-                                    ? A.AnimationType.FACTORY_ROOF_DEPLOYING
-                                    : A.AnimationType.FACTORY_DEPLOYING),
-                                    (t = true))
-                                : (e = void 0),
-                            e &&
-                                this.hasAnimation(e) &&
-                                (c === C.FactoryStatus.Delivering
-                                    ? this.setAnimation(e, i)
-                                    : t &&
-                                        this.setAnimation(A.AnimationType.IDLE, i));
+                if (l.type === S.FactoryType.UnitType) {
+                    this.gameObject.isDestroyed || this.updateFactoryDoorAnim(l, i);
+                }
+                else {
+                    var c = l.status;
+                    if (this.lastFactoryStatus !== c &&
+                        !this.gameObject.isDestroyed) {
+                        o = this.lastFactoryStatus;
+                        this.lastFactoryStatus = c;
+                        void 0 !== o &&
+                            [
+                                S.FactoryType.BuildingType,
+                                S.FactoryType.NavalUnitType,
+                            ].includes(l.type) &&
+                            c === C.FactoryStatus.Delivering &&
+                            this.hasAnimation(A.AnimationType.PRODUCTION) &&
+                            this.setAnimation(A.AnimationType.PRODUCTION, i);
                     }
                 }
             }
@@ -873,6 +867,13 @@ export class Building {
                         l && a.forEach((e) => (e.get3DObject().visible = false));
                         let e = this.animations.get(t);
                         var r = o !== p.DamageType.NORMAL, s = this.animArtProps.getByType(n)[i];
+                        if (A.isFactoryDoorAnim(n)) {
+                            // No `<Door>Damaged` key exists in gamemd.exe: the
+                            // damaged door is frame 1 of the same SHP.
+                            this.pinFactoryDoorFrame(e.props, this.animShpFiles.get(s), r);
+                            e.rewind();
+                            return;
+                        }
                         !r || s.damagedArt
                             ? (e.props.setArt(r ? s.damagedArt : s.art),
                                 e.rewind())
@@ -889,6 +890,38 @@ export class Building {
             var i = t.props.getArt().getString("StartSound");
             i && this.handleSoundChange(i, e, r, 0.15);
         });
+    }
+    /**
+     * The war-factory door look, re-read on every draw as `BuildingClass::Draw`
+     * does (gamemd.exe 0x43D348): the roof door while link 0 holds a JumpJet or
+     * BalloonHover unit, the front door otherwise. Radio command 3 clears link 0
+     * (0x65A8A0) when the tether drops, so a roof delivery closes through the
+     * front pair. A factory without the chosen shape draws its body, which is
+     * what `setAnimation` falls back to.
+     *
+     * Only the door look is ever closed here: an Unbuild that took over while
+     * the door was open keeps running.
+     */
+    updateFactoryDoorAnim(factory, time) {
+        const current = this.currentAnimType;
+        const onDoor = A.isFactoryDoorAnim(current);
+        if (!factory.isDoorOpen()) {
+            onDoor && this.setAnimation(A.AnimationType.IDLE, time);
+            return;
+        }
+        if (this.gameObject.buildStatus === m.BuildStatus.BuildDown) {
+            return;
+        }
+        const door = A.factoryDoorAnimFor(factory.deliveringUnit?.rules);
+        if (door !== current &&
+            (onDoor || (current === A.AnimationType.IDLE && this.hasAnimation(door)))) {
+            this.setAnimation(door, time);
+        }
+    }
+    /** Holds a door layer on the one frame retail draws (see factoryDoorFrame). */
+    pinFactoryDoorFrame(props, shpFile, damaged) {
+        const frame = A.factoryDoorFrame(shpFile.numImages, damaged);
+        props.start = props.end = props.loopStart = props.loopEnd = frame;
     }
     updateMainObjFrame(e, t) {
         let i = e ? 2 : t;
@@ -1111,8 +1144,12 @@ export class Building {
         (e.type !== A.AnimationType.BUILDUP &&
             e.type !== A.AnimationType.UNBUILD) ||
             (n.rate = buildupAnimRate(n.frameCount, this.rules.general.buildupTime));
+        // A door is drawn by TechnoClass::DrawObject (0x705E00), which blits the
+        // shadow half of whatever shape it gets; no art key gates it.
+        const isDoor = A.isFactoryDoorAnim(e.type);
+        isDoor && this.pinFactoryDoorFrame(n, t, false);
         var o = { x: i.x + e.offset.x, y: i.y + e.offset.y };
-        let l = T.ShpRenderable.factory(this.aggregatedImageData.file, this.palette, this.camera, o, n.shadow, 0, !e.flat, r, s && !e.flat);
+        let l = T.ShpRenderable.factory(this.aggregatedImageData.file, this.palette, this.camera, o, n.shadow || isDoor, 0, !e.flat, r, s && !e.flat);
         return (l.setSize(t),
             l.setFrameOffset(this.aggregatedImageData.imageIndexes.get(t)),
             l.setBatched(this.useSpriteBatching),
@@ -1249,9 +1286,11 @@ export class Building {
      * BEHIND the body, which is what made the power plants look dead.
      */
     applyAnimDepth(renderable, animData) {
-        const depth = animDepthOffset(animData, this.objectRules.bunker
-            ? this.gameObject.getFoundationCenterOffset?.()
-            : undefined);
+        const depth = A.isFactoryDoorAnim(animData.type)
+            ? A.factoryDoorLayerDepth(animData.type, animData.flat)
+            : animDepthOffset(animData, this.objectRules.bunker
+                ? this.gameObject.getFoundationCenterOffset?.()
+                : undefined);
         if (!depth) {
             return;
         }
@@ -1504,15 +1543,12 @@ export class Building {
             this.setAnimationVisibility(A.AnimationType.FACTORY_DEPLOYING, false),
             this.setAnimationVisibility(A.AnimationType.FACTORY_ROOF_DEPLOYING, false),
             this.setActiveAnimationVisible(),
-            A.animReplacesBuildingSprite(e)
-                ? (this.mainObj &&
-                    (this.mainObj.get3DObject().visible = false),
-                    this.bib && (this.bib.get3DObject().visible = false),
-                    this.turret && (this.turret.visible = false))
-                : (this.mainObj &&
-                    (this.mainObj.get3DObject().visible = true),
-                    this.bib && (this.bib.get3DObject().visible = true),
-                    this.turret && (this.turret.visible = true)),
+            this.mainObj &&
+                (this.mainObj.get3DObject().visible = !A.animHidesBuildingBody(e)),
+            this.bib &&
+                (this.bib.get3DObject().visible = !A.animReplacesBuildingSprite(e)),
+            this.turret &&
+                (this.turret.visible = !A.animReplacesBuildingSprite(e)),
             e)) {
             case A.AnimationType.PRODUCTION:
                 this.setAnimationVisibility(A.AnimationType.PRODUCTION, true),

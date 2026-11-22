@@ -1,19 +1,32 @@
 import { describe, expect, test } from 'bun:test';
+import * as THREE from 'three';
 // Settles the MoveTask <-> harvester-task import cycle before Building's graph
 // pulls it in; without this the module never finishes evaluating.
 import '@/game/gameobject/trait/HarvesterTrait';
 
-const { AnimationType, animReplacesBuildingSprite } = await import('@/engine/renderable/entity/building/AnimationType');
+const {
+    AnimationType,
+    animHidesBuildingBody,
+    animReplacesBuildingSprite,
+    factoryDoorAnimFor,
+    factoryDoorFrame,
+    factoryDoorLayerDepth,
+} = await import('@/engine/renderable/entity/building/AnimationType');
 const { Building } = await import('@/engine/renderable/entity/Building');
+const { FactoryStatus, FactoryTrait, factoryDoorHoldTicks } = await import('@/game/gameobject/trait/FactoryTrait');
+const { BuildStatus } = await import('@/game/gameobject/Building');
+const { FactoryType } = await import('@/game/rules/TechnoRules');
+const { NotifyTick } = await import('@/game/gameobject/trait/interface/NotifyTick');
+const { AnimProps } = await import('@/engine/AnimProps');
+const { Animation } = await import('@/engine/Animation');
+const { BoxedVar } = await import('@/util/BoxedVar');
 
-// Task yr-factory-exit-artifacts.
+// Task yr-factory-exit-texture-artifacts, round 3 (AC-7, AC-9).
 //
-// A war factory delivering a vehicle switches to FACTORY_DEPLOYING (or
-// FACTORY_ROOF_DEPLOYING for a flyer). setAnimation used to hide the building's
-// own sprite for those, the way it does for Buildup. DeployingAnim is not a
-// replacement image though: measured live, GAWEAP_2/NAWEAP_2/YAWEAP_2 frame 0
-// draws the roof and front wall and omits the base platform and the gate, so
-// the factory rendered as a floating fragment for the whole exit.
+// Retail BuildingClass::DrawIt (0x43D290) draws a war factory on Mission_Unload
+// with DeployingAnim (or RoofDeployingAnim for a JumpJet/BalloonHover unit) IN
+// PLACE of the body shape, then UnderDoorAnim / UnderRoofDoorAnim over the bib.
+// Every door SHP has four frames: healthy, damaged, and their two shadows.
 
 const ANIM_TYPES = [
     AnimationType.IDLE,
@@ -50,7 +63,7 @@ function makeFactoryRenderable() {
     const bibObject3d = { visible: true };
     const building: any = Object.create(Building.prototype);
     Object.assign(building, {
-        gameObject: { healthTrait: { health: 100 } },
+        gameObject: { healthTrait: { health: 100 }, buildStatus: BuildStatus.Ready },
         objectRules: {
             factory: true,
             refinery: false,
@@ -75,28 +88,25 @@ function makeFactoryRenderable() {
         turret: { visible: true },
         worldSound: undefined,
     });
-    return { building, mainObject3d, bibObject3d, animObjects };
+    return { building, mainObject3d, bibObject3d, animObjects, started };
 }
 
 const visibilities = (animObjects: Map<number, any[]>, type: number) =>
     animObjects.get(type)!.map((slot) => slot.get3DObject().visible);
 
-describe('war factory door animation (AC-1)', () => {
+describe('war factory door replaces the body shape (0x43D290)', () => {
     for (const type of [AnimationType.FACTORY_DEPLOYING, AnimationType.FACTORY_ROOF_DEPLOYING]) {
-        test(`${AnimationType[type]} keeps the building sprite drawn`, () => {
+        test(`${AnimationType[type]} hides the body and keeps the bib`, () => {
             const { building, mainObject3d, bibObject3d, animObjects } = makeFactoryRenderable();
             building.setAnimation(type, 0);
             expect(building.currentAnimType).toBe(type);
-            // the door overlay is up...
             expect(visibilities(animObjects, type)).toEqual([true, true]);
-            // ...and the building it draws over is still there
-            expect(mainObject3d.visible).toBe(true);
+            expect(mainObject3d.visible).toBe(false);
             expect(bibObject3d.visible).toBe(true);
-            expect(building.turret.visible).toBe(true);
         });
     }
 
-    test('Buildup still replaces the building sprite (AC-2)', () => {
+    test('Buildup still hides body, bib and turret', () => {
         const { building, mainObject3d, bibObject3d } = makeFactoryRenderable();
         building.setAnimation(AnimationType.BUILDUP, 0);
         expect(mainObject3d.visible).toBe(false);
@@ -104,7 +114,7 @@ describe('war factory door animation (AC-1)', () => {
         expect(building.turret.visible).toBe(false);
     });
 
-    test('the door overlay is dropped again when the factory goes idle (AC-3)', () => {
+    test('the closed look comes back when the factory goes idle', () => {
         const { building, mainObject3d, animObjects } = makeFactoryRenderable();
         building.setAnimation(AnimationType.FACTORY_DEPLOYING, 0);
         building.setAnimation(AnimationType.IDLE, 0);
@@ -112,14 +122,173 @@ describe('war factory door animation (AC-1)', () => {
         expect(visibilities(animObjects, AnimationType.FACTORY_ROOF_DEPLOYING)).toEqual([false, false]);
         expect(mainObject3d.visible).toBe(true);
     });
+
+    test('which anim types hide what', () => {
+        for (const type of ANIM_TYPES) {
+            const buildup = type === AnimationType.BUILDUP || type === AnimationType.UNBUILD;
+            const door = type === AnimationType.FACTORY_DEPLOYING || type === AnimationType.FACTORY_ROOF_DEPLOYING;
+            expect(animReplacesBuildingSprite(type)).toBe(buildup);
+            expect(animHidesBuildingBody(type)).toBe(buildup || door);
+        }
+    });
 });
 
-describe('animReplacesBuildingSprite (AC-4)', () => {
-    test('only the buildup pair replaces the sprite', () => {
-        expect(animReplacesBuildingSprite(AnimationType.BUILDUP)).toBe(true);
-        expect(animReplacesBuildingSprite(AnimationType.UNBUILD)).toBe(true);
-        for (const type of ANIM_TYPES.filter((t) => t !== AnimationType.BUILDUP && t !== AnimationType.UNBUILD)) {
-            expect(animReplacesBuildingSprite(type)).toBe(false);
+describe('door frame and door choice', () => {
+    test('a four-frame door shows 0 healthy and 1 damaged', () => {
+        expect(factoryDoorFrame(4, false)).toBe(0);
+        expect(factoryDoorFrame(4, true)).toBe(1);
+    });
+
+    test('the frame is capped at half the strip, as 0x43D290 caps it', () => {
+        expect(factoryDoorFrame(1, true)).toBe(0);
+        expect(factoryDoorFrame(2, true)).toBe(1);
+    });
+
+    test('JumpJet and BalloonHover take the roof, anything else the front', () => {
+        expect(factoryDoorAnimFor({ balloonHover: true })).toBe(AnimationType.FACTORY_ROOF_DEPLOYING);
+        expect(factoryDoorAnimFor({ jumpJet: true })).toBe(AnimationType.FACTORY_ROOF_DEPLOYING);
+        // ConsideredAircraft alone is not what retail reads (+0xD94 / +0xD6A).
+        expect(factoryDoorAnimFor({ consideredAircraft: true })).toBe(AnimationType.FACTORY_DEPLOYING);
+        expect(factoryDoorAnimFor({})).toBe(AnimationType.FACTORY_DEPLOYING);
+        expect(factoryDoorAnimFor(undefined)).toBe(AnimationType.FACTORY_DEPLOYING);
+    });
+
+    test('a pinned door layer stays on its frame while the animation runs', () => {
+        const art: any = {
+            getBool: () => false,
+            getNumber: (key: string, fallback?: number) =>
+                ({ LoopStart: 0, LoopEnd: 9, LoopCount: -1, Rate: 400 } as any)[key] ?? fallback ?? 0,
+            getNumberArray: () => [],
+        };
+        const props = new AnimProps(art, 4);
+        const building: any = Object.create(Building.prototype);
+        building.pinFactoryDoorFrame(props, { numImages: 4 }, true);
+        const animation = new Animation(props, new BoxedVar(1));
+        animation.start(0);
+        const seen = new Set<number>();
+        for (let time = 0; time < 20000; time += 100) {
+            animation.update(time);
+            seen.add(animation.getCurrentFrame());
         }
+        expect([...seen]).toEqual([1]);
+    });
+});
+
+describe('the door look is re-read on every draw (0x43D348)', () => {
+    const disc = { rules: { balloonHover: true } };
+    const door = (deliveringUnit?: any, open = true) => ({ deliveringUnit, isDoorOpen: () => open });
+
+    test('a roof delivery holds the roof door until the release, then closes through the front pair', () => {
+        const { building, animObjects } = makeFactoryRenderable();
+        building.updateFactoryDoorAnim(door(disc), 0);
+        expect(building.currentAnimType).toBe(AnimationType.FACTORY_ROOF_DEPLOYING);
+        building.updateFactoryDoorAnim(door(disc), 1);
+        expect(building.currentAnimType).toBe(AnimationType.FACTORY_ROOF_DEPLOYING);
+        building.updateFactoryDoorAnim(door(undefined), 2);
+        expect(building.currentAnimType).toBe(AnimationType.FACTORY_DEPLOYING);
+        expect(visibilities(animObjects, AnimationType.FACTORY_ROOF_DEPLOYING)).toEqual([false, false]);
+        expect(visibilities(animObjects, AnimationType.FACTORY_DEPLOYING)).toEqual([true, true]);
+    });
+
+    test('the closed door brings the body back', () => {
+        const { building, mainObject3d } = makeFactoryRenderable();
+        building.updateFactoryDoorAnim(door({ rules: {} }), 0);
+        expect(mainObject3d.visible).toBe(false);
+        building.updateFactoryDoorAnim(door(undefined, false), 1);
+        expect(building.currentAnimType).toBe(AnimationType.IDLE);
+        expect(mainObject3d.visible).toBe(true);
+    });
+
+    test('a door that expires during a sale leaves the Unbuild running', () => {
+        const { building, mainObject3d, started } = makeFactoryRenderable();
+        building.updateFactoryDoorAnim(door({ rules: {} }), 0);
+        building.gameObject.buildStatus = BuildStatus.BuildDown;
+        building.setAnimation(AnimationType.UNBUILD, 1);
+        const startsBefore = started.length;
+        building.updateFactoryDoorAnim(door(undefined), 2);
+        building.updateFactoryDoorAnim(door(undefined, false), 3);
+        expect(building.currentAnimType).toBe(AnimationType.UNBUILD);
+        expect(mainObject3d.visible).toBe(false);
+        expect(started.length).toBe(startsBefore);
+    });
+
+    test('a delivery that starts during a sale does not take the Unbuild over', () => {
+        const { building, started } = makeFactoryRenderable();
+        building.gameObject.buildStatus = BuildStatus.BuildDown;
+        building.setAnimation(AnimationType.UNBUILD, 0);
+        const startsBefore = started.length;
+        building.updateFactoryDoorAnim(door({ rules: {} }), 1);
+        expect(building.currentAnimType).toBe(AnimationType.UNBUILD);
+        expect(started.length).toBe(startsBefore);
+    });
+
+    test('a roof-only factory shows its body again at the release and after the close', () => {
+        const { building, mainObject3d, animObjects } = makeFactoryRenderable();
+        animObjects.set(AnimationType.FACTORY_DEPLOYING, []);
+        building.updateFactoryDoorAnim(door(disc), 0);
+        expect(building.currentAnimType).toBe(AnimationType.FACTORY_ROOF_DEPLOYING);
+        expect(mainObject3d.visible).toBe(false);
+        building.updateFactoryDoorAnim(door(undefined), 1);
+        expect(building.currentAnimType).toBe(AnimationType.IDLE);
+        expect(mainObject3d.visible).toBe(true);
+        building.updateFactoryDoorAnim(door(undefined, false), 2);
+        expect(mainObject3d.visible).toBe(true);
+    });
+});
+
+describe('door layer depth: floor < unit < door (0x43D290, 0x704350)', () => {
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1);
+    camera.rotation.set(-Math.PI / 6, Math.PI / 4, 0, 'YXZ');
+    const depthAfter = (type: number, flat: boolean, depthRank: number) => {
+        const object = new THREE.Object3D();
+        const building: any = Object.create(Building.prototype);
+        Object.assign(building, { camera, objectRules: { bunker: false }, gameObject: {} });
+        building.applyAnimDepth({ get3DObject: () => object, getShadowMesh: () => undefined }, { type, flat, depthRank });
+        return object.position.length();
+    };
+
+    test('the floor layer stays on the ground whatever rank its art key built', () => {
+        expect(factoryDoorLayerDepth(AnimationType.FACTORY_DEPLOYING, true)).toBe(0);
+        expect(factoryDoorLayerDepth(AnimationType.FACTORY_ROOF_DEPLOYING, true)).toBe(0);
+        expect(depthAfter(AnimationType.FACTORY_DEPLOYING, true, 2)).toBe(0);
+    });
+
+    test('the roof door sits twice as far towards the camera as the front door', () => {
+        const front = factoryDoorLayerDepth(AnimationType.FACTORY_DEPLOYING, false);
+        expect(front).toBeGreaterThan(0);
+        expect(factoryDoorLayerDepth(AnimationType.FACTORY_ROOF_DEPLOYING, false)).toBeCloseTo(front * 2, 6);
+        expect(depthAfter(AnimationType.FACTORY_DEPLOYING, false, 1)).toBeGreaterThan(0);
+    });
+});
+
+describe('the door stays open for the closing time (0x44D880 stage 4)', () => {
+    const building = { rules: { deployTime: 0.044 }, owner: {} };
+
+    test('the door is open for 45 ticks after the unit has cleared', () => {
+        const factory: any = new FactoryTrait(FactoryType.UnitType);
+        factory.status = FactoryStatus.Delivering;
+        expect(factory.isDoorOpen()).toBe(true);
+        let ticks = 0;
+        while (factory.status === FactoryStatus.Delivering) {
+            factory[NotifyTick.onTick](building, {});
+            if (++ticks > 10) throw new Error('never went idle');
+        }
+        let open = 0;
+        while (factory.isDoorOpen()) {
+            open++;
+            factory[NotifyTick.onTick](building, {});
+            if (open > 100) throw new Error('never closed');
+        }
+        expect(open).toBe(45);
+    });
+
+    test('the hold is the first 15-tick poll past DeployTime', () => {
+        expect(factoryDoorHoldTicks(0.044)).toBe(45);
+        expect(factoryDoorHoldTicks(0)).toBe(0);
+        expect(factoryDoorHoldTicks(1 / 60)).toBe(15);
+    });
+
+    test('an idle factory that never delivered has a shut door', () => {
+        expect(new FactoryTrait(FactoryType.UnitType).isDoorOpen()).toBe(false);
     });
 });

@@ -23,9 +23,17 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { WaitMinutesTask } from "@/game/gameobject/task/system/WaitMinutesTask";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { TaskGroup } from "@/game/gameobject/task/system/TaskGroup";
+import { GameSpeed } from "@/game/GameSpeed";
 export enum FactoryStatus {
     Idle = 0,
     Delivering = 1
+}
+/** `[Unload] Rate=.016` minutes, the mean of retail's 14-16 tick poll (0x44D880 tail). */
+const FACTORY_DOOR_POLL_TICKS = 15;
+/** Ticks the door stays open after the delivered unit has cleared the factory. */
+export function factoryDoorHoldTicks(deployTimeMinutes: number): number {
+    const deployTicks = Math.floor(GameSpeed.BASE_TICKS_PER_SECOND * deployTimeMinutes * 60);
+    return Math.ceil(deployTicks / FACTORY_DOOR_POLL_TICKS) * FACTORY_DOOR_POLL_TICKS;
 }
 export class FactoryTrait {
     public type: FactoryType;
@@ -35,10 +43,26 @@ export class FactoryTrait {
     public buildingProductionTicks?: number;
     private deliveryRally?: { rallyPoint: any; rallyNode: any };
     private exitRetryTicks: number = 0;
+    private doorCloseTicks: number = 0;
     constructor(type: FactoryType, isCloningVats: boolean = false) {
         this.type = type;
         this.isCloningVats = isCloningVats;
         this.status = FactoryStatus.Idle;
+    }
+    /**
+     * The door look stays up while the door closes: retail's Mission_Unload
+     * (gamemd.exe 0x44D880) holds the mission through stage 4 until the door
+     * timer, started for `DeployTime`, runs out, and Draw keys the door shape on
+     * that mission.
+     * ceiling: the hold is the first FACTORY_DOOR_POLL_TICKS poll past
+     * `DeployTime` (45 ticks for .044). Retail polls every 14-16 ticks with sim
+     * RNG jitter, so its door closes 42-64 ticks after the tether drops; the
+     * jitter is not reproduced, because this state is render-only. Retail also
+     * holds the next delivery until the door has closed, and this port does not
+     * (`yr-factory-door-holds-next-delivery`).
+     */
+    isDoorOpen(): boolean {
+        return this.status === FactoryStatus.Delivering || this.doorCloseTicks > 0;
     }
     [NotifySpawn.onSpawn](building: any, world: any): void {
         this.resetRallyPoint(building, world);
@@ -82,6 +106,9 @@ export class FactoryTrait {
         }
     }
     [NotifyTick.onTick](building: any, world: any): void {
+        if (this.doorCloseTicks > 0 && this.status !== FactoryStatus.Delivering) {
+            this.doorCloseTicks--;
+        }
         if (this.status === FactoryStatus.Delivering) {
             if (!this.deliveringUnit || this.deliveringUnit.isDestroyed) {
                 this.buildingProductionTicks = this.buildingProductionTicks ?? 1;
@@ -112,6 +139,7 @@ export class FactoryTrait {
             this.status = FactoryStatus.Idle;
             this.deliveringUnit = undefined;
             this.deliveryRally = undefined;
+            this.doorCloseTicks = factoryDoorHoldTicks(building.rules.deployTime ?? 0);
             return;
         }
         if (building.owner.production && !building.warpedOutTrait.isActive()) {
