@@ -89,9 +89,6 @@ export class ReplayTurnManager {
             this.onActionsSent.dispatch(this);
         }
 
-        // Advance game state
-        this.game.update();
-
         // Dispatch replay events for this tick
         const events = this.eventsByTick.get(tick);
         if (events) {
@@ -110,7 +107,12 @@ export class ReplayTurnManager {
             }
         }
 
-        // Verify hash checkpoint
+        // Match the live client's order: actions and side-channel events of
+        // this tick land before the simulation advances it.
+        this.game.update();
+
+        // Verify hash checkpoint: the recorder took it after update() ran
+        // this same tick (ReplayRecorder.recordTick).
         const expectedHash = this.hashByTick.get(tick);
         if (expectedHash !== undefined) {
             const actualHash = this.game.getHash();

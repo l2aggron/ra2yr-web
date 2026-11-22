@@ -29,7 +29,7 @@ export class LanLockstepTurnManager {
         private readonly matchSession: LanMatchSession,
         private readonly actionLogger?: { debug(message: string): void },
         private readonly lockstepLogger?: { debug?(message: string): void; warn?(message: string): void },
-        private readonly replayRecorder?: { recordActions?(tick: number, actions: any[]): void }
+        private readonly replayRecorder?: { recordActions?(tick: number, actions: any[]): void; recordTick?(tick: number): void }
     ) { }
 
     init(): void {
@@ -82,6 +82,10 @@ export class LanLockstepTurnManager {
         }
 
         this.game.update();
+        // Checkpoint only a tick the update actually ran (see SoloPlayTurnManager).
+        if (this.game.currentTick === tick + 1) {
+            this.replayRecorder?.recordTick?.(tick);
+        }
         return true;
     }
 

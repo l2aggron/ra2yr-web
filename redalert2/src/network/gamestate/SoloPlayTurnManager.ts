@@ -28,7 +28,7 @@ export class SoloPlayTurnManager {
         private readonly currentPlayer: any,
         private readonly inputActions: { dequeueAll(): any[] },
         private readonly actionLogger?: { debug(message: string): void },
-        private readonly replayRecorder?: { recordActions?(tick: number, actions: any[]): void },
+        private readonly replayRecorder?: { recordActions?(tick: number, actions: any[]): void; recordTick?(tick: number): void },
         resume?: SoloResumeData
     ) {
         if (resume) {
@@ -106,18 +106,28 @@ export class SoloPlayTurnManager {
             return true;
         }
 
+        const tick = this.game.currentTick;
         if (this.game.status !== GameStatus.Ended) {
             let actions = this.inputActions.dequeueAll();
-            if (actions.length) {
-                this.replayRecorder?.recordActions?.(this.game.currentTick, actions);
-                this.onActionsSent.dispatch(this);
-            } else {
+            const hasInput = actions.length > 0;
+            if (!hasInput) {
                 actions = [new NoAction()];
+            }
+            // The owner is set before recording: the record names the player.
+            actions.forEach((action) => action.player = this.currentPlayer);
+            if (hasInput) {
+                this.replayRecorder?.recordActions?.(tick, actions);
+                this.onActionsSent.dispatch(this);
             }
             this.processActions(actions);
         }
 
         this.game.update();
+        // Checkpoint only a tick the update actually ran: a game that is not
+        // started yet returns from update() without advancing the clock.
+        if (this.game.currentTick === tick + 1) {
+            this.replayRecorder?.recordTick?.(tick);
+        }
 
         if (this.gameSpeedChanged) {
             this.game.speed.value = this.game.desiredSpeed.value;
@@ -130,7 +140,6 @@ export class SoloPlayTurnManager {
 
     private processActions(actions: any[]): void {
         actions.forEach((action) => {
-            action.player = this.currentPlayer;
             // A malformed or failing action must not abort the whole turn:
             // the throw would skip every remaining action AND this tick's
             // game.update(), permanently jamming the input pipeline while the
