@@ -1,0 +1,360 @@
+// A whole skirmish, one human against the built-in bot on a small map at game
+// speed 6, played to the score screen (task skirmish-full-match; yr-port 0.5;
+// SPEC-END-*). The guard for every later change to the game loop.
+//
+// Phases, each captioned on the recording:
+//   A  setup        the local MCV deploys, the camera is framed on the bot's
+//                   yard and the tiles the force will use, the shroud is lifted
+//   B  liveness     5400 ticks (90 s) of the bot alone: it must own a
+//                   construction yard by tick 1800, reach 4 buildings and
+//                   produce at least one unit             AC-3 AC-4 AC-5
+//   C  decisive     the force is spawned next to the bot and sent through ordinary Attack
+//                   orders (actionsApi) at the bot's remaining qualifying assets
+//                   until the ENGINE ends the match      AC-6 (win)
+//                   -- or, with E2E_MATCH_OUTCOME=lose, nobody orders anything
+//                   and the bot's own attack waves must defeat the player
+//                                                          AC-14 (lose)
+//   D  end          `game.onEnd`, then the score screen   AC-7..AC-10, AC-15
+//
+// The outcome is read ONLY from the engine: the `defeated` flags, `game.onEnd`
+// and the score screen's DOM. The scenario never calls `game.end()`, never
+// writes `defeated`, never resigns, never removes or damages a bot asset and
+// never uses `castAttack` (it skips the order path); `getVictoryBlockers` only
+// picks WHICH asset to order the force at, it never decides the result.
+//
+// Framing deviation (decided by the orchestrator, see e2e/README.md): a whole
+// match does not fit in one frame, so ONE shot is held on the base the action
+// happens at (the bot's, or the player's for outcome=lose). The other base is
+// off-camera and is checked through the engine's `defeated` flag only.
+//
+// Parameters (env): E2E_MATCH_PLAYER / E2E_MATCH_BOT (country name or id),
+// E2E_MATCH_DIFFICULTY (brutal|medium|easy|normal; default easy for win, normal for lose), E2E_MATCH_START /
+// E2E_MATCH_BOT_START (start positions), E2E_MATCH_OUTCOME (win|lose),
+// E2E_MATCH_WINDOW_TICKS (5400), E2E_MATCH_BUDGET_TICKS (9000, win) /
+// E2E_MATCH_LOSE_BUDGET_TICKS (24000, lose), E2E_MAP (riverram.map).
+// Deliberate breaks, each of which must turn the run red:
+// E2E_MATCH_BREAK=end (the end check is silenced), =bot (the bot's tick is
+// silenced once its construction yard stands) and =freeze (the sim stops at the
+// start of phase C; the stall check must fail the run, naming the stuck tick).
+import {
+    OrderType, markAction, caption, revealCast, revealMap, frameCast, orderUnits, shroudOnScreen,
+} from '../lib/game.mjs';
+import {
+    toMatch, installMatchTap, matchState, matchTick, pickTarget, breakEngine,
+    scoreScreenState, spawnForce, deployLocalMcv,
+} from '../lib/match.mjs';
+import { AiDifficulty } from '../../src/game/gameopts/GameOpts.ts';
+
+export const description =
+    'A full skirmish against the built-in bot at speed 6 to the score screen: bot liveness, a decisive attack, the engine ends the match, the score table shows it';
+export const boot = 'menu';
+export const map = 'riverram.map';
+
+const GAME_ENDED = 2; // GameStatus.Ended (src/game/Game.ts:49)
+const env = process.env;
+const POLL_MS = 100;
+const DIFFICULTY = { brutal: AiDifficulty.Brutal, medium: AiDifficulty.Medium, easy: AiDifficulty.Easy, normal: AiDifficulty.Normal };
+
+const param = () => {
+    const outcome = (env.E2E_MATCH_OUTCOME ?? 'win').toLowerCase();
+    if (outcome !== 'win' && outcome !== 'lose') throw new Error(`E2E_MATCH_OUTCOME=${outcome}: win|lose`);
+    // The default difficulty follows the outcome. A Normal bot launches its first
+    // wave at about tick 6000 and wrecks the undefended player base by tick
+    // 6800 -- measured: one run in two lost the race to the player's own attack
+    // (the force needs about 1100 ticks). An Easy bot holds its first offensive
+    // for 235 s (botProfiles.ts firstAttackDelaySeconds), so the win run is not a
+    // race; the lose run needs the bot that does attack.
+    const difficultyName = (env.E2E_MATCH_DIFFICULTY ?? (outcome === 'win' ? 'easy' : 'normal')).toLowerCase();
+    if (!(difficultyName in DIFFICULTY)) throw new Error(`E2E_MATCH_DIFFICULTY=${difficultyName}: brutal|medium|easy|normal`);
+    const broken = env.E2E_MATCH_BREAK ?? null;
+    if (broken && !['end', 'bot', 'freeze'].includes(broken)) throw new Error(`E2E_MATCH_BREAK=${broken}: end|bot|freeze`);
+    return {
+        player: env.E2E_MATCH_PLAYER ?? 0,
+        bot: env.E2E_MATCH_BOT ?? 1,
+        difficultyName, difficulty: DIFFICULTY[difficultyName],
+        playerStart: Number(env.E2E_MATCH_START ?? 0),
+        botStart: Number(env.E2E_MATCH_BOT_START ?? 1),
+        outcome, broken,
+        windowTicks: Number(env.E2E_MATCH_WINDOW_TICKS ?? 5400),
+        budgetTicks: Number(outcome === 'lose'
+            ? env.E2E_MATCH_LOSE_BUDGET_TICKS ?? 24000
+            : env.E2E_MATCH_BUDGET_TICKS ?? 9000),
+    };
+};
+
+const sec = (ticks) => `${ticks} ticks (~${(ticks / 60).toFixed(1)} s at 60 ticks/s, speed 6)`;
+
+/** Poll until the game is at `tick`, or the match has ended; returns the tick reached. */
+const waitUntilTick = async (page, tick) => {
+    for (let i = 0; i < 6000; i++) {
+        const now = await matchTick(page);
+        if (now >= tick) return now;
+        if ((await matchState(page)).ended) return now;
+        await page.waitForTimeout(POLL_MS);
+    }
+    throw new Error(`the game never reached tick ${tick}`);
+};
+
+const STALL_MS = 10_000;
+
+/**
+ * Phase C's wait: poll once a second until the engine ends the match or the
+ * tick deadline passes, calling `each(now)` per poll. A game loop that stops
+ * advancing (the regression this scenario guards) would otherwise hang the run
+ * forever, because the runner has no per-scenario timeout: the run fails red when
+ * the tick has not moved for STALL_MS of wall time, naming the tick it stuck at.
+ */
+const waitForEnd = async (page, expect, deadline, each = async () => {}) => {
+    let lastTick = await matchTick(page);
+    let movedAt = Date.now();
+    while (true) {
+        const state = await matchState(page);
+        const now = await matchTick(page);
+        if (state.ended || now >= deadline) return;
+        if (now !== lastTick) {
+            lastTick = now;
+            movedAt = Date.now();
+        } else {
+            expect(Date.now() - movedAt < STALL_MS,
+                `the game loop advances: tick ${now} has not moved for ${STALL_MS / 1000} s of wall time`, { stuckAtTick: now, deadline });
+        }
+        await each(now);
+        await page.waitForTimeout(1000);
+    }
+};
+
+export async function run({ page, config, expect, table, section, log }) {
+    const p = param();
+    const win = p.outcome === 'win';
+    const mapName = config.map ?? map;
+    log(`  parameters ${JSON.stringify({ ...p, map: mapName })}`);
+
+    // ---- A: setup -----------------------------------------------------
+    const { speed, seat } = await toMatch(page, log, {
+        map: mapName, player: p.player, bot: p.bot, difficulty: p.difficulty,
+        playerStart: p.playerStart, botStart: p.botStart,
+    });
+    log(`  skirmish running at speed ${config.gameSpeed}`
+        + ` (lobby ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);
+
+    section('AC-1 / AC-2: the speed and the lobby the engine started');
+    expect(config.gameSpeed === 6 && speed.lobbySpeed === 6 && speed.speed === 4,
+        'AC-1: the match runs at game speed 6 (x4 = 60 ticks/s)', speed);
+    expect(seat.maxSlots === 2, `the map ${seat.map} is a two-player map`, seat);
+    expect(seat.ai.length === 1 && seat.ai[0].difficulty === p.difficulty && seat.bot?.isAi === true,
+        `AC-2: exactly one AI player, difficulty ${p.difficultyName} (${p.difficulty})`, seat.ai);
+    expect(seat.player.startLocation === p.playerStart && seat.bot.startLocation === p.botStart,
+        'both start positions took the requested seat', { player: seat.player, bot: seat.bot });
+    log(`  short game: ${seat.shortGame}; player ${seat.player.country}, bot ${seat.bot.country}`);
+
+    // The resolved result strings, read through the game's own `strings` before the
+    // game screen is left (AC-9 compares the rendered title with them).
+    const resultStrings = await page.evaluate(() => {
+        const strings = window.__ra2debug.gameScreen.strings;
+        return { victory: strings.get('gui:gameresultvictory'), defeat: strings.get('gui:gameresultdefeat') };
+    });
+    log(`  result strings ${JSON.stringify(resultStrings)}`);
+    expect(Boolean(resultStrings.victory) && Boolean(resultStrings.defeat) && resultStrings.victory !== resultStrings.defeat,
+        'the game resolves distinct Victory and Defeat strings', resultStrings);
+    const tap = await installMatchTap(page);
+    log(`  tap installed at tick ${tap.tick} (${tap.baseline} bot objects at the baseline), bot ${tap.bot}`);
+    const deployed = await deployLocalMcv(page);
+    log(`  local MCV -> ${deployed.cy.name} at ${deployed.cy.rx},${deployed.cy.ry} after ${deployed.ticks} ticks`);
+
+    // The scene base: where the action is. In the win branch it is the bot's
+    // start waypoint and the force will stand 10 tiles from it, on the player's
+    // side. The force is spawned only at phase C (a force parked next to a Normal
+    // bot for 90 s is hunted down -- measured on the first full run), so the
+    // frame is computed now over the bot's yard and the tiles the force will use.
+    const scene = win ? seat.bot.at : seat.player.at;
+    let keys;
+    let forceAt = null;
+    let force = { ids: [] };
+    const extra = [];
+    if (win) {
+        const from = seat.player.at;
+        const to = seat.bot.at;
+        const len = Math.hypot(from.rx - to.rx, from.ry - to.ry) || 1;
+        forceAt = {
+            rx: Math.round(to.rx + ((from.rx - to.rx) / len) * 10),
+            ry: Math.round(to.ry + ((from.ry - to.ry) / len) * 10),
+        };
+        for (const [dx, dy] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) extra.push({ rx: forceAt.rx + dx, ry: forceAt.ry + dy });
+        for (let i = 0; i < 600 && !(await matchState(page)).cyTick; i++) await page.waitForTimeout(POLL_MS);
+        await page.evaluate(() => {
+            const debug = window.__ra2debug;
+            const bot = debug.game.playerList.getCombatants().find((c) => c.name === window.__e2eMatch.botName);
+            window.__e2eCast = window.__e2eCast ?? { game: debug.game };
+            window.__e2eCast.botBase = bot.getOwnedObjects().find((o) => o.isBuilding?.() && o.rules.constructionYard);
+        });
+        keys = ['botBase'];
+        // A home guard: an undefended player base does not survive the 90 s
+        // window even against an Easy bot (its engineer and dogs reach the yard),
+        // and a defeat of the player there would end the match before the
+        // attack. The guard fights with the engine's own auto-acquire.
+        const guard = await spawnForce(page, seat.player.at, [['APOC', 3], ['HTNK', 3]], 'guard');
+        log(`  home guard ${JSON.stringify(guard.landed)} around ${seat.player.at.rx},${seat.player.at.ry}`);
+        expect(guard.ids.length >= 4, 'the home guard stands at the player base', guard.landed);
+    } else {
+        keys = ['home'];
+    }
+    // A box of tiles around the base, so the frame holds the base as it grows.
+    const around = [[-6, -6], [6, -6], [-6, 6], [6, 6], [0, 0]].map(([dx, dy]) => ({ rx: scene.rx + dx, ry: scene.ry + dy })).concat(extra);
+    await revealMap(page);
+    const revealed = await revealCast(page, keys, { extraTiles: around });
+    const framed = await frameCast(page, keys, { extraTiles: around });
+    log(`  framed ${JSON.stringify(framed)}`);
+    section('AC-11: framing');
+    // revealMap lifts the whole shroud, so revealCast.clear alone is nearly vacuous;
+    // the coverage check counts the shrouded tiles actually inside the viewport.
+    const coverage = await shroudOnScreen(page);
+    expect(coverage.onScreen > 0 && coverage.shrouded === 0,
+        'AC-11: shroudOnScreen: tiles are on screen and none of them is shrouded', coverage);
+    expect(revealed.clear, 'revealCast.clear: every participant of the shot is out of the shroud', revealed.shrouded);
+    expect(framed.visible, 'frameCast.visible: every participant of the shot is on screen', framed);
+    await markAction(page, {
+        caption: `skirmish-full-match (${p.outcome})\nA: ${win ? 'the force waits near the bot base' : 'the player base waits for the bot'} (AC-11)`,
+    });
+
+    // ---- B: liveness window -------------------------------------------
+    const startTick = await matchTick(page);
+    const windowEnd = startTick + p.windowTicks;
+    section('B: the bot alone');
+    await caption(page, `skirmish-full-match (${p.outcome})\nB: the bot builds and produces, ${p.windowTicks} ticks (AC-3 AC-4 AC-5)`);
+    if (p.broken === 'bot') {
+        // Silence the bot only once its yard stands, so the red run lands on
+        // AC-4 / AC-5 (a bot that never started would fail AC-3 instead).
+        for (let i = 0; i < 6000 && (await matchState(page)).cyTick === null; i++) await page.waitForTimeout(POLL_MS);
+        log(`  E2E_MATCH_BREAK=bot: silencing the bot tick at tick ${await breakEngine(page, 'bot').then(() => matchTick(page))}`);
+    }
+    await waitUntilTick(page, windowEnd);
+    const live = await matchState(page);
+    const windowTick = await matchTick(page);
+    log(`  window ${startTick}..${windowTick}: ${sec(windowTick - startTick)}; tap ${JSON.stringify({
+        cyTick: live.cyTick, maxBuildings: live.maxBuildings, newUnits: live.newUnits.length,
+    })}`);
+    table('  bot buildings (first tick each count was seen)', live.buildingsAt);
+    table('  bot units absent at the baseline', live.newUnits.slice(0, 12));
+    expect(!live.ended, 'the match is still running at the end of the liveness window',
+        { endTick: live.endTick, defeats: live.defeats, defeatedAtEnd: live.defeatedAtEnd });
+    expect(live.cyTick !== null && live.cyTick <= 1800,
+        'AC-3: the bot owned a construction yard by tick 1800', { cyTick: live.cyTick });
+    expect(live.maxBuildings >= 4,
+        'AC-4: the bot reached at least 4 buildings by the end of the window', { maxBuildings: live.maxBuildings });
+    expect(live.newUnits.length >= 1,
+        'AC-5: the bot produced at least one unit that was absent at the baseline', { newUnits: live.newUnits.length });
+    const cyTile = await page.evaluate(() => {
+        const bot = window.__ra2debug.game.playerList.getCombatants().find((c) => c.name === window.__e2eMatch.botName);
+        const cy = bot.getOwnedObjects().find((o) => o.isBuilding?.() && o.rules.constructionYard);
+        return cy ? { rx: cy.tile.rx, ry: cy.tile.ry } : null;
+    });
+    if (win && cyTile) {
+        const b = framed.box;
+        expect(cyTile.rx >= b.minRx && cyTile.rx <= b.maxRx && cyTile.ry >= b.minRy && cyTile.ry <= b.maxRy,
+            "the bot's construction yard is inside the framed box (the shot holds the bot's base)", { cyTile, box: b });
+    }
+
+    // ---- C: decisive phase --------------------------------------------
+    if (p.broken === 'end') {
+        log(`  E2E_MATCH_BREAK=end: the engine's end-of-game check is silenced at tick ${windowTick}`);
+        await breakEngine(page, 'end');
+    }
+    if (p.broken === 'freeze') {
+        log(`  E2E_MATCH_BREAK=freeze: the sim stops at tick ${windowTick}`);
+        await breakEngine(page, 'freeze');
+    }
+    const deadline = windowTick + p.budgetTicks;
+    let sent = 0;
+    let lastTarget = null;
+    let polls = 0;
+    if (win) {
+        section('C: the force arrives and attacks through the order path');
+        force = await spawnForce(page, forceAt, [['APOC', 6], ['HTNK', 8]]);
+        log(`  force ${JSON.stringify(force.landed)} around ${forceAt.rx},${forceAt.ry} (bot start ${seat.bot.at.rx},${seat.bot.at.ry}) at tick ${await matchTick(page)}`);
+        expect(force.ids.length >= 10, 'the decisive force stands', force.landed);
+        const reframed = await frameCast(page, ['botBase', 'force'], { extraTiles: around });
+        const coverageC = await shroudOnScreen(page);
+        expect(reframed.visible && reframed.shrouded.length === 0 && coverageC.onScreen > 0 && coverageC.shrouded === 0,
+            'AC-11: the force and the bot yard are on screen and the screen holds no shrouded tile when the attack starts',
+            { visible: reframed.visible, shrouded: reframed.shrouded, coverage: coverageC });
+        await caption(page, `skirmish-full-match (win)\nC: the force attacks the bot's base by Attack orders (AC-6)`);
+        await waitForEnd(page, expect, deadline, async (now) => {
+            const pick = await pickTarget(page, force.ids);
+            if (pick.target && (!lastTarget || pick.target.id !== lastTarget || polls % 5 === 0)) {
+                await orderUnits(page, pick.alive, OrderType.Attack, pick.target.id);
+                sent++;
+                if (pick.target.id !== lastTarget) {
+                    log(`  tick ${now}: ${pick.force} force units -> Attack ${pick.target.name}#${pick.target.id}`
+                        + ` at ${pick.target.rx},${pick.target.ry} (${pick.targets} qualifying assets left)`);
+                    lastTarget = pick.target.id;
+                }
+            }
+            polls++;
+        });
+        log(`  ${sent} Attack orders sent in ${polls} polls`);
+    } else {
+        section('C: nobody orders anything; the bot must defeat the player');
+        await caption(page, 'skirmish-full-match (lose)\nC: the bot attacks the player base on its own (AC-14)');
+        await waitForEnd(page, expect, deadline);
+    }
+
+    // ---- D: the end ----------------------------------------------------
+    const end = await matchState(page);
+    const lastTick = await matchTick(page);
+    section('D: the engine ends the match');
+    expect(end.ended,
+        end.ended ? 'the engine ended the match within the budget' : `no end within budget: the engine did not end the match within ${sec(deadline - windowTick)} of the window`,
+        { lastTick, deadline, defeats: end.defeats });
+    expect(end.endTick <= deadline,
+        `${win ? 'AC-6' : 'AC-14'}: onEnd fired by the tick deadline (${p.budgetTicks} ticks after the window)`, { endTick: end.endTick, deadline });
+    const endAt = Date.now();
+    await caption(page, `skirmish-full-match (${p.outcome})\nD: onEnd fired; the score screen is GUI, not world (${win ? 'AC-7..AC-10' : 'AC-14 AC-15 AC-9'})`);
+    log(`  onEnd at tick ${end.endTick}: ${sec(end.endTick - windowTick)} after the window, ${sec(end.endTick - startTick)} from the mark`);
+    log(`  defeated at end ${JSON.stringify(end.defeatedAtEnd)}; PlayerDefeated ${JSON.stringify(end.defeats)}; stalemate ${end.stalemate}`);
+    const local = end.defeatedAtEnd.find((q) => q.local);
+    const botEnd = end.defeatedAtEnd.find((q) => !q.local);
+    expect(end.endStatus === GAME_ENDED, 'onEnd fired with the game status Ended', end.endStatus);
+    expect(end.stalemate === false, 'the end is a victory or a defeat, not the stalemate draw', end.stalemate);
+    if (win) {
+        expect(botEnd.defeated === true && end.defeats.some((d) => d.player === botEnd.name),
+            'AC-6: the engine flagged the bot defeated (flag and PlayerDefeated event)', { botEnd, defeats: end.defeats });
+        expect(local.defeated === false, 'AC-7: the local player is not defeated when onEnd fires', local);
+    } else {
+        expect(local.defeated === true && end.defeats.some((d) => d.player === local.name),
+            'AC-14: the engine flagged the local player defeated (flag and PlayerDefeated event)', { local, defeats: end.defeats });
+        expect(botEnd.defeated === false, 'the bot is not defeated when the player is', botEnd);
+    }
+
+    // The engine waits 5 s, then routes to the score screen (GameScreen.onGameEnd).
+    let score = { present: false };
+    for (let i = 0; i < 300 && Date.now() - endAt < 15_000; i++) {
+        score = await scoreScreenState(page);
+        if (score.present && score.rows.length >= 2) break;
+        await page.waitForTimeout(100);
+    }
+    const routeMs = Date.now() - endAt;
+    log(`  score screen after ${routeMs} ms: ${JSON.stringify(score)}`);
+    section(win ? 'AC-8 / AC-9 / AC-10: the score screen' : 'AC-15 / AC-9: the score screen');
+    expect(score.present && score.rows.length === 2 && routeMs <= 15_000,
+        `${win ? 'AC-8' : 'AC-15'}: table.score-table shows two player rows within 15 s of onEnd`,
+        { present: score.present, rows: score.rows?.length, routeMs });
+    // AC-9 in both branches, against the game's own strings. A victory once rendered
+    // no `.game-result` at all: ScoreTable.tsx gated the title on
+    // `(resultType || !singlePlayer)` and WolGameReportResult.Win is 0 (found by
+    // this scenario, 2026-11-22).
+    const wantTitle = win ? resultStrings.victory : resultStrings.defeat;
+    expect(score.result === wantTitle,
+        `AC-9: .game-result reads the resolved ${win ? 'gui:gameresultvictory' : 'gui:gameresultdefeat'} string`,
+        { rendered: score.result, expected: wantTitle });
+    const localRow = score.rows.find((r) => r.local);
+    const botRow = score.rows.find((r) => !r.local);
+    expect(Boolean(localRow) && Boolean(botRow), 'the table has one local row and one other row', score.rows);
+    if (win) {
+        expect(localRow.kills > 0, 'AC-10: the local player shows Kills above 0', localRow);
+        expect(botRow.defeated && !localRow.defeated, 'the bot row is marked defeated, the local row is not', score.rows);
+    } else {
+        expect(botRow.kills > 0, 'the bot shows Kills above 0', botRow);
+        expect(localRow.defeated && !botRow.defeated, 'the local row is marked defeated, the bot row is not', score.rows);
+    }
+    log(`  summary: window ticks ${startTick}..${windowTick}, end tick ${end.endTick}, score screen ${routeMs} ms after onEnd`);
+}

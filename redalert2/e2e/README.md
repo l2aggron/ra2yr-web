@@ -253,6 +253,49 @@ A scenario that measures the camera zoom
 itself (`wheel-zoom-cursor-hit`, `page-zoom-hud-scale`) exports
 `frame = false` and gets the game at its own zoom 1.
 
+## A whole match: `skirmish-full-match`
+
+One human against one built-in bot on `riverram.map` (asserted to have 2 slots; `bayopigs.map`, the first candidate, has 6)
+at game speed 6, played to the score screen. It guards the game loop: the bot
+must build and produce, a decisive force must end the match through ordinary
+`Attack` orders, and the GUI must show the score table. Phases: A setup (MCV
+deploys, force stands frozen near the bot), B a 5400-tick liveness window
+(AC-3 AC-4 AC-5), C the attack (AC-6) with a 9000-tick budget, D `onEnd` and the
+score screen (AC-7..AC-10). Spec: `kflow/specs/game-end.md` (SPEC-END-*).
+
+The outcome is read only from the engine: the `defeated` flags, `game.onEnd`
+(copied into `window.__e2eMatch` by `installMatchTap`, because leaving the game
+clears `__ra2debug`) and the score screen's DOM. The scenario never calls
+`game.end()`, never writes `defeated`, never resigns, never removes or damages a
+bot asset and never uses `castAttack`. `getVictoryBlockers` only picks which
+asset to order the force at.
+
+```
+E2E_PORT=4073 E2E_GAME_SPEED=6 E2E_VIDEO=1 bun run e2e skirmish-full-match
+```
+
+| variable | default | meaning |
+|---|---|---|
+| `E2E_MATCH_PLAYER` / `E2E_MATCH_BOT` | `0` / `1` | country name (regex) or countryId of each side |
+| `E2E_MATCH_DIFFICULTY` | `easy` (win), `normal` (lose) | bot difficulty: `brutal`, `medium`, `easy`, `normal`. A Normal bot wrecks the undefended player base by about tick 6800, racing the player's own attack; an Easy bot holds its first offensive for 235 s |
+| `E2E_MATCH_START` / `E2E_MATCH_BOT_START` | `0` / `1` | start positions |
+| `E2E_MATCH_OUTCOME` | `win` | `lose`: nobody orders anything and the bot must defeat the player (AC-14, AC-15) |
+| `E2E_MATCH_WINDOW_TICKS` | `5400` | length of the bot liveness window |
+| `E2E_MATCH_BUDGET_TICKS` / `E2E_MATCH_LOSE_BUDGET_TICKS` | `9000` / `24000` | ticks after the window before the run fails with "no end within budget" |
+| `E2E_MATCH_BREAK` | unset | `end` silences the engine's end check, `bot` silences the bot's tick once its yard stands, `freeze` stops the sim at the start of phase C (the stall check fails the run when the tick has not moved for 10 s of wall time, naming the stuck tick). Each must turn the run red (AC-12, AC-13) |
+| `E2E_MAP` | `riverram.map` | the map; it must have 2 slots |
+
+Parameters are env knobs so item 5.7 `match-matrix` can sweep sides,
+difficulty and map without editing the file.
+
+**Framing deviation.** The repo rule wants every participant in the viewport for
+the whole run. A whole match does not fit in one frame, so this scenario holds one
+shot on the base where the action happens (the bot's; the player's for
+`E2E_MATCH_OUTCOME=lose`). The force and a box of tiles around that base satisfy
+`revealCast.clear` and `frameCast.visible` before `markAction`. The other base is
+off-camera and is checked only through the engine's `defeated` flag, and the
+score screen is GUI, not world. Decided by the orchestrator, 2026-11-22.
+
 ## Adding a scenario
 
 Create `scenarios/<name>.mjs` exporting:

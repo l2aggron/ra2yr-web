@@ -37,7 +37,7 @@ export const ScoreTable: React.FC<ScoreTableProps> = ({ game, singlePlayer, tour
             resultType = WolGameReportResult.Win;
         }
     }
-    return React.createElement("div", { className: "score-wrapper" }, (resultType || !singlePlayer) &&
+    return React.createElement("div", { className: "score-wrapper" }, (resultType !== undefined || !singlePlayer) &&
         React.createElement("div", { className: "score-title" }, React.createElement("div", { className: "game-result" }, resultType === WolGameReportResult.Win
             ? strings.get("gui:gameresultvictory")
             : resultType === WolGameReportResult.Draw
