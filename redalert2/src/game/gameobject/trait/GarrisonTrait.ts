@@ -87,13 +87,17 @@ export class GarrisonTrait {
      * occupants take turns at the trigger.
      */
     advanceFiringOccupant(): void {
-        this.firingOccupantIndex++;
+        this.firingOccupantIndex = this.units.length
+            ? (this.firingOccupantIndex + 1) % this.units.length
+            : 0;
     }
     /**
      * The occupant the last shot belongs to - the one RegisterDestruction
      * @0x702D40 scores a kill for (Occupants[FiringOccupantIndex]). The wrap
      * happens here so an occupant leaving mid-cycle cannot leave the index
-     * pointing past the end of the list.
+     * pointing past the end of the list. Retail has no such case (it only ever
+     * empties the whole garrison, which resets the index to 0 - SPEC-GAR-17);
+     * this modulo guards the engine's own single-occupant removal.
      */
     getFiringOccupant(): Unit | undefined {
         return this.units.length
@@ -113,10 +117,13 @@ export class GarrisonTrait {
         if (!occupant) {
             return undefined;
         }
-        const eliteWeapon = occupant.veteranLevel === VeteranLevel.Elite
-            ? occupant.rules.eliteOccupyWeapon
-            : undefined;
-        return eliteWeapon || occupant.rules.occupyWeapon || occupant.rules.primary;
+        // The fallback is GetWeapon(0) as the occupant sees it @0x70E140: an
+        // elite man's ElitePrimary when his type declares one, else Primary.
+        const rules = occupant.rules;
+        if (occupant.veteranLevel === VeteranLevel.Elite) {
+            return rules.eliteOccupyWeapon || rules.elitePrimary || rules.primary;
+        }
+        return rules.occupyWeapon || rules.primary;
     }
     /**
      * Urban combat: an occupied building fires the occupants' OccupyWeapon
@@ -192,6 +199,7 @@ export class GarrisonTrait {
                 context.destroyObject(unit, reason, true);
             }
             this.units = [];
+            this.firingOccupantIndex = 0;
         }
         else {
             this.evacuate(context);
@@ -237,6 +245,10 @@ export class GarrisonTrait {
                         units.splice(unitIndex, 1);
                     }
                 }
+            }
+            if (!units.length) {
+                // Retail @0x4585C0 resets FiringOccupantIndex when the garrison empties.
+                this.firingOccupantIndex = 0;
             }
             const oldOwner = building.owner;
             // Only captured civilian structures revert to neutral when
