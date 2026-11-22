@@ -2,9 +2,6 @@ import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { MoveState } from "@/game/gameobject/trait/MoveTrait";
 import { FactoryType } from "@/game/rules/TechnoRules";
 import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
-import { AttackTask } from "@/game/gameobject/task/AttackTask";
-import { AttackMoveTargetTask } from "@/game/gameobject/task/move/AttackMoveTargetTask";
-import { AttackMoveTask } from "@/game/gameobject/task/move/AttackMoveTask";
 export class ExitFactoryTask extends MoveTask {
     private factory: any;
     private rallyPoint: any;
@@ -83,10 +80,7 @@ export class ExitFactoryTask extends MoveTask {
                         scatterTask.setCancellable(false);
                         const currentTask = obj.unitOrderTrait.getCurrentTask();
                         if (currentTask) {
-                            if (currentTask.constructor === MoveTask ||
-                                currentTask.constructor === AttackTask ||
-                                currentTask.constructor === AttackMoveTask ||
-                                currentTask.constructor === AttackMoveTargetTask) {
+                            if (obj.unitOrderTrait.canResume(currentTask)) {
                                 const duplicateTask = currentTask.duplicate();
                                 currentTask.cancel();
                                 obj.unitOrderTrait.addTaskNext(duplicateTask);

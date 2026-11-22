@@ -6,6 +6,10 @@ import { NotifyOwnerChange } from "@/game/gameobject/trait/interface/NotifyOwner
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { NotifyTeleport } from "@/game/gameobject/trait/interface/NotifyTeleport";
 import { NotifyOrder } from "@/game/gameobject/trait/interface/NotifyOrder";
+import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
+import { AttackTask } from "@/game/gameobject/task/AttackTask";
+import { AttackMoveTask } from "@/game/gameobject/task/move/AttackMoveTask";
+import { AttackMoveTargetTask } from "@/game/gameobject/task/move/AttackMoveTargetTask";
 interface GameObject {
     isSpawned: boolean;
     resetGuardModeToIdle(): void;
@@ -202,6 +206,20 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
     }
     getTasks(): Task[] {
         return [...this.tasks];
+    }
+    /**
+     * The task classes whose duplicate() restarts the same order after an
+     * interruption (a ramp scatter, a crusher's warning). Listed by class, not
+     * by the presence of duplicate(): ExitFactoryTask inherits MoveTask's and
+     * must not be restarted. An instance method so MoveTask can ask it at run
+     * time without importing this module (AttackMoveTask extends MoveTask, so
+     * a static import from MoveTask would load it before its base class).
+     */
+    canResume(task: Task): boolean {
+        return task.constructor === MoveTask ||
+            task.constructor === AttackTask ||
+            task.constructor === AttackMoveTask ||
+            task.constructor === AttackMoveTargetTask;
     }
     dispose(): void {
         this.clearOrders();

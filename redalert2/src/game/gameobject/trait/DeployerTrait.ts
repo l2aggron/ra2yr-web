@@ -99,10 +99,13 @@ export class DeployerTrait implements NotifyTick {
      * only for `DeployedCrushable=no`: Deploy (0x1B) ending sets it, Undeploy
      * (0x1F) ending clears it (InfantryClass_SequenceAI_0x520AE0.c:126-137). So
      * the infantryman is crushable for the whole deploy animation and still
-     * uncrushable for the whole undeploy animation. The sequence runs one frame
-     * per tick here, as the renderer plays Deploy and Undeploy.
-     * ceiling: no sim-side sequence player, the frame count stands in for it; an
-     * interrupted sequence (killed mid-deploy) is not modelled.
+     * uncrushable for the whole undeploy animation.
+     * ceiling: no sim-side sequence player, the frame count stands in for it at
+     * one frame per tick. That rate is a guess, not a retail citation: it is the
+     * renderer's default (engine/renderable/entity/Infantry.ts:474,
+     * AnimProps.defaultRate); retail's infantry sequence rate was not found in
+     * the decompile (SequenceAI 0x520AE0 does not show it). An interrupted
+     * sequence (killed mid-deploy) is not modelled.
      */
     isDeployedUncrushable(): boolean {
         return this.deployedUncrushable;

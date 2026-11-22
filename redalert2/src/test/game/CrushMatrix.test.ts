@@ -14,7 +14,7 @@ import { Terrain } from '@/game/map/Terrain';
 import { MoveTrait } from '@/game/gameobject/trait/MoveTrait';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 import { EventType } from '@/game/event/EventType';
-import { CRUSH_RANGE_LEPTONS_SQ, WALL_CRUSH_TILT_SPEED, crushKiller, isCrushKill, tileCenterLeptons } from '@/game/gameobject/unit/crush';
+import { CRUSH_RANGE_LEPTONS_SQ, WALL_CRUSH_TILT_SPEED, crushKiller, tiltOnWallApproach, isCrushKill, tileCenterLeptons } from '@/game/gameobject/unit/crush';
 import { Coords } from '@/game/Coords';
 
 // Task yr-crush-matrix-omnicrusher / hypothesis-crush-matrix: retail's crush is
@@ -177,7 +177,7 @@ interface ActorOptions {
     /** Held or dropped by a Magnetron (MagnetizedTrait active). */
     magnetized?: boolean;
     /** A rock already in flight, in Vehicle.rocking's shape. */
-    rocking?: { facing: number; speed: number };
+    rocking?: { facing: number; speed: number; angle: number };
 }
 
 function actor(rules: any, kind: 'vehicle' | 'infantry' | 'building' | 'overlay', options: ActorOptions = {}) {
@@ -202,13 +202,19 @@ function actor(rules: any, kind: 'vehicle' | 'infantry' | 'building' | 'overlay'
         crateBonuses: { speed: 1 },
         healthTrait: { health: 100 },
         traits: { filter: () => [] },
-        rocking: options.rocking ? { ...options.rocking } : undefined as { facing: number; speed: number } | undefined,
-        /** Vehicle.applyRockingSpeed's contract: same facing keeps the rock and replaces its speed. */
+        rocking: options.rocking ? { ...options.rocking } : undefined as { facing: number; speed: number; angle: number } | undefined,
+        /**
+         * Vehicle.applyRockingSpeed (Vehicle.ts:225-243) minus the integrator:
+         * the same facing keeps the rock and replaces its speed, the opposite
+         * facing reverses the speed of a rock that is off level, anything else
+         * starts a fresh rock at level.
+         */
         applyRockingSpeed(facing: number, speed: number) {
             const live = (this as any).rocking;
-            if (live && (facing - live.facing) % 360 === 0) live.speed = speed;
-            else if (live && ((facing - live.facing) % 360 + 360) % 360 === 180) live.speed = -speed;
-            else (this as any).rocking = { facing, speed };
+            const delta = live ? ((facing - live.facing) % 360 + 360) % 360 : -1;
+            if (live && delta === 0) live.speed = speed;
+            else if (live && delta === 180 && live.angle !== 0) live.speed = -speed;
+            else (this as any).rocking = { facing, speed, angle: 0 };
         },
         isUnit: () => kind === 'vehicle' || kind === 'infantry',
         isVehicle: () => kind === 'vehicle',
@@ -446,18 +452,32 @@ describe('walls (AC-7)', () => {
         // RockingForwardsPerFrame, with no read of +0xD2B on that path.
         expect(WALL_CRUSH_TILT_SPEED).toBe(0.02);
         const tilting = crushPass(RHINO, [actor(SANDBAGS, 'overlay')]);
-        expect(tilting.crusher.rocking).toEqual({ facing: 0, speed: 0.02 });
+        expect(tilting.crusher.rocking).toEqual({ facing: 0, speed: 0.02, angle: 0 });
         const stiffIni = new IniFile('[HTNK]\nCrusher=yes\nMovementZone=Destroyer\nTiltsWhenCrushes=no\n');
         const stiff = new TechnoRules(ObjectType.Vehicle, stiffIni.getSection('HTNK') as any, 0, {});
         expect(stiff.tiltsWhenCrushes).toBe(false);
-        expect(crushPass(stiff, [actor(SANDBAGS, 'overlay')]).crusher.rocking).toEqual({ facing: 0, speed: 0.02 });
+        expect(crushPass(stiff, [actor(SANDBAGS, 'overlay')]).crusher.rocking).toEqual({ facing: 0, speed: 0.02, angle: 0 });
         // `+=`: the nose-up rock of the approach (-0.05, a facing-180 rock here)
         // is kept and offset, not restarted.
-        const climbing = crushPass(RHINO, [actor(SANDBAGS, 'overlay')], { rocking: { facing: 180, speed: 0.05 } });
+        const climbing = crushPass(RHINO, [actor(SANDBAGS, 'overlay')], { rocking: { facing: 180, speed: 0.05, angle: 0.1 } });
         expect(climbing.crusher.rocking.facing).toBe(180);
         expect(climbing.crusher.rocking.speed).toBeCloseTo(0.03, 10);
         // A crushed techno rocks nothing on this path.
         expect(crushPass(RHINO, [actor(CONSCRIPT, 'infantry')]).crusher.rocking).toBeUndefined();
+    });
+
+    test('AC-18: the nose-up write on a rear-up rock restarts the rock about the nose pivot', () => {
+        // A facing-0 rock lifts the rear; -0.05 (nose up,
+        // DriveLocomotionClass_ProcessCollision_0x4B0F20.c:514-519) written as a
+        // negative speed on that pivot would swing the rear back to level, where
+        // Vehicle.tickRocking ends the rock, and the nose would never rise.
+        const rearUp = actor(RHINO, 'vehicle', { rocking: { facing: 0, speed: 0.03, angle: 0.2 } });
+        tiltOnWallApproach(rearUp as any);
+        expect(rearUp.rocking).toEqual({ facing: 180, speed: 0.05, angle: 0 });
+        // The same nose-up write on a nose-up rock keeps it and replaces its speed.
+        const noseUp = actor(RHINO, 'vehicle', { rocking: { facing: 180, speed: 0.01, angle: 0.2 } });
+        tiltOnWallApproach(noseUp as any);
+        expect(noseUp.rocking).toEqual({ facing: 180, speed: 0.05, angle: 0.2 });
     });
 });
 

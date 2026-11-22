@@ -967,10 +967,26 @@ export class MoveTask extends Task {
     }
     /**
      * Retail TryCrushCell(cell, warn=1) -> CellClass::ScatterContent with
-     * ignoreMission=1: the infantryman scatters whatever it is doing, then
-     * carries on with it. Busy with a move or an attack, its task is resumed
-     * after the scatter, the way ExitFactoryTask clears a ramp; one scatter at
-     * a time, so a crusher warning every tick does not stack them.
+     * ignoreMission=1 (UnitClass_TryCrushCell_0x7416A0.c:94): every
+     * infantryman on the cell is told to scatter, whatever it is doing. One
+     * scatter at a time, so a crusher warning every planning tick does not
+     * stack them.
+     * - A running order the queue can restart (UnitOrderTrait.canResume, the
+     *   list ExitFactoryTask clears a ramp with) is cancelled, which lets a move
+     *   finish its step, and restarted after the scatter.
+     * - Any other task - not started, not cancellable, or not restartable (an
+     *   engineer on a capture, an Ivan planting, an infantryman entering a
+     *   garrison) - waits behind the scatter, which goes in front of it and runs
+     *   at once (TaskRunner stops at the first blocking task). A move inside it
+     *   replans from wherever the scatter left the infantryman.
+     * - In mid-step behind such a task the infantryman is left alone this tick:
+     *   a second move cannot start while a waypoint is live (MoveTask.onStart),
+     *   and the crusher warns again on its next planning tick.
+     * ceiling: retail clears ignoreMission while the infantryman's locomotor is
+     * moving and then defers to its mission's MissionControl Scatter= key
+     * (InfantryClass::Scatter 0x51D0D0); this engine has no mission layer, so a
+     * moving infantryman with a restartable order always scatters, one with any
+     * other task never does until it stands still (crush.md, Known gaps).
      */
     private scatterAhead(infantry: GameObject): void {
         const orders = infantry.unitOrderTrait;
@@ -984,16 +1000,27 @@ export class MoveTask extends Task {
             orders.addTask(scatter);
             return;
         }
-        // Resumable: the task's own class knows how to restart itself (MoveTask,
-        // AttackMoveTask, AttackTask, AttackMoveTargetTask) - not a subclass that
-        // only inherits MoveTask's, such as ExitFactoryTask.
-        const resumable = Object.prototype.hasOwnProperty.call(Object.getPrototypeOf(current), "duplicate");
-        if (resumable && current.isRunning() && current.cancellable) {
+        if (current.isRunning() && current.cancellable && orders.canResume(current)) {
             const resumed = (current as any).duplicate();
             current.cancel();
             orders.addTaskNext(resumed);
             orders.addTaskNext(scatter);
+            return;
         }
+        const moveTrait = infantry.moveTrait;
+        if (moveTrait.isMoving()) {
+            return;
+        }
+        // A move waiting in PlanMove holds its next waypoint; the scatter's own
+        // move needs it clear, and the waiting move replans when it resumes.
+        moveTrait.currentWaypoint = undefined;
+        moveTrait.unreservePathNodes();
+        requestReplan(current);
+        orders.addTaskToFront(scatter);
+    }
+    /** The move resumes from another tile than the one its path starts at. */
+    requestPathUpdate(): void {
+        this.needsPathUpdate = true;
     }
     private selectWeaponVsObstacle(unit: Unit, target: GameObject): Weapon | undefined {
         if (this.game.areFriendly(target, unit) ||
@@ -1104,4 +1131,12 @@ export class MoveTask extends Task {
     private log(unit: Unit, message: string): void {
         this.logger.debug(`<${unit.id}>: ${message}`);
     }
+}
+
+/** Every move running inside `task` replans when it next ticks. */
+function requestReplan(task: Task): void {
+    if (task instanceof MoveTask && (task.isRunning() || task.isCancelling())) {
+        task.requestPathUpdate();
+    }
+    task.children.forEach(requestReplan);
 }

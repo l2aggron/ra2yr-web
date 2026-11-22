@@ -86,21 +86,23 @@ interface ForwardsTilter {
  * on this engine's one-axis rocker: a rock at facing 0 pivots on the front edge
  * and lifts the rear, a rock at facing 180 lifts the nose (Warhead.rockVehicle
  * passes the direction away from the blast). A speed already in flight on that
- * axis is kept and offset, as retail's `+=` does.
+ * axis is kept and offset, as retail's `+=` does. A result that pushes the
+ * other end up restarts the rock about the other pivot: written as a negative
+ * speed on the live pivot it would only swing the hull back to level, where
+ * Vehicle.tickRocking ends the rock, and the other end would never rise.
+ * ceiling: the restart drops the live tilt to level in one frame, where
+ * retail's signed angle swings through level; a signed tilt in Vehicle.rocking
+ * would carry it over.
  */
 function writeForwardsTilt(vehicle: ForwardsTilter, speed: (current: number) => number): void {
     const live = vehicle.rocking;
     const current = live?.facing === 0 ? live.speed : live?.facing === 180 ? -live.speed : 0;
     const next = speed(current);
-    if (live?.facing === 180) {
-        vehicle.applyRockingSpeed(180, -next);
+    const facing = next > 0 || (next === 0 && live?.facing !== 180) ? 0 : 180;
+    if (live && (live.facing === 0 || live.facing === 180) && live.facing !== facing) {
+        vehicle.rocking = undefined;
     }
-    else if (live?.facing === 0 || next >= 0) {
-        vehicle.applyRockingSpeed(0, next);
-    }
-    else {
-        vehicle.applyRockingSpeed(180, -next);
-    }
+    vehicle.applyRockingSpeed(facing, facing === 0 ? next : -next);
 }
 
 /**

@@ -16,7 +16,7 @@ import { Terrain } from '@/game/map/Terrain';
 import { TileOccupation } from '@/game/map/TileOccupation';
 import { TileCollection } from '@/game/map/TileCollection';
 import { ObjectPosition } from '@/game/gameobject/ObjectPosition';
-import { MoveTrait } from '@/game/gameobject/trait/MoveTrait';
+import { MoveState, MoveTrait } from '@/game/gameobject/trait/MoveTrait';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { DeployerTrait } from '@/game/gameobject/trait/DeployerTrait';
 import { ArmedTrait } from '@/game/gameobject/trait/ArmedTrait';
@@ -193,6 +193,7 @@ function makeWorld(width: number, height: number) {
     const killers: any[] = [];
     const game: any = {
         currentTick: 0,
+        generateRandomInt: (min: number) => min,
         map: {
             tiles: collection,
             mapBounds,
@@ -263,16 +264,16 @@ function spawnUnit(world: World, rules: any, kind: 'vehicle' | 'infantry', rx: n
         traits: traitList(options.traits ?? []),
         invulnerableTrait: { isActive: () => !!options.ironCurtained },
         deployerTrait: { isDeployedUncrushable: () => !!options.deployedUncrushable },
-        rocking: undefined as { facing: number; speed: number } | undefined,
+        rocking: undefined as { facing: number; speed: number; angle: number } | undefined,
         rockingWrites: [] as { facing: number; speed: number }[],
-        /** Vehicle.applyRockingSpeed's contract, minus the integrator. */
+        /** Vehicle.applyRockingSpeed (Vehicle.ts:225-243), minus the integrator. */
         applyRockingSpeed(facing: number, speed: number) {
             const live = this.rocking;
             const delta = live ? ((facing - live.facing) % 360 + 360) % 360 : -1;
             if (live && delta === 0) live.speed = speed;
-            else if (live && delta === 180) live.speed = -speed;
-            else this.rocking = { facing, speed };
-            this.rockingWrites.push({ ...this.rocking! });
+            else if (live && delta === 180 && live.angle !== 0) live.speed = -speed;
+            else this.rocking = { facing, speed, angle: 0 };
+            this.rockingWrites.push({ facing: this.rocking!.facing, speed: this.rocking!.speed });
         },
         get tile() { return position.tile; },
         get tileElevation() { return position.tileElevation; },
@@ -428,7 +429,11 @@ describe('a CrusherAll mover over a Kremlin wall line (AC-10, AC-18)', () => {
         expect(run.pathComputations).toBe(1);
     });
 
-    test('AC-10: every passability query of the move carries the CrusherAll bit', () => {
+    // The move task's and the planner's queries. DriveLocomotor.ts:113 asks for
+    // the speed of the tile it stands on with skipBlockerCheck=true, where
+    // Terrain.getPassableSpeed never reads the CrusherAll bit (it only feeds
+    // isBlockerObject), so that query has nothing to carry.
+    test('AC-10: every blocker-checking passability query of the move task and the planner carries the CrusherAll bit', () => {
         const { world } = walledWorld();
         const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 2, 2, { owner: 'me' });
         const spy = spyOn(world.terrain, 'getPassableSpeed');
@@ -480,42 +485,127 @@ describe('a CrusherAll mover over a Kremlin wall line (AC-10, AC-18)', () => {
     });
 });
 
-class BusyTask extends Task {
-    duplicate(): BusyTask {
-        return new BusyTask();
+/**
+ * A running task the order queue cannot restart: it is not one of the classes
+ * UnitOrderTrait.canResume lists (ExitFactoryTask's convention), even though it
+ * has a duplicate() of its own - an engineer walking to capture, an Ivan
+ * planting, an infantryman entering a garrison.
+ */
+class HoldTask extends Task {
+    duplicate(): HoldTask {
+        return new HoldTask();
     }
     onTick(): boolean {
         return false;
     }
 }
 
+function running<T extends Task>(task: T): T {
+    task.status = TaskStatus.Running;
+    return task;
+}
+
 describe('the warn pass scatters busy infantry too (AC-17)', () => {
-    test('AC-17: every enemy infantryman ahead gets one scatter, and a busy one resumes its task after it', () => {
-        const world = makeWorld(12, 1);
+    test('AC-17: every enemy infantryman ahead gets one scatter, busy or idle', () => {
+        const world = makeWorld(15, 1);
         const rhino = spawnUnit(world, RHINO, 'vehicle', 1, 0, { owner: 'me' });
         const idle = spawnUnit(world, GI, 'infantry', 4, 0);
+        // A move order the queue can restart: cancelled (it finishes its step),
+        // then the scatter, then a fresh copy of the same order.
+        const walking = spawnUnit(world, GI, 'infantry', 5, 0);
+        const walkTask = running(new MoveTask(world.game, world.tileAt(5, 0), false));
+        walking.unitOrderTrait.addTask(walkTask);
+        // A task the queue cannot restart, a task not started yet and a task that
+        // may not be cancelled: the scatter goes in front, the task waits behind it.
         const busy = spawnUnit(world, GI, 'infantry', 6, 0);
-        const busyTask = new BusyTask();
-        busyTask.status = TaskStatus.Running;
-        busy.unitOrderTrait.addTask(busyTask);
-        const alreadyScattering = spawnUnit(world, GI, 'infantry', 7, 0);
+        const holdTask = running(new HoldTask());
+        busy.unitOrderTrait.addTask(holdTask);
+        const queued = spawnUnit(world, GI, 'infantry', 7, 0);
+        const queuedTask = new MoveTask(world.game, world.tileAt(7, 0), false);
+        queued.unitOrderTrait.addTask(queuedTask);
+        const cheering = spawnUnit(world, GI, 'infantry', 8, 0);
+        const cheerTask = running(new HoldTask().setCancellable(false));
+        cheering.unitOrderTrait.addTask(cheerTask);
+        const alreadyScattering = spawnUnit(world, GI, 'infantry', 9, 0);
         alreadyScattering.unitOrderTrait.addTask(new ScatterTask(world.game));
         // Last in line: an own-house infantryman is a blocker the Rhino stops at.
-        const own = spawnUnit(world, GI, 'infantry', 9, 0, { owner: 'me' });
+        const own = spawnUnit(world, GI, 'infantry', 11, 0, { owner: 'me' });
+        // The first tile ahead is not warned: the Rhino has no velocity yet.
         // The infantry are never ticked here: what the warn pass queued stays put.
-        drive(world, rhino, 10, 0);
+        drive(world, rhino, 13, 0);
 
-        expect(idle.unitOrderTrait.getTasks().map((t: any) => t.constructor)).toEqual([ScatterTask]);
-        const busyTasks = busy.unitOrderTrait.getTasks();
-        expect(busyTasks.map((t: any) => t.constructor)).toEqual([BusyTask, ScatterTask, BusyTask]);
-        expect(busyTasks[0]).toBe(busyTask);
-        expect(busyTask.status).toBe(TaskStatus.Cancelling);
-        expect(busyTasks[2]).not.toBe(busyTask);
+        const kinds = (unit: any) => unit.unitOrderTrait.getTasks().map((t: any) => t.constructor);
+        expect(kinds(idle)).toEqual([ScatterTask]);
+
+        expect(kinds(walking)).toEqual([MoveTask, ScatterTask, MoveTask]);
+        const walkingTasks = walking.unitOrderTrait.getTasks();
+        expect(walkingTasks[0]).toBe(walkTask);
+        expect(walkTask.status).toBe(TaskStatus.Cancelling);
+        expect(walkingTasks[2]).not.toBe(walkTask);
+
+        expect(kinds(busy)).toEqual([ScatterTask, HoldTask]);
+        expect(busy.unitOrderTrait.getTasks()[1]).toBe(holdTask);
+        expect(holdTask.status).toBe(TaskStatus.Running);
+        expect(kinds(queued)).toEqual([ScatterTask, MoveTask]);
+        expect(queuedTask.status).toBe(TaskStatus.NotStarted);
+        expect(kinds(cheering)).toEqual([ScatterTask, HoldTask]);
+        expect(cheerTask.status).toBe(TaskStatus.Running);
+
         expect(alreadyScattering.unitOrderTrait.getTasks().filter((t: any) => t instanceof ScatterTask)).toHaveLength(1);
         // Retail scatters its own infantry too; this engine keeps the alliance
         // test (crush.md, Known gaps). The Rhino may still push it aside
         // (MoveAsideTask), which is the ordinary friendly-blocker path.
         expect(own.unitOrderTrait.getTasks().some((t: any) => t instanceof ScatterTask)).toBe(false);
+    });
+
+    test('AC-17: a busy infantryman whose task cannot be restarted steps off at once and takes the task back after', () => {
+        const world = makeWorld(8, 3);
+        const victim = spawnUnit(world, GI, 'infantry', 3, 1);
+        victim.moveTrait.locomotor = straightLocomotor();
+        const holdTask = running(new HoldTask());
+        victim.unitOrderTrait.addTask(holdTask);
+        const warner = new MoveTask(world.game, world.tileAt(6, 1), false);
+        (warner as any).scatterAhead(victim);
+
+        const scatter = victim.unitOrderTrait.getCurrentTask();
+        expect(scatter).toBeInstanceOf(ScatterTask);
+        let ticks = 0;
+        while (ticks++ < 100 && victim.unitOrderTrait.getCurrentTask() !== holdTask) {
+            world.game.currentTick = ticks;
+            victim.unitOrderTrait[NotifyTick.onTick](victim, 1);
+        }
+        expect(victim.unitOrderTrait.getCurrentTask()).toBe(holdTask);
+        expect(victim.tile).not.toBe(world.tileAt(3, 1));
+        expect(holdTask.status).toBe(TaskStatus.Running);
+    });
+
+    test('AC-17: an infantryman in mid-step behind a task that cannot be restarted is left to finish the step', () => {
+        // MoveTask.onStart refuses a second move while a waypoint is live
+        // ("Nested move tasks are not supported"); the crusher warns again on
+        // its next planning tick. Retail clears ignoreMission for a moving
+        // infantryman (InfantryClass::Scatter 0x51D0D0, Is_Moving), so a moving
+        // one is not scattered unconditionally there either.
+        const world = makeWorld(8, 3);
+        const victim = spawnUnit(world, GI, 'infantry', 3, 1);
+        victim.unitOrderTrait.addTask(running(new HoldTask()));
+        (victim.moveTrait as any).moveState = MoveState.Moving;
+        (new MoveTask(world.game, world.tileAt(6, 1), false) as any).scatterAhead(victim);
+        expect(victim.unitOrderTrait.getTasks().some((t: any) => t instanceof ScatterTask)).toBe(false);
+    });
+
+    test('AC-17: the warn scatter carries no threat coordinate, as retail passes an empty one', () => {
+        // UnitClass_TryCrushCell_0x7416A0.c:94-101: ScatterContent(&DAT_00b1cfe8,
+        // 1, 0, alt) - a zeroed global coordinate, so InfantryClass::Scatter
+        // (0x51D0D0) takes its empty-coordinate branch and picks a cell with no
+        // reference to the crusher. A later tile of the crusher's lane is an
+        // eligible pick there too.
+        const world = makeWorld(8, 3);
+        const victim = spawnUnit(world, GI, 'infantry', 3, 1);
+        (new MoveTask(world.game, world.tileAt(6, 1), false) as any).scatterAhead(victim);
+        const scatter: any = victim.unitOrderTrait.getCurrentTask();
+        expect(scatter).toBeInstanceOf(ScatterTask);
+        expect(scatter.target).toBeUndefined();
+        expect(scatter.options?.excludedTiles).toBeUndefined();
     });
 });
 
