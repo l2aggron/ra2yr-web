@@ -4,12 +4,8 @@ import { BuildingAnimData } from "./BuildingAnimData";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Coords } from "@/game/Coords";
 const ANIM_PROP_NAMES = new Map<AnimationType, string[]>([
-    [AnimationType.IDLE, [
-            "IdleAnim",
-            "IdleAnimTwo",
-            "IdleAnimThree",
-            "IdleAnimFour"
-        ]],
+    // One IdleAnim slot only: retail's slot table has no IdleAnimTwo..Four (SPEC-BAL-14).
+    [AnimationType.IDLE, ["IdleAnim"]],
     [AnimationType.PRODUCTION, ["ProductionAnim"]],
     [AnimationType.SUPER, [
             "SuperAnim",

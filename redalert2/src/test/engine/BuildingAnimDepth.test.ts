@@ -42,7 +42,7 @@ const ART = new IniFile(
     'ActiveAnim=YACNST_A\nActiveAnimZAdjust=-130\nActiveAnimYSort=650\n' +
     'ProductionAnim=YACNST_B\nProductionAnimZAdjust=-15\nProductionAnimYSort=650\n' +
     'IdleAnim=YACNST_C\nIdleAnimZAdjust=-135\nIdleAnimYSort=650\n' +
-    // the only IdleAnimTwo in the game
+    // the only IdleAnimTwo in the game; retail never reads that key (SPEC-BAL-14)
     '[YAGRND]\nFoundation=3x3\n' +
     'ActiveAnim=YAGRND_D\nActiveAnimZAdjust=-30\n' +
     'SpecialAnim=YAGRND_B\nSpecialAnimZAdjust=-30\n' +
@@ -187,9 +187,9 @@ describe('the tank bunker still sandwiches its occupant', () => {
 });
 
 describe('every anim slot retail declares is read', () => {
-    test('[YAGRND] yields both of its IdleAnim slots', () => {
+    test('[YAGRND] yields its one IdleAnim slot: retail reads no IdleAnimTwo (SPEC-BAL-14)', () => {
         const idle = propsFor('YAGRND').getByType(AnimationType.IDLE);
-        expect(idle.map((anim: any) => anim.name)).toEqual(['YAGRND_A', 'YAGRND_C']);
+        expect(idle.map((anim: any) => anim.name)).toEqual(['YAGRND_A']);
     });
 
     test('[GAYARD] IdleAnimPowered=no leaves the yard layer running unpowered', () => {
@@ -201,8 +201,7 @@ describe('every anim slot retail declares is read', () => {
         // updateImage() swaps art -> damagedArt as soon as computeDamageType
         // leaves NORMAL, and warns instead when damagedArt is missing.
         const [active]: any = propsFor('NAPOWR').getByType(AnimationType.ACTIVE);
-        expect(active.art).toBeDefined();
-        expect(active.damagedArt).toBeDefined();
-        expect(active.art).not.toBe(active.damagedArt);
+        expect(active.art.name).toBe('NAPOWR_A');
+        expect(active.damagedArt.name).toBe('NAPOWR_AD');
     });
 });

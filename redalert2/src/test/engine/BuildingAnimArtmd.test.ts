@@ -1,0 +1,99 @@
+import { describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { IniFile } from '@/data/IniFile';
+import { AnimationType } from '@/engine/renderable/entity/building/AnimationType';
+import {
+    BuildingAnimArtProps,
+    animDepthOffset,
+    animSortKey,
+} from '@/engine/renderable/entity/building/BuildingAnimArtProps';
+
+// Task yr-building-anims-missing, AC-1 ("every building type with an anim key"):
+// the real retail `artmd.ini`, every section that declares a building anim slot,
+// run through the same reader the game uses. The file is the gitignored retail
+// decompile cache, so the suite skips (visibly) where it is not checked out.
+
+const SLOT_KEY = /^(Idle|Active|Production|Special|Super)Anim(Two|Three|Four)?$/;
+/** Retail's slot table has one idle slot (SPEC-BAL-14): the Two..Four keys are never read. */
+const NEVER_READ = /^IdleAnim(Two|Three|Four)$/;
+
+function artmdPath(): string | null {
+    const relative = 'kflow/sources/gamemd-decompile/cache/artmd.ini';
+    try {
+        const commonDir = execFileSync('git',
+            ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+            { cwd: import.meta.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+        const candidate = path.join(path.dirname(commonDir), relative);
+        if (existsSync(candidate)) return candidate;
+    } catch (error) {
+        // No git, or not a checkout: fall through to the repo-relative guess.
+        console.warn(`[BuildingAnimArtmd] git could not locate the main worktree: ${(error as Error).message}`);
+    }
+    const guess = path.resolve(import.meta.dir, '../../../..', relative);
+    return existsSync(guess) ? guess : null;
+}
+
+const file = artmdPath();
+
+const objectManager = {
+    hasObject: () => true,
+    getObject: (name: string) => ({ art: new IniFile(`[${name}]\n`).getSection(name) }),
+};
+
+describe.skipIf(!file)('every building of the retail artmd.ini', () => {
+    const art = file ? new IniFile(readFileSync(file, 'utf8')) : null;
+    const buildings = art
+        ? [...art.sections.keys()].filter((name) =>
+            [...(art.getSection(name)?.entries.keys() ?? [])].some((key) => SLOT_KEY.test(key)))
+        : [];
+
+    test('the file really holds the building population (91 sections in the 2026-09 audit)', () => {
+        expect(buildings.length).toBeGreaterThan(80);
+    });
+
+    test('every declared slot is read, except the IdleAnimTwo..Four keys retail never reads', () => {
+        const missing: string[] = [];
+        const extra: string[] = [];
+        for (const name of buildings) {
+            const section = art!.getSection(name)!;
+            const props = new BuildingAnimArtProps();
+            props.read(section as any, objectManager);
+            const read = new Set<string>();
+            props.getAll().forEach((slots: any[]) => slots.forEach((slot) => read.add(slot.name)));
+            const declared = [...section.entries.entries()]
+                .filter(([key]) => SLOT_KEY.test(key))
+                .map(([key, value]) => ({ key, value: String(value) }));
+            for (const { key, value } of declared) {
+                const wanted = !NEVER_READ.test(key);
+                if (wanted && !read.has(value)) missing.push(`${name}.${key}=${value}`);
+                if (!wanted && read.has(value) && !declared.some((other) => other.value === value && !NEVER_READ.test(other.key))) {
+                    extra.push(`${name}.${key}=${value}`);
+                }
+            }
+        }
+        expect(missing).toEqual([]);
+        expect(extra).toEqual([]);
+    });
+
+    // A key below 0 draws behind the body; key 0 and above in front (the body, built first,
+    // keeps its place on a tie: SPEC-BAL-2, assignDepthRanks).
+    test('every slot is drawn on the side of the body its art keys say (YSort - ZAdjust)', () => {
+        const wrong: string[] = [];
+        for (const name of buildings) {
+            const props = new BuildingAnimArtProps();
+            props.read(art!.getSection(name) as any, objectManager);
+            props.getAll().forEach((slots: any[]) => slots.forEach((slot) => {
+                const key = animSortKey(slot);
+                const depth = animDepthOffset(slot);
+                // Buildup and unbuild replace the body: its own plane, depth 0 (SPEC-BAL-22).
+                const expected = slot.type === AnimationType.BUILDUP || slot.type === AnimationType.UNBUILD
+                    ? 0
+                    : (key < 0 ? -1 : 1);
+                if (Math.sign(depth) !== expected) wrong.push(`${name}.${slot.name}: key ${key}, depth ${depth}`);
+            }));
+        }
+        expect(wrong).toEqual([]);
+    });
+});
