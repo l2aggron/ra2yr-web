@@ -158,6 +158,9 @@ export const config = {
     // (ms-playwright/ffmpeg-*/ffmpeg-win64.exe) if PATH has none.
     ffmpeg: process.env.E2E_FFMPEG ?? 'ffmpeg',
     outDir: process.env.E2E_OUT_DIR ?? sharedOutDir(),
+    // A failed `expect` is recorded and the scenario carries on; the runner then
+    // fails it with every failed label. One run per mechanism break, not per AC.
+    keepGoing: bool(process.env.E2E_KEEP_GOING),
     // Only used to print the dev-server command when the port does not answer.
     gameresDir: process.env.E2E_GAMERES_DIR ?? path.join(repoRoot, 'gameres-export'),
     repoRoot,

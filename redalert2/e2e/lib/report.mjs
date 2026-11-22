@@ -1,6 +1,9 @@
 // Assertion and reporting layer: a scenario prints tables of what it sampled
 // and states its expectations; the first failed expectation aborts the
-// scenario, which the runner turns into a non-zero exit.
+// scenario, which the runner turns into a non-zero exit. With E2E_KEEP_GOING=1
+// a failed expectation is recorded and the scenario carries on, so ONE run shows
+// every expectation a broken mechanism turns red.
+import { config } from './config.mjs';
 
 export class ExpectationFailed extends Error {
     constructor(label, detail) {
@@ -25,7 +28,37 @@ export function expect(ok, label, detail) {
         return;
     }
     console.log(`  FAIL  ${label}${detail === undefined ? '' : `  (${fmt(detail)})`}`);
+    if (config.keepGoing) {
+        failures.push({ label, detail: fmt(detail) });
+        return;
+    }
     throw new ExpectationFailed(label, fmt(detail));
+}
+
+const failures = [];
+
+/** Return the expectations recorded in keep-going mode since the last call, and clear the list. */
+export const takeFailures = () => failures.splice(0);
+
+const failureReason = (error) => error instanceof ExpectationFailed
+    ? `expectation failed: ${error.message}`
+    : `error: ${error?.stack ?? error}`;
+
+/**
+ * The scenario's verdict from what ended it (`error`, or null) and the
+ * keep-going failures it recorded. Pure, so a unit test needs no browser.
+ */
+export function scenarioVerdict(name, error, recorded) {
+    const labels = recorded.map((f) => f.label).join('; ');
+    if (error) {
+        const earlier = recorded.length
+            ? ` (${recorded.length} earlier expectation(s) failed: ${labels})` : '';
+        return { ok: false, line: `=== ${name}: FAIL — ${failureReason(error)}${earlier}` };
+    }
+    if (recorded.length) {
+        return { ok: false, line: `=== ${name}: FAIL — ${recorded.length} expectation(s) failed: ${labels}` };
+    }
+    return { ok: true, line: `=== ${name}: PASS` };
 }
 
 const fmt = (value) => {

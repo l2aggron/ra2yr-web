@@ -121,6 +121,7 @@ the economy run fail on the map rather than on the miner (2026-09-07).
 | `E2E_CLOSE_TIMEOUT_MS` | `30000` | how long a browser gets to exit before it is killed over CDP |
 | `E2E_SETTLE_BETWEEN_MS` | `5000` | pause between scenarios so a closing browser does not collide with the next launch |
 | `E2E_VIDEO` | off | `1` records each scenario to `e2e/out/<scenario>-<timestamp>.webm`, cut to the action and cropped to the canvas; `raw` keeps the uncut recording next to it as `-raw.webm` |
+| `E2E_KEEP_GOING` | off | `1` makes a failed `expect` print its `FAIL` line and carry on; the scenario then ends `FAIL` listing every failed label and the run exits 1. One run shows every expectation a deliberate break turns red |
 | `E2E_FFMPEG` | `ffmpeg` | the ffmpeg that cuts and crops the recording (Playwright ships one under `ms-playwright/ffmpeg-*/` if PATH has none) |
 | `E2E_OUT_DIR` | the **main** checkout's `e2e/out` | where recordings land. The default is resolved through `git rev-parse --git-common-dir`, so a scenario run inside a worktree still writes to the one directory the operator watches — a recording left beside its branch dies with the worktree, and one did. Set it explicitly only when a run genuinely wants its own directory. |
 | `E2E_PROFILES_DIR` | `e2e/.profiles` | where persistent browser profiles live. This is what separates CONCURRENT runs -- Chromium locks a profile directory, so a second run against the same one fails its launches with `Extension State/LOCK: Device or resource busy` |
@@ -377,7 +378,17 @@ Rules of thumb:
   the series that decided the verdict in it, so a failure is readable without
   re-running.
 - Watch it fail. Break the mechanism on purpose, confirm the scenario goes red
-  with a legible line, then restore.
+  with a legible line, then restore. One run per mechanism break, with
+  `E2E_KEEP_GOING=1`: every expectation the break turns red shows in that one
+  run, so there is no run per AC.
+- Every agent run records. `scripts/e2e/e2e-run.py <slug> -- bun run e2e <name>`
+  starts a private dev server and sets `E2E_VIDEO=1` unless you set it, so the
+  last green run is the recording. There is no separate video run.
+- Do not repeat a green run on an unchanged tree. Nothing new can come out of it.
+- A fail near a threshold is a finding. Write the margin down (value against
+  threshold) in the task doc and look at the threshold or the mechanism; do not
+  rerun until it passes.
+- Iterate on an atomic scenario. Run the grouped one once, at the end.
 - Sample faster than the effect you are looking for. A spark burst lives under
   a second of wall time; `terror-drone-sparks` polls five times per reported
   second and counts bursts by mesh identity, because a once-a-second snapshot

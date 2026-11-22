@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { config, hostCandidates, pageUrl, serverCommand, useHost } from './lib/config.mjs';
 import { launch, toMenu, toSkirmish, closeContext, saveVideo } from './lib/browser.mjs';
 import { sample, actionMark } from './lib/game.mjs';
-import { expect, table, section, log, ExpectationFailed } from './lib/report.mjs';
+import { expect, table, section, log, takeFailures, scenarioVerdict } from './lib/report.mjs';
 
 const scenariosDir = path.join(config.e2eDir, 'scenarios');
 
@@ -50,9 +50,12 @@ const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Playwright's wording when the browser went away under it. */
 const BROWSER_DIED = /Target (page, )?context or browser has been closed|Target closed|browser has been closed/i;
 
-const failureReason = (error) => error instanceof ExpectationFailed
-    ? `expectation failed: ${error.message}`
-    : `error: ${error?.stack ?? error}`;
+/** Print the scenario's verdict line and return whether it passed. */
+function conclude(name, error) {
+    const verdict = scenarioVerdict(name, error, takeFailures());
+    console.log(verdict.line);
+    return verdict.ok;
+}
 
 async function runScenario(entry) {
     const { name, module } = entry;
@@ -63,13 +66,12 @@ async function runScenario(entry) {
     // fixes (page zoom lives in the profile, and is read at launch), so it opens
     // and closes every browser it needs itself.
     if (boot === 'self') {
+        takeFailures();
         try {
             await module.run({ launch, config, expect, table, section, log, sample });
-            console.log(`=== ${name}: PASS`);
-            return true;
+            return conclude(name, null);
         } catch (error) {
-            console.log(`=== ${name}: FAIL — ${failureReason(error)}`);
-            return false;
+            return conclude(name, error);
         } finally {
             // The same settle the managed path gets. Without it two `boot: 'self'`
             // scenarios in a row start the second one into the moment the first
@@ -123,18 +125,17 @@ async function runScenario(entry) {
             log(`  window at ${placed.join(',')}, inner ${inner.join('x')}`);
             actionMark.at = null;
             runAt = Date.now();
+            takeFailures();
             await module.run({ page, context, config, expect, table, section, log, sample, launch });
             endAt = Date.now();
-            console.log(`=== ${name}: PASS`);
-            return true;
+            return conclude(name, null);
         } catch (error) {
             endAt = Date.now();
             if (!booted && BROWSER_DIED.test(String(error)) && attempt === 0) {
                 log('  (the browser died before the scenario started; booting it once more)');
                 continue;
             }
-            console.log(`=== ${name}: FAIL — ${failureReason(error)}`);
-            return false;
+            return conclude(name, error);
         } finally {
             await closeContext(context, { log });
             const closedAt = Date.now();
@@ -163,7 +164,7 @@ No argument runs every scenario, one browser at a time.
 env: E2E_PORT E2E_HOST E2E_DSF E2E_WINDOW E2E_WINDOW_POS E2E_HEADLESS E2E_SAMPLE_MS
      E2E_GAME_SPEED E2E_ZOOM E2E_VIDEO E2E_FFMPEG E2E_OUT_DIR E2E_BOOT_TIMEOUT_MS
      E2E_CLOSE_TIMEOUT_MS E2E_SETTLE_BETWEEN_MS E2E_PROFILES_DIR E2E_PROFILE
-     E2E_SEED_STALL_MS E2E_MIN_SERVE_MBPS E2E_GAMERES_DIR`);
+     E2E_SEED_STALL_MS E2E_MIN_SERVE_MBPS E2E_GAMERES_DIR E2E_KEEP_GOING`);
     process.exit(0);
 }
 
