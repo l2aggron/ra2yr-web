@@ -112,9 +112,9 @@ const stageProbe = ([bunkerKey]) => {
     const occupantRenderable = occupant ? manager.getRenderableByGameObject(occupant) : undefined;
     const occupantObject = occupantRenderable?.get3DObject?.();
     // A vehicle is not hidden at its root: `get3DObject()` hands back the
-    // `BoxIntersectObject3D` the picker uses (Vehicle.ts:288), and the body is
-    // switched off deeper, on `mainObj` (Vehicle.ts:398), which hangs off it
-    // through tiltObj/dirWrapObj/rockingTiltObj (Vehicle.ts:715-725). "Drawn"
+    // `BoxIntersectObject3D` the picker uses (Vehicle.ts:297), and the body is
+    // switched off deeper, on `mainObj` (Vehicle.ts:407), which hangs off it
+    // through tiltObj/dirWrapObj/rockingTiltObj (Vehicle.ts:734-746). "Drawn"
     // therefore means the body's own flag AND every flag between it and the
     // root: one `false` anywhere on that chain and nothing reaches the screen.
     const drawn = (renderable) => {
@@ -245,13 +245,22 @@ const watchBunker = (page, key) => page.evaluate((name) => {
         // AC-1 on every rendered frame, not just at the sampled polls: the
         // occupant is out of the simulation, so only its 3D object says whether
         // anything is on screen between the halves.
+        // "Hidden" uses the store probe's rule: the body (`mainObj`) and every
+        // node between it and the root must be visible -- a vehicle is hidden
+        // on its body, not at its root (Vehicle.ts:407).
         const occupant = bunker.tankBunkerTrait?.getUnit();
-        const occupantObject = occupant
-            ? debug.renderableManager.getRenderableByGameObject(occupant)?.get3DObject?.()
+        const occupantRenderable = occupant
+            ? debug.renderableManager.getRenderableByGameObject(occupant)
             : undefined;
+        const occupantObject = occupantRenderable?.get3DObject?.();
         if (!occupantObject) seen.framesWithNoOccupant++;
         else {
-            if (!occupantObject.visible) seen.framesOccupantHidden++;
+            const body = occupantRenderable.mainObj ?? occupantObject;
+            let drawn = !!body.visible && !!occupantObject.visible;
+            for (let node = body.parent; node && node !== occupantObject.parent; node = node.parent) {
+                if (!node.visible) drawn = false;
+            }
+            if (!drawn) seen.framesOccupantHidden++;
             if (!occupantObject.parent) seen.framesOccupantUnparented++;
         }
         seen.muzzleAnimsPeak = Math.max(seen.muzzleAnimsPeak, renderable.muzzleAnims?.length ?? 0);
