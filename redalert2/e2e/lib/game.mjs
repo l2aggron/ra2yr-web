@@ -585,6 +585,74 @@ export async function revealCast(page, keys = null, { extraTiles = [] } = {}) {
 }
 
 /**
+ * Lift the shroud off the whole map for the local player
+ * (`MapShroud.revealAll`, the call the observer mode makes), then wait for the
+ * renderer to pick it up. For a scene whose frame is wider than any cast
+ * member's sight: revealing around the cast leaves the ground between and
+ * around them black, and a recording that is mostly black is not evidence.
+ */
+export async function revealMap(page) {
+    await page.evaluate(() => {
+        const debug = window.__ra2debug;
+        const shroud = debug.game.mapShroudTrait.getPlayerShroud(debug.localPlayer);
+        if (!shroud) throw new Error('revealMap: the local player has no shroud');
+        shroud.revealAll();
+        return true;
+    });
+    await page.waitForTimeout(300);
+}
+
+/**
+ * Count the shrouded tiles the camera shows right now: every map tile whose
+ * centre, projected with the engine's `IsoCoords` like `panTo` does, lies
+ * inside the view (the pan is the view centre in zoom-1 screen pixels, the
+ * view spans `viewport / zoom` of them, `WorldScene.ts:316-318`), widened by
+ * half a tile so a tile cut by the screen edge counts too. `onScreen` is the
+ * number of tiles tested, so a zero `shrouded` over zero tiles cannot pass
+ * for coverage.
+ */
+export async function shroudOnScreen(page) {
+    const scene = await page.evaluate(() => {
+        const debug = window.__ra2debug;
+        const shroud = debug.game.mapShroudTrait.getPlayerShroud(debug.localPlayer);
+        const tiles = debug.game.map.tiles.getAll();
+        const flat = new Array(tiles.length * 4);
+        tiles.forEach((tile, index) => {
+            flat[index * 4] = tile.rx;
+            flat[index * 4 + 1] = tile.ry;
+            flat[index * 4 + 2] = tile.z ?? 0;
+            flat[index * 4 + 3] = shroud.isShrouded(tile, 0) ? 1 : 0;
+        });
+        const world = debug.worldScene;
+        return {
+            flat,
+            pan: world.cameraPan.getPan(),
+            zoom: world.cameraZoom.getZoom(),
+            viewport: { width: world.viewport.width, height: world.viewport.height },
+        };
+    });
+    IsoCoords.init({ x: 0, y: 0 });
+    const origin = IsoCoords.worldToScreen(0, 0);
+    const tileSize = IsoCoords.getScreenTileSize();
+    const halfWidth = scene.viewport.width / (2 * scene.zoom) + tileSize.width / 2;
+    const halfHeight = scene.viewport.height / (2 * scene.zoom) + tileSize.height / 2;
+    let onScreen = 0;
+    const shrouded = [];
+    for (let index = 0; index < scene.flat.length; index += 4) {
+        const [rx, ry, z, isShrouded] = scene.flat.slice(index, index + 4);
+        const screen = IsoCoords.tile3dToScreen(rx + 0.5, ry + 0.5, z);
+        if (Math.abs(screen.x - origin.x - scene.pan.x) > halfWidth) continue;
+        if (Math.abs(screen.y - origin.y - scene.pan.y) > halfHeight) continue;
+        onScreen++;
+        if (isShrouded) shrouded.push({ rx, ry });
+    }
+    return {
+        onScreen, shrouded: shrouded.length, sample: shrouded.slice(0, 12),
+        pan: scene.pan, zoom: scene.zoom, viewport: scene.viewport,
+    };
+}
+
+/**
  * Frame the camera so every named cast member is on screen at once, and report
  * whether it actually managed it.
  *

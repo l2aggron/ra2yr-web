@@ -3,10 +3,12 @@
 // Maverick3 hits, the recharge clock stamped once the last plane is gone), an
 // elite strike (four planes), a retarget in flight (the same planes re-pointed,
 // the mark moved), the designator dying in flight (planes sent home, the abort
-// sound), the channel broken by ordering Boris to walk away (the MiGs reverse
-// and fly back out the edge they came in from), and the bombing run itself (a
-// live AirToGroundMissile in the air and a Maverick3 WeaponFire event, not a
-// bare warhead detonated on the target tile).
+// sound), the channel broken by ordering Boris to walk away (every MiG turns
+// where it is for a cell on the owner's edge -- retail's
+// AircraftClass::Mission_Retreat @0x415A50 -- and Boris, weapons on, does not
+// pull them back), and the bombing run itself (a live AirToGroundMissile
+// spawned at the plane's PrimaryFireFLH and a Maverick3 WeaponFire event, not
+// a bare warhead detonated on the target tile).
 //
 // Why grouped: every phase reuses one designator, one pair of target tiles and
 // one camera; splitting them would cost four boots to observe one
@@ -23,11 +25,12 @@
 // target. At 15 tiles the run-in is ~94 ticks (1.6 s at 40.96 leptons a tick),
 // the release and the egress past the second building follow on camera, and
 // the frame pays for it with zoom ~1 instead of ~1.5 (padding 0.7, the game's
-// own native scale) rather than with anyone leaving the screen. The corridor
-// between the frame's first lane tile and each target is revealed tile by tile
-// (`laneRevealTiles`): it is longer than any cast member's sight now, and a
-// plane over an Unexplored tile is not drawn at all -- an unlit run-in would
-// be exactly the "cannot judge the flypast" complaint again. No landmark
+// own native scale) rather than with anyone leaving the screen. The whole map
+// is revealed (`revealMap`; the 2026-09-07 review asked for the shroud to be
+// taken off this test): a plane over an Unexplored tile is not drawn at all,
+// and the frame is far wider than any corridor around the cast, so the
+// scenario counts the shrouded tiles on screen and asserts zero (AC-23)
+// before `markAction` and after every re-stage. No landmark
 // building was added: the two targets already bracket the lane and both
 // discharge assertions, and a building that discharges none is noise in a clip
 // somebody has to watch.
@@ -39,9 +42,13 @@
 //
 // Discharges the live half of kflow/tasks/ACTIVE/yr-boris-airstrike-retail:
 // AC-8 (rookie strike), AC-9 (elite strike), AC-10 (retarget in flight),
-// AC-11 (target mark and tint), AC-12 (planes and sounds), AC-14 (a broken
-// channel turns the MiGs back) and AC-16 (the run fires a real missile),
-// against SPEC-AIR-6/8/9/10/13/17/18/19/20/22/23/27/30/31 in
+// AC-11 (target mark and tint), AC-12 (planes and sounds), AC-14 and AC-18 (a
+// broken channel sends every MiG to the owner's edge), AC-19 (the retreat takes
+// over the running flight, no stop manoeuvre), AC-20 (Boris walks away armed
+// and the planes stay gone), AC-21 (the release distance is the weapon Range),
+// AC-16 and AC-22 (the run fires a real missile from the PrimaryFireFLH) and
+// AC-23 (no shrouded tile on screen), against
+// SPEC-AIR-6/8/9/10/13/17/18/19/20/22/23/27/30/31/47/48 in
 // kflow/specs/airstrike.md.
 //
 // Retail reference: AirstrikeClass::SpawnAircraft @0x41D860, ReassignTarget
@@ -56,7 +63,7 @@
 import {
     EventType, ObjectType, OrderType,
     spawnCast, spawnOnTile, castSelect, orderUnits,
-    sample, markAction, caption, revealCast, frameCast,
+    sample, markAction, caption, revealCast, frameCast, revealMap, shroudOnScreen,
 } from '../lib/game.mjs';
 
 export const description =
@@ -98,30 +105,17 @@ const ROOKIE_RECHARGE = 100;
 const FAST_POLL_MS = 60;
 const FAST_POLLS = 900;
 /**
- * Phase 5 breaks the channel while every plane is still at least this far out.
- * Two engine numbers set the floor, not just `DROP_RANGE_TILES = 2`:
- *
- *  - `AirstrikeTrait.getStopManoeuvreTiles` -- a plane closer to the target
- *    than that margin counts as PAST the target and keeps its outbound lane
- *    instead of turning, which is correct behaviour, not a failure, so the
- *    break has to land outside it. The margin is the turn radius
- *    `speed / degToRad(rot)` (the advance along the original heading peaks at
- *    exactly r, at the quarter turn) plus the order-to-teardown lag below:
- *    ~5.18 tiles for a MiG ([BPLN] Speed=16 -> 40.96 leptons a tick, ROT=2).
- *    The scenario does not retype it -- `readStrikeMargin` reads it off the
- *    live trait;
- *  - the ~12 ticks (measured) between the Move order and `clearTarget` actually
- *    running, in which the plane covers ~2 tiles at 40.96 leptons a tick. That
- *    lag is inside the margin above, and it is also why the excursion is
- *    measured from the teardown tick rather than the order tick.
- *
- * 10 tiles at the sampled break therefore leaves ~8 when the teardown reads the
- * plane's tile, ~3 clear of the margin at the worst end of the window, and the
- * break is still on camera now that the targets sit 15 tiles in from the
- * frame's first lane tile. The lane is the target's own row or column, so this
- * Chebyshev distance IS the along-lane distance the trait measures.
+ * Phase 5 breaks the channel while every plane is still at least this far out:
+ * clear of the release distance ([Maverick3] Range=4, SPEC-AIR-48) plus the
+ * ~12 ticks (~2 tiles at 40.96 leptons a tick) between the Move order and the
+ * teardown plus one tile of tile quantisation, so no plane has begun its run
+ * when the channel goes. No margin enters it any more: the retreat has no
+ * distance test (AircraftClass::Mission_Retreat @0x415A50). The lane is the
+ * target's own row or column, so this Chebyshev distance IS the along-lane
+ * distance. The fan of an elite team spans up to 3 tiles along the lane, which
+ * is why the window below is 6 tiles deep.
  */
-const BREAK_MIN_TILES = 10;
+const BREAK_MIN_TILES = 7;
 /** ... and no further out than this, so the break is on camera rather than out
  *  in the unpannable border the team spawns in. The window has to be at least
  *  as wide as the team's own fan (up to 3 tiles), because the approach stops
@@ -131,19 +125,18 @@ const BREAK_MAX_TILES = 13;
  *  in the window between BREAK_MAX_TILES and BREAK_MIN_TILES: a MiG covers
  *  ~1.9 tiles in a 200 ms poll and only ~1 in a 100 ms one. */
 const APPROACH_POLL_MS = 100;
+/** [BPLN] Speed=16 -> 16 * 256 / 100 leptons a tick (ObjectRules.iniSpeedToLeptonsPerTick). */
+const PLANE_SPEED_LEPTONS = 40.96;
+/** [Maverick3] Range=4 -> 4 * 256 leptons (WeaponTypeClass::Range, 256 per cell). */
+const RELEASE_RANGE_LEPTONS = 4 * 256;
 /**
- * How long a plane gets to reverse after the break, in TICKS rather than polls
- * so the bound does not move when the sampling grid does: `flyTo` cancels the
- * inbound MoveTask, whose stop manoeuvre runs ~120 ticks before the retreat leg
- * starts, and the turn itself follows. Measured 86-111 ticks.
+ * artmd.ini [BPLN] PrimaryFireFLH=25,100,0 (`kflow/sources/gamemd-decompile/
+ * cache/artmd.ini`, the [BPLN] section): forward, lateral, height in leptons.
+ * The lateral side alternates between the two shots of a burst.
  */
-const REVERSE_TICKS = 240;
-/**
- * The excursion is measured off tile coordinates, so it is quantised to whole
- * tiles and rounds UP against a continuous bound. One tile is that granularity
- * and nothing else -- see the assertion in phase 5.
- */
-const EXCURSION_QUANTISATION_TILES = 1;
+const FIRE_FLH = { forward: 25, lateral: 100, height: 0 };
+/** Leptons of slack on the FLH check: the muzzle rotation floors the facing to a whole degree (geometry.rotateVec2). */
+const FLH_TOLERANCE_LEPTONS = 4;
 /**
  * How far apart the team's spawn cells may be. A spread team is the retail
  * behaviour (see `spreadOf`); what the scenario needs from it is that every
@@ -190,7 +183,22 @@ const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, f
         // The missile is spawned by `Weapon.fire` (Weapon.ts:496), so the bus
         // catches every one even when a poll grid steps over its flight.
         if (object?.name === missileType) {
-            air.missiles.push({ id: object.id, rx: object.tile.rx, ry: object.tile.ry, tick: game.currentTick });
+            // Where the missile appeared, and where its firer was and which way
+            // it was flying at that instant: `Weapon.fire` spawns the projectile
+            // synchronously, so the plane has not moved since the muzzle point
+            // was computed (AC-22).
+            const firer = object.fromObject;
+            const at = object.position.worldPosition;
+            const firerAt = firer?.position?.worldPosition;
+            air.missiles.push({
+                id: object.id, rx: object.tile.rx, ry: object.tile.ry, tick: game.currentTick,
+                at: { x: at.x, y: at.y, z: at.z },
+                firer: firer ? {
+                    id: firer.id, name: firer.name, direction: firer.direction,
+                    at: { x: firerAt.x, y: firerAt.y, z: firerAt.z },
+                    velocity: { x: firer.moveTrait?.velocity.x ?? 0, z: firer.moveTrait?.velocity.z ?? 0 },
+                } : null,
+            });
             return;
         }
         if (object?.name !== 'BPLN') return;
@@ -202,8 +210,12 @@ const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, f
     air.unsubscribers.push(game.events.subscribe(fireType, (event) => {
         const shooter = event.gameObject;
         if (shooter?.name !== 'BPLN') return;
+        // The plane's map position at the shot, so the release distance can be
+        // measured against the target cell (AC-21).
+        const at = shooter.position.getMapPosition();
         air.fires.push({
             tick: game.currentTick, weapon: event.weapon?.rules?.name ?? null, shooter: shooter.id,
+            x: at.x, y: at.y,
         });
     }));
     air.unsubscribers.push(game.events.subscribe(damageType, (event) => {
@@ -226,29 +238,6 @@ const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, f
     TARGET_TYPE, MISSILE_TYPE]);
 
 /** Everything the strike, its target and the renderer say at one instant. */
-/**
- * The margin the trait itself computes for a plane of the team that is in the
- * air right now (`AirstrikeTrait.getStopManoeuvreTiles`, in tiles along the
- * lane). Read rather than retyped: the scenario's break floor and its excursion
- * bound then move with the engine instead of drifting away from it.
- */
-const readStrikeMargin = (page) => page.evaluate(() => {
-    const trait = window.__e2eCast.boris?.airstrikeTrait;
-    const plane = trait?.getPlanes()[0];
-    if (!plane) throw new Error('readStrikeMargin: the team is not in the air');
-    // Reached by name on a private method: a rename would otherwise degrade the
-    // excursion check to `undefined <= bound` and it would quietly stop
-    // checking. Throwing here fails the phase instead of skipping it.
-    if (typeof trait.getStopManoeuvreTiles !== 'function') {
-        throw new Error('readStrikeMargin: AirstrikeTrait has no getStopManoeuvreTiles -- renamed?');
-    }
-    const margin = trait.getStopManoeuvreTiles(plane);
-    if (!Number.isFinite(margin)) {
-        throw new Error(`readStrikeMargin: margin is not a finite number of tiles (${margin})`);
-    }
-    return margin;
-});
-
 const strikeProbe = ([targetKey, missileType]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
@@ -264,11 +253,29 @@ const strikeProbe = ([targetKey, missileType]) => {
         .map((plane) => {
             const renderable = manager.getRenderableByGameObject(plane);
             const entry = entries.find((candidate) => candidate.obj === plane);
+            const tasks = plane.unitOrderTrait.getTasks();
             return {
                 id: plane.id, rx: plane.tile.rx, ry: plane.tile.ry,
                 placeholder: !!renderable?.placeholder,
                 retreating: entry ? entry.retreating : null,
                 ammo: entry ? entry.ammo : null,
+                // AC-19: a cancelled move brakes into a stop manoeuvre before
+                // anything queued behind it starts.
+                cancelling: tasks.some((task) => task.isCancelling()),
+                speed: Math.hypot(plane.moveTrait.velocity.x, plane.moveTrait.velocity.z),
+                // The destination of the move the plane is flying now, and how
+                // far off it is (AC-18: where a retreat sends it; AC-19: the
+                // last tile before it is where any flight slows).
+                destination: (() => {
+                    const move = entry?.flight?.children.find((child) => child.targetTile);
+                    if (!move) return null;
+                    const tile = move.targetTile;
+                    const at = plane.position.getMapPosition();
+                    return {
+                        rx: tile.rx, ry: tile.ry, dx: tile.dx, dy: tile.dy,
+                        leptons: Math.round(Math.hypot(at.x - (tile.rx + 0.5) * 256, at.y - (tile.ry + 0.5) * 256)),
+                    };
+                })(),
             };
         });
     const targetAlive = !!target && !target.isDestroyed && target.isSpawned;
@@ -297,6 +304,10 @@ const strikeProbe = ([targetKey, missileType]) => {
         placeholders: planes.filter((plane) => plane.placeholder).length,
         retreating: planes.map((plane) => plane.retreating),
         ammo: planes.map((plane) => plane.ammo),
+        cancelling: planes.map((plane) => plane.cancelling),
+        speeds: planes.map((plane) => Number(plane.speed.toFixed(1))),
+        destinations: planes.map((plane) => plane.destination),
+        borisTarget: boris?.attackTrait?.currentTarget?.obj?.id ?? null,
         ring1: ring,
         missiles: missiles.length,
         missileIds: missiles.map((missile) => missile.id),
@@ -307,6 +318,9 @@ const strikeProbe = ([targetKey, missileType]) => {
 
 const COLUMNS = ['t', 'tick', 'borisAlive', 'onMission', 'dissolve', 'strikeTarget', 'hp', 'marked', 'tinted',
     'planes', 'planeIds', 'planeTiles', 'ammo', 'retreating', 'missiles', 'placeholders', 'sounds'];
+/** Phase 5 adds what AC-19 and AC-20 are decided on. */
+const COLUMNS_BREAK = [...COLUMNS.filter((column) => column !== 'placeholders' && column !== 'sounds'),
+    'cancelling', 'speeds', 'borisTarget'];
 
 /** Put a spawned object into the page-side cast so frameCast and the probe see it. */
 const addToCast = (page, key, id) => page.evaluate(([name, objectId]) => {
@@ -535,11 +549,9 @@ const reversal = (points, breakTick, sign, excursionFromTick = breakTick) => {
     const breakV = before.length ? before[before.length - 1].v : null;
     const finalV = points[points.length - 1].v;
     // How far toward the target the plane still travelled before its heading
-    // came round: the quantity `AirstrikeTrait.getStopManoeuvreTiles` is a bound
-    // on. The baseline is the TEARDOWN tick, not the order tick, because that is
-    // the tile the trait actually reads -- measuring from the order tick counts
-    // the order-to-teardown lag twice and was what talked the margin into being
-    // doubled once already.
+    // came round -- reported only, since the retreat turns the plane where it
+    // is (SPEC-AIR-30/47). The baseline is the TEARDOWN tick, not the order
+    // tick, because that is where the plane's retreat starts.
     const fromPoints = points.filter((point) => point.tick <= excursionFromTick);
     const fromV = fromPoints.length ? fromPoints[fromPoints.length - 1].v : breakV;
     const excursion = fromV === null
@@ -681,33 +693,14 @@ export async function run({ page, expect, table, section, log }) {
     const targetB = await placeTarget(page, 'targetB', tilesB, log);
 
     /**
-     * Reveal and frame Boris, both targets and, per target lane, the spawn
-     * tile when the camera can reach it, else the first lane tile it can: the
-     * planes are then on screen from the first tick they are on the visible
-     * map. The extent is logged with the spawn tile's dx/dy against the local
-     * size, so a spawn the camera cannot reach is a stated number, not a waiver.
+     * Frame Boris, both targets and, per target lane, the spawn tile when the
+     * camera can reach it, else the first lane tile it can: the planes are then
+     * on screen from the first tick they are on the visible map. The extent is
+     * logged with the spawn tile's dx/dy against the local size, so a spawn the
+     * camera cannot reach is a stated number, not a waiver. The shroud comes off
+     * the whole map first (`revealMap`), and `shroudOnScreen` counts what the
+     * camera shows once the frame has settled (AC-23).
      */
-    /**
-     * The lane tiles between the frame's first pannable tile and a target's
-     * centre, every 4th one: `revealCast` lights a radius of 4 around each
-     * place it is given, and the 15-tile corridor is far longer than any cast
-     * member's sight. A plane over an Unexplored tile is not drawn at all
-     * (`revealCast`'s own note), so an unrevealed run-in would put the planes
-     * back off screen for exactly the stretch this staging exists to show.
-     */
-    const laneRevealTiles = (lane, centre) => {
-        const tiles = [];
-        const span = laneIsColumn
-            ? Math.abs(centre.ry - lane.entry.ry)
-            : Math.abs(centre.rx - lane.entry.rx);
-        for (let step = 0; step <= span; step += 4) {
-            tiles.push(laneIsColumn
-                ? { rx: lane.entry.rx, ry: lane.entry.ry + inward * step }
-                : { rx: lane.entry.rx + inward * step, ry: lane.entry.ry });
-        }
-        return tiles;
-    };
-
     /** Move a lane tile `slack` tiles further in from the map's pannable edge. */
     const laneTileInward = (lane, slack) => laneIsColumn
         ? { rx: lane.entry.rx, ry: lane.entry.ry + inward * slack }
@@ -731,14 +724,13 @@ export async function run({ page, expect, table, section, log }) {
             const lane = await laneTiles(page, centre, edge.edge);
             lanes[key] = lane;
             const wanted = lane.spawnInLocal ? lane.spawn : lane.entry;
-            for (const tile of [wanted, ...laneRevealTiles(lane, centre)]) {
-                if (!extraTiles.some((seen) => seen.rx === tile.rx && seen.ry === tile.ry)) extraTiles.push(tile);
-            }
+            if (!extraTiles.some((seen) => seen.rx === wanted.rx && seen.ry === wanted.ry)) extraTiles.push(wanted);
             frameLanes.push({ lane, centre });
             log(`  ${key} lane: spawn ${lane.spawn.rx},${lane.spawn.ry} (dx/dy ${lane.spawnDxDy.dx},${lane.spawnDxDy.dy}; `
                 + `local size x ${lane.local.x}..${lane.local.x + lane.local.width - 1}, y ${lane.local.y}..${lane.local.y + lane.local.height - 1}) `
                 + `${lane.spawnInLocal ? 'is on the pannable map' : `is in the border the camera cannot pan to; first pannable lane tile ${lane.entry.rx},${lane.entry.ry}`}`);
         }
+        await revealMap(page);
         const revealed = await revealCast(page, liveKeys, { extraTiles });
         /**
          * padding 0.7, not the old 0.5: the deeper stage needs the width, and
@@ -771,12 +763,18 @@ export async function run({ page, expect, table, section, log }) {
         }
         const limits = await page.evaluate(() => window.__ra2debug.worldScene.cameraPan.getPanLimits());
         log(`  framing tiles ${JSON.stringify(extraTiles)}; revealed ${JSON.stringify(revealed.shrouded)}; framed ${JSON.stringify(framed)}; pan limits ${JSON.stringify(limits)}`);
-        return { lanes, extraTiles, revealed, framed };
+        const screen = await shroudOnScreen(page);
+        log(`  shroud on screen: ${screen.shrouded} of ${screen.onScreen} tiles (zoom ${screen.zoom.toFixed(2)}, pan ${JSON.stringify(screen.pan)})`);
+        return { lanes, extraTiles, revealed, framed, screen };
     };
     let stage = await stageCamera();
     section('framing');
     expect(stage.revealed.clear, 'nobody sits in unexplored shroud, the lane tiles included', stage.revealed);
     expect(stage.framed.visible, 'Boris, both target tiles and the lane tiles are on screen', stage.framed);
+    /** AC-23: the whole screen is out of the shroud, not just the cast. */
+    const expectNoShroudOnScreen = (when) => expect(stage.screen.onScreen > 0 && stage.screen.shrouded === 0,
+        `AC-23 no tile on screen is shrouded ${when} (${stage.screen.onScreen} tiles on screen)`, stage.screen);
+    expectNoShroudOnScreen('before the action starts');
     await castSelect(page, ['boris', 'targetA']);
 
     /**
@@ -792,6 +790,34 @@ export async function run({ page, expect, table, section, log }) {
         stage = await stageCamera();
         expect(stage.revealed.clear && stage.framed.visible, `the re-staged ${key} and everyone else are on screen`,
             { revealed: stage.revealed.shrouded, framed: stage.framed });
+        expectNoShroudOnScreen(`after re-staging ${key}`);
+    };
+
+    /**
+     * AC-21: each plane's first shot is released when it comes within the
+     * weapon's Range of the target CELL's centre, measured flat: the release
+     * check runs once a tick and the plane covers PLANE_SPEED_LEPTONS a tick,
+     * so the first shot lies in (Range - one tick of flight, Range]. That
+     * window is an ENGINE property: retail's Fighter loop re-tests on a
+     * mission-control delay plus Random(0,2) frames
+     * (`out/AircraftClass_Mission_Attack_0x417FE0.c:340-343,397-401,650-653`),
+     * a known divergence recorded in SPEC-AIR-48; Range itself is retail's.
+     * The round-3 engine released at a 2-tile ring and fails the lower bound
+     * by ~2 tiles.
+     */
+    const expectReleaseAtRange = (label, dump, centre) => {
+        const centreLeptons = { x: (centre.rx + 0.5) * 256, y: (centre.ry + 0.5) * 256 };
+        const first = new Map();
+        for (const fire of dump.fires) if (!first.has(fire.shooter)) first.set(fire.shooter, fire);
+        const distances = [...first.values()].map((fire) => ({
+            shooter: fire.shooter, tick: fire.tick,
+            leptons: Number(Math.hypot(fire.x - centreLeptons.x, fire.y - centreLeptons.y).toFixed(1)),
+        }));
+        log(`  ${label}: first release per plane at ${JSON.stringify(distances)} leptons from the target cell centre (Range ${RELEASE_RANGE_LEPTONS})`);
+        expect(distances.length > 0 && distances.every((entry) => entry.leptons <= RELEASE_RANGE_LEPTONS
+            && entry.leptons > RELEASE_RANGE_LEPTONS - PLANE_SPEED_LEPTONS),
+        `AC-21 every plane's first release falls within one tick of flight inside Range (${RELEASE_RANGE_LEPTONS - PLANE_SPEED_LEPTONS}..${RELEASE_RANGE_LEPTONS} leptons)`,
+        { distances, centre: centreLeptons });
     };
 
     /**
@@ -836,7 +862,7 @@ export async function run({ page, expect, table, section, log }) {
     };
 
     await markAction(page, {
-        caption: `Boris airstrike -- AC-8 rookie strike: 2 MiGs bomb the painted building\nthe MiGs enter from the owner's map edge (${edge.edge}, at that side of the frame)`,
+        caption: `Boris airstrike -- AC-8, AC-21, AC-23 rookie strike: 2 MiGs bomb the painted building\nthe MiGs enter from the owner's map edge (${edge.edge}); they release at weapon Range (4 cells); no shroud on screen`,
     });
 
     // ------------------------------------------------------------- phase 1
@@ -897,6 +923,7 @@ export async function run({ page, expect, table, section, log }) {
     expect(log1.sounds.some((sound) => sound.soundId === 'MIGMove'), 'MIGMove played on launch (SPEC-AIR-8)',
         { sounds: log1.sounds });
     expect(strike1.every((row) => !row.ring1), 'no RING1 object exists at any sample (SPEC-AIR-18)');
+    expectReleaseAtRange('rookie strike', log1, targetA.centre);
     reportTimings('rookie strike', log, log1, strike1, ROOKIE_RECHARGE);
     const flight1 = last1.tick - firstPlaneRow.tick;
     log(`  rookie strike: planes first seen tick ${firstPlaneRow.tick}, over at tick ${last1.tick} `
@@ -1000,7 +1027,27 @@ export async function run({ page, expect, table, section, log }) {
     await ensureTarget('targetA', targetA, tilesA);
     await castSelect(page, ['boris', 'targetA']);
     const launched4 = await launch(page, 'targetA', log);
-    await sample(page, strikeProbe, { every: POLL_MS, times: 2, arg: ['targetA', MISSILE_TYPE] });
+    // Boris dies once every plane has been on camera: since round 4 the
+    // retreat turns a plane where it is (SPEC-AIR-47), so a plane still in the
+    // unpannable border at the kill never comes into the frame at all. The
+    // release is 4 tiles from the target and the frame starts ~8 tiles out, so
+    // no plane has fired yet.
+    const box4 = stage.framed.box;
+    const inFrame4 = (rows) => {
+        const seen = new Set();
+        for (const row of rows) {
+            row.planeIds.forEach((id, index) => {
+                const [rx, ry] = row.planeTiles[index].split(',').map(Number);
+                if (inFramedBox({ rx, ry }, box4)) seen.add(id);
+            });
+        }
+        return seen;
+    };
+    const approach4 = await sample(page, strikeProbe, {
+        every: APPROACH_POLL_MS, times: 30, arg: ['targetA', MISSILE_TYPE],
+        until: (row, rows) => row.planes > 0 && inFrame4([...launched4, ...rows]).size >= row.planes,
+    });
+    launched4.push(...approach4);
     const gone = await page.evaluate(() => {
         const cast = window.__e2eCast;
         const game = cast.game;
@@ -1067,8 +1114,8 @@ export async function run({ page, expect, table, section, log }) {
     };
 
     if (PHASES.has(5)) {
-    section('phase 5: the channel breaks, the MiGs turn back (AC-14; SPEC-AIR-27/30)');
-    await caption(page, 'Boris airstrike -- AC-14 the channel breaks\nBoris is ordered to walk away while the MiGs are still inbound');
+    section('phase 5: the channel breaks, every MiG turns for the owner edge (AC-14, AC-18, AC-19, AC-20; SPEC-AIR-27/30/47)');
+    await caption(page, 'Boris airstrike -- AC-14, AC-18 the channel breaks\nBoris is ordered to walk away while the MiGs are still inbound');
     const fresh5 = await ensureBoris();
     if (!fresh5) await untilReady(page, 'targetA', ELITE_RECHARGE);
     // Both targets, even though this phase only strikes targetA: a target the
@@ -1085,51 +1132,63 @@ export async function run({ page, expect, table, section, log }) {
     stage = await stageCamera([moveTile]);
     expect(stage.revealed.clear, "Boris' destination tile is out of the shroud with everyone else", stage.revealed);
     expect(stage.framed.visible, "and the frame still holds the whole cast plus that tile", stage.framed);
+    expectNoShroudOnScreen('after re-staging for phase 5');
     expect(inFramedBox(moveTile, stage.framed.box), 'the tile Boris walks to is inside the framed box',
         { moveTile, box: stage.framed.box });
     await castSelect(page, ['boris', 'targetA']);
     const launched5 = await launch(page, 'targetA', log);
     // Fly in until every plane is on the visible map but none is inside
-    // BREAK_MIN_TILES, so nothing has begun its run when the channel goes and
-    // no plane is inside the trait's stop-manoeuvre margin.
+    // BREAK_MIN_TILES, so nothing has begun its run when the channel goes.
     const approach5 = await sample(page, strikeProbe, {
         every: APPROACH_POLL_MS, times: 20, arg: ['targetA', MISSILE_TYPE],
         until: (row) => row.planes > 0
             && row.planeTiles.every((tile) => tilesOut(tile, targetA.centre) <= BREAK_MAX_TILES),
     });
     const before5 = approach5[approach5.length - 1];
-    const margin5 = await readStrikeMargin(page);
-    log(`  the trait's short/past margin for this team is ${margin5} tiles`);
     const outAtBreak = before5.planeTiles.map((tile) => tilesOut(tile, targetA.centre));
     expect(before5.planes > 0 && outAtBreak.every((distance) => distance >= BREAK_MIN_TILES),
-        `every plane is still at least ${BREAK_MIN_TILES} tiles out when the channel breaks -- clear of the `
-        + `drop range (2) AND of the ${margin5}-tile margin that makes a plane count as past the target`,
-        { tilesOut: outAtBreak, planeTiles: before5.planeTiles, targetCentre: targetA.centre, margin: margin5 });
-    expect(BREAK_MIN_TILES > margin5,
-        'the break floor is outside the margin the trait actually uses',
-        { breakMinTiles: BREAK_MIN_TILES, margin: margin5 });
+        `every plane is still at least ${BREAK_MIN_TILES} tiles out when the channel breaks -- clear of the release range (4)`,
+        { tilesOut: outAtBreak, planeTiles: before5.planeTiles, targetCentre: targetA.centre });
     expect(before5.marked === true && before5.retreating.every((flag) => flag === false),
         'the target is still marked and no plane is retreating yet', before5);
+    const cruise5 = Math.max(...before5.speeds);
+    log(`  plane speeds before the break ${JSON.stringify(before5.speeds)} leptons a tick ([BPLN] Speed=16 -> ${PLANE_SPEED_LEPTONS})`);
     const ids5 = await castIds(page);
+    // Weapons stay ON: if Boris re-acquired the abandoned building on his
+    // own, `canStartMission`'s `target !== this.target` clause would re-point
+    // the very planes this phase watches leave (AC-20). NAPSYA is
+    // `Insignificant=yes` with no `ThreatPosed`, which SPEC-TGT-6 keeps out of
+    // every passive scan.
+    // Every target Boris takes from here on is logged with the call site that
+    // set it, so a red AC-20 names the path that re-acquired the building.
+    await page.evaluate(() => {
+        const cast = window.__e2eCast;
+        const trait = cast.boris.attackTrait;
+        const own = trait.setCurrentTarget;
+        window.__e2eBorisTargets = [];
+        trait.setCurrentTarget = function (obj, target, game) {
+            window.__e2eBorisTargets.push({
+                tick: cast.game.currentTick, target: target?.obj?.id ?? null, name: target?.obj?.name ?? null,
+                from: (new Error().stack ?? '').split(String.fromCharCode(10)).slice(2, 6).map((line) => line.trim()),
+            });
+            return own.call(this, obj, target, game);
+        };
+        return true;
+    });
     await orderUnits(page, [ids5.boris], OrderType.Move, moveTile.rx, moveTile.ry);
-    // Silence his AKM for the rest of the phase: with the building still in
-    // [Flare] Range=12 a passive re-acquire would set a target again, and
-    // `canStartMission`'s `target !== this.target` clause would re-point the
-    // very planes this phase is watching fly home.
     const broke5 = await page.evaluate(() => {
         const cast = window.__e2eCast;
-        cast.boris.attackTrait.setDisabled(true);
         return {
             tick: cast.game.currentTick,
             borisTile: `${cast.boris.tile.rx},${cast.boris.tile.ry}`,
             hp: cast.targetA.healthTrait.getHitPoints(),
+            borisArmed: !cast.boris.attackTrait.isDisabled?.(),
         };
     });
     log(`  Move order issued at tick ${broke5.tick} to ${moveTile.rx},${moveTile.ry}; ${JSON.stringify(broke5)}`);
-    await caption(page, 'AC-14 channel broken: Boris walked away\nthe MiGs reverse and fly back out the edge they came in from');
+    await caption(page, 'AC-18, AC-19, AC-20 channel broken: Boris walked away, weapons on\nevery MiG turns where it is for the owner edge; no stop, no return to the building');
     // The turn is sampled at FAST_POLL_MS (~0.6 tiles of travel per poll, not
-    // ~2) because the inward excursion it measures is a few tiles, then
-    // the egress off the map goes back on the phases' own grid.
+    // ~2), then the egress off the map goes back on the phases' own grid.
     const turn5 = await sample(page, strikeProbe, {
         every: FAST_POLL_MS, times: 80, arg: ['targetA', MISSILE_TYPE],
         until: (row) => row.planes === 0,
@@ -1140,96 +1199,154 @@ export async function run({ page, expect, table, section, log }) {
     });
     const after5 = [...turn5, ...egress5];
     const strike5 = [...launched5, ...approach5, ...after5];
-    table('  the strike after the channel broke', strike5, COLUMNS);
+    table('  the strike after the channel broke', strike5, COLUMNS_BREAK);
     const log5 = await dropLog(page);
     log(`  sounds ${JSON.stringify(log5.sounds)}; hits ${JSON.stringify(log5.hits)}; fires ${JSON.stringify(log5.fires)}`);
     const borisAfter = await page.evaluate(() => {
         const boris = window.__e2eCast.boris;
-        return { rx: boris.tile.rx, ry: boris.tile.ry };
+        return {
+            rx: boris.tile.rx, ry: boris.tile.ry,
+            target: boris.attackTrait.currentTarget?.obj?.id ?? null,
+            armed: !boris.attackTrait.isDisabled?.(),
+        };
     });
-    log(`  Boris ended at ${borisAfter.rx},${borisAfter.ry} (ordered to ${moveTile.rx},${moveTile.ry})`);
+    log(`  Boris ended at ${borisAfter.rx},${borisAfter.ry} (ordered to ${moveTile.rx},${moveTile.ry}), target ${borisAfter.target}, armed ${borisAfter.armed}`);
+    const borisTargets5 = await page.evaluate(() => {
+        const cast = window.__e2eCast;
+        delete cast.boris.attackTrait.setCurrentTarget;
+        const out = window.__e2eBorisTargets;
+        delete window.__e2eBorisTargets;
+        return out;
+    });
+    log(`  targets Boris took after the break order: ${JSON.stringify(borisTargets5)}`);
     expect(inFramedBox(borisAfter, stage.framed.box), 'Boris walked to a tile inside the framed box',
         { borisAfter, box: stage.framed.box });
 
     const axis5 = laneIsColumn ? 'ry' : 'rx';
     const series5 = laneSeries(strike5, axis5);
     // The tick the teardown ran on: the mark clears in the same `clearTarget`
-    // call that decides short-or-past, so it is the tick the margin is applied.
+    // call that sends the planes home.
     const unmarked5 = after5.find((row) => row.marked !== true);
     expect(!!unmarked5, 'the mark is cleared when the channel breaks',
         { marked: after5.map((row) => row.marked).slice(0, 12) });
     const teardownTick = unmarked5 ? unmarked5.tick : broke5.tick;
     log(`  mark cleared at tick ${teardownTick}, ${teardownTick - broke5.tick} ticks after the break order`);
-    const turns = [...series5.entries()].map(([id, points]) => ({ id, ...reversal(points, broke5.tick, inward, teardownTick) }));
-    log(`  lane axis ${axis5}, inbound sign ${inward}; per plane ${JSON.stringify(turns)}`);
-    expect(turns.length > 0 && turns.every((turn) => turn.inboundSteps > 0),
-        'every plane was flying INTO the map before the break', { turns });
-    expect(turns.every((turn) => turn.reversedAt !== null && turn.reversedAt - broke5.tick <= REVERSE_TICKS),
-        `every plane reversed its heading within ${REVERSE_TICKS} ticks (${seconds(REVERSE_TICKS)} s) of the break, `
-        + 'which covers the ~120-tick stop manoeuvre and the turn after it',
-        { breakTick: broke5.tick, turns });
-    expect(turns.every((turn) => turn.towardTarget < 0),
-        'every plane ended nearer the edge it entered from than the tile it held at the break',
-        { edge: edge.edge, axis: axis5, turns });
+    const afterTeardown = after5.filter((row) => row.tick >= teardownTick && row.planes > 0);
+    /**
+     * AC-20: Boris has his weapons the whole time. The abandoned building takes
+     * no missile, the strike never takes it back as its target, and every
+     * plane stays retreating until it is gone -- `resetTarget` would lift the
+     * flag on a re-pointed plane.
+     */
+    const repointed5 = afterTeardown.filter((row) => row.strikeTarget !== null || row.retreating.some((flag) => flag !== true));
+    expect(broke5.borisArmed && repointed5.length === 0,
+        'AC-20 with Boris armed, no plane is re-pointed at the building: no strike target, every plane retreating, at every sample',
+        { borisArmed: broke5.borisArmed, repointed: repointed5.map((row) => ({ tick: row.tick, strikeTarget: row.strikeTarget, retreating: row.retreating })).slice(0, 8) });
     const missiles5 = log5.hits.filter((hit) => hit.name === TARGET_TYPE && hit.tick > broke5.tick && hit.damage >= 100);
-    expect(missiles5.length === 0, 'the abandoned target takes no missile after the break',
+    expect(missiles5.length === 0, 'AC-20 the abandoned target takes no missile after the break',
         { breakTick: broke5.tick, hits: log5.hits });
     const hpAfterBreak = [...new Set(after5.map((row) => row.hp))];
     expect(hpAfterBreak.length === 1 && hpAfterBreak[0] === broke5.hp,
-        'and its hit points never move from the break onward',
+        'AC-20 and its hit points never move from the break onward',
         { atBreak: broke5.hp, series: hpAfterBreak });
+    const turns = [...series5.entries()].map(([id, points]) => ({ id, ...reversal(points, broke5.tick, inward, teardownTick) }));
+    log(`  lane axis ${axis5}, inbound sign ${inward}; per plane (reported) ${JSON.stringify(turns)}`);
+    expect(turns.length > 0 && turns.every((turn) => turn.inboundSteps > 0),
+        'every plane was flying INTO the map before the break', { turns });
+    /**
+     * AC-18: every plane is sent to a cell just outside the usable area
+     * (`MapBounds.getLocalSize()`, retail's VisibleRect) across the side the
+     * team came in over -- the side nearest the lane's spawn cell, computed
+     * here from the lane the framing predicted, not read off the trait. Retail
+     * draws that cell anywhere along the side (PickCellOnEdge @0x4AA440), so a
+     * plane near the side may fly along it rather than straight back; the
+     * lane-axis numbers above are reported, not asserted.
+     */
+    const local5 = stage.lanes.targetA.local;
+    const spawn5 = stage.lanes.targetA.spawnDxDy;
+    const sideDistances = [
+        spawn5.dy - local5.y,
+        local5.x + local5.width - 1 - spawn5.dx,
+        local5.y + local5.height - 1 - spawn5.dy,
+        spawn5.dx - local5.x,
+    ];
+    const side5 = sideDistances.indexOf(Math.min(...sideDistances));
+    const acrossSide = (tile) => {
+        const inX = tile.dx >= local5.x && tile.dx < local5.x + local5.width;
+        const inY = tile.dy >= local5.y && tile.dy < local5.y + local5.height;
+        switch (side5) {
+            case 0: return inX && tile.dy >= local5.y - 2 && tile.dy < local5.y;
+            case 2: return inX && tile.dy >= local5.y + local5.height && tile.dy < local5.y + local5.height + 2;
+            case 3: return inY && tile.dx >= local5.x - 2 && tile.dx < local5.x;
+            default: return inY && tile.dx >= local5.x + local5.width && tile.dx < local5.x + local5.width + 2;
+        }
+    };
+    const firstAfter5 = afterTeardown[0];
+    const destinations5 = firstAfter5 ? firstAfter5.planeIds.map((id, index) => ({ id, ...firstAfter5.destinations[index] })) : [];
+    log(`  entry side ${['top', 'right', 'bottom', 'left'][side5]} (spawn dx/dy ${JSON.stringify(spawn5)}, local ${JSON.stringify(local5)}); `
+        + `retreat destinations ${JSON.stringify(destinations5)}`);
+    expect(destinations5.length > 0 && destinations5.every((destination) => destination.dx !== undefined && acrossSide(destination)),
+        `AC-18 on the first sample after the teardown every plane flies to a cell just outside the usable area across the side it came in over (${['top', 'right', 'bottom', 'left'][side5]})`,
+        { side: side5, local: local5, destinations: destinations5 });
+    const endings5 = turns.map((turn) => {
+        const rows = afterTeardown.filter((row) => row.planeIds.includes(turn.id));
+        const lastRow = rows[rows.length - 1];
+        const index = lastRow ? lastRow.planeIds.indexOf(turn.id) : -1;
+        return { id: turn.id, lastTick: lastRow?.tick ?? null, offDestination: index >= 0 ? lastRow.destinations[index]?.leptons ?? null : null };
+    });
+    expect(endings5.every((ending) => ending.offDestination !== null && ending.offDestination <= 3 * 256),
+        'AC-18 and every plane was last seen within 3 tiles of that cell before it left the map',
+        { endings: endings5 });
+    /**
+     * AC-19, the live half (the unit test over real MoveTask ticks is the
+     * other): from the teardown on, no plane has a cancelling task -- the
+     * retreat re-targets the running move instead of cancelling it -- and no
+     * plane brakes. A cancelled move flies WingedLocomotor's cancel branch,
+     * which heads for the plane's own tile and slows into it.
+     */
+    expect(afterTeardown.length > 0 && afterTeardown.every((row) => row.cancelling.every((flag) => flag === false)),
+        'AC-19 no plane has a cancelled (stop-manoeuvre) task at any sample after the teardown',
+        { cancelling: afterTeardown.map((row) => ({ tick: row.tick, cancelling: row.cancelling })).slice(0, 12) });
+    // Every sample while the plane is more than 2 tiles from its retreat cell:
+    // a flight that reaches its destination slows over the last tile, like any
+    // flight end (WingedLocomotor lerps the speed inside one tile).
+    const cruiseSpeeds5 = afterTeardown.flatMap((row) => row.speeds
+        .filter((speed, index) => (row.destinations[index]?.leptons ?? 0) > 2 * 256));
+    const minSpeed5 = Math.min(...cruiseSpeeds5);
+    expect(cruiseSpeeds5.length > 0 && minSpeed5 >= cruise5 * 0.9,
+        `AC-19 and no plane slows below 90 % of cruise (${cruise5}) until it is 2 tiles from its retreat cell -- the minimum was ${minSpeed5}`,
+        { cruise: cruise5, samples: cruiseSpeeds5.length, minimum: minSpeed5 });
     const last5 = strike5[strike5.length - 1];
     expect(last5.planes === 0 && !last5.onMission, 'every plane left the map and the strike is over',
         { planes: last5.planes, onMission: last5.onMission, tick: last5.tick });
     expect(last5.dissolve !== null && last5.dissolve >= turns.reduce((latest, turn) => Math.max(latest, turn.lastSeenTick), 0),
         'the recharge clock is stamped once the last plane is gone (SPEC-AIR-10)',
         { dissolve: last5.dissolve, lastPlaneSeen: turns.map((turn) => turn.lastSeenTick) });
-    /**
-     * The one quantity the margin claims to bound, asserted and not just
-     * logged: revert the trait to a smaller bound and this goes red instead of
-     * passing with the number sitting in the log.
-     *
-     * The comparison carries EXCURSION_QUANTISATION_TILES on the MEASUREMENT
-     * side. The excursion is a difference of tile coordinates, so a true 4.6
-     * tiles is read as 5 -- a rounded-up measurement against a continuous
-     * bound, and at 5 vs 5.179 the check had 0.18 tiles of headroom and would
-     * have gone red on the next map for no defect. This allowance is the
-     * measurement's own granularity, NOT slack in the bound: the value this
-     * assertion exists to catch was wrong by about a factor of two, which one
-     * tile does not hide. It must not be widened to make a future red go away
-     * -- a red here means the excursion outgrew the margin, which is the
-     * finding, and the answer is the trait's derivation (turn radius plus the
-     * break lag, clamped to half the approach), not a bigger allowance.
-     */
-    const excursionBound = margin5 + EXCURSION_QUANTISATION_TILES;
-    expect(turns.every((turn) => turn.excursion !== null && turn.excursion <= excursionBound),
-        `every plane's inward excursion after the teardown is inside the trait's own margin `
-        + `(${margin5} + ${EXCURSION_QUANTISATION_TILES} tile of measurement quantisation = ${excursionBound})`,
-        { margin: margin5, bound: excursionBound, turns: turns.map((turn) => ({ id: turn.id, excursion: turn.excursion })) });
-    log(`  inward excursion from the teardown tick (tiles along the lane; the trait's margin is ${margin5}): `
-        + `${JSON.stringify(turns.map((turn) => ({ id: turn.id, excursion: turn.excursion, reverseTicks: turn.reversedAt - broke5.tick })))}`);
+    expect(borisAfter.target !== targetA.id, 'Boris himself did not take the abandoned building back as his target',
+        { borisTarget: borisAfter.target, targetA: targetA.id });
+    log(`  inward excursion from the teardown tick (tiles along the lane; reported, not bounded: retail turns the plane where it is): `
+        + `${JSON.stringify(turns.map((turn) => ({ id: turn.id, excursion: turn.excursion, reverseTicks: turn.reversedAt === null ? null : turn.reversedAt - broke5.tick })))}`);
     reportTimings('broken channel', log, log5, strike5, ELITE_RECHARGE);
     log(`  break order at tick ${broke5.tick}, ${broke5.tick - (log5.spawns[0]?.tick ?? broke5.tick)} ticks after the team spawned`);
     const flight5 = last5.tick - broke5.tick;
     log(`  broken channel: break at tick ${broke5.tick}, last plane gone at tick ${last5.tick} `
         + `(${flight5} ticks = ${seconds(flight5)} s at speed 6); reversal took `
-        + `${JSON.stringify(turns.map((turn) => turn.reversedAt - broke5.tick))} ticks per plane`);
-    await page.evaluate(() => {
-        window.__e2eCast.boris.attackTrait.setDisabled(false);
-        return true;
-    });
+        + `${JSON.stringify(turns.map((turn) => (turn.reversedAt === null ? null : turn.reversedAt - broke5.tick)))} ticks per plane`);
 
     } else log('  phase 5 skipped (E2E_AIR_PHASES)');
 
     // ------------------------------------------------------------- phase 6
     if (PHASES.has(6)) {
     section('phase 6: the run fires a real missile (AC-16; SPEC-AIR-31)');
-    await caption(page, 'Boris airstrike -- AC-16 the MiGs fire a real missile\nAirToGroundMissile in the air, Maverick3 WeaponFire, 375 hp per hit');
+    await caption(page, 'Boris airstrike -- AC-16, AC-22 the MiGs fire a real missile\nAirToGroundMissile from PrimaryFireFLH=25,100,0, Maverick3 WeaponFire, 375 hp per hit');
     const fresh6 = await ensureBoris();
     if (!fresh6) await untilReady(page, 'targetA', ELITE_RECHARGE);
     await ensureTarget('targetA', targetA, tilesA);
     await ensureTarget('targetB', targetB, tilesB);
     await castSelect(page, ['boris', 'targetA']);
+    // The target cell the release distance is measured to, read while the
+    // building still stands (the run destroys it).
+    const centre6 = (await addToCast(page, 'targetA', (await castIds(page)).targetA)).centre;
     const launched6 = await launch(page, 'targetA', log);
     // FAST_POLL_MS, not POLL_MS: the projectile has to be caught in the air.
     const run6 = await sample(page, strikeProbe, {
@@ -1258,6 +1375,32 @@ export async function run({ page, expect, table, section, log }) {
         { hits: hits6, fires: fires6.length, missiles: log6.missiles.length });
     expect(fires6.length >= hits6.length, 'every hit is preceded by a fire event -- no damage without a shot',
         { fires: fires6.length, hits: hits6.length });
+    /**
+     * AC-22: each missile appears at the plane's position plus PrimaryFireFLH
+     * rotated by the plane's heading. The heading is read off the plane's
+     * velocity (it flies straight through its run), not off the facing code
+     * the muzzle uses, so the check is the rule and not the implementation.
+     */
+    const flh6 = log6.missiles.filter((missile) => missile.firer?.name === 'BPLN').map((missile) => {
+        const dx = missile.at.x - missile.firer.at.x;
+        const dz = missile.at.z - missile.firer.at.z;
+        const speed = Math.hypot(missile.firer.velocity.x, missile.firer.velocity.z);
+        const hx = missile.firer.velocity.x / speed;
+        const hz = missile.firer.velocity.z / speed;
+        return {
+            id: missile.id, tick: missile.tick, speed: Number(speed.toFixed(2)),
+            forward: Number((dx * hx + dz * hz).toFixed(1)),
+            lateral: Number((dx * -hz + dz * hx).toFixed(1)),
+            height: Number((missile.at.y - missile.firer.at.y).toFixed(1)),
+        };
+    });
+    log(`  missile spawn offsets in the plane's heading frame (leptons): ${JSON.stringify(flh6)}`);
+    expect(flh6.length > 0 && flh6.every((entry) => entry.speed > 0
+        && Math.abs(entry.forward - FIRE_FLH.forward) <= FLH_TOLERANCE_LEPTONS
+        && Math.abs(Math.abs(entry.lateral) - FIRE_FLH.lateral) <= FLH_TOLERANCE_LEPTONS),
+    `AC-22 every missile spawns ${FIRE_FLH.forward} leptons ahead of the plane and ${FIRE_FLH.lateral} to one side (PrimaryFireFLH=25,100,0, `
+        + `within ${FLH_TOLERANCE_LEPTONS})`, { offsets: flh6 });
+    expectReleaseAtRange('bombing run', log6, centre6);
     reportTimings('bombing run', log, log6, strike6, ELITE_RECHARGE);
     const firstFire = fires6[0];
     const firstHit = hits6[0];

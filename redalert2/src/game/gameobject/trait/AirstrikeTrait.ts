@@ -6,7 +6,6 @@ import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { TaskGroup } from "@/game/gameobject/task/system/TaskGroup";
 import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
-import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { UnlandableTrait } from "@/game/gameobject/trait/UnlandableTrait";
 import { AirstrikeTargetMark } from "@/game/gameobject/trait/AirstrikeTargetMark";
 import { tickAirstrikeTintPulse } from "@/game/gameobject/trait/AirstrikeTintPulse";
@@ -17,7 +16,6 @@ import { NotifyUnspawn } from "@/game/gameobject/trait/interface/NotifyUnspawn";
 import { NotifyTargetChange } from "@/game/gameobject/trait/interface/NotifyTargetChange";
 import { Vector2 } from "@/game/math/Vector2";
 import { bresenham } from "@/util/bresenham";
-import { degToRad } from "@/game/math/geometry";
 
 // Retail AirstrikeClass::SpawnAircraft (@0x41D860) and ReassignTarget
 // (@0x41DA20) both call StartAirstrikeTimer(100000) on a building target. The
@@ -27,14 +25,10 @@ const TARGET_MARK_TIMER_TICKS = 100000;
 // to the target's stage, `0070E30C`, before it charges the timer - the pulse
 // automaton (AirstrikeTintPulse.ts) takes it to stage 1 on the next tick.
 const TARGET_MARK_TINT_STAGE = 0;
-// How close a plane has to be to its target before it starts its bombing run.
-const DROP_RANGE_TILES = 2;
-// Ticks between the order that breaks the channel and the teardown that reads
-// the planes' tiles: the order lands on the command tick, the attack task drops
-// the target, and only then does `clearTarget` run. Measured at ~12 on the live
-// stage (Move order tick vs the tick the mark cleared, run
-// `e2e/out/boris-airstrike-2026-09-05T16-35-49.webm`).
-const BREAK_ORDER_LAG_TICKS = 12;
+// One cell further out across each side of the usable area, in rx/ry: the
+// screen-aligned dx = rx - ry and dy = rx + ry (plus constants), so top is
+// (-1,-1), right (+1,-1), bottom (+1,+1), left (-1,+1).
+const OUTWARD_STEP = [new Vector2(-1, -1), new Vector2(1, -1), new Vector2(1, 1), new Vector2(-1, 1)];
 
 interface StrikePlane {
     obj: any;
@@ -47,13 +41,16 @@ interface StrikePlane {
     retreating: boolean;
     /** The flight this trait gave the plane, so it can retask its own plane. */
     flight?: TaskGroup;
-    /**
-     * The lane the plane was last given, kept for the teardown: a retreat
-     * decides between the two lanes known when the flight was issued instead of
-     * deriving a heading from where the plane happens to be.
-     */
+    /** The strike lane the plane was last given: entry tile, exit tile, the target it flies over. */
     lane?: { fromTile: any; toTile: any; targetTile: any };
 }
+
+/**
+ * A side of the usable area, retail's `VisibleRect`, in the screen-aligned
+ * dx/dy coordinates `MapBounds.getLocalSize()` is expressed in. Numbered as
+ * retail's `Edge` / `StartingEdge`: 0 top, 1 right, 2 bottom, 3 left.
+ */
+type ScreenSide = 0 | 1 | 2 | 3;
 
 /**
  * One `AirstrikeClass` per techno that declares the airstrike keys, built by
@@ -73,6 +70,10 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     private planeRules?: any;
     private weaponRules?: any;
     private planes: StrikePlane[] = [];
+    /** The side of the usable area the team entered over, where a retreat sends it (`chooseRetreatSide`). */
+    private retreatSide?: ScreenSide;
+    /** The retreat candidates on `retreatSide`, worked out once per team (`getRetreatCells`). */
+    private retreatCells?: Vector2[];
 
     isOnMission(): boolean {
         return this.onMission;
@@ -152,6 +153,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         if (!entryPoint) {
             return;
         }
+        this.retreatCells = undefined;
         const planeRules = game.rules.getObject(planeType, ObjectType.Aircraft);
         this.planeRules = planeRules;
         this.weaponRules = planeRules.primary
@@ -169,6 +171,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             this.teamDissolveFrame = game.currentTick;
             return;
         }
+        this.retreatSide = this.chooseRetreatSide(this.planes[0].lane!.fromTile, game);
         const voice = game.rules.audioVisual.airstrikeAttackVoice;
         if (voice) {
             game.events.dispatch(new TriggerSoundFxEvent(voice, this.planes[0].obj.tile));
@@ -197,8 +200,8 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         if (!this.onMission) {
             return;
         }
-        const rangeHelper = new RangeHelper(game.map.tileOccupation);
         const targetTile = targetAlive ? (target.centerTile ?? target.tile) : undefined;
+        const releaseRange = this.getReleaseRangeLeptons();
         for (const plane of this.planes.slice()) {
             if (plane.obj.isDestroyed || !plane.obj.isSpawned) {
                 this.removeAircraft(plane, game);
@@ -211,7 +214,7 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             if (plane.retreating || !targetTile || plane.ammo <= 0) {
                 continue;
             }
-            if (!rangeHelper.isInTileRange(plane.obj.tile, targetTile, 0, DROP_RANGE_TILES)) {
+            if (!this.isInReleaseRange(plane, targetTile, releaseRange)) {
                 continue;
             }
             if (plane.burstsLeft <= 0) {
@@ -226,6 +229,38 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
                 plane.ammo--;
             }
         }
+    }
+
+    /**
+     * The release distance: the plane's weapon `Range` in leptons
+     * (`[Maverick3] Range=4` -> 1024). A `Fighter=yes` plane goes straight to
+     * the firing state of `AircraftClass::Mission_Attack` @0x417FE0 and fires
+     * as soon as `GetFireError` is OK
+     * (`out/AircraftClass_Mission_Attack_0x417FE0.c:172-189,246-282`); the
+     * range part of that is `IsCloseEnough` @0x6F77B0 -> `InRange` @0x6F7220,
+     * the distance compared with `WeaponTypeClass::Range`
+     * (`out/TechnoClass_InRange_0x6F7220.c:46,138-143`). A plane type with no
+     * weapon never releases.
+     */
+    private getReleaseRangeLeptons(): number {
+        return (this.weaponRules?.range ?? 0) * Coords.LEPTONS_PER_TILE;
+    }
+
+    /**
+     * Horizontal distance from the plane to the centre of the target's cell.
+     * Horizontal, because `IsCloseEnough` gives an airborne firer the target's
+     * own height before it measures (`out/TechnoClass_IsCloseEnough_ReSource_0x6F77B0.c:62-63`);
+     * to the cell, because `Launch` @0x41D860 hands the planes the cell under
+     * the target's centre (`MapClass::GetCellAt`, the call at 0x41D907), not
+     * the building, so no foundation bonus applies.
+     */
+    private isInReleaseRange(plane: StrikePlane, targetTile: any, rangeLeptons: number): boolean {
+        const position = plane.obj.position.getMapPosition();
+        if (!position) {
+            return false;
+        }
+        const centre = new Vector2((targetTile.rx + 0.5) * Coords.LEPTONS_PER_TILE, (targetTile.ry + 0.5) * Coords.LEPTONS_PER_TILE);
+        return position.sub(centre).length() <= rangeLeptons;
     }
 
     /**
@@ -298,18 +333,13 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * non-cancellable against outside orders and the trait lifts its own flag
      * when it retasks one.
      *
-     * `UnitOrderTrait.cancelAllTasks` only flags the old group Cancelling; the
-     * `TaskRunner` keeps ticking it, and once its `MoveTask` has finished its
-     * stop manoeuvre the group starts its not-yet-started `CallbackTask` too.
-     * The unspawn callback therefore checks that its flight is still the
-     * plane's current one, or a re-pointed plane vanishes two seconds later.
-     *
-     * That stop manoeuvre takes ~120 ticks, and the Cancelling group is
-     * blocking, so a flight queued behind it stays NotStarted for the whole
-     * window. A further re-point inside it must not cancel that queued group:
-     * `Task.cancel` throws on a NotStarted task with children and the sim
-     * halts. A superseded flight that never started is dropped from the
-     * plane's task list instead - its callback can then never run.
+     * Called for the launch, and by `redirect` for a flight it cannot re-target
+     * in place. A flight that never started is dropped from the plane's task
+     * list (`Task.cancel` throws on a NotStarted task with children); a running
+     * one is cancelled. `UnitOrderTrait.cancelAllTasks` only flags the old
+     * group Cancelling and the `TaskRunner` keeps ticking it, so its unspawn
+     * callback can still run later: the callback therefore checks that its
+     * flight is still the plane's current one.
      */
     private flyTo(plane: StrikePlane, waypoints: any[], game: any): void {
         if (plane.flight) {
@@ -347,10 +377,8 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         const targetTile = target.centerTile ?? target.tile;
         const targetCoords = new Vector2(targetTile.rx, targetTile.ry);
         for (const plane of this.planes) {
-            // A plane this loop skips keeps its old `lane`, target tile and all,
-            // on purpose: it is not flying at the strike's new target, and the
-            // teardown's short/past decision has to be taken against the flight
-            // the plane is actually on.
+            // ResetTarget @0x41DA20 re-aims only planes with Ammo > 0; a spent
+            // plane keeps the flight it is on.
             if (plane.ammo <= 0) {
                 continue;
             }
@@ -362,11 +390,13 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
             plane.burstsLeft = 0;
             plane.retreating = false;
             plane.lane = { fromTile: plane.obj.tile, toTile: flightPath.toTile, targetTile };
-            // The cancelled move carries the plane on down its OLD heading
-            // before the new group starts, so a single straight leg to the
-            // exit tile would miss the target: fly to the target first, then
-            // out along the current-tile -> target heading.
-            this.flyTo(plane, [targetTile, flightPath.toTile], game);
+            // ResetTarget only hands the plane a new target and the attack
+            // mission (`gamemd.exe.c:26421-26430`): no stop in between, so the
+            // running flight is re-targeted in place, like the retreat. The
+            // plane turns on a radius, so the target stays a waypoint of its
+            // own: fly over it first, then out along the current-tile ->
+            // target heading.
+            this.redirect(plane, [targetTile, flightPath.toTile], game);
         }
     }
 
@@ -390,11 +420,12 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
         }
         for (const plane of this.planes) {
             // @0x41DB40 walks the plane chain and, per plane, assigns mission 4
-            // (Retreat) - `(*vtable + 0x1e8)(4,0)` - and SetTarget(NULL). Only
-            // flagging the plane would leave an inbound one on its launch lane,
-            // flying on over the abandoned target: the wiki's "the MiGs simply
-            // turn back" is a new flight, not a cancelled attack. Which planes
-            // get one is retreatPlane's call.
+            // (Retreat) - `(*vtable + 0x1e8)(4,0)` - then SetTarget(NULL) and
+            // SetDestination(NULL, 1) (`out/AirstrikeClass_ClearTarget_0x41DB40.c:28-31`).
+            // Every plane, with no distance test: only flagging the plane would
+            // leave an inbound one on its launch lane, flying on over the
+            // abandoned target, and the wiki's "the MiGs simply turn back" is a
+            // new flight, not a cancelled attack.
             if (!plane.retreating && !plane.obj.isDestroyed && plane.obj.isSpawned) {
                 this.retreatPlane(plane, game);
             }
@@ -406,104 +437,153 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     }
 
     /**
-     * The teardown's per-plane decision, between the two lanes the plane's own
-     * flight was drawn from - never a fresh heading off its current tile, which
-     * would fly a plane that had already bombed straight back over the wreck:
-     *
-     *  - short of the target: turn back, out past the lane's entry tile;
-     *  - past it: keep the outbound lane it already has, and only stop firing.
-     *    It is leaving by the shortest route already.
-     *
-     * "Past" carries a margin, because the retreat leg is queued behind the
-     * cancelling launch `MoveTask` and only starts once that has finished its
-     * stop manoeuvre: a plane nearer the target than the distance it carries
-     * forward in that window would cross the target before turning.
+     * `AircraftClass::Mission_Retreat` @0x415A50 - vtable slot 0x230 of the
+     * `AircraftClass` vtable 0x7E22A4 (`out/AircraftClass_Mission_Retreat_0x415A50.c`).
+     * With the destination ClearTarget just nulled, it calls
+     * `MapClass::PickCellOnEdge` @0x4AA440 on the OWNER's `StartingEdge` with
+     * no current location and sets the cell it returns as the plane's
+     * destination. Nothing in it reads the target, the lane or the plane's
+     * distance to either: a plane short of the target, over it or past it heads
+     * for the same edge, so one past the target turns back across it (it no
+     * longer fires: its target is gone). The locomotor then turns the plane
+     * where it stands. The cell is one of `getRetreatCells`, drawn with ONE
+     * sim-RNG call per plane; the plane's flight ends on it and the callback
+     * unspawns it - the stand-in for retail removing an aircraft once it is
+     * outside the usable area (`AircraftClass::Update` @0x414BB0, the
+     * `IsLeavingMap` branch). A plane already standing on the drawn cell is
+     * sent one cell further out, so it never keeps an inbound flight.
      */
     private retreatPlane(plane: StrikePlane, game: any): void {
-        const lane = plane.lane;
-        if (!lane) {
+        const side = this.retreatSide;
+        if (side === undefined) {
             return;
         }
-        const from = new Vector2(lane.fromTile.rx, lane.fromTile.ry);
-        const heading = new Vector2(lane.toTile.rx, lane.toTile.ry).sub(from);
-        const laneLength = heading.length();
-        if (!laneLength) {
+        const cells = this.getRetreatCells(side, game);
+        if (!cells.length) {
             return;
         }
-        // Distance along the lane, measured from its entry tile.
-        const along = (x: number, y: number) => new Vector2(x, y).sub(from).dot(heading) / laneLength;
-        const alongPlane = along(plane.obj.tile.rx, plane.obj.tile.ry);
-        // `along(fromTile)` is 0 by construction, so this IS the whole approach.
-        const alongTarget = along(lane.targetTile.rx, lane.targetTile.ry);
-        // The margin may never swallow the lane: against a target closer to the
-        // border it is struck from than the margin, `alongTarget - margin` goes
-        // negative and every plane of that strike counts as past from its spawn
-        // tile onward, switching the retreat off for that whole class of target.
-        // Half the approach is the cap - a plane that has not flown half of its
-        // run has not meaningfully started it, and always turns back.
-        const margin = Math.min(this.getStopManoeuvreTiles(plane), Math.max(0, alongTarget) / 2);
-        if (alongPlane >= alongTarget - margin) {
-            return;
+        const cell = cells[game.generateRandomInt(0, cells.length - 1)].clone();
+        if (cell.x === plane.obj.tile.rx && cell.y === plane.obj.tile.ry) {
+            cell.add(OUTWARD_STEP[side]);
         }
-        // computeFlightPath walks FROM its second argument THROUGH its first out
-        // to the hard bounds: the lane's own tiles, swapped, give the lane home.
-        const reversed = this.computeFlightPath(from, new Vector2(lane.toTile.rx, lane.toTile.ry), game);
-        if (!reversed) {
-            return;
-        }
-        this.flyTo(plane, [reversed.toTile], game);
+        const tile = game.map.tiles.getByMapCoords(cell.x, cell.y) ?? game.map.tiles.getPlaceholderTile(cell.x, cell.y);
+        this.redirect(plane, [tile], game);
     }
 
     /**
-     * A bound, in tiles, on how far a plane still travels TOWARD ITS TARGET
-     * after the order that breaks the channel, before its heading has come
-     * round. Two terms, both driven by the plane's own speed:
-     *
-     *  - the turn. `WingedLocomotor` only sheds speed (2 leptons a tick,
-     *    `WingedLocomotor.ts:284`) while `deceleratingToTurn`, and the `||` at
-     *    `WingedLocomotor.ts:295` short-circuits that flag away in exactly the
-     *    case this margin guards - a cancel at cruise speed whose destination
-     *    lies outside the turn circle - so the plane holds `rules.speed` and
-     *    flies the circle of radius `r = speed / degToRad(rot)`
-     *    (`TargetUtil.computeTurnCircle`, `TargetUtil.ts:22`, called from
-     *    `WingedLocomotor.ts:292-294`). Turning through an angle t from a point
-     *    on heading h it reaches `P + (r*sin t, r*(1 - cos t))`, so its advance
-     *    ALONG h is `r*sin t`: it peaks at exactly `r` at the quarter turn and
-     *    is back to 0 after the half turn. `r` is the bound; `2r` is the LATERAL
-     *    offset of a half circle and never a forward distance.
-     *  - the lag. The teardown does not run on the tick the order lands
-     *    (`BREAK_ORDER_LAG_TICKS`) and the plane flies on at cruise speed
-     *    meanwhile, so the tile this trait reads is already that much further
-     *    down the lane.
-     *
-     * For a MiG: `[BPLN] Speed=16` -> 40.96 leptons a tick
-     * (`ObjectRules.iniSpeedToLeptonsPerTick`) and `ROT=2` -> 2.8125 degrees a
-     * tick, giving r = 834 leptons = 3.26 tiles plus 1.92 tiles of lag = ~5.18.
-     * The lag term is additive and speed-proportional, which is why the bound
-     * cannot be a multiple of `r`: a `ROT=10` plane has r = 0.65 tiles while the
-     * same lag still carries it 1.92.
-     *
-     * Checked against a live measurement: the scenario samples how far each
-     * plane still travels toward the target after the break and reported 2, 3, 3
-     * and 5 tiles (north stage) and 4-5 (south) measured from the ORDER tick,
-     * i.e. 0.1-3.1 tiles from the tick this margin is applied on (run
-     * `e2e/out/boris-airstrike-2026-09-05T16-35-49.webm`).
-     *
-     * This is a margin against THIS engine's stop manoeuvre, not a retail
-     * number: retail's `Mission::Retreat` (@0x41DB40) turns the plane where it
-     * stands, and one crossing while physically turning is unavoidable - it is
-     * the return leg that this prevents. A type with `ROT=0` cannot turn at all,
-     * and its infinite radius correctly means it is never asked to turn back.
+     * The side of the usable area the team entered over: the one nearest the
+     * first plane's spawn cell, measured on its dx/dy (a cell outside the area
+     * counts negative, so the side it lies beyond wins). Retail has ONE house
+     * edge for both ends of the flight: `SendAirstrikePlanes` @0x65E850 spawns
+     * the team with `PickCellOnEdge(StartingEdge, ...)` (the call at 0x65E89B)
+     * and `Mission_Retreat` sends it back with the same call on the same
+     * `StartingEdge` (`HouseClass+0x1E0`). Our spawn still comes in along the
+     * rx/ry grid edge nearest the owner's start (SPEC-AIR-9), so the side that
+     * edge crosses into the map is this engine's `StartingEdge`: the planes
+     * leave over the side they came over, as retail's do.
      */
-    private getStopManoeuvreTiles(plane: StrikePlane): number {
-        const speed = plane.obj.rules.speed ?? 0;
-        const rot = plane.obj.rules.rot ?? 0;
-        if (rot <= 0) {
-            return Number.POSITIVE_INFINITY;
+    private chooseRetreatSide(spawnTile: any, game: any): ScreenSide {
+        const local = game.map.mapBounds.getLocalSize();
+        const distances = [
+            spawnTile.dy - local.y,
+            local.x + local.width - 1 - spawnTile.dx,
+            local.y + local.height - 1 - spawnTile.dy,
+            spawnTile.dx - local.x,
+        ];
+        let side = 0;
+        for (let index = 1; index < 4; index++) {
+            if (distances[index] < distances[side]) {
+                side = index;
+            }
         }
-        const turnLeptons = speed / degToRad(rot);
-        const lagLeptons = speed * BREAK_ORDER_LAG_TICKS;
-        return (turnLeptons + lagLeptons) / Coords.LEPTONS_PER_TILE;
+        return side as ScreenSide;
+    }
+
+    /**
+     * The cells a retreat may be sent to: every cell just outside the usable
+     * area across `side`, one per screen column (row) of that side, ordered
+     * along it. Retail's `PickCellOnEdge` draws a position along that side of
+     * the screen-aligned `VisibleRect` (`MapClass+0x18C..0x198`, `this+63..66`;
+     * `out/MapClass_PickCellOnEdge_0x4AA440.c:110-133`) and keeps the first cell
+     * there that is NOT within the usable area (`:223`, `:269`;
+     * `MapClass::IsWithinUsableArea` @0x578460 tests the same rectangle). The
+     * usable area here is `MapBounds.getLocalSize()`, tested on the tile's
+     * dx/dy. A tile's dx and dy share a parity, so of the two rows (columns)
+     * just outside the side exactly one holds a cell for each position along it.
+     */
+    private getRetreatCells(side: ScreenSide, game: any): Vector2[] {
+        if (this.retreatCells) {
+            return this.retreatCells;
+        }
+        const local = game.map.mapBounds.getLocalSize();
+        // The map's own dx/dy numbering, read off one tile: dx - (rx - ry) and
+        // dy - (rx + ry) are the same constants for every tile of the map.
+        const origin = game.map.tiles.getByMapCoords(0, 0) ?? game.map.tiles.getPlaceholderTile(0, 0);
+        const dxBase = origin.dx - origin.rx + origin.ry;
+        const dyBase = origin.dy - origin.rx - origin.ry;
+        const cellAt = (dx: number, dy: number) => {
+            const sum = dy - dyBase;
+            const difference = dx - dxBase;
+            return (sum + difference) % 2 === 0
+                ? new Vector2((sum + difference) / 2, (sum - difference) / 2)
+                : undefined;
+        };
+        const cells: Vector2[] = [];
+        const horizontal = side === 0 || side === 2;
+        const from = horizontal ? local.x : local.y;
+        const to = horizontal ? local.x + local.width : local.y + local.height;
+        // The two screen rows (columns) just outside the side, nearest first.
+        const outside = side === 0 ? [local.y - 1, local.y - 2]
+            : side === 2 ? [local.y + local.height, local.y + local.height + 1]
+            : side === 3 ? [local.x - 1, local.x - 2]
+            : [local.x + local.width, local.x + local.width + 1];
+        for (let along = from; along < to; along++) {
+            for (const across of outside) {
+                const cell = horizontal ? cellAt(along, across) : cellAt(across, along);
+                if (cell) {
+                    cells.push(cell);
+                    break;
+                }
+            }
+        }
+        this.retreatCells = cells;
+        return cells;
+    }
+
+    /**
+     * Re-target the plane's running flight in place, the way ParadropEffect and
+     * SpyPlaneEffect turn their planes round (`MoveTask.updateTarget`):
+     * retail's ClearTarget sets the mission and nulls the destination in one
+     * call and Mission_Retreat hands out the new one on the next mission
+     * update, and ResetTarget only swaps the target, so nothing lies between
+     * the order and the turn. Cancelling the running `MoveTask` instead would
+     * queue the new flight behind the cancel's ~120-tick stop manoeuvre
+     * (WingedLocomotor's cancel branch brakes into the plane's own tile).
+     * The running move takes the first waypoint; legs still queued after it
+     * are replaced by the remaining waypoints; the unspawn callback stays last.
+     *
+     * A flight that has not started yet - issued this tick, before the plane's
+     * `UnitOrderTrait` ran - is replaced through `flyTo`: nothing runs, so
+     * nothing has to stop.
+     */
+    private redirect(plane: StrikePlane, waypoints: any[], game: any): void {
+        const flight = plane.flight;
+        if (flight?.status === TaskStatus.Running) {
+            const move = flight.children.find((child: any) => child instanceof MoveTask && child.status === TaskStatus.Running) as MoveTask | undefined;
+            if (move) {
+                move.updateTarget(waypoints[0], false);
+                for (let index = flight.children.length - 1; index >= 0; index--) {
+                    const child = flight.children[index];
+                    if (child instanceof MoveTask && child.status === TaskStatus.NotStarted) {
+                        flight.children.splice(index, 1);
+                    }
+                }
+                const legs = waypoints.slice(1).map((tile) => new MoveTask(game, tile, false, { allowOutOfBoundsTarget: true }));
+                flight.children.splice(flight.children.indexOf(move) + 1, 0, ...legs);
+                return;
+            }
+        }
+        this.flyTo(plane, waypoints, game);
     }
 
     /**
