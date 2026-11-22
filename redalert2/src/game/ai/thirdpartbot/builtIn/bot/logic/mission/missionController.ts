@@ -212,6 +212,16 @@ export class MissionController {
         const freeUnits: UnitWithMission[] = unitIds
             .map((unitId) => context.game.getGameObjectData(unitId))
             .filter((unit): unit is GameObjectData => !!unit)
+            // Guard: a working harvester is never recruited. Retail checks the
+            // unit's current mission (FootClass::CanBeRecruited @0x4DA230, the
+            // TeamClass member tests @0x6EA610 and @0x6F1E20, all through
+            // MissionClass::IsRecruitableMission @0x5B36E0), and rulesmd.ini
+            // [Harvest] has Recruitable=no. No stock mission requests a miner
+            // (aiTriggerDb drops harvester TaskForces; stock aimd.ini's miner
+            // teams run guard scripts anyway), so this only keeps a future or
+            // modded request from taking one off the ore. The bot never orders
+            // a miner, so a harvester is always on its harvest job here.
+            .filter((unit) => !unit.rules?.harvester)
             .map((unit) => ({
                 unit,
                 mission: this.unitIdToMission.get(unit.id),

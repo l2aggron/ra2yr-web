@@ -249,6 +249,89 @@ describe('waiting for a dock', () => {
     });
 });
 
+// Rework round 2 (bot houses). [General] HarvesterTooFarDistance=5 (retail
+// rulesmd.ini): a harvester farther than that from the refinery it wants
+// "will move next to it instead of reserving it". The waiting-cell ring
+// reaches 6.4 cells from the pad, and a waiter already on a valid ring cell
+// stays put, so a bot miner (no Dock order, explicitOrder=false) parked on an
+// outer ring cell was "too far" on every poll and stayed put on every poll:
+// a live ReturnOreTask, a full bin and a free dock, for ever.
+describe('a waiter beyond HarvesterTooFarDistance (AC-11, AC-12)', () => {
+    /** Ring cell (dx 4, dy 1) around the art QueueingCell (14,21): 5.10 cells from the pad. */
+    const FAR = { rx: 18, ry: 22 };
+
+    test('a waiter parked beyond the distance takes the free dock (AC-11)', () => {
+        const w = world();
+        const unit = w.harvester('H', FAR.rx, FAR.ry);
+        const task = startReturn(w, unit);
+        let reserved = false;
+        // 60 polls = 4 s of retail's 15-frame re-ask: no dock contender exists
+        for (let i = 0; i < 60 && !reserved; i++) {
+            task.children.length = 0;
+            expect(task.onTick(unit)).toBe(false);
+            const move = task.children.find((c: any) => c instanceof MoveTask) as any;
+            if (move) {
+                // it drives to its waiting cell first: arrive there
+                unit.tile = move.targetTile;
+                unit.moveTrait.lastMoveResult = MoveResult.Success;
+            }
+            reserved = w.refinery.dockTrait.hasReservedDockForUnit(unit);
+        }
+        expect(reserved).toBe(true);
+        expect(at((firstMove(task) as any).targetTile, PAD)).toBe(true);
+    });
+
+    test('the waiting cell is within the distance of the pad (AC-12)', () => {
+        const w = world();
+        const docked = w.harvester('A', PAD.rx, PAD.ry);
+        w.refinery.dockTrait.dockUnitAt(docked, 0);
+        // A crowd on every free cell within 5 of the pad except one, (15,24).
+        const keep = { rx: 15, ry: 24 };
+        for (let rx = 6; rx <= 22; rx++) {
+            for (let ry = 14; ry <= 30; ry++) {
+                if (rx >= 10 && rx < 14 && ry >= 20 && ry < 23) continue; // foundation
+                if (Math.hypot(rx - PAD.rx, ry - PAD.ry) > 5) continue;
+                if (EXITS.some((e) => e.rx === rx && e.ry === ry) || (rx === keep.rx && ry === keep.ry)) continue;
+                w.harvester('crowd' + rx + ',' + ry, rx, ry).unitOrderTrait.addTask(new WaitTicksTask(1000));
+            }
+        }
+        const unit = w.harvester('H', FAR.rx, FAR.ry);
+        const task = startReturn(w, unit);
+        expect(task.onTick(unit)).toBe(false);
+        const target = (firstMove(task) as any).targetTile;
+        expect(Math.hypot(target.rx - PAD.rx, target.ry - PAD.ry)).toBeLessThanOrEqual(5);
+        expect(at(target, keep)).toBe(true);
+    });
+});
+
+describe('a Dock order when every waiting cell is taken', () => {
+    test('keeps the chosen refinery and takes its dock once it frees', () => {
+        const w = world();
+        const docked = w.harvester('A', PAD.rx, PAD.ry);
+        w.refinery.dockTrait.dockUnitAt(docked, 0);
+        for (let rx = 6; rx <= 22; rx++) {
+            for (let ry = 14; ry <= 30; ry++) {
+                if (rx >= 10 && rx < 14 && ry >= 20 && ry < 23) continue; // foundation
+                if (Math.hypot(rx - PAD.rx, ry - PAD.ry) > 5) continue;
+                if (EXITS.some((e) => e.rx === rx && e.ry === ry)) continue;
+                w.harvester('crowd' + rx + ',' + ry, rx, ry).unitOrderTrait.addTask(new WaitTicksTask(1000));
+            }
+        }
+        const unit = w.harvester('H', 18, 22);
+        const task = new ReturnOreTask(w.game, w.refinery, false, true); // DockOrder: explicitOrder
+        unit.unitOrderTrait.addTask(task);
+        task.onStart(unit);
+        expect(task.onTick(unit)).toBe(false);
+        expect(unit.harvesterTrait.status).toBe(HarvesterStatus.MovingToRefinery);
+        expect(task.children[0]).toBeInstanceOf(WaitTicksTask);
+        w.refinery.dockTrait.undockUnit(docked);
+        task.children.length = 0;
+        expect(task.onTick(unit)).toBe(false);
+        expect(w.refinery.dockTrait.hasReservedDockForUnit(unit)).toBe(true);
+        expect(at((firstMove(task) as any).targetTile, PAD)).toBe(true);
+    });
+});
+
 describe('DockableTrait on teleport (AC-7)', () => {
     test('a teleport without keepDock releases the reservation', () => {
         const w = world();

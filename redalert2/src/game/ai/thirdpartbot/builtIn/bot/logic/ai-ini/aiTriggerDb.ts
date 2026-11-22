@@ -124,6 +124,8 @@ const FAILURE_WEIGHT_DELTA = -50;
 const TRACK_RECORD_COEFFICIENT = 1;
 
 const ENGINEER_NAMES = new Set(["ENGINEER", "SENGINEER", "YENGINEER"]);
+// Stock Harvester=yes units, the fallback when no rules lookup is supplied.
+const HARVESTER_NAMES = new Set(["HARV", "CMIN", "SMIN"]);
 
 function parseBool(value: string | undefined): boolean {
     return value?.trim().toLowerCase().startsWith("y") ?? false;
@@ -191,11 +193,14 @@ export class AiTriggerDatabase {
      * @param unitCost resolver for a unit's credit cost (0 if unknown)
      * @param buildingByIndex resolver for [BuildingTypes] list index → facts
      *        (used to categorize Attack Enemy Structure script actions)
+     * @param isHarvester whether a unit type is Harvester=yes (falls back to
+     *        the stock HARV/CMIN/SMIN names)
      */
     constructor(
         aiIni: IniFileLike,
         unitCost: (unitName: string) => number,
         buildingByIndex?: (index: number) => BuildingFacts | null,
+        isHarvester: (unitName: string) => boolean = (unitName) => HARVESTER_NAMES.has(unitName),
     ) {
         const taskForces = new Map<string, AiTaskForce>();
         const teamTypes = new Map<string, AiTeamType>();
@@ -358,6 +363,18 @@ export class AiTriggerDatabase {
                 // Engineer teams need capture scripting we don't emulate in
                 // combat squads; the dedicated EngineerMission covers that role.
                 if (Object.keys(taskForce.units).some((name) => ENGINEER_NAMES.has(name))) {
+                    continue;
+                }
+                // Harvester teams never become attack missions. Retail fills such
+                // a team only with a freshly built miner: a working one fails
+                // FootClass::CanBeRecruited @0x4DA230 (gamemd.exe.c:181566-181569,
+                // [Harvest] Recruitable=no), and the MissionController refuses to
+                // grant one as well, so the mission's request could never be met
+                // and queueController would keep buying miners for it. Stock
+                // aimd.ini's two miner teams (Soviet War Miner, Allied Chrono
+                // Miner) run guard scripts and were already outside the attack
+                // pool; this keeps a mod's attack team naming HARV out too.
+                if (Object.keys(taskForce.units).some((name) => isHarvester(name))) {
                     continue;
                 }
                 let totalCost = 0;

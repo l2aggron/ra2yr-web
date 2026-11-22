@@ -196,7 +196,21 @@ export function buildAiTriggerDatabase(context: SupabotContext): AiTriggerDataba
             };
         };
 
-        const db = new AiTriggerDatabase(aiIni, (unitName) => costs.get(unitName) ?? 0, buildingByIndex);
+        const harvesters = new Set<string>();
+        for (const rulesMap of [rulesApi?.infantryRules, rulesApi?.vehicleRules, rulesApi?.aircraftRules]) {
+            const entries: Iterable<[string, any]> = !rulesMap ? [] : rulesMap instanceof Map ? rulesMap.entries() : Object.entries(rulesMap);
+            for (const [name, rules] of entries) {
+                if (rules?.harvester) {
+                    harvesters.add(name);
+                }
+            }
+        }
+        const db = new AiTriggerDatabase(
+            aiIni,
+            (unitName) => costs.get(unitName) ?? 0,
+            buildingByIndex,
+            (unitName) => harvesters.has(unitName),
+        );
         const roleCounts = db.entries.reduce(
             (acc, e) => ((acc[e.role] = (acc[e.role] ?? 0) + 1), acc),
             {} as Record<string, number>,

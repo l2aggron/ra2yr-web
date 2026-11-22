@@ -89,8 +89,19 @@ export class ReturnOreTask extends Task {
             if (dockNumber === undefined ||
                 needsReservation ||
                 (distance > this.game.rules.general.harvesterTooFarDistance && !this.explicitOrder)) {
-                const queueingTile = this.findReachableQueueingTile(unit);
+                const islandIdMap = this.getIslandIdMap(unit);
+                const queueingTile = this.findReachableQueueingTile(unit, this.target, islandIdMap);
                 if (!queueingTile) {
+                    // A Dock order on a reachable refinery whose waiting cells
+                    // are all taken: keep the refinery the player picked, stand
+                    // and re-ask on the 15-frame cadence (an explicit return is
+                    // not held back by HarvesterTooFarDistance, so it takes the
+                    // dock from here once it frees). The LookingForRefinery scan
+                    // would issue a plain task and drop that choice.
+                    if (this.explicitOrder && this.isReachableRefinery(this.target, unit, islandIdMap)) {
+                        this.children.push(new WaitMinutesTask(1 / 60));
+                        return false;
+                    }
                     // Every waiting cell is taken or cut off: hand the harvester
                     // to the LookingForRefinery scan (re-polled every 5 s by
                     // HarvesterTrait) instead of dropping it Idle with a full bin.
@@ -264,7 +275,8 @@ export class ReturnOreTask extends Task {
      */
     private findReachableQueueingTile(unit: any, refinery: any = this.target, islandIdMap: any = this.getIslandIdMap(unit)): any {
         const exits = this.findPadExitTiles(refinery);
-        const isValid = (tile: any) => this.isValidQueueingTile(tile, unit, refinery, islandIdMap, exits);
+        const dockingTile = this.findRefineryDockingTile(refinery);
+        const isValid = (tile: any) => this.isValidQueueingTile(tile, unit, refinery, islandIdMap, exits, dockingTile);
         const queueingTile = this.findArtQueueingTile(refinery);
         // Already on a valid waiting cell within the search ring: stay put
         // (retail: within 3 cells of the refinery the harvester does not move),
@@ -331,8 +343,17 @@ export class ReturnOreTask extends Task {
                 Math.abs(tile.z - refinery.tile.z) < 2 &&
                 !tile.onBridgeLandType);
     }
-    private isValidQueueingTile(tile: any, unit: any, refinery: any, islandIdMap: any, exits: Set<any>): boolean {
+    private isValidQueueingTile(tile: any, unit: any, refinery: any, islandIdMap: any, exits: Set<any>, dockingTile: any): boolean {
         return !exits.has(tile) &&
+            // "Next to" the refinery means within [General]
+            // HarvesterTooFarDistance of its dock: from farther away the
+            // MovingToRefinery branch refuses to reserve and sends the
+            // harvester back to its waiting cell, so a waiting cell beyond the
+            // distance (the ring reaches 6.4 cells from the pad) held a bot
+            // miner on a free dock for ever (rulesmd.ini HarvesterTooFarDistance=5:
+            // "it will move next to it instead of reserving it").
+            this.rangeHelper.tileDistance(tile, dockingTile) <=
+                this.game.rules.general.harvesterTooFarDistance &&
             this.isReachableQueueingTile(tile, unit, refinery, islandIdMap) &&
             // a free cell, as MoveToDockTask.isValidQueueingTile requires
             (unit.zone === ZoneType.Air ||

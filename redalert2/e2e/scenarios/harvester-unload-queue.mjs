@@ -35,7 +35,7 @@ import { BuildStatus } from '../../src/game/gameobject/BuildStatus.ts';
 import { TiberiumType } from '../../src/engine/type/TiberiumType.ts';
 
 export const description =
-    'Six full War Miners crowd one refinery: every one unloads (AC-8), leaves the pad (AC-4), '
+    'Regression guard (player miners, Dock orders; the bot reproduction is bot-harvester-stall): six full War Miners crowd one refinery: every one unloads (AC-8), leaves the pad (AC-4), '
     + 'the next reserves the freed dock (AC-3), no waiter blocks the pad exit (AC-2), '
     + 'and a waiter under fire keeps its cycle (AC-9)';
 
