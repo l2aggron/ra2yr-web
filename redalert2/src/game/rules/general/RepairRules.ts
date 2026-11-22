@@ -9,7 +9,8 @@ export class RepairRules {
     readIni(ini: any): RepairRules {
         this.reloadRate = ini.getNumber("ReloadRate");
         this.repairPercent = ini.getNumber("RepairPercent");
-        this.repairRate = ini.getNumber("RepairRate");
+        // Retail RulesClass ctor 0x665650 stores 0.016 into Rules+0x16E0 when the key is absent.
+        this.repairRate = ini.getNumber("RepairRate", 0.016);
         this.repairStep = ini.getNumber("RepairStep");
         this.uRepairRate = ini.getNumber("URepairRate");
         this.iRepairRate = ini.getNumber("IRepairRate");

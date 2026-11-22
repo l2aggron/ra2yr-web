@@ -23,12 +23,15 @@ export class HouseSelfHealTrait {
     [NotifyTick.onTick](game: any): void {
         const general = game.rules.general;
         const frame = game.currentTick;
-        const healInfantry = frame % general.selfHealInfantryFrames === 0;
-        const healUnits = frame % general.selfHealUnitFrames === 0;
+        // A cadence of 0 or less never fires (retail's idiv would fault on 0).
+        const healInfantry = general.selfHealInfantryFrames > 0 && frame % general.selfHealInfantryFrames === 0;
+        const healUnits = general.selfHealUnitFrames > 0 && frame % general.selfHealUnitFrames === 0;
         if (!healInfantry && !healUnits) {
             return;
         }
-        for (const player of game.getCombatants()) {
+        // Every house, no combatant filter: retail runs the step per object from
+        // its owner house (TechnoClass::Update @0x6F9E50), civilians included.
+        for (const player of game.getAllPlayers()) {
             const infantryStep = healInfantry
                 ? general.selfHealInfantryAmount * this.countGain(player, 'infantryGainSelfHeal')
                 : 0;

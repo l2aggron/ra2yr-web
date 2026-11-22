@@ -223,10 +223,12 @@ export class GeneralRules {
         this.returnStructures = ini.getBool('ReturnStructures');
         this.revealTriggerRadius = Math.min(10, ini.getNumber('RevealTriggerRadius'));
         this.shipSinkingWeight = ini.getNumber('ShipSinkingWeight');
-        this.selfHealInfantryFrames = ini.getNumber('SelfHealInfantryFrames');
-        this.selfHealInfantryAmount = ini.getNumber('SelfHealInfantryAmount');
-        this.selfHealUnitFrames = ini.getNumber('SelfHealUnitFrames');
-        this.selfHealUnitAmount = ini.getNumber('SelfHealUnitAmount');
+        // Retail reads these four as ints, with the RulesClass ctor defaults
+        // (0x665650) when the key is absent: frames 1000, amounts 1.
+        this.selfHealInfantryFrames = Math.trunc(ini.getNumber('SelfHealInfantryFrames', 1000));
+        this.selfHealInfantryAmount = Math.trunc(ini.getNumber('SelfHealInfantryAmount', 1));
+        this.selfHealUnitFrames = Math.trunc(ini.getNumber('SelfHealUnitFrames', 1000));
+        this.selfHealUnitAmount = Math.trunc(ini.getNumber('SelfHealUnitAmount', 1));
         this.sovietDisguise = ini.getString('SovietDisguise');
         this.spyMoneyStealPercent = ini.getNumber('SpyMoneyStealPercent');
         this.spyPowerBlackout = ini.getNumber('SpyPowerBlackout');

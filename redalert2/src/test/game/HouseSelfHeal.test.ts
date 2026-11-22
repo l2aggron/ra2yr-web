@@ -71,6 +71,31 @@ const OBJECT_INI =
 
 const objectIni = new IniFile(OBJECT_INI);
 
+function generalRulesFrom(extra: string): GeneralRules {
+    const rules = new GeneralRules();
+    const base = 'ParadropPlane=PDPLANE\n' + GENERAL_INI.split('\n').filter((l) => /^Prerequisite/.test(l)).join('\n') + '\n';
+    rules.readIni(new IniFile('[General]\n' + base + extra).getSection('General') as any);
+    return rules;
+}
+
+function healFrames(general: GeneralRules, upTo: number): number[] {
+    const world: any = {
+        rules: { general },
+        currentTick: 0,
+        traits: { filter: () => [] },
+        events: { dispatch: () => undefined }
+    };
+    const conscript = makeObject(ObjectType.Infantry, 'E2', undefined, 25);
+    const trait = new SelfHealingTrait();
+    const frames: number[] = [];
+    for (world.currentTick = 1; world.currentTick <= upTo; world.currentTick++) {
+        const before = conscript.healthTrait.getHitPoints();
+        (trait as any)[NotifyObjectTick.onTick](conscript, world);
+        if (conscript.healthTrait.getHitPoints() !== before) frames.push(world.currentTick);
+    }
+    return frames;
+}
+
 function generalRules(): GeneralRules {
     const rules = new GeneralRules();
     rules.readIni(new IniFile(GENERAL_INI).getSection('General') as any);
@@ -117,7 +142,7 @@ function scenario() {
         currentTick: 1,
         traits: { filter: () => [] },
         events: { dispatch: () => undefined },
-        getCombatants: () => players
+        getAllPlayers: () => players
     };
     const trait = new HouseSelfHealTrait();
     const addPlayer = (name: string) => {
@@ -153,6 +178,41 @@ describe('self-heal rules (AC-1)', () => {
         expect(technoRules(ObjectType.Building, 'CAMACH').infantryGainSelfHeal).toBe(0);
         expect(technoRules(ObjectType.Building, 'GAPOWR').infantryGainSelfHeal).toBe(0);
         expect(technoRules(ObjectType.Building, 'GAPOWR').unitsGainSelfHeal).toBe(0);
+    });
+});
+
+describe('retail defaults and integer reads (RulesClass ctor 0x665650)', () => {
+    test('keys absent -> frames 1000, amounts 1, RepairRate .016 (period 14)', () => {
+        const general = generalRulesFrom('');
+        expect(general.selfHealInfantryFrames).toBe(1000);
+        expect(general.selfHealInfantryAmount).toBe(1);
+        expect(general.selfHealUnitFrames).toBe(1000);
+        expect(general.selfHealUnitAmount).toBe(1);
+        expect(healFrames(general, 30)).toEqual([14, 28]);
+    });
+
+    test('a fractional ini value is read as an int', () => {
+        const general = generalRulesFrom('SelfHealInfantryAmount=20.9\nSelfHealInfantryFrames=50.7\n');
+        expect(general.selfHealInfantryAmount).toBe(20);
+        expect(general.selfHealInfantryFrames).toBe(50);
+    });
+
+    test('RepairRate=.0175 heals on frame 15, not 16 (truncated period)', () => {
+        expect(healFrames(generalRulesFrom('RepairRate=.0175\n'), 31)).toEqual([15, 30]);
+    });
+
+    test('RepairRate below 1/900 never heals (period 0)', () => {
+        expect(healFrames(generalRulesFrom('RepairRate=.001\n'), 100)).toEqual([]);
+    });
+
+    test('a non-combatant house that owns a hospital heals its own infantry', () => {
+        const s = scenario();
+        const civilian = s.addPlayer('civilian');
+        (civilian as any).isNeutral = true;
+        makeObject(ObjectType.Building, 'CATHOSP', civilian);
+        const conscript = makeObject(ObjectType.Infantry, 'E2', civilian, 25);
+        s.tickTo(50);
+        expect(conscript.healthTrait.getHitPoints()).toBe(45);
     });
 });
 
