@@ -38,7 +38,15 @@ import {
     spawnCast, spawnOnTile, castAttack, castSelect, orderUnits, orFail,
     sample, markAction, caption, frameCast, revealCast,
 } from '../lib/game.mjs';
-import { gameSpeedState } from '../lib/browser.mjs';
+import { gameSpeedState, toSkirmish } from '../lib/browser.mjs';
+
+// The scenario boots its own skirmish so the local player's start position is
+// pinned: the profile is wiped per run and an unpinned start is random, and the
+// map-edge pan clamp then decides whether `frameCast.visible` holds
+// (measured: start 65,19 fits, start 46,96 did not).
+export const boot = 'menu';
+export const map = 'bayopigs.map';
+const START_POS = 0;
 
 export const description =
     'Tank Bunker: buildup, empty, driven entry from two sides, firing while dug in, undeploy, and a walled-in release';
@@ -61,6 +69,10 @@ const FIRE_POLLS = 30;
 const EXIT_POLLS = 60;
 
 const LEPTONS_PER_TILE = 256;
+// Zoomed out rather than panned: the eight wall sections widen the cast, and
+// at zoom 2 the camera cannot centre on it from a map-edge start corner (the
+// pan clamp), so `frameCast.visible` fails there.
+const CAST_MAX_ZOOM = 1.5;
 
 /**
  * Everything one bunker's renderable and occupant say at one instant.
@@ -327,12 +339,18 @@ const UNIT_COLUMNS = ['t', 'tick', 'spawned', 'tile', 'at', 'facing', 'tasks', '
 
 const distance = (a, b) => (a && b ? Math.hypot(a.x - b.x, a.y - b.y) : null);
 
-/** The largest single-poll move in a series of lepton positions. */
-const biggestJump = (rows) => {
+/**
+ * The largest move per game tick between two polls. Read per tick, not per
+ * poll: the polls are wall-clock, and on a loaded machine (or while recording)
+ * two polls can be dozens of ticks apart, which says nothing about how the tank
+ * moved within one tick.
+ */
+const biggestStepPerTick = (rows) => {
     let biggest = 0;
     for (let index = 1; index < rows.length; index++) {
         const step = distance(rows[index - 1].at, rows[index].at);
-        if (step !== null && step > biggest) biggest = step;
+        const ticks = rows[index].tick - rows[index - 1].tick;
+        if (step !== null && ticks > 0 && step / ticks > biggest) biggest = step / ticks;
     }
     return Number(biggest.toFixed(1));
 };
@@ -396,6 +414,16 @@ async function undeploy(page, bunkerKey, unitKey, polls) {
 }
 
 export async function run({ page, config, expect, table, section, log }) {
+    await page.evaluate((pos) => localStorage.setItem('_r_lastStartPos', String(pos)), START_POS);
+    await toSkirmish(page, { map: config.map ?? map });
+    const seat = await page.evaluate(() => {
+        const debug = window.__ra2debug;
+        const at = debug.game.map.startingLocations[debug.localPlayer.startLocation];
+        return { startLocation: debug.localPlayer.startLocation, at: at ? `${at.x},${at.y}` : null };
+    });
+    log(`  start location ${seat.startLocation} at ${seat.at} (pinned)`);
+    expect(seat.startLocation === START_POS, 'the local player took the pinned start location', seat);
+
     // ------------------------------------------------------------- the stage
     // The harness set the lobby to E2E_GAME_SPEED before the game started; the
     // multiplier read back here is what proves the setting took. Everything
@@ -455,7 +483,9 @@ export async function run({ page, config, expect, table, section, log }) {
     }
     log(`  ${walls.length}/${wallCells.length} wall sections placed: ${walls.map((w) => w.tile).join(' ')}`);
     expect(walls.length >= 6, 'the walled bunker really is boxed in on its south-west side', { walls });
-    await addToCast(page, 'wallCorner', walls[walls.length - 1].id);
+    // Every wall section joins the cast: the walled-release assertions stand on
+    // them, so `revealCast` and `frameCast` must cover each one, not a sample.
+    for (const [index, wall] of walls.entries()) await addToCast(page, `wall${index}`, wall.id);
 
     // Framed BEFORE the bunkers exist, with the ground both 2x2 footprints will
     // stand on handed in as extra tiles, so the box is the one the whole run
@@ -469,7 +499,7 @@ export async function run({ page, config, expect, table, section, log }) {
     ];
     const revealed = await revealCast(page, null, { extraTiles: bunkerFootprints });
     log(`  revealed ${JSON.stringify(revealed)}`);
-    const framed = await frameCast(page, null, { extraTiles: bunkerFootprints });
+    const framed = await frameCast(page, null, { extraTiles: bunkerFootprints, maxZoom: CAST_MAX_ZOOM });
     log(`  framed ${JSON.stringify(framed)}`);
     section('framing');
     expect(revealed.clear, 'every actor is out of the shroud', revealed);
@@ -534,7 +564,7 @@ export async function run({ page, config, expect, table, section, log }) {
     // already, so nothing is in the black meanwhile.
     const revealedAgain = await revealCast(page);
     log(`  revealed with the bunkers ${JSON.stringify(revealedAgain)}`);
-    const reframed = await frameCast(page);
+    const reframed = await frameCast(page, null, { maxZoom: CAST_MAX_ZOOM });
     expect(revealedAgain.clear, 'both bunker foundations are out of the shroud too', revealedAgain);
     expect(reframed.visible, 'both bunkers are inside the frame the stage was set to', reframed);
     expect(reframed.zoom.got === framed.zoom.got
@@ -572,14 +602,14 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(westEntry.stored, 'the western tank reaches the bunker and is stored',
         { polls: westEntry.units.length, last: westEntry.units.at(-1) });
     const westMoving = westEntry.units.filter((row) => row.spawned);
-    const jump = biggestJump(westMoving);
+    const jump = biggestStepPerTick(westMoving);
     log(`  approach: ${movingPolls(westMoving)} of ${westMoving.length - 1} polls moved it, `
-        + `biggest single-poll step ${jump} leptons`);
+        + `biggest step ${jump} leptons per tick`);
     // Before SPEC-TBNK-39 the tank was assigned onto the foundation centre in
     // one frame -- measured at 229x128 leptons, 262 of travel in a single tick.
-    expect(jump < LEPTONS_PER_TILE,
-        'no single poll moves the tank a whole cell: the entry is driven, not assigned',
-        { biggestJumpLeptons: jump, cellLeptons: LEPTONS_PER_TILE });
+    expect(jump < LEPTONS_PER_TILE / 4,
+        'no single tick moves the tank a quarter cell: the entry is driven, not assigned',
+        { biggestLeptonsPerTick: jump, quarterCell: LEPTONS_PER_TILE / 4 });
     expect(movingPolls(westMoving) >= 3, 'the approach takes several polls of real movement',
         { movingPolls: movingPolls(westMoving), polls: westMoving.length });
 
@@ -602,6 +632,12 @@ export async function run({ page, config, expect, table, section, log }) {
         'the stored occupant keeps a live, visible, parented renderable (AC-1)',
         { visible: stored.occupantVisible, parented: stored.occupantParented,
             depth: stored.occupantDepth });
+    // The body flag itself, on the node a vehicle is really hidden on
+    // (`mainObj`): `occupantVisible` folds it in, this names it so a failure
+    // says which flag went false.
+    expect(stored.occupantBodyIs === 'mainObj' && stored.occupantBodyVisible === true,
+        'the body (mainObj) of the stored occupant is itself visible (AC-1)',
+        { body: stored.occupantBodyIs, bodyVisible: stored.occupantBodyVisible });
     // The wiki claim: the halves rise once the tank is ON the pad, not while it
     // is still driving up to it. Every poll before the storing one is the
     // approach, and none of them may show a half.
