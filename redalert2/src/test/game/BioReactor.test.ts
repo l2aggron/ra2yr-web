@@ -22,6 +22,8 @@ import { VeteranTrait } from '@/game/gameobject/trait/VeteranTrait';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
 import { Building } from '@/game/gameobject/Building';
 import { TurnOnOffBuildingExecutor } from '@/game/trigger/executor/TurnOnOffBuildingExecutor';
+import { OccupyOrder } from '@/game/order/OccupyOrder';
+import { PointerType } from '@/engine/type/PointerType';
 
 // Task yr-bio-reactor-data-driven: the Bio Reactor runs off InfantryAbsorb /
 // UnitAbsorb / ExtraPower / Passengers / SizeLimit, not off its section name,
@@ -843,5 +845,62 @@ describe('AC-12: an absorbed man is a passenger to the defeat check', () => {
         expect(man.isSpawned).toBe(true);
         expect(man.owner).toBe(s.civilian);
         expect(s.owner.powerTrait.debugGetState().power).toBe(150);
+    });
+});
+
+// The enter cursor: WorldInteraction.update (WorldInteraction.ts:173) shows
+// DefaultActionHandler.getPointerType (:267), which picks the order only when
+// `isValid()` holds (:216) and then reads `getPointerType(false)` off it, with
+// `isAllowed()` choosing Occupy over NoOccupy. A target for which no order
+// is valid shows the move/default cursor, never the enter cursor.
+describe('the enter cursor over a Bio Reactor', () => {
+    /** What the player sees over `building` for `unit`: the order's own verdict. */
+    function cursorOver(s: ReturnType<typeof scenario>, unit: any, building: any = s.building) {
+        const order = new OccupyOrder(s.game).set(unit, { obj: building }) as OccupyOrder;
+        return { valid: order.isValid(), pointer: order.getPointerType(false) };
+    }
+
+    test('a GI of the reactor owner sees the enter cursor', () => {
+        const s = scenario();
+        const gi = Object.assign(s.makeMan('E1', 125, VeteranLevel.None), { isUnit: () => true });
+        expect(cursorOver(s, gi)).toEqual({ valid: true, pointer: PointerType.Occupy });
+    });
+
+    test('a GI of an ally sees the enter cursor', () => {
+        const s = scenario();
+        const gi = Object.assign(s.makeMan('E1', 125, VeteranLevel.None, s.ally), { isUnit: () => true });
+        expect(cursorOver(s, gi)).toEqual({ valid: true, pointer: PointerType.Occupy });
+    });
+
+    test('a tank gets no enter order: UnitAbsorb=no', () => {
+        const s = scenario();
+        const tank = Object.assign(s.makeMan('E1', 125, VeteranLevel.None), {
+            isUnit: () => true, isInfantry: () => false, isVehicle: () => true,
+        });
+        tank.rules = { ...tank.rules, naval: false, locomotor: 'Drive' };
+        expect(cursorOver(s, tank).valid).toBe(false);
+    });
+
+    test('a GI of an enemy gets no enter order', () => {
+        const s = scenario();
+        const enemy = house('Enemy');
+        const gi = Object.assign(s.makeMan('E1', 125, VeteranLevel.None, enemy), { isUnit: () => true });
+        expect(cursorOver(s, gi).valid).toBe(false);
+    });
+
+    test('a full reactor shows the refusing cursor to a GI', () => {
+        const s = scenario();
+        for (let i = 0; i < 5; i++) {
+            new AbsorbIntoBuildingTask(s.game, s.building).onEnter(s.makeMan('E1', 125, VeteranLevel.None));
+        }
+        const gi = Object.assign(s.makeMan('E1', 125, VeteranLevel.None), { isUnit: () => true });
+        expect(cursorOver(s, gi)).toEqual({ valid: true, pointer: PointerType.NoOccupy });
+    });
+
+    test('an unpowered reactor shows the refusing cursor to a GI', () => {
+        const s = scenario();
+        s.building.poweredTrait = { isTurnedOn: () => false };
+        const gi = Object.assign(s.makeMan('E1', 125, VeteranLevel.None), { isUnit: () => true });
+        expect(cursorOver(s, gi)).toEqual({ valid: true, pointer: PointerType.NoOccupy });
     });
 });
