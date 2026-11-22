@@ -580,7 +580,7 @@ export class Warhead {
     detonate(gameWorld: GameWorld, baseDamage: number, centerTile: Position, elevation: number, centerCoords: Vector3, zone: ZoneType, collisionType: CollisionType | undefined, target: {
         obj?: GameObject;
         getBridge?(): GameObject;
-    }, weaponInfo: WeaponInfo | undefined, friendly: boolean, areaEffectSmudge: string | undefined, customSpread?: number, isWeatherStorm = false): void {
+    }, weaponInfo: WeaponInfo | undefined, friendly: boolean, areaEffectSmudge: string | undefined, customSpread?: number, isWeatherStorm = false, explodeAnim = true): void {
         const weapon = weaponInfo?.weapon ?? this.createDummyWeaponInfo() as any;
         const sourceObj = weaponInfo?.obj;
         const sourcePlayer = weaponInfo?.player;
@@ -726,7 +726,10 @@ export class Warhead {
         if (radLevel && cellSpread) {
             gameWorld.mapRadiationTrait.createRadSite(centerTile, radLevel, cellSpread + 1);
         }
-        const animation = isWeatherStorm ? undefined :
+        // explodeAnim = false is retail MapClass::DamageArea called bare: the
+        // AnimList pick is the bullet's (BulletClass::Detonate), not the area
+        // damage's, so a caller with no bullet (the DiskLaser hit) shows none.
+        const animation = isWeatherStorm || !explodeAnim ? undefined :
             hasInvulnerableHit ? gameWorld.rules.audioVisual.weaponNullifyAnim :
                 this.pickExplodeAnim(baseDamage, directHitTarget, zone, gameWorld, isWeatherStorm);
         if (!hasInvulnerableHit && zone === ZoneType.Ground) {

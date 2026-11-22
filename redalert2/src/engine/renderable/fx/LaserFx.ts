@@ -11,11 +11,19 @@ export class LaserFx {
     private color: THREE.Color;
     private durationSeconds: number;
     private width: number;
+    private endIntensity: number;
     private container?: Container;
     private lineMesh?: THREE.Mesh;
     private firstUpdateMillis?: number;
     private timeLeft: number = 1;
-    constructor(camera: THREE.Camera, sourcePos: THREE.Vector3, targetPos: THREE.Vector3, color: THREE.Color, durationSeconds: number, width: number) {
+    /**
+     * The trailing arguments follow retail LaserDrawClass (YRpp
+     * LaserDrawClass.h:19-22: duration, blinks, fades, startIntensity,
+     * endIntensity): a beam fades from full strength to `endIntensity` over its
+     * duration and is then removed. Every caller here starts at 1.0 and fades.
+     */
+    constructor(camera: THREE.Camera, sourcePos: THREE.Vector3, targetPos: THREE.Vector3, color: THREE.Color, durationSeconds: number, width: number, endIntensity: number = 0) {
+        this.endIntensity = endIntensity;
         this.camera = camera;
         this.sourcePos = sourcePos;
         this.targetPos = targetPos;
@@ -41,7 +49,7 @@ export class LaserFx {
         }
         this.timeLeft = Math.max(0, 1 - (timeMillis - this.firstUpdateMillis) / (1000 * this.durationSeconds));
         const material = this.lineMesh!.material as MeshLineMaterial;
-        material.uniforms.opacity.value = +this.timeLeft;
+        material.uniforms.opacity.value = this.endIntensity + (1 - this.endIntensity) * this.timeLeft;
         if (this.isFinished()) {
             this.container!.remove(this);
             this.dispose();

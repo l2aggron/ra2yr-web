@@ -144,6 +144,9 @@ export class SoundHandler {
             case EventType.MindControlOverload:
                 this.handleMindControlOverloadSound(event);
                 break;
+            case EventType.DiskLaserStep:
+                this.handleDiskLaserStepSound(event);
+                break;
             case EventType.ObjectDestroy:
                 this.handleObjectDestroySound(event);
                 const destroyedLoop = this.weaponLoopHandles.get(event.target);
@@ -217,7 +220,9 @@ export class SoundHandler {
     private handleWeaponFireSound(event: any): void {
         const weapon = event.weapon;
         const gameObject = event.gameObject;
-        if (!weapon.rules.report?.length) {
+        // A DiskLaser shot reports at the end of its ring, not as it is fired
+        // (handleDiskLaserStepSound).
+        if (!weapon.rules.report?.length || weapon.rules.diskLaser) {
             return;
         }
         const volume = weapon.warhead.rules.electricAssault ? 0.25 : 1;
@@ -357,6 +362,28 @@ export class SoundHandler {
     private handleWarheadDetonateSound(event: any): void {
         if (event.isLightningStrike) {
             this.worldSound.playEffect(SoundKey.LightningSounds, event.position);
+        }
+    }
+    /**
+     * Retail DiskLaserClass::Update 0x4A7340: the first ring step plays
+     * [AudioVisual] DiskLaserChargeUp (.c:140789-140791) and the final step the
+     * weapon's Report (.c:140766), both at the ring point of that step - as
+     * rulesmd.ini says, "the Report on DiskLaser will sound at the end of the ring".
+     */
+    private handleDiskLaserStepSound(event: any): void {
+        const at = event.segments[0].from;
+        const owner = event.firer.owner;
+        if (event.step === 0) {
+            const chargeUp = this.game.rules.audioVisual.diskLaserChargeUp;
+            if (chargeUp) {
+                this.worldSound.playEffect(chargeUp, at, owner);
+            }
+        }
+        if (event.final) {
+            const report: string[] = event.weapon.rules.report ?? [];
+            if (report.length) {
+                this.worldSound.playEffect(report[Math.floor(Math.random() * report.length)], at, owner);
+            }
         }
     }
     /** Retail: VocClass::PlayAt(Rules->MasterMindOverloadDeathSound) at the controller. */

@@ -33,6 +33,7 @@ import { GameOptSanitizer } from './gameopts/GameOptSanitizer';
 import { GameOptRandomGen } from './gameopts/GameOptRandomGen';
 import { MapLightingTrait } from './trait/MapLightingTrait';
 import { GasCloudTrait } from './trait/GasCloudTrait';
+import { DiskLaserTrait } from './trait/DiskLaserTrait';
 import { Prng } from './Prng';
 import { Ai } from './ai/Ai';
 import { BotFactory } from './bot/BotFactory';
@@ -134,6 +135,10 @@ export class GameFactory {
         const gasCloudTrait: GasCloudTrait = new GasCloudTrait(undefined);
         (game as any).gasCloudTrait = gasCloudTrait;
         game.traits.add(gasCloudTrait);
+        // Retail's DiskLaserClass links are global objects (SPEC-LASER-11).
+        const diskLaserTrait: DiskLaserTrait = new DiskLaserTrait();
+        game.diskLaserTrait = diskLaserTrait;
+        game.traits.add(diskLaserTrait);
         game.traits.add(new SuperWeaponsTrait());
         game.traits.add(new SharedDetectDisguiseTrait());
         game.traits.add(new SharedDetectCloakTrait());

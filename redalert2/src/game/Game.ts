@@ -84,6 +84,7 @@ export class Game {
     public localPlayer: any;
     public mapShroudTrait: any;
     public crateGeneratorTrait: any;
+    public diskLaserTrait: any;
     public status: GameStatus;
     public lastGameEndCheck: number | undefined;
     public sellTrait: any;

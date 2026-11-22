@@ -31,6 +31,9 @@ interface GameEngine {
         };
     };
     generateRandomInt(min: number, max: number): number;
+    diskLaserTrait: {
+        fire(firer: GameObject, target: Target, weapon: Weapon, damage: number): void;
+    };
     mapShroudTrait: {
         getPlayerShroud(owner: any): {
             isShrouded(tile: any, elevation: number): boolean;
@@ -85,7 +88,9 @@ interface GameObject {
     };
     veteranTrait?: {
         getVeteranRofMultiplier(): number;
+        getVeteranDamageMultiplier(): number;
     };
+    isDestroyed?: boolean;
     ammoTrait?: {
         ammo: number;
     };
@@ -127,6 +132,7 @@ interface WeaponRules {
     iniSpeed: number;
     limboLaunch?: boolean;
     drainWeapon?: boolean;
+    diskLaser?: boolean;
     revealOnFire?: boolean;
     decloakToFire?: boolean;
 }
@@ -451,6 +457,19 @@ export class Weapon {
         if ((gameObject as any).tankBunkerTrait?.isOccupied()) {
             damageMultiplier *= (engine as any).rules.combatDamage.bunkerDamageMultiplier;
         }
+        if (this.rules.diskLaser) {
+            // Retail TechnoClass::FireWeapon 0x6FDD50 (gamemd.exe.c:633277-633294):
+            // a DiskLaser weapon builds a DiskLaserClass, hands it the shot's
+            // damage and returns 0 - there is no bullet. The hit lands from the
+            // link's last ring step, 16 frames later (DiskLaserTrait, SPEC-LASER-11).
+            // The off-map refusal is the bullet path's, kept for parity.
+            if (!engine.map.isWithinHardBounds(gameObject.position.getMapPosition())) {
+                return;
+            }
+            engine.diskLaserTrait.fire(gameObject, target, this, this.computeDiskLaserDamage(damageMultiplier));
+            this.afterShot(target, engine);
+            return;
+        }
         const projectile = spawnedProjectile ??
             engine.createProjectile(this.projectileRules.name, gameObject, this, target, false);
         if (!projectile.isAircraft()) {
@@ -459,8 +478,6 @@ export class Weapon {
                 damageMultiplier *
                     (bonusSource.isUnit() ? bonusSource.crateBonuses.firepower : 1);
         }
-        const firingFlh = this.flh.clone();
-        firingFlh.lateral *= this.lateralMuzzleMult;
         const gameObjectPosition = gameObject.position.getMapPosition();
         if (!engine.map.isWithinHardBounds(gameObjectPosition)) {
             if (spawnedProjectile) {
@@ -471,12 +488,8 @@ export class Weapon {
         }
         projectile.position.moveToLeptons(gameObjectPosition);
         projectile.position.tileElevation = gameObject.position.tileElevation;
-        let muzzleOffset = new Vector2(firingFlh.lateral, firingFlh.forward);
         const muzzleFacing = this.getMuzzleFacing() + this.distributedFireAngle;
-        muzzleOffset = geometry.rotateVec2(muzzleOffset, muzzleFacing);
-        let turretOffset = new Vector2(0, gameObject.art.turretOffset);
-        turretOffset = geometry.rotateVec2(turretOffset, gameObject.direction);
-        muzzleOffset.add(turretOffset);
+        const position3D = this.getFlhOffset(this.lateralMuzzleMult);
         if (gameObject.rules.radialFireSegments && gameObject.rules.distributedFire) {
             const segmentAngle = Math.floor(180 / gameObject.rules.radialFireSegments);
             this.distributedFireAngle =
@@ -488,7 +501,6 @@ export class Weapon {
             const foundationOffset = gameObject.getFoundationCenterOffset();
             projectile.position.moveByLeptons(-foundationOffset.x + turretAnimOffset.x, -foundationOffset.y + turretAnimOffset.y);
         }
-        const position3D = new Vector3(muzzleOffset.x, firingFlh.vertical, -muzzleOffset.y);
         const worldPosition = position3D.clone().add(projectile.position.worldPosition);
         if (engine.map.isWithinHardBounds(worldPosition)) {
             projectile.position.moveByLeptons3(position3D);
@@ -502,6 +514,11 @@ export class Weapon {
         else {
             engine.spawnObject(projectile, projectile.position.tile);
         }
+        this.afterShot(target, engine);
+    }
+    /** What every shot does once it is out, whether a bullet carries it or not. */
+    private afterShot(target: Target, engine: GameEngine): void {
+        const gameObject = this.gameObject;
         if (this.rules.revealOnFire && target.obj?.isTechno()) {
             const playerShroud = engine.mapShroudTrait.getPlayerShroud(target.obj.owner);
             if (playerShroud?.isShrouded(gameObject.tile, gameObject.tileElevation)) {
@@ -512,6 +529,30 @@ export class Weapon {
             gameObject.cloakableTrait?.uncloak(engine);
         }
         engine.events.dispatch(new WeaponFireEvent(this, gameObject));
+    }
+    /**
+     * The muzzle point relative to the firer's position: the FLH forward and
+     * lateral turned by the muzzle facing, the art's TurretOffset turned by the
+     * body, the FLH height straight up (retail TechnoClass::GetFLH).
+     */
+    getFlhOffset(lateralMult: number = 1): Vector3 {
+        const muzzleOffset = geometry.rotateVec2(new Vector2(this.flh.lateral * lateralMult, this.flh.forward), this.getMuzzleFacing() + this.distributedFireAngle);
+        muzzleOffset.add(geometry.rotateVec2(new Vector2(0, this.gameObject.art.turretOffset), this.gameObject.direction));
+        return new Vector3(muzzleOffset.x, this.flh.vertical, -muzzleOffset.y);
+    }
+    /**
+     * The damage a DiskLaser link carries: the same terms a bullet multiplies
+     * in (Projectile.computeBaseDamage - the caller's multiplier, the crate
+     * firepower bonus, the promotion), taken when the shot is fired, as
+     * retail hands FireWeapon's damage to DiskLaserClass::Fire (+0x3C).
+     */
+    private computeDiskLaserDamage(damageMultiplier: number): number {
+        const bonusSource: any = this.effectSource ?? this.gameObject;
+        const crateFirepower = bonusSource.isUnit() ? bonusSource.crateBonuses.firepower : 1;
+        const veteranMult = bonusSource.veteranTrait && !bonusSource.isDestroyed
+            ? bonusSource.veteranTrait.getVeteranDamageMultiplier()
+            : 1;
+        return this.damage * damageMultiplier * crateFirepower * veteranMult;
     }
     getMuzzleFacing(): number {
         const gameObject = this.gameObject;

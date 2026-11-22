@@ -14,6 +14,7 @@ import { ChronoFxHandler } from '@/engine/renderable/fx/handler/ChronoFxHandler'
 import { Lighting } from '@/engine/Lighting';
 import { LightingDirector } from '@/engine/gfx/lighting/LightingDirector';
 import { WarheadDetonateFxHandler } from '@/engine/renderable/fx/handler/WarheadDetonateFxHandler';
+import { DiskLaserFxHandler } from '@/engine/renderable/fx/handler/DiskLaserFxHandler';
 import { SuperWeaponFxHandler } from '@/engine/renderable/fx/handler/SuperWeaponFxHandler';
 import { CrateFxHandler } from '@/engine/renderable/fx/handler/CrateFxHandler';
 import { BeaconFxHandler } from '@/engine/renderable/fx/handler/BeaconFxHandler';
@@ -202,6 +203,9 @@ export class WorldView {
         const mindControlOverloadSparkFxHandler = new MindControlOverloadSparkFxHandler(this.game, renderableManager as any);
         mindControlOverloadSparkFxHandler.init();
         this.disposables.add(mindControlOverloadSparkFxHandler);
+        const diskLaserFxHandler = new DiskLaserFxHandler(this.game, renderableManager as any, worldScene.camera);
+        diskLaserFxHandler.init();
+        this.disposables.add(diskLaserFxHandler);
         const handleLightingChange = (lightingData: any) => {
             worldScene.applyLighting(lighting);
             renderableManager.updateLighting();

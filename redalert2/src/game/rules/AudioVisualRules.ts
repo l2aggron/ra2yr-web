@@ -38,6 +38,8 @@ export class AudioVisualRules {
     private impactLandSound?: string;
     private impactWaterSound?: string;
     public masterMindOverloadDeathSound: string = '';
+    /** [AudioVisual] DiskLaserChargeUp: plays as a DiskLaser link takes its first ring step (DiskLaserClass::Update 0x4A7340, Rules+0x28C). */
+    public diskLaserChargeUp: string = '';
     /** Played at the target cell by SuperClass::Launch case 9 (SuperClass_Launch_0x6CC390.c:797). */
     public geneticMutatorActivateSound: string = '';
     private ironCurtainInvokeAnim: string = '';
@@ -94,6 +96,7 @@ export class AudioVisualRules {
         this.impactLandSound = ini.getString("ImpactLandSound") || undefined;
         this.impactWaterSound = ini.getString("ImpactWaterSound") || undefined;
         this.masterMindOverloadDeathSound = str("MasterMindOverloadDeathSound");
+        this.diskLaserChargeUp = str("DiskLaserChargeUp");
         this.geneticMutatorActivateSound = str("GeneticMutatorActivateSound");
         this.ironCurtainInvokeAnim = str("IronCurtainInvokeAnim", "IRONBLST");
         this.messageDuration = ini.getNumber("MessageDuration", 10);
