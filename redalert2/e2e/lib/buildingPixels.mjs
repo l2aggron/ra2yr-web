@@ -193,3 +193,84 @@ export const layerPixelProbe = ([buildingId, layers, dump]) => {
     }
     return { rect: `${rect.width}x${rect.height}`, buildupFrame, layers: result };
 };
+
+/**
+ * In-page. Which other buildings and vehicles paint inside the subject's screen
+ * rect. The subject is drawn alone to get its rect; then each of them within
+ * `reach` tiles is drawn alone, and its pixels inside that rect are counted. Everything
+ * runs in one page task, so no tick moves the scene between the renders.
+ */
+export const overlapProbe = ([buildingId, reach = 16]) => {
+    const debug = window.__ra2debug;
+    const game = debug.game;
+    const manager = debug.renderableManager;
+    const building = game.getObjectById(buildingId);
+    const root = manager.getRenderableByGameObject(building).get3DObject();
+    const three = debug.renderer.renderer;
+    const gl = three.getContext();
+    const worldScene = debug.worldScene;
+    const ratio = debug.renderer.pixelRatio ?? three.getPixelRatio();
+    const vp = worldScene.viewport;
+    const canvasHeight = three.domElement.height;
+    const top = Math.round(vp.y * ratio);
+    const rect = {
+        x: Math.round(vp.x * ratio),
+        width: Math.max(1, Math.round(vp.width * ratio)),
+        height: Math.min(Math.max(1, Math.round(vp.height * ratio)), Math.max(1, canvasHeight - top)),
+    };
+    rect.y = canvasHeight - top - rect.height;
+    const siblings = root.parent.children;
+    const saved = siblings.map((child) => child.visible);
+    const others = game.getWorld().getAllObjects()
+        .filter((object) => (object.isBuilding?.() || object.isVehicle?.()) && object !== building && !object.isDestroyed && object.isSpawned
+            && Math.max(Math.abs(object.tile.rx - building.tile.rx), Math.abs(object.tile.ry - building.tile.ry)) <= reach)
+        .map((object) => ({ id: object.id, name: object.name, root: manager.getRenderableByGameObject(object)?.get3DObject() }))
+        .filter((other) => other.root);
+    const draw = (shown) => {
+        for (const child of siblings) child.visible = child === shown;
+        worldScene.meshBatchManager?.updateMeshes(worldScene.camera);
+        three.setViewport(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
+        three.setScissor(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
+        three.setScissorTest(true);
+        three.clear();
+        three.render(worldScene.scene, worldScene.camera);
+        three.setScissorTest(false);
+        const pixels = new Uint8Array(rect.width * rect.height * 4);
+        gl.readPixels(rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return pixels;
+    };
+    const painted = (a, bare, i) => Math.abs(a[i] - bare[i]) > 6 || Math.abs(a[i + 1] - bare[i + 1]) > 6 || Math.abs(a[i + 2] - bare[i + 2]) > 6;
+    try {
+        // The first draw after a toggle can still show the previous batch state; discard one.
+        draw(null);
+        const bare = draw(null);
+        draw(root);
+        const subject = draw(root);
+        let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1, subjectPixels = 0;
+        for (let i = 0; i < subject.length; i += 4) {
+            if (!painted(subject, bare, i)) continue;
+            subjectPixels++;
+            const px = (i / 4) % rect.width;
+            const py = Math.floor(i / 4 / rect.width);
+            x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+        }
+        const overlaps = [];
+        for (const other of others) {
+            draw(other.root);
+            const pixels = draw(other.root);
+            let inside = 0;
+            for (let py = y0; py <= y1; py++) {
+                for (let px = x0; px <= x1; px++) {
+                    if (painted(pixels, bare, (py * rect.width + px) * 4)) inside++;
+                }
+            }
+            if (inside > 0) overlaps.push({ id: other.id, name: other.name, pixels: inside });
+        }
+        return { rect: [x0, y0, x1, y1], subjectPixels, checked: others.length, overlaps };
+    } finally {
+        siblings.forEach((child, index) => { child.visible = saved[index]; });
+        worldScene.meshBatchManager?.updateMeshes(worldScene.camera);
+        three.setScissorTest(false);
+        debug.renderer.render();
+    }
+};
