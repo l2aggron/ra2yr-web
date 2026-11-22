@@ -181,10 +181,19 @@ export class Game {
         this.botManager.init(this);
         this.triggers.init(this);
     }
+    // Retail MPGameModeClass::AllyTeams (0x5D74A0) allies every pair of
+    // non-passive houses whose lobby team is the same, whatever the team id:
+    // the lobby offers teams A-D on every map, so a 3-player map's team D
+    // (id 3 >= maxSlots) must ally like any other. Teams are walked in
+    // ascending id and members in seat order, the order the alliance list
+    // (and its sync hash) had before.
     createInitialTeams() {
-        for (let teamId = 0; teamId < this.gameOpts.maxSlots; teamId++) {
-            const teamMembers = [...this.gameOpts.humanPlayers, ...this.gameOpts.aiPlayers]
-                .filter((player: any) => player?.teamId === teamId && player.countryId !== OBS_COUNTRY_ID)
+        const seats = [...this.gameOpts.humanPlayers, ...this.gameOpts.aiPlayers]
+            .filter((player: any) => player && player.teamId >= 0 && player.countryId !== OBS_COUNTRY_ID);
+        const teamIds = [...new Set(seats.map((player: any) => player.teamId as number))].sort((a, b) => a - b);
+        for (const teamId of teamIds) {
+            const teamMembers = seats
+                .filter((player: any) => player.teamId === teamId)
                 .map((player: any) => isHumanPlayerInfo(player) ? player.name : this.getAiPlayerName(player));
             if (teamMembers.length > 1) {
                 for (let i = 0; i < teamMembers.length - 1; i++) {
