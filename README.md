@@ -48,6 +48,7 @@ Released in slices, so the progress is readable one step at a time:
 | [0.5.0](../../releases/tag/v0.5.0) | 11 fixes from a second desktop pass, plus a one-click Windows launcher |
 | [0.6.0](../../releases/tag/v0.6.0) | one command that plays the game on macOS, Linux and Windows, a desktop icon on each, and six fixes found by playing |
 | [0.7.0](../../releases/tag/v0.7.0) | sprites drawn 1:1 as retail draws them, a re-import you can actually see, and five more fixes from playing |
+| [0.7.1](../../releases/tag/v0.7.1) | the title loop starts in the two cases 0.7.0 could not measure |
 
 [CHANGELOG.md](CHANGELOG.md) states every one of them and why.
 
