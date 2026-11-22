@@ -3,6 +3,16 @@ import { PowerRestoreEvent } from '../../event/PowerRestoreEvent';
 import { PowerChangeEvent } from '../../event/PowerChangeEvent';
 import { NotifyPower } from '../../trait/interface/NotifyPower';
 import { fnv32a } from '@/util/math';
+/**
+ * Whether GetPowerOutput / GetPowerDrain (@0x44E7B0 / @0x44E880) can ever be
+ * non-zero for the type: its own Power term, or the passenger term of an
+ * absorber (@0x44E7B0:19-21). An absorber with Power=0 still outputs once men
+ * are aboard, so it belongs in the house tally like any power plant.
+ */
+export function hasPowerTerm(rules: any): boolean {
+    return !!rules.power ||
+        (!!(rules.infantryAbsorb || rules.unitAbsorb) && rules.extraPower > 0);
+}
 export enum PowerLevel {
     Low = 0,
     Normal = 1
@@ -78,29 +88,45 @@ export class PowerTrait {
     /**
      * Retail BuildingClass::GetPowerOutput @0x44E7B0, term for term:
      *
-     *     p = Type->Power
+     *     if (vtable+0x1d4()) return 0          (:13-14, unidentified, not modelled)
+     *     p = Type->Power                                              (:12)
      *     if (UnitAbsorb || InfantryAbsorb) && ExtraPower > 0 && NumPassengers > 0
-     *             p += Type->ExtraPower * NumPassengers
-     *     if (p <= 0 || !HasPower) return 0
-     *     return _ftol(GetHealthRatio() * p)
+     *             p += Type->ExtraPower * NumPassengers                (:19-21)
+     *     p += Upgrades[i]->Power for each upgrade slot                (:23-33)
+     *     if (p <= 0 || !HasPower) return 0                            (:34)
+     *     return _ftol(GetHealthRatio() * p)                           (:35-36)
      *
-     * One truncation over the WHOLE sum: the absorbed batteries are inside the
+     * The zero test is on the WHOLE sum, so an absorber whose own Power is 0 or
+     * negative still outputs once its passengers lift the sum above 0.
+     *
+     * GetHealthRatio @0x5F5C60:11 is `Strength / Type->Strength` as a ratio,
+     * not a percentage, and _ftol @0x7C5F00 chops it. Our max hit points are
+     * Type->Strength. Scaling by the 0..100 `health` instead rounds twice more
+     * and lands 1 low at some hit points (18/700 hp x 350 gave 8, not 9).
+     * The ratio comes back as float10 in ST0 (0x5F5C60), never stored, so under
+     * the MSVC CRT's default 53-bit precision control a JS double reproduces
+     * it exactly. ceiling: if something in retail sets 24- or 64-bit precision,
+     * a few hit points truncate differently (750-HP plant at 435 hp: 115 here,
+     * 116 at 24/64-bit); no write of the precision bits has been found.
+     *
+     * One truncation over the whole sum: the absorbed batteries are inside the
      * health scaling, so a Bio Reactor at half health pays half of its
-     * passengers too. `HasExtraPowerBonus` (@+0x668) is dead in retail - only
-     * the ctor clearing it and this one read exist - so the flat +ExtraPower
-     * term it guards is deliberately not modelled.
+     * passengers too. `HasExtraPowerBonus` (@+0x668, :15-17) is dead in retail -
+     * only the ctor clearing it and this one read exist - so the flat
+     * +ExtraPower term it guards is deliberately not modelled. The upgrade term
+     * is not modelled either: the engine has no building upgrades.
      */
     private computeOutput(object: any): number {
-        const power = object.rules.power;
-        if (power <= 0 || !this.hasPower(object)) {
-            return 0;
-        }
-        let sum = power;
+        let sum = object.rules.power;
         const passengers = object.absorbTrait?.getPassengerCount() ?? 0;
         if (object.rules.extraPower > 0 && passengers > 0) {
             sum += object.rules.extraPower * passengers;
         }
-        return Math.trunc((sum * object.healthTrait.health) / 100);
+        if (sum <= 0 || !this.hasPower(object)) {
+            return 0;
+        }
+        const health = object.healthTrait;
+        return Math.trunc((health.getHitPoints() / health.getMaxHitPoints()) * sum);
     }
     /**
      * Retail BuildingClass::GetPowerDrain @0x44E880 is the mirror of the output
@@ -115,8 +141,17 @@ export class PowerTrait {
     private hasPower(object: any): boolean {
         return object.poweredTrait?.isTurnedOn() !== false;
     }
+    /**
+     * Whether this house holds a contribution for the object - the one test a
+     * caller outside the spawn/warp/owner bookkeeping makes before an
+     * `update`. A neutral capturable plant, a warped-out building and a type
+     * with no power term are never added, and an `update` on them throws.
+     */
+    tracks(object: any): boolean {
+        return this.contributionByObject.has(object);
+    }
     updateFrom(object: any, action: 'add' | 'update' | 'remove', world: any) {
-        if (!object.rules.power)
+        if (!hasPowerTerm(object.rules))
             return;
         let powerDelta = 0;
         let drainDelta = 0;

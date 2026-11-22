@@ -11,9 +11,13 @@ export class TurnOnOffBuildingExecutor extends TriggerExecutor {
             if (target instanceof GameObject && target.isBuilding()) {
                 target.poweredTrait?.setTurnedOn(this.turnOn);
                 // Both GetPowerOutput and GetPowerDrain gate on the building's
-                // own HasPower, so the house's totals move with the switch.
-                if (target.poweredTrait && (target as any).rules.power) {
-                    (target as any).owner.powerTrait?.updateFrom(target, "update", game);
+                // own HasPower, so the house's totals move with the switch -
+                // for a building the house tracks. A neutral capturable plant
+                // or a warped-out building is not in the tally, and an update
+                // on it throws.
+                const powerTrait = (target as any).owner.powerTrait;
+                if (target.poweredTrait && powerTrait?.tracks(target)) {
+                    powerTrait.updateFrom(target, "update", game);
                 }
             }
         }

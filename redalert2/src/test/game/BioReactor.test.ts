@@ -18,6 +18,10 @@ import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { NotifyUnspawn } from '@/game/gameobject/trait/interface/NotifyUnspawn';
 import { canAbsorb, AbsorbIntoBuildingTask } from '@/game/gameobject/task/AbsorbIntoBuildingTask';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
+import { VeteranTrait } from '@/game/gameobject/trait/VeteranTrait';
+import { BuildStatus } from '@/game/gameobject/BuildStatus';
+import { Building } from '@/game/gameobject/Building';
+import { TurnOnOffBuildingExecutor } from '@/game/trigger/executor/TurnOnOffBuildingExecutor';
 
 // Task yr-bio-reactor-data-driven: the Bio Reactor runs off InfantryAbsorb /
 // UnitAbsorb / ExtraPower / Passengers / SizeLimit, not off its section name,
@@ -37,6 +41,11 @@ import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
  * [XXPOWR] is NOT retail: it is [YAPOWR]'s absorb keys under another section
  * name, which is the whole point of AC-1 - a renamed or cloned reactor must
  * behave identically, and it did not while the engine matched on "YAPOWR".
+ *
+ * [NAPOWR] (Tesla Reactor) and [CAPOWR] (Tech Power Plant, NeedsEngineer=yes)
+ * are verbatim. [XXBATT] (Power=0) and [XXSINK] (Power=-150) are NOT retail:
+ * absorbers whose own Power term is not positive, for AC-9 - retail tests the
+ * whole sum, passengers included, against 0 (@0x44E7B0:34).
  */
 const RULES = new IniFile(
     '[YAPOWR]\n' +
@@ -69,6 +78,33 @@ const RULES = new IniFile(
     'Power=200\n' +
     'TogglePower=no\n' +
     'Drainable=yes\n' +
+    '[NAPOWR]\n' +
+    'Name=Soviet Tesla Reactor\n' +
+    'Strength=750\n' +
+    'Power=150\n' +
+    'TogglePower=no\n' +
+    '[CAPOWR]\n' +
+    'Name=Tech Power Plant\n' +
+    'Strength=800\n' +
+    'Capturable=yes\n' +
+    'NeedsEngineer=yes\n' +
+    'Power=200\n' +
+    '[XXBATT]\n' +
+    'Name=Zero-Power Battery\n' +
+    'Strength=700\n' +
+    'Power=0\n' +
+    'InfantryAbsorb=yes\n' +
+    'Passengers=5\n' +
+    'SizeLimit=15\n' +
+    'ExtraPower=100\n' +
+    '[XXSINK]\n' +
+    'Name=Consuming Battery\n' +
+    'Strength=700\n' +
+    'Power=-150\n' +
+    'InfantryAbsorb=yes\n' +
+    'Passengers=5\n' +
+    'SizeLimit=15\n' +
+    'ExtraPower=100\n' +
     '[GAWEAP]\n' +
     'Name=Allied War Factory\n' +
     'Strength=1000\n' +
@@ -93,15 +129,29 @@ function rulesFor(section: string, type: ObjectType = ObjectType.Building): Tech
     return new TechnoRules(type, RULES.getSection(section), nextRulesIndex++, {});
 }
 
-function house(name: string) {
-    return {
+/**
+ * A house as the code under test reads it. `getOwnedObjects` mirrors
+ * `Player.getOwnedObjects` (Player.ts:94): limboed objects stay owned and are
+ * listed only with `includeLimbo`.
+ */
+function house(name: string, isNeutral: boolean = false) {
+    const owned = new Set<any>();
+    const self = {
         name,
-        isNeutral: false,
+        isNeutral,
+        isAi: true,
+        defeated: false,
+        isObserver: false,
         powerTrait: undefined as any,
-        addOwnedObject: () => {},
-        removeOwnedObject: () => {},
+        owned,
+        addOwnedObject: (obj: any) => { owned.add(obj); obj.owner = self; },
+        removeOwnedObject: (obj: any) => { owned.delete(obj); },
+        getOwnedObjects: (includeLimbo: boolean = false) =>
+            [...owned].filter((obj: any) => includeLimbo || !obj.limboData),
         addUnitsLost: () => {},
+        isCombatant: () => !isNeutral,
     };
+    return self;
 }
 
 const noopWorld: any = {
@@ -242,6 +292,62 @@ describe('AC-2: trunc(healthRatio x (Power + N x ExtraPower))', () => {
     });
 });
 
+// Retail @0x44E7B0:35-36 multiplies the health RATIO (@0x5F5C60:11,
+// Strength / Type->Strength) by the sum and chops it (_ftol @0x7C5F00). Going
+// through a 0..100 percentage first rounds twice more and lands 1 low at some
+// hit points. Both points below give the same value at 24-, 53- and 64-bit
+// FPU precision, so they do not depend on retail's precision control.
+describe('AC-8: trunc((hp / maxHp) x sum), no percentage in between', () => {
+    test('a 700-HP Bio Reactor at 18 hp with two men gives trunc(18/700 x 350) = 9', () => {
+        // The percentage route gave trunc(350 x 2.571428.. / 100) = 8.
+        expect(outputOf(reactor('YAPOWR', 2, 18))).toBe(9);
+        expect(outputOf(reactor('YAPOWR', 2, 34))).toBe(17);
+    });
+
+    test('a plain Tesla Reactor at 125/750 hp gives trunc(1/6 x 150) = 25', () => {
+        // The percentage route gave 24. No absorb term is involved: the
+        // formula is the shared one of every power plant.
+        expect(outputOf(reactor('NAPOWR', 0, 125))).toBe(25);
+    });
+});
+
+describe('AC-9: the zero test is on the whole sum, passengers included', () => {
+    test('Power=0 with ExtraPower=100 and two men aboard outputs 200', () => {
+        expect(outputOf(reactor('XXBATT', 0))).toBe(0);
+        expect(outputOf(reactor('XXBATT', 2))).toBe(200);
+    });
+
+    test('a negative Power term is offset by the passengers, and drains in full', () => {
+        const owner = house('Yuri');
+        owner.powerTrait = new PowerTrait(owner);
+        const sink = reactor('XXSINK', 1);
+        owner.powerTrait.updateFrom(sink, 'add', noopWorld);
+        // -150 + 100 = -50: no output. GetPowerDrain @0x44E880 has no absorb term.
+        expect(owner.powerTrait.debugGetState()).toMatchObject({ power: 0, drain: 150 });
+        sink.absorbTrait.store({ name: 'E1' });
+        owner.powerTrait.updateFrom(sink, 'update', noopWorld);
+        // -150 + 200 = 50 > 0: the sum is output, the drain is unchanged.
+        expect(owner.powerTrait.debugGetState()).toMatchObject({ power: 50, drain: 150 });
+    });
+
+    test('a man entering a Power=0 absorber moves the house total', () => {
+        const owner = house('Yuri');
+        owner.powerTrait = new PowerTrait(owner);
+        const battery = reactor('XXBATT', 0);
+        battery.owner = owner;
+        owner.powerTrait.updateFrom(battery, 'add', noopWorld);
+        const game: any = {
+            ...noopWorld,
+            limboObject: (obj: any, data: any) => { obj.limboData = data; },
+            getUnitSelection: () => ({
+                getOrCreateSelectionModel: () => ({ getControlGroupNumber: () => undefined }),
+            }),
+        };
+        new AbsorbIntoBuildingTask(game, battery).onEnter(infantry('E1', owner));
+        expect(owner.powerTrait.debugGetState().power).toBe(100);
+    });
+});
+
 describe('AC-3: no power, no output and no drain', () => {
     test('a powered-down reactor produces nothing, and produces again when switched back on', () => {
         const owner = house('Yuri');
@@ -339,6 +445,48 @@ describe('AC-4: the entry gate', () => {
     });
 });
 
+describe('AC-10: the door re-checks what the order checked once', () => {
+    const owner = house('Yuri');
+    const enemy = house('Allies');
+    /** Game.areFriendly (Game.ts:145) with no alliance between the two houses. */
+    const game: any = { areFriendly: (a: any, b: any) => a.owner === b.owner };
+    const door = (building: any) => new AbsorbIntoBuildingTask(game, building);
+
+    test('a warped-out reactor refuses', () => {
+        let warped = false;
+        const building = reactor('YAPOWR', 0, undefined, {
+            owner, warpedOutTrait: { isActive: () => warped },
+        });
+        expect(door(building).isAllowed(infantry('E1', owner))).toBe(true);
+        warped = true;
+        expect(() => door(building).isAllowed(infantry('E1', owner))).not.toThrow();
+        expect(door(building).isAllowed(infantry('E1', owner))).toBe(false);
+        expect(canAbsorb(infantry('E1', owner), building)).toBe(false);
+    });
+
+    test('a reactor that is no longer friendly refuses', () => {
+        // The order was issued while the two were allied; the reactor has
+        // since changed hands (or the alliance broke) while the man walked.
+        const building = reactor('YAPOWR', 0, undefined, { owner });
+        expect(door(building).isAllowed(infantry('E1', owner))).toBe(true);
+        building.owner = enemy;
+        expect(() => door(building).isAllowed(infantry('E1', owner))).not.toThrow();
+        expect(door(building).isAllowed(infantry('E1', owner))).toBe(false);
+    });
+
+    test('a reactor being sold or still under construction refuses', () => {
+        // Retail @0x43C2D0:184-191: Mission_Construction (0x12) and
+        // Mission_Selling (0x13) both answer negative.
+        const building = reactor('YAPOWR', 0, undefined, { owner, buildStatus: BuildStatus.Ready });
+        expect(door(building).isAllowed(infantry('E1', owner))).toBe(true);
+        building.buildStatus = BuildStatus.BuildDown;
+        expect(() => door(building).isAllowed(infantry('E1', owner))).not.toThrow();
+        expect(door(building).isAllowed(infantry('E1', owner))).toBe(false);
+        building.buildStatus = BuildStatus.BuildUp;
+        expect(door(building).isAllowed(infantry('E1', owner))).toBe(false);
+    });
+});
+
 function fakeTile(rx: number, ry: number) {
     return { rx, ry, z: 0, rampType: 0 };
 }
@@ -360,6 +508,8 @@ function scenario() {
             getBridgeOnTile: () => undefined,
             occupyTileRange: () => {},
             unoccupyTileRange: () => {},
+            // Every man stands at the reactor's door (EnterBuildingTask.onTick).
+            isTileOccupiedBy: () => true,
         },
         tileOcclusion: { addOccluder: () => {}, removeOccluder: () => {} },
         technosByTile: { add: () => {}, remove: () => {} },
@@ -370,20 +520,32 @@ function scenario() {
         addToSelection: () => {},
         addUnitsToGroup: () => {},
     };
+
+    // The reactor's owner, an ally of his whose men can be absorbed, and the
+    // civilian house a defeated house's passengers pass to.
+    const owner = house('Yuri');
+    owner.powerTrait = new PowerTrait(owner);
+    const ally = house('Yuri-ally');
+    ally.powerTrait = new PowerTrait(ally);
+    const civilian = house('Civilian', true);
+    const alliances: any = {
+        areAllied: (a: any, b: any) =>
+            (a === owner && b === ally) || (a === ally && b === owner),
+        getHostilePlayers: () => [],
+    };
+    const playerList: any = { getCivilian: () => civilian };
+
     const world = new World();
     const game = new Game(
         world, map, { general: {} }, {}, undefined, 'test', 0,
-        { gameSpeed: 3 }, undefined, [], unitSelection, undefined, 1, undefined, undefined,
+        { gameSpeed: 3 }, undefined, playerList, unitSelection, alliances, 1, undefined, undefined,
     );
 
-    const owner = house('Yuri');
-    owner.powerTrait = new PowerTrait(owner);
-
     let nextId = 1;
-    const makeMan = (section: string, hitPoints: number, veteranLevel: VeteranLevel) => {
+    const makeMan = (section: string, hitPoints: number, veteranLevel: VeteranLevel, manOwner: any = owner) => {
         const rules = rulesFor(section, ObjectType.Infantry);
         const man: any = {
-            id: nextId++, name: section, owner,
+            id: nextId++, name: section, owner: undefined, type: ObjectType.Infantry,
             isDestroyed: false, isSpawned: false,
             limboData: undefined,
             rules: { ...rules, speedType: SpeedType.Foot },
@@ -391,17 +553,24 @@ function scenario() {
             cachedTraits: { tick: [] },
             traits: new Traits(),
             position: new ObjectPosition(tiles as any, map.tileOccupation),
-            veteranTrait: { getVeteranLevel: () => veteranLevel },
+            moveTrait: { isDisabled: () => false },
             isTechno: () => true, isBuilding: () => false,
             isInfantry: () => true, isVehicle: () => false,
             isProjectile: () => false, isDebris: () => false,
             onSpawn(this: any) { this.isSpawned = true; },
             onUnspawn(this: any) { this.isSpawned = false; },
             onDestroy: () => {},
+            onOwnerChange: () => {},
             dispose: () => {},
             unitOrderTrait: { addTask: () => {} },
             get tile() { return this.position.tile; },
         };
+        manOwner.addOwnedObject(man);
+        // A live VeteranTrait as ObjectFactory builds one. The rules excerpt
+        // carries no Cost, so the threshold is 1 XP and N XP promote N ranks.
+        man.veteranTrait = new VeteranTrait(man, veteranRules);
+        man.traits.add(man.veteranTrait);
+        man.veteranTrait.setRelativeXP(veteranLevel);
         man.healthTrait = new HealthTrait(rules.strength, man, 0.5, 0.25);
         man.healthTrait.setHitPoints(hitPoints);
         man.position.tile = fakeTile(9, 9);
@@ -413,6 +582,9 @@ function scenario() {
     const building: any = {
         id: 100, name: 'YAPOWR', owner,
         isDestroyed: false, isSpawned: false,
+        buildStatus: BuildStatus.Ready,
+        warpedOut: false,
+        warpedOutTrait: { isActive: () => building.warpedOut },
         rules,
         art: {
             foundation: { width: 2, height: 2 },
@@ -444,8 +616,18 @@ function scenario() {
     game.spawnObject(building, fakeTile(4, 4));
     owner.powerTrait.updateFrom(building, 'add', game);
 
-    return { game, world, owner, building, makeMan };
+    return { game, world, owner, ally, civilian, building, makeMan };
 }
+
+const veteranRules: any = {
+    veteranRatio: 3,
+    veteranCap: VeteranLevel.Elite,
+    veteranSpeed: 1,
+    veteranArmor: 1,
+    veteranCombat: 1,
+    veteranROF: 1,
+    veteranSight: 1,
+};
 
 describe('AC-5: every ending hands the men back alive', () => {
     const cases: [string, (game: any, building: any) => void][] = [
@@ -457,7 +639,11 @@ describe('AC-5: every ending hands the men back alive', () => {
     for (const [label, ending] of cases) {
         test(`${label}: the absorbed man comes back with his owner, health and veterancy`, () => {
             const s = scenario();
-            const man = s.makeMan('E2', 60, VeteranLevel.Elite);
+            // An allied man, not the reactor owner's own, and a real Elite
+            // rank: a release that reset either would be visible.
+            const man = s.makeMan('E2', 60, VeteranLevel.Elite, s.ally);
+            expect(man.owner).not.toBe(s.building.owner);
+            expect(man.veteranTrait.isElite()).toBe(true);
             new AbsorbIntoBuildingTask(s.game, s.building).onEnter(man);
 
             expect(s.building.absorbTrait.getPassengerCount()).toBe(1);
@@ -471,9 +657,10 @@ describe('AC-5: every ending hands the men back alive', () => {
             expect(man.isSpawned).toBe(true);
             expect(man.limboData).toBeUndefined();
             expect(s.world.hasObjectId(man.id)).toBe(true);
-            expect(man.owner).toBe(s.owner);
+            expect(man.owner).toBe(s.ally);
             expect(man.healthTrait.getHitPoints()).toBe(60);
-            expect(man.veteranTrait.getVeteranLevel()).toBe(VeteranLevel.Elite);
+            expect(man.veteranTrait.isElite()).toBe(true);
+            expect(man.veteranTrait.veteranLevel).toBe(VeteranLevel.Elite);
         });
     }
 
@@ -526,14 +713,28 @@ describe('AC-7: a blackout forces Low whatever the output and drain are', () => 
 });
 
 describe('AC-6: absorbed men are not garrison occupants', () => {
-    test('the reactor gets an AbsorbTrait and no GarrisonTrait, and stays unarmed', () => {
+    test('the real Building factory gives [YAPOWR] an AbsorbTrait and no GarrisonTrait', () => {
         const s = scenario();
-        new AbsorbIntoBuildingTask(s.game, s.building).onEnter(s.makeMan('E1', 125, VeteranLevel.None));
+        // The game rules a GarrisonTrait would be built from, so a factory that
+        // still made the reactor a garrison would return one, not throw.
+        const gameRules = { audioVisual: { conditionRed: 0.25 }, combatDamage: {} };
+        const building: any = Building.factory('YAPOWR', rulesFor('YAPOWR'), gameRules, {}, undefined, undefined);
+        building.owner = s.owner;
+        building.healthTrait = new HealthTrait(building.rules.strength, building, 0.5, 0.25);
+        s.owner.powerTrait.updateFrom(building, 'add', s.game);
 
-        expect(s.building.garrisonTrait).toBeUndefined();
-        expect(s.building.armedTrait).toBeUndefined();
-        expect(s.building.attackTrait).toBeUndefined();
-        expect(s.building.absorbTrait.getPassengerCount()).toBe(1);
+        expect(building.absorbTrait).toBeInstanceOf(AbsorbTrait);
+        expect(building.traits.find(AbsorbTrait)).toBe(building.absorbTrait);
+        expect(building.garrisonTrait).toBeUndefined();
+
+        new AbsorbIntoBuildingTask(s.game, building).onEnter(s.makeMan('E1', 125, VeteranLevel.None));
+
+        expect(building.absorbTrait.getPassengerCount()).toBe(1);
+        // The occupant count every engine reader takes (AttackTrait.ts:586,
+        // GameApi.ts:256), and the occupy weapon it would arm.
+        expect(building.garrisonTrait?.units.length ?? 0).toBe(0);
+        expect(building.armedTrait).toBeUndefined();
+        expect(building.attackTrait).toBeUndefined();
     });
 
     test('no section name survives in the rules parser', () => {
@@ -545,5 +746,102 @@ describe('AC-6: absorbed men are not garrison occupants', () => {
         expect(yapowr.maxNumberOccupants).toBe(clone.maxNumberOccupants);
         expect(yapowr.infantryAbsorb).toBe(clone.infantryAbsorb);
         expect(yapowr.extraPower).toBe(clone.extraPower);
+    });
+});
+
+describe('AC-10: a reactor warped out while the man walks to it', () => {
+    test('the man is refused at the door and the house power is not touched', () => {
+        const s = scenario();
+        const man = s.makeMan('E1', 125, VeteranLevel.None);
+        const task = new AbsorbIntoBuildingTask(s.game, s.building);
+        // Chrono-warped: the world PowerTrait takes the reactor out of the
+        // tally (trait/PowerTrait.ts NotifyWarpChange).
+        s.building.warpedOut = true;
+        s.owner.powerTrait.updateFrom(s.building, 'remove', s.game);
+        expect(s.owner.powerTrait.tracks(s.building)).toBe(false);
+
+        expect(() => task.onTick(man)).not.toThrow();
+        expect(man.limboData).toBeUndefined();
+        expect(s.building.absorbTrait.getPassengerCount()).toBe(0);
+        expect(s.owner.powerTrait.debugGetState().power).toBe(0);
+    });
+
+    test('the same walk into a reactor that is still there takes the man in', () => {
+        const s = scenario();
+        const man = s.makeMan('E1', 125, VeteranLevel.None);
+        new AbsorbIntoBuildingTask(s.game, s.building).onTick(man);
+        expect(man.limboData).toBeDefined();
+        expect(s.owner.powerTrait.debugGetState().power).toBe(250);
+    });
+});
+
+describe('AC-11: a trigger toggles only a building whose power the house tracks', () => {
+    const gameRules = { audioVisual: { conditionRed: 0.25 }, combatDamage: {} };
+    /** A real Building with a PoweredTrait: [CAPOWR] gets one off NeedsEngineer=yes. */
+    function plant(owner: any, warped: boolean = false) {
+        const building: any = Building.factory('CAPOWR', rulesFor('CAPOWR'), gameRules, {}, undefined, undefined);
+        building.owner = owner;
+        building.healthTrait = new HealthTrait(building.rules.strength, building, 0.5, 0.25);
+        building.warpedOutTrait = { isActive: () => warped };
+        expect(building.poweredTrait).toBeInstanceOf(PoweredTrait);
+        return building;
+    }
+    const off = new TurnOnOffBuildingExecutor({}, {}, false);
+    const on = new TurnOnOffBuildingExecutor({}, {}, true);
+
+    test('a neutral capturable power plant is toggled without a throw', () => {
+        // trait/PowerTrait.ts isCapturablePower: never added to its house.
+        const neutral = house('Neutral', true);
+        neutral.powerTrait = new PowerTrait(neutral);
+        const building = plant(neutral);
+        expect(() => off.execute(noopWorld, [building])).not.toThrow();
+        expect(building.poweredTrait.isTurnedOn()).toBe(false);
+        expect(neutral.powerTrait.debugGetState().power).toBe(0);
+    });
+
+    test('a warped-out power plant is toggled without a throw', () => {
+        const owner = house('Yuri');
+        owner.powerTrait = new PowerTrait(owner);
+        const building = plant(owner, true);
+        expect(() => off.execute(noopWorld, [building])).not.toThrow();
+        expect(() => on.execute(noopWorld, [building])).not.toThrow();
+        expect(owner.powerTrait.debugGetState().power).toBe(0);
+    });
+
+    test('a tracked power plant still moves the house totals', () => {
+        const owner = house('Yuri');
+        owner.powerTrait = new PowerTrait(owner);
+        const building = plant(owner);
+        owner.powerTrait.updateFrom(building, 'add', noopWorld);
+        expect(owner.powerTrait.debugGetState().power).toBe(200);
+        off.execute(noopWorld, [building]);
+        expect(owner.powerTrait.debugGetState().power).toBe(0);
+        on.execute(noopWorld, [building]);
+        expect(owner.powerTrait.debugGetState().power).toBe(200);
+    });
+});
+
+describe('AC-12: an absorbed man is a passenger to the defeat check', () => {
+    test('a house whose only asset sits in an allied reactor is defeated, and the man passes to the civilians', () => {
+        const s = scenario();
+        const man = s.makeMan('E1', 125, VeteranLevel.None, s.ally);
+        new AbsorbIntoBuildingTask(s.game, s.building).onEnter(man);
+        expect(s.ally.getOwnedObjects(true)).toEqual([man]);
+
+        s.game.updateDefeatedPlayers([s.ally]);
+
+        expect(s.ally.defeated).toBe(true);
+        expect(man.isDestroyed).toBe(false);
+        expect(man.owner).toBe(s.civilian);
+        expect(s.civilian.getOwnedObjects(true)).toEqual([man]);
+        // Still aboard, and still paying the reactor owner's ExtraPower once.
+        expect(s.building.absorbTrait.getPassengerCount()).toBe(1);
+        expect(s.owner.powerTrait.debugGetState().power).toBe(250);
+
+        // He comes out in the civilian colours (wiki § Trivia).
+        s.building.absorbTrait.release(s.game);
+        expect(man.isSpawned).toBe(true);
+        expect(man.owner).toBe(s.civilian);
+        expect(s.owner.powerTrait.debugGetState().power).toBe(150);
     });
 });

@@ -53,6 +53,9 @@ export class HealthTrait {
     getHitPoints(): number {
         return this.hitPoints;
     }
+    getMaxHitPoints(): number {
+        return this.maxHitPoints;
+    }
     getProjectedHitPoints(): number {
         return this.projectedHitPoints;
     }

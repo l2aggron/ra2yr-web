@@ -54,8 +54,9 @@ export class AbsorbTrait {
         }
         this.releaseAll(game);
         // The batteries are gone: the house's output drops by N x ExtraPower.
-        if (this.building.rules.power > 0) {
-            this.building.owner.powerTrait?.updateFrom(this.building, 'update', game);
+        const powerTrait = this.building.owner.powerTrait;
+        if (powerTrait?.tracks(this.building)) {
+            powerTrait.updateFrom(this.building, 'update', game);
         }
     }
 

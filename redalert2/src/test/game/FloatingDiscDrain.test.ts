@@ -61,7 +61,7 @@ function scenario(buildingRules: any, withAttack = false) {
     const victim: any = { name: 'victim', credits: 100 };
     victim.powerTrait = new PowerTrait(victim);
     // 200 power against 100 drain: comfortably in surplus.
-    victim.powerTrait.updateFrom({ rules: { power: 200 }, healthTrait: { health: 100 } }, 'add', game);
+    victim.powerTrait.updateFrom({ rules: { power: 200 }, healthTrait: { getHitPoints: () => 100, getMaxHitPoints: () => 100 } }, 'add', game);
     victim.powerTrait.updateFrom({ rules: { power: -100 } }, 'add', game);
     const owner: any = { name: 'yuri', credits: 0 };
     const disc: any = { id: 1, name: 'DISK', owner, isDestroyed: false, isSpawned: true, traits: noTraits };
@@ -390,11 +390,11 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
     };
     const victim: any = { name: 'victim', credits: 1000 };
     victim.powerTrait = new PowerTrait(victim);
-    victim.powerTrait.updateFrom({ rules: { power: 200 }, healthTrait: { health: 100 } }, 'add', game);
+    victim.powerTrait.updateFrom({ rules: { power: 200 }, healthTrait: { getHitPoints: () => 100, getMaxHitPoints: () => 100 } }, 'add', game);
     // A consumer alongside the drained plant, so the house's total drain is
     // positive (AC-4) rather than 0 (AC-5), and isLowPower() below is
     // exercising the drain-forces-Low path, not the drain-with-no-load one.
-    victim.powerTrait.updateFrom({ rules: { power: -100 }, healthTrait: { health: 100 } }, 'add', game);
+    victim.powerTrait.updateFrom({ rules: { power: -100 }, healthTrait: { getHitPoints: () => 100, getMaxHitPoints: () => 100 } }, 'add', game);
     const owner: any = { name: 'yuri', credits: 0 };
     // The building sits with its top-left tile on (10,10). `centerTile` is
     // derived the way Game.doSpawnObject does it from ObjectArt.foundationCenter:
@@ -861,7 +861,7 @@ describe('yr-drain-house-power-output: PowerTrait reports 0 while drained', () =
         const powerTrait = new PowerTrait(owner);
         return { world, events, powerTrait };
     }
-    const producer = (power: number) => ({ rules: { power }, healthTrait: { health: 100 } });
+    const producer = (power: number) => ({ rules: { power }, healthTrait: { getHitPoints: () => 100, getMaxHitPoints: () => 100 } });
 
     test('AC-1: a drained producer forces the house output to 0', () => {
         const s = drainScenario();
