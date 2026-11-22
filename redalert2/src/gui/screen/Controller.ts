@@ -24,6 +24,9 @@ export abstract class Controller {
         this.screens.set(screenType, screen);
     }
     async goToScreenBlocking(screenType: number, params?: any): Promise<void> {
+        if (!this.screens.has(screenType)) {
+            throw new Error(`Screen ${screenType} not found`);
+        }
         console.log(`[Controller] Going to screen: ${screenType}`);
         while (this.currentScreen || this.screenStack.length) {
             await this.leaveCurrentScreen();
