@@ -12,6 +12,11 @@ import { LandType } from '@/game/type/LandType';
 import { GeneralRules } from '@/game/rules/GeneralRules';
 import { WarheadRules } from '@/game/rules/WarheadRules';
 import { AnimToInfantryTrait } from '@/game/trait/AnimToInfantryTrait';
+import { GasCloudTrait } from '@/game/trait/GasCloudTrait';
+import { StanceType } from '@/game/gameobject/infantry/StanceType';
+import { Terrain } from '@/game/map/Terrain';
+import { SpeedType } from '@/game/type/SpeedType';
+import { getAnimDurationTicks } from '@/game/art/animDuration';
 import { NotifyTick } from '@/game/trait/interface/NotifyTick';
 import { Warhead } from '@/game/Warhead';
 
@@ -19,8 +24,8 @@ import { Warhead } from '@/game/Warhead';
 // [General] AnimToInfantry hook that turns GENDEATH into a Brute.
 
 // Verbatim from kflow/sources/gamemd-decompile/cache/rulesmd.ini: [General]
-// lines 146, 258, 484-489 and 555-561, and the four warhead sections that carry
-// InfDeath 8, 9 and 10 (26980-26986, 27232-27240, 27300-27303).
+// lines 146, 258, 484-489 and 555-561, and the five warhead sections that carry
+// InfDeath 8, 9 and 10 (26980-26986, 27076-27081, 27232-27240, 27300-27303).
 // `ParadropPlane` is not in retail's [General] at all, but GeneralRules.readIni
 // refuses a section without it, so it is scaffolding.
 const RULES_INI = `[General]
@@ -48,6 +53,13 @@ PercentAtMax=1
 Verses=100%,100%,100%,50%,50%,50%,0%,0%,0%,100%,0%
 InfDeath=8
 Poison=yes
+
+[Virus]
+Verses=100%,100%,100%,1%,1%,1%,1%,1%,1%,1%,100% ; see note in comments above about 1%
+AnimList=PIFF
+ProneDamage=100%
+Bullets=yes
+InfDeath=8
 
 [Mutate]
 Verses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%
@@ -131,22 +143,33 @@ function world(opts: WorldOpts = {}) {
     const destroyed: any[] = [];
     const civilian = { name: 'civilian', isCombatant: () => false };
     const animToInfantryTrait = new AnimToInfantryTrait();
+    // The scenario's one global gas system, unowned as in play (GameFactory.ts).
+    const gasCloudTrait = new GasCloudTrait(undefined);
+    // Cells Terrain.reserveCell holds, keyed like `obstacleKey`, with a count.
+    const reserved = new Map<string, number>();
     const game: any = {
         currentTick: 0,
         animToInfantryTrait,
+        gasCloudTrait,
         rules: {
             general,
             audioVisual: { weaponNullifyAnim: 'IRONFX', weatherConBoltExplosion: 'EXPLOLB' },
             combatDamage: { splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
             hasObject: (name: string, type: ObjectType) => name === 'BRUTE' && type === ObjectType.Infantry,
             getObject: () => BRUTE_RULES,
+            // [VirusCloud1] (rulesmd.ini), the particle [VIRUSD] spawns.
+            getParticle: () => ({ maxDC: 30, maxEC: 1000, damage: 5, warhead: 'VirusGas', windEffect: 0, stateAIAdvance: 4, endStateAI: 20, deleteOnStateLimit: false, nextParticle: '', nextParticleOffset: [] }),
+            getWarhead: (name: string) => warheadRules(name),
         },
         art: {
             hasObject: () => false,
             // [GENDEATH] is the one stock section that sets MakeInfantry, to 0.
+            // [VIRUSD] (artmd.ini:15458) is the one stock anim with SpawnsParticle.
             getAnimation: (name: string) => ({
                 art: { getNumber: (_key: string, fallback: number) => fallback },
                 makeInfantry: name === 'GENDEATH' ? 0 : -1,
+                spawnsParticle: name === 'VIRUSD' ? 'VirusCloud1' : undefined,
+                numParticles: name === 'VIRUSD' ? 3 : 0,
             }),
         },
         map: {
@@ -156,6 +179,16 @@ function world(opts: WorldOpts = {}) {
             terrain: {
                 getPassableSpeed: (tile: any) => (unwalkable.has(key(tile)) ? 0 : 1),
                 findObstacles: (node: any) => (obstructed.has(obstacleKey(node.tile, node.onBridge)) ? [{ obj: {}, static: true }] : []),
+                reserveCell: (tile: any, bridgeLevel: boolean) => {
+                    const k = obstacleKey(tile, bridgeLevel);
+                    reserved.set(k, (reserved.get(k) ?? 0) + 1);
+                },
+                releaseCell: (tile: any, bridgeLevel: boolean) => {
+                    const k = obstacleKey(tile, bridgeLevel);
+                    const count = (reserved.get(k) ?? 0) - 1;
+                    if (count > 0) reserved.set(k, count);
+                    else reserved.delete(k);
+                },
             },
             getObjectsOnTile: () => [],
             getGroundObjectsOnTile: (tile: any) => (buildings.has(key(tile)) ? [{ isBuilding: () => true }] : []),
@@ -190,10 +223,11 @@ function world(opts: WorldOpts = {}) {
     const tick = (count: number) => {
         for (let i = 0; i < count; i++) {
             game.currentTick++;
+            gasCloudTrait[NotifyTick.onTick](game);
             animToInfantryTrait[NotifyTick.onTick](game);
         }
     };
-    return { game, tiles, created, spawned, destroyed, civilian, tick, obstructed, animToInfantryTrait };
+    return { game, tiles, created, spawned, destroyed, civilian, tick, obstructed, animToInfantryTrait, gasCloudTrait, reserved };
 }
 
 function infantryAt(tile: any, overrides: any = {}) {
@@ -285,8 +319,31 @@ describe('AC-1 the warhead parser resolves InfDeath 8, 9 and 10', () => {
         expect(general.infantryVirus).toBe('VIRUSD');
         expect(general.infantryBrute).toBe('BRUTDIE');
         expect(general.infantryMutate).toBe('GENDEATH');
-        expect(general.infantryNuked).toBe('NUKEDIE');
         expect(general.animToInfantry).toEqual(['BRUTE']);
+    });
+
+    test('the four keys with a built-in default read the ini value, not the default', () => {
+        // Retail's own values equal the GeneralRules defaults, so only values
+        // that differ from both can tell a parsed key from an ignored one.
+        const modded = new GeneralRules();
+        // The first seven lines are the scaffolding GeneralRules.readIni demands.
+        modded.readIni(new IniFile(`[General]
+ParadropPlane=PDPLANE
+PrerequisitePower=GAPOWR
+PrerequisiteFactory=GAWEAP
+PrerequisiteBarracks=GAPILE
+PrerequisiteRadar=GAAIRC
+PrerequisiteTech=GATECH
+PrerequisiteProc=GAREFN
+InfantryExplode=XEXPLODE
+FlamingInfantry=XFLAMING
+InfantryHeadPop=XHEADPOP
+InfantryNuked=XNUKED
+`).getSection('General') as any);
+        expect(modded.infantryExplode).toBe('XEXPLODE');
+        expect(modded.flamingInfantry).toBe('XFLAMING');
+        expect(modded.infantryHeadPop).toBe('XHEADPOP');
+        expect(modded.infantryNuked).toBe('XNUKED');
     });
 });
 
@@ -532,5 +589,203 @@ describe('yr-mutator-bridge-spawn-level: the Brute inherits the bridge level of 
         expect(spawned).toHaveLength(1);
         expect(spawned[0].obj.onBridge).toBe(true);
         expect(spawned[0].obj.position.tileElevation).toBe(4);
+    });
+});
+
+/** Records every GasCloudTrait.playAnimation call, then lets the real trait run. */
+function recordPlays(gasCloudTrait: GasCloudTrait) {
+    const plays: any[][] = [];
+    const play = gasCloudTrait.playAnimation.bind(gasCloudTrait);
+    gasCloudTrait.playAnimation = (...args: any[]) => {
+        plays.push(args);
+        return (play as any)(...args);
+    };
+    return plays;
+}
+
+describe('AC-7 an InfDeath=8 kill plays VIRUSD in the simulation, so its cloud is emitted', () => {
+    test('a [Virus] kill hands VIRUSD on the victim cell, owned by the killer, to the gas system', () => {
+        const { game, tiles, gasCloudTrait, tick } = world();
+        const plays = recordPlays(gasCloudTrait);
+        const home = tiles.get('4,4');
+        const victim = infantryAt(home);
+        const killer = { name: 'yuri', isCombatant: () => true };
+
+        kill(game, 'Virus', victim, killer);
+
+        // InfantryClass_ReceiveDamage_0x517FA0.c:286-301: new AnimClass(InfantryVirus,
+        // victim's Location) then SetOwnerHouse(killer->Owner).
+        expect(plays).toHaveLength(1);
+        expect(plays[0][0]).toBe('VIRUSD');
+        expect(plays[0][1]).toBe(home);
+        expect(plays[0][3]).toBe(killer);
+        // [VIRUSD] SpawnsParticle=VirusCloud1, NumParticles=3, at its middle frame
+        // (AnimClass::Middle 0x424F00): frame 30 of 60.
+        tick(29);
+        expect(gasCloudTrait.system.particles).toHaveLength(0);
+        tick(1);
+        expect(gasCloudTrait.system.particles).toHaveLength(3);
+        expect(gasCloudTrait.system.particles.every((p: any) => p.tile === home)).toBe(true);
+    });
+
+    test('a kill by the cloud itself ([VirusGas], no attacking house) releases another cloud', () => {
+        const { game, tiles, gasCloudTrait, tick } = world();
+        const plays = recordPlays(gasCloudTrait);
+        const victim = infantryAt(tiles.get('4,4'));
+
+        kill(game, 'VirusGas', victim, undefined);
+        tick(30);
+
+        expect(plays).toHaveLength(1);
+        expect(plays[0][3]).toBeUndefined();
+        expect(gasCloudTrait.system.particles).toHaveLength(3);
+    });
+
+    test('InfDeath 9 and 10 kills play nothing in the gas system', () => {
+        const { game, tiles, gasCloudTrait, tick } = world();
+        const plays = recordPlays(gasCloudTrait);
+
+        kill(game, 'Battering', infantryAt(tiles.get('4,4')), { name: 'yuri', isCombatant: () => true });
+        kill(game, 'Mutate', infantryAt(tiles.get('6,6')), { name: 'yuri', isCombatant: () => true });
+        tick(61);
+
+        expect(plays).toHaveLength(0);
+        expect(gasCloudTrait.system.particles).toHaveLength(0);
+    });
+});
+
+describe('AC-8 a NotHuman or paradropping Virus victim emits the single retail particle', () => {
+    test('a NotHuman victim dies Die1 and emits exactly one VirusCloud1 particle, at once', () => {
+        const { game, tiles, gasCloudTrait, tick } = world();
+        const plays = recordPlays(gasCloudTrait);
+        const home = tiles.get('4,4');
+        const dog = infantryAt(home);
+        dog.rules.isHuman = false;
+
+        kill(game, 'Virus', dog, { name: 'yuri', isCombatant: () => true });
+        // :223-237 creates VIRUSD, spawns ONE particle of its SpawnsParticle
+        // into the global system (ecx = dword_A8ED78, gamemd.exe.asm:498672) and
+        // deletes the anim (vtable +0x20, push 1), so it never reaches its middle frame.
+        tick(1);
+        expect(gasCloudTrait.system.particles).toHaveLength(1);
+        expect(gasCloudTrait.system.particles[0].tile).toBe(home);
+        tick(60);
+        expect(gasCloudTrait.system.particles).toHaveLength(1);
+        expect(plays).toHaveLength(0);
+        expect(getDeathSequence({ zone: ZoneType.Ground, rules: { isHuman: false }, art: { sequences: new Map([[SequenceType.Die1, {}], [SequenceType.Die2, {}]]) }, isCrashing: false }, dog.infDeathType)).toEqual([SequenceType.Die1]);
+    });
+
+    test('a man killed on the parachute emits exactly one particle and no VIRUSD', () => {
+        const { game, tiles, gasCloudTrait, tick } = world();
+        const plays = recordPlays(gasCloudTrait);
+        const falling = infantryAt(tiles.get('4,4'), { stance: StanceType.Paradrop });
+
+        kill(game, 'Virus', falling, { name: 'yuri', isCombatant: () => true });
+        tick(61);
+
+        // :186-200, the Paradrop (33) arm: the same single particle.
+        expect(gasCloudTrait.system.particles).toHaveLength(1);
+        expect(plays).toHaveLength(0);
+    });
+
+    test('a JumpJet victim explodes and emits nothing', () => {
+        const { game, tiles, gasCloudTrait, tick } = world();
+        const rocketeer = infantryAt(tiles.get('4,4'));
+        rocketeer.rules.jumpJet = true;
+
+        kill(game, 'Virus', rocketeer, { name: 'yuri', isCombatant: () => true });
+        tick(61);
+
+        // :178-183 runs before the Paradrop and NotHuman arms for every InfDeath.
+        expect(rocketeer.infDeathType).toBe(InfDeathType.ExplodeAlt);
+        expect(gasCloudTrait.system.particles).toHaveLength(0);
+    });
+});
+
+describe('AC-9 a scheduled mutation holds the death cell until the Brute is placed', () => {
+    test('the cell is reserved from the kill to the placement, then released', () => {
+        const { game, tiles, spawned, reserved, tick } = world();
+        kill(game, 'Mutate', infantryAt(tiles.get('4,4')), { name: 'yuri', isCombatant: () => true });
+
+        // 0x517FA0.c:341 marks the cell; AnimClass_Update_0x423AC0.c:83-88 re-marks it each frame.
+        expect(reserved.get('4,4')).toBe(1);
+        tick(60);
+        expect(reserved.get('4,4')).toBe(1);
+        // :510 unmarks it just before the Brute is unlimboed.
+        tick(1);
+        expect(spawned).toHaveLength(1);
+        expect(reserved.size).toBe(0);
+    });
+
+    test('a blocked retry keeps the reservation; the landing releases it', () => {
+        const { game, tiles, spawned, reserved, obstructed, tick } = world({ obstructed: ['4,4'] });
+        kill(game, 'Mutate', infantryAt(tiles.get('4,4')), { name: 'yuri', isCombatant: () => true });
+
+        tick(70);
+        expect(spawned).toHaveLength(0);
+        expect(reserved.get('4,4')).toBe(1);
+        obstructed.delete('4,4');
+        tick(1);
+        expect(spawned).toHaveLength(1);
+        expect(reserved.size).toBe(0);
+    });
+
+    test('a guarded death (Die2) reserves nothing', () => {
+        const { game, tiles, reserved } = world({ buildings: ['4,4'] });
+        kill(game, 'Mutate', infantryAt(tiles.get('4,4')), { name: 'yuri', isCombatant: () => true });
+
+        expect(reserved.size).toBe(0);
+    });
+
+    test('Terrain: a reserved cell is impassable to a vehicle, open to infantry, and per layer', () => {
+        const noop = { subscribe: () => {} };
+        const terrain = new Terrain(
+            { forEach: () => {} } as any,
+            'temperate' as any,
+            { isWithinBounds: () => true, onLocalResize: noop } as any,
+            { onChange: noop, getObjectsOnTile: () => [] } as any,
+            { getLandRules: () => ({ getSpeedModifier: () => 1 }) } as any,
+        );
+        const cell: any = { rx: 4, ry: 4, landType: LandType.Clear, onBridgeLandType: LandType.Road };
+        const vehicle = (bridgeLevel: boolean) => terrain.getPassableSpeed(cell, SpeedType.Track, false, bridgeLevel);
+
+        terrain.reserveCell(cell, false);
+        terrain.reserveCell(cell, false);
+        expect(vehicle(false)).toBe(0);
+        expect(vehicle(true)).toBe(1);
+        expect(terrain.getPassableSpeed(cell, SpeedType.Foot, true, false)).toBe(1);
+        // Two mutations on one cell: the first landing does not free the second hold.
+        terrain.releaseCell(cell, false);
+        expect(vehicle(false)).toBe(0);
+        terrain.releaseCell(cell, false);
+        expect(vehicle(false)).toBe(1);
+    });
+});
+
+describe('AC-10 a mutation records the killer house for the GENDEATH remap', () => {
+    test('arm 9 stores the house; arm 8 stores none', () => {
+        const { game, tiles } = world();
+        const killer = { name: 'yuri', isCombatant: () => true };
+        const mutated = infantryAt(tiles.get('4,4'));
+        const virused = infantryAt(tiles.get('6,6'));
+
+        kill(game, 'Mutate', mutated, killer);
+        kill(game, 'Virus', virused, killer);
+
+        // 0x517FA0.c:352-363 sets LightConvert from the house colour scheme
+        // on the GENDEATH anim only; :293-301 (VIRUSD) sets the owner alone.
+        expect(mutated.deathAnimRemapHouse).toBe(killer);
+        expect(virused.deathAnimRemapHouse).toBeUndefined();
+    });
+});
+
+describe('AC-11 the animation duration truncates 900/Rate to whole ticks per frame', () => {
+    const anim = (rate?: number) => ({ art: { getNumber: (key: string, fallback: number) => (key === 'Rate' && rate !== undefined ? rate : fallback) } });
+    test('Rate=375 (WCCLOUD1-3) is 2 ticks a frame, Rate=500 is 1, no Rate is 1', () => {
+        // AnimTypeClass::LoadFromINI 0x427D00: `mov eax, 384h; cdq; idiv ecx` (SPEC-AFC-1).
+        expect(getAnimDurationTicks(anim(375))).toBe(120);
+        expect(getAnimDurationTicks(anim(500))).toBe(60);
+        expect(getAnimDurationTicks(anim(350))).toBe(120);
+        expect(getAnimDurationTicks(anim())).toBe(60);
     });
 });

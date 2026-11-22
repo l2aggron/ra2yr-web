@@ -20,6 +20,12 @@ export class Infantry extends Techno {
     isFiring: boolean;
     isPanicked: boolean;
     infDeathType: InfDeathType;
+    /**
+     * The house whose colours the death animation is drawn in: set only by an
+     * InfDeath=9 mutation, to the killer's house (retail gives GENDEATH alone
+     * a LightConvert, InfantryClass_ReceiveDamage_0x517FA0.c:352-363).
+     */
+    deathAnimRemapHouse?: any;
     crateBonuses: CrateBonuses;
     moveTrait: MoveTrait;
     crashableTrait?: CrashableTrait;

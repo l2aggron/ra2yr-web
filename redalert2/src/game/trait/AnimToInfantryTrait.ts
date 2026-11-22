@@ -13,6 +13,8 @@ interface PendingAnim {
     animName: string;
     tile: any;
     onBridge: boolean;
+    /** The layer `tile` is held on (Terrain.reserveCell) until the entry is finished with. */
+    reservedOnDeck: boolean;
     owner: any;
     ticksLeft: number;
     /**
@@ -64,10 +66,18 @@ export class AnimToInfantryTrait {
         if (!this.findNearbyLocation(tile, game)) {
             return false;
         }
+        // InfantryClass_ReceiveDamage_0x517FA0.c:341: the GENDEATH anim marks
+        // its cell's occupation bits (AnimClass::MarkAllOccupationBits 0x426270),
+        // on the deck when its Z is above the ground (0x426270's height test),
+        // and AnimClass::Update re-marks them every frame
+        // (AnimClass_Update_0x423AC0.c:83-88) until the product is placed.
+        const reservedOnDeck = onBridge && !!deckBridgeOnTile(game.map.tileOccupation, tile);
+        game.map.terrain.reserveCell(tile, reservedOnDeck);
         this.pending.push({
             animName,
             tile,
             onBridge,
+            reservedOnDeck,
             owner: killer,
             ticksLeft: getAnimDurationTicks(game.art.getAnimation(animName)),
         });
@@ -96,11 +106,13 @@ export class AnimToInfantryTrait {
         const index = game.art.getAnimation(entry.animName).makeInfantry;
         const animToInfantry: string[] = game.rules.general.animToInfantry;
         if (index < 0 || index >= animToInfantry.length) {
+            this.releaseCell(entry, game);
             return true;
         }
         const typeName = animToInfantry[index];
         if (!game.rules.hasObject(typeName, ObjectType.Infantry)) {
             console.warn(`[AnimToInfantryTrait] ${entry.animName} MakeInfantry=${index} names "${typeName}", which is not an infantry type; nothing created.`);
+            this.releaseCell(entry, game);
             return true;
         }
         // Retail AnimClass_Update_0x423AC0.c:513 asks this on EVERY attempt,
@@ -151,8 +163,16 @@ export class AnimToInfantryTrait {
         // would make him a naval-layer object
         // (Target.usesGroundLayerUnderBridge, Target.ts:93) that can never
         // rejoin the deck every other unit on that span walks.
+        // AnimClass_Update_0x423AC0.c:510 unmarks the cell just before the
+        // Unlimbo; a failed attempt above keeps the hold, which is retail's
+        // re-mark on the next frame (:83-88).
+        this.releaseCell(entry, game);
         placeOnBridgeLevel(game.map, entry.product, entry.tile, deck, entry.onBridge);
         game.spawnObject(entry.product, entry.tile);
         return true;
+    }
+
+    private releaseCell(entry: PendingAnim, game: any): void {
+        game.map.terrain.releaseCell(entry.tile, entry.reservedOnDeck);
     }
 }

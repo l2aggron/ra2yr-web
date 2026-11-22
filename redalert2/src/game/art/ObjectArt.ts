@@ -481,9 +481,10 @@ export class ObjectArt {
         return this.art.getBool("IsFlamingGuy", false);
     }
     /**
-     * Retail AnimTypeClass+0x34C. artmd.ini says it plainly on [VIRUSD]:
-     * "MakeInfantry means that upon completion of the anim, a new infantry will
-     * be created" -- the value indexes [General] AnimToInfantry, whose only
+     * Retail AnimTypeClass+0x34C. artmd.ini says it plainly in the comment
+     * above [GENDEATH] (cache/artmd.ini:15465-15468): "MakeInfantry means that
+     * upon completion of the anim, a new infantry will be created" -- the
+     * value indexes [General] AnimToInfantry, whose only
      * stock entry is BRUTE. -1 (an absent key) means the animation makes
      * nothing; [GENDEATH] is the one section that sets it, to 0.
      */

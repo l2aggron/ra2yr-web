@@ -13,6 +13,12 @@ interface TrackedAnimation {
         x: number;
         y: number;
     };
+    /**
+     * The house AnimClass::SetOwnerHouse 0x424CA0 stores on the animation
+     * (+0x180). Nothing here reads it: the particles go into the unowned global
+     * system, whose OwnerHouse is what a gas pulse credits (SPEC-GAS-10).
+     */
+    owner?: any;
 }
 /**
  * The single global gas particle system for the scenario (SPEC-GAS-3,
@@ -40,14 +46,15 @@ export class GasCloudTrait {
      * sim (AnimClass::Middle 0x424F00's caller side): resolves the art's own
      * `SpawnsParticle`/`NumParticles` and, when present, tracks the anim so it
      * emits at its own middle frame. WHICH animation to play for a given event
-     * -- e.g. VIRUSD on a Virus kill -- is a companion task's job; an art name
-     * with no SpawnsParticle is a no-op here, same as any other animation.
+     * is the caller's: the one production caller is the InfDeath=8 death,
+     * VIRUSD (Warhead.playVirusDeath). An art name with no SpawnsParticle is a
+     * no-op here, same as any other animation.
      * The emission location is always the anim's own tile centre - never a
      * separately supplied point - so the spawned particle's birth cell and its
      * first location agree (GasParticle's damage tick resolves the cell from
      * location, not from the birth-tile record).
      */
-    playAnimation(animName: string, tile: any, game: any): void {
+    playAnimation(animName: string, tile: any, game: any, owner?: any): void {
         const art = game.art.getAnimation(animName);
         if (!art.spawnsParticle) {
             return;
@@ -56,6 +63,31 @@ export class GasCloudTrait {
             spawnsParticle: this.resolveParticleType(art.spawnsParticle, game),
             numParticles: art.numParticles,
             durationTicks: getAnimDurationTicks(art),
+            tile,
+            location: Coords.tileToWorld(tile.rx + 0.5, tile.ry + 0.5),
+            owner,
+        }, game);
+    }
+    /**
+     * One particle of the animation's `SpawnsParticle`, emitted now rather than
+     * at a middle frame: the NotHuman and Paradrop arms of
+     * InfantryClass::ReceiveDamage 0x517FA0 (InfantryClass_ReceiveDamage_0x517FA0.c:186-200
+     * and :223-237) build the animation, call ParticleSystemClass::SpawnParticle
+     * 0x62E430 once on the global system (`mov ecx, dword_A8ED78`,
+     * gamemd.exe.asm:498672 and :498808) and delete the animation at once
+     * (vtable +0x20 with 1), so it never reaches its own middle frame. The
+     * emission goes through the same post-tick pass as playAnimation's, so the
+     * particle is not ticked on the frame it is born.
+     */
+    spawnParticleOf(animName: string, tile: any, game: any): void {
+        const art = game.art.getAnimation(animName);
+        if (!art.spawnsParticle) {
+            return;
+        }
+        this.trackAnimation({
+            spawnsParticle: this.resolveParticleType(art.spawnsParticle, game),
+            numParticles: 1,
+            durationTicks: 0,
             tile,
             location: Coords.tileToWorld(tile.rx + 0.5, tile.ry + 0.5),
         }, game);

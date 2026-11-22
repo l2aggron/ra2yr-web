@@ -163,6 +163,9 @@ function world(opts: WorldOpts = {}) {
             terrain: {
                 getPassableSpeed: () => 1,
                 findObstacles: (node: any) => (obstructed.has(key(node.tile)) ? [{ obj: {}, static: true }] : []),
+                // The GENDEATH cell hold (InfDeath.test.ts AC-9 pins it).
+                reserveCell: () => undefined,
+                releaseCell: () => undefined,
             },
             getObjectsOnTile: (tile: any) => objectsByTile.get(key(tile)) ?? [],
             getGroundObjectsOnTile: (tile: any) => objectsByTile.get(key(tile)) ?? [],

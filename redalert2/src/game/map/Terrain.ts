@@ -105,6 +105,16 @@ function calculateHeuristic(nodeA: GraphNode<NodeData>, nodeB: GraphNode<NodeDat
 export class Terrain {
     private passabilityGraphs = new Map<string, Graph<NodeData>>();
     private invalidatedTiles = new Map<string, Set<Tile>>();
+    /**
+     * Cells held by an object that is not on the map yet, keyed by cell and
+     * layer, with a count so two holds on one cell release independently.
+     * Retail's only such hold is a MakeInfantry animation: AnimClass's
+     * MarkAllOccupationBits (vtable +0xF0 of the vtable at 0x7E3354, gamemd.exe 0x426270; ReSource label AnimClass__UpdateDamageRadius) sets an
+     * infantry sub-cell bit in CellClass::OccupationFlags (+0x124, or
+     * AltOccupationFlags +0x128 on a raised deck) with the anim's house as
+     * InfantryOwnerIndex, so the cell reads as taken until the product lands.
+     */
+    private reservedCells = new Map<string, number>();
     constructor(private tiles: TileCollection, private theaterType: any, private mapBounds: MapBounds, private tileOccupation: TileOccupation, private rules: Rules) {
         this.tileOccupation.onChange.subscribe(this.handleTileOccupationUpdate);
         this.mapBounds.onLocalResize.subscribe(this.handleMapBoundsResize);
@@ -130,6 +140,26 @@ export class Terrain {
             this.invalidateTiles(relevantTiles);
         }
     };
+    /** Holds `tile` (on the deck when `bridgeLevel`) against vehicles until releaseCell. */
+    reserveCell(tile: Tile, bridgeLevel: boolean): void {
+        const key = this.getReservationKey(tile, bridgeLevel);
+        this.reservedCells.set(key, (this.reservedCells.get(key) ?? 0) + 1);
+        this.invalidateTiles([tile]);
+    }
+    releaseCell(tile: Tile, bridgeLevel: boolean): void {
+        const key = this.getReservationKey(tile, bridgeLevel);
+        const count = (this.reservedCells.get(key) ?? 0) - 1;
+        if (count > 0) {
+            this.reservedCells.set(key, count);
+        }
+        else {
+            this.reservedCells.delete(key);
+        }
+        this.invalidateTiles([tile]);
+    }
+    private getReservationKey(tile: Tile, bridgeLevel: boolean): string {
+        return tile.rx + "," + tile.ry + (bridgeLevel ? "_bridge" : "");
+    }
     private handleMapBoundsResize = () => {
         this.passabilityGraphs.clear();
     };
@@ -432,6 +462,13 @@ export class Terrain {
             // unit.isInfantry() here - the bridge flag is `bridgeLevel` - and
             // it is what isBlockerObject receives as its isInfantry argument.
             const isInfantry = onBridge;
+            // A held cell carries one infantry sub-cell bit, which bars a
+            // vehicle from the whole cell; infantry may still share it.
+            // ceiling: retail also bars infantry from that one sub-cell; the
+            // product's own placement check (findObstacles) covers that case.
+            if (!isInfantry && this.reservedCells.has(this.getReservationKey(tile, bridgeLevel))) {
+                return 0;
+            }
             for (const obj of this.tileOccupation.getObjectsOnTile(tile)) {
                 if (ignoredBlockers.includes(obj)) {
                     // The mover has business with this object: producing it,

@@ -73,6 +73,8 @@ interface InfantryObject extends UnitObject {
     stance: StanceType;
     isPanicked: boolean;
     infDeathType: InfDeathType;
+    deathAnimRemapHouse?: Player;
+    tile: any;
 }
 interface HealthTrait {
     health: number;
@@ -143,6 +145,7 @@ interface GameWorld {
     gameOpts: GameOptions;
     mapRadiationTrait: MapRadiationTrait;
     animToInfantryTrait: AnimToInfantryTrait;
+    gasCloudTrait: GasCloudTrait;
     destroyObject(obj: GameObject, source?: WeaponInfo, cause?: any, isDirectHit?: boolean): void;
     generateRandomInt(min: number, max: number): number;
 }
@@ -216,6 +219,7 @@ interface EventDispatcher {
 interface GameRules {
     audioVisual: AudioVisualRules;
     combatDamage: CombatDamageRules;
+    general: { infantryVirus: string };
 }
 interface AudioVisualRules {
     weaponNullifyAnim: string;
@@ -233,6 +237,10 @@ interface MapRadiationTrait {
 }
 interface AnimToInfantryTrait {
     scheduleMutation(infantry: GameObject, killer: Player | undefined, gameWorld: GameWorld): boolean;
+}
+interface GasCloudTrait {
+    playAnimation(animName: string, tile: any, gameWorld: GameWorld, owner?: Player): void;
+    spawnParticleOf(animName: string, tile: any, gameWorld: GameWorld): void;
 }
 interface AllianceManager {
     areAllied(player1: Player, player2: Player): boolean;
@@ -421,6 +429,9 @@ export class Warhead {
                 if (this.rules.infDeath === InfDeathType.Mutate) {
                     this.mutateOrDie(infantry, weaponInfo, gameWorld);
                 }
+                else if (this.rules.infDeath === InfDeathType.Virus) {
+                    this.playVirusDeath(infantry, weaponInfo, gameWorld);
+                }
             }
             if (this.rules.temporal) {
                 (target as any).deathType = DeathType.Temporal;
@@ -460,7 +471,42 @@ export class Warhead {
         }
         if (!gameWorld.animToInfantryTrait.scheduleMutation(infantry, weaponInfo?.player, gameWorld)) {
             infantry.infDeathType = InfDeathType.Explode;
+            return;
         }
+        // InfantryClass_ReceiveDamage_0x517FA0.c:352-363, arm 9 only: the
+        // GENDEATH anim gets the killer's house and `LightConvert (+0xD4) =
+        // ColorSchemes[house->ColorSchemeIndex]->+0x30C`, which AnimClass::Render
+        // draws with (asm loc_4232A3). The renderer remaps the anim with it.
+        infantry.deathAnimRemapHouse = weaponInfo?.player;
+    }
+    /**
+     * The InfDeath=8 death of InfantryClass::ReceiveDamage @0x517FA0, in
+     * retail's order (InfantryClass_ReceiveDamage_0x517FA0.c):
+     * - :178-183 a `JumpJet=yes` type plays [General] InfantryExplode whatever
+     *   the warhead, before any Virus arm;
+     * - :186-200 a man in the Paradrop sequence, and :223-237 a `NotHuman=yes`
+     *   type, build VIRUSD, emit ONE particle of its SpawnsParticle and delete
+     *   the anim at once. The NotHuman death stays Die1 (sequenceMap);
+     * - :286-301 everyone else: `new AnimClass(Rules->InfantryVirus)` at the
+     *   victim's location, owned by the killer's house (SetOwnerHouse
+     *   0x424CA0) - and with no LightConvert, so it is drawn untinted. Its
+     *   SpawnsParticle=VirusCloud1 cloud is the Virus's area effect.
+     */
+    private playVirusDeath(infantry: InfantryObject, weaponInfo: WeaponInfo | undefined, gameWorld: GameWorld): void {
+        if (infantry.rules.jumpJet) {
+            infantry.infDeathType = InfDeathType.ExplodeAlt;
+            return;
+        }
+        const animName = gameWorld.rules.general.infantryVirus;
+        if (!animName) {
+            return;
+        }
+        if (infantry.stance === StanceType.Paradrop || !infantry.rules.isHuman) {
+            gameWorld.gasCloudTrait.spawnParticleOf(animName, infantry.tile, gameWorld);
+            return;
+        }
+        // :293-301: killer->Owner, or the house argument when there is no killer object.
+        gameWorld.gasCloudTrait.playAnimation(animName, infantry.tile, gameWorld, weaponInfo?.obj?.owner ?? weaponInfo?.player);
     }
     /**
      * Retail TechnoClass::ReceiveDamage @0x701B67 swaps the hit between a bunker

@@ -115,9 +115,11 @@ export class GeneralRules {
     // Retail [General] infantry death animations (RulesClass+0x9C..0xB4,
     // rulesmd.ini:555-561). They live in [General], not [AudioVisual], and are
     // selected by the killing warhead's InfDeath= in
-    // InfantryClass::ReceiveDamage @0x517FA0. The first four carry RA2's
-    // rules.ini values as defaults because the binary hardcodes them; the three
-    // YR additions have no RA2 counterpart, so an absent key means "no anim".
+    // InfantryClass::ReceiveDamage @0x517FA0. The first four default to the
+    // values rulesmd.ini states, so a rules file without the key still draws
+    // them - an engine choice: whether RulesClass's constructor seeds them was
+    // not read. The three YR additions get no default, so an absent key means
+    // "no anim".
     public infantryExplode!: string;
     public flamingInfantry!: string;
     public infantryHeadPop!: string;

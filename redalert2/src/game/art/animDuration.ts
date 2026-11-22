@@ -15,11 +15,29 @@ interface AnimArt {
     };
 }
 
-/** How long an animation runs, in simulation ticks. */
-export const getAnimDurationTicks = (anim: AnimArt): number => {
-    const rate = anim.art.getNumber("Rate", 60 * GameSpeed.BASE_TICKS_PER_SECOND) / 60;
-    return Math.floor((GameSpeed.BASE_TICKS_PER_SECOND / rate) * ASSUMED_ANIM_FRAMES);
+/**
+ * Whole simulation ticks per animation frame. Retail AnimTypeClass::LoadFromINI
+ * (gamemd.exe 0x427D00, `mov eax, 384h; cdq; idiv ecx`) divides 900 by `Rate=`
+ * once, with a truncating integer division, and the constructor's default is 1
+ * (0x427530, the value an absent `Rate` leaves) - SPEC-AFC-1 and SPEC-AFC-6, the
+ * renderer's AnimProps.convertRate.
+ */
+const ticksPerAnimFrame = (anim: AnimArt): number => {
+    const rate = anim.art.getNumber("Rate", 900);
+    const ticks = rate > 0 ? Math.floor(900 / rate) : 0;
+    if (ticks > 0) {
+        return ticks;
+    }
+    // ceiling: retail stores 0 for Rate <= 0 and for Rate > 900, an animation
+    // that never advances (SPEC-AFC-5); no stock section declares either, so
+    // this steps one frame per tick rather than freezing the effects that wait
+    // on the animation's end.
+    console.warn(`getAnimDurationTicks: art Rate=${rate} gives 0 ticks per frame, using 1.`);
+    return 1;
 };
+
+/** How long an animation runs, in simulation ticks. */
+export const getAnimDurationTicks = (anim: AnimArt): number => ticksPerAnimFrame(anim) * ASSUMED_ANIM_FRAMES;
 
 /**
  * A sim-side frame counter for one animation: the counterpart of retail's

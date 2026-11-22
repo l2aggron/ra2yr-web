@@ -639,6 +639,14 @@ export class Infantry {
                     return;
                 const animData = this.art.getAnimation(deathAnim);
                 this.deathAnimRenderable = renderableManager.createAnim(deathAnim, undefined, true);
+                // Only the mutation's GENDEATH carries a house colour (retail
+                // LightConvert, InfantryClass_ReceiveDamage_0x517FA0.c:352-363);
+                // VIRUSD is owned but drawn with ANIM.PAL. remapColor must run
+                // before create3DObject (Anim.ts).
+                const remapHouse = this.gameObject.deathAnimRemapHouse;
+                if (remapHouse) {
+                    this.deathAnimRenderable.remapColor(remapHouse.color);
+                }
                 this.deathAnimRenderable.create3DObject();
                 this.create3DObject();
                 this.posWrap.add(this.deathAnimRenderable.get3DObject());
