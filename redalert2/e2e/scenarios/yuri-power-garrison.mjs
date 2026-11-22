@@ -171,16 +171,28 @@ const unitProbe = ([key, index]) => {
 /**
  * One garrison, at one instant.
  *
- * `shots` is `GarrisonTrait.firingOccupantIndex`, which retail's
- * TechnoClass::Fire @0x6FF074 advances once per bullet and never resets -- so
- * the difference between two reads is exactly the number of shots that left
- * the building in between, without counting animation frames or hit points.
+ * `shots` is a counter of this scenario's own: the first probe of a building
+ * wraps that trait's `advanceFiringOccupant`, which `Weapon.fire` calls exactly
+ * once per bullet, and counts the calls in `trait.__e2eShots`. The difference
+ * between two reads is the number of shots that left the building in between.
+ * `GarrisonTrait.firingOccupantIndex` cannot serve: retail's TechnoClass::Fire
+ * wraps it modulo the occupant count at every shot
+ * (TechnoClass_Fire_0x6FDD50.c:622-624) and resets it when the garrison
+ * empties, so it is the turn marker (`turn`), no longer a counter.
  */
 const garrisonProbe = ([key]) => {
     const debug = window.__ra2debug;
     const building = window.__e2eCast[key];
     const trait = building.garrisonTrait;
     if (!trait) return { error: `${key} has no garrisonTrait` };
+    if (trait.__e2eShots === undefined) {
+        trait.__e2eShots = 0;
+        const advance = trait.advanceFiringOccupant;
+        trait.advanceFiringOccupant = function (...args) {
+            trait.__e2eShots++;
+            return advance.apply(this, args);
+        };
+    }
     const weapon = building.armedTrait?.primaryWeapon;
     const foundation = building.getFoundation();
     return {
@@ -195,7 +207,7 @@ const garrisonProbe = ([key]) => {
         weaponOwnRange: weapon?.rules.range ?? null,
         weaponRof: weapon?.rof ?? null,
         weaponOwnRof: weapon?.rules.rof ?? null,
-        shots: trait.firingOccupantIndex,
+        shots: trait.__e2eShots,
         turn: trait.firingOccupantIndex % Math.max(trait.units.length, 1),
         crew: trait.units.map((unit) => `${unit.name}:${unit.veteranLevel}`).join(' '),
         hp: building.healthTrait.getHitPoints(),
@@ -613,11 +625,13 @@ const castDistance = (page, fromKey, toKey) => page.evaluate(([a, b]) => {
 /**
  * Record WHO every shot of `key` was aimed at, on every rendered frame.
  *
- * `firingOccupantIndex` counts every bullet the building fires, at whatever
- * target the sim gave it -- a garrison acquires and returns fire on its own
- * (DONE/yr-garrison-return-fire), so a bare count answers "did it shoot",
- * never "did it shoot THAT". The victim is read off
- * `AttackTrait.currentTarget` on the frame the index moves.
+ * The garrisonProbe shot counter counts every bullet the building fires, at
+ * whatever target the sim gave it -- a garrison acquires and returns fire on
+ * its own (DONE/yr-garrison-return-fire), so a bare count answers "did it
+ * shoot", never "did it shoot THAT". The victim is read off
+ * `AttackTrait.currentTarget` on the frame the counter moves. The counter is
+ * installed by the first garrisonProbe of the building (measureFireRate
+ * probes before it watches).
  */
 const watchShots = (page, key) => page.evaluate((name) => {
     const debug = window.__ra2debug;
@@ -630,13 +644,13 @@ const watchShots = (page, key) => page.evaluate((name) => {
             y: object.tile.ry + foundation.height / 2 - 0.5,
         };
     };
-    const seen = { frames: 0, from: trait.firingOccupantIndex, shots: [] };
+    const seen = { frames: 0, from: trait.__e2eShots, shots: [] };
     window.__e2eShots = seen;
-    let last = trait.firingOccupantIndex;
+    let last = trait.__e2eShots;
     const step = () => {
         if (window.__e2eShots !== seen) return;
         seen.frames++;
-        const now = trait.firingOccupantIndex;
+        const now = trait.__e2eShots;
         if (now !== last) {
             const victim = building.attackTrait?.currentTarget?.obj;
             const here = centre(building);
