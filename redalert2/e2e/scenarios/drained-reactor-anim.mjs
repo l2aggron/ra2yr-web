@@ -5,8 +5,8 @@
 // BuildingClass::IsPoweredActive 0x4555D0 then reports a PoweredSpecial=yes
 // building as unpowered and UpdatePowerAnims 0x4549B0 clears every slot whose
 // art declares <Prop>PoweredSpecial, playing the LowPower family instead.
-// Stock art keys the ActiveAnim of GAPOWR and NANRCT but not YAPOWR, and only
-// NANRCT declares LowPower -- so the three plants must behave differently.
+// Stock art keys the ActiveAnim of GAPOWR, NAPOWR and NANRCT but not YAPOWR, and only
+// NANRCT declares LowPower -- so the plants must not all behave alike.
 //
 // The second phase discriminates the drain from an ordinary brownout: a plant
 // carries ActiveAnimPowered=false, so retail's brownout arm never stops it
@@ -15,10 +15,11 @@
 import {
     AnimationType, AnimationState, ObjectType, PowerLevel,
     sample, spawnForEnemy, spawnOnTile, orFail, despawnOwned, frameOn,
+    caption, markAction, revealCast, frameCast, actionMark,
 } from '../lib/game.mjs';
 
 export const description =
-    'Drained power plants: GAPOWR active anim frozen, NANRCT swaps to LowPower, YAPOWR unchanged, '
+    'Drained power plants: GAPOWR/NAPOWR active anim frozen, NANRCT swaps to LowPower, YAPOWR unchanged, '
     + 'and low power alone stops nothing';
 
 export const consoleFilter = /drain|Drain/;
@@ -138,6 +139,40 @@ async function releaseDisc(page, discId) {
     await page.waitForTimeout(REACT_MS);
 }
 
+/**
+ * Put the watched plant on the cast, take the shroud off it, frame it and
+ * open the recording on it. `revealCast.clear` and `frameCast.visible` are the
+ * standing checks that the plant being asserted on is on screen.
+ */
+let recordingMarked = false;
+// frameOn also sets the recording's start; once the first plant has marked it,
+// a later pan must not move it, or the clip drops the earlier phases.
+async function reframe(page, tile) {
+    const markedAt = actionMark.at;
+    await frameOn(page, tile);
+    if (recordingMarked) actionMark.at = markedAt;
+}
+async function stage(page, expect, plantIds, enemyName, line) {
+    await page.evaluate(([ids, name]) => {
+        const game = window.__ra2debug.game;
+        const enemy = game.playerList.getCombatants().find((player) => player.name === name);
+        window.__e2eCast = { game };
+        ids.forEach((id, index) => { window.__e2eCast[`plant${index}`] = enemy.getOwnedObjectById(id); });
+    }, [[plantIds].flat(), enemyName]);
+    const revealed = await revealCast(page);
+    expect(revealed.clear, 'the watched plant is out of the shroud', revealed);
+    const framed = await frameCast(page);
+    expect(framed.visible, 'the watched plant is on screen', framed);
+    // The recording starts at the LAST mark, so mark once, before the first
+    // plant; later stages only re-caption.
+    if (recordingMarked) {
+        await caption(page, line);
+    } else {
+        recordingMarked = true;
+        await markAction(page, { caption: line });
+    }
+}
+
 const houseState = (page, enemyName) => page.evaluate((name) => {
     const game = window.__ra2debug.game;
     const enemy = game.playerList.getCombatants().find((player) => player.name === name);
@@ -148,7 +183,9 @@ async function runPlant(plantName, { page, expect, table, section, log }) {
     section(`${plantName}`);
     const plant = orFail(await spawnForEnemy(page, plantName, ObjectType.Building), `spawn ${plantName}`);
     log(`  enemy ${plant.enemy}: ${plant.name}#${plant.id} at ${plant.tile.rx},${plant.tile.ry}`);
-    await frameOn(page, plant.tile);
+    await reframe(page, plant.tile);
+    await stage(page, expect, plant.id, plant.enemy,
+        `drained-reactor-anim · game speed 6\n${plantName} · AC-1..AC-4 · no drain yet`);
     await page.waitForTimeout(SETTLE_MS);
 
     const before = await phase(page, plant.id, plant.enemy);
@@ -157,11 +194,13 @@ async function runPlant(plantName, { page, expect, table, section, log }) {
     // The disc goes down only now: a disc parked on the plant beforehand can
     // acquire the drain on its own and spoil the "before" reading.
     const discId = await attachDisc(page, plant);
+    await caption(page, `${plantName} · AC-1..AC-4 · drained: the house's PoweredSpecial slots`);
 
     const during = await phase(page, plant.id, plant.enemy);
     table(`  ${plantName} while drained`, during, COLUMNS);
 
     await releaseDisc(page, discId);
+    await caption(page, `${plantName} · AC-2 · the link is gone`);
 
     const after = await phase(page, plant.id, plant.enemy);
     table(`  ${plantName} after the release`, after, COLUMNS);
@@ -180,8 +219,10 @@ async function runPlant(plantName, { page, expect, table, section, log }) {
     if (plantName === 'YAPOWR') {
         // Retail quirk: the rules key without the art key -- the drain takes
         // the power but never touches the animation.
+        // An empty Bio Reactor draws ONE of its two ACTIVE looks (the passenger
+        // count picks it, SPEC-BIOR), so "unchanged" is exactly one visible slot.
         for (const [label, rows] of [['before', before], ['while drained', during], ['after', after]]) {
-            expect(allVisible(rows), `${plantName}: ACTIVE visible ${label}`,
+            expect(rows.every((row) => row.activeVisible === 1), `${plantName}: one ACTIVE look visible ${label}`,
                 { visible: rows.map((row) => row.activeVisible), slots: rows[0].activeSlots });
             expect(!anyPaused(rows), `${plantName}: ACTIVE never paused ${label}`,
                 { states: rows.map((row) => row.states) });
@@ -240,7 +281,9 @@ async function runBrownoutVsDrain({ page, expect, table, section, log }) {
     const doomed = orFail(await spawnForEnemy(page, 'GAPOWR', ObjectType.Building, { maxRing: 20 }), 'spawn the first GAPOWR');
     const survivor = orFail(await spawnForEnemy(page, 'GAPOWR', ObjectType.Building, { maxRing: 20 }), 'spawn the second GAPOWR');
     log(`  enemy ${survivor.enemy}: GAPOWR#${doomed.id} (to be destroyed) and GAPOWR#${survivor.id} (watched)`);
-    await frameOn(page, survivor.tile);
+    await reframe(page, survivor.tile);
+    await stage(page, expect, [doomed.id, survivor.id], survivor.enemy,
+        'drained-reactor-anim · game speed 6\nGAPOWR pair · AC-6 · both plants standing');
     await page.waitForTimeout(SETTLE_MS);
 
     const plantOutput = await page.evaluate(([id, name]) => {
@@ -264,6 +307,27 @@ async function runBrownoutVsDrain({ page, expect, table, section, log }) {
     }, [survivor.enemy, doomed.id, survivor.id]);
     await page.waitForTimeout(REACT_MS);
     log(`  ${removed} other power producer(s) of ${survivor.enemy} removed`);
+
+    // A plant's output is proportional to its hit points (GetPowerOutput
+    // @0x44E7B0 scales by the health ratio) and a freshly placed one gains them
+    // over its build-up, so heal both to full here rather than wait the ramp
+    // out (a long wait lets the AI's army reach the local base and end the match).
+    await page.evaluate(([name, ids]) => {
+        const game = window.__ra2debug.game;
+        const enemy = game.playerList.getCombatants().find((player) => player.name === name);
+        for (const id of ids) {
+            const plant = enemy.getOwnedObjectById(id);
+            plant.healthTrait.healToFull(plant, game);
+        }
+    }, [survivor.enemy, [doomed.id, survivor.id]]);
+    await page.waitForTimeout(REACT_MS);
+    // healToFull settles over a few ticks; give it a bounded moment.
+    let full = await houseState(page, survivor.enemy);
+    for (let tries = 0; tries < 5 && full.power < 2 * plantOutput; tries++) {
+        await page.waitForTimeout(REACT_MS);
+        full = await houseState(page, survivor.enemy);
+    }
+    expect(full.power >= 2 * plantOutput, 'both plants are at full output before the consumers are sized', full);
 
     // Raise the house's drain until losing one plant tips it into low power,
     // while it is still comfortably powered right now.
@@ -342,7 +406,7 @@ async function runBrownoutVsDrain({ page, expect, table, section, log }) {
 }
 
 export async function run(ctx) {
-    for (const plantName of ['GAPOWR', 'NANRCT', 'YAPOWR']) {
+    for (const plantName of ['GAPOWR', 'NAPOWR', 'NANRCT', 'YAPOWR']) {
         await runPlant(plantName, ctx);
     }
     await runBrownoutVsDrain(ctx);

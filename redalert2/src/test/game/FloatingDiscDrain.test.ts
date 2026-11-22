@@ -70,7 +70,13 @@ function scenario(buildingRules: any, withAttack = false) {
         id: 2, name: 'B', rules: buildingRules, owner: victim,
         isDestroyed: false, isDisposed: false, isSpawned: true, traits: noTraits,
         attackTrait: withAttack ? fakeAttackTrait() : undefined,
+        healthTrait: { getHitPoints: () => 100, getMaxHitPoints: () => 100 },
     };
+    // A real producer is in its owner's tally, which retail's drain flag needs
+    // (HouseClass::UpdatePower @0x508C30 reads the building's output > 0).
+    if (buildingRules.power > 0) {
+        victim.powerTrait.updateFrom(building, 'add', game);
+    }
     building.drainableTrait = new DrainableTrait(building);
     const weapon: any = { rules: { drainWeapon: true, range: 1.5 } };
     const tick = (n: number) => {
@@ -390,7 +396,6 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
     };
     const victim: any = { name: 'victim', credits: 1000 };
     victim.powerTrait = new PowerTrait(victim);
-    victim.powerTrait.updateFrom({ rules: { power: 200 }, healthTrait: { getHitPoints: () => 100, getMaxHitPoints: () => 100 } }, 'add', game);
     // A consumer alongside the drained plant, so the house's total drain is
     // positive (AC-4) rather than 0 (AC-5), and isLowPower() below is
     // exercising the drain-forces-Low path, not the drain-with-no-load one.
@@ -410,6 +415,7 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
         position: { worldPosition: new Vector3(1000, 0, 1000), tileElevation: 0 },
         zone: ZoneType.Ground, isDestroyed: false, isDisposed: false, isSpawned: true,
         rules: { drainable: true, resourceDestination: false, power: 200, isBaseDefense: false },
+        healthTrait: { getHitPoints: () => 100, getMaxHitPoints: () => 100 },
         traits: noTraits,
         isUnit: () => false, isBuilding: () => true, isTechno: () => true, isOverlay: () => false,
         isAircraft: () => false, isVehicle: () => false, isInfantry: () => false,
@@ -428,6 +434,8 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
     // then shadow GameObject's getters instead of being rejected by them.
     Object.setPrototypeOf(plant, GameObject.prototype);
     plant.drainableTrait = new DrainableTrait(plant);
+    // In the owner's tally, as every real plant is (retail's drain flag reads its output).
+    victim.powerTrait.updateFrom(plant, 'add', game);
     const disc: any = {
         id: 1, name: 'DISK', owner, ammo: -1, isFiring: false, direction: 0,
         isDestroyed: false, isSpawned: true, zone: ZoneType.Air, onBridge: false,
@@ -870,6 +878,21 @@ describe('yr-drain-house-power-output: PowerTrait reports 0 while drained', () =
         expect(s.powerTrait.debugGetState().power).toBe(200);
         s.powerTrait.setDrained(plant, true, s.world);
         expect(s.powerTrait.debugGetState().power).toBe(0);
+    });
+
+    test('a drained building with no output (a consumer) leaves the flag down, and its entry goes on release', () => {
+        const s = drainScenario();
+        const hashBefore = s.powerTrait.getHash();
+        const consumer = producer(-50);
+        s.powerTrait.updateFrom(consumer, 'add', s.world);
+        const hashWithConsumer = s.powerTrait.getHash();
+        s.powerTrait.setDrained(consumer, true, s.world);
+        expect(s.powerTrait.isDrained()).toBe(false);
+        expect(s.powerTrait.getHash()).not.toBe(hashWithConsumer);
+        s.powerTrait.setDrained(consumer, false, s.world);
+        expect(s.powerTrait.getHash()).toBe(hashWithConsumer);
+        s.powerTrait.updateFrom(consumer, 'remove', s.world);
+        expect(s.powerTrait.getHash()).toBe(hashBefore);
     });
 
     test('AC-2: adding, updating and removing producers keeps the output at 0 while drained', () => {

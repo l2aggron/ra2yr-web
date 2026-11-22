@@ -54,8 +54,19 @@ export class PowerTrait {
             this.updateLevel(world);
         }
     }
+    /**
+     * Retail HouseClass.IsBeingDrained (+0x577B), recomputed by UpdatePower
+     * @0x508C30: some drained building of the house whose GetPowerOutput is
+     * above 0. A drained plant that outputs nothing (switched off, no hit
+     * points) or is no longer in the tally leaves the flag down.
+     */
     isDrained(): boolean {
-        return this.drainedBuildings.size > 0;
+        for (const building of this.drainedBuildings) {
+            if ((this.contributionByObject.get(building)?.output ?? 0) > 0) {
+                return true;
+            }
+        }
+        return false;
     }
     setDrained(building: any, drained: boolean, world: any) {
         const wasDrained = this.isDrained();

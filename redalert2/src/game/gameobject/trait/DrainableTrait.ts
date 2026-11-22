@@ -34,7 +34,7 @@ export class DrainableTrait {
             building.attackTrait.setDisabled(true);
             this.attackDisabledByDrain = true;
         }
-        if (building.rules.power > 0 && building.owner.powerTrait) {
+        if (building.owner.powerTrait) {
             building.owner.powerTrait.setDrained(building, true, game);
             this.powerDrained = true;
         }
