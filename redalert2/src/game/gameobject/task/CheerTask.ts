@@ -17,7 +17,8 @@ export class CheerTask extends Task {
             !gameObject.art.sequences.has(SequenceType.Cheer) ||
             (gameObject.stance !== StanceType.None &&
                 gameObject.stance !== StanceType.Guard)) {
-            return false;
+            // A non-cancellable task that returns false here would block the order queue forever.
+            return true;
         }
         gameObject.stance = StanceType.Cheer;
         this.children.push(new WaitMinutesTask(1 / 60).setCancellable(false));

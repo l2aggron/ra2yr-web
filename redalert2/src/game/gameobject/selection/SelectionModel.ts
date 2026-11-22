@@ -32,7 +32,7 @@ export class SelectionModel {
             : this.selectionLevel & ~SelectionLevel.Selected);
     }
     isHovered(): boolean {
-        return ((this.selectionLevel >> SelectionLevel.Hover) & 1) as any;
+        return Boolean(this.selectionLevel & SelectionLevel.Hover);
     }
     isSelected(): boolean {
         return this.selectionLevel >= SelectionLevel.Selected;

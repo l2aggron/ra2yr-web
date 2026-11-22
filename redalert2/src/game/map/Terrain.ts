@@ -180,7 +180,7 @@ export class Terrain {
         });
     }
     computePath(speedType: SpeedType, onBridge: boolean, startTile: Tile, startOnBridge: boolean, endTile: Tile, endOnBridge: boolean, options: PathOptions = {}): PathNode[] {
-        const { maxExpandedNodes = Number.POSITIVE_INFINITY, bestEffort = true, excludeTiles, ignoredBlockers = [], crushesAllWalls = false } = options;
+        let { maxExpandedNodes = Number.POSITIVE_INFINITY, bestEffort = true, excludeTiles, ignoredBlockers = [], crushesAllWalls = false } = options;
         const graph = this.computePassabilityGraph(speedType, onBridge, crushesAllWalls);
         const ignoredTiles = ignoredBlockers
             .map(blocker => this.tileOccupation.calculateTilesForGameObject(blocker.tile, blocker))
@@ -245,7 +245,7 @@ export class Terrain {
                         graph.addNode(endNodeId, { tile: endTile, onBridge: undefined });
                         addedEndNode = true;
                     }
-                    Math.min(maxExpandedNodes, 500);
+                    maxExpandedNodes = Math.min(maxExpandedNodes, 500);
                 }
             }
             const finalStartId = this.getNodeId(startTile, startOnBridge);
