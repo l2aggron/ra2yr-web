@@ -1,6 +1,6 @@
 // What the PLAYER sees when an enslaved slave is selected: the voice it
 // answers with, the cursors the game offers over ground and over an enemy, and
-// what a click on either of them does (SPEC-SLAV-13/25/26).
+// what a click on either of them does (AC-2, AC-R6).
 //
 // This is the half of the lockout the economy scenario cannot reach. That one
 // orders the slave through `ActionsApi` and watches it not move, which proves
@@ -27,6 +27,7 @@ import {
 import {
     FRAME_PADDINGS, PATCH_REACH, ringDistance,
     SCENE_MAP, toYuriSkirmish, stageYuriScene, readMiner, readSlaves, orderAtTile, readGeneralKeys,
+    findOpenCell,
 } from '../lib/slaveMiner.mjs';
 import { hoverOnTile, hoverOnObject, pointerType } from '../lib/cursor.mjs';
 import { PointerType } from '../../src/engine/type/PointerType.ts';
@@ -178,22 +179,9 @@ async function clickAndWatch(page, { point, unitId, button = 'left' }) {
 const aimedAt = (tasks, tile) =>
     tasks.filter((task) => task.rx === tile.rx && task.ry === tile.ry);
 
-/** The first of `cells` that is bare ground: no object on it, and no ore. */
-const findOpenCell = (page, cells, clearLand) => page.evaluate(([wanted, land]) => {
-    const game = window.__ra2debug.game;
-    for (const cell of wanted) {
-        const tile = game.map.tiles.getByMapCoords(cell.rx, cell.ry);
-        if (!tile || !land.includes(tile.landType)) continue;
-        const objects = game.map.tileOccupation.getGroundObjectsOnTile(tile)
-            .filter((object) => !object.isSmudge());
-        if (!objects.length) return { rx: tile.rx, ry: tile.ry, z: tile.z };
-    }
-    return { error: `none of ${wanted.length} candidate cells is bare ground` };
-}, [cells, clearLand]);
-
 /**
- * Take the fight out of the scene: the enemy stops taking damage and every
- * other unit of the local player stops shooting.
+ * Take the fight out of the scene: the enemy stops taking damage and the local
+ * player's other units stop shooting, except the slaves and the free control.
  *
  * The enemy is a HOVER TARGET, and the question asked of it -- what cursor does
  * the game offer over it -- needs it alive and standing still for the whole
@@ -202,6 +190,9 @@ const findOpenCell = (page, cells, clearLand) => page.evaluate(([wanted, land]) 
  * "Object with id 969 doesn't exist". The unit that must stay armed is the free
  * control one, whose attack cursor is half the positive control -- an
  * `attackTrait` the handler could see disabled would answer the wrong question.
+ * The slaves stay armed for the same reason: `AttackOrder.isAllowed` is false
+ * for a disabled `attackTrait`, so a disarmed slave gets no attack cursor with
+ * the lockout removed, and the "no attack cursor" check could not fail.
  */
 const calmTheScene = (page, enemyId, keepArmedId) => page.evaluate(([id, armed]) => {
     const debug = window.__ra2debug;
@@ -209,7 +200,7 @@ const calmTheScene = (page, enemyId, keepArmedId) => page.evaluate(([id, armed])
     enemy.healthTrait.inflictDamage = () => {};
     let disarmed = 0;
     for (const unit of debug.localPlayer.getOwnedObjects(true)) {
-        if (unit.id === armed || !unit.attackTrait?.setDisabled) continue;
+        if (unit.id === armed || unit.rules.slaved || !unit.attackTrait?.setDisabled) continue;
         unit.attackTrait.setDisabled(true);
         disarmed++;
     }
@@ -368,7 +359,7 @@ export async function run({ page, config, expect, table, section, log }) {
     await castFreeze(page, 'enemy');
     const calm = await calmTheScene(page, enemy.id, control.id);
     log(`  the enemy takes no damage; ${calm.disarmed} of the player's own units disarmed`
-        + ` (all but the free ${control.name} #${control.id})`);
+        + ` (all but the slaves and the free ${control.name} #${control.id})`);
 
     section('framing');
     // Only the actors the cursor work touches are framed. The base buildings
@@ -399,12 +390,12 @@ export async function run({ page, config, expect, table, section, log }) {
         'the rules give the slave two different select lines to tell apart', voices);
 
     // ---------------------------------------------- selected with a real click
-    await caption(page, 'SPEC-SLAV-13: an enslaved slave, selected with a real click\nit answers with VoiceSelectEnslaved');
+    await caption(page, 'AC-R6: an enslaved slave, selected with a real click\nit answers with VoiceSelectEnslaved');
     await takeSounds(page);
     const picked = await clickToSelectSlave(page, workforce[0].id);
     let subjectId = picked.id;
     const afterSelect = { selection: picked.selection, sounds: await takeSounds(page) };
-    section('an enslaved slave is selectable, and answers as a slave (SPEC-SLAV-13)');
+    section('an enslaved slave is selectable, and answers as a slave (AC-2, AC-R6)');
     log(`  clicked ${JSON.stringify(picked.point)} (aimed at slave ${workforce[0].id}):`
         + ` selection ${JSON.stringify(picked.selection)},`
         + ` sounds ${JSON.stringify(afterSelect.sounds)}`);
@@ -419,7 +410,7 @@ export async function run({ page, config, expect, table, section, log }) {
         { sounds: afterSelect.sounds, forbidden: voices.select });
 
     // --------------------------------------------------- the cursors it offers
-    await caption(page, 'SPEC-SLAV-25: hovering open ground with the slave selected\nno Move cursor is offered');
+    await caption(page, 'AC-R6: hovering open ground with the slave selected\nno Move cursor is offered');
     const overGround = await hoverOnTile(page, groundCell);
     const groundPointer = await pointerType(page);
     log(`  cursor at ${JSON.stringify(overGround.point)} holds`
@@ -429,7 +420,7 @@ export async function run({ page, config, expect, table, section, log }) {
         'the cursor really is on the bare ground cell', overGround);
 
     await page.waitForTimeout(FEEDBACK_GAP_MS);
-    await caption(page, 'SPEC-SLAV-25: hovering an enemy Initiate with the slave selected\nno attack cursor is offered');
+    await caption(page, 'AC-R6: hovering an enemy Initiate with the slave selected\nno attack cursor is offered');
     const enemyAlive = await page.evaluate((id) => {
         const world = window.__ra2debug.game.getWorld();
         if (!world.hasObjectId(id)) return { alive: false };
@@ -447,7 +438,13 @@ export async function run({ page, config, expect, table, section, log }) {
         + ` (object ${JSON.stringify(overEnemy.object)}): pointer ${pointerName(enemyPointer)}`);
     expect(overEnemy.found, 'the cursor really is on the enemy Initiate', overEnemy);
 
-    section('an enslaved slave is offered no order cursor (SPEC-SLAV-25)');
+    section('an enslaved slave is offered no order cursor (AC-R6)');
+    const subjectArmed = await page.evaluate((id) => {
+        const attack = window.__ra2debug.game.getObjectById(id).attackTrait;
+        return { hasAttack: !!attack, disabled: attack ? attack.isDisabled() : null };
+    }, subjectId);
+    expect(subjectArmed.hasAttack && subjectArmed.disabled === false,
+        'the slave is armed, so only the lockout can withhold the attack cursor', subjectArmed);
     expect(!ORDER_POINTERS.includes(groundPointer),
         'over open ground the pointer is not Move',
         { pointer: pointerName(groundPointer),
@@ -458,7 +455,7 @@ export async function run({ page, config, expect, table, section, log }) {
           forbidden: ORDER_POINTERS.map(pointerName) });
 
     // ------------------------------------------------- clicking an order at it
-    await caption(page, 'SPEC-SLAV-26: clicking ground and enemy with the slave selected\nnothing is queued, nothing is said');
+    await caption(page, 'AC-2, AC-R6: clicking ground and enemy with the slave selected\nnothing is queued, nothing is said');
     const gestures = [];
     for (const [what, point, button] of [
         ['ground, left', overGround.point, 'left'],
@@ -490,7 +487,7 @@ export async function run({ page, config, expect, table, section, log }) {
     }
     table('  what each click did to the slave', gestures,
         ['what', 'slave', 'armed', 'after', 'aimed', 'tasks', 'sounds']);
-    section('and it takes no order from either button (SPEC-SLAV-26)');
+    section('and it takes no order from either button (AC-2, AC-R6)');
     expect(gestures.every((row) => row.armed),
         'every gesture was made with exactly one enslaved slave selected',
         gestures.map((row) => ({ what: row.what, slave: row.slave, armed: row.armed })));
@@ -509,7 +506,7 @@ export async function run({ page, config, expect, table, section, log }) {
         { offenders: acknowledged });
 
     // ----------------------------------------------------- the positive control
-    await caption(page, 'Positive control: the same hovers and the same click\nwith a FREE unit selected');
+    await caption(page, 'AC-3 control: the same hovers and the same click\nwith a FREE unit selected');
     await takeSounds(page);
     const controlPoint = await clickPointOf(page, control.id);
     await page.mouse.click(controlPoint.x, controlPoint.y);

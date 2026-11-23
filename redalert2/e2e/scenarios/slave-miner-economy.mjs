@@ -25,12 +25,13 @@
 // [SLAV] IsSelectableCombatant=no, [YAREFN] SlaveRegenRate.
 import {
     ObjectType, OrderType, HarvesterStatus, LandType,
-    caption, markAction, frameCast, revealCast, selectUnits, spawnOnTile,
+    caption, markAction, frameCast, revealCast, selectUnits,
 } from '../lib/game.mjs';
 import {
     ORE_DISTANCE, PATCH_REACH, FRAME_PADDINGS, ringDistance,
     SCENE_MAP, toYuriSkirmish, stageYuriScene, plantOre, clearOre,
     readMiner, readSlaves, orderAtTile, readGeneralKeys,
+    installTickHook, readTick, untilTick,
 } from '../lib/slaveMiner.mjs';
 import { SequenceType } from '../../src/game/art/SequenceType.ts';
 
@@ -49,29 +50,33 @@ export const boot = 'menu';
 export const map = SCENE_MAP;
 
 const POLL_MS = 250;
-/** Deploy, drive and build-up budgets, in polls. */
-const DEPLOY_POLLS = 120;
-const RELOCATE_POLLS = 400;
-const LOADED_SLAVE_POLLS = 200;
-/** How long the enslaved slave is watched ignoring its move order. */
-const LOCKOUT_POLLS = 20;
-/** How long the workforce is left alone after a redeploy before it is read. */
-const SETTLE_POLLS = 24;
-/** ...and the ceiling on waiting for the carrier's delivery inside that. */
-const DELIVERY_POLLS = 120;
-/** The art section: how often and how long the workforce's sequences are read. */
-const ART_POLL_MS = 200;
-const ART_POLLS = 40;
-/** The respawn section: how long a killed slave is waited for, in ms of wall time. */
-const REGEN_WATCH_MS = 14000;
 /**
- * Ticks of slack around `SlaveRegenRate` the verdict allows. The trait notices
- * the loss on the first building tick AFTER the kill and counts from there, so
- * the measured delta may miss the nominal rate by a tick or two in either
- * direction; anything wider than this would be a different timer, not a
- * sampling artefact.
+ * Budgets in simulation ticks (speed 6 runs 60 of them a second): a loaded
+ * machine slows the game and the wall clock alike, so a wall-time budget turns
+ * load into a false red.
  */
-const REGEN_SLACK = 20;
+const DEPLOY_TICKS = 1800;
+const WORKFORCE_TICKS = 600;
+const RELOCATE_TICKS = 6000;
+const LOADED_SLAVE_TICKS = 3000;
+/** How long the enslaved slave is watched ignoring its move order. */
+const LOCKOUT_TICKS = 300;
+/** How long the workforce is left alone after a redeploy before it is read. */
+const SETTLE_TICKS = 360;
+/** ...and the ceiling on waiting for the carrier's delivery inside that. */
+const DELIVERY_TICKS = 1800;
+/** The art section: how often it reads, its budget, and the samples each kind needs. */
+const ART_POLL_MS = 200;
+const ART_TICKS = 3600;
+const ART_MIN_SAMPLES = 3;
+/** How long past `SlaveRegenRate` a killed slave is waited for. */
+const REGEN_MARGIN_TICKS = 120;
+/**
+ * Ticks of slack around `SlaveRegenRate` the verdict allows. The roster is read
+ * by a tick hook, so the one tick left is the order of the kill and the
+ * building's own tick inside the frame.
+ */
+const REGEN_SLACK = 1;
 /** The states in which a slave is paying its load in at the refinery. */
 const UNLOADING = [HarvesterStatus.Docking, HarvesterStatus.PreparingToUnload,
     HarvesterStatus.Unloading];
@@ -97,63 +102,86 @@ const mineOut = (page, cells) => page.evaluate((wanted) => {
 }, cells);
 
 /**
- * The cell the miner is currently driving to: the `targetTile` of the first
- * `MoveTask` anywhere in its task tree. That is the deploy cell
- * `findDeployableCell` picked when the order was given, and SPEC-SLAV-20 is
- * about what happens when it is taken before the miner gets there.
+ * Arm the deploy the miner has queued: the moment it starts, a 1x1 building
+ * lands on the footprint the miner would unfold onto, on a cell other than the
+ * one it stands on. Placing it earlier does not force a retry: the drive can
+ * stop beside the blocker on a cell that still fits, and the miner then deploys
+ * with the retry never run. The hook wraps this one task instance and changes
+ * no game code.
  */
-const readMinerMoveTarget = (page) => page.evaluate(() => {
+const armDeployBlock = (page, names, buildingType) => page.evaluate(([candidates, type]) => {
     const debug = window.__ra2debug;
+    const game = debug.game;
     const scene = window.__e2eScene;
     const miner = debug.localPlayer.getOwnedObjects(true).find((object) => object.isSpawned
         && !object.isDestroyed && object.name === scene.minerName);
-    if (!miner) return null;
-    const walk = (tasks) => {
-        for (const task of tasks ?? []) {
-            if (task.targetTile) {
-                return {
-                    rx: task.targetTile.rx, ry: task.targetTile.ry,
-                    task: task.constructor?.name ?? '?',
-                };
-            }
-            const found = walk(task.children);
-            if (found) return found;
-        }
-        return null;
+    const task = miner?.unitOrderTrait.getTasks()
+        .find((queued) => queued.constructor?.name === 'DeployIntoTask');
+    if (!task) return null;
+    // `Art.getObject` REGISTERS defaulted art for a name the rules do not
+    // have, so the rules are asked first.
+    const blocker = candidates.find((name) => game.rules.hasObject(name, type)
+        && game.art.hasObject(name, type)
+        && game.art.getObject(name, type).foundation.width === 1
+        && game.art.getObject(name, type).foundation.height === 1);
+    if (!blocker) return { error: `none of [${candidates.join(', ')}] is a 1x1 building` };
+    const trap = {
+        blocker, task, at: null, placed: null, blockedUnderIt: null, retryMove: null, lastError: null,
     };
-    return walk(miner.unitOrderTrait.getTasks());
+    window.__e2eDeployTrap = trap;
+    // The retry is the `MoveTask` the deploy pushes as its own child. Its
+    // attempt counter rises before that push, so the counter alone stays
+    // green with the step removed.
+    const tickOnce = task.onTick.bind(task);
+    task.onTick = (unit) => {
+        const finished = tickOnce(unit);
+        const step = task.children.find((child) => child.constructor?.name === 'MoveTask');
+        if (step && !trap.retryMove) {
+            trap.retryMove = { tick: game.currentTick, rx: step.targetTile.rx, ry: step.targetTile.ry };
+        }
+        return finished;
+    };
+    const start = task.onStart.bind(task);
+    task.onStart = (unit) => {
+        start(unit);
+        trap.at = { tick: game.currentTick, rx: unit.tile.rx, ry: unit.tile.ry };
+        const { width, height } = game.art.getObject(scene.deployedName, type).foundation;
+        for (let dx = width - 1; dx >= 0 && !trap.placed; dx--) {
+            for (let dy = height - 1; dy >= 0 && !trap.placed; dy--) {
+                const tile = game.map.tiles.getByMapCoords(unit.tile.rx + dx, unit.tile.ry + dy);
+                if (!tile || tile === unit.tile) continue;
+                if (game.map.tileOccupation.getGroundObjectsOnTile(tile)
+                    .some((object) => !object.isSmudge())) continue;
+                const wall = game.createObject(type, blocker);
+                game.changeObjectOwner(wall, unit.owner);
+                try {
+                    game.spawnObject(wall, tile);
+                    trap.placed = { id: wall.id, rx: tile.rx, ry: tile.ry };
+                } catch (error) {
+                    trap.lastError = String(error);
+                    wall.owner?.removeOwnedObject(wall);
+                    wall.dispose();
+                }
+            }
+        }
+        trap.blockedUnderIt = !game.getConstructionWorker(unit.owner).canPlaceAt(
+            scene.deployedName, unit.tile, { ignoreAdjacent: true, ignoreObjects: [unit] });
+    };
+    return { blocker };
+}, [names, buildingType]);
+
+const readDeployTrap = (page) => page.evaluate(() => {
+    const trap = window.__e2eDeployTrap;
+    if (!trap) return null;
+    return {
+        blocker: trap.blocker, at: trap.at, placed: trap.placed,
+        blockedUnderIt: trap.blockedUnderIt, retryMove: trap.retryMove, lastError: trap.lastError,
+    };
 });
 
 /**
- * Put a 1x1 building on `tile` so `ConstructionWorker.isTileBuildable` refuses
- * it (any ground object that is not a smudge does). A building rather than a
- * unit on purpose: a unit is pushed aside by the arriving miner, and the cell
- * would be free again by the time the deploy re-checks it.
- */
-const blockCell = async (page, tile) => {
-    const candidates = await page.evaluate(([names, type]) => {
-        const game = window.__ra2debug.game;
-        return names.filter((name) => {
-            // `Art.getObject` REGISTERS defaulted art for a name the rules do
-            // not have, so it answers for anything; the rules are the ones that
-            // know whether the building exists at all.
-            if (!game.rules.hasObject(name, type) || !game.art.hasObject(name, type)) return false;
-            const art = game.art.getObject(name, type);
-            return art.foundation.width === 1 && art.foundation.height === 1;
-        });
-    }, [BLOCKERS, ObjectType.Building]);
-    for (const name of candidates) {
-        const placed = await spawnOnTile(page, name, ObjectType.Building, tile);
-        if (!placed.error) return { ...placed, candidates };
-    }
-    return { error: `none of [${candidates.join(', ')}] could be placed`, candidates };
-};
-
-/**
- * Kill a slave and watch the roster from INSIDE the page, once per tick: the
- * verdict is a tick count, and a poll over the bridge every 250 ms cannot see
- * one. `game.currentTick` only advances on a tick, so a 4 ms interval samples
- * every distinct tick without assuming how many of them a frame runs.
+ * Kill a slave and record the roster from a tick hook: the verdict is a tick
+ * count, and one animation frame may run several ticks.
  */
 const killSlaveAndWatch = (page, victimId) => page.evaluate((id) => {
     const debug = window.__ra2debug;
@@ -165,20 +193,17 @@ const killSlaveAndWatch = (page, victimId) => page.evaluate((id) => {
     game.destroyObject(game.getObjectById(id), undefined);
     const killTick = game.currentTick;
     const rows = [];
-    let lastTick = -1;
-    const timer = setInterval(() => {
-        const tick = game.currentTick;
-        if (tick === lastTick) return;
-        lastTick = tick;
-        rows.push({ tick, slaves: count() });
-    }, 4);
-    window.__e2eRegen = { rows, killTick, before, after: count(), timer };
-    return { killTick, before, after: window.__e2eRegen.after };
+    const watch = { rows, killTick, before, after: count(), done: false };
+    window.__e2eRegen = watch;
+    window.__e2eTickHooks.push((tick) => {
+        if (!watch.done) rows.push({ tick, slaves: count() });
+    });
+    return { killTick, before, after: watch.after };
 }, victimId);
 
 const readRegenWatch = (page) => page.evaluate(() => {
     const watch = window.__e2eRegen;
-    clearInterval(watch.timer);
+    watch.done = true;
     const first = watch.rows.find((row) => row.slaves >= watch.before);
     return {
         killTick: watch.killTick, before: watch.before, after: watch.after,
@@ -187,6 +212,11 @@ const readRegenWatch = (page) => page.evaluate(() => {
         firstFull: first ?? null,
         rows: watch.rows,
     };
+});
+
+const regenIsFull = (page) => page.evaluate(() => {
+    const watch = window.__e2eRegen;
+    return watch.rows.some((row) => row.slaves >= watch.before);
 });
 
 /**
@@ -198,17 +228,19 @@ const readRegenWatch = (page) => page.evaluate(() => {
 const everyNth = (rows, step) => rows
     .filter((row, index) => index % step === 0 || index === rows.length - 1);
 
-async function watchMiner(page, { polls, done, each = null }) {
+async function watchMiner(page, { ticks, done, each = null }) {
     const rows = [];
     const started = Date.now();
-    for (let poll = 0; poll < polls; poll++) {
-        await page.waitForTimeout(POLL_MS);
-        const row = await readMiner(page);
-        row.t = Number(((Date.now() - started) / 1000).toFixed(1));
-        rows.push(row);
-        if (each) await each(row, poll);
-        if (done(row, rows)) return rows;
-    }
+    await untilTick(page, ticks, {
+        pollMs: POLL_MS,
+        each: async () => {
+            const row = await readMiner(page);
+            row.t = Number(((Date.now() - started) / 1000).toFixed(1));
+            rows.push(row);
+            if (each) await each(row);
+            return done(row, rows);
+        },
+    });
     return rows;
 }
 
@@ -224,6 +256,7 @@ export async function run({ page, config, expect, table, section, log }) {
         + ` SlaveMinerScanCorrection=${general.scanCorrection}`
         + ` SlaveMinerKickFrameDelay=${general.kickFrameDelay}`);
     const { scene, staged, oreA, oreB, restock } = await stageYuriScene(page, { expect, log });
+    await installTickHook(page);
 
     // Read the sidebar and commit the order before anything slow: the miner
     // is the only PROC source on the field and it is still a vehicle, which is
@@ -263,7 +296,7 @@ export async function run({ page, config, expect, table, section, log }) {
     });
 
     // ---------------------------------------------- the packed miner is PROC
-    await caption(page, 'The Slave Miner is still packed\nthe War Factory cameo is already in the sidebar');
+    await caption(page, 'Sidebar AC-2: the Slave Miner is still packed\nthe War Factory cameo is already in the sidebar');
     section('a packed miner satisfies PROC (PrerequisiteProcAlternate=SMIN)');
     log(`  ${JSON.stringify(packed)}`);
     expect(packed.miners === 1 && !packed.deployed,
@@ -275,7 +308,7 @@ export async function run({ page, config, expect, table, section, log }) {
 
     // -------------------------------------- the harvest order it already has
     const deployRows = await watchMiner(page, {
-        polls: DEPLOY_POLLS,
+        ticks: DEPLOY_TICKS,
         each: () => restock(),
         done: (row) => row.deployed,
     });
@@ -300,12 +333,17 @@ export async function run({ page, config, expect, table, section, log }) {
           driving });
 
     // The slaves arrive on the build-up, a few ticks after the morph.
-    await page.waitForTimeout(4000);
-    const workforce = await readSlaves(page);
-    table('  the workforce', workforce, ['id', 'rx', 'ry', 'enslaved', 'status', 'empty', 'site']);
     const slavesNumber = await page.evaluate(([name, type]) =>
         window.__ra2debug.game.rules.getObject(name, type).slavesNumber,
     [scene.deployedName, ObjectType.Building]);
+    let workforce = [];
+    await untilTick(page, WORKFORCE_TICKS, {
+        each: async () => {
+            workforce = await readSlaves(page);
+            return workforce.length === slavesNumber;
+        },
+    });
+    table('  the workforce', workforce, ['id', 'rx', 'ry', 'enslaved', 'status', 'empty', 'site']);
     section('the deployed miner takes on its workforce');
     expect(workforce.length === slavesNumber,
         `it holds SlavesNumber (${slavesNumber}) slaves`,
@@ -317,26 +355,34 @@ export async function run({ page, config, expect, table, section, log }) {
     await caption(page, 'AC-4: the workforce at the near patch\nShovel while it digs, Carry while it walks its load');
     const artRows = [];
     const lastSeen = new Map();
-    for (let poll = 0; poll < ART_POLLS; poll++) {
-        await page.waitForTimeout(ART_POLL_MS);
-        await restock();
-        for (const slave of await readSlaves(page)) {
-            const was = lastSeen.get(slave.id);
-            const settled = !!was && was.status === slave.status
-                && was.moving === slave.moving && was.empty === slave.empty;
-            lastSeen.set(slave.id, slave);
-            artRows.push({
-                poll, id: slave.id, status: slave.status, empty: slave.empty,
-                moving: slave.moving, seq: slave.seq, settled,
-            });
-        }
-    }
     // A renderable follows the sim by up to a frame, so only a state that has
     // held for a whole poll is asked what art it is playing: a sample taken
     // inside the transition would be measuring the lag, not the choice.
+    const isDigging = (row) => row.settled && row.status === HarvesterStatus.Harvesting;
+    const isCarrying = (row) => row.settled && row.moving && row.empty === false;
+    let artPoll = 0;
+    await untilTick(page, ART_TICKS, {
+        pollMs: ART_POLL_MS,
+        each: async () => {
+            await restock();
+            for (const slave of await readSlaves(page)) {
+                const was = lastSeen.get(slave.id);
+                const settled = !!was && was.status === slave.status
+                    && was.moving === slave.moving && was.empty === slave.empty;
+                lastSeen.set(slave.id, slave);
+                artRows.push({
+                    poll: artPoll, id: slave.id, status: slave.status, empty: slave.empty,
+                    moving: slave.moving, seq: slave.seq, settled,
+                });
+            }
+            artPoll++;
+            return artRows.filter(isDigging).length >= ART_MIN_SAMPLES
+                && artRows.filter(isCarrying).length >= ART_MIN_SAMPLES;
+        },
+    });
     const settledArt = artRows.filter((row) => row.settled);
-    const digging = settledArt.filter((row) => row.status === HarvesterStatus.Harvesting);
-    const carrying = settledArt.filter((row) => row.moving && row.empty === false);
+    const digging = artRows.filter(isDigging);
+    const carrying = artRows.filter(isCarrying);
     table('  what the workforce renderables are playing', everyNth(artRows, 9),
         ['poll', 'id', 'status', 'empty', 'moving', 'seq', 'settled']);
     section('a slave digs with Shovel and walks its load with Carry (AC-4)');
@@ -344,17 +390,17 @@ export async function run({ page, config, expect, table, section, log }) {
         + ` Walk=${SequenceType.Walk} Ready=${SequenceType.Ready};`
         + ` ${settledArt.length} settled samples of ${artRows.length},`
         + ` ${digging.length} harvesting, ${carrying.length} moving loaded`);
-    expect(digging.length > 0 && digging.every((row) => row.seq === SequenceType.Shovel),
+    expect(digging.length >= ART_MIN_SAMPLES && digging.every((row) => row.seq === SequenceType.Shovel),
         'every settled sample of a slave in HarvesterStatus.Harvesting was playing Shovel',
         { samples: digging.length, wanted: SequenceType.Shovel,
           sequences: [...new Set(digging.map((row) => row.seq))] });
-    expect(carrying.length > 0 && carrying.every((row) => row.seq === SequenceType.Carry),
+    expect(carrying.length >= ART_MIN_SAMPLES && carrying.every((row) => row.seq === SequenceType.Carry),
         'and every settled sample of a loaded slave on the move was playing Carry',
         { samples: carrying.length, wanted: SequenceType.Carry,
           sequences: [...new Set(carrying.map((row) => row.seq))] });
 
     // ---------------------------------- a killed slave comes back by itself
-    await caption(page, 'SPEC-SLAV-22: one slave is killed\nthe miner rebuilds it on SlaveRegenRate, and not before');
+    await caption(page, 'AC-R5: one slave is killed\nthe miner rebuilds it on SlaveRegenRate, and not before');
     const regenRate = await page.evaluate(([name, type]) =>
         window.__ra2debug.game.rules.getObject(name, type).slaveRegenRate,
     [scene.deployedName, ObjectType.Building]);
@@ -366,11 +412,12 @@ export async function run({ page, config, expect, table, section, log }) {
         + ` (${(regenRate / 60).toFixed(2)} s at 60 ticks/s);`
         + ` killed slave ${victim.id} at tick ${killed.killTick}:`
         + ` ${killed.before} -> ${killed.after} slaves`);
-    const regenUntil = Date.now() + REGEN_WATCH_MS;
-    while (Date.now() < regenUntil) {
-        await page.waitForTimeout(POLL_MS);
-        await restock();
-    }
+    await untilTick(page, regenRate + REGEN_MARGIN_TICKS, {
+        each: async () => {
+            await restock();
+            return regenIsFull(page);
+        },
+    });
     const regen = await readRegenWatch(page);
     const early = regen.rows.filter((row) => row.tick < killed.killTick + regenRate - REGEN_SLACK);
     table('  the roster after the kill, every 40th tick',
@@ -383,19 +430,19 @@ export async function run({ page, config, expect, table, section, log }) {
         { samples: early.length, counts: [...new Set(early.map((row) => row.slaves))],
           upTo: killed.killTick + regenRate - REGEN_SLACK });
     expect(regen.firstFull !== null,
-        'and the workforce was full again before the watch ran out',
+        `and the workforce was full again within ${regenRate + REGEN_MARGIN_TICKS} ticks`,
         { samples: regen.samples, last: regen.last, wanted: killed.before });
-    const regenDelta = regen.firstFull.tick - killed.killTick;
-    log(`  the roster was ${killed.before} again at tick ${regen.firstFull.tick}:`
+    const regenDelta = (regen.firstFull?.tick ?? Infinity) - killed.killTick;
+    log(`  the roster was ${killed.before} again at tick ${regen.firstFull?.tick}:`
         + ` ${regenDelta} ticks (${(regenDelta / 60).toFixed(2)} s) after the kill,`
         + ` SlaveRegenRate is ${regenRate} (${(regenRate / 60).toFixed(2)} s)`);
     expect(Math.abs(regenDelta - regenRate) <= REGEN_SLACK,
         'the gap is SlaveRegenRate, not some other timer',
         { measured: regenDelta, slaveRegenRate: regenRate, slack: REGEN_SLACK,
-          killTick: killed.killTick, fullAt: regen.firstFull.tick });
+          killTick: killed.killTick, fullAt: regen.firstFull?.tick ?? null });
 
     // ------------------------------------------- an enslaved slave takes none
-    await caption(page, 'An enslaved slave is ordered to march off\nit may be selected, but it takes no order');
+    await caption(page, 'AC-2: an enslaved slave is ordered to march off\nit may be selected, but it takes no order');
     const subject = workforce[0];
     const orderTile = await page.evaluate(() => window.__e2eScene.orderTile);
     const selection = await selectUnits(page, [subject.id]);
@@ -403,18 +450,20 @@ export async function run({ page, config, expect, table, section, log }) {
     const master = await readMiner(page);
     await orderAtTile(page, [subject.id], OrderType.Move, orderTile);
     const lockout = [];
-    for (let poll = 0; poll < LOCKOUT_POLLS; poll++) {
-        await page.waitForTimeout(POLL_MS);
-        await restock();
-        const slaves = await readSlaves(page);
-        const now = slaves.find((slave) => slave.id === subject.id);
-        if (!now) break;
-        lockout.push({
-            ...now,
-            toTarget: ringDistance(now, orderTile),
-            toMaster: ringDistance(now, master),
-        });
-    }
+    await untilTick(page, LOCKOUT_TICKS, {
+        each: async () => {
+            await restock();
+            const slaves = await readSlaves(page);
+            const now = slaves.find((slave) => slave.id === subject.id);
+            if (!now) return true;
+            lockout.push({
+                ...now,
+                toTarget: ringDistance(now, orderTile),
+                toMaster: ringDistance(now, master),
+            });
+            return false;
+        },
+    });
     table('  the enslaved slave under a move order', lockout,
         ['id', 'rx', 'ry', 'enslaved', 'status', 'toTarget', 'toMaster']);
     section('an enslaved slave is selectable but takes no orders (SPEC-SLAV-4/5)');
@@ -444,17 +493,19 @@ export async function run({ page, config, expect, table, section, log }) {
         'and it is still enslaved throughout', lockout.map((row) => row.enslaved));
 
     // ------------------------------- harvest-order the miner to the far patch
-    await caption(page, 'Waiting for a slave to fill up\nits load has to survive the move');
+    await caption(page, 'AC-R7: waiting for a slave to fill up\nits load has to survive the move');
     let loadedId = null;
-    for (let poll = 0; poll < LOADED_SLAVE_POLLS; poll++) {
-        await page.waitForTimeout(POLL_MS);
-        await restock();
-        const slaves = await readSlaves(page);
-        // Never the slave the lockout hijacked with a move order: its return
-        // trip was cancelled, so it would prove nothing about delivering.
-        const loaded = slaves.find((slave) => slave.empty === false && slave.id !== subject.id);
-        if (loaded) { loadedId = loaded.id; break; }
-    }
+    await untilTick(page, LOADED_SLAVE_TICKS, {
+        each: async () => {
+            await restock();
+            const slaves = await readSlaves(page);
+            // Never the slave the lockout hijacked with a move order: its return
+            // trip was cancelled, so it would prove nothing about delivering.
+            const loaded = slaves.find((slave) => slave.empty === false && slave.id !== subject.id);
+            if (loaded) loadedId = loaded.id;
+            return !!loaded;
+        },
+    });
     expect(loadedId !== null, 'a slave picked up ore at the near patch', { loadedId });
     const beforeOrder = await readMiner(page);
     const oldSite = { rx: beforeOrder.rx, ry: beforeOrder.ry };
@@ -462,29 +513,29 @@ export async function run({ page, config, expect, table, section, log }) {
         'the miner is still the one deployed at the near patch',
         { at: oldSite, patchA: scene.centreA });
 
-    await caption(page, 'Harvest order on the far patch\nit packs up, drives across the base and redeploys');
+    await caption(page, 'AC-R1: harvest order on the far patch\nit packs up, drives across the base and redeploys');
     await selectUnits(page, [beforeOrder.id]);
     await orderAtTile(page, [beforeOrder.id], OrderType.Gather, scene.cellsB[0]);
 
     let wentMobile = false;
     let freedOrdered = false;
     let carried = false;
-    let blockTarget = null;
-    let blocked = null;
+    let trapArmed = null;
+    let trapCaptioned = false;
     const freed = [];
     const orderRows = await watchMiner(page, {
-        polls: RELOCATE_POLLS,
+        ticks: RELOCATE_TICKS,
         each: async (row) => {
             await restock();
             if (!row.deployed) wentMobile = true;
-            // SPEC-SLAV-20: take the cell it chose to deploy on away from it
-            // while it is still driving there.
-            if (!row.deployed && !blockTarget) {
-                const target = await readMinerMoveTarget(page);
-                if (target && ringDistance(target, scene.centreB) <= PATCH_REACH) {
-                    blockTarget = target;
-                    blocked = await blockCell(page, target);
-                }
+            // AC-R3: the footprint it is about to unfold onto is taken at the
+            // moment its deploy starts.
+            if (!row.deployed && !trapArmed) {
+                trapArmed = await armDeployBlock(page, BLOCKERS, ObjectType.Building);
+            }
+            if (trapArmed && !trapCaptioned && (await readDeployTrap(page))?.placed) {
+                trapCaptioned = true;
+                await caption(page, 'AC-R3: a wall lands on its deploy footprint\nit must step to another cell and still deploy');
             }
             const slaves = await readSlaves(page);
             const carrier = slaves.find((slave) => slave.id === loadedId);
@@ -517,16 +568,21 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(!afterOrder.onOre, 'and beside it, never on an ore cell (SPEC-SLAV-15/19)',
         { onOre: afterOrder.onOre });
 
-    section('the cell it aimed at, taken mid-drive, does not stop it (SPEC-SLAV-20)');
-    log(`  it was driving to ${JSON.stringify(blockTarget)};`
-        + ` the blocker put there: ${JSON.stringify(blocked)}`);
-    expect(blockTarget !== null,
-        'the drive was caught with a move target to take away from it', { blockTarget });
-    expect(!!blocked && !blocked.error,
-        'a 1x1 building took that cell while the miner was still on its way', blocked);
-    expect(!(afterOrder.rx === blockTarget.rx && afterOrder.ry === blockTarget.ry),
+    section('a footprint taken as the deploy starts sends it to another cell (AC-R3)');
+    const trap = await readDeployTrap(page);
+    log(`  deploy trap: ${JSON.stringify(trap)}`);
+    expect(!!trapArmed && !trapArmed.error,
+        'the deploy queued behind the drive was found and armed', { trapArmed });
+    expect(!!trap?.placed,
+        'a 1x1 building landed on its footprint the moment the deploy started', trap);
+    expect(trap?.blockedUnderIt === true,
+        'and the cell the miner stood on would no longer hold its building', trap);
+    expect(!!trap?.retryMove,
+        'so the deploy ran its retry: a MoveTask of its own to another cell',
+        { retryMove: trap?.retryMove ?? null, blockedAt: trap?.at ?? null });
+    expect(!!trap?.at && !(afterOrder.rx === trap.at.rx && afterOrder.ry === trap.at.ry),
         'and it deployed on another cell, not the one that was taken',
-        { deployedAt: { rx: afterOrder.rx, ry: afterOrder.ry }, blocked: blockTarget });
+        { deployedAt: { rx: afterOrder.rx, ry: afterOrder.ry }, blockedAt: trap?.at ?? null });
     expect(ringDistance(afterOrder, scene.centreB) <= PATCH_REACH && !afterOrder.onOre,
         'still beside the far patch and still off the ore',
         { at: { rx: afterOrder.rx, ry: afterOrder.ry }, patchB: scene.centreB,
@@ -561,33 +617,37 @@ export async function run({ page, config, expect, table, section, log }) {
     // several trips to the ore, so it is loaded most of the time. The delivery
     // is the moment it is at the refinery paying in, or the moment it is empty
     // again -- either one, seen at least once after the redeploy.
-    await caption(page, 'After the redeploy\nthe slaves work the new patch and the carrier pays up');
+    await caption(page, 'AC-R7: after the redeploy\nthe slaves work the new patch and the carrier pays up');
     const carrierTrail = [];
     let delivered = false;
     let migrated = false;
     let paid = false;
     let afterMove = [];
-    for (let poll = 0; poll < DELIVERY_POLLS; poll++) {
-        await page.waitForTimeout(POLL_MS);
-        await restock();
-        afterMove = await readSlaves(page);
-        const now = afterMove.find((slave) => slave.id === loadedId);
-        if (now) {
-            carrierTrail.push({ poll, rx: now.rx, ry: now.ry, status: now.status, empty: now.empty });
-            if (now.empty === true || UNLOADING.includes(now.status)) delivered = true;
-        }
-        // The site a slave remembers is the one it last worked, so the whole
-        // workforce has moved only once every one of them names the new patch.
-        // The slave the lockout hijacked is left out: its cycle was cut by a
-        // move order, not by the relocation.
-        migrated = afterMove.filter((slave) => slave.id !== subject.id)
-            .every((slave) => slave.site && ringDistance(slave.site, scene.centreB) <= PATCH_REACH);
-        // `Unloading` is not `paid`: the bails are credited as they drain, and
-        // breaking out the moment the status appears reads the purse a second
-        // before it moves (measured 2026-09-07: 11400 -> 11400).
-        paid = (await readCredits(page)) > afterOrder.credits;
-        if (delivered && migrated && paid && poll >= SETTLE_POLLS) break;
-    }
+    const redeployTick = await readTick(page);
+    let trailPoll = 0;
+    await untilTick(page, DELIVERY_TICKS, {
+        each: async () => {
+            await restock();
+            afterMove = await readSlaves(page);
+            const now = afterMove.find((slave) => slave.id === loadedId);
+            if (now) {
+                carrierTrail.push({ poll: trailPoll, rx: now.rx, ry: now.ry, status: now.status, empty: now.empty });
+                if (now.empty === true || UNLOADING.includes(now.status)) delivered = true;
+            }
+            trailPoll++;
+            // The site a slave remembers is the one it last worked, so the whole
+            // workforce has moved only once every one of them names the new patch.
+            // The slave the lockout hijacked is left out: its cycle was cut by a
+            // move order, not by the relocation.
+            migrated = afterMove.filter((slave) => slave.id !== subject.id)
+                .every((slave) => slave.site && ringDistance(slave.site, scene.centreB) <= PATCH_REACH);
+            // `Unloading` is not `paid`: the bails are credited as they drain, and
+            // breaking out the moment the status appears reads the purse a second
+            // before it moves (measured 2026-09-07: 11400 -> 11400).
+            paid = (await readCredits(page)) > afterOrder.credits;
+            return delivered && migrated && paid && (await readTick(page)) - redeployTick >= SETTLE_TICKS;
+        },
+    });
     const afterCredits = (await readMiner(page)).credits;
     table('  the workforce after the redeploy', afterMove,
         ['id', 'rx', 'ry', 'enslaved', 'status', 'empty', 'site']);
@@ -616,7 +676,7 @@ export async function run({ page, config, expect, table, section, log }) {
         { atRedeploy: afterOrder.credits, after: afterCredits });
 
     // ---------------------------------------------------- mine the patch out
-    await caption(page, 'The far patch runs out\nnobody orders the miner: it must pack up by itself');
+    await caption(page, 'AC-5: the far patch runs out\nnobody orders the miner: it must pack up by itself');
     const restockedA = await plantOre(page, oreA, ObjectType.Overlay);
     const removed = await mineOut(page, scene.cellsB);
     const beforeAuto = await readMiner(page);
@@ -637,7 +697,7 @@ export async function run({ page, config, expect, table, section, log }) {
 
     let autoMobile = false;
     const autoRows = await watchMiner(page, {
-        polls: RELOCATE_POLLS,
+        ticks: RELOCATE_TICKS,
         each: (row) => { if (!row.deployed) autoMobile = true; },
         done: (row) => autoMobile && row.deployed,
     });

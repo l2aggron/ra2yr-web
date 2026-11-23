@@ -1,13 +1,14 @@
 // A relocation cancelled mid-drive: the miner must NOT deploy where it was
 // heading, and it must owe a full kick delay from wherever it ends up
-// (SPEC-SLAV-31/32/33 live; unit test AC-10's live twin).
+// (AC-10 and AC-10a live; the unit tests of the same ids drive the real
+// `MoveOrder`).
 //
 // Why this exists: [[yr-slave-miner-retail]] review round 3 left the check
 // "cancel a relocation mid-drive by ordering it elsewhere: it must not deploy
 // where it was heading, and re-kicks from where it ends up" as a human item.
 // Two mechanisms decide it and neither is visible in a screenshot --
-// `UnitOrderTrait.addOrder` dropping the not-yet-started `DeployIntoTask` when
-// a fresh non-queued order lands, and `SlaveMinerTrait.tickMobile` resetting
+// `MoveOrder.onAdd` retargeting the running drive and cutting the tasks queued
+// behind it, and `SlaveMinerTrait.tickMobile` resetting
 // `idleTicks` for as long as the miner has tasks -- so the answer is a tick
 // count, which is what this scenario measures.
 //
@@ -18,21 +19,22 @@
 //
 // What each assertion is worth (this scenario is not asked to stage its red by
 // breaking the build, so it names what would go red instead):
-//   - if `UnitOrderTrait.addOrder` KEPT the queued `DeployIntoTask` behind the
-//     fresh Move, the miner would run the deploy on arrival and assertion (1)
-//     -- "no sample ever showed it deployed within PATCH_REACH of patch B" --
-//     would go red, together with the task read taken right after the order,
-//     which asserts no DeployIntoTask survives it;
+//   - if `MoveOrder.onAdd` KEPT the `DeployIntoTask` behind the retargeted
+//     drive, the task read taken once the order has reached the simulation
+//     would show it, and the miner would deploy at the cancel cell on arrival;
 //   - if `tickMobile` did NOT reset `idleTicks` while the miner has tasks, the
-//     ticks banked during the drive to B would carry over and the kick would
-//     fire within a few ticks of arrival: assertion (3), "every sample before
-//     arrivalTick + SlaveMinerKickFrameDelay is undeployed", would go red.
+//     ticks banked during the drive would carry over and the per-tick trace
+//     would show the kick less than `SlaveMinerKickFrameDelay` after arrival.
 //
-// Retail reference: `SlaveManagerClass::ShouldWakeUpNow` 0x6B1020 gated on
-// `CurrentMissionStartTime + [General]SlaveMinerKickFrameDelay < CurrentFrame`
-// (the miner has to have been idle in Guard that long), `ProcessDeployAction`
-// 0x6AFD60 case 1 for the drive, [General] SlaveMinerShortScan=8 /
-// SlaveMinerLongScan=48 / SlaveMinerKickFrameDelay=150.
+// Retail reference: the player's mission event in `EventClass::ProcessEvent`
+// queues the mission and, for a Foot with a slave manager and a mission other
+// than Attack, calls `SlaveManagerClass::AllGuard` 0x6B0C80
+// (gamemd.exe.asm:347650-347656): state Ready, LastScanFrame = now. Ready never
+// deploys (`ProcessDeployAction` 0x6AFD60 case 0). The next wake is
+// `ShouldWakeUpNow` 0x6B1020, polled from Guard behind
+// `CurrentMissionStartTime + [General]SlaveMinerKickFrameDelay < CurrentFrame`.
+// [General] SlaveMinerShortScan=8 / SlaveMinerLongScan=48 /
+// SlaveMinerKickFrameDelay=150.
 import {
     OrderType, LandType,
     caption, markAction, frameCast, revealCast, selectUnits, orFail,
@@ -40,7 +42,8 @@ import {
 import {
     ORE_DISTANCE, PATCH_REACH, FRAME_PADDINGS, ringDistance,
     SCENE_MAP, toYuriSkirmish, stageYuriScene, clearOre,
-    readMiner, orderAtTile, readGeneralKeys,
+    readMiner, orderAtTile, readGeneralKeys, installTickHook, readTick, untilTick,
+    findOpenCell,
 } from '../lib/slaveMiner.mjs';
 
 export const description =
@@ -56,21 +59,19 @@ export const boot = 'menu';
 // surveyed outward from the MCV, so a different spawn is a different scene.
 export const map = SCENE_MAP;
 
-/**
- * The reporting period of the verdict samples: 250 ms is 15 ticks at the speed
- * every scenario runs at (6 -> 60 ticks/s), so "it was still undeployed at
- * tick T" is known to within 15 ticks, and the "not before" window the run
- * asserts on (150 ticks) is ten of those.
- */
-const POLL_MS = 250;
-const TICKS_PER_POLL = 15;
-/** The catch loop runs faster: the miner has to be caught ON the road to B. */
+/** The catch loop polls fast: the miner has to be caught ON the road to B. */
 const CHASE_MS = 100;
-const CHASE_POLLS = 300;
+/** Budgets in simulation ticks (speed 6 runs 60 of them a second). */
+const CHASE_TICKS = 1800;
+/** From the order being sent to the simulation applying it, a game turn or two. */
+const APPLY_TICKS = 120;
+const APPLY_POLL_MS = 16;
+/** The drive to C, the whole kick delay, the drive to A and the deploy. */
+const WATCH_TICKS = 3000;
 /** Rings the miner must have covered toward B before the cancel is issued. */
 const CHASE_RINGS = 2;
-/** Budget for the drive to C plus the whole kick delay plus the drive to A. */
-const WATCH_POLLS = 400;
+/** How far from the nominal kick delay the per-tick measurement may read. */
+const KICK_SLACK = 1;
 
 /** Every `step`-th row plus the last one, so a long table stays readable. */
 const everyNth = (rows, step) => rows
@@ -104,6 +105,34 @@ const readMinerTasks = (page) => page.evaluate(() => {
 });
 
 /**
+ * Record every change of the miner, per tick: its object, whether it has tasks,
+ * and where it stands. The kick delay is a tick count, and a poll cannot see
+ * the tick the queue emptied or filled.
+ */
+const traceMiner = (page) => page.evaluate(() => {
+    const debug = window.__ra2debug;
+    const scene = window.__e2eScene;
+    const rows = [];
+    let lastKey = null;
+    window.__e2eMinerTrace = rows;
+    window.__e2eTickHooks.push((tick) => {
+        const miner = debug.localPlayer.getOwnedObjects(true).find((object) => object.isSpawned
+            && !object.isDestroyed
+            && (object.name === scene.minerName || object.name === scene.deployedName));
+        if (!miner) return;
+        const tasks = miner.unitOrderTrait.getTasks().length;
+        const key = `${miner.id}|${tasks > 0}`;
+        if (key === lastKey) return;
+        lastKey = key;
+        rows.push({
+            tick, name: miner.name, deployed: !miner.isVehicle?.(), tasks,
+            rx: miner.tile.rx, ry: miner.tile.ry,
+        });
+    });
+});
+const readMinerTrace = (page) => page.evaluate(() => window.__e2eMinerTrace);
+
+/**
  * Hold the miner still, or let it go again.
  *
  * The framing takes a few seconds of wall time and the miner spawns six cells
@@ -121,20 +150,6 @@ const holdMiner = (page, id, disabled) => page.evaluate(([unitId, off]) => {
     unit.moveTrait.setDisabled(off);
     return { id: unitId, disabled: unit.moveTrait.isDisabled() };
 }, [id, disabled]);
-
-/** The first cell of `cells` that is bare, walkable ground with no ore on it. */
-const findOpenCell = (page, cells, clearLand) => page.evaluate(([wanted, land]) => {
-    const game = window.__ra2debug.game;
-    for (const cell of wanted) {
-        const tile = game.map.tiles.getByMapCoords(cell.rx, cell.ry);
-        if (!tile || !land.includes(tile.landType)) continue;
-        const objects = game.map.tileOccupation.getGroundObjectsOnTile(tile)
-            .filter((object) => !object.isSmudge());
-        if (objects.length) continue;
-        return { rx: tile.rx, ry: tile.ry };
-    }
-    return { error: `none of ${wanted.length} candidate cells is bare walkable ground` };
-}, [cells, clearLand]);
 
 export async function run({ page, config, expect, table, section, log }) {
     await toYuriSkirmish(page, log, { map: config.map ?? map });
@@ -198,7 +213,9 @@ export async function run({ page, config, expect, table, section, log }) {
     });
 
     // ----------------------------------------- the relocation, then the cancel
-    await caption(page, 'SPEC-SLAV-32: harvest order on the FAR patch\nit queues MoveTask + DeployIntoTask and drives');
+    await installTickHook(page);
+    await traceMiner(page);
+    await caption(page, 'AC-1: harvest order on the FAR patch\nit queues MoveTask + DeployIntoTask and drives');
     // The release `holdMiner`'s own doc-comment promises ("one call before the
     // gather order") and that was never written: committed as found on
     // 2026-09-20. Without it the miner's moveTrait stays disabled, GatherOrder.
@@ -215,19 +232,22 @@ export async function run({ page, config, expect, table, section, log }) {
     let heading = null;
     let onTheRoad = null;
     const chase = [];
-    for (let poll = 0; poll < CHASE_POLLS; poll++) {
-        await page.waitForTimeout(CHASE_MS);
-        const row = await readMiner(page);
-        chase.push({ ...row, moved: ringDistance(row, startCell), toB: ringDistance(row, scene.centreB) });
-        if (!heading && row.tasks > 0) {
-            const queued = await readMinerTasks(page);
-            const deploy = queued?.tasks.find((task) => /Deploy/.test(task.task));
-            const move = queued?.tasks.find((task) => /Move/.test(task.task) && task.rx !== null);
-            if (deploy || move) heading = { queued, deploy: deploy ?? null, move: move ?? null };
-        }
-        if (row.deployed) break;
-        if (row.tasks > 0 && ringDistance(row, startCell) >= CHASE_RINGS) { onTheRoad = row; break; }
-    }
+    await untilTick(page, CHASE_TICKS, {
+        pollMs: CHASE_MS,
+        each: async () => {
+            const row = await readMiner(page);
+            chase.push({ ...row, moved: ringDistance(row, startCell), toB: ringDistance(row, scene.centreB) });
+            if (!heading && row.tasks > 0) {
+                const queued = await readMinerTasks(page);
+                const deploy = queued?.tasks.find((task) => /Deploy/.test(task.task));
+                const move = queued?.tasks.find((task) => /Move/.test(task.task) && task.rx !== null);
+                if (deploy || move) heading = { queued, deploy: deploy ?? null, move: move ?? null };
+            }
+            if (row.deployed) return true;
+            if (row.tasks > 0 && ringDistance(row, startCell) >= CHASE_RINGS) { onTheRoad = row; return true; }
+            return false;
+        },
+    });
     table('  the drive toward patch B, every 100 ms', everyNth(chase, 3),
         ['tick', 'miner', 'rx', 'ry', 'deployed', 'tasks', 'moved', 'toB']);
     section('the miner really was on its way to patch B when the cancel landed');
@@ -246,103 +266,114 @@ export async function run({ page, config, expect, table, section, log }) {
         { target, patchB: scene.centreB, reach: PATCH_REACH });
 
     await caption(page, 'AC-10: a plain Move order lands mid-drive\nthe queued deploy must be dropped, not carried over');
+    const orderedOnTick = await readTick(page);
     await orderAtTile(page, [minerId], OrderType.Move, cancelCell);
-    const cancelTick = onTheRoad.tick;
-    const afterOrder = await readMinerTasks(page);
+    // `orderAtTile` only queues the action for the next game turn: a read taken
+    // here still holds the tree from before the order.
+    let afterOrder = null;
+    let lastTree = null;
+    await untilTick(page, APPLY_TICKS, {
+        pollMs: APPLY_POLL_MS,
+        each: async () => {
+            lastTree = await readMinerTasks(page);
+            const applied = lastTree?.tasks.some((task) => task.task === 'MoveTask'
+                && task.rx === cancelCell.rx && task.ry === cancelCell.ry);
+            if (applied) afterOrder = lastTree;
+            return applied;
+        },
+    });
     section('the fresh Move order drops the deploy the gather order had queued (AC-10)');
-    log(`  task tree right after the Move order (tick ${afterOrder?.tick}):`
-        + ` ${JSON.stringify(afterOrder?.tasks)}`);
+    log(`  order sent on tick ${orderedOnTick}; the drive aimed at the cancel cell on tick`
+        + ` ${afterOrder?.tick ?? 'never'}: ${JSON.stringify((afterOrder ?? lastTree)?.tasks)}`);
+    expect(afterOrder !== null,
+        `the order reached the simulation within ${APPLY_TICKS} ticks: the drive now aims at the cancel cell`,
+        { cancelCell, orderedOnTick, last: lastTree });
     expect(afterOrder !== null && !afterOrder.tasks.some((task) => /Deploy/.test(task.task)),
-        'no DeployIntoTask survives it -- addOrder discarded the not-started task',
+        'no DeployIntoTask survives it',
         { tasks: afterOrder?.tasks ?? null });
 
     // ------------------------------------- the drive, the wait, and the kick
-    await caption(page, 'SPEC-SLAV-31: it drives to the ordered cell and STANDS\nthe kick delay starts over from arrival');
+    await caption(page, 'AC-10a: it drives to the ordered cell and STANDS\nthe kick delay starts over from arrival');
     const rows = [];
-    let arrival = null;
-    let swept = null;
-    let firstDeployed = null;
-    for (let poll = 0; poll < WATCH_POLLS; poll++) {
-        await page.waitForTimeout(POLL_MS);
-        const row = await readMiner(page);
-        rows.push({
-            ...row,
-            toC: ringDistance(row, cancelCell),
-            toA: ringDistance(row, scene.centreA),
-            toB: ringDistance(row, scene.centreB),
-        });
-        if (!arrival && !row.deployed && row.tasks === 0
-            && ringDistance(row, cancelCell) <= 1) {
-            arrival = rows[rows.length - 1];
+    let standing = false;
+    let polledDeploy = null;
+    const sweep = { centre: cancelCell, radius: general.longScan, keep: [...oreA, ...oreB], tiberium: LandType.Tiberium };
+    let swept = 0;
+    await untilTick(page, WATCH_TICKS, {
+        each: async () => {
             // Ore grows and spreads (`OreSpread`) and the long scan reaches 48
             // cells, so the kick's target is only about the two planted patches
-            // if everything else is swept first -- an unordered relocation in
-            // the economy run once deployed nine rings from the patch the scene
-            // meant it to find.
-            swept = await clearOre(page, {
-                centre: cancelCell,
-                radius: general.longScan,
-                keep: [...oreA, ...oreB],
-                tiberium: LandType.Tiberium,
+            // if everything else is swept before it can fire, on every poll
+            // from the order on rather than once at arrival.
+            swept += (await clearOre(page, sweep)).removed;
+            const row = await readMiner(page);
+            rows.push({
+                ...row,
+                toC: ringDistance(row, cancelCell),
+                toA: ringDistance(row, scene.centreA),
+                toB: ringDistance(row, scene.centreB),
             });
-            await caption(page, 'It stands where it was sent, with ore in short scan\nnothing may happen for SlaveMinerKickFrameDelay = 150 ticks');
-        }
-        if (arrival && row.deployed) { firstDeployed = rows[rows.length - 1]; break; }
-    }
+            if (!standing && !row.deployed && row.tasks === 0 && ringDistance(row, cancelCell) <= 1) {
+                standing = true;
+                await caption(page, 'AC-10a: it stands where it was sent, with ore in short scan\nnothing may happen for SlaveMinerKickFrameDelay = 150 ticks');
+            }
+            if (row.deployed) polledDeploy = row;
+            return row.deployed;
+        },
+    });
     table('  the cancelled relocation, every second sample', everyNth(rows, 2),
         ['tick', 'miner', 'rx', 'ry', 'deployed', 'tasks', 'onOre', 'toC', 'toA', 'toB']);
 
-    section('it never deploys where it was heading (SPEC-SLAV-31, AC-10)');
-    const nearB = [...chase, ...rows].filter((row) => row.deployed
+    // The verdict comes from the per-tick trace, not from the polled rows.
+    const trace = await readMinerTrace(page);
+    table('  every change of the miner, per tick', trace,
+        ['tick', 'name', 'deployed', 'tasks', 'rx', 'ry']);
+    const fromOrder = trace.filter((row) => row.tick >= afterOrder?.tick);
+    const arrival = fromOrder.find((row) => !row.deployed && row.tasks === 0) ?? null;
+    const kick = arrival ? fromOrder.find((row) => row.tick > arrival.tick && row.tasks > 0) ?? null : null;
+    const firstDeployed = trace.find((row) => row.deployed) ?? null;
+
+    section('it never deploys where it was heading (AC-10)');
+    const nearB = trace.filter((row) => row.deployed
         && ringDistance(row, scene.centreB) <= PATCH_REACH);
     expect(nearB.length === 0,
-        'no sample of the whole run ever showed it deployed within reach of patch B',
-        { samples: chase.length + rows.length, offenders: nearB.slice(0, 3),
-          patchB: scene.centreB, reach: PATCH_REACH });
+        'no tick of the whole run had it deployed within reach of patch B',
+        { changes: trace.length, offenders: nearB.slice(0, 3), patchB: scene.centreB, reach: PATCH_REACH });
 
-    section('it drives to the ordered cell instead');
-    expect(arrival !== null,
+    section('it drives to the ordered cell instead (AC-10)');
+    expect(arrival !== null && ringDistance(arrival, cancelCell) <= 1,
         'it arrived at the cancel cell and stopped there with nothing queued',
-        { cancelCell, last: rows[rows.length - 1] ?? null, polls: rows.length });
-    log(`  arrived at ${arrival.rx},${arrival.ry} on tick ${arrival.tick}`
-        + ` (${arrival.toC} rings from the ordered cell, ${arrival.toA} from patch A);`
-        + ` ${swept?.removed ?? 0} stray ore overlays swept within the long scan`);
+        { cancelCell, arrival, last: trace[trace.length - 1] ?? null });
+    log(`  arrived at ${arrival?.rx},${arrival?.ry} on tick ${arrival?.tick};`
+        + ` ${swept} stray ore overlays swept within the long scan`);
 
-    section('it owes a full SlaveMinerKickFrameDelay from arrival (SPEC-SLAV-31/33)');
-    const delayWindow = rows.filter((row) => row.tick >= arrival.tick
-        && row.tick < arrival.tick + general.kickFrameDelay);
-    log(`  ${delayWindow.length} samples fall in ticks`
-        + ` [${arrival.tick}, ${arrival.tick + general.kickFrameDelay});`
-        + ` the poll period is ${POLL_MS} ms = ${TICKS_PER_POLL} ticks, so "not before"`
-        + ` is asserted to within ${TICKS_PER_POLL} ticks`);
-    expect(delayWindow.length >= 4,
-        'the delay window really was sampled, not skipped over',
-        { samples: delayWindow.length, from: arrival.tick,
-          to: arrival.tick + general.kickFrameDelay, pollTicks: TICKS_PER_POLL });
-    expect(delayWindow.every((row) => !row.deployed),
-        'and it was still a vehicle in every one of them -- the banked ticks did not carry over',
-        { deployedIn: delayWindow.filter((row) => row.deployed).map((row) => row.tick) });
+    section('it owes a full SlaveMinerKickFrameDelay from arrival (AC-10a)');
+    expect(kick !== null, 'it kicked itself with no further order',
+        { arrival, last: trace[trace.length - 1] ?? null, polls: rows.length });
+    const idle = kick && arrival ? kick.tick - arrival.tick : null;
+    log(`  stood from tick ${arrival?.tick} to the kick on tick ${kick?.tick}: ${idle} ticks`
+        + ` (${idle === null ? '?' : (idle / 60).toFixed(2)} s at speed 6);`
+        + ` SlaveMinerKickFrameDelay is ${general.kickFrameDelay}`);
+    // The arrival tick is itself the first idle tick, so the 150th lands 149
+    // ticks after it. One tick of slack each way is the hook's read order.
+    expect(idle !== null && Math.abs(idle - general.kickFrameDelay) <= KICK_SLACK,
+        `the wait was the kick delay to within ${KICK_SLACK} ticks`,
+        { measured: idle, kickFrameDelay: general.kickFrameDelay, slack: KICK_SLACK });
+    expect(!!firstDeployed && !!kick && firstDeployed.tick > kick.tick,
+        'and it was still a vehicle until the kick',
+        { firstDeployed, kick });
 
-    section('and then it kicks itself at the patch it now has in short scan (SPEC-SLAV-32)');
+    section('and then it deploys at the patch it now has in short scan (AC-8)');
     expect(firstDeployed !== null,
         'it deployed on its own, with no further order',
-        { last: rows[rows.length - 1] ?? null, polls: rows.length });
-    const delta = firstDeployed.tick - arrival.tick;
-    log(`  first deployed sample at tick ${firstDeployed.tick} at`
-        + ` ${firstDeployed.rx},${firstDeployed.ry}: ${delta} ticks`
-        + ` (${(delta / 60).toFixed(2)} s) after arrival, of which`
-        + ` ${general.kickFrameDelay} are the kick delay and the rest is the drive`
-        + ` and the build-up; the cancel order landed on tick ${cancelTick}`);
-    expect(delta >= general.kickFrameDelay - TICKS_PER_POLL,
-        'the gap is at least the kick delay, within one poll',
-        { measured: delta, kickFrameDelay: general.kickFrameDelay, pollTicks: TICKS_PER_POLL });
-    expect(ringDistance(firstDeployed, scene.centreA) <= PATCH_REACH,
+        { last: trace[trace.length - 1] ?? null });
+    expect(!!firstDeployed && ringDistance(firstDeployed, scene.centreA) <= PATCH_REACH,
         'it deployed beside patch A -- the patch that came into its short scan at the cancel cell',
-        { at: { rx: firstDeployed.rx, ry: firstDeployed.ry }, patchA: scene.centreA,
-          rings: ringDistance(firstDeployed, scene.centreA), reach: PATCH_REACH });
-    expect(!firstDeployed.onOre, 'and beside it, never on an ore cell (SPEC-SLAV-15)',
-        { onOre: firstDeployed.onOre });
+        { at: firstDeployed, patchA: scene.centreA,
+          rings: firstDeployed ? ringDistance(firstDeployed, scene.centreA) : null, reach: PATCH_REACH });
+    expect(!!polledDeploy && !polledDeploy.onOre, 'and beside it, never on an ore cell',
+        { onOre: polledDeploy?.onOre ?? null });
 
-    await caption(page, 'Done: it abandoned the far patch, stood its full delay\nand kicked itself at the near one');
+    await caption(page, 'Done (AC-10, AC-10a): it abandoned the far patch, stood its full delay\nand kicked itself at the near one');
     await page.waitForTimeout(2000);
 }

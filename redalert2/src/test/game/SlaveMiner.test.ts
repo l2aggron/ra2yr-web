@@ -7,6 +7,7 @@ import { GatherOrder } from '@/game/order/GatherOrder';
 import { GatherOreTask } from '@/game/gameobject/task/harvester/GatherOreTask';
 import { DeployIntoTask } from '@/game/gameobject/task/morph/DeployIntoTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { MoveOrder } from '@/game/order/MoveOrder';
 import { OrderUnitsAction } from '@/game/action/OrderUnitsAction';
 import { isEnslaved } from '@/game/gameobject/unit/isEnslaved';
 import { SequenceReader } from '@/game/art/SequenceReader';
@@ -804,9 +805,9 @@ describe('rework AC-R7 the workforce follows the miner to its new patch', () => 
 });
 
 // --- rework round 3 -----------------------------------------------------
-// User: "мне казалось харвестеры юрия при выходе из завода должны иди фармить
-// сами а не ждать приказа". Retail agrees, on a delay: UnitClass::Mission_Guard
-// 0x740810 polls SlaveManagerClass::ShouldWakeUpNow 0x6B1020 once the miner has
+// The owner expected a Slave Miner leaving the factory to go and farm by itself
+// instead of waiting for an order. Retail agrees, on a delay:
+// UnitClass::Mission_Guard 0x740810 polls SlaveManagerClass::ShouldWakeUpNow 0x6B1020 once the miner has
 // held Guard for [General]SlaveMinerKickFrameDelay (150) frames.
 
 describe('AC-8 a mobile Slave Miner puts itself back to work', () => {
@@ -976,8 +977,12 @@ describe('AC-9 killing the miner frees its slaves to the killer', () => {
         };
         const trait: any = new SlaveMinerTrait();
         trait[NotifyBuildStatus.onStatusChange](BuildStatus.BuildUp, building, context);
+        const handovers: any[] = [];
         const world = {
-            changeObjectOwner: (obj: any, newOwner: any) => { obj.owner = newOwner; },
+            changeObjectOwner: (obj: any, newOwner: any) => {
+                handovers.push(newOwner);
+                obj.owner = newOwner;
+            },
         };
         /** Kills the miner and answers with the house each slave now serves. */
         const kill = (attacker: any) => {
@@ -985,7 +990,7 @@ describe('AC-9 killing the miner frees its slaves to the killer', () => {
             trait[NotifyDestroy.onDestroy](building, world, attacker);
             return spawned.map((slave: any) => slave.owner.name);
         };
-        return { spawned, kill, building };
+        return { spawned, kill, building, handovers };
     };
 
     const yuri = house('yuri');
@@ -1019,7 +1024,11 @@ describe('AC-9 killing the miner frees its slaves to the killer', () => {
     });
 
     test('the owner killing its own miner keeps its slaves - it liberates nobody', () => {
-        expect(workforce(yuri).kill({ obj: { owner: yuri } })).toEqual(Array(5).fill('yuri'));
+        const { kill, handovers } = workforce(yuri);
+        expect(kill({ obj: { owner: yuri } })).toEqual(Array(5).fill('yuri'));
+        // The house list alone cannot tell "kept" from "handed to itself", and
+        // a hand-over is not free: NotifyOwnerChange cancels the slave's tasks.
+        expect(handovers).toEqual([]);
     });
 
     test('a defeated or non-combatant killer inherits nothing', () => {
@@ -1041,13 +1050,20 @@ describe('AC-9 killing the miner frees its slaves to the killer', () => {
     });
 });
 
-// AC-10: the user's live cancel case. A miner running [MoveTask,
+// AC-10 / AC-10a: the user's live cancel case. A miner running [MoveTask,
 // DeployIntoTask] from a gather order and then told to move somewhere else must
-// drop the deploy it never started, cancel the drive it was on, and owe a full
-// [General]SlaveMinerKickFrameDelay of idling before it wakes itself up again -
-// the counter must not carry over the ticks it banked before the order.
+// drop the deploy it never started and owe a full
+// [General]SlaveMinerKickFrameDelay of idling after that Move ends.
+//
+// Retail: the player's mission event in `EventClass::ProcessEvent` queues the
+// mission, then for a Foot with a slave manager and a mission other than Attack
+// calls `SlaveManagerClass::AllGuard` 0x6B0C80 (gamemd.exe.asm:347650-347656):
+// state back to Ready, LastScanFrame = now. Ready never deploys
+// (ProcessDeployAction 0x6AFD60 case 0), and the next wake is gated on the Guard
+// mission's own start time (0x740810, 0x744100).
 
 describe('AC-10 a fresh order cancels the queued deploy and restarts the kick delay', () => {
+    /** An order with no `onAdd` of its own: the generic path of addOrder. */
     const orderStub = (tasks: any[] = []) => ({
         orderType: 1,
         onAdd: () => undefined,
@@ -1081,6 +1097,7 @@ describe('AC-10 a fresh order cancels the queued deploy and restarts the kick de
                 },
             },
             map: { tiles, mapBounds: { isWithinBounds: () => true } },
+            mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => false }) },
             getConstructionWorker: () => ({
                 canPlaceAt: (_name: string, tile: any) => tile.landType !== LandType.Tiberium,
             }),
@@ -1088,6 +1105,8 @@ describe('AC-10 a fresh order cancels the queued deploy and restarts the kick de
         const unit: any = {
             name: 'SMIN',
             isVehicle: () => true,
+            isUnit: () => true,
+            isBuilding: () => false,
             isSpawned: true,
             tile: tiles.getByMapCoords(startRx, 0),
             getFoundation: () => ({ width: 1, height: 1 }),
@@ -1115,10 +1134,76 @@ describe('AC-10 a fresh order cancels the queued deploy and restarts the kick de
         const tasks = () => unit.unitOrderTrait.getTasks();
         const taskTypes = () => tasks().map((task: any) => task.constructor);
         const kickedTypes = () => kicked.map((task: any) => task.constructor);
-        return { unit, game, tick, tasks, taskTypes, kickedTypes };
+        /** The real order the UI commits for a right click on open ground. */
+        const moveOrderTo = (rx: number) => new MoveOrder(game, game.map, { isSelected: () => false }).set(unit, {
+            tile: tiles.getByMapCoords(rx, 0),
+            obj: undefined,
+            getBridgeFor: () => undefined,
+        });
+        /**
+         * A real `MoveTask` whose physics are scripted. `MoveOrder.onAdd` finds
+         * the drive by `constructor === MoveTask`, so a subclass would send the
+         * order down the generic path this block exists to tell apart.
+         */
+        const drive = (ticks: number) => {
+            const move: any = new MoveTask(game, unit.tile, false);
+            let left = ticks;
+            move.onStart = () => undefined;
+            move.onTick = () => --left <= 0;
+            move.onEnd = () => undefined;
+            move.getTargetLinesConfig = () => undefined;
+            return move;
+        };
+        return { unit, game, tiles, tick, tasks, taskTypes, kickedTypes, moveOrderTo, drive };
     };
 
-    test('the not-started DeployIntoTask is dropped and the running drive is cancelled', () => {
+    test('AC-10 a real Move retargets the running drive and drops the queued deploy', () => {
+        const { unit, game, tiles, tasks, taskTypes, moveOrderTo, drive } = mobileMiner([5]);
+        const move = drive(1000);
+        const deploy = new DeployIntoTask(game, 8);
+        unit.unitOrderTrait.addTask(move);
+        unit.unitOrderTrait.addTask(deploy);
+        move.status = TaskStatus.Running;
+
+        unit.unitOrderTrait.addOrder(moveOrderTo(30), false);
+
+        expect(taskTypes()).toEqual([MoveTask]);
+        expect(tasks()[0]).toBe(move);
+        expect(move.targetTile).toBe(tiles.getByMapCoords(30, 0));
+        // MoveOrder.onAdd keeps the running drive and only points it elsewhere.
+        expect(move.status).toBe(TaskStatus.Running);
+    });
+
+    test('AC-10 the dropped deploy never starts once the retargeted drive arrives', () => {
+        const { unit, game, tick, taskTypes, moveOrderTo, drive } = mobileMiner([5]);
+        const deploy = new DeployIntoTask(game, 8);
+        unit.unitOrderTrait.addTask(drive(21));
+        unit.unitOrderTrait.addTask(deploy);
+        tick(1);
+
+        unit.unitOrderTrait.addOrder(moveOrderTo(30), false);
+        tick(25);
+
+        expect(taskTypes()).toEqual([]);
+        expect((deploy as any).status).toBe(TaskStatus.NotStarted);
+    });
+
+    test('a queued Move leaves the deploy alone - only a fresh order clears the plan', () => {
+        const { unit, game, tasks, taskTypes, moveOrderTo, drive } = mobileMiner([5]);
+        const move = drive(1000);
+        const deploy = new DeployIntoTask(game, 8);
+        unit.unitOrderTrait.addTask(move);
+        unit.unitOrderTrait.addTask(deploy);
+        move.status = TaskStatus.Running;
+
+        unit.unitOrderTrait.addOrder(moveOrderTo(30), true);
+
+        expect(taskTypes()).toEqual([MoveTask, DeployIntoTask]);
+        expect(tasks()[1]).toBe(deploy);
+        expect(move.status).toBe(TaskStatus.Running);
+    });
+
+    test('an order with no retarget of its own cancels the drive and drops the deploy', () => {
         const { unit, game, tasks, taskTypes } = mobileMiner([5]);
         const move = new MoveTask(game, unit.tile, false);
         const deploy = new DeployIntoTask(game, 8);
@@ -1133,51 +1218,27 @@ describe('AC-10 a fresh order cancels the queued deploy and restarts the kick de
         expect((move as any).status).toBe(TaskStatus.Cancelling);
     });
 
-    test('a queued order leaves the deploy alone - only a fresh order clears the plan', () => {
-        const { unit, game, tasks, taskTypes } = mobileMiner([5]);
-        const move = new MoveTask(game, unit.tile, false);
-        const deploy = new DeployIntoTask(game, 8);
-        unit.unitOrderTrait.addTask(move);
-        unit.unitOrderTrait.addTask(deploy);
-        (move as any).status = TaskStatus.Running;
-
-        unit.unitOrderTrait.addOrder(orderStub([new ScriptedTask(1)]) as any, true);
-
-        expect(taskTypes()).toEqual([MoveTask, DeployIntoTask]);
-        expect(tasks()[1]).toBe(deploy);
-        expect((move as any).status).toBe(TaskStatus.Running);
-    });
-
-    test('after the new order finishes the miner owes a full kick delay, not the ticks it banked', () => {
-        const { unit, tick, tasks, taskTypes, kickedTypes } = mobileMiner([5]);
-        // 100 ticks of idling before the player interferes: two thirds of the
-        // way to the self-kick.
+    test('AC-10a after the real Move ends the miner owes a full kick delay, not the ticks it banked', () => {
+        const { unit, game, tick, taskTypes, kickedTypes, moveOrderTo, drive } = mobileMiner([5]);
+        // 100 ticks of idling before the relocation: two thirds of the way to
+        // the self-kick.
         tick(100);
         expect(kickedTypes()).toEqual([]);
 
-        const drive = new ScriptedTask(10000);
-        const queuedDeploy = new ScriptedTask(10000);
-        unit.unitOrderTrait.addTask(drive);
-        unit.unitOrderTrait.addTask(queuedDeploy);
+        unit.unitOrderTrait.addTask(drive(21));
+        unit.unitOrderTrait.addTask(new DeployIntoTask(game, 8));
         tick(1);
-        expect((drive as any).status).toBe(TaskStatus.Running);
+        unit.unitOrderTrait.addOrder(moveOrderTo(3), false);
 
-        // The fresh move order: the deploy it never started is discarded, the
-        // drive is cancelled, and the replacement runs for 20 ticks.
-        unit.unitOrderTrait.addOrder(orderStub([new ScriptedTask(20)]) as any, false);
-        expect(taskTypes()).toEqual([ScriptedTask]);
-        expect(tasks()[0]).toBe(drive);
-        // The cancelled drive ends on the first of these ticks and the
-        // replacement runs its 20, so the last 5 are already idle ones.
-        tick(25);
+        // The drive ends on the 20th of these ticks, which is also the first
+        // idle tick: the order trait runs before the slave trait.
+        tick(19);
+        expect(taskTypes()).toEqual([MoveTask]);
+        tick(1);
         expect(taskTypes()).toEqual([]);
 
-        // Had the counter kept the 100 ticks banked before the order, the miner
-        // would kick itself inside this block, 45 ticks after the order ended.
-        tick(50);
-        expect(kickedTypes()).toEqual([]);
-        // 149 idle ticks since the order ended: still one short.
-        tick(94);
+        // Had the counter kept the 100 banked ticks, the kick would land here.
+        tick(148);
         expect(kickedTypes()).toEqual([]);
         tick(1);
         expect(kickedTypes()).toEqual([MoveTask, DeployIntoTask]);

@@ -336,7 +336,7 @@ export const spawnScene = (page, cfg) => page.evaluate((c) => {
     // harvest order before the framing, because its own kick (SPEC-SLAV-32)
     // fires SlaveMinerKickFrameDelay = 150 ticks after the spawn and would
     // otherwise choose the destination itself.
-    const miner = placeUnit(c.minerName, c.vehicleType, at(0, 2));
+    const miner = placeUnit(c.minerName, c.vehicleType, at(c.minerAt[0], c.minerAt[1]));
     if (!miner) return { error: `could not spawn the ${c.minerName}` };
     members.miner = miner;
     report.miner = [miner.id, miner.name, miner.tile.rx, miner.tile.ry];
@@ -394,6 +394,19 @@ export const clearOre = (page, cfg) => page.evaluate((c) => {
     return { removed: doomed.length, radius: c.radius, kept: kept.size };
 }, cfg);
 
+/** The first of `cells` that is bare ground of a land type in `land`. */
+export const findOpenCell = (page, cells, land) => page.evaluate(([wanted, allowed]) => {
+    const game = window.__ra2debug.game;
+    for (const cell of wanted) {
+        const tile = game.map.tiles.getByMapCoords(cell.rx, cell.ry);
+        if (!tile || !allowed.includes(tile.landType)) continue;
+        const objects = game.map.tileOccupation.getGroundObjectsOnTile(tile)
+            .filter((object) => !object.isSmudge());
+        if (!objects.length) return { rx: tile.rx, ry: tile.ry, z: tile.z };
+    }
+    return { error: `none of ${wanted.length} candidate cells is bare ground` };
+}, [cells, land]);
+
 /** Ore cells with the overlay ids the engine's own `OreSpread` gives them. */
 export const withOreIds = (cells) => cells.map((cell) => ({
     rx: cell.rx, ry: cell.ry, value: ORE_VALUE, tiberium: LandType.Tiberium,
@@ -405,9 +418,10 @@ export const withOreIds = (cells) => cells.map((cell) => ({
  * and the cast. Returns the scene geometry, the spawn report, the two ore cell
  * lists and a `restock()` that tops both patches back up (five slaves strip a
  * nine-cell patch faster than a run takes, and an empty patch sets the miner
- * relocating before the scenario asks it to).
+ * relocating before the scenario asks it to). `minerAt` is the miner's cell as
+ * `[along the patch axis, across it]` from the base centre.
  */
-export async function stageYuriScene(page, { expect, log }) {
+export async function stageYuriScene(page, { expect, log, minerAt = [0, 2] }) {
     const scene = orFail(await surveyScene(page, {
         clearRadius: CLEAR_RADIUS,
         oreDistance: ORE_DISTANCE,
@@ -446,6 +460,7 @@ export async function stageYuriScene(page, { expect, log }) {
             ['warFactory', 'YAWEAP', 2, 4],
         ],
         minerName: 'SMIN',
+        minerAt,
         surveyorName: 'INIT',
         vehicleType: ObjectType.Vehicle,
         buildingType: ObjectType.Building,
@@ -456,6 +471,59 @@ export async function stageYuriScene(page, { expect, log }) {
     log(`  cast ${JSON.stringify(staged.report)}`);
 
     return { scene, staged, oreA, oreB, restock };
+}
+
+// ------------------------------------------------------------------- ticks
+
+/**
+ * Wrap `game.update` once, so a page-side recorder pushed on
+ * `window.__e2eTickHooks` runs after every simulation tick. A timer cannot do
+ * this: one animation frame may run several ticks, and a sampler between frames
+ * sees only the last of them.
+ */
+export const installTickHook = (page) => page.evaluate(() => {
+    if (window.__e2eTickHooks) return;
+    const game = window.__ra2debug.game;
+    const hooks = [];
+    window.__e2eTickHooks = hooks;
+    const original = game.update.bind(game);
+    game.update = (...args) => {
+        const before = game.currentTick;
+        const result = original(...args);
+        if (game.currentTick !== before) {
+            for (const hook of hooks) hook(game.currentTick);
+        }
+        return result;
+    };
+});
+
+export const readTick = (page) => page.evaluate(() => window.__ra2debug.game.currentTick);
+
+/**
+ * Poll until `each()` answers true or the simulation has run `budget` ticks.
+ * The budget is in ticks because a loaded machine slows the game and the wall
+ * clock alike: a wall-time budget turns that load into a false red. The one
+ * wall-clock limit is `stallMs` without a single new tick, which means the game
+ * stopped. Returns the ticks run and whether `each` ended the wait.
+ */
+export async function untilTick(page, budget, { pollMs = 250, stallMs = 60_000, each = null } = {}) {
+    const start = await readTick(page);
+    let last = start;
+    let lastMoved = Date.now();
+    for (;;) {
+        if (each && await each()) {
+            return { ticks: last - start, stopped: true };
+        }
+        const tick = await readTick(page);
+        if (tick !== last) {
+            last = tick;
+            lastMoved = Date.now();
+        } else if (Date.now() - lastMoved > stallMs) {
+            throw new Error(`the simulation stalled at tick ${tick}: no new tick for ${stallMs} ms`);
+        }
+        if (tick - start >= budget) return { ticks: tick - start, stopped: false };
+        await page.waitForTimeout(pollMs);
+    }
 }
 
 // -------------------------------------------------------------------- probes
