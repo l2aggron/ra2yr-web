@@ -171,6 +171,11 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
     isIdle(): boolean {
         return this.orders.length === 0 && this.tasks.length === 0;
     }
+    /** True while the queue holds attacks and nothing else, none of them being cancelled. */
+    isOnlyAttacking(): boolean {
+        return this.tasks.length > 0 &&
+            this.tasks.every(task => task instanceof AttackTask && !task.isCancelling());
+    }
     getCurrentTask(): Task | undefined {
         return this.tasks[0];
     }

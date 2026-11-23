@@ -19,6 +19,10 @@ export class DeployIntoTask extends MorphIntoTask {
         super(game);
         this.placementRadius = placementRadius;
     }
+    /** True for a deploy that looks for its own cell: a slave miner's relocation. */
+    get searchesPlacement(): boolean {
+        return this.placementRadius > 0;
+    }
     onStart(unit: any): void {
         const deploysInto = unit.rules.deploysInto;
         if (!deploysInto) {

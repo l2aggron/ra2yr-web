@@ -11,6 +11,8 @@ interface PlacementOptions {
     normalizedTile?: boolean;
     ignoreObjects?: any[];
     ignoreAdjacent?: boolean;
+    /** Retail's deploy search takes no house: only a slave miner's placement sets this. */
+    ignoreShroud?: boolean;
 }
 interface PlacementPreviewTile {
     rx: number;
@@ -217,7 +219,7 @@ export class ConstructionWorker {
         return previewTiles;
     }
     canPlaceAt(buildingName: string, targetTile: Tile, options: PlacementOptions = {}): boolean {
-        const { normalizedTile = false, ignoreObjects, ignoreAdjacent = false, } = options;
+        const { normalizedTile = false, ignoreObjects, ignoreAdjacent = false, ignoreShroud = false, } = options;
         const buildingRules = this.rules.getBuilding(buildingName);
         const buildingArt = this.art.getObject(buildingName, ObjectType.Building);
         const foundation = buildingArt.foundation;
@@ -239,7 +241,7 @@ export class ConstructionWorker {
             for (let y = 0; y < foundation.height; y++) {
                 const tileCoords = { x: placementTile.rx + x, y: placementTile.ry + y };
                 const tile = this.map.tiles.getByMapCoords(tileCoords.x, tileCoords.y);
-                if (!tile || !this.isTileBuildable(tile, buildingRules, ignoreObjects)) {
+                if (!tile || !this.isTileBuildable(tile, buildingRules, ignoreObjects, ignoreShroud)) {
                     return false;
                 }
             }
@@ -349,12 +351,12 @@ export class ConstructionWorker {
         }
         return connectingTiles;
     }
-    private isTileBuildable(tile: Tile, buildingRules: any, ignoreObjects?: any[]): boolean {
+    private isTileBuildable(tile: Tile, buildingRules: any, ignoreObjects?: any[], ignoreShroud = false): boolean {
         if (!this.map.isWithinBounds(tile)) {
             return false;
         }
         const playerShroud = this.game.mapShroudTrait.getPlayerShroud(this.player);
-        if (playerShroud?.isShrouded(tile)) {
+        if (!ignoreShroud && playerShroud?.isShrouded(tile)) {
             return false;
         }
         const groundObjects = this.map.getGroundObjectsOnTile(tile);

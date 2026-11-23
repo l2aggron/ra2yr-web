@@ -31,6 +31,11 @@ import { ObjectType } from '@/engine/type/ObjectType';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { Task } from '@/game/gameobject/task/system/Task';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
+import { AttackTask } from '@/game/gameobject/task/AttackTask';
+import { ConstructionWorker } from '@/game/ConstructionWorker';
+import { DeployOrder } from '@/game/order/DeployOrder';
+import { OrderType } from '@/game/order/OrderType';
+import { NotifyOrder } from '@/game/gameobject/trait/interface/NotifyOrder';
 
 // Task yr-slave-miner-retail: the Slave Miner economy as retail plays it.
 
@@ -299,7 +304,7 @@ describe('AC-5 a deployed miner whose ore ran out relocates', () => {
 
     test('the decision runs on the retail ten-tick gate, and never while busy', () => {
         expect(run([20], { game: { currentTick: 13 } })).toEqual([]);
-        expect(run([20], { unitOrderTrait: { hasTasks: () => true, addTasks: () => undefined } })).toEqual([]);
+        expect(run([20], { unitOrderTrait: { hasTasks: () => true, isOnlyAttacking: () => false, addTasks: () => undefined } })).toEqual([]);
         expect(run([20], { buildStatus: BuildStatus.BuildUp })).toEqual([]);
         expect(run([20], { rules: { enslaves: 'SLAV' } })).toEqual([]);
     });
@@ -839,6 +844,7 @@ describe('AC-8 a mobile Slave Miner puts itself back to work', () => {
             moveTrait: { isDisabled: () => false },
             unitOrderTrait: {
                 hasTasks: () => state.busy,
+                getTasks: () => (state.busy ? [new Task()] : []),
                 addTasks: (...tasks: any[]) => queued.push(...tasks),
             },
             ...overrides,
@@ -1242,5 +1248,359 @@ describe('AC-10 a fresh order cancels the queued deploy and restarts the kick de
         expect(kickedTypes()).toEqual([]);
         tick(1);
         expect(kickedTypes()).toEqual([MoveTask, DeployIntoTask]);
+    });
+});
+
+// --- round 7 (2026-11-23) -------------------------------------------------
+// Retail's manager reads neither the owner's shroud nor the master's mission:
+// gamemd.exe.c:570400-570417 (the placement search takes no house),
+// c:570274-570324 (case 5 has no mission check), and an Attack event leaves the
+// manager in Travelling with no destination (asm:347650-347656, c:179966).
+
+/** A real ConstructionWorker over one row of cells, some shrouded for the owner. */
+const shroudedWorld = (oreColumns: number[], shroudedColumns: number[]) => {
+    const row = oreRow(oreColumns);
+    // The real worker refuses a ramp, and reads `rampType` off every cell.
+    const tiles = {
+        getByMapCoords: (rx: number, ry: number) => {
+            const tile = row.getByMapCoords(rx, ry);
+            return tile && Object.assign(tile, { rampType: 0 });
+        },
+    };
+    const shrouded = new Set(shroudedColumns);
+    const game: any = {
+        currentTick: 0,
+        gameOpts: { buildOffAlly: false },
+        alliances: { getAllies: () => [] },
+        events: { subscribe: () => () => undefined },
+        mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: (tile: any) => shrouded.has(tile.rx) }) },
+        rules: {
+            general: {
+                slaveMinerShortScan: 8,
+                slaveMinerLongScan: 48,
+                slaveMinerScanCorrection: 3,
+                slaveMinerKickFrameDelay: 150,
+            },
+            getObject: () => ({ name: 'YAREFN', type: ObjectType.Building }),
+        },
+        map: {
+            tiles,
+            mapBounds: { isWithinBounds: () => true },
+            tileOccupation: { onChange: { subscribe: () => undefined, unsubscribe: () => undefined } },
+            isWithinBounds: () => true,
+            getObjectsOnTile: () => [],
+            getGroundObjectsOnTile: (tile: any) => (tile.landType === LandType.Tiberium ? [{
+                isBuilding: () => false,
+                isSmudge: () => false,
+            }] : []),
+        },
+        getUnitSelection: () => ({
+            isSelected: () => false,
+            getOrCreateSelectionModel: () => ({ getControlGroupNumber: () => undefined }),
+        }),
+    };
+    const rules = {
+        getBuilding: () => ({ constructionYard: false, adjacent: 0 }),
+        getLandRules: () => ({ buildable: true, getSpeedModifier: () => 1 }),
+    };
+    const art = { getObject: () => ({ foundation: { width: 1, height: 1 }, foundationCenter: { x: 0, y: 0 } }) };
+    const worker = new ConstructionWorker({ buildings: [] } as any, rules as any, art as any, game.map, game);
+    game.getConstructionWorker = () => worker;
+    return { tiles, game, worker };
+};
+
+describe('AC-11 / AC-12 the miner places through the shroud, other construction does not', () => {
+    test('AC-12 an ordinary placement still refuses a shrouded cell', () => {
+        const { tiles, worker } = shroudedWorld([], [5]);
+        expect(worker.canPlaceAt('GAPOWR', tiles.getByMapCoords(5, 0) as any, { ignoreAdjacent: true })).toBe(false);
+        expect(worker.getPlacementPreview('GAPOWR', tiles.getByMapCoords(5, 0) as any, { ignoreAdjacent: true })[0].buildable).toBe(false);
+        expect(worker.canPlaceAt('GAPOWR', tiles.getByMapCoords(6, 0) as any, { ignoreAdjacent: true })).toBe(true);
+    });
+
+    test('AC-11 the miner placement search answers with a shrouded cell', () => {
+        const { tiles, game } = shroudedWorld([20], [19, 20, 21]);
+        expect(findDeployableCell(game, {}, 'YAREFN', tiles.getByMapCoords(20, 0), 8)?.rx).toBe(21);
+    });
+
+    test('AC-11 an idle AI miner parks beside an unexplored patch', () => {
+        const shroudedColumns = Array.from({ length: 56 }, (_unused, index) => index + 5);
+        const { tiles, game } = shroudedWorld([20], shroudedColumns);
+        const queued: any[] = [];
+        const unit: any = {
+            name: 'SMIN',
+            isVehicle: () => true,
+            tile: tiles.getByMapCoords(0, 0),
+            getFoundation: () => ({ width: 1, height: 1 }),
+            rules: { enslaves: 'SLAV', deploysInto: 'YAREFN' },
+            owner: { isCombatant: () => true, isAi: true },
+            moveTrait: { isDisabled: () => false },
+            unitOrderTrait: { hasTasks: () => false, getTasks: () => [], addTasks: (...tasks: any[]) => queued.push(...tasks) },
+        };
+        const trait: any = new SlaveMinerTrait();
+        for (let i = 0; i < 150; i++) {
+            trait[NotifyTick.onTick](unit, game);
+        }
+        expect(queued.map((task: any) => task.constructor)).toEqual([MoveTask, DeployIntoTask]);
+        expect(queued[0].targetTile.rx).toBe(21);
+    });
+
+    const deployer = (tile: any, rules: any) => ({
+        isVehicle: () => true,
+        isBuilding: () => false,
+        isInfantry: () => false,
+        tile,
+        owner: {},
+        rules,
+        moveTrait: {},
+    });
+
+    test('AC-11 the deploy of a miner standing on a shrouded cell goes through', () => {
+        const { tiles, game } = shroudedWorld([], [5]);
+        const morph: any[] = [];
+        game.unspawnObject = (unit: any) => morph.push(unit);
+        const unit: any = { ...deployer(tiles.getByMapCoords(5, 0), { enslaves: 'SLAV', deploysInto: 'YAREFN' }), dispose: () => undefined };
+        game.getConstructionWorker().placeAt = () => {
+            throw new Error('placed');
+        };
+        const task: any = new DeployIntoTask(game);
+        task.morphInto = { name: 'YAREFN', type: ObjectType.Building };
+        expect(() => task.onTick(unit)).toThrow('placed');
+        expect(morph).toEqual([unit]);
+    });
+
+    test('AC-12 an MCV on a shrouded cell keeps its refusal', () => {
+        const { tiles, game } = shroudedWorld([], [5]);
+        const morph: any[] = [];
+        game.unspawnObject = (unit: any) => morph.push(unit);
+        const unit: any = deployer(tiles.getByMapCoords(5, 0), { deploysInto: 'GACNST' });
+        const task: any = new DeployIntoTask(game);
+        task.morphInto = { name: 'GACNST', type: ObjectType.Building };
+        expect(task.onTick(unit)).toBe(true);
+        expect(morph).toEqual([]);
+    });
+
+    test('AC-11 / AC-12 the deploy order agrees: the miner may, the MCV may not', () => {
+        const { tiles, game } = shroudedWorld([], [5]);
+        const tile = tiles.getByMapCoords(5, 0);
+        const miner = new DeployOrder(game, false).set(deployer(tile, { enslaves: 'SLAV', deploysInto: 'YAREFN' }), undefined);
+        const mcv = new DeployOrder(game, false).set(deployer(tile, { deploysInto: 'GACNST' }), undefined);
+        expect(miner.isAllowed()).toBe(true);
+        expect(mcv.isAllowed()).toBe(false);
+    });
+});
+
+/** A running attack whose end the test controls. */
+class ScriptedAttack extends AttackTask {
+    constructor(game: any) {
+        super(game, { getBridge: () => undefined }, {});
+    }
+    onStart(): void { }
+    onTick(): boolean {
+        return this.isCancelling();
+    }
+    onEnd(): void { }
+}
+
+/** A real order queue on a miner standing on a row of cells. */
+const orderedMiner = (oreColumns: number[], blockedColumns: number[] = [], building = false) => {
+    const { tiles, game } = shroudedWorld(oreColumns, []);
+    game.map.tileOccupation.getBridgeOnTile = () => undefined;
+    const blocked = new Set(blockedColumns);
+    const worker = game.getConstructionWorker();
+    const canPlaceAt = worker.canPlaceAt.bind(worker);
+    worker.canPlaceAt = (name: string, tile: any, options: any) => !blocked.has(tile.rx) && canPlaceAt(name, tile, options);
+    const motion = { idle: true };
+    const trait: any = new SlaveMinerTrait();
+    const unit: any = {
+        name: building ? 'YAREFN' : 'SMIN',
+        isVehicle: () => !building,
+        isUnit: () => !building,
+        isBuilding: () => building,
+        isInfantry: () => false,
+        isSpawned: true,
+        buildStatus: BuildStatus.Ready,
+        tile: tiles.getByMapCoords(0, 0),
+        getFoundation: () => ({ width: 1, height: 1 }),
+        rules: building
+            ? { enslaves: 'SLAV', undeploysInto: 'SMIN' }
+            : { enslaves: 'SLAV', deploysInto: 'YAREFN' },
+        owner: { isCombatant: () => true, isAi: false },
+        moveTrait: { isDisabled: () => false, isIdle: () => motion.idle },
+        traits: { filter: (type: any) => (type === NotifyOrder ? [trait] : []) },
+        resetGuardModeToIdle: () => undefined,
+    };
+    unit.unitOrderTrait = new UnitOrderTrait(unit);
+    const order = unit.unitOrderTrait;
+    const attackOrder = (attack: any) => ({
+        orderType: OrderType.Attack,
+        onAdd: () => true,
+        isValid: () => true,
+        isAllowed: () => true,
+        process: () => [attack],
+    });
+    const moveOrder = () => ({
+        orderType: OrderType.Move,
+        onAdd: () => true,
+        isValid: () => true,
+        isAllowed: () => true,
+        process: () => [],
+    });
+    /** A drive whose physics are scripted: it runs until it is cancelled. */
+    const drive = () => {
+        const move: any = new MoveTask(game, unit.tile, false);
+        move.onStart = () => undefined;
+        move.onTick = () => move.isCancelling();
+        move.onEnd = () => undefined;
+        move.getTargetLinesConfig = () => undefined;
+        return move;
+    };
+    const tick = (count: number) => {
+        for (let i = 0; i < count; i++) {
+            game.currentTick++;
+            order[NotifyTick.onTick](unit, 1);
+            trait[NotifyTick.onTick](unit, game);
+        }
+    };
+    const types = () => order.getTasks().map((task: any) => task.constructor);
+    return { tiles, game, unit, order, trait, motion, attackOrder, moveOrder, drive, tick, types };
+};
+
+describe('AC-13 a deployed miner out of ore gets up whatever it is shooting at', () => {
+    test('a running attack gives way to undeploy, move and deploy', () => {
+        const { game, order, tick, types } = orderedMiner([20], [], true);
+        const attack = new ScriptedAttack(game);
+        order.addTask(attack);
+        tick(1);
+        expect(attack.status).toBe(TaskStatus.Running);
+        // Stop before the deploy chain runs: its first task packs the building.
+        while (game.currentTick % SlaveMinerTrait.SCAN_PERIOD !== 0) {
+            tick(1);
+        }
+        expect(attack.status).toBe(TaskStatus.Cancelling);
+        expect(types()).toEqual([ScriptedAttack, UndeployIntoTask, MoveTask, DeployIntoTask]);
+    });
+
+    test('with ore still in the short scan the attack goes on', () => {
+        const { game, order, tick, types } = orderedMiner([3], [], true);
+        const attack = new ScriptedAttack(game);
+        order.addTask(attack);
+        tick(40);
+        expect(types()).toEqual([ScriptedAttack]);
+        expect(attack.status).toBe(TaskStatus.Running);
+    });
+
+    test('a task that is not an attack still holds the decision', () => {
+        const { game, order, tick, types } = orderedMiner([20], [], true);
+        const pack: any = new UndeployIntoTask(game);
+        pack.onStart = () => undefined;
+        pack.onTick = () => false;
+        order.addTask(pack);
+        tick(40);
+        expect(types()).toEqual([UndeployIntoTask]);
+    });
+
+    test('an attack another order is already cancelling holds the decision too', () => {
+        const { game, order, tick, types, moveOrder } = orderedMiner([20], [], true);
+        const attack: any = new ScriptedAttack(game);
+        attack.onTick = () => false;
+        order.addTask(attack);
+        tick(1);
+        order.addOrder(moveOrder(), false);
+        expect(attack.status).toBe(TaskStatus.Cancelling);
+        tick(25);
+        expect(types()).toEqual([ScriptedAttack]);
+    });
+});
+
+describe('AC-14 an Attack order leaves a relocating miner in Travelling', () => {
+    /** Mid-drive to a relocation, then attacked: the state retail keeps. */
+    const attacked = (oreColumns: number[] = [20], blocked: number[] = []) => {
+        const world = orderedMiner(oreColumns, blocked);
+        const { game, order, tick, attackOrder, motion, drive } = world;
+        order.addTask(drive());
+        order.addTask(new DeployIntoTask(game, 8));
+        motion.idle = false;
+        tick(3);
+        const attack: any = new ScriptedAttack(game);
+        order.addOrder(attackOrder(attack), false);
+        return { ...world, attack };
+    };
+    /** Ticks until the queue's first live task is of this type, or the budget ends. */
+    const tickUntil = (world: any, type: any, budget: number) => {
+        for (let spent = 0; spent < budget; spent++) {
+            if (world.order.getTasks().some((task: any) => task.constructor === type)) {
+                return spent;
+            }
+            world.tick(1);
+        }
+        return -1;
+    };
+
+    test('stopped with no destination, it deploys where it stands', () => {
+        const world = attacked();
+        world.tick(2);
+        expect(world.types()).toEqual([ScriptedAttack]);
+        world.motion.idle = true;
+        expect(tickUntil(world, DeployIntoTask, 45)).toBeGreaterThanOrEqual(0);
+        expect(world.attack.status).toBe(TaskStatus.Cancelling);
+    });
+
+    test('while the attack is driving at its target the deploy waits', () => {
+        const world = attacked();
+        world.tick(1);
+        const approach = world.drive();
+        approach.status = TaskStatus.Running;
+        approach.blocking = false;
+        world.attack.children.push(approach);
+        world.tick(200);
+        expect(world.types()).toEqual([ScriptedAttack]);
+        expect(world.attack.status).toBe(TaskStatus.Running);
+        // In range: the approach ends and the locomotor stops.
+        world.attack.children.length = 0;
+        world.motion.idle = true;
+        expect(tickUntil(world, DeployIntoTask, 45)).toBeGreaterThanOrEqual(0);
+    });
+
+    test('a first look while still rolling backs off 30 ticks before it deploys', () => {
+        const world = attacked();
+        // Run to the first ten-tick pass: the locomotor is still moving.
+        world.tick(1);
+        while (world.game.currentTick % SlaveMinerTrait.SCAN_PERIOD !== 0) {
+            world.tick(1);
+        }
+        world.motion.idle = true;
+        world.tick(29);
+        expect(world.types()).toEqual([ScriptedAttack]);
+        world.tick(1);
+        expect(world.types()).toContain(DeployIntoTask);
+    });
+
+    test('stopped on a cell that will not hold it, it drives back to the patch', () => {
+        const world = attacked([20], [0]);
+        world.tick(2);
+        world.motion.idle = true;
+        expect(tickUntil(world, MoveTask, 100)).toBeGreaterThanOrEqual(0);
+        const move: any = world.order.getTasks().find((task: any) => task.constructor === MoveTask);
+        expect(move.targetTile.rx).toBe(21);
+        expect(world.types()).toContain(DeployIntoTask);
+        expect(world.attack.isCancelling() || world.attack.status === TaskStatus.Cancelled).toBe(true);
+    });
+
+    test('a later Move order ends the relocation, as AllGuard does', () => {
+        const world = attacked();
+        world.tick(1);
+        world.order.addOrder(world.moveOrder(), false);
+        world.motion.idle = true;
+        world.tick(100);
+        expect(world.types()).not.toContain(DeployIntoTask);
+    });
+
+    test('an Attack on a miner that was not relocating never deploys it', () => {
+        const { game, order, tick, types, attackOrder } = orderedMiner([3]);
+        const attack = new ScriptedAttack(game);
+        order.addOrder(attackOrder(attack), false);
+        tick(100);
+        expect(types()).toEqual([ScriptedAttack]);
+        expect(attack.status).toBe(TaskStatus.Running);
     });
 });

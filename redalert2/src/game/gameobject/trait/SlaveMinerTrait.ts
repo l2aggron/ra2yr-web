@@ -3,6 +3,7 @@ import { NotifyTick } from './interface/NotifyTick';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyOwnerChange } from './interface/NotifyOwnerChange';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
+import { NotifyOrder } from './interface/NotifyOrder';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
 import type { Building } from '@/game/gameobject/Building';
 import { ObjectType } from '@/engine/type/ObjectType';
@@ -15,8 +16,24 @@ import { UndeployIntoTask } from '@/game/gameobject/task/morph/UndeployIntoTask'
 import { DeployIntoTask } from '@/game/gameobject/task/morph/DeployIntoTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { GatherOreTask } from '@/game/gameobject/task/harvester/GatherOreTask';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
+import { OrderType } from '@/game/order/OrderType';
 
 const tileDistance = (a: { rx: number; ry: number }, b: { rx: number; ry: number }): number => Math.round(Math.hypot(a.rx - b.rx, a.ry - b.ry));
+
+/** A live move anywhere in this task: retail's `FootClass::Destination` (+0x5A4) is set. */
+const hasLiveMove = (task: any): boolean => !task.isCancelling() &&
+    (task instanceof MoveTask || task.children.some(hasLiveMove));
+
+/**
+ * The `SlaveManagerClass` states a mobile miner holds through an Attack order
+ * (`ProcessDeployAction` 0x6AFD60 cases 1, 2 and 3).
+ */
+enum TravelState {
+    Scanning,
+    Travelling,
+    Deploying,
+}
 
 /**
  * Yuri's slave miner (Enslaves=SLAV): the building acts as a refinery (flags
@@ -35,11 +52,18 @@ export class SlaveMinerTrait {
     // relocation decision (ProcessDeployAction case ScanningAgain) is the only
     // thing on it that costs a map scan.
     static readonly SCAN_PERIOD = 10;
+    /** Case 2 loads the manager's countdown with 30 after a refused deploy. */
+    static readonly DEPLOY_RETRY_TICKS = 30;
 
     private slaves = new Set<any>();
     private respawnTimers: number[] = [];
     /** Mobile miner only: ticks spent with nothing queued, retail's time in Guard. */
     private idleTicks = 0;
+    /** Mobile miner only: the queue held a deploy that had not started yet. */
+    private relocating = false;
+    /** Mobile miner only: set while an Attack order runs on top of a relocation. */
+    private travelState?: TravelState;
+    private nextTravelPass = 0;
 
     /**
      * Retail keeps ONE `SlaveManagerClass` per miner and carries it across the
@@ -69,6 +93,10 @@ export class SlaveMinerTrait {
      * back to the master (`ProcessSlaves` 0x6AF6C0), which is why they scan
      * wider than the miner does. Verdict and addresses:
      * kflow/wiki/hypothesis-slave-miner-relocation.md.
+     *
+     * Case 5 reads no mission (gamemd.exe.c:570274-570324), so an attack does not
+     * hold the miner on an empty patch. A task of any other kind does: here that
+     * is a pack-up or a drive, the work retail's states 6 and 2 stand for.
      */
     private tickDeployed(building: any, game: any): void {
         if (building.buildStatus !== BuildStatus.Ready) {
@@ -77,7 +105,7 @@ export class SlaveMinerTrait {
         this.regenerateSlaves(building, game);
         if (game.currentTick % SlaveMinerTrait.SCAN_PERIOD !== 0 ||
             !building.rules.undeploysInto ||
-            building.unitOrderTrait.hasTasks()) {
+            (building.unitOrderTrait.hasTasks() && !building.unitOrderTrait.isOnlyAttacking())) {
             return;
         }
         const general = game.rules.general;
@@ -98,6 +126,9 @@ export class SlaveMinerTrait {
         if (tileDistance(destination, oreTile) + general.slaveMinerScanCorrection >=
             tileDistance(building.tile, oreTile)) {
             return;
+        }
+        if (building.unitOrderTrait.hasTasks()) {
+            this.dropTasks(building);
         }
         building.unitOrderTrait.addTasks(new UndeployIntoTask(game), new MoveTask(game, destination, false), new DeployIntoTask(game, general.slaveMinerShortScan));
     }
@@ -122,8 +153,17 @@ export class SlaveMinerTrait {
      * rulesmd.ini:317 describes the key.
      */
     private tickMobile(unit: any, game: any): void {
+        const order = unit.unitOrderTrait;
+        this.relocating = order.hasTasks() && order.getTasks().some((task: any) => task instanceof DeployIntoTask &&
+            task.searchesPlacement &&
+            task.status === TaskStatus.NotStarted);
+        if (this.travelState !== undefined) {
+            this.idleTicks = 0;
+            this.tickTravelling(unit, game);
+            return;
+        }
         if (!unit.rules.deploysInto ||
-            unit.unitOrderTrait.hasTasks() ||
+            order.hasTasks() ||
             unit.moveTrait?.isDisabled()) {
             this.idleTicks = 0;
             return;
@@ -147,7 +187,97 @@ export class SlaveMinerTrait {
         if (!destination) {
             return;
         }
-        unit.unitOrderTrait.addTasks(new MoveTask(game, destination, false), new DeployIntoTask(game, general.slaveMinerShortScan));
+        order.addTasks(new MoveTask(game, destination, false), new DeployIntoTask(game, general.slaveMinerShortScan));
+        this.relocating = true;
+    }
+
+    /**
+     * An Attack order does not end a relocation. `EventClass::ProcessEvent` calls
+     * `AllGuard` for every mission except Attack (gamemd.exe.asm:347650-347656),
+     * and the click sends no destination (`ClickedMission(1, target, 0, 0)`,
+     * gamemd.exe.c:179966-179971), so the manager stays in Travelling with the
+     * destination cleared. This is `ProcessDeployAction` cases 2, 3 and 1:
+     * - Travelling waits while a destination is set, then tries to deploy;
+     * - a refused deploy (still rolling, or a cell that will not hold the
+     *   building) waits 30 frames and tries once more;
+     * - a second refusal scans: a destination still set means back to
+     *   Travelling, otherwise the miner drives to the patch the long scan finds.
+     */
+    private tickTravelling(unit: any, game: any): void {
+        const tick = game.currentTick;
+        if (tick % SlaveMinerTrait.SCAN_PERIOD !== 0 || tick < this.nextTravelPass || unit.moveTrait.isDisabled()) {
+            return;
+        }
+        const order = unit.unitOrderTrait;
+        const tasks = order.getTasks();
+        if (tasks.some((task: any) => task instanceof DeployIntoTask)) {
+            this.travelState = undefined;
+            return;
+        }
+        const shortScan = game.rules.general.slaveMinerShortScan;
+        const hasDestination = tasks.some(hasLiveMove);
+        if (this.travelState === TravelState.Scanning) {
+            if (hasDestination) {
+                this.travelState = TravelState.Travelling;
+                return;
+            }
+            this.travelState = undefined;
+            const oreTile = this.findOre(game, unit, unit.tile, game.rules.general.slaveMinerLongScan);
+            const cell = oreTile && findDeployableCell(game, unit.owner, unit.rules.deploysInto, oreTile, shortScan, [unit]);
+            if (cell) {
+                this.dropTasks(unit);
+                order.addTasks(new MoveTask(game, cell, false), new DeployIntoTask(game, shortScan));
+                this.relocating = true;
+            }
+            return;
+        }
+        if (this.travelState === TravelState.Travelling && hasDestination) {
+            return;
+        }
+        if (!hasDestination && unit.moveTrait.isIdle()) {
+            const fits = findDeployableCell(game, unit.owner, unit.rules.deploysInto, unit.tile, 0, [unit]) === unit.tile;
+            // `TechnoClass::Deploy` 0x7393C0 queues Guard when the cell is refused,
+            // and the deploy replaces the mission when it is not: the attack ends.
+            this.dropTasks(unit);
+            if (fits) {
+                this.travelState = undefined;
+                order.addTask(new DeployIntoTask(game, shortScan));
+                return;
+            }
+        }
+        if (this.travelState === TravelState.Travelling) {
+            this.travelState = TravelState.Deploying;
+            this.nextTravelPass = tick + SlaveMinerTrait.DEPLOY_RETRY_TICKS;
+        }
+        else {
+            this.travelState = TravelState.Scanning;
+        }
+    }
+
+    /** Ends whatever the miner is doing, the way `addOrder` clears the queue. */
+    private dropTasks(unit: any): void {
+        const order = unit.unitOrderTrait;
+        order.clearOrders();
+        for (const task of order.getTasks()) {
+            if (task.status === TaskStatus.NotStarted) {
+                order.removeTask(task);
+            }
+            else {
+                task.cancel();
+            }
+        }
+    }
+
+    [NotifyOrder.onPush](unit: any, orderType: any): void {
+        if (!unit.isVehicle?.()) {
+            return;
+        }
+        if (orderType !== OrderType.Attack && orderType !== OrderType.ForceAttack) {
+            this.travelState = undefined;
+        }
+        else if (this.relocating) {
+            this.travelState ??= TravelState.Travelling;
+        }
     }
 
     /**

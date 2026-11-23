@@ -1,5 +1,6 @@
 // An AI-owned Slave Miner goes to ore the human's miner will not walk to, and
-// deploys there once (AC-8, AC-8a).
+// deploys there once (AC-8, AC-8a), on a patch that house has never explored
+// (AC-11).
 //
 // Two idle mobile miners stand side by side, one human and one AI, with the
 // only ore on the map inside `SlaveMinerLongScan` of both and outside
@@ -45,8 +46,6 @@ const DEPLOY_TICKS = 3000;
 const KICK_PERIODS_WATCHED = 6;
 /** How far from the nominal kick delay the per-tick measurement may read. */
 const KICK_SLACK = 1;
-/** How long the shroud may take to show the revealed patch. */
-const REVEAL_TICKS = 120;
 
 /** A live hostile AI house with assets: an empty house is removed within a second. */
 const spawnAiMiner = (page, cell, vehicleType) => page.evaluate(([rx, ry, type]) => {
@@ -72,21 +71,11 @@ const spawnAiMiner = (page, cell, vehicleType) => page.evaluate(([rx, ry, type])
 }, [cell.rx, cell.ry, vehicleType]);
 
 /**
- * Show the patch to the AI house. `ConstructionWorker.isTileBuildable` refuses a
- * cell shrouded for the placing house, so an AI that never explored the patch
- * parks at the edge of its own sight: measured 2026-11-23, 8 rings from the
- * patch centre at Sight=4. Retail's search takes no house at all
- * (`FindPlacementCells2` 0x6B0300 -> `NearByLocation` 0x56DC20). That divergence
- * is a separate question from the kick and the thrash this run measures, so the
- * staging removes it and the task doc records it.
+ * The AI house keeps its own shroud, and the run never touches it: `revealCast`
+ * below reveals the patch for the local player's view only. Retail's search takes
+ * no house (`FindPlacementCells2` 0x6B0300 -> `NearByLocation` 0x56DC20), so the
+ * AI's miner has to find the patch while this reads false.
  */
-const revealPatchToAi = (page, aiId, centre, radius) => page.evaluate(([id, rx, ry, reach]) => {
-    const game = window.__ra2debug.game;
-    const shroud = game.mapShroudTrait.getPlayerShroud(game.getObjectById(id).owner);
-    shroud.revealAround(game.map.tiles.getByMapCoords(rx, ry), reach);
-}, [aiId, centre.rx, centre.ry, radius]);
-
-/** `revealAround` only invalidates: the shroud answers after its next update. */
 const aiSeesPatch = (page, aiId, centre) => page.evaluate(([id, rx, ry]) => {
     const game = window.__ra2debug.game;
     const shroud = game.mapShroudTrait.getPlayerShroud(game.getObjectById(id).owner);
@@ -120,10 +109,8 @@ const disarm = (page, ids) => page.evaluate((unitIds) => {
 /**
  * Follow each miner through its morphs (`replacedBy`) and record, per tick,
  * every change of its object or of whether it has tasks. The building a miner
- * becomes is a new object with its own weapon, so it is disarmed here: a
- * running attack task closes the deployed miner's relocation check
- * (`tickDeployed` returns while `hasTasks()`), and "it never packed up" would
- * then hold whatever the check decides.
+ * becomes is a new object with its own weapon, so it is disarmed here: the
+ * neighbours stay out of the count of what the miner does on its patch.
  */
 const traceMiners = (page, sides) => page.evaluate((wanted) => {
     const game = window.__ra2debug.game;
@@ -217,12 +204,8 @@ export async function run({ page, config, expect, table, section, log }) {
     const nearestOre = (cell) => Math.min(...oreB.map((ore) => ringDistance(cell, ore)));
     section('the staging asks the question it means to ask');
     expect(aiMiner.isAi, 'the second miner belongs to an AI house', aiMiner);
-    await revealPatchToAi(page, aiMiner.id, scene.centreB, general.shortScan);
-    const explored = await untilTick(page, REVEAL_TICKS, {
-        each: () => aiSeesPatch(page, aiMiner.id, scene.centreB),
-    });
-    expect(explored.stopped, 'and that house has explored the patch',
-        { patchB: scene.centreB, ticks: explored.ticks });
+    expect(!(await aiSeesPatch(page, aiMiner.id, scene.centreB)),
+        'and that house has NOT explored the patch (AC-11)', { patchB: scene.centreB });
     for (const [who, cell] of [['human', humanCell], ['AI', aiCell]]) {
         const rings = nearestOre(cell);
         expect(rings > general.shortScan && rings <= general.longScan,
@@ -249,6 +232,7 @@ export async function run({ page, config, expect, table, section, log }) {
 
     await installTickHook(page);
     await traceMiners(page, { ai: aiMiner.id, human: humanId });
+    const unexploredAtRelease = !(await aiSeesPatch(page, aiMiner.id, scene.centreB));
     const releasedOn = await holdMiners(page, [humanId, aiMiner.id], false);
     log(`  both miners released on tick ${releasedOn}`);
     await caption(page, 'AC-8: both wait out SlaveMinerKickFrameDelay = 150 ticks\nthen the AI miner goes and the human miner stays');
@@ -291,7 +275,11 @@ export async function run({ page, config, expect, table, section, log }) {
         `after SlaveMinerKickFrameDelay, to within ${KICK_SLACK} ticks`,
         { measured: waited, kickFrameDelay: general.kickFrameDelay, slack: KICK_SLACK });
 
-    section('it deploys beside the patch (AC-8)');
+    section('it found the patch through its own shroud (AC-11)');
+    expect(unexploredAtRelease, 'the AI house had not explored the patch when the miners were released',
+        { patchB: scene.centreB });
+
+    section('it deploys beside the patch (AC-8, AC-11)');
     const aiLanded = trace.ai.find((row) => row.deployed) ?? null;
     expect(aiLanded !== null, `it deployed within ${DEPLOY_TICKS} ticks`, { last: trace.ai.at(-1) });
     expect(!!aiLanded && ringDistance(aiLanded, scene.centreB) <= PATCH_REACH,

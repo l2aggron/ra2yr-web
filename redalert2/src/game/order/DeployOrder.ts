@@ -65,6 +65,7 @@ export class DeployOrder extends Order {
             return constructionWorker.canPlaceAt(sourceObject.rules.deploysInto, tile, {
                 ignoreObjects: [sourceObject],
                 ignoreAdjacent: true,
+                ignoreShroud: !!sourceObject.rules.enslaves,
             });
         }
         if (sourceObject.isBuilding() && sourceObject.rules.factory) {

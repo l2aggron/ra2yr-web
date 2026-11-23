@@ -43,7 +43,8 @@ export class MorphIntoTask extends Task {
             const constructionWorker = this.game.getConstructionWorker(unit.owner);
             if (!constructionWorker.canPlaceAt(this.morphInto.name, tile, {
                 ignoreAdjacent: true,
-                ignoreObjects: [unit]
+                ignoreObjects: [unit],
+                ignoreShroud: !!unit.rules.enslaves
             })) {
                 return true;
             }
