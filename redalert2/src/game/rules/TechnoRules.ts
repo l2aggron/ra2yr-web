@@ -282,6 +282,7 @@ export class TechnoRules extends ObjectRules {
     declare detectDisguise: boolean;
     declare detectDisguiseRange: number;
     declare cloakable: boolean;
+    declare cloakingSpeed: number;
     declare sensors: boolean;
     declare sensorArray: boolean;
     declare sensorsSight: number;
@@ -693,6 +694,10 @@ export class TechnoRules extends ObjectRules {
         this.detectDisguise = this.ini.getBool("DetectDisguise");
         this.detectDisguiseRange = this.ini.getNumber("DetectDisguiseRange");
         this.cloakable = this.ini.getBool("Cloakable");
+        // TechnoTypeClass+0x310, read at 0x71244C with the current value as the
+        // default; the TechnoTypeClass constructor stores 7 there (0x710BEC).
+        // Frames per cloak stage: retail DLPH/SUB/BSUB 1, SQD 5.
+        this.cloakingSpeed = this.ini.getNumber("CloakingSpeed", 7);
         this.sensors = this.ini.getBool("Sensors");
         this.sensorArray = this.ini.getBool("SensorArray");
         this.sensorsSight = this.ini.getNumber("SensorsSight");

@@ -46,6 +46,7 @@ interface GameManager {
     rules: {
         general: {
             cloakDelay: number;
+            cloakingStages: number;
         };
     };
     events: {
@@ -149,7 +150,7 @@ export class VeteranTrait implements NotifyTargetDestroy {
         }
         if (this.hasVeteranAbility(VeteranAbility.CLOAK)) {
             if (!gameObject.cloakableTrait) {
-                gameObject.cloakableTrait = new CloakableTrait(gameObject, gameManager.rules.general.cloakDelay);
+                gameObject.cloakableTrait = new CloakableTrait(gameObject, gameManager.rules.general.cloakDelay, gameManager.rules.general.cloakingStages);
                 gameManager.addObjectTrait(gameObject, gameObject.cloakableTrait);
             }
         }

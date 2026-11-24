@@ -53,6 +53,7 @@ export class GeneralRules {
     public thirdDisguise!: string;
     public defaultMirageDisguises!: string[];
     public cloakDelay!: number;
+    public cloakingStages!: number;
     public maxDamage!: number;
     public infantryBlinkDisguiseTime!: number;
     public baseUnit!: string[];
@@ -189,6 +190,9 @@ export class GeneralRules {
         this.chronoTrigger = ini.getBool('ChronoTrigger', true);
         this.cliffBackImpassability = ini.getNumber('CliffBackImpassability', 2);
         this.cloakDelay = ini.getNumber('CloakDelay');
+        // Rules+0x628 (store 0x66F153): the scale of the cloak stage counter.
+        // Retail [General] CloakingStages=9.
+        this.cloakingStages = ini.getNumber('CloakingStages', 9);
         // Rules+0x16C8: the ceiling MapClass::GetTotalDamage 0x489180 clamps a
         // falloff-adjusted damage number to. Retail [General] MaxDamage=10000.
         this.maxDamage = ini.getNumber('MaxDamage', 10000);

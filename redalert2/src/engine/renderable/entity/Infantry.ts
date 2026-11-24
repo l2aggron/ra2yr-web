@@ -1,3 +1,4 @@
+import { cloakOpacity } from "@/engine/renderable/entity/plugin/ObjectCloakPlugin";
 import { WithPosition } from "@/engine/renderable/WithPosition";
 import * as ImageFinder from "@/engine/ImageFinder";
 import { MissingImageError } from "@/engine/ImageFinder";
@@ -74,7 +75,7 @@ export class Infantry {
     private lastBerserk?: boolean;
     private lastOwnerColor: any;
     private lastWarpedOut: boolean;
-    private lastCloaked: boolean;
+    private lastCloakOpacity: number;
     private lastZone: ZoneType;
     private lastDirection: number;
     private computedDirection: number;
@@ -219,11 +220,11 @@ export class Infantry {
         const warpedOut = this.gameObject.warpedOutTrait.isActive();
         const warpedOutChanged = warpedOut !== this.lastWarpedOut;
         this.lastWarpedOut = warpedOut;
-        const cloaked = this.gameObject.cloakableTrait?.isCloaked();
-        const cloakedChanged = cloaked !== this.lastCloaked;
-        this.lastCloaked = cloaked;
+        const cloakOpacityNow = cloakOpacity(this.gameObject.cloakableTrait?.getVisualLevel());
+        const cloakedChanged = cloakOpacityNow !== this.lastCloakOpacity;
+        this.lastCloakOpacity = cloakOpacityNow;
         if ((warpedOutChanged || cloakedChanged)) {
-            (this.shpRenderable ?? this.placeholder)?.setOpacity(warpedOut || cloaked ? 0.5 : 1);
+            (this.shpRenderable ?? this.placeholder)?.setOpacity(Math.min(cloakOpacityNow, warpedOut ? 0.5 : 1));
         }
         if (!isCrashing && (this.lastZone === undefined || this.lastZone !== zone)) {
             if (zone === ZoneType.Water) {

@@ -403,7 +403,7 @@ export class CrateGeneratorTrait implements NotifyTick {
         if (!unit.cloakableTrait) {
             for (const targetUnit of this.getUnitsInCrateRadius(gameState, tile, player)) {
                 if (!targetUnit.cloakableTrait) {
-                    targetUnit.cloakableTrait = new CloakableTrait(targetUnit, gameState.rules.general.cloakDelay);
+                    targetUnit.cloakableTrait = new CloakableTrait(targetUnit, gameState.rules.general.cloakDelay, gameState.rules.general.cloakingStages);
                     gameState.addObjectTrait(targetUnit, targetUnit.cloakableTrait);
                 }
             }

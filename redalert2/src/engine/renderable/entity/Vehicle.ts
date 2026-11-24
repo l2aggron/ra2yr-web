@@ -1,3 +1,5 @@
+import { cloakOpacity } from "@/engine/renderable/entity/plugin/ObjectCloakPlugin";
+import { CloakVisualLevel } from "@/game/gameobject/trait/CloakableTrait";
 import * as LiangBarsky from "liang-barsky";
 import * as GameVehicle from "@/game/gameobject/Vehicle";
 import * as Coords from "@/game/Coords";
@@ -94,6 +96,7 @@ interface GameObjectInterface {
     };
     cloakableTrait?: {
         isCloaked(): boolean;
+        getVisualLevel(): CloakVisualLevel;
     };
     submergibleTrait?: {
         isSubmerged(): boolean;
@@ -203,7 +206,7 @@ export class Vehicle {
     lastRobotOffline?: boolean;
     lastInvulnerable?: boolean;
     lastWarpedOut?: boolean;
-    lastCloaked?: boolean;
+    lastCloakOpacity?: number;
     lastSubmerged?: boolean;
     lastRockingSeq?: number;
     lastSquidGrabbed?: boolean;
@@ -372,12 +375,12 @@ export class Vehicle {
                 this.invulnAnimRunner.tick(i);
         var o = this.gameObject.warpedOutTrait.isActive(), l = o !== this.lastWarpedOut;
         this.lastWarpedOut = o;
-        var c = this.gameObject.cloakableTrait?.isCloaked(), h = c !== this.lastCloaked;
-        this.lastCloaked = c;
+        var c = cloakOpacity(this.gameObject.cloakableTrait?.getVisualLevel()), h = c !== this.lastCloakOpacity;
+        this.lastCloakOpacity = c;
         let u = this.gameObject.submergibleTrait?.isSubmerged();
         e = u !== this.lastSubmerged;
         if (((this.lastSubmerged = u), l || h || e)) {
-            let t = o || c || u ? 0.5 : 1;
+            let t = Math.min(c, o || u ? 0.5 : 1);
             this.shpRenderable?.setOpacity(t),
                 this.shpRenderable?.setFlat(!!u),
                 this.vxlBuilders.forEach((e) => {

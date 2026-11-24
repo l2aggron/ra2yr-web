@@ -1,3 +1,5 @@
+import { cloakOpacity } from "@/engine/renderable/entity/plugin/ObjectCloakPlugin";
+import { CloakVisualLevel } from "@/game/gameobject/trait/CloakableTrait";
 import { Coords } from "@/game/Coords";
 import { WithPosition } from "@/engine/renderable/WithPosition";
 import { DebugUtils } from "@/engine/gfx/DebugUtils";
@@ -31,6 +33,7 @@ interface GameObject {
     };
     cloakableTrait?: {
         isCloaked(): boolean;
+        getVisualLevel(): CloakVisualLevel;
     };
     zone: ZoneType;
     pitch: number;
@@ -136,7 +139,7 @@ export class Aircraft {
     private lastVeteranLevel?: VeteranLevel;
     private lastInvulnerable: boolean = false;
     private lastWarpedOut: boolean = false;
-    private lastCloaked: boolean = false;
+    private lastCloakOpacity: number = 1;
     private lastZone?: ZoneType;
     private tiltObj: THREE.Object3D;
     private posObj: THREE.Object3D;
@@ -270,11 +273,11 @@ export class Aircraft {
         const isWarpedOut = this.gameObject.warpedOutTrait.isActive();
         const warpedOutChanged = isWarpedOut !== this.lastWarpedOut;
         this.lastWarpedOut = isWarpedOut;
-        const isCloaked = this.gameObject.cloakableTrait?.isCloaked();
-        const cloakedChanged = isCloaked !== this.lastCloaked;
-        this.lastCloaked = isCloaked;
+        const cloakOpacityNow = cloakOpacity(this.gameObject.cloakableTrait?.getVisualLevel());
+        const cloakedChanged = cloakOpacityNow !== this.lastCloakOpacity;
+        this.lastCloakOpacity = cloakOpacityNow;
         if (warpedOutChanged || cloakedChanged) {
-            const opacity = isWarpedOut || isCloaked ? 0.5 : 1;
+            const opacity = Math.min(cloakOpacityNow, isWarpedOut ? 0.5 : 1);
             this.vxlBuilders.forEach((builder) => builder.setOpacity(opacity));
             this.placeholder?.setOpacity(opacity);
         }

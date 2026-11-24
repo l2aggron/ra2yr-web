@@ -1,48 +1,200 @@
 import { ObjectCloakChangeEvent } from "@/game/event/ObjectCloakChangeEvent";
-import { GameSpeed } from "@/game/GameSpeed";
 import { NotifyDamage } from "@/game/gameobject/trait/interface/NotifyDamage";
 import { NotifySpawn } from "@/game/gameobject/trait/interface/NotifySpawn";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
+
+/** Retail CloakState at TechnoClass+0x220 (YRpp GeneralDefinitions.h:773). */
+export enum CloakState {
+    Uncloaked = 0,
+    Cloaking = 1,
+    Cloaked = 2,
+    Uncloaking = 3
+}
+
+/** Retail VisualType, the return value of TechnoClass::VisualCharacter 0x703860. */
+export enum CloakVisualLevel {
+    Normal = 0,
+    Indistinct = 1,
+    Darken = 2,
+    Shadowy = 3,
+    Ripple = 4,
+    Hidden = 5
+}
+
+/**
+ * The visual level of a cloak transition at stage `value` of `stages`, as
+ * VisualCharacter 0x703860 computes it outside the Cloaked state:
+ * `lvl = RoundToInt(value / stages * 256)`, then <64 Indistinct, <128 Darken,
+ * <192 Shadowy, <255 Ripple, else Hidden; value <= 0 is Normal.
+ */
+export function cloakTransitionLevel(value: number, stages: number): CloakVisualLevel {
+    if (value <= 0) {
+        return CloakVisualLevel.Normal;
+    }
+    const lvl = Math.round((value / stages) * 256);
+    if (lvl < 64) {
+        return CloakVisualLevel.Indistinct;
+    }
+    if (lvl < 128) {
+        return CloakVisualLevel.Darken;
+    }
+    if (lvl < 192) {
+        return CloakVisualLevel.Shadowy;
+    }
+    return lvl < 255 ? CloakVisualLevel.Ripple : CloakVisualLevel.Hidden;
+}
+
+/**
+ * Retail StageClass, inlined into TechnoClass at +0x224: Value, a frame timer
+ * (start frame + duration) and the Rate the timer restarts with, then Step.
+ */
+export interface CloakStage {
+    value: number;
+    step: number;
+    rate: number;
+    timerStart: number;
+    timerDuration: number;
+}
+
+/**
+ * The cloak state machine of retail's per-frame update 0x6FB740 (ReSource
+ * mislabels it FootClass_UpdateLocomotion), driven by Cloak 0x703770 and
+ * Uncloak 0x7036C0.
+ */
 export class CloakableTrait {
     private gameObject: any;
     private cloakDelayMinutes: number;
-    private isActive: boolean;
-    private cooldownTicks: number;
-    constructor(gameObject: any, cloakDelayMinutes: number) {
+    private cloakingStages: number;
+    private state: CloakState = CloakState.Uncloaked;
+    private stage: CloakStage = { value: 0, step: 0, rate: 0, timerStart: 0, timerDuration: 0 };
+    // CloakDelayTimer (TechnoClass+0x240): the frame it started on and its
+    // length. Undefined until the first spawn or tick starts it.
+    private delayStart?: number;
+    private delayDuration: number;
+    constructor(gameObject: any, cloakDelayMinutes: number, cloakingStages: number) {
         this.gameObject = gameObject;
         this.cloakDelayMinutes = cloakDelayMinutes;
-        this.isActive = false;
-        this.resetCloakCooldown();
+        this.cloakingStages = cloakingStages;
+        this.delayDuration = 0;
     }
     isCloaked(): boolean {
-        return this.isActive;
+        return this.state === CloakState.Cloaked;
     }
-    uncloak(context: any): void {
-        const wasActive = this.isActive;
-        this.resetCloakCooldown();
-        if (wasActive) {
-            this.isActive = false;
-            context.events.dispatch(new ObjectCloakChangeEvent(this.gameObject));
+    getCloakState(): CloakState {
+        return this.state;
+    }
+    getStage(): Readonly<CloakStage> {
+        return this.stage;
+    }
+    /**
+     * The visual level as seen by a house that sees through the cloak: the
+     * transition level from the stage, and Shadowy once Cloaked. An enemy
+     * without a sensor sees a Cloaked object as Hidden instead
+     * (VisualCharacter 0x703860); the renderer handles that by hiding it.
+     */
+    getVisualLevel(): CloakVisualLevel {
+        if (this.state === CloakState.Cloaked) {
+            return CloakVisualLevel.Shadowy;
         }
+        return this.state === CloakState.Uncloaked
+            ? CloakVisualLevel.Normal
+            : cloakTransitionLevel(this.stage.value, this.cloakingStages);
     }
-    resetCloakCooldown(): void {
-        this.cooldownTicks = Math.floor(60 * this.cloakDelayMinutes * GameSpeed.BASE_TICKS_PER_SECOND);
+    /**
+     * TechnoClass::Cloak 0x703770: only from Uncloaked or Uncloaking. Starts
+     * Cloaking at Value 0, stepping +1 every CloakingSpeed
+     * (TechnoTypeClass+0x310) frames.
+     */
+    cloak(context: any): void {
+        if (this.state !== CloakState.Uncloaked && this.state !== CloakState.Uncloaking) {
+            return;
+        }
+        const rate = this.gameObject.rules.cloakingSpeed;
+        this.stage.value = 0;
+        this.stage.step = 1;
+        this.restartStageTimer(rate, context.currentTick);
+        this.setState(CloakState.Cloaking, context);
+    }
+    /**
+     * TechnoClass::Uncloak 0x7036C0: from Cloaking or Cloaked, starts
+     * Uncloaking at Value = CloakingStages - 1 (Rules+0x628), stepping -1 every
+     * CloakingSpeed frames. From Uncloaking it does nothing.
+     *
+     * From Uncloaked retail does nothing either; the engine restarts the
+     * CloakDelay instead, because sensors (SharedDetectCloakTrait) and
+     * DecloakToFire rely on that call to keep a revealed object from cloaking.
+     */
+    uncloak(context: any): void {
+        if (this.state === CloakState.Cloaking || this.state === CloakState.Cloaked) {
+            const rate = this.gameObject.rules.cloakingSpeed;
+            this.stage.value = this.cloakingStages - 1;
+            this.stage.step = -1;
+            this.restartStageTimer(rate, context.currentTick);
+            this.setState(CloakState.Uncloaking, context);
+        }
+        else if (this.state === CloakState.Uncloaked) {
+            this.restartCloakDelay(context.currentTick);
+        }
     }
     [NotifySpawn.onSpawn](target: any, context: any): void {
-        this.resetCloakCooldown();
+        this.restartCloakDelay(context.currentTick);
     }
     [NotifyTick.onTick](target: any, context: any): void {
-        if (this.cooldownTicks > 0) {
-            this.cooldownTicks--;
+        const now: number = context.currentTick;
+        if (this.delayStart === undefined) {
+            // A trait granted mid-game (veterancy, crate) never saw a spawn.
+            this.restartCloakDelay(now);
         }
-        if (this.cooldownTicks <= 0 &&
-            !this.isActive &&
-            !(target.isVehicle() &&
-                target.submergibleTrait &&
-                !target.submergibleTrait.isSubmerged()) &&
-            !target.temporalTrait.getTarget()) {
-            this.isActive = true;
-            context.events.dispatch(new ObjectCloakChangeEvent(this.gameObject));
+        if (this.state === CloakState.Uncloaked) {
+            if (this.isReadyToCloak(target, now)) {
+                this.cloak(context);
+            }
+            return;
+        }
+        // StageClass::Update, inlined at the top of 0x6FB740: when the timer
+        // has run out and Rate != 0, step the value and restart the timer.
+        const stage = this.stage;
+        if (stage.rate !== 0 && this.stageTimeLeft(now) === 0) {
+            stage.value += stage.step;
+            this.restartStageTimer(stage.rate, now);
+        }
+        if (stage.value < 0) {
+            stage.value = 0;
+        }
+        switch (this.state) {
+            case CloakState.Cloaking: {
+                if (stage.rate === 0) {
+                    this.restartStageTimer(1, now);
+                }
+                const level = cloakTransitionLevel(stage.value, this.cloakingStages);
+                if (level === CloakVisualLevel.Shadowy || level === CloakVisualLevel.Hidden) {
+                    stage.value = 0;
+                    this.restartStageTimer(0, now);
+                    this.setState(CloakState.Cloaked, context);
+                }
+                // ceiling: retail also flickers out of Cloaking at the Darken
+                // level on red health (Uncloak with a 10% roll per frame); not
+                // ported, it needs the synced random generator.
+                break;
+            }
+            case CloakState.Cloaked:
+                // ceiling: retail uncloaks here when ShouldNotBeCloaked 0x6FBC90
+                // holds; the engine uncloaks through explicit uncloak() calls
+                // (damage, firing, sensors, parasite) instead.
+                break;
+            case CloakState.Uncloaking:
+                // ceiling: like retail 0x6FB740 this branch has no Rate 0 -> 1
+                // restart, so CloakingSpeed=0 would stall here forever; no stock
+                // type sets 0. Add the restart if a mod ever does.
+                if (cloakTransitionLevel(stage.value, this.cloakingStages) === CloakVisualLevel.Normal) {
+                    stage.value = 0;
+                    this.restartStageTimer(0, now);
+                    // CloakDelayTimer = RoundToInt(CloakDelay * 900) starts only
+                    // here, at the end of the transition (0x6FB740).
+                    this.restartCloakDelay(now);
+                    this.setState(CloakState.Uncloaked, context);
+                }
+                break;
         }
     }
     [NotifyDamage.onDamage](target: any, context: any): void {
@@ -50,5 +202,48 @@ export class CloakableTrait {
     }
     dispose(): void {
         this.gameObject = undefined;
+    }
+    /**
+     * TechnoClass::IsReadyToCloak 0x6FBDC0, reduced to the gates the engine
+     * ports: not while the CloakDelay runs, not while a non-building's stage is
+     * off zero, plus the engine's own submerge and temporal gates.
+     * ceiling: retail also refuses while the target is in range; not ported.
+     */
+    private isReadyToCloak(target: any, now: number): boolean {
+        if (this.delayTimeLeft(now) > 0) {
+            return false;
+        }
+        if (!target.isBuilding() && this.stage.value !== 0) {
+            return false;
+        }
+        if (target.isVehicle() && target.submergibleTrait && !target.submergibleTrait.isSubmerged()) {
+            return false;
+        }
+        return !target.temporalTrait.getTarget();
+    }
+    private setState(state: CloakState, context: any): void {
+        this.state = state;
+        context.events.dispatch(new ObjectCloakChangeEvent(this.gameObject));
+    }
+    private restartStageTimer(rate: number, now: number): void {
+        this.stage.rate = rate;
+        this.stage.timerStart = now;
+        this.stage.timerDuration = rate;
+    }
+    /** CDTimerClass::GetTimeLeft: the duration minus the frames since start, floored at 0. */
+    private stageTimeLeft(now: number): number {
+        return Math.max(0, this.stage.timerDuration - (now - this.stage.timerStart));
+    }
+    private restartCloakDelay(now: number): void {
+        this.delayStart = now;
+        // RoundToInt(Rules+0x1410 CloakDelay * 900) frames (0x6FB740); the ini
+        // value is in minutes, 900 = 60 s * 15 frames.
+        this.delayDuration = Math.round(this.cloakDelayMinutes * 900);
+    }
+    private delayTimeLeft(now: number): number {
+        if (this.delayStart === undefined) {
+            return this.delayDuration;
+        }
+        return Math.max(0, this.delayDuration - (now - this.delayStart));
     }
 }
