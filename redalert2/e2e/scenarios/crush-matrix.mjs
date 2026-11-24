@@ -457,6 +457,13 @@ export async function run({ page, expect, section, log, table }) {
         const row = (key) => rows.find((r) => r.key === key);
         log(`  all four BFRTs arrived: ${landed(snap)}, at tick ${snap.tick - start}`);
 
+        // ceiling (review 2, 2026-11-25): AC-1 and AC-2 do not prove that a warn
+        // reached the walker while it was moving (the warn runs once per
+        // waypoint plan on the next tile only), and the four captions below
+        // show for milliseconds each. The unit tests "AC-1".."AC-3" in
+        // CrushMotion.test.ts decide the gate. Upgrade: wrap
+        // MoveTask.prototype.scatterAhead in installTaps to log {tick, id,
+        // moving} and assert a moving warn per walker; hold each caption ~1 s.
         await caption(page, 'crush-matrix 5.3g AC-1: a walking enemy E1 is not warned (0 ScatterTasks while it moves) and is crushed');
         const walkE = row('walkE');
         expect(walkE.walkedTicks > 0 && walkE.tiles >= 2, '5.3g AC-1: the walking E1 really walked a lane tile or more (the check is not vacuous)', walkE);

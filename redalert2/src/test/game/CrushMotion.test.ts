@@ -796,7 +796,10 @@ describe('the CrusherAll vehicle-approach tilt (yr-crush-retail-gaps AC-12, AC-1
             leader.moveTrait.moveState = MoveState.Moving;
             leader.moveTrait.velocity.set(SPEED_LEPTONS * 4, 0, 0);
             leader.moveTrait.currentWaypoint = { tile: world.tileAt(10, 0), onBridge: undefined };
-            drive(world, bfrt, 10, 0, 40);
+            const { visited } = drive(world, bfrt, 10, 0, 40);
+            // The fortress planned into the leader's tile, so the tilt filter
+            // was reached (not a wait behind the leader).
+            expect(visited).toContain('4_0');
             expect(leader.isDestroyed).toBe(false);
             expect(bfrt.rockingWrites).toEqual([]);
         }
