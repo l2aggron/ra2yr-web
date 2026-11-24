@@ -60,12 +60,17 @@ type Scene = {
      * (the DefenceMission signal). Left out, the context has no match awareness.
      */
     hostilesNearBase?: boolean;
+    /** Names already in the bot's production queues (queued or being built), by queue. */
+    inQueue?: Partial<Record<QueueType, string[]>>;
 };
 
 const HOSTILE_ID = 99;
 
-/** Runs one QueueController update over a stub game and returns what it queued, in order. */
-function update(scene: Scene): string[] {
+/**
+ * Runs one QueueController update over a stub game. Returns what it queued, in
+ * order, and the collector reserve that the bot's debug text reports.
+ */
+function run(scene: Scene): { queued: string[]; reserve: number | undefined } {
     const owned = scene.owned.map((name, i) => ({ id: i + 1, rules: rules(name) }));
     const queued: string[] = [];
     const playerData = {
@@ -97,17 +102,26 @@ function update(scene: Scene): string[] {
     };
     const production: any = {
         getAvailableObjects: (queue: QueueType) => (scene.options[queue] ?? []).map(rules),
-        getQueueData: (queue: QueueType) => ({ status: QueueStatus.Idle, type: queue, size: 0, maxSize: 1, items: [] }),
+        getQueueData: (queue: QueueType) => {
+            const items = (scene.inQueue?.[queue] ?? []).map((name) => ({ rules: rules(name), quantity: 1 }));
+            const status = items.length > 0 ? QueueStatus.Active : QueueStatus.Idle;
+            return { status, type: queue, size: items.length, maxSize: 1, items };
+        },
     };
     const requests = new Map(Object.entries(scene.requests ?? {}).map(
         ([name, priority]) => [name, { priority, specificLocation: null }] as [string, any]));
     const matchAwareness = scene.hostilesNearBase === undefined ? undefined : {
         getHostilesNearPoint2d: () => (scene.hostilesNearBase ? [{ x: 11, y: 10, unitId: HOSTILE_ID }] : []),
     };
-    new QueueController().onAiUpdate(
+    const controller = new QueueController();
+    controller.onAiUpdate(
         { game, player: { name: 'bot', actions, production }, matchAwareness } as any, null, requests, () => undefined);
-    return queued;
+    const reserve = /Collector hold: \w+, reserve (\d+)/.exec(controller.getGlobalDebugText(game, production))?.[1];
+    return { queued, reserve: reserve === undefined ? undefined : Number(reserve) };
 }
+
+/** What one update queued, in order. */
+const update = (scene: Scene): string[] => run(scene).queued;
 
 /** One refinery, one collector, a barracks and a war factory: the state the live runs sat in. */
 const SIDES = [
@@ -142,34 +156,70 @@ describe('SPEC-BOT-14..16: the second ore collector comes before the army', () =
                 .toEqual([`Infantry:${s.infantry}`, `Vehicles:${s.collector}`]);
         });
 
-        test(`AC-2 (${s.side}): without a war factory the reserve also holds the factory's cost`, () => {
-            const noFactory = (credits: number): Scene => base(credits, {
-                owned: ['NACNST', s.refinery, 'NAHAND', s.collector],
-                options: { [QueueType.Infantry]: [s.infantry] },
+        // Without a war factory the factory term enters the reserve only while
+        // the bot is buying that factory: it is the top Structures decision or
+        // it is in the Structures queue. Live, a bot that kept the term with no
+        // factory on the way froze 3400 credits for 3700 ticks.
+        const noFactory = (credits: number, extra: Partial<Scene> = {}): Scene => base(credits, {
+            owned: ['NACNST', s.refinery, 'NAHAND', s.collector],
+            options: { [QueueType.Infantry]: [s.infantry] },
+            requests: { [s.infantry]: 50 },
+            ...extra,
+        });
+        const factoryDecided = (credits: number, extra: Partial<Scene> = {}): Scene => noFactory(credits, {
+            options: { [QueueType.Infantry]: [s.infantry], [QueueType.Structures]: [s.factory] },
+            requests: { [s.infantry]: 50, [s.factory]: 15 },
+            ...extra,
+        });
+
+        test(`AC-2 (${s.side}): without a war factory that nothing builds or decides, the reserve is the collector's cost only`, () => {
+            const cost = rules(s.infantry).cost;
+            expect(run(noFactory(1400 + cost)).reserve).toBe(1400);
+            expect(update(noFactory(1400 + cost - 1))).toEqual([]);
+            expect(update(noFactory(1400 + cost))).toEqual([`Infantry:${s.infantry}`]);
+        });
+
+        test(`AC-2 (${s.side}): while the war factory is the top Structures decision, the reserve also holds its cost`, () => {
+            const cost = rules(s.infantry).cost;
+            expect(run(factoryDecided(3400 + cost)).reserve).toBe(3400);
+            expect(update(factoryDecided(3400 + cost - 1))).toEqual([`Structures:${s.factory}`]);
+            expect(update(factoryDecided(3400 + cost))).toEqual([`Structures:${s.factory}`, `Infantry:${s.infantry}`]);
+        });
+
+        test(`AC-2 (${s.side}): while the war factory is in the Structures queue, the reserve also holds its cost`, () => {
+            const building = (credits: number): Scene => noFactory(credits, {
+                inQueue: { [QueueType.Structures]: [s.factory] },
+            });
+            const cost = rules(s.infantry).cost;
+            expect(run(building(3400 + cost)).reserve).toBe(3400);
+            expect(update(building(3400 + cost - 1))).toEqual([]);
+            expect(update(building(3400 + cost))).toEqual([`Infantry:${s.infantry}`]);
+        });
+
+        test(`AC-2 (${s.side}): while the collector is in its queue, its cost leaves the reserve`, () => {
+            const collecting = (credits: number): Scene => base(credits, {
+                inQueue: { [QueueType.Vehicles]: [s.collector] },
                 requests: { [s.infantry]: 50 },
             });
             const cost = rules(s.infantry).cost;
-            expect(update(noFactory(1399))).toEqual([]);
-            expect(update(noFactory(3400 + cost - 1))).toEqual([]);
-            expect(update(noFactory(3400 + cost))).toEqual([`Infantry:${s.infantry}`]);
+            expect(run(collecting(cost)).reserve).toBe(0);
+            // The credits buy the infantry and nothing else: the 1400 of the
+            // collector that is being built no longer stands in the way.
+            expect(update(collecting(cost))).toEqual([`Infantry:${s.infantry}`]);
         });
 
         test(`AC-2 (${s.side}): under attack, without a war factory, the reserve is the collector's cost only`, () => {
-            const besieged = (credits: number, hostilesNearBase: boolean): Scene => base(credits, {
-                owned: ['NACNST', s.refinery, 'NAHAND', s.collector],
-                options: { [QueueType.Infantry]: [s.infantry] },
-                requests: { [s.infantry]: 50 },
-                hostilesNearBase,
-            });
+            const besieged = (credits: number, hostilesNearBase: boolean): Scene =>
+                factoryDecided(credits, { hostilesNearBase });
             const cost = rules(s.infantry).cost;
             // Background production is the only source of new defenders, so the
             // war factory's 2000 must not keep them from starting.
-            expect(update(besieged(1400 + cost - 1, true))).toEqual([]);
-            expect(update(besieged(1400 + cost, true))).toEqual([`Infantry:${s.infantry}`]);
-            expect(update(besieged(3400 + cost - 1, true))).toEqual([`Infantry:${s.infantry}`]);
+            expect(update(besieged(1400 + cost - 1, true))).toEqual([`Structures:${s.factory}`]);
+            expect(update(besieged(1400 + cost, true))).toEqual([`Structures:${s.factory}`, `Infantry:${s.infantry}`]);
+            expect(update(besieged(3400 + cost - 1, true))).toEqual([`Structures:${s.factory}`, `Infantry:${s.infantry}`]);
             // The same bot with nobody at its base still holds the factory's cost.
-            expect(update(besieged(1400 + cost, false))).toEqual([]);
-            expect(update(besieged(3400 + cost - 1, false))).toEqual([]);
+            expect(update(besieged(1400 + cost, false))).toEqual([`Structures:${s.factory}`]);
+            expect(update(besieged(3400 + cost - 1, false))).toEqual([`Structures:${s.factory}`]);
         });
 
         test(`control (${s.side}): with two collectors the same credits buy infantry`, () => {

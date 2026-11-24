@@ -71,7 +71,11 @@ type QueueState = {
 type CollectorHold = {
     /** The collector this bot buys from a factory (CMIN, HARV). */
     collector: TechnoRules;
-    /** Credits kept for the collector and, unless the base is under attack, for each factory it still needs. */
+    /**
+     * Credits kept in the bank: the collector's price unless it is already in
+     * its queue, plus, unless the base is under attack, the price of each
+     * missing factory the bot is buying now (its top structure or queued).
+     */
     reserve: number;
     /** Set while the collector can be queued now: its queue and its explicit priority. */
     buildable?: { queue: QueueType; priority: number };
@@ -281,19 +285,30 @@ export class QueueController {
 
     /**
      * SPEC-BOT-14: the hold that is in force while the bot owns fewer collectors
-     * than its Harvester rule needs. The reserve is the price of the collector
-     * plus the price of each building its Prerequisite= names and the bot does
-     * not own (the war factory). A prerequisite group (PROC) names no single
-     * building and adds nothing. While hostiles stand at the base (the
-     * DefenceMission signal), the reserve is the collector's price only:
-     * background production is the bot's only source of new defenders.
+     * than its Harvester rule needs. Must run after `this.queueStates` is filled.
+     * The reserve has two terms, each all-or-nothing:
+     * - The collector's price, until the collector is in its production queue
+     *   (queued or being built). From then on its money is already committed.
+     * - The price of each building the collector's Prerequisite= names and the
+     *   bot does not own (the war factory), but only while that building is the
+     *   top item of the Structures queue state or is in the Structures queue.
+     *   A missing factory that nothing decides or builds adds nothing: live, the
+     *   term froze 3400 credits for 3700 ticks while no factory was on the way.
+     *   A prerequisite group (PROC) names no single building and adds nothing.
+     * While hostiles stand at the base (the DefenceMission signal), the factory
+     * term is dropped: background production is the bot's only source of new
+     * defenders.
      */
     private findCollectorHold(
         context: SupabotContext,
         playerData: PlayerData,
         threatCache: GlobalThreat | null,
     ): CollectorHold | undefined {
-        const { game } = context;
+        const { game, player } = context;
+        // Queued or being built: the queue API exposes no build progress.
+        const inQueue = (queue: QueueType, unitName: string) =>
+            player.production.getQueueData(queue).items.some((item) => item.rules.name === unitName);
+        const structures = this.queueStates.find((state) => state.queue === QueueType.Structures);
         for (const [name, rule] of COLLECTOR_RULES) {
             const collector: TechnoRules | undefined = game.rulesApi.vehicleRules.get(name);
             if (!collector || !playerData.country || !collector.hasOwner(playerData.country)) {
@@ -315,10 +330,16 @@ export class QueueController {
             if (!buildable && owns((r) => r.constructionYard) === 0) {
                 return undefined;
             }
-            let reserve = game.getPurchaseValue(playerData.name, collector);
+            // A collector in its queue has its money committed already.
+            const collectorQueued = !!queueState && inQueue(queueState.queue, name);
+            let reserve = collectorQueued ? 0 : game.getPurchaseValue(playerData.name, collector);
+            // A missing factory counts only while the bot is buying it.
+            const beingBought = (factory: TechnoRules) =>
+                structures?.topItem?.unit.name === factory.name || inQueue(QueueType.Structures, factory.name);
             const missingFactories = collector.prerequisite
                 .map((prerequisite): TechnoRules | undefined => game.rulesApi.buildingRules.get(prerequisite))
-                .filter((factory): factory is TechnoRules => !!factory && owns((r) => r.name === factory.name) === 0);
+                .filter((factory): factory is TechnoRules => !!factory && owns((r) => r.name === factory.name) === 0)
+                .filter(beingBought);
             // A context without match awareness (no hostile map) keeps the factory term.
             if (missingFactories.length > 0 && !(context.matchAwareness && isBaseUnderAttack(context))) {
                 for (const factory of missingFactories) {
@@ -340,7 +361,9 @@ export class QueueController {
      *   plant on low power) is not held.
      * - On the collector's own queue nothing else starts: the collector goes
      *   first.
-     * - Any other purchase must leave the reserve in the bank.
+     * - Any other purchase must leave the reserve in the bank
+     *   (`CollectorHold.reserve`; 0 while the collector is in its queue and no
+     *   factory is being bought, so only the price itself must be in the bank).
      */
     private collectorHoldDefers(
         game: GameApi,
