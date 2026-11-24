@@ -776,14 +776,21 @@ export class TechnoRules extends ObjectRules {
         this.leptonMindControlOffset = this.ini.getNumber("LeptonMindControlOffset", 70);
         this.allowedToStartInMultiplayer = this.ini.getBool("AllowedToStartInMultiplayer", true);
         this.rot = ObjectRules.iniRotToDegsPerTick(this.ini.getNumber("ROT", 0));
-        this.jumpjetAccel = this.ini.getNumber("JumpJetAccel", 2);
+        // Retail keys are 'JumpjetAccel' / 'JumpjetTurnRate' (lower-case j; gamemd.exe.asm
+        // :1802999, :1803009), read by ObjectTypeClass::LoadExtras (asm :1357616-1357665).
+        // The lookup is case-sensitive (SPEC-RULES-17), so the stock JumpJetAccel=/
+        // JumpJetTurnRate= lines are never seen. Defaults are the TechnoTypeClass
+        // constructor constants (0x710AF0, gamemd.exe.c:647093-647101: TurnRate 4,
+        // Speed 14, Climb/Crash 5.0, Height 500, Accel 2.0, Wobbles 0.15, Deviation 40),
+        // not [JumpjetControls]. SPEC-RULES-18.
+        this.jumpjetAccel = this.ini.getNumber("JumpjetAccel", 2);
         this.jumpjetClimb = this.ini.getNumber("JumpjetClimb", 5);
         this.jumpjetCrash = this.ini.getNumber("JumpjetCrash", 5);
         this.jumpjetDeviation = this.ini.getNumber("JumpjetDeviation", 40);
         this.jumpjetHeight = this.ini.getNumber("JumpjetHeight", 500);
         this.jumpjetNoWobbles = this.ini.getBool("JumpjetNoWobbles");
         this.jumpjetSpeed = this.ini.getNumber("JumpjetSpeed", 14);
-        this.jumpjetTurnRate = ObjectRules.iniRotToDegsPerTick(this.ini.getNumber("JumpJetTurnRate", 4));
+        this.jumpjetTurnRate = ObjectRules.iniRotToDegsPerTick(this.ini.getNumber("JumpjetTurnRate", 4));
         this.jumpjetWobbles = this.ini.getNumber("JumpjetWobbles", 0.15);
         this.pitchSpeed = this.ini.getNumber("PitchSpeed", 0.25);
         this.pitchAngle = this.pitchSpeed >= 1 ? 0 : 20;

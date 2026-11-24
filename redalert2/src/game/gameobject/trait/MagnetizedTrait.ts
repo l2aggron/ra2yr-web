@@ -25,7 +25,7 @@ const CRASH_ACCELERATION = 1;
  *
  * Retail piggybacks the JUMPJET locomotor onto the victim - [LocomotorBeam]
  * Locomotor={92612C46-...} is JumpjetLocomotionClass - so a lifted ground
- * vehicle flies on the [JumpjetControls] defaults its own type falls back to.
+ * vehicle flies on its own type's Jumpjet* fields (TechnoTypeClass ctor defaults, SPEC-RULES-19).
  * The engine already parses those defaults per type (TechnoRules jumpjetHeight
  * 500, jumpjetClimb 5, jumpjetCrash 5, jumpjetSpeed 14), so the lift height,
  * the climb/fall rate and the pull speed are read from the victim's rules

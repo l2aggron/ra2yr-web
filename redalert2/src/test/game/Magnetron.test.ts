@@ -34,7 +34,7 @@ import { registerKillCredit } from '@/game/gameobject/KillCredit';
 
 // Task yr-magnetron-lift. Retail [MagneticBeam]/[LocomotorBeam] piggyback the
 // jumpjet locomotor onto the victim, so the lift height, climb rate and pull
-// speed come from the victim's own Jumpjet* rules ([JumpjetControls] defaults).
+// speed come from the victim's own Jumpjet* rules (TechnoTypeClass ctor defaults, SPEC-RULES-19).
 
 const ROF = 20;
 
