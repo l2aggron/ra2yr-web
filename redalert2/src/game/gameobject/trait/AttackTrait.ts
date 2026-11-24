@@ -2,6 +2,7 @@ import { isNotNullOrUndefined } from "@/util/typeGuard";
 import { ArmorType } from "@/game/type/ArmorType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { AttackTask } from "@/game/gameobject/task/AttackTask";
+import { HuntTask } from "@/game/gameobject/task/HuntTask";
 import { SideType } from "@/game/SideType";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
@@ -21,6 +22,8 @@ import { LosHelper } from "@/game/gameobject/unit/LosHelper";
 import { Vector2 } from "@/game/math/Vector2";
 import { Box2 } from "@/game/math/Box2";
 import { isCrossDeckShot } from "@/game/map/bridgeLevel";
+// The whole map, for the hunt scan (QuadTree.queryRange takes a box).
+const MAP_WIDE = new Box2(new Vector2(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY), new Vector2(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY));
 export enum AttackState {
     Idle = 0,
     CheckRange = 1,
@@ -302,7 +305,14 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                     (a.isUnit() &&
                         !a.unitOrderTrait.getTasks()[0]
                             .preventOpportunityFire) ||
-                    (a.unitOrderTrait.getTasks()[0] instanceof AttackTask
+                    // An attack or a hunt (whose attack child shares this
+                    // trait's attackState and currentTarget) first in the
+                    // queue: drop the answer without running it. Cancel is a
+                    // no-op on a task that never started, so the cancel branch
+                    // would start it and its onStart/onEnd would overwrite the
+                    // state the order's own attack fires from.
+                    (a.unitOrderTrait.getTasks()[0] instanceof AttackTask ||
+                        a.unitOrderTrait.getTasks()[0] instanceof HuntTask
                         ? (this.opportunityFireTask = undefined)
                         : this.opportunityFireTask.cancel()),
                     this.opportunityFireTask)) {
@@ -530,7 +540,24 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             !unit.isUnit() ||
             unit.rules.movementZone === MovementZone.Fly ||
             !unit.moveTrait ||
-            unit.moveTrait.isDisabled()) {
+            unit.moveTrait.isDisabled() ||
+            // A berserk unit's HuntTask is its only order (BerserkTrait drops
+            // any other): an override would cancel the hunt, the berserk trait
+            // would restart it and the attack would begin again from the
+            // approach, so steady fire would keep it from ever shooting. The
+            // answer is made as opportunity fire instead, and the tick drops
+            // it unstarted because a HuntTask is first in the queue.
+            // Divergence from retail, recorded (SPEC-BSRK-9/10): retail
+            // CanRetaliate 0x7087C0 (gamemd.exe.c:639856-639968) never reads
+            // Berzerk (this+664); its gate is the current mission's
+            // mission-control Retaliate flag (:639884), which Hunt sets, and
+            // ReceiveDamage calls Override_Mission(Attack, attacker)
+            // (:636004), restored to Hunt afterwards - so retail answers a hit
+            // while berserk. Ours refuses the override and drops the answer.
+            // ceiling: the retail-faithful version needs BerserkTrait's
+            // queue sweep (BerserkTrait.ts:64-68) to keep the override attack
+            // and the hunt it resumes; a design change, a separate task.
+            unit.berserkTrait?.isActive()) {
             return false;
         }
         const orders = unit.unitOrderTrait;
@@ -662,6 +689,56 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             this.updateDistributedFireHistory(n as any);
         }
         return n;
+    }
+    /**
+     * The Hunt mission's victim choice: retail TechnoClass::GreatestThreat
+     * @0x6F8DF0 called with flags 0 from TargetAndEstimateDamage @0x709820
+     * (FootClass hunt body @0x4D5350, reached from Mission_Hunt, e.g.
+     * InfantryClass::Mission_Hunt @0x51F540). There is no range cap and no line
+     * of sight: every techno on the map is scored, and the highest score wins,
+     * whatever its distance. GreatestThreat skips its own-house/allied filter
+     * while `Berzerk` (TechnoClass+0x298) is set, so a berserk techno hunts its
+     * own side too; the weapon is then picked as for a forced attack, which is
+     * what lets it target a friend at all.
+     *
+     * ceiling: the score is `computeThreat` (the passive scan's weighting) and
+     * the candidates are what `canPassiveAcquire` admits; GreatestThreat's own
+     * CanAutoTargetObject @0x6F7CA0 filter and weighting were not read in full,
+     * nor whether flags 0 admits buildings. Read those before tuning hunt
+     * victim choice beyond this.
+     */
+    findGreatestThreat(e: any, game: any): {
+        target?: any;
+        weapon?: any;
+    } {
+        const berserk = !!e.berserkTrait?.isActive();
+        const weapons = this.getAvailableWeapons(e, true, false);
+        let best: {
+            target?: any;
+            weapon?: any;
+        } = {};
+        let bestScore = Number.NEGATIVE_INFINITY;
+        for (const candidate of game.map.technosByTile.queryRange(MAP_WIDE)) {
+            if (candidate === e ||
+                (!berserk && game.areFriendly(e, candidate)) ||
+                !this.canPassiveAcquire(candidate, game) ||
+                !game.isValidTarget(candidate)) {
+                continue;
+            }
+            const weapon = this.selectWeaponFromList(e, candidate, candidate.tile, weapons, game, berserk, true, true);
+            if (!weapon) {
+                continue;
+            }
+            const score = this.computeThreat(candidate, e, weapon, this.rangeHelper.distance3(e, candidate) / Coords.LEPTONS_PER_TILE, game.rules.general.threat);
+            if (score > bestScore) {
+                best = { target: candidate, weapon };
+                bestScore = score;
+            }
+        }
+        if (best.target && e.rules.distributedFire) {
+            this.updateDistributedFireHistory(best as any);
+        }
+        return best;
     }
     scanTechnosAround(e: any, t: number, i: any): any[] {
         const r = e.getFoundation();

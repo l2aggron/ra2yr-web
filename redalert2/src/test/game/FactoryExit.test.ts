@@ -4,6 +4,9 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import '@/game/gameobject/trait/HarvesterTrait';
 import { ExitFactoryTask } from '@/game/gameobject/task/move/ExitFactoryTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
+import { Task } from '@/game/gameobject/task/system/Task';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { MoveState } from '@/game/gameobject/trait/MoveTrait';
 import { Terrain } from '@/game/map/Terrain';
 import { FactoryType } from '@/game/rules/TechnoRules';
@@ -223,5 +226,61 @@ describe('the exit runs down the door lane, not over the roof (AC-4)', () => {
             { tile: tileAt(ORIGIN.rx + 9, ORIGIN.ry + 1), onBridge: undefined });
         task.onStart(unit);
         expect(task.getOffLimitsCheck(unit)).toBeUndefined();
+    });
+});
+
+describe('a squatter on the ramp restarts its order only when that order can be suspended', () => {
+    // Review 2 of yr-berserk-retail-gaps: the ramp scan asked only canResume,
+    // while the other two suspend sites (AttackTrait.canOverrideOrder,
+    // MoveTask.scatterAhead) also demand a running, cancellable task. A queued
+    // order cannot be cancelled (Task.cancel leaves it NotStarted), so its
+    // duplicate would run as a second copy behind it.
+    const pushOnRamp = (status: TaskStatus, cancellable: boolean) => {
+        const { game, factory, tileAt, squatters } = scene();
+        const lane = tileAt(ORIGIN.rx + 4, ORIGIN.ry + 1);
+        const order = new Task().setCancellable(cancellable);
+        order.status = status;
+        (order as any).duplicate = () => new Task();
+        const next: any[] = [];
+        squatters.push(mover(lane, false, {
+            getCurrentTask: () => order,
+            canResume: () => true,
+            addTask: () => {},
+            addTaskNext: (task: any) => next.push(task),
+        }));
+        const task: any = new ExitFactoryTask(game, factory, lane,
+            { tile: tileAt(ORIGIN.rx + 9, ORIGIN.ry + 1), onBridge: undefined });
+        task.onStart(mover(tileAt(ORIGIN.rx + 2, ORIGIN.ry + 1)));
+        task.onTick(mover(tileAt(ORIGIN.rx + 2, ORIGIN.ry + 1)));
+        return { order, next };
+    };
+
+    test('a running, cancellable order is suspended: duplicate and scatter queued, the order cancelled', () => {
+        const { order, next } = pushOnRamp(TaskStatus.Running, true);
+        expect(next).toHaveLength(2);
+        expect(order.status).toBe(TaskStatus.Cancelling);
+    });
+
+    test('an order that has not started is left alone', () => {
+        const { order, next } = pushOnRamp(TaskStatus.NotStarted, true);
+        expect(next).toHaveLength(0);
+        expect(order.status).toBe(TaskStatus.NotStarted);
+    });
+
+    test('an order that may not be cancelled is left alone', () => {
+        const { order, next } = pushOnRamp(TaskStatus.Running, false);
+        expect(next).toHaveLength(0);
+        expect(order.status).toBe(TaskStatus.Running);
+    });
+
+    // Review 3: a squatter whose order is already winding down (Cancelling)
+    // was left on the ramp with nothing queued, so the exit waited on it. It
+    // still has to leave: the scatter goes next, with no duplicate, since the
+    // order is ending anyway.
+    test('an order that is already cancelling gets the scatter queued behind it, and no duplicate', () => {
+        const { order, next } = pushOnRamp(TaskStatus.Cancelling, true);
+        expect(next).toHaveLength(1);
+        expect(next[0]).toBeInstanceOf(ScatterTask);
+        expect(order.status).toBe(TaskStatus.Cancelling);
     });
 });

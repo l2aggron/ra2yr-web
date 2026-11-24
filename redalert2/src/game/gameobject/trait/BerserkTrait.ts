@@ -1,18 +1,15 @@
 import { NotifyTick } from './interface/NotifyTick';
-import { RangeHelper } from '../unit/RangeHelper';
-import { Coords } from '@/game/Coords';
+import { HuntTask } from '@/game/gameobject/task/HuntTask';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 
-// Re-scan for a victim at most this often, to keep the per-tick cost low
-const RETARGET_INTERVAL_TICKS = 10;
-const SCAN_RANGE_TILES = 8;
-
-// Berserk state from Psychedelic warheads (Chaos Drone gas): the unit becomes
-// uncontrollable and force-attacks the nearest techno regardless of ownership.
+// Berserk state from Psychedelic warheads (Chaos Drone gas): retail
+// TechnoClass::Berzerk (+0x298). The unit stops taking orders and runs
+// Mission::Hunt, whose scan ignores alliances while the state lasts
+// (AttackTrait.findGreatestThreat, HuntTask).
 export class BerserkTrait implements NotifyTick {
     private gameObject: any;
     private remainingTicks: number = 0;
-    private retargetCooldown: number = 0;
-    private forcedTask?: any;
+    private huntTask?: HuntTask;
     constructor(gameObject: any) {
         this.gameObject = gameObject;
     }
@@ -28,18 +25,17 @@ export class BerserkTrait implements NotifyTick {
      * `this->BerzerkDurationLeft = *pDamage` - the new hit OVERWRITES whatever
      * was left, up or down, so a second weaker hit shortens the berserk. The
      * target reset and the Hunt order sit behind `if (!this->Berzerk)` and
-     * therefore fire only on the rising edge.
+     * therefore fire only on the rising edge: loc_701DA0 does SetTarget(0)
+     * (vtable +0x3C8) and QueueMission(Hunt 0x0F) (vtable +0x1E8) for every
+     * owner, human included.
      */
     refresh(durationTicks: number, game: any): void {
         if (durationTicks <= 0)
             return;
         const wasActive = this.isActive();
         this.remainingTicks = Math.floor(durationTicks);
-        if (!wasActive) {
-            this.retargetCooldown = 0;
-            const orderTrait = this.gameObject?.unitOrderTrait;
-            orderTrait?.clearOrders();
-            orderTrait?.cancelAllTasks();
+        if (!wasActive && this.gameObject) {
+            this.startHunt(this.gameObject, game);
         }
     }
     [NotifyTick.onTick](obj: any, game: any): void {
@@ -47,7 +43,7 @@ export class BerserkTrait implements NotifyTick {
             return;
         this.remainingTicks--;
         if (!this.remainingTicks) {
-            this.restoreControl();
+            this.restoreControl(obj, game);
             return;
         }
         if (obj.isDestroyed || !obj.isSpawned)
@@ -55,70 +51,97 @@ export class BerserkTrait implements NotifyTick {
         const orderTrait = obj.unitOrderTrait;
         if (!orderTrait)
             return;
-        // Swallow any player/AI-issued orders while berserk
+        // Swallow any player/AI-issued orders while berserk. A direct order
+        // cancels the running tasks the moment it is added
+        // (UnitOrderTrait.addOrder), so a cancelled hunt is re-issued here.
         orderTrait.clearOrders();
-        const currentTask = orderTrait.getCurrentTask();
-        if (currentTask && currentTask !== this.forcedTask) {
-            orderTrait.cancelAllTasks();
+        const tasks = orderTrait.getTasks();
+        const hunt = this.huntTask;
+        if (!hunt || hunt.isCancelling() || !tasks.includes(hunt)) {
+            this.startHunt(obj, game);
             return;
         }
-        if (this.retargetCooldown > 0) {
-            this.retargetCooldown--;
-            return;
-        }
-        if (orderTrait.hasTasks())
-            return;
-        this.retargetCooldown = RETARGET_INTERVAL_TICKS;
-        const attackTrait = obj.attackTrait;
-        if (!attackTrait || attackTrait.isDisabled())
-            return;
-        const victim = this.findNearestVictim(obj, game, attackTrait);
-        if (victim) {
-            const task = attackTrait.createAttackTask(game, victim.target, victim.target.tile, victim.weapon, { force: true });
-            this.forcedTask = task;
-            orderTrait.addTask(task);
-        }
-    }
-    private findNearestVictim(obj: any, game: any, attackTrait: any): {
-        target: any;
-        weapon: any;
-    } | undefined {
-        const rangeHelper = new RangeHelper(game.map.tileOccupation);
-        const maxDistance = SCAN_RANGE_TILES * Coords.LEPTONS_PER_TILE;
-        let best: { target: any; weapon: any } | undefined;
-        let bestDistance = Number.POSITIVE_INFINITY;
-        for (const candidate of attackTrait.scanTechnosAround(obj, SCAN_RANGE_TILES, game)) {
-            if (candidate === obj ||
-                !candidate.isTechno() ||
-                candidate.isDestroyed ||
-                !candidate.healthTrait ||
-                !game.isValidTarget(candidate)) {
-                continue;
+        for (const task of tasks) {
+            if (task !== hunt && !task.isCancelling()) {
+                this.dropTask(orderTrait, task);
             }
-            const distance = rangeHelper.distance3(obj, candidate);
-            if (distance > maxDistance || distance >= bestDistance)
-                continue;
-            // force=true so allies and own units are valid targets
-            const weapon = attackTrait.selectWeaponVersus(obj, candidate, game, true);
-            if (!weapon)
-                continue;
-            best = { target: candidate, weapon: weapon };
-            bestDistance = distance;
         }
-        return best;
     }
-    private restoreControl(): void {
-        this.remainingTicks = 0;
-        const orderTrait = this.gameObject?.unitOrderTrait;
-        if (this.forcedTask &&
-            orderTrait?.getTasks().includes(this.forcedTask) &&
-            !this.forcedTask.isCancelling()) {
-            this.forcedTask.cancel();
+    /** Clear the order queue and the target, then queue one HuntTask - retail SetTarget(0) + QueueMission(Hunt). */
+    private startHunt(obj: any, game: any): void {
+        const orderTrait = obj.unitOrderTrait;
+        if (!orderTrait)
+            return;
+        orderTrait.clearOrders();
+        // A task that never started cannot be cancelled (Task.cancel leaves it
+        // NotStarted), so it is removed, as UnitOrderTrait.addOrder does - unless
+        // it may not be cancelled at all (a panicked civilian's reset,
+        // Warhead.suppressOrScatterTarget): that one stays and runs first.
+        for (const task of orderTrait.getTasks()) {
+            if (task.status === TaskStatus.NotStarted && task.cancellable) {
+                orderTrait.removeTask(task);
+            }
         }
-        this.forcedTask = undefined;
+        orderTrait.cancelAllTasks();
+        this.clearTarget(obj, game);
+        this.huntTask = new HuntTask(game);
+        orderTrait.addTask(this.huntTask);
+    }
+    /** Remove or cancel `task`; one that may not be cancelled is left to run. */
+    private dropTask(orderTrait: any, task: any): void {
+        if (!task.cancellable) {
+            return;
+        }
+        if (task.status === TaskStatus.NotStarted) {
+            orderTrait.removeTask(task);
+        }
+        else {
+            task.cancel();
+        }
+    }
+    /** Retail TechnoClass::SetTarget(NULL) (vtable +0x3C8). */
+    private clearTarget(obj: any, game: any): void {
+        const attackTrait = obj.attackTrait;
+        if (!attackTrait)
+            return;
+        attackTrait.cancelOpportunityFire();
+        attackTrait.setCurrentTarget(obj, undefined, game);
+    }
+    /**
+     * Retail TechnoClass::Update 0x6F9E50:62-73: `Berzerk = 0; SetTarget(0);
+     * QueueMission(Owner->IsHumanPlayer ? Guard : Hunt)` (HouseClass+0x1EC).
+     * A house that is not human - AI or neutral - hunts again, now with the
+     * ordinary alliance filter; a human's unit is left on plain guard, where
+     * it stands.
+     */
+    private restoreControl(obj: any, game: any): void {
+        this.remainingTicks = 0;
+        const orderTrait = obj.unitOrderTrait;
+        const hunt = this.huntTask;
+        this.huntTask = undefined;
+        if (hunt && orderTrait?.getTasks().includes(hunt) && !hunt.isCancelling()) {
+            this.dropTask(orderTrait, hunt);
+        }
+        this.clearTarget(obj, game);
+        if (obj.isDestroyed || !obj.isSpawned || !orderTrait)
+            return;
+        const isHuman = !obj.owner.isAi && !obj.owner.isNeutral;
+        // An interruption earlier in this frame (a ramp scatter, an override)
+        // may have queued an unstarted duplicate of the berserk hunt.
+        const queuedHunts = orderTrait.getTasks().filter((task: any) =>
+            task instanceof HuntTask && task.status === TaskStatus.NotStarted);
+        if (isHuman) {
+            obj.guardMode = false;
+            for (const task of queuedHunts) {
+                this.dropTask(orderTrait, task);
+            }
+        }
+        else if (!queuedHunts.length) {
+            orderTrait.addTask(new HuntTask(game));
+        }
     }
     dispose(): void {
-        this.forcedTask = undefined;
+        this.huntTask = undefined;
         this.gameObject = undefined;
     }
 }

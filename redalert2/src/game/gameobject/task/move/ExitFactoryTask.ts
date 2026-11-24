@@ -80,10 +80,18 @@ export class ExitFactoryTask extends MoveTask {
                         scatterTask.setCancellable(false);
                         const currentTask = obj.unitOrderTrait.getCurrentTask();
                         if (currentTask) {
-                            if (obj.unitOrderTrait.canResume(currentTask)) {
+                            if (currentTask.isRunning() &&
+                                currentTask.cancellable &&
+                                obj.unitOrderTrait.canResume(currentTask)) {
                                 const duplicateTask = currentTask.duplicate();
                                 currentTask.cancel();
                                 obj.unitOrderTrait.addTaskNext(duplicateTask);
+                                obj.unitOrderTrait.addTaskNext(scatterTask);
+                            }
+                            else if (currentTask.isCancelling()) {
+                                // The order is ending anyway: no duplicate to
+                                // restore, but the squatter still has to
+                                // leave the ramp once it is gone.
                                 obj.unitOrderTrait.addTaskNext(scatterTask);
                             }
                         }

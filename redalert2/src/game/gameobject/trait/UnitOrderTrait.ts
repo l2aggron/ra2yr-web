@@ -10,6 +10,7 @@ import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { AttackTask } from "@/game/gameobject/task/AttackTask";
 import { AttackMoveTask } from "@/game/gameobject/task/move/AttackMoveTask";
 import { AttackMoveTargetTask } from "@/game/gameobject/task/move/AttackMoveTargetTask";
+import { HuntTask } from "@/game/gameobject/task/HuntTask";
 interface GameObject {
     isSpawned: boolean;
     resetGuardModeToIdle(): void;
@@ -237,7 +238,8 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
         return task.constructor === MoveTask ||
             task.constructor === AttackTask ||
             task.constructor === AttackMoveTask ||
-            task.constructor === AttackMoveTargetTask;
+            task.constructor === AttackMoveTargetTask ||
+            task.constructor === HuntTask;
     }
     dispose(): void {
         this.clearOrders();
