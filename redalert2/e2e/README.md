@@ -297,6 +297,47 @@ shot on the base where the action happens (the bot's; the player's for
 off-camera and is checked only through the engine's `defeated` flag, and the
 score screen is GUI, not world. Decided by the orchestrator, 2026-11-22.
 
+## Bots against bots: `bot-full-game`
+
+The local player observes; two or more built-in bots (Brutal by default) play a
+whole match at game speed 6 (task `bot-full-game`, yr-port 5.6a; spec
+`kflow/specs/skirmish-bot.md`, SPEC-BOT-*). A measuring run: a red per-bot
+criterion is a defect of the bot. The helpers live in `lib/botMatch.mjs`
+(`toBotMatch` seats the observer and the bots, `frameBots` zooms the free
+camera out over every start area, `installBotTap` records per bot) and the
+verdict rules in `lib/botVerdicts.mjs` (pure, `botVerdicts.test.mjs`). The tap
+counts ore income where ore becomes credits, by wrapping
+`ReturnOreTask.prototype.onTick` from the page, never as a credit delta. The
+run prints a verdict table (PASS / FAIL / UNJUDGED with the numbers) and writes
+it as JSON to the output directory before the expectations run.
+
+```
+python ../scripts/e2e/e2e-run.py bot-full-game -- bun run e2e bot-full-game
+```
+
+| variable | default | meaning |
+|---|---|---|
+| `E2E_BOT_SIDES` | `Americans,Russians` | one country per bot, a name regex or a countryId |
+| `E2E_BOT_TEAMS` | none | one team id per bot (`0,0,1,1` for a 2-on-2) |
+| `E2E_BOT_STARTS` | `0,1,...` | start positions |
+| `E2E_BOT_DIFFICULTY` | `brutal` | `brutal`, `normal`, `easy`, `medium` |
+| `E2E_BOT_BUDGET_TICKS` | `43200` | ticks before the run stops (12 min at speed 6); in a shorter run a whole-match criterion (AC-7, AC-9, AC-10) that was not met is UNJUDGED for a bot still standing and FAIL for a defeated one; a met one is PASS |
+| `E2E_BOT_BREAK` | unset | `bot:<n>` silences the bot in AI slot n from its first tick (`breakEngine`); its AC-3..AC-6 must turn red |
+| `E2E_MAP` | `riverram.map` | the 2-on-2 run uses `mojosprt.map` (Mojo Sprite, 4 slots) |
+
+The atomic grain of this scenario is the same file with knobs, not a second
+file. `E2E_BOT_BUDGET_TICKS=5400` stops the run at the economy deadline, so it
+isolates the economy clauses AC-3..AC-6. `E2E_BOT_BREAK=bot:<n>` isolates the
+break of AC-16: the run expects exactly AC-3, AC-4, AC-5 and AC-6 of bot n to be
+FAIL. To find which behaviour a red grouped run broke, run it with
+`E2E_KEEP_GOING=1` and read the per-AC verdict table: it gives every clause of
+every bot its verdict and numbers in one run.
+
+The framing pads every start area by the 15-cell intrusion radius, and every 600
+ticks the run re-checks every object of every bot against the frame
+(`botsOnScreen`), zooming out when one has left it (`recheckFrame`). AC-14
+expects that no re-check left an object off the frame.
+
 ## Adding a scenario
 
 Create `scenarios/<name>.mjs` exporting:

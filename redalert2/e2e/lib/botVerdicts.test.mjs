@@ -1,0 +1,141 @@
+import { describe, test, expect } from 'bun:test';
+import { judgeBot, judgeSuperweapons, judgeEnd, judgeAllies, lateFor, PASS, FAIL, UNJUDGED } from './botVerdicts.mjs';
+
+// Task bot-full-game: the verdict rules of the bot-full-game scenario, judged
+// without a browser.
+
+const bot = (over = {}) => ({
+    cyTick: 300, firstRefineryTick: 2000, twoCollectorsTick: 2100,
+    income: { base: 500, credited: 1000, unloads: 2, firstTick: 3000 },
+    produced: {
+        E1: { count: 5, combat: true, exclusive: true },
+        MTNK: { count: 3, combat: true, exclusive: false },
+        FV: { count: 1, combat: true, exclusive: true },
+        HARV: { count: 1, combat: false, exclusive: true },
+    },
+    buildable: { combat: 12, exclusive: 10 },
+    swBuilt: {}, swReady: [], intrusion: { tick: 9000, unit: 'MTNK', dist: 12, yardOf: 'b' },
+    structureHits: { hits: 4, hp: 300, firstTick: 9100 },
+    defeatedTick: null,
+    ...over,
+});
+
+test('AC-3..AC-10: a bot that does everything in time passes, AC-8 waits for a superweapon', () => {
+    const v = judgeBot(bot(), { lastTick: 43200 });
+    for (const ac of ['AC-3', 'AC-4', 'AC-5', 'AC-6', 'AC-7', 'AC-9', 'AC-10']) expect([ac, v[ac].verdict]).toEqual([ac, PASS]);
+    expect(v['AC-8'].verdict).toBe(UNJUDGED);
+});
+
+test('AC-3..AC-6: a silenced bot fails every economy deadline it outlived', () => {
+    const silent = bot({ cyTick: null, firstRefineryTick: null, twoCollectorsTick: null,
+        income: { base: 0, credited: 0, unloads: 0, firstTick: null } });
+    const v = judgeBot(silent, { lastTick: 6000 });
+    for (const ac of ['AC-3', 'AC-4', 'AC-5', 'AC-6']) expect([ac, v[ac].verdict]).toEqual([ac, FAIL]);
+});
+
+test('AC-3..AC-6: a bot defeated before the limit without the event fails', () => {
+    const silent = bot({ cyTick: null, firstRefineryTick: null, twoCollectorsTick: null,
+        income: { base: 0, credited: 0, unloads: 0, firstTick: null }, defeatedTick: 4769 });
+    const v = judgeBot(silent, { lastTick: 4769 });
+    for (const ac of ['AC-3', 'AC-4', 'AC-5', 'AC-6']) expect([ac, v[ac].verdict]).toEqual([ac, FAIL]);
+});
+
+test('AC-3..AC-6: a deadline the run never reached is not judged', () => {
+    const v = judgeBot(bot({ firstRefineryTick: null }), { lastTick: 3000 });
+    expect(v['AC-4'].verdict).toBe(UNJUDGED);
+    expect(v['AC-3'].verdict).toBe(PASS);
+});
+
+test('AC-4: a refinery that comes after the limit fails', () => {
+    expect(judgeBot(bot({ firstRefineryTick: 5401 }), { lastTick: 43200 })['AC-4'].verdict).toBe(FAIL);
+});
+
+test('AC-7: two combat types, or no side-exclusive one, fail a judged run and stay open in a short one', () => {
+    const two = bot({ produced: { E1: { count: 5, combat: true, exclusive: true }, MTNK: { count: 1, combat: true, exclusive: true } } });
+    expect(judgeBot(two, { lastTick: 43200 })['AC-7'].verdict).toBe(FAIL);
+    expect(judgeBot(two, { lastTick: 3000 })['AC-7'].verdict).toBe(UNJUDGED);
+    const shared = bot({ produced: { A: { count: 1, combat: true, exclusive: false }, B: { count: 1, combat: true, exclusive: false }, C: { count: 1, combat: true, exclusive: false } } });
+    expect(judgeBot(shared, { lastTick: 43200 })['AC-7'].verdict).toBe(FAIL);
+});
+
+test('AC-9 / AC-10: no intrusion and no structure hit fail a judged run', () => {
+    const v = judgeBot(bot({ intrusion: null, structureHits: { hits: 0, hp: 0, firstTick: null } }), { lastTick: 43200 });
+    expect(v['AC-9'].verdict).toBe(FAIL);
+    expect(v['AC-10'].verdict).toBe(FAIL);
+});
+
+test('AC-8: fired within 1500 ticks passes, later fails, an open window or a lost weapon is not judged', () => {
+    const ready = (tick, activatedTick, lostTick = null) => ({ name: 'NUKE', type: 0, tick, activatedTick, lostTick });
+    expect(judgeSuperweapons(bot({ swReady: [ready(10000, 10075)] }), 43200).verdict).toBe(PASS);
+    expect(judgeSuperweapons(bot({ swReady: [ready(10000, 11501)] }), 43200).verdict).toBe(FAIL);
+    expect(judgeSuperweapons(bot({ swReady: [ready(10000, null)] }), 43200).verdict).toBe(FAIL);
+    expect(judgeSuperweapons(bot({ swReady: [ready(42000, null)] }), 43200).verdict).toBe(UNJUDGED);
+    expect(judgeSuperweapons(bot({ swReady: [ready(10000, null, 10500)] }), 43200).verdict).toBe(UNJUDGED);
+    expect(judgeSuperweapons(bot({ swReady: [ready(10000, 10075), ready(20000, null)] }), 43200).verdict).toBe(FAIL);
+    const curtain = (tick, activatedTick) => ({ name: 'IRONCURTAIN', type: 1, tick, activatedTick, lostTick: null });
+    expect(judgeSuperweapons(bot({ swReady: [curtain(10000, null)] }), 43200).verdict).toBe(UNJUDGED);
+    // Session decision: a conditional superweapon is reported, never judged,
+    // even when it fires late; its wait is in the detail.
+    const late = judgeSuperweapons(bot({ swReady: [curtain(10000, 30000)] }), 43200);
+    expect(late.verdict).toBe(UNJUDGED);
+    expect(late.detail).toContain('IRONCURTAIN ready@10000 fired +20000');
+    expect(judgeSuperweapons(bot({ swReady: [curtain(10000, 10075)] }), 43200).verdict).toBe(UNJUDGED);
+    // A conditional row does not mask the verdict of a plain one beside it.
+    expect(judgeSuperweapons(bot({ swReady: [curtain(10000, 30000), ready(20000, 20075)] }), 43200).verdict).toBe(PASS);
+});
+
+test('AC-11: an end within budget after a defeat passes; no end fails a judged run', () => {
+    const base = { defeats: [{ player: 'b', tick: 30000 }], ended: true, endTick: 30001, lastTick: 30001, stalemate: false };
+    expect(judgeEnd(base, 43200, true).verdict).toBe(PASS);
+    expect(judgeEnd({ ...base, ended: false, endTick: null, defeats: [], lastTick: 43200 }, 43200, true).verdict).toBe(FAIL);
+    expect(judgeEnd({ ...base, ended: false, endTick: null, defeats: [], lastTick: 4000 }, 4000, false).verdict).toBe(UNJUDGED);
+});
+
+test('AC-13: any aimed hit between allies fails; splash alone passes; no alliance is not judged', () => {
+    const quiet = { count: 0, hp: 0, rows: [] };
+    const state = (aimed) => ({ bots: {
+        a: { allyAimed: { count: aimed, hp: aimed * 10, rows: [] }, allySplash: { count: 3, hp: 30, rows: [] } },
+        b: { allyAimed: quiet, allySplash: quiet },
+    } });
+    expect(judgeAllies(state(0), true).verdict).toBe(PASS);
+    expect(judgeAllies(state(1), true).verdict).toBe(FAIL);
+    expect(judgeAllies(state(0), false).verdict).toBe(UNJUDGED);
+});
+
+test('AC-9 / AC-10: against an enemy that never stood a yard or a building there is nothing to judge', () => {
+    const v = judgeBot(bot({ intrusion: null, structureHits: { hits: 0, hp: 0, firstTick: null } }),
+        { lastTick: 5565, enemyYard: false, enemyBuilt: false });
+    expect(v['AC-9'].verdict).toBe(UNJUDGED);
+    expect(v['AC-10'].verdict).toBe(UNJUDGED);
+});
+
+describe('AC-7 / AC-9 / AC-10 in a run shorter than the match budget', () => {
+    const idle = { produced: { E1: { count: 2, combat: true, exclusive: true } }, intrusion: null,
+        structureHits: { hits: 0, hp: 0, firstTick: null } };
+
+    test('a condition met in a short run passes: the winner of a short match is not failed', () => {
+        const v = judgeBot(bot(), { lastTick: 6494 });
+        for (const ac of ['AC-7', 'AC-9', 'AC-10']) expect([ac, v[ac].verdict]).toEqual([ac, PASS]);
+    });
+
+    test('a condition not met by the full budget fails', () => {
+        const v = judgeBot(bot(idle), { lastTick: 43200 });
+        for (const ac of ['AC-7', 'AC-9', 'AC-10']) expect([ac, v[ac].verdict]).toEqual([ac, FAIL]);
+    });
+
+    test('a condition not met by a bot defeated in a short run fails', () => {
+        const v = judgeBot(bot({ ...idle, defeatedTick: 5564 }), { lastTick: 5564 });
+        for (const ac of ['AC-7', 'AC-9', 'AC-10']) expect([ac, v[ac].verdict]).toEqual([ac, FAIL]);
+    });
+
+    test('a condition not met by a bot still standing when a short run stops is not judged', () => {
+        const v = judgeBot(bot(idle), { lastTick: 6000 });
+        for (const ac of ['AC-7', 'AC-9', 'AC-10']) expect([ac, v[ac].verdict]).toEqual([ac, UNJUDGED]);
+    });
+
+    test('a shortened E2E_BOT_BUDGET_TICKS is not the match budget', () => {
+        expect(lateFor(bot(), 5400)).toBe(false);
+        expect(lateFor(bot(), 43200)).toBe(true);
+        expect(lateFor(bot({ defeatedTick: 100 }), 200)).toBe(true);
+    });
+});

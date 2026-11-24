@@ -166,14 +166,24 @@ export const pickTarget = (page, forceIds) => page.evaluate((ids) => {
 /**
  * Deliberate-break knobs, for the scenario's own red runs. `end` silences the
  * engine's end-of-game check; `bot` silences the bot manager's tick (which also
- * drains the bot's action queue); `freeze` stops the sim (`game.update` becomes a no-op). Both replace one engine method on the instance.
+ * drains the bot's action queue); `bot:<n>` silences the one bot in AI slot n
+ * (`game.getAiPlayerName(n)`): its `onGameTick` and `onGameEvent` become no-ops,
+ * so it issues no new action while every other bot plays on; `freeze` stops the
+ * sim (`game.update` becomes a no-op). Each replaces one method on the instance.
  */
 export const breakEngine = (page, what) => page.evaluate((kind) => {
     const game = window.__ra2debug.game;
     if (kind === 'end') game.checkGameEndConditions = () => {};
     else if (kind === 'bot') game.botManager.update = () => {};
-    else if (kind === 'freeze') game.update = () => {};
-    else throw new Error(`unknown break '${kind}' (end | bot | freeze)`);
+    else if (/^bot:\d+$/.test(kind)) {
+        const name = game.getAiPlayerName(Number(kind.slice(4)));
+        const bot = game.botManager.bots.get(game.getPlayerByName(name));
+        if (!bot) throw new Error(`break '${kind}': no bot plays ${name}`);
+        bot.onGameTick = () => {};
+        bot.onGameEvent = () => {};
+        return `${kind} (${name})`;
+    } else if (kind === 'freeze') game.update = () => {};
+    else throw new Error(`unknown break '${kind}' (end | bot | bot:<n> | freeze)`);
     return kind;
 }, what);
 

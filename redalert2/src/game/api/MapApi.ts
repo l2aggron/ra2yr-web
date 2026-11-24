@@ -115,7 +115,9 @@ export class MapApi {
         return this.map.terrain.getPassableSpeed(tile, speedType, isFoot, options) > 0;
     }
     findPath(tile: any, ...args: any[]) {
-        const [isFoot, start, end, options] = args[0] !== 'boolean'
+        // Two forms: (speedType, start, end, options) derives isFoot from the
+        // speed type; (speedType, isFoot, start, end, options) passes it.
+        const [isFoot, start, end, options] = typeof args[0] !== 'boolean'
             ? [tile === SpeedType.Foot, ...args]
             : args;
         const path = this.game.map.terrain.computePath(tile, isFoot, start.tile, start.onBridge, end.tile, end.onBridge, {
@@ -145,10 +147,14 @@ export class MapApi {
             const trait = obj.traits.get(TiberiumTrait);
             const type = trait.getTiberiumType();
             const count = trait.getBailCount();
+            // rulesmd.ini [Tiberiums]: Riparius (0) and the two extra types
+            // Vinifera (2) and Aboreus (3) all carry Value=25, the ore value;
+            // only Cruentus (1, Value=50) is gems.
+            const gems = type === TiberiumType.Gems;
             return {
                 tile: obj.tile,
-                ore: type === TiberiumType.Ore ? count : 0,
-                gems: type === TiberiumType.Gems ? count : 0,
+                ore: gems ? 0 : count,
+                gems: gems ? count : 0,
                 spawnsOre: false,
             };
         }

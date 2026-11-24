@@ -30,10 +30,9 @@
 //
 // Knobs: E2E_MAP (default break.map), E2E_ALLY_TEAMS (bot teams, default
 // 3,3,0), E2E_ALLY_BUDGET_TICKS (default 12000 = 200 s at speed 6).
-import { click, toMenu, setLobbyMap, setLobbySpeed } from '../lib/browser.mjs';
-import { EventType, GameSpeed, caption, markAction, revealMap, revealCast, frameCast } from '../lib/game.mjs';
+import { EventType, GameSpeed, caption, markAction } from '../lib/game.mjs';
+import { toBotMatch, frameBots } from '../lib/botMatch.mjs';
 import { AiDifficulty } from '../../src/game/gameopts/GameOpts.ts';
-import { OBS_COUNTRY_ID } from '../../src/game/gameopts/constants.ts';
 
 export const description = 'Two Brutal bots on one lobby team (team D on a 3-player map) stay allied and never attack each other';
 export const boot = 'menu';
@@ -48,38 +47,14 @@ export async function run({ page, config, expect, table, section, log }) {
     const mapName = config.map ?? map;
     const budget = Number(env.E2E_ALLY_BUDGET_TICKS ?? 12000);
     const teams = (env.E2E_ALLY_TEAMS ?? '3,3,0').split(',').map(Number);
-    // [null, bot1, bot2, bot3]: d = difficulty, c = country, s = start, t = team.
-    const bots = [null,
-        { d: AiDifficulty.Brutal, c: 0, s: 0, t: teams[0] },
-        { d: AiDifficulty.Brutal, c: 1, s: 1, t: teams[1] },
-        { d: AiDifficulty.Brutal, c: 6, s: 2, t: teams[2] }];
+    // Countries 0, 1, 6 (Americans, Alliance, Arabs), start positions 0..2.
+    const bots = [0, 1, 6].map((country, i) => ({ country, difficulty: AiDifficulty.Brutal, start: i, team: teams[i] }));
 
     section(`lobby: observer + 3 Brutal bots on ${mapName}, teams ${teams.join(',')}, speed ${config.gameSpeed}`);
-    await page.evaluate(([country, botsJson]) => {
-        localStorage.setItem('_r_lastCountry', String(country));
-        localStorage.setItem('_r_lastBots', botsJson);
-        localStorage.setItem('_r_lastMode', '1');
-    }, [OBS_COUNTRY_ID, JSON.stringify(bots)]);
-    await setLobbyMap(page, mapName);
-    await toMenu(page);
-    await click(page, 'Skirmish');
-    await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
-    await page.waitForTimeout(3000);
-    const lobby = await page.evaluate(() => {
-        const l = window.__ra2debug.skirmishLobby;
-        return { map: l.gameOpts.mapName, mode: l.gameOpts.gameMode, maxSlots: l.gameOpts.maxSlots,
-            teams: l.gameOpts.aiPlayers.slice(1, 4).map((ai) => ai?.teamId ?? null),
-            shown: (l.formModel?.playerSlots ?? []).slice(1, 4).map((s) => s?.team ?? null),
-            teamsAllowed: l.formModel?.teamsAllowed };
-    });
-    log(`  lobby ${JSON.stringify(lobby)}`);
+    const { lobby } = await toBotMatch(page, log, { bots, map: mapName, speed: config.gameSpeed });
     expect(lobby.map === mapName, `the lobby is on ${mapName}`, lobby);
     expect(JSON.stringify(lobby.teams) === JSON.stringify(teams) && JSON.stringify(lobby.shown) === JSON.stringify(teams),
         `AC-3: the lobby shows and holds bot teams ${teams.join(',')}`, lobby);
-    await setLobbySpeed(page, config.gameSpeed);
-    await page.evaluate(() => window.__ra2debug.skirmishLobby.startGame());
-    await page.waitForFunction(() => !!window.__ra2debug?.game && !!window.__ra2debug?.helpers, null, { timeout: config.bootTimeoutMs });
-    await page.waitForTimeout(3000);
 
     const start = await page.evaluate(([damageType]) => {
         const game = window.__ra2debug.game;
@@ -107,8 +82,6 @@ export async function run({ page, config, expect, table, section, log }) {
             if (list.length < 50) list.push(row);
             list.count = (list.count ?? 0) + 1;
         });
-        // The three bases as the cast, for revealCast / frameCast.
-        window.__e2eCast = Object.fromEntries(players.map((p, i) => [`bot${i + 1}`, p.getOwnedObjects()]));
         window.__allyTap = tap;
         return {
             ...tap,
@@ -125,41 +98,10 @@ export async function run({ page, config, expect, table, section, log }) {
             `AC-1: at the start ${pair.a} and ${pair.b} are ${sameTeam(a, b) ? '' : 'not '}allied (teams ${teams[a]}, ${teams[b]})`, pair);
     }
 
-    // A whole-match observation: the camera zooms out over the three bases.
-    // The local observer has no shroud at all (MapShroudTrait keeps none for it,
-    // and revealMap throws on that), so nothing is in the black for it. The
-    // shared revealCast / frameCast read the local player's shroud
-    // unconditionally; for the few hundred ms they run, a shroud that hides
-    // nothing stands in for the missing one, and the real lookup is put back.
-    const observerShroud = await page.evaluate(() => {
-        const debug = window.__ra2debug;
-        const trait = debug.game.mapShroudTrait;
-        if (trait.getPlayerShroud(debug.localPlayer)) return false;
-        const real = trait.getPlayerShroud;
-        const none = { revealAround: () => undefined, revealAll: () => undefined, isShrouded: () => false };
-        trait.getPlayerShroud = (player) => (player === debug.localPlayer ? none : real.call(trait, player));
-        window.__allyRealShroud = real;
-        return true;
-    });
-    if (!observerShroud) await revealMap(page);
-    let revealed;
-    let framed;
-    try {
-        // The three bases of Break do not fit at the product's minimum zoom
-        // (0.4), and two of them sit on the map's bottom edge where the pan
-        // clamps: a maxZoom above 2 turns the free camera on (zoom floor 0.1,
-        // no pan limits, CameraZoom.setZoom), so all three bases are in frame.
-        revealed = await revealCast(page);
-        framed = await frameCast(page, null, { padding: 0.95, maxZoom: 2.5 });
-    } finally {
-        if (observerShroud) {
-            await page.evaluate(() => {
-                const trait = window.__ra2debug.game.mapShroudTrait;
-                trait.getPlayerShroud = window.__allyRealShroud;
-                delete window.__allyRealShroud;
-            });
-        }
-    }
+    // A whole-match observation: the free camera zooms out over the three bases
+    // (botMatch.frameBots; the three bases of Break do not fit at the product's
+    // minimum zoom 0.4, and two of them sit on the map's bottom edge).
+    const { observerShroud, revealed, framed } = await frameBots(page);
     log(`  local player is an observer without a shroud: ${observerShroud}`);
     log(`  framing ${JSON.stringify({ clear: revealed.clear, visible: framed.visible, fits: framed.fits, zoom: framed.zoom })}`);
     expect(revealed.clear, 'all three bases are out of the shroud', revealed.shrouded);
