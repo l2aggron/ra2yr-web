@@ -2,6 +2,20 @@ import { CollisionType } from '@/game/gameobject/unit/CollisionType';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+/**
+ * The attacker a spawned missile's blast names: its launcher while that lives,
+ * nobody once it is gone. Retail TechnoClass::RegisterDestruction @0x702D40
+ * credits the missile's SpawnOwner (TechnoClass+0x2D4), and
+ * TechnoClass::PointerExpired @0x7077C0 clears SpawnOwner when the launcher
+ * expires, so a missile that outlives its launcher scores nobody. Both
+ * detonation sites use this helper: the arrival callback in AirSpawnTrait and
+ * the destroyed-in-flight path below. VeteranTrait[NotifyTargetDestroy.onDestroy]
+ * already refuses to score a destroyed source (VeteranTrait.ts:80, early return), so
+ * this is not the only gate; it makes the attacker shape match retail.
+ */
+export function missileBlastScorer(launcher: GameObject): GameObject | undefined {
+    return launcher.isDestroyed ? undefined : launcher;
+}
 export class MissileSpawnTrait {
     private warhead?: any;
     private damage?: number;
@@ -20,7 +34,9 @@ export class MissileSpawnTrait {
     }
     [NotifyDestroy.onDestroy](gameObject: GameObject, world: World): void {
         if (this.warhead && this.damage && this.launcher) {
-            this.warhead.detonate(world, this.damage, gameObject.tile, gameObject.tileElevation, gameObject.position.worldPosition, gameObject.zone, CollisionType.None, world.createTarget(undefined, gameObject.tile), { player: gameObject.owner, obj: this.launcher, weapon: undefined } as any, false, undefined, undefined);
+            // The scorer is the missile's SpawnOwner (see missileBlastScorer); the player stays set.
+            const scorer = missileBlastScorer(this.launcher);
+            this.warhead.detonate(world, this.damage, gameObject.tile, gameObject.tileElevation, gameObject.position.worldPosition, gameObject.zone, CollisionType.None, world.createTarget(undefined, gameObject.tile), { player: gameObject.owner, obj: scorer, weapon: undefined } as any, false, undefined, undefined);
         }
     }
     dispose(): void {

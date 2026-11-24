@@ -14,6 +14,7 @@ import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { NotifyUnspawn } from "@/game/gameobject/trait/interface/NotifyUnspawn";
 import { NotifyWarpChange } from "@/game/gameobject/trait/interface/NotifyWarpChange";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
+import { missileBlastScorer } from "@/game/gameobject/trait/MissileSpawnTrait";
 interface MissileLaunch {
     missile: any;
     targetTile: any;
@@ -162,7 +163,7 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
                             const offset = Coords.vecGroundToWorld(FacingUtil.toMapCoords(missile.direction).multiplyScalar(1));
                             const detonationPos = launch.targetWorldPos.clone().add(offset);
                             const targetZone = world.map.getTileZone(launch.targetTile);
-                            launch.warhead.detonate(world, launch.damage, launch.targetTile, launch.targetBridge?.tileElevation ?? 0, detonationPos, targetZone, launch.targetBridge ? CollisionType.OnBridge : CollisionType.None, launch.target, { player: missile.owner, obj: gameObject, weapon: undefined } as any, false, undefined, undefined);
+                            launch.warhead.detonate(world, launch.damage, launch.targetTile, launch.targetBridge?.tileElevation ?? 0, detonationPos, targetZone, launch.targetBridge ? CollisionType.OnBridge : CollisionType.None, launch.target, { player: missile.owner, obj: missileBlastScorer(gameObject), weapon: undefined } as any, false, undefined, undefined);
                         }
                     })).setCancellable(false));
                     const missileIndex = this.spawns.indexOf(missile);

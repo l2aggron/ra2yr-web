@@ -1,0 +1,220 @@
+import { describe, expect, test } from 'bun:test';
+// KillCredit pulls AttackTrait in via the task-module import cycle; HarvesterTrait first gives the app's load order.
+import '@/game/gameobject/trait/HarvesterTrait';
+import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
+import { Traits } from '@/game/Traits';
+import { MissileSpawnTrait } from '@/game/gameobject/trait/MissileSpawnTrait';
+import { VeteranTrait } from '@/game/gameobject/trait/VeteranTrait';
+import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
+import { registerKillCredit } from '@/game/gameobject/KillCredit';
+import { AirSpawnTrait } from '@/game/gameobject/trait/AirSpawnTrait';
+import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
+import { SpawnLinkTrait } from '@/game/gameobject/trait/SpawnLinkTrait';
+import { CallbackTask } from '@/game/gameobject/task/system/CallbackTask';
+import { Vector3 } from '@/game/math/Vector3';
+
+// Task yr-spawner-kill-credit. Retail TechnoClass::RegisterDestruction @0x702D40:
+// a Trainable killer keeps the kill, else a Spawned one (TechnoType+0xD68)
+// credits SpawnOwner (+0x2D4) when that is set and Trainable. SpawnOwner is
+// cleared by TechnoClass::PointerExpired @0x7077C0 when the launcher leaves.
+// Our missile hands the blast to its launcher as the attacker (MissileSpawnTrait),
+// so the missile never scores; a dead launcher must score nobody.
+
+const veteranRules: any = {
+    veteranRatio: 1,
+    veteranCap: VeteranLevel.Elite,
+    veteranSpeed: 1,
+    veteranArmor: 1,
+    veteranCombat: 1,
+    veteranROF: 1,
+    veteranSight: 1,
+};
+
+const world: any = {
+    rules: { general: { cloakDelay: 0 } },
+    events: { dispatch: () => undefined },
+    areFriendly: () => false,
+    createTarget: () => ({}),
+    addObjectTrait: (obj: any, trait: any) => obj.traits.add(trait),
+};
+
+/** A Trainable techno with a live VeteranTrait, as ObjectFactory builds one. */
+function trainable(name: string, cost: number): any {
+    const obj: any = {
+        name,
+        rules: { cost, veteranAbilities: new Set(), eliteAbilities: new Set() },
+        traits: new Traits(),
+        unitOrderTrait: { isIdle: () => false },
+        isDestroyed: false,
+        isTechno: () => true,
+        isInfantry: () => false,
+        isUnit: () => true,
+        resetGuardModeToIdle: () => undefined,
+        get veteranLevel(): VeteranLevel {
+            return this.veteranTrait ? this.veteranTrait.veteranLevel : VeteranLevel.None;
+        },
+    };
+    obj.veteranTrait = new VeteranTrait(obj, veteranRules);
+    obj.traits.add(obj.veteranTrait);
+    return obj;
+}
+
+/** Trainable=no, Spawned=yes: DMISL, CMISL, V3ROCKET carry no VeteranTrait (ObjectFactory.ts:171). */
+function missile(): any {
+    return {
+        name: 'V3ROCKET',
+        rules: { cost: 0 },
+        traits: new Traits(),
+        isDestroyed: false,
+        owner: { name: 'Owner' },
+        tile: { rx: 1, ry: 1 },
+        tileElevation: 0,
+        position: { worldPosition: {} },
+        zone: 0,
+        veteranLevel: VeteranLevel.None,
+    };
+}
+
+function victim(): any {
+    return {
+        name: 'victim',
+        rules: { cost: 500, dontScore: false, insignificant: false },
+        veteranLevel: VeteranLevel.None,
+        isTechno: () => true,
+    };
+}
+
+/** Game.destroyObject (Game.ts:734-736): credit goes to killer.obj when there is one. */
+function destroyVictimWith(killer: any): void {
+    if (killer?.obj) {
+        registerKillCredit(killer.obj, victim(), undefined, world);
+    }
+}
+
+/** The missile reaches its target: MissileSpawnTrait detonates the warhead; returns the weaponInfo it handed over. */
+function detonate(launcher: any, flying: any = missile()): any {
+    const killers: any[] = [];
+    const warhead = { detonate: (...args: any[]) => killers.push(args[8]) };
+    const trait = new MissileSpawnTrait().setWarhead(warhead).setDamage(100).setLauncher(launcher);
+    (trait as any)[NotifyDestroy.onDestroy](flying, world);
+    expect(killers).toHaveLength(1);
+    return killers[0];
+}
+
+/**
+ * The missile reaches its target tile: AirSpawnTrait's tick queues MoveTask + CallbackTask
+ * on the missile, and the CallbackTask detonates the warhead. Runs that real callback and
+ * returns the weaponInfo it handed over.
+ */
+function arrive(launcher: any, flying: any = missile()): any {
+    const killers: any[] = [];
+    const warhead: any = { detonate: (...args: any[]) => killers.push(args[8]) };
+    const queued: any[] = [];
+    flying.pitch = 0;
+    flying.direction = 0;
+    flying.unitOrderTrait = { addTask: (task: any) => queued.push(task) };
+    flying.dispose = () => undefined;
+    const missileRules = { pauseFrames: 0, pitchInitial: 0, pitchFinal: 0, tiltFrames: 1 };
+    const tickWorld: any = {
+        rules: { general: { getMissileRules: () => missileRules, cMisl: {} } },
+        map: { getTileZone: () => 0 },
+        unspawnObject: () => undefined,
+    };
+    launcher.rules.spawnsNumber = 1;
+    const spawner = new AirSpawnTrait();
+    (spawner as any).spawns = [flying];
+    (spawner as any).missileLaunches = [{
+        missile: flying,
+        targetTile: { rx: 2, ry: 2 },
+        targetBridge: undefined,
+        targetWorldPos: new Vector3(0, 0, 0),
+        target: {},
+        warhead,
+        damage: 100,
+    }];
+    spawner[NotifyTick.onTick](launcher, tickWorld);
+    expect(queued).toHaveLength(1);
+    const callback = queued[0].children.find((t: any) => t instanceof CallbackTask);
+    callback.onTick(flying);
+    expect(killers).toHaveLength(1);
+    return killers[0];
+}
+
+// Victim cost 500, VeteranRatio 1: a 400-cost scorer crosses its threshold (401) and rises to Veteran.
+describe('AC-1 / AC-2 a missile kill scores the launcher, not the missile', () => {
+    test('the launcher gains the kill score and the missile gets none', () => {
+        const launcher = trainable('V3', 400);
+        const flying = missile();
+        flying.veteranTrait = new VeteranTrait(flying, veteranRules);
+        flying.rules.cost = 400;
+        flying.traits.add(flying.veteranTrait);
+
+        const killer = detonate(launcher, flying);
+        destroyVictimWith(killer);
+
+        expect(killer.obj).toBe(launcher);
+        expect(launcher.veteranLevel).toBe(VeteranLevel.Veteran);
+        expect(flying.veteranTrait.veteranLevel).toBe(VeteranLevel.None);
+    });
+
+    test('arrival path (AirSpawnTrait CallbackTask): the live launcher is the attacker and gains the score', () => {
+        const launcher = trainable('V3', 400);
+
+        const killer = arrive(launcher);
+        destroyVictimWith(killer);
+
+        expect(killer.obj).toBe(launcher);
+        expect(launcher.veteranLevel).toBe(VeteranLevel.Veteran);
+    });
+});
+
+describe('AC-3 / AC-4 a launched aircraft keeps its own kill', () => {
+    test('HORNET (Trainable by default) scores itself and its carrier gets nothing', () => {
+        const carrier = trainable('CARRIER', 400);
+        const hornet = trainable('HORNET', 400);
+        // Linked to its carrier as AirSpawnTrait.prepareLaunch does for a non-missile spawn.
+        hornet.spawnLinkTrait = new SpawnLinkTrait();
+        hornet.spawnLinkTrait.setParent(carrier);
+        expect(hornet.spawnLinkTrait.getParent()).toBe(carrier);
+
+        // The hornet fires its own weapon: the attacker is the hornet.
+        registerKillCredit(hornet, victim(), undefined, world);
+
+        expect(hornet.veteranLevel).toBe(VeteranLevel.Veteran);
+        expect(carrier.veteranLevel).toBe(VeteranLevel.None);
+    });
+});
+
+describe('AC-5 the launcher died while its missile flies', () => {
+    test('retail PointerExpired @0x7077C0 cleared SpawnOwner: the blast has no scorer', () => {
+        const launcher = trainable('V3', 400);
+        launcher.isDestroyed = true;
+
+        const killer = detonate(launcher);
+        destroyVictimWith(killer);
+
+        expect(killer.obj).toBeUndefined();
+        expect(launcher.veteranLevel).toBe(VeteranLevel.None);
+    });
+
+    test('the blast still carries the missile owner, so the damage and the player stats stand', () => {
+        const launcher = trainable('V3', 400);
+        launcher.isDestroyed = true;
+        const flying = missile();
+
+        expect(detonate(launcher, flying).player).toBe(flying.owner);
+    });
+
+    test('arrival path (AirSpawnTrait CallbackTask): a dead launcher is no attacker and nobody scores', () => {
+        const launcher = trainable('V3', 400);
+        launcher.isDestroyed = true;
+        const flying = missile();
+
+        const killer = arrive(launcher, flying);
+        destroyVictimWith(killer);
+
+        expect(killer.obj).toBeUndefined();
+        expect(killer.player).toBe(flying.owner);
+        expect(launcher.veteranLevel).toBe(VeteranLevel.None);
+    });
+});
