@@ -1,3 +1,5 @@
+import { absorberPipFrames, garrisonPipFrames, garrisonPipsKey } from "@/engine/renderable/entity/occupantPips";
+import { PERSON_EMPTY_PIP } from "@/game/type/PipIndex";
 import { buildingSelectionBoxSegments } from '@/engine/renderable/entity/buildingSelectionBox';
 import { TextureAtlas } from '../../gfx/TextureAtlas';
 import { IndexedBitmap } from '../../../data/Bitmap';
@@ -106,9 +108,7 @@ interface GameObject {
         level: HealthLevel;
     };
     garrisonTrait?: {
-        units: {
-            length: number;
-        };
+        units: ReadonlyArray<{ rules: { occupyPip: number } }>;
     };
     absorbTrait?: {
         units: {
@@ -548,15 +548,24 @@ export class PipOverlay {
         const holder = gameObject.garrisonTrait ?? gameObject.absorbTrait;
         if (holder?.units.length && !this.objectIsOpaqueToViewer()) {
             const occupiedSlots = holder.units.length;
-            const maxSlots = gameObject.garrisonTrait
+            const garrison = gameObject.garrisonTrait;
+            const maxSlots = garrison
                 ? gameObject.rules.maxNumberOccupants!
                 : gameObject.rules.passengers!;
+            // Garrison: one frame per slot from each occupant's OccupyPip.
+            // Absorber (SPEC-BIOR-21): occupied 7, empty 6.
+            const frames = garrison
+                ? garrisonPipFrames(garrison.units, maxSlots)
+                : absorberPipFrames(occupiedSlots, maxSlots);
             const geometries: THREE.BufferGeometry[] = [];
             const spacing = 4 * Coords.ISO_WORLD_SCALE;
-            const emptySlotImage = PipOverlay.pipsFile.getImage(6);
-            const occupiedSlotImage = PipOverlay.pipsFile.getImage(7);
             for (let i = 1; i <= maxSlots; i++) {
-                const image = i <= occupiedSlots ? occupiedSlotImage : emptySlotImage;
+                let frame = frames[i - 1];
+                if (frame >= PipOverlay.pipsFile.numImages) {
+                    console.warn(`[PipOverlay] pips.shp has no frame ${frame} (${gameObject.name}); drawing the empty slot`);
+                    frame = PERSON_EMPTY_PIP;
+                }
+                const image = PipOverlay.pipsFile.getImage(frame);
                 const geometry = PipOverlay.geometries.get(image)!.clone();
                 const xOffset = spacing * i + spacing / 2;
                 geometry.applyMatrix4(new THREE.Matrix4().makeTranslation(xOffset, 0, gameObject.art.foundation.height * Coords.getWorldTileSize()));
@@ -1046,7 +1055,11 @@ export class PipOverlay {
     }
     private computePipsDataKey(gameObject: GameObject): any {
         if (gameObject.isBuilding()) {
-            return (gameObject.garrisonTrait ?? gameObject.absorbTrait)?.units.length;
+            const garrison = gameObject.garrisonTrait;
+            if (garrison) {
+                return garrisonPipsKey(garrison.units, gameObject.rules.maxNumberOccupants!);
+            }
+            return gameObject.absorbTrait?.units.length;
         }
         else if (gameObject.isVehicle()) {
             if (gameObject.harvesterTrait) {

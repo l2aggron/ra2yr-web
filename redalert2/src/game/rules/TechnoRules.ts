@@ -2,6 +2,7 @@ import { ObjectType } from "@/engine/type/ObjectType";
 import { SideType } from "@/game/SideType";
 import { SpeedType } from "@/game/type/SpeedType";
 import { PipColor } from "@/game/type/PipColor";
+import { PipIndex } from "@/game/type/PipIndex";
 import { LocomotorType } from "@/game/type/LocomotorType";
 import { MovementZone } from "@/game/type/MovementZone";
 import { ArmorType } from "@/game/type/ArmorType";
@@ -289,6 +290,7 @@ export class TechnoRules extends ObjectRules {
     declare burstDelay: (number | undefined)[];
     declare vhpScan: VhpScan;
     declare pip: PipColor;
+    declare occupyPip: PipIndex;
     declare passengers: number;
     declare gunner: boolean;
     declare openTopped: boolean;
@@ -704,6 +706,19 @@ export class TechnoRules extends ObjectRules {
         this.burstDelay = this.parseBurstDelay();
         this.vhpScan = this.ini.getEnum("VHPScan", VhpScan, VhpScan.None, true);
         this.pip = this.ini.getEnum("Pip", PipColor, PipColor.Green, true);
+        // InfantryTypeClass ctor 0x5236A0 stores 7 in +0xE00, but the default is looked up
+        // in the pip table by position (asm:197395), where slot 7 is PersonWhite: a
+        // keyless man shows frame 9. Reader 0x5240F5. ceiling: retail maps an unknown
+        // name to 1 (green dot); we keep 9 and warn - only mods can name one.
+        const occupyPip = this.ini.getEnum("OccupyPip", PipIndex, PipIndex.PersonWhite, true);
+        // A numeric TS enum also carries reverse keys ("9" -> "PersonWhite"); retail looks up
+        // names only, so a digit string is an unknown name.
+        if (typeof occupyPip === "number") {
+            this.occupyPip = occupyPip;
+        } else {
+            console.warn(`[TechnoRules] OccupyPip "${this.ini.getString("OccupyPip")}" is not a pip name; using PersonWhite`);
+            this.occupyPip = PipIndex.PersonWhite;
+        }
         this.passengers = this.ini.getNumber("Passengers");
         this.gunner = this.ini.getBool("Gunner");
         this.openTopped = this.ini.getBool("OpenTopped");
