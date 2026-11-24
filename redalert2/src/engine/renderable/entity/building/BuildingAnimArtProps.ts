@@ -312,6 +312,19 @@ export class BuildingAnimArtProps {
                 : inFront.indexOf(key) + 1;
         }
     }
+    /**
+     * Drop every slot whose image did not resolve (`collectAnimShpFiles` skips
+     * it with a warning). The renderable builds one object per surviving slot,
+     * so the art props and the object lists stay index-for-index the same; a
+     * slot kept here with no object behind it made `animObjects[type][i]`
+     * undefined ([GAGAP] ActiveAnim=GAGAP_A has no shape in any retail archive).
+     */
+    retainResolved(shpFiles: Map<BuildingAnimData, unknown>): void {
+        this.animsByType.forEach((anims, type) => {
+            this.animsByType.set(type, anims.filter((anim) => shpFiles.has(anim)));
+        });
+        this.assignDepthRanks();
+    }
     getByType(type: AnimationType): BuildingAnimData[] {
         if (!this.animsByType.has(type)) {
             throw new Error(`Animation type "${AnimationType[type]}" has no data`);

@@ -129,6 +129,7 @@ const l = new Map()
     A.AnimationType.FACTORY_ROOF_DEPLOYING,
     1,
 ]);
+const warnedMissingSlots = new Set<string>();
 export class Building {
     static lampTextures = new Map();
     gameObject: any;
@@ -283,6 +284,7 @@ export class Building {
         this.bibShpFile = E;
         let x = new N.BuildingShpHelper(this.imageFinder);
         w = this.animShpFiles = x.collectAnimShpFiles(w as any, this.objectArt) as any;
+        this.animArtProps.retainResolved(w);
         let O = (this.shpFrameInfos = x.getShpFrameInfos(this.objectArt, C, E, w as any)), M = this.buildingImageDataCache.get(this.gameObject.name);
         M ||
             ((M = y.aggregate(O.values(), `agg_${this.objectRules.name}.shp`)),
@@ -1331,7 +1333,14 @@ export class Building {
             throw new Error(`Missing animObjects for animType "${A.AnimationType[e]}"`);
         if (-1 !== t) {
             if (t >= r.length) {
-                t = Math.max(0, r.length - 1);
+                // The art declares no such slot (or its image never resolved).
+                // Skip it, and say so once per building type and anim type.
+                const key = `${this.objectRules?.name}:${A.AnimationType[e]}`;
+                if (!warnedMissingSlots.has(key)) {
+                    warnedMissingSlots.add(key);
+                    console.warn(`[Building] ${this.objectRules?.name} has no ${A.AnimationType[e]} anim slot ${t} (${r.length} declared); skipping it.`);
+                }
+                return;
             }
             r = [r[t]];
         }
