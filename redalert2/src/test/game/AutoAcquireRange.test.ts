@@ -69,7 +69,7 @@ function victimScenario(ownerIsAi: boolean, sight: number, weaponRange: number) 
     const weapon = {
         range: weaponRange,
         minRange: 0,
-        rules: { neverUse: false, drainWeapon: false, cellRangefinding: false, limboLaunch: false },
+        rules: { neverUse: false, drainWeapon: false, cellRangefinding: false, limboLaunch: false, range: weaponRange },
         projectileRules: { arcing: false, vertical: false, subjectToElevation: false, isAntiAir: false },
         warhead: { rules: { verses: new Map(), temporal: false, ivanBomb: false } },
         targeting: { canTarget: () => true },
@@ -79,8 +79,16 @@ function victimScenario(ownerIsAi: boolean, sight: number, weaponRange: number) 
         tile: { rx: 0, ry: 0, z: 0 },
         position: { tileElevation: 0, worldPosition: worldPos(0) },
         sight,
-        owner: { isAi: ownerIsAi, isNeutral: false, isCombatant: () => true },
+        owner: { isAi: ownerIsAi, isNeutral: false, isCombatant: () => true, hasThreatNode: true },
         rules: {
+            // Retail ThreatCoefficients @0x70CD10 reads the five weights from
+            // the shooter's own type (TechnoTypeClass+0x2C8..+0x2E8) while its
+            // house carries the threat-node flag (HouseClass+0x1FB). Only the
+            // special-threat term is live here.
+            threatCoefficients: {
+                targetEffectiveness: 0, targetSpecialThreat: 1, myEffectiveness: 0,
+                targetStrength: 0, targetDistance: 0,
+            },
             canRetaliate: true, canPassiveAquire: true, opportunityFire: true, harvester: false,
             armor: undefined, vhpScan: VhpScan.None, distributedFire: false, movementZone: undefined,
             detectDisguise: false, deployFire: false, airstrikeTeamType: undefined, needsEngineer: false,
@@ -111,7 +119,7 @@ const attackerAt = (tiles: number): any => ({
         civilian: false, insignificant: false, threatPosed: 10, specialThreatValue: 0,
         harvester: false, missileSpawn: false, armor: undefined, airRangeBonus: 0,
     },
-    healthTrait: { health: 100 },
+    healthTrait: { health: 100, maxHitPoints: 100, getHitPoints: () => 100 },
     getFoundation: () => ({ width: 1, height: 1 }),
     isUnit: () => true, isBuilding: () => false, isInfantry: () => false, isVehicle: () => true,
     isAircraft: () => false, isTechno: () => true, isOverlay: () => false,
@@ -129,13 +137,6 @@ const world = (): any => ({
             threatPerOccupant: 10,
             normalTargetingDelay: 27,
             guardAreaTargetingDelay: 36,
-            threat: {
-                targetEffectivenessCoefficientDefault: 0,
-                targetSpecialThreatCoefficientDefault: 1,
-                myEffectivenessCoefficientDefault: 0,
-                targetStrengthCoefficientDefault: 0,
-                targetDistanceCoefficientDefault: 0,
-            },
             paradrop: { paradropPlane: 'PDPLANE' },
         },
     },

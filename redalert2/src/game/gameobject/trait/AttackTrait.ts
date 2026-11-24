@@ -1,5 +1,5 @@
-import { isNotNullOrUndefined } from "@/util/typeGuard";
 import { ArmorType } from "@/game/type/ArmorType";
+import { X87Chop } from "@/game/math/X87Chop";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { AttackTask } from "@/game/gameobject/task/AttackTask";
 import { HuntTask } from "@/game/gameobject/task/HuntTask";
@@ -629,12 +629,22 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         return this.threatCoefficients(e, attacker, world) >=
             this.threatCoefficients(e, current, world);
     }
+    /**
+     * The score CanRetaliate @0x7087C0 compares: ThreatCoefficients @0x70CD10
+     * with CoordStruct::Empty, so its no-coordinates branch measures the 3D
+     * distance between the two objects' GetCoords - a building's is its
+     * foundation centre (BuildingClass::GetCoords @0x447AC0), which is the
+     * building's world position here - and cuts it to whole cells.
+     * CanRetaliate keeps the raw double: it `fstp`s the current target's score
+     * and `fcomp`s the attacker's against it (gamemd.exe.asm:1338314-1338324),
+     * with no RoundToInt and none of CanAutoTargetObject's VHPScan tail.
+     */
     private threatCoefficients(e: any, target: any, world: any): number {
         const weapon = this.selectWeaponVersus(e, target, world, false);
         if (!weapon) {
             return Number.NEGATIVE_INFINITY;
         }
-        return this.computeThreat(target, e, weapon, this.tileDistanceTo(e, target), world.rules.general.threat);
+        return this.computeThreat(target, e, weapon, this.rangeHelper.distance3(e, target), world);
     }
     private tileDistanceTo(e: any, target: any): number {
         return e.isBuilding() || target.isBuilding()
@@ -657,6 +667,11 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                 3 +
                 i.rules.elevationModel.bonusCap +
                 (t.projectileRules.isAntiAir ? e.rules.airRangeBonus : 0);
+        // ceiling: candidates come in QuadTree traversal order, so of two equal
+        // int scores the one met first here wins, not retail's. The order is
+        // deterministic but not retail's; the upgrade path is to walk the
+        // candidates in creation order, as retail's own lists keep them (see
+        // findGreatestThreat).
         for (const d of this.scanTechnosAround(e, c, i)) {
             const u = this.selectWeaponFromList(e, d, d.tile, l, i, false, true, true);
             if (u &&
@@ -678,9 +693,8 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                     onBridge: !!e.onBridge,
                     airborne: e.zone === ZoneType.Air,
                 }, { tile: d.tile, onBridge: !!d.onBridge })) {
-                let h = this.rangeHelper.distance3(e, d) /
-                    Coords.LEPTONS_PER_TILE;
-                h = this.computeThreat(d, e, u, h, i.rules.general.threat);
+                // An int score, the first of equal ones kept: see autoTargetScore.
+                const h = this.autoTargetScore(d, e, u, this.rangeHelper.distance3(e, d), i);
                 if (h > o) {
                     n = { target: d, weapon: u } as any;
                     o = h;
@@ -703,10 +717,35 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * own side too; the weapon is then picked as for a forced attack, which is
      * what lets it target a friend at all.
      *
-     * ceiling: the score is `computeThreat` (the passive scan's weighting) and
-     * the candidates are what `canPassiveAcquire` admits; GreatestThreat's own
-     * CanAutoTargetObject @0x6F7CA0 filter and weighting were not read in full,
-     * nor whether flags 0 admits buildings. Read those before tuning hunt
+     * Retail walks two lists here, aircraft first, and keeps one best score
+     * across both with a strict `>`, so the first of equal scores wins
+     * (out/TechnoClass_GreatestThreat_0x6F8DF0.c:100-150, asm loc_6F9B6E):
+     *
+     * 1. AircraftClass::Array (dword_A8E394), only while the threat flags carry
+     *    bit 4 (air). UnitClass::GreatestThreat @0x743190 and
+     *    InfantryClass::GreatestThreat @0x51E140 OR in
+     *    WeaponTypeClass::AllowedThreats @0x772A90 of weapon slots 0 and 1
+     *    while no explicit threat type was asked, and that sets bit 4 for an
+     *    AA projectile. Scored with CoordStruct::Empty
+     *    (gamemd.exe.asm:1314905-1314917), so in cells.
+     * 2. TechnoClass::Array (dword_A8EC7C), only the objects whose LastLayer
+     *    (ObjectClass+0x94) is Ground (`cmp [edi+94h], 2`,
+     *    gamemd.exe.asm:1315004). The hunt body hands its own Location to
+     *    TargetAndEstimateDamage (gamemd.exe.asm:371698-371710) and this loop
+     *    passes it on (gamemd.exe.asm:1315028-1315040), so ThreatCoefficients
+     *    @0x70CD10 takes its explicit-coordinates branch and the distance stays
+     *    in leptons. A landed aircraft is in both lists and keeps the better
+     *    of its two scores.
+     *
+     * ceiling: the candidates are what `canPassiveAcquire` admits;
+     * CanAutoTargetObject @0x6F7CA0's own filter was not read in full, nor
+     * whether flags 0 admits buildings. The air bit is read from the Unit and
+     * Infantry overrides only, as "either weapon slot has an AA projectile";
+     * the Unit override's single-weapon branch (FUN_0070dc60), the Infantry
+     * override's clear of bit 4 (`& 0xFFFFFF4B` behind vt+0x2AC and warhead
+     * +0x149) and the Aircraft and Building overrides were not read. Ground
+     * layer is taken as "not airborne"; the Underground layer of a tunnelling
+     * unit has no counterpart checked here. Read those before tuning hunt
      * victim choice beyond this.
      */
     findGreatestThreat(e: any, game: any): {
@@ -720,21 +759,39 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             weapon?: any;
         } = {};
         let bestScore = Number.NEGATIVE_INFINITY;
-        for (const candidate of game.map.technosByTile.queryRange(MAP_WIDE)) {
-            if (candidate === e ||
-                (!berserk && game.areFriendly(e, candidate)) ||
-                !this.canPassiveAcquire(candidate, game) ||
-                !game.isValidTarget(candidate)) {
-                continue;
-            }
+        // ceiling: the candidates come in QuadTree traversal order. Retail
+        // walks AircraftClass::Array and TechnoClass::Array, which hold objects
+        // in creation order, and the first of equal int scores wins; so a tie
+        // here can pick a different victim than retail, deterministically.
+        // Upgrade path: iterate the technos in creation order.
+        const candidates = game.map.technosByTile.queryRange(MAP_WIDE).filter((candidate: any) =>
+            candidate !== e &&
+                (berserk || !game.areFriendly(e, candidate)) &&
+                this.canPassiveAcquire(candidate, game) &&
+                game.isValidTarget(candidate));
+        const consider = (candidate: any, coordsGiven: boolean) => {
             const weapon = this.selectWeaponFromList(e, candidate, candidate.tile, weapons, game, berserk, true, true);
             if (!weapon) {
-                continue;
+                return;
             }
-            const score = this.computeThreat(candidate, e, weapon, this.rangeHelper.distance3(e, candidate) / Coords.LEPTONS_PER_TILE, game.rules.general.threat);
+            const score = this.autoTargetScore(candidate, e, weapon, this.rangeHelper.distance3(e, candidate), game, coordsGiven);
             if (score > bestScore) {
                 best = { target: candidate, weapon };
                 bestScore = score;
+            }
+        };
+        const threatensAir = (e.isVehicle() || e.isInfantry()) &&
+            [e.primaryWeapon, e.secondaryWeapon].some((w: any) => !!w?.projectileRules?.isAntiAir);
+        if (threatensAir) {
+            for (const candidate of candidates) {
+                if (candidate.isAircraft()) {
+                    consider(candidate, false);
+                }
+            }
+        }
+        for (const candidate of candidates) {
+            if (candidate.zone !== ZoneType.Air) {
+                consider(candidate, true);
             }
         }
         if (best.target && e.rules.distributedFire) {
@@ -783,46 +840,131 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                 e.rules.harvester ||
                 e.name === t.rules.general.paradrop.paradropPlane));
     }
-    computeThreat(e: any, t: any, i: any, r: number, s: any): number {
-        let n = [e.primaryWeapon, e.secondaryWeapon]
-            .filter(isNotNullOrUndefined)
-            .map((e) => e.warhead.rules.verses.get(t.rules.armor) ?? 0)
-            .reduce((e, t) => Math.max(e, t), 0) *
-            s.targetEffectivenessCoefficientDefault;
-        if (e.attackTrait?.currentTarget?.obj === t) {
-            n *= -1;
+    /**
+     * Retail TechnoClass::ThreatCoefficients @0x70CD10, read from the asm
+     * (gamemd.exe.asm:1345053-1345393; the Ghidra export loses operands). The
+     * score of `candidate` for `shooter`, whose `weapon` is the one it selected
+     * against the candidate:
+     *
+     *   100000
+     *   + TargetEffectiveness x Verses[candidate's weapon][shooter armor],
+     *     negated while the candidate targets the shooter
+     *   + TargetSpecialThreat x candidate SpecialThreatValue
+     *   + MyEffectiveness x Verses[weapon][candidate armor]
+     *   + TargetStrength x candidate health ratio
+     *   + TargetDistance x max(0, distance - weapon Range in whole cells)
+     *
+     * The five weights are the shooter type's own while its house carries the
+     * threat-node flag, else the [General] Dumb* set (SPEC-TGT-20).
+     *
+     * `distanceLeptons` is the shooter-to-candidate distance. Retail rounds it
+     * to an int and, when its caller passed no coordinates, cuts it to whole
+     * cells; with coordinates (`coordsGiven`, the hunt scan) it stays in
+     * leptons while the range is still in cells - retail's own unit mismatch,
+     * kept as it is.
+     *
+     * The distance itself is an int: 0x70CD10 takes the sqrt and converts it
+     * with Math::RoundToInt @0x7C5F00, which truncates toward zero (it loads
+     * the chop control word before `fistp`, gamemd.exe.asm:1659697-1659726;
+     * kflow/wiki/hypothesis-fpu-chop-mode.md). The cut to cells and the
+     * Range cut are `cdq / and edx,0FFh / add / sar 8`, also toward zero
+     * (gamemd.exe.asm:1345266-1345272, 1345369-1345373).
+     *
+     * The result is the raw double. The auto-target scans convert it in
+     * `autoTargetScore`; CanRetaliate compares it as it is.
+     *
+     * ceiling: no [General]EnemyHouseThreatBonus term (SPEC-TGT-22). Retail
+     * adds it when the candidate's house is the shooter house's
+     * EnemyHouseIndex (HouseClass+0x5600), which HouseClass::UpdateAngerNodes
+     * @0x504790 picks from the anger each house earned by dealing damage. This
+     * engine keeps no anger nodes; the term needs that mechanic first.
+     */
+    computeThreat(candidate: any, shooter: any, weapon: any, distanceLeptons: number, game: any, coordsGiven: boolean = false): number {
+        const coefficients = shooter.owner.hasThreatNode
+            ? shooter.rules.threatCoefficients
+            : game.rules.general.threat.dumb;
+        // Retail SelectWeapon @0x6F3330 always answers with a slot and falls
+        // back to slot 0, so a candidate that cannot fire at the shooter is
+        // still scored by its primary.
+        const candidateWeapon = candidate.attackTrait?.selectWeaponVersus(candidate, shooter, game, false) ??
+            candidate.primaryWeapon;
+        // Every multiply and add below is an x87 op under control word 0xE7F,
+        // so each one rounds toward zero (X87Chop). The order is the asm's:
+        // the terms are summed into one double as they come, and fadd/fmul
+        // themselves are commutative.
+        let score = 0;
+        if (candidateWeapon) {
+            // fld TargetEffectiveness / fmul Verses, then fchs (exact).
+            score = X87Chop.mul(coefficients.targetEffectiveness,
+                candidateWeapon.warhead.rules.verses.get(shooter.rules.armor) ?? 0);
+            if (candidate.attackTrait?.currentTarget?.obj === shooter) {
+                score = -score;
+            }
         }
-        n +=
-            e.rules.specialThreatValue *
-                s.targetSpecialThreatCoefficientDefault;
-        n +=
-            (i.warhead.rules.verses.get(e.rules.armor) ?? 0) *
-                s.myEffectivenessCoefficientDefault;
-        n +=
-            (e.healthTrait.health / 100) *
-                s.targetStrengthCoefficientDefault;
-        n += r * s.targetDistanceCoefficientDefault;
-        n += 1e5;
-        if (t.rules.vhpScan !== VhpScan.None) {
-            const a = e.healthTrait.getProjectedHitPoints();
-            if (t.rules.vhpScan === VhpScan.Strong) {
-                if (a <= 0) {
-                    n = Number.NEGATIVE_INFINITY;
+        score = X87Chop.add(X87Chop.mul(coefficients.targetSpecialThreat, candidate.rules.specialThreatValue), score);
+        score = X87Chop.add(X87Chop.mul(coefficients.myEffectiveness,
+            weapon.warhead.rules.verses.get(candidate.rules.armor) ?? 0), score);
+        // GetHealthRatio @0x5F5C60 is one division, `fild Health` by
+        // `fild Strength` (gamemd.exe.asm:873477-873489).
+        const healthRatio = X87Chop.div(candidate.healthTrait.getHitPoints(), candidate.healthTrait.maxHitPoints);
+        score = X87Chop.add(X87Chop.mul(healthRatio, coefficients.targetStrength), score);
+        let distance = Math.trunc(distanceLeptons);
+        if (!coordsGiven) {
+            distance = Math.trunc(distance / Coords.LEPTONS_PER_TILE);
+        }
+        // WeaponRules keeps Range=-2 as Infinity. Retail keeps it as -512
+        // leptons (gamemd.exe.asm:1310800-1310801), which the cut to cells
+        // makes -2, so such a weapon's term is (distance + 2) x TargetDistance.
+        // Every caller hands a weapon, so the GuardRange fallback of a shooter
+        // without one (type+0x5B8, cut the same way) has no path here.
+        const rangeCells = weapon.rules.range === Number.POSITIVE_INFINITY ? -2 : Math.trunc(weapon.rules.range);
+        score = X87Chop.add(X87Chop.mul(Math.max(0, distance - rangeCells), coefficients.targetDistance), score);
+        return X87Chop.add(score, 1e5);
+    }
+    /**
+     * The score the auto-target scans compare (passive scan, hunt, open-topped
+     * gunners). Retail CanAutoTargetObject @0x6F7CA0 converts the
+     * ThreatCoefficients @0x70CD10 double to an int with Math::RoundToInt
+     * @0x7C5F00 at 0x6F870B (gamemd.exe.asm:1312817-1312818), which truncates
+     * toward zero, and applies VHPScan to that int. Its callers keep the best
+     * with a strict `>` (GreatestThreat: `cmp eax, ecx / jle`,
+     * gamemd.exe.asm:1314920-1314924 and 1315043-1315047), so the first of
+     * equal ints wins.
+     *
+     * VHPScan=Normal (type+0x394 == 1, gamemd.exe.asm:1312824-1312851): an
+     * EstimatedHealth <= 0 halves the int toward zero (`cdq / sub / sar 1`),
+     * one at most Strength / 2 (also halved toward zero) doubles it.
+     *
+     * ceiling: VHPScan=Strong and DistributedFire stay as before: retail
+     * applies neither inside 0x6F7CA0's score (DistributedFire works through
+     * the two target vectors GreatestThreat clears when type+0x6B0 is set);
+     * neither path was read here. Nor is the `Owner+0x249` rule after VHPScan
+     * (gamemd.exe.asm:1312854-1312866), which sets the score to 1 for a
+     * candidate outside the shooter house's EnemyHouseIndex - that needs the
+     * same anger nodes as EnemyHouseThreatBonus.
+     */
+    autoTargetScore(candidate: any, shooter: any, weapon: any, distanceLeptons: number, game: any, coordsGiven: boolean = false): number {
+        let score = Math.trunc(this.computeThreat(candidate, shooter, weapon, distanceLeptons, game, coordsGiven));
+        if (shooter.rules.vhpScan !== VhpScan.None) {
+            const projected = candidate.healthTrait.getProjectedHitPoints();
+            if (shooter.rules.vhpScan === VhpScan.Strong) {
+                if (projected <= 0) {
+                    score = Number.NEGATIVE_INFINITY;
                 }
             }
-            else if (t.rules.vhpScan === VhpScan.Normal) {
-                if (a <= 0) {
-                    n /= 2;
+            else if (shooter.rules.vhpScan === VhpScan.Normal) {
+                if (projected <= 0) {
+                    score = Math.trunc(score / 2);
                 }
-                else if (a <= e.healthTrait.maxHitPoints / 2) {
-                    n *= 2;
+                else if (projected <= Math.trunc(candidate.healthTrait.maxHitPoints / 2)) {
+                    score *= 2;
                 }
             }
         }
-        if (t.rules.distributedFire) {
-            n -= 1e6 * (this.distributedFireHistory.get(e) ?? 0);
+        if (shooter.rules.distributedFire) {
+            score -= 1e6 * (this.distributedFireHistory.get(candidate) ?? 0);
         }
-        return n;
+        return score;
     }
     updateDistributedFireHistory(e: {
         target: any;

@@ -40,6 +40,18 @@ export class Player {
     public cheerCooldownTicks: number = 0;
     public readonly isObserver: boolean;
     public readonly isNeutral: boolean;
+    /**
+     * Retail HouseClass+0x1FB (YRpp `HasThreatNode`): the house scores targets
+     * with its units' own threat coefficients instead of the [General] Dumb*
+     * set (TechnoClass::ThreatCoefficients @0x70CD10). The HouseClass
+     * constructor @0x4F54A0 sets it for every house built from a house type
+     * (gamemd.exe.asm:438765-438768).
+     *
+     * ceiling: the second writer, HouseClass::AcquiredThreatNode @0x509130
+     * (a building with IsThreatRatingNode=yes), is not modelled - no house
+     * without a type owns a unit, so it could never change the value.
+     */
+    public readonly hasThreatNode: boolean;
     public aiDifficulty?: any;
     public customBotId?: string;
     public powerTrait?: any;
@@ -63,6 +75,7 @@ export class Player {
         this.color = color;
         this.isObserver = !country;
         this.isNeutral = !!country && !country.isPlayable();
+        this.hasThreatNode = !!country;
     }
     getOrCreateObjectsForType(type: ObjectType): Set<PlayerOwnedObject> {
         let objects = this.objectsByType.get(type);

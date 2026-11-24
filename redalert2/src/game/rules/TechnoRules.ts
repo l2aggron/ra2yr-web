@@ -13,6 +13,7 @@ import { WeaponType } from "@/game/WeaponType";
 import { VeteranAbility } from "@/game/gameobject/unit/VeteranAbility";
 import { VhpScan } from "@/game/type/VhpScan";
 import { Vector3 } from "@/game/math/Vector3";
+import type { ThreatCoefficients } from "@/game/rules/general/ThreatRules";
 interface House {
     name: string;
 }
@@ -259,6 +260,7 @@ export class TechnoRules extends ObjectRules {
     declare infiltrate: boolean;
     declare threatPosed: number;
     declare specialThreatValue: number;
+    declare threatCoefficients: ThreatCoefficients;
     declare canPassiveAquire: boolean;
     declare canRetaliate: boolean;
     declare preventAttackMove: boolean;
@@ -685,6 +687,20 @@ export class TechnoRules extends ObjectRules {
         this.infiltrate = this.ini.getBool("Infiltrate");
         this.threatPosed = this.ini.getNumber("ThreatPosed");
         this.specialThreatValue = this.ini.getNumber("SpecialThreatValue");
+        // Retail TechnoTypeClass::LoadFromINI @0x712170 (gamemd.exe.asm:1357938-1358093)
+        // reads each of the five keys with the [General] *Default value as its
+        // default; ThreatCoefficients @0x70CD10 then reads only these fields
+        // (TechnoTypeClass+0x2C8..+0x2E8). INIClass::ReadDouble keeps a float32
+        // (SPEC-RULES-20), hence the fround; the *Default values arrive already
+        // rounded the same way.
+        const threatDefaults = this.generalRules.threat;
+        this.threatCoefficients = {
+            myEffectiveness: Math.fround(this.ini.getNumber("MyEffectivenessCoefficient", threatDefaults?.myEffectivenessCoefficientDefault ?? 0)),
+            targetEffectiveness: Math.fround(this.ini.getNumber("TargetEffectivenessCoefficient", threatDefaults?.targetEffectivenessCoefficientDefault ?? 0)),
+            targetSpecialThreat: Math.fround(this.ini.getNumber("TargetSpecialThreatCoefficient", threatDefaults?.targetSpecialThreatCoefficientDefault ?? 0)),
+            targetStrength: Math.fround(this.ini.getNumber("TargetStrengthCoefficient", threatDefaults?.targetStrengthCoefficientDefault ?? 0)),
+            targetDistance: Math.fround(this.ini.getNumber("TargetDistanceCoefficient", threatDefaults?.targetDistanceCoefficientDefault ?? 0)),
+        };
         this.canPassiveAquire = this.ini.getBool("CanPassiveAquire", true);
         this.canRetaliate = this.ini.getBool("CanRetaliate", true);
         this.preventAttackMove = this.ini.getBool("PreventAttackMove");

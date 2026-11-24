@@ -23,7 +23,8 @@
 // score is what picks the victim, so the extras are chosen to win it by
 // distance: E, T and D are MCVs like the human player's own start MCV, which
 // outbids a Grizzly next door ([AMCV] SpecialThreatValue=1 at
-// TargetSpecialThreatCoefficientDefault=200, against -10 a tile) -- a staging
+// TargetSpecialThreatCoefficientDefault=200; the hunt scan's distance term is
+// -10 a lepton past the weapon's range, retail 0x70CD10) -- a staging
 // with Grizzlies sent the berserk H 15 tiles off camera to that MCV. E takes
 // no orders either, so the AI house's bot cannot deploy it.
 //

@@ -65,12 +65,20 @@ const unit = (map: BridgeMap, rx: number, ry: number, z: number, tileElevation: 
     onBridge: tileElevation >= DECK,
     direction: 0,
     art: {},
-    healthTrait: { health: 100 },
+    healthTrait: { health: 100, maxHitPoints: 100, getHitPoints: () => 100 },
     moveTrait: { lastTeleportTick: 0, isMoving: () => false, isIdle: () => true, isDisabled: () => false, baseSpeed: 10, lastMoveResult: undefined },
     warpedOutTrait: { isInvulnerable: () => false },
     invulnerableTrait: { isActive: () => false },
-    owner: { isNeutral: false, isAi: false, isCombatant: () => true },
+    owner: { isNeutral: false, isAi: false, isCombatant: () => true, hasThreatNode: true },
     rules: {
+        // Retail ThreatCoefficients @0x70CD10 reads the five weights from the
+        // shooter's own type (TechnoTypeClass+0x2C8..+0x2E8) while its house
+        // carries the threat-node flag (HouseClass+0x1FB). Only the
+        // special-threat term is live here.
+        threatCoefficients: {
+            targetEffectiveness: 0, targetSpecialThreat: 1, myEffectiveness: 0,
+            targetStrength: 0, targetDistance: 0,
+        },
         movementZone: undefined, airRangeBonus: 0, deployFire: false, distributedFire: false,
         civilian: false, insignificant: false, threatPosed: 10, specialThreatValue: 0,
         harvester: false, armor: undefined, vhpScan: VhpScan.None, guardRange: 0,
@@ -86,7 +94,7 @@ const unit = (map: BridgeMap, rx: number, ry: number, z: number, tileElevation: 
 const weaponOf = (range: number, arcing = false): any => ({
     minRange: 0,
     range,
-    rules: { limboLaunch: false, cellRangefinding: false, neverUse: false, spawner: false, drainWeapon: false },
+    rules: { limboLaunch: false, cellRangefinding: false, neverUse: false, spawner: false, drainWeapon: false, range },
     projectileRules: { arcing, vertical: false, subjectToElevation: false, isAntiAir: false, subjectToWalls: false, subjectToCliffs: false },
     warhead: { rules: { ivanBomb: false, wall: false, verses: new Map() } },
     targeting: { canTarget: () => true },
@@ -211,20 +219,13 @@ describe('SPEC bridge line of fire: TechnoClass::GetFireError @0x6FC0B0', () => 
 
 // ---------------------------------------------------------------- the passive scan
 
-// The passive scan's harness: a world holding exactly one candidate, and the
-// threat rules AttackTrait.computeThreat reads.
+// The passive scan's harness: a world holding exactly one candidate. The
+// threat weights AttackTrait.computeThreat reads sit on the scanner's rules.
 const scanRules: any = {
     elevationModel: { getBonus: () => 0, bonusCap: 0 },
     general: {
         threatPerOccupant: 10,
         paradrop: { paradropPlane: 'PDPLANE' },
-        threat: {
-            targetEffectivenessCoefficientDefault: 0,
-            targetSpecialThreatCoefficientDefault: 1,
-            myEffectivenessCoefficientDefault: 0,
-            targetStrengthCoefficientDefault: 0,
-            targetDistanceCoefficientDefault: 0,
-        },
     },
 };
 

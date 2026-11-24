@@ -13,14 +13,25 @@ import { IniFile } from '@/data/IniFile';
 const tileOccupation: any = { calculateTilesForGameObject: (tile: any) => [tile], getBridgeOnTile: () => undefined };
 
 // Only the special-threat term is live, so a candidate's threat coefficient is
-// decided by SpecialThreatValue alone and the comparison is readable.
-const threatRules: any = {
-    targetEffectivenessCoefficientDefault: 0,
-    targetSpecialThreatCoefficientDefault: 1,
-    myEffectivenessCoefficientDefault: 0,
-    targetStrengthCoefficientDefault: 0,
-    targetDistanceCoefficientDefault: 0,
+// decided by SpecialThreatValue alone and the comparison is readable. Retail
+// ThreatCoefficients @0x70CD10 reads the five weights from the shooter's own
+// type (TechnoTypeClass+0x2C8..+0x2E8) while its house carries the threat-node
+// flag (HouseClass+0x1FB), so they sit on the shooter's rules, not in [General].
+const threatCoefficients: any = {
+    targetEffectiveness: 0,
+    targetSpecialThreat: 1,
+    myEffectiveness: 0,
+    targetStrength: 0,
+    targetDistance: 0,
 };
+
+/** The world position of tile (rx, 0)'s centre; world x and z span the map plane. */
+const worldPos = (rx: number) => ({
+    x: rx * 256 + 128, y: 0, z: 128,
+    distanceTo(other: any) {
+        return Math.hypot(this.x - other.x, this.y - other.y, this.z - other.z);
+    },
+});
 
 const world = (overrides: any = {}): any => ({
     areFriendly: () => false,
@@ -29,7 +40,6 @@ const world = (overrides: any = {}): any => ({
     rules: {
         general: {
             threatPerOccupant: 10,
-            threat: threatRules,
             paradrop: { paradropPlane: 'PDPLANE' },
         },
     },
@@ -79,17 +89,20 @@ function harvesterScenario(ownerIsAi: boolean) {
     const weapon = {
         range: 5,
         minRange: 0,
-        rules: { neverUse: false, drainWeapon: false, cellRangefinding: false },
+        rules: { neverUse: false, drainWeapon: false, cellRangefinding: false, range: 5 },
         warhead: { rules: { verses: new Map(), temporal: false } },
         targeting: { canTarget: () => true },
     };
     const harvester: any = {
         name: 'HARV',
         tile: { rx: 0, ry: 0, z: 0 },
-        position: { tileElevation: 0 }, // RangeHelper reads tiles through tileOccupation only for positioned objects
+        // RangeHelper reads tiles through tileOccupation only for positioned objects;
+        // retaliation measures the 3D distance between the two world positions.
+        position: { tileElevation: 0, worldPosition: worldPos(0) },
         sight: 6,
-        owner: { isAi: ownerIsAi, isNeutral: false, isCombatant: () => true },
+        owner: { isAi: ownerIsAi, isNeutral: false, isCombatant: () => true, hasThreatNode: true },
         rules: {
+            threatCoefficients,
             canRetaliate: true, canPassiveAquire: true, opportunityFire: true, harvester: true,
             armor: undefined, vhpScan: VhpScan.None, distributedFire: false, movementZone: undefined,
             detectDisguise: false, deployFire: false, airstrikeTeamType: undefined, needsEngineer: false,
@@ -112,13 +125,13 @@ function garrison(specialThreatValue: number, rx: number) {
     return {
         name: 'CAWA2A',
         tile: { rx, ry: 0, z: 0 },
-        position: { tileElevation: 0 },
+        position: { tileElevation: 0, worldPosition: worldPos(rx) },
         owner: { isNeutral: false },
         rules: {
             civilian: false, insignificant: true, threatPosed: 0, specialThreatValue,
             harvester: false, missileSpawn: false, armor: undefined,
         },
-        healthTrait: { health: 100 },
+        healthTrait: { health: 100, maxHitPoints: 100, getHitPoints: () => 100 },
         isBuilding: () => true, isInfantry: () => false, isVehicle: () => false,
         isAircraft: () => false, isTechno: () => false, isOverlay: () => false,
     } as any;

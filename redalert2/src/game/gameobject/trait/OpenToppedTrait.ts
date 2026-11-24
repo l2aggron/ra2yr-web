@@ -209,8 +209,9 @@ export class OpenToppedTrait implements NotifyTick {
                 !this.canEngage(transport, gunner, candidate, game)) {
                 continue;
             }
-            const distance = this.rangeHelper.distance3(transport, candidate) / Coords.LEPTONS_PER_TILE;
-            const threat = attackTrait.computeThreat(candidate, transport, gunner.weapon, distance, game.rules.general.threat);
+            // The int score of the passive scan (CanAutoTargetObject @0x6F7CA0):
+            // see AttackTrait.autoTargetScore.
+            const threat = attackTrait.autoTargetScore(candidate, transport, gunner.weapon, this.rangeHelper.distance3(transport, candidate), game);
             if (threat > bestThreat) {
                 best = candidate;
                 bestThreat = threat;

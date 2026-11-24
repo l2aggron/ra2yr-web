@@ -39,9 +39,11 @@ const tileOccupation: any = {
     getBridgeOnTile: () => undefined,
 };
 
-const HOUSE = { name: 'Hunter', isNeutral: false, isAi: true };
-const ALLY = { name: 'Ally', isNeutral: false, isAi: true };
-const ENEMY = { name: 'Enemy', isNeutral: false, isAi: false };
+// hasThreatNode: retail HouseClass+0x1FB, set for every house built from a
+// house type; it makes ThreatCoefficients @0x70CD10 read the unit type's own weights.
+const HOUSE = { name: 'Hunter', isNeutral: false, isAi: true, hasThreatNode: true };
+const ALLY = { name: 'Ally', isNeutral: false, isAi: true, hasThreatNode: true };
+const ENEMY = { name: 'Enemy', isNeutral: false, isAi: false, hasThreatNode: true };
 
 /** A techno on tile (rx, ry). `specialThreat` moves its computeThreat score. */
 function techno(owner: any, rx: number, ry: number, specialThreat = 0): any {
@@ -53,8 +55,17 @@ function techno(owner: any, rx: number, ry: number, specialThreat = 0): any {
         rules: {
             civilian: false, insignificant: false, threatPosed: 10, specialThreatValue: specialThreat,
             harvester: false, armor: undefined, vhpScan: VhpScan.None, distributedFire: false, deployFire: false,
+            // The type's own weights (TechnoTypeClass+0x2C8..+0x2E8).
+            threatCoefficients: {
+                targetEffectiveness: 0,
+                targetSpecialThreat: 1,
+                myEffectiveness: 0,
+                targetStrength: 0,
+                // Nearer scores higher, so a far winner has to out-score it.
+                targetDistance: -1,
+            },
         },
-        healthTrait: { health: 100, maxHitPoints: 100, getProjectedHitPoints: () => 100 },
+        healthTrait: { health: 100, maxHitPoints: 100, getHitPoints: () => 100, getProjectedHitPoints: () => 100 },
         primaryWeapon: undefined,
         secondaryWeapon: undefined,
         getFoundation: () => ({ width: 1, height: 1 }),
@@ -74,7 +85,7 @@ function hunter(berserk: boolean, { acceptsFriends = false } = {}): any {
     unit.primaryWeapon = {
         range: 5,
         minRange: 0,
-        rules: { neverUse: false, drainWeapon: false, cellRangefinding: false },
+        rules: { neverUse: false, drainWeapon: false, cellRangefinding: false, range: 5 },
         warhead: { rules: { verses: new Map() } },
         targeting: {
             canTarget: (target: any, _tile: any, alliances: any, force: boolean) =>
@@ -97,14 +108,6 @@ function scanWorld(objects: any[]): any {
         },
         rules: {
             general: {
-                threat: {
-                    targetEffectivenessCoefficientDefault: 0,
-                    targetSpecialThreatCoefficientDefault: 1,
-                    myEffectivenessCoefficientDefault: 0,
-                    targetStrengthCoefficientDefault: 0,
-                    // Nearer scores higher, so a far winner has to out-score it.
-                    targetDistanceCoefficientDefault: -1,
-                },
                 paradrop: { paradropPlane: 'PDPLANE' },
             },
         },
@@ -165,11 +168,30 @@ describe('AC-4: the hunt scan has no radius', () => {
 });
 
 describe('AC-5: the higher computeThreat score wins, not the nearer target', () => {
+    // The hunt scan hands ThreatCoefficients @0x70CD10 its own coordinates, and
+    // on that branch retail leaves the distance in leptons (gamemd.exe.asm:
+    // 1345286-1345324 - it jumps past the `sar eax, 8` at 1345373) while the range
+    // subtracted from it is in whole cells. One tile further costs 256 points.
     test('a far, threatening enemy beats a near, harmless one', () => {
         const near = techno(ENEMY, 2, 0, 0);
-        // 50 special threat against 8 more tiles at -1 per tile: far scores 42 higher.
-        const far = techno(ENEMY, 10, 0, 50);
+        // 2100 special threat against 2048 more leptons at -1 per lepton: far scores 52 higher.
+        const far = techno(ENEMY, 10, 0, 2100);
         expect(huntScan(hunter(false), [near, far]).target).toBe(far);
+    });
+
+    test('a special threat worth less than the extra leptons loses to the nearer target', () => {
+        const near = techno(ENEMY, 2, 0, 0);
+        // 2000 special threat against 2048 more leptons: far scores 48 lower.
+        const far = techno(ENEMY, 10, 0, 2000);
+        expect(huntScan(hunter(false), [near, far]).target).toBe(near);
+    });
+
+    test('the hunt score is 100000 + special threat - (leptons - Range in whole cells)', () => {
+        const unit = hunter(false);
+        const far = techno(ENEMY, 10, 0, 2100);
+        const trait = new AttackTrait({} as any, tileOccupation);
+        // 100000 + 2100 x 1 + (2560 leptons - 5 cells) x -1 = 99545
+        expect(trait.computeThreat(far, unit, unit.primaryWeapon, 10 * LEPTONS, scanWorld([unit, far]), true)).toBe(99545);
     });
 
     test('with equal threat the distance term decides, so the nearer wins', () => {
@@ -465,25 +487,12 @@ describe('a task that may not be cancelled survives the start of berserk', () =>
  * scan finds nothing, so every attack it records is an answer to a hit.
  */
 function retaliatingUnit(scan: () => any = () => ({})) {
-    const weapon = { range: 5, warhead: { rules: { verses: new Map() } } };
+    const weapon = { range: 5, rules: { range: 5 }, warhead: { rules: { verses: new Map() } } };
     const game: any = {
         currentTick: 0,
         areFriendly: () => false,
         isValidTarget: () => true,
-        rules: {
-            general: {
-                normalTargetingDelay: DELAY,
-                // Every term zero: CanRetaliate's score comparison is a tie, so
-                // an AI unit holding a target drops it for its attacker.
-                threat: {
-                    targetEffectivenessCoefficientDefault: 0,
-                    targetSpecialThreatCoefficientDefault: 0,
-                    myEffectivenessCoefficientDefault: 0,
-                    targetStrengthCoefficientDefault: 0,
-                    targetDistanceCoefficientDefault: 0,
-                },
-            },
-        },
+        rules: { general: { normalTargetingDelay: DELAY } },
     };
     const attackTrait: any = new AttackTrait({} as any, tileOccupation);
     const attacks: FakeAttack[] = [];
@@ -494,7 +503,7 @@ function retaliatingUnit(scan: () => any = () => ({})) {
         attacks.push(attack);
         return attack;
     };
-    const unit: any = techno({ isAi: true, isNeutral: false, isCombatant: () => true }, 0, 0);
+    const unit: any = techno({ isAi: true, isNeutral: false, isCombatant: () => true, hasThreatNode: true }, 0, 0);
     Object.assign(unit, {
         isSpawned: true,
         isDestroyed: false,
@@ -509,6 +518,12 @@ function retaliatingUnit(scan: () => any = () => ({})) {
     });
     Object.assign(unit.rules, {
         canRetaliate: true, canPassiveAquire: false, opportunityFire: false, movementZone: 9, needsEngineer: false,
+        // Every term zero: CanRetaliate's score comparison is a tie, so an AI
+        // unit holding a target drops it for its attacker.
+        threatCoefficients: {
+            targetEffectiveness: 0, targetSpecialThreat: 0, myEffectiveness: 0,
+            targetStrength: 0, targetDistance: 0,
+        },
     });
     unit.unitOrderTrait = new UnitOrderTrait(unit);
     unit.berserkTrait = new BerserkTrait(unit);
