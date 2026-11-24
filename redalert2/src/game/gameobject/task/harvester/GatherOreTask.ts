@@ -229,13 +229,17 @@ export class GatherOreTask extends Task {
                     if (!ore) {
                         throw new Error(`Ore should exist on tile ${tile.rx},${tile.ry} b/c of landType`);
                     }
-                    return { tile, ore };
+                    // Retail CellClass::GetContainedTiberiumValue 0x485020: bails x Value.
+                    const tiberiumTrait = ore.traits.get(TiberiumTrait);
+                    const cellValue = tiberiumTrait.getBailCount() *
+                        this.game.rules.getTiberium(tiberiumTrait.getTiberiumType()).value;
+                    return { tile, cellValue };
                 });
                 tilesWithOre.sort((a, b) => {
-                    const valueDiff = b.ore.value - a.ore.value;
+                    const valueDiff = b.cellValue - a.cellValue;
                     const priorityA = PRIORITY_MATRIX[1 + a.tile.ry - startTile.ry][1 + a.tile.rx - startTile.rx];
                     const priorityB = PRIORITY_MATRIX[1 + b.tile.ry - startTile.ry][1 + b.tile.rx - startTile.rx];
-                    return 1000 * valueDiff + (priorityB - priorityA);
+                    return valueDiff || (priorityB - priorityA);
                 });
                 return tilesWithOre[0].tile;
             }
