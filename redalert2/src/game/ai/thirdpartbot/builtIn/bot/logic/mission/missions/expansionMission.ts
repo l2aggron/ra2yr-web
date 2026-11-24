@@ -24,7 +24,7 @@ import {
 } from "../mission";
 import { MatchAwareness } from "../../awareness";
 import { MissionController } from "../missionController";
-import { DebugLogger, isTechnoRulesObject, maxBy, minBy, toPathNode, toVector2 } from "../../common/utils";
+import { DebugLogger, isRefineryBuilding, isTechnoRulesObject, maxBy, minBy, toPathNode, toVector2 } from "../../common/utils";
 import { ActionBatcher } from "../actionBatcher";
 import { getCachedTechnoRules } from "../../common/rulesCache";
 import { canBuildOnTile } from "../../common/tileUtils";
@@ -356,7 +356,7 @@ export class ExpansionMissionFactory {
             // yards while still mining with one refinery); a bot running four
             // refineries can genuinely support three bases.
             const conyards = game.getVisibleUnits(player.name, "self", (r) => r.constructionYard).length;
-            const refineries = game.getVisibleUnits(player.name, "self", (r) => r.refinery).length;
+            const refineries = game.getVisibleUnits(player.name, "self", isRefineryBuilding).length;
             const affordableConyards = Math.min(MAX_CONYARDS, 1 + Math.floor(refineries / 2));
             if (conyards < affordableConyards) {
                 mcvs.forEach((mcv) => {
@@ -390,7 +390,7 @@ export class ExpansionMissionFactory {
         const conYards = game.getVisibleUnits(player.name, "self", (r) => r.constructionYard);
         const warFactories = game.getVisibleUnits(player.name, "self", (r) => r.weaponsFactory);
         const isSafeToExpand = threatCache.totalAvailableAntiGroundFirepower > threatCache.totalOffensiveLandThreat;
-        const refineries = game.getVisibleUnits(player.name, "self", (r) => r.refinery);
+        const refineries = game.getVisibleUnits(player.name, "self", isRefineryBuilding);
         if (conYards.length === 0 || warFactories.length === 0 || refineries.length === 0 || !isSafeToExpand) {
             return;
         }
@@ -401,7 +401,7 @@ export class ExpansionMissionFactory {
             )
             .map((id) => game.getGameObjectData(id))
             .filter(isTechnoRulesObject)
-            .filter((obj) => obj.rules.refinery);
+            .filter((obj) => isRefineryBuilding(obj.rules));
         if (refineryNearconyard.length > 0) {
             missionController.addMission(
                 new PackConyardMission("pack-up-" + selectedConyard.id, selectedConyard.id, logger),

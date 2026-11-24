@@ -141,3 +141,11 @@ export function isTechnoRulesObject(obj: GameObjectData | undefined): obj is Tec
             obj.rules.type === ObjectType.Infantry)
     );
 }
+
+/**
+ * A refinery BUILDING by its rules. TechnoRules derives `refinery` from
+ * Enslaves= (TechnoRules.ts:824-830), so the mobile Slave Miner carries it too;
+ * only the deployed YAREFN is a structure that takes ore (SPEC-BOT-13).
+ */
+export const isRefineryBuilding = (rules: { refinery?: boolean; type?: ObjectType }): boolean =>
+    !!rules.refinery && rules.type === ObjectType.Building;

@@ -3,7 +3,7 @@ import { ApiEventType, Bot, GameApi, ApiEvent, ObjectType, FactoryType, QueueTyp
 import { MissionController } from "./logic/mission/missionController";
 import { QueueController } from "./logic/building/queueController";
 import { MatchAwareness, MatchAwarenessImpl } from "./logic/awareness";
-import { Countries, formatTimeDuration } from "./logic/common/utils";
+import { Countries, formatTimeDuration, isRefineryBuilding } from "./logic/common/utils";
 import { IncrementalGridCache } from "./logic/map/incrementalGridCache";
 import { SupabotContext } from "./logic/common/context";
 import { Strategy } from "./strategy/strategy";
@@ -272,7 +272,7 @@ export class BuiltInBot extends Bot {
         }
         const hasIncome =
             game.getVisibleUnits(this.name, "self", (r) => r.harvester).length > 0 ||
-            game.getVisibleUnits(this.name, "self", (r) => (r as any).refinery).length > 0;
+            game.getVisibleUnits(this.name, "self", isRefineryBuilding).length > 0;
         if (hasIncome) {
             return;
         }

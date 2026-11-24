@@ -1,6 +1,7 @@
 import { GameApi, PlayerData, TechnoRules } from "../../../game-api";
 import { GlobalThreat } from "../threat/threat";
 import { BasicGroundUnit } from "./basicGroundUnit";
+import { isRefineryBuilding } from "../common/utils";
 
 const IDEAL_HARVESTERS_PER_REFINERY = 2;
 const MAX_HARVESTERS_PER_REFINERY = 4;
@@ -24,7 +25,7 @@ export class Harvester extends BasicGroundUnit {
         technoRules: TechnoRules,
         threatCache: GlobalThreat | null,
     ): number {
-        const refineries = game.getVisibleUnits(playerData.name, "self", (r) => r.refinery).length;
+        const refineries = game.getVisibleUnits(playerData.name, "self", isRefineryBuilding).length;
         const harvesters = game.getVisibleUnits(playerData.name, "self", (r) => r.harvester).length;
 
         const boost = harvesters < this.minNeeded ? 3 : harvesters > refineries * MAX_HARVESTERS_PER_REFINERY ? 0 : 1;
