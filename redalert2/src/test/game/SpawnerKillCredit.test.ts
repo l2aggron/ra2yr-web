@@ -140,7 +140,7 @@ function arrive(launcher: any, flying: any = missile()): any {
     return killers[0];
 }
 
-// Victim cost 500, VeteranRatio 1: a 400-cost scorer crosses its threshold (401) and rises to Veteran.
+// Victim cost 500, VeteranRatio 1: a 400-cost scorer crosses its threshold (400) and rises to Veteran.
 describe('AC-1 / AC-2 a missile kill scores the launcher, not the missile', () => {
     test('the launcher gains the kill score and the missile gets none', () => {
         const launcher = trainable('V3', 400);

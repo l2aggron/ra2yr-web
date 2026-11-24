@@ -169,7 +169,7 @@ describe('mind-control links of passengers (AC-4, AC-5, AC-6)', () => {
 describe('temporal erase credit (round4 AC-1, AC-2)', () => {
     // No promotion may happen here: the tests read the raw score off the trait,
     // and a promotion would subtract the threshold from it. Trainable objects
-    // cost 100, so a ratio of 100 puts the threshold at 10001 - out of reach of
+    // cost 100, so a ratio of 100 puts the threshold at 10000 - out of reach of
     // the largest score under test (an elite victim worth 1000 x 3).
     const veteranRules: any = { veteranRatio: 100, veteranCap: VeteranLevel.Elite, veteranSpeed: 1, veteranArmor: 1, veteranCombat: 1, veteranROF: 1, veteranSight: 1 };
     const abilities = () => ({ cost: 100, veteranAbilities: new Set(), eliteAbilities: new Set() });
