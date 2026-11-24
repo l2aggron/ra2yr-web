@@ -10,6 +10,8 @@ Usage (stdlib only, run with ``python -I``):
 
     skirmish-roster.py --list  [--repo DIR]           # the rows rulesmd.ini defines
     skirmish-roster.py --check PAGE [--repo DIR]      # AC-1..AC-6; exit 1 on any failure
+    skirmish-roster.py --apply-live JSON PAGE [--repo DIR] [--write] [--date YYYY-MM-DD]
+                                                      # yr-port 5.1b: fold a live run into PAGE
 
 ``--repo`` is the main working tree (it holds ``kflow/`` and the extracted retail
 ``kflow/sources/gamemd-decompile/cache/rulesmd.ini``, which is gitignored and so absent
@@ -86,10 +88,24 @@ AC-4       every ``SPEC-...`` id in the spec cell is defined in ``kflow/specs/*.
            ``absent`` row names at least one of the two.
 AC-5       a ``diverges`` or ``absent`` row names a task that is still open (BACKLOG,
            ACTIVE or REVIEW).
-AC-6       a plain ``works`` row carries a live citation (``live: <path>`` in its note);
-           the count of ``works (desk)`` rows is reported.
+AC-6       a plain ``works`` row carries a live citation (``live: <path>`` in its note)
+           and the path is a file under ``--repo``; the count of ``works (desk)`` rows is
+           reported.
+
+``--apply-live`` (queue item yr-port 5.1b, task skirmish-roster-live) reads the JSON that
+``redalert2/e2e/scenarios/skirmish-roster-live.mjs`` writes and edits PAGE. It is a dry run
+unless ``--write`` is given. It refuses (exit 1) a JSON written with a filter
+(``E2E_ROSTER_ONLY``, ``E2E_ROSTER_SIDE``, ``E2E_ROSTER_IDS``) and a JSON that lacks a
+roster id of the Infantry, Vehicles, Aircraft or Buildings kind. A row whose verdict is
+``pass`` and whose standing is ``works (desk)`` or ``unknown`` becomes ``works`` and its
+note gains ``; live: <scenario> (speed 6, <date>)``. A ``diverges`` or ``absent`` row is
+never touched. The Counts table is rewritten from the rows. The ``fail`` and ``unjudged``
+rows are listed; the page edit for them (a ``diverges`` row naming an open stub) is the
+owner's, not the script's.
 """
 import argparse
+import datetime
+import json
 import os
 import re
 import subprocess
@@ -103,6 +119,8 @@ SKIRMISH_SCREEN_REL = os.path.join("redalert2", "src", "gui", "screen", "mainMen
 TASK_BUCKETS = ("BACKLOG", "ACTIVE", "REVIEW", "DONE")
 OPEN_BUCKETS = ("BACKLOG", "ACTIVE", "REVIEW")
 STANDINGS = ("works (desk)", "works", "diverges", "absent", "unknown")
+LIVE_PATH = "redalert2/e2e/scenarios/skirmish-roster-live.mjs"
+LIVE_KINDS = ("infantry", "vehicle", "aircraft", "building")
 
 # Page heading -> kind. Order matters only for --list output.
 KINDS = [
@@ -462,8 +480,13 @@ def cmd_check(roster, page):
                     fails.append("AC-4 %s:%d %s is %s and names no clause and no task" % (heading, n, rid, standing))
                 if not any(tasks.get(s) in OPEN_BUCKETS for s in slugs):
                     fails.append("AC-5 %s:%d %s is %s and names no open task (BACKLOG/ACTIVE/REVIEW)" % (heading, n, rid, standing))
-            if standing == "works" and not re.search(r"live:\s*\S+", cells[6]):
-                fails.append("AC-6 %s:%d %s reads 'works' with no live citation" % (heading, n, rid))
+            if standing == "works":
+                cite = re.search(r"live:\s*([^\s;,)`]+)", cells[6])
+                if not cite:
+                    fails.append("AC-6 %s:%d %s reads 'works' with no live citation" % (heading, n, rid))
+                elif not os.path.isfile(os.path.join(roster.repo, cite.group(1))):
+                    fails.append("AC-6 %s:%d %s cites live: %s, which is no file under %s"
+                                 % (heading, n, rid, cite.group(1), roster.repo))
         for rid in sorted(set(exp[kind]) - set(seen)):
             fails.append("AC-1/AC-2 missing %s: %s" % (heading, rid))
     for f in fails:
@@ -478,17 +501,115 @@ def cmd_check(roster, page):
     return 0
 
 
+def cmd_apply_live(roster, json_path, page, write, date):
+    """Fold a live run's verdicts into the page (see the module docstring)."""
+    with open(json_path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    if "filters" not in doc:
+        print("REFUSED: the JSON has no `filters` key; it was not written by the live scenario")
+        return 1
+    filters = {k: v for k, v in (doc["filters"] or {}).items() if v}
+    if filters:
+        print("REFUSED: the JSON was written with a filter %s; only an unfiltered run covers the roster" % filters)
+        return 1
+    verdicts = {r["id"]: r for r in doc.get("rows", [])}
+    exp = roster.expected()
+    missing = sorted("%s:%s" % (k, t) for k in LIVE_KINDS for t in exp[k] if t not in verdicts)
+    if missing:
+        print("REFUSED: the JSON has no row for %d roster id(s): %s" % (len(missing), ", ".join(missing)))
+        return 1
+    heading_to_kind = {h.lower(): k for h, k in KINDS}
+    cite = "live: %s (speed 6, %s)" % (LIVE_PATH, date)
+    with open(page, encoding="utf-8", newline="") as fh:
+        lines = fh.read().splitlines(keepends=True)
+    kind = None
+    changed = []
+    other = []
+    counts = {k: {s: 0 for s in STANDINGS} for _, k in KINDS}
+    for i, raw in enumerate(lines):
+        line = raw.rstrip("\r\n")
+        eol = raw[len(line):]
+        if line.startswith("## "):
+            kind = heading_to_kind.get(line[3:].strip().lower())
+            continue
+        if line.startswith("# "):
+            kind = None
+            continue
+        m = ROW_RE.match(line) if kind else None
+        if not m:
+            continue
+        parts = m.group(1).split("|")
+        cells = [c.strip() for c in parts]
+        if cells[0].strip("` ").lower() == "id" or set(cells[0]) <= set("-: ") or len(cells) < 7:
+            continue
+        rid = cells[0].strip("` ")
+        standing = cells[3].strip("` *").lower()
+        verdict = verdicts.get(rid) if kind in LIVE_KINDS else None
+        if verdict and verdict.get("verdict") == "pass" and standing in ("works (desk)", "unknown") \
+                and "live:" not in cells[6]:
+            parts[3] = " works "
+            parts[6] = " %s; %s " % (cells[6].rstrip(), cite) if cells[6] else " %s " % cite
+            lines[i] = "|" + "|".join(parts) + "|" + eol
+            changed.append((rid, standing))
+            standing = "works"
+        elif verdict and verdict.get("verdict") in ("fail", "unjudged"):
+            other.append((rid, kind, standing, verdict["verdict"], verdict.get("reason", "")))
+        if standing in STANDINGS:
+            counts[kind][standing] += 1
+    # Rewrite the Counts table from the rows.
+    start = next((i for i, l in enumerate(lines) if l.startswith("## Counts")), None)
+    if start is None:
+        print("REFUSED: the page has no '## Counts' heading")
+        return 1
+    first = next(i for i in range(start, len(lines)) if lines[i].startswith("|---"))
+    last = first + 1
+    while last < len(lines) and lines[last].startswith("|"):
+        last += 1
+    eol = "\r\n" if lines[first].endswith("\r\n") else "\n"
+    table = []
+    totals = {s: 0 for s in STANDINGS}
+    for heading, k in KINDS:
+        row = counts[k]
+        for s in STANDINGS:
+            totals[s] += row[s]
+        table.append("| %s | %d | %s |%s" % (heading, sum(row.values()), " | ".join(str(row[s]) for s in STANDINGS), eol))
+    table.append("| **all** | **%d** | %s |%s" % (sum(totals.values()), " | ".join("**%d**" % totals[s] for s in STANDINGS), eol))
+    lines[first + 1:last] = table
+    print("%d row(s) %s to 'works' with %s" % (len(changed), "turned" if write else "would turn", cite))
+    for rid, was in changed:
+        print("  works  %-26s (was %s)" % (rid, was))
+    print("%d row(s) with a live verdict other than pass:" % len(other))
+    for rid, k, standing, v, reason in other:
+        print("  %-10s %-26s page standing %-12s %s" % (v, rid, standing, reason))
+    print("counts: " + ", ".join("%s %d" % (s, totals[s]) for s in STANDINGS))
+    if write:
+        with open(page, "w", encoding="utf-8", newline="") as fh:
+            fh.write("".join(lines))
+        print("wrote " + page)
+    else:
+        print("dry run: nothing written (add --write)")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--list", action="store_true", help="print the rows rulesmd.ini defines")
     g.add_argument("--check", metavar="PAGE", help="check the roster page (AC-1..AC-6)")
+    g.add_argument("--apply-live", nargs=2, metavar=("JSON", "PAGE"),
+                   help="fold the skirmish-roster-live JSON into PAGE (dry run unless --write)")
     ap.add_argument("--repo", help="main working tree (holds kflow/ and the retail rulesmd.ini)")
+    ap.add_argument("--write", action="store_true", help="with --apply-live: write the page")
+    ap.add_argument("--date", default=None, help="with --apply-live: the date cited (default today)")
     a = ap.parse_args(argv)
-    repo = find_repo(a.repo, a.check)
+    page = a.check or (a.apply_live[1] if a.apply_live else None)
+    repo = find_repo(a.repo, page)
     roster = Roster(repo)
     if a.list:
         return cmd_list(roster)
+    if a.apply_live:
+        return cmd_apply_live(roster, a.apply_live[0], a.apply_live[1], a.write,
+                              a.date or datetime.date.today().isoformat())
     return cmd_check(roster, a.check)
 
 

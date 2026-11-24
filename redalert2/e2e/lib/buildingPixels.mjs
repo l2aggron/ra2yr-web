@@ -274,3 +274,67 @@ export const overlapProbe = ([buildingId, reach = 16]) => {
         debug.renderer.render();
     }
 };
+
+/**
+ * In-page. How many pixels one object paints of its own: its root is drawn
+ * visible and hidden in one page task (no tick runs in between), and the pixels
+ * that differ are counted. `meshBatchManager.updateMeshes` runs after each toggle
+ * because an instanced batch ignores `visible = false` otherwise.
+ *
+ * The page serialises a probe on its own, so it cannot share `layerPixelProbe`'s
+ * `draw` and `differ` through a module-level helper; the few lines are repeated
+ * here, as `overlapProbe` repeats them.
+ */
+export const objectPixelProbe = (objectId) => {
+    const debug = window.__ra2debug;
+    const object = debug.game.getObjectById(objectId);
+    const renderable = object ? debug.renderableManager.getRenderableByGameObject(object) : null;
+    const root = renderable?.get3DObject();
+    if (!root) return { error: `no renderable for object ${objectId}` };
+    const three = debug.renderer.renderer;
+    const gl = three.getContext();
+    const worldScene = debug.worldScene;
+    const ratio = debug.renderer.pixelRatio ?? three.getPixelRatio();
+    const vp = worldScene.viewport;
+    const canvasHeight = three.domElement.height;
+    const top = Math.round(vp.y * ratio);
+    const rect = {
+        x: Math.round(vp.x * ratio),
+        width: Math.max(1, Math.round(vp.width * ratio)),
+        height: Math.min(Math.max(1, Math.round(vp.height * ratio)), Math.max(1, canvasHeight - top)),
+    };
+    rect.y = canvasHeight - top - rect.height;
+    const saved = root.visible;
+    const draw = (visible) => {
+        root.visible = visible;
+        worldScene.meshBatchManager?.updateMeshes(worldScene.camera);
+        three.setViewport(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
+        three.setScissor(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
+        three.setScissorTest(true);
+        three.clear();
+        three.render(worldScene.scene, worldScene.camera);
+        three.setScissorTest(false);
+        const pixels = new Uint8Array(rect.width * rect.height * 4);
+        gl.readPixels(rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return pixels;
+    };
+    const differ = (a, b) => {
+        let count = 0;
+        for (let i = 0; i < a.length; i += 4) {
+            if (Math.abs(a[i] - b[i]) > 6 || Math.abs(a[i + 1] - b[i + 1]) > 6 || Math.abs(a[i + 2] - b[i + 2]) > 6) count++;
+        }
+        return count;
+    };
+    try {
+        // The first draw after a toggle can still show the previous batch state; discard one.
+        draw(true);
+        const bare = draw(false);
+        const full = draw(true);
+        return { pixels: differ(full, bare), rect: `${rect.width}x${rect.height}` };
+    } finally {
+        root.visible = saved;
+        worldScene.meshBatchManager?.updateMeshes(worldScene.camera);
+        three.setScissorTest(false);
+        debug.renderer.render();
+    }
+};
