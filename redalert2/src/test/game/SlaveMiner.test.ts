@@ -36,8 +36,15 @@ import { ConstructionWorker } from '@/game/ConstructionWorker';
 import { DeployOrder } from '@/game/order/DeployOrder';
 import { OrderType } from '@/game/order/OrderType';
 import { NotifyOrder } from '@/game/gameobject/trait/interface/NotifyOrder';
+import { SpeedType } from '@/game/type/SpeedType';
 
 // Task yr-slave-miner-retail: the Slave Miner economy as retail plays it.
+
+/** A map that is one movement zone: every cell is reachable from every other. */
+const oneIsland = { getIslandIdMap: () => ({ get: () => 1 }) };
+
+/** The miner a bare placement search is asked for: one cell, standing on `tile`. */
+const standingMiner = (tile: any) => ({ owner: {}, tile, getFoundation: () => ({ width: 1, height: 1 }) });
 
 const gatherGame: any = {
     mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => false }) },
@@ -45,6 +52,7 @@ const gatherGame: any = {
         tileOccupation: { getBridgeOnTile: () => undefined },
         mapBounds: { isWithinBounds: () => true },
         tiles: { getByMapCoords: (rx: number, ry: number) => (ry === 0 && rx === 11 ? { rx, ry } : undefined) },
+        terrain: oneIsland,
     },
     rules: {
         ai: { tiberiumNearScan: 10, tiberiumFarScan: 40 },
@@ -61,6 +69,8 @@ const slaveMiner = (overrides: any = {}) => ({
     isInfantry: () => false,
     isBuilding: () => false,
     owner: {},
+    tile: { rx: 11, ry: 0 },
+    getFoundation: () => ({ width: 1, height: 1 }),
     rules: { resourceGatherer: true, resourceDestination: true, deploysInto: 'YAREFN' },
     moveTrait: { isDisabled: () => false },
     ...overrides,
@@ -246,7 +256,7 @@ describe('AC-5 a deployed miner whose ore ran out relocates', () => {
             game: {
                 currentTick: 10,
                 rules: { general: { slaveMinerShortScan: 8, slaveMinerLongScan: 48, slaveMinerScanCorrection: 3 } },
-                map: { tiles, mapBounds: { isWithinBounds: () => true } },
+                map: { tiles, mapBounds: { isWithinBounds: () => true }, terrain: oneIsland },
                 // An ore cell carries an overlay, so no building may stand on it —
                 // the real ConstructionWorker.isTileBuildable refuses it.
                 getConstructionWorker: () => ({
@@ -335,7 +345,7 @@ const oreRow = (oreColumns: number[]) => {
 
 const orderGame = (tiles: any, shortScan = 8): any => ({
     mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => false }) },
-    map: { tiles, mapBounds: { isWithinBounds: () => true } },
+    map: { tiles, mapBounds: { isWithinBounds: () => true }, terrain: oneIsland },
     rules: {
         general: { slaveMinerShortScan: shortScan },
         ai: { tiberiumNearScan: 10, tiberiumFarScan: 40 },
@@ -358,6 +368,7 @@ describe('rework AC-R1 the DEPLOYED miner takes the harvest order too', () => {
         isBuilding: () => true,
         owner: {},
         tile: tiles.getByMapCoords(40, 0),
+        getFoundation: () => ({ width: 1, height: 1 }),
         rules: { resourceGatherer: true, resourceDestination: true, undeploysInto: 'SMIN' },
         ...overrides,
     });
@@ -399,6 +410,7 @@ describe('rework AC-R2 the ordered miner parks where it can deploy', () => {
         rules: { resourceGatherer: true, resourceDestination: true, deploysInto: 'YAREFN' },
         moveTrait: { isDisabled: () => false },
         tile: tiles.getByMapCoords(0, 0),
+        getFoundation: () => ({ width: 1, height: 1 }),
     });
     const destinationFor = (oreColumns: number[], clicked: number, shortScan?: number) => {
         const tiles = oreRow(oreColumns);
@@ -433,6 +445,7 @@ describe('rework AC-R3 a deploy that lands on an unusable cell tries again nearb
         owner: {},
         rules: { deploysInto: 'YAREFN' },
         tile: tiles.getByMapCoords(rx, 0),
+        getFoundation: () => ({ width: 1, height: 1 }),
         ...overrides,
     });
 
@@ -475,15 +488,15 @@ describe('rework AC-R4 findDeployableCell is the single placement search', () =>
     const game = orderGame(tiles);
 
     test('it answers with the cell itself when that cell is deployable', () => {
-        expect(findDeployableCell(game, {}, 'YAREFN', tiles.getByMapCoords(5, 0), 8)?.rx).toBe(5);
+        expect(findDeployableCell(game, standingMiner(tiles.getByMapCoords(0, 0)), 'YAREFN', tiles.getByMapCoords(5, 0), 8)?.rx).toBe(5);
     });
 
     test('it answers with the nearest deployable neighbour otherwise', () => {
-        expect(findDeployableCell(game, {}, 'YAREFN', tiles.getByMapCoords(20, 0), 8)?.rx).toBe(21);
+        expect(findDeployableCell(game, standingMiner(tiles.getByMapCoords(0, 0)), 'YAREFN', tiles.getByMapCoords(20, 0), 8)?.rx).toBe(21);
     });
 
     test('it answers with nothing when the radius holds no deployable cell', () => {
-        expect(findDeployableCell(game, {}, 'YAREFN', tiles.getByMapCoords(20, 0), 0)).toBeUndefined();
+        expect(findDeployableCell(game, standingMiner(tiles.getByMapCoords(0, 0)), 'YAREFN', tiles.getByMapCoords(20, 0), 0)).toBeUndefined();
     });
 });
 
@@ -504,7 +517,7 @@ describe('rework AC-R5 a miner whose slaves were killed makes new ones', () => {
             map: {
                 tiles,
                 mapBounds: { isWithinBounds: () => true },
-                terrain: { getPassableSpeed: () => 1, findObstacles: () => [] },
+                terrain: { ...oneIsland, getPassableSpeed: () => 1, findObstacles: () => [] },
             },
             getWorld: () => ({ getAllObjects: () => [] }),
             createUnitForPlayer: (rules: any) => ({
@@ -827,7 +840,7 @@ describe('AC-8 a mobile Slave Miner puts itself back to work', () => {
                     slaveMinerKickFrameDelay: 150,
                 },
             },
-            map: { tiles, mapBounds: { isWithinBounds: () => true } },
+            map: { tiles, mapBounds: { isWithinBounds: () => true }, terrain: oneIsland },
             getConstructionWorker: () => ({
                 canPlaceAt: (_name: string, tile: any) => tile.landType !== LandType.Tiberium,
             }),
@@ -955,7 +968,7 @@ describe('AC-9 killing the miner frees its slaves to the killer', () => {
             map: {
                 tiles,
                 mapBounds: { isWithinBounds: () => true },
-                terrain: { getPassableSpeed: () => 1, findObstacles: () => [] },
+                terrain: { ...oneIsland, getPassableSpeed: () => 1, findObstacles: () => [] },
             },
             getWorld: () => ({ getAllObjects: () => [] }),
             createUnitForPlayer: (rules: any, forOwner: any) => ({
@@ -1102,7 +1115,7 @@ describe('AC-10 a fresh order cancels the queued deploy and restarts the kick de
                     slaveMinerKickFrameDelay: 150,
                 },
             },
-            map: { tiles, mapBounds: { isWithinBounds: () => true } },
+            map: { tiles, mapBounds: { isWithinBounds: () => true }, terrain: oneIsland },
             mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => false }) },
             getConstructionWorker: () => ({
                 canPlaceAt: (_name: string, tile: any) => tile.landType !== LandType.Tiberium,
@@ -1286,6 +1299,7 @@ const shroudedWorld = (oreColumns: number[], shroudedColumns: number[]) => {
         map: {
             tiles,
             mapBounds: { isWithinBounds: () => true },
+            terrain: oneIsland,
             tileOccupation: { onChange: { subscribe: () => undefined, unsubscribe: () => undefined } },
             isWithinBounds: () => true,
             getObjectsOnTile: () => [],
@@ -1319,7 +1333,7 @@ describe('AC-11 / AC-12 the miner places through the shroud, other construction 
 
     test('AC-11 the miner placement search answers with a shrouded cell', () => {
         const { tiles, game } = shroudedWorld([20], [19, 20, 21]);
-        expect(findDeployableCell(game, {}, 'YAREFN', tiles.getByMapCoords(20, 0), 8)?.rx).toBe(21);
+        expect(findDeployableCell(game, standingMiner(tiles.getByMapCoords(0, 0)), 'YAREFN', tiles.getByMapCoords(20, 0), 8)?.rx).toBe(21);
     });
 
     test('AC-11 an idle AI miner parks beside an unexplored patch', () => {
@@ -1438,13 +1452,20 @@ const orderedMiner = (oreColumns: number[], blockedColumns: number[] = [], build
         isAllowed: () => true,
         process: () => [attack],
     });
-    const moveOrder = () => ({
-        orderType: OrderType.Move,
-        onAdd: () => true,
-        isValid: () => true,
-        isAllowed: () => true,
-        process: () => [],
-    });
+    /**
+     * The real order a right click on open ground commits, so its own `onAdd`
+     * decides between retargeting a live drive and queueing a fresh one. Only
+     * the fresh drive's physics are scripted.
+     */
+    const moveOrder = (rx = 30) => {
+        const move: any = new MoveOrder(game, game.map, { isSelected: () => false }).set(unit, {
+            tile: tiles.getByMapCoords(rx, 0),
+            obj: undefined,
+            getBridgeFor: () => undefined,
+        });
+        move.process = () => [drive()];
+        return move;
+    };
     /** A drive whose physics are scripted: it runs until it is cancelled. */
     const drive = () => {
         const move: any = new MoveTask(game, unit.tile, false);
@@ -1505,10 +1526,15 @@ describe('AC-13 a deployed miner out of ore gets up whatever it is shooting at',
         attack.onTick = () => false;
         order.addTask(attack);
         tick(1);
-        order.addOrder(moveOrder(), false);
+        // The order queues no drive of its own, so the cancelling attack stays the
+        // only task: only `!task.isCancelling()` can hold the decision here.
+        const move = moveOrder();
+        move.process = () => [];
+        order.addOrder(move, false);
         expect(attack.status).toBe(TaskStatus.Cancelling);
         tick(25);
-        expect(types()).toEqual([ScriptedAttack]);
+        expect(types()).not.toContain(UndeployIntoTask);
+        expect(types()).not.toContain(DeployIntoTask);
     });
 });
 
@@ -1602,5 +1628,116 @@ describe('AC-14 an Attack order leaves a relocating miner in Travelling', () => 
         tick(100);
         expect(types()).toEqual([ScriptedAttack]);
         expect(attack.status).toBe(TaskStatus.Running);
+    });
+});
+
+describe('AC-15 the placement search keeps to the movement zone the miner stands in', () => {
+    /**
+     * A terrain whose island map gives each column the zone `zoneOf` names,
+     * recording the speed type asked for. Retail hard-codes SpeedType 1
+     * (Track) in `FindPlacementCells2` 0x6B0300 (gamemd.exe.c:570399-570416).
+     */
+    const zones = (zoneOf: (rx: number) => number | undefined) => {
+        const asked: any[] = [];
+        return {
+            asked,
+            terrain: {
+                getIslandIdMap: (speedType: SpeedType, isInfantry: boolean) => {
+                    asked.push([speedType, isInfantry]);
+                    return { get: (tile: any) => zoneOf(tile.rx) };
+                },
+            },
+        };
+    };
+    // Columns 0-10 are one zone and 11-60 another: water or a cliff between.
+    const island = (rx: number) => (rx <= 10 ? 1 : 2);
+
+    test('ore across the water yields no cell, not a cell the miner cannot reach', () => {
+        const tiles = oreRow([20]);
+        const game = orderGame(tiles);
+        const { terrain, asked } = zones(island);
+        game.map.terrain = terrain;
+        expect(findDeployableCell(game, standingMiner(tiles.getByMapCoords(0, 0)), 'YAREFN', tiles.getByMapCoords(20, 0), 8))
+            .toBeUndefined();
+        expect(asked).toEqual([[SpeedType.Track, false]]);
+    });
+
+    test('the nearest cell on the near side of the shore is the answer', () => {
+        const tiles = oreRow([20]);
+        const game = orderGame(tiles);
+        game.map.terrain = zones((rx) => (rx <= 13 ? 1 : 2)).terrain;
+        expect(findDeployableCell(game, standingMiner(tiles.getByMapCoords(0, 0)), 'YAREFN', tiles.getByMapCoords(20, 0), 8)?.rx)
+            .toBe(13);
+    });
+
+    test('a deployed miner takes the zone of the cells around its building', () => {
+        // The building is a blocker: its own cell sits on no island.
+        const { game, tick, types } = orderedMiner([20], [], true);
+        game.map.terrain = zones((rx) => (rx === 0 ? undefined : island(rx))).terrain;
+        tick(40);
+        expect(types()).toEqual([]);
+    });
+
+    test('a deployed miner beside a reachable patch still relocates', () => {
+        const { game, tick, types } = orderedMiner([20], [], true);
+        game.map.terrain = zones((rx) => (rx === 0 ? undefined : 1)).terrain;
+        tick(10);
+        expect(types()).toEqual([UndeployIntoTask, MoveTask, DeployIntoTask]);
+    });
+
+    test('an idle AI miner does not drive at ore on another island', () => {
+        const { game, unit, tick, types } = orderedMiner([20]);
+        unit.owner.isAi = true;
+        game.map.terrain = zones(island).terrain;
+        tick(game.rules.general.slaveMinerKickFrameDelay + 10);
+        expect(types()).toEqual([]);
+    });
+});
+
+describe('AC-16 an order queued behind an attack holds a deployed miner', () => {
+    test('a Shift order waiting behind the attack is not only attacking', () => {
+        const { game, order, tick } = orderedMiner([3], [], true);
+        order.addTask(new ScriptedAttack(game));
+        tick(1);
+        expect(order.isOnlyAttacking()).toBe(true);
+        order.addOrder({ orderType: OrderType.Move, onAdd: () => true, isValid: () => true, isAllowed: () => true, process: () => [] } as any, true);
+        expect(order.isOnlyAttacking()).toBe(false);
+    });
+
+    test('out of ore, the miner keeps the attack and the queued order instead of relocating', () => {
+        const { game, order, tick, types } = orderedMiner([20], [], true);
+        const attack = new ScriptedAttack(game);
+        order.addTask(attack);
+        tick(1);
+        const queued = { orderType: OrderType.Move, onAdd: () => true, isValid: () => true, isAllowed: () => true, process: () => [] };
+        order.addOrder(queued as any, true);
+        tick(40);
+        expect(types()).toEqual([ScriptedAttack]);
+        expect(attack.status).toBe(TaskStatus.Running);
+        expect((order as any).orders).toEqual([queued]);
+    });
+});
+
+describe('AC-17 a Move that retargets the drive ends a relocation held by an Attack', () => {
+    test('the retargeted drive arrives and the miner does not deploy there', () => {
+        const { game, order, tick, types, attackOrder, moveOrder, drive, motion } = orderedMiner([20]);
+        const move = drive();
+        order.addTask(move);
+        order.addTask(new DeployIntoTask(game, 8));
+        motion.idle = false;
+        tick(1);
+        expect(move.status).toBe(TaskStatus.Running);
+        // Shift+Attack keeps the drive and puts the manager in Travelling.
+        order.addOrder(attackOrder(new ScriptedAttack(game)), true);
+        // A plain Move now points the live drive elsewhere (MoveOrder.onAdd).
+        order.addOrder(moveOrder(30), false);
+        expect(types()).toEqual([MoveTask]);
+        expect(order.getTasks()[0]).toBe(move);
+        expect(move.targetTile.rx).toBe(30);
+        // The drive arrives and the locomotor stops.
+        move.onTick = () => true;
+        motion.idle = true;
+        tick(100);
+        expect(types()).not.toContain(DeployIntoTask);
     });
 });

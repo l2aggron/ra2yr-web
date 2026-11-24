@@ -116,7 +116,7 @@ export class SlaveMinerTrait {
         if (!oreTile) {
             return;
         }
-        const destination = findDeployableCell(game, building.owner, building.name, oreTile, general.slaveMinerShortScan, [building]);
+        const destination = findDeployableCell(game, building, building.name, oreTile, general.slaveMinerShortScan);
         if (!destination) {
             return;
         }
@@ -183,7 +183,7 @@ export class SlaveMinerTrait {
         if (!oreTile) {
             return;
         }
-        const destination = findDeployableCell(game, unit.owner, unit.rules.deploysInto, oreTile, general.slaveMinerShortScan, [unit]);
+        const destination = findDeployableCell(game, unit, unit.rules.deploysInto, oreTile, general.slaveMinerShortScan);
         if (!destination) {
             return;
         }
@@ -223,7 +223,7 @@ export class SlaveMinerTrait {
             }
             this.travelState = undefined;
             const oreTile = this.findOre(game, unit, unit.tile, game.rules.general.slaveMinerLongScan);
-            const cell = oreTile && findDeployableCell(game, unit.owner, unit.rules.deploysInto, oreTile, shortScan, [unit]);
+            const cell = oreTile && findDeployableCell(game, unit, unit.rules.deploysInto, oreTile, shortScan);
             if (cell) {
                 this.dropTasks(unit);
                 order.addTasks(new MoveTask(game, cell, false), new DeployIntoTask(game, shortScan));
@@ -235,7 +235,7 @@ export class SlaveMinerTrait {
             return;
         }
         if (!hasDestination && unit.moveTrait.isIdle()) {
-            const fits = findDeployableCell(game, unit.owner, unit.rules.deploysInto, unit.tile, 0, [unit]) === unit.tile;
+            const fits = findDeployableCell(game, unit, unit.rules.deploysInto, unit.tile, 0) === unit.tile;
             // `TechnoClass::Deploy` 0x7393C0 queues Guard when the cell is refused,
             // and the deploy replaces the mission when it is not: the attack ends.
             this.dropTasks(unit);

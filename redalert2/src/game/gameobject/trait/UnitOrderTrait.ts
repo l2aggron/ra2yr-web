@@ -145,10 +145,18 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
         if (queued) {
             this.queuedOrders.add(order);
         }
+        this.notifyOrderPush(order.orderType);
+    }
+    /**
+     * Tells the object's traits that an order of `orderType` was given. addOrder
+     * calls it for every order it queues; an order whose `onAdd` serves itself
+     * from the running tasks (MoveOrder retargeting a drive) calls it too.
+     */
+    notifyOrderPush(orderType: string): void {
         this.gameObject.traits
             .filter(NotifyOrder)
             .forEach(trait => {
-            trait[NotifyOrder.onPush](this.gameObject, order.orderType);
+            trait[NotifyOrder.onPush](this.gameObject, orderType);
         });
     }
     clearOrders(): void {
@@ -171,9 +179,14 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
     isIdle(): boolean {
         return this.orders.length === 0 && this.tasks.length === 0;
     }
-    /** True while the queue holds attacks and nothing else, none of them being cancelled. */
+    /**
+     * True while the queue holds attacks and nothing else, none of them being
+     * cancelled, and no order waits behind them. A pending order — one queued
+     * with Shift — is more work, so the queue is not only attacking.
+     */
     isOnlyAttacking(): boolean {
-        return this.tasks.length > 0 &&
+        return this.orders.length === 0 &&
+            this.tasks.length > 0 &&
             this.tasks.every(task => task instanceof AttackTask && !task.isCancelling());
     }
     getCurrentTask(): Task | undefined {

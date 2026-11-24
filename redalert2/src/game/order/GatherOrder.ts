@@ -68,7 +68,7 @@ export class GatherOrder extends Order {
         const buildingName = sourceObject.isBuilding()
             ? sourceObject.name
             : sourceObject.rules.deploysInto;
-        const destination = findDeployableCell(this.game, sourceObject.owner, buildingName, this.target.tile, placementRadius, [sourceObject]) ?? this.target.tile;
+        const destination = findDeployableCell(this.game, sourceObject, buildingName, this.target.tile, placementRadius) ?? this.target.tile;
         const drive = [
             new MoveTask(this.game, destination, false),
             new DeployIntoTask(this.game, placementRadius),

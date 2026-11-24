@@ -36,7 +36,7 @@ export class DeployIntoTask extends MorphIntoTask {
             return true;
         }
         if (this.placementRadius > 0) {
-            const cell = findDeployableCell(this.game, unit.owner, unit.rules.deploysInto, unit.tile, this.placementRadius, [unit]);
+            const cell = findDeployableCell(this.game, unit, unit.rules.deploysInto, unit.tile, this.placementRadius);
             if (cell !== unit.tile) {
                 if (!cell || ++this.placementAttempts > DeployIntoTask.MAX_PLACEMENT_ATTEMPTS) {
                     return true;

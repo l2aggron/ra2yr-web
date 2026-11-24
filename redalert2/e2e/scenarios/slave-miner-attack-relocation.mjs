@@ -19,7 +19,7 @@
 // then told to attack the same tank, and the near patch is removed under it while
 // it fires.
 import {
-    ObjectType, OrderType, LandType,
+    ObjectType, OrderType, LandType, EventType,
     caption, markAction, frameCast, revealCast, orFail,
 } from '../lib/game.mjs';
 import {
@@ -74,13 +74,23 @@ const holdMiner = (page, id, disabled) => page.evaluate(([unitId, off]) => {
     window.__ra2debug.game.getObjectById(unitId).moveTrait.setDisabled(off);
 }, [id, disabled]);
 
-/** Per tick: every change of the miner's object or task queue. Keeps the enemy alive. */
-const traceMiner = (page, minerId, enemyId) => page.evaluate(([id, targetId]) => {
+/**
+ * Per tick: every change of the miner's object or task queue. Keeps the enemy
+ * alive. Every hit the enemy takes is logged with its tick and the id of the
+ * object that fired it, so "it fires" is read from damage, not from a task name.
+ */
+const traceMiner = (page, minerId, enemyId) => page.evaluate(([id, targetId, damageType]) => {
     const game = window.__ra2debug.game;
     const enemy = game.getObjectById(targetId);
     const fullHealth = enemy.healthTrait.health;
     const rows = [];
     window.__e2eTrace = rows;
+    const hits = [];
+    window.__e2eHits = hits;
+    game.events.subscribe(damageType, (event) => {
+        if (event.target !== enemy) return;
+        hits.push({ tick: game.currentTick, from: event.attacker?.obj?.id ?? null, hp: event.damageHitPoints });
+    });
     let object = game.getObjectById(id);
     let key = null;
     window.__e2eTickHooks.push((tick) => {
@@ -99,9 +109,10 @@ const traceMiner = (page, minerId, enemyId) => page.evaluate(([id, targetId]) =>
             onOre: object.tile.landType === window.__e2eScene.tiberium,
         });
     });
-}, [minerId, enemyId]);
+}, [minerId, enemyId, EventType.InflictDamage]);
 
 const readTrace = (page) => page.evaluate(() => window.__e2eTrace);
+const readHits = (page) => page.evaluate(() => window.__e2eHits);
 
 const attackObject = (page, unitId, targetId) => page.evaluate(([id, target, order]) => {
     window.__ra2debug.actionsApi.orderUnits([id], order, target);
@@ -200,16 +211,24 @@ export async function run({ page, config, expect, table, section, log }) {
     const buildingId = (await readTrace(page)).find((row) => row.deployed)?.id;
 
     await caption(page, 'AC-13: the deployed miner fires at the tank\nits near patch is still there, so it stays');
-    await attackObject(page, buildingId, enemy.id);
+    const fireOrderedOn = await attackObject(page, buildingId, enemy.id);
+    const minerHits = async () => (await readHits(page))
+        .filter((hit) => hit.from === buildingId && hit.tick >= fireOrderedOn);
     const firing = await untilTick(page, READY_TICKS, {
-        each: async () => /AttackTask/.test((await readTrace(page)).at(-1)?.queue ?? ''),
+        each: async () => (await minerHits()).length > 0,
     });
-    expect(firing.stopped, 'the deployed miner is running an attack', firing);
+    const firstHit = (await minerHits())[0] ?? null;
+    expect(firing.stopped && firstHit !== null, 'the deployed miner hit the tank', { firing, firstHit });
+    if (firstHit) log(`  first hit on tick ${firstHit.tick}, ${firstHit.tick - fireOrderedOn} ticks after the order, ${firstHit.hp} hp`);
+    const firingFrom = await readTick(page);
     await untilTick(page, FIRING_TICKS, { pollMs: 100 });
+    const firingTo = await readTick(page);
     rows = await readTrace(page);
+    const lateHits = (await minerHits()).filter((hit) => hit.tick > firingFrom);
     section('with ore in its short scan it keeps firing (AC-13)');
-    expect(/AttackTask/.test(rows.at(-1).queue) && rows.at(-1).deployed,
-        `it was still deployed and firing after ${FIRING_TICKS} ticks`, { last: rows.at(-1) });
+    expect(rows.at(-1).deployed, `it was still deployed ${FIRING_TICKS} ticks later`, { last: rows.at(-1) });
+    expect(lateHits.length > 0, `and still hitting the tank between ticks ${firingFrom} and ${firingTo}`,
+        { hits: lateHits.length, last: lateHits.at(-1) ?? null });
 
     await caption(page, 'AC-13: the near patch is gone, the target is not\nretail packs up anyway');
     const removedOn = await readTick(page);

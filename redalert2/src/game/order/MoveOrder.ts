@@ -197,6 +197,9 @@ export class MoveOrder extends Order {
                 }
                 tasks.splice(tasks.indexOf(existingMoveTask) + 1);
                 this.sourceObject.unitOrderTrait.clearOrders();
+                // The order is served without being queued, but it is still a
+                // new Move: traits that track orders must see it.
+                this.sourceObject.unitOrderTrait.notifyOrderPush(this.orderType);
                 return false;
             }
             if (this.sourceObject.isUnit() &&
