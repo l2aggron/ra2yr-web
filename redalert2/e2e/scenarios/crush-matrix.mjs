@@ -1,7 +1,8 @@
 // The crush matrix in motion -- the live half of yr-crush-matrix-omnicrusher AC-19
 // (and AC-1, AC-7, AC-8, AC-10, AC-11, AC-13, AC-17; SPEC-CRUSH-13..15) and of
 // yr-crush-retail-gaps (task 5.3g; its ids are written "5.3g AC-n" below so they
-// do not collide with the omnicrusher ids of the same number).
+// do not collide with the omnicrusher ids of the same number) and of
+// yr-veteran-scatter-ability (task 5.3o, written "5.3o AC-n").
 //
 // The unit suite drives MoveTrait.handleTileChange and the MoveTask predicates
 // directly; it never runs a unit down a lane. This scenario does, at speed 6,
@@ -16,10 +17,14 @@
 //                          the same way never enters an intact wall tile (the engine's
 //                          rule; retail's Destroyer zone differs, a known gap in
 //                          kflow/specs/crush.md, so only "does not enter" is asserted)
-//   stage 3  AC-17         four lanes in one scene. Standing enemy riflemen all get a
+//   stage 3  AC-17         six lanes in one scene. Standing enemy riflemen all get a
 //            5.3g AC-1     ScatterTask and none is crushed on the warned tile; a WALKING
 //            5.3g AC-2     enemy E1 gets no ScatterTask and is crushed; a walking CIV1
-//            5.3g AC-6     (Fraidycat) scatters; a standing OWN-house E1 scatters and lives
+//            5.3o AC-4     (Fraidycat) scatters; a standing OWN-house E1 in an enemy
+//            5.3o AC-5     BFRT's lane gets no ScatterTask and is crushed (house IQ 0 fails
+//            5.3o AC-6     CellClass::ScatterContent's filter); an own veteran Navy SEAL
+//                          (SCATTER) and an own rookie E1 sharing its cell with an own
+//                          elite E1 both scatter from an own BFRT
 //   stage 4  AC-13         crushed Guardian GI plays its CrushSound (InfantrySquish) at
 //                          the crusher and never its DieSound (GuardianGIDie); a crushed
 //                          sandbag plays WallCrushSandbag
@@ -51,13 +56,15 @@ const SCENE_START_POS = 0;
 
 export const description =
     'A Battle Fortress through a Rhino (explosion anim, approach tilt), Kremlin walls, the scatter gate '
-    + '(walking, Fraidycat, standing, own house), the crush sound, a Demolition Truck and a loaded IFV '
-    + '(AC-1, AC-7, AC-8, AC-10, AC-11, AC-13, AC-17; 5.3g AC-1, 2, 6, 7, 8, 9, 11, 12)';
+    + '(walking, Fraidycat, standing, own house, SCATTER veteran, elite cellmate), the crush sound, '
+    + 'a Demolition Truck and a loaded IFV '
+    + '(AC-1, AC-7, AC-8, AC-10, AC-11, AC-13, AC-17; 5.3g AC-1, 2, 7, 8, 9, 11, 12; 5.3o AC-4, 5, 6)';
 
 const POLL_MS = Number(process.env.E2E_POLL_MS ?? 200);
 const TICKS_PER_SECOND = 60;
 const W = 14;
-const H = 9;
+// Six lanes two rows apart (stage 3) need rows 0..10.
+const H = 11;
 const ONLY = process.env.E2E_ONLY?.split(',') ?? null;
 const secs = (ticks) => `${(ticks / TICKS_PER_SECOND).toFixed(1)} s`;
 
@@ -392,11 +399,16 @@ export async function run({ page, expect, section, log, table }) {
 
     // ------------------------------------------------------------ stage 3
     if (want('scatter')) {
-        // Four lanes two rows apart, one Battle Fortress each, all running at once.
-        const lanes = { walkE: 0, walkC: 2, idle: 4, own: 6 };
-        await begin('scatter', 'AC-17 / 5.3g AC-1 / 5.3g AC-2 / 5.3g AC-6',
-            'scatter gate: a WALKING enemy E1 is crushed (AC-1), a walking CIV1 scatters (AC-2), '
-            + 'standing riflemen scatter (AC-17), a standing OWN E1 scatters and lives (AC-6)',
+        // Six lanes two rows apart, one Battle Fortress each, all running at once.
+        // The own E1's crusher is the enemy's (only an enemy can crush it); the
+        // SEAL and elite-cell lanes use own crushers, whose warn reaches own
+        // infantry too (ScatterContent runs no alliance test), so only one enemy
+        // unit has to be driven past the bot.
+        const lanes = { walkE: 0, walkC: 2, idle: 4, own: 6, seal: 8, elite: 10 };
+        await begin('scatter', 'AC-17 / 5.3g AC-1 / 5.3g AC-2 / 5.3o AC-4 / 5.3o AC-5 / 5.3o AC-6',
+            'scatter gate: a WALKING enemy E1 is crushed (5.3g AC-1), a walking CIV1 scatters (5.3g AC-2), '
+            + 'standing enemy riflemen scatter (AC-17), a standing OWN E1 is crushed unwarned (5.3o AC-4), '
+            + 'an own veteran SEAL scatters (5.3o AC-5), an own E1 beside an elite E1 scatters (5.3o AC-6)',
             {
                 bfrtE: ['BFRT', ObjectType.Vehicle, 0, lanes.walkE],
                 walkE: ['E1', ObjectType.Infantry, 11, lanes.walkE, 'enemy'],
@@ -407,15 +419,52 @@ export async function run({ page, expect, section, log, table }) {
                 idle2: ['E1', ObjectType.Infantry, 5, lanes.idle, 'enemy'],
                 idle3: ['E1', ObjectType.Infantry, 7, lanes.idle, 'enemy'],
                 idle4: ['E1', ObjectType.Infantry, 9, lanes.idle, 'enemy'],
-                bfrtO: ['BFRT', ObjectType.Vehicle, 0, lanes.own],
+                bfrtO: ['BFRT', ObjectType.Vehicle, 0, lanes.own, 'enemy'],
                 own: ['E1', ObjectType.Infantry, 6, lanes.own],
-            }, ['bfrtE', 'walkE', 'bfrtC', 'walkC', 'bfrtI', 'idle1', 'idle2', 'idle3', 'idle4', 'bfrtO', 'own'],
-            [at(12, lanes.walkE), at(12, lanes.walkC), at(12, lanes.idle), at(12, lanes.own)]);
-        const bfrts = ['bfrtE', 'bfrtC', 'bfrtI', 'bfrtO'];
-        const infantry = ['walkE', 'walkC', 'idle1', 'idle2', 'idle3', 'idle4', 'own'];
-        const laneOf = { bfrtE: lanes.walkE, bfrtC: lanes.walkC, bfrtI: lanes.idle, bfrtO: lanes.own };
+                bfrtS: ['BFRT', ObjectType.Vehicle, 0, lanes.seal],
+                seal: ['GHOST', ObjectType.Infantry, 6, lanes.seal],
+                bfrtL: ['BFRT', ObjectType.Vehicle, 0, lanes.elite],
+                cellmate: ['E1', ObjectType.Infantry, 6, lanes.elite],
+                elite: ['E1', ObjectType.Infantry, 6, lanes.elite],
+            }, ['bfrtE', 'walkE', 'bfrtC', 'walkC', 'bfrtI', 'idle1', 'idle2', 'idle3', 'idle4', 'bfrtO', 'own',
+                'bfrtS', 'seal', 'bfrtL', 'cellmate', 'elite'],
+            [at(12, lanes.walkE), at(12, lanes.walkC), at(12, lanes.idle), at(12, lanes.own), at(12, lanes.seal),
+                at(12, lanes.elite)]);
+        const bfrts = ['bfrtE', 'bfrtC', 'bfrtI', 'bfrtO', 'bfrtS', 'bfrtL'];
+        const infantry = ['walkE', 'walkC', 'idle1', 'idle2', 'idle3', 'idle4', 'own', 'seal', 'cellmate', 'elite'];
+        const laneOf = {
+            bfrtE: lanes.walkE, bfrtC: lanes.walkC, bfrtI: lanes.idle, bfrtO: lanes.own, bfrtS: lanes.seal, bfrtL: lanes.elite,
+        };
         await legs(page, [...bfrts, ...infantry]);
         await disarm(page, infantry);
+        // The inputs of CellClass::ScatterContent's filter (0x481670): a veteran
+        // SEAL holds SCATTER (VeteranAbilities); one E1 of the elite lane is elite
+        // and its cellmate a rookie on another infantry spot of the same cell; the
+        // local house is IQ 0 and the enemy computer house IQ = [IQ] MaxIQLevels.
+        const gate = await page.evaluate(() => {
+            const cast = window.__e2eCast;
+            const game = window.__ra2debug.game;
+            cast.seal.veteranTrait.promote(1, game);
+            cast.elite.veteranTrait.promote(2, game);
+            cast.cellmate.position.subCell = 2;
+            cast.elite.position.subCell = 4;
+            return {
+                sealLevel: cast.seal.veteranLevel, sealScatter: cast.seal.veteranTrait.hasVeteranAbility(3),
+                eliteLevel: cast.elite.veteranLevel, cellmateLevel: cast.cellmate.veteranLevel,
+                sameCell: cast.elite.tile === cast.cellmate.tile,
+                ownIq: cast.own.owner.iq, enemyIq: cast.bfrtO.owner.iq, enemyIsAi: cast.bfrtO.owner.isAi,
+                maxIq: game.rules.iq.maxIqLevels, iqScatter: game.rules.iq.scatter,
+                playerScatter: game.rules.combatDamage.playerScatter,
+            };
+        });
+        log(`  ScatterContent inputs: ${JSON.stringify(gate)}`);
+        expect(gate.sealLevel === 1 && gate.sealScatter, '5.3o AC-5 input: the SEAL is veteran and holds SCATTER', gate);
+        expect(gate.eliteLevel === 2 && gate.cellmateLevel === 0 && gate.sameCell,
+            '5.3o AC-6 input: an elite E1 and a rookie E1 share one cell', gate);
+        expect(gate.ownIq === 0 && gate.enemyIsAi && gate.enemyIq === gate.maxIq && gate.maxIq >= gate.iqScatter
+            && !gate.playerScatter,
+            '5.3o AC-4 input: local house IQ 0, enemy computer house IQ = MaxIQLevels >= [IQ] Scatter, PlayerScatter=no', gate);
+        expect(gate.iqScatter === 2, '5.3o AC-1: the running game reads stock [IQ] Scatter=2 into rules.iq', gate);
         const rules = await page.evaluate(() => {
             const game = window.__ra2debug.game;
             return { e1: game.rules.getObject('E1', 3).fraidycat, civ1: game.rules.getObject('CIV1', 3).fraidycat };
@@ -429,7 +478,11 @@ export async function run({ page, expect, section, log, table }) {
         // The two walkers go toward their crusher along its lane the whole time.
         await walk(page, 'walkE', at(2, lanes.walkE));
         await walk(page, 'walkC', at(2, lanes.walkC));
-        for (const key of bfrts) await orderUnitsAtTile(page, [idOf(key)], OrderType.Move, at(12, laneOf[key]));
+        // The enemy BFRT takes its move task straight onto its queue, as the walkers do.
+        await walk(page, 'bfrtO', at(12, lanes.own));
+        for (const key of bfrts.filter((k) => k !== 'bfrtO')) {
+            await orderUnitsAtTile(page, [idOf(key)], OrderType.Move, at(12, laneOf[key]));
+        }
         const landed = (s) => bfrts.every((key) => arrival(s.trace, key, x0 + 12, y0 + laneOf[key]) !== null);
         const snap = await waitUntil(page, start, 1500, landed);
         await page.waitForTimeout(600);
@@ -455,7 +508,7 @@ export async function run({ page, expect, section, log, table }) {
         });
         table('  infantry on the lanes', rows, ['key', 'scatterTick', 'alive', 'crushed', 'crushTick', 'crusherAt', 'movingTicks', 'walkedTicks', 'tiles', 'path']);
         const row = (key) => rows.find((r) => r.key === key);
-        log(`  all four BFRTs arrived: ${landed(snap)}, at tick ${snap.tick - start}`);
+        log(`  all ${bfrts.length} BFRTs arrived: ${landed(snap)}, at tick ${snap.tick - start}`);
 
         // ceiling (review 2, 2026-11-25): AC-1 and AC-2 do not prove that a warn
         // reached the walker while it was moving (the warn runs once per
@@ -476,10 +529,23 @@ export async function run({ page, expect, section, log, table }) {
         expect(walkC.scatterTick !== null && (walkC.crushTick === null || walkC.crushTick > walkC.scatterTick),
             '5.3g AC-2: the walking CIV1 has a scatterTick before the BFRT enters its tile (it is not crushed first)', walkC);
 
-        await caption(page, 'crush-matrix 5.3g AC-6: a standing OWN-house E1 on the lane scatters and is alive at the end');
+        // 5.3o: this lane asserted 5.3g AC-6 (a standing own E1 scatters and
+        // lives). ScatterContent's filter does not send a human house's rookie,
+        // so the lane now shows the crush retail does.
+        await caption(page, 'crush-matrix 5.3o AC-4: a standing OWN-house E1 in an enemy BFRT lane gets no ScatterTask and is crushed');
         const own = row('own');
-        expect(own.scatterTick !== null, '5.3g AC-6: the standing own-house E1 was given a ScatterTask', own);
-        expect(own.alive && !own.crushed, '5.3g AC-6: the standing own-house E1 is alive at the end', own);
+        expect(own.scatterTick === null, '5.3o AC-4: the standing own-house E1 never had a ScatterTask', own);
+        expect(own.crushed && !own.alive, '5.3o AC-4: the standing own-house E1 is crushed by the enemy BFRT', own);
+
+        await caption(page, 'crush-matrix 5.3o AC-5: an own veteran Navy SEAL (SCATTER) scatters from the BFRT');
+        const seal = row('seal');
+        expect(seal.scatterTick !== null, '5.3o AC-5: the own veteran SEAL was given a ScatterTask', seal);
+        expect(!seal.crushed, '5.3o AC-5: the own veteran SEAL is not crushed (an own BFRT cannot crush it)', seal);
+
+        await caption(page, 'crush-matrix 5.3o AC-6: an own rookie E1 sharing its cell with an own elite E1 scatters');
+        const cellmate = row('cellmate');
+        expect(cellmate.scatterTick !== null, "5.3o AC-6: the rookie E1 in the elite E1's cell was given a ScatterTask", cellmate);
+        expect(row('elite').scatterTick !== null, '5.3o AC-6: the elite E1 itself was given a ScatterTask', row('elite'));
 
         await caption(page, 'crush-matrix AC-17: standing enemy riflemen scatter whatever they do');
         const idleRows = rows.filter((r) => r.key.startsWith('idle'));

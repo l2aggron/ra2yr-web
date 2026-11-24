@@ -32,6 +32,8 @@ import { SequenceReader } from '@/game/art/SequenceReader';
 import { MapApi } from '@/game/api/MapApi';
 import { Vector3 } from '@/game/math/Vector3';
 import { VeteranAbility } from '@/game/gameobject/unit/VeteranAbility';
+import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
+import { VeteranTrait } from '@/game/gameobject/trait/VeteranTrait';
 import { crushKiller, isCrushableBy, scattersFromCrushWarning } from '@/game/gameobject/unit/crush';
 
 // Task yr-crush-matrix-omnicrusher, work order 2026-11-22 (AC-8..AC-12,
@@ -139,6 +141,19 @@ Civilian=yes
 Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}
 MovementZone=Infantry
 
+[GHOST]
+Name=SEAL
+CrushSound=InfantrySquish
+Crushable=yes
+Strength=125
+Armor=flak
+Speed=5
+Cost=1000
+Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}
+MovementZone=AmphibiousDestroyer ; I am the only one with this zone, because it is now tied with being an infantry (part of seal stuck on tree bug)
+VeteranAbilities=STRONGER,FIREPOWER,ROF,SIGHT,SCATTER,FASTER
+EliteAbilities=SELF_HEAL,STRONGER,FIREPOWER,ROF,FASTER
+
 [CAKRMW]
 Name=Kremlen Walls
 Strength=300
@@ -167,6 +182,10 @@ const CRAZY_IVAN = technoRules('IVAN', ObjectType.Infantry);
 const DEMO_TRUCK = technoRules('DTRUCK', ObjectType.Vehicle);
 const TRUCK = technoRules('TRUCKA', ObjectType.Vehicle);
 const CIVILIAN = technoRules('CIV1', ObjectType.Infantry);
+// [GHOST], the Navy SEAL: SCATTER in VeteranAbilities and trainable. The dogs
+// (DOG, ADOG, YDOG, YADOG) list SCATTER too but state Trainable=no, so this
+// engine gives them no VeteranTrait (ObjectFactory) and they never reach it.
+const NAVY_SEAL = technoRules('GHOST', ObjectType.Infantry);
 const KREMLIN_WALL = new OverlayRules(ObjectType.Overlay, ini.getSection('CAKRMW') as any, 0, {});
 const GGI_SEQUENCES = new SequenceReader().readIni(new IniFile(GGI_SEQUENCE_INI).getSection('GuardianGISequence') as any);
 
@@ -218,7 +237,7 @@ function makeWorld(width: number, height: number) {
             isWithinBounds: (t: any) => mapBounds.isWithinBounds(t),
             getTheaterType: () => 'temperate',
         },
-        rules: { ...landRules, combatDamage: { playerScatter: false } },
+        rules: { ...landRules, combatDamage: { playerScatter: false }, iq: { maxIqLevels: 5, scatter: 2 } },
         alliances: { haveSharedIntel: (a: any, b: any) => a === b },
         areFriendly: (a: any, b: any) => a.owner === b.owner,
         events: { dispatch: () => {} },
@@ -240,6 +259,10 @@ function makeWorld(width: number, height: number) {
 }
 
 type World = ReturnType<typeof makeWorld>;
+
+/** The warned cell's list as MoveTask hands it to scatterAhead: everything on the victim's tile and level. */
+const cellOf = (world: World, victim: any) =>
+    world.game.map.getGroundObjectsOnTile(victim.tile).filter((obj: any) => obj.onBridge === victim.onBridge);
 
 function traitList(traits: any[]) {
     return {
@@ -519,32 +542,38 @@ function running<T extends Task>(task: T): T {
     return task;
 }
 
+// The victims here belong to a computer house: at IQ 5 they pass
+// CellClass::ScatterContent's filter (5.3o), so InfantryClass::Scatter decides.
+const COMPUTER = { isAi: true, isNeutral: false, iq: 5 };
+// A second computer house for the crusher, so the victims are its enemies.
+const COMPUTER_CRUSHER = { isAi: true, isNeutral: false, iq: 5 };
+
 describe('the warn pass scatters busy infantry too (AC-17)', () => {
     test('AC-17: every enemy infantryman ahead gets one scatter, busy or idle', () => {
         const world = makeWorld(15, 1);
-        const rhino = spawnUnit(world, RHINO, 'vehicle', 1, 0, { owner: 'me' });
-        const idle = spawnUnit(world, GI, 'infantry', 4, 0);
+        const rhino = spawnUnit(world, RHINO, 'vehicle', 1, 0, { owner: COMPUTER_CRUSHER });
+        const idle = spawnUnit(world, GI, 'infantry', 4, 0, { owner: COMPUTER });
         // A move order the queue can restart: cancelled (it finishes its step),
         // then the scatter, then a fresh copy of the same order.
-        const walking = spawnUnit(world, GI, 'infantry', 5, 0);
+        const walking = spawnUnit(world, GI, 'infantry', 5, 0, { owner: COMPUTER });
         const walkTask = running(new MoveTask(world.game, world.tileAt(5, 0), false));
         walking.unitOrderTrait.addTask(walkTask);
         // A task the queue cannot restart, a task not started yet and a task that
         // may not be cancelled: the scatter goes in front, the task waits behind it.
-        const busy = spawnUnit(world, GI, 'infantry', 6, 0);
+        const busy = spawnUnit(world, GI, 'infantry', 6, 0, { owner: COMPUTER });
         const holdTask = running(new HoldTask());
         busy.unitOrderTrait.addTask(holdTask);
-        const queued = spawnUnit(world, GI, 'infantry', 7, 0);
+        const queued = spawnUnit(world, GI, 'infantry', 7, 0, { owner: COMPUTER });
         const queuedTask = new MoveTask(world.game, world.tileAt(7, 0), false);
         queued.unitOrderTrait.addTask(queuedTask);
-        const cheering = spawnUnit(world, GI, 'infantry', 8, 0);
+        const cheering = spawnUnit(world, GI, 'infantry', 8, 0, { owner: COMPUTER });
         const cheerTask = running(new HoldTask().setCancellable(false));
         cheering.unitOrderTrait.addTask(cheerTask);
-        const alreadyScattering = spawnUnit(world, GI, 'infantry', 9, 0);
+        const alreadyScattering = spawnUnit(world, GI, 'infantry', 9, 0, { owner: COMPUTER });
         alreadyScattering.unitOrderTrait.addTask(new ScatterTask(world.game));
-        // Last in line: an own-house infantryman, warned like the rest, then a
-        // blocker the Rhino stops at.
-        const own = spawnUnit(world, GI, 'infantry', 11, 0, { owner: 'me' });
+        // Last in line: an infantryman of the crusher's own house, warned like
+        // the rest, then a blocker the Rhino stops at.
+        const own = spawnUnit(world, GI, 'infantry', 11, 0, { owner: COMPUTER_CRUSHER });
         // The first tile ahead is not warned: the Rhino has no velocity yet.
         // The infantry are never ticked here: what the warn pass queued stays put.
         drive(world, rhino, 13, 0);
@@ -576,12 +605,12 @@ describe('the warn pass scatters busy infantry too (AC-17)', () => {
 
     test('AC-17: a busy infantryman whose task cannot be restarted steps off at once and takes the task back after', () => {
         const world = makeWorld(8, 3);
-        const victim = spawnUnit(world, GI, 'infantry', 3, 1);
+        const victim = spawnUnit(world, GI, 'infantry', 3, 1, { owner: COMPUTER });
         victim.moveTrait.locomotor = straightLocomotor();
         const holdTask = running(new HoldTask());
         victim.unitOrderTrait.addTask(holdTask);
         const warner = new MoveTask(world.game, world.tileAt(6, 1), false);
-        (warner as any).scatterAhead(victim);
+        (warner as any).scatterAhead(victim, cellOf(world, victim));
 
         const scatter = victim.unitOrderTrait.getCurrentTask();
         expect(scatter).toBeInstanceOf(ScatterTask);
@@ -603,12 +632,12 @@ describe('the warn pass scatters busy infantry too (AC-17)', () => {
         // ("Nested move tasks are not supported"), and the crusher warns again
         // on its next planning tick.
         const world = makeWorld(8, 3);
-        const victim = spawnUnit(world, CIVILIAN, 'infantry', 3, 1, { owner: { isAi: true, isNeutral: false } });
+        const victim = spawnUnit(world, CIVILIAN, 'infantry', 3, 1, { owner: COMPUTER });
         const holdTask = running(new HoldTask());
         victim.unitOrderTrait.addTask(holdTask);
         (victim.moveTrait as any).moveState = MoveState.Moving;
         expect(scattersFromCrushWarning(victim, false)).toBe(true);
-        (new MoveTask(world.game, world.tileAt(6, 1), false) as any).scatterAhead(victim);
+        (new MoveTask(world.game, world.tileAt(6, 1), false) as any).scatterAhead(victim, cellOf(world, victim));
         expect(victim.unitOrderTrait.getTasks().map((t: any) => t.constructor)).toEqual([HoldTask]);
         expect(victim.unitOrderTrait.getTasks()[0]).toBe(holdTask);
     });
@@ -620,8 +649,8 @@ describe('the warn pass scatters busy infantry too (AC-17)', () => {
         // reference to the crusher. A later tile of the crusher's lane is an
         // eligible pick there too.
         const world = makeWorld(8, 3);
-        const victim = spawnUnit(world, GI, 'infantry', 3, 1);
-        (new MoveTask(world.game, world.tileAt(6, 1), false) as any).scatterAhead(victim);
+        const victim = spawnUnit(world, GI, 'infantry', 3, 1, { owner: COMPUTER });
+        (new MoveTask(world.game, world.tileAt(6, 1), false) as any).scatterAhead(victim, cellOf(world, victim));
         const scatter: any = victim.unitOrderTrait.getCurrentTask();
         expect(scatter).toBeInstanceOf(ScatterTask);
         expect(scatter.target).toBeUndefined();
@@ -637,13 +666,15 @@ describe('the warn pass scatters busy infantry too (AC-17)', () => {
 // one needs Fraidycat=yes (and, for a human house, the SCATTER veteran
 // ability or PlayerScatter=yes), a standing one always goes.
 describe('the warn follows InfantryClass::Scatter (yr-crush-retail-gaps AC-1..AC-6)', () => {
-    const aiHouse = () => ({ isAi: true, isNeutral: false });
-    const humanHouse = () => ({ isAi: false, isNeutral: false });
-    const neutralHouse = () => ({ isAi: false, isNeutral: true });
+    // House IQ as a skirmish sets it (5.3o): a computer house MaxIQLevels = 5,
+    // a human and the neutral house 0.
+    const aiHouse = () => ({ isAi: true, isNeutral: false, iq: 5 });
+    const humanHouse = () => ({ isAi: false, isNeutral: false, iq: 0 });
+    const neutralHouse = () => ({ isAi: false, isNeutral: true, iq: 0 });
     const kinds = (unit: any) => unit.unitOrderTrait.getTasks().map((t: any) => t.constructor);
     const scatters = (unit: any) => unit.unitOrderTrait.getTasks().filter((t: any) => t instanceof ScatterTask).length;
     const warn = (world: World, victim: any) =>
-        (new MoveTask(world.game, world.tileAt(7, 1), false) as any).scatterAhead(victim);
+        (new MoveTask(world.game, world.tileAt(7, 1), false) as any).scatterAhead(victim, cellOf(world, victim));
     /** An infantryman walking under a running move order: its locomotor is moving. */
     function walker(world: World, rules: any, owner: any) {
         const victim = spawnUnit(world, rules, 'infantry', 3, 1, { owner });
@@ -663,9 +694,12 @@ describe('the warn follows InfantryClass::Scatter (yr-crush-retail-gaps AC-1..AC
         }
     });
 
-    test('AC-2: a moving Fraidycat infantryman of an AI or the neutral house gets one scatter', () => {
+    test('AC-2: a moving Fraidycat infantryman of an AI house, or of a neutral house the filter lets through, gets one scatter', () => {
         expect(CIVILIAN.fraidycat).toBe(true);
-        for (const owner of [aiHouse(), neutralHouse()]) {
+        // A neutral house at IQ 5 (bermuda's [Neutral] IQ=5) passes the
+        // ScatterContent filter, and InfantryClass::Scatter lets a non-human
+        // house's Fraidycat go.
+        for (const owner of [aiHouse(), { ...neutralHouse(), iq: 5 }]) {
             const world = makeWorld(8, 3);
             const victim = walker(world, CIVILIAN, owner);
             warn(world, victim);
@@ -673,6 +707,12 @@ describe('the warn follows InfantryClass::Scatter (yr-crush-retail-gaps AC-1..AC
             expect(kinds(victim)).toEqual([MoveTask, ScatterTask, MoveTask]);
             expect(scatters(victim)).toBe(1);
         }
+        // 5.3o: the neutral house at IQ 0, this engine's value ([Neutral]
+        // IQ=0 on 46 of the 53 stock skirmish maps), fails the filter first.
+        const world = makeWorld(8, 3);
+        const civilian = walker(world, CIVILIAN, neutralHouse());
+        warn(world, civilian);
+        expect(kinds(civilian)).toEqual([MoveTask]);
     });
 
     test('AC-3: a moving Fraidycat infantryman of a human house without SCATTER gets none (PlayerScatter=no)', () => {
@@ -707,27 +747,212 @@ describe('the warn follows InfantryClass::Scatter (yr-crush-retail-gaps AC-1..AC
         expect(kinds(ai)).toEqual([ScatterTask]);
     });
 
-    test('AC-5: a standing infantryman of a human house gets one scatter, Fraidycat or not', () => {
+    // 5.3o: this test asserted a human house; the ScatterContent filter now
+    // stops a human house's rookie first (5.3o AC-4), so the standing branch
+    // of InfantryClass::Scatter is shown on a computer house.
+    test('AC-5: a standing infantryman of a computer house gets one scatter, Fraidycat or not', () => {
         for (const rules of [GI, CIVILIAN]) {
             const world = makeWorld(8, 3);
-            const victim = spawnUnit(world, rules, 'infantry', 3, 1, { owner: humanHouse() });
+            const victim = spawnUnit(world, rules, 'infantry', 3, 1, { owner: aiHouse() });
             victim.unitOrderTrait.addTask(running(new HoldTask()));
             warn(world, victim);
             expect(kinds(victim)).toEqual([ScatterTask, HoldTask]);
         }
     });
 
+    // 5.3o: the houses are computer houses, which pass the ScatterContent
+    // filter on IQ; a human house's rookie is not sent (5.3o AC-4).
     test('AC-6: the warn pass scatters a standing own-house and a standing allied infantryman', () => {
-        for (const owner of ['me', 'ally']) {
+        const me = aiHouse();
+        const ally = aiHouse();
+        for (const owner of [me, ally]) {
             const world = makeWorld(12, 1);
             world.game.areFriendly = (a: any, b: any) =>
-                a.owner === b.owner || [a.owner, b.owner].every((o) => o === 'me' || o === 'ally');
-            const rhino = spawnUnit(world, RHINO, 'vehicle', 1, 0, { owner: 'me' });
+                a.owner === b.owner || [a.owner, b.owner].every((o) => o === me || o === ally);
+            const rhino = spawnUnit(world, RHINO, 'vehicle', 1, 0, { owner: me });
             const friend = spawnUnit(world, GI, 'infantry', 5, 0, { owner });
             drive(world, rhino, 9, 0, 60);
             expect(scatters(friend)).toBe(1);
             expect(friend.isDestroyed).toBe(false);
         }
+    });
+});
+
+/**
+ * A real VeteranTrait at `level` (one promotion threshold per level), and
+ * Techno.veteranLevel read through it, as Techno.ts defines the getter.
+ */
+function promote(unit: any, level: VeteranLevel) {
+    const trait = new VeteranTrait(unit, { veteranRatio: 3, veteranCap: VeteranLevel.Elite } as any);
+    trait.setRelativeXP(level);
+    unit.veteranTrait = trait;
+    Object.defineProperty(unit, 'veteranLevel', { get: () => (trait as any).veteranLevel });
+    expect(unit.veteranLevel).toBe(level);
+    return unit;
+}
+
+// Task 5.3o yr-veteran-scatter-ability (AC-4..AC-9). Retail
+// UnitClass::TryCrushCell (0x7416A0) warns with ScatterContent(empty coord,
+// 1, 0, alt) (out/UnitClass_TryCrushCell_0x7416A0.c:94). With a4 == 0,
+// CellClass::ScatterContent (0x481670) calls an occupant's Scatter only WHEN an
+// elite techno is in the cell, PlayerScatter=yes, the occupant has SCATTER, or
+// its house IQ >= [IQ] Scatter (kflow/wiki/audit-scatter-content-callers.md §1).
+// Stock: a skirmish computer house is IQ 5, a human house IQ 0, Scatter=2.
+describe('the crush warn asks the ScatterContent cell filter first (5.3o AC-4..AC-9)', () => {
+    const human = () => ({ isAi: false, isNeutral: false, iq: 0 });
+    const bot = (iq = 5) => ({ isAi: true, isNeutral: false, iq });
+    const kinds = (unit: any) => unit.unitOrderTrait.getTasks().map((t: any) => t.constructor);
+    const scatters = (unit: any) => unit.unitOrderTrait.getTasks().filter((t: any) => t instanceof ScatterTask).length;
+    const warn = (world: World, victim: any) =>
+        (new MoveTask(world.game, world.tileAt(7, 1), false) as any).scatterAhead(victim, cellOf(world, victim));
+
+    test('AC-4: a standing infantryman of a human house gets no ScatterTask, idle or busy, Fraidycat or not', () => {
+        for (const rules of [GI, CIVILIAN]) {
+            const world = makeWorld(8, 3);
+            const idle = spawnUnit(world, rules, 'infantry', 3, 1, { owner: human() });
+            warn(world, idle);
+            expect(kinds(idle)).toEqual([]);
+            const busy = spawnUnit(world, rules, 'infantry', 4, 1, { owner: human() });
+            const hold = running(new HoldTask());
+            busy.unitOrderTrait.addTask(hold);
+            warn(world, busy);
+            expect(kinds(busy)).toEqual([HoldTask]);
+            expect(hold.status).toBe(TaskStatus.Running);
+        }
+    });
+
+    test('AC-4: an AI Rhino, rookie or elite, crushes a standing human GI in its lane without warning it off', () => {
+        // The elite run: the crusher stands outside the cell it warns, so its
+        // own rank does not open the filter (only the cell's list is walked).
+        for (const level of [VeteranLevel.None, VeteranLevel.Elite]) {
+            const world = makeWorld(12, 1);
+            const rhino = promote(spawnUnit(world, RHINO, 'vehicle', 1, 0, { owner: bot() }), level);
+            const gi = spawnUnit(world, GI, 'infantry', 5, 0, { owner: human() });
+            drive(world, rhino, 9, 0);
+            expect(scatters(gi)).toBe(0);
+            expect(gi.isDestroyed).toBe(true);
+            expect(world.killers).toEqual([crushKiller(rhino)]);
+        }
+    });
+
+    test('AC-5: a human-owned veteran Navy SEAL (SCATTER) gets one; a rookie SEAL and a veteran GI get none', () => {
+        expect(NAVY_SEAL.veteranAbilities.has(VeteranAbility.SCATTER)).toBe(true);
+        expect(NAVY_SEAL.fraidycat).toBe(false);
+        expect(GI.veteranAbilities.has(VeteranAbility.SCATTER)).toBe(false);
+        const world = makeWorld(8, 3);
+        const veteranSeal = promote(spawnUnit(world, NAVY_SEAL, 'infantry', 2, 1, { owner: human() }), VeteranLevel.Veteran);
+        const rookieSeal = promote(spawnUnit(world, NAVY_SEAL, 'infantry', 3, 1, { owner: human() }), VeteranLevel.None);
+        const veteranGi = promote(spawnUnit(world, GI, 'infantry', 4, 1, { owner: human() }), VeteranLevel.Veteran);
+        for (const victim of [veteranSeal, rookieSeal, veteranGi]) warn(world, victim);
+        expect(kinds(veteranSeal)).toEqual([ScatterTask]);
+        expect(scatters(rookieSeal)).toBe(0);
+        expect(scatters(veteranGi)).toBe(0);
+        // HasAbility (gamemd.exe.asm:1345400-1345450) grants an elite unit its
+        // veteran SCATTER too; [GHOST] EliteAbilities does not list it.
+        const eliteSeal = promote(spawnUnit(world, NAVY_SEAL, 'infantry', 5, 1, { owner: human() }), VeteranLevel.Elite);
+        expect(eliteSeal.veteranTrait.hasVeteranAbility(VeteranAbility.SCATTER)).toBe(true);
+    });
+
+    test('AC-6: a rookie human GI sharing its cell with an elite techno gets one; with a veteran neighbour none', () => {
+        const world = makeWorld(8, 3);
+        const rookie = spawnUnit(world, GI, 'infantry', 3, 1, { owner: human() });
+        const elite = promote(spawnUnit(world, GI, 'infantry', 3, 1, { owner: human() }), VeteranLevel.Elite);
+        warn(world, rookie);
+        warn(world, elite);
+        expect(kinds(rookie)).toEqual([ScatterTask]);
+        expect(kinds(elite)).toEqual([ScatterTask]);
+
+        // The list walk runs no owner test: an elite of another house opens the cell too.
+        const mixed = makeWorld(8, 3);
+        const mine = spawnUnit(mixed, GI, 'infantry', 3, 1, { owner: human() });
+        promote(spawnUnit(mixed, GI, 'infantry', 3, 1, { owner: bot() }), VeteranLevel.Elite);
+        warn(mixed, mine);
+        expect(scatters(mine)).toBe(1);
+
+        // Control: a veteran neighbour is not elite (VeterancyStruct >= 2.0).
+        const control = makeWorld(8, 3);
+        const lone = spawnUnit(control, GI, 'infantry', 3, 1, { owner: human() });
+        promote(spawnUnit(control, GI, 'infantry', 3, 1, { owner: human() }), VeteranLevel.Veteran);
+        warn(control, lone);
+        expect(scatters(lone)).toBe(0);
+    });
+
+    test('AC-6: an elite techno that only reserved the warned cell does not open it', () => {
+        // ScatterContent walks the objects in the cell; TileOccupation also
+        // lists a mover that has only reserved the tile on its path.
+        const world = makeWorld(12, 2);
+        const rhino = spawnUnit(world, RHINO, 'vehicle', 1, 0, { owner: bot() });
+        const gi = spawnUnit(world, GI, 'infantry', 5, 0, { owner: human() });
+        const passer = promote(spawnUnit(world, GI, 'infantry', 5, 1, { owner: bot() }), VeteranLevel.Elite);
+        world.occupation.occupySingleTile(world.tileAt(5, 0), passer);
+        expect(world.occupation.getGroundObjectsOnTile(world.tileAt(5, 0))).toContain(passer);
+        drive(world, rhino, 9, 0);
+        expect(scatters(gi)).toBe(0);
+        expect(gi.isDestroyed).toBe(true);
+
+        // Control: the same elite standing in the cell opens it.
+        const inCell = makeWorld(12, 2);
+        const rhino2 = spawnUnit(inCell, RHINO, 'vehicle', 1, 0, { owner: bot() });
+        const gi2 = spawnUnit(inCell, GI, 'infantry', 5, 0, { owner: human() });
+        promote(spawnUnit(inCell, GI, 'infantry', 5, 0, { owner: bot() }), VeteranLevel.Elite);
+        drive(inCell, rhino2, 9, 0, 60);
+        expect(scatters(gi2)).toBeGreaterThan(0);
+    });
+
+    test('AC-7: a computer house at IQ 5 sends its standing rifleman; below [IQ] Scatter it stays', () => {
+        const world = makeWorld(8, 3);
+        const smart = spawnUnit(world, GI, 'infantry', 3, 1, { owner: bot(5) });
+        const dull = spawnUnit(world, GI, 'infantry', 4, 1, { owner: bot(1) });
+        warn(world, smart);
+        warn(world, dull);
+        expect(kinds(smart)).toEqual([ScatterTask]);
+        expect(scatters(dull)).toBe(0);
+
+        // The threshold is the rules' [IQ] Scatter, not a constant.
+        const strict = makeWorld(8, 3);
+        strict.game.rules.iq.scatter = 6;
+        const capped = spawnUnit(strict, GI, 'infantry', 3, 1, { owner: bot(5) });
+        warn(strict, capped);
+        expect(scatters(capped)).toBe(0);
+    });
+
+    test('AC-8: PlayerScatter=yes sends a standing rifleman of a human house', () => {
+        const world = makeWorld(8, 3);
+        world.game.rules.combatDamage.playerScatter = true;
+        const victim = spawnUnit(world, GI, 'infantry', 3, 1, { owner: human() });
+        warn(world, victim);
+        expect(kinds(victim)).toEqual([ScatterTask]);
+    });
+
+    test('AC-9: past the filter, InfantryClass::Scatter still decides', () => {
+        // A walking veteran SEAL passes the filter on SCATTER, but the moving
+        // branch of 0x51D0D0 needs Fraidycat=yes, which [GHOST] does not state.
+        const world = makeWorld(8, 3);
+        const seal = promote(spawnUnit(world, NAVY_SEAL, 'infantry', 3, 1, { owner: human() }), VeteranLevel.Veteran);
+        seal.unitOrderTrait.addTask(running(new MoveTask(world.game, world.tileAt(3, 2), false)));
+        seal.moveTrait.moveState = MoveState.Moving;
+        warn(world, seal);
+        expect(kinds(seal)).toEqual([MoveTask]);
+
+        // A deployed Guardian GI of a human house passes the filter on an elite
+        // neighbour, and 0x51D0D0 keeps it in its deployed sequence.
+        const deployedWorld = makeWorld(8, 3);
+        const ggi = spawnUnit(deployedWorld, GUARDIAN_GI, 'infantry', 3, 1, { owner: human(), stance: StanceType.Deployed });
+        promote(spawnUnit(deployedWorld, GI, 'infantry', 3, 1, { owner: human() }), VeteranLevel.Elite);
+        warn(deployedWorld, ggi);
+        expect(scatters(ggi)).toBe(0);
+
+        // A walking Fraidycat of a human house passes the filter on an elite
+        // neighbour; without SCATTER and with PlayerScatter=no, the moving
+        // branch of 0x51D0D0 keeps it walking.
+        const civWorld = makeWorld(8, 3);
+        const civilian = spawnUnit(civWorld, CIVILIAN, 'infantry', 3, 1, { owner: human() });
+        civilian.unitOrderTrait.addTask(running(new MoveTask(civWorld.game, civWorld.tileAt(3, 2), false)));
+        civilian.moveTrait.moveState = MoveState.Moving;
+        promote(spawnUnit(civWorld, GI, 'infantry', 3, 1, { owner: human() }), VeteranLevel.Elite);
+        expect(CIVILIAN.fraidycat).toBe(true);
+        warn(civWorld, civilian);
+        expect(kinds(civilian)).toEqual([MoveTask]);
     });
 });
 

@@ -17,6 +17,7 @@ import { TiberiumRules } from "@/game/rules/TiberiumRules";
 import { ParticleSystemRules } from "@/game/rules/ParticleSystemRules";
 import { ParticleRules } from "@/game/rules/ParticleRules";
 import { AiRules } from "@/game/rules/AiRules";
+import { IqRules } from "@/game/rules/IqRules";
 import { ElevationModelRules } from "@/game/rules/ElevationModelRules";
 import { RadiationRules } from "@/game/rules/RadiationRules";
 import { SpecialWeaponsRules } from "@/game/rules/SpecialWeaponsRules";
@@ -91,6 +92,7 @@ export class Rules {
     public colorAdd: number[][] = [];
     public general = new GeneralRules();
     public ai = new AiRules();
+    public iq = new IqRules();
     public crateRules = new CrateRules();
     public elevationModel = new ElevationModelRules();
     public mpDialogSettings = new MpDialogSettings();
@@ -307,6 +309,7 @@ export class Rules {
         this.readRadiation();
         this.readGeneral();
         this.readAi();
+        this.readIq();
         this.readCrateRules();
         this.readElevationModel();
         this.readMpDialogSettings();
@@ -396,6 +399,14 @@ export class Rules {
             throw new Error("Missing [AI] section");
         }
         this.ai.readIni(section);
+    }
+    // Retail RulesClass::ReadIQSection (gamemd.exe.asm:1079788) skips a
+    // missing [IQ] section and keeps the constructor values.
+    private readIq(): void {
+        const section = this.ini.getSection("IQ");
+        if (section) {
+            this.iq.readIni(section);
+        }
     }
     private readCrateRules(): void {
         const section = this.ini.getSection("CrateRules");

@@ -2,6 +2,7 @@ import { MovementZone } from "@/game/type/MovementZone";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { Coords } from "@/game/Coords";
 import { VeteranAbility } from "@/game/gameobject/unit/VeteranAbility";
+import { VeteranLevel } from "@/game/gameobject/unit/VeteranLevel";
 
 /**
  * Retail UnitClass::TryCrushCell (gamemd.exe 0x7416A0) skips a victim whose
@@ -154,11 +155,53 @@ interface ScatterCandidate {
     veteranTrait?: { hasVeteranAbility(ability: VeteranAbility): boolean };
 }
 
+interface ScatterFilterObject {
+    isTechno?(): boolean;
+    veteranLevel?: VeteranLevel;
+}
+
+interface ScatterFilterOccupant extends ScatterFilterObject {
+    owner: { iq: number };
+    veteranTrait?: { hasVeteranAbility(ability: VeteranAbility): boolean };
+}
+
+/**
+ * Retail CellClass::ScatterContent (0x481670, RA2YR_ReSource gamemd.exe.c:
+ * 103508-103610, asm:220046-220249) for a caller that passes a4 == 0, as the
+ * crush warn does (UnitClass::TryCrushCell 0x7416A0,
+ * out/UnitClass_TryCrushCell_0x7416A0.c:94). The function calls an occupant's
+ * ObjectClass::Scatter only IF one of these holds:
+ * 1. a techno in the cell's list is elite, VeterancyStruct >= 2.0
+ *    (TechnoClass+0x150, asm:220088-220092); the first one opens the cell for
+ *    every occupant, of any house;
+ * 2. `[CombatDamage] PlayerScatter=yes` (Rules+0x17ED);
+ * 3. the occupant has the SCATTER ability (TechnoClass::HasAbility,
+ *    asm:220201): veteran from VeteranAbilities, elite from either list
+ *    (TechnoRules.eliteAbilities holds both);
+ * 4. the occupant's house IQ (HouseClass+0x24C) >= `[IQ] Scatter`
+ *    (Rules+0x144C, asm:220204-220207).
+ * `cellOccupants` is the list the cell holds on the warned level (the bridge
+ * deck when a5 is set); the occupant's own Scatter then runs its own filter
+ * (scattersFromCrushWarning for an infantryman).
+ */
+export function passesScatterContentFilter(
+    occupant: ScatterFilterOccupant,
+    cellOccupants: readonly ScatterFilterObject[],
+    playerScatter: boolean,
+    iqScatter: number,
+): boolean {
+    return (cellOccupants.some((obj) => !!obj.isTechno?.() && (obj.veteranLevel ?? VeteranLevel.None) >= VeteranLevel.Elite) ||
+        playerScatter ||
+        !!occupant.veteranTrait?.hasVeteranAbility(VeteranAbility.SCATTER) ||
+        occupant.owner.iq >= iqScatter);
+}
+
 /**
  * Retail InfantryClass::Scatter (0x51D0D0, RA2YR_ReSource gamemd.exe.c:
  * 239714-239763, asm:506145-506290) as the crush warn calls it:
  * UnitClass::TryCrushCell (0x7416A0) -> CellClass::ScatterContent (0x481670)
- * with an empty coordinate, ignoreMission=1 and the third argument 0.
+ * with an empty coordinate, ignoreMission=1 and the third argument 0, for an
+ * infantryman that passed the cell's filter (passesScatterContentFilter).
  * - A human house's infantryman in a deployed sequence (Deploy..DeployedIdle,
  *   27..30) stays (asm:506179-506193). This engine's deployed stance flips at
  *   the deploy and undeploy orders, so it stands for that range.

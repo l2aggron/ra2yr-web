@@ -30,7 +30,7 @@ import type { Vehicle } from "@/game/gameobject/Vehicle";
 import type { Locomotor } from "@/game/gameobject/locomotor/Locomotor";
 import type { Weapon } from "@/game/gameobject/Weapon";
 import { Target } from "@/game/Target";
-import { crushesAllWalls, isCrushableBy, scattersFromCrushWarning, tiltOnCrushApproach, tiltOnWallApproach, tiltsOnCrushApproach } from "@/game/gameobject/unit/crush";
+import { crushesAllWalls, isCrushableBy, passesScatterContentFilter, scattersFromCrushWarning, tiltOnCrushApproach, tiltOnWallApproach, tiltsOnCrushApproach } from "@/game/gameobject/unit/crush";
 const VELOCITY_FACTOR = 1.5;
 const MAX_PLANNING_TICKS = 200;
 const WAIT_TICKS = 40;
@@ -886,15 +886,27 @@ export class MoveTask extends Task {
                     tiltOnCrushApproach(unit as unknown as Vehicle);
                 }
                 // CellClass::ScatterContent (0x481670) runs no alliance test:
-                // own-house and allied infantry are warned too.
+                // own-house and allied infantry are warned too. Its filter walks
+                // the cell's list on the warned level (AltObject on the bridge
+                // deck); the crusher is not on it, as the warned cell is the one
+                // past its current waypoint. TileOccupation also lists a mover
+                // that has only reserved the tile on its path, so only those
+                // whose own tile is this one are walked.
+                // ceiling: unknown whether retail's cell list (cell+0xE4/+0xE8,
+                // gamemd.exe.c:103527) already holds a foot in transit into the
+                // cell; the walk is proven, the join point is not. The live
+                // crush-matrix walkC row (scatter before the crush) holds with
+                // this reading. Upgrade path: cite the retail Mark/occupy-down
+                // address that adds a foot to the cell list.
                 if (unit.crusher && currentVelocity) {
                     const currentIndex = this.path!.indexOf(unit.moveTrait.currentWaypoint!);
                     if (currentIndex > 0) {
                         const nextNode = this.path![currentIndex - 1];
-                        for (const crushable of map
+                        const cellOccupants = map
                             .getGroundObjectsOnTile(nextNode.tile)
-                            .filter((obj) => obj.isInfantry() && obj.onBridge === !!nextNode.onBridge)) {
-                            this.scatterAhead(crushable);
+                            .filter((obj) => obj.onBridge === !!nextNode.onBridge && obj.tile === nextNode.tile);
+                        for (const crushable of cellOccupants.filter((obj) => obj.isInfantry())) {
+                            this.scatterAhead(crushable, cellOccupants);
                         }
                     }
                 }
@@ -981,12 +993,17 @@ export class MoveTask extends Task {
     }
     /**
      * Retail TryCrushCell(cell, warn=1) -> CellClass::ScatterContent with
-     * ignoreMission=1 (UnitClass_TryCrushCell_0x7416A0.c:94): every
-     * infantryman on the cell, of any house, is told to scatter, and
-     * InfantryClass::Scatter decides (scattersFromCrushWarning): a standing
-     * one goes whatever it is doing, a moving one only WHEN it is Fraidycat,
-     * a human house's deployed one never. One scatter at a time, so a crusher
-     * warning every planning tick does not stack them.
+     * ignoreMission=1 and a4=0 (UnitClass_TryCrushCell_0x7416A0.c:94). Two
+     * filters run in turn on every infantryman on the cell, of any house:
+     * - ScatterContent's own (passesScatterContentFilter): an elite techno in
+     *   the cell, PlayerScatter=yes, the SCATTER ability, or a house IQ at or
+     *   above [IQ] Scatter. In stock a computer house passes on its IQ and a
+     *   human house's rookie does not, so a crusher runs it down.
+     * - InfantryClass::Scatter's (scattersFromCrushWarning): a standing one
+     *   goes whatever it is doing, a moving one only WHEN it is Fraidycat, a
+     *   human house's deployed one never.
+     * One scatter at a time, so a crusher warning every planning tick does
+     * not stack them.
      * - A running order the queue can restart (UnitOrderTrait.canResume, the
      *   list ExitFactoryTask clears a ramp with) is cancelled, which lets a move
      *   finish its step, and restarted after the scatter.
@@ -1003,8 +1020,10 @@ export class MoveTask extends Task {
      * retail's Scatter gives it a new destination on the first warn; a nested
      * move would carry it over.
      */
-    private scatterAhead(infantry: GameObject): void {
-        if (!scattersFromCrushWarning(infantry as any, this.game.rules.combatDamage.playerScatter)) {
+    private scatterAhead(infantry: GameObject, cellOccupants: GameObject[]): void {
+        const playerScatter = this.game.rules.combatDamage.playerScatter;
+        if (!passesScatterContentFilter(infantry as any, cellOccupants as any[], playerScatter, this.game.rules.iq.scatter) ||
+            !scattersFromCrushWarning(infantry as any, playerScatter)) {
             return;
         }
         const orders = infantry.unitOrderTrait;

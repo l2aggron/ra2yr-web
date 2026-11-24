@@ -19,6 +19,11 @@ export class Player {
     public readonly startLocation: any;
     public readonly color: Color;
     public isAi: boolean = false;
+    // Retail HouseClass+0x24C IQLevel2, the house IQ that CellClass::
+    // ScatterContent (0x481670) compares with [IQ] Scatter. The constructor
+    // starts every house at 0 (HouseClass::Construct, gamemd.exe.asm:437721,
+    // :437857, :437897-437899); PlayerFactory raises a computer house.
+    public iq: number = 0;
     public defeated: boolean = false;
     public resigned: boolean = false;
     public dropped: boolean = false;
