@@ -1,6 +1,7 @@
 import { MovementZone } from "@/game/type/MovementZone";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { Coords } from "@/game/Coords";
+import { VeteranAbility } from "@/game/gameobject/unit/VeteranAbility";
 
 /**
  * Retail UnitClass::TryCrushCell (gamemd.exe 0x7416A0) skips a victim whose
@@ -125,6 +126,73 @@ export function tiltOnWallCrush(vehicle: ForwardsTilter): void {
 export const WALL_APPROACH_TILT_SPEED = -0.05;
 export function tiltOnWallApproach(vehicle: ForwardsTilter): void {
     writeForwardsTilt(vehicle, () => WALL_APPROACH_TILT_SPEED);
+}
+
+/**
+ * Retail DriveLocomotionClass::ProcessCollision (0x4B0F20) as the crusher
+ * enters a cell holding a vehicle: WHEN CellClass::GetUnit(0) (0x47EBA0, the
+ * ground layer's first UnitClass) is set and the mover's MovementZone
+ * (+0x5B4) is CrusherAll, `RockingForwardsPerFrame = -0.05`, nose up, only
+ * WHEN its type states TiltsWhenCrushes (+0xD2B,
+ * DriveLocomotionClass_ProcessCollision_0x4B0F20.c:522-528). The same branch
+ * raises the crush-slowdown flag +0x6B5, which this engine does not model
+ * (task yr-crush-slowdown).
+ */
+export const CRUSH_APPROACH_TILT_SPEED = -0.05;
+export function tiltsOnCrushApproach(crusher: CrushObject & { rules: { tiltsWhenCrushes?: boolean } }): boolean {
+    return crusher.rules.movementZone === MovementZone.CrusherAll && !!crusher.rules.tiltsWhenCrushes;
+}
+export function tiltOnCrushApproach(vehicle: ForwardsTilter): void {
+    writeForwardsTilt(vehicle, () => CRUSH_APPROACH_TILT_SPEED);
+}
+
+interface ScatterCandidate {
+    rules: { fraidycat?: boolean };
+    owner: { isAi?: boolean; isNeutral?: boolean };
+    stance?: StanceType;
+    moveTrait: { isMoving(): boolean };
+    veteranTrait?: { hasVeteranAbility(ability: VeteranAbility): boolean };
+}
+
+/**
+ * Retail InfantryClass::Scatter (0x51D0D0, RA2YR_ReSource gamemd.exe.c:
+ * 239714-239763, asm:506145-506290) as the crush warn calls it:
+ * UnitClass::TryCrushCell (0x7416A0) -> CellClass::ScatterContent (0x481670)
+ * with an empty coordinate, ignoreMission=1 and the third argument 0.
+ * - A human house's infantryman in a deployed sequence (Deploy..DeployedIdle,
+ *   27..30) stays (asm:506179-506193). This engine's deployed stance flips at
+ *   the deploy and undeploy orders, so it stands for that range.
+ * - WHILE the locomotor Is_Moving, ignoreMission is cleared (asm:506205-506212)
+ *   and the infantryman goes only WHEN its type states `Fraidycat=yes`
+ *   (InfantryTypeClass+0xEBF), and for a human house only WHEN it also has the
+ *   SCATTER veteran ability or `[CombatDamage] PlayerScatter=yes`
+ *   (Rules+0x17ED).
+ * - A standing infantryman goes whatever it is doing.
+ * A human house is neither AI nor neutral (BerserkTrait's convention).
+ * ceiling: the moving branch first needs the mission's MissionControl
+ * `Scatter=` key (stock `Scatter=no` in [Sleep], [Attack], [Capture],
+ * [Harvest], [Sticky], [Unload], [Construction], [Selling]) and, for a human
+ * house's infantryman without SCATTER, a Team; and every branch needs the
+ * current sequence to be interruptible (none, Undeploy, or a set byte in the
+ * table 0x7EAF7C). This engine has no mission layer, no team on a human
+ * house's units and no sequence table here, so the moving branch reads none of
+ * the three and the standing branch always goes; a mission and sequence layer
+ * would add those tests at this one place.
+ */
+export function scattersFromCrushWarning(infantry: ScatterCandidate, playerScatter: boolean): boolean {
+    const human = !infantry.owner.isAi && !infantry.owner.isNeutral;
+    if (human && infantry.stance === StanceType.Deployed) {
+        return false;
+    }
+    if (!infantry.moveTrait.isMoving()) {
+        return true;
+    }
+    if (!infantry.rules.fraidycat) {
+        return false;
+    }
+    return (!human ||
+        playerScatter ||
+        !!infantry.veteranTrait?.hasVeteranAbility(VeteranAbility.SCATTER));
 }
 
 /**

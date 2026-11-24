@@ -30,7 +30,7 @@ import type { Vehicle } from "@/game/gameobject/Vehicle";
 import type { Locomotor } from "@/game/gameobject/locomotor/Locomotor";
 import type { Weapon } from "@/game/gameobject/Weapon";
 import { Target } from "@/game/Target";
-import { crushesAllWalls, isCrushableBy, tiltOnWallApproach } from "@/game/gameobject/unit/crush";
+import { crushesAllWalls, isCrushableBy, scattersFromCrushWarning, tiltOnCrushApproach, tiltOnWallApproach, tiltsOnCrushApproach } from "@/game/gameobject/unit/crush";
 const VELOCITY_FACTOR = 1.5;
 const MAX_PLANNING_TICKS = 200;
 const WAIT_TICKS = 40;
@@ -867,15 +867,26 @@ export class MoveTask extends Task {
                             .some((obj) => obj.isOverlay() && obj.rules.wall))) {
                     tiltOnWallApproach(unit as unknown as Vehicle);
                 }
+                // The CrusherAll arm of the same ProcessCollision: a vehicle on
+                // the ground layer of a span tile. Both arms write the same
+                // -0.05, so one write stands for either.
+                else if (unit.isVehicle() &&
+                    tiltsOnCrushApproach(unit) &&
+                    pathToCheck.some((node) => !node.onBridge &&
+                        map
+                            .getGroundObjectsOnTile(node.tile)
+                            .some((obj) => obj !== unit && obj.isVehicle() && !obj.onBridge))) {
+                    tiltOnCrushApproach(unit as unknown as Vehicle);
+                }
+                // CellClass::ScatterContent (0x481670) runs no alliance test:
+                // own-house and allied infantry are warned too.
                 if (unit.crusher && currentVelocity) {
                     const currentIndex = this.path!.indexOf(unit.moveTrait.currentWaypoint!);
                     if (currentIndex > 0) {
                         const nextNode = this.path![currentIndex - 1];
                         for (const crushable of map
                             .getGroundObjectsOnTile(nextNode.tile)
-                            .filter((obj) => obj.isInfantry() &&
-                            obj.onBridge === !!nextNode.onBridge &&
-                            !this.game.areFriendly(obj, unit))) {
+                            .filter((obj) => obj.isInfantry() && obj.onBridge === !!nextNode.onBridge)) {
                             this.scatterAhead(crushable);
                         }
                     }
@@ -964,9 +975,11 @@ export class MoveTask extends Task {
     /**
      * Retail TryCrushCell(cell, warn=1) -> CellClass::ScatterContent with
      * ignoreMission=1 (UnitClass_TryCrushCell_0x7416A0.c:94): every
-     * infantryman on the cell is told to scatter, whatever it is doing. One
-     * scatter at a time, so a crusher warning every planning tick does not
-     * stack them.
+     * infantryman on the cell, of any house, is told to scatter, and
+     * InfantryClass::Scatter decides (scattersFromCrushWarning): a standing
+     * one goes whatever it is doing, a moving one only WHEN it is Fraidycat,
+     * a human house's deployed one never. One scatter at a time, so a crusher
+     * warning every planning tick does not stack them.
      * - A running order the queue can restart (UnitOrderTrait.canResume, the
      *   list ExitFactoryTask clears a ramp with) is cancelled, which lets a move
      *   finish its step, and restarted after the scatter.
@@ -978,13 +991,15 @@ export class MoveTask extends Task {
      * - In mid-step behind such a task the infantryman is left alone this tick:
      *   a second move cannot start while a waypoint is live (MoveTask.onStart),
      *   and the crusher warns again on its next planning tick.
-     * ceiling: retail clears ignoreMission while the infantryman's locomotor is
-     * moving and then defers to its mission's MissionControl Scatter= key
-     * (InfantryClass::Scatter 0x51D0D0); this engine has no mission layer, so a
-     * moving infantryman with a restartable order always scatters, one with any
-     * other task never does until it stands still (crush.md, Known gaps).
+     * ceiling: a moving Fraidycat infantryman behind a task that cannot be
+     * restarted waits for a planning tick that finds it standing, where
+     * retail's Scatter gives it a new destination on the first warn; a nested
+     * move would carry it over.
      */
     private scatterAhead(infantry: GameObject): void {
+        if (!scattersFromCrushWarning(infantry as any, this.game.rules.combatDamage.playerScatter)) {
+            return;
+        }
         const orders = infantry.unitOrderTrait;
         const tasks = orders.getTasks();
         if (tasks.some((task: Task) => task instanceof ScatterTask)) {

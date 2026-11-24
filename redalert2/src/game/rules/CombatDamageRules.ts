@@ -13,6 +13,10 @@ export class CombatDamageRules {
     // current hit points : type Strength); stock is 1.0 and yes.
     public fallingDamageMultiplier: number = 1;
     public currentStrengthDamage: boolean = false;
+    // Retail Rules+0x17ED, read from [CombatDamage] (Rules__ReadCombatINI):
+    // whether a human house's units scatter of their own accord. Stock no.
+    // InfantryClass::Scatter (0x51D0D0) reads it for a moving infantryman.
+    public playerScatter: boolean = false;
     // Retail Rules+0xFC0 / +0xFC4, read from [CombatDamage] beside the V3 and
     // DMisl pairs: the warheads a cruise missile detonates with.
     public cMislEliteWarhead: string = '';
@@ -78,6 +82,7 @@ export class CombatDamageRules {
         this.crushWarhead = ini.getString("CrushWarhead");
         this.fallingDamageMultiplier = ini.getFixed("FallingDamageMultiplier", 1);
         this.currentStrengthDamage = ini.getBool("CurrentStrengthDamage");
+        this.playerScatter = ini.getBool("PlayerScatter");
         this.cMislEliteWarhead = ini.getString("CMislEliteWarhead");
         this.cMislWarhead = ini.getString("CMislWarhead");
         this.deathWeapon = ini.getString("DeathWeapon");

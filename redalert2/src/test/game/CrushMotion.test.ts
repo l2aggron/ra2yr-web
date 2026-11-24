@@ -31,6 +31,7 @@ import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { SequenceReader } from '@/game/art/SequenceReader';
 import { MapApi } from '@/game/api/MapApi';
 import { Vector3 } from '@/game/math/Vector3';
+import { VeteranAbility } from '@/game/gameobject/unit/VeteranAbility';
 import { crushKiller, isCrushableBy } from '@/game/gameobject/unit/crush';
 
 // Task yr-crush-matrix-omnicrusher, work order 2026-11-22 (AC-8..AC-12,
@@ -127,6 +128,17 @@ MovementZone=Normal
 MaxDebris=2
 DebrisTypes=TIRE
 
+[CIV1]
+Name=Civilian
+Strength=50
+Armor=none
+CrushSound=InfantrySquish
+Speed=4
+Fraidycat=yes
+Civilian=yes
+Locomotor={4A582744-9839-11d1-B709-00A024DDAFD1}
+MovementZone=Infantry
+
 [CAKRMW]
 Name=Kremlen Walls
 Strength=300
@@ -154,6 +166,7 @@ const GI = technoRules('E1', ObjectType.Infantry);
 const CRAZY_IVAN = technoRules('IVAN', ObjectType.Infantry);
 const DEMO_TRUCK = technoRules('DTRUCK', ObjectType.Vehicle);
 const TRUCK = technoRules('TRUCKA', ObjectType.Vehicle);
+const CIVILIAN = technoRules('CIV1', ObjectType.Infantry);
 const KREMLIN_WALL = new OverlayRules(ObjectType.Overlay, ini.getSection('CAKRMW') as any, 0, {});
 const GGI_SEQUENCES = new SequenceReader().readIni(new IniFile(GGI_SEQUENCE_INI).getSection('GuardianGISequence') as any);
 
@@ -205,7 +218,7 @@ function makeWorld(width: number, height: number) {
             isWithinBounds: (t: any) => mapBounds.isWithinBounds(t),
             getTheaterType: () => 'temperate',
         },
-        rules: landRules,
+        rules: { ...landRules, combatDamage: { playerScatter: false } },
         alliances: { haveSharedIntel: (a: any, b: any) => a === b },
         areFriendly: (a: any, b: any) => a.owner === b.owner,
         events: { dispatch: () => {} },
@@ -235,7 +248,8 @@ function traitList(traits: any[]) {
 }
 
 interface UnitOptions {
-    owner?: string;
+    /** A house name, or a house object where the test reads isAi/isNeutral. */
+    owner?: any;
     stance?: StanceType;
     ironCurtained?: boolean;
     deployedUncrushable?: boolean;
@@ -528,7 +542,8 @@ describe('the warn pass scatters busy infantry too (AC-17)', () => {
         cheering.unitOrderTrait.addTask(cheerTask);
         const alreadyScattering = spawnUnit(world, GI, 'infantry', 9, 0);
         alreadyScattering.unitOrderTrait.addTask(new ScatterTask(world.game));
-        // Last in line: an own-house infantryman is a blocker the Rhino stops at.
+        // Last in line: an own-house infantryman, warned like the rest, then a
+        // blocker the Rhino stops at.
         const own = spawnUnit(world, GI, 'infantry', 11, 0, { owner: 'me' });
         // The first tile ahead is not warned: the Rhino has no velocity yet.
         // The infantry are never ticked here: what the warn pass queued stays put.
@@ -552,10 +567,11 @@ describe('the warn pass scatters busy infantry too (AC-17)', () => {
         expect(cheerTask.status).toBe(TaskStatus.Running);
 
         expect(alreadyScattering.unitOrderTrait.getTasks().filter((t: any) => t instanceof ScatterTask)).toHaveLength(1);
-        // Retail scatters its own infantry too; this engine keeps the alliance
-        // test (crush.md, Known gaps). The Rhino may still push it aside
-        // (MoveAsideTask), which is the ordinary friendly-blocker path.
-        expect(own.unitOrderTrait.getTasks().some((t: any) => t instanceof ScatterTask)).toBe(false);
+        // CellClass::ScatterContent (0x481670) runs no alliance test, so the
+        // own-house infantryman is warned too (yr-crush-retail-gaps AC-6). The
+        // Rhino may still push it aside (MoveAsideTask), the ordinary
+        // friendly-blocker path.
+        expect(own.unitOrderTrait.getTasks().some((t: any) => t instanceof ScatterTask)).toBe(true);
     });
 
     test('AC-17: a busy infantryman whose task cannot be restarted steps off at once and takes the task back after', () => {
@@ -580,11 +596,13 @@ describe('the warn pass scatters busy infantry too (AC-17)', () => {
     });
 
     test('AC-17: an infantryman in mid-step behind a task that cannot be restarted is left to finish the step', () => {
-        // MoveTask.onStart refuses a second move while a waypoint is live
-        // ("Nested move tasks are not supported"); the crusher warns again on
-        // its next planning tick. Retail clears ignoreMission for a moving
-        // infantryman (InfantryClass::Scatter 0x51D0D0, Is_Moving), so a moving
-        // one is not scattered unconditionally there either.
+        // A moving infantryman that is not Fraidycat=yes is never scattered by
+        // the warn: retail clears ignoreMission while its locomotor Is_Moving
+        // (InfantryClass::Scatter 0x51D0D0) and then needs Fraidycat. Even a
+        // Fraidycat one is left to finish its step behind a task that cannot be
+        // restarted: MoveTask.onStart refuses a second move while a waypoint is
+        // live ("Nested move tasks are not supported"), and the crusher warns
+        // again on its next planning tick.
         const world = makeWorld(8, 3);
         const victim = spawnUnit(world, GI, 'infantry', 3, 1);
         victim.unitOrderTrait.addTask(running(new HoldTask()));
@@ -606,6 +624,155 @@ describe('the warn pass scatters busy infantry too (AC-17)', () => {
         expect(scatter).toBeInstanceOf(ScatterTask);
         expect(scatter.target).toBeUndefined();
         expect(scatter.options?.excludedTiles).toBeUndefined();
+    });
+});
+
+// Task yr-crush-retail-gaps, zone Z1 (AC-1..AC-6). Retail
+// UnitClass::TryCrushCell (0x7416A0) warns with ScatterContent(empty coord,
+// ignoreMission=1, 0); CellClass::ScatterContent (0x481670) runs no alliance
+// test, and InfantryClass::Scatter (0x51D0D0, gamemd.exe.c:239714-239763)
+// decides each occupant: a human house's deployed infantryman stays, a moving
+// one needs Fraidycat=yes (and, for a human house, the SCATTER veteran
+// ability or PlayerScatter=yes), a standing one always goes.
+describe('the warn follows InfantryClass::Scatter (yr-crush-retail-gaps AC-1..AC-6)', () => {
+    const aiHouse = () => ({ isAi: true, isNeutral: false });
+    const humanHouse = () => ({ isAi: false, isNeutral: false });
+    const neutralHouse = () => ({ isAi: false, isNeutral: true });
+    const kinds = (unit: any) => unit.unitOrderTrait.getTasks().map((t: any) => t.constructor);
+    const scatters = (unit: any) => unit.unitOrderTrait.getTasks().filter((t: any) => t instanceof ScatterTask).length;
+    const warn = (world: World, victim: any) =>
+        (new MoveTask(world.game, world.tileAt(7, 1), false) as any).scatterAhead(victim);
+    /** An infantryman walking under a running move order: its locomotor is moving. */
+    function walker(world: World, rules: any, owner: any) {
+        const victim = spawnUnit(world, rules, 'infantry', 3, 1, { owner });
+        victim.unitOrderTrait.addTask(running(new MoveTask(world.game, world.tileAt(3, 2), false)));
+        victim.moveTrait.moveState = MoveState.Moving;
+        return victim;
+    }
+
+    test('AC-1: a moving infantryman that is not Fraidycat gets no scatter, whatever its house', () => {
+        expect(GI.fraidycat).toBe(false);
+        for (const owner of [aiHouse(), humanHouse(), neutralHouse()]) {
+            const world = makeWorld(8, 3);
+            const victim = walker(world, GI, owner);
+            warn(world, victim);
+            expect(kinds(victim)).toEqual([MoveTask]);
+            expect(victim.unitOrderTrait.getTasks()[0].status).toBe(TaskStatus.Running);
+        }
+    });
+
+    test('AC-2: a moving Fraidycat infantryman of an AI or the neutral house gets one scatter', () => {
+        expect(CIVILIAN.fraidycat).toBe(true);
+        for (const owner of [aiHouse(), neutralHouse()]) {
+            const world = makeWorld(8, 3);
+            const victim = walker(world, CIVILIAN, owner);
+            warn(world, victim);
+            warn(world, victim);
+            expect(kinds(victim)).toEqual([MoveTask, ScatterTask, MoveTask]);
+            expect(scatters(victim)).toBe(1);
+        }
+    });
+
+    test('AC-3: a moving Fraidycat infantryman of a human house without SCATTER gets none (PlayerScatter=no)', () => {
+        const world = makeWorld(8, 3);
+        const victim = walker(world, CIVILIAN, humanHouse());
+        warn(world, victim);
+        expect(kinds(victim)).toEqual([MoveTask]);
+
+        // Controls: the SCATTER veteran ability, or PlayerScatter=yes, lets it go.
+        const veteranWorld = makeWorld(8, 3);
+        const veteran = walker(veteranWorld, CIVILIAN, humanHouse());
+        veteran.veteranTrait = { hasVeteranAbility: (ability: VeteranAbility) => ability === VeteranAbility.SCATTER };
+        warn(veteranWorld, veteran);
+        expect(scatters(veteran)).toBe(1);
+
+        const playerScatterWorld = makeWorld(8, 3);
+        playerScatterWorld.game.rules.combatDamage.playerScatter = true;
+        const free = walker(playerScatterWorld, CIVILIAN, humanHouse());
+        warn(playerScatterWorld, free);
+        expect(scatters(free)).toBe(1);
+    });
+
+    test('AC-4: a deployed Guardian GI of a human house gets no scatter; an AI one gets one', () => {
+        const world = makeWorld(8, 3);
+        const human = spawnUnit(world, GUARDIAN_GI, 'infantry', 3, 1, { owner: humanHouse(), stance: StanceType.Deployed });
+        warn(world, human);
+        expect(scatters(human)).toBe(0);
+
+        const aiWorld = makeWorld(8, 3);
+        const ai = spawnUnit(aiWorld, GUARDIAN_GI, 'infantry', 3, 1, { owner: aiHouse(), stance: StanceType.Deployed });
+        warn(aiWorld, ai);
+        expect(kinds(ai)).toEqual([ScatterTask]);
+    });
+
+    test('AC-5: a standing infantryman of a human house gets one scatter, Fraidycat or not', () => {
+        for (const rules of [GI, CIVILIAN]) {
+            const world = makeWorld(8, 3);
+            const victim = spawnUnit(world, rules, 'infantry', 3, 1, { owner: humanHouse() });
+            victim.unitOrderTrait.addTask(running(new HoldTask()));
+            warn(world, victim);
+            expect(kinds(victim)).toEqual([ScatterTask, HoldTask]);
+        }
+    });
+
+    test('AC-6: the warn pass scatters a standing own-house and a standing allied infantryman', () => {
+        for (const owner of ['me', 'ally']) {
+            const world = makeWorld(12, 1);
+            world.game.areFriendly = (a: any, b: any) =>
+                a.owner === b.owner || [a.owner, b.owner].every((o) => o === 'me' || o === 'ally');
+            const rhino = spawnUnit(world, RHINO, 'vehicle', 1, 0, { owner: 'me' });
+            const friend = spawnUnit(world, GI, 'infantry', 5, 0, { owner });
+            drive(world, rhino, 9, 0, 60);
+            expect(scatters(friend)).toBe(1);
+            expect(friend.isDestroyed).toBe(false);
+        }
+    });
+});
+
+// Task yr-crush-retail-gaps, zone Z1 (AC-12, AC-13).
+// DriveLocomotionClass_ProcessCollision_0x4B0F20.c:522-528: entering a cell
+// whose CellClass::GetUnit(0) (0x47EBA0) is set, a MovementZone=CrusherAll
+// (+0x5B4 == 12) mover with TiltsWhenCrushes (+0xD2B) writes +0x334 = -0.05.
+describe('the CrusherAll vehicle-approach tilt (yr-crush-retail-gaps AC-12, AC-13)', () => {
+    /** Drives `crusher` over an enemy Rhino; returns the rocking writes made before the crush. */
+    function overARhino(crusherRules: any) {
+        const world = makeWorld(12, 1);
+        const crusher = spawnUnit(world, crusherRules, 'vehicle', 1, 0, { owner: 'me' });
+        const rhino = spawnUnit(world, RHINO, 'vehicle', 5, 0);
+        let writesBeforeCrush: any[] | undefined;
+        const destroyObject = world.game.destroyObject.bind(world.game);
+        world.game.destroyObject = (obj: any, killer: any) => {
+            if (obj === rhino) writesBeforeCrush = [...crusher.rockingWrites];
+            destroyObject(obj, killer);
+        };
+        drive(world, crusher, 9, 0);
+        expect(rhino.isDestroyed).toBe(true);
+        return writesBeforeCrush!;
+    }
+
+    test('AC-12: a CrusherAll, TiltsWhenCrushes Battle Fortress tilts nose-up -0.05 before it crushes a Rhino', () => {
+        expect(BATTLE_FORTRESS.movementZone).toBe(MovementZone.CrusherAll);
+        expect(BATTLE_FORTRESS.tiltsWhenCrushes).toBe(true);
+        const writes = overARhino(BATTLE_FORTRESS);
+        expect(writes.length).toBeGreaterThan(0);
+        // -0.05 forwards is a facing-180 rock of speed 0.05 (writeForwardsTilt).
+        for (const write of writes) {
+            expect(write).toEqual({ facing: 180, speed: 0.05 });
+        }
+
+        const stiffIni = new IniFile(RULES_INI.replace('[BFRT]\n', '[BFRT]\nTiltsWhenCrushes=no\n'));
+        const stiff = new TechnoRules(ObjectType.Vehicle, stiffIni.getSection('BFRT') as any, 0, {});
+        expect(stiff.tiltsWhenCrushes).toBe(false);
+        expect(overARhino(stiff)).toEqual([]);
+    });
+
+    test('AC-13: an OmniCrusher that is not CrusherAll crushes the Rhino with no approach tilt', () => {
+        const destroyerIni = new IniFile(RULES_INI.replace('MovementZone=CrusherAll', 'MovementZone=Destroyer'));
+        const destroyer = new TechnoRules(ObjectType.Vehicle, destroyerIni.getSection('BFRT') as any, 0, {});
+        expect(destroyer.movementZone).toBe(MovementZone.Destroyer);
+        expect(destroyer.omniCrusher).toBe(true);
+        expect(destroyer.tiltsWhenCrushes).toBe(true);
+        expect(overARhino(destroyer)).toEqual([]);
     });
 });
 
