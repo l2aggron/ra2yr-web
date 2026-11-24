@@ -54,6 +54,7 @@ function makeWorldSound() {
  * first frame has played.
  */
 function installFakeRunningParts(anim: any): void {
+    anim.target = new THREE.Object3D(); // create3DObject() sets it; the sound position reads it
     let state = AnimationState.NOT_STARTED;
     anim.animation = { getState: () => state, props: { start: 0, end: 1 } };
     anim.animationRunner = {
@@ -102,9 +103,9 @@ describe('TransientAnim.update() with only a report sound (AC-1, AC-2)', () => {
     });
 });
 
-// ceiling: keeping Anim's single firing point means art with both StartSound
-// and Report now plays only StartSound, where retail plays both -- the cost
-// of one firing point, pinned here.
+// Art with both StartSound and Report plays only StartSound, as retail does:
+// AnimTypeClass::LoadFromINI reads Report into the same field (+0x2F8) only
+// while StartSound left it at -1 (gamemd.exe.asm ~72017-72055).
 describe('TransientAnim.update() with both startSound and report (AC-3, AC-4)', () => {
     test('the start frame plays startSound exactly once, never report', () => {
         const worldSound = makeWorldSound();

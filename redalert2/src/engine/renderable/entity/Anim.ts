@@ -118,7 +118,15 @@ export class Anim {
             const sound = this.objectArt.startSound ?? this.objectArt.report;
             if (sound && !this.soundHandle &&
                 this.animation.getState() === AnimationState.NOT_STARTED) {
-                this.soundHandle = this.worldSound?.playEffect(sound, this.withPosition.getPosition(), undefined, 1, 0.25);
+                // Retail plays the sound at the anim's own coordinates (AnimClass
+                // update, gamemd 0x423AC0: vtable +0x48 GetCoords ->
+                // StartAudioController). `withPosition` is local to whatever the
+                // anim hangs under (an infantry's posWrap, a building), so the
+                // world position comes from the scene graph. getWorldPosition
+                // rebuilds matrixWorld from each ancestor's .matrix, so a parent
+                // with matrixAutoUpdate off must keep its .matrix current.
+                const worldPosition = this.target!.getWorldPosition(new THREE.Vector3());
+                this.soundHandle = this.worldSound?.playEffect(sound, worldPosition, undefined, 1, 0.25);
             }
             this.animationRunner.tick(deltaTime);
             const obj = this.mainObj.get3DObject();
