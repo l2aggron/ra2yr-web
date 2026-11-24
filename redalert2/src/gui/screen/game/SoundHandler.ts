@@ -13,7 +13,26 @@ import { RadarEventType } from '@/game/rules/general/RadarRules';
 import { OrderFeedbackType } from '@/game/order/OrderFeedbackType';
 import { QueueType, QueueStatus } from '@/game/player/production/ProductionQueue';
 import { isGattlingSpinningUp } from '@/game/gameobject/trait/GattlingTrait';
+import { WeaponType } from '@/game/WeaponType';
+import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { isEnslaved, canTakeOrders } from '@/game/gameobject/unit/isEnslaved';
+
+/**
+ * Port of TechnoClass::VoiceAttack 0x7090A0: the line for an explicit attack order follows the
+ * weapon the order picked. A weapon slot other than Primary reads the Secondary keys, elite units
+ * read the Elite key, and an absent key falls back to VoiceAttack.
+ * ceiling: retail picks one string at random from a list and has a special case for a unit whose
+ * picked weapon has field +0xA4 < 0 (Rules+0x230, "FV"); we hold one VoiceAttack string and skip it.
+ * ceiling: retail SelectWeapon 0x6F3330 returns an index != 0 for Gattling units and multi-weapon units (IFV)
+ * and reads the secondary keys for them; we build such a weapon as Primary. No stock unit is affected.
+ */
+export function selectAttackVoice(rules: any, weapon: any, isElite: boolean): string | undefined {
+    const secondary = !!weapon && weapon.type !== WeaponType.Primary;
+    const line = secondary
+        ? (isElite ? rules.voiceSecondaryEliteWeaponAttack : rules.voiceSecondaryWeaponAttack)
+        : (isElite ? rules.voicePrimaryEliteWeaponAttack : rules.voicePrimaryWeaponAttack);
+    return line || rules.voiceAttack;
+}
 
 const detectedSuperWeaponEvaByType = new Map([
     [SuperWeaponType.MultiMissile, 'EVA_NuclearSiloDetected'],
@@ -475,7 +494,7 @@ export class SoundHandler {
             this.eva.play(eva);
         }
     }
-    handleOrderPushed(unit: any, orderType: any, feedbackType: any): void {
+    handleOrderPushed(unit: any, orderType: any, feedbackType: any, feedbackWeapon?: any): void {
         if (!canTakeOrders(unit)) {
             return;
         }
@@ -486,7 +505,7 @@ export class SoundHandler {
             // cases here never matched, silencing all order acknowledgments).
             switch (feedbackType) {
                 case OrderFeedbackType.Attack:
-                    sound = unit.rules.voiceAttack;
+                    sound = selectAttackVoice(unit.rules, feedbackWeapon, unit.veteranLevel === VeteranLevel.Elite);
                     break;
                 case OrderFeedbackType.Move:
                     sound = unit.rules.voiceMove;

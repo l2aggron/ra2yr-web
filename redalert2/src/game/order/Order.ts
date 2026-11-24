@@ -7,6 +7,8 @@ export abstract class Order {
     public singleSelectionRequired: boolean = false;
     public terminal: boolean = false;
     public feedbackType: OrderFeedbackType = OrderFeedbackType.None;
+    // The weapon the order picked for its target; the order voice reads it (retail VoiceAttack 0x7090A0).
+    public feedbackWeapon: any = undefined;
     public sourceObject: any;
     public target: any;
     constructor(orderType: any) {

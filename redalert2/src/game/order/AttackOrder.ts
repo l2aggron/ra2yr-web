@@ -85,6 +85,7 @@ export class AttackOrder extends Order {
             .getGroundObjectsOnTile(this.target.tile)
             .find((obj: any) => obj.isTerrain());
         this.terminal = !targetObj && !terrainObj;
+        this.feedbackWeapon = undefined;
         if (this.sourceObject.c4 &&
             targetObj?.isBuilding() &&
             targetObj.c4ChargeTrait &&
@@ -111,6 +112,7 @@ export class AttackOrder extends Order {
         const weapon = this.sourceObject.attackTrait.selectWeaponVersus(this.sourceObject, this.target, this.game, this.forceAttack);
         if (!weapon)
             return false;
+        this.feedbackWeapon = weapon;
         if (!this.ivanBombAllowed && weapon.warhead.rules.ivanBomb)
             return false;
         if (targetObj?.isBuilding() &&

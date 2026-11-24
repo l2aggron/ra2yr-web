@@ -325,10 +325,14 @@ export class DefaultActionHandler {
             this.mostSignificantAction.execute(hover.gameObject);
         }
         else {
+            // The winning action is one shared object that isValid() was run on for every selected unit, so
+            // feedbackWeapon/feedbackType belong to the last unit checked; re-run it for the speaker.
+            this.mostSignificantAction.isValid();
             this._onOrder.dispatch(this, {
                 orderType: this.mostSignificantAction.orderType,
                 terminal: this.mostSignificantAction.terminal,
                 feedbackType: allowed ? this.mostSignificantAction.feedbackType : OrderFeedbackType.None,
+                feedbackWeapon: allowed ? this.mostSignificantAction.feedbackWeapon : undefined,
                 feedbackUnit: allowed ? this.mostSignificantAction.sourceObject : undefined,
                 target,
             });

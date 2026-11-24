@@ -163,12 +163,12 @@ export class CombatantUi {
             });
         });
         worldInteraction.unitSelectionHandler.onUserSelectionUpdate.subscribe((event: any) => this.soundHandler.handleSelectionChangeEvent(event));
-        worldInteraction.defaultActionHandler.onOrder.subscribe(({ orderType, terminal, feedbackType, feedbackUnit, target }: any) => {
+        worldInteraction.defaultActionHandler.onOrder.subscribe(({ orderType, terminal, feedbackType, feedbackWeapon, feedbackUnit, target }: any) => {
             if (planningMode.isActive()) {
                 planningMode.pushOrder(orderType, target, terminal);
             }
             else {
-                this.pushOrder(orderType, target, feedbackType, feedbackUnit);
+                this.pushOrder(orderType, target, feedbackType, feedbackUnit, feedbackWeapon);
             }
         });
         this.disposables.add(() => this.hudDisposables.dispose());
@@ -447,7 +447,7 @@ export class CombatantUi {
             this.activateSpecialMode(event.target.rules);
         }
     }
-    private pushOrder(orderType: OrderType, target: any, feedbackType: OrderFeedbackType = OrderFeedbackType.None, feedbackUnit: any = undefined): void {
+    private pushOrder(orderType: OrderType, target: any, feedbackType: OrderFeedbackType = OrderFeedbackType.None, feedbackUnit: any = undefined, feedbackWeapon: any = undefined): void {
         const unitSelection = this.game.getUnitSelection();
         const selectionHash = unitSelection.getHash();
         const selectedUnits = unitSelection.getSelectedUnits();
@@ -472,7 +472,7 @@ export class CombatantUi {
             action.orderType = orderType;
             action.target = target;
         });
-        this.soundHandler.handleOrderPushed(feedbackUnit || selectedUnits[0], orderType, feedbackType);
+        this.soundHandler.handleOrderPushed(feedbackUnit || selectedUnits[0], orderType, feedbackType, feedbackWeapon);
     }
     private queueOrders(paths: any[]): void {
         if (!paths.length) {
