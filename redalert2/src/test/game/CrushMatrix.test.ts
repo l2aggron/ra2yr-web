@@ -16,6 +16,8 @@ import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 import { EventType } from '@/game/event/EventType';
 import { CRUSH_RANGE_LEPTONS_SQ, WALL_CRUSH_TILT_SPEED, crushKiller, tiltOnWallApproach, isCrushKill, tileCenterLeptons } from '@/game/gameobject/unit/crush';
 import { Coords } from '@/game/Coords';
+import { Game } from '@/game/Game';
+import { TransportTrait } from '@/game/gameobject/trait/TransportTrait';
 
 // Task yr-crush-matrix-omnicrusher / hypothesis-crush-matrix: retail's crush is
 // ObjectClass::IsCrushable (gamemd.exe 0x5F6CD0), two branches sharing an
@@ -541,5 +543,113 @@ describe('the crush event itself', () => {
         const { crusher, killers } = crushPass(RHINO, [conscript]);
         expect(killers).toEqual([{ player: 'me', obj: crusher, crush: true }]);
         expect(isCrushKill(killers[0])).toBe(true);
+    });
+});
+
+// Task yr-crush-retail-gaps item 3: a crush calls UnInit on the transport, and
+// ObjectClass::UnInit -> 0x707CB0(0) destroys every passenger (and the
+// passengers' passengers) through RegisterDestruction(killer=0) + UnInit - no
+// unload, no kill credit, no death animation, no DieSound.
+describe('a crushed transport and its passengers (AC-9, AC-10, AC-11)', () => {
+    /** Real Game.destroyObject over stub objects; the transport's own trait is the real one. */
+    function transportScene() {
+        const crusherOwner = { killed: 0, score: 0, addUnitsKilled(_t: any, n: number) { this.killed += n; } };
+        const crusherPlayer: any = crusherOwner;
+        const crusher = { owner: crusherPlayer, position: { worldPosition: { x: 5, y: 5, z: 5 } }, traits: { filter: () => [] } };
+        const unloaded: any[] = [];
+        const destroyedBy = new Map<any, any>();
+        const sounds: string[] = [];
+        const destroySymbol = Object.getOwnPropertySymbols(TransportTrait.prototype).find((sym) => sym.description === "onDestroy")!;
+        const stubObject = (name: string, kind: 'vehicle' | 'infantry') => {
+            const victimOwner: any = { isCombatant: () => true, isNeutral: false, addUnitsLost() {}, removeOwnedObject() {}, addOwnedObject() { unloaded.push(name); } };
+            const obj: any = {
+                name, isDestroyed: false, isSpawned: kind === 'vehicle' && name === 'transport', type: ObjectType.Vehicle,
+                owner: victimOwner, rules: { points: 10, size: 1, speedType: SpeedType.Foot }, tile: TILE, zone: ZoneType.Ground, onBridge: false,
+                position: { tileElevation: 0, tile: TILE },
+                limboData: name === 'transport' ? undefined : { inTransport: true },
+                armedTrait: { deathWeapon: { name: 'boom' } },
+                isTechno: () => true, isBuilding: () => false, isInfantry: () => kind === 'infantry', isUnit: () => true,
+                // GameObject.onDestroy: the object's own traits get (obj, game, killer, silent).
+                onDestroy(this: any, g: any, killer: any, silent: boolean) { this.transportTrait?.[destroySymbol](this, g, killer, silent); },
+                dispose() {},
+                unitOrderTrait: { addTask() {} },
+                transportTrait: undefined as TransportTrait | undefined,
+            };
+            return obj;
+        };
+        const transport = stubObject('transport', 'vehicle');
+        transport.rules = { ...transport.rules, passengers: 5, sizeLimit: 1 };
+        transport.armedTrait = undefined;
+        const first = stubObject('gi-1', 'infantry');
+        const second = stubObject('gi-2', 'infantry');
+        const nestedCarrier = stubObject('nested-carrier', 'vehicle');
+        nestedCarrier.armedTrait = undefined;
+        const nestedPassenger = stubObject('nested-gi', 'infantry');
+        transport.transportTrait = new TransportTrait(transport);
+        nestedCarrier.transportTrait = new TransportTrait(nestedCarrier);
+        nestedCarrier.transportTrait.units = [nestedPassenger];
+        transport.transportTrait.units = [first, second, nestedCarrier];
+        const trait = transport.transportTrait;
+        const game: any = Object.create(Game.prototype);
+        Object.assign(game, {
+            alliances: { areAllied: () => false },
+            traits: { filter: () => [] },
+            events: {
+                dispatch: (event: any) => {
+                    if (event.type !== EventType.ObjectDestroy) return;
+                    // What the sound handler keys on: the event's attackerInfo and the target's limbo state.
+                    const handler: any = new SoundHandler({} as any, { playEffect: (sound: string) => sounds.push(sound) } as any,
+                        { play: () => undefined } as any, undefined as any, undefined as any, undefined as any, undefined as any, undefined as any);
+                    event.target.rules = { ...event.target.rules, dieSound: 'GIDie', crushSound: 'Squish', spawned: false };
+                    event.target.position.worldPosition = { x: 0, y: 0, z: 0 };
+                    handler.handleObjectDestroySound(event);
+                    destroyedBy.set(event.target, event.attackerInfo);
+                },
+            },
+            unspawnObject() {},
+            unlimboObject() {},
+            map: { terrain: { getPassableSpeed: () => 1 }, getTileZone: () => ZoneType.Ground, tileOccupation: {} },
+            world: { removeObject() {} },
+        });
+        return { game, transport, passengers: [first, second], nested: [nestedCarrier, nestedPassenger], crusherPlayer, crusher, unloaded, destroyedBy, sounds, trait };
+    }
+
+    function crush(scene: ReturnType<typeof transportScene>) {
+        scene.game.destroyObject(scene.transport, crushKiller(scene.crusher as any));
+    }
+
+    test('AC-9: a crush destroys each passenger of the transport, nested ones included, and unloads none', () => {
+        const scene = transportScene();
+        crush(scene);
+        for (const passenger of [...scene.passengers, ...scene.nested]) {
+            expect(passenger.isDestroyed).toBe(true);
+        }
+        expect(scene.unloaded).toEqual([]);
+        expect(scene.trait.units).toEqual([]);
+    });
+
+    test("AC-10: the crusher owner's kill count rises by exactly 1, for the transport alone", () => {
+        const scene = transportScene();
+        crush(scene);
+        expect(scene.passengers.every((p) => p.isDestroyed)).toBe(true);
+        expect(scene.crusherPlayer.killed).toBe(1);
+        for (const passenger of [...scene.passengers, ...scene.nested]) {
+            expect(scene.destroyedBy.get(passenger)).toBeUndefined();
+        }
+    });
+
+    test('AC-11: no passenger plays a DieSound or a CrushSound; the transport itself plays its CrushSound', () => {
+        const scene = transportScene();
+        crush(scene);
+        expect(scene.passengers.every((p) => p.isDestroyed)).toBe(true);
+        expect(scene.sounds).toEqual(['Squish']);
+    });
+
+    test('control: a weapon kill of the transport still unloads the passengers', () => {
+        const scene = transportScene();
+        scene.game.destroyObject(scene.transport, { player: scene.crusherPlayer, obj: scene.crusher });
+        expect(scene.passengers.every((p) => !p.isDestroyed)).toBe(true);
+        expect(scene.unloaded).toContain('gi-1');
+        expect(scene.unloaded).toContain('gi-2');
     });
 });

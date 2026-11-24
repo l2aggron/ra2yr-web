@@ -6,6 +6,7 @@ import { NotifyTick } from './interface/NotifyTick';
 import { ZoneType } from '../unit/ZoneType';
 import { GameObject } from '../GameObject';
 import { World } from '@/game/World';
+import { isCrushKill } from '../unit/crush';
 export class TransportTrait {
     private obj: GameObject;
     public units: GameObject[] = [];
@@ -45,7 +46,10 @@ export class TransportTrait {
     [NotifyDestroy.onDestroy](gameObject: GameObject, world: World, context?: any, forceDestroy?: boolean): void {
         const hasDeathWeapon = !!gameObject.armedTrait?.deathWeapon;
         const isParasite = context?.weapon?.warhead.rules.parasite;
-        if (forceDestroy || hasDeathWeapon || gameObject.zone === ZoneType.Air || isParasite) {
+        if (isCrushKill(context)) {
+            this.destroyPassengersUncredited(world);
+        }
+        else if (forceDestroy || hasDeathWeapon || gameObject.zone === ZoneType.Air || isParasite) {
             for (const unit of this.units) {
                 if (hasDeathWeapon && unit.armedTrait) {
                     unit.armedTrait.deathWeapon = undefined;
@@ -59,6 +63,25 @@ export class TransportTrait {
         }
         else {
             this.spawnSurvivors(world);
+        }
+        this.units = [];
+    }
+    /**
+     * Retail: the crush calls UnInit on the transport and ObjectClass::UnInit
+     * (0x707CB0, arg 0) destroys every passenger - and the passengers'
+     * passengers - through RegisterDestruction(killer=0) + UnInit. Nobody
+     * unloads, nobody is credited, no death weapon fires. The kill goes in
+     * without a killer, so the crusher's owner is credited for the transport
+     * only, and the passenger is limbo'd when it dies, which keeps its DieSound
+     * silent (SoundHandler.handleObjectDestroySound).
+     */
+    private destroyPassengersUncredited(world: World): void {
+        for (const unit of this.units) {
+            if (unit.armedTrait) {
+                unit.armedTrait.deathWeapon = undefined;
+            }
+            unit.transportTrait?.destroyPassengersUncredited(world);
+            world.destroyObject(unit, undefined, true);
         }
         this.units = [];
     }
