@@ -12,19 +12,14 @@ import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { MoveResult } from "@/game/gameobject/trait/MoveTrait";
 import { MovementZone } from "@/game/type/MovementZone";
 import { isEnslaved } from "@/game/gameobject/unit/isEnslaved";
-const PRIORITY_MATRIX = [
-    [8, 5, 6],
-    [3, 0, 2],
-    [7, 4, 1],
-];
 export class GatherOreTask extends Task {
     private game: any;
     private initialTarget: any;
     private explicitOrder: boolean;
     private forceMoveTried: boolean = false;
     private rangeHelper: RangeHelper;
-    private scanNearRadius: number;
-    private scanFarRadius: number;
+    private tiberiumShortScan: number;
+    private tiberiumLongScan: number;
     private target?: any;
     public useChildTargetLines: boolean = true;
     public preventOpportunityFire: boolean = false;
@@ -34,8 +29,8 @@ export class GatherOreTask extends Task {
         this.initialTarget = initialTarget;
         this.explicitOrder = explicitOrder;
         this.rangeHelper = new RangeHelper(game.map.tileOccupation);
-        this.scanNearRadius = game.rules.ai.tiberiumNearScan;
-        this.scanFarRadius = game.rules.ai.tiberiumFarScan;
+        this.tiberiumShortScan = game.rules.general.tiberiumShortScan;
+        this.tiberiumLongScan = game.rules.general.tiberiumLongScan;
     }
     onStart(unit: any): void {
         // Harvesters are vehicles OR Yuri's slaves (infantry).
@@ -213,41 +208,56 @@ export class GatherOreTask extends Task {
         if (isValidTile(startTile)) {
             return startTile;
         }
-        let startRadius = 1;
-        if (!farScan) {
-            const nearbyFinder = new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, startTile, { width: 1, height: 1 }, startRadius, startRadius, isValidTile);
-            const nearbyTiles: any[] = [];
-            let tile;
-            while ((tile = nearbyFinder.getNextTile())) {
-                nearbyTiles.push(tile);
+        // Retail FootClass::FindMoveTarget 0x4DD0A0 (gamemd.exe.c:183619-183742):
+        // rings r = 1 .. N-1 (`cmp ebp, arg_4; jl`, .text:004DD2C4-004DD2CA), so
+        // ring N itself is never scanned. On each ring, for j = -r..r, it tests
+        // (x+j, y-r), (x+j, y+r), (x-r, y+j), (x+r, y+j); a corner is visited
+        // twice, which strict > makes harmless. On ring 1 this visits NW, SW,
+        // NE, N, S, W, E, SE (SPEC-HARV-29). The richest cell of a ring wins,
+        // replaced only on a strictly higher score, so a tie keeps the
+        // first-visited cell; the scan stops after the first ring with a cell.
+        const tiles = this.game.map.tiles;
+        const mapBounds = this.game.map.mapBounds;
+        const ringCount = farScan ? this.tiberiumLongScan : this.tiberiumShortScan;
+        const cx = startTile.rx;
+        const cy = startTile.ry;
+        for (let r = 1; r < ringCount; r++) {
+            let best: any;
+            let bestValue = -1;
+            const consider = (x: number, y: number): void => {
+                const tile = tiles.getByMapCoords(x, y);
+                if (!tile || !mapBounds.isWithinBounds(tile) || !isValidTile(tile)) {
+                    return;
+                }
+                const value = this.cellTiberiumValue(tile);
+                if (value > bestValue) {
+                    bestValue = value;
+                    best = tile;
+                }
+            };
+            for (let j = -r; j <= r; j++) {
+                consider(cx + j, cy - r);
+                consider(cx + j, cy + r);
+                consider(cx - r, cy + j);
+                consider(cx + r, cy + j);
             }
-            if (nearbyTiles.length) {
-                const tilesWithOre = nearbyTiles.map(tile => {
-                    const ore = this.game.map
-                        .getObjectsOnTile(tile)
-                        .find((obj: any) => obj.isOverlay() && obj.isTiberium());
-                    if (!ore) {
-                        throw new Error(`Ore should exist on tile ${tile.rx},${tile.ry} b/c of landType`);
-                    }
-                    // Retail CellClass::GetContainedTiberiumValue 0x485020: bails x Value.
-                    const tiberiumTrait = ore.traits.get(TiberiumTrait);
-                    const cellValue = tiberiumTrait.getBailCount() *
-                        this.game.rules.getTiberium(tiberiumTrait.getTiberiumType()).value;
-                    return { tile, cellValue };
-                });
-                tilesWithOre.sort((a, b) => {
-                    const valueDiff = b.cellValue - a.cellValue;
-                    const priorityA = PRIORITY_MATRIX[1 + a.tile.ry - startTile.ry][1 + a.tile.rx - startTile.rx];
-                    const priorityB = PRIORITY_MATRIX[1 + b.tile.ry - startTile.ry][1 + b.tile.rx - startTile.rx];
-                    return valueDiff || (priorityB - priorityA);
-                });
-                return tilesWithOre[0].tile;
+            if (best) {
+                return best;
             }
-            startRadius = 2;
         }
-        const maxRadius = farScan ? this.scanFarRadius : this.scanNearRadius;
-        const finder = new RadialTileFinder(this.game.map.tiles, this.game.map.mapBounds, startTile, { width: 1, height: 1 }, startRadius, maxRadius, isValidTile);
-        return finder.getNextTile();
+        return undefined;
+    }
+    /** Retail CellClass::GetContainedTiberiumValue 0x485020: bails x Value. */
+    private cellTiberiumValue(tile: any): number {
+        const ore = this.game.map
+            .getObjectsOnTile(tile)
+            .find((obj: any) => obj.isOverlay() && obj.isTiberium());
+        if (!ore) {
+            throw new Error(`Ore should exist on tile ${tile.rx},${tile.ry} b/c of landType`);
+        }
+        const tiberiumTrait = ore.traits.get(TiberiumTrait);
+        return tiberiumTrait.getBailCount() *
+            this.game.rules.getTiberium(tiberiumTrait.getTiberiumType()).value;
     }
     private getRefineryOnTile(tile: any): any {
         return this.game.map

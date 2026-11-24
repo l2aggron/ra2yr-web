@@ -18,8 +18,7 @@ const REARM_TICKS = 20 * GameSpeed.BASE_TICKS_PER_SECOND;
 function fakeGame() {
     return {
         rules: {
-            ai: { tiberiumNearScan: 5, tiberiumFarScan: 20 },
-            general: { closeEnough: 2 },
+            general: { closeEnough: 2, tiberiumShortScan: 6, tiberiumLongScan: 21 },
         },
         map: { tileOccupation: { getBridgeOnTile: () => undefined } },
         afterTick: (callback: () => void) => callback(),

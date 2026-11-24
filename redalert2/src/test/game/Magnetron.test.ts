@@ -1565,11 +1565,10 @@ describe('the faller fate follows the cell (SPEC-MAG-48..50, 52)', () => {
 // move) then picks the harvester up on its next 20 s scan.
 const REARM_TICKS = 20 * GameSpeed.BASE_TICKS_PER_SECOND;
 
-/** fakeGame plus the two rules sections GatherOreTask reads on construction. */
+/** fakeGame plus the [General] rules GatherOreTask reads on construction. */
 function harvesterGame() {
     const game = fakeGame();
-    game.rules.ai = { tiberiumNearScan: 5, tiberiumFarScan: 20 };
-    game.rules.general = { closeEnough: 2 };
+    game.rules.general = { closeEnough: 2, tiberiumShortScan: 6, tiberiumLongScan: 21 };
     return game;
 }
 

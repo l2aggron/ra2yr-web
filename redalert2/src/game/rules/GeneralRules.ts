@@ -80,6 +80,13 @@ export class GeneralRules {
     public engineerAlwaysCaptureTech!: boolean;
     public technician!: string;
     public harvesterTooFarDistance!: number;
+    // Retail [General] TiberiumShortScan / TiberiumLongScan: the ring counts of
+    // the harvester ore scan (FootClass::FindMoveTarget 0x4DD0A0). Retail reads
+    // them with ReadCoord into Rules+0x1778 / +0x177C (.text:0067028C-006702C5)
+    // and every caller divides by 256, so they are whole cells. Constructor
+    // defaults 6 and 32 (.text:00667638 / 00667642).
+    public tiberiumShortScan!: number;
+    public tiberiumLongScan!: number;
     public slaveMinerShortScan!: number;
     public slaveMinerLongScan!: number;
     public slaveMinerScanCorrection!: number;
@@ -198,6 +205,9 @@ export class GeneralRules {
         this.flightLevel = ini.getNumber('FlightLevel');
         this.guardAreaTargetingDelay = ini.getNumber('GuardAreaTargetingDelay');
         this.harvesterTooFarDistance = ini.getNumber('HarvesterTooFarDistance');
+        // ReadCoord stores value x 256 truncated; the callers' /256 truncates again.
+        this.tiberiumShortScan = Math.trunc(Math.trunc(ini.getNumber('TiberiumShortScan', 6) * 256) / 256);
+        this.tiberiumLongScan = Math.trunc(Math.trunc(ini.getNumber('TiberiumLongScan', 32) * 256) / 256);
         this.slaveMinerShortScan = ini.getNumber('SlaveMinerShortScan', 8);
         this.slaveMinerLongScan = ini.getNumber('SlaveMinerLongScan', 48);
         this.slaveMinerScanCorrection = ini.getNumber('SlaveMinerScanCorrection', 3);

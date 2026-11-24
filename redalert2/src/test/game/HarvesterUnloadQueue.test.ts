@@ -58,8 +58,8 @@ function world() {
     let islandOf = (_tile: any) => 1;
     const game: any = {
         rules: {
-            general: { harvesterTooFarDistance: 5, closeEnough: 2, purifierBonus: 0.25 },
-            ai: { tiberiumNearScan: 5, tiberiumFarScan: 20 },
+            general: { harvesterTooFarDistance: 5, closeEnough: 2, purifierBonus: 0.25,
+                tiberiumShortScan: 6, tiberiumLongScan: 21 },
             getTiberium: () => ({ value: 25 }),
         },
         map: {

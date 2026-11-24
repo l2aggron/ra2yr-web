@@ -55,8 +55,7 @@ const gatherGame: any = {
         terrain: oneIsland,
     },
     rules: {
-        ai: { tiberiumNearScan: 10, tiberiumFarScan: 40 },
-        general: { slaveMinerShortScan: 8 },
+        general: { slaveMinerShortScan: 8, tiberiumShortScan: 11, tiberiumLongScan: 41 },
     },
     getConstructionWorker: () => ({ canPlaceAt: () => true }),
 };
@@ -347,8 +346,7 @@ const orderGame = (tiles: any, shortScan = 8): any => ({
     mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => false }) },
     map: { tiles, mapBounds: { isWithinBounds: () => true }, terrain: oneIsland },
     rules: {
-        general: { slaveMinerShortScan: shortScan },
-        ai: { tiberiumNearScan: 10, tiberiumFarScan: 40 },
+        general: { slaveMinerShortScan: shortScan, tiberiumShortScan: 11, tiberiumLongScan: 41 },
         getObject: () => ({ name: 'YAREFN', type: ObjectType.Building }),
     },
     // The real ConstructionWorker refuses an ore cell: the overlay is a ground
@@ -695,11 +693,17 @@ const gatherWorld = (tiles: any): any => ({
             getIslandIdMap: () => ({ get: () => 1 }),
             findObstacles: () => [],
         },
-        getObjectsOnTile: () => [],
+        // Every scanned ring scores its cells by bails x Value (SPEC-HARV-29),
+        // so a Tiberium cell carries the ore overlay its land type implies.
+        getObjectsOnTile: (tile: any) => (tile.landType === LandType.Tiberium ? [{
+            isOverlay: () => true,
+            isTiberium: () => true,
+            traits: { get: () => ({ getBailCount: () => 1, getTiberiumType: () => 0 }) },
+        }] : []),
     },
     rules: {
-        ai: { tiberiumNearScan: 5, tiberiumFarScan: 50 },
-        general: { closeEnough: 2 },
+        general: { closeEnough: 2, tiberiumShortScan: 6, tiberiumLongScan: 51 },
+        getTiberium: () => ({ value: 25 }),
     },
 });
 
