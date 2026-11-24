@@ -1058,6 +1058,14 @@ export class Projectile extends GameObject {
             let shrapnelCount = this.rules.shrapnelCount;
             const rangeHelper = new RangeHelper(game.map.tileOccupation);
             const tileFinder = new RadialTileFinder(game.map.tiles, game.map.mapBounds, detonationTile, { width: 1, height: 1 }, 1, shrapnelWeapon.range, (tile: any) => rangeHelper.isInTileRange(detonationTile, tile, shrapnelWeapon.minimumRange, shrapnelWeapon.range));
+            // Retail 0x46A310 (gamemd.exe.asm:179225-179237) skips the bullet's own target,
+            // whatever its kind, and every occupier that Target->Owner (+0x21C) counts as allied
+            // (IsAlliedWithObjectHouse 0x4F9A90, this = the target's house). The firer's side is
+            // not consulted. A techno target spares its house's side.
+            // ceiling: retail admits no occupier when Target is null, and for a cell or terrain
+            // target it reads a raw +0x21C field whose meaning is undecidable from the decompile.
+            // Here a target with no house spares only itself - a guess, not retail.
+            const targetHouse = targetObj?.isTechno() ? targetObj.owner : undefined;
             const shrapnelTargets = new Set<any>();
             while (Math.floor(shrapnelCount) > 0) {
                 const tile = tileFinder.getNextTile();
@@ -1066,10 +1074,11 @@ export class Projectile extends GameObject {
                 const objects = game.map.tileOccupation
                     .getObjectsOnTileByLayer(tile, shrapnelProjectile.isAntiAir ? LayerType.Air : LayerType.Ground)
                     .filter((obj: any) => game.isValidTarget(obj) &&
+                    obj !== targetObj &&
                     (obj.isTerrain() ||
                         (obj.isTechno() &&
-                            obj.owner !== this.fromPlayer &&
-                            !game.alliances.areAllied(obj.owner, this.fromPlayer) &&
+                            !(targetHouse &&
+                                (obj.owner === targetHouse || game.alliances.areAllied(obj.owner, targetHouse))) &&
                             !(obj.isInfantry() && obj.stance === StanceType.Paradrop))));
                 for (const obj of objects) {
                     if (!shrapnelTargets.has(obj)) {
