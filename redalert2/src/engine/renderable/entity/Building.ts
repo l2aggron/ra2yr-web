@@ -23,6 +23,7 @@ import * as typeGuard from "@/util/typeGuard";
 import * as HighlightAnimRunner from "@/engine/renderable/entity/HighlightAnimRunner";
 import * as TechnoRules from "@/game/rules/TechnoRules";
 import * as AttackTrait from "@/game/gameobject/trait/AttackTrait";
+import { PrismStage } from "@/game/gameobject/trait/PrismTrait";
 import * as SideType from "@/game/SideType";
 import * as FactoryTrait from "@/game/gameobject/trait/FactoryTrait";
 import * as UnitRepairTrait from "@/game/gameobject/trait/UnitRepairTrait";
@@ -554,7 +555,12 @@ export class Building {
                         m.BuildStatus.BuildDown ||
                     this.currentAnimType === A.AnimationType.UNBUILD ||
                     this.setAnimation(A.AnimationType.UNBUILD, i);
-            var o = this.gameObject.attackTrait?.attackState;
+            // A charging prism supporter plays its firing anim like a FireUp:
+            // retail BuildingClass::Mission_Attack 0x44ACF0 calls ClearAnims and
+            // PlayAnim on the tower it recruits (gamemd.exe.asm:131996-132040).
+            var o = this.gameObject.prismTrait?.stage === PrismStage.Slave
+                ? w.AttackState.FireUp
+                : this.gameObject.attackTrait?.attackState;
             if ((void 0 === this.lastAttackState ||
                 (this.lastAttackState !== o &&
                     !this.gameObject.isDestroyed)) &&

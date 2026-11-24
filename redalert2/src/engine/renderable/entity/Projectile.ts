@@ -4,6 +4,7 @@ import { Projectile as GameProjectile, ProjectileState } from "@/game/gameobject
 import { Coords } from "@/game/Coords";
 import { LaserFx } from "@/engine/renderable/fx/LaserFx";
 import { laserBeamColor } from '@/engine/renderable/fx/laserBeamColor';
+import { laserBeamDurationTicks } from '@/engine/renderable/fx/laserBeamDuration';
 import { WeaponType } from "@/game/WeaponType";
 import { TeslaFx } from "@/engine/renderable/fx/TeslaFx";
 import { GameSpeed } from "@/game/GameSpeed";
@@ -340,7 +341,7 @@ export class Projectile {
             }
             startPos.add(offsetVector);
             const color = new THREE.Color(beamColor);
-            const duration = weaponRules.laserDuration /
+            const duration = laserBeamDurationTicks(weaponRules, isPrismSecondary, this.rules.general.prism) /
                 GameSpeed.BASE_TICKS_PER_SECOND /
                 this.gameSpeed.value;
             const thickness = 2 * (this.gameObject.baseDamageMultiplier > 1 ? 2 : 1);

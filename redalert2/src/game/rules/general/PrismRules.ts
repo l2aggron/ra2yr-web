@@ -1,13 +1,24 @@
+/**
+ * The six [General] Prism keys, read by retail RulesClass::LoadFromINI 0x66D530
+ * (gamemd.exe.asm:1075546-1075595). Defaults are the RulesClass constructor's:
+ * Delay 100, Duration 15, Max 8, Height 300.
+ */
 export class PrismRules {
-    private type: string = '';
-    private supportHeight: number = 0;
-    private supportMax: number = 0;
-    private supportModifier: number = 1;
+    public type: string = '';
+    public supportHeight: number = 0;
+    public supportMax: number = 0;
+    public supportModifier: number = 1;
+    /** Rules+0x4A4: frames a tower stays offline after its support beam. */
+    public supportDelay: number = 100;
+    /** Rules+0x4A8: frames a support beam stays on screen. */
+    public supportDuration: number = 15;
     readIni(ini: any): PrismRules {
         this.type = ini.getString("PrismType");
         this.supportHeight = ini.getNumber("PrismSupportHeight");
         this.supportMax = ini.getNumber("PrismSupportMax");
         this.supportModifier = ini.getNumber("PrismSupportModifier", 1);
+        this.supportDelay = ini.getNumber("PrismSupportDelay", 100);
+        this.supportDuration = ini.getNumber("PrismSupportDuration", 15);
         return this;
     }
 }

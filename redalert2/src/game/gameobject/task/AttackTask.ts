@@ -13,7 +13,6 @@ import { MoveResult } from "@/game/gameobject/trait/MoveTrait";
 import { GameSpeed } from "@/game/GameSpeed";
 import { Coords } from "@/game/Coords";
 import { hasDeck, isCrossDeckShot } from "@/game/map/bridgeLevel";
-import { ObjectType } from "@/engine/type/ObjectType";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { MovePositionHelper } from "@/game/gameobject/unit/MovePositionHelper";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
@@ -223,11 +222,11 @@ export class AttackTask extends Task {
         }
         obj.attackTrait.attackState = AttackState.Idle;
         obj.attackTrait.setCurrentTarget(obj, undefined, this.game);
-        const prismType = this.game.rules.general.prism.type;
-        if (obj.isBuilding() &&
-            obj.name === prismType &&
-            this.weapon.type !== WeaponType.Secondary) {
-            this.countSupportBeamsAndFireDownTowers(obj, prismType);
+        // A prism master whose attack ends unfired drops its count; the towers
+        // it recruited keep charging and fire on their own countdowns, retail
+        // BuildingClass::UpdatePrism 0x4503F0 never cancels them.
+        if (obj.prismTrait && this.weapon.type !== WeaponType.Secondary) {
+            obj.prismTrait.resetSupport();
         }
         if (this.weapon.rules.limboLaunch) {
             obj.attackTrait.expirePassiveScanCooldown();
@@ -314,12 +313,10 @@ export class AttackTask extends Task {
                 }
             }
             let damageMultiplier = 1;
-            const prismType = this.game.rules.general.prism.type;
-            if (obj.isBuilding() &&
-                obj.name === prismType &&
-                this.weapon.type !== WeaponType.Secondary) {
-                const supportCount = this.countSupportBeamsAndFireDownTowers(obj, prismType);
-                damageMultiplier = 1 + supportCount * this.game.rules.general.prism.supportModifier;
+            if (obj.prismTrait && this.weapon.type !== WeaponType.Secondary) {
+                // Retail 0x4503F0: (SupportingPrisms * modifier + 100) / 100 on
+                // the master's bullet, then SupportingPrisms = 0.
+                damageMultiplier = obj.prismTrait.takeDamageMultiplier(this.game);
             }
             if (this.weapon.rules.spawner &&
                 (obj.isVehicle() || obj.isAircraft()) &&
@@ -659,6 +656,11 @@ export class AttackTask extends Task {
         if (attackTrait.isOnCooldown(obj)) {
             return false;
         }
+        // Retail TechnoClass::GetFireError 0x6FC0B0 answers REARM while a Prism
+        // Tower's charge countdown (+0x714) runs, as a supporter or a master.
+        if (obj.prismTrait?.isCharging()) {
+            return false;
+        }
         if (this.weapon.warhead.rules.temporal &&
             obj.temporalTrait.getTarget() === this.target.obj) {
             return false;
@@ -672,11 +674,13 @@ export class AttackTask extends Task {
             });
             return true;
         }
-        const prismType = this.game.rules.general.prism.type;
-        if (obj.isBuilding() &&
-            obj.name === prismType &&
-            this.weapon.type !== WeaponType.Secondary) {
-            this.fireUpPrismSupportTowers(obj, prismType);
+        // Retail BuildingClass::Mission_Attack 0x44ACF0: a prism master recruits
+        // one supporter per pass and ends the pass; the pass that finds no
+        // further one makes it a Master and falls through to the FireUp wait.
+        if (obj.prismTrait &&
+            this.weapon.type !== WeaponType.Secondary &&
+            obj.prismTrait.prepareMasterShot(obj, this.game)) {
+            return false;
         }
         if (obj.isInfantry() || obj.isVehicle()) {
             obj.isFiring = true;
@@ -749,30 +753,6 @@ export class AttackTask extends Task {
                     (target.warpedOutTrait.isInvulnerable() &&
                         !this.weapon.warhead.rules.temporal) ||
                     this.initialTargetOwner !== target.owner)));
-    }
-    private fireUpPrismSupportTowers(obj: any, prismType: string): void {
-        const supportTowers = obj.owner
-            .getOwnedObjectsByType(ObjectType.Building)
-            .filter((building: any) => building.name === prismType &&
-            building.secondaryWeapon &&
-            !building.unitOrderTrait.hasTasks() &&
-            building.attackTrait &&
-            !building.attackTrait.isDisabled() &&
-            !building.attackTrait.isOnCooldown(building))
-            .filter((building: any) => this.rangeHelper.isInWeaponRange(building, obj, building.secondaryWeapon, this.game.rules))
-            .slice(0, this.game.rules.general.prism.supportMax);
-        for (const tower of supportTowers) {
-            tower.unitOrderTrait.addTask(tower.attackTrait.createAttackTask(this.game, obj, obj.centerTile, tower.secondaryWeapon, { passive: true }));
-        }
-    }
-    private countSupportBeamsAndFireDownTowers(obj: any, prismType: string): number {
-        const supportingTowers = obj.owner
-            .getOwnedObjectsByType(ObjectType.Building)
-            .filter((building: any) => building.name === prismType && building.attackTrait?.currentTarget?.obj === obj);
-        for (const tower of supportingTowers) {
-            tower.unitOrderTrait.getCurrentTask()?.cancel();
-        }
-        return Math.min(this.game.rules.general.prism.supportMax, supportingTowers.length);
     }
     getTargetLinesConfig(): TargetLinesConfig {
         return this.targetLinesConfig;

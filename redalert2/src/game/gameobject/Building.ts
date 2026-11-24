@@ -19,6 +19,7 @@ import { OilDerrickTrait } from "@/game/gameobject/trait/OilDerrickTrait";
 import { WallTrait } from "@/game/gameobject/trait/WallTrait";
 import { Coords } from "@/game/Coords";
 import { OverpoweredTrait } from "@/game/gameobject/trait/OverpoweredTrait";
+import { PrismTrait } from "@/game/gameobject/trait/PrismTrait";
 import { UnitRepairTrait } from "@/game/gameobject/trait/UnitRepairTrait";
 import { RallyTrait } from "@/game/gameobject/trait/RallyTrait";
 import { C4ChargeTrait } from "@/game/gameobject/trait/C4ChargeTrait";
@@ -48,6 +49,7 @@ export class Building extends Techno {
     public crewedTrait?: CrewedTrait;
     public turretTrait?: TurretTrait;
     public overpoweredTrait?: OverpoweredTrait;
+    public prismTrait?: PrismTrait;
     public poweredTrait?: PoweredTrait;
     public factoryTrait?: FactoryTrait;
     public superWeaponTrait?: SuperWeaponTrait;
@@ -92,6 +94,13 @@ export class Building extends Techno {
         if (rules.overpowerable) {
             building.overpoweredTrait = new OverpoweredTrait(building);
             building.traits.add(building.overpoweredTrait);
+        }
+        // Retail BuildingClass::Update 0x43FB20 steps UpdatePrism 0x4503F0 for
+        // every building, but only a [General] PrismType building ever leaves
+        // PrismStage Idle, so only that type carries the state.
+        if (gameRules.general?.prism?.type && rules.name === gameRules.general.prism.type) {
+            building.prismTrait = new PrismTrait();
+            building.traits.add(building.prismTrait);
         }
         if ((rules.powered && rules.power !== 0) || rules.needsEngineer) {
             building.poweredTrait = new PoweredTrait(building);
