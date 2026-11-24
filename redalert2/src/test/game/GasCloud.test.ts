@@ -145,6 +145,9 @@ const virusGasWarhead = new Warhead(new WarheadRules(new IniFile(VIRUS_GAS_INI).
 /** A [VirusCloud1]-shaped particle type, everything overridable per test. */
 function dummyType(overrides: any = {}) {
     return {
+        image: 'TXGASG',
+        translucency: 0,
+        startStateAI: 0,
         maxDC: 30,
         maxEC: 1000,
         damage: 5,

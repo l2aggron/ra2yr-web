@@ -8,6 +8,7 @@ import { MapPanningHelper } from '@/engine/util/MapPanningHelper';
 import { IsoCoords } from '@/engine/IsoCoords';
 import { ImageFinder } from '@/engine/ImageFinder';
 import { MapRenderable } from '@/engine/renderable/entity/map/MapRenderable';
+import { GasCloudRenderable } from '@/engine/renderable/entity/GasCloudRenderable';
 import { RenderableFactory } from '@/engine/renderable/entity/RenderableFactory';
 import { RenderableManager } from '@/engine/RenderableManager';
 import { ChronoFxHandler } from '@/engine/renderable/fx/handler/ChronoFxHandler';
@@ -172,6 +173,11 @@ export class WorldView {
         debugRoot.theater = theater;
         this.disposables.add(mapRenderable, () => (this.mapRenderable = undefined));
         this.mapRenderable = mapRenderable;
+        // Gas particles are not GameObjects, so RenderableManager never sees them: a scene-level renderable polls the system.
+        const gasCloudRenderable = new GasCloudRenderable(this.game.gasCloudTrait.system, this.game.map.tiles, imageFinder, theater, worldScene.camera);
+        (worldScene as any).add(gasCloudRenderable as any);
+        debugRoot.gasCloudRenderable = gasCloudRenderable;
+        this.disposables.add(gasCloudRenderable);
         const useInstancing = this.renderer.supportsInstancing?.() ?? false;
         const vxlBuilderFactory = new VxlBuilderFactory(this.vxlGeometryPool, useInstancing, worldScene.camera);
         const renderableFactory = new RenderableFactory(localPlayer, this.game.getUnitSelection(), this.game.alliances, this.game.rules, this.game.art, mapRenderable, imageFinder, palettes, voxels, voxelAnims, theater, worldScene.camera, lighting, lightingDirector as any, this.runtimeVars.debugWireframes, this.runtimeVars.debugText, this.game.speed, worldSound, this.strings, this.generalOptions.flyerHelper, this.generalOptions.hiddenObjects, vxlBuilderFactory, this.buildingImageDataCache, true, useInstancing);

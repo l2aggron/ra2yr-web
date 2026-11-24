@@ -5,6 +5,12 @@ import { getWindVector } from "@/game/gas/windTable";
 // The particle-type keys this file needs: the shape ParticleRules.ts parses
 // [Particles] into, adapted by GasCloudTrait.resolveParticleType.
 export interface GasParticleType {
+    /** [Particle] Image: the SHP the particle is drawn from (section name when absent). */
+    image: string;
+    /** [Particle] Translucency percent, fixed per particle at construction (ctor 0x62B5E0:73). */
+    translucency: number;
+    /** [Particle] StartStateAI: the state a particle is born in (ctor 0x62B5E0:72). */
+    startStateAI: number;
     maxDC: number;
     maxEC: number;
     damage: number;
@@ -21,7 +27,7 @@ export interface GasParticleType {
  * (ParticleClass::Dispatch 0x62CE40, jump slot 0 -> 0x62BD50).
  */
 export class GasParticle {
-    public state = 0;
+    public state: number;
     public expired = false;
     private remainingDC: number;
     constructor(
@@ -35,6 +41,8 @@ export class GasParticle {
         public remainingEC: number,
     ) {
         this.remainingDC = type.maxDC;
+        // ParticleClass ctor 0x62B5E0:72 - the state starts at StartStateAI, not 0.
+        this.state = type.startStateAI;
     }
     /**
      * Deliberately not retail's own order (0x62BD50 body, then Dispatch's

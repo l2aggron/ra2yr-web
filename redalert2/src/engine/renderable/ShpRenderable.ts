@@ -62,6 +62,9 @@ export class ShpRenderable {
             this.shadowRenderable?.setBaseFrame(frame);
         }
     }
+    getFrame(): number {
+        return this.builder.getFrame();
+    }
     setFrameOffset(offset: number): void {
         this.builder.setFrameOffset(offset);
         this.zShapeFixBuilder?.setFrameOffset(offset);

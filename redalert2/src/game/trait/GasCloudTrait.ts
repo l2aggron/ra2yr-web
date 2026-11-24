@@ -101,6 +101,11 @@ export class GasCloudTrait {
         const rules = game.rules.getParticle(name);
         const [offsetX, offsetY] = rules.nextParticleOffset;
         return {
+            // ceiling: an absent Image falls back to the section name (the retail ParticleTypeClass
+            // ctor default, read from the YRpp layout, not re-checked in our decompile).
+            image: rules.image || name,
+            translucency: rules.translucency,
+            startStateAI: rules.startStateAI,
             maxDC: rules.maxDC,
             maxEC: rules.maxEC,
             damage: rules.damage,
