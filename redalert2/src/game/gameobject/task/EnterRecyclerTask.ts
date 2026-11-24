@@ -4,6 +4,7 @@ import { MovementZone } from "@/game/type/MovementZone";
 import { UnitRecycleEvent } from "@/game/event/UnitRecycleEvent";
 import { EnterBuildingTask } from "@/game/gameobject/task/EnterBuildingTask";
 export class EnterRecyclerTask extends EnterBuildingTask {
+    protected readonly playsEnterSound = true;
     isAllowed(e: any): boolean {
         return (e.rules.movementZone !== MovementZone.Fly &&
             e.rules.locomotor !== LocomotorType.Chrono &&

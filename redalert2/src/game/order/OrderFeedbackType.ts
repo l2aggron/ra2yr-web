@@ -5,5 +5,6 @@ export enum OrderFeedbackType {
     Enter = 3,
     Capture = 4,
     SpecialAttack = 5,
-    Harvest = 6
+    Harvest = 6,
+    Deploy = 7
 }

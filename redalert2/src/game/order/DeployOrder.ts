@@ -9,6 +9,7 @@ import { PrimaryFactoryChangeEvent } from "@/game/event/PrimaryFactoryChangeEven
 import { EvacuateTransportTask } from "@/game/gameobject/task/EvacuateTransportTask";
 import { SpeedType } from "@/game/type/SpeedType";
 import { Task } from "@/game/gameobject/task/system/Task";
+import { OrderFeedbackType } from "./OrderFeedbackType";
 export class DeployOrder extends Order {
     private game: any;
     private targeted: boolean;
@@ -19,6 +20,8 @@ export class DeployOrder extends Order {
         this.minimapAllowed = false;
         this.targetOptional = !targeted;
         this.singleSelectionRequired = targeted;
+        // Retail ClickedMission 0x6FFBE0 speaks VoiceDeploy (0x708E00) on a deploy order.
+        this.feedbackType = OrderFeedbackType.Deploy;
     }
     getPointerType = (): PointerType => {
         return this.isAllowed() ? PointerType.Deploy : PointerType.NoDeploy;
@@ -155,4 +158,19 @@ export class DeployOrder extends Order {
         }
         return true;
     }
+}
+
+/**
+ * Feedback for the keyboard deploy command: the unit speaks VoiceDeploy only when a
+ * DeployOrder for it is valid and allowed, as the mouse path gates it
+ * (DefaultActionHandler.execute); otherwise the key stays silent.
+ */
+export function deployKeyFeedback(game: any, unit: any, player?: any): OrderFeedbackType {
+    // The mouse path only orders own units (DefaultActionHandler: sourceObject.owner !== currentPlayer).
+    if (!unit || (player && unit.owner !== player)) {
+        return OrderFeedbackType.None;
+    }
+    const order = new DeployOrder(game, false);
+    order.sourceObject = unit;
+    return order.isValid() && order.isAllowed() ? OrderFeedbackType.Deploy : OrderFeedbackType.None;
 }

@@ -8,6 +8,8 @@ export class EnterBuildingTask extends Task {
     private aborted: boolean = false;
     private movePerformed: boolean = false;
     public preventOpportunityFire: boolean = false;
+    /** Retail plays the enter sound in the grind/absorb mode of Mission_Enter only, not for capture, infiltrate or C4. */
+    protected readonly playsEnterSound: boolean = false;
     private lastOutsideTile: any;
     constructor(game: any, target: any) {
         super();
@@ -38,7 +40,7 @@ export class EnterBuildingTask extends Task {
                 this.children.push(parkingTask);
                 return false;
             }
-            this.game.events.dispatch(new EnterObjectEvent(this.target, gameObject));
+            this.game.events.dispatch(new EnterObjectEvent(this.target, gameObject, this.playsEnterSound));
             if (this.onEnter(gameObject) === false) {
                 this.children.push(new MoveOutsideTask(this.game, this.target, this.lastOutsideTile));
                 this.aborted = true;

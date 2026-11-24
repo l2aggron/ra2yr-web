@@ -18,6 +18,7 @@ import { UpdateType } from '@/game/action/UpdateQueueAction';
 import { RepairMode } from '@/gui/screen/game/worldInteraction/RepairMode';
 import { TriggerMode } from '@/gui/screen/game/worldInteraction/keyboard/KeyCommand';
 import { PlanningMode } from '@/gui/screen/game/worldInteraction/PlanningMode';
+import { deployKeyFeedback } from '@/game/order/DeployOrder';
 import { OrderFeedbackType } from '@/game/order/OrderFeedbackType';
 import { SelectNextUnitCmd } from '@/gui/screen/game/worldInteraction/keyboard/command/SelectNextUnitCmd';
 import { SetCameraLocationCmd } from '@/gui/screen/game/worldInteraction/keyboard/command/SetCameraLocationCmd';
@@ -753,7 +754,7 @@ export class CombatantUi {
             this.handleInvalidCommand(this.strings.get('MSG:PlanningModeNoDeploy'));
         }
         else {
-            this.pushOrder(OrderType.DeploySelected, undefined);
+            this.pushOrder(OrderType.DeploySelected, undefined, deployKeyFeedback(this.game, this.game.getUnitSelection().getSelectedUnits()[0], this.player));
         }
     }
     private handleStop(): void {

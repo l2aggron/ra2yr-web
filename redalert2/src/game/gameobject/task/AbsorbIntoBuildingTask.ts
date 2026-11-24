@@ -60,6 +60,7 @@ export function canAbsorb(unit: any, building: any): boolean {
  * house's power output, which `PowerTrait` recomputes off the passenger count.
  */
 export class AbsorbIntoBuildingTask extends EnterBuildingTask {
+    protected readonly playsEnterSound = true;
     /**
      * The door re-asks what the order asked once when it was issued: the
      * reactor may have changed hands, or the alliance broken, while the man

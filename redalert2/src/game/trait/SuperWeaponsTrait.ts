@@ -167,7 +167,7 @@ export class SuperWeaponsTrait {
             r.traits.filter(NotifySuperWeaponActivate).forEach((e) => {
                 e[NotifySuperWeaponActivate.onActivate](o, i, r, s, a);
             });
-            r.events.dispatch(new SuperWeaponActivateEvent(o, i, s, a, n));
+            r.events.dispatch(new SuperWeaponActivateEvent(o, i, s, a, n, e));
         }
     }
 }

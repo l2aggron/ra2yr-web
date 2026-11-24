@@ -52,8 +52,9 @@ export class MorphIntoTask extends Task {
             unit.dispose();
             [newObject] = constructionWorker.placeAt(this.morphInto.name, tile);
             newObject.healthTrait.health = unit.healthTrait.health;
-            // Deploying plays the same slam as sidebar placement (retail).
-            this.game.events.dispatch(new BuildingPlaceEvent(newObject));
+            // Retail TechnoClass::Deploy 0x7393C0 (asm:1421102-1421115) plays the vehicle's
+            // own DeploySound here; BuildingSlam belongs to sidebar placement only.
+            this.game.events.dispatch(new BuildingPlaceEvent(newObject, unit));
         }
         else {
             // Everything queued behind this morph belongs to the object that

@@ -154,6 +154,9 @@ export class SoundHandler {
             case EventType.SuperWeaponActivate:
                 this.handleSuperWeaponActivateSound(event);
                 break;
+            case EventType.EnterObject:
+                this.handleEnterObjectSound(event);
+                break;
             case EventType.LightningStormManifest:
                 this.handleLightningStormManifestSound(event);
                 break;
@@ -354,6 +357,7 @@ export class SoundHandler {
         if (event.target === SuperWeaponType.GeneticConverter) {
             this.playGeneticMutatorActivateSound(event);
         }
+        this.playTargetCellLaunchSound(event);
         const message = superWeaponActivateMessageByType.get(event.target);
         if (message) {
             this.messageList.addSystemMessage(this.strings.get(message), this.player ?? 'grey');
@@ -373,6 +377,55 @@ export class SoundHandler {
         const tile = event.atTile;
         const z = deckElevationOnTile(this.game.map.tileOccupation, tile) ?? tile.z;
         this.worldSound.playEffect(sound, Coords.tile3dToWorld(tile.rx + 0.5, tile.ry + 0.5, z), event.owner);
+    }
+    /**
+     * Retail SuperClass::Launch plays these at the target cell, outside the MuteSWLaunches gate:
+     * case 7 [AudioVisual] PsychicDominatorActivateSound (asm:1238341-354), case 11
+     * PsychicRevealActivateSound (asm:1239156-165), case 10 the Force Shield type's own
+     * StartSound, raised to the deck on a bridge cell.
+     */
+    private playTargetCellLaunchSound(event: any): void {
+        let sound: string | undefined;
+        let onDeck = false;
+        switch (event.target) {
+            case SuperWeaponType.PsychicDominator:
+                sound = this.game.rules.audioVisual.psychicDominatorActivateSound;
+                break;
+            case SuperWeaponType.PsychicReveal:
+                sound = this.game.rules.audioVisual.psychicRevealActivateSound;
+                break;
+            case SuperWeaponType.ForceShield:
+                sound = event.superWeaponRules?.startSound;
+                onDeck = true;
+                break;
+        }
+        if (!sound) {
+            return;
+        }
+        const tile = event.atTile;
+        const z = (onDeck ? deckElevationOnTile(this.game.map.tileOccupation, tile) : undefined) ?? tile.z;
+        this.worldSound.playEffect(sound, Coords.tile3dToWorld(tile.rx + 0.5, tile.ry + 0.5, z), event.owner);
+    }
+    /**
+     * Retail InfantryClass::Mission_Enter 0x519630: an infantryman entering a Grinding building
+     * plays [AudioVisual] EnterGrinderSound (asm:500591-604), one entering an InfantryAbsorb
+     * building EnterBioReactorSound (asm:501551-564), both at the entrant. Vehicles play nothing.
+     */
+    private handleEnterObjectSound(event: any): void {
+        const entrant = event.source;
+        const building = event.target;
+        if (!event.playsEnterSound || !entrant?.isInfantry?.() || !building?.isBuilding?.()) {
+            return;
+        }
+        const audioVisual = this.game.rules.audioVisual;
+        const sound = building.rules.grinding
+            ? audioVisual.enterGrinderSound
+            : building.rules.infantryAbsorb
+                ? audioVisual.enterBioReactorSound
+                : undefined;
+        if (sound) {
+            this.worldSound.playEffect(sound, entrant.position.worldPosition, entrant.owner);
+        }
     }
     private handleLightningStormManifestSound(event: any): void {
         this.messageList.addSystemMessage(this.strings.get('TXT_LIGHTNING_STORM'), this.player ?? 'grey');
@@ -448,8 +501,21 @@ export class SoundHandler {
             this.worldSound.playEffect(gameObject.rules.createSound, gameObject, gameObject.owner);
         }
     }
+    /**
+     * Sidebar placement plays [AudioVisual] BuildingSlam; a morph (MCV, Slave Miner) plays the
+     * deploying vehicle's own DeploySound instead - retail TechnoClass::Deploy 0x7393C0
+     * (asm:1421102-1421115). No second BuildingDrop (Rules+0x7C0) play was found: nothing in
+     * gamemd reads that field through RulesClass_Instance.
+     */
     private handleBuildingPlaceSound(event: any): void {
         const building = event.target;
+        if (event.deployedFrom) {
+            const deploySound = event.deployedFrom.rules.deploySound;
+            if (deploySound) {
+                this.worldSound.playEffect(deploySound, building, building.owner);
+            }
+            return;
+        }
         this.worldSound.playEffect(SoundKey.BuildingSlam, building, building.owner);
     }
     private handlePlayerDefeatedSound(event: any): void {
@@ -522,6 +588,10 @@ export class SoundHandler {
                 case OrderFeedbackType.Harvest:
                     sound = unit.rules.voiceHarvest || unit.rules.voiceMove;
                     break;
+                case OrderFeedbackType.Deploy:
+                    // Retail VoiceDeploy 0x708E00 (Type+0x590): no fallback, a type without the key stays silent.
+                    sound = unit.rules.voiceDeploy;
+                    break;
             }
             if (sound) {
                 this.sound.play(sound, ChannelType.Effect);
@@ -538,8 +608,13 @@ export class SoundHandler {
                 event.selection.forEach((unit: any) => {
                     // An enslaved slave answers with its own line ([SLAV]
                     // VoiceSelectEnslaved) — selecting it is all the player can do.
-                    const sound = (isEnslaved(unit) && unit.rules.voiceSelectEnslaved) ||
-                        unit.rules.voiceSelect;
+                    // Retail VoiceSelect 0x708EB0 order: enslaved, then offline (an offline
+                    // unit answers VoiceSelectDeactivated or stays silent), then VoiceSelect.
+                    const sound = isEnslaved(unit) && unit.rules.voiceSelectEnslaved
+                        ? unit.rules.voiceSelectEnslaved
+                        : unit.robotControlTrait?.isOffline()
+                            ? unit.rules.voiceSelectDeactivated
+                            : unit.rules.voiceSelect;
                     if (sound) {
                         this.sound.play(sound, ChannelType.Effect);
                     }

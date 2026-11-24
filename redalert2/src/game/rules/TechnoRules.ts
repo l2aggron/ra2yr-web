@@ -364,6 +364,10 @@ export class TechnoRules extends ObjectRules {
     declare undeploySound?: string;
     declare voiceSelect?: string;
     declare voiceSelectEnslaved?: string;
+    /** TechnoTypeClass VoiceSelectDeactivated (Type+0x44C): VoiceSelect 0x708EB0 plays it for an offline unit, after the enslaved check. */
+    declare voiceSelectDeactivated?: string;
+    /** TechnoTypeClass VoiceDeploy (Type+0x590): VoiceDeploy 0x708E00, from ClickedMission 0x6FFBE0 on a deploy order. */
+    declare voiceDeploy?: string;
     declare voiceHarvest?: string;
     declare voiceMove?: string;
     declare voiceAttack?: string;
@@ -823,6 +827,8 @@ export class TechnoRules extends ObjectRules {
         this.undeploySound = this.ini.getString("UndeploySound") || undefined;
         this.voiceSelect = this.ini.getString("VoiceSelect") || undefined;
         this.voiceSelectEnslaved = this.ini.getString("VoiceSelectEnslaved") || undefined;
+        this.voiceSelectDeactivated = this.ini.getString("VoiceSelectDeactivated") || undefined;
+        this.voiceDeploy = this.ini.getString("VoiceDeploy") || undefined;
         this.voiceHarvest = this.ini.getString("VoiceHarvest") || undefined;
         this.voiceMove = this.ini.getString("VoiceMove") || undefined;
         this.voiceAttack = this.ini.getString("VoiceAttack") || undefined;

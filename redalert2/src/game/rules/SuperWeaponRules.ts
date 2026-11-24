@@ -12,6 +12,10 @@ export class SuperWeaponRules {
     public range: number;
     public rechargeTime: number;
     public showTimer: boolean;
+    /** [SW] StartSound= (SWType+0xC0): played by SuperClass::Launch case 10 (Force Shield) at the target cell. */
+    public startSound?: string;
+    /** [SW] SpecialSound= (SWType+0xC4): Force Shield fade cue; read only - the playback is a new sim event (group B). */
+    public specialSound?: string;
     public sidebarImage: string;
     public type?: SuperWeaponType;
     public uiName: string;
@@ -30,6 +34,8 @@ export class SuperWeaponRules {
         this.lineMultiplier = ini.getNumber("LineMultiplier", 0);
         this.rechargeTime = ini.getNumber("RechargeTime", 5);
         this.showTimer = ini.getBool("ShowTimer");
+        this.startSound = ini.getString("StartSound") || undefined;
+        this.specialSound = ini.getString("SpecialSound") || undefined;
         this.sidebarImage = ini.getString("SidebarImage").toLowerCase();
         this.type = ini.getEnum("Type", SuperWeaponType, undefined);
         this.uiName = ini.getString("UIName");

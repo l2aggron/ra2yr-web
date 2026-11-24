@@ -42,6 +42,14 @@ export class AudioVisualRules {
     public diskLaserChargeUp: string = '';
     /** Played at the target cell by SuperClass::Launch case 9 (SuperClass_Launch_0x6CC390.c:797). */
     public geneticMutatorActivateSound: string = '';
+    /** SuperClass::Launch case 7 (asm:1238341-354, Rules+0x24C): plays at the target cell centre, whatever MuteSWLaunches says. */
+    public psychicDominatorActivateSound: string = '';
+    /** SuperClass::Launch case 11 (asm:1239156-165, Rules+0x254): plays at the target cell centre. */
+    public psychicRevealActivateSound: string = '';
+    /** InfantryClass::Mission_Enter 0x519630 (asm:500591-604, Rules+0x268): an infantryman walks into a Grinding building. */
+    public enterGrinderSound: string = '';
+    /** InfantryClass::Mission_Enter 0x519630 (asm:501551-564, Rules+0x270): an infantryman walks into an InfantryAbsorb building. */
+    public enterBioReactorSound: string = '';
     private ironCurtainInvokeAnim: string = '';
     private messageDuration: number = 10;
     private metallicDebris: string[] = [];
@@ -98,6 +106,10 @@ export class AudioVisualRules {
         this.masterMindOverloadDeathSound = str("MasterMindOverloadDeathSound");
         this.diskLaserChargeUp = str("DiskLaserChargeUp");
         this.geneticMutatorActivateSound = str("GeneticMutatorActivateSound");
+        this.psychicDominatorActivateSound = str("PsychicDominatorActivateSound");
+        this.psychicRevealActivateSound = str("PsychicRevealActivateSound");
+        this.enterGrinderSound = str("EnterGrinderSound");
+        this.enterBioReactorSound = str("EnterBioReactorSound");
         this.ironCurtainInvokeAnim = str("IronCurtainInvokeAnim", "IRONBLST");
         this.messageDuration = ini.getNumber("MessageDuration", 10);
         this.metallicDebris = arr("MetallicDebris", ["DBRIS1LG", "DBRIS2LG", "DBRIS3LG", "DBRIS4LG", "DBRIS5LG", "DBRIS6LG", "DBRIS7LG", "DBRIS8LG", "DBRIS9LG", "DBRS10LG", "DBRIS1SM", "DBRIS2SM", "DBRIS3SM", "DBRIS4SM", "DBRIS5SM", "DBRIS6SM", "DBRIS7SM", "DBRIS8SM", "DBRIS9SM", "DBRS10SM"]);
