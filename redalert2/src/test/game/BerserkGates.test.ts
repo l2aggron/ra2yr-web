@@ -179,7 +179,7 @@ function fakeGame(objectsOnTile: any[], maxDamage = 10000) {
             tileOccupation: { getBridgeOnTile: () => undefined },
             getObjectsOnTile: () => objectsOnTile,
         },
-        rules: { general: { prism: { type: 'GAPRIS' }, maxDamage } },
+        rules: { general: { prism: { type: 'GAPRIS' } }, combatDamage: { maxDamage } },
         gameOpts: { destroyableBridges: true },
         alliances: { areAllied: (a: any, b: any) => (a === YURI && b === ALLY) || (a === ALLY && b === YURI) },
         events: { dispatch: () => undefined },
@@ -264,7 +264,7 @@ describe('AC-4: a second hit overwrites the remaining duration', () => {
         expect(enemy.berserkTrait.getRemainingTicks()).toBe(250);
     });
 
-    test('the duration is clamped at [General] MaxDamage', () => {
+    test('the duration is clamped at [CombatDamage] MaxDamage', () => {
         const enemy = conscript(ENEMY);
         gasBlast([enemy], { damage: 20000, game: fakeGame([enemy], 10000) });
         expect(enemy.berserkTrait.getRemainingTicks()).toBe(10000);

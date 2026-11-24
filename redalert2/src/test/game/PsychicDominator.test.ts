@@ -87,7 +87,7 @@ function world(opts: WorldOpts = {}) {
                 ...opts.general,
             },
             audioVisual: { weaponNullifyAnim: 'IRONFX' },
-            combatDamage: { splashList: ['H2O_EXP1'], mindControlAttackLineFrames: 0 },
+            combatDamage: { maxDamage: 10000, splashList: ['H2O_EXP1'], mindControlAttackLineFrames: 0 },
             animationNames: new Set<string>(),
             getWarhead: (name: string) => new WarheadRules(warheadIni.getSection(name)),
         },

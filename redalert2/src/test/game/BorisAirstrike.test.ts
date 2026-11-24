@@ -277,7 +277,7 @@ function makeFakeGame() {
             audioVisual,
             colorAdd,
             general: { flightLevel: 800 },
-            combatDamage: { c4Warhead: 'HE' },
+            combatDamage: { maxDamage: 10000, c4Warhead: 'HE' },
             getObject: (name: string) => {
                 if (name !== 'BPLN') {
                     throw new Error('unexpected aircraft type ' + name);

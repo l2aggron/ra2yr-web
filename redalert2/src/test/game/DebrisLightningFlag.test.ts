@@ -89,7 +89,7 @@ function world() {
                 weatherConBolts: ['WCLBOLT1', 'WCLBOLT2', 'WCLBOLT3'],
                 weatherConClouds: ['WCCLOUD1'],
             },
-            combatDamage: { splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
+            combatDamage: { maxDamage: 10000, splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
             animationNames: new Set<string>(),
             getWarhead: (name: string) => new WarheadRules(warheadIni.getSection(name)),
         },

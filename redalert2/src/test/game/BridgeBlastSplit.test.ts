@@ -161,7 +161,7 @@ function makeWorld(objects: any[], withBridge = true) {
         events: { dispatch: () => undefined },
         rules: {
             audioVisual: { weaponNullifyAnim: 'IRONFX', weatherConBoltExplosion: 'EXPLOLB' },
-            combatDamage: { splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
+            combatDamage: { maxDamage: 10000, splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
         },
         gameOpts: { destroyableBridges: true },
         mapRadiationTrait: { createRadSite: () => undefined },

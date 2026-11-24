@@ -226,7 +226,7 @@ describe('AC-6: PenetratesBunker routes the hit', () => {
             alliances: { areAllied: () => false },
             traits: new Traits(),
             events: { dispatch: () => undefined },
-            rules: { audioVisual: {}, combatDamage: { c4Warhead: '', splashList: [] } },
+            rules: { audioVisual: {}, combatDamage: { maxDamage: 10000, c4Warhead: '', splashList: [] } },
             gameOpts: { destroyableBridges: true },
             generateRandomInt: () => 0,
             destroyObject: () => undefined,

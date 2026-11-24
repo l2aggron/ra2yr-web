@@ -40,6 +40,10 @@ export class WarheadRules {
     public wallAbsoluteDestroyer!: boolean;
     public wall!: boolean;
     public wood!: boolean;
+    // Retail WarheadTypeClass+328. DamageArea 0x489280 (gamemd.exe.c:110101)
+    // needs it only to wear down a Tiberium=yes overlay that also has
+    // ChainReaction=yes; stock ore has none, so in stock it reduces nothing.
+    public tiberium!: boolean;
     constructor(rules: any) {
         this.rules = rules;
         this.verses = new Map();
@@ -85,5 +89,6 @@ export class WarheadRules {
         this.wallAbsoluteDestroyer = this.rules.getBool("WallAbsoluteDestroyer");
         this.wall = this.rules.getBool("Wall");
         this.wood = this.rules.getBool("Wood");
+        this.tiberium = this.rules.getBool("Tiberium");
     }
 }

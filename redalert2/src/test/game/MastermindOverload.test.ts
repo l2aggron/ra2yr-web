@@ -31,7 +31,7 @@ function makeController(overload = RETAIL, capacity = 3, infinite = true, verses
     const random = { value: 0.9 };
     const game: any = {
         rules: {
-            combatDamage: { mindControlOverload: overload, c4Warhead: 'Super' },
+            combatDamage: { maxDamage: 10000, mindControlOverload: overload, c4Warhead: 'Super' },
             // Must be asked for the rules' C4Warhead key ('Super' in retail).
             getWarhead: (name: string) => {
                 if (name !== 'Super') throw new Error('Unknown warhead ' + name);

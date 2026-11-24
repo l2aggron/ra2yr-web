@@ -189,7 +189,7 @@ function makeWorld(rx: number, ry: number) {
             getProjectile: (name: string) => projectileRules.get(name) ?? projectileRules.set(name, new ProjectileRules(ObjectType.Projectile, section(name), 0, {})).get(name),
             getWarhead: (name: string) => warheadRules.get(name) ?? warheadRules.set(name, new WarheadRules(section(name))).get(name),
             audioVisual: { gravity: 6, weaponNullifyAnim: 'IRONFX' },
-            combatDamage: { splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
+            combatDamage: { maxDamage: 10000, splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
             general: { prism: { type: undefined } },
         },
         art: { hasObject: () => false },

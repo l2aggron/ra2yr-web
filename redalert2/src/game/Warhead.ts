@@ -22,6 +22,7 @@ import { IniSection } from "@/data/IniSection";
 import { ProjectileRules } from "@/game/rules/ProjectileRules";
 import { AnimTerrainEffect } from "@/game/gameobject/common/AnimTerrainEffect";
 import { ObjectAttackedEvent } from "@/game/event/ObjectAttackedEvent";
+import { TiberiumTrait } from "@/game/gameobject/trait/TiberiumTrait";
 // Retail's warhead rocker, BulletClass::Detonate (gamemd.exe 0x489280).
 const ROCKER_MAX_MAGNITUDE = 4;
 const ROCKER_MIN_MAGNITUDE = 0.3;
@@ -53,6 +54,8 @@ interface GameObject {
     onAttack(source: GameObject, weaponInfo?: WeaponInfo): void;
     applyRocking(facing: number, magnitude: number, sourceDistance: number): void;
     getBridge?(): GameObject;
+    isTiberium?(): boolean;
+    traits: { get(type: unknown): TiberiumTrait };
 }
 interface TechnoObject extends GameObject {
     warpedOutTrait: WarpedOutTrait;
@@ -97,6 +100,8 @@ interface GameObjectRules {
     wall: boolean;
     isHuman: boolean;
     jumpJet: boolean;
+    tiberium?: boolean;
+    chainReaction?: boolean;
 }
 interface WarheadRules {
     temporal: boolean;
@@ -123,6 +128,7 @@ interface WarheadRules {
     percentAtMax: number;
     radLevel: number;
     penetratesBunker: boolean;
+    tiberium: boolean;
 }
 interface WeaponInfo {
     minRange: number;
@@ -148,6 +154,7 @@ interface GameWorld {
     gasCloudTrait: GasCloudTrait;
     destroyObject(obj: GameObject, source?: WeaponInfo, cause?: any, isDirectHit?: boolean): void;
     generateRandomInt(min: number, max: number): number;
+    unspawnObject(obj: GameObject): void;
 }
 interface GameMap {
     tiles: Tile[][];
@@ -228,6 +235,7 @@ interface AudioVisualRules {
 interface CombatDamageRules {
     splashList: string[];
     c4Warhead: string;
+    maxDamage: number;
 }
 interface GameOptions {
     destroyableBridges: boolean;
@@ -339,6 +347,10 @@ export class Warhead {
             target.isInfantry() &&
             (target.onBridge ? 0 : target.tileElevation) > 0);
     }
+    /** A wall overlay or wall building: the targets DamageArea treats outside Verses and falloff. */
+    private isWallHit(target: GameObject): boolean {
+        return (target.isOverlay() || target.isBuilding()) && !!target.rules.wall;
+    }
     computeDamage(baseDamage: number, target: GameObject, gameWorld: GameWorld, isWeatherStorm = false): number {
         let damage = baseDamage;
         if (this.isOutOfMutateReach(target)) {
@@ -395,12 +407,18 @@ export class Warhead {
                 damage /= unit.crateBonuses.armor;
             }
         }
-        if ((target.isOverlay() || target.isBuilding()) && target.rules.wall) {
+        if (this.isWallHit(target)) {
             if (this.rules.wallAbsoluteDestroyer) {
                 damage = Number.POSITIVE_INFINITY;
             }
             else if (!this.rules.wall && !(this.rules.wood && target.rules.armor === ArmorType.Wood)) {
                 damage = 0;
+            }
+            else {
+                // Retail DamageArea 0x489280 (gamemd.exe.c:110106-110115) hands
+                // a wall the undiminished base damage: no Verses, no falloff.
+                // Rounding stays ours (floor after, retail rounds before).
+                damage = baseDamage;
             }
         }
         if (target.isOverlay() && target.isBridge() && !this.rules.wall) {
@@ -605,6 +623,14 @@ export class Warhead {
         const tileFinder = new RadialTileFinder(gameWorld.map.tiles as any, gameWorld.map.mapBounds as any, centerTile as any, { width: 1, height: 1 }, 0, Math.ceil(cellSpread), () => true);
         let currentTile: any;
         while ((currentTile = tileFinder.getNextTile())) {
+            // ceiling: retail walks its own spread table - RoundToInt(CellSpread
+            // + 0.99) rings of 0x7ED3D0/0xABD490 (gamemd.exe.c:110082-110090),
+            // with no distance test - while we take the square of radius
+            // ceil(CellSpread) cut to CellSpread by distance. Edge cells can
+            // differ; porting the two tables is the upgrade path.
+            if (rangeHelper.distance3(currentTile as any, centerTile as any) / Coords.LEPTONS_PER_TILE <= cellSpread) {
+                this.reduceTiberium(currentTile, Math.trunc(baseDamage / 10), gameWorld);
+            }
             for (const obj of gameWorld.map.getObjectsOnTile(currentTile)) {
                 if (processedObjects.has(obj) && !obj.isBuilding())
                     continue;
@@ -678,8 +704,18 @@ export class Warhead {
                 continue;
             for (const distance of objectDistances.get(hitObject)!) {
                 let finalDamage = damage;
-                if (cellSpread > 0 && Number.isFinite(finalDamage)) {
-                    finalDamage = MathUtils.lerp(finalDamage, percentAtMax * finalDamage, distance / cellSpread);
+                const isWall = this.isWallHit(obj);
+                if (cellSpread > 0 && Number.isFinite(finalDamage) && !isWall) {
+                    // SPEC-WHDET-12: retail halves the measured distance for an
+                    // aircraft in the air (gamemd.exe.c:110241-110244).
+                    const falloffDistance = hitObject.isAircraft() && hitObject.zone === ZoneType.Air ? distance / 2 : distance;
+                    finalDamage = MathUtils.lerp(finalDamage, percentAtMax * finalDamage, falloffDistance / cellSpread);
+                }
+                // SPEC-WHDET-13: MapClass::GetTotalDamage 0x489180 caps one hit
+                // after falloff and Verses. A wall takes the raw base damage
+                // and an infinite hit is the WallAbsoluteDestroyer kill.
+                if (!isWall && Number.isFinite(finalDamage)) {
+                    finalDamage = Math.min(finalDamage, gameWorld.rules.combatDamage.maxDamage);
                 }
                 if (Math.abs(finalDamage) < 1 && (!cellSpread || finalDamage / damage >= 0.25)) {
                     finalDamage = Math.sign(finalDamage);
@@ -742,6 +778,33 @@ export class Warhead {
                 terrainEffect.spawnSmudges(animation, centerTile, gameWorld);
         }
         gameWorld.events.dispatch(new WarheadDetonateEvent(this, centerCoords, animation, isWeatherStorm));
+    }
+    /**
+     * Retail DamageArea 0x489280 (gamemd.exe.c:110101-110103): the cell's
+     * overlay must have ChainReaction (+689), and a Tiberium (+681) overlay
+     * also needs a Tiberium (+328) warhead; then CellClass::ReduceTiberium
+     * takes damage / 10 bails. No stock overlay has ChainReaction.
+     * ceiling: retail's gate has a third term, DamageArea's 5th argument
+     * (affectsTiberium, gamemd.exe.c:109860), and some callers pass 0
+     * (c:32547, :32710, :104659, :104674, :596511). detonate has no such flag,
+     * so every blast may reduce ore. No stock overlay has ChainReaction, so
+     * stock play cannot show it; the upgrade path is a flag on detonate set by
+     * those callers' counterparts.
+     */
+    private reduceTiberium(tile: Position, bails: number, gameWorld: GameWorld): void {
+        if (bails <= 0) {
+            return;
+        }
+        const overlay = gameWorld.map.getObjectsOnTile(tile).find((obj: GameObject) => obj.isOverlay() &&
+            !!obj.rules.chainReaction && (!obj.rules.tiberium || this.rules.tiberium));
+        if (!overlay?.isTiberium?.()) {
+            return;
+        }
+        const trait = overlay.traits.get(TiberiumTrait);
+        trait.removeBails(bails);
+        if (!trait.getBailCount()) {
+            gameWorld.unspawnObject(overlay);
+        }
     }
     private pickExplodeAnim(damage: number, directHitTarget: GameObject | undefined, zone: ZoneType, gameWorld: GameWorld, isWeatherStorm: boolean): string | undefined {
         if (!damage)

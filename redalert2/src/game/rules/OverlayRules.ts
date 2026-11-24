@@ -4,6 +4,7 @@ import { ArmorType } from '@/game/type/ArmorType';
 import { ObjectType } from '@/engine/type/ObjectType';
 export class OverlayRules extends ObjectRules {
     public armor!: ArmorType;
+    public chainReaction!: boolean;
     public crate!: boolean;
     public isARock!: boolean;
     public isRubble!: boolean;
@@ -22,6 +23,10 @@ export class OverlayRules extends ObjectRules {
     protected parse(): void {
         super.parse();
         this.armor = this.ini.getEnum("Armor", ArmorType, ArmorType.None, true);
+        // OverlayTypeClass+689, read at gamemd.exe.c:426357-426359 (default 0,
+        // :426081). MapClass::DamageArea 0x489280 wears this overlay's ore
+        // down only when it is set; no stock overlay sets it.
+        this.chainReaction = this.ini.getBool("ChainReaction");
         this.crate = this.ini.getBool("Crate");
         const isARock = this.ini.getBool("IsARock");
         this.isARock = isARock;

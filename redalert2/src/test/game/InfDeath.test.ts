@@ -157,7 +157,7 @@ function world(opts: WorldOpts = {}) {
         rules: {
             general,
             audioVisual: { weaponNullifyAnim: 'IRONFX', weatherConBoltExplosion: 'EXPLOLB' },
-            combatDamage: { splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
+            combatDamage: { maxDamage: 10000, splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
             hasObject: (name: string, type: ObjectType) => name === 'BRUTE' && type === ObjectType.Infantry,
             getObject: () => BRUTE_RULES,
             // [VirusCloud1] (rulesmd.ini), the particle [VIRUSD] spawns.

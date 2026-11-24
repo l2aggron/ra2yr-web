@@ -34,6 +34,14 @@ export class CombatDamageRules {
     // applied to the dug-in vehicle (RulesClass +0xF4C / +0xF50 / +0xF54).
     // Damage multiplies, ROF - a frame delay - divides, and the range bonus is
     // additive whole cells.
+    // Rules+0x16C8, [CombatDamage] MaxDamage (stock 10000, rulesmd.ini:896): the
+    // ceiling MapClass::GetTotalDamage 0x489180 clamps one hit to, after falloff
+    // and Verses. The berserk duration shares it (BerserkGates). Absent key:
+    // RulesClass::Constructor 0x665650 stores 1000 (`mov dword ptr
+    // [esi+16C8h], 3E8h`, gamemd.exe.asm:1062865) and Rules__ReadCombatINI
+    // keeps it as the read default (gamemd.exe.c:516549). The decompile's
+    // `this->MaxDamage = 0` at :511684 is a mislabelled field.
+    public maxDamage: number = 1000;
     public bunkerDamageMultiplier: number = 1.3;
     public bunkerROFMultiplier: number = 1.3;
     public bunkerWeaponRangeBonus: number = 2;
@@ -83,6 +91,7 @@ export class CombatDamageRules {
         this.fallingDamageMultiplier = ini.getFixed("FallingDamageMultiplier", 1);
         this.currentStrengthDamage = ini.getBool("CurrentStrengthDamage");
         this.playerScatter = ini.getBool("PlayerScatter");
+        this.maxDamage = ini.getNumber("MaxDamage", 1000);
         this.cMislEliteWarhead = ini.getString("CMislEliteWarhead");
         this.cMislWarhead = ini.getString("CMislWarhead");
         this.deathWeapon = ini.getString("DeathWeapon");

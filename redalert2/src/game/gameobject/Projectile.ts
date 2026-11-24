@@ -935,12 +935,12 @@ export class Projectile extends GameObject {
                     // frames: ReceiveDamage assigns it straight to
                     // BerzerkDurationLeft (+0x29C) and returns before the
                     // ordinary damage path, so no hit points are ever taken.
-                    // MapClass::GetTotalDamage clamps at [General] MaxDamage.
+                    // MapClass::GetTotalDamage clamps at [CombatDamage] MaxDamage.
                     let duration = warhead.computeDamage(damage, obj, game);
                     if (duration > 0) {
                         duration = lerp(duration, warhead.rules.percentAtMax * duration, Math.min(1, distance / cellSpread));
                     }
-                    duration = Math.min(duration, game.rules.general.maxDamage);
+                    duration = Math.min(duration, game.rules.combatDamage.maxDamage);
                     if (duration > 0) {
                         obj.berserkTrait.refresh(duration, game);
                     }

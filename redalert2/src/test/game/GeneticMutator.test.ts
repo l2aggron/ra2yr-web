@@ -138,7 +138,7 @@ function world(opts: WorldOpts = {}) {
             general,
             specialWeapons,
             audioVisual: { weaponNullifyAnim: 'IRONFX', weatherConBoltExplosion: 'EXPLOLB' },
-            combatDamage: { splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
+            combatDamage: { maxDamage: 10000, splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
             elevationModel: { getBonus: () => 0 },
             hasObject: (name: string, type: ObjectType) => type === ObjectType.Infantry && name === general.animToInfantry[0],
             getObject: (name: string) => productRules(name),
