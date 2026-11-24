@@ -9,9 +9,13 @@
 //
 // One flat open area at speed 6 (60 ticks/s): a VIRUS (own house) shoots an
 // enemy GI. At death +45 ticks the GasCloudRenderable must hold one visible
-// sprite per particle, inside the frame (AC-12); across the next 30 ticks the
-// sprites keep reaching the GPU (AC-13) and the drawn frames follow the
+// sprite per particle, inside the frame (AC-12); across the next 30 ticks every
+// sprite's own draw counter keeps rising (AC-13) and the drawn frames follow the
 // particle states (AC-14).
+//
+// AC-14 compares `frame` with `renderedState` (the state the renderer saw at its
+// last update), not with the live `state`: a sim tick can land between the render
+// update and the probe, so the live state may lead the drawn one by one step.
 //
 // Run:  E2E_PORT=<port> E2E_GAME_SPEED=6 E2E_VIDEO=1 bun run e2e virus-gas-cloud
 import { ObjectType, EventType, spawnCast, markAction, caption, frameCast, revealCast, castAttack } from '../lib/game.mjs';
@@ -24,7 +28,7 @@ const SCENE_START_POS = 0;
 
 export const description =
     'Virus kill: the three gas particles are drawn by GasCloudRenderable, one visible in-frame sprite each, '
-    + 'drawn every frame, frame == particle state (AC-12, AC-13, AC-14)';
+    + 'each sprite drawn every frame, frame == the particle state the renderer saw (AC-12, AC-13, AC-14)';
 
 const POLL_MS = 100;
 const TICKS_PER_SECOND = 60;
@@ -34,7 +38,10 @@ const H = 8;
 const PROBE_AFTER_DEATH = 45;
 /** AC-13 / AC-14 window. */
 const WINDOW_TICKS = 30;
+/** Per sprite: its own onAfterRender count must rise by at least this across the window. */
 const MIN_DRAWS = 10;
+/** The render lags the sim by at most one state step. */
+const MAX_STATE_LAG = 1;
 const secs = (ticks) => `${(ticks / TICKS_PER_SECOND).toFixed(2)} s`;
 const at = (ticks) => `${ticks} ticks (${secs(ticks)})`;
 
@@ -156,29 +163,42 @@ export async function run({ page, expect, section, log, table }) {
     const first = await probe(page);
     log(`  victim died at tick ${death.tick}; probe at +${at(first.tick - death.tick)}: ${JSON.stringify({ particles: first.particles, sprites: first.sprites, visible: first.visible, draws: first.draws })}`);
     expect(first.particles === 3, 'AC-12: the gas system holds the 3 particles of [VIRUSD] NumParticles=3', first);
-    expect(first.sprites === first.particles, 'AC-12: the renderable holds one sprite per particle', first);
-    expect(first.visible === first.sprites, 'AC-12: every sprite is visible', first);
+    expect(first.sprites === 3 && first.sprites === first.particles, 'AC-12: the renderable holds one sprite per particle (3)', first);
+    expect(first.visible === first.sprites, 'AC-12: every sprite is shown (none hidden for a frame past the SHP)', first);
     table('  sprites in view', first.ndc.map((p, i) => ({ sprite: i, ndcX: p.x.toFixed(3), ndcY: p.y.toFixed(3) })), ['sprite', 'ndcX', 'ndcY']);
     expect(first.ndc.length === 3 && first.ndc.every((p) => Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1),
         'AC-12: every sprite is inside the frame (NDC within [-1, 1])', first.ndc);
 
-    section('AC-13 - the sprites reach the GPU');
-    await caption(page, 'virus-gas-cloud AC-13\nthe cloud sprites are drawn every frame (draw count rises)');
+    section('AC-13 - every sprite reaches the GPU');
+    await caption(page, 'virus-gas-cloud AC-13\nevery cloud sprite is drawn every frame (its own draw count rises)');
     await waitUntilTick(page, first.tick + WINDOW_TICKS);
     const second = await probe(page);
     const windowTicks = second.tick - first.tick;
-    const drawn = second.draws - first.draws;
-    log(`  ${at(windowTicks)}: draws ${first.draws} -> ${second.draws} (+${drawn}); required at least +${MIN_DRAWS}`);
-    expect(drawn >= MIN_DRAWS, `AC-13: draws rose by at least ${MIN_DRAWS} across ${at(windowTicks)} (+${drawn})`, { first: first.draws, second: second.draws });
+    // Match sprites by particle id. A particle that expired into its NextParticle mid-window
+    // has a new id and a fresh counter, so only ids present in both snapshots are compared.
+    const firstById = new Map(first.frames.map((f) => [f.id, f]));
+    const matched = second.frames.filter((f) => firstById.has(f.id))
+        .map((f) => ({ id: f.id, before: firstById.get(f.id).draws, after: f.draws, rose: f.draws - firstById.get(f.id).draws }));
+    table(`  per-sprite draws across ${at(windowTicks)}`, matched, ['id', 'before', 'after', 'rose']);
+    log(`  total draws ${first.draws} -> ${second.draws}; ${matched.length} of ${second.frames.length} sprites present at both probes`);
+    expect(matched.length >= 3, `AC-13: at least 3 sprites are present at both probes (${matched.length})`, { first: first.frames, second: second.frames });
+    expect(matched.every((m) => m.rose >= MIN_DRAWS),
+        `AC-13: every sprite's own draw count rose by at least ${MIN_DRAWS} across ${at(windowTicks)}`, matched);
 
     section('AC-14 - the drawn frames follow the particle states');
     await caption(page, 'virus-gas-cloud AC-14\nthe drawn frame equals the particle state, and it advances');
-    const pairs = (snapshot) => snapshot.frames.every((f) => f.frame === f.state);
+    const drawnForState = (snapshot) => snapshot.frames.every((f) => f.frame === f.renderedState);
+    const lagOk = (snapshot) => snapshot.frames.every((f) => Math.abs(f.state - f.renderedState) <= MAX_STATE_LAG);
     log(`  frames at +${at(first.tick - death.tick)}: ${JSON.stringify(first.frames)}`);
     log(`  frames at +${at(second.tick - death.tick)}: ${JSON.stringify(second.frames)}`);
-    expect(first.frames.length === 3 && pairs(first), 'AC-14: at the first probe every sprite frame equals its particle state', first.frames);
-    expect(second.frames.length === 3 && pairs(second), 'AC-14: at the second probe every sprite frame equals its particle state', second.frames);
-    const changed = second.frames.filter((f, i) => f.frame !== first.frames[i]?.frame).length;
-    expect(changed > 0, `AC-14: at least one drawn frame changed across ${at(windowTicks)} (${changed} of 3)`, { first: first.frames, second: second.frames });
+    for (const [name, snapshot] of [['first', first], ['second', second]]) {
+        expect(snapshot.frames.length === 3 && drawnForState(snapshot),
+            `AC-14: at the ${name} probe every sprite frame equals the particle state the renderer saw`, snapshot.frames);
+        expect(lagOk(snapshot),
+            `AC-14: at the ${name} probe the drawn state lags the live state by at most ${MAX_STATE_LAG} step`, snapshot.frames);
+    }
+    // A sprite whose particle was replaced mid-window counts as changed (a new particle, a new frame).
+    const changed = second.frames.filter((f) => !firstById.has(f.id) || firstById.get(f.id).frame !== f.frame).length;
+    expect(changed > 0, `AC-14: at least one drawn frame changed across ${at(windowTicks)} (${changed} of ${second.frames.length})`, { first: first.frames, second: second.frames });
     await page.waitForTimeout(1500);
 }

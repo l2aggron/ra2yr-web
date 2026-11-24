@@ -88,7 +88,6 @@ describe('GasCloudRenderable sprites', () => {
         expect(renderable.debugSnapshot().sprites).toBe(0);
 
         renderable.update();
-        renderable.update();
         expect(renderable.debugSnapshot().sprites).toBe(1);
         expect(made).toHaveLength(1);
 
@@ -109,7 +108,7 @@ describe('GasCloudRenderable sprites', () => {
         renderable.update();
         expect(made[0].shp.frame).toBe(11);
         expect(gasParticleFrame(p)).toBe(11);
-        expect(renderable.debugSnapshot().frames).toEqual([{ state: 11, frame: 11 }]);
+        expect(renderable.debugSnapshot().frames).toEqual([{ id: 1, state: 11, renderedState: 11, frame: 11, draws: 0 }]);
     });
 
     test('AC-6: a particle that leaves the system has its sprite disposed in the next update', () => {
@@ -185,23 +184,79 @@ describe('GasCloudRenderable sprites', () => {
         expect(warnings[1]).toContain('OTHER');
     });
 
-    test('AC-11: a frame past the SHP frame count creates no sprite and warns once', () => {
+    test('AC-11: a missing SHP is looked up once per image name, not every update', () => {
+        const { renderable, finds } = setup([makeParticle(1), makeParticle(2)], { missing: true });
+        withWarnings(() => {
+            renderable.update();
+            renderable.update();
+            renderable.update();
+        });
+        expect(finds).toEqual(['TXGASG']);
+    });
+
+    test('a frame past the SHP frame count hides the sprite without disposing it, and shows it again in range', () => {
+        const p = makeParticle(1, { state: 5 });
+        const { renderable, made } = setup([p], { frameCount: 20 });
+        const { warnings } = withWarnings(() => {
+            renderable.update();
+            expect(renderable.debugSnapshot().visible).toBe(1);
+            p.state = 25;
+            renderable.update();
+            renderable.update();
+        });
+        expect(made).toHaveLength(1);
+        expect(made[0].shp.disposed).toBe(false);
+        expect(renderable.debugSnapshot().sprites).toBe(1);
+        expect(renderable.debugSnapshot().visible).toBe(0);
+        expect(renderable.get3DObject()!.children[0].visible).toBe(false);
+        expect(warnings).toHaveLength(1);
+
+        p.state = 7;
+        renderable.update();
+        expect(made).toHaveLength(1);
+        expect(made[0].shp.frame).toBe(7);
+        expect(renderable.get3DObject()!.children[0].visible).toBe(true);
+        expect(renderable.debugSnapshot().visible).toBe(1);
+    });
+
+    test('a particle born past the SHP frame count gets a hidden sprite and one warning', () => {
         const { renderable, made } = setup([makeParticle(1, { state: 25 })], { frameCount: 20 });
         const { warnings } = withWarnings(() => {
             renderable.update();
             renderable.update();
         });
-        expect(made).toHaveLength(0);
+        expect(made).toHaveLength(1);
+        expect(renderable.debugSnapshot().visible).toBe(0);
         expect(warnings).toHaveLength(1);
     });
 
-    test('draws counts onAfterRender calls on the sprite meshes', () => {
-        const { renderable, made } = setup([makeParticle(1)]);
+    test('an out-of-range frame on one particle does not block a new particle of the same image', () => {
+        const { renderable, system, made } = setup([makeParticle(1, { state: 25 })], { frameCount: 20 });
+        withWarnings(() => {
+            renderable.update();
+            system.particles.push(makeParticle(2, { state: 3 }));
+            renderable.update();
+        });
+        expect(made).toHaveLength(2);
+        expect(renderable.debugSnapshot().visible).toBe(1);
+    });
+
+    test('draws are counted per sprite, and renderedState is the state the last update used', () => {
+        const a = makeParticle(1, { state: 2 });
+        const b = makeParticle(2, { state: 4 });
+        const { renderable, made } = setup([a, b]);
         renderable.update();
         expect(renderable.debugSnapshot().draws).toBe(0);
         (made[0].shp.mesh.onAfterRender as any)();
         (made[0].shp.mesh.onAfterRender as any)();
-        expect(renderable.debugSnapshot().draws).toBe(2);
+        (made[1].shp.mesh.onAfterRender as any)();
+        a.state = 3;
+        const snapshot = renderable.debugSnapshot();
+        expect(snapshot.draws).toBe(3);
+        expect(snapshot.frames).toEqual([
+            { id: 1, state: 3, renderedState: 2, frame: 2, draws: 2 },
+            { id: 2, state: 4, renderedState: 4, frame: 4, draws: 1 },
+        ]);
     });
 
     test('update never mutates the particle (lockstep safety)', () => {

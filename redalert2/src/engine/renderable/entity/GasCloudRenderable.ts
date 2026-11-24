@@ -38,6 +38,22 @@ interface Sprite {
     root: THREE.Object3D;
     position: WithPosition;
     image: string;
+    /** The particle id, stable for the particle's life; a NextParticle successor gets a new one. */
+    id: number;
+    /** The particle state the last update() drew; the sim may have moved on since. */
+    renderedState: number;
+    /** onAfterRender calls on this sprite's mesh. */
+    draws: number;
+}
+
+export interface GasCloudSnapshot {
+    particles: number;
+    sprites: number;
+    /** Sprites whose root is shown; a sprite is hidden while its frame is past the SHP's frame count. */
+    visible: number;
+    frames: { id: number; state: number; renderedState: number; frame: number; draws: number }[];
+    /** Sum of the per-sprite draw counters, including sprites already disposed. */
+    draws: number;
 }
 
 /**
@@ -57,6 +73,7 @@ export class GasCloudRenderable {
     private target?: THREE.Object3D;
     private sprites = new Map<GasParticle, Sprite>();
     private warned = new Set<string>();
+    private missing = new Set<string>();
     private draws = 0;
 
     constructor(
@@ -89,41 +106,43 @@ export class GasCloudRenderable {
             }
         }
         for (const particle of live) {
-            let sprite = this.sprites.get(particle);
-            const frame = gasParticleFrame(particle);
-            if (sprite && frame >= sprite.shp.frameCount) {
-                this.warnOnce(sprite.image, `frame ${frame} is past the ${sprite.shp.frameCount} frames of "${sprite.image}"`);
-                this.removeSprite(particle, sprite);
+            const sprite = this.sprites.get(particle) ?? this.createParticleSprite(particle);
+            if (!sprite) {
                 continue;
             }
-            if (!sprite) {
-                sprite = this.createParticleSprite(particle);
-                if (!sprite) {
-                    continue;
-                }
+            const frame = gasParticleFrame(particle);
+            sprite.renderedState = particle.state;
+            // Out of range: keep the sprite and hide it, so a state that comes back in range
+            // shows again without a dispose/re-create every cycle.
+            const inRange = frame < sprite.shp.frameCount;
+            if (!inRange) {
+                this.warnOnce(sprite.image, `frame ${frame} is past the ${sprite.shp.frameCount} frames of "${sprite.image}"`);
             }
-            sprite.shp.setFrame(frame);
+            else {
+                sprite.shp.setFrame(frame);
+            }
+            sprite.root.visible = inRange;
             this.place(particle, sprite);
         }
     }
 
     private createParticleSprite(particle: GasParticle): Sprite | undefined {
         const image = particle.type.image;
+        // A name already found missing is not looked up again (no throw/catch per frame).
+        if (this.missing.has(image)) {
+            return undefined;
+        }
         let shpFile: any;
         try {
             shpFile = this.imageFinder.find(image, false);
         }
         catch (error) {
             if (error instanceof MissingImageError) {
+                this.missing.add(image);
                 this.warnOnce(image, error.message);
                 return undefined;
             }
             throw error;
-        }
-        const frame = gasParticleFrame(particle);
-        if (frame >= shpFile.numImages) {
-            this.warnOnce(image, `frame ${frame} is past the ${shpFile.numImages} frames of "${image}"`);
-            return undefined;
         }
         const { spriteOffset, anchorPointWorld } = new MapSpriteTranslation(1, 1).compute();
         const shp = this.createSprite(shpFile, this.theater.getPalette(PaletteType.Anim), this.camera, { x: spriteOffset.x, y: spriteOffset.y }, false);
@@ -137,14 +156,6 @@ export class GasCloudRenderable {
         shp.create3DObject();
         if (opacity < 1) {
             shp.setOpacity(opacity);
-        }
-        const mesh = shp.getShapeMesh() ?? shp.get3DObject();
-        if (mesh) {
-            const previous = mesh.onAfterRender;
-            mesh.onAfterRender = (...args: any[]) => {
-                this.draws++;
-                (previous as any).apply(mesh, args);
-            };
         }
         const container = new THREE.Object3D();
         container.matrixAutoUpdate = false;
@@ -160,11 +171,19 @@ export class GasCloudRenderable {
         root.name = 'gas_particle_' + particle.id;
         root.matrixAutoUpdate = false;
         root.add(container);
-        const position = new WithPosition();
-        position.matrixUpdate = true;
-        position.applyTo({ get3DObject: () => root });
+        const sprite: Sprite = { shp, root, position: new WithPosition(), image, id: particle.id, renderedState: particle.state, draws: 0 };
+        const mesh = shp.getShapeMesh() ?? shp.get3DObject();
+        if (mesh) {
+            const previous = mesh.onAfterRender;
+            mesh.onAfterRender = (...args: any[]) => {
+                sprite.draws++;
+                this.draws++;
+                (previous as any).apply(mesh, args);
+            };
+        }
+        sprite.position.matrixUpdate = true;
+        sprite.position.applyTo({ get3DObject: () => root });
         this.target!.add(root);
-        const sprite = { shp, root, position, image };
         this.sprites.set(particle, sprite);
         return sprite;
     }
@@ -190,15 +209,19 @@ export class GasCloudRenderable {
         }
     }
 
-    debugSnapshot(): { particles: number; sprites: number; visible: number; frames: { state: number; frame: number }[]; draws: number } {
-        const frames: { state: number; frame: number }[] = [];
+    /**
+     * `state` is the live sim state, read now; `renderedState` and `frame` are what the last
+     * update() saw and set, so a sim tick between the render update and this call makes
+     * `state` lead `renderedState` by one step. Compare `frame` with `renderedState`.
+     */
+    debugSnapshot(): GasCloudSnapshot {
+        const frames: GasCloudSnapshot['frames'] = [];
         let visible = 0;
         for (const [particle, sprite] of this.sprites) {
-            const mesh = sprite.shp.get3DObject();
-            if (mesh?.visible !== false && sprite.root.visible) {
+            if (sprite.root.visible) {
                 visible++;
             }
-            frames.push({ state: particle.state, frame: sprite.shp.getFrame() });
+            frames.push({ id: sprite.id, state: particle.state, renderedState: sprite.renderedState, frame: sprite.shp.getFrame(), draws: sprite.draws });
         }
         return { particles: this.system.particles.length, sprites: this.sprites.size, visible, frames, draws: this.draws };
     }
