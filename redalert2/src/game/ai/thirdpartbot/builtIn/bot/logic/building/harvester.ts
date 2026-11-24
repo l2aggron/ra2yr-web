@@ -34,6 +34,14 @@ export class Harvester extends BasicGroundUnit {
     }
 
     /**
+     * Fewer collectors than this is the urgent state: getPriority boosts it, and
+     * the queue controller holds other spending back for it (SPEC-BOT-14).
+     */
+    public getMinNeeded(): number {
+        return this.minNeeded;
+    }
+
+    /**
      * Never a background filler. Without this override the inherited
      * BasicGroundUnit weight (basePriority = 15) is the HIGHEST weight in the
      * vehicle pool, so the moment getPriority() returns 0 because the fleet is

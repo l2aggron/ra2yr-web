@@ -15,6 +15,7 @@ import { BUILDING_NAME_TO_RULES, TechnoRulesWithPriority, getDefaultPlacementLoc
 import { BasicGroundUnit } from "./basicGroundUnit";
 import { BasicAirUnit } from "./basicAirUnit";
 import { ArtilleryUnit } from "./artilleryUnit";
+import { Harvester } from "./harvester";
 import { SupabotContext } from "../common/context";
 import { UnitRequest } from "../mission/missionController";
 import { EffectiveBotConfig } from "../../../botProfiles";
@@ -60,6 +61,27 @@ type QueueState = {
     options: TechnoRules[];
 };
 
+/**
+ * The state "too few ore collectors" (SPEC-BOT-14). Every active queue draws
+ * the same credits per tick (ProductionTrait.tickQueue), so a purchase started
+ * beside the collector takes an equal share of a bank that cannot pay for
+ * both. While this state lasts, a new purchase must leave `reserve` in the bank.
+ */
+type CollectorHold = {
+    /** The collector this bot buys from a factory (CMIN, HARV). */
+    collector: TechnoRules;
+    /** Credits kept for the collector and for each factory it still needs. */
+    reserve: number;
+    /** Set while the collector can be queued now: its queue and its explicit priority. */
+    buildable?: { queue: QueueType; priority: number };
+};
+
+// The factory-built collectors and their rules (CMIN, HARV). A Yuri bot has
+// none: its Slave Miner brings its own slaves and never enters this state.
+const COLLECTOR_RULES = [...BUILDING_NAME_TO_RULES].filter(
+    (entry): entry is [string, Harvester] => entry[1] instanceof Harvester,
+);
+
 // Retail [AI] CreditReserve=100: don't wrench-repair below this bank
 // (conyard exempt — always worth repairing). Check cadence per difficulty
 // from retail RepairDelay (.02/.02/.05 min): easy bases smolder longer.
@@ -88,6 +110,7 @@ const CENSUS_INTERVAL_TICKS = 450;
 
 export class QueueController {
     private queueStates: QueueState[] = [];
+    private collectorHold: CollectorHold | undefined;
     private lastRepairCheckAt = 0;
     private placementFailures: Map<string, number> = new Map();
     private config?: EffectiveBotConfig;
@@ -195,6 +218,7 @@ export class QueueController {
                 options,
             };
         });
+        this.collectorHold = this.findCollectorHold(game, playerData, threatCache);
         // A queue with no top item contributes nothing. `?.` without a
         // fallback yields `undefined` and `0 + undefined` is NaN — with six
         // queues at least one is always requestless (Ships always is), so both
@@ -252,6 +276,84 @@ export class QueueController {
             });
             this.lastRepairCheckAt = game.getCurrentTick();
         }
+    }
+
+    /**
+     * SPEC-BOT-14: the hold that is in force while the bot owns fewer collectors
+     * than its Harvester rule needs. The reserve is the price of the collector
+     * plus the price of each building its Prerequisite= names and the bot does
+     * not own (the war factory). A prerequisite group (PROC) names no single
+     * building and adds nothing.
+     */
+    private findCollectorHold(
+        game: GameApi,
+        playerData: PlayerData,
+        threatCache: GlobalThreat | null,
+    ): CollectorHold | undefined {
+        for (const [name, rule] of COLLECTOR_RULES) {
+            const collector: TechnoRules | undefined = game.rulesApi.vehicleRules.get(name);
+            if (!collector || !playerData.country || !collector.hasOwner(playerData.country)) {
+                continue;
+            }
+            const owns = (filter: (r: TechnoRules) => boolean) =>
+                game.getVisibleUnits(playerData.name, "self", filter).length;
+            if (owns((r) => r.harvester) >= rule.getMinNeeded()) {
+                return undefined;
+            }
+            const queueState = this.queueStates.find((state) => state.options.some((o) => o.name === name));
+            const priority = queueState ? rule.getPriority(game, playerData, collector, threatCache) : 0;
+            const buildable = queueState && priority > 0 ? { queue: queueState.queue, priority } : undefined;
+            // No collector to queue and no yard to build its factory: the bot
+            // cannot reach one, so its money is free for a last stand.
+            // ceiling: a collector a yard can never unlock (a tech-level cap)
+            // keeps the reserve for good; test the tech level here if a game
+            // mode needs it.
+            if (!buildable && owns((r) => r.constructionYard) === 0) {
+                return undefined;
+            }
+            let reserve = game.getPurchaseValue(playerData.name, collector);
+            for (const prerequisite of collector.prerequisite) {
+                const factory: TechnoRules | undefined = game.rulesApi.buildingRules.get(prerequisite);
+                if (factory && owns((r) => r.name === factory.name) === 0) {
+                    reserve += game.getPurchaseValue(playerData.name, factory);
+                }
+            }
+            return { collector, reserve, buildable };
+        }
+        return undefined;
+    }
+
+    /**
+     * SPEC-BOT-14..16: true when the collector hold keeps `unit` from starting now.
+     * - The collector itself is never held.
+     * - A defence is never held: its priority answers a measured threat.
+     * - A structure is held only once the collector can be queued. Before
+     *   that, each structure is the collector's factory or stands on the way
+     *   to it. A structure whose priority reaches the collector's own (a power
+     *   plant on low power) is not held.
+     * - On the collector's own queue nothing else starts: the collector goes
+     *   first.
+     * - Any other purchase must leave the reserve in the bank.
+     */
+    private collectorHoldDefers(
+        game: GameApi,
+        playerData: PlayerData,
+        queueType: QueueType,
+        unit: TechnoRules,
+        priority: number = 0,
+    ): boolean {
+        const hold = this.collectorHold;
+        if (!hold || unit.name === hold.collector.name || queueType === QueueType.Armory) {
+            return false;
+        }
+        if (queueType === QueueType.Structures) {
+            if (!hold.buildable || priority >= hold.buildable.priority) {
+                return false;
+            }
+        } else if (hold.buildable?.queue === queueType) {
+            return true;
+        }
+        return playerData.credits - game.getPurchaseValue(playerData.name, unit) < hold.reserve;
     }
 
     /**
@@ -358,6 +460,11 @@ export class QueueController {
                     break;
                 }
             }
+            // The personality reserve above sits below a collector's price,
+            // so it alone let the army take the second collector's money.
+            if (this.collectorHoldDefers(game, playerData, queueType, picked)) {
+                continue;
+            }
             actionsApi.queueForProduction(queueType, picked.name, picked.type, 1);
         }
     }
@@ -379,8 +486,12 @@ export class QueueController {
 
         const queueData = productionApi.getQueueData(queueType);
         if (queueData.status == QueueStatus.Idle) {
-            // Start building the decided item.
-            if (decision !== undefined) {
+            // Start building the decided item, unless the bot is short of ore
+            // collectors and this purchase would take the collector's money.
+            if (
+                decision !== undefined &&
+                !this.collectorHoldDefers(game, playerData, queueType, decision.unit, decision.priority)
+            ) {
                 logger(`Decision (${queueTypeToName(queueType)}): ${decision.unit.name}`);
                 actionsApi.queueForProduction(queueType, decision.unit.name, decision.unit.type, 1);
             }
@@ -565,6 +676,10 @@ export class QueueController {
             })
             .join("");
 
-        return `Production: ${productionState}\n${queueStates}`;
+        const hold = this.collectorHold
+            ? `Collector hold: ${this.collectorHold.collector.name}, reserve ${this.collectorHold.reserve}\n`
+            : "";
+
+        return `Production: ${productionState}\n${queueStates}${hold}`;
     }
 }
