@@ -616,9 +616,15 @@ export class Infantry {
         this.ambientSound?.stop();
         if (this.gameObject.isDestroyed &&
             this.gameObject.deathType !== DeathType.Temporal &&
-            this.gameObject.deathType !== DeathType.Crush &&
-            this.gameObject.stance !== StanceType.Paradrop) {
-            const deathSequences = sequenceMap.getDeathSequence(this.gameObject, this.gameObject.infDeathType);
+            this.gameObject.deathType !== DeathType.Crush) {
+            if (this.paradropAnim) {
+                // The parachute leaves on the death tick (retail detaches it,
+                // AnimClass::ClearTargetReferences 0x425150).
+                this.posWrap.remove(this.paradropAnim.get3DObject());
+                this.paradropAnim.dispose();
+                this.paradropAnim = undefined;
+            }
+            const deathSequences = sequenceMap.getDeathSequence(this.gameObject, this.gameObject.infDeathType, this.gameObject.stance);
             if (deathSequences) {
                 if (deathSequences.length > 1) {
                     const randomSequence = deathSequences[math.getRandomInt(0, deathSequences.length - 1)];

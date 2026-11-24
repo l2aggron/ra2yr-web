@@ -101,7 +101,12 @@ export const getDeathSequence = (unit: {
         sequences: Map<SequenceType, any>;
     };
     isCrashing: boolean;
-}, deathType: InfDeathType): SequenceType[] | undefined => {
+}, deathType: InfDeathType, stance?: StanceType): SequenceType[] | undefined => {
+    // Retail draws no death sequence for a man killed on the parachute:
+    // InfDeath 3 plays only the InfantryExplode anim (0x517FA0.c:184-202).
+    if (stance === StanceType.Paradrop && unit.rules.isHuman) {
+        return undefined;
+    }
     const zone = unit.zone;
     const isHuman = unit.rules.isHuman;
     const availableSequences = [...unit.art.sequences.keys()];

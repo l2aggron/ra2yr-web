@@ -65,6 +65,14 @@ InfDeath=8
 Verses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%
 InfDeath=9
 
+[GunWH]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+InfDeath=1
+
+[BoomWH]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+InfDeath=2
+
 [MutateExplosion]
 CellSpread=5;2
 PercentAtMax=1
@@ -827,5 +835,51 @@ describe('AC-11 the animation duration truncates 900/Rate to whole ticks per fra
         expect(getAnimDurationTicks(anim(500))).toBe(60);
         expect(getAnimDurationTicks(anim(350))).toBe(120);
         expect(getAnimDurationTicks(anim())).toBe(60);
+    });
+});
+
+describe('SPEC-INFD-13 a man killed on the parachute explodes (retail 0x517FA0.c:184-202)', () => {
+    const yuri = { name: 'yuri', isCombatant: () => true };
+
+    test.each(['GunWH', 'BoomWH', 'Mutate'])('an InfDeath=%s warhead leaves ExplodeAlt on a paradropper', (wh) => {
+        const { game, tiles } = world();
+        const falling = infantryAt(tiles.get('4,4'), { stance: StanceType.Paradrop });
+        kill(game, wh, falling, yuri);
+        expect(falling.infDeathType).toBe(InfDeathType.ExplodeAlt);
+    });
+
+    test('InfDeath=8 emits one particle, no VIRUSD, and ExplodeAlt', () => {
+        const { game, tiles, gasCloudTrait, tick } = world();
+        const plays = recordPlays(gasCloudTrait);
+        const falling = infantryAt(tiles.get('4,4'), { stance: StanceType.Paradrop });
+        kill(game, 'Virus', falling, yuri);
+        tick(61);
+        expect(falling.infDeathType).toBe(InfDeathType.ExplodeAlt);
+        expect(gasCloudTrait.system.particles).toHaveLength(1);
+        expect(plays).toHaveLength(0);
+    });
+
+    test('a JumpJet paradropper emits no particle', () => {
+        const { game, tiles, gasCloudTrait, tick } = world();
+        const falling = infantryAt(tiles.get('4,4'), { stance: StanceType.Paradrop });
+        falling.rules.jumpJet = true;
+        kill(game, 'Virus', falling, yuri);
+        tick(61);
+        expect(falling.infDeathType).toBe(InfDeathType.ExplodeAlt);
+        expect(gasCloudTrait.system.particles).toHaveLength(0);
+    });
+
+    test('a grounded man keeps the warhead death type', () => {
+        const { game, tiles } = world();
+        const walker = infantryAt(tiles.get('4,4'));
+        kill(game, 'BoomWH', walker, yuri);
+        expect(walker.infDeathType).toBe(InfDeathType.Explode);
+    });
+
+    test('a human in the Paradrop stance gets no death sequence', () => {
+        const art = { sequences: new Map([[SequenceType.Tumble, {}], [SequenceType.Die1, {}], [SequenceType.Die2, {}]]) };
+        const unit = { zone: ZoneType.Air, rules: { isHuman: true }, art, isCrashing: false };
+        expect(getDeathSequence(unit, InfDeathType.ExplodeAlt, StanceType.Paradrop)).toBeUndefined();
+        expect(getDeathSequence(unit, InfDeathType.ExplodeAlt)).toEqual([SequenceType.Tumble]);
     });
 });

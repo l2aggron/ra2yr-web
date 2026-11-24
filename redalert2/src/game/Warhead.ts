@@ -444,7 +444,16 @@ export class Warhead {
             if (target.isInfantry()) {
                 const infantry = target as InfantryObject;
                 infantry.infDeathType = this.rules.infDeath;
-                if (this.rules.infDeath === InfDeathType.Mutate) {
+                if (infantry.stance === StanceType.Paradrop) {
+                    // Retail 0x517FA0.c:184-202: a man on the parachute dies
+                    // as InfDeath=3 whatever the warhead (after the JumpJet
+                    // test, which is also 3); InfDeath=8 first emits one particle.
+                    if (this.rules.infDeath === InfDeathType.Virus) {
+                        this.playVirusDeath(infantry, weaponInfo, gameWorld);
+                    }
+                    infantry.infDeathType = InfDeathType.ExplodeAlt;
+                }
+                else if (this.rules.infDeath === InfDeathType.Mutate) {
                     this.mutateOrDie(infantry, weaponInfo, gameWorld);
                 }
                 else if (this.rules.infDeath === InfDeathType.Virus) {
