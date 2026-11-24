@@ -1033,8 +1033,19 @@ export class Vehicle {
                 return;
             if (this.gameObject.deathType === l.DeathType.None)
                 return;
-            if (this.gameObject.deathType === l.DeathType.Crush)
-                return;
+            if (this.gameObject.deathType === l.DeathType.Crush) {
+                // Retail 0x746D60 -> 0x738680: one random Explosion= entry at the vehicle's
+                // position, the last entry when the vehicle explodes: retail tests the type's
+                // Explodes (+0xD15) or HasAbility(EXPLODES = 10), so the runtime flag that elite
+                // promotion sets counts too. No death weapon fires on a crush.
+                // ceiling: retail also reads two unidentified fields (+0x684, +0x2FC) in that
+                // condition; taken as true until they are identified.
+                const list = this.objectRules.explosion;
+                if (!list.length)
+                    return;
+                const name = this.gameObject.explodes ? list[list.length - 1] : list[h.getRandomInt(0, list.length - 1)];
+                return void t.createTransientAnim(name, (e) => e.setPosition(this.withPosition.getPosition()));
+            }
             if (!this.isSinker() ||
                 this.objectRules.underwater ||
                 (this.gameObject.deathType !== l.DeathType.Sink &&
