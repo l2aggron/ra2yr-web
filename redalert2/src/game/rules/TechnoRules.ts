@@ -777,7 +777,8 @@ export class TechnoRules extends ObjectRules {
         this.leadershipRating = this.ini.getNumber("LeadershipRating", 5);
         this.unnatural = this.ini.getBool("Unnatural");
         this.natural = this.ini.getBool("Natural");
-        this.buildTimeMultiplier = this.ini.getFixed("BuildTimeMultiplier", 1);
+        // TechnoTypeClass+0x608 is a float32: ReadDouble's "%f" value stored by fstp dword (asm 1356669-1356674).
+        this.buildTimeMultiplier = Math.fround(this.ini.getNumber("BuildTimeMultiplier", 1));
         // TechnoTypeClass+0x3DC (default 0x46 at 0x710D28). CaptureManagerClass::
         // DrawLinks @0x472160 adds it to the victim's Z before drawing the link
         // line. The control ring's own offset is the separate key

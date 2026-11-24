@@ -7,15 +7,16 @@ import { TechnoRules, FactoryType } from "@/game/rules/TechnoRules";
 import { NotifySpawn } from "@/game/trait/interface/NotifySpawn";
 import { NotifyPower } from "@/game/trait/interface/NotifyPower";
 import { PowerTrait, PowerLevel } from "@/game/player/trait/PowerTrait";
-import { clamp, floorTo } from "@/util/math";
-import { GameSpeed } from "@/game/GameSpeed";
 import { ObjectType } from "@/engine/type/ObjectType";
-import { GameMath } from "@/game/math/GameMath";
+import { X87Chop } from "@/game/math/X87Chop";
+/** dbl_7F4E80, the 0.9 of TechnoTypeClass 0x711EE0: the double 0x3FECCCCCCCCCCCCD. */
+const RETAIL_BUILD_TIME_SCALE = 0.9;
+/** flt_7F4E34: the float32 0.01 that replaces a low-power factor of exactly 0. */
+const RETAIL_ZERO_FACTOR = Math.fround(0.01);
 export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, NotifyOwnerChange, NotifyPower {
     private rules: any;
     private speedCheat: any;
     private availableObjectRules: Set<any>;
-    private baseBuildSpeed: number;
     constructor(rules: any, speedCheat: any) {
         if (!speedCheat || !('value' in speedCheat)) {
             throw new Error('ProductionTrait requires a shared speedCheat BoxedVar');
@@ -23,8 +24,6 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
         this.rules = rules;
         this.speedCheat = speedCheat;
         this.availableObjectRules = new Set();
-        const buildSpeedTicks = 60 * rules.general.buildSpeed * GameSpeed.BASE_TICKS_PER_SECOND;
-        this.baseBuildSpeed = 1 / (buildSpeedTicks / 1000);
         [
             ...rules.buildingRules.values(),
             ...rules.infantryRules.values(),
@@ -133,11 +132,69 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
             player.production.buildSpeedModifier = this.computeLowPowerBuildSpeedModifier(player.powerTrait.power, player.powerTrait.drain);
         }
     }
-    private computeLowPowerBuildSpeedModifier(power: number, drain: number): number {
-        const powerRatio = 1 - Math.min(1, power / drain);
+    /**
+     * Retail HouseClass::CalcProductionSpeed 0x6F47A0 (asm 0x6F4803-0x6F487A), every x87 step
+     * rounded toward zero (control word 0xE7F, see X87Chop):
+     * ratio = GetPowerRatio 0x4FCE30: 1.0 when output >= drain or drain == 0, 0.0 when output == 0,
+     *   else output / drain (fidiv), stored to a float32 (fstp dword at 0x6F4808);
+     * f = 1.0f - (1.0f - ratio) * LowPowerPenaltyModifier (float32 operands);
+     * f <= MinLowPowerProductionSpeed -> Min; ratio < 1 && f >= MaxLowPowerProductionSpeed -> Max;
+     * f == 0 -> 0.01f (flt_7F4E34), so a build never divides by zero.
+     */
+    computeLowPowerBuildSpeedModifier(power: number, drain: number): number {
         const generalRules = this.rules.general;
-        const penaltyModifier = (0.3 * generalRules.lowPowerPenaltyModifier * powerRatio) / 0.15;
-        return clamp(1 - penaltyModifier, generalRules.minLowPowerProductionSpeed, generalRules.maxLowPowerProductionSpeed);
+        const ratio = drain === 0 || power >= drain
+            ? 1
+            : power === 0 ? 0 : X87Chop.toFloat32(X87Chop.div(power, drain));
+        let factor = X87Chop.sub(1, X87Chop.mul(X87Chop.sub(1, ratio), generalRules.lowPowerPenaltyModifier));
+        if (factor <= generalRules.minLowPowerProductionSpeed) {
+            factor = generalRules.minLowPowerProductionSpeed;
+        }
+        if (ratio < 1 && factor >= generalRules.maxLowPowerProductionSpeed) {
+            factor = generalRules.maxLowPowerProductionSpeed;
+        }
+        return factor === 0 ? RETAIL_ZERO_FACTOR : factor;
+    }
+    /**
+     * Frames after the MultipleFactory steps. Retail 0x6F47A0 (asm 0x6F48DB-0x6F4914) runs
+     * `if (MultipleFactory > 0) repeat (factories - 1) { t = _ftol(fild t * fmul float32 MultipleFactory) }`:
+     * a product rounded toward zero, then truncated, once per step.
+     */
+    static applyMultipleFactory(frames: number, multipleFactory: number, factoryCount: number): number {
+        if (!(multipleFactory > 0)) {
+            return frames;
+        }
+        for (let step = factoryCount - 1; step > 0; step--) {
+            frames = Math.trunc(X87Chop.mul(frames, multipleFactory));
+        }
+        return frames;
+    }
+    /**
+     * Whole build frames for one item, retail order. Every product and quotient is rounded toward
+     * zero to 53 bits (control word 0xE7F, X87Chop) and every _ftol 0x7C5F00 truncates:
+     * 1. base = trunc(fild Cost * fmul double BuildSpeed * fmul double 0.9)   0x711EE0
+     *    (BuildSpeed holds a float32 value, see GeneralRules; 0.9 is dbl_7F4E80 = 0x3FECCCCCCCCCCCCD)
+     * 2. t = trunc(country BuildTime*Mult (float32) * fimul t)                 0x6F47D3
+     * 3. t = trunc(fild t * fmul float32 BuildTimeMultiplier)                  0x6F47EE
+     * 4. t = trunc(fild t / f), f the low-power factor                        0x6F4884
+     * 5. (factories - 1) x t = trunc(fild t * fmul float32 MultipleFactory)   0x6F4900
+     * 6. wall buildings: t = trunc(fild t * fmul double WallBuildSpeedCoefficient), last  0x6F493D
+     * 7. stages = clamp(trunc(t / 54), 1, 255), frames = stages * 54
+     *    ProductionClass::StartTimer / FactoryClass::GetBuildTimeFrames 0x4C9FB0.
+     */
+    getBuildTimeFrames(rules: any, factoryCount: number, lowPowerFactor: number): number {
+        const general = this.rules.general;
+        let frames = Math.trunc(X87Chop.mul(X87Chop.mul(rules.cost, general.buildSpeed), RETAIL_BUILD_TIME_SCALE));
+        // ceiling: step 2, the country BuildTime*Mult (SPEC-PROD-28), is not modelled; it would
+        // go here as frames = Math.trunc(X87Chop.mul(countryMultiplier, frames)).
+        frames = Math.trunc(X87Chop.mul(frames, rules.buildTimeMultiplier));
+        frames = Math.trunc(X87Chop.div(frames, lowPowerFactor));
+        frames = ProductionTrait.applyMultipleFactory(frames, general.multipleFactory, factoryCount);
+        if (rules.type === ObjectType.Building && rules.wall) {
+            frames = Math.trunc(X87Chop.mul(frames, general.wallBuildSpeedCoefficient));
+        }
+        const stages = Math.min(255, Math.max(1, Math.trunc(frames / 54)));
+        return stages * 54;
     }
     private updateAircraftQueueMaxSize(player: any, gameState: any): void {
         if (!player.production)
@@ -161,20 +218,16 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
         const currentItem = queue.getFirst();
         const factoryType = player.production.getFactoryTypeForQueueType(queue.type);
         const factoryCount = player.production.getFactoryCount(factoryType);
-        const buildSpeedModifier = player.production.buildSpeedModifier;
-        const multipleFactoryPenalty = 1 / GameMath.pow(this.rules.general.multipleFactory, factoryCount - 1);
-        const wallSpeedModifier = currentItem.rules.wall
-            ? 1 / this.rules.general.wallBuildSpeedCoefficient
-            : 1;
-        const effectiveBuildSpeed = this.baseBuildSpeed * buildSpeedModifier * multipleFactoryPenalty * wallSpeedModifier;
-        // Build time follows the base Cost; a FactoryPlant discount lowers what
-        // is paid (creditsEach), not how long the item takes.
-        const baseCost = currentItem.rules.cost;
+        // ceiling: getBuildTimeFrames runs per active queue per tick (a few BigInt chop ops);
+        // the result only changes on a power or factory-count event. Cache it per (rules,
+        // factoryCount, buildSpeedModifier) if profiling ever shows it.
+        // The build time is a whole number of frames (getBuildTimeFrames); every tick below
+        // advances the item by one frame of it. It follows the base Cost: a FactoryPlant
+        // discount lowers what is paid (creditsEach), not how long the item takes.
         const itemCost = currentItem.creditsEach;
-        const buildTime = baseCost && !this.speedCheat.value
-            ? floorTo((baseCost / effectiveBuildSpeed) * currentItem.rules.buildTimeMultiplier, 54)
+        const finalBuildTime = currentItem.rules.cost && !this.speedCheat.value
+            ? this.getBuildTimeFrames(currentItem.rules, factoryCount, player.production.buildSpeedModifier)
             : 54;
-        const finalBuildTime = Math.max(54, buildTime);
         const playerCredits = player.credits;
         const remainingCost = currentItem.creditsEach - currentItem.creditsSpent;
         const affordableAmount = Math.min(player.credits, itemCost / finalBuildTime + currentItem.creditsSpentLeftover, remainingCost);

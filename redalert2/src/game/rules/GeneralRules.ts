@@ -179,7 +179,12 @@ export class GeneralRules {
         this.thirdDisguise = ini.getString('ThirdDisguise');
         this.baseUnit = ini.getArray('BaseUnit');
         this.bridgeVoxelMax = ini.getNumber('BridgeVoxelMax');
-        this.buildSpeed = ini.getFixed('BuildSpeed');
+        // INIClass::ReadDouble 0x5283D0 (parse block 0x528540) parses with sscanf("%f") and loads the result as a dword, so
+        // every key it reads holds the nearest float32 of the ini text, even where the rules field is
+        // a double (BuildSpeed, +0x1748). The build-time keys below are read the same way.
+        // ceiling: a "50%" value is N x 0.01 (double, rounded toward zero) in retail and N / 100
+        // (rounded to nearest) here; no stock build-time key uses "%".
+        this.buildSpeed = Math.fround(ini.getNumber('BuildSpeed'));
         this.buildupTime = ini.getNumber('BuildupTime');
         this.chronoDelay = ini.getNumber('ChronoDelay');
         this.chronoDistanceFactor = ini.getNumber('ChronoDistanceFactor', 32);
@@ -216,13 +221,15 @@ export class GeneralRules {
         this.hover = new HoverRules().readIni(ini);
         this.infantryBlinkDisguiseTime = ini.getNumber('InfantryBlinkDisguiseTime');
         this.lightningStorm = new LightningStormRules().readIni(ini);
-        this.lowPowerPenaltyModifier = ini.getNumber('LowPowerPenaltyModifier', 1);
-        this.minLowPowerProductionSpeed = ini.getFixed('MinLowPowerProductionSpeed', 0.5);
-        this.maxLowPowerProductionSpeed = ini.getFixed('MaxLowPowerProductionSpeed', 1);
+        // Rules+0x578/0x570/0x574 are float32 (ReadDouble, then fstp dword; asm 1072783-1072805).
+        this.lowPowerPenaltyModifier = Math.fround(ini.getNumber('LowPowerPenaltyModifier', 1));
+        this.minLowPowerProductionSpeed = Math.fround(ini.getNumber('MinLowPowerProductionSpeed', 0.5));
+        this.maxLowPowerProductionSpeed = Math.fround(ini.getNumber('MaxLowPowerProductionSpeed', 1));
         this.maximumCheerRate = ini.getNumber('MaximumCheerRate');
         this.maximumQueuedObjects = ini.getNumber('MaximumQueuedObjects');
         this.maxWaypointPathLength = ini.getNumber('MaxWaypointPathLength');
-        this.multipleFactory = ini.getFixed('MultipleFactory', 1);
+        // Rules+0x57C is a float32 (ReadDouble, then fstp dword; asm 1072810-1072813).
+        this.multipleFactory = Math.fround(ini.getNumber('MultipleFactory', 1));
         this.normalTargetingDelay = ini.getNumber('NormalTargetingDelay');
         this.padAircraft = ini.getArray('PadAircraft');
         this.parachuteMaxFallRate = ini.getNumber('ParachuteMaxFallRate');
@@ -268,7 +275,8 @@ export class GeneralRules {
         this.v3Rocket = new MissileRules('V3Rocket').readIni(ini);
         this.veteran = new VeteranRules().readIni(ini);
         this.windDirection = ini.getNumber('WindDirection');
-        this.wallBuildSpeedCoefficient = ini.getFixed('WallBuildSpeedCoefficient');
+        // Rules+0x758 is a double holding ReadDouble's float32 value (asm 1076005-1076009).
+        this.wallBuildSpeedCoefficient = Math.fround(ini.getNumber('WallBuildSpeedCoefficient'));
         this.readPrereqCategories(ini);
         this.readSecretLabLists(ini);
     }
