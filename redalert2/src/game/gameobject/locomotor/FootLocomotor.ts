@@ -2,15 +2,12 @@ import { FacingUtil } from '@/game/gameobject/unit/FacingUtil';
 import { StanceType } from '@/game/gameobject/infantry/StanceType';
 import { Vector2 } from '@/game/math/Vector2';
 import { Vector3 } from '@/game/math/Vector3';
-import { Game } from '@/game/Game';
 import { GameObject } from '@/game/gameobject/GameObject';
 export class FootLocomotor {
-    private game: Game;
     private currentMoveDirection: Vector2;
     private distanceToWaypoint: Vector2;
     private endPauseFrames: number;
-    constructor(game: Game) {
-        this.game = game;
+    constructor() {
         this.currentMoveDirection = new Vector2();
         this.distanceToWaypoint = new Vector2();
         this.endPauseFrames = 0;
@@ -40,14 +37,9 @@ export class FootLocomotor {
         if (obj.isPanicked) {
             speed *= 2;
         }
-        let tileSpeed = this.game.map.terrain.getPassableSpeed(obj.tile, obj.rules.speedType, obj.isInfantry(), obj.onBridge, undefined, true);
-        if (tileSpeed) {
-            obj.moveTrait.lastTileSpeed = tileSpeed;
-        }
-        else {
-            tileSpeed = obj.moveTrait.lastTileSpeed || 1;
-        }
-        speed *= tileSpeed;
+        // No land speed percent here: retail WalkLocomotionClass (gamemd.exe
+        // 0x75AEC0) calls SetSpeedPercentage(1.0) and never reads the
+        // [<Land>] table, so infantry keeps full speed on ore, weeds and ice.
         speed = Math.floor(speed);
         this.distanceToWaypoint
             .copy(target)

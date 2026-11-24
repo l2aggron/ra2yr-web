@@ -17,7 +17,7 @@ export class LocomotorFactory {
         const locomotorType = obj.rules.locomotor;
         switch (locomotorType) {
             case LocomotorType.Infantry:
-                return new FootLocomotor(this.game);
+                return new FootLocomotor();
             case LocomotorType.Jumpjet:
                 return new JumpjetLocomotor(this.game);
             case LocomotorType.Vehicle:
