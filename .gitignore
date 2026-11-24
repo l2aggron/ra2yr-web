@@ -52,3 +52,6 @@ kflow/sources/gamemd-decompile/cache/
 .obsidian/
 # konung-flow installer reference copy of CLAUDE.md, regenerated at rollout
 CLAUDE.konung.md
+
+# --- Local scratch output of scripts/mission-census.ts (retail-derived counts) ---
+.cache/
