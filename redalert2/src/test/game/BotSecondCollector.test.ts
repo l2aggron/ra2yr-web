@@ -9,7 +9,7 @@ import { QueueController } from '@/game/ai/thirdpartbot/builtIn/bot/logic/buildi
 // Task bot-second-miner (yr-port 5.6b), SPEC-BOT-14..16. The bot's queue choice
 // while it has too few ore collectors. In the live runs of bot-full-game the
 // Allied and Soviet bots kept one collector for 4400 ticks after the war
-// factory stood: every active queue draws the same credits per tick
+// factory stood: every active queue draws about the same credits per tick
 // (ProductionTrait.tickQueue), so each infantry item took a share of the
 // collector's money.
 //
@@ -55,7 +55,14 @@ type Scene = {
     options: Partial<Record<QueueType, string[]>>;
     /** Mission requests: name -> priority. */
     requests?: Record<string, number>;
+    /**
+     * Hostiles near the construction yard, as the match awareness reports them
+     * (the DefenceMission signal). Left out, the context has no match awareness.
+     */
+    hostilesNearBase?: boolean;
 };
+
+const HOSTILE_ID = 99;
 
 /** Runs one QueueController update over a stub game and returns what it queued, in order. */
 function update(scene: Scene): string[] {
@@ -70,7 +77,8 @@ function update(scene: Scene): string[] {
         getPlayerData: () => playerData,
         getVisibleUnits: (_name: string, _kind: string, filter: (r: any) => boolean = () => true) =>
             owned.filter((o) => filter(o.rules)).map((o) => o.id),
-        getUnitData: () => undefined,
+        getUnitData: (id: number) => (id === HOSTILE_ID ? { id, owner: 'enemy' } : undefined),
+        getGameObjectData: () => ({ tile: { rx: 10, ry: 10 } }),
         getPurchaseValue: (_name: string, r: TechnoRules) => r.cost,
         getEnemyUnitsGlobal: () => [],
         generateRandomInt: (min: number) => min,
@@ -93,7 +101,11 @@ function update(scene: Scene): string[] {
     };
     const requests = new Map(Object.entries(scene.requests ?? {}).map(
         ([name, priority]) => [name, { priority, specificLocation: null }] as [string, any]));
-    new QueueController().onAiUpdate({ game, player: { name: 'bot', actions, production } } as any, null, requests, () => undefined);
+    const matchAwareness = scene.hostilesNearBase === undefined ? undefined : {
+        getHostilesNearPoint2d: () => (scene.hostilesNearBase ? [{ x: 11, y: 10, unitId: HOSTILE_ID }] : []),
+    };
+    new QueueController().onAiUpdate(
+        { game, player: { name: 'bot', actions, production }, matchAwareness } as any, null, requests, () => undefined);
     return queued;
 }
 
@@ -140,6 +152,24 @@ describe('SPEC-BOT-14..16: the second ore collector comes before the army', () =
             expect(update(noFactory(1399))).toEqual([]);
             expect(update(noFactory(3400 + cost - 1))).toEqual([]);
             expect(update(noFactory(3400 + cost))).toEqual([`Infantry:${s.infantry}`]);
+        });
+
+        test(`AC-2 (${s.side}): under attack, without a war factory, the reserve is the collector's cost only`, () => {
+            const besieged = (credits: number, hostilesNearBase: boolean): Scene => base(credits, {
+                owned: ['NACNST', s.refinery, 'NAHAND', s.collector],
+                options: { [QueueType.Infantry]: [s.infantry] },
+                requests: { [s.infantry]: 50 },
+                hostilesNearBase,
+            });
+            const cost = rules(s.infantry).cost;
+            // Background production is the only source of new defenders, so the
+            // war factory's 2000 must not keep them from starting.
+            expect(update(besieged(1400 + cost - 1, true))).toEqual([]);
+            expect(update(besieged(1400 + cost, true))).toEqual([`Infantry:${s.infantry}`]);
+            expect(update(besieged(3400 + cost - 1, true))).toEqual([`Infantry:${s.infantry}`]);
+            // The same bot with nobody at its base still holds the factory's cost.
+            expect(update(besieged(1400 + cost, false))).toEqual([]);
+            expect(update(besieged(3400 + cost - 1, false))).toEqual([]);
         });
 
         test(`control (${s.side}): with two collectors the same credits buy infantry`, () => {

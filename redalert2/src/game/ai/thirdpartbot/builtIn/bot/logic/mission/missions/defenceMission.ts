@@ -112,6 +112,42 @@ const DEFENCE_STARTING_RADIUS = 6;
 // Every game tick, we increase the defendable area by this amount.
 const DEFENCE_RADIUS_INCREASE_PER_GAME_TICK = 0.0001;
 
+function getDefenceRadius(game: GameApi): number {
+    return DEFENCE_STARTING_RADIUS + DEFENCE_RADIUS_INCREASE_PER_GAME_TICK * game.getCurrentTick();
+}
+
+function getDefendablePoints(context: SupabotContext): Vector2[] {
+    const { game, player } = context;
+    return game
+        .getVisibleUnits(
+            player.name,
+            "self",
+            // "PCV" is Yuri's MCV — omitting it left a Yuri bot holding
+            // only an undeployed MCV with no defendable point at all.
+            (r) => r.constructionYard || r.name === "AMCV" || r.name === "SMCV" || r.name === "PCV",
+        )
+        .map((unitId) => game.getGameObjectData(unitId))
+        .filter((unit): unit is GameObjectData => unit != null)
+        .map((unit) => toVector2(unit.tile));
+}
+
+function getHostilesNearPoint(context: SupabotContext, point: Vector2, radius: number): UnitData[] {
+    const { game, matchAwareness } = context;
+    return matchAwareness
+        .getHostilesNearPoint2d(point, radius)
+        .map((unit) => game.getUnitData(unit.unitId))
+        .filter((unit): unit is UnitData => !!unit && !isOwnedByNeutral(unit));
+}
+
+/**
+ * True while a non-neutral hostile stands within the defence radius of a
+ * construction yard or an MCV: the signal that starts a DefenceMission.
+ */
+export function isBaseUnderAttack(context: SupabotContext): boolean {
+    const radius = getDefenceRadius(context.game);
+    return getDefendablePoints(context).some((point) => getHostilesNearPoint(context, point, radius).length > 0);
+}
+
 export class DefenceMissionFactory {
     private lastDefenceCheckAt = 0;
 
@@ -128,15 +164,9 @@ export class DefenceMissionFactory {
         }
         this.lastDefenceCheckAt = game.getCurrentTick();
 
-        const defendablePoints = this.getDefendablePoints(context);
-
-        const defendableRadius =
-            DEFENCE_STARTING_RADIUS + DEFENCE_RADIUS_INCREASE_PER_GAME_TICK * game.getCurrentTick();
-        for (const defendablePoint of defendablePoints) {
-            const enemiesNearPoint = matchAwareness
-                .getHostilesNearPoint2d(defendablePoint, defendableRadius)
-                .map((unit) => game.getUnitData(unit.unitId))
-                .filter((unit): unit is UnitData => !!unit && !isOwnedByNeutral(unit));
+        const defendableRadius = getDefenceRadius(game);
+        for (const defendablePoint of getDefendablePoints(context)) {
+            const enemiesNearPoint = getHostilesNearPoint(context, defendablePoint, defendableRadius);
 
             if (enemiesNearPoint.length > 0) {
                 logger(
@@ -156,20 +186,5 @@ export class DefenceMissionFactory {
                 );
             }
         }
-    }
-
-    private getDefendablePoints(context: SupabotContext) {
-        const { game, player } = context;
-        return game
-            .getVisibleUnits(
-                player.name,
-                "self",
-                // "PCV" is Yuri's MCV — omitting it left a Yuri bot holding
-                // only an undeployed MCV with no defendable point at all.
-                (r) => r.constructionYard || r.name === "AMCV" || r.name === "SMCV" || r.name === "PCV",
-            )
-            .map((unitId) => game.getGameObjectData(unitId))
-            .filter((unit): unit is GameObjectData => unit != null)
-            .map((unit) => toVector2(unit.tile));
     }
 }

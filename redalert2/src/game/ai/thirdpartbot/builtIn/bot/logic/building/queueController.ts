@@ -18,6 +18,7 @@ import { ArtilleryUnit } from "./artilleryUnit";
 import { Harvester } from "./harvester";
 import { SupabotContext } from "../common/context";
 import { UnitRequest } from "../mission/missionController";
+import { isBaseUnderAttack } from "../mission/missions/defenceMission";
 import { EffectiveBotConfig } from "../../../botProfiles";
 
 export const QUEUES = [
@@ -63,14 +64,14 @@ type QueueState = {
 
 /**
  * The state "too few ore collectors" (SPEC-BOT-14). Every active queue draws
- * the same credits per tick (ProductionTrait.tickQueue), so a purchase started
- * beside the collector takes an equal share of a bank that cannot pay for
+ * about the same credits per tick (ProductionTrait.tickQueue), so a purchase
+ * started beside the collector takes part of a bank that cannot pay for
  * both. While this state lasts, a new purchase must leave `reserve` in the bank.
  */
 type CollectorHold = {
     /** The collector this bot buys from a factory (CMIN, HARV). */
     collector: TechnoRules;
-    /** Credits kept for the collector and for each factory it still needs. */
+    /** Credits kept for the collector and, unless the base is under attack, for each factory it still needs. */
     reserve: number;
     /** Set while the collector can be queued now: its queue and its explicit priority. */
     buildable?: { queue: QueueType; priority: number };
@@ -218,7 +219,7 @@ export class QueueController {
                 options,
             };
         });
-        this.collectorHold = this.findCollectorHold(game, playerData, threatCache);
+        this.collectorHold = this.findCollectorHold(context, playerData, threatCache);
         // A queue with no top item contributes nothing. `?.` without a
         // fallback yields `undefined` and `0 + undefined` is NaN — with six
         // queues at least one is always requestless (Ships always is), so both
@@ -283,13 +284,16 @@ export class QueueController {
      * than its Harvester rule needs. The reserve is the price of the collector
      * plus the price of each building its Prerequisite= names and the bot does
      * not own (the war factory). A prerequisite group (PROC) names no single
-     * building and adds nothing.
+     * building and adds nothing. While hostiles stand at the base (the
+     * DefenceMission signal), the reserve is the collector's price only:
+     * background production is the bot's only source of new defenders.
      */
     private findCollectorHold(
-        game: GameApi,
+        context: SupabotContext,
         playerData: PlayerData,
         threatCache: GlobalThreat | null,
     ): CollectorHold | undefined {
+        const { game } = context;
         for (const [name, rule] of COLLECTOR_RULES) {
             const collector: TechnoRules | undefined = game.rulesApi.vehicleRules.get(name);
             if (!collector || !playerData.country || !collector.hasOwner(playerData.country)) {
@@ -312,9 +316,12 @@ export class QueueController {
                 return undefined;
             }
             let reserve = game.getPurchaseValue(playerData.name, collector);
-            for (const prerequisite of collector.prerequisite) {
-                const factory: TechnoRules | undefined = game.rulesApi.buildingRules.get(prerequisite);
-                if (factory && owns((r) => r.name === factory.name) === 0) {
+            const missingFactories = collector.prerequisite
+                .map((prerequisite): TechnoRules | undefined => game.rulesApi.buildingRules.get(prerequisite))
+                .filter((factory): factory is TechnoRules => !!factory && owns((r) => r.name === factory.name) === 0);
+            // A context without match awareness (no hostile map) keeps the factory term.
+            if (missingFactories.length > 0 && !(context.matchAwareness && isBaseUnderAttack(context))) {
+                for (const factory of missingFactories) {
                     reserve += game.getPurchaseValue(playerData.name, factory);
                 }
             }
