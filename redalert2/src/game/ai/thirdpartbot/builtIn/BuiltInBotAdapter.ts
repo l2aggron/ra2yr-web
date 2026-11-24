@@ -182,7 +182,8 @@ export class BuiltInBotAdapter extends Bot {
         // never does. Worth naming explicitly because the queue in that state
         // is *Active* (a refinery frozen part-built), so the early return below
         // used to skip the failsafe entirely on exactly the bots that needed it.
-        const hasRefinery = gameApi.getVisibleUnits(this.name, 'self', isRefineryBuilding).length > 0;
+        // A mobile Slave Miner counts as income here: it deploys into a refinery (SPEC-BOT-13).
+        const hasRefinery = gameApi.getVisibleUnits(this.name, 'self', (r: any) => isRefineryBuilding(r) || !!r.enslaves).length > 0;
         const hasHarvester = gameApi.getVisibleUnits(this.name, 'self', (r: any) => r.harvester).length > 0;
         const incomeDead =
             !hasRefinery &&

@@ -3,6 +3,7 @@ import { GlobalThreat } from "../threat/threat";
 import { BasicBuilding } from "./basicBuilding";
 import { getDefaultPlacementLocation } from "./buildingRules";
 import { getCachedTechnoRules } from "../common/rulesCache";
+import { isRefineryBuilding } from "../common/utils";
 
 const NO_REFINERY_DISTANCE = 10;
 const REFINERY_HARD_LIMIT = 6;
@@ -70,7 +71,12 @@ export class ResourceCollectionBuilding extends BasicBuilding {
             .map((v) => new Box2(v.clone().subScalar(NO_REFINERY_DISTANCE), v.clone().addScalar(NO_REFINERY_DISTANCE)));
         const conyardsWithRefineries = conyardBoxes
             .map((b) => game.getUnitsInArea(b))
-            .filter((unitIds) => unitIds.some((unitId) => getCachedTechnoRules(game, unitId)?.refinery));
+            .filter((unitIds) =>
+                unitIds.some((unitId) => {
+                    const rules = getCachedTechnoRules(game, unitId);
+                    return !!rules && isRefineryBuilding(rules);
+                }),
+            );
         const conyardsWithoutRefineries = conyardBoxes.length - conyardsWithRefineries.length;
 
         // Retail causality: a refinery SPAWNS a free miner, so refineries lead

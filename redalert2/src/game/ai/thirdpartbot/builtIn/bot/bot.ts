@@ -272,7 +272,9 @@ export class BuiltInBot extends Bot {
         }
         const hasIncome =
             game.getVisibleUnits(this.name, "self", (r) => r.harvester).length > 0 ||
-            game.getVisibleUnits(this.name, "self", isRefineryBuilding).length > 0;
+            // A mobile Slave Miner is not a refinery, but it is income: it deploys
+            // into one (SPEC-BOT-13).
+            game.getVisibleUnits(this.name, "self", (r) => isRefineryBuilding(r) || !!r.enslaves).length > 0;
         if (hasIncome) {
             return;
         }
