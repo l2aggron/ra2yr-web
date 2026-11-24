@@ -168,7 +168,9 @@ export class RenderableFactory {
     private useSpriteBatching: boolean;
     private useMeshInstancing: boolean;
     private bridgeImageCache: Map<any, any>;
-    constructor(localPlayer: LocalPlayer, unitSelection: UnitSelection, alliances: Alliances, rules: Rules, art: Art, mapRenderable: MapRenderable | null, imageFinder: ImageFinder, palettes: Palettes, voxels: Voxels, voxelAnims: VoxelAnims, theater: Theater, camera: Camera, lighting: Lighting, lightingDirector: LightingDirector, debugWireframes: DebugWireframes, debugText: DebugText, gameSpeed: GameSpeed, worldSound: WorldSound | null, strings: Strings, flyerHelperOpt: FlyerHelperOpt, hiddenObjectsOpt: HiddenObjectsOpt, vxlBuilderFactory: VxlBuilderFactory, buildingImageDataCache: BuildingImageDataCache, useSpriteBatching: boolean = false, useMeshInstancing: boolean = false) {
+    /** `game.currentTick`. Of the tester tools only UnitMovementTester runs a Game and passes it. */
+    private currentTick?: () => number;
+    constructor(localPlayer: LocalPlayer, unitSelection: UnitSelection, alliances: Alliances, rules: Rules, art: Art, mapRenderable: MapRenderable | null, imageFinder: ImageFinder, palettes: Palettes, voxels: Voxels, voxelAnims: VoxelAnims, theater: Theater, camera: Camera, lighting: Lighting, lightingDirector: LightingDirector, debugWireframes: DebugWireframes, debugText: DebugText, gameSpeed: GameSpeed, worldSound: WorldSound | null, strings: Strings, flyerHelperOpt: FlyerHelperOpt, hiddenObjectsOpt: HiddenObjectsOpt, vxlBuilderFactory: VxlBuilderFactory, buildingImageDataCache: BuildingImageDataCache, useSpriteBatching: boolean = false, useMeshInstancing: boolean = false, currentTick?: () => number) {
         this.localPlayer = localPlayer;
         this.unitSelection = unitSelection;
         this.alliances = alliances;
@@ -194,6 +196,7 @@ export class RenderableFactory {
         this.buildingImageDataCache = buildingImageDataCache;
         this.useSpriteBatching = useSpriteBatching;
         this.useMeshInstancing = useMeshInstancing;
+        this.currentTick = currentTick;
         this.bridgeImageCache = new Map();
     }
     createTransientAnim(name: string, callback?: any): TransientAnim {
@@ -260,7 +263,7 @@ export class RenderableFactory {
                 }
                 if (entity.rules.locomotor === LocomotorType.Ship ||
                     entity.rules.locomotor === LocomotorType.Hover) {
-                    plugins.push(new ShipWakeTrailPlugin(entity, this.rules, this.art, this.theater, this.imageFinder, this.gameSpeed));
+                    plugins.push(new ShipWakeTrailPlugin(entity, this.rules, this.art, this.theater, this.imageFinder, this.gameSpeed, this.currentTick));
                 }
                 if (entity.harvesterTrait && this.mapRenderable) {
                     plugins.push(new HarvesterPlugin(entity, entity.harvesterTrait));

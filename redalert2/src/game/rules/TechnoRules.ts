@@ -619,6 +619,11 @@ export class TechnoRules extends ObjectRules {
         this.omniFire = this.ini.getBool("OmniFire");
         this.fighter = this.ini.getBool("Fighter");
         this.flightLevel = this.ini.getNumber("FlightLevel") || void 0;
+        // ceiling: MovementRestrictedTo= is not read (spec locomotors SPEC-LOCO-28).
+        // Retail reads it for unit types only (UnitTypeClass+0xDFC, cell check
+        // 0x73F0A0); the stock users HYD and SQD are SpeedType=Float, so stock play
+        // is identical. A mod that needs it: parse the land type here and refuse
+        // other cells in the Drive/Ship passability check.
         const locomotorString = this.ini.getString("Locomotor");
         let defaultLocomotor = this.type === ObjectType.Building ? LocomotorType.Statue : LocomotorType.Chrono;
         if (locomotorString) {
