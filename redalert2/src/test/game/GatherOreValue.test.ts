@@ -15,7 +15,15 @@ const VALUE = { [TiberiumType.Ore]: 25, [TiberiumType.Gems]: 50 };
 
 type Cell = { type: TiberiumType; bails: number };
 
-type Scan = { farScan?: boolean; shortScan?: number; longScan?: number };
+/**
+ * `width`/`height` make getByMapCoords behave like TileCollection: it rejects
+ * only x >= width / y >= height and indexes `x + y * width`, so a negative x
+ * lands on the tile (width + x, y - 1) at the opposite map edge.
+ */
+type Scan = {
+    farScan?: boolean; shortScan?: number; longScan?: number;
+    start?: [number, number]; width?: number; height?: number;
+};
 
 /**
  * A dry harvester at (5,5); `cells` maps "rx,ry" to the tiberium on that cell.
@@ -38,7 +46,15 @@ function scan(cells: Record<string, Cell>, opts: Scan = {}): string | undefined 
         map: {
             tileOccupation: {},
             mapBounds: { isWithinBounds: () => true },
-            tiles: { getByMapCoords: (rx: number, ry: number) => tile(rx, ry) },
+            tiles: {
+                getByMapCoords: (rx: number, ry: number) => {
+                    if (opts.width === undefined || opts.height === undefined) return tile(rx, ry);
+                    if (rx >= opts.width || ry >= opts.height) return undefined;
+                    const index = rx + ry * opts.width;
+                    if (index < 0) return undefined;
+                    return tile(index % opts.width, Math.floor(index / opts.width));
+                },
+            },
             terrain: { getPassableSpeed: () => 1, getIslandIdMap: () => ({ get: () => 1 }) },
             getObjectsOnTile: (t: any) => {
                 const cell = cells[`${t.rx},${t.ry}`];
@@ -56,7 +72,7 @@ function scan(cells: Record<string, Cell>, opts: Scan = {}): string | undefined 
         rules: { movementZone: 0, speedType: 0 },
         isInfantry: () => false,
         onBridge: undefined,
-        tile: tile(5, 5),
+        tile: tile(...(opts.start ?? [5, 5])),
     };
     const task: any = new GatherOreTask(game);
     const found = task.findClosestReachableOreSite(unit, unit.tile, opts.farScan ?? false);
@@ -81,6 +97,10 @@ describe('AC-1 the ring-1 pick scores bails x Value', () => {
 });
 
 describe('AC-2 equal scores keep the retail visit order', () => {
+    test('SW (4,6) and NE (6,4) with equal bails: SW wins, so rx is retail X', () => {
+        // Retail visits (x+j, y+r) at j = -1 (SW) before (x+r, y+j) at j = -1 (NE).
+        expect(pick({ '4,6': { type: ORE, bails: 2 }, '6,4': { type: ORE, bails: 2 } })).toBe('4,6');
+    });
     test('two ore cells with equal bails: N wins over S', () => {
         expect(pick({ '5,4': { type: ORE, bails: 2 }, '5,6': { type: ORE, bails: 2 } })).toBe('5,4');
     });
@@ -132,5 +152,18 @@ describe('every ring scores bails x Value', () => {
         expect(scan({ '6,6': { type: ORE, bails: 1 }, '3,3': { type: GEM, bails: 10 } }, { shortScan: 6 })).toBe('6,6');
         expect(scan({ '6,6': { type: ORE, bails: 1 }, '3,3': { type: GEM, bails: 10 } }, { farScan: true, longScan: 48 }))
             .toBe('6,6');
+    });
+});
+
+describe('cells off the map edge are skipped by their coordinates', () => {
+    // A scan from (1,5) reaches x = -1 on ring 2; TileCollection maps (-1,4) to
+    // (19,3) on a 20-wide map. Retail rejects the cell by its coordinates
+    // (IsWithinUsableArea, gamemd.exe.c:183554), so the wrapped ore is not found.
+    const edge = { start: [1, 5] as [number, number], width: 20, height: 20, shortScan: 6 };
+    test('ore only at the wrap-around tile of a negative x is not found', () => {
+        expect(scan({ '19,3': { type: ORE, bails: 1 } }, edge)).toBeUndefined();
+    });
+    test('control: ore on the real cell at x = 0 is found', () => {
+        expect(scan({ '0,4': { type: ORE, bails: 1 } }, edge)).toBe('0,4');
     });
 });

@@ -20,8 +20,9 @@ function generalRulesFrom(extra: string): GeneralRules {
 }
 
 describe('[General] ore scan radii', () => {
+    // The exact stock line, retail rulesmd.ini:311 (kflow/sources/gamemd-decompile/cache/rulesmd.ini).
     test('AC-1: the stock TiberiumShortScan line yields 6', () => {
-        expect(generalRulesFrom('TiberiumShortScan=6 ;// how far a harvester looks for ore near its last site\n')
+        expect(generalRulesFrom('TiberiumShortScan=6;//gs revert 3; sgc was 6 ; cell radius to scan when harvesting a single patch of Tiberium\n')
             .tiberiumShortScan).toBe(6);
     });
     test('AC-2: TiberiumLongScan=48 yields 48', () => {
