@@ -347,6 +347,10 @@ export class AttackTask extends Task {
             if (this.options.passive && obj.rules.distributedFire) {
                 return true;
             }
+            // The renderer's muzzle flash is the Anim= of the weapon that fired
+            // (TechnoClass::Fire creates the weapon's anim at the muzzle), so
+            // the building renderable needs to know which slot it was.
+            attackTrait.lastFiredWeapon = this.weapon;
             attackTrait.attackState = AttackState.JustFired;
             return false;
         }

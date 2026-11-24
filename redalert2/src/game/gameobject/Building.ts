@@ -183,6 +183,18 @@ export class Building extends Techno {
     isBuilding(): boolean {
         return true;
     }
+    /**
+     * A building the map's [Structures] section places stands finished. Retail's
+     * scenario reader (gamemd.exe.asm 138754 BuildingClass::Construct, then
+     * 138818 the Unlimbo call through vtable +0xD8) never enters the
+     * construction state, so no buildup plays and no `BuildUp -> Ready`
+     * transition fires (FreeUnit and slave-miner hooks key on it). Only the
+     * placement paths - a purchase, an MCV deploy - go through `BuildUp`.
+     */
+    placeFinished(): void {
+        this._buildStatus = BuildStatus.Ready;
+        this.lastBuildStatus = BuildStatus.Ready;
+    }
     get buildStatus(): BuildStatus {
         return this._buildStatus;
     }

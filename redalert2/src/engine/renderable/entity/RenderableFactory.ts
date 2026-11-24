@@ -4,7 +4,8 @@ import { Vehicle } from "@/engine/renderable/entity/Vehicle";
 import { Terrain } from "@/engine/renderable/entity/Terrain";
 import { Overlay } from "@/engine/renderable/entity/Overlay";
 import { Smudge } from "@/engine/renderable/entity/Smudge";
-import { AnimationType } from "@/engine/renderable/entity/building/AnimationType";
+import { initialBuildingAnimType } from "@/engine/renderable/entity/building/AnimationType";
+import type { BuildStatus } from "@/game/gameobject/BuildStatus";
 import { Infantry } from "@/engine/renderable/entity/Infantry";
 import { PipOverlay } from "@/engine/renderable/entity/PipOverlay";
 import { Aircraft } from "@/engine/renderable/entity/Aircraft";
@@ -251,7 +252,7 @@ export class RenderableFactory {
             if (entity.isBuilding()) {
                 const animPalette = this.theater.animPalette;
                 const isoPalette = this.theater.isoPalette;
-                renderable = new Building(entity, selectionModel, this.rules, this.art, this.imageFinder, this.theater, this.voxels, this.voxelAnims, palette, animPalette, isoPalette, this.camera, this.lighting, this.debugWireframes, this.gameSpeed, this.vxlBuilderFactory, this.useSpriteBatching, new ShpAggregator(), this.buildingImageDataCache, pipOverlay, this.worldSound, AnimationType.BUILDUP);
+                renderable = new Building(entity, selectionModel, this.rules, this.art, this.imageFinder, this.theater, this.voxels, this.voxelAnims, palette, animPalette, isoPalette, this.camera, this.lighting, this.debugWireframes, this.gameSpeed, this.vxlBuilderFactory, this.useSpriteBatching, new ShpAggregator(), this.buildingImageDataCache, pipOverlay, this.worldSound, initialBuildingAnimType((entity as unknown as { buildStatus: BuildStatus }).buildStatus));
                 if (entity.psychicDetectorTrait) {
                     plugins.push(new PsychicDetectPlugin(entity, entity.psychicDetectorTrait, this.localPlayer as any, this.camera as any));
                 }

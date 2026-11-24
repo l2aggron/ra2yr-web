@@ -24,7 +24,6 @@ import * as HighlightAnimRunner from "@/engine/renderable/entity/HighlightAnimRu
 import * as TechnoRules from "@/game/rules/TechnoRules";
 import * as AttackTrait from "@/game/gameobject/trait/AttackTrait";
 import { PrismStage } from "@/game/gameobject/trait/PrismTrait";
-import * as SideType from "@/game/SideType";
 import * as FactoryTrait from "@/game/gameobject/trait/FactoryTrait";
 import * as UnitRepairTrait from "@/game/gameobject/trait/UnitRepairTrait";
 import * as DeathType from "@/game/gameobject/common/DeathType";
@@ -56,7 +55,6 @@ const i = typeGuard;
 const k = HighlightAnimRunner;
 const S = TechnoRules;
 const w = AttackTrait;
-const a = SideType;
 const C = FactoryTrait;
 const E = UnitRepairTrait;
 const n = DeathType;
@@ -1129,9 +1127,10 @@ export class Building {
     }
     createMuzzleFlashAnim(e, i) {
         if (this.objectArt.muzzleFlash?.length) {
-            var r: any = u.getRandomInt(0, this.objectArt.muzzleFlash.length - 1), s = this.objectArt.muzzleFlash[r], r = this.gameObject.owner.country?.side === a.SideType.GDI
-                ? this.gameObject.primaryWeapon
-                : this.gameObject.secondaryWeapon;
+            // The flash is the Anim= of the weapon that fired (retail
+            // TechnoClass::Fire spawns the weapon's anim at the muzzle), never
+            // a slot picked by the owner's side.
+            var r: any = u.getRandomInt(0, this.objectArt.muzzleFlash.length - 1), s = this.objectArt.muzzleFlash[r], r = this.gameObject.attackTrait?.lastFiredWeapon;
             if (r) {
                 r = r.rules.anim;
                 if (r.length) {

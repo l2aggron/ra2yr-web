@@ -418,6 +418,7 @@ export class Game {
             }
             else {
                 obj.poweredTrait?.setTurnedOn(techno.poweredOn);
+                obj.placeFinished();
             }
             this.changeObjectOwner(obj, owner);
             this.spawnObject(obj, tile);

@@ -35,6 +35,8 @@ export enum AttackState {
 export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     private disabled: boolean = false;
     private attackState: AttackState = AttackState.Idle;
+    /** The weapon of the latest shot that raised `JustFired`; render-only, outside the lockstep hash. */
+    lastFiredWeapon?: any;
     private passiveScanCooldownTicks: number = 0;
     private taskRunner: TaskRunner = new TaskRunner();
     private distributedFireHistory: Map<any, number> = new Map();

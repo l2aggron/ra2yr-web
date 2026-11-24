@@ -1,4 +1,5 @@
 import { Coords } from "@/game/Coords";
+import { BuildStatus } from "@/game/gameobject/BuildStatus";
 export enum AnimationType {
     IDLE = 0,
     PRODUCTION = 1,
@@ -90,4 +91,9 @@ export function factoryDoorLayerDepth(animType: AnimationType, isFloorLayer: boo
         return 0;
     }
     return (animType === AnimationType.FACTORY_ROOF_DEPLOYING ? 40 : 20) * Coords.COS_ISO_CAMERA_ALPHA;
+}
+
+/** The anim a building renderable starts on: the buildup only while the sim still holds the building in `BuildUp`. */
+export function initialBuildingAnimType(status: BuildStatus): AnimationType {
+    return status === BuildStatus.BuildUp ? AnimationType.BUILDUP : AnimationType.IDLE;
 }
