@@ -645,6 +645,17 @@ describe('a crushed transport and its passengers (AC-9, AC-10, AC-11)', () => {
         expect(scene.sounds).toEqual(['Squish']);
     });
 
+    test('AC-11 control: a passenger destroyed in its transport with no killer by another path keeps its DieSound', () => {
+        // The defeat sweep (Game.ts, the loser's objects in transports), a
+        // trigger's DestroyObject and the Hospital all destroy a passenger with
+        // no killer while it is still inside; only the crush's UnInit is silent.
+        const scene = transportScene();
+        const [passenger] = scene.passengers;
+        scene.game.destroyObject(passenger, undefined, true);
+        expect(passenger.isDestroyed).toBe(true);
+        expect(scene.sounds).toEqual(['GIDie']);
+    });
+
     test('control: a weapon kill of the transport still unloads the passengers', () => {
         const scene = transportScene();
         scene.game.destroyObject(scene.transport, { player: scene.crusherPlayer, obj: scene.crusher });

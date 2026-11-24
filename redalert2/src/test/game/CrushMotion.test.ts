@@ -32,7 +32,7 @@ import { SequenceReader } from '@/game/art/SequenceReader';
 import { MapApi } from '@/game/api/MapApi';
 import { Vector3 } from '@/game/math/Vector3';
 import { VeteranAbility } from '@/game/gameobject/unit/VeteranAbility';
-import { crushKiller, isCrushableBy } from '@/game/gameobject/unit/crush';
+import { crushKiller, isCrushableBy, scattersFromCrushWarning } from '@/game/gameobject/unit/crush';
 
 // Task yr-crush-matrix-omnicrusher, work order 2026-11-22 (AC-8..AC-12,
 // AC-14, AC-15, AC-17, AC-18). These drive the real MoveTask over a real
@@ -596,19 +596,21 @@ describe('the warn pass scatters busy infantry too (AC-17)', () => {
     });
 
     test('AC-17: an infantryman in mid-step behind a task that cannot be restarted is left to finish the step', () => {
-        // A moving infantryman that is not Fraidycat=yes is never scattered by
-        // the warn: retail clears ignoreMission while its locomotor Is_Moving
-        // (InfantryClass::Scatter 0x51D0D0) and then needs Fraidycat. Even a
-        // Fraidycat one is left to finish its step behind a task that cannot be
-        // restarted: MoveTask.onStart refuses a second move while a waypoint is
-        // live ("Nested move tasks are not supported"), and the crusher warns
-        // again on its next planning tick.
+        // A moving Fraidycat=yes infantryman of an AI house passes retail's
+        // InfantryClass::Scatter (0x51D0D0) test, so the warn would scatter it;
+        // behind a task that cannot be restarted it is still left to finish its
+        // step: MoveTask.onStart refuses a second move while a waypoint is live
+        // ("Nested move tasks are not supported"), and the crusher warns again
+        // on its next planning tick.
         const world = makeWorld(8, 3);
-        const victim = spawnUnit(world, GI, 'infantry', 3, 1);
-        victim.unitOrderTrait.addTask(running(new HoldTask()));
+        const victim = spawnUnit(world, CIVILIAN, 'infantry', 3, 1, { owner: { isAi: true, isNeutral: false } });
+        const holdTask = running(new HoldTask());
+        victim.unitOrderTrait.addTask(holdTask);
         (victim.moveTrait as any).moveState = MoveState.Moving;
+        expect(scattersFromCrushWarning(victim, false)).toBe(true);
         (new MoveTask(world.game, world.tileAt(6, 1), false) as any).scatterAhead(victim);
-        expect(victim.unitOrderTrait.getTasks().some((t: any) => t instanceof ScatterTask)).toBe(false);
+        expect(victim.unitOrderTrait.getTasks().map((t: any) => t.constructor)).toEqual([HoldTask]);
+        expect(victim.unitOrderTrait.getTasks()[0]).toBe(holdTask);
     });
 
     test('AC-17: the warn scatter carries no threat coordinate, as retail passes an empty one', () => {
@@ -773,6 +775,31 @@ describe('the CrusherAll vehicle-approach tilt (yr-crush-retail-gaps AC-12, AC-1
         expect(destroyer.omniCrusher).toBe(true);
         expect(destroyer.tiltsWhenCrushes).toBe(true);
         expect(overARhino(destroyer)).toEqual([]);
+    });
+
+    test('AC-13: a Battle Fortress trailing a moving vehicle it cannot crush does not tilt', () => {
+        // Retail reaches GetUnit(0) (ProcessCollision.c:522-528) only on
+        // entering a cell to crush its occupant: UnitClass::IsCellOccupied
+        // (0x73F0A0) keeps a techno the crusher cannot crush as a blocker. Here
+        // the convoy rule of the obstacle pass (a leader moving the same way at
+        // the same speed or faster) lets the Battle Fortress plan into the
+        // leader's tile; the leader is never ticked, so it stays in that tile.
+        const leaders = [
+            { rules: RHINO, owner: 'me' }, // friendly: IsCrushable's alliance test
+            { rules: BATTLE_FORTRESS, owner: 'enemy' }, // OmniCrushResistant=yes
+        ];
+        for (const { rules, owner } of leaders) {
+            const world = makeWorld(12, 1);
+            const bfrt = spawnUnit(world, BATTLE_FORTRESS, 'vehicle', 1, 0, { owner: 'me' });
+            const leader = spawnUnit(world, rules, 'vehicle', 4, 0, { owner });
+            expect(isCrushableBy(leader, bfrt, world.game)).toBe(false);
+            leader.moveTrait.moveState = MoveState.Moving;
+            leader.moveTrait.velocity.set(SPEED_LEPTONS * 4, 0, 0);
+            leader.moveTrait.currentWaypoint = { tile: world.tileAt(10, 0), onBridge: undefined };
+            drive(world, bfrt, 10, 0, 40);
+            expect(leader.isDestroyed).toBe(false);
+            expect(bfrt.rockingWrites).toEqual([]);
+        }
     });
 });
 

@@ -478,11 +478,12 @@ export class SoundHandler {
             sound = target.rules.crushSound;
             position = (event.attackerInfo?.obj ?? target).position.worldPosition;
         }
-        else if (target.isTechno() && !(target.limboData?.inTransport && !event.attackerInfo)) {
-            // A passenger destroyed with no killer, while still inside its
-            // transport, is silent: retail's ObjectClass::UnInit (0x707CB0)
-            // takes it out through RegisterDestruction(0) + UnInit, which plays
-            // no DieSound (a crushed transport's passengers).
+        else if (target.isTechno() && !target.limboData?.destroyedByUnInit) {
+            // A crushed transport's passenger is silent: retail's
+            // ObjectClass::UnInit (0x707CB0) takes it out through
+            // RegisterDestruction(0) + UnInit, which plays no DieSound.
+            // TransportTrait.destroyPassengersUncredited marks it; a passenger
+            // killed in its transport by any other path keeps its DieSound.
             // A controller that burned itself down dies with its normal DieSound:
             // MasterMindOverloadDeathSound is an overloading cue played at the
             // first damaging tick (EventType.MindControlOverload), not a death

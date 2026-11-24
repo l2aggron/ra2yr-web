@@ -868,14 +868,21 @@ export class MoveTask extends Task {
                     tiltOnWallApproach(unit as unknown as Vehicle);
                 }
                 // The CrusherAll arm of the same ProcessCollision: a vehicle on
-                // the ground layer of a span tile. Both arms write the same
-                // -0.05, so one write stands for either.
+                // the ground layer of a span tile that the mover can crush.
+                // Retail reaches GetUnit(0) only on entering a cell to crush its
+                // occupant, as IsCellOccupied (0x73F0A0) blocks any other techno;
+                // here the convoy rule above can let the mover plan into the
+                // tile of a moving vehicle it cannot crush. Both arms write the
+                // same -0.05, so one write stands for either.
                 else if (unit.isVehicle() &&
                     tiltsOnCrushApproach(unit) &&
                     pathToCheck.some((node) => !node.onBridge &&
                         map
                             .getGroundObjectsOnTile(node.tile)
-                            .some((obj) => obj !== unit && obj.isVehicle() && !obj.onBridge))) {
+                            .some((obj) => obj !== unit &&
+                            obj.isVehicle() &&
+                            !obj.onBridge &&
+                            this.canDriveOver(unit, obj)))) {
                     tiltOnCrushApproach(unit as unknown as Vehicle);
                 }
                 // CellClass::ScatterContent (0x481670) runs no alliance test:

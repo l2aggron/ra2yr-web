@@ -1,26 +1,33 @@
 // The crush matrix in motion -- the live half of yr-crush-matrix-omnicrusher AC-19
-// (and AC-1, AC-7, AC-8, AC-10, AC-11, AC-13, AC-17; SPEC-CRUSH-13..15).
+// (and AC-1, AC-7, AC-8, AC-10, AC-11, AC-13, AC-17; SPEC-CRUSH-13..15) and of
+// yr-crush-retail-gaps (task 5.3g; its ids are written "5.3g AC-n" below so they
+// do not collide with the omnicrusher ids of the same number).
 //
 // The unit suite drives MoveTrait.handleTileChange and the MoveTask predicates
 // directly; it never runs a unit down a lane. This scenario does, at speed 6,
 // on one flat open area that every stage reuses:
 //
 //   stage 1  AC-1 / AC-8   a Battle Fortress ordered THROUGH an enemy Rhino: the Rhino
-//                          dies by crush, the BFRT does not stall (a second BFRT on a
-//                          clear lane is the timing control)
+//            5.3g AC-7     dies by crush, the BFRT does not stall (a second BFRT on a
+//            5.3g AC-12    clear lane is the timing control); the Rhino plays one
+//                          [HTNK] Explosion= anim, the BFRT tilts nose up on approach
 //   stage 2  AC-7 / AC-10  a column of Kremlin wall across the route: the BFRT drives
 //                          over a section and that section goes down; a Rhino ordered
 //                          the same way never enters an intact wall tile (the engine's
 //                          rule; retail's Destroyer zone differs, a known gap in
 //                          kflow/specs/crush.md, so only "does not enter" is asserted)
-//   stage 3  AC-17         five enemy riflemen on the crusher's path, one of them busy
-//                          walking toward it: every one gets a ScatterTask and none is
-//                          crushed
+//   stage 3  AC-17         four lanes in one scene. Standing enemy riflemen all get a
+//            5.3g AC-1     ScatterTask and none is crushed on the warned tile; a WALKING
+//            5.3g AC-2     enemy E1 gets no ScatterTask and is crushed; a walking CIV1
+//            5.3g AC-6     (Fraidycat) scatters; a standing OWN-house E1 scatters and lives
 //   stage 4  AC-13         crushed Guardian GI plays its CrushSound (InfantrySquish) at
 //                          the crusher and never its DieSound (GuardianGIDie); a crushed
 //                          sandbag plays WallCrushSandbag
 //   stage 5  AC-11         a BFRT crushes an enemy Demolition Truck: no Demobomb (the
-//                          BFRT and a bystander keep their health)
+//                          BFRT and a bystander keep their health); 5.3g AC-8: the truck
+//                          explodes, so its crush plays the LAST Explosion= entry
+//   stage 6  5.3g AC-9/11  a loaded IFV crushed by a BFRT: the rifleman inside dies with
+//                          it, never appears on the map, and plays no DieSound
 //
 // Everything is read per TICK: the page wraps game.update, so a tile crossing
 // that lasts ~15 ticks cannot slip between two 200 ms polls. Ticks are reported
@@ -43,8 +50,9 @@ const SCENE_MAP = 'bayopigs.map';
 const SCENE_START_POS = 0;
 
 export const description =
-    'A Battle Fortress through a Rhino, Kremlin walls, scattering infantry, the crush sound '
-    + 'and a Demolition Truck (AC-1, AC-7, AC-8, AC-10, AC-11, AC-13, AC-17)';
+    'A Battle Fortress through a Rhino (explosion anim, approach tilt), Kremlin walls, the scatter gate '
+    + '(walking, Fraidycat, standing, own house), the crush sound, a Demolition Truck and a loaded IFV '
+    + '(AC-1, AC-7, AC-8, AC-10, AC-11, AC-13, AC-17; 5.3g AC-1, 2, 6, 7, 8, 9, 11, 12)';
 
 const POLL_MS = Number(process.env.E2E_POLL_MS ?? 200);
 const TICKS_PER_SECOND = 60;
@@ -94,7 +102,7 @@ const findArea = (page) => page.evaluate(([w, h]) => {
 const installTaps = (page) => page.evaluate(([destroyType]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
-    const state = { keys: [], trace: {}, destroys: [], sounds: [], muted: false };
+    const state = { keys: [], trace: {}, destroys: [], sounds: [], anims: [], muted: false };
     window.__crush = state;
     const pos = (v) => (v ? { x: Math.round(v.x), z: Math.round(v.z ?? v.y) } : null);
     const original = game.update.bind(game);
@@ -110,6 +118,10 @@ const installTaps = (page) => page.evaluate(([destroyType]) => {
                 alive: !!unit.isSpawned && !unit.isDestroyed,
                 hp: unit.healthTrait?.getHitPoints() ?? null,
                 scatter: tasks.some((task) => task.constructor.name === 'ScatterTask'),
+                moving: !!unit.moveTrait?.isMoving?.(),
+                spawned: !!unit.isSpawned,
+                // The forwards tilt of a vehicle (Vehicle.rocking): 180 is nose up, retail's -0.05.
+                rockFacing: unit.rocking?.facing ?? null,
             });
         }
         return result;
@@ -126,6 +138,15 @@ const installTaps = (page) => page.evaluate(([destroyType]) => {
             at: pos(target.position?.worldPosition),
         });
     });
+    // Every transient anim the renderer creates (a crushed vehicle's Explosion= entry), read after
+    // the callback has set its position, which is leptons like worldPosition.
+    const manager = debug.renderableManager;
+    const createAnim = manager.createTransientAnim.bind(manager);
+    manager.createTransientAnim = (name, callback) => {
+        const renderable = createAnim(name, callback);
+        if (!state.muted) state.anims.push({ tick: game.currentTick, name: String(name), at: pos(renderable?.getPosition?.()) });
+        return renderable;
+    };
     // TypeScript-private, present at runtime: the sound handler's world sound.
     const worldSound = debug.gameScreen?.playerUi?.soundHandler?.worldSound;
     if (typeof worldSound?.playEffect !== 'function') return { ticksPerSecond: game.speed.value * 15, sound: false };
@@ -145,12 +166,13 @@ const reset = (page, keys) => page.evaluate((list) => {
     state.trace = {};
     state.destroys = [];
     state.sounds = [];
+    state.anims = [];
     return window.__ra2debug.game.currentTick;
 }, keys);
 
 const snapshot = (page) => page.evaluate(() => {
     const state = window.__crush;
-    return { tick: window.__ra2debug.game.currentTick, trace: state.trace, destroys: state.destroys, sounds: state.sounds };
+    return { tick: window.__ra2debug.game.currentTick, trace: state.trace, destroys: state.destroys, sounds: state.sounds, anims: state.anims };
 });
 
 /** Give cast member(s) back their legs; weapons stay off so nobody shoots instead of crushing. */
@@ -168,6 +190,18 @@ const disarm = (page, keys) => page.evaluate((list) => {
     }
     return true;
 }, keys);
+
+/**
+ * Make an AI-owned cast member walk. ActionsApi.orderUnits acts for the local player and drops an
+ * order on an enemy unit (measured 2026-11-25: the first 5.3g run left both "walkers" standing), so
+ * the move task goes straight onto the unit's queue, the way MoveOrder builds it.
+ */
+const walk = (page, key, tile) => page.evaluate(async ([name, rx, ry]) => {
+    const { MoveTask } = await import('/src/game/gameobject/task/move/MoveTask.ts');
+    const game = window.__ra2debug.game;
+    window.__e2eCast[name].unitOrderTrait.addTask(new MoveTask(game, game.map.tiles.getByMapCoords(rx, ry), false));
+    return true;
+}, [key, tile.rx, tile.ry]);
 
 /** Stop the crush stage's actors and clear the area for the next stage. */
 const cleanup = (page, area) => page.evaluate(([x0, y0, w, h]) => {
@@ -259,8 +293,9 @@ export async function run({ page, expect, section, log, table }) {
 
     // ------------------------------------------------------------ stage 1
     if (want('rhino')) {
-        await begin('rhino', 'AC-1 / AC-8',
-            'a Battle Fortress is ordered through an enemy Rhino: crushed, no stall',
+        await begin('rhino', 'AC-1 / AC-8 / 5.3g AC-7 / 5.3g AC-12',
+            'a Battle Fortress is ordered through an enemy Rhino: nose-up tilt on approach, crushed, '
+            + 'one Explosion= anim, no stall',
             {
                 bfrt: ['BFRT', ObjectType.Vehicle, 0, 7],
                 rhino: ['HTNK', ObjectType.Vehicle, 5, 7, 'enemy'],
@@ -281,6 +316,26 @@ export async function run({ page, expect, section, log, table }) {
         expect(!!crushed, 'AC-1: the Rhino is destroyed when the Battle Fortress is ordered through its tile', snap.destroys);
         expect(crushed.crush === true && crushed.deathType === DeathType.Crush && crushed.crusherId === ids[0],
             'AC-1: the Rhino died by crush (killer info crush, deathType Crush, killer is the BFRT)', crushed);
+        // 5.3g AC-7: the renderer plays one Explosion= entry of [HTNK] where the Rhino died.
+        const explosions = await page.evaluate(() => window.__ra2debug.game.rules.getObject('HTNK', 7).explosion);
+        await page.waitForTimeout(600);
+        const later = await snapshot(page);
+        const shown = later.anims.filter((a) => explosions.includes(a.name) && a.tick >= crushed.tick - 5 && a.tick - crushed.tick <= 30);
+        const shownOff = shown.map((a) => a.at && Math.hypot(a.at.x - crushed.at.x, a.at.z - crushed.at.z));
+        log(`  [HTNK] Explosion= ${JSON.stringify(explosions)}; anims within 30 ticks of the destroy tick ${crushed.tick - start}: `
+            + `${JSON.stringify(shown.map((a, i) => [a.name, a.tick - crushed.tick, Math.round(shownOff[i])]))}`);
+        expect(explosions.length > 0, '5.3g AC-7: [HTNK] has an Explosion= list', explosions);
+        expect(shown.length === 1 && shownOff[0] !== null && shownOff[0] <= 256,
+            '5.3g AC-7: exactly one [HTNK] Explosion= anim within 30 ticks of the Rhino destroy, within 256 leptons of where it died',
+            { shown, shownOff, crushedAt: crushed.at, all: later.anims.map((a) => [a.name, a.tick - start]) });
+        // 5.3g AC-12: the BFRT's forwards tilt is -0.05 (rocking.facing 180) in the 60 ticks before the crush.
+        const tilt = snap.trace.bfrt.filter((row) => row.rockFacing === 180 && row.tick <= crushed.tick && crushed.tick - row.tick <= 60);
+        log(`  BFRT nose-up rows in the 60 ticks before the crush tick ${crushed.tick - start}: ${tilt.length}`
+            + (tilt.length ? `, first ${tilt[0].tick - crushed.tick} ticks before` : ''));
+        expect(tilt.length > 0, '5.3g AC-12: the BFRT rocking.facing is 180 within 60 ticks before the Rhino crush tick',
+            { crushTick: crushed.tick, facings: snap.trace.bfrt.filter((r) => r.tick <= crushed.tick).slice(-8).map((r) => [r.tick - start, r.rockFacing]) });
+        expect(!snap.trace.control.some((row) => row.rockFacing === 180),
+            '5.3g AC-12 control: the BFRT on the clear lane never tilts nose up', snap.trace.control.filter((r) => r.rockFacing !== null).slice(0, 3));
         const stall = longestStall(snap.trace.bfrt, start, tBfrt);
         expect(tBfrt !== null, 'AC-8: the BFRT reaches the far tile of its order', lastOf(snap.trace, 'bfrt'));
         expect(tBfrt - tCtl <= 90,
@@ -337,31 +392,52 @@ export async function run({ page, expect, section, log, table }) {
 
     // ------------------------------------------------------------ stage 3
     if (want('scatter')) {
-        await begin('scatter', 'AC-17',
-            'infantry on the crusher\'s path scatter before it arrives: idle ones and one on the move',
+        // Four lanes two rows apart, one Battle Fortress each, all running at once.
+        const lanes = { walkE: 0, walkC: 2, idle: 4, own: 6 };
+        await begin('scatter', 'AC-17 / 5.3g AC-1 / 5.3g AC-2 / 5.3g AC-6',
+            'scatter gate: a WALKING enemy E1 is crushed (AC-1), a walking CIV1 scatters (AC-2), '
+            + 'standing riflemen scatter (AC-17), a standing OWN E1 scatters and lives (AC-6)',
             {
-                bfrt: ['BFRT', ObjectType.Vehicle, 0, 4],
-                idle1: ['E1', ObjectType.Infantry, 3, 4, 'enemy'],
-                idle2: ['E1', ObjectType.Infantry, 5, 4, 'enemy'],
-                idle3: ['E1', ObjectType.Infantry, 7, 4, 'enemy'],
-                idle4: ['E1', ObjectType.Infantry, 9, 4, 'enemy'],
-                busy: ['E1', ObjectType.Infantry, 12, 4, 'enemy'],
-            }, ['bfrt'], [at(12, 4)]);
-        await legs(page, ['bfrt']);
-        await disarm(page, ['idle1', 'idle2', 'idle3', 'idle4', 'busy']);
-        const infantry = ['idle1', 'idle2', 'idle3', 'idle4', 'busy'];
-        const start = await reset(page, ['bfrt', ...infantry]);
-        const ids = await page.evaluate((keys) => keys.map((key) => window.__e2eCast[key].id), ['bfrt', ...infantry]);
-        // The busy one walks toward the crusher along the lane the whole time.
-        await orderUnitsAtTile(page, [ids[5]], OrderType.Move, at(1, 4));
-        await orderUnitsAtTile(page, [ids[0]], OrderType.Move, at(12, 4));
-        const snap = await waitUntil(page, start, 1500, (s) => arrival(s.trace, 'bfrt', x0 + 12, y0 + 4) !== null);
+                bfrtE: ['BFRT', ObjectType.Vehicle, 0, lanes.walkE],
+                walkE: ['E1', ObjectType.Infantry, 11, lanes.walkE, 'enemy'],
+                bfrtC: ['BFRT', ObjectType.Vehicle, 0, lanes.walkC],
+                walkC: ['CIV1', ObjectType.Infantry, 11, lanes.walkC, 'enemy'],
+                bfrtI: ['BFRT', ObjectType.Vehicle, 0, lanes.idle],
+                idle1: ['E1', ObjectType.Infantry, 3, lanes.idle, 'enemy'],
+                idle2: ['E1', ObjectType.Infantry, 5, lanes.idle, 'enemy'],
+                idle3: ['E1', ObjectType.Infantry, 7, lanes.idle, 'enemy'],
+                idle4: ['E1', ObjectType.Infantry, 9, lanes.idle, 'enemy'],
+                bfrtO: ['BFRT', ObjectType.Vehicle, 0, lanes.own],
+                own: ['E1', ObjectType.Infantry, 6, lanes.own],
+            }, ['bfrtE', 'walkE', 'bfrtC', 'walkC', 'bfrtI', 'idle1', 'idle2', 'idle3', 'idle4', 'bfrtO', 'own'],
+            [at(12, lanes.walkE), at(12, lanes.walkC), at(12, lanes.idle), at(12, lanes.own)]);
+        const bfrts = ['bfrtE', 'bfrtC', 'bfrtI', 'bfrtO'];
+        const infantry = ['walkE', 'walkC', 'idle1', 'idle2', 'idle3', 'idle4', 'own'];
+        const laneOf = { bfrtE: lanes.walkE, bfrtC: lanes.walkC, bfrtI: lanes.idle, bfrtO: lanes.own };
+        await legs(page, [...bfrts, ...infantry]);
+        await disarm(page, infantry);
+        const rules = await page.evaluate(() => {
+            const game = window.__ra2debug.game;
+            return { e1: game.rules.getObject('E1', 3).fraidycat, civ1: game.rules.getObject('CIV1', 3).fraidycat };
+        });
+        log(`  Fraidycat: ${JSON.stringify(rules)}`);
+        expect(rules.civ1 === true && !rules.e1, 'CIV1 is Fraidycat=yes and E1 is not (the gate input)', rules);
+        const all = [...bfrts, ...infantry];
+        const start = await reset(page, all);
+        const ids = await page.evaluate((keys) => keys.map((key) => window.__e2eCast[key].id), all);
+        const idOf = (key) => ids[all.indexOf(key)];
+        // The two walkers go toward their crusher along its lane the whole time.
+        await walk(page, 'walkE', at(2, lanes.walkE));
+        await walk(page, 'walkC', at(2, lanes.walkC));
+        for (const key of bfrts) await orderUnitsAtTile(page, [idOf(key)], OrderType.Move, at(12, laneOf[key]));
+        const landed = (s) => bfrts.every((key) => arrival(s.trace, key, x0 + 12, y0 + laneOf[key]) !== null);
+        const snap = await waitUntil(page, start, 1500, landed);
         await page.waitForTimeout(600);
         const after = await snapshot(page);
-        const rows = infantry.map((key, index) => {
+        const rows = infantry.map((key) => {
             const trace = after.trace[key];
             const scatterTick = trace.find((row) => row.scatter)?.tick ?? null;
-            const crushedBy = after.destroys.find((d) => d.id === ids[index + 1]);
+            const crushedBy = after.destroys.find((d) => d.id === idOf(key));
             const path = [];
             for (const row of trace) {
                 const tile = `${row.rx - x0},${row.ry - y0}`;
@@ -370,25 +446,51 @@ export async function run({ page, expect, section, log, table }) {
             return {
                 key, scatterTick: scatterTick === null ? null : scatterTick - start, alive: lastOf(after.trace, key).alive, crushed: !!crushedBy,
                 crushTick: crushedBy ? crushedBy.tick - start : null,
-                crusherAt: crushedBy ? `${(crushedBy.crusher.x / 256 | 0) - x0},${(crushedBy.crusher.z / 256 | 0) - y0}` : null,
+                crusherAt: crushedBy?.crusher ? `${(crushedBy.crusher.x / 256 | 0) - x0},${(crushedBy.crusher.z / 256 | 0) - y0}` : null,
+                movingTicks: trace.filter((row) => row.moving).length,
+                walkedTicks: trace.filter((row) => row.moving && !row.scatter && (scatterTick === null || row.tick < scatterTick)).length,
+                tiles: path.length,
                 path: path.slice(0, 8).join(' > '),
             };
         });
-        table('  infantry on the path', rows, ['key', 'scatterTick', 'alive', 'crushed', 'crushTick', 'crusherAt', 'path']);
-        log(`  BFRT arrival tick ${(arrival(snap.trace, 'bfrt', x0 + 12, y0 + 4) ?? 0) - start}`);
-        for (const row of rows) {
-            expect(row.scatterTick !== null, `AC-17: ${row.key} was given a ScatterTask`, row);
+        table('  infantry on the lanes', rows, ['key', 'scatterTick', 'alive', 'crushed', 'crushTick', 'crusherAt', 'movingTicks', 'walkedTicks', 'tiles', 'path']);
+        const row = (key) => rows.find((r) => r.key === key);
+        log(`  all four BFRTs arrived: ${landed(snap)}, at tick ${snap.tick - start}`);
+
+        await caption(page, 'crush-matrix 5.3g AC-1: a walking enemy E1 is not warned (0 ScatterTasks while it moves) and is crushed');
+        const walkE = row('walkE');
+        expect(walkE.walkedTicks > 0 && walkE.tiles >= 2, '5.3g AC-1: the walking E1 really walked a lane tile or more (the check is not vacuous)', walkE);
+        expect(walkE.scatterTick === null, '5.3g AC-1: the walking enemy E1 had 0 ScatterTasks on its moving ticks (it never had one)', walkE);
+        expect(walkE.crushed && !walkE.alive, '5.3g AC-1: the walking enemy E1 is crushed', walkE);
+
+        await caption(page, 'crush-matrix 5.3g AC-2: a walking AI-owned CIV1 (Fraidycat) scatters before the crusher enters its tile');
+        const walkC = row('walkC');
+        expect(walkC.walkedTicks > 0, '5.3g AC-2: the walking CIV1 really walked before its scatter', walkC);
+        expect(walkC.scatterTick !== null && (walkC.crushTick === null || walkC.crushTick > walkC.scatterTick),
+            '5.3g AC-2: the walking CIV1 has a scatterTick before the BFRT enters its tile (it is not crushed first)', walkC);
+
+        await caption(page, 'crush-matrix 5.3g AC-6: a standing OWN-house E1 on the lane scatters and is alive at the end');
+        const own = row('own');
+        expect(own.scatterTick !== null, '5.3g AC-6: the standing own-house E1 was given a ScatterTask', own);
+        expect(own.alive && !own.crushed, '5.3g AC-6: the standing own-house E1 is alive at the end', own);
+
+        await caption(page, 'crush-matrix AC-17: standing enemy riflemen scatter whatever they do');
+        const idleRows = rows.filter((r) => r.key.startsWith('idle'));
+        for (const r of idleRows) {
+            expect(r.scatterTick !== null, `AC-17: ${r.key} was given a ScatterTask`, r);
         }
         // The scatter picks a random free neighbour, which can be a later tile of the
         // crusher's own lane (found live 2026-11-22: 1-2 of 5 riflemen stepped one tile
         // ahead and were crushed there when the next warn left them under 16 ticks).
         // SPEC-CRUSH-15 orders the scatter, it does not promise survival, so the
         // assertion is: nobody dies on the tile the warn was issued for.
-        const onOwnTile = rows.filter((row) => row.crushed && row.crusherAt === row.path.split(' > ')[0]);
-        const stepAhead = rows.filter((row) => row.crushed && !onOwnTile.includes(row));
-        log(`  crushed after scattering onto a later tile of the lane: ${stepAhead.length} of ${rows.length} (${stepAhead.map((r) => r.key).join(', ') || 'none'})`);
+        const onOwnTile = idleRows.filter((r) => r.crushed && r.crusherAt === r.path.split(' > ')[0]);
+        const stepAhead = idleRows.filter((r) => r.crushed && !onOwnTile.includes(r));
+        log(`  crushed after scattering onto a later tile of the lane: ${stepAhead.length} of ${idleRows.length} (${stepAhead.map((r) => r.key).join(', ') || 'none'})`);
         expect(onOwnTile.length === 0, 'AC-17: nobody was crushed on the tile the crusher was entering when it warned', onOwnTile);
-        expect(arrival(snap.trace, 'bfrt', x0 + 12, y0 + 4) !== null, 'AC-17: the BFRT still reaches its target', lastOf(snap.trace, 'bfrt'));
+        for (const key of bfrts) {
+            expect(lastOf(after.trace, key).rx === x0 + 12, `AC-17: ${key} still reaches its target`, lastOf(after.trace, key));
+        }
         await end('scatter');
     }
 
@@ -438,8 +540,8 @@ export async function run({ page, expect, section, log, table }) {
 
     // ------------------------------------------------------------ stage 5
     if (want('truck')) {
-        await begin('truck', 'AC-11',
-            'a Battle Fortress crushes an enemy Demolition Truck: no Demobomb goes off',
+        await begin('truck', 'AC-11 / 5.3g AC-8',
+            'a Battle Fortress crushes an enemy Demolition Truck: no Demobomb, and the LAST Explosion= entry plays',
             {
                 bfrt: ['BFRT', ObjectType.Vehicle, 0, 4],
                 truck: ['DTRUCK', ObjectType.Vehicle, 5, 4, 'enemy'],
@@ -460,7 +562,58 @@ export async function run({ page, expect, section, log, table }) {
         expect(!!kill && kill.crush && kill.deathType === DeathType.Crush, 'AC-11: the Demolition Truck is crushed', after.destroys);
         expect(hp1[0] === hp0[0], 'AC-11: the Battle Fortress took no Demobomb damage', { hp0, hp1 });
         expect(hp1[1] === hp0[1], 'AC-11: a Grizzly one tile from the truck took no Demobomb damage', { hp0, hp1 });
+        // 5.3g AC-8: DTRUCK explodes (Explodes=yes), so its crush takes the last Explosion= entry.
+        const dtruck = await page.evaluate(() => window.__ra2debug.game.rules.getObject('DTRUCK', 7).explosion);
+        const lastEntry = dtruck[dtruck.length - 1];
+        const truckAnims = after.anims.filter((a) => kill && a.tick >= kill.tick - 5 && a.tick - kill.tick <= 30);
+        log(`  [DTRUCK] Explosion= ${JSON.stringify(dtruck)}; anims within 30 ticks of the kill: ${JSON.stringify(truckAnims.map((a) => [a.name, a.tick - kill.tick]))}`);
+        expect(lastEntry === 'S_TUMU60', '5.3g AC-8: the last [DTRUCK] Explosion= entry is S_TUMU60', dtruck);
+        expect(truckAnims.some((a) => a.name === lastEntry), '5.3g AC-8: the DTRUCK crush shows S_TUMU60', { truckAnims, all: after.anims });
+        expect(truckAnims.every((a) => dtruck.includes(a.name)), '5.3g AC-8: only entries of the Explosion= list play', { truckAnims });
         await end('truck');
     }
+    // ------------------------------------------------------------ stage 6
+    if (want('transport')) {
+        await begin('transport', '5.3g AC-9 / 5.3g AC-11',
+            'a Battle Fortress crushes an enemy IFV with a rifleman inside: the passenger dies with it, silently',
+            {
+                bfrt: ['BFRT', ObjectType.Vehicle, 0, 4],
+                fv: ['FV', ObjectType.Vehicle, 5, 4, 'enemy'],
+                pax: ['E1', ObjectType.Infantry, 5, 4, 'enemy'],
+            }, ['bfrt', 'fv', 'pax'], [at(11, 4)]);
+        // Board the rifleman with the engine's own limbo call, the way EnterTransportTask does.
+        const loaded = await page.evaluate(() => {
+            const game = window.__ra2debug.game;
+            const { fv, pax } = window.__e2eCast;
+            game.limboObject(pax, { selected: false, inTransport: true });
+            fv.transportTrait.units.push(pax);
+            return { passengers: fv.transportTrait.units.length, paxSpawned: !!pax.isSpawned, die: pax.rules.dieSound };
+        });
+        log(`  loaded ${JSON.stringify(loaded)}`);
+        expect(loaded.passengers === 1 && !loaded.paxSpawned, 'the E1 sits inside the IFV and is off the map', loaded);
+        await legs(page, ['bfrt']);
+        const start = await reset(page, ['bfrt', 'fv', 'pax']);
+        const ids = await page.evaluate(() => [window.__e2eCast.bfrt.id, window.__e2eCast.fv.id, window.__e2eCast.pax.id]);
+        await orderUnitsAtTile(page, [ids[0]], OrderType.Move, at(11, 4));
+        const snap = await waitUntil(page, start, 1200, (s) => arrival(s.trace, 'bfrt', x0 + 11, y0 + 4) !== null);
+        await page.waitForTimeout(800);
+        const after = await snapshot(page);
+        const fvKill = after.destroys.find((d) => d.id === ids[1]);
+        const paxKill = after.destroys.find((d) => d.id === ids[2]);
+        const dieNames = [].concat(loaded.die ?? []).map(String);
+        const dieHits = after.sounds.filter((s) => dieNames.includes(s.name));
+        const everOnMap = after.trace.pax.filter((row) => row.spawned);
+        log(`  FV kill ${JSON.stringify(fvKill)}; passenger kill ${JSON.stringify(paxKill)}`);
+        log(`  E1 DieSound ${JSON.stringify(dieNames)}; sounds near the kill: ${JSON.stringify(after.sounds.filter((s) => fvKill && Math.abs(s.tick - fvKill.tick) <= 30))}`);
+        expect(!!fvKill && fvKill.crush, 'the IFV is crushed', after.destroys);
+        expect(!!paxKill, '5.3g AC-9: the E1 inside the IFV is destroyed with it', after.destroys);
+        expect(everOnMap.length === 0, '5.3g AC-9: the E1 never appears on the map (no unload)', everOnMap.slice(0, 3));
+        expect(Math.abs(paxKill.tick - fvKill.tick) <= 1,
+            '5.3g AC-9: the E1 is destroyed within 1 tick of the IFV', { fv: fvKill.tick - start, pax: paxKill.tick - start });
+        expect(dieNames.length > 0, '[E1] has a DieSound (the check below is not vacuous)', loaded);
+        expect(dieHits.length === 0, '5.3g AC-11: 0 E1 DieSound entries in the sound tap', dieHits);
+        await end('transport');
+    }
+
     log(`  stages run: ${stages.join(', ')}`);
 }

@@ -72,14 +72,17 @@ export class TransportTrait {
      * passengers - through RegisterDestruction(killer=0) + UnInit. Nobody
      * unloads, nobody is credited, no death weapon fires. The kill goes in
      * without a killer, so the crusher's owner is credited for the transport
-     * only, and the passenger is limbo'd when it dies, which keeps its DieSound
-     * silent (SoundHandler.handleObjectDestroySound).
+     * only. `limboData.destroyedByUnInit` marks the passenger as taken out
+     * this way, which keeps its DieSound silent
+     * (SoundHandler.handleObjectDestroySound); any other passenger kill with
+     * no killer (the defeat sweep, a trigger, the Hospital) keeps it.
      */
     private destroyPassengersUncredited(world: World): void {
         for (const unit of this.units) {
             if (unit.armedTrait) {
                 unit.armedTrait.deathWeapon = undefined;
             }
+            unit.limboData.destroyedByUnInit = true;
             unit.transportTrait?.destroyPassengersUncredited(world);
             world.destroyObject(unit, undefined, true);
         }
