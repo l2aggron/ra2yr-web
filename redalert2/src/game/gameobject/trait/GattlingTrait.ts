@@ -1,4 +1,5 @@
 import { NotifyTick } from './interface/NotifyTick';
+import { GattlingStageUpEvent } from '@/game/event/GattlingStageUpEvent';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 
 /**
@@ -33,7 +34,7 @@ export class GattlingTrait {
     private value: number = 0;
     private stage: number = 0;
 
-    [NotifyTick.onTick](gameObject: any): void {
+    [NotifyTick.onTick](gameObject: any, game: any): void {
         const armedTrait = gameObject.armedTrait;
         if (!gameObject.attackTrait || !armedTrait) {
             return;
@@ -53,6 +54,9 @@ export class GattlingTrait {
             }
             if (this.stage < lastStage && previous >= thresholds[this.stage]) {
                 this.setStage(this.stage + 1, armedTrait, isElite);
+                // Retail starts the stage's Report= cue only on a step up;
+                // a step down starts none (RateDown 0x70E000).
+                game.events.dispatch(new GattlingStageUpEvent(gameObject, this.stage));
             }
         }
         else {

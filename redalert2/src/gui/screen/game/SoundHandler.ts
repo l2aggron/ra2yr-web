@@ -142,6 +142,9 @@ export class SoundHandler {
             case EventType.WeaponFire:
                 this.handleWeaponFireSound(event);
                 break;
+            case EventType.GattlingStageUp:
+                this.handleGattlingStageUp(event);
+                break;
             case EventType.InflictDamage:
                 this.handleDamageSound(event);
                 break;
@@ -247,24 +250,52 @@ export class SoundHandler {
         if (!weapon.rules.report?.length || weapon.rules.diskLaser) {
             return;
         }
+        if (gameObject.rules.isGattling) {
+            // Retail TechnoClass::Fire 0x6FDD50 plays no report for a gattling
+            // shot; its cue belongs to the stage (handleGattlingStageUp).
+            // GattlingRateUp 0x70DE70 starts Report[Random % n] of the ground
+            // weapon GetWeapon(2*stage) whenever flag +0x4B8 is clear, whatever
+            // the sound's control, and sets the flag. The weaponLoopHandles
+            // entry is that flag: a step up and the disengage poll clear it.
+            if (this.weaponLoopHandles.has(gameObject)) {
+                return;
+            }
+            const groundWeapon = gameObject.armedTrait?.primaryWeapon ?? weapon;
+            if (groundWeapon.rules.report?.length) {
+                this.startGattlingReport(gameObject, groundWeapon);
+            }
+            return;
+        }
         const volume = weapon.warhead.rules.electricAssault ? 0.25 : 1;
         const soundIndex = Math.floor(Math.random() * weapon.rules.report.length);
         const soundName = weapon.rules.report[soundIndex];
+        if (!this.isLoopingReport(soundName)) {
+            this.worldSound.playEffect(soundName, gameObject.position.worldPosition, gameObject.owner, volume);
+            return;
+        }
+        this.startGattlingReport(gameObject, weapon, soundName);
+    }
+    private isLoopingReport(soundName: string): boolean {
         let isLoop = this.loopingReportCache.get(soundName);
         if (isLoop === undefined) {
             const spec = this.sound.getSoundSpec?.(soundName);
             isLoop = !!spec && (spec.control.has(SoundControl.Loop) || spec.control.has(SoundControl.Ambient));
             this.loopingReportCache.set(soundName, isLoop);
         }
-        if (!isLoop) {
-            this.worldSound.playEffect(soundName, gameObject.position.worldPosition, gameObject.owner, volume);
-            return;
-        }
-        // Looping report (gattling GattlingGunAttackLoop*): keep exactly one
-        // loop per shooter instead of stacking a new infinite loop per shot.
+        return isLoop;
+    }
+    /**
+     * Keep exactly one report per shooter instead of stacking a new infinite
+     * loop per shot. `soundName` is the random Report= entry; omitted, it is
+     * drawn here (retail GattlingRateUp: Report[Random % n]).
+     */
+    private startGattlingReport(gameObject: any, weapon: any, soundName?: string): void {
+        const reports = weapon.rules.report;
+        const name = soundName ?? reports[Math.floor(Math.random() * reports.length)];
+        const volume = weapon.warhead.rules.electricAssault ? 0.25 : 1;
         const existing = this.weaponLoopHandles.get(gameObject);
         if (existing) {
-            if (existing.handle.isPlaying() && weapon.rules.report.includes(existing.soundName)) {
+            if (existing.handle.isPlaying() && reports.includes(existing.soundName)) {
                 return; // same gattling stage still firing: let the loop run
             }
             existing.handle.stop(); // stage changed: retire the old loop (plays its decay tail)
@@ -276,21 +307,47 @@ export class SoundHandler {
         }
         // Pass the game object itself so the loop follows the shooter and is
         // auto-stopped by WorldSound.handleObjectRemoved on death/removal.
-        const handle = this.worldSound.playEffect(soundName, gameObject, gameObject.owner, volume);
+        const handle = this.worldSound.playEffect(name, gameObject, gameObject.owner, volume);
         if (handle) {
-            this.weaponLoopHandles.set(gameObject, { handle, soundName });
+            this.weaponLoopHandles.set(gameObject, { handle, soundName: name });
         }
+    }
+    /**
+     * Retail GattlingRateUp 0x70DE70: on a step up the playing cue stops and a
+     * random Report= of the new stage's ground weapon starts at the shooter. A
+     * step down starts no cue (no event is raised for it).
+     */
+    private handleGattlingStageUp(event: any): void {
+        const shooter = event.gameObject;
+        const playing = this.weaponLoopHandles.get(shooter);
+        if (playing) {
+            playing.handle.stop();
+            this.weaponLoopHandles.delete(shooter);
+        }
+        const weapon = shooter.armedTrait?.primaryWeapon;
+        if (!weapon?.rules.report?.length) {
+            return;
+        }
+        this.startGattlingReport(shooter, weapon);
     }
     /** Stop looping weapon reports whose shooter is gone or disengaged. */
     private updateWeaponLoops(): void {
         for (const [gameObject, loop] of this.weaponLoopHandles) {
-            if (!loop.handle.isPlaying()) {
+            const playing = loop.handle.isPlaying();
+            // The loop lives exactly as long as the escalation climbs.
+            if (!isGattlingSpinningUp(gameObject)) {
+                if (playing) {
+                    loop.handle.stop(); // AudioLoop.stop() plays the spin-down (decay) sound
+                }
                 this.weaponLoopHandles.delete(gameObject);
                 continue;
             }
-            // The loop lives exactly as long as the escalation climbs.
-            if (!isGattlingSpinningUp(gameObject)) {
-                loop.handle.stop(); // AudioLoop.stop() plays the spin-down (decay) sound
+            // A gattling keeps its entry (retail flag +0x4B8) while it spins
+            // up, even after a one-shot cue has ended, so the next shot does
+            // not restart the cue (RateDown 0x70E000 clears the flag). An
+            // object taken off the map stops ticking, so it never disengages:
+            // drop its entry here instead of holding a loop slot for good.
+            if (!playing && (!gameObject.rules?.isGattling || !gameObject.isSpawned)) {
                 this.weaponLoopHandles.delete(gameObject);
             }
         }

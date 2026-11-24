@@ -8,6 +8,8 @@ import { TechnoRules } from '@/game/rules/TechnoRules';
 import { AttackTrait, AttackState } from '@/game/gameobject/trait/AttackTrait';
 import { GattlingTrait, isGattlingSpinningUp } from '@/game/gameobject/trait/GattlingTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
+import { GattlingStageUpEvent } from '@/game/event/GattlingStageUpEvent';
+import { EventType } from '@/game/event/EventType';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 
 // Task yr-gatling-stage-thresholds: retail drives the gattling escalation off
@@ -64,12 +66,14 @@ function makeGattling(rules: any, elite: boolean = false) {
         },
     };
     const trait = new GattlingTrait();
+    const events: any[] = [];
+    const game: any = { events: { dispatch: (event: any) => events.push(event) } };
     const tick = (n: number) => {
         for (let i = 0; i < n; i++) {
-            trait[NotifyTick.onTick](gameObject);
+            trait[NotifyTick.onTick](gameObject, game);
         }
     };
-    return { trait, gameObject, attackTrait, tick, selected };
+    return { trait, gameObject, attackTrait, tick, selected, events };
 }
 
 describe('TechnoRules gattling stage thresholds (AC-1)', () => {
@@ -205,5 +209,25 @@ describe('the spin-up gate (AC-5)', () => {
         g.attackTrait.disabled = false;
         g.attackTrait.engaging = false;
         expect(isGattlingSpinningUp(g.gameObject)).toBe(false);
+    });
+});
+
+describe('GattlingStageUp event (task yr-gattling-stage-sounds)', () => {
+    test('AC-1: one event per step up, carrying the new stage', () => {
+        const g = makeGattling(makeRules(YTNK, 'YTNK'));
+        g.tick(1000);
+        expect(g.events.length).toBe(2);
+        expect(g.events.every((e: any) => e instanceof GattlingStageUpEvent && e.type === EventType.GattlingStageUp)).toBe(true);
+        expect(g.events.map((e: any) => e.stage)).toEqual([1, 2]);
+        expect(g.events.every((e: any) => e.gameObject === g.gameObject)).toBe(true);
+    });
+    test('AC-2: a step down dispatches nothing', () => {
+        const g = makeGattling(makeRules(YTNK, 'YTNK'));
+        g.tick(1000);
+        g.events.length = 0;
+        g.attackTrait.engaging = false;
+        g.tick(20);
+        expect(g.trait.getStage()).toBe(0);
+        expect(g.events).toEqual([]);
     });
 });
