@@ -1,3 +1,4 @@
+import { ObjectRules } from './ObjectRules';
 export class CombatDamageRules {
     private ballisticScatter: number = 0;
     private bridgeStrength: number = 0;
@@ -17,6 +18,10 @@ export class CombatDamageRules {
     // whether a human house's units scatter of their own accord. Stock no.
     // InfantryClass::Scatter (0x51D0D0) reads it for a moving infantryman.
     public playerScatter: boolean = false;
+    // Retail Rules+0x16C0, `Incoming` (rulesmd.ini:905) through 0x474810, stock 10
+    // = 25. An infantryman whose primary weapon's Speed byte is strictly below
+    // it scatters the target cell after a shot (FireTechnoAtTarget 0x5206B0).
+    public incoming: number = 0;
     // Retail Rules+0x1728, `Crush` (rulesmd.ini:890, "if this close (cells) to
     // crushable target, then crush instead of firing upon it (computer only)"):
     // read by ReadCoord as trunc(value x 256) leptons, constructor default 1.5
@@ -101,6 +106,7 @@ export class CombatDamageRules {
         this.fallingDamageMultiplier = ini.getFixed("FallingDamageMultiplier", 1);
         this.currentStrengthDamage = ini.getBool("CurrentStrengthDamage");
         this.playerScatter = ini.getBool("PlayerScatter");
+        this.incoming = ObjectRules.iniSpeedToRetailByte(ini.getNumber("Incoming"));
         this.crush = Math.trunc(ini.getNumber("Crush", 1.5) * 256);
         this.playerAutoCrush = ini.getBool("PlayerAutoCrush");
         this.maxDamage = ini.getNumber("MaxDamage", 1000);

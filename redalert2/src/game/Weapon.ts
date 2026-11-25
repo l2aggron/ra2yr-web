@@ -137,6 +137,7 @@ interface WeaponRules {
     rof: number;
     burst: number;
     iniSpeed: number;
+    speedByte: number;
     limboLaunch?: boolean;
     drainWeapon?: boolean;
     diskLaser?: boolean;
@@ -551,7 +552,18 @@ export class Weapon {
         // early returns (a drain link, a failed spawn, a firer off the map)
         // skip afterShot and with it the scatter. Upgrade path: an aircraft
         // branch at each of those returns.
-        if (gameObject.isAircraft() && this.type !== WeaponType.DeathWeapon) {
+        //
+        // Retail InfantryClass FireTechnoAtTarget 0x5206B0 (gamemd.exe.asm:
+        // 511922-512032) does the same after Fire for an infantryman whose
+        // PRIMARY weapon's Speed byte (the elite one for an elite) is strictly
+        // below [CombatDamage] Incoming - whichever weapon fired (SPEC-CRUSH-40).
+        // ceiling: retail's `from` argument (the firer) is not used by our
+        // scatterCellContent; a shot that returns before afterShot scatters
+        // nothing, as above.
+        const incomingScatter = gameObject.isInfantry() &&
+            gameObject.primaryWeapon !== undefined &&
+            gameObject.primaryWeapon.rules.speedByte < (engine as any).rules.combatDamage.incoming;
+        if ((gameObject.isAircraft() || incomingScatter) && this.type !== WeaponType.DeathWeapon) {
             const coords = target.getWorldCoords();
             const cell = engine.map.tiles.getByMapCoords(Math.floor(coords.x / Coords.LEPTONS_PER_TILE), Math.floor(coords.z / Coords.LEPTONS_PER_TILE));
             if (cell) {

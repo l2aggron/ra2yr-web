@@ -17,6 +17,15 @@ export class ObjectRules {
     static iniSpeedToLeptonsPerTick(speed: number, frameRate: number): number {
         return Math.min(256, (256 * speed) / frameRate);
     }
+    /**
+     * Retail reader 0x474810 (gamemd.exe.asm:197316-197352), shared by
+     * [CombatDamage] Incoming and a weapon's Speed: atoi, clamp to 0..100,
+     * trunc(v x 256 / 100), at most 255. An absent key is the caller's default.
+     */
+    static iniSpeedToRetailByte(speed: number): number {
+        const clamped = Math.min(100, Math.max(0, Math.trunc(speed)));
+        return Math.min(255, Math.trunc((clamped * 256) / 100));
+    }
     static iniRotToDegsPerTick(rotation: number): number {
         return (rotation / 256) * 360;
     }

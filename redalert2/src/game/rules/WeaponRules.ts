@@ -55,6 +55,9 @@ export class WeaponRules {
     public spawner!: boolean;
     public iniSpeed!: number;
     public speed!: number;
+    // Retail WeaponType+0xA8: Speed through 0x474810, an absent key 0. The
+    // infantry Incoming scatter compares it with [CombatDamage] Incoming.
+    public speedByte!: number;
     public suicide!: boolean;
     public useSparkParticles!: boolean;
     public warhead!: string;
@@ -104,6 +107,7 @@ export class WeaponRules {
         this.spawner = this.rules.getBool("Spawner");
         const speed = this.rules.getNumber("Speed");
         this.iniSpeed = speed;
+        this.speedByte = ObjectRules.iniSpeedToRetailByte(speed);
         this.speed = ObjectRules.iniSpeedToLeptonsPerTick(speed, 100);
         this.suicide = this.rules.getBool("Suicide");
         this.useSparkParticles = this.rules.getBool("UseSparkParticles");
