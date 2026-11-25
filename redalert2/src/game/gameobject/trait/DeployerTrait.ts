@@ -155,7 +155,9 @@ export class DeployerTrait implements NotifyTick {
                     : gameObject.primaryWeapon;
                 this.deployFireDelay = 15 + (otherWeapon?.getCooldownTicks() ?? 0);
                 this.deployFireCount = 0;
-                this.undeployDelay = gameObject.rules.undeployDelay || undefined;
+                // Retail reads UndeployDelay as `> -1` (asm:1357263-1357271); the
+                // timer is infantry only (UnitClass reads it too, no stock vehicle sets it).
+                this.undeployDelay = this.hasUndeployDelay() ? gameObject.rules.undeployDelay : undefined;
             }
             else {
                 if (this.deployFireState === DeployFireState.FiringUp) {
@@ -166,7 +168,30 @@ export class DeployerTrait implements NotifyTick {
             }
         }
     }
+    /** UndeployDelay >= 0 on an infantry type: it folds up by itself and locks its deploy command. */
+    hasUndeployDelay(): boolean {
+        return this.gameObject.isInfantry() && (this.gameObject.rules.undeployDelay ?? -1) >= 0;
+    }
+    /**
+     * Retail CanDeploySlashUnload (asm:1326233-1326259): a unit with an
+     * UndeployDelay refuses the command while deployed and while its reload
+     * timer (RearmTimer +0x2EC) runs.
+     * ceiling: weapon cooldowns stand in for RearmTimer, and the lock while the
+     * undeploy animation plays is not modelled (infantry fold up in one tick here).
+     */
+    canToggle(): boolean {
+        if (!this.hasUndeployDelay()) {
+            return true;
+        }
+        const { primaryWeapon, secondaryWeapon } = this.gameObject;
+        return !this.deployed &&
+            !(primaryWeapon && primaryWeapon.getCooldownTicks() > 0) &&
+            !(secondaryWeapon && secondaryWeapon.getCooldownTicks() > 0);
+    }
     toggleDeployed(): void {
+        if (!this.canToggle()) {
+            return;
+        }
         // ceiling: a second deploy press while pendingLanding is latched is a
         // no-op rather than a cancel. If the target tile stops being landable
         // mid-descent, the latch only clears once the tile is landable again
@@ -305,6 +330,7 @@ export class DeployerTrait implements NotifyTick {
             this.transitionTicksRemaining,
             this.deployedUncrushable ? 1 : 0,
             this.uncrushableTicksRemaining,
+            this.undeployDelay ?? -1,
         ]);
     }
     debugGetState(): {

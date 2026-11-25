@@ -55,7 +55,7 @@ export class DeployOrder extends Order {
                     this.game.map.terrain.getPassableSpeed(sourceObject.tile, SpeedType.Foot, false, sourceObject.onBridge));
         }
         if ((sourceObject.isInfantry() || sourceObject.isVehicle()) && sourceObject.deployerTrait) {
-            return true;
+            return sourceObject.deployerTrait.canToggle();
         }
         if (sourceObject.isVehicle() && sourceObject.rules.deploysInto) {
             if (sourceObject.parasiteableTrait?.isInfested() &&

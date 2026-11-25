@@ -14,6 +14,8 @@
  * frames during the capture itself. The ring is what makes a Mastermind's
  * victims readable at a glance, and it is never selection-gated.
  */
+import { Coords } from '@/game/Coords';
+
 export class MindControlRingPlugin {
     private victim: any;
     private controlledAnimName: string;
@@ -38,14 +40,27 @@ export class MindControlRingPlugin {
             if (wanted && this.renderableManager) {
                 this.animName = wanted;
                 this.anim = this.renderableManager.createTransientAnim(wanted, (anim: any) => {
-                    anim.setPosition(this.victim.position.worldPosition.clone());
+                    anim.setPosition(this.ringPosition());
                     anim.create3DObject();
                     anim.getAnimProps().loopCount = -1;
                 });
             }
         }
         // The victim keeps moving under the ring, so follow it every frame.
-        this.anim?.setPosition(this.victim.position.worldPosition.clone());
+        this.anim?.setPosition(this.ringPosition());
+    }
+    /**
+     * Retail CaptureManagerClass::CaptureUnit (asm 191780-191815) lifts the ring
+     * anim above the victim: a non-building by its type's MindControlRingOffset
+     * (default 140 leptons), a building by its BuildingType Height times the
+     * height of one level in leptons (dword_89E178).
+     */
+    private ringPosition(): any {
+        const position = this.victim.position.worldPosition.clone();
+        position.y += this.victim.isBuilding()
+            ? this.victim.art.height * Coords.tileHeightToWorld(1)
+            : this.victim.rules.mindControlRingOffset;
+        return position;
     }
     onRemove(): void {
         this.renderableManager = undefined;

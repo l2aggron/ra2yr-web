@@ -353,6 +353,7 @@ export class TechnoRules extends ObjectRules {
     declare closeRange: boolean;
     declare buildTimeMultiplier: number;
     declare leptonMindControlOffset: number;
+    declare mindControlRingOffset: number;
     declare allowedToStartInMultiplayer: boolean;
     declare rot: number;
     declare jumpjetAccel: number;
@@ -697,7 +698,10 @@ export class TechnoRules extends ObjectRules {
         this.deployFire = this.ini.getBool("DeployFire");
         this.deployFireWeapon = this.ini.getNumber("DeployFireWeapon", WeaponType.Secondary);
         this.openTransportWeapon = this.ini.getNumber("OpenTransportWeapon", -1);
-        this.undeployDelay = this.ini.getNumber("UndeployDelay");
+        // TechnoTypeClass+0x6C4: the constructor writes -1 (`or ebp,-1` ->
+        // `mov [esi+6C4h],ebp`, gamemd.exe.asm:1352615), read at asm:1357263-1357271.
+        // A value below 0 means no auto-undeploy; ModEnc's default 0 is wrong.
+        this.undeployDelay = this.ini.getNumber("UndeployDelay", -1);
         this.fraidycat = this.ini.getBool("Fraidycat", false);
         this.isHuman = !this.ini.getBool("NotHuman");
         this.organic = this.type === ObjectType.Infantry || this.ini.getBool("Organic");
@@ -832,8 +836,11 @@ export class TechnoRules extends ObjectRules {
         // TechnoTypeClass+0x3DC (default 0x46 at 0x710D28). CaptureManagerClass::
         // DrawLinks @0x472160 adds it to the victim's Z before drawing the link
         // line. The control ring's own offset is the separate key
-        // MindControlRingOffset (+0x60C), which nothing reads yet.
+        // MindControlRingOffset (+0x60C), read below.
         this.leptonMindControlOffset = this.ini.getNumber("LeptonMindControlOffset", 70);
+        // TechnoTypeClass+0x60C, ReadInt at asm:1356658-1356664, default 140 leptons
+        // (asm:1352559). CaptureUnit adds it to the ring anim's Z for a non-building.
+        this.mindControlRingOffset = this.ini.getNumber("MindControlRingOffset", 140);
         this.allowedToStartInMultiplayer = this.ini.getBool("AllowedToStartInMultiplayer", true);
         this.rot = ObjectRules.iniRotToDegsPerTick(this.ini.getNumber("ROT", 0));
         // Retail keys are 'JumpjetAccel' / 'JumpjetTurnRate' (lower-case j; gamemd.exe.asm

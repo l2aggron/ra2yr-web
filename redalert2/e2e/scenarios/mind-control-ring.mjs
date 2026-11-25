@@ -9,7 +9,12 @@
 //         it drives away, with the Mastermind NOT selected;
 //   AC-4  the rings are gone one second after the burn released the victims;
 //   AC-11 (sound) the overload cue fires exactly once for the whole burn;
-//   AC-5  the permanently dominated unit wears `anim_MINDANIMR`, not MINDANIM.
+//   AC-5  the permanently dominated unit wears `anim_MINDANIMR`, not MINDANIM;
+//   AC-10 (task yr-mind-control-retail-gaps) every ring sits MindControlRingOffset
+//         (140 leptons, CaptureUnit asm 191798-191815) above its victim, for
+//         MINDANIM and MINDANIMR alike. E2E_RING_BASE_DY is the ring-minus-victim
+//         y the same scene gave before the change (default 0, the anim spawned
+//         at the victim's own coordinates).
 //
 // Retail: CaptureManagerClass::CaptureUnit 0x471D40 builds the ring from
 // [CombatDamage] ControlledAnimationType (MINDANIM); HandleOverload 0x471A50
@@ -35,6 +40,9 @@ const POST_DEATH_MS = 1500;
 const FOLLOW_TOLERANCE = 256;
 // A ring is spawned at its victim's coordinates, so it sits on it to the unit.
 const RING_ON_VICTIM = 32;
+const RING_OFFSET = 140;
+const RING_BASE_DY = Number(process.env.E2E_RING_BASE_DY ?? 0);
+const RING_DY_TOLERANCE = 1;
 
 // Rings in the world scene: the translation of each ring's world matrix.
 const probe = ([mindId, victimIds, permaId]) => {
@@ -170,7 +178,7 @@ export async function run({ page, expect, table, section, log }) {
     const framed = await frameCast(page, null, { extraTiles });
     expect(reveal.clear, 'every actor is out of the shroud', { shrouded: reveal.shrouded });
     expect(framed.visible, 'every actor is on screen', framed);
-    await markAction(page, { caption: 'Mastermind victims: rings and burn - AC-2 AC-3 AC-4 AC-5' });
+    await markAction(page, { caption: 'Mastermind victims: rings and burn - AC-2 AC-3 AC-4 AC-5 AC-10' });
 
     section('acquisition (the Mastermind is NOT selected)');
     for (let attempt = 0; attempt < 40; attempt++) {
@@ -226,6 +234,15 @@ export async function run({ page, expect, table, section, log }) {
     log(`  ring offsets from their victims (world units): ${paired.picks.map((pick) => pick.gap.toFixed(1)).join(', ')}`);
     expect(paired.distinct, 'five different rings, one per victim (AC-3)', paired);
     expect(paired.picks.every((pick) => pick.gap <= RING_ON_VICTIM), `every ring sits on its own victim within ${RING_ON_VICTIM} units (AC-3)`, paired);
+    // AC-10: the ring is lifted by MindControlRingOffset; y is the height axis.
+    const dyOf = (ring, unit) => ring.y - unit.world.y;
+    const normalDy = paired.picks.map((pick, i) => dyOf(first.rings.MINDANIM[pick.index], first.victims[i]));
+    const permaDy = dyOf(first.rings.MINDANIMR[0], first.perma);
+    log(`  ring minus victim y (MINDANIM): ${normalDy.map((dy) => dy.toFixed(1)).join(', ')}; MINDANIMR: ${permaDy.toFixed(1)}`);
+    expect(normalDy.every((dy) => Math.abs(dy - (RING_BASE_DY + RING_OFFSET)) <= RING_DY_TOLERANCE),
+        `every MINDANIM ring sits ${RING_OFFSET} above its victim (+${RING_BASE_DY} baseline, AC-10)`, { normalDy });
+    expect(Math.abs(permaDy - (RING_BASE_DY + RING_OFFSET)) <= RING_DY_TOLERANCE,
+        `the MINDANIMR ring sits ${RING_OFFSET} above its victim (AC-10)`, { permaDy });
     expect(first.perma.permanent && flat(first.rings.MINDANIMR[0], first.perma.world) <= RING_ON_VICTIM,
         'the MINDANIMR ring sits on the dominated unit (AC-5)', { perma: first.perma, rings: first.rings.MINDANIMR });
 

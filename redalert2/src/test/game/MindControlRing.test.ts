@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import '@/game/gameobject/trait/HarvesterTrait';
 import { MindControlRingPlugin } from '@/engine/renderable/entity/plugin/MindControlRingPlugin';
 import { MindControllableTrait } from '@/game/gameobject/trait/MindControllableTrait';
+import { IniFile } from '@/data/IniFile';
+import { ObjectType } from '@/engine/type/ObjectType';
+import { TechnoRules } from '@/game/rules/TechnoRules';
+import { Coords } from '@/game/Coords';
 
 // Task yr-mastermind-links-overload: retail CaptureManagerClass::CaptureUnit
 // @0x471D40 attaches [CombatDamage] ControlledAnimationType to every captured
@@ -35,7 +40,10 @@ function fakeVictim() {
         isDestroyed: false,
         owner: { name: 'Allies' },
         isCrashing: false,
-        position: { worldPosition: { x: 0, y: 0, z: 0, clone: () => ({ x: victim.position.worldPosition.x }) } },
+        rules: { mindControlRingOffset: 140 },
+        art: { height: 2 },
+        isBuilding: () => false,
+        position: { worldPosition: { x: 0, y: 0, z: 0, clone: () => ({ x: victim.position.worldPosition.x, y: victim.position.worldPosition.y }) } },
     };
     victim.mindControllableTrait = new MindControllableTrait(victim);
     return victim;
@@ -75,6 +83,31 @@ describe('MindControlRingPlugin', () => {
         victim.position.worldPosition.x = 512;
         plugin.update();
         expect(created[0].positions.map((position: any) => position.x)).toEqual([0, 0, 512]);
+    });
+    test('AC-7: MindControlRingOffset reads as an integer, default 140', () => {
+        const read = (body: string) => new TechnoRules(ObjectType.Infantry, new IniFile('[E1]\n' + body).getSection('E1') as any, 0, {} as any);
+        expect(read('Name=GI\n').mindControlRingOffset).toBe(140);
+        expect(read('Name=GI\nMindControlRingOffset=60\n').mindControlRingOffset).toBe(60);
+    });
+    test('AC-8: a controlled non-building wears the ring at its y plus the ring offset', () => {
+        const victim = fakeVictim();
+        victim.position.worldPosition.y = 30;
+        victim.rules.mindControlRingOffset = 60;
+        const { plugin, created } = plugged(victim);
+        victim.mindControllableTrait.controlBy(controller, world);
+        plugin.update();
+        expect(created[0].positions.map((position: any) => position.y)).toEqual([90, 90]);
+    });
+    test('AC-9: a controlled building wears the ring at its y plus Height levels', () => {
+        const victim = fakeVictim();
+        victim.isBuilding = () => true;
+        victim.art.height = 3;
+        victim.position.worldPosition.y = 10;
+        const { plugin, created } = plugged(victim);
+        victim.mindControllableTrait.controlBy(controller, world);
+        plugin.update();
+        expect(created[0].positions[0].y).toBeCloseTo(10 + 3 * Coords.tileHeightToWorld(1), 6);
+        expect(created[0].positions[0].y).not.toBe(10 + 140);
     });
     test('AC-4: releasing the victim ends the ring, and so does its death', () => {
         const victim = fakeVictim();
