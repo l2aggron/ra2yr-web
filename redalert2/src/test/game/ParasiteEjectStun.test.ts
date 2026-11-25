@@ -46,9 +46,9 @@ function setup(rof: number, options: { submergible?: boolean; rofGetter?: number
             setCooldown: (ticks: number) => cooldowns.push(ticks),
         };
     }
-    // A tile-shaped object rather than a bare string, since the sonic and
-    // naval-heal routes run evictOrDestroyParasite's RadialTileFinder search
-    // (the teleport route skips it: ParasiteableTrait.findExitTile).
+    // A tile-shaped object rather than a bare string, since every route here
+    // (teleport, sonic, naval heal) runs evictOrDestroyParasite's search
+    // (ParasiteableTrait.findExitTile).
     const hostTile: any = { rx: 5, ry: 5 };
     const host: any = {
         tile: hostTile,

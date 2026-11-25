@@ -4,6 +4,8 @@ import { describe, expect, test } from 'bun:test';
 import { ParasiteableTrait } from '@/game/gameobject/trait/ParasiteableTrait';
 import { NotifyDamage } from '@/game/gameobject/trait/interface/NotifyDamage';
 import { NotifySell } from '@/game/gameobject/trait/interface/NotifySell';
+import { NotifyAttack } from '@/game/gameobject/trait/interface/NotifyAttack';
+import { NotifyTeleport } from '@/game/gameobject/trait/interface/NotifyTeleport';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { LandType } from '@/game/type/LandType';
 
@@ -16,8 +18,11 @@ import { LandType } from '@/game/type/LandType';
 //   neighbour through AdjacentCell 0x89F688; otherwise the victim's cell),
 //   IsClearToMove, else NearbyLocation 0x703590 (up to 32 rings), then the
 //   victim-cell refusals of 0x62AB40; any failure is Health = 0 + UnInit.
-// The sale with the window closed (0x62A260 -> placement) is the trigger used
-// here for an exit; the sale with the window open is the observable timer.
+// - The sale is not ExitUnit: PointerExpired 0x62A260 places through 0x62AC30
+//   (gamemd.exe.c:460285-460436), the victim's cell or its facing neighbour.
+// The teleport (TeleportLocomotionClass::Process 0x7192F0, a plain ExitUnit at
+// 0x7195CF) is the trigger used here for an exit; the sale with the window open
+// is the observable timer.
 
 const T = 50;
 
@@ -118,12 +123,34 @@ function setup(opts: { naval?: boolean; infantryParasite?: boolean } = {}) {
         gameState.currentTick = tick;
         on.parasiteableTrait[NotifySell.onSell](on, gameState);
     };
-    const exit = () => sellAt(gameState.currentTick);
+    const teleportAt = (tick: number, on: any = host) => {
+        gameState.currentTick = tick;
+        on.parasiteableTrait[NotifyTeleport.onBeforeTeleport](on, gameState, on.tile, tileAt(30, 30));
+    };
+    const exit = () => teleportAt(gameState.currentTick);
+    const sonicLog: any[] = [];
+    const sonicAttacker: any = {
+        weapon: {
+            rules: { damage: 10 },
+            warhead: {
+                rules: { sonic: true },
+                canDamage: () => true,
+                computeDamage: (d: number) => d,
+                inflictDamage: (d: number, obj: any) => sonicLog.push(['damage', d, obj]),
+            },
+        },
+        obj: { unitOrderTrait: { getCurrentTask: () => undefined } },
+    };
+    const sonicAt = (tick: number, on: any = host) => {
+        gameState.currentTick = tick;
+        on.parasiteableTrait[NotifyAttack.onAttack](on, sonicAttacker, gameState);
+    };
     const placedTile = () => placed.find((p) => p.obj === parasite)?.tile;
     const killed = () => destroyed.find((args) => args[0] === parasite);
     return {
         host, trait, parasite, weapon, gameState, world, tileAt, put, bridges, obstacleQueries,
         destroyed, placed, tasks, makeHost, makeParasite, hitAt, sellAt, exit, placedTile, killed,
+        teleportAt, sonicAt, sonicLog,
     };
 }
 
@@ -314,5 +341,115 @@ describe('the exit cell (ParasiteClass::ExitUnit 0x62A4A0, 0x62AB40)', () => {
         s.exit();
         expect(s.killed()).toBeDefined();
         expect(limboData.destroyedByUnInit).toBe(true);
+    });
+});
+
+const building = () => ({ isUnit: () => false, isBuilding: () => true, isTerrain: () => false });
+
+describe('the sale placement (0x62A260 -> 0x62AC30, gamemd.exe.c:460285-460436)', () => {
+    test("AC-16: a sale onto a clear host cell places the drone on that cell, the live host notwithstanding", () => {
+        const s = setup();
+        s.sellAt(0);
+        expect(s.placedTile()).toBe(s.tileAt(5, 5));
+        expect(s.killed()).toBeUndefined();
+    });
+
+    test('AC-17: a sale with a building on the host cell places the drone on the facing neighbour, no turn', () => {
+        // Port direction (ccw from north) -> retail octant neighbour (AdjacentCell).
+        const cases: Array<[number, number, number]> = [
+            [0, 0, -1], [45, -1, -1], [90, -1, 0], [135, -1, 1],
+            [180, 0, 1], [225, 1, 1], [270, 1, 0], [315, 1, -1],
+        ];
+        for (const [direction, dx, dy] of cases) {
+            const s = setup();
+            s.host.direction = direction;
+            s.put(s.tileAt(5, 5), building());
+            s.sellAt(0);
+            expect({ direction, tile: s.placedTile() }).toEqual({ direction, tile: s.tileAt(5 + dx, 5 + dy) });
+            expect(s.killed()).toBeUndefined();
+        }
+    });
+
+    test('AC-18: a sale whose neighbour is Water, Rock or Beach destroys a non-naval drone uncredited', () => {
+        for (const landType of [LandType.Water, LandType.Rock, LandType.Beach]) {
+            const s = setup();
+            s.put(s.tileAt(5, 5), building());
+            s.tileAt(5, 4).landType = landType;
+            s.sellAt(0);
+            expect({ landType, killed: !!s.killed() }).toEqual({ landType, killed: true });
+            expect(s.killed()[1]).toBeUndefined();
+            expect(s.placed).toHaveLength(0);
+        }
+        // A naval drone takes the water neighbour.
+        const naval = setup({ naval: true });
+        naval.put(naval.tileAt(5, 5), building());
+        naval.tileAt(5, 4).landType = LandType.Water;
+        naval.sellAt(0);
+        expect(naval.placedTile()).toBe(naval.tileAt(5, 4));
+        // A bridge on the host's cell (not the neighbour's) lifts the refusal (:460339-460344).
+        const bridged = setup();
+        bridged.tileAt(5, 5).landType = LandType.Water;
+        bridged.bridges.add(bridged.tileAt(5, 5));
+        bridged.put(bridged.tileAt(5, 5), building());
+        bridged.tileAt(5, 4).landType = LandType.Water;
+        bridged.sellAt(0);
+        expect(bridged.placedTile()).toBe(bridged.tileAt(5, 4));
+    });
+
+    test('AC-19: a sale from a host in the air zone places the drone on the facing neighbour', () => {
+        const s = setup();
+        s.host.zone = ZoneType.Air;
+        s.sellAt(0);
+        expect(s.placedTile()).toBe(s.tileAt(5, 4));
+    });
+});
+
+describe('the sonic hit and the teleport read the running SuppressionTimer', () => {
+    test('AC-20: a sonic hit inside an open window destroys a non-naval drone uncredited, with no stun and no damage', () => {
+        const s = setup();
+        s.hitAt(10, 100); // open to tick 160
+        s.sonicAt(100);
+        expect(s.killed()).toBeDefined();
+        expect(s.killed()[1]).toBeUndefined();
+        expect(s.destroyed.filter((args) => args[0] === s.parasite)).toHaveLength(1);
+        expect(s.placed).toHaveLength(0);
+        expect(s.tasks).toHaveLength(0);
+        expect(s.sonicLog).toHaveLength(0);
+    });
+
+    test('AC-21: a sonic hit after the window closes places and stuns the drone', () => {
+        const s = setup();
+        s.hitAt(10, 100); // closed from tick 160
+        s.sonicAt(160);
+        expect(s.killed()).toBeUndefined();
+        expect(s.placed).toHaveLength(1);
+        expect(s.tasks).toHaveLength(1);
+    });
+
+    test('AC-22: a naval parasite is not destroyed by a sonic hit inside the window', () => {
+        const s = setup({ naval: true });
+        s.hitAt(10, 100);
+        s.sonicAt(100);
+        expect(s.killed()).toBeUndefined();
+        expect(s.placed).toHaveLength(1);
+    });
+
+    test('AC-23: a teleport inside an open window destroys a non-naval drone uncredited', () => {
+        const s = setup();
+        s.hitAt(10, 100);
+        s.teleportAt(100);
+        expect(s.killed()).toBeDefined();
+        expect(s.killed()[1]).toBeUndefined();
+        expect(s.placed).toHaveLength(0);
+        expect(s.tasks).toHaveLength(0);
+    });
+
+    test('AC-24: a teleport with the host on its cell places the drone in ring 1', () => {
+        const s = setup();
+        s.teleportAt(0);
+        const tile = s.placedTile();
+        expect(tile).toBeDefined();
+        expect(Math.max(Math.abs(tile.rx - 5), Math.abs(tile.ry - 5))).toBe(1);
+        expect(s.obstacleQueries[0]).toBe(s.tileAt(5, 5));
     });
 });

@@ -48,12 +48,22 @@ const retailOctant = (raw: number): number => (((raw >>> 12) + 1) >>> 1) & 7;
 // raw = (360 - direction) * 0x10000 / 360. By port direction:
 //   0 -> (1,0)   45 -> (-1,1)   90 -> (0,1)   135 -> (1,1)
 //   180 -> (1,0) 225 -> (1,-1)  270 -> (0,1)  315 -> (1,1)
-export function navalExitOffset(direction: number): readonly [number, number] {
+const retailRawFacing = (direction: number): number => {
     const degrees = (((360 - direction) % 360) + 360) % 360;
-    const raw = Math.round((degrees * 0x10000) / 360) & 0xffff;
+    return Math.round((degrees * 0x10000) / 360) & 0xffff;
+};
+export function navalExitOffset(direction: number): readonly [number, number] {
+    const raw = retailRawFacing(direction);
     const turned = (retailOctant(raw) <= 2 ? raw + 0x3fff : raw - 0x3fff) & 0xffff;
     return ADJACENT_CELL[retailOctant(turned)];
 }
+// The sale's fallback cell. 0x62AC30 (gamemd.exe.c:460331-460333) reads the same
+// primary facing (+0x388) and takes AdjacentCell of its octant, with no turn.
+// By port direction: 0 -> (0,-1), 90 -> (-1,0), 180 -> (0,1), 270 -> (1,0).
+export function facingNeighbourOffset(direction: number): readonly [number, number] {
+    return ADJACENT_CELL[retailOctant(retailRawFacing(direction))];
+}
+const EXIT_REFUSED_LAND: ReadonlyArray<LandType> = [LandType.Water, LandType.Rock, LandType.Beach];
 export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, NotifyAttack, NotifyDestroy, NotifyTeleport, NotifySell {
     private gameObject: any;
     private beingBoarded: boolean = false;
@@ -165,6 +175,10 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     // It forks on the parasite type's Naval flag (:30-31,39), not on Organic: a
     // Naval parasite is placed and stunned (:66-70, :148-153), any other one is
     // killed by UnInit (:40-53).
+    // ceiling: retail writes 50 into the SuppressionTimer before this exit (repair
+    // 0x4D740E and 0x6F4DA6, grinder 0x73A18D); the port does not. No stock effect:
+    // the Naval branch never reads it, and a placed Squid is stunned 3 x 99 = 297
+    // frames, past the 50. Upgrade path: arm the timer here if a mod shows a gap.
     private exitSuppressed(host: any, gameState: any): void {
         if (this.parasite.rules.naval) {
             const parasite = this.parasite;
@@ -214,8 +228,9 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     // parasite's PointerExpired 0x62A260 (ParasiteClass vtable 0x7EF890, slot
     // +0x28). With the SuppressionTimer running and the drone not Iron-Curtained
     // the drone is UnInit'd silently (gamemd.exe.c:459880-885); otherwise it is placed and
-    // its orders cleared, with no ParalysisTimer (gamemd.exe.c:459839-874). A sale after
-    // onConsumed finds no parasite and does nothing.
+    // its orders cleared, with no ParalysisTimer (gamemd.exe.c:459839-874). The
+    // placement is 0x62AC30, not ExitUnit (placeOnSale). A sale after onConsumed
+    // finds no parasite and does nothing.
     [NotifySell.onSell](target: any, gameState: any): void {
         if (!this.parasite || this.parasite.isDestroyed)
             return;
@@ -224,8 +239,40 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
         }
         else {
             this.parasiteWeapon.expireCooldown();
-            this.evictOrDestroyParasite(target, gameState);
+            this.placeOnSale(target, gameState);
         }
+    }
+    // Retail's sale placement, 0x62AC30 (gamemd.exe.c:460285-460436). It has no
+    // IsClearToMove test and no ring search. Where 0x62AB40 passes on the victim's
+    // cell, the drone takes the victim's own coordinates and bridge level
+    // (:460408-460431). Otherwise it takes the neighbour in the victim's facing
+    // octant (:460331-460333), and is destroyed only when it is non-naval, that
+    // neighbour is Water, Rock or Beach, and the victim's cell has no bridge
+    // (:460334-460350; the land type is the neighbour's, the bridge test the
+    // victim's cell). 0x62A260 then Unlimbos with IKnowWhatImDoing raised
+    // (:459825-459832), so occupancy does not refuse; a failed Unlimbo would UnInit.
+    // On the neighbour, the drone goes on its bridge when the victim is on a bridge
+    // or the neighbour's ground lies below the victim's cell (:460367-460392).
+    private placeOnSale(host: any, gameState: any): void {
+        const map = gameState.map;
+        if (this.canExistOnHostCell(host, gameState)) {
+            this.placeParasite(host, host.tile, host.onBridge, gameState);
+            return;
+        }
+        const [dx, dy] = facingNeighbourOffset(host.direction ?? 0);
+        const tile = map.tiles.getByMapCoords(host.tile.rx + dx, host.tile.ry + dy);
+        // Retail's GetNeighbourContent never fails; off the map the port has no
+        // tile, and the drone is destroyed as retail's invalid coordinate would be.
+        if (!tile ||
+            (!this.parasite.rules.naval &&
+                EXIT_REFUSED_LAND.includes(tile.landType) &&
+                !map.tileOccupation.getBridgeOnTile(host.tile))) {
+            this.killUncredited(gameState);
+            return;
+        }
+        const onBridge = !!map.tileOccupation.getBridgeOnTile(tile) &&
+            (!!host.onBridge || tile.z < host.tile.z);
+        this.placeParasite(host, tile, onBridge, gameState);
     }
     // Retail's FootClass::ReceiveDamage 0x4D7330:19-29 arms the parasite's
     // SuppressionTimer when the attacker is not that parasite (no attacker
@@ -254,16 +301,24 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
             !attacker?.weapon?.warhead.rules.sonic) {
             return;
         }
+        // Retail's sonic branch (FootClass::ReceiveDamage 0x4D735F) calls ExitUnit
+        // with the SuppressionTimer as it stands, before this hit arms it, and then
+        // clears the attacker's target whatever the exit did (0x4D7330:14-17).
         const parasite = this.parasite;
         const weapon = this.parasiteWeapon;
-        this.evictOrDestroyParasite(target, gameState);
-        if (parasite.isDestroyed)
-            return;
-        this.stunParasite(parasite, weapon, gameState);
-        const warhead = attacker.weapon.warhead;
-        if (warhead.canDamage(parasite, parasite.tile, parasite.zone)) {
-            const damage = warhead.computeDamage(attacker.weapon.rules.damage, parasite, gameState);
-            warhead.inflictDamage(damage, parasite, attacker, gameState);
+        if (!parasite.rules.naval && this.isSuppressionWindowOpen(gameState)) {
+            this.killUncredited(gameState);
+        }
+        else {
+            this.evictOrDestroyParasite(target, gameState);
+        }
+        if (!parasite.isDestroyed) {
+            this.stunParasite(parasite, weapon, gameState);
+            const warhead = attacker.weapon.warhead;
+            if (warhead.canDamage(parasite, parasite.tile, parasite.zone)) {
+                const damage = warhead.computeDamage(attacker.weapon.rules.damage, parasite, gameState);
+                warhead.inflictDamage(damage, parasite, attacker, gameState);
+            }
         }
         const currentTask = attacker.obj?.unitOrderTrait.getCurrentTask();
         if (currentTask instanceof AttackTask &&
@@ -295,13 +350,20 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
         const timer = this.parasite.suppressionTimer;
         return !!timer && gameState.currentTick - timer.startTick < timer.timeLeft;
     }
+    // Retail's TeleportLocomotionClass::Process 0x7192F0 calls a plain ExitUnit
+    // (0x7195CF, gamemd.exe.c:653029-653031) with the victim still on its cell and
+    // the SuppressionTimer as it stands.
     [NotifyTeleport.onBeforeTeleport](target: any, gameState: any, fromTile: any, toTile: any): void {
         if (!fromTile || !toTile || !this.parasite || this.parasite.isDestroyed)
             return;
+        if (!this.parasite.rules.naval && this.isSuppressionWindowOpen(gameState)) {
+            this.killUncredited(gameState);
+            return;
+        }
         this.parasiteWeapon.expireCooldown();
         const parasite = this.parasite;
         const weapon = this.parasiteWeapon;
-        this.evictOrDestroyParasite(target, gameState, true);
+        this.evictOrDestroyParasite(target, gameState);
         if (!parasite.isDestroyed) {
             this.stunParasite(parasite, weapon, gameState);
         }
@@ -329,9 +391,7 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     // sends the search to TechnoClass::NearbyLocation 0x703590, at most 32 rings.
     // 0x62AB40 then refuses on the host's cell (canExistOnHostCell). Any failure
     // is Health = 0 + UnInit (the branch before LAB_0062a862): no killer, no
-    // credit, no DieSound.
-    // The teleport branch is the port's own: a non-Organic parasite goes back on
-    // the host's tile, with no occupancy test and no search.
+    // credit, no DieSound. The sale does not come here (placeOnSale).
     // ceiling: the spiral takes any clear cell; retail's NearByLocation also
     // requires the parasite's MovementZone and the zone (connected area) of the
     // start cell (0x703590 -> 0x56D230). Upgrade path: pass the pathfinder's
@@ -340,15 +400,17 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     // the parasite's own coordinates (0x703590 with no target reads the
     // parasite's GetCoords), which the port does not keep for a parasite in
     // limbo. Upgrade path: keep the parasite's coordinates in step with its host.
-    private evictOrDestroyParasite(host: any, gameState: any, teleporting: boolean = false): void {
+    private evictOrDestroyParasite(host: any, gameState: any): void {
         if (!this.parasite || this.parasite.isDestroyed)
             return;
-        const targetTile = this.findExitTile(host, gameState, teleporting);
+        const targetTile = this.findExitTile(host, gameState);
         if (!targetTile || !this.canExistOnHostCell(host, gameState)) {
             this.killUncredited(gameState);
             return;
         }
-        const onBridge = host.onBridge;
+        this.placeParasite(host, targetTile, host.onBridge, gameState);
+    }
+    private placeParasite(host: any, targetTile: any, onBridge: boolean, gameState: any): void {
         this.parasite.onBridge = onBridge;
         this.parasite.position.subCell = this.parasite.isInfantry()
             ? host.position.subCell
@@ -361,14 +423,11 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
         gameState.unlimboObject(this.parasite, targetTile, true);
         this.uninfest();
     }
-    private findExitTile(host: any, gameState: any, teleporting: boolean): any {
+    private findExitTile(host: any, gameState: any): any {
         const parasite = this.parasite;
         const map = gameState.map;
         const onBridge = host.onBridge;
         const isPassable = (tile: any) => map.terrain.getPassableSpeed(tile, parasite.rules.speedType, parasite.isInfantry(), onBridge) > 0;
-        if (teleporting && !parasite.rules.organic) {
-            return isPassable(host.tile) ? host.tile : undefined;
-        }
         const isClear = (tile: any) => isPassable(tile) &&
             !map.terrain
                 .findObstacles({ tile, onBridge }, parasite)
@@ -389,9 +448,11 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     // not come out onto Water, Rock or Beach with no bridge; no parasite comes out
     // onto a building (CellClass::GetBuilding 0x47C520).
     // ceiling: "with a bridge" is the port's bridge on the tile; retail reads the
-    // cell's bridge flag (+0x140 & 0x100) and two bridge tile-index ranges
-    // (0x4A..0x63, 0xCD..0xE6). Upgrade path: test those ranges against the
-    // tile's tileNum if a bridge-less cell with such an index turns up.
+    // cell's bridge flag (+0x140 & 0x100) and the value at cell+0x44 against
+    // 74..99 and 205..230 (gamemd.exe.c:460274-460277). Those ranges are exactly
+    // the low-bridge overlay ids (BridgeOverlayTypes.isLowBridge), so +0x44 is most
+    // likely the cell's overlay index, not a tile number (an inference: the field
+    // is unnamed). Upgrade path: also pass a cell whose Overlay.isLowBridge() holds.
     private canExistOnHostCell(host: any, gameState: any): boolean {
         const parasite = this.parasite;
         const map = gameState.map;
@@ -401,7 +462,7 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
         if (!parasite.rules.naval) {
             if (parasite.isVehicle() && objects.some((obj: any) => obj.isTerrain()))
                 return false;
-            if ([LandType.Water, LandType.Rock, LandType.Beach].includes(host.tile.landType) &&
+            if (EXIT_REFUSED_LAND.includes(host.tile.landType) &&
                 !map.tileOccupation.getBridgeOnTile(host.tile)) {
                 return false;
             }
