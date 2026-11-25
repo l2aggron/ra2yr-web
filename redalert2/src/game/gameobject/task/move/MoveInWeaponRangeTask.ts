@@ -546,10 +546,6 @@ export class MoveInWeaponRangeTask extends MoveTask {
             this.recalcMinRange = true;
         }
         this.target = newTarget;
-        if (this.options?.ignoredBlockers) {
-            this.options.ignoredBlockers =
-                newTarget instanceof GameObject ? [newTarget] : undefined;
-        }
         if (!this.options) {
             this.options = {};
         }

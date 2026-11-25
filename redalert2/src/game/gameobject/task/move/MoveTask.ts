@@ -24,6 +24,7 @@ import type { Game } from "@/game/Game";
 import type { Tile } from "@/game/map/Tile";
 import type { GameObject } from "@/game/gameobject/GameObject";
 import type { Bridge } from "@/game/gameobject/Bridge";
+import type { Building } from "@/game/gameobject/Building";
 import type { Unit } from "@/game/gameobject/Unit";
 import type { Vehicle } from "@/game/gameobject/Vehicle";
 import type { Locomotor } from "@/game/gameobject/locomotor/Locomotor";
@@ -57,7 +58,8 @@ interface BlockedPathNode {
 }
 interface GroundPathPlan {
     path: PathNode[];
-    ignoredBlockers: GameObject[];
+    /** The building the unit stands in, granted by this plan (SPEC-PASS-48). */
+    startBuildingGrant?: Building;
     blockedPathNodes: BlockedPathNode[];
 }
 interface TargetLinesConfig {
@@ -90,6 +92,12 @@ export class MoveTask extends Task {
     private groundPathPlan?: GroundPathPlan;
     private targetOffset?: Vector2;
     private inPlanningForTicks?: number;
+    /**
+     * The building the unit stood in when a plan started there (SPEC-PASS-48).
+     * Kept out of `options`, which belong to the caller and are shared with
+     * duplicate(); read only through ignoredBlockersFor().
+     */
+    private startBuildingGrant?: Building;
     constructor(game: Game, targetTile: Tile, toBridge: boolean, options?: MoveOptions) {
         super();
         this.game = game;
@@ -102,7 +110,39 @@ export class MoveTask extends Task {
         this.targetLinesConfig = { pathNodes: [] };
     }
     duplicate(): MoveTask {
+        // The start-building grant is task state, not an option: the copy
+        // starts without it and grants anew if it plans from inside a building.
         return new MoveTask(this.game, this.targetTile, this.toBridge, this.options);
+    }
+    /**
+     * The blockers this task may pass: the caller's `ignoredBlockers` plus the
+     * start-building grant while it lasts (SPEC-PASS-48). The grant ends for
+     * good once the unit's tile is off the building's footprint or the
+     * building is no longer spawned. Both inputs are sim state, so every
+     * client ends it on the same tick.
+     *
+     * ceiling: the end is a footprint test, not retail's radio protocol -
+     * retail sends RadioCommand 3 (over and out) when the cell ahead of the
+     * unit holds no building (gamemd.exe.c:682711-682723), from
+     * UnitClass::AssignDestination (:685835-685843) and on a player order
+     * (:166663-166678). Upgrade path: a real link object between unit and
+     * building that those three sites close.
+     */
+    private ignoredBlockersFor(unit: Unit): GameObject[] | undefined {
+        const ignored = this.options?.ignoredBlockers;
+        const grant = this.startBuildingGrant;
+        if (!grant) {
+            return ignored;
+        }
+        if (!grant.isSpawned ||
+            !this.game.map.tileOccupation.calculateTilesForGameObject(grant.tile, grant).includes(unit.tile)) {
+            this.startBuildingGrant = undefined;
+            return ignored;
+        }
+        if (ignored?.includes(grant)) {
+            return ignored;
+        }
+        return ignored ? [...ignored, grant] : [grant];
     }
     setForceMove(force: boolean): void {
         if (force) {
@@ -205,7 +245,7 @@ export class MoveTask extends Task {
         let targetBridge = canUseBridgeLayer && this.toBridge
             ? map.tileOccupation.getBridgeOnTile(this.targetTile)
             : undefined;
-        const ignoredBlockers = this.options?.ignoredBlockers;
+        const ignoredBlockers = this.ignoredBlockersFor(unit);
         const finder = new RadialTileFinder(map.tiles, map.mapBounds, targetTile, { width: 1, height: 1 }, 0, 5, (tile) => {
             const bridge = canUseBridgeLayer
                 ? map.tileOccupation.getBridgeOnTile(tile)
@@ -245,17 +285,17 @@ export class MoveTask extends Task {
         }
         const plan: GroundPathPlan = {
             path: [],
-            ignoredBlockers: [],
             blockedPathNodes: []
         };
+        const ignoredBlockers = this.ignoredBlockersFor(unit);
         const startBuilding = this.game.map
             .getObjectsOnTile(startTile)
             .find((obj) => obj.isBuilding());
         if (startBuilding &&
             !this.game.map.terrain.getPassableSpeed(startTile, unit.rules.speedType, unit.isInfantry(), false, [], false, crushesAllWalls(unit.rules.movementZone))) {
-            const isIgnored = this.options?.ignoredBlockers?.includes(startBuilding);
+            const isIgnored = ignoredBlockers?.includes(startBuilding);
             if (!isIgnored) {
-                plan.ignoredBlockers.push(startBuilding);
+                plan.startBuildingGrant = startBuilding as Building;
             }
             if (!isIgnored && startBuilding.dockTrait) {
                 const dockTiles = new Set(startBuilding.dockTrait?.getAllDockTiles());
@@ -285,9 +325,9 @@ export class MoveTask extends Task {
         }
         const allIgnoredBlockers = [
             ...new Set([
-                ...(this.options?.ignoredBlockers ?? []),
+                ...(ignoredBlockers ?? []),
                 ...(this.options?.pathFinderIgnoredBlockers ?? []),
-                ...plan.ignoredBlockers
+                ...(plan.startBuildingGrant ? [plan.startBuildingGrant] : [])
             ])
         ];
         const allBlockedNodes = [...this.blockedPathNodes, ...plan.blockedPathNodes];
@@ -336,10 +376,8 @@ export class MoveTask extends Task {
     }
     private applyGroundPathPlan(plan: GroundPathPlan): PathNode[] {
         this.blockedPathNodes = this.blockedPathNodes.filter((blocked) => blocked.obj.isSpawned && blocked.node.tile === blocked.obj.tile);
-        if (plan.ignoredBlockers.length) {
-            this.options ??= {};
-            this.options.ignoredBlockers ??= [];
-            this.options.ignoredBlockers.push(...plan.ignoredBlockers);
+        if (plan.startBuildingGrant) {
+            this.startBuildingGrant = plan.startBuildingGrant;
         }
         this.blockedPathNodes.push(...plan.blockedPathNodes);
         return plan.path;
@@ -572,6 +610,7 @@ export class MoveTask extends Task {
                     .slice(this.path!.indexOf(unit.moveTrait.currentWaypoint!))
                     .reverse();
                 const currentVelocity = unit.moveTrait.velocity.length();
+                const ignoredBlockers = this.ignoredBlockersFor(unit);
                 for (const node of pathToCheck) {
                     if (node.onBridge?.isDestroyed) {
                         node.onBridge = undefined;
@@ -584,7 +623,7 @@ export class MoveTask extends Task {
                     }
                 }
                 for (const node of pathToCheck) {
-                    if (!map.terrain.getPassableSpeed(node.tile, unit.rules.speedType, unit.isInfantry(), !!node.onBridge, this.options?.ignoredBlockers, false, crushesAllWalls(unit.rules.movementZone))) {
+                    if (!map.terrain.getPassableSpeed(node.tile, unit.rules.speedType, unit.isInfantry(), !!node.onBridge, ignoredBlockers, false, crushesAllWalls(unit.rules.movementZone))) {
                         if (this.options?.stopOnBlocker &&
                             map.terrain
                                 .findObstacles(node, unit)
@@ -619,7 +658,7 @@ export class MoveTask extends Task {
                     }
                     const obstacles = map.terrain
                         .findObstacles(node, unit)
-                        .filter((obstacle) => !this.options?.ignoredBlockers?.includes(obstacle.obj));
+                        .filter((obstacle) => !ignoredBlockers?.includes(obstacle.obj));
                     for (const obstacle of obstacles) {
                         if (obstacle.static) {
                             this.needsPathUpdate = true;
@@ -659,7 +698,7 @@ export class MoveTask extends Task {
                         const blockerVelocity = blocker.isUnit() ? blocker.moveTrait.velocity.length() : 0;
                         if (blocker.isAircraft() &&
                             blocker.zone === ZoneType.Ground &&
-                            this.options?.ignoredBlockers?.some((ignored) => ignored.isBuilding() && ignored.dockTrait?.isDocked(blocker))) {
+                            ignoredBlockers?.some((ignored) => ignored.isBuilding() && ignored.dockTrait?.isDocked(blocker))) {
                             continue;
                         }
                         if (pathToCheck.length === 1 &&
@@ -698,7 +737,7 @@ export class MoveTask extends Task {
                             }
                             const freeWaypointIndex = findIndexReverse(this.path!.slice(0, this.path!.indexOf(node)), (waypoint) => !map.terrain
                                 .findObstacles(waypoint, unit)
-                                .filter((obstacle) => !this.options?.ignoredBlockers?.includes(obstacle.obj)).length);
+                                .filter((obstacle) => !ignoredBlockers?.includes(obstacle.obj)).length);
                             if (freeWaypointIndex === -1) {
                                 if (this.canStopAtTile(unit, unit.tile, unit.onBridge) &&
                                     this.isCloseEnoughToDest(unit, unit.tile, this.options?.closeEnoughTiles)) {
@@ -731,9 +770,9 @@ export class MoveTask extends Task {
                                     excludeTiles: (testNode) => (forceGroundLayer && !!testNode.onBridge) ||
                                         !!map.terrain
                                             .findObstacles(testNode, unit)
-                                            .filter((obstacle) => !this.options?.ignoredBlockers?.includes(obstacle.obj)).length,
+                                            .filter((obstacle) => !ignoredBlockers?.includes(obstacle.obj)).length,
                                     crushesAllWalls: crushesAllWalls(unit.rules.movementZone),
-                                    ignoredBlockers: this.options?.ignoredBlockers
+                                    ignoredBlockers
                                 });
                             }
                             if (!alternatePath.length &&
@@ -1052,7 +1091,7 @@ export class MoveTask extends Task {
             const forceGroundLayer = Target.usesGroundLayerUnderBridge(unit);
             const unitOnBridge = forceGroundLayer ? false : unit.onBridge;
             const crossesAllWalls = crushesAllWalls(unit.rules.movementZone);
-            const islandMap = !this.options?.ignoredBlockers?.length &&
+            const islandMap = !this.ignoredBlockersFor(unit)?.length &&
                 map.terrain.getPassableSpeed(unit.tile, unit.rules.speedType, unit.isInfantry(), unitOnBridge, [], false, crossesAllWalls)
                 ? this.game.map.terrain.getIslandIdMap(unit.rules.speedType, unit.isInfantry(), crossesAllWalls)
                 : undefined;
