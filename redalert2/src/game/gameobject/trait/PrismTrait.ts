@@ -2,6 +2,7 @@ import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Coords } from "@/game/Coords";
 import { fnv32a } from "@/util/math";
+import { WeaponType } from "@/game/WeaponType";
 
 /** Retail `enum PrismChargeState`, BuildingClass::PrismStage +0x704. */
 export enum PrismStage {
@@ -11,20 +12,27 @@ export enum PrismStage {
 }
 
 /**
- * The Prism Tower support chain, retail's three-state machine on a PrismType
- * building ([General] PrismType).
+ * Retail's stage-1 charge of a delayed-fire building, BuildingClass::PrismStage
+ * +0x704 with the countdown +0x714 and the weapon index +0x708. Two kinds of
+ * building carry it: the [General] PrismType tower, which also runs the
+ * support chain (`recruitsSupport`), and a building whose art declares
+ * IsAnimDelayedFire=yes (the Tesla Coil), which charges alone.
  *
- * - The master's AttackTask calls `prepareMasterShot` once per tick at its fire
- *   gate (BuildingClass::Mission_Attack 0x44ACF0): each call recruits the one
- *   nearest eligible tower, and the call that finds none (or hits
- *   PrismSupportMax) turns the master into a Master with the charge countdown.
- *   The task then binds its shot with `bindCharge`.
+ * - The AttackTask arms the charge at its fire gate
+ *   (BuildingClass::Mission_Attack 0x44ACF0). A prism master calls
+ *   `prepareMasterShot` once per tick: each call recruits the one nearest
+ *   eligible tower, and the call that finds none (or hits PrismSupportMax)
+ *   arms the master (loc_44B595). An IsAnimDelayedFire building arms on the
+ *   first pass through `armDelayedFire` (gamemd.exe.c:64384-64395). Either
+ *   way the building becomes a Master with the countdown DelayedFireDelay and
+ *   keeps the weapon it armed with. The task then binds its shot with
+ *   `bindCharge`.
  * - `onTick` is BuildingClass::UpdatePrism 0x4503F0, run every frame from
  *   BuildingClass::Update: it counts the charge down; at zero a Slave fires its
  *   support beam at the master and a Master hands the tick to the AttackTask
- *   bound to the charge, which fires the master's shot in that same tick
- *   (0x4503F0, gamemd.exe.c:68269-68288). Retail fires at whatever target the
- *   master holds at zero, so an attack task that starts during the charge
+ *   bound to the charge, which fires the armed weapon in that same tick
+ *   (0x4503F0, gamemd.exe.c:68266-68293). Retail fires at whatever target the
+ *   building holds at zero, so an attack task that starts during the charge
  *   binds the shot to itself (`hasUnboundCharge`).
  * - While the countdown runs, TechnoClass::GetFireError 0x6FC0B0 answers REARM:
  *   `isCharging` is that gate.
@@ -48,8 +56,20 @@ export class PrismTrait {
      */
     private onCharged?: () => void;
     private chargeOwner?: object;
+    /**
+     * The weapon slot the Master armed with, retail +0x708: a weapon index,
+     * which UpdatePrism hands to GetFireError and Fire at zero. A weapon swap
+     * after arming does not reach the shot.
+     */
+    private armedSlot?: WeaponType;
     /** The game tick of the last `onTick`, to tell the two arming orders apart. */
     private lastTick: number = -1;
+
+    /**
+     * @param recruitsSupport true for the [General] PrismType tower, false for
+     *   an IsAnimDelayedFire building, which charges without supporters.
+     */
+    constructor(public readonly recruitsSupport: boolean = true) {}
 
     /** Retail GetFireError REARM while +0x714 != 0. */
     isCharging(): boolean {
@@ -60,31 +80,61 @@ export class PrismTrait {
      * One pass of the master's recruiting scan. Returns true when a supporter
      * was recruited on this call: the caller ends its tick and scans again on
      * the next one. Returns false once the scan has nothing left to take; the
-     * building is then a Master, and the callback given to `bindCharge` runs
-     * on the tick its countdown reaches zero.
+     * building is then a Master armed with `weapon`, and the callback given to
+     * `bindCharge` runs on the tick its countdown reaches zero.
      */
-    prepareMasterShot(master: any, game: any): boolean {
+    prepareMasterShot(master: any, game: any, weapon?: any): boolean {
         if (this.supportingCount < game.rules.general.prism.supportMax && this.recruit(master, game)) {
             this.supportingCount++;
             return true;
         }
-        // 0x44ACF0 loc_44B595: the master takes its own type's DelayedFireDelay
-        // (+0x16EC) as the countdown and PrismStage 1. Retail's Mission_Attack
-        // runs before UpdatePrism in the same frame, so the first decrement
-        // falls in the arming frame. A task ticked from UnitOrderTrait arms
-        // before this trait's tick; a passive acquisition ticks its new task
-        // from AttackTrait, after this trait's tick: then the arming frame's
+        this.arm(master, game, weapon);
+        return false;
+    }
+
+    /**
+     * Arms an IsAnimDelayedFire building in one pass, with no recruiting scan:
+     * retail 0x44ACF0 (gamemd.exe.c:64384-64395) sets +0x714 to the type's
+     * DelayedFireDelay, +0x708 to the weapon index and +0x704 to 1.
+     */
+    armDelayedFire(building: any, game: any, weapon: any): void {
+        this.arm(building, game, weapon);
+    }
+
+    /**
+     * The building's weapon in the slot the charge was armed with (retail
+     * +0x708), looked up now as retail's TechnoClass::GetWeapon does at zero.
+     * Undefined when no slot is stored.
+     */
+    getArmedWeapon(building: any): any {
+        switch (this.armedSlot) {
+            case WeaponType.Primary:
+                return building.primaryWeapon;
+            case WeaponType.Secondary:
+                return building.secondaryWeapon;
+            default:
+                return undefined;
+        }
+    }
+
+    private arm(building: any, game: any, weapon: any): void {
+        // The building takes its own type's DelayedFireDelay (+0x16EC) as the
+        // countdown and PrismStage 1. Retail's Mission_Attack runs before
+        // UpdatePrism in the same frame, so the first decrement falls in the
+        // arming frame. A task ticked from UnitOrderTrait arms before this
+        // trait's tick; a passive acquisition ticks its new task from
+        // AttackTrait, after this trait's tick: then the arming frame's
         // decrement is already spent, and it is taken here. Both paths fire
         // DelayedFireDelay - 1 frames after the arming frame.
         // ceiling: with DelayedFireDelay <= 1 the late path fires one frame
         // after retail (the arming frame's tick is gone); stock values are 28.
         this.stage = PrismStage.Master;
         this.countdown = this.lastTick === game.currentTick
-            ? Math.max(master.art.fireUp - 1, 1)
-            : master.art.fireUp;
+            ? Math.max(building.art.fireUp - 1, 1)
+            : building.art.fireUp;
+        this.armedSlot = weapon?.type;
         this.onCharged = undefined;
         this.chargeOwner = undefined;
-        return false;
     }
 
     /**
@@ -212,6 +262,7 @@ export class PrismTrait {
             this.onCharged = undefined;
             this.chargeOwner = undefined;
             onCharged?.();
+            this.armedSlot = undefined;
         }
     }
 

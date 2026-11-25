@@ -234,7 +234,7 @@ export class AttackTask extends Task {
         // does not touch it in retail. The towers it recruited keep charging
         // and fire on their own countdowns: UpdatePrism 0x4503F0 never cancels
         // them.
-        if (obj.prismTrait && this.weapon.type !== WeaponType.Secondary) {
+        if (this.holdsDelayedFire(obj)) {
             obj.prismTrait.clearCharge(this);
             if (!this.isCancelling()) {
                 obj.prismTrait.resetSupport();
@@ -278,8 +278,9 @@ export class AttackTask extends Task {
         }
         let targetObj = this.target.obj;
         const moveTask = this.children.find((task) => task instanceof MoveInWeaponRangeTask) as MoveInWeaponRangeTask | undefined;
-        // A charging prism master's FireUp is the countdown of its PrismTrait,
-        // which fires the shot itself (releasePrismShot). Unlike the FireUp
+        // A charging Master's FireUp (a prism master or an IsAnimDelayedFire
+        // building) is the countdown of its PrismTrait, which fires the shot
+        // itself (releaseChargedShot). Unlike the FireUp
         // wait of other weapons it yields to a cancel: the task ends, and the
         // countdown runs out without a shot unless a new attack task takes
         // the charge over.
@@ -687,17 +688,18 @@ export class AttackTask extends Task {
         if (attackTrait.isOnCooldown(obj)) {
             return false;
         }
-        // A master whose charge outlived the task that armed it: retail's
-        // UpdatePrism 0x4503F0 fires at zero at whatever target the master
-        // then holds (gamemd.exe.c:68269-68288), so this task takes the shot
-        // over. The countdown and the support count stay as they are.
+        // A Master whose charge outlived the task that armed it: retail's
+        // UpdatePrism 0x4503F0 fires the armed weapon (+0x708) at zero at
+        // whatever target the building then holds (gamemd.exe.c:68266-68293),
+        // so this task takes the shot over. The countdown, the armed weapon and
+        // the support count stay as they are.
         // ceiling: UnitOrderTrait first ticks a task pushed in the frame the old
         // one ended on the next frame, so an order that lands with the countdown
         // at 1 misses the takeover and re-arms (shot ~28 frames late); retail
         // assigns the target at order time. Upgrade path: take the charge over
         // when the order is added.
-        if (obj.prismTrait?.hasUnboundCharge() && this.weapon.type !== WeaponType.Secondary) {
-            obj.prismTrait.bindCharge(this, () => this.releasePrismShot(obj));
+        if (this.holdsDelayedFire(obj) && obj.prismTrait.hasUnboundCharge()) {
+            obj.prismTrait.bindCharge(this, () => this.releaseChargedShot(obj));
             attackTrait.attackState = AttackState.FireUp;
             return false;
         }
@@ -722,16 +724,25 @@ export class AttackTask extends Task {
         // Retail BuildingClass::Mission_Attack 0x44ACF0: a prism master recruits
         // one supporter per pass and ends the pass; the pass that finds no
         // further one makes it a Master with the countdown DelayedFireDelay.
-        // The shot leaves from PrismTrait's tick at zero (UpdatePrism 0x4503F0),
+        // An IsAnimDelayedFire building (the Tesla Coil) becomes a Master on
+        // the first pass and recruits nobody (gamemd.exe.c:64384-64395). Both
+        // keep this task's weapon as the one to fire (+0x708). The shot leaves
+        // from PrismTrait's tick at zero (UpdatePrism 0x4503F0),
         // DelayedFireDelay - 1 ticks after this one, as UpdatePrism runs after
-        // the mission in BuildingClass::Update 0x43FB20; prepareMasterShot
-        // corrects the countdown when this task runs after PrismTrait's tick.
-        // No FireUp wait is pushed.
-        if (obj.prismTrait && this.weapon.type !== WeaponType.Secondary) {
-            if (obj.prismTrait.prepareMasterShot(obj, this.game)) {
-                return false;
+        // the mission in BuildingClass::Update 0x43FB20; PrismTrait corrects
+        // the countdown when this task runs after its tick. No FireUp wait is
+        // pushed.
+        if (this.holdsDelayedFire(obj)) {
+            const trait = obj.prismTrait;
+            if (trait.recruitsSupport) {
+                if (trait.prepareMasterShot(obj, this.game, this.weapon)) {
+                    return false;
+                }
             }
-            obj.prismTrait.bindCharge(this, () => this.releasePrismShot(obj));
+            else {
+                trait.armDelayedFire(obj, this.game, this.weapon);
+            }
+            trait.bindCharge(this, () => this.releaseChargedShot(obj));
             attackTrait.attackState = AttackState.FireUp;
             return false;
         }
@@ -758,33 +769,47 @@ export class AttackTask extends Task {
                 e.isTerrain());
     }
     /**
-     * The fire gate after a FireUp: the target is still valid and targetable,
-     * in range and in sight, the shot does not cross a bridge deck, and the
-     * shooter is not disabled.
+     * The fire gate after a FireUp: the target is still valid and targetable
+     * by `weapon`, in its range and in sight, the shot does not cross a bridge
+     * deck, and the shooter is not disabled.
      */
-    private canFireAfterFireUp(obj: any): boolean {
+    private canFireAfterFireUp(obj: any, weapon: any = this.weapon): boolean {
         const targetOrTile = this.target.obj || this.target.tile;
         return !obj.attackTrait.isDisabled() &&
             this.game.isValidTarget(this.target.obj) &&
             !this.shouldDropTarget(this.target.obj) &&
-            this.weapon.targeting.canTarget(this.target.obj, this.target.tile, this.game, !!this.options.force, !!this.options.passive) &&
-            this.rangeHelper.isInWeaponRange(obj, targetOrTile, this.weapon, this.game.rules) &&
-            this.losHelper.hasLineOfSight(obj, targetOrTile, this.weapon) &&
+            weapon.targeting.canTarget(this.target.obj, this.target.tile, this.game, !!this.options.force, !!this.options.passive) &&
+            this.rangeHelper.isInWeaponRange(obj, targetOrTile, weapon, this.game.rules) &&
+            this.losHelper.hasLineOfSight(obj, targetOrTile, weapon) &&
             !this.isBridgeCrossFireIllegal(obj);
     }
     /**
-     * The prism master's shot, called by PrismTrait on the tick its countdown
-     * reaches zero (retail UpdatePrism 0x4503F0, gamemd.exe.c:68269-68288).
-     * With the gate open it fires with the support multiplier
-     * (SupportingPrisms * PrismSupportModifier + 100) / 100, which resets
-     * SupportingPrisms. With the gate shut it fires nothing and keeps
-     * SupportingPrisms, as retail does on a GetFireError; the task goes back to
-     * CheckRange. A force-fire whose overlay or terrain object left the cell
-     * during the charge fires nothing either, keeps SupportingPrisms and ends
-     * the task through a cancel, as the Firing branch does for other weapons.
+     * True when this task's shot goes through the building's stage-1 charge
+     * (PrismTrait): always for an IsAnimDelayedFire building, and for a prism
+     * tower unless the task holds its Secondary, the [PrismSupport] beam.
      */
-    private releasePrismShot(obj: any): void {
+    private holdsDelayedFire(obj: any): boolean {
+        const trait = obj.prismTrait;
+        return !!trait && (!trait.recruitsSupport || this.weapon.type !== WeaponType.Secondary);
+    }
+    /**
+     * The charged shot of a Master (a prism master or an IsAnimDelayedFire
+     * building), called by PrismTrait on the tick its countdown reaches zero
+     * (retail UpdatePrism 0x4503F0, gamemd.exe.c:68266-68293). It fires the
+     * weapon slot the charge was armed with (+0x708), not this task's current
+     * weapon: a weapon swap during the charge (a Tesla Trooper starting or
+     * stopping an overcharge) does not reach the shot. With the gate open it fires
+     * with the support multiplier (SupportingPrisms * PrismSupportModifier +
+     * 100) / 100, which resets SupportingPrisms; a building without supporters
+     * gets 1. With the gate shut it fires nothing and keeps SupportingPrisms,
+     * as retail does on a GetFireError; the task goes back to CheckRange. A
+     * force-fire whose overlay or terrain object left the cell during the
+     * charge fires nothing either, keeps SupportingPrisms and ends the task
+     * through a cancel, as the Firing branch does for other weapons.
+     */
+    private releaseChargedShot(obj: any): void {
         const attackTrait = obj.attackTrait;
+        const weapon = obj.prismTrait.getArmedWeapon(obj) ?? this.weapon;
         if (this.isIndirectTargetGone()) {
             // A vanished target is "no target" to retail: Mission_Attack clears
             // SupportingPrisms (0x44AF86, gamemd.exe.c:64320-64324). onEnd keeps
@@ -794,12 +819,12 @@ export class AttackTask extends Task {
             this.cancel();
             return;
         }
-        if (!this.canFireAfterFireUp(obj)) {
+        if (!this.canFireAfterFireUp(obj, weapon)) {
             attackTrait.attackState = AttackState.CheckRange;
             return;
         }
-        this.weapon.fire(this.target, this.game, obj.prismTrait.takeDamageMultiplier(this.game));
-        attackTrait.lastFiredWeapon = this.weapon;
+        weapon.fire(this.target, this.game, obj.prismTrait.takeDamageMultiplier(this.game));
+        attackTrait.lastFiredWeapon = weapon;
         attackTrait.attackState = AttackState.JustFired;
     }
     /**

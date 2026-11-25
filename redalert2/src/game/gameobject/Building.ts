@@ -96,10 +96,14 @@ export class Building extends Techno {
             building.traits.add(building.overpoweredTrait);
         }
         // Retail BuildingClass::Update 0x43FB20 steps UpdatePrism 0x4503F0 for
-        // every building, but only a [General] PrismType building ever leaves
-        // PrismStage Idle, so only that type carries the state.
-        if (gameRules.general?.prism?.type && rules.name === gameRules.general.prism.type) {
-            building.prismTrait = new PrismTrait();
+        // every building, but only two kinds ever leave PrismStage Idle, so
+        // only they carry the state: the [General] PrismType tower, which also
+        // recruits supporters, and a building whose art declares
+        // IsAnimDelayedFire=yes (the Tesla Coil), which Mission_Attack 0x44ACF0
+        // arms alone (gamemd.exe.c:64384-64395).
+        const isPrismType = !!gameRules.general?.prism?.type && rules.name === gameRules.general.prism.type;
+        if (isPrismType || art?.isAnimDelayedFire) {
+            building.prismTrait = new PrismTrait(isPrismType);
             building.traits.add(building.prismTrait);
         }
         if ((rules.powered && rules.power !== 0) || rules.needsEngineer) {
