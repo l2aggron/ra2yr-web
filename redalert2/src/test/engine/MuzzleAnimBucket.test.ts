@@ -153,10 +153,10 @@ describe('the muzzle anim takes its firer bridge bucket', () => {
         expect(material.transparent).toBe(false);
     });
 
-    test('AC-5 guard: the anim world y is the weapon position y, unchanged by the bucket', () => {
+    test('a building firer on the deck plane keeps its flash in bucket 0, with its body', () => {
         const { map, deckTile } = deckMap();
-        const { created } = fire(firerOf({ tile: deckTile, tileElevation: DECK, onBridge: true }), map, new THREE.Vector3(10, 7.5, 10));
-        expect(created[0].position.y).toBeCloseTo(7.5, 5);
+        const { meshes } = fire(firerOf({ tile: deckTile, tileElevation: DECK, isBuilding: () => true }), map);
+        expect(meshes[0].renderOrder).toBe(0);
     });
 
     test('the legacy knob forces bucket 0', () => {

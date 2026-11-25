@@ -402,7 +402,8 @@ export async function run({ page, expect, table, section, log, config }) {
         log(`  ROI ${JSON.stringify(probeSetup.read)} px, tile ${probeSetup.tilePx} px`);
 
         section('AC-6 and AC-7: the stage-3 flash on the deck, frame by frame');
-        await caption(page, 'yr-gattling-muzzle-anim-on-bridge | AC-6 + AC-7\nstage-3 muzzle flash on the deck: visible, and no hole in the deck around it');
+        await caption(page, 'yr-gattling-muzzle-anim-on-bridge | AC-6 + AC-7\nstage-3 muzzle flash on the deck: visible, and no hole in the deck around it'
+            + (override ? `\nRED run (AC-8): ${override} muzzle bucket` : ''));
         const captureFrom = (await firerState(page)).tick;
         await probeState(page, true);
         while ((await firerState(page)).tick - captureFrom < CAPTURE_TICKS) await page.waitForTimeout(250);

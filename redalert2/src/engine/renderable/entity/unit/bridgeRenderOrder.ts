@@ -376,6 +376,7 @@ export interface BridgeFirer {
     onBridge?: boolean;
     zone?: ZoneType;
     tileElevation: number;
+    isBuilding?(): boolean;
 }
 
 /** Restores the pre-fix bucket 0 for every muzzle anim, so an e2e run can be watched red. */
@@ -398,7 +399,9 @@ function readMuzzleBucketOverride(): string | null {
  * while the firer stands on the deck.
  */
 export function firerAnimBucket(firer: BridgeFirer, map: DeckNeighbourhood | undefined): number {
-    if (readMuzzleBucketOverride() === LEGACY_MUZZLE_OVERRIDE) {
+    // A building's body always draws in bucket 0 (Building sets no bucket), so
+    // its flash stays with it rather than lifting over a deck the body is under.
+    if (readMuzzleBucketOverride() === LEGACY_MUZZLE_OVERRIDE || firer.isBuilding?.()) {
         return 0;
     }
     const inputs: BridgeBucketUnit = {
