@@ -2,6 +2,7 @@ import { Order } from "@/game/order/Order";
 import { OrderType } from "@/game/order/OrderType";
 import { PointerType } from "@/engine/type/PointerType";
 import { UndeployIntoTask } from "@/game/gameobject/task/morph/UndeployIntoTask";
+import { mindControlBlocksMorph } from "@/game/gameobject/task/morph/MorphIntoTask";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { OrderFeedbackType } from "@/game/order/OrderFeedbackType";
 import { RallyPointChangeEvent } from "@/game/event/RallyPointChangeEvent";
@@ -72,7 +73,9 @@ export class MoveOrder extends Order {
         if (this.sourceObject.isBuilding() &&
             (!this.sourceObject.rules.undeploysInto ||
                 (this.sourceObject.rules.constructionYard &&
-                    !this.game.gameOpts.mcvRepacks)) &&
+                    !this.game.gameOpts.mcvRepacks) ||
+                // Retail 0x449C30: a mind-controlled yard does not undeploy.
+                mindControlBlocksMorph(this.sourceObject)) &&
             !this.sourceObject.rallyTrait?.getRallyPoint()) {
             return false;
         }

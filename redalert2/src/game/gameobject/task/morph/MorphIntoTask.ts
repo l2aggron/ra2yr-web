@@ -5,6 +5,23 @@ import { ObjectMorphEvent } from "@/game/event/ObjectMorphEvent";
 import { BuildingPlaceEvent } from "@/game/event/BuildingPlaceEvent";
 import { TurnTask } from "@/game/gameobject/task/TurnTask";
 import { PackBuildingTask } from "@/game/gameobject/task/morph/PackBuildingTask";
+/**
+ * True when mind control forbids this morph: retail refuses the Construction
+ * Yard morph in both directions while MindControlledBy (+0x2C0) is set.
+ * Deploy: TechnoClass::CanDeploy 0x700D50 reads ConstructionYard (+0x16B9) on
+ * the DeploysInto building type. Undeploy: BuildingClass 0x449C30 reads it on
+ * the yard's own type. A permanently dominated unit has no controller here,
+ * as retail leaves +0x2C0 null for it, so it still morphs. Every other morph
+ * goes through for the captor (UnitClass::TryToDeploy 0x7393C0).
+ * `morphInto` is read only when `source` is not a building.
+ */
+export function mindControlBlocksMorph(source: any, morphInto?: any): boolean {
+    if (!source.mindControllableTrait?.isActive()) {
+        return false;
+    }
+    const yardRules = source.isBuilding() ? source.rules : morphInto;
+    return !!yardRules?.constructionYard;
+}
 export class MorphIntoTask extends Task {
     protected game: any;
     protected morphInto: any;
@@ -15,6 +32,10 @@ export class MorphIntoTask extends Task {
     onStart(unit: any): void {
         if (!this.morphInto)
             throw new Error("morphInto not set");
+        // Neither fold the yard up nor turn the MCV for a morph that onTick refuses.
+        if (mindControlBlocksMorph(unit, this.morphInto)) {
+            return;
+        }
         if (unit.isBuilding() &&
             unit.buildStatus !== BuildStatus.BuildDown &&
             this.morphInto.type !== ObjectType.Building) {
@@ -28,6 +49,10 @@ export class MorphIntoTask extends Task {
     onTick(unit: any): boolean {
         if (!this.morphInto)
             throw new Error("morphInto not set");
+        // Re-read every tick: the unit may be captured while it turns to deploy.
+        if (mindControlBlocksMorph(unit, this.morphInto)) {
+            return true;
+        }
         const selection = this.game.getUnitSelection();
         const isSelected = selection.isSelected(unit);
         const controlGroup = selection.getOrCreateSelectionModel(unit).getControlGroupNumber();

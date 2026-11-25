@@ -2,6 +2,8 @@ import { Order } from "./Order";
 import { OrderType } from "./OrderType";
 import { PointerType } from "@/engine/type/PointerType";
 import { DeployIntoTask } from "@/game/gameobject/task/morph/DeployIntoTask";
+import { mindControlBlocksMorph } from "@/game/gameobject/task/morph/MorphIntoTask";
+import { ObjectType } from "@/engine/type/ObjectType";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { UnitDeployUndeployEvent } from "@/game/event/UnitDeployUndeployEvent";
@@ -58,6 +60,12 @@ export class DeployOrder extends Order {
         if (sourceObject.isVehicle() && sourceObject.rules.deploysInto) {
             if (sourceObject.parasiteableTrait?.isInfested() &&
                 !sourceObject.parasiteableTrait.beingBoarded) {
+                return false;
+            }
+            // Retail TechnoClass::CanDeploy 0x700D50: no Construction Yard deploy
+            // while mind controlled. The rules lookup waits for a live capture.
+            if (sourceObject.mindControllableTrait?.isActive() &&
+                mindControlBlocksMorph(sourceObject, this.game.rules.getObject(sourceObject.rules.deploysInto, ObjectType.Building))) {
                 return false;
             }
             const constructionWorker = this.game.getConstructionWorker(sourceObject.owner);
