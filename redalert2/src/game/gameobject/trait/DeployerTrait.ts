@@ -76,6 +76,10 @@ export class DeployerTrait implements NotifyTick {
     private deployFireCount: number = 0;
     private deployWeapon?: Weapon;
     private undeployDelay?: number;
+    // The deploy runs inside UnitOrderTrait's tick, before this trait's tick in
+    // the same game tick; that tick must not count, or the man stands one tick
+    // short (retail starts the timer once Mission_Unload 0x51F6E0 returns).
+    private undeployDelayArmed: boolean = false;
     // Retail UnitClass::InAir: a deploy was requested while above the ground on
     // a DeployToLand vehicle - land first, the anim starts only once grounded.
     private pendingLanding: boolean = false;
@@ -158,6 +162,7 @@ export class DeployerTrait implements NotifyTick {
                 // Retail reads UndeployDelay as `> -1` (asm:1357263-1357271); the
                 // timer is infantry only (UnitClass reads it too, no stock vehicle sets it).
                 this.undeployDelay = this.hasUndeployDelay() ? gameObject.rules.undeployDelay : undefined;
+                this.undeployDelayArmed = this.undeployDelay !== undefined;
             }
             else {
                 if (this.deployFireState === DeployFireState.FiringUp) {
@@ -245,7 +250,10 @@ export class DeployerTrait implements NotifyTick {
             }
             return;
         }
-        if (this.undeployDelay !== undefined) {
+        if (this.undeployDelayArmed) {
+            this.undeployDelayArmed = false;
+        }
+        else if (this.undeployDelay !== undefined) {
             if (this.undeployDelay > 0) {
                 this.undeployDelay--;
             }
@@ -331,6 +339,7 @@ export class DeployerTrait implements NotifyTick {
             this.deployedUncrushable ? 1 : 0,
             this.uncrushableTicksRemaining,
             this.undeployDelay ?? -1,
+            this.undeployDelayArmed ? 1 : 0,
         ]);
     }
     debugGetState(): {

@@ -53,13 +53,29 @@ describe('SPEC-DEP-8 UndeployDelay', () => {
         expect(YURI.undeployDelay).toBe(150);
     });
 
-    test('AC-12 a delay of 75 folds the man up on the 75th tick, not before', () => {
-        const yuri = infantry(YURIPR);
-        yuri.deployerTrait.toggleDeployed();
-        tick(yuri, 74);
-        expect(yuri.deployerTrait.isDeployed()).toBe(true);
-        tick(yuri, 1);
-        expect(yuri.deployerTrait.isDeployed()).toBe(false);
+    // In the running game the deploy happens inside UnitOrderTrait's tick, which
+    // runs before DeployerTrait's tick in the same game tick (ObjectFactory.ts:144).
+    // Retail starts the UndeployDelay mission timer when Mission_Unload 0x51F6E0
+    // returns, so the man stands exactly UndeployDelay ticks.
+    const ticksUntilUndeploy = (obj: any) => {
+        obj.deployerTrait.toggleDeployed();
+        tick(obj);
+        expect(obj.deployerTrait.isDeployed()).toBe(true);
+        for (let t = 1; t <= 1000; t++) {
+            tick(obj);
+            if (!obj.deployerTrait.isDeployed()) {
+                return t;
+            }
+        }
+        return -1;
+    };
+
+    test('AC-12 a delay of 75 folds the man up 75 ticks after the deploy tick, not before', () => {
+        expect(ticksUntilUndeploy(infantry(YURIPR))).toBe(75);
+    });
+
+    test('AC-12 a delay of 0 folds the man up on the next tick, not in the deploy tick', () => {
+        expect(ticksUntilUndeploy(infantry(rules('YURIZ', 'Name=Zero\nUndeployDelay=0\n')))).toBe(1);
     });
 
     test('AC-13 while deployed the deploy order is refused with the NoDeploy pointer', () => {
@@ -68,7 +84,8 @@ describe('SPEC-DEP-8 UndeployDelay', () => {
         yuri.deployerTrait.toggleDeployed();
         expect(order(yuri).isAllowed()).toBe(false);
         expect(order(yuri).getPointerType()).toBe(PointerType.NoDeploy);
-        tick(yuri, 75);
+        // The first tick is the deploy tick itself, then 75 more.
+        tick(yuri, 76);
         expect(order(yuri).isAllowed()).toBe(true);
     });
 
@@ -87,6 +104,20 @@ describe('SPEC-DEP-8 UndeployDelay', () => {
         const reloading = infantry(YURIPR, 5);
         reloading.deployerTrait.toggleDeployed();
         expect(reloading.deployerTrait.isDeployed()).toBe(false);
+    });
+
+    test('AC-15 a queued deploy callback refused by the lock sends no deploy event', () => {
+        const events: any[] = [];
+        const game: any = { events: { dispatch: (e: any) => events.push(e) } };
+        const reloading = infantry(YURIPR, 5);
+        const tasks = new DeployOrder(game, false).set(reloading, undefined).process()!;
+        tasks[0].onTick(reloading);
+        expect(reloading.deployerTrait.isDeployed()).toBe(false);
+        expect(events.length).toBe(0);
+        reloading.setCooldown(0);
+        tasks[0].onTick(reloading);
+        expect(reloading.deployerTrait.isDeployed()).toBe(true);
+        expect(events.length).toBe(1);
     });
 
     test('AC-16 a delay of -1 never folds up and never refuses a deploy order', () => {
