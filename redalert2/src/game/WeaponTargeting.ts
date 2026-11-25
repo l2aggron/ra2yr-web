@@ -16,6 +16,7 @@ interface GameObject {
         spawned?: boolean;
         organic?: boolean;
         naval?: boolean;
+        underwater?: boolean;
         speedType?: SpeedType;
         navalTargeting: NavalTargeting;
         landTargeting: LandTargeting;
@@ -23,6 +24,9 @@ interface GameObject {
     zone?: ZoneType;
     stance?: StanceType;
     tileElevation?: number;
+    tile?: { landType: LandType };
+    centerTile?: { landType: LandType };
+    onBridge?: boolean;
     healthTrait?: {
         health: number;
     };
@@ -78,6 +82,63 @@ interface AllianceSystem {
     alliances: {
         haveSharedIntel(owner1: any, owner2: any): boolean;
     };
+}
+/**
+ * Retail ObjectClass::IsInAir (vt+0x54) as TechnoClass::SelectWeapon 0x6F3330
+ * and GetFireError 0x6FC0B0 read it: an airborne unit, or a paratrooper still
+ * above the drop height the fire gate below already treats as airborne.
+ */
+export function isInAir(target?: any): boolean {
+    return !!target?.isUnit() &&
+        (target.zone === ZoneType.Air ||
+            (target.isInfantry() && target.stance === StanceType.Paradrop && (target.tileElevation ?? 0) > 2));
+}
+/**
+ * The naval test both SelectWeapon (c:625791-625796) and GetFireError
+ * (c:631927-631933) make before they call SelectNavalTargeting: the techno's
+ * own cell (CellClass+0xEC LandType) is Water or Beach, and it is neither in
+ * the air nor OnBridge (ObjectClass+0x8C). Retail's Water is 2 and Beach 6;
+ * ours are LandType.Water (7) and LandType.Beach (3). A building is read at
+ * its centre cell, the cell retail's GetCell returns for it.
+ */
+export function isOnNavalCell(target?: any): boolean {
+    if (!target?.isTechno() || isInAir(target) || (target.isUnit() && target.onBridge)) {
+        return false;
+    }
+    const cell = target.isBuilding() ? (target.centerTile ?? target.tile) : target.tile;
+    return cell?.landType === LandType.Water || cell?.landType === LandType.Beach;
+}
+/**
+ * Retail TechnoClass::SelectNavalTargeting 0x6F3820 (gamemd.exe.c:625830-625877):
+ * the slot the shooter's NavalTargeting gives a techno on water, or -1 for
+ * "none". SelectWeapon reads -1 as the Primary; GetFireError reads it as
+ * FireError::ILLEGAL for either slot. "Underwater" is the target type's
+ * flag at TechnoTypeClass+0xD69, read as Underwater= (rules.underwater);
+ * "hidden" is its submerged state.
+ */
+export function selectNavalTargeting(shooter: { rules: { navalTargeting: NavalTargeting } }, target?: any): -1 | 0 | 1 {
+    if (!target?.isTechno()) {
+        return -1;
+    }
+    const rules = target.rules;
+    const underwater = !!rules.underwater;
+    switch (shooter.rules.navalTargeting) {
+        case NavalTargeting.UnderwaterNever:
+            return underwater && target.submergibleTrait?.isSubmerged() ? -1 : 0;
+        case NavalTargeting.UnderwaterSecondary:
+            return underwater ? 1 : 0;
+        case NavalTargeting.UnderwaterOnly:
+            return underwater ? 0 : -1;
+        case NavalTargeting.OrganicSecondary:
+            return rules.organic || rules.unnatural ? 1 : 0;
+        case NavalTargeting.SealSpecial:
+            return rules.speedType === SpeedType.Hover || rules.organic ? 0 : 1;
+        case NavalTargeting.NavalNone:
+            return -1;
+        default:
+            // 5 (NavalAll), 7 and anything else: the default branch.
+            return 0;
+    }
 }
 type TargetCheckFunction = (target?: GameObject, context?: GameContext, alliances?: AllianceSystem, forcefire?: boolean, shift?: boolean) => boolean;
 export class WeaponTargeting {
@@ -145,7 +206,6 @@ export class WeaponTargeting {
         return this.targetChecks.every(check => check(target, context, alliances, forcefire, shift));
     }
     private canTargetZone(target?: GameObject, context?: GameContext): boolean {
-        let zone: ZoneType;
         if (target?.isUnit()) {
             if (target?.isInfantry() &&
                 target.stance === StanceType.Paradrop &&
@@ -181,54 +241,20 @@ export class WeaponTargeting {
                 !this.projectileRules.isAntiGround) {
                 return false;
             }
-            zone = target.zone ?? ZoneType.Ground;
         }
-        else {
-            zone = context?.landType === LandType.Water ? ZoneType.Water : ZoneType.Ground;
+        // Retail TechnoClass::GetFireError 0x6FC0B0 (gamemd.exe.c:631927-631958).
+        // A techno on water is ILLEGAL only where SelectNavalTargeting answers
+        // -1, whichever slot fires: picking the slot is SelectWeapon's job.
+        // Anywhere else LandTargeting=1 is ILLEGAL; 0 and 2 accept both slots.
+        // A cell target is never asked SelectNavalTargeting, and a Water or
+        // Beach cell skips the land test.
+        if (target?.isTechno()) {
+            return isOnNavalCell(target)
+                ? selectNavalTargeting(this.gameObject, target) !== -1
+                : this.gameObject.rules.landTargeting !== LandTargeting.LandNotOk;
         }
-        return zone === ZoneType.Water
-            ? this.canTargetNaval(this.gameObject.rules.navalTargeting, this.gameObject, target, this.weaponType)
-            : this.canTargetLand(this.gameObject.rules.landTargeting, this.weaponType);
-    }
-    private canTargetLand(landTargeting: LandTargeting, weaponType: WeaponType): boolean {
-        switch (landTargeting) {
-            case LandTargeting.LandOk:
-                return true;
-            case LandTargeting.LandNotOk:
-                return false;
-            case LandTargeting.LandSecondary:
-                return weaponType === WeaponType.Secondary;
-            default:
-                throw new Error(`Unhandled LandTargeting value "${landTargeting}"`);
-        }
-    }
-    private canTargetNaval(navalTargeting: NavalTargeting, shooter: GameObject, target?: GameObject, weaponType?: WeaponType): boolean {
-        switch (navalTargeting) {
-            case NavalTargeting.UnderwaterNever:
-                return !target || !(target.isVehicle() && target.submergibleTrait?.isSubmerged());
-            case NavalTargeting.UnderwaterSecondary:
-                return target && target.isVehicle() && target.submergibleTrait && !shooter.rules.spawned
-                    ? weaponType === WeaponType.Secondary
-                    : weaponType === WeaponType.Primary;
-            case NavalTargeting.UnderwaterOnly:
-                return !!(target && target.isVehicle() && target.submergibleTrait);
-            case NavalTargeting.OrganicSecondary:
-                return target?.isTechno() && target.rules.organic
-                    ? weaponType === WeaponType.Secondary
-                    : weaponType === WeaponType.Primary;
-            case NavalTargeting.SealSpecial:
-                return target?.isTechno() &&
-                    target.rules.naval &&
-                    !target.rules.organic &&
-                    (target.isBuilding() || target.rules.speedType === SpeedType.Float)
-                    ? weaponType === WeaponType.Secondary
-                    : weaponType === WeaponType.Primary;
-            case NavalTargeting.NavalAll:
-                return true;
-            case NavalTargeting.NavalNone:
-                return false;
-            default:
-                throw new Error(`Unhandled NavalTargeting value "${navalTargeting}"`);
-        }
+        return context?.landType === LandType.Water ||
+            context?.landType === LandType.Beach ||
+            this.gameObject.rules.landTargeting !== LandTargeting.LandNotOk;
     }
 }

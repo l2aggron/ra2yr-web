@@ -162,6 +162,10 @@ function attack(game: any, shooter: any, target: any, weapon: any = shooter.prim
     t.isBridgeCrossFireIllegal = () => false;
     t.lastInRangeTargetPosition.copy(handle.getWorldCoords());
     t.lastInRangeSelfPosition.copy(shooter.position.worldPosition);
+    // AttackTask asks the chooser on every pass; for a coil it answers
+    // OverpoweredTrait.getWeapon, which these scenes stand in for by swapping
+    // the task's weapon by hand.
+    shooter.attackTrait.selectWeaponVersus = () => task.getWeapon();
     task.onTargetChange(shooter);
     return task;
 }

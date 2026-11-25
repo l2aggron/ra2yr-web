@@ -220,7 +220,7 @@ describe('AC-5 CanOccupyFire=no forbids firing even when occupied', () => {
         const building = garrison({ canOccupyFire: false, occupants: 5 });
         building.primaryWeapon = occupyWeapon(building);
         building.secondaryWeapon = undefined;
-        expect(attackTrait.getAvailableWeapons(building, true, false)).toEqual([]);
+        expect(attackTrait.getAvailableWeapons(building)).toEqual([]);
         expect(attackTrait.selectDefaultWeapon(building)).toBeUndefined();
     });
 
@@ -232,14 +232,14 @@ describe('AC-5 CanOccupyFire=no forbids firing even when occupied', () => {
 
         building.primaryWeapon = building.armedTrait.primaryWeapon;
         building.secondaryWeapon = undefined;
-        expect(attackTrait.getAvailableWeapons(building, true, false)).toEqual([building.primaryWeapon]);
+        expect(attackTrait.getAvailableWeapons(building)).toEqual([building.primaryWeapon]);
         expect(attackTrait.selectDefaultWeapon(building)).toBe(building.primaryWeapon);
     });
 
     test('an empty CanOccupyFire=yes building is refused too', () => {
         const building = garrison({ canOccupyFire: true, occupants: 0 });
         building.primaryWeapon = occupyWeapon(building);
-        expect(attackTrait.getAvailableWeapons(building, true, false)).toEqual([]);
+        expect(attackTrait.getAvailableWeapons(building)).toEqual([]);
     });
 });
 

@@ -17,11 +17,17 @@ const noTraits = { filter: () => [] };
 describe('disc weapon choice while draining (AC-1, AC-2)', () => {
     const attackTrait = new AttackTrait({} as any, {} as any);
     const game: any = { areFriendly: () => false };
-    const weapon = (name: string, drainWeapon: boolean) => ({ rules: { name, drainWeapon }, warhead: { rules: {} }, targeting: { canTarget: () => true } });
+    const weapon = (name: string, drainWeapon: boolean) => ({
+        rules: { name, drainWeapon }, warhead: { rules: { verses: new Map() } }, projectileRules: { isAntiAir: false },
+        targeting: { canTarget: () => true },
+    });
     const laser = weapon('DiskLaser', false);
     const drain = weapon('DiskDrain', true);
+    // Stock [DISK]: the chooser picks a slot of Primary=DiskLaser, Secondary=DiskDrain.
+    const slots = { primaryWeapon: laser, secondaryWeapon: drain };
     const building = () => ({
         isBuilding: () => true, isInfantry: () => false, isVehicle: () => false, isAircraft: () => false, isTechno: () => true,
+        isUnit: () => false, isOverlay: () => false,
         rules: { drainable: true, armor: undefined }, owner: {},
     });
     test('AC-1 (round4): the laser, not the drain weapon, versus the building being drained', () => {
@@ -33,8 +39,8 @@ describe('disc weapon choice while draining (AC-1, AC-2)', () => {
         // (power plants, refineries) carry ThreatPosed=0.
         // Verdict: kflow/wiki/hypothesis-disk-drain-targeting.md
         const drained = building();
-        const disc: any = { rules: {}, owner: {}, drainTrait: { isActive: () => true, getTarget: () => drained } };
-        expect(attackTrait.selectWeaponFromList(disc, drained, {}, [drain, laser], game, false, false, false)).toBe(laser);
+        const disc: any = { rules: {}, owner: {}, ...slots, drainTrait: { isActive: () => true, getTarget: () => drained } };
+        expect(attackTrait.selectWeaponFromList(disc, drained, {}, [laser, drain], game, false, false, false)).toBe(laser);
     });
     test('AC-1 (round4): an armed drained building is still not passively acquired unless it poses a threat', () => {
         const plant: any = { owner: { isNeutral: false }, rules: { threatPosed: 0, specialThreatValue: 0 }, isBuilding: () => true };
@@ -46,9 +52,9 @@ describe('disc weapon choice while draining (AC-1, AC-2)', () => {
     test('AC-2: the laser, never the drain weapon, versus another drainable building while draining', () => {
         const drained = building();
         const other = building();
-        const disc: any = { rules: {}, owner: {}, drainTrait: { isActive: () => true, getTarget: () => drained } };
-        expect(attackTrait.selectWeaponFromList(disc, other, {}, [drain, laser], game, false, false, false)).toBe(laser);
-        const idle: any = { rules: {}, owner: {}, drainTrait: { isActive: () => false, getTarget: () => undefined } };
+        const disc: any = { rules: {}, owner: {}, ...slots, drainTrait: { isActive: () => true, getTarget: () => drained } };
+        expect(attackTrait.selectWeaponFromList(disc, other, {}, [laser, drain], game, false, false, false)).toBe(laser);
+        const idle: any = { rules: {}, owner: {}, ...slots, drainTrait: { isActive: () => false, getTarget: () => undefined } };
         expect(attackTrait.selectWeaponFromList(idle, other, {}, [laser, drain], game, false, false, false)).toBe(drain);
     });
 });

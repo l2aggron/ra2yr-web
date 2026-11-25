@@ -1,0 +1,1480 @@
+import { describe, expect, test } from 'bun:test';
+// Weapon / trait modules sit in an import cycle; HarvesterTrait first gives the app's load order.
+import '@/game/gameobject/trait/HarvesterTrait';
+import { AttackState, AttackTrait } from '@/game/gameobject/trait/AttackTrait';
+import { AttackTask } from '@/game/gameobject/task/AttackTask';
+import { IniFile } from '@/data/IniFile';
+import { ObjectType } from '@/engine/type/ObjectType';
+import { ProjectileRules } from '@/game/rules/ProjectileRules';
+import { TechnoRules } from '@/game/rules/TechnoRules';
+import { WarheadRules } from '@/game/rules/WarheadRules';
+import { WeaponRules } from '@/game/rules/WeaponRules';
+// A namespace import: selectNavalTargeting is new, and a named import of a
+// missing export would fail the whole file instead of the tests that use it.
+import * as WeaponTargetingModule from '@/game/WeaponTargeting';
+import { WeaponType } from '@/game/WeaponType';
+import { Target } from '@/game/Target';
+import { ZoneType, getZoneType } from '@/game/gameobject/unit/ZoneType';
+import { LandTargeting } from '@/game/type/LandTargeting';
+import { LandType } from '@/game/type/LandType';
+
+// Task yr-select-weapon-retail (yr-port 5.4zg). Retail TechnoClass::SelectWeapon
+// 0x6F3330 (gamemd.exe.c:625701-625827), its naval helper 0x6F3820 and the
+// NavalTargeting/LandTargeting legality of TechnoClass::GetFireError 0x6FC0B0
+// (c:631927-631958). The branch letters A-R are those of the task doc's table
+// (kflow/tasks/ACTIVE/yr-select-weapon-retail).
+//
+// Real: TechnoRules, WeaponRules, WarheadRules, ProjectileRules and
+// WeaponTargeting parsed from the stock rulesmd.ini excerpt below, and
+// AttackTrait.selectWeaponVersus / retailWeaponSlot. Faked: the firer and
+// target objects (owner, cell, traits) and the world.
+//
+// LandType values below are OURS (Beach 3, Water 7), not retail's (Beach 6, Water 2).
+
+/** Stock rulesmd.ini (kflow/sources/gamemd-decompile/cache/rulesmd.ini). The type sections keep only
+ * the keys the chooser and the legality test read (and FV/YTNK only the Weapon<n> lines used here); the
+ * weapon, warhead and projectile sections are whole, minus comments. Stock has no [Special] warhead:
+ * Warhead=Special resolves to the country section, as it does in the game's own rules. */
+const STOCK = `
+[BORIS]
+Primary=AKM
+Secondary=Flare
+NavalTargeting=4
+Armor=flak
+AirstrikeTeamType=BPLN
+
+[YAREFN]
+Armor=medium
+Primary=20mmRapid
+ResourceGatherer=yes
+ResourceDestination=yes
+
+[SQD]
+Primary=SquidGrab
+Secondary=SquidPunch
+NavalTargeting=3
+LandTargeting=1
+Organic=yes
+Armor=light
+Underwater=yes
+Naval=yes
+SpeedType=Float
+
+[BSUB]
+Primary=BoomerTorpedo
+Secondary=CruiseLauncher
+NavalTargeting=7
+LandTargeting=2
+Naval=yes
+Armor=heavy
+Underwater=yes
+SpeedType=Float
+Unnatural=yes
+
+[LCRF]
+Armor=light
+Naval=yes
+SpeedType=Hover
+
+[ADOG]
+Primary=GoodTeeth
+Secondary=VirtualScanner
+NavalTargeting=6
+Armor=none
+
+[DEST]
+Primary=155mm
+Secondary=ASWLauncher
+NavalTargeting=1
+Naval=yes
+Armor=heavy
+SpeedType=Float
+
+[FV]
+Primary=HoverMissile
+Armor=light
+TurretCount=4
+WeaponCount=17
+Weapon1=HoverMissile
+Weapon3=CRM60
+
+[SREF]
+Armor=light
+TurretCount=4
+WeaponCount=1
+Weapon1=Comet
+
+[YTNK]
+Primary=AGGattling
+Secondary=AAGattling
+Armor=light
+IsGattling=yes
+TurretCount=1
+WeaponCount=6
+Weapon1=AGGattling
+Weapon2=AAGattling
+Weapon3=AGGattling2
+Weapon4=AAGattling2
+WeaponStages=3
+Stage1=200
+Stage2=400
+Stage3=600
+
+[HTK]
+Primary=FlakTrackGun
+Secondary=FlakTrackAAGun
+Armor=heavy
+
+[FLAKT]
+Primary=FlakGuyGun
+Secondary=FlakGuyAAGun
+Armor=none
+
+[HYD]
+Primary=FlakTrackGun
+Secondary=FlakWeapon
+Naval=yes
+Armor=heavy
+SpeedType=Float
+
+[TELE]
+Primary=MagneticBeam
+Secondary=MagneShake
+Armor=light
+
+[DISK]
+Primary=DiskLaser
+Secondary=DiskDrain
+Armor=light
+SpeedType=Hover
+
+[TESLA]
+Armor=steel
+Overpowerable=true
+Primary=CoilBolt
+Secondary=OPCoilBolt
+Drainable=yes
+
+[SHK]
+Primary=ElectricBolt
+Secondary=AssaultBolt
+Armor=Plate
+
+[SCHP]
+Primary=BlackHawkCannon
+Secondary=160mm
+Armor=light
+SpeedType=Hover
+DeployFire=yes
+
+[CAOS]
+Primary=ChaosAttack
+Secondary=VirtualScanner
+NavalTargeting=6
+Armor=light
+DeployFire=yes
+
+[GHOST]
+Primary=MP5
+Secondary=Sapper
+NavalTargeting=4
+Armor=flak
+SpeedType=Amphibious
+
+[E1]
+Primary=M60
+Secondary=Para
+Armor=none
+DeployFire=yes
+
+[GAPOWR]
+Armor=wood
+Drainable=yes
+
+[NAYARD]
+Armor=concrete
+Naval=yes
+
+[AKM]
+Damage=65
+ROF=20
+Range=7
+Projectile=InvisibleLow
+Speed=100
+Warhead=BORISWH
+Report=BorisAttack
+AssaultAnim=UCBLOOD
+
+[Flare]
+Damage=1
+ROF=60
+Range=12
+Warhead=AirstrikeFlare
+MigAttackCursor=yes
+Projectile=Invisible
+IsLine=true
+IsHouseColor=true
+
+[20mmRapid]
+Damage=30
+ROF=20
+Range=5.5
+Projectile=InvisibleLow
+Speed=100
+Warhead=HARVWH
+Report=WarMinerAttack
+Anim=GUNFIRE
+
+[SquidGrab]
+Damage=15
+ROF=99
+Range=1.5
+CellRangefinding=yes
+Projectile=SQDJUMP
+Speed=30
+DecloakToFire=no
+Warhead=ParasitePlus
+LimboLaunch=yes
+Report=SquidAttack
+Anim=SQDG_N,SQDG_NE,SQDG_E,SQDG_SE,SQDG_S,SQDG_SW,SQDG_W,SQDG_NW
+
+[SquidPunch]
+Damage=100
+ROF=32
+Range=1.83
+Projectile=InvisibleLow
+Speed=30
+Warhead=HE
+Report=SquidAttackNonShip
+
+[BoomerTorpedo]
+Damage=60
+ROF=120
+Range=7
+Projectile=Torpedo
+Speed=25
+Report=BoomerAttack2
+Warhead=APSplash2
+DecloakToFire=no
+Burst=2
+
+[CruiseLauncher]
+Damage=25
+ROF=50
+Burst=2
+Range=20
+MinimumRange=8
+Spawner=yes
+Projectile=InvisibleHigh
+Speed=15
+Warhead=Special
+OmniFire=yes
+Report=BoomerAttack1
+
+[GoodTeeth]
+Damage=30
+ROF=30
+Range=1.5
+CellRangefinding=yes
+Projectile=ADOGJUMP
+Speed=30
+Warhead=ParasiteDog
+LimboLaunch=yes
+Report=DogAttack
+FireInTransport=no
+
+[VirtualScanner]
+Damage=1
+Range=5
+NeverUse=yes
+Projectile=InvisibleAll
+Warhead=SA
+Speed=100
+
+[155mm]
+Damage=60
+ROF=110
+Range=8
+MinimumRange=0
+Projectile=Ballistic
+Speed=10
+Warhead=ARTYHE
+Report=DestroyerAttack
+Anim=GUNFIRE
+Lobber=no
+
+[ASWLauncher]
+Damage=1
+ROF=150
+Range=-2
+Spawner=yes
+Projectile=ASWVirt
+Speed=10
+Warhead=Special
+OmniFire=yes
+
+[HoverMissile]
+Damage=25
+ROF=50
+Range=6
+Burst=2
+Projectile=AAHeatSeeker2
+Speed=40
+Warhead=HE
+Report=SeawolfAttack
+MinimumRange=1
+
+[CRM60]
+Damage=25
+ROF=15
+Range=6
+Projectile=InvisibleLow
+Speed=100
+Warhead=SSA
+Report=IFVAttackGround
+Anim=MGUN-N,MGUN-NE,MGUN-E,MGUN-SE,MGUN-S,MGUN-SW,MGUN-W,MGUN-NW
+
+[Comet]
+Damage=100
+ROF=100
+Range=10
+Projectile=LargeCometP
+Speed=40
+Report=PrismTankAttack
+Warhead=CometWH
+Bright=yes
+IsHouseColor=true
+LaserOuterSpread= 0,0,0
+LaserDuration = 15
+IsLaser=true
+
+[AGGattling]
+Damage=25
+ROF=16
+Range=5
+Projectile=Invisiblelow
+Speed=100
+Warhead=GattWH
+Report=GattlingGunAttackLoop1
+Burst = 2
+Anim=MGUN-N,MGUN-NE,MGUN-E,MGUN-SE,MGUN-S,MGUN-SW,MGUN-W,MGUN-NW
+
+[AAGattling]
+Damage=25
+ROF=16
+Range=8
+Projectile=Invisible4
+Speed=100
+Warhead=GattWH
+Report=GattlingGunAttackLoop1
+Burst = 2
+Anim=MGUN-N,MGUN-NE,MGUN-E,MGUN-SE,MGUN-S,MGUN-SW,MGUN-W,MGUN-NW
+
+[AGGattling2]
+Damage=25
+ROF=16
+Range=5
+Projectile=Invisiblelow
+Speed=100
+Warhead=SA
+Report=GattlingGunAttackLoop2
+Anim=GUNFIRE
+Burst = 2
+
+[AAGattling2]
+Damage=30
+ROF=8
+Range=8
+Projectile=Invisible4
+Speed=100
+Warhead=GattWH
+Report=GattlingGunAttackLoop2
+Anim=GUNFIRE
+Burst = 2
+
+[FlakTrackGun]
+Damage=25
+ROF=25
+Range=5
+Projectile=FlakTProj
+Speed=50
+Report=FlakTrackAttackGround
+Warhead=FlakTWH
+Anim=GUNFIRE
+
+[FlakTrackAAGun]
+Damage=35
+ROF=25
+Range=10
+Projectile=FlakProj
+Speed=100
+Report=FlakTrackAttackAir
+Warhead=FlakWH
+Anim=GUNFIRE
+
+[FlakGuyGun]
+Damage=20
+ROF=20
+Range=5
+Projectile=FlakTProj
+Speed=50
+Report=FlakTrackAttackGround
+Warhead=FlakTWH
+Anim=GUNFIRE
+
+[FlakGuyAAGun]
+Damage=20
+ROF=25
+Range=8
+Projectile=FlakProj
+Speed=100
+Report=FlakTrackAttackAir
+Warhead=FlakGuyWH
+Anim=GUNFIRE
+
+[FlakWeapon]
+Damage=40
+ROF=20
+Range=12
+Projectile=FlakProj
+Speed=100
+Report=FlakCannonAttack
+Warhead=FlakWH
+Anim=GUNFIRE
+
+[MagneticBeam]
+Damage=5000
+ROF=20
+Range=12
+MinimumRange=3
+Speed=100
+Projectile=InvisibleHigh
+Warhead=LocomotorBeam
+Report=MagnetronAttack
+IsMagBeam=yes
+
+[MagneShake]
+Damage=80
+ROF=110
+Range=10
+Projectile=InvisibleHigh
+Spread=2
+Speed=40
+Report=MagnetronMagneShake
+Warhead=MagneShakeWH
+IsMagBeam=yes
+
+[DiskLaser]
+Damage=90
+ROF=80
+Range=7
+Projectile=InvisibleAll
+Speed=40
+Report=FloatingDiscAttack
+Warhead=DiskWH
+Bright=yes
+LaserInnerColor=216,0,184
+LaserOuterColor=80,0,88
+LaserOuterSpread=0,0,0
+LaserDuration=15
+DiskLaser=yes
+OmniFire=yes
+
+[DiskDrain]
+Damage=1
+Burst=1
+ROF=50
+Range=1.5
+CellRangefinding=yes
+Projectile=InvisibleVertical
+Speed=20
+Warhead=AntiB
+Report=KirovAttack
+OmniFire=yes
+FireOnce=yes
+DrainWeapon=yes
+FireWhileMoving=no
+
+[CoilBolt]
+Damage=200
+ROF=80
+Range=7
+Speed=100
+Warhead=Electric
+Report=TeslaCoilAttack
+Projectile=Invisible
+IsElectricBolt=true
+
+[OPCoilBolt]
+Damage=300
+ROF=80
+Range=8
+Speed=100
+Warhead=Electric
+Report=TeslaCoilSuper
+Projectile=InvisibleHigh
+IsElectricBolt=true
+IsAlternateColor=true
+
+[ElectricBolt]
+Damage=50
+ROF=60
+Range=3
+Speed=100
+Warhead=Shock
+Report=TeslaTroopAttack
+Projectile=InvisibleLow
+IsElectricBolt=true
+AssaultAnim=UCELEC
+
+[AssaultBolt]
+Damage=10
+ROF=25
+Range=1.83
+Speed=100
+Warhead=ElectricAssault
+Report=TeslaTroopRechargeCoil
+Projectile=InvisibleLow
+IsElectricBolt=true
+IsAlternateColor=true
+
+[BlackHawkCannon]
+Damage=35
+ROF=40
+Range=6
+Projectile=QuadShell
+Speed=100
+Warhead=SA
+Report=BlackOpsAttack
+Anim=MGUN-N,MGUN-NE,MGUN-E,MGUN-SE,MGUN-S,MGUN-SW,MGUN-W,MGUN-NW
+OmniFire=yes
+
+[160mm]
+Damage=90
+ROF=100
+Range=12
+MinimumRange=0
+Projectile=Ballistic
+Speed=10
+Warhead=SCHOPWH
+Report=SeigeChopperAttackDeployed
+Anim=GUNFIRE
+Lobber=no
+
+[ChaosAttack]
+Damage=600
+ROF=30
+Range=3
+Projectile=InvisibleLow
+Speed=30
+Warhead=PsychGasCreate
+Report=ChaosDroneAttack
+OmniFire=yes
+AreaFire=yes
+
+[MP5]
+Damage=125
+ROF=10
+Range=6
+Projectile=InvisibleLow
+Speed=100
+Warhead=HollowPoint
+Report=SealAttack
+AssaultAnim=UCBLOOD
+
+[Sapper]
+Damage=2500
+ROF=100
+Range=1.5
+CellRangefinding=yes
+Projectile=Invisible
+Warhead=Mechanical
+Report=SealPlaceBomb
+SabotageCursor=yes
+
+[M60]
+Damage=15
+ROF=20
+Range=4
+Projectile=InvisibleLow
+Speed=100
+Warhead=SA
+Report=GIAttack
+Anim=MGUN-N,MGUN-NE,MGUN-E,MGUN-SE,MGUN-S,MGUN-SW,MGUN-W,MGUN-NW
+OccupantAnim=UCFLASH
+
+[Para]
+Damage=25
+ROF=15
+Range=5
+Projectile=InvisibleLow
+Speed=100
+Warhead=SSA
+Report=GIAttackDeployed
+Anim=MGUN-N,MGUN-NE,MGUN-E,MGUN-SE,MGUN-S,MGUN-SW,MGUN-W,MGUN-NW
+OccupantAnim=UCFLASH
+
+[InvisibleLow]
+Inviso=yes
+Image=none
+SubjectToCliffs=yes
+SubjectToElevation=yes
+SubjectToWalls=yes
+
+[BORISWH]
+Verses=200%,200%,100%,50%,50%,50%,1%,1%,1%,100%,100%
+InfDeath=1
+AnimList=PIFFPIFF,PIFFPIFF
+Bullets=yes
+ProneDamage=70%
+
+[AirstrikeFlare]
+Verses=0%,0%,0%,0%,0%,0%,1%,1%,1%,0%,0%
+Rocker=no
+Sparky=no
+Airstrike=yes
+
+[Invisible]
+Inviso=yes
+Image=none
+
+[HARVWH]
+Verses=100%,80%,70%,50%,20%,20%,20%,15%,10%,400%,100%
+InfDeath=1
+AnimList=PIFFPIFF,PIFFPIFF
+Bullets=yes
+ProneDamage=50%
+
+[SQDJUMP]
+Inviso=yes
+Image=none
+AA=no
+Arm=2
+ROT=8
+Shadow=no
+Proximity=yes
+Ranged=yes
+SubjectToCliffs=no
+SubjectToElevation=no
+SubjectToWalls=yes
+
+[ParasitePlus]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+Parasite=yes
+Culling=yes
+Paralyzes=32767
+InfDeath=1
+Rocker=yes
+
+[HE]
+CellSpread=.5
+PercentAtMax=.5
+Wall=yes
+Wood=yes
+Verses=100%,100%,100%,70%,70%,35%,75%,40%,20%,80%,100%
+Conventional=yes
+Rocker=no
+InfDeath=2
+AnimList=XGRYSML1,XGRYSML2,EXPLOSML,XGRYMED1,XGRYMED2,EXPLOMED,EXPLOLRG,TWLT070
+Deform=10%
+DeformThreshhold=300
+Tiberium=yes
+Sparky=no
+ProneDamage=70%
+
+[Torpedo]
+Arm=2
+Shadow=no
+Ranged=yes
+Image=SUBT
+ROT=12
+AA=no
+AG=yes
+Level=yes
+
+[APSplash2]
+CellSpread=.5
+PercentAtMax=.8
+Wall=yes
+Wood=yes
+Verses=100%,100%,100%,75%,100%,100%,65%,65%,60%,25%,100%
+Conventional=yes
+InfDeath=3
+AnimList=S_CLSN16,S_CLSN22,S_CLSN30,S_CLSN42,S_CLSN58
+ProneDamage=50%
+
+[InvisibleHigh]
+Inviso=yes
+Image=none
+SubjectToElevation=yes
+
+[Special]
+UIName=Name:Special
+Name=JP
+Suffix=JP
+Prefix=J
+Color=Grey
+Side=Mutant
+SmartAI=yes
+MultiplayPassive=true
+
+[ADOGJUMP]
+Image=ADOGP
+AA=no
+Arm=2
+ROT=8
+Shadow=no
+Proximity=yes
+Ranged=yes
+FirersPalette=yes
+SubjectToCliffs=no
+SubjectToElevation=no
+SubjectToWalls=yes
+
+[ParasiteDog]
+Verses=100%,100%,100%,0%,0%,0%,0%,0%,0%,0%,0%
+Parasite=yes
+InfDeath=1
+Rocker=yes
+
+[InvisibleAll]
+Inviso=yes
+Image=none
+AA=yes
+AG=yes
+
+[SA]
+Verses=100%,80%,80%,50%,25%,25%,75%,50%,25%,100%,100%
+InfDeath=1
+AnimList=PIFFPIFF,PIFFPIFF
+Bullets=yes
+ProneDamage=70%
+
+[Ballistic]
+Image=120MM
+Arcing=true
+SubjectToCliffs=no
+SubjectToElevation=yes
+SubjectToWalls=no
+
+[ARTYHE]
+CellSpread=1
+PercentAtMax=.25
+Wall=yes
+Wood=yes
+Verses=100%,80%,60%,100%,60%,60%,100%,100%,60%,100%,100%
+Conventional=yes
+Rocker=yes
+InfDeath=2
+AnimList=XGRYSML1,XGRYSML2,EXPLOSML,XGRYMED1,XGRYMED2,EXPLOMED,EXPLOLRG
+Deform=15%
+DeformThreshhold=120
+Tiberium=yes
+Bright=yes
+ProneDamage=50%
+
+[ASWVirt]
+AG=no
+AA=no
+SubjectToCliffs=no
+SubjectToElevation=no
+SubjectToWalls=no
+
+[AAHeatSeeker2]
+Arm=2
+Shadow=no
+Proximity=no
+Ranged=yes
+AA=yes
+AG=yes
+Image=DRAGON
+ROT=60
+SubjectToCliffs=no
+SubjectToElevation=no
+SubjectToWalls=no
+
+[SSA]
+Verses=100%,100%,100%,60%,40%,40%,75%,50%,25%,100%,100%
+InfDeath=1
+AnimList=PIFFPIFF,PIFFPIFF
+Bullets=yes
+ProneDamage=80%
+
+[LargeCometP]
+ShrapnelWeapon=CometFragment
+ShrapnelCount=5
+Inviso=yes
+Image=none
+SubjectToCliffs=yes
+SubjectToElevation=no
+SubjectToWalls=no
+
+[CometWH]
+Wall=no
+Verses=100%,100%,100%,75%,50%,50%,200%,200%,200%,100%,100%
+AnimList=XGRYSML1,XGRYSML2,EXPLOSML,XGRYMED1,XGRYMED2,EXPLOMED,EXPLOLRG,TWLT070
+
+[GattWH]
+Verses=100%,80%,70%,50%,30%,10%,10%,5%,3%,200%,50%
+InfDeath=1
+AnimList=PIFFPIFF,PIFFPIFF
+Bullets=yes
+ProneDamage=70%
+
+[Invisible4]
+Inviso=yes
+Image=none
+AA=yes
+AG=no
+
+[FlakTProj]
+Image=120MM
+Arcing=true
+Inviso=no
+AA=no
+AG=yes
+Shadow=no
+Inaccurate=yes
+FlakScatter=yes
+SubjectToCliffs=no
+SubjectToElevation=yes
+SubjectToWalls=yes
+
+[FlakTWH]
+CellSpread=1.0
+PercentAtMax=1.0
+Verses=150%,125%,100%,60%,10%,10%,30%,20%,10%,100%,100%
+AnimList=HTRKPUFF
+InfDeath=3
+Conventional=yes
+
+[FlakProj]
+Image=none
+Inviso=yes
+AA=yes
+AG=no
+Shadow=no
+Ranged=yes
+Inaccurate=yes
+FlakScatter=yes
+SubjectToCliffs=no
+SubjectToElevation=yes
+SubjectToWalls=no
+
+[FlakWH]
+CellSpread=1.0
+PercentAtMax=.1
+Verses=150%,80%,50%,100%,100%,20%,0%,0%,0%,100%,100%
+AnimList=SMKPUFF
+InfDeath=3
+
+[FlakGuyWH]
+CellSpread=1.0
+PercentAtMax=.2
+Verses=150%,100%,50%,80%,80%,20%,0%,0%,0%,100%,100%
+AnimList=SMKPUFF
+InfDeath=3
+
+[LocomotorBeam]
+Verses=0%,0%,0%,100%,100%,100%,0%,0%,0%,100%,0%
+IsLocomotor=yes
+Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}
+
+[MagneShakeWH]
+Verses=0%,0%,0%,0%,100%,0%,100%,100%,100%,0%,0%
+Bullets=yes
+
+[DiskWH]
+Wall=no
+Verses=100%,100%,100%,50%,50%,50%,100%,100%,100%,100%,100%
+AnimList=XGRYSML1,XGRYSML2,EXPLOSML,XGRYMED1,XGRYMED2,EXPLOMED,EXPLOLRG,TWLT070
+InfDeath=7
+PenetratesBunker=yes
+
+[InvisibleVertical]
+Inviso=yes
+Image=none
+Vertical=yes
+
+[AntiB]
+Verses=0%,0%,0%,0%,0%,0%,100%,100%,100%,0%,0%
+Bullets=yes
+
+[Electric]
+Verses=100%,100%,100%,85%,100%,100%,50%,50%,50%,200%,100%
+InfDeath=5
+Wood=yes
+Wall=yes
+AnimList=TSTIMPCT
+
+[Shock]
+Verses=100%,100%,100%,85%,100%,100%,50%,50%,50%,200%,100%
+InfDeath=5
+Wood=yes
+AnimList=TSTIMPCT
+
+[ElectricAssault]
+ElectricAssault=yes
+Verses=0%,0,0%,0%,0%,0%,100%,100%,100%,50%,100%
+InfDeath=5
+
+[QuadShell]
+Inviso=yes
+Image=none
+AA=yes
+AG=yes
+SubjectToElevation=no
+SubjectToCliffs=no
+SubjectToWalls=no
+
+[SCHOPWH]
+CellSpread=1
+PercentAtMax=.25
+Wall=yes
+Wood=yes
+Verses=100%,80%,60%,80%,50%,50%,100%,100%,60%,100%,100%
+Conventional=yes
+Rocker=yes
+InfDeath=2
+AnimList=XGRYSML1,XGRYSML2,EXPLOSML,XGRYMED1,XGRYMED2,EXPLOMED,EXPLOLRG
+Deform=15%
+DeformThreshhold=120
+Tiberium=yes
+Bright=yes
+ProneDamage=50%
+
+[PsychGasCreate]
+CellSpread=3
+PercentAtMax=1
+Verses=100%,100%,100%,50%,50%,50%,0%,0%,0%,100%,100%
+InfDeath=1
+AnimList=CDGAS
+Psychedelic=yes
+
+[HollowPoint]
+Verses=200%,100%,100%,1%,1%,1%,1%,1%,1%,1%,100%
+InfDeath=1
+AnimList=PIFF
+ProneDamage=100%
+Bullets=yes
+
+[Mechanical]
+Verses=0%,0%,0%,100%,100%,100%,0%,0%,0%,100%,100%
+InfDeath=0
+
+
+[ORCA]
+Armor=light
+`;
+
+/** Synthetic types and weapons for the branches stock does not isolate. `Sec` and `Pri` hit every armor
+ * at 100%; the *Zero warhead does 0% to heavy armor, *Low 1%. */
+const SYNTH = `
+[SYN]
+Primary=Pri
+Secondary=Sec
+Armor=heavy
+
+[SOLO]
+Primary=Pri
+Armor=heavy
+
+[Pri]
+Damage=10
+Projectile=Bullet
+Warhead=FullWH
+
+[Sec]
+Damage=50
+Projectile=Bullet
+Warhead=FullWH
+
+[PriZero]
+Damage=10
+Projectile=Bullet
+Warhead=ZeroHeavyWH
+
+[SecZero]
+Damage=50
+Projectile=Bullet
+Warhead=ZeroHeavyWH
+
+[PriLow]
+Damage=10
+Projectile=Bullet
+Warhead=LowHeavyWH
+
+[FullWH]
+Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
+
+[ZeroHeavyWH]
+Verses=100%,100%,100%,100%,100%,0%,100%,100%,100%,100%,100%
+
+[LowHeavyWH]
+Verses=100%,100%,100%,100%,100%,1%,100%,100%,100%,100%,100%
+
+[Bullet]
+AG=yes
+`;
+
+const ini = new IniFile(STOCK + SYNTH);
+/** Retail ini lookups ignore case; stock [AGGattling] names its projectile `Invisiblelow`. */
+function section(name: string) {
+    const s = ini.getSection(name) ??
+        ini.getOrderedSections().find((x: any) => x.name.toLowerCase() === name.toLowerCase());
+    if (!s) {
+        throw new Error(`No [${name}] in the ini excerpt`);
+    }
+    return s;
+}
+
+const RED: any = { name: 'red', country: { side: 1 } };
+const BLUE: any = { name: 'blue', country: { side: 0 } };
+const game: any = {
+    areFriendly: (a: any, b: any) => a.owner === b.owner,
+    alliances: { haveSharedIntel: () => false, areAllied: () => false },
+};
+const tileOccupation: any = { getBridgeOnTile: () => undefined };
+const attackTrait: any = new AttackTrait({} as any, { calculateTilesForGameObject: (tile: any) => [tile] } as any);
+
+const KIND_TYPE = {
+    infantry: ObjectType.Infantry,
+    vehicle: ObjectType.Vehicle,
+    aircraft: ObjectType.Aircraft,
+    building: ObjectType.Building,
+};
+type Kind = keyof typeof KIND_TYPE;
+
+interface Opts {
+    owner?: any;
+    /** The cell the object stands on (our LandType). */
+    landType?: LandType;
+    inAir?: boolean;
+    onBridge?: boolean;
+    submerged?: boolean;
+    /** TurretCount weapon index, 0-based (ArmedTrait.selectSpecialWeapon). */
+    special?: number;
+    /** Gattling stage, 0-based (ArmedTrait.selectGattlingStage). */
+    stage?: number;
+    draining?: boolean;
+    /** Overrides on the parsed type rules. */
+    rules?: Record<string, any>;
+    primary?: string;
+    secondary?: string | null;
+}
+
+function weapon(name: string, type: WeaponType, firer: any): any {
+    const rules = new WeaponRules(section(name));
+    const warhead = { rules: new WarheadRules(section(rules.warhead)) };
+    const projectileRules = new ProjectileRules(ObjectType.Projectile, section(rules.projectile), 0, {});
+    const targeting = new WeaponTargetingModule.WeaponTargeting(type, projectileRules as any, rules as any, warhead.rules as any, firer, { prism: { type: 'GAPRIS' } } as any);
+    return { name, type, rules, warhead, projectileRules, targeting };
+}
+
+function techno(name: string, kind: Kind, o: Opts = {}): any {
+    const rules: any = new TechnoRules(KIND_TYPE[kind], section(name), 0, {});
+    Object.assign(rules, o.rules ?? {});
+    const tile: any = { landType: o.landType ?? LandType.Clear, onBridgeLandType: undefined };
+    const obj: any = {
+        name,
+        owner: o.owner ?? BLUE,
+        rules,
+        tile,
+        centerTile: tile,
+        tileElevation: o.inAir ? 10 : 0,
+        // Our engine's zone rule (Game.ts, MoveTask): the cell's land, or Air.
+        // On a raised bridge deck the zone is the deck's (Road), not the water below.
+        zone: o.inAir ? ZoneType.Air : kind === 'building' || o.onBridge ? ZoneType.Ground : getZoneType(tile.landType),
+        onBridge: !!o.onBridge,
+        isUnit: () => kind !== 'building',
+        isInfantry: () => kind === 'infantry',
+        isVehicle: () => kind === 'vehicle',
+        isAircraft: () => kind === 'aircraft',
+        isBuilding: () => kind === 'building',
+        isTechno: () => true,
+        isOverlay: () => false,
+        warpedOutTrait: { isInvulnerable: () => false },
+        invulnerableTrait: { isActive: () => false },
+        deployerTrait: { isDeployed: () => false },
+    };
+    if (kind === 'vehicle' && rules.naval && rules.underwater) {
+        obj.submergibleTrait = { isSubmerged: () => !!o.submerged };
+    }
+    if ((kind === 'vehicle' || kind === 'aircraft') && rules.parasiteable) {
+        obj.parasiteableTrait = { isInfested: () => false };
+    }
+    if (kind === 'building' && rules.overpowerable) {
+        obj.overpoweredTrait = { getWeapon: () => obj.primaryWeapon };
+    }
+    if (o.draining !== undefined) {
+        obj.drainTrait = { isActive: () => o.draining };
+    }
+    let primary: string | undefined;
+    let secondary: string | undefined;
+    if (rules.isGattling) {
+        const stage = o.stage ?? 0;
+        primary = rules.getWeaponAtIndex(2 * stage);
+        secondary = rules.getWeaponAtIndex(2 * stage + 1);
+    }
+    else if (rules.weaponCount) {
+        primary = rules.getWeaponAtIndex(o.special ?? 0);
+    }
+    else {
+        primary = rules.primary;
+        secondary = rules.secondary;
+    }
+    if (o.primary !== undefined) {
+        primary = o.primary;
+    }
+    if (o.secondary !== undefined) {
+        secondary = o.secondary ?? undefined;
+    }
+    obj.primaryWeapon = primary ? weapon(primary, WeaponType.Primary, obj) : undefined;
+    obj.secondaryWeapon = secondary ? weapon(secondary, WeaponType.Secondary, obj) : undefined;
+    obj.armedTrait = {
+        // ArmedTrait.getDeployFireWeapon.
+        getDeployFireWeapon: () => rules.deployFire
+            ? rules.deployFireWeapon === WeaponType.Primary ? obj.primaryWeapon : obj.secondaryWeapon
+            : undefined,
+        isEquippedWithWeapon: (w: any) => w === obj.primaryWeapon || w === obj.secondaryWeapon,
+    };
+    return obj;
+}
+
+const choose = (firer: any, target: any, o: { force?: boolean; passive?: boolean } = {}): string | undefined =>
+    attackTrait.selectWeaponVersus(firer, target, game, !!o.force, !!o.passive)?.rules.name;
+const cell = (landType: LandType = LandType.Clear) =>
+    new Target(undefined, { landType, onBridgeLandType: undefined }, tileOccupation);
+const legal = (firer: any, slot: 'primaryWeapon' | 'secondaryWeapon', target: any, force = false): boolean => target instanceof Target
+    ? firer[slot].targeting.canTarget(undefined, target.tile, game, force, false)
+    : firer[slot].targeting.canTarget(target, target.tile, game, force, false);
+const slotOf = (firer: any, target: any): number => attackTrait.retailWeaponSlot(firer, target, target.tile, game);
+
+// Targets reused across the suite.
+const htk = (o: Opts = {}) => techno('HTK', 'vehicle', o);
+const gi = (o: Opts = {}) => techno('E1', 'infantry', o);
+const orca = () => techno('ORCA', 'aircraft', { inAir: true });
+const plant = (o: Opts = {}) => techno('GAPOWR', 'building', o);
+const ship = (o: Opts = {}) => techno('DEST', 'vehicle', { landType: LandType.Water, ...o });
+
+describe('AC-1 (branch A): a TurretCount>0 type that is not a gattling fires its current special weapon', () => {
+    test('stock [FV] with the GI gunner (Weapon3) fires CRM60, with none HoverMissile', () => {
+        expect(choose(techno('FV', 'vehicle', { special: 2, owner: RED }), htk())).toBe('CRM60');
+        expect(choose(techno('FV', 'vehicle', { special: 0, owner: RED }), htk())).toBe('HoverMissile');
+    });
+    test('stock [SREF] fires Comet', () => {
+        expect(choose(techno('SREF', 'vehicle', { owner: RED }), htk())).toBe('Comet');
+    });
+});
+
+describe('AC-2 (branch C): no Secondary, or a NeverUse one, leaves the Primary', () => {
+    test('a type with no Secondary', () => {
+        expect(choose(techno('SOLO', 'vehicle', { owner: RED }), htk())).toBe('Pri');
+    });
+    test('stock [ADOG] (Secondary VirtualScanner, NeverUse=yes) bites with GoodTeeth', () => {
+        expect(choose(techno('ADOG', 'infantry', { owner: RED }), gi())).toBe('GoodTeeth');
+    });
+    test('stock [CAOS] (Secondary VirtualScanner) gasses with ChaosAttack', () => {
+        expect(choose(techno('CAOS', 'vehicle', { owner: RED }), gi())).toBe('ChaosAttack');
+    });
+});
+
+describe('AC-3, AC-4 (branch E): a gattling takes its stage pair, air weapon only against the air', () => {
+    test('AC-3: stock [YTNK] stage 1 against an airborne aircraft fires AAGattling2', () => {
+        expect(choose(techno('YTNK', 'vehicle', { stage: 1, owner: RED }), orca())).toBe('AAGattling2');
+        expect(choose(techno('YTNK', 'vehicle', { stage: 0, owner: RED }), orca())).toBe('AAGattling');
+    });
+    test('AC-4: stock [YTNK] stage 1 against ground targets fires AGGattling2', () => {
+        const ytnk = () => techno('YTNK', 'vehicle', { stage: 1, owner: RED });
+        expect(choose(ytnk(), htk())).toBe('AGGattling2');
+        expect(choose(ytnk(), gi())).toBe('AGGattling2');
+        expect(choose(ytnk(), plant())).toBe('AGGattling2');
+    });
+    test('AC-4: a ship on water too (retailWeaponSlot: E returns before O)', () => {
+        expect(slotOf(techno('YTNK', 'vehicle', { stage: 1, owner: RED }), ship())).toBe(0);
+    });
+});
+
+describe('AC-5..AC-7 (branch F): an Airstrike Secondary designates only a CanC4 building', () => {
+    const boris = () => techno('BORIS', 'infantry', { owner: RED });
+    test('AC-5: stock [BORIS] against a hostile [GAPOWR] and [NAYARD] calls the airstrike', () => {
+        expect(choose(boris(), plant())).toBe('Flare');
+        expect(choose(boris(), techno('NAYARD', 'building', { landType: LandType.Water }))).toBe('Flare');
+    });
+    test('AC-6: stock [BORIS] against a hostile deployed Slave Miner [YAREFN] shoots AKM', () => {
+        expect(choose(boris(), techno('YAREFN', 'building'))).toBe('AKM');
+    });
+    test('AC-6: the exception needs both ResourceGatherer and ResourceDestination (retailWeaponSlot)', () => {
+        // Slot only: AirstrikeFlare does 0% to medium armor, so the Flare itself is then refused by the armor test.
+        expect(slotOf(boris(), techno('YAREFN', 'building'))).toBe(0);
+        expect(slotOf(boris(), techno('YAREFN', 'building', { rules: { resourceGatherer: false } }))).toBe(1);
+        expect(slotOf(boris(), techno('YAREFN', 'building', { rules: { resourceDestination: false } }))).toBe(1);
+    });
+    test('AC-5: a CanC4=no building is not designated (retailWeaponSlot)', () => {
+        expect(slotOf(boris(), plant({ rules: { canC4: false } }))).toBe(0);
+    });
+    test('AC-7: stock [BORIS] against a vehicle and an infantryman shoots AKM', () => {
+        expect(choose(boris(), htk())).toBe('AKM');
+        expect(choose(boris(), gi())).toBe('AKM');
+    });
+});
+
+describe('AC-8 (branch G): an IsLocomotor Primary hands a building to the Secondary', () => {
+    test('stock [TELE] against a building fires MagneShake', () => {
+        expect(choose(techno('TELE', 'vehicle', { owner: RED }), plant())).toBe('MagneShake');
+    });
+    test('retailWeaponSlot: slot 1 before the Verses test (LocomotorBeam does 0% to wood)', () => {
+        expect(slotOf(techno('TELE', 'vehicle', { owner: RED }), plant())).toBe(1);
+    });
+});
+
+describe('AC-9, AC-10 (branch N): the Verses test', () => {
+    test('AC-9: a Secondary with 0% against the armor leaves the Primary', () => {
+        expect(choose(techno('SYN', 'vehicle', { owner: RED, secondary: 'SecZero' }), htk())).toBe('Pri');
+    });
+    test('AC-10: a Primary with 0% and a Secondary that hits takes the Secondary', () => {
+        expect(choose(techno('SYN', 'vehicle', { owner: RED, primary: 'PriZero' }), htk())).toBe('Sec');
+    });
+});
+
+describe('AC-11..AC-13 (branches M, P): LandTargeting=2 fires the Secondary at land', () => {
+    const land2 = () => techno('SYN', 'vehicle', { owner: RED, rules: { landTargeting: LandTargeting.LandSecondary } });
+    test('AC-11: a force-fired land cell takes the Secondary; Beach is land here', () => {
+        expect(choose(land2(), cell(LandType.Clear), { force: true })).toBe('Sec');
+        expect(choose(land2(), cell(LandType.Beach), { force: true })).toBe('Sec');
+    });
+    test('AC-11: a water cell is not land (branch M needs LandType != Water)', () => {
+        expect(choose(land2(), cell(LandType.Water), { force: true })).toBe('Pri');
+    });
+    test('AC-12: a techno on land, not in the air, takes the Secondary', () => {
+        expect(choose(land2(), htk())).toBe('Sec');
+        expect(choose(land2(), gi())).toBe('Sec');
+    });
+    test('AC-13: stock [BSUB] force-fired at a land cell launches CruiseLauncher', () => {
+        expect(choose(techno('BSUB', 'vehicle', { owner: RED, landType: LandType.Water }), cell(LandType.Clear), { force: true })).toBe('CruiseLauncher');
+    });
+});
+
+// Retail 0x6F3820 per NavalTargeting value, over the six water targets below in order:
+// a submerged [BSUB], a surfaced [BSUB], [SQD], [LCRF] (hover), [DEST] (ship), [NAYARD] (building).
+const NAVAL_TABLE: Record<number, number[]> = {
+    0: [-1, 0, 0, 0, 0, 0],
+    1: [1, 1, 1, 0, 0, 0],
+    2: [0, 0, 0, -1, -1, -1],
+    3: [1, 1, 1, 0, 0, 0],
+    4: [1, 1, 0, 0, 1, 1],
+    5: [0, 0, 0, 0, 0, 0],
+    6: [-1, -1, -1, -1, -1, -1],
+    7: [0, 0, 0, 0, 0, 0],
+};
+const waterTargets = () => [
+    techno('BSUB', 'vehicle', { landType: LandType.Water, submerged: true }),
+    techno('BSUB', 'vehicle', { landType: LandType.Water }),
+    techno('SQD', 'vehicle', { landType: LandType.Water }),
+    techno('LCRF', 'vehicle', { landType: LandType.Water }),
+    ship(),
+    techno('NAYARD', 'building', { landType: LandType.Water }),
+];
+const navalFirer = (v: number) => techno('SYN', 'vehicle', { owner: RED, rules: { navalTargeting: v } });
+
+describe('AC-14 (branch O): a target on Water or Beach goes to selectNavalTargeting', () => {
+    for (const v of [0, 1, 2, 3, 4, 5, 6, 7]) {
+        test(`NavalTargeting=${v}: selectNavalTargeting matches 0x6F3820, the chooser reads -1 as the Primary`, () => {
+            const answers = waterTargets().map((t) => WeaponTargetingModule.selectNavalTargeting(navalFirer(v), t));
+            expect(answers).toEqual(NAVAL_TABLE[v]);
+            const slots = waterTargets().map((t) => slotOf(navalFirer(v), t));
+            expect(slots).toEqual(NAVAL_TABLE[v].map((a) => Math.max(0, a)));
+        });
+    }
+    test('Beach counts as water, a bridge and plain land do not (NavalTargeting=4 against a [HTK])', () => {
+        expect(slotOf(navalFirer(4), htk({ landType: LandType.Water }))).toBe(1);
+        expect(slotOf(navalFirer(4), htk({ landType: LandType.Beach }))).toBe(1);
+        expect(slotOf(navalFirer(4), htk({ landType: LandType.Water, onBridge: true }))).toBe(0);
+        expect(slotOf(navalFirer(4), htk({ landType: LandType.Clear }))).toBe(0);
+    });
+});
+
+describe('AC-15: stock [SQD] punches a stock [BSUB]', () => {
+    test('SquidPunch against a Boomer on water (Unnatural=yes), SquidGrab against a Destroyer', () => {
+        const squid = () => techno('SQD', 'vehicle', { owner: RED, landType: LandType.Water });
+        expect(choose(squid(), techno('BSUB', 'vehicle', { landType: LandType.Water }))).toBe('SquidPunch');
+        expect(choose(squid(), ship())).toBe('SquidGrab');
+    });
+});
+
+describe('AC-16: NavalTargeting=7 is parsed', () => {
+    test('stock [BSUB] reads 7', () => {
+        expect(new TechnoRules(ObjectType.Vehicle, section('BSUB'), 0, {}).navalTargeting as number).toBe(7);
+    });
+});
+
+describe('AC-17, AC-18: GetFireError refuses only what 0x6F3820 answers -1 for', () => {
+    test('AC-17: NavalTargeting=6 refuses a hover unit and a building on Beach, both slots', () => {
+        const f = navalFirer(6);
+        for (const t of [techno('LCRF', 'vehicle', { landType: LandType.Beach }), techno('NAYARD', 'building', { landType: LandType.Beach })]) {
+            expect(legal(f, 'primaryWeapon', t)).toBe(false);
+            expect(legal(f, 'secondaryWeapon', t)).toBe(false);
+        }
+    });
+    test('AC-17: stock [ADOG] cannot bite a hover unit on Beach', () => {
+        expect(legal(techno('ADOG', 'infantry', { owner: RED }), 'primaryWeapon', techno('LCRF', 'vehicle', { landType: LandType.Beach }))).toBe(false);
+    });
+    test('AC-17: NavalTargeting=2 refuses a surface ship, NavalTargeting=0 a submerged one', () => {
+        expect(legal(navalFirer(2), 'primaryWeapon', ship())).toBe(false);
+        expect(legal(navalFirer(0), 'primaryWeapon', techno('BSUB', 'vehicle', { landType: LandType.Water, submerged: true }))).toBe(false);
+    });
+    test('AC-17: off a bridge only - a unit on a bridge over water is a land target', () => {
+        expect(legal(navalFirer(6), 'primaryWeapon', htk({ landType: LandType.Water, onBridge: true }))).toBe(true);
+    });
+    for (const v of [1, 3, 4, 5, 7]) {
+        test(`AC-18: NavalTargeting=${v} accepts a ship on water with both slots`, () => {
+            expect(legal(navalFirer(v), 'primaryWeapon', ship())).toBe(true);
+            expect(legal(navalFirer(v), 'secondaryWeapon', ship())).toBe(true);
+        });
+    }
+});
+
+describe('AC-19, AC-20: LandTargeting legality', () => {
+    const landFirer = (v: LandTargeting) => techno('SYN', 'vehicle', { owner: RED, rules: { landTargeting: v } });
+    test('AC-19: LandTargeting=1 refuses a techno on land and a land cell, both slots', () => {
+        const f = landFirer(LandTargeting.LandNotOk);
+        for (const slot of ['primaryWeapon', 'secondaryWeapon'] as const) {
+            expect(legal(f, slot, htk())).toBe(false);
+            expect(legal(f, slot, cell(LandType.Clear), true)).toBe(false);
+        }
+    });
+    test('AC-19: LandTargeting=1 still takes a Water or Beach cell (GetFireError skips the land test there)', () => {
+        const f = landFirer(LandTargeting.LandNotOk);
+        expect(legal(f, 'primaryWeapon', cell(LandType.Water), true)).toBe(true);
+        expect(legal(f, 'primaryWeapon', cell(LandType.Beach), true)).toBe(true);
+    });
+    test('AC-19: stock [SQD] cannot attack an infantryman on land', () => {
+        const squid = techno('SQD', 'vehicle', { owner: RED, landType: LandType.Water });
+        expect(legal(squid, 'primaryWeapon', gi())).toBe(false);
+        expect(legal(squid, 'secondaryWeapon', gi())).toBe(false);
+    });
+    for (const v of [LandTargeting.LandOk, LandTargeting.LandSecondary]) {
+        test(`AC-20: LandTargeting=${v} accepts land targets with both slots`, () => {
+            const f = landFirer(v);
+            for (const slot of ['primaryWeapon', 'secondaryWeapon'] as const) {
+                expect(legal(f, slot, htk())).toBe(true);
+                expect(legal(f, slot, cell(LandType.Clear), true)).toBe(true);
+            }
+        });
+    }
+});
+
+describe('AC-21 (branch Q): an AA Secondary takes an airborne target', () => {
+    test('stock [HTK] and [FLAKT] shoot their AA guns at an aircraft in the air', () => {
+        expect(choose(techno('HTK', 'vehicle', { owner: RED }), orca())).toBe('FlakTrackAAGun');
+        expect(choose(techno('FLAKT', 'infantry', { owner: RED }), orca())).toBe('FlakGuyAAGun');
+    });
+});
+
+describe('AC-22 (branch R): nothing matched, the Primary', () => {
+    test('stock [E1] against a tank fires M60', () => {
+        expect(choose(techno('E1', 'infantry', { owner: RED }), htk())).toBe('M60');
+    });
+    test('retailWeaponSlot answers 0 when both slots hit a ground target', () => {
+        expect(slotOf(techno('SYN', 'vehicle', { owner: RED }), htk())).toBe(0);
+    });
+});
+
+describe('AC-23: no fallback to the other slot', () => {
+    test('a passive scan whose chosen Primary does 1% gets no weapon, not the Secondary', () => {
+        // Branch N: the Secondary hits, the Primary is 1% (not 0%), so R picks the Primary;
+        // the passive legality (EvaluateTarget's floor) then refuses it.
+        const f = techno('SYN', 'vehicle', { owner: RED, primary: 'PriLow' });
+        expect(choose(f, htk(), { passive: true })).toBeUndefined();
+        expect(slotOf(f, htk())).toBe(0);
+    });
+    test('a NavalTargeting=6 firer gets no weapon against a ship, both slots refused', () => {
+        expect(choose(navalFirer(6), ship())).toBeUndefined();
+    });
+});
+
+describe('AC-24: the attack task re-asks the chooser on every valid-target pass', () => {
+    test('a different answer switches the held weapon and goes back to CheckRange', () => {
+        const held: any = { rules: { limboLaunch: false }, warhead: { rules: { temporal: false } }, targeting: { canTarget: () => true } };
+        const chosen: any = { rules: { limboLaunch: false }, warhead: { rules: { temporal: false } }, targeting: { canTarget: () => true } };
+        const victim = htk();
+        const obj: any = {
+            isInfantry: () => false, isVehicle: () => true, isUnit: () => true,
+            attackTrait: {
+                attackState: AttackState.PrepareToFire,
+                setCurrentTarget: () => undefined,
+                isDisabled: () => false,
+                selectWeaponVersus: () => chosen,
+            },
+            armedTrait: { isEquippedWithWeapon: () => true },
+        };
+        let passes = 0;
+        const world: any = {
+            map: { tileOccupation, tiles: {} },
+            currentTick: 1,
+            // The second pass is the recursion after the switch: the fake world ends the tick there.
+            isValidTarget: () => {
+                if (passes++ > 0) {
+                    throw new Error('second pass');
+                }
+                return true;
+            },
+        };
+        const task = new AttackTask(world, new Target(victim, victim.tile, tileOccupation), held, {});
+        task.onTargetChange(obj);
+        expect(() => task.onTick(obj)).toThrow('second pass');
+        expect(task.getWeapon()).toBe(chosen);
+        expect(obj.attackTrait.attackState).toBe(AttackState.CheckRange);
+    });
+});
+
+describe('AC-25: master\'s weapon for the stock regression pairs', () => {
+    const red = (name: string, kind: Kind, o: Opts = {}) => techno(name, kind, { owner: RED, ...o });
+    test('[FV], [SREF]', () => {
+        expect(choose(red('FV', 'vehicle'), htk())).toBe('HoverMissile');
+        expect(choose(red('SREF', 'vehicle'), htk())).toBe('Comet');
+    });
+    test('[YTNK]', () => {
+        expect(choose(red('YTNK', 'vehicle'), htk())).toBe('AGGattling');
+        expect(choose(red('YTNK', 'vehicle'), orca())).toBe('AAGattling');
+    });
+    test('[HTK], [FLAKT]', () => {
+        expect(choose(red('HTK', 'vehicle'), htk())).toBe('FlakTrackGun');
+        expect(choose(red('HTK', 'vehicle'), orca())).toBe('FlakTrackAAGun');
+        expect(choose(red('FLAKT', 'infantry'), gi())).toBe('FlakGuyGun');
+        expect(choose(red('FLAKT', 'infantry'), orca())).toBe('FlakGuyAAGun');
+    });
+    test('[HYD]', () => {
+        expect(choose(red('HYD', 'vehicle', { landType: LandType.Water }), ship())).toBe('FlakTrackGun');
+        expect(choose(red('HYD', 'vehicle', { landType: LandType.Water }), orca())).toBe('FlakWeapon');
+    });
+    test('[TELE]', () => {
+        expect(choose(red('TELE', 'vehicle'), htk())).toBe('MagneticBeam');
+        expect(choose(red('TELE', 'vehicle'), techno('FV', 'vehicle'))).toBe('MagneticBeam');
+    });
+    test('[DISK]', () => {
+        expect(choose(red('DISK', 'vehicle', { draining: false }), plant())).toBe('DiskDrain');
+        expect(choose(red('DISK', 'vehicle', { draining: true }), plant())).toBe('DiskLaser');
+        expect(choose(red('DISK', 'vehicle', { draining: false }), htk())).toBe('DiskLaser');
+        expect(choose(red('DISK', 'vehicle', { draining: false }), plant({ owner: RED }), { force: true })).toBe('DiskLaser');
+    });
+    test('[TESLA]', () => {
+        expect(choose(red('TESLA', 'building'), gi())).toBe('CoilBolt');
+    });
+    test('[SHK] against its own coil', () => {
+        const coil = techno('TESLA', 'building', { owner: RED });
+        expect(choose(red('SHK', 'infantry'), coil, { passive: true })).toBe('AssaultBolt');
+        expect(choose(red('SHK', 'infantry'), coil, { force: true })).toBe('AssaultBolt');
+        expect(choose(red('SHK', 'infantry'), gi())).toBe('ElectricBolt');
+        expect(choose(red('SHK', 'infantry'), techno('TESLA', 'building'))).toBe('ElectricBolt');
+    });
+    test('[SCHP], [CAOS]', () => {
+        expect(choose(red('SCHP', 'vehicle'), htk())).toBe('BlackHawkCannon');
+        expect(choose(red('CAOS', 'vehicle'), htk())).toBe('ChaosAttack');
+    });
+    test('[DEST], [GHOST] against a ship', () => {
+        expect(choose(red('DEST', 'vehicle', { landType: LandType.Water }), ship())).toBe('155mm');
+        expect(choose(red('GHOST', 'infantry'), ship())).toBe('Sapper');
+        expect(choose(red('GHOST', 'infantry'), gi())).toBe('MP5');
+    });
+});

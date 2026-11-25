@@ -215,9 +215,9 @@ describe('AC-4 the weapon index does not change the answer', () => {
         building.secondaryWeapon = building.armedTrait.secondaryWeapon;
         // Nod reads the secondary slot first, GDI the primary; both land on the
         // one occupy weapon.
-        expect(attackTrait.getAvailableWeapons(building, true, false)).toEqual([building.primaryWeapon]);
+        expect(attackTrait.getAvailableWeapons(building)).toEqual([building.primaryWeapon]);
         building.owner.country.side = SideType.GDI;
-        expect(attackTrait.getAvailableWeapons(building, true, false)).toEqual([building.primaryWeapon]);
+        expect(attackTrait.getAvailableWeapons(building)).toEqual([building.primaryWeapon]);
     });
 });
 

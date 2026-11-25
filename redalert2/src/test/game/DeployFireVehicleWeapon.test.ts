@@ -132,7 +132,7 @@ function weaponFactory(source: string, firer: () => any) {
         const warhead = { rules: new WarheadRules(section(rules.warhead)) };
         const projectile = new ProjectileRules(ObjectType.Projectile, section(rules.projectile), 0, {});
         const targeting = new WeaponTargeting(type, projectile as any, rules as any, warhead.rules as any, firer(), { prism: { type: 'GAPRIS' } } as any);
-        return { rules, warhead, targeting };
+        return { rules, warhead, projectileRules: projectile, targeting };
     };
 }
 
@@ -194,14 +194,14 @@ const clear: any = { landType: LandType.Clear };
 const synth = (extra: Partial<FirerOpts> = {}) =>
     makeFirer({ source: SYNTH, primary: 'Pri', secondary: 'Sec', deployFireWeapon: 1, ...extra });
 // The choosing half of selectWeaponVersus: getAvailableWeapons + selectWeaponFromList, with a LandType
-// standing in for the Target's tile. selectWeaponVersus's own force-fire/overlay narrowing is not exercised.
+// standing in for the Target's tile.
 const select = (firer: any, target: any) => attackTrait.selectWeaponFromList(
-    firer, target, clear, attackTrait.getAvailableWeapons(firer, false, false), enemies, false, false, false);
+    firer, target, clear, attackTrait.getAvailableWeapons(firer), enemies, false, false, false);
 
 describe('AC-1: an undeployed DeployFire vehicle lists both weapons', () => {
     test('Primary and Secondary are both available', () => {
         const v = synth();
-        expect(attackTrait.getAvailableWeapons(v, false, false)).toEqual([v.primaryWeapon, v.secondaryWeapon]);
+        expect(attackTrait.getAvailableWeapons(v)).toEqual([v.primaryWeapon, v.secondaryWeapon]);
     });
 });
 
@@ -229,12 +229,12 @@ describe('AC-4: DeployFireWeapon=0 undeployed vehicle defaults to the Primary', 
 describe('AC-5: a deployed DeployFire vehicle has only its non-AreaFire DeployFireWeapon', () => {
     test('deployed with DeployFireWeapon=1 lists the Secondary only', () => {
         const v = synth({ deployed: true });
-        expect(attackTrait.getAvailableWeapons(v, false, false)).toEqual([v.secondaryWeapon]);
+        expect(attackTrait.getAvailableWeapons(v)).toEqual([v.secondaryWeapon]);
         expect(attackTrait.selectDefaultWeapon(v)).toBe(v.secondaryWeapon);
     });
     test('an AreaFire deploy weapon leaves nothing', () => {
         const v = synth({ deployed: true, areaFireSecondary: true });
-        expect(attackTrait.getAvailableWeapons(v, false, false)).toEqual([]);
+        expect(attackTrait.getAvailableWeapons(v)).toEqual([]);
         expect(attackTrait.selectDefaultWeapon(v)).toBeUndefined();
     });
 });
@@ -242,7 +242,7 @@ describe('AC-5: a deployed DeployFire vehicle has only its non-AreaFire DeployFi
 describe('AC-6: an undeployed DeployFire infantryman keeps the old exclusion', () => {
     test('only the weapon that is not the DeployFireWeapon is available', () => {
         const gi = synth({ infantry: true });
-        expect(attackTrait.getAvailableWeapons(gi, false, false)).toEqual([gi.primaryWeapon]);
+        expect(attackTrait.getAvailableWeapons(gi)).toEqual([gi.primaryWeapon]);
         expect(attackTrait.selectDefaultWeapon(gi)).toBe(gi.primaryWeapon);
     });
 });

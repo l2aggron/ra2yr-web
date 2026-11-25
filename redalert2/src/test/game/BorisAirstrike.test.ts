@@ -1420,7 +1420,6 @@ describe('Boris airstrike - the designator is only picked against a CanC4 buildi
     // out/TechnoClass_SelectWeapon_0x6F3330.c:119-135.
     const attackTrait = new AttackTrait({} as any, {} as any);
     const game: any = { areFriendly: () => false };
-    const designator: any = { rules: { airstrikeTeamType: 'BPLN' }, owner: {} };
     const weapon = (name: string, airstrike: boolean) => ({
         rules: { name },
         warhead: { rules: { airstrike } },
@@ -1428,13 +1427,14 @@ describe('Boris airstrike - the designator is only picked against a CanC4 buildi
     });
     const flare = weapon('Flare', true);
     const akm = weapon('AKM', false);
-    // getAvailableWeapons hands the list over primary-first, so an unfiltered
-    // list falls through to the rifle.
+    // Stock [BORIS]: Primary=AKM, Secondary=Flare; getAvailableWeapons hands
+    // the pair over primary-first and the chooser picks a slot of it.
+    const designator: any = { rules: { airstrikeTeamType: 'BPLN' }, owner: {}, primaryWeapon: akm, secondaryWeapon: flare };
     const weapons = [akm, flare];
-    const building = (canC4: boolean) => ({
+    const building = (canC4: boolean, rules: any = {}) => ({
         isBuilding: () => true, isInfantry: () => false, isVehicle: () => false,
         isAircraft: () => false, isTechno: () => true,
-        rules: { canC4, armor: undefined }, owner: {},
+        rules: { canC4, armor: undefined, ...rules }, owner: {},
     });
     const select = (target: any) =>
         attackTrait.selectWeaponFromList(designator, target, {}, weapons, game, false, false, false);
@@ -1445,6 +1445,13 @@ describe('Boris airstrike - the designator is only picked against a CanC4 buildi
 
     test('SPEC-AIR-33 a CanC4=no building falls through to the rifle', () => {
         expect(select(building(false))).toBe(akm);
+    });
+
+    test('SPEC-AIR-33 a building that is both ResourceGatherer and ResourceDestination (a deployed Slave Miner) gets the rifle', () => {
+        // SelectWeapon c:625738-743: BuildingType+0x5ED / +0x5EC.
+        expect(select(building(true, { resourceGatherer: true, resourceDestination: true }))).toBe(akm);
+        expect(select(building(true, { resourceGatherer: true }))).toBe(flare);
+        expect(select(building(true, { resourceDestination: true }))).toBe(flare);
     });
 
     test('SPEC-AIR-33 a target that is not a building never gets the designator', () => {

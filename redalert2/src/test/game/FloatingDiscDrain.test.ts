@@ -215,28 +215,31 @@ describe('DrainTrait effects', () => {
 describe('AttackTrait weapon choice (AC-8)', () => {
     const attackTrait = new AttackTrait({} as any, {} as any);
     const game: any = { areFriendly: () => false };
-    const disc: any = { rules: {}, owner: {} };
     const weapon = (name: string, drainWeapon: boolean) => ({
         rules: { name, drainWeapon },
-        warhead: { rules: {} },
+        warhead: { rules: { verses: new Map() } },
+        projectileRules: { isAntiAir: false },
         targeting: { canTarget: () => true },
     });
     const laser = weapon('DiskLaser', false);
     const drain = weapon('DiskDrain', true);
+    // Stock [DISK]: Primary=DiskLaser, Secondary=DiskDrain. The chooser picks a
+    // slot of this pair (retail SelectWeapon 0x6F3330, branch H).
+    const disc: any = { rules: {}, owner: {}, primaryWeapon: laser, secondaryWeapon: drain };
     const building = (drainable: boolean) => ({
         isBuilding: () => true, isInfantry: () => false, isVehicle: () => false, isAircraft: () => false, isTechno: () => true,
+        isUnit: () => false, isOverlay: () => false,
         rules: { drainable, armor: undefined }, owner: {},
     });
     test('prefers the drain weapon versus a hostile drainable building', () => {
         expect(attackTrait.selectWeaponFromList(disc, building(true), {}, [laser, drain], game, false, false, false)).toBe(drain);
     });
     test('never picks the drain weapon versus a non-drainable target', () => {
-        expect(attackTrait.selectWeaponFromList(disc, building(false), {}, [drain, laser], game, false, false, false)).toBe(laser);
-        expect(attackTrait.selectWeaponFromList(disc, building(false), {}, [drain], game, false, false, false)).toBeUndefined();
+        expect(attackTrait.selectWeaponFromList(disc, building(false), {}, [laser, drain], game, false, false, false)).toBe(laser);
     });
     test('never picks the drain weapon versus a friendly drainable building', () => {
         const friendly: any = { areFriendly: () => true };
-        expect(attackTrait.selectWeaponFromList(disc, building(true), {}, [drain, laser], friendly, false, false, false)).toBe(laser);
+        expect(attackTrait.selectWeaponFromList(disc, building(true), {}, [laser, drain], friendly, false, false, false)).toBe(laser);
     });
 });
 
@@ -472,7 +475,7 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
             // AttackTask writes its target through the trait's own setter.
             setCurrentTarget(_obj: any, target: any) { this.currentTarget = target; },
             isDisabled: () => false, isOnCooldown: () => false,
-            selectWeaponVersus: () => undefined, expirePassiveScanCooldown: () => undefined,
+            expirePassiveScanCooldown: () => undefined,
         },
         armedTrait: { isEquippedWithWeapon: () => true },
         moveTrait: {
@@ -500,6 +503,9 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
         hasBurstsLeft: () => false,
         fire(target: any) { fired.push(target); disc.drainTrait.startDrain(target.obj, this, game); },
     };
+    // AttackTask asks the chooser on every pass (retail Mission_Attack ->
+    // SelectWeapon 0x6F3330); here it answers the weapon the scenario is about.
+    disc.attackTrait.selectWeaponVersus = () => weapon;
     const target = new Target(plant, plant.centerTile, tileOccupation);
     const task = new AttackTask(game, target, weapon, {});
     task.onStart(disc);

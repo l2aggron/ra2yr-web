@@ -22,6 +22,9 @@ import { LosHelper } from "@/game/gameobject/unit/LosHelper";
 import { Vector2 } from "@/game/math/Vector2";
 import { Box2 } from "@/game/math/Box2";
 import { isCrossDeckShot } from "@/game/map/bridgeLevel";
+import { isInAir, isOnNavalCell, selectNavalTargeting } from "@/game/WeaponTargeting";
+import { LandTargeting } from "@/game/type/LandTargeting";
+import { LandType } from "@/game/type/LandType";
 // The whole map, for the hunt scan (QuadTree.queryRange takes a box).
 const MAP_WIDE = new Box2(new Vector2(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY), new Vector2(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY));
 export enum AttackState {
@@ -178,52 +181,145 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     selectWeaponVersus(e: any, t: any, i: any, r: boolean = false, s: boolean = false): any {
         const a = t.tile;
         const n = t instanceof Target ? t.obj : t;
-        const o = this.getAvailableWeapons(e, s, n?.isOverlay() || (r && !n));
-        return this.selectWeaponFromList(e, n, a, o, i, r, s, false);
+        return this.selectWeaponFromList(e, n, a, this.getAvailableWeapons(e), i, r, s, false);
     }
+    /**
+     * Retail TechnoClass::SelectWeapon 0x6F3330 followed by the fire gate: the
+     * chooser names ONE weapon, and only that weapon is tested. There is no
+     * fallback to the other slot: a chosen weapon that fails its legality
+     * test leaves no weapon at all (retail's GetFireError refuses the shot).
+     */
     selectWeaponFromList(e: any, t: any, i: any, r: any[], s: any, a: boolean, n: boolean, o: boolean): any {
         if ((!t?.isInfantry() && !t?.isVehicle()) ||
             !t.disguiseTrait ||
             this.canAttackThroughDisguise(e, t, t.disguiseTrait, s, a, n, o)) {
-            if (t?.isBuilding() &&
-                t.overpoweredTrait &&
-                t.owner === e.owner &&
-                r.find((e: any) => e.warhead.rules.electricAssault)) {
-                r = r.filter((e: any) => e.warhead.rules.electricAssault);
-            }
-            // Retail TechnoClass::SelectWeapon @0x6F3330 gates the airstrike
-            // branch on WhatAmI()==6 AND BuildingTypeClass+0x1577 - the key
-            // table pins that offset to CanC4 (gamemd.exe.asm:164732) - so a
-            // building whose type has CanC4=no is never designated.
-            if (t?.isBuilding() &&
-                t.rules.canC4 &&
-                e.rules.airstrikeTeamType &&
-                !s.areFriendly(t, e) &&
-                r.find((e: any) => e.warhead.rules.airstrike)) {
-                r = r.filter((e: any) => e.warhead.rules.airstrike);
-            }
-            // Floating Disc: a DrainWeapon only ever fires at a hostile Drainable
-            // building, and is preferred over the laser there (retail SelectWeapon).
-            if (r.some((weapon: any) => weapon.rules.drainWeapon)) {
-                // Retail SelectWeapon: the drain weapon only while not already draining.
-                const drainable = !!(t?.isBuilding() && t.rules.drainable && !s.areFriendly(t, e) && !e.drainTrait?.isActive());
-                r = r.filter((weapon: any) => !!weapon.rules.drainWeapon === drainable);
-            }
             if (!(n &&
                 t?.isAircraft() &&
                 t.missileSpawnTrait &&
                 t.zone !== ZoneType.Air)) {
+                // Two entries are the ordinary [Primary, Secondary] pair of
+                // getAvailableWeapons, and retail's chooser picks the slot. One
+                // entry is an override's only weapon (deploy fire, garrison,
+                // overpowered building, a TurretCount special weapon) or a type
+                // with one usable slot, which is what branch C answers too.
+                const c = r.length > 1 ? r[this.retailWeaponSlot(e, t, i, s)] : r[0];
                 const l = t?.isTechno() ? t.rules.armor : undefined;
-                for (const c of r) {
-                    if (c.targeting.canTarget(t, i, s, a, n) &&
-                        (l === undefined || this.checkArmor(c.warhead.rules, l, n))) {
-                        return c;
-                    }
+                if (c &&
+                    c.targeting.canTarget(t, i, s, a, n) &&
+                    (l === undefined || this.checkArmor(c.warhead.rules, l, n))) {
+                    return c;
                 }
             }
         }
+        return undefined;
     }
-    getAvailableWeapons(e: any, t: boolean, i: boolean): any[] {
+    /**
+     * Retail TechnoClass::SelectWeapon 0x6F3330 (gamemd.exe.c:625701-625827,
+     * asm 1304506-1305020): the slot of the ordinary pair, 0 Primary or 1
+     * Secondary, that `e` fires at `t` (an object, or undefined for a bare cell
+     * `i`). The letters are the branches of kflow/specs/weapon-selection.md.
+     *
+     * Resolved before this, in getAvailableWeapons' one-weapon lists:
+     * A (TurretCount>0, not a gattling: the current special weapon, which
+     * ArmedTrait.selectSpecialWeapon arms as the only Primary), B (a
+     * CanOccupyFire building: the garrison list), J (an IsOverpowered building:
+     * OverpoweredTrait.getWeapon), and the deploy-fire overrides
+     * InfantryClass 0x5218E0 and UnitClass 0x746CD0. D (an open-topped
+     * passenger's OpenTransportWeapon) is OpenToppedTrait.gunnerWeaponOf.
+     *
+     * Not modelled, no stock type reaches them: I (an AreaFire Secondary while
+     * the mission is Unload, c:625761) and L (an IsKamikaze aircraft, c:625772).
+     */
+    retailWeaponSlot(e: any, t: any, i: any, s: any): 0 | 1 {
+        const primary = e.primaryWeapon;
+        const secondary = e.secondaryWeapon;
+        // C (c:625720-725): no Secondary, no Primary, a NeverUse Secondary, no target.
+        if (!secondary || !primary || secondary.rules.neverUse || (!t && !i)) {
+            return 0;
+        }
+        const techno = t?.isTechno() ? t : undefined;
+        // E (c:625729, 625816-826): the gattling stage's pair - ArmedTrait.
+        // selectGattlingStage arms Weapon(2n) as the Primary and Weapon(2n+1)
+        // as the Secondary - and nothing after it is asked.
+        if (e.rules.isGattling) {
+            return techno && secondary.projectileRules.isAntiAir && isInAir(techno) ? 1 : 0;
+        }
+        // F (c:625731-743): an Airstrike Secondary designates a building whose
+        // type has CanC4 (BuildingTypeClass+0x1577, gamemd.exe.asm:164732),
+        // unless it is both ResourceGatherer and ResourceDestination (a
+        // deployed Slave Miner); anything else gets the Primary, and nothing
+        // after F is asked. Retail has no friendliness test here; ours keeps
+        // `!areFriendly` until row 5.5az settles who may designate whom.
+        if (secondary.warhead.rules.airstrike) {
+            return techno?.isBuilding() &&
+                techno.rules.canC4 &&
+                !s.areFriendly(techno, e) &&
+                !(techno.rules.resourceGatherer && techno.rules.resourceDestination)
+                ? 1
+                : 0;
+        }
+        // G (c:625747-752): an IsLocomotor Primary leaves a building to the Secondary.
+        if (primary.warhead.rules.isLocomotor && techno?.isBuilding()) {
+            return 1;
+        }
+        // H (c:625753-760): a DrainWeapon Secondary at a hostile Drainable
+        // techno while DrainTarget (TechnoClass+0x1CC) is empty.
+        if (secondary.rules.drainWeapon &&
+            techno?.rules.drainable &&
+            !e.drainTrait?.isActive() &&
+            !s.areFriendly(techno, e)) {
+            return 1;
+        }
+        // K (c:625765-771): an ElectricAssault Secondary at an Overpowerable building.
+        // ceiling: own buildings only; retail takes an allied one too
+        // (IsAlliedWithObjectSimpleHouse). Row 5.4zk moves this, the
+        // WeaponTargeting gate and OverpoweredTrait together.
+        if (techno?.isBuilding() &&
+            techno.overpoweredTrait &&
+            techno.owner === e.owner &&
+            secondary.warhead.rules.electricAssault) {
+            return 1;
+        }
+        // M (c:625774-781): LandTargeting=2 at a cell - a wall or a bridge is
+        // an overlay on the cell here - that is not Water (ours LandType.Water,
+        // retail 2), or that carries a bridge (CellClass flag 0x100) when the
+        // shooter is Naval (TechnoTypeClass+0xCCE).
+        if (!techno &&
+            (!t || t.isOverlay()) &&
+            e.rules.landTargeting === LandTargeting.LandSecondary &&
+            (i?.landType !== LandType.Water || (i.onBridgeLandType !== undefined && e.rules.naval))) {
+            return 1;
+        }
+        if (!techno) {
+            return 0;
+        }
+        // N (c:625782-790): exact comparisons with 0.0. A Secondary that does
+        // 0% to the armor ends the choice on the Primary.
+        const armor = techno.rules.armor;
+        if (secondary.warhead.rules.verses.get(armor) === 0) {
+            return 0;
+        }
+        if (primary.warhead.rules.verses.get(armor) === 0) {
+            return 1;
+        }
+        // O (c:625791-800): a techno on Water or Beach, off a bridge, not in
+        // the air - SelectNavalTargeting 0x6F3820, its -1 read as the Primary.
+        if (isOnNavalCell(techno)) {
+            return selectNavalTargeting(e, techno) === 1 ? 1 : 0;
+        }
+        const inAir = isInAir(techno);
+        // P (c:625802-806): LandTargeting=2 at a techno that is not in the air.
+        if (!inAir && e.rules.landTargeting === LandTargeting.LandSecondary) {
+            return 1;
+        }
+        // Q (c:625807-811): an AA Secondary at a techno in the air.
+        if (inAir && secondary.projectileRules.isAntiAir) {
+            return 1;
+        }
+        // R (c:625814).
+        return 0;
+    }
+    getAvailableWeapons(e: any): any[] {
         let r;
         let s;
         // Vehicles take this branch only while deployed (UnitClass::SelectWeapon 0x746CD0).
@@ -252,14 +348,6 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         }
         else if (e.isBuilding() && e.overpoweredTrait) {
             r = [e.overpoweredTrait.getWeapon()];
-        }
-        else if (i || t) {
-            r = [
-                e.primaryWeapon,
-                !i && t && e.secondaryWeapon
-                    ? e.secondaryWeapon
-                    : undefined,
-            ];
         }
         else {
             r = [e.primaryWeapon, e.secondaryWeapon];
@@ -678,7 +766,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             weapon?: any;
         } = {};
         let o = Number.NEGATIVE_INFINITY;
-        const l = this.getAvailableWeapons(e, true, false);
+        const l = this.getAvailableWeapons(e);
         const c = r ??
             (e.rules.guardRange || t.range) +
                 1 +
@@ -771,7 +859,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         weapon?: any;
     } {
         const berserk = !!e.berserkTrait?.isActive();
-        const weapons = this.getAvailableWeapons(e, true, false);
+        const weapons = this.getAvailableWeapons(e);
         let best: {
             target?: any;
             weapon?: any;

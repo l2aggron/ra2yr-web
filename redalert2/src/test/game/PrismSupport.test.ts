@@ -326,6 +326,8 @@ function masterAttack(game: any, master: any, target: any, aim?: any): { task: A
     master.armedTrait = { isEquippedWithWeapon: () => true };
     master.attackTrait.attackState = AttackState.PrepareToFire;
     master.attackTrait.setCurrentTarget = () => {};
+    // AttackTask asks the chooser on every pass; a tower's answer is its Primary.
+    master.attackTrait.selectWeaponVersus = () => master.primaryWeapon;
     master.unitOrderTrait.getCurrentTask = () => undefined;
     master.art.fireUp = DELAYED_FIRE;
     const handle = aim ?? game.createTarget(target, target.tile);

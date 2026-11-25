@@ -281,10 +281,14 @@ describe('AC-6: the target-effectiveness term uses the weapon the candidate sele
         expect(score(unit, flak, 3)).toBe(99950);
     });
 
-    test('a primary that cannot reach the shooter is passed over for the secondary', () => {
+    test('a primary that cannot reach the shooter is still the slot retail scores', () => {
+        // SelectWeapon 0x6F3330 has no fallback: against a ground shooter no
+        // branch picks this secondary (it is not AA, the target is not in the
+        // air), so the answer is slot 0 even though the primary cannot fire.
+        // 100000 + (-200 x 1.0) + 200 - 200 = 99800, not the secondary's 99950.
         const unit = shooterOf(SMART);
         const aegis = techno(ENEMY, 3, { primary: weapon(8, 1, { antiAirOnly: true }), secondary: weapon(5, 0.25) });
-        expect(score(unit, aegis, 3)).toBe(99950);
+        expect(score(unit, aegis, 3)).toBe(99800);
     });
 
     test('with no weapon that can fire, retail SelectWeapon answers slot 0 and the primary is scored', () => {

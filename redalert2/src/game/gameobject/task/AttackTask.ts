@@ -399,22 +399,22 @@ export class AttackTask extends Task {
             }
         }
         if (isValidTarget) {
-            let canTarget = this.weapon.targeting.canTarget(targetObj, this.target.tile, this.game, !!this.options.force, !!this.options.passive);
-            if (!canTarget || !obj.armedTrait.isEquippedWithWeapon(this.weapon)) {
-                const newWeapon = attackTrait.selectWeaponVersus(obj, this.target, this.game, this.options.force, this.options.passive);
-                if (newWeapon) {
-                    this.setWeapon(newWeapon);
-                    if (attackTrait.attackState !== AttackState.CheckRange) {
-                        attackTrait.attackState = AttackState.CheckRange;
-                        return this.onTick(obj);
-                    }
-                    canTarget = true;
-                }
-                else {
-                    canTarget = false;
+            // Retail Mission_Attack asks TechnoClass::SelectWeapon 0x6F3330 on
+            // every pass, so a changed answer swaps the weapon mid-attack - a
+            // Giant Squid that grabbed nothing turns to SquidPunch, a gattling
+            // stage change re-arms - and the chosen weapon's own legality
+            // decides the target. No answer means the target is no longer legal.
+            const chosen = attackTrait.selectWeaponVersus(obj, this.target, this.game, this.options.force, this.options.passive);
+            if (!chosen) {
+                isValidTarget = false;
+            }
+            else if (chosen !== this.weapon) {
+                this.setWeapon(chosen);
+                if (attackTrait.attackState !== AttackState.CheckRange) {
+                    attackTrait.attackState = AttackState.CheckRange;
+                    return this.onTick(obj);
                 }
             }
-            isValidTarget = canTarget;
         }
         if (isValidTarget) {
             const lastCheck = this.lastTargetTpCheck;
