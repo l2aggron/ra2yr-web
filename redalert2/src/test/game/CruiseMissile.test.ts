@@ -279,25 +279,29 @@ describe('the Boomer secondary (AC-4, AC-6)', () => {
 });
 
 describe('the vertical lift, state 6 (AC-5)', () => {
-    test('a CMISL rises CMislRaiseRate a frame for CMislTiltFrames frames and never tilts', () => {
+    test('a CMISL rises CMislRaiseRate a frame for CMislTiltFrames - 1 frames and never tilts', () => {
         const { trait, launcher, world, missile } = fireSecondary('CMISL');
         const startY = missile.position.worldPosition.y;
         // CMislPitchInitial=1 is already vertical, so there is nothing to tilt.
         expect(missile.pitch).toBe(90);
 
-        // The 20 frames of CMislPauseFrames run out on the frame that takes the
-        // first lift step.
+        // The 20 frames of CMislPauseFrames run out on tick 20. That tick only
+        // enters state 6 (c:508469-508482); the first raise is on tick 21.
         tick(trait, launcher, world, 20);
+        expect(missile.position.worldPosition.y).toBe(startY);
+        tick(trait, launcher, world, 1);
         expect(missile.position.worldPosition.y).toBe(startY + 1);
 
-        tick(trait, launcher, world, 99);
-        expect(missile.position.worldPosition.y).toBe(startY + 100);
+        // State 6 raises on elapsed 1..99 (ticks 21..119).
+        tick(trait, launcher, world, 98);
+        expect(missile.position.worldPosition.y).toBe(startY + 99);
         expect(missile.pitch).toBe(90);
         expect(trait.isLaunchingMissiles()).toBe(true);
         expect(missile.tasks.length).toBe(0);
 
-        // The frame after the lift expires hands the missile to its locomotor.
+        // Elapsed 100 (tick 120) raises no more and hands the missile over (c:508884-508895).
         tick(trait, launcher, world, 1);
+        expect(missile.position.worldPosition.y).toBe(startY + 99);
         expect(missile.tasks.length).toBe(1);
         expect(trait.isLaunchingMissiles()).toBe(false);
     });
@@ -347,13 +351,13 @@ describe('V3TAKOFF puffs (AC-1..AC-6)', () => {
     test('AC-4: the puff carries the missile position from before that tick raises', () => {
         const { trait, launcher, world, missile } = fireSecondary('CMISL');
         const startY = missile.position.worldPosition.y;
-        // The lift starts on tick 20; the tick-25 puff fires before that tick's
-        // own raise, so it sees the 5 raises of ticks 20..24.
+        // The lift raises from tick 21; the tick-25 puff fires before that tick's
+        // own raise, so it sees the 4 raises of ticks 21..24.
         const puffs = puffTicks(trait, launcher, world, 25);
         expect(puffs[0].event.worldPos.y).toBe(startY);
         expect(puffs[1].tick).toBe(25);
-        expect(puffs[1].event.worldPos.y).toBe(startY + 5);
-        expect(missile.position.worldPosition.y).toBe(startY + 6);
+        expect(puffs[1].event.worldPos.y).toBe(startY + 4);
+        expect(missile.position.worldPosition.y).toBe(startY + 5);
     });
 
     // AC-5 and AC-6 at once: the only puff falls on the tick the move task is
@@ -402,7 +406,7 @@ describe('hand-over, AuxSound1 and pause 0 (AC-1, AC-4..AC-11)', () => {
         expect(soundTicks(trait, launcher, world, 150)).toEqual([{ tick: 120, id: 'BoomerAttack1' }]);
     });
 
-    for (const [type, id, handOver] of [['V3ROCKET', 'V3Attack', 61], ['DMISL', 'DreadnoughtAttack', 80]] as const) {
+    for (const [type, id, handOver] of [['V3ROCKET', 'V3Attack', 60], ['DMISL', 'DreadnoughtAttack', 80]] as const) {
         test(`AC-5, AC-6, AC-11: ${type} plays ${id} once, on hand-over tick ${handOver}`, () => {
             const { trait, launcher, world, missile } = fireSecondary(type);
             expect(soundTicks(trait, launcher, world, handOver - 1)).toEqual([]);
@@ -420,7 +424,7 @@ describe('hand-over, AuxSound1 and pause 0 (AC-1, AC-4..AC-11)', () => {
         expect(missile.tasks.length).toBe(1);
     });
 
-    test('AC-8, AC-9, AC-10: CMislPauseFrames=0 tilts for CMislTiltFrames, no lift, one puff, hand-over on tick 101', () => {
+    test('AC-8, AC-9, AC-10: CMislPauseFrames=0 tilts for CMislTiltFrames, no lift, one puff, hand-over on tick 100', () => {
         const { trait, launcher, world, missile } = fireSecondary('CMISL', false, (g) => { g.cMisl.pauseFrames = 0; });
         const startY = missile.position.worldPosition.y;
         const puffs: number[] = [];
@@ -432,17 +436,38 @@ describe('hand-over, AuxSound1 and pause 0 (AC-1, AC-4..AC-11)', () => {
             if (world.dispatched.slice(before).some((e: any) => e.name === 'V3TAKOFF')) puffs.push(t);
             if (missile.tasks.length > 0 && handOver === 0) handOver = t;
         }
-        expect(handOver).toBe(101);
-        expect(puffs).toEqual([101]);
+        expect(handOver).toBe(100);
+        expect(puffs).toEqual([100]);
     });
 
     test('AC-11: the hand-over tick does not depend on float pitch sums', () => {
         // An increment that does not sum to the final pitch exactly in float.
         const { trait, launcher, world, missile } = fireSecondary('V3ROCKET', false, (g) => { g.v3Rocket.tiltFrames = 7; g.v3Rocket.pitchInitial = 0.1; });
-        tick(trait, launcher, world, 7);
+        tick(trait, launcher, world, 6);
         expect(missile.tasks.length).toBe(0);
         tick(trait, launcher, world, 1);
         expect(missile.tasks.length).toBe(1);
         expect(missile.pitch).toBeCloseTo(45);
+    });
+
+    // Retail hands over at Move_To frame + pause + tilt frames for every pause,
+    // 0 included (c:508469-508482, c:508544/508572, c:508884/508895).
+    for (const [type, handOver] of [['V3ROCKET', 60], ['DMISL', 80], ['CMISL', 120]] as const) {
+        test(`AC-11: ${type} hands over on tick ${handOver} = PauseFrames + TiltFrames`, () => {
+            const { trait, launcher, world, missile } = fireSecondary(type);
+            tick(trait, launcher, world, handOver - 1);
+            expect(missile.tasks.length).toBe(0);
+            tick(trait, launcher, world, 1);
+            expect(missile.tasks.length).toBe(1);
+        });
+    }
+
+    test('AC-11: the pause-expiry tick does not step the tilt', () => {
+        const { trait, launcher, world, missile } = fireSecondary('DMISL');
+        const initial = missile.pitch;
+        tick(trait, launcher, world, 20);
+        expect(missile.pitch).toBe(initial);
+        tick(trait, launcher, world, 1);
+        expect(missile.pitch).toBeCloseTo((90 * 0.5) / 60);
     });
 });

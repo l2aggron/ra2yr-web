@@ -34,10 +34,10 @@ interface MissileLaunch {
     warhead: Warhead;
     damage: number;
     pauseFrames?: number;
-    liftFrames?: number;
     takeoffPuffTicks?: number;
     lifts?: boolean;
-    tiltFramesLeft?: number;
+    /** Frames elapsed in the tilt (state 2) or lift (state 6); undefined while paused. */
+    phaseElapsed?: number;
 }
 export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySpawn, NotifyTeleport, NotifyTick, NotifyUnspawn, NotifyWarpChange {
     private spawns: any[] = [];
@@ -153,67 +153,72 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
                 this.emitTakeoffPuff(launch.missile, world, launch.missile.position.worldPosition.clone());
                 launch.takeoffPuffTicks = TAKEOFF_PUFF_INTERVAL;
             }
-            if (launch.pauseFrames > 0) {
-                launch.pauseFrames--;
+            // Tick 1 is the first Process after Move_To @0x6632E0 (frame F0), which
+            // starts the pause timer, or with a pause of 0 the tilt/lift timer at F0.
+            if (launch.phaseElapsed === undefined) {
+                const paused = launch.pauseFrames > 0;
+                if (paused && --launch.pauseFrames > 0) {
+                    continue;
+                }
+                launch.phaseElapsed = 0;
+                // The pause-expiry frame only changes the state and restarts the
+                // timer; no tilt or lift step on it (state 1, c:508469-508482).
+                if (paused) {
+                    continue;
+                }
             }
-            if (launch.pauseFrames <= 0) {
-                const finalPitch = 90 * missileRules.pitchFinal;
-                const pitchIncrement = (90 * (missileRules.pitchFinal - missileRules.pitchInitial)) / missileRules.tiltFrames;
-                const missile = launch.missile;
+            const missile = launch.missile;
+            const tiltFrames = missileRules.tiltFrames;
+            // States 2 and 6 step on elapsed 1..T-1 and hand over at elapsed T
+            // (c:508544/508572, c:508884/508895): the hand-over is at
+            // F0 + PauseFrames + TiltFrames, and the lift raises T-1 times. The
+            // end is by frame count, as retail's timer is, not by a float sum.
+            const elapsed = ++launch.phaseElapsed;
+            if (elapsed < tiltFrames) {
                 // Retail RocketLocomotionClass::Process @0x6622C0 sends a cruise
-                // missile to state 6 instead of the tilt state 2: for TiltFrames
-                // frames it rises RaiseRate leptons straight up, pitch held at
-                // PitchInitial (CMislPitchInitial=1 is already vertical), and only
-                // then takes PitchFinal and hands over to the locomotor. The test
-                // is on the rocket struct's identity, exactly as retail's is.
+                // missile to state 6 instead of the tilt state 2: it rises RaiseRate
+                // leptons straight up, pitch held at PitchInitial
+                // (CMislPitchInitial=1 is already vertical). The test is on the
+                // rocket struct's identity, exactly as retail's is.
                 if (launch.lifts) {
-                    launch.liftFrames ??= missileRules.tiltFrames;
-                    if (launch.liftFrames > 0) {
-                        launch.liftFrames--;
-                        missile.pitch = 90 * missileRules.pitchInitial;
-                        missile.position.setAbsoluteElevationWorld(missile.position.worldPosition.y + missileRules.raiseRate);
-                        continue;
-                    }
-                    missile.pitch = finalPitch;
+                    missile.pitch = 90 * missileRules.pitchInitial;
+                    missile.position.setAbsoluteElevationWorld(missile.position.worldPosition.y + missileRules.raiseRate);
                 }
                 else {
-                    // The tilt ends by frame count, as retail's timer does, not by a float pitch sum.
-                    launch.tiltFramesLeft ??= missileRules.tiltFrames;
-                    if (launch.tiltFramesLeft > 0) {
-                        launch.tiltFramesLeft--;
-                        missile.pitch = launch.tiltFramesLeft === 0 ? finalPitch : missile.pitch + pitchIncrement;
-                        continue;
-                    }
+                    // State 2 interpolates the pitch by the timer's elapsed share (c:508545-508568).
+                    missile.pitch = 90 * (missileRules.pitchInitial + (missileRules.pitchFinal - missileRules.pitchInitial) * elapsed / tiltFrames);
                 }
-                if (!launch.lifts) {
-                    this.emitTakeoffPuff(missile, world, missile.position.worldPosition.clone());
-                }
-                // AuxSound1 of the missile type plays at the end of the lift / tilt
-                // (c:508895-508914, c:508572-508604). ceiling: played at the tile
-                // centre, retail plays it at the missile's own coordinate.
-                const auxSound = missile.rules.auxSound1;
-                if (auxSound) {
-                    world.events.dispatch(new TriggerSoundFxEvent(auxSound, missile.tile));
-                }
-                // RocketLocomotionClass::IsInFlight @0x661F90 (state 3..5) opens the V3TRAIL block.
-                missile.missileSpawnTrait.markInFlight();
-                missile.unitOrderTrait.addTask(new TaskGroup(new MoveTask(world, launch.targetTile, !!launch.targetBridge), new CallbackTask(() => {
-                    if (!missile.isDestroyed) {
-                        world.unspawnObject(missile);
-                        missile.dispose();
-                        const offset = Coords.vecGroundToWorld(FacingUtil.toMapCoords(missile.direction).multiplyScalar(1));
-                        const detonationPos = launch.targetWorldPos.clone().add(offset);
-                        const targetZone = world.map.getTileZone(launch.targetTile);
-                        launch.warhead.detonate(world, launch.damage, launch.targetTile, launch.targetBridge?.tileElevation ?? 0, detonationPos, targetZone, launch.targetBridge ? CollisionType.OnBridge : CollisionType.None, launch.target, { player: missile.owner, obj: missileBlastScorer(gameObject), weapon: undefined } as any, false, undefined, undefined);
-                    }
-                })).setCancellable(false));
-                const missileIndex = this.spawns.indexOf(missile);
-                if (missileIndex === -1) {
-                    throw new Error("Missile not found in spawns list");
-                }
-                this.spawns.splice(missileIndex, 1);
-                this.missileLaunches.splice(this.missileLaunches.indexOf(launch), 1);
+                continue;
             }
+            missile.pitch = 90 * missileRules.pitchFinal;
+            if (!launch.lifts) {
+                this.emitTakeoffPuff(missile, world, missile.position.worldPosition.clone());
+            }
+            // AuxSound1 of the missile type plays at the end of the lift / tilt
+            // (c:508895-508914, c:508572-508604). ceiling: played at the tile
+            // centre, retail plays it at the missile's own coordinate.
+            const auxSound = missile.rules.auxSound1;
+            if (auxSound) {
+                world.events.dispatch(new TriggerSoundFxEvent(auxSound, missile.tile));
+            }
+            // RocketLocomotionClass::IsInFlight @0x661F90 (state 3..5) opens the V3TRAIL block.
+            missile.missileSpawnTrait.markInFlight();
+            missile.unitOrderTrait.addTask(new TaskGroup(new MoveTask(world, launch.targetTile, !!launch.targetBridge), new CallbackTask(() => {
+                if (!missile.isDestroyed) {
+                    world.unspawnObject(missile);
+                    missile.dispose();
+                    const offset = Coords.vecGroundToWorld(FacingUtil.toMapCoords(missile.direction).multiplyScalar(1));
+                    const detonationPos = launch.targetWorldPos.clone().add(offset);
+                    const targetZone = world.map.getTileZone(launch.targetTile);
+                    launch.warhead.detonate(world, launch.damage, launch.targetTile, launch.targetBridge?.tileElevation ?? 0, detonationPos, targetZone, launch.targetBridge ? CollisionType.OnBridge : CollisionType.None, launch.target, { player: missile.owner, obj: missileBlastScorer(gameObject), weapon: undefined } as any, false, undefined, undefined);
+                }
+            })).setCancellable(false));
+            const missileIndex = this.spawns.indexOf(missile);
+            if (missileIndex === -1) {
+                throw new Error("Missile not found in spawns list");
+            }
+            this.spawns.splice(missileIndex, 1);
+            this.missileLaunches.splice(this.missileLaunches.indexOf(launch), 1);
         }
     }
     [NotifyOwnerChange.onChange](gameObject: any, oldOwner: any, world: any): void {
