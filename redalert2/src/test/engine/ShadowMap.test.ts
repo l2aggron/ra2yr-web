@@ -373,3 +373,192 @@ describe('the reach conversion (yr-bridge-shadows round 3)', () => {
         expect(HIGH_BRIDGE_DECK - SHADOW_REACH_TILE_HEIGHTS).toBeCloseTo(0.5, 2);
     });
 });
+
+
+// Task yr-under-bridge-shadow-on-deck (yr-port 5.5ad).
+//
+// A high bridge hides what stands under it by draw order alone: its deck sprite
+// is an OPAQUE material (ShpBuilder: transparent only below opacity 1) with
+// depthTest and depthWrite off, drawn at HIGH_BRIDGE_RENDER_ORDER. Every
+// ground-level shadow was a TRANSPARENT material -- the ground receiver and the
+// terrain layer's baked shadow batch -- and three draws the whole opaque list
+// before the transparent one (WebGLRenderer.renderScene), so no renderOrder
+// could put those shadows under the deck: a tree or a tank standing under the
+// span shadowed the deck above it. Retail draws a shadow inside its caster's
+// own draw call, so the deck covers the shadow of whatever is under it.
+//
+// These tests sort REAL meshes with three's own WebGLRenderList and read the
+// draw sequence the renderer would use: opaque, then transmissive, then
+// transparent.
+
+const { WebGLRenderList } = await import('three/src/renderers/webgl/WebGLRenderLists.js' as any);
+const { PaletteBasicMaterial } = await import('@/engine/gfx/material/PaletteBasicMaterial');
+const { MapSpriteBatchLayer } = await import('@/engine/renderable/entity/map/MapSpriteBatchLayer');
+const { HIGH_BRIDGE_RENDER_ORDER, computeBridgeRenderOrder } = await import('@/engine/renderable/entity/unit/bridgeRenderOrder');
+const { ZoneType } = await import('@/game/gameobject/unit/ZoneType');
+
+function groundReceiver(): THREE.Mesh {
+    const tiles = [{ rx: 1, ry: 1, z: 0, rampType: 0 }];
+    const surface = new MapSurface({ tiles: { forEach: (fn: any) => tiles.forEach(fn) } } as any, {} as any);
+    surface.create3DObject();
+    return surface.get3DObject() as THREE.Mesh;
+}
+
+/** A sprite in an SHP's own material: opaque, alphaTest 0.5 (ShpBuilder.build). */
+function shpSprite(name: string, renderOrder: number): THREE.Mesh {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new PaletteBasicMaterial({ alphaTest: 0.5, transparent: false }));
+    mesh.name = name;
+    mesh.renderOrder = renderOrder;
+    return mesh;
+}
+
+/** The deck sprite exactly as Overlay.ts configures it for a high bridge. */
+function highBridgeSprite(): THREE.Mesh {
+    const mesh = shpSprite('high_bridge_sprite', HIGH_BRIDGE_RENDER_ORDER);
+    const material = mesh.material as THREE.Material;
+    material.depthTest = false;
+    material.depthWrite = false;
+    return mesh;
+}
+
+/** A shadow batch mesh of a map sprite layer, prepared by the layer itself. */
+function layerShadowBatch(label: string, configure: (layer: any) => void = () => {}): THREE.Mesh {
+    // BatchShpBuilder(…, opacity 0.5, transparent true) for a shadow builder.
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new PaletteBasicMaterial({
+        alphaTest: 0.05, transparent: true, opacity: 0.5,
+    }));
+    const layer = new MapSpriteBatchLayer(label, [], () => 0, {}, {}, {} as any, {}, {},
+        { aggregate: () => ({}) } as any);
+    configure(layer);
+    layer.prepareShadowMesh(mesh);
+    return mesh;
+}
+
+/** The terrain layer: MapRenderable keeps its default order 0 with depth on. */
+const terrainShadowBatch = () => layerShadowBatch('map_terrain_layer');
+
+/** The overlay layer exactly as MapRenderable configures it: order -1, no depth. */
+const overlayShadowBatch = () => layerShadowBatch('map_overlay_layer', (layer) => {
+    layer.meshRenderOrder = -1;
+    layer.meshNoDepth = true;
+});
+
+/** Names in the order three would draw them. Pushed in reverse with misleading
+ *  depths, so only renderOrder and the list split can produce the answer. */
+function drawSequence(meshes: THREE.Mesh[]): string[] {
+    const list = WebGLRenderList();
+    list.init();
+    [...meshes].reverse().forEach((mesh, i) => list.push(mesh, mesh.geometry, mesh.material, 0, -i, null));
+    list.sort();
+    list.finish();
+    return [...list.opaque, ...list.transmissive, ...list.transparent].map((item: any) => item.object.name);
+}
+
+/** WebGLState.setMaterial: NormalBlending on a non-transparent material is NoBlending. */
+const blendsAtDrawTime = (material: THREE.Material) =>
+    !(material.blending === THREE.NormalBlending && material.transparent === false);
+
+describe('ground shadows draw in their caster slot (yr-under-bridge-shadow-on-deck)', () => {
+    const bucket0 = () => shpSprite('bucket0_unit', computeBridgeRenderOrder({ onBridge: false, zone: ZoneType.Ground, drawHeight: 0 }, false));
+
+    test('AC-3: the ground receiver draws after a bucket-0 mesh and before the high-bridge sprite', () => {
+        const ground = groundReceiver();
+        const sequence = drawSequence([bucket0(), ground, highBridgeSprite()]);
+        expect(sequence.indexOf('map_surface_shadow')).toBeGreaterThan(sequence.indexOf('bucket0_unit'));
+        expect(sequence.indexOf('map_surface_shadow')).toBeLessThan(sequence.indexOf('high_bridge_sprite'));
+    });
+
+    test('AC-4: the terrain-layer shadow batch draws before the high-bridge sprite', () => {
+        const sequence = drawSequence([shpSprite('tree_body', 0), terrainShadowBatch(), highBridgeSprite()]);
+        expect(sequence.indexOf('map_terrain_layer_shadow')).toBeLessThan(sequence.indexOf('high_bridge_sprite'));
+        expect(sequence.indexOf('map_terrain_layer_shadow')).toBeGreaterThan(sequence.indexOf('tree_body'));
+    });
+
+    test('AC-5: the ground receiver does not write depth', () => {
+        expect((groundReceiver().material as THREE.Material).depthWrite).toBe(false);
+    });
+
+    test('AC-6: the deck receiver still draws after the high-bridge sprite', () => {
+        const { renderable } = makeBridgeOverlay('high');
+        renderable.create3DObject();
+        const deck = deckReceiversOf(renderable)[0];
+        const sequence = drawSequence([deck, highBridgeSprite(), groundReceiver()]);
+        expect(sequence.indexOf('bridge_deck_shadow')).toBeGreaterThan(sequence.indexOf('high_bridge_sprite'));
+    });
+
+    test('both moved shadows still blend: half-dark, not an opaque black sheet', () => {
+        for (const mesh of [groundReceiver(), terrainShadowBatch()]) {
+            const material = mesh.material as THREE.Material;
+            expect(blendsAtDrawTime(material)).toBe(true);
+            // WebGLPrograms `opaque` (which forces alpha to 1 in <opaque_fragment>)
+            // needs NormalBlending, so a custom blend keeps the 0.5 opacity.
+            expect(material.transparent === false && material.blending === THREE.NormalBlending).toBe(false);
+            expect(material.opacity).toBe(0.5);
+            // The same GL state three's NormalBlending sets for a non-premultiplied material.
+            expect(material.blendSrc).toBe(THREE.SrcAlphaFactor);
+            expect(material.blendDst).toBe(THREE.OneMinusSrcAlphaFactor);
+            expect(material.blendSrcAlpha).toBe(THREE.OneFactor);
+            expect(material.blendDstAlpha).toBe(THREE.OneMinusSrcAlphaFactor);
+            expect(material.premultipliedAlpha).toBe(false);
+        }
+    });
+
+    // Before this task the terrain batch wrote depth (PaletteBasicMaterial's
+    // default), lay 0.1 above the tile base and the ground receiver (+0.05)
+    // drew after it and failed the depth test under it: where a tree shadow and
+    // a unit shadow overlap the ground shows ONE shadow layer, not two. Retail
+    // draws the tree shadow with ZReadWrite (flag 0x4000 of TerrainClass::Draw).
+    test('AC-10: the terrain-layer shadow batch writes depth and sorts before the ground receiver', () => {
+        const batch = terrainShadowBatch();
+        expect((batch.material as THREE.Material).depthWrite).toBe(true);
+        expect((batch.material as THREE.Material).depthTest).toBe(true);
+        const sequence = drawSequence([groundReceiver(), batch]);
+        expect(sequence.indexOf('map_terrain_layer_shadow')).toBeLessThan(sequence.indexOf('map_surface_shadow'));
+        expect(batch.renderOrder).toBeLessThan(groundReceiver().renderOrder);
+    });
+
+    test('AC-11: the overlay-layer shadow batch sorts before a bucket-0 mesh', () => {
+        const batch = overlayShadowBatch();
+        expect(batch.renderOrder).toBeCloseTo(-0.75, 6);
+        const sequence = drawSequence([bucket0(), batch, shpSprite('overlay_sprite', -1), highBridgeSprite()]);
+        expect(sequence.indexOf('map_overlay_layer_shadow')).toBeLessThan(sequence.indexOf('bucket0_unit'));
+        expect(sequence.indexOf('map_overlay_layer_shadow')).toBeGreaterThan(sequence.indexOf('overlay_sprite'));
+        // The layer's own no-depth rule still wins over the batch depth write.
+        expect((batch.material as THREE.Material).depthWrite).toBe(false);
+        expect((batch.material as THREE.Material).depthTest).toBe(false);
+    });
+
+    test('the RED knob restores the transparent, depth-writing shadow batches at their layer order', () => {
+        const scope = globalThis as any;
+        const previous = scope.__ra2debug;
+        scope.__ra2debug = { groundShadowSlotOverride: 'legacy' };
+        try {
+            const terrain = terrainShadowBatch();
+            expect((terrain.material as THREE.Material).transparent).toBe(true);
+            expect((terrain.material as THREE.Material).depthWrite).toBe(true);
+            expect((terrain.material as THREE.Material).blending).toBe(THREE.NormalBlending);
+            expect(terrain.renderOrder).toBe(0);
+            const overlay = overlayShadowBatch();
+            expect((overlay.material as THREE.Material).transparent).toBe(true);
+            expect(overlay.renderOrder).toBe(-1);
+            expect((overlay.material as THREE.Material).depthWrite).toBe(false);
+        } finally {
+            scope.__ra2debug = previous;
+        }
+    });
+
+    test('the RED knob restores the transparent ground receiver at order 5', () => {
+        const scope = globalThis as any;
+        const previous = scope.__ra2debug;
+        scope.__ra2debug = { groundShadowSlotOverride: 'legacy' };
+        try {
+            const ground = groundReceiver();
+            expect((ground.material as THREE.Material).transparent).toBe(true);
+            expect(ground.renderOrder).toBe(5);
+            const sequence = drawSequence([ground, highBridgeSprite()]);
+            expect(sequence.indexOf('map_surface_shadow')).toBeGreaterThan(sequence.indexOf('high_bridge_sprite'));
+        } finally {
+            scope.__ra2debug = previous;
+        }
+    });
+});

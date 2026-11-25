@@ -4,6 +4,7 @@ import * as BufferGeometryUtils from "@/engine/gfx/BufferGeometryUtils";
 import { CompositeDisposable } from "@/util/disposable/CompositeDisposable";
 import { ReachLimitedShadowMaterial } from "@/engine/gfx/material/ReachLimitedShadowMaterial";
 import { computeShadowReach } from "@/engine/renderable/ShadowCamera";
+import { drawInCasterSlot } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as THREE from "three";
 export const MAGIC_OFFSET = 0.05;
 export class MapSurface {
@@ -59,11 +60,14 @@ export class MapSurface {
         // never showed it.)
         mergedGeometry.computeVertexNormals();
         const material = new ReachLimitedShadowMaterial({ reach: computeShadowReach() });
-        material.transparent = true;
         material.opacity = 0.5;
         const mesh = new THREE.Mesh(mergedGeometry, material);
         mesh.receiveShadow = true;
-        mesh.renderOrder = 5;
+        // In bucket 0's slot (bridgeRenderOrder.ts): after the bodies of the
+        // units on the ground and before the high-bridge deck, so the deck
+        // covers the shadow of a unit standing under it. A unit on the deck
+        // shadows the deck's own receiver instead (Overlay.ts).
+        drawInCasterSlot(mesh, 0, 5);
         mesh.frustumCulled = false;
         this.disposables.add(mergedGeometry, material);
         return mesh;

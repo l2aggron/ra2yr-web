@@ -65,6 +65,33 @@
 //       Both spans of Meat Grinder are staged by the same code and either may
 //       be picked, so the pixel counts above are quoted as magnitudes; the run
 //       prints the exact numbers it measured.
+//
+// Act "under the span" (task yr-under-bridge-shadow-on-deck, yr-port 5.5ad),
+// between AC-2 and the drive:
+//   5.5ad AC-1  a Rhino standing on the GROUND under the high span: the ground
+//               receiver darkens 0 pixels of the deck sprite above it.
+//   5.5ad AC-2  a tree standing on the ground under the span: the terrain
+//               layer's baked shadow batch darkens 0 pixels of the deck sprite.
+//   5.5ad AC-7  is the rest of this scenario (the deck still darkens under a
+//               tank on it): AC-1 and AC-4 above.
+// Four renders per caster in one `page.evaluate`, the deck sprites of the span
+// toggled (MeshBatchManager rebuilt, as in bridge-end-cells.mjs) and the
+// shadow source toggled:
+//     A  deck on,  source on      B  deck on,  source off
+//     C  deck off, source on      D  deck off, source off
+// `mask` = B differs from D: the deck sprite's own pixels. `exposure` = mask
+// pixels where C is darker than D: the caster's shadow that lies under the
+// deck at all, i.e. the SIZE of the test -- a cell whose shadow the ravine
+// wall hides would report 0 on the deck and mean nothing by it, so the act
+// walks the deck cells nearest mid-span until the exposure clears a floor.
+// `onDeck` = mask pixels where A differs from B at all: the shadow showing
+// through the deck. Retail draws a shadow inside its caster's draw call, so
+// the deck covers it; the assertion is onDeck === 0.
+// RED knob: E2E_GROUND_SHADOW_SLOT_OVERRIDE=legacy restores the pre-fix
+//       transparent ground receiver (order 5) and transparent tree-shadow
+//       batch (`drawInCasterSlot`, bridgeRenderOrder.ts). It is set on
+//       `__ra2debug` from the menu, before the map loads and the meshes are
+//       built. Under it onDeck climbs towards the exposure for both casters.
 import { toSkirmish } from '../lib/browser.mjs';
 import {
     ObjectType, OrderType, revealCast, frameCast, markAction, caption, castSelect,
@@ -125,15 +152,33 @@ const MIN_LANE_CELLS = MIN_DECK_STEPS + 2 * (SEAM_TILES + 1);
  *  that happened must go red rather than green. */
 const MIN_GHOST_SAMPLES = 4;
 const MIN_MIDSPAN_SAMPLES = 2;
-/** Per crossing, the fraction of the span's axis steps that must be sampled;
- *  the union over both crossings has to be complete. */
-const COVERAGE_PER_CROSSING = 0.8;
+/** Per crossing, how many distinct deck steps of the span the READBACK samples
+ *  must reach. Not a share of the span: a readback stalls the page for
+ *  hundreds of ms (measured 2026-11-25: tick gaps up to 33 between samples,
+ *  65-71% of a 17-step span per crossing), so the share it reaches is a fact
+ *  about this machine, not about the engine. Which steps the tank actually
+ *  drove is recorded in the page on every game tick instead, and that record
+ *  must be complete. */
+const MIN_DECK_STEPS_PER_CROSSING = MIN_DECK_STEPS;
 /** Standing still this long, off the leg target, is a stuck drive. */
 const STUCK_SECONDS = 6;
 /** Per leg. A Rhino crosses a Meat Grinder span in well under this. */
 const LEG_SECONDS = 90;
 /** AC-5 tolerance: the shadow's centroid stays within one tile of the tank. */
 const CENTROID_TILES = 1;
+
+/** Under-span act: the disc around the caster's ground point, in screen tiles. */
+const UNDER_RADIUS = 3.0;
+/** Under-span act: the least exposure (shadow pixels under the deck sprite with
+ *  the deck hidden) that makes onDeck === 0 mean anything, at 67.1 px per tile;
+ *  scaled by (tilePx / 67.1)^2 like SPEC-SHDW-23's floors. */
+const UNDER_MIN_EXPOSURE = 40;
+const UNDER_REFERENCE_TILE_PX = 67.1;
+/** Under-span act: deck cells tried per caster, nearest mid-span first. */
+const UNDER_TRIES = 8;
+/** Under-span act: a fresh caster's renderable and the shadow map need a few frames. */
+const UNDER_SETTLE_MS = 500;
+const LEGACY_SLOT = 'legacy';
 
 const TILE_HEIGHT_WORLD = Coords.tileHeightToWorld(1);
 const LEPTONS_PER_TILE = Coords.LEPTONS_PER_TILE;
@@ -333,6 +378,14 @@ const stageRoute = (page, tankName, minSeparationTiles, routeClearanceTiles, min
 
         window.__e2eCast = { game, bridge: bridgeTank, control: controlTank, deck: midCell.bridge };
         window.__e2eRoute = { bankA, bankB, mid: midCell.tile, axis: span.axis };
+        // Every deck cell and bridge piece of the span, for the under-span act
+        // (yr-under-bridge-shadow-on-deck): it hides the pieces' sprites and
+        // stands casters on the ground below the deck cells.
+        window.__e2eSpan = {
+            deckTiles: span.deck.map((cell) => cell.tile),
+            bridges: [...new Set(span.deck.map((cell) => cell.bridge))],
+            mid: midCell.tile, axis: span.axis, cross: span.cross,
+        };
         return {
             mcv: [mcv.tile.rx, mcv.tile.ry],
             spans: spans.length, laneCells: span.lane.length, deckCells: span.deck.length,
@@ -735,6 +788,202 @@ const readback = (page, options) => page.evaluate(({
 }, options);
 
 /**
+ * Under-span act: the free deck cells of the span, ground a Rhino can stand on
+ * first, then nearest mid-span; and a tree type that already stands on this
+ * map, so its art is in the terrain layer's aggregate (MapSpriteBatchLayer
+ * throws on a type it did not aggregate).
+ */
+const underCandidates = (page, tankName) => page.evaluate(([unitName, vehicleType]) => {
+    const game = window.__ra2debug.game;
+    const map = game.map;
+    const span = window.__e2eSpan;
+    if (!span) return { error: 'no span record: stageRoute did not run' };
+    const rules = game.rules.getObject(unitName, vehicleType);
+    const land = (tile) => map.terrain.getPassableSpeed(tile, rules.speedType, false, false) > 0;
+    const occupied = (tile) => map.tileOccupation.getObjectsOnTile(tile).some((object) => !object.isOverlay?.());
+    const rows = span.deckTiles.filter((tile) => !occupied(tile)).map((tile) => ({
+        rx: tile.rx, ry: tile.ry, z: tile.z, land: land(tile),
+        fromMid: Math.abs(tile[span.axis] - span.mid[span.axis]) + 0.1 * Math.abs(tile[span.cross] - span.mid[span.cross]),
+    }));
+    rows.sort((a, b) => (Number(b.land) - Number(a.land)) || a.fromMid - b.fromMid);
+    let tree = null;
+    let other = null;
+    for (const tile of map.tiles.getAll()) {
+        for (const object of map.tileOccupation.getObjectsOnTile(tile)) {
+            if (!object.isTerrain?.() || object.rules?.isAnimated || !object.art?.hasShadow) continue;
+            if (/^tree/i.test(object.name)) tree ??= object.name; else other ??= object.name;
+        }
+        if (tree) break;
+    }
+    return { candidates: rows, tree: tree ?? other };
+}, [tankName, ObjectType.Vehicle]);
+
+/** Under-span act: (re)place cast member `key` -- a vehicle or a terrain object -- on `at`. */
+const placeUnder = (page, key, kind, typeName, at) => page.evaluate(([who, what, name, tile, vehicleType, terrainType]) => {
+    const debug = window.__ra2debug;
+    const game = debug.game;
+    const cast = window.__e2eCast;
+    const target = game.map.tiles.getByMapCoords(tile.rx, tile.ry);
+    if (!target) return { error: `no tile at ${tile.rx},${tile.ry}` };
+    if (cast[who]) {
+        if (cast[who].isSpawned) game.unspawnObject(cast[who]);
+        cast[who].dispose?.();
+        delete cast[who];
+    }
+    const object = what === 'vehicle'
+        ? game.createUnitForPlayer(game.rules.getObject(name, vehicleType), debug.localPlayer)
+        : game.createObject(terrainType, name);
+    try {
+        game.spawnObject(object, target);
+    } catch (error) {
+        return { error: `could not place ${name} at ${tile.rx},${tile.ry}: ${error}` };
+    }
+    cast[who] = object;
+    return {
+        rx: target.rx, ry: target.ry, z: target.z, name: object.name,
+        onBridge: !!object.onBridge, elev: object.tileElevation ?? 0,
+        worldY: Number(object.position.worldPosition.y.toFixed(1)),
+    };
+}, [key, kind, typeName, at, ObjectType.Vehicle, ObjectType.Terrain]);
+
+/**
+ * Under-span act: the four renders A-D (see the head of this file) around cast
+ * member `who`, with `source` 'ground' (the `map_surface_shadow` receiver) or
+ * 'trees' (the terrain layer's `map_terrain_layer_shadow` batches). Returns
+ * counts only.
+ */
+const underReadback = (page, options) => page.evaluate(({ source, who, radiusTiles, threshold, leptonsPerTile }) => {
+    const debug = window.__ra2debug;
+    const three = debug.renderer.renderer;
+    const worldScene = debug.worldScene;
+    const scene = worldScene.scene;
+    const camera = worldScene.camera;
+    const gl = three.getContext();
+    const Vector3 = camera.position.constructor;
+    const subject = window.__e2eCast[who];
+    if (!subject) throw new Error(`underReadback: no cast member '${who}'`);
+
+    // `computeSceneViewport` (Renderer.ts:89-107) again; see `readback` above
+    // for why it is reproduced rather than imported.
+    const ratio = debug.renderer.pixelRatio ?? three.getPixelRatio();
+    const canvasHeight = three.domElement.height;
+    const vp = worldScene.viewport;
+    const top = Math.round(vp.y * ratio);
+    const rect = {
+        x: Math.round(vp.x * ratio),
+        width: Math.max(1, Math.round(vp.width * ratio)),
+        height: Math.min(Math.max(1, Math.round(vp.height * ratio)), Math.max(1, canvasHeight - top)),
+    };
+    rect.y = canvasHeight - top - rect.height;
+    const project = (x, y, z) => {
+        const v = new Vector3(x, y, z).project(camera);
+        return { x: (v.x + 1) / 2 * rect.width, y: (v.y + 1) / 2 * rect.height };
+    };
+    const origin = project(0, 0, 0);
+    const oneTile = project(leptonsPerTile, 0, 0);
+    const tilePx = Math.hypot(oneTile.x - origin.x, oneTile.y - origin.y);
+    const p = subject.position.worldPosition;
+    const centre = project(p.x, p.y, p.z);
+    const r = radiusTiles * tilePx;
+    const x0 = Math.max(0, Math.floor(centre.x - r));
+    const y0 = Math.max(0, Math.floor(centre.y - r));
+    const read = { x0, y0, w: Math.min(rect.width, Math.ceil(centre.x + r)) - x0, h: Math.min(rect.height, Math.ceil(centre.y + r)) - y0 };
+    if (!(read.w > 0 && read.h > 0)) {
+        return { error: 'the caster projects outside the world viewport', tilePx, rect };
+    }
+
+    // The deck SPRITES of the span: every child of each piece's root except
+    // its own deck receiver, which must keep drawing in all four renders.
+    const deckSprites = [];
+    for (const object of window.__e2eSpan.bridges) {
+        const root = debug.renderableManager?.getRenderableByGameObject(object)?.get3DObject?.();
+        if (!root) continue;
+        for (const child of root.children) {
+            if (child.name !== 'bridge_deck_shadow') deckSprites.push(child);
+        }
+    }
+    if (!deckSprites.length) throw new Error('underReadback: found no deck sprite object for the span');
+    const sources = [];
+    if (source === 'ground') {
+        const ground = scene.getObjectByName('map_surface_shadow');
+        if (ground) sources.push(ground);
+    } else {
+        scene.traverse((object) => { if (object.name === 'map_terrain_layer_shadow') sources.push(object); });
+    }
+    if (!sources.length) throw new Error(`underReadback: no '${source}' shadow mesh in the scene`);
+    const state = sources.map((mesh) => ({
+        name: mesh.name, transparent: mesh.material.transparent, renderOrder: mesh.renderOrder,
+        depthWrite: mesh.material.depthWrite, blending: mesh.material.blending,
+    }));
+
+    // Sprites are batched by MeshBatchManager, rebuilt only in WorldScene.update:
+    // a visibility flip reaches the GPU only after `updateMeshes`
+    // (bridge-end-cells.mjs, measured 2026-09-06). `meshBatchManager` is
+    // private in TypeScript (WorldScene.ts) and read here at runtime.
+    const batchManager = worldScene.meshBatchManager;
+    if (!batchManager?.updateMeshes) throw new Error('underReadback: WorldScene has no meshBatchManager.updateMeshes');
+    const rebuild = () => { scene.updateMatrixWorld(false); batchManager.updateMeshes(); };
+    const wasDeck = deckSprites.map((mesh) => mesh.visible);
+    const wasSource = sources.map((mesh) => mesh.visible);
+    const render = (deckOn, sourceOn) => {
+        deckSprites.forEach((mesh) => { mesh.visible = deckOn; });
+        sources.forEach((mesh) => { mesh.visible = sourceOn; });
+        rebuild();
+        three.setViewport(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
+        three.setScissor(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
+        three.setScissorTest(true);
+        three.clear();
+        three.render(scene, camera);
+        three.setScissorTest(false);
+        const pixels = new Uint8Array(read.w * read.h * 4);
+        gl.readPixels(rect.x + read.x0, rect.y + read.y0, read.w, read.h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return pixels;
+    };
+    let A; let B; let C; let D;
+    try {
+        A = render(true, true); B = render(true, false); C = render(false, true); D = render(false, false);
+    } finally {
+        deckSprites.forEach((mesh, index) => { mesh.visible = wasDeck[index]; });
+        sources.forEach((mesh, index) => { mesh.visible = wasSource[index]; });
+        rebuild();
+        three.setScissorTest(false);
+        debug.renderer.render();
+    }
+
+    const differs = (a, b, i) => a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2];
+    // Darker in `withShadow` than in `without`: no channel brighter, one dropped by `threshold`.
+    const darkened = (without, withShadow, i) => {
+        let drop = 0;
+        for (let c = 0; c < 3; c++) {
+            const d = without[i + c] - withShadow[i + c];
+            if (d < 0) return false;
+            drop = Math.max(drop, d);
+        }
+        return drop >= threshold;
+    };
+    const counts = { disc: 0, mask: 0, shadow: 0, exposure: 0, onDeck: 0, onDeckDark: 0 };
+    for (let y = read.y0; y < read.y0 + read.h; y++) {
+        for (let x = read.x0; x < read.x0 + read.w; x++) {
+            if ((x - centre.x) ** 2 + (y - centre.y) ** 2 > r * r) continue;
+            counts.disc++;
+            const i = ((y - read.y0) * read.w + (x - read.x0)) * 4;
+            const shadowed = darkened(D, C, i);
+            if (shadowed) counts.shadow++;
+            if (!differs(B, D, i)) continue;
+            counts.mask++;
+            if (shadowed) counts.exposure++;
+            if (differs(A, B, i)) counts.onDeck++;
+            if (darkened(B, A, i)) counts.onDeckDark++;
+        }
+    }
+    return {
+        tilePx: Number(tilePx.toFixed(1)), rect, read,
+        centre: { x: Math.round(centre.x), y: Math.round(rect.height - centre.y) },
+        deckSprites: deckSprites.length, sources: state, counts,
+    };
+}, options);
+
+/**
  * Poll the moving tank every `probeMs` and hand each row to `each`, which
  * decides whether the row is worth a full readback. The shared `sample()` does
  * not fit and must not be bent to fit: it has a fixed period, no async per-row
@@ -779,6 +1028,15 @@ export async function run({ page, expect, table, section, log, sample, config })
         const tick = await readTick(page);
         phases.push({ phase: name, tick, seconds: Number((tick / 60).toFixed(2)) });
     };
+    // The under-span act's RED knob. `drawInCasterSlot` reads it each time it
+    // builds a shadow mesh, which happens at map load, so setting it here at the
+    // menu is early enough. Written even when unset, so nothing left over on
+    // the page can stand in for it.
+    const slotOverride = process.env.E2E_GROUND_SHADOW_SLOT_OVERRIDE || null;
+    if (slotOverride !== null && slotOverride !== LEGACY_SLOT) {
+        throw new Error(`E2E_GROUND_SHADOW_SLOT_OVERRIDE must be "${LEGACY_SLOT}" or unset; got "${slotOverride}"`);
+    }
+    await page.evaluate((value) => { (window.__ra2debug ??= {}).groundShadowSlotOverride = value; }, slotOverride);
     let cast = null;
     const samples = [];
     const sampleColumns = ['i', 'crossing', 'leg', 'tick', 'tile', 'cls', 'onBridge', 'elev',
@@ -799,6 +1057,22 @@ export async function run({ page, expect, table, section, log, sample, config })
         });
         log(`  sim ${JSON.stringify(ticking)}`);
         expect(ticking.t1 > ticking.t0, 'the sim is ticking', ticking);
+        const slotState = await page.evaluate(() => {
+            const debug = window.__ra2debug;
+            const ground = debug.worldScene.scene.getObjectByName('map_surface_shadow');
+            return {
+                installed: debug.groundShadowSlotOverride ?? null,
+                ground: ground && { transparent: ground.material.transparent, renderOrder: ground.renderOrder,
+                    depthWrite: ground.material.depthWrite },
+            };
+        });
+        log(`  ground shadow slot: ${JSON.stringify(slotState)}`);
+        expect(slotState.installed === slotOverride && slotState.ground
+            && slotState.ground.transparent === (slotOverride === LEGACY_SLOT)
+            && slotState.ground.renderOrder === (slotOverride === LEGACY_SLOT ? 5 : 0.5),
+            slotOverride
+                ? 'RED: the legacy transparent ground receiver at order 5 is in force'
+                : 'the ground receiver draws in the caster slot: opaque list, order 0.5', slotState);
         await phase('map up');
 
         section('the route and the cast');
@@ -923,6 +1197,125 @@ export async function run({ page, expect, table, section, log, sample, config })
             { differing: empty.deckBoxDiff, of: empty.deckBoxPixels, groundOnlyThere: empty.deckBoxGround });
         await page.waitForTimeout(1500);
 
+        // ------------------------- 5.5ad AC-1 / AC-2: casters under the span
+        section('5.5ad AC-1 / AC-2: a tank and a tree on the ground under the span');
+        await caption(page, 'yr-under-bridge-shadow-on-deck | AC-1, AC-2\n'
+            + 'staging a tank and a tree on the ground under the high span');
+        const deckTileXY = cast.deckTiles.map(([rx, ry]) => ({ rx, ry }));
+        const spanReveal = await revealCast(page, [], { extraTiles: deckTileXY });
+        expect(spanReveal.clear, '5.5ad: every deck cell of the span is out of the shroud', spanReveal.shrouded);
+        const UNDER_PADDING = 0.7;
+        const spanFrame = await frameCast(page, [], { extraTiles: deckTileXY, padding: UNDER_PADDING });
+        log(`  span framed: zoom ${JSON.stringify(spanFrame.zoom)}, visible ${spanFrame.visible}`);
+        expect(spanFrame.visible, '5.5ad: the whole span is on screen', spanFrame);
+        await phase('5.5ad span framed');
+
+        const under = await underCandidates(page, TANK);
+        expect(!under.error && under.candidates.length >= 2,
+            '5.5ad: the span offers at least two free deck cells to stand casters under', under);
+        expect(!!under.tree, '5.5ad: a non-animated terrain type with a baked shadow stands on this map', under.tree);
+        log(`  under-span candidates (land first, nearest mid-span): ${JSON.stringify(under.candidates.slice(0, UNDER_TRIES))};`
+            + ` tree type ${under.tree}`);
+
+        /** Place `kind` on the candidates in turn until its shadow under the
+         *  deck sprite clears the exposure floor. Where to stand is staging;
+         *  the verdict below is measured once, on the cell this picks. */
+        const pickCell = async (key, kind, typeName, source, skip) => {
+            const tries = [];
+            let pick = null;
+            for (const cell of under.candidates.filter((c) => !skip(c)).slice(0, UNDER_TRIES)) {
+                const placed = await placeUnder(page, key, kind, typeName, cell);
+                expect(!placed.error, `5.5ad: ${typeName} is placed under the span`, placed);
+                await page.waitForTimeout(UNDER_SETTLE_MS);
+                const shot = await underReadback(page, {
+                    source, who: key, radiusTiles: UNDER_RADIUS, threshold: DARK_THRESHOLD,
+                    leptonsPerTile: LEPTONS_PER_TILE,
+                });
+                expect(!shot.error, `5.5ad: ${typeName} projects inside the world viewport`, shot);
+                const floor = UNDER_MIN_EXPOSURE * (shot.tilePx / UNDER_REFERENCE_TILE_PX) ** 2;
+                tries.push({ cell: `${cell.rx},${cell.ry}`, z: cell.z, land: cell.land, ...shot.counts,
+                    floor: Number(floor.toFixed(1)), onBridge: placed.onBridge, elev: placed.elev });
+                if (shot.counts.exposure >= floor) { pick = { cell, placed, shot, floor }; break; }
+            }
+            table(`  ${typeName}: deck cells tried (exposure = its shadow under the deck sprite, deck hidden)`, tries,
+                ['cell', 'z', 'land', 'onBridge', 'elev', 'disc', 'mask', 'shadow', 'exposure', 'floor', 'onDeck', 'onDeckDark']);
+            return { pick, tries };
+        };
+
+        const tankPick = await pickCell('underTank', 'vehicle', TANK, 'ground', () => false);
+        expect(tankPick.pick !== null,
+            '5.5ad staging: a deck cell where the tank\'s ground shadow lies under the deck sprite', tankPick.tries);
+        // E2E_KEEP_GOING carries a run past a failed expect, so nothing below
+        // may dereference a pick that staging did not produce.
+        const tankCell = tankPick.pick?.cell ?? null;
+        expect(tankCell !== null && tankPick.pick.placed.onBridge === false && tankPick.pick.placed.elev === 0,
+            '5.5ad: the tank stands on the ground under the deck, not on the deck', tankPick.pick?.placed);
+        const treePick = await pickCell('underTree', 'terrain', under.tree, 'trees',
+            (c) => tankCell !== null && Math.max(Math.abs(c.rx - tankCell.rx), Math.abs(c.ry - tankCell.ry)) <= 1);
+        expect(treePick.pick !== null,
+            '5.5ad staging: a deck cell where the tree\'s baked shadow lies under the deck sprite', treePick.tries);
+        if (tankPick.pick && treePick.pick) {
+            const underCastReveal = await revealCast(page, ['underTank', 'underTree'], { extraTiles: deckTileXY });
+            expect(underCastReveal.clear, '5.5ad: the tank, the tree and the span are out of the shroud', underCastReveal);
+            // The same box as `spanFrame` (both casters stand on deck cells), so the
+            // same camera the picks were measured at.
+            const underFrame = await frameCast(page, ['underTank', 'underTree'], { extraTiles: deckTileXY, padding: UNDER_PADDING });
+            expect(underFrame.visible, '5.5ad: the tank, the tree and the whole span are on screen', underFrame);
+            await phase('5.5ad cast staged');
+
+            await caption(page, 'yr-under-bridge-shadow-on-deck | AC-1\n'
+                + 'tank on the ground under the high span: no shadow on the deck sprite');
+            await page.waitForTimeout(1500);
+            const tankShot = await underReadback(page, {
+                source: 'ground', who: 'underTank', radiusTiles: UNDER_RADIUS, threshold: DARK_THRESHOLD,
+                leptonsPerTile: LEPTONS_PER_TILE,
+            });
+            await phase('5.5ad AC-1 readback');
+            await caption(page, 'yr-under-bridge-shadow-on-deck | AC-2\n'
+                + 'tree on the ground under the high span: no baked shadow on the deck sprite');
+            await page.waitForTimeout(1500);
+            const treeShot = await underReadback(page, {
+                source: 'trees', who: 'underTree', radiusTiles: UNDER_RADIUS, threshold: DARK_THRESHOLD,
+                leptonsPerTile: LEPTONS_PER_TILE,
+            });
+            await phase('5.5ad AC-2 readback');
+            table('  5.5ad verdict: pixels inside the deck sprite mask (onDeck = any change, onDeckDark = drop >= '
+                + DARK_THRESHOLD + ')', [
+                { caster: `${TANK} at ${tankCell.rx},${tankCell.ry}`, source: 'ground receiver', tilePx: tankShot.tilePx,
+                    ...tankShot.counts, floor: Number(tankPick.pick.floor.toFixed(1)) },
+                { caster: `${under.tree} at ${treePick.pick.cell.rx},${treePick.pick.cell.ry}`, source: 'tree shadow batch',
+                    tilePx: treeShot.tilePx, ...treeShot.counts, floor: Number(treePick.pick.floor.toFixed(1)) },
+            ], ['caster', 'source', 'tilePx', 'disc', 'mask', 'shadow', 'exposure', 'floor', 'onDeck', 'onDeckDark']);
+            log(`  sources: ${JSON.stringify([...tankShot.sources, ...treeShot.sources])}`);
+            expect(tankShot.counts.exposure >= tankPick.pick.floor,
+                '5.5ad AC-1 precondition: the tank\'s shadow lies under the deck sprite (the size of the test)',
+                { exposure: tankShot.counts.exposure, floor: tankPick.pick.floor });
+            expect(tankShot.counts.onDeck === 0,
+                '5.5ad AC-1: the ground receiver changes 0 pixels of the deck sprite above a tank standing under the span',
+                { onDeck: tankShot.counts.onDeck, onDeckDark: tankShot.counts.onDeckDark, exposure: tankShot.counts.exposure,
+                    mask: tankShot.counts.mask, slotOverride });
+            expect(treeShot.counts.exposure >= treePick.pick.floor,
+                '5.5ad AC-2 precondition: the tree\'s baked shadow lies under the deck sprite (the size of the test)',
+                { exposure: treeShot.counts.exposure, floor: treePick.pick.floor });
+            expect(treeShot.counts.onDeck === 0,
+                '5.5ad AC-2: the tree shadow batch changes 0 pixels of the deck sprite above a tree standing under the span',
+                { onDeck: treeShot.counts.onDeck, onDeckDark: treeShot.counts.onDeckDark, exposure: treeShot.counts.exposure,
+                    mask: treeShot.counts.mask, slotOverride });
+            await page.waitForTimeout(1500);
+        }
+        // Off the stage before the drive: their shadows would land in the
+        // moving act's ground discs.
+        await page.evaluate(() => {
+            const cast = window.__e2eCast;
+            for (const key of ['underTank', 'underTree']) {
+                const object = cast[key];
+                if (!object) continue;
+                if (object.isSpawned) cast.game.unspawnObject(object);
+                object.dispose?.();
+                delete cast[key];
+            }
+        });
+
         // ---------------------------------------------- AC-4 / AC-5: the drive
         section('AC-4 / AC-5: a tank driving the span, twice');
         // The control tank has done its job (it set the floor) and is now in the
@@ -987,7 +1380,7 @@ export async function run({ page, expect, table, section, log, sample, config })
         // nothing to disambiguate. The span cannot be routed around anyway:
         // the pathfinder's own bank-to-bank answer is asserted above to run
         // over the deck, and the per-crossing coverage check below fails if
-        // any deck step went unsampled with `onBridge` true.
+        // the per-tick record misses any deck step in a crossing.
         const legs = [
             { name: `crossing 1 of 2: ${axisWord[0]} bank -> ${axisWord[1]} bank`, target: bankBTile, crossing: 1 },
             { name: `crossing 2 of 2: back to the ${axisWord[0]} bank`, target: bankATile, crossing: 2 },
@@ -998,6 +1391,27 @@ export async function run({ page, expect, table, section, log, sample, config })
             ? cast.lane[Math.floor(cast.lane.length / 2)][1]
             : cast.lane[Math.floor(cast.lane.length / 2)][0];
         const coverage = new Map([[1, new Set()], [2, new Set()]]);
+        // The anti-detour half of the coverage clause, independent of the
+        // readbacks: a wrapper on `game.update` records, on every game tick,
+        // the lane step the tank stands on while it is on the high bridge, per
+        // crossing. A readback stalls the page but not the record: the ticks
+        // the stall delays all run through the wrapper when it ends.
+        await page.evaluate((axis) => {
+            const cast = window.__e2eCast;
+            const game = cast.game;
+            cast.tickSeen = { 1: {}, 2: {} };
+            cast.crossing = 0;
+            cast.realUpdate = game.update;
+            const update = game.update.bind(game);
+            game.update = () => {
+                update();
+                const tank = cast.mover;
+                if (!cast.crossing || !tank?.onBridge) return;
+                const bridge = game.map.tileOccupation.getBridgeOnTile(tank.tile);
+                if (!bridge?.isHighBridge?.()) return;
+                cast.tickSeen[cast.crossing][axis === 'rx' ? tank.tile.rx : tank.tile.ry] = true;
+            };
+        }, cast.axis);
         const readbackCostMs = [];
         let sampleIndex = 0;
         const captionsShown = new Set();
@@ -1149,6 +1563,7 @@ export async function run({ page, expect, table, section, log, sample, config })
 
         for (const leg of legs) {
             await caption(page, `yr-bridge-shadows | AC-4\n${leg.name}`);
+            await page.evaluate((crossing) => { window.__e2eCast.crossing = crossing; }, leg.crossing);
             await orderUnitsAtTile(page, [mover.id], OrderType.Move, leg.target);
             let lastChange = null;
             let lastKey = null;
@@ -1287,27 +1702,33 @@ export async function run({ page, expect, table, section, log, sample, config })
         log(`  max centroid offset over every sample ${maxCentroid} tiles,`
             + ` over the ${bracketed.length} bracketing samples ${worstBracket?.centroidTiles}`);
 
-        // ---- coverage: complete over the union, with margin per crossing ----
-        // The anti-detour guarantee is the pathfinder proof plus a COMPLETE
-        // union; per crossing there is a tolerance, because the only trigger is
-        // a poll serialized behind an unbounded readback, and one cell the
-        // sampler missed is a sampling fact, not a claim about the engine.
+        // ---- coverage: the per-tick record complete in each crossing ----
+        // The anti-detour guarantee is the pathfinder proof plus the per-tick
+        // record, which must have seen the tank, on the high bridge, on every
+        // deck step of the span in EACH crossing. The readbacks, which carry
+        // the shadow clauses, must reach MIN_DECK_STEPS_PER_CROSSING distinct
+        // steps per crossing; their share of the span is logged, not judged.
+        const tickSeen = await page.evaluate(() => {
+            const cast = window.__e2eCast;
+            cast.crossing = 0;
+            if (cast.realUpdate) cast.game.update = cast.realUpdate;
+            return cast.tickSeen;
+        });
         const laneSteps = [...laneAxisValues].sort((a, b) => a - b);
-        const union = new Set([...coverage.get(1), ...coverage.get(2)]);
-        const missedOverall = laneSteps.filter((value) => !union.has(value));
-        expect(missedOverall.length === 0,
-            'AC-4: over both crossings together, every deck step of the span was sampled with onBridge true',
-            { missing: missedOverall, lane: laneSteps, maxTickGap: Math.max(...gaps) });
-        for (const [crossing, seen] of coverage) {
-            const missing = laneSteps.filter((value) => !seen.has(value));
-            const fraction = (laneSteps.length - missing.length) / laneSteps.length;
-            log(`  crossing ${crossing} covered ${(fraction * 100).toFixed(0)}% of the span`
-                + `${missing.length ? `, missing ${JSON.stringify(missing)}` : ''}`);
-            expect(fraction >= COVERAGE_PER_CROSSING,
-                `AC-4: crossing ${crossing} sampled at least ${(COVERAGE_PER_CROSSING * 100).toFixed(0)}%`
-                + ' of the deck steps of the span with onBridge true',
-                { covered: Number(fraction.toFixed(2)), missing, lane: laneSteps,
-                    maxTickGap: Math.max(...gaps) });
+        for (const crossing of [1, 2]) {
+            const driven = new Set(Object.keys(tickSeen[crossing]).map(Number));
+            const notDriven = laneSteps.filter((value) => !driven.has(value));
+            expect(notDriven.length === 0,
+                `AC-4: in crossing ${crossing}, the per-tick record saw the tank with onBridge true`
+                + ' on every deck step of the span',
+                { notDriven, lane: laneSteps, driven: [...driven].sort((a, b) => a - b) });
+            const sampled = laneSteps.filter((value) => coverage.get(crossing).has(value));
+            log(`  crossing ${crossing}: readbacks on ${sampled.length}/${laneSteps.length} deck steps`
+                + ` (${(100 * sampled.length / laneSteps.length).toFixed(0)}%), max tick gap ${Math.max(...gaps)}`);
+            expect(sampled.length >= MIN_DECK_STEPS_PER_CROSSING,
+                `AC-4: crossing ${crossing} carried readbacks on at least ${MIN_DECK_STEPS_PER_CROSSING}`
+                + ' distinct deck steps',
+                { sampled, lane: laneSteps, maxTickGap: Math.max(...gaps) });
         }
         await caption(page, `yr-bridge-shadows\ndone: ${samples.length} samples, deck floor held, ghost stayed at zero`);
         await page.waitForTimeout(2500);
@@ -1322,13 +1743,13 @@ export async function run({ page, expect, table, section, log, sample, config })
             await page.evaluate(() => {
                 const cast = window.__e2eCast;
                 if (!cast) return;
-                for (const key of ['bridge', 'control', 'mover']) {
+                for (const key of ['bridge', 'control', 'mover', 'underTank', 'underTree']) {
                     const unit = cast[key];
                     if (!unit) continue;
                     if (key === 'bridge' && cast.bridgeGone) continue;
                     if (key === 'control' && cast.controlGone) continue;
                     if (unit.isSpawned) cast.game.unspawnObject(unit);
-                    unit.dispose();
+                    unit.dispose?.();
                 }
             }).catch((error) => log(`  (could not despawn the cast: ${error})`));
         }

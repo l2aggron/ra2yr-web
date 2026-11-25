@@ -4,6 +4,7 @@ import { BatchShpBuilder } from "@/engine/renderable/builder/BatchShpBuilder";
 import { ShpAggregator } from "@/engine/renderable/builder/ShpAggregator";
 import { MapSpriteTranslation } from "@/engine/renderable/MapSpriteTranslation";
 import { ShadowRenderable } from "@/engine/renderable/ShadowRenderable";
+import { drawInCasterSlot, SHADOW_BATCH_SLOT_OFFSET } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import { isNotNullOrUndefined } from "@/util/typeGuard";
 import * as THREE from "three";
 interface BatchShpSpec {
@@ -164,12 +165,7 @@ export class MapSpriteBatchLayer {
                 const newShadowBuilder = new BatchShpBuilder(this.aggregatedImageData.file, ShadowRenderable.getOrCreateShadowPalette(), this.camera, this.textureCache, 0.5, true, undefined, Coords.ISO_WORLD_SCALE);
                 this.shadowBatchShpBuilders.push(newShadowBuilder);
                 const shadowMesh = newShadowBuilder.build();
-                shadowMesh.renderOrder = this.meshRenderOrder;
-                if (this.meshNoDepth) {
-                    const mat = shadowMesh.material as THREE.Material;
-                    mat.depthTest = false;
-                    mat.depthWrite = false;
-                }
+                this.prepareShadowMesh(shadowMesh);
                 this.get3DObject()!.add(shadowMesh);
                 shadowBuilder = newShadowBuilder;
             }
@@ -178,6 +174,23 @@ export class MapSpriteBatchLayer {
         }
         this.batchShpSpecsByObject.set(obj, { main: mainSpec, shadow: shadowSpec });
         this.sortPending = true;
+    }
+    /** Draw state of one shadow batch mesh (a `BatchShpBuilder` with opacity 0.5, transparent). */
+    prepareShadowMesh(shadowMesh: THREE.Mesh): void {
+        shadowMesh.name = this.label + "_shadow";
+        // In the layer's own slot, after its sprites: a high-bridge deck drawn
+        // later covers the shadow of a tree under it. Before the ground
+        // receiver and writing depth, so the receiver adds no second layer
+        // under a tree shadow (drawInCasterSlot).
+        drawInCasterSlot(shadowMesh, this.meshRenderOrder, this.meshRenderOrder, {
+            slotOffset: SHADOW_BATCH_SLOT_OFFSET,
+            depthWrite: true,
+        });
+        if (this.meshNoDepth) {
+            const mat = shadowMesh.material as THREE.Material;
+            mat.depthTest = false;
+            mat.depthWrite = false;
+        }
     }
     private buildBatchShpSpec(obj: any, aggregatedData: any): BatchShpSpec {
         const foundation = obj.getFoundation();

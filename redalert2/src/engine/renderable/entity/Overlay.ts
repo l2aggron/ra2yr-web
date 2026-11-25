@@ -14,6 +14,7 @@ import { MapSurface, MAGIC_OFFSET } from "@/engine/renderable/entity/map/MapSurf
 import { wallTypes } from "@/game/map/wallTypes";
 import { ReachLimitedShadowMaterial } from "@/engine/gfx/material/ReachLimitedShadowMaterial";
 import { computeShadowReach } from "@/engine/renderable/ShadowCamera";
+import { HIGH_BRIDGE_RENDER_ORDER } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as THREE from "three";
 interface GameObject {
     id: string;
@@ -284,7 +285,7 @@ export class Overlay {
                 }
             }
             if (this.gameObject.isBridge()) {
-                const renderOrder = this.gameObject.isHighBridge() ? 1 : -1;
+                const renderOrder = this.gameObject.isHighBridge() ? HIGH_BRIDGE_RENDER_ORDER : -1;
                 const shapeMesh = mainRenderable.getShapeMesh();
                 if (shapeMesh) {
                     (shapeMesh as THREE.Mesh).renderOrder = renderOrder;
@@ -339,9 +340,11 @@ export class Overlay {
         const mesh = new THREE.Mesh(geometry, material);
         mesh.name = "bridge_deck_shadow";
         mesh.receiveShadow = true;
-        // Above the bridge sprite (renderOrder 1) so the shadow paints onto the
-        // deck; the ShadowMaterial is fully transparent where nothing casts, so
-        // an empty bridge is unchanged.
+        // Transparent, so it draws after the whole opaque list and with it after
+        // the bridge sprite (HIGH_BRIDGE_RENDER_ORDER): the shadow of a unit ON
+        // the deck paints onto the deck. The ground shadows stay in the opaque
+        // list below the sprite (drawInCasterSlot). The ShadowMaterial is fully
+        // transparent where nothing casts, so an empty bridge is unchanged.
         mesh.renderOrder = 5;
         mesh.matrixAutoUpdate = false;
         mesh.updateMatrix();

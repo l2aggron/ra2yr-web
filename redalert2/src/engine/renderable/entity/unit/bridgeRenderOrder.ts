@@ -1,5 +1,6 @@
 import { deckElevationOnTile } from "@/game/map/bridgeLevel";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
+import * as THREE from "three";
 
 /**
  * Which render bucket a unit belongs in, relative to a high bridge deck.
@@ -41,6 +42,108 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
  * sorts per-cell instead of bucketing at all. Widening it is this one line.
  */
 export const DECK_NEIGHBOURHOOD_RADIUS = 1;
+
+/**
+ * Render order of a high bridge's deck sprite (Overlay.ts). The sprite is an
+ * opaque SHP material with depthTest and depthWrite off, so this number alone
+ * decides what it paints over: everything in three's opaque list with a lower
+ * order, and nothing in the transparent list (three draws the whole opaque list
+ * first, WebGLRenderer.renderScene).
+ */
+export const HIGH_BRIDGE_RENDER_ORDER = 1;
+
+/**
+ * How far past bucket 0 the ground receiver draws: after the bucket-0 bodies,
+ * before the high-bridge deck (1). The map layers' shadow batches use
+ * SHADOW_BATCH_SLOT_OFFSET instead.
+ */
+export const SHADOW_SLOT_OFFSET = 0.5;
+
+/**
+ * Slot offset of a map sprite layer's baked shadow batch: 0.25, so the terrain
+ * batch (0.25) draws before the ground receiver (bucket 0 + SHADOW_SLOT_OFFSET)
+ * and, writing depth 0.05 above the receiver, hides it under a tree shadow. The
+ * overlay batch lands at -0.75, before every unit.
+ */
+export const SHADOW_BATCH_SLOT_OFFSET = 0.25;
+
+export interface CasterSlotOptions {
+    /** Offset past the caster's render order; SHADOW_SLOT_OFFSET by default. */
+    slotOffset?: number;
+    /** Whether the shadow writes depth; false by default (see drawInCasterSlot). */
+    depthWrite?: boolean;
+}
+
+/** Restores the pre-fix transparent shadows so an e2e run can be watched red. */
+const LEGACY_SLOT_OVERRIDE = "legacy";
+
+function readShadowSlotOverride(): string | null {
+    // Read on every call, not cached: it runs once per shadow mesh at map load,
+    // so a scenario can set the knob from the menu before the skirmish starts.
+    const scope = globalThis as any;
+    return scope.__ra2debug?.groundShadowSlotOverride ??
+        scope.process?.env?.E2E_GROUND_SHADOW_SLOT_OVERRIDE ??
+        null;
+}
+
+/**
+ * Draws a ground-level shadow in its caster's slot of three's OPAQUE list,
+ * still blended, so whatever draws later in that list -- the high-bridge deck
+ * above all -- paints over it.
+ *
+ * Retail draws a shadow inside the draw call of the object that casts it: a
+ * tree's baked shadow frame right after its body (`TerrainClass::Draw`
+ * 0x71C1B0, frame `current + frames/2`, flags Flat 0x2000 | ZReadWrite 0x4000,
+ * zAdjust `-ZCoordToScreenY(GetHeight()) - 3`), a vehicle's voxel shadow from
+ * `UnitClass::DrawAsVXL` through 0x4DB0D0 -> `TechnoClass::DrawVoxelShadow`
+ * 0x706BD0. The deck drawn later covers the shadow of anything under it. A
+ * TRANSPARENT material cannot follow that order here, whatever its renderOrder:
+ * three draws the whole opaque list first (WebGLRenderer.renderScene), and the
+ * deck sprite is opaque.
+ *
+ * - `transparent` false moves the mesh to the opaque list.
+ * - `CustomBlending` with three's own NormalBlending factors keeps the blend:
+ *   WebGLState.setMaterial turns NormalBlending into NoBlending on a
+ *   non-transparent material, and WebGLPrograms sets the OPAQUE define (alpha
+ *   forced to 1) only for NormalBlending -- a custom blend escapes both.
+ * - `depthWrite` false by default: the ground receiver must not hide what draws
+ *   after it at the same height -- it lies 0.05 above the terrain, and the
+ *   baked ShadowRenderable shadows lie 0.01 above the terrain
+ *   (ShadowRenderable.ts).
+ * - `depthWrite` true for a map layer's shadow batch (MapSpriteBatchLayer): it
+ *   lies 0.1 above the tile base and draws before the receiver
+ *   (SHADOW_BATCH_SLOT_OFFSET), so the receiver fails the depth test under a
+ *   tree shadow and an overlap of a tree shadow and a unit shadow shows one
+ *   shadow layer, as it did before this rule (retail draws the tree shadow with
+ *   ZReadWrite 0x4000).
+ *
+ * `legacyRenderOrder` is the order the mesh had before this rule, used only
+ * under the RED knob (`__ra2debug.groundShadowSlotOverride = "legacy"`), which
+ * leaves every other material setting as the mesh was built.
+ */
+export function drawInCasterSlot(
+    mesh: THREE.Mesh,
+    casterRenderOrder: number,
+    legacyRenderOrder: number,
+    { slotOffset = SHADOW_SLOT_OFFSET, depthWrite = false }: CasterSlotOptions = {},
+): void {
+    const material = mesh.material as THREE.Material;
+    if (readShadowSlotOverride() === LEGACY_SLOT_OVERRIDE) {
+        material.transparent = true;
+        mesh.renderOrder = legacyRenderOrder;
+        return;
+    }
+    material.transparent = false;
+    material.blending = THREE.CustomBlending;
+    material.blendEquation = THREE.AddEquation;
+    material.blendSrc = THREE.SrcAlphaFactor;
+    material.blendDst = THREE.OneMinusSrcAlphaFactor;
+    material.blendSrcAlpha = THREE.OneFactor;
+    material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+    material.premultipliedAlpha = false;
+    material.depthWrite = depthWrite;
+    mesh.renderOrder = casterRenderOrder + slotOffset;
+}
 
 /** Restores the pre-fix, flag-keyed bucket so an e2e run can be watched red. */
 const FLAG_ONLY_OVERRIDE = "flag";
