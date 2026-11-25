@@ -74,7 +74,11 @@ export class Infantry extends Techno {
         this.infDeathType = InfDeathType.Gunfire;
         this.crateBonuses = new CrateBonuses();
     }
-    /** Prone comes from the panic counter (PanicTrait.prone, retail +0x6DB, 0x5200B0). */
+    /**
+     * Prone comes from the panic counter (PanicTrait.prone, retail +0x6DB, 0x5200B0).
+     * ceiling: a Cheer hides prone until it ends; retail's setter accepts Down (5)
+     * during Cheer (32) and cuts the cheer short. Seen only under a Cheer order.
+     */
     get stance(): StanceType {
         return this._stance === StanceType.None && this.panicTrait?.prone
             ? StanceType.Prone

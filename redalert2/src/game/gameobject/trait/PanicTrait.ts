@@ -103,6 +103,9 @@ export class PanicTrait {
 
 /** The Down gates of 0x5200B0 (asm 511086-511118) and of the sequence setter 0x51D6F0 (asm 506712-506752). */
 function canLieDown(infantry: any): boolean {
+    // ceiling: isFallingDown also refuses while a Magnetron holds the man;
+    // retail's setter refuses only Paradrop + falling (asm 506718-506722).
+    // No stock Magnetron lifts infantry, so no stock unit reaches the difference.
     if (infantry.rules.fraidycat ||
         infantry.stance === StanceType.Deployed ||
         isFallingDown(infantry)) {

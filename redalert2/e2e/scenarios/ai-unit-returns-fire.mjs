@@ -76,6 +76,7 @@ const PRONE_WINDOW_TICKS = 120;    // 0x5200B0 holds it down from 100 to 50: 50 
 const PRONE_MOVE_DELAY = 10;       // ticks after it lies down before the Move order
 const PRONE_MOVE_TILES = 4;        // the Move order sends the E1 this far west
 const PRONE_STANCE = 2;            // StanceType.Prone
+const PRONE_ROWS = 2;              // rows framed above and below the corridor: the E1 walks one row only
 
 /** Retail's adjacency table 0x89F688 as (drx, dry): N, NE, E, SE, S, SW, W, NW (ScatterPositionHelper.ts). */
 const ADJACENT_CELLS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
@@ -459,12 +460,18 @@ export async function run({ page, expect, table, section, log }) {
         'minDrx', 'maxDrx', 'minDry', 'maxDry', 'elapsed', 'elapsedS']);
 
     section('phase 4 -- prone: an E1 hit once by a frozen Grizzly 4 tiles east (AC-13, AC-14)');
-    // The same rows and camera as phase 3: the E1 and its Grizzly stand on the corridor row.
+    // Its own, smaller box: the E1 never leaves the corridor row, so frame only the columns it
+    // and its Grizzly cover (from the Move destination to the Grizzly) and PRONE_ROWS rows either
+    // side. The wide phase-3 box reaches the map edge and the camera pan clamps.
+    const proneRows = [];
+    for (const ry of [corridor.ry - PRONE_ROWS, corridor.ry + PRONE_ROWS]) {
+        for (let k = PRONE_AT - PRONE_MOVE_TILES; k <= PRONE_AT + 4; k += 4) proneRows.push({ rx: corridor.rx + k, ry });
+    }
     await page.evaluate(() => window.__aq.cast({}));
-    const proneReveal = await revealCast(page, [], { extraTiles: rows });
+    const proneReveal = await revealCast(page, [], { extraTiles: proneRows });
     let proneFrame;
     for (const padding of [0.85, 0.7, 0.55, 0.45]) {
-        proneFrame = await frameCast(page, [], { extraTiles: rows, padding });
+        proneFrame = await frameCast(page, [], { extraTiles: proneRows, padding });
         if (proneFrame.visible) break;
     }
     log(`  prone frame: zoom ${proneFrame.zoom.got}, box ${JSON.stringify(proneFrame.box)}, `
@@ -546,7 +553,7 @@ export async function run({ page, expect, table, section, log }) {
         expect(row.hasProneFlag && row.panicAtHit === 100, `prone ${row.victim}: the hit sets the panic counter to 100`,
             { hasProneFlag: row.hasProneFlag, panicAtHit: row.panicAtHit });
         expect(row.minDrx >= -PRONE_AT && row.maxDrx <= CORRIDOR - PRONE_AT
-            && row.minDry >= -FRAIDYCAT_ROWS && row.maxDry <= FRAIDYCAT_ROWS,
+            && row.minDry >= -PRONE_ROWS && row.maxDry <= PRONE_ROWS,
             `prone ${row.victim}: the E1 stayed inside the framed rows`, row);
     }
     const proneAi = prone.find((row) => row.victim === 'ai idle');
