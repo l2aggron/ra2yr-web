@@ -57,6 +57,23 @@ const FRAIDYCAT_AT = 8;            // corridor column of the CIV1; the Grizzly s
 const FRAIDYCAT_WINDOW_TICKS = 250; // retail's run lasts about 250 frames (300 down to 50)
 const FRAIDYCAT_ROWS = 4;          // rows framed above and below the corridor for the run
 
+/** Retail's adjacency table 0x89F688 as (drx, dry): N, NE, E, SE, S, SW, W, NW (ScatterPositionHelper.ts). */
+const ADJACENT_CELLS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
+/** A copy of crush.ts fleeFacing8: the sweep's first index for a roll (InfantryClass::Scatter 0x51D0D0). */
+const fleeFacing8 = (self, attacker, roll) => {
+    const angle = Math.atan2(Math.floor(attacker.y) - Math.floor(self.y), Math.floor(self.x) - Math.floor(attacker.x));
+    const dir16 = Math.trunc((angle - Math.PI / 2) * -10430.06004058427) & 0xffff;
+    return ((((dir16 >> 12) + 1) >> 1) + roll - 2) & 7;
+};
+/**
+ * The cells a directed run may start on: the sweep's first cell for each roll
+ * of Random::Range(0, 4), as "drx,dry". The corridor rows are free ground, so
+ * the first cell tried is the one taken; a blocked one moves the sweep on and
+ * turns the check red, never green.
+ */
+const fleeStartCells = (self, attacker) => [0, 1, 2, 3, 4]
+    .map((roll) => ADJACENT_CELLS[fleeFacing8(self, attacker, roll)].join(','));
+
 /** Install the break knob in the page: it patches the trait the victims use. */
 const installBreak = (page, corridor, mode) => page.evaluate(([how, rx, ry]) => {
     if (!how) return 'none';
@@ -211,6 +228,7 @@ const fraidycatRow = (page, corridor, windowTicks) =>
         const t0 = api.tick();
         weapon.warhead.inflictDamage(10, victim, { obj: attacker, player: attacker.owner, weapon }, api.game, true);
         const panicAtHit = victim.panicTrait?.frames ?? null;
+        const victimAt = { x: victim.position.worldPosition.x, y: victim.position.worldPosition.z };
         const panickedAtHit = !!victim.isPanicked;
         let firstMoveTick = null;
         let firstMove = null;
@@ -240,9 +258,9 @@ const fraidycatRow = (page, corridor, windowTicks) =>
             hp: victim.healthTrait.health, owner: victim.owner.name, ownerIsNeutral: !!victim.owner.isNeutral,
             scatterCount: scatters.filter((entry) => entry.tick - t0 <= limit).length,
             scatterTicks: scatters.map((entry) => entry.tick - t0).join(','),
-            idleScatters: scatters.filter((entry) => entry.task.options?.noSlopes).length,
+            idleScatters: scatters.filter((entry) => entry.tick - t0 <= limit && entry.task.options?.noSlopes).length,
             firstAwayFrom: first?.options?.awayFrom ?? null,
-            attackerAt: { x: attacker.position.worldPosition.x, y: attacker.position.worldPosition.z },
+            attackerAt: { x: attacker.position.worldPosition.x, y: attacker.position.worldPosition.z }, victimAt,
             firstTargetDrx: target ? target.rx - start.rx : null,
             firstTargetDry: target ? target.ry - start.ry : null,
             firstMove, firstMoveTick, elapsed, ...box,
@@ -327,11 +345,15 @@ export async function run({ page, expect, table, section, log }) {
     await caption(page, 'ai-unit-returns-fire / fraidycat: neutral CIV1 hit once by a Grizzly 4 tiles east\n'
         + 'AC-24: first run tile is not east of the start; AC-25: two or more runs within 250 ticks; speed 6');
     const fraidycat = await fraidycatRow(page, corridor, FRAIDYCAT_WINDOW_TICKS);
+    fraidycat.directedScatters = fraidycat.scatterCount - fraidycat.idleScatters;
+    fraidycat.allowedFirst = fleeStartCells(fraidycat.victimAt, fraidycat.attackerAt).join(' ');
+    fraidycat.firstTarget = fraidycat.firstTargetDrx === null ? null : `${fraidycat.firstTargetDrx},${fraidycat.firstTargetDry}`;
     table('  fraidycat run', [{
         ...fraidycat, firstMove: JSON.stringify(fraidycat.firstMove), firstAwayFrom: JSON.stringify(fraidycat.firstAwayFrom),
-        attackerAt: JSON.stringify(fraidycat.attackerAt), elapsedS: seconds(fraidycat.elapsed), firstMoveS: seconds(fraidycat.firstMoveTick),
-    }], ['ownerIsNeutral', 'panicAtHit', 'panickedAtHit', 'panicAtEnd', 'scatterCount', 'idleScatters', 'scatterTicks',
-        'firstTargetDrx', 'firstTargetDry', 'firstMove', 'firstMoveTick', 'firstMoveS', 'firstAwayFrom', 'attackerAt',
+        attackerAt: JSON.stringify(fraidycat.attackerAt), victimAt: JSON.stringify(fraidycat.victimAt), elapsedS: seconds(fraidycat.elapsed), firstMoveS: seconds(fraidycat.firstMoveTick),
+    }], ['ownerIsNeutral', 'panicAtHit', 'panickedAtHit', 'panicAtEnd', 'scatterCount', 'idleScatters', 'directedScatters',
+        'scatterTicks', 'firstTargetDrx', 'firstTargetDry', 'firstTarget', 'allowedFirst', 'firstMove', 'firstMoveTick',
+        'firstMoveS', 'firstAwayFrom', 'attackerAt', 'victimAt',
         'minDrx', 'maxDrx', 'minDry', 'maxDry', 'elapsed', 'elapsedS']);
     await caption(page, 'ai-unit-returns-fire: done');
 
@@ -370,14 +392,21 @@ export async function run({ page, expect, table, section, log }) {
     expect(runReveal.clear, 'fraidycat: the framed rows are out of the shroud', { shrouded: runReveal.shrouded });
     expect(runFrame.visible, 'fraidycat: the framed rows are in the viewport', runFrame);
     expect(fraidycat.ownerIsNeutral, 'fraidycat: the CIV1 belongs to the neutral house', { owner: fraidycat.owner });
+    expect(fraidycat.firstAwayFrom !== null,
+        "AC-24: the CIV1's first ScatterTask is a directed run (it carries the attacker's coordinate)",
+        { firstAwayFrom: fraidycat.firstAwayFrom, attackerAt: fraidycat.attackerAt });
     expect(fraidycat.firstTargetDrx !== null && fraidycat.firstTargetDrx <= 0,
         "AC-24: the CIV1's first scatter tile has rx at most its start rx (it runs away from the attacker in the east)",
         { firstTargetDrx: fraidycat.firstTargetDrx, firstTargetDry: fraidycat.firstTargetDry, firstMove: fraidycat.firstMove,
             firstAwayFrom: fraidycat.firstAwayFrom, attackerAt: fraidycat.attackerAt });
-    expect(fraidycat.scatterCount >= 2,
-        `AC-25: the CIV1 takes at least two ScatterTasks within ${FRAIDYCAT_WINDOW_TICKS} ticks`,
-        { scatterCount: fraidycat.scatterCount, scatterTicks: fraidycat.scatterTicks, idleScatters: fraidycat.idleScatters,
-            panicAtHit: fraidycat.panicAtHit, panicAtEnd: fraidycat.panicAtEnd });
+    expect(fraidycat.firstTarget !== null && fraidycat.allowedFirst.split(' ').includes(fraidycat.firstTarget),
+        "AC-24: the CIV1's first scatter tile is one retail's sweep can start on (fleeFacing8 for a roll of 0..4)",
+        { firstTarget: fraidycat.firstTarget, allowedFirst: fraidycat.allowedFirst,
+            victimAt: fraidycat.victimAt, attackerAt: fraidycat.attackerAt });
+    expect(fraidycat.directedScatters >= 2,
+        `AC-25: the CIV1 takes at least two panic ScatterTasks (not idle-action ones) within ${FRAIDYCAT_WINDOW_TICKS} ticks`,
+        { scatterCount: fraidycat.scatterCount, idleScatters: fraidycat.idleScatters, directedScatters: fraidycat.directedScatters,
+            scatterTicks: fraidycat.scatterTicks, panicAtHit: fraidycat.panicAtHit, panicAtEnd: fraidycat.panicAtEnd });
     expect(fraidycat.minDrx >= -FRAIDYCAT_AT && fraidycat.maxDrx <= CORRIDOR - FRAIDYCAT_AT
         && fraidycat.minDry >= -FRAIDYCAT_ROWS && fraidycat.maxDry <= FRAIDYCAT_ROWS,
         'fraidycat: the CIV1 stayed inside the framed rows', fraidycat);

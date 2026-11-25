@@ -34,7 +34,10 @@ export class FootLocomotor {
         if (obj.stance === StanceType.Prone) {
             speed *= obj.art.crawls ? 0.5 : 2;
         }
-        if (obj.isPanicked) {
+        // No retail source (crush.md Known gaps, D11): kept on Fraidycat
+        // infantry only, its reach before the panic counter ran on every
+        // infantryman. A non-Fraidycat at >= 200 plays Panic at base speed.
+        if (obj.rules.fraidycat && obj.isPanicked) {
             speed *= 2;
         }
         // No land speed percent here: retail WalkLocomotionClass (gamemd.exe

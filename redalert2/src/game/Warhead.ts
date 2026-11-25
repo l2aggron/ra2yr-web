@@ -634,7 +634,12 @@ export class Warhead {
      * Scatter and the directed one from the same hit; here the directed one
      * replaces it, and one hit queues at most one ScatterTask. The PRNG stream
      * already differs (the roll is drawn when the ScatterTask starts), so the
-     * order cannot be matched draw for draw.
+     * order cannot be matched draw for draw. The infantryman's position is
+     * read at that same later point: retail takes the flee bearing and the
+     * swept cell from the position at the hit (asm:506299, 506486-506514),
+     * while ScatterTask.onStart reads it after a walking Fraidycat finishes
+     * its current step, so the run can start one cell off retail's. Drawing
+     * the roll and capturing the position here, at the hit, fixes both.
      * ceiling: the same block also switches a computer-house Fraidycat on
      * Guard or Area_Guard to Hunt (c:89-93, vtable +0x1E8 with mission 0xF);
      * this engine has no mission layer to switch, so the block is left out.
