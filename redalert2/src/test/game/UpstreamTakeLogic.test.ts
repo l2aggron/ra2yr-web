@@ -121,8 +121,9 @@ describe('AC-16 / AC-17 CrashableTrait', () => {
             ys.push(w.worldPosition.y);
             dirs.push(w.target.direction);
         }
-        // jumpjetCrash 3 -> the jet falls 6 leptons per tick, from the very first tick
-        expect(ys).toEqual([5000, 4994, 4988, 4982]);
+        // jumpjetCrash 3 -> the jet falls 3 leptons per tick, from the very first tick
+        // (retail 0x54CA90 without a locomotor hold: a constant Crash, asm 586679-586697)
+        expect(ys).toEqual([5000, 4997, 4994, 4991]);
         expect(new Set(dirs).size).toBe(4);
     });
 

@@ -9,6 +9,7 @@ import { SpeedType } from "@/game/type/SpeedType";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { Vector2 } from "@/game/math/Vector2";
 import { Vector3 } from "@/game/math/Vector3";
+import { GameMath } from "@/game/math/GameMath";
 interface GameObject {
     zone: ZoneType;
     tile: Tile;
@@ -43,11 +44,15 @@ interface Tile {
 interface GameObjectRules {
     balloonHover: boolean;
     hoverAttack: boolean;
-    jumpjetHeight: number;
+    jumpjetTurnRate: number;
+    jumpjetSpeed: number;
     jumpjetClimb: number;
     jumpjetCrash: number;
-    jumpjetSpeed: number;
-    jumpjetTurnRate: number;
+    jumpjetHeight: number;
+    jumpjetAccel: number;
+    jumpjetWobbles: number;
+    jumpjetDeviation: number;
+    jumpjetNoWobbles: boolean;
     crate?: boolean;
     isSimpleDeployer?: boolean;
     deployToLand?: boolean;
@@ -66,6 +71,7 @@ interface Position {
 interface MoveTrait {
     handleElevationChange(elevation: number, game: Game): void;
     velocity: Vector3;
+    jumpjetWobblePhase: number;
 }
 interface DockTrait {
     isDocked(object: GameObject): boolean;
@@ -114,6 +120,19 @@ interface TickResult {
     distance: Vector3;
     done: boolean;
 }
+/** The nine fields retail JumpjetLocomotionClass::LinkToObject 0x54AD30 copies from the type. */
+export interface JumpjetParams {
+    turnRate: number;
+    speed: number;
+    climb: number;
+    crash: number;
+    height: number;
+    accel: number;
+    wobbles: number;
+    deviation: number;
+    noWobbles: boolean;
+}
+const paramsByRules = new WeakMap<GameObjectRules, JumpjetParams>();
 export class JumpjetLocomotor {
     private game: Game;
     private allowOutOfBounds: boolean = true;
@@ -124,6 +143,61 @@ export class JumpjetLocomotor {
     constructor(game: Game) {
         this.game = game;
         this.currentMoveDir = new Vector2();
+    }
+    /**
+     * Retail LinkToObject 0x54AD30 copies TurnRate, Speed, Climb, Crash, Height,
+     * Accel, Wobbles, Deviation and NoWobbles from the type once (type
+     * +0xD70..0xD90) and never reads the type again. Height is raised to at
+     * least 2 x dword_ABC5E8 (LevelHeight), here two cell levels in this
+     * engine's world scale. One copy per rules object stands in for the copy
+     * per locomotor: a type's rules do not change during a match.
+     */
+    static params(rules: GameObjectRules): JumpjetParams {
+        let params = paramsByRules.get(rules);
+        if (!params) {
+            params = {
+                turnRate: rules.jumpjetTurnRate,
+                speed: rules.jumpjetSpeed,
+                climb: rules.jumpjetClimb,
+                crash: rules.jumpjetCrash,
+                height: Math.max(rules.jumpjetHeight, Coords.tileHeightToWorld(2)),
+                accel: rules.jumpjetAccel,
+                wobbles: rules.jumpjetWobbles,
+                deviation: rules.jumpjetDeviation,
+                noWobbles: rules.jumpjetNoWobbles,
+            };
+            paramsByRules.set(rules, params);
+        }
+        return params;
+    }
+    /**
+     * The wobble of retail UpdateFacing 0x54D0F0 (asm 587410-587443), for the
+     * Hovering (2) and Cruising (3) states only: the phase grows by
+     * 2pi / (15 / Wobbles) per frame (dbl_7E3CC0, dbl_7ECE60), NoWobbles holds
+     * it at 0, and the target height is RoundToInt(sin(phase) x Deviation +
+     * CurrentHeight). Returns the offset to add to the target height. Callers
+     * in any other state set the phase to 0, as retail does.
+     */
+    private static wobble(gameObject: GameObject, params: JumpjetParams): number {
+        if (params.noWobbles) {
+            gameObject.moveTrait.jumpjetWobblePhase = 0;
+            return 0;
+        }
+        // Wobbles = 0: JS gives 15 / 0 = Infinity and a step of 0. Unverified for
+        // retail, whose own rulesmd.ini comment says "Wobbles of zero means div
+        // by 0 crash"; this is a guess that keeps a modded 0 harmless.
+        const phase = gameObject.moveTrait.jumpjetWobblePhase + (2 * Math.PI) / (15 / params.wobbles);
+        gameObject.moveTrait.jumpjetWobblePhase = phase;
+        // Math::RoundToInt 0x7C5F00 truncates (kflow/wiki/hypothesis-fpu-chop-mode.md).
+        // Retail's CurrentHeight is an integer above Deviation, so the truncated
+        // sum is CurrentHeight + floor(sin x Deviation).
+        // ceiling: a mod with Deviation above the height can make the sum
+        // negative, where retail truncates toward zero and floor goes one
+        // lepton lower. The phase also advances during the climb above
+        // clearHeight (retail's Ascending state holds it at 0) and steps twice
+        // on the tick a move ends (tick, then tickStationary). Each is at most
+        // one lepton on stock values; SPEC-LOCO-12 records them.
+        return Math.floor(GameMath.sin(phase) * params.deviation);
     }
     static tickStationary(gameObject: GameObject, game: Game): void {
         // ceiling: this only runs for zone === Air, so once an undeploy
@@ -152,10 +226,12 @@ export class JumpjetLocomotor {
             const hoversUntilDeploy = !!gameObject.rules.isSimpleDeployer && !!gameObject.rules.deployToLand;
             const deployPending = !!gameObject.deployerTrait?.isDescending();
             const shouldLand = canLand && (!hoversUntilDeploy || deployPending);
+            const params = JumpjetLocomotor.params(gameObject.rules);
             let targetHeight: number;
             if (shouldLand) {
                 const tileHeight = gameObject.tile.z + (bridge?.tileElevation ?? 0);
                 targetHeight = Coords.tileHeightToWorld(tileHeight);
+                gameObject.moveTrait.jumpjetWobblePhase = 0;
             }
             else {
                 const maxObjectHeight = gameObject.tile.z +
@@ -164,7 +240,8 @@ export class JumpjetLocomotor {
                         .filter((obj) => !(obj.isInfantry() &&
                         obj.stance === StanceType.Paradrop))
                         .reduce((max, obj) => Math.max(max, obj.tileElevation + obj.art.height), 0);
-                targetHeight = Coords.tileHeightToWorld(maxObjectHeight) + gameObject.rules.jumpjetHeight;
+                targetHeight = Coords.tileHeightToWorld(maxObjectHeight) + params.height +
+                    JumpjetLocomotor.wobble(gameObject, params);
             }
             const land = () => {
                 gameObject.zone = ZoneType.Ground;
@@ -179,7 +256,7 @@ export class JumpjetLocomotor {
             };
             const currentHeight = gameObject.position.worldPosition.y;
             if (targetHeight !== currentHeight) {
-                const climbRate = gameObject.rules.jumpjetClimb;
+                const climbRate = params.climb;
                 const heightDiff = Math.abs(targetHeight - currentHeight);
                 const climbAmount = Math.sign(targetHeight - currentHeight) * Math.min(climbRate, heightDiff);
                 const oldElevation = gameObject.tileElevation;
@@ -197,9 +274,19 @@ export class JumpjetLocomotor {
         }
     }
     static tickCrash(gameObject: GameObject, param2: any, param3: any): Vector3 {
-        const crashRate = 2 * gameObject.rules.jumpjetCrash;
+        // Retail 0x54CA90 without a locomotor hold (owner +0x6AD clear, asm
+        // 586679-586697): Z = RoundToInt(Z - Crash) every frame, and Crash does
+        // not change. The accelerating fall (Crash += 1.0, flt_7E2AC8) is the
+        // held branch only, and MagnetizedTrait.fall owns it.
+        // ceiling: a jumpjet killed while held comes here through CrashableTrait
+        // and falls at the constant rate; whether retail clears +0x6AD on death
+        // is unread.
+        // ceiling: retail turns at TurnRate toward the current facing + 0x2D00
+        // through FacingClass__Update every frame; how fast that turns a target
+        // reset every frame is unmeasured, so a fixed -6 degrees per tick stands
+        // in until a measurement gives the rate.
         gameObject.direction = (gameObject.direction - 6 + 360) % 360;
-        return new Vector3(0, -crashRate, 0);
+        return new Vector3(0, -JumpjetLocomotor.params(gameObject.rules).crash, 0);
     }
     onNewWaypoint(gameObject: GameObject, param2: any, param3: any): void {
         this.currentMoveDir = FacingUtil.toMapCoords(gameObject.direction);
@@ -225,6 +312,7 @@ export class JumpjetLocomotor {
             }
             destination = this.cancelDestLeptons;
         }
+        const params = JumpjetLocomotor.params(gameObject.rules);
         const currentPos = gameObject.position.getMapPosition();
         const deltaToTarget = destination.clone().sub(currentPos);
         const tilesToCheck = this.findTilesToCheckForBlockers(gameObject.tile, currentPos, this.currentMoveDir, deltaToTarget.length());
@@ -245,10 +333,10 @@ export class JumpjetLocomotor {
         const clearHeight = Coords.tileHeightToWorld(maxObstacleHeight + extraHeight);
         const currentHeight = gameObject.position.worldPosition.y;
         const targetFacing = FacingUtil.fromMapCoords(deltaToTarget);
-        const nearTarget = deltaToTarget.length() < gameObject.rules.jumpjetSpeed;
+        const nearTarget = deltaToTarget.length() < params.speed;
         let turnDelta = 0;
         if (minHeight <= currentHeight && !nearTarget) {
-            const { facing: newFacing, delta } = FacingUtil.tick(gameObject.direction, targetFacing, gameObject.rules.jumpjetTurnRate);
+            const { facing: newFacing, delta } = FacingUtil.tick(gameObject.direction, targetFacing, params.turnRate);
             turnDelta = delta;
             gameObject.direction = newFacing;
             this.currentMoveDir.copy(FacingUtil.toMapCoords(gameObject.direction));
@@ -260,15 +348,16 @@ export class JumpjetLocomotor {
         let isDone = false;
         let verticalSpeed = 0;
         let horizontalSpeed = 0;
-        const climbRate = gameObject.rules.jumpjetClimb;
+        const climbRate = params.climb;
         if (currentHeight < clearHeight) {
             verticalSpeed = Math.min(climbRate, clearHeight - currentHeight);
             atCruiseHeight = false;
             this.currentHorizSpeed = 0;
+            gameObject.moveTrait.jumpjetWobblePhase = 0;
         }
         else {
             this.lastClearZ = maxObstacleHeight;
-            const cruiseHeight = minHeight + gameObject.rules.jumpjetHeight;
+            const cruiseHeight = minHeight + params.height + JumpjetLocomotor.wobble(gameObject, params);
             atCruiseHeight = true;
             if (cruiseHeight !== currentHeight) {
                 const heightDiff = Math.abs(cruiseHeight - currentHeight);
@@ -276,14 +365,15 @@ export class JumpjetLocomotor {
                 atCruiseHeight = heightDiff <= climbRate;
             }
             const oldHorizSpeed = this.currentHorizSpeed;
-            this.currentHorizSpeed = Math.min(this.currentHorizSpeed + 2, gameObject.rules.jumpjetSpeed);
+            // Retail UpdateFacing 0x54D0F0 (asm 587356-587373): Accel per frame, capped at Speed.
+            this.currentHorizSpeed = Math.min(this.currentHorizSpeed + params.accel, params.speed);
             if (targetFacing === gameObject.direction) {
                 horizontalSpeed = Math.min(oldHorizSpeed, deltaToTarget.length());
                 isDone = oldHorizSpeed >= deltaToTarget.length();
             }
             else {
                 const turnCircle = oldHorizSpeed || turnDelta
-                    ? TargetUtil.computeTurnCircle(currentPos, this.currentMoveDir, Math.sign(turnDelta) * gameObject.rules.jumpjetTurnRate, oldHorizSpeed)
+                    ? TargetUtil.computeTurnCircle(currentPos, this.currentMoveDir, Math.sign(turnDelta) * params.turnRate, oldHorizSpeed)
                     : undefined;
                 if (turnCircle && geometry.circleContainsPoint(turnCircle, destination)) {
                     horizontalSpeed = 0;

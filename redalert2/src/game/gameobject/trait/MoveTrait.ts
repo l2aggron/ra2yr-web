@@ -109,6 +109,13 @@ export class MoveTrait {
     private lastVelocity?: Vector3;
     private lastMoveResult?: MoveResult;
     private lastTeleportTick?: number;
+    /**
+     * Retail JumpjetLocomotionClass +0x88, the wobble phase (asm 587410-587443).
+     * It lives here, not on the JumpjetLocomotor, because MoveTask drops the
+     * locomotor instance whenever the unit goes idle, while retail keeps its
+     * locomotor for the life of the unit.
+     */
+    jumpjetWobblePhase: number = 0;
     get baseSpeed(): number {
         return (this.gameObject.rules.speed *
             (this.gameObject.veteranTrait?.getVeteranSpeedMultiplier() ?? 1) *

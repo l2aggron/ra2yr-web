@@ -43,6 +43,11 @@ function buildAirborneScenario(opts: { isSimpleDeployer: boolean; deployToLand: 
         jumpjetSpeed: 10,
         jumpjetTurnRate: 4,
         jumpjetCrash: 1,
+        jumpjetAccel: 2,
+        jumpjetWobbles: 0.01,
+        jumpjetDeviation: 1,
+        // No wobble, so the hover height assertions below stay exact.
+        jumpjetNoWobbles: true,
     };
     const gameObject: any = {
         isInfantry: () => false,
