@@ -31,6 +31,7 @@ import * as ExtraLightHelper from "@/engine/renderable/entity/unit/ExtraLightHel
 import * as DebugRenderable from "@/engine/renderable/DebugRenderable";
 import * as GfxMathUtils from "@/engine/gfx/MathUtils";
 import * as THREE from "three";
+import { GattlingTrait } from "@/game/gameobject/trait/GattlingTrait";
 const o = LiangBarsky;
 const a = GameVehicle;
 const S = Coords;
@@ -142,6 +143,35 @@ interface GameObjectInterface {
     getUiName(): string;
     name: string;
 }
+/**
+ * Poses every voxel builder's multi-frame HVA sections for this frame.
+ * Default: the wall clock. A gattling follows retail UnitClass::DrawAsVXL
+ * 0x73B4A0 (gamemd.exe.c:681127-681137, :681371, :681403): the turret is drawn
+ * at TechnoClass+0x148 mod frames (the trait's barrel counter, ticked in
+ * UpdateTechnoFiring 0x736DF0) and the barrel at frame 0. Read-only on the sim.
+ * ceiling: a non-gattling turret HVA stays on the wall clock; retail steps it
+ * from +0x148 only on fire error OK/REARM (asm:1417329-1417337).
+ */
+export function driveHvaBuilders(vehicle: any, nowMs: number): void {
+    const exclude: Set<string> = (vehicle.rotorSectionNames ??= new Set((vehicle.objectArt?.rotors ?? []).map((rotor: any) => rotor.name)));
+    // Looked up once: Traits.find allocates (filter()[0]) and this runs per render frame.
+    if (vehicle.gattlingTrait === undefined) vehicle.gattlingTrait = vehicle.gameObject?.traits?.find(GattlingTrait) ?? null;
+    const gattling = vehicle.gattlingTrait;
+    const turrets: any[] = gattling ? vehicle.turretVxlBuilders ?? [] : [];
+    const barrels: any[] = gattling ? vehicle.barrelVxlBuilders ?? [] : [];
+    for (const builder of vehicle.vxlBuilders) {
+        if (turrets.includes(builder)) {
+            builder.applyHvaFrame?.(gattling.getBarrelCounter(), exclude);
+        }
+        else if (barrels.includes(builder)) {
+            builder.applyHvaFrame?.(0, exclude);
+        }
+        else {
+            builder.updateHvaAnimation?.(nowMs, exclude);
+        }
+    }
+}
+
 export class Vehicle {
     gameObject: GameObjectInterface;
     rules: any;
@@ -181,6 +211,8 @@ export class Vehicle {
     mainObj?: any;
     rockingTiltObj?: any;
     bodyVxlBuilder?: any;
+    turretVxlBuilders: any[] = [];
+    barrelVxlBuilders: any[] = [];
     mainVxl?: any;
     noSpawnAltVxl?: any;
     harvesterAltVxl?: any;
@@ -250,6 +282,8 @@ export class Vehicle {
             (this.deckNeighbourhood = deckNeighbourhood),
             (this.rotorSpeeds = []),
             (this.vxlBuilders = []),
+            (this.turretVxlBuilders = []),
+            (this.barrelVxlBuilders = []),
             (this.highlightAnimRunner = new T.HighlightAnimRunner(this.gameSpeed)),
             (this.invulnAnimRunner = new v.InvulnerableAnimRunner(this.gameSpeed)),
             (this.plugins = []),
@@ -568,7 +602,7 @@ export class Vehicle {
                 }
             }
         }
-        this.vxlBuilders.forEach((builder) => builder.updateHvaAnimation?.(performance.now(), (this.rotorSectionNames ??= new Set((this.objectArt.rotors ?? []).map((rotor) => rotor.name)))));
+        driveHvaBuilders(this, performance.now());
         this.rotors?.forEach((rotor, rotorIndex) => {
             (this.rotorSpeeds[rotorIndex] =
                 g.RotorHelper.computeRotationStep(this.gameObject, this.rotorSpeeds[rotorIndex] ?? 0, this.objectArt.rotors[rotorIndex])),
@@ -860,6 +894,7 @@ export class Vehicle {
                             : void 0;
                         let e = this.vxlBuilderFactory.create(h, u, this.paletteRemaps, this.palette);
                         this.vxlBuilders.push(e);
+                        this.turretVxlBuilders.push(e);
                         let t = e.build();
                         (t.visible = a === this.gameObject.turretNo),
                             r.push(t);
@@ -885,6 +920,7 @@ export class Vehicle {
                         : void 0;
                     let e = this.vxlBuilderFactory.create(c, d, this.paletteRemaps, this.palette);
                     this.vxlBuilders.push(e);
+                    this.barrelVxlBuilders.push(e);
                     var g = (this.barrel = e.build());
                     t.add(g);
                 }
@@ -914,6 +950,7 @@ export class Vehicle {
                             var u = o ? this.voxelAnims.get(i.replace(".vxl", ".hva")) : void 0;
                             let e = this.vxlBuilderFactory.create(h, u, this.paletteRemaps, this.palette);
                             this.vxlBuilders.push(e);
+                            this.turretVxlBuilders.push(e);
                             deployedTurretParts.push(e.build());
                         }
                         else
@@ -939,6 +976,7 @@ export class Vehicle {
                         let deployedBarrelHva = o ? this.voxelAnims.get(deployedBarrelFile.replace(".vxl", ".hva")) : void 0;
                         let builder = this.vxlBuilderFactory.create(deployedBarrelVxl, deployedBarrelHva, this.paletteRemaps, this.palette);
                         this.vxlBuilders.push(builder);
+                        this.barrelVxlBuilders.push(builder);
                         this.deployedBarrel = builder.build();
                         this.deployedBarrel.visible = !1;
                         deployedTurretParent.add(this.deployedBarrel);

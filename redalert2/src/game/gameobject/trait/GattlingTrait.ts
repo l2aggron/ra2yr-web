@@ -33,6 +33,9 @@ export function isGattlingSpinningUp(gameObject: any): boolean {
 export class GattlingTrait {
     private value: number = 0;
     private stage: number = 0;
+    // Retail TechnoClass+0x148: the HVA frame counter of the barrels. Render-only
+    // state (read by Vehicle.ts), not part of any sim hash and not serialised.
+    private barrelCounter: number = 0;
 
     [NotifyTick.onTick](gameObject: any, game: any): void {
         const armedTrait = gameObject.armedTrait;
@@ -81,6 +84,12 @@ export class GattlingTrait {
                 this.setStage(this.stage - 1, armedTrait, isElite);
             }
         }
+        // UnitClass::UpdateTechnoFiring 0x736DF0 (asm:1417307-1417369): after the
+        // rate update, +1 on +0x148 per tick while GattlingValue > 0, with or
+        // without a target. So the barrels keep turning while the timer decays.
+        if (this.value > 0) {
+            this.barrelCounter++;
+        }
     }
 
     /**
@@ -108,6 +117,10 @@ export class GattlingTrait {
 
     getStage(): number {
         return this.stage;
+    }
+
+    getBarrelCounter(): number {
+        return this.barrelCounter;
     }
 
     getValue(): number {

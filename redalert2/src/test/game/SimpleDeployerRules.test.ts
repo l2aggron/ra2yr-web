@@ -130,6 +130,8 @@ describe('Vehicle body/turret voxel selection while deployed', () => {
             palette: {},
             vxlBuilderFactory,
             vxlBuilders: [] as any[],
+            turretVxlBuilders: [] as any[],
+            barrelVxlBuilders: [] as any[],
             tiltObj: new THREE.Object3D(),
             dirWrapObj: new THREE.Object3D(),
         } as any;
@@ -161,6 +163,18 @@ describe('Vehicle body/turret voxel selection while deployed', () => {
         expect(stub.mainVxl.visible).toBe(true);
         expect(stub.turret.userData.tag).toBe('schp-turret');
         expect(stub.turret.visible).toBe(true);
+    });
+
+    // yr-gattling-barrel-hva-ungated AC-6/AC-7: driveHvaBuilders poses the
+    // turret and barrel builders from these two lists, so createMainObject must
+    // register the real builders in them, not only in vxlBuilders.
+    test('createMainObject registers the turret and barrel builders for HVA posing', () => {
+        const stub = makeStub(false, { isSimpleDeployer: false });
+        Vehicle.prototype.createMainObject.call(stub);
+        expect(stub.turretVxlBuilders.length).toBeGreaterThan(0);
+        expect(stub.barrelVxlBuilders.length).toBeGreaterThan(0);
+        for (const b of [...stub.turretVxlBuilders, ...stub.barrelVxlBuilders]) expect(stub.vxlBuilders).toContain(b);
+        for (const b of stub.turretVxlBuilders) expect(stub.barrelVxlBuilders).not.toContain(b);
     });
 
     // Blocker (previous review round): the swap must happen live, from a

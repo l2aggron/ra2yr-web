@@ -67,6 +67,23 @@ describe('VxlNonBatchedBuilder.updateHvaAnimation (AC-1)', () => {
     });
 });
 
+describe('VxlNonBatchedBuilder.applyHvaFrame (AC-4)', () => {
+    test('a section takes the matrix of frame k mod N, with no wall clock involved', () => {
+        const { builder, mesh } = buildTurret();
+        const seen: number[] = [];
+        for (const k of [1, 2, 7, 0, 600]) {
+            builder.applyHvaFrame(k);
+            seen.push(mesh.matrix.elements[14]);
+        }
+        expect(seen).toEqual([10, 0, 10, 0, 0]);
+    });
+    test('an excluded section is left alone', () => {
+        const { builder, mesh } = buildTurret();
+        builder.applyHvaFrame(1, new Set(['turret']));
+        expect(mesh.matrix.elements[14]).toBe(0);
+    });
+});
+
 describe('Vehicle.updateVxlRotation tilt tracking (AC-2)', () => {
     function tiltStub() {
         const tilt = { yaw: 0, pitch: 0 };

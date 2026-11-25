@@ -70,6 +70,25 @@ describe('VxlBatchedBuilder.updateHvaAnimation', () => {
     });
 });
 
+describe('VxlBatchedBuilder.applyHvaFrame (AC-4)', () => {
+    test('a section takes the matrix of frame k mod N on the uploaded instance', () => {
+        const { builder, root, mesh } = build();
+        const seen: number[] = [];
+        for (const k of [1, 2, 7, 0]) {
+            builder.applyHvaFrame(k);
+            seen.push(uploadedOffset(root, mesh));
+        }
+        expect(seen[0]).toBeCloseTo(seen[2], 6);
+        expect(seen[1]).toBeCloseTo(seen[3], 6);
+        expect(seen[0]).not.toBe(seen[1]);
+    });
+    test('an excluded section is left alone', () => {
+        const { builder, mesh } = build();
+        builder.applyHvaFrame(1, new Set(['prop']));
+        expect(mesh.matrix.elements[14]).toBe(0);
+    });
+});
+
 describe('VxlBatchedBuilder material transparency', () => {
     test('an opaque unit uses an opaque material, a translucent one a transparent material', () => {
         const { builder, mesh } = build();

@@ -321,3 +321,33 @@ describe('a gattling unit has no grace path (AC-6)', () => {
         expect(g.trait.getValue()).toBe(458);
     });
 });
+
+// Task yr-gattling-barrel-hva-ungated: retail UnitClass::UpdateTechnoFiring
+// 0x736DF0 adds 1 to TechnoClass+0x148 once per tick while GattlingValue > 0
+// (asm:1417307-1417369); the barrel HVA frame is read from that counter.
+describe('GattlingTrait barrel counter (AC-1..3)', () => {
+    test('AC-1: stays 0 while the firing value stays 0', () => {
+        const { trait, attackTrait, tick } = makeGattling(makeRules(YTNK, 'YTNK'));
+        attackTrait.engaging = false;
+        tick(20);
+        expect(trait.getValue()).toBe(0);
+        expect(trait.getBarrelCounter()).toBe(0);
+    });
+    test('AC-2: goes up by exactly 1 per tick while the value is above 0', () => {
+        const { trait, tick } = makeGattling(makeRules(YTNK, 'YTNK'));
+        tick(7);
+        expect(trait.getBarrelCounter()).toBe(7);
+        tick(1);
+        expect(trait.getBarrelCounter()).toBe(8);
+    });
+    test('AC-3: after the gun stops at value 600 with RateDown 50 it steps 11 more times, then stays', () => {
+        const { trait, attackTrait, tick } = makeGattling(makeRules(YTNK, 'YTNK'));
+        tick(700);
+        expect(trait.getValue()).toBe(600);
+        const before = trait.getBarrelCounter();
+        attackTrait.engaging = false;
+        tick(30);
+        expect(trait.getValue()).toBe(0);
+        expect(trait.getBarrelCounter()).toBe(before + 11);
+    });
+});

@@ -78,7 +78,15 @@ export class VxlBatchedBuilder extends VxlBuilder {
         if (!this.hvaAnimated?.length) {
             return;
         }
-        const frame = Math.floor(timeMs / 125);
+        this.applyHvaFrame(Math.floor(timeMs / 125), excludeSections);
+    }
+    // Pose every multi-frame section at HVA frame `frame` (mod its frame count).
+    // The wall-clock path above and a unit counter (retail TechnoClass+0x148,
+    // e.g. the gattling barrels) both feed it.
+    applyHvaFrame(frame: number, excludeSections?: Set<string>): void {
+        if (!this.hvaAnimated?.length) {
+            return;
+        }
         if (frame === this.lastHvaFrame) {
             return;
         }
