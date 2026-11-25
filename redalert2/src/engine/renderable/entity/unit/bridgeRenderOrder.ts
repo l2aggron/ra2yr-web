@@ -7,7 +7,7 @@ import * as THREE from "three";
  *
  * Bridge overlays are kept out of the batched overlay layer
  * (MapRenderable.ts:83-84) and drawn with renderOrder 1, depthTest and
- * depthWrite both off (Overlay.ts:287-297). A unit's bucket therefore decides
+ * depthWrite both off (Overlay.ts:303-311). A unit's bucket therefore decides
  * on its own whether the deck paints over it: bucket 0 is behind the deck,
  * bucket 2 in front of it.
  *
@@ -66,6 +66,12 @@ export const SHADOW_SLOT_OFFSET = 0.5;
  * overlay batch lands at -0.75, before every unit.
  */
 export const SHADOW_BATCH_SLOT_OFFSET = 0.25;
+/**
+ * Render order of the batched overlay layer (MapRenderable) and of a low
+ * bridge's sprite. A high bridge's baked shadow draws in this layer's shadow
+ * slot (SPEC-SHDW-29).
+ */
+export const OVERLAY_LAYER_RENDER_ORDER = -1;
 
 export interface CasterSlotOptions {
     /** Offset past the caster's render order; SHADOW_SLOT_OFFSET by default. */
@@ -256,7 +262,7 @@ export function resetBridgeBucketOverride(): void {
  *   Lifting on a deck nearer than the unit would put a
  *   unit standing one step beyond the up-screen head in front of the head's own
  *   deck, which no isometric order allows; and since the deck draws with
- *   renderOrder 1 and depthTest/depthWrite off (Overlay.ts:287-297), bucket 2
+ *   renderOrder 1 and depthTest/depthWrite off (Overlay.ts:303-311), bucket 2
  *   is final - nothing could paint over the unit afterwards.
  *
  * Heights are tile z + tileElevation, the same units as a unit's draw height.

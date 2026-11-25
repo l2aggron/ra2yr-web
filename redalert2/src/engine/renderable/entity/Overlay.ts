@@ -14,14 +14,9 @@ import { MapSurface, MAGIC_OFFSET } from "@/engine/renderable/entity/map/MapSurf
 import { wallTypes } from "@/game/map/wallTypes";
 import { ReachLimitedShadowMaterial } from "@/engine/gfx/material/ReachLimitedShadowMaterial";
 import { computeShadowReach } from "@/engine/renderable/ShadowCamera";
-import { HIGH_BRIDGE_RENDER_ORDER, SHADOW_BATCH_SLOT_OFFSET, drawInCasterSlot } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
+import { HIGH_BRIDGE_RENDER_ORDER, OVERLAY_LAYER_RENDER_ORDER, SHADOW_BATCH_SLOT_OFFSET, drawInCasterSlot } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as THREE from "three";
-/**
- * Render order of the overlay layer: MapRenderable sets it on the batched
- * overlay layer (MapRenderable.ts:85), and a low bridge's sprite uses it too.
- * The high-bridge shadow draws in this layer's shadow slot.
- */
-export const OVERLAY_LAYER_RENDER_ORDER = -1;
+export { OVERLAY_LAYER_RENDER_ORDER };
 /** Name of a high bridge's baked shadow mesh, for tests and e2e probes. */
 export const HIGH_BRIDGE_SHADOW_NAME = "high_bridge_shadow";
 /**
@@ -375,8 +370,8 @@ export class Overlay {
      * 0x4601 of `0x47F510`) at the cell's ground level, and the deck drawn at
      * Level + 4 covers it. Here: the overlay layer's shadow slot of three's
      * opaque list (-0.75), so the deck sprite (HIGH_BRIDGE_RENDER_ORDER, opaque)
-     * paints over it; depth test on, so bank terrain in front of the water
-     * cuts it as ZRead does; no depth write. The material is the shadow
+     * paints over it; depth test on, as ZRead (no cut measured on Meat
+     * Grinder: 0 of 154516 shadow px); no depth write. The material is the shadow
      * builder's own (key: atlas, shadow palette, transparent), never the
      * deck's, so the deck sprite is untouched.
      */
@@ -409,9 +404,11 @@ export class Overlay {
         const isWall = this.objectRules.wall;
         const heightOffset = this.gameObject.isHighBridge() ? 4 : 0;
         // A low bridge's deck is the ground plane and its virtual SHP has no
-        // shadow half (buildVirtualBridgeFile). A high bridge draws its shadow
-        // half, as retail does for every overlay (0x47F510).
-        const hasShadow = this.objectArt.hasShadow && !this.gameObject.isLowBridge();
+        // shadow half (buildVirtualBridgeFile). A high bridge always draws its
+        // shadow half: retail's 0x6D6D10 walk calls 0x47F510 for every overlay
+        // and reads no Shadow flag.
+        const hasShadow = this.gameObject.isHighBridge()
+            || (this.objectArt.hasShadow && !this.gameObject.isBridge());
         const renderable = ShpRenderable.factory(imageSource, this.palette, this.camera, drawOffset, hasShadow, heightOffset, isWall);
         if (hasShadow && this.gameObject.isHighBridge()) {
             renderable.setShadowOffsetShift(highBridgeShadowShift(this.gameObject.value));

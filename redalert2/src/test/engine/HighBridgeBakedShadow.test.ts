@@ -53,7 +53,7 @@ function makeBridgeShp() {
     return { numImages: NUM_IMAGES, width: 180, height: 180, filename: 'bridge.tem', getImage: (i: number) => images[i] };
 }
 
-function makeBridgeOverlay(kind: 'high' | 'low', value: number, { xBridge = false } = {}) {
+function makeBridgeOverlay(kind: 'high' | 'low', value: number, { xBridge = false, artShadow = true } = {}) {
     const shp = makeBridgeShp();
     const gameObject = {
         id: 'ov-' + kind + '-' + value,
@@ -72,7 +72,7 @@ function makeBridgeOverlay(kind: 'high' | 'low', value: number, { xBridge = fals
         getFoundation: () => (xBridge ? { width: 1, height: 3 } : { width: 3, height: 1 }),
         getUiName: () => 'Bridge',
     };
-    const objectArt = { lightingType: 0, hasShadow: true, flat: false, getDrawOffset: () => new THREE.Vector3() };
+    const objectArt = { lightingType: 0, hasShadow: artShadow, flat: false, getDrawOffset: () => new THREE.Vector3() };
     gameObject.art = objectArt;
     const renderable = new Overlay(
         gameObject as any,
@@ -145,6 +145,11 @@ describe('high bridges draw their baked shadow (yr-high-bridge-baked-shadow)', (
         const { shadow } = makeBridgeOverlay('high', 12);
         expect(shadow).toBeDefined();
         expect(shadow!.name).toBe(HIGH_BRIDGE_SHADOW_NAME);
+    });
+
+    test('AC-1: a high bridge builds its shadow even when the art says Shadow=no (retail reads no flag)', () => {
+        const { shadow } = makeBridgeOverlay('high', 12, { artShadow: false });
+        expect(shadow).toBeDefined();
     });
 
     test('AC-2: a low bridge builds no shadow mesh', () => {

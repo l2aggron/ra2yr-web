@@ -61,6 +61,8 @@ const DARK_THRESHOLD = 8;
 /** AC-7's floor at 67.1 device px per tile (zoom 2, dpr 1), scaled by (tilePx / 67.1)^2. */
 const MIN_SHADOW_PX = 200;
 const REFERENCE_TILE_PX = 67.1;
+// Twice the 30 edge px measured at 55.9 px per tile, rescaled to the reference tile.
+const MAX_DECK_EDGE_PX = 72;
 /** One tile along x projects to (30, 15) game px: the zoom-1 length of a tile. */
 const GAME_TILE_PX = Math.hypot(30, 15);
 const ANCHOR_TOLERANCE_PX = 1;
@@ -450,6 +452,13 @@ export async function run({ page, expect, table, section, log, config }) {
         expect(shot.counts.shadowOut >= floor,
             'AC-7: the baked shadow darkens at least 200 px (zoom-scaled) outside the deck sprites',
             { shadowOut: shot.counts.shadowOut, floor });
+        // The MSAA resolve only touches the deck quads' geometric borders;
+        // measured 30 px at 55.9 px per tile. A shadow drawn over the deck
+        // outline would exceed this ceiling, scaled with the edge length.
+        const edgeCeiling = MAX_DECK_EDGE_PX * (shot.tilePx / REFERENCE_TILE_PX);
+        expect(shot.counts.onDeckEdge <= edgeCeiling,
+            'AC-8: silhouette-edge changes stay within the MSAA resolve ceiling',
+            { onDeckEdge: shot.counts.onDeckEdge, edgeCeiling });
         expect(shot.counts.onDeckInterior === 0,
             'AC-8: the baked shadow changes 0 pixels inside the deck sprites (silhouette pixels are the MSAA resolve)',
             { onDeckInterior: shot.counts.onDeckInterior, onDeckEdge: shot.counts.onDeckEdge,

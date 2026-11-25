@@ -6,7 +6,7 @@ import { MapShroudLayer } from "@/engine/renderable/entity/map/MapShroudLayer";
 import { ShpAggregator } from "@/engine/renderable/builder/ShpAggregator";
 import { MapSpriteBatchLayer } from "@/engine/renderable/entity/map/MapSpriteBatchLayer";
 import { BridgeOverlayTypes } from "@/game/map/BridgeOverlayTypes";
-import { DeckRevision } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
+import { DeckRevision, OVERLAY_LAYER_RENDER_ORDER } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as THREE from "three";
 export class MapRenderable {
     private gameObj: any;
@@ -88,7 +88,7 @@ export class MapRenderable {
         this.addObject(this.terrainLayer);
         this.overlayLayer = new MapSpriteBatchLayer("map_overlay_layer", [...this.rules.overlayRules.values()].filter((rule: any) => this.art.hasObject(rule.name, rule.type) &&
             !BridgeOverlayTypes.isBridge(this.rules.getOverlayId(rule.name))), (rule: any) => rule.rules.wall, this.theater, this.art, this.imageFinder, this.camera, this.lighting, shpAggregator);
-        this.overlayLayer.meshRenderOrder = -1;
+        this.overlayLayer.meshRenderOrder = OVERLAY_LAYER_RENDER_ORDER;
         this.overlayLayer.meshNoDepth = true;
         this.addObject(this.overlayLayer);
         this.smudgeLayer = new MapSpriteBatchLayer("map_smudge_layer", [...this.rules.smudgeRules.values()].filter((rule: any) => this.art.hasObject(rule.name, rule.type)), () => false as any, this.theater, this.art, this.imageFinder, this.camera, this.lighting, shpAggregator);
