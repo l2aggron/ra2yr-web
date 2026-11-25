@@ -35,10 +35,14 @@
  *
  * Every cell's "an admitted deck exists" answer is cross-checked against the
  * real hasLiftingDeckNearby on a DeckNeighbourhood double; any mismatch exits 1.
+ * That check proves only that the census copies the admission rule. The deck
+ * cell reconstruction itself is cross-checked on grinder only: the 204-cell
+ * calibration and the direction act's live rescan (bridge-end-cells.mjs).
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 import { MixFile } from "../redalert2/src/data/MixFile";
 import { IniFile } from "../redalert2/src/data/IniFile";
 import { MapFile } from "../redalert2/src/data/MapFile";
@@ -58,7 +62,12 @@ import {
 } from "../redalert2/src/engine/renderable/entity/unit/bridgeRenderOrder";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_GAMERES = "D:/my/repos/ra2yr-web/gameres-export";
+// The main tree's gameres-export, found from any worktree: the common git dir
+// is the main tree's .git, and its parent is the main tree's root.
+const DEFAULT_GAMERES = join(
+    dirname(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: ROOT, encoding: "utf8" }).trim()),
+    "gameres-export",
+);
 
 function arg(name: string): string | undefined {
     const i = process.argv.indexOf(name);
@@ -254,6 +263,10 @@ for (const [mapName, listedBy] of [...mapFiles].sort((a, b) => a[0].localeCompar
     const deckCells = new Set<string>();
     let highBridgeOverlays = 0;
     for (const o of map.overlays) {
+        // ceiling: Game.createInitialMapOverlays drops an overlay whose rules or
+        // art are missing (validateMapObjectRulesAndArt, Game.ts:253); this
+        // census does not apply that filter, so such an overlay would be counted.
+        // Upgrade: load rulesmd.ini + artmd.ini and apply the same check.
         if (!BridgeOverlayTypes.isHighBridge(o.id)) continue;
         highBridgeOverlays++;
         const isX = BridgeOverlayTypes.isXBridge(o.id);
@@ -356,7 +369,8 @@ console.log(`total direction hits: ${totalHits}`);
 const byLand = new Map<string, number>();
 for (const h of hits) byLand.set(`${h.land} Track=${h.trackSpeed}`, (byLand.get(`${h.land} Track=${h.trackSpeed}`) ?? 0) + 1);
 console.log(`hit cells by base land: ${[...byLand].map(([k, n]) => `${k}: ${n}`).join(", ") || "none"}`);
-console.log(`${totalMismatches} mismatches`);
+console.log(`${totalMismatches} mismatches (against hasLiftingDeckNearby: proves the census copies the admission rule;`
+    + " the deck cell reconstruction is cross-checked on grinder only)");
 
 mkdirSync(OUT, { recursive: true });
 const outFile = join(OUT, "census.json");

@@ -173,6 +173,20 @@ describe('deck neighbourhood', () => {
         ]).toEqual([false, true, true]);
     });
 
+    test('a deck in front scanned before the deck behind at one height', () => {
+        // The mirror of the case above: the admitting deck on the (+1,-1)
+        // diagonal (dx + dy = 0) comes after the rejecting one at (0,+1) in the
+        // scan order (dx outer, from -1), so a rejection seen first must not end
+        // the scan either.
+        const sameRow: [number, number] = [5, 4];
+        const inFront: [number, number] = [4, 6];
+        expect([
+            hasLiftingDeckNearby(mapWithDecksAt([inFront]), UNIT_TILE, DECK),
+            hasLiftingDeckNearby(mapWithDecksAt([sameRow]), UNIT_TILE, DECK),
+            hasLiftingDeckNearby(mapWithDecksAt([inFront, sameRow]), UNIT_TILE, DECK),
+        ]).toEqual([false, true, true]);
+    });
+
     test('no map means no deck', () => {
         expect(hasLiftingDeckNearby(undefined, UNIT_TILE, DECK)).toBe(false);
     });

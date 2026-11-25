@@ -943,7 +943,7 @@ export async function run({ page, context, expect, table, section, log, config }
     // decides whether that is a documented ceiling or a rule change.
     const directionAct = async () => {
         section('direction act: a deck behind lifts the tank over a deck in front');
-        await caption(page, 'yr-lifting-deck-direction | AC-8a + AC-8b\nclearing the earlier cast, scanning the map for direction hits');
+        await caption(page, 'yr-lifting-deck-direction | AC-8a\nclearing the earlier cast, scanning the map for direction hits');
         await page.evaluate(() => {
             const cast = window.__e2eCast;
             for (const key of ['seam', 'under', 'mover']) {
@@ -990,7 +990,7 @@ export async function run({ page, context, expect, table, section, log, config }
             }
             expect(framed.visible && framed.shrouded.length === 0,
                 `direction act ${cell}: the tank and its 3x3 neighbourhood are on screen, out of the shroud`, framed);
-            await caption(page, `yr-lifting-deck-direction | AC-8a + AC-8b\nhit ${index + 1} of ${hits.length}, cell ${cell}:`
+            await caption(page, `yr-lifting-deck-direction | AC-8a\nhit ${index + 1} of ${hits.length}, cell ${cell}:`
                 + ' how much of the tank do the decks in front cover?');
             await page.waitForTimeout(600);
             const planeHeight = hit.rejecting[0].deck;
@@ -1004,6 +1004,14 @@ export async function run({ page, context, expect, table, section, log, config }
                 },
             });
             expect(!shot.error, `direction act ${cell}: the tank was read back`, shot);
+            if (shot.error) { rows.push({ cell, error: shot.error }); continue; }
+            // occludedBucket0 is read as evidence only with the tank in bucket 2.
+            // There a cover of 0 already implies that forcing bucket 0 changes
+            // 0 px, so the forced frame follows from the cover; it is not a
+            // second, independent proof.
+            expect(shot.bucket === 2,
+                `direction act ${cell}: the tank is in bucket 2 (lifted by the admitted deck)`,
+                { bucket: shot.bucket });
             expect(shot.split.selfCheck,
                 `direction act ${cell}: the pixel-to-deck-cell cut lands the tank's own centre on its own tile`,
                 { centreCell: shot.split.centreCell, tile: [shot.rx, shot.ry] });
@@ -1051,6 +1059,14 @@ export async function run({ page, context, expect, table, section, log, config }
         await caption(page, 'yr-lifting-deck-direction | AC-8a\n'
             + `largest cover by the decks in front: ${worst?.coverFront} at ${worst?.cell} (limit ${DIRECTION_FRONT_COVER_MAX})`);
         for (const row of measured) {
+            // The bucket-independent total first: the plane cut that splits the
+            // cover by deck cell can attribute a rail drawn above the deck plane
+            // to a cell up-screen, so coverFront alone may under-count. The
+            // per-cell split stays as the diagnosis.
+            expect(row.cover !== null && row.cover < DIRECTION_FRONT_COVER_MAX,
+                `AC-8a ${row.cell}: all decks within two cells cover less than`
+                + ` ${(DIRECTION_FRONT_COVER_MAX * 100).toFixed(0)}% of the tank's silhouette`,
+                { ...row, limit: DIRECTION_FRONT_COVER_MAX });
             expect(row.coverFront < DIRECTION_FRONT_COVER_MAX,
                 `AC-8a ${row.cell}: the rejected deck cells cover less than`
                 + ` ${(DIRECTION_FRONT_COVER_MAX * 100).toFixed(0)}% of the tank's silhouette`,
