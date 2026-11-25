@@ -4,6 +4,8 @@ import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { TurnTask } from "@/game/gameobject/task/TurnTask";
 import { WaitMinutesTask } from "@/game/gameobject/task/system/WaitMinutesTask";
+import { WaitTicksTask } from "@/game/gameobject/task/system/WaitTicksTask";
+import { isEnslaved } from "@/game/gameobject/unit/isEnslaved";
 import { TiberiumType } from "@/engine/type/TiberiumType";
 import { HarvesterTrait, HarvesterStatus } from "@/game/gameobject/trait/HarvesterTrait";
 import { TeleportMoveToRefineryTask } from "@/game/gameobject/task/harvester/TeleportMoveToRefineryTask";
@@ -211,7 +213,21 @@ export class ReturnOreTask extends Task {
         harvesterTrait.ore = 0;
         harvesterTrait.gems = 0;
         if (unit.unitOrderTrait.getTasks().length === 1) {
-            unit.unitOrderTrait.addTask(new GatherOreTask(this.game));
+            // An enslaved slave rests SlaveReloadRate frames after paying:
+            // ProcessSlaves 0x6AF6C0 puts its node in state 5 with the master's
+            // ReloadRate (gamemd.exe.c:570003-570013) and lets it go once that
+            // many frames have passed (c:570058-570075). The wait sits in the
+            // order queue, not under this task, so the dock frees on this tick.
+            // ceiling: exact ticks; retail's manager runs every 10 frames, so
+            // 25 becomes 30 to the release plus 10 to the search (up to 19 more
+            // per trip). The slave rests where it unloaded (no limbo pool).
+            const reloadRate = isEnslaved(unit) ? unit.slaveOwnerMiner.rules.slaveReloadRate : 0;
+            if (reloadRate > 0) {
+                unit.unitOrderTrait.addTasks(new WaitTicksTask(reloadRate), new GatherOreTask(this.game));
+            }
+            else {
+                unit.unitOrderTrait.addTask(new GatherOreTask(this.game));
+            }
         }
         return true;
     }

@@ -90,6 +90,8 @@ export class TechnoRules extends ObjectRules {
     declare slavesNumber: number;
     declare slaved: boolean;
     declare slaveRegenRate: number;
+    declare slaveReloadRate: number;
+    declare harvestRate: number;
     declare unitRepair: boolean;
     declare unitReload: boolean;
     declare unitSell: boolean;
@@ -893,6 +895,14 @@ export class TechnoRules extends ObjectRules {
         this.slavesNumber = this.ini.getNumber("SlavesNumber", 5);
         this.slaved = this.ini.getBool("Slaved");
         this.slaveRegenRate = this.ini.getNumber("SlaveRegenRate", 0);
+        // Frames a slave rests after paying its master: master type +0xD4C,
+        // copied into the slave manager's +0x34 (ProcessSlaves 0x6AF6C0 state 5,
+        // gamemd.exe.c:570003-570013). Stock SMIN/YAREFN 25.
+        this.slaveReloadRate = this.ini.getNumber("SlaveReloadRate", 0);
+        // Frames between an infantry harvester's bales: InfantryTypeClass+0xEB8
+        // (read at asm:518513-518520, constructor default 1 at asm:517170),
+        // used by InfantryClass::Mission_Harvest 0x522E70. Stock [SLAV] 150.
+        this.harvestRate = this.ini.getNumber("HarvestRate", 1);
         if (this.slaved) {
             this.harvester = true;
         }

@@ -22,7 +22,10 @@
 // relocation), ProcessSlaves 0x6AF6C0 (the workforce), LostSlave 0x6B0A20 (the
 // respawn timer), [General] SlaveMinerShortScan=8 / SlaveMinerLongScan=48 /
 // SlaveMinerScanCorrection=3, [General] PrerequisiteProcAlternate=SMIN,
-// [SLAV] IsSelectableCombatant=no, [YAREFN] SlaveRegenRate.
+// [SLAV] IsSelectableCombatant=no, [YAREFN] SlaveRegenRate, [SLAV] HarvestRate=150
+// (InfantryClass::Mission_Harvest 0x522E70) and [YAREFN] SlaveReloadRate=25
+// (ProcessSlaves 0x6AF6C0 state 5): the "rates" stage, AC-17 of
+// [[yr-slave-miner-rates]].
 import {
     ObjectType, OrderType, HarvesterStatus, LandType,
     caption, markAction, frameCast, revealCast, selectUnits,
@@ -77,6 +80,15 @@ const REGEN_MARGIN_TICKS = 120;
  * building's own tick inside the frame.
  */
 const REGEN_SLACK = 1;
+/**
+ * The rates stage (task yr-slave-miner-rates, AC-17): how long it may run and
+ * how many same-visit bale gaps it needs. A visit is 4 bales (SLAV Storage=4),
+ * so 3 gaps, 450 ticks at HarvestRate=150, then the walk home and the rest.
+ */
+const RATES_TICKS = 1800;
+const RATES_MIN_GAPS = 2;
+/** Ticks of slack on HarvestRate the verdict allows (AC-17 says 150 +-1). */
+const BALE_SLACK = 1;
 /** The states in which a slave is paying its load in at the refinery. */
 const UNLOADING = [HarvesterStatus.Docking, HarvesterStatus.PreparingToUnload,
     HarvesterStatus.Unloading];
@@ -214,6 +226,58 @@ const readRegenWatch = (page) => page.evaluate(() => {
     };
 });
 
+/**
+ * Watch every slave from a tick hook: a bale is the tick its load goes up, a
+ * gap counts only when the slave stayed Harvesting since its previous bale
+ * (the same visit to the same cell), and the rest after a payment runs from
+ * the tick its load drops to 0 to the first tick it is no longer Idle -- the
+ * tick its next GatherOreTask starts.
+ */
+const watchSlaveRates = (page) => page.evaluate(([idle, harvesting]) => {
+    const me = window.__ra2debug.localPlayer;
+    const state = new Map();
+    const watch = { bales: [], gaps: [], pauses: [], done: false };
+    window.__e2eRates = watch;
+    window.__e2eTickHooks.push((tick) => {
+        if (watch.done) return;
+        for (const slave of me.getOwnedObjects(true)) {
+            if (!slave.isSpawned || slave.isDestroyed || !slave.isInfantry?.()
+                || !slave.rules.slaved || !slave.harvesterTrait) continue;
+            const harvester = slave.harvesterTrait;
+            const load = harvester.ore + harvester.gems;
+            const seen = state.get(slave.id) ?? { load, lastBale: null, broke: true, paidAt: null };
+            if (load > seen.load) {
+                watch.bales.push({ id: slave.id, tick, rx: slave.tile.rx, ry: slave.tile.ry, load });
+                if (seen.lastBale !== null && !seen.broke) {
+                    watch.gaps.push({ id: slave.id, tick, gap: tick - seen.lastBale, rx: slave.tile.rx, ry: slave.tile.ry });
+                }
+                seen.lastBale = tick;
+                seen.broke = false;
+            }
+            else if (harvester.status !== harvesting) {
+                seen.broke = true;
+            }
+            if (load === 0 && seen.load > 0) {
+                seen.paidAt = tick;
+                seen.lastBale = null;
+            }
+            if (seen.paidAt !== null && harvester.status !== idle) {
+                watch.pauses.push({ id: slave.id, paidAt: seen.paidAt, released: tick,
+                    pause: tick - seen.paidAt, status: harvester.status });
+                seen.paidAt = null;
+            }
+            seen.load = load;
+            state.set(slave.id, seen);
+        }
+    });
+}, [HarvesterStatus.Idle, HarvesterStatus.Harvesting]);
+
+const readRatesWatch = (page, stop = false) => page.evaluate((end) => {
+    const watch = window.__e2eRates;
+    if (end) watch.done = true;
+    return { bales: watch.bales, gaps: watch.gaps, pauses: watch.pauses };
+}, stop);
+
 const regenIsFull = (page) => page.evaluate(() => {
     const watch = window.__e2eRegen;
     return watch.rows.some((row) => row.slaves >= watch.before);
@@ -350,6 +414,50 @@ export async function run({ page, config, expect, table, section, log }) {
         { slaves: workforce.length, slavesNumber });
     expect(workforce.every((slave) => slave.enslaved), 'every one of them is enslaved to it',
         workforce.map((slave) => slave.enslaved));
+
+    // --------------------------------------- the pace a slave digs and rests at
+    await caption(page, 'AC-17: the workforce digs at [SLAV] HarvestRate\none bale every 150 ticks, then a SlaveReloadRate rest after paying');
+    const rates = await page.evaluate(([minerName, building]) => {
+        const debug = window.__ra2debug;
+        const slave = debug.localPlayer.getOwnedObjects(true)
+            .find((object) => object.isInfantry?.() && object.rules.slaved);
+        return {
+            slave: slave?.name ?? null,
+            harvestRate: slave?.rules.harvestRate ?? null,
+            reloadRate: debug.game.rules.getObject(minerName, building).slaveReloadRate,
+        };
+    }, [scene.deployedName, ObjectType.Building]);
+    await watchSlaveRates(page);
+    const ratesStart = await readTick(page);
+    await untilTick(page, RATES_TICKS, {
+        each: async () => {
+            await restock();
+            const seen = await readRatesWatch(page);
+            return seen.gaps.length >= RATES_MIN_GAPS && seen.pauses.length >= 1;
+        },
+    });
+    const measured = await readRatesWatch(page, true);
+    const ratesTicks = (await readTick(page)) - ratesStart;
+    table('  same-visit bale gaps (ticks)', measured.gaps, ['id', 'tick', 'gap', 'rx', 'ry']);
+    table('  the rest after a payment (ticks)', measured.pauses, ['id', 'paidAt', 'released', 'pause', 'status']);
+    section('a slave takes a bale every HarvestRate ticks (AC-17, SPEC-SLAV-51)');
+    log(`  [${rates.slave}] HarvestRate=${rates.harvestRate} [${scene.deployedName}] SlaveReloadRate=${rates.reloadRate};`
+        + ` ${measured.bales.length} bales, ${measured.gaps.length} same-visit gaps,`
+        + ` ${measured.pauses.length} rests in ${ratesTicks} ticks (${(ratesTicks / 60).toFixed(1)} s at speed 6)`);
+    for (const pause of measured.pauses) {
+        log(`  slave ${pause.id} paid at tick ${pause.paidAt} and went back out at ${pause.released}:`
+            + ` ${pause.pause} ticks (${(pause.pause / 60).toFixed(2)} s)`);
+    }
+    const offPace = measured.gaps.filter((row) => Math.abs(row.gap - rates.harvestRate) > BALE_SLACK);
+    expect(measured.gaps.length >= RATES_MIN_GAPS && offPace.length === 0,
+        `every same-visit bale gap is HarvestRate (${rates.harvestRate}) +-${BALE_SLACK} ticks`,
+        { gaps: measured.gaps.map((row) => row.gap), offPace, wanted: rates.harvestRate });
+    // Logged next to AC-17: the unit tests (AC-4/AC-5) pin the rest exactly;
+    // here it is the measured number the spec quotes (SPEC-SLAV-39).
+    expect(measured.pauses.length >= 1
+        && measured.pauses.every((row) => row.pause === rates.reloadRate),
+    `a slave rests SlaveReloadRate (${rates.reloadRate}) ticks after it pays (SPEC-SLAV-39)`,
+    { pauses: measured.pauses.map((row) => row.pause), wanted: rates.reloadRate });
 
     // ------------------------------------------------ the art a slave works in
     await caption(page, 'AC-4: the workforce at the near patch\nShovel while it digs, Carry while it walks its load');
@@ -678,18 +786,24 @@ export async function run({ page, config, expect, table, section, log }) {
     // ---------------------------------------------------- mine the patch out
     await caption(page, 'AC-5: the far patch runs out\nnobody orders the miner: it must pack up by itself');
     const restockedA = await plantOre(page, oreA, ObjectType.Overlay);
-    const removed = await mineOut(page, scene.cellsB);
     const beforeAuto = await readMiner(page);
     // Ore grows and spreads while the run is under way, and the long scan
     // reaches 48 cells: without a fresh sweep the miner can find a patch the
     // scene never planted, and did (2026-09-07, deployed nine rings from
-    // patch A). Everything but patch A goes, so the long scan has one answer.
+    // patch A). Everything but patches A and B goes, so the long scan has one
+    // answer. The sweep runs BEFORE patch B is taken: the miner decides on its
+    // 10-tick gate, and a gate that falls between "B mined out" and "the rest
+    // swept" can send it to stray ore. The 2026-11-25 run (the first with the
+    // slower slaves of yr-slave-miner-rates, which moved the timeline)
+    // deployed 14 rings from patch A, most likely that way. With B still
+    // standing, a gate in between finds B in its short scan and stays put.
     const swept = await clearOre(page, {
         centre: { rx: beforeAuto.rx, ry: beforeAuto.ry },
         radius: general.longScan,
-        keep: oreA,
+        keep: [...oreA, ...scene.cellsB],
         tiberium: LandType.Tiberium,
     });
+    const removed = await mineOut(page, scene.cellsB);
     log(`  patch B: ${removed.removed} ore overlays removed;`
         + ` patch A restocked to ${restockedA.ore} cells;`
         + ` ${swept.removed} other ore overlays swept within the long scan`

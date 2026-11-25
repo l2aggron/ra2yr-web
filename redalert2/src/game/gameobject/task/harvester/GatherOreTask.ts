@@ -6,6 +6,7 @@ import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { TiberiumTrait } from "@/game/gameobject/trait/TiberiumTrait";
 import { TiberiumType } from "@/engine/type/TiberiumType";
 import { WaitMinutesTask } from "@/game/gameobject/task/system/WaitMinutesTask";
+import { WaitTicksTask } from "@/game/gameobject/task/system/WaitTicksTask";
 import { ReturnOreTask } from "@/game/gameobject/task/harvester/ReturnOreTask";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
@@ -20,6 +21,7 @@ export class GatherOreTask extends Task {
     private rangeHelper: RangeHelper;
     private tiberiumShortScan: number;
     private tiberiumLongScan: number;
+    private slaveMinerSlaveScan: number;
     private target?: any;
     public useChildTargetLines: boolean = true;
     public preventOpportunityFire: boolean = false;
@@ -31,6 +33,7 @@ export class GatherOreTask extends Task {
         this.rangeHelper = new RangeHelper(game.map.tileOccupation);
         this.tiberiumShortScan = game.rules.general.tiberiumShortScan;
         this.tiberiumLongScan = game.rules.general.tiberiumLongScan;
+        this.slaveMinerSlaveScan = game.rules.general.slaveMinerSlaveScan;
     }
     onStart(unit: any): void {
         // Harvesters are vehicles OR Yuri's slaves (infantry).
@@ -140,8 +143,17 @@ export class GatherOreTask extends Task {
             .getObjectsOnTile(unit.tile)
             .find((obj: any) => obj.isOverlay() && obj.isTiberium());
         if (!tiberiumOverlay) {
-            const hasNearbyOre = this.findClosestReachableOreSite(unit, this.oreSearchOrigin(unit), false);
-            if (hasNearbyOre || harvester.isEmpty()) {
+            const nextSite = this.findClosestReachableOreSite(unit, this.oreSearchOrigin(unit), false);
+            if (nextSite || harvester.isEmpty()) {
+                if (isEnslaved(unit)) {
+                    // An enslaved slave scans from its master with one radius
+                    // (SPEC-SLAV-27, -40), so this result is its destination.
+                    // Left on the spent cell, the MovingToOreSite branch would
+                    // rescan around that cell instead and could miss ore the
+                    // master-centred check saw. Nothing found (an empty slave):
+                    // the search below starts from the master again.
+                    this.target = nextSite;
+                }
                 harvester.status = HarvesterStatus.MovingToOreSite;
                 return this.onTick(unit);
             }
@@ -169,6 +181,25 @@ export class GatherOreTask extends Task {
         const hasRefinery = [...unit.owner.buildings].some((building: any) => building.rules.refinery);
         if (!hasRefinery && !this.explicitOrder) {
             return true;
+        }
+        if (unit.isInfantry()) {
+            // Retail InfantryClass::Mission_Harvest 0x522E70 (gamemd.exe.c:
+            // 243799-243852): a full bin or a spent cell ends the mission at
+            // once, with no wait after the last bale, so the next step (home,
+            // or the next search) runs on this tick through the branches above.
+            // ceiling: retail drops to Guard and the slave manager acts on its
+            // 10-frame gate (ProcessSlaves case 3, gamemd.exe.c:569901-569943),
+            // up to 9 ticks later than here.
+            if (harvester.isFull() || !tiberiumTrait.getBailCount()) {
+                return this.onTick(unit);
+            }
+            // Otherwise the next bale comes [Infantry] HarvestRate frames later.
+            // A child pushed on this tick is first ticked on the next one, so
+            // WaitTicksTask(n) ends n + 1 ticks from now, and the runner calls
+            // this onTick on that same tick (TaskRunner.tickTask ticks the
+            // children first): hence the - 1.
+            this.children.push(new WaitTicksTask(Math.max(0, unit.rules.harvestRate - 1)));
+            return false;
         }
         this.children.push(new WaitMinutesTask(1 / 60));
         return false;
@@ -218,7 +249,12 @@ export class GatherOreTask extends Task {
         // first-visited cell; the scan stops after the first ring with a cell.
         const tiles = this.game.map.tiles;
         const mapBounds = this.game.map.mapBounds;
-        const ringCount = farScan ? this.tiberiumLongScan : this.tiberiumShortScan;
+        // An enslaved slave has one radius, [General] SlaveMinerSlaveScan
+        // (Rules+0x1784, gamemd.exe.c:569837-569845), for every scan; the short
+        // and long Tiberium scans are the vehicle harvester's.
+        const ringCount = isEnslaved(unit)
+            ? this.slaveMinerSlaveScan
+            : farScan ? this.tiberiumLongScan : this.tiberiumShortScan;
         const cx = startTile.rx;
         const cy = startTile.ry;
         for (let r = 1; r < ringCount; r++) {

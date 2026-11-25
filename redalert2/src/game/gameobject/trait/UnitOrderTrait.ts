@@ -23,6 +23,7 @@ interface Task {
     isCancelling(): boolean;
     cancel(): void;
     status: TaskStatus;
+    cancellable: boolean;
     useChildTargetLines?: boolean;
     children?: Task[];
     getTargetLinesConfig?(gameObject: GameObject): any;
@@ -194,6 +195,17 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
         return this.tasks[0];
     }
     cancelAllTasks(): void {
+        // Task.cancel leaves a task that has not started in the queue (and
+        // throws for a group with children), so a cancel-then-add caller would
+        // run the old queued task as well. Drop such tasks, the way addOrder
+        // does; one that may not be cancelled stays. In place, because this
+        // can run while the task runner walks the same array.
+        for (let i = this.tasks.length - 1; i >= 0; i--) {
+            const task = this.tasks[i];
+            if (task.status === TaskStatus.NotStarted && task.cancellable) {
+                this.tasks.splice(i, 1);
+            }
+        }
         this.tasks.forEach(task => task.cancel());
     }
     addTask(task: Task): void {

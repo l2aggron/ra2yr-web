@@ -702,7 +702,7 @@ const gatherWorld = (tiles: any): any => ({
         }] : []),
     },
     rules: {
-        general: { closeEnough: 2, tiberiumShortScan: 6, tiberiumLongScan: 51 },
+        general: { closeEnough: 2, tiberiumShortScan: 6, tiberiumLongScan: 51, slaveMinerSlaveScan: 14 },
         getTiberium: () => ({ value: 25 }),
     },
 });

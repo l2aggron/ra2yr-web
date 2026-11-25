@@ -89,6 +89,7 @@ export class GeneralRules {
     public slaveMinerLongScan!: number;
     public slaveMinerScanCorrection!: number;
     public slaveMinerKickFrameDelay!: number;
+    public slaveMinerSlaveScan!: number;
     public harvesterUnit!: string[];
     public guardAreaTargetingDelay!: number;
     public normalTargetingDelay!: number;
@@ -214,6 +215,9 @@ export class GeneralRules {
         this.slaveMinerLongScan = ini.getNumber('SlaveMinerLongScan', 48);
         this.slaveMinerScanCorrection = ini.getNumber('SlaveMinerScanCorrection', 3);
         this.slaveMinerKickFrameDelay = ini.getNumber('SlaveMinerKickFrameDelay', 150);
+        // Rules+0x1784, ReadCoord like the Tiberium scans; ProcessSlaves divides
+        // by 256 (gamemd.exe.c:569837-569845), so whole cells. Stock 14.
+        this.slaveMinerSlaveScan = Math.trunc(Math.trunc(ini.getNumber('SlaveMinerSlaveScan', 14) * 256) / 256);
         this.harvesterUnit = ini.getArray('HarvesterUnit');
         this.hover = new HoverRules().readIni(ini);
         this.infantryBlinkDisguiseTime = ini.getNumber('InfantryBlinkDisguiseTime');
