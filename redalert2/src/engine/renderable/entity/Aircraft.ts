@@ -9,7 +9,6 @@ import { HighlightAnimRunner } from "@/engine/renderable/entity/HighlightAnimRun
 import { AnimationState } from "@/engine/Animation";
 import { DeathType } from "@/game/gameobject/common/DeathType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
-import { InvulnerableAnimRunner } from "@/engine/renderable/entity/InvulnerableAnimRunner";
 import { BoxIntersectObject3D } from "@/engine/renderable/entity/BoxIntersectObject3D";
 import { RotorHelper } from "@/engine/renderable/entity/unit/RotorHelper";
 import { ExtraLightHelper } from "@/engine/renderable/entity/unit/ExtraLightHelper";
@@ -25,9 +24,6 @@ interface GameObject {
     };
     tile: any;
     veteranLevel: VeteranLevel;
-    invulnerableTrait: {
-        isActive(): boolean;
-    };
     warpedOutTrait: {
         isActive(): boolean;
     };
@@ -125,7 +121,6 @@ export class Aircraft {
     private vxlBuilders: VxlBuilder[] = [];
     private rotorSectionNames?: Set<string>;
     private highlightAnimRunner: HighlightAnimRunner;
-    private invulnAnimRunner: InvulnerableAnimRunner;
     private plugins: Plugin[] = [];
     private objectRules: any;
     private objectArt: any;
@@ -137,7 +132,6 @@ export class Aircraft {
     private extraLight: THREE.Vector3;
     private target?: THREE.Object3D;
     private lastVeteranLevel?: VeteranLevel;
-    private lastInvulnerable: boolean = false;
     private lastWarpedOut: boolean = false;
     private lastCloakOpacity: number = 1;
     private tiltObj: THREE.Object3D;
@@ -159,7 +153,6 @@ export class Aircraft {
         this.useSpriteBatching = useSpriteBatching;
         this.pipOverlay = pipOverlay;
         this.highlightAnimRunner = new HighlightAnimRunner(this.gameSpeed as any);
-        this.invulnAnimRunner = new InvulnerableAnimRunner(this.gameSpeed as any);
         this.objectRules = gameObject.rules;
         this.objectArt = gameObject.art;
         this.label = "aircraft_" + this.objectRules.name;
@@ -244,29 +237,12 @@ export class Aircraft {
             }
             this.lastVeteranLevel = this.gameObject.veteranLevel;
         }
-        const shouldUpdateHighlight = this.highlightAnimRunner.shouldUpdate();
-        const isInvulnerable = this.gameObject.invulnerableTrait.isActive();
-        const invulnChanged = isInvulnerable !== this.lastInvulnerable;
-        this.lastInvulnerable = isInvulnerable;
-        if (isInvulnerable && invulnChanged) {
-            this.invulnAnimRunner.animate();
-        }
-        if (this.invulnAnimRunner.shouldUpdate()) {
-            this.invulnAnimRunner.tick(deltaTime);
-        }
-        if (shouldUpdateHighlight || invulnChanged || isInvulnerable) {
-            if (shouldUpdateHighlight) {
-                this.highlightAnimRunner.tick(deltaTime);
-            }
-            const invulnValue = isInvulnerable ? this.invulnAnimRunner.getValue() : 0;
-            const highlightValue = (shouldUpdateHighlight ? this.highlightAnimRunner.getValue() : 0) || invulnValue;
-            if (isInvulnerable) {
-                ExtraLightHelper.ironCurtainVxl(this.extraLight as any, this.baseExtraLight as any, invulnValue);
-            }
-            else {
-                const ambientIntensity = this.lighting.getAmbientIntensity();
-                ExtraLightHelper.multiplyVxl(this.extraLight as any, this.baseExtraLight as any, ambientIntensity, highlightValue);
-            }
+        // An aircraft carries no object tint: AircraftClass::Draw calls
+        // neither brightness curve and reads no [ColorAdd] index (ObjectTint.ts).
+        if (this.highlightAnimRunner.shouldUpdate()) {
+            this.highlightAnimRunner.tick(deltaTime);
+            const ambientIntensity = this.lighting.getAmbientIntensity();
+            ExtraLightHelper.multiplyVxl(this.extraLight as any, this.baseExtraLight as any, ambientIntensity, this.highlightAnimRunner.getValue());
         }
         this.vxlBuilders.forEach((builder: any) => builder.updateHvaAnimation?.(performance.now(), this.rotorSectionNames ??= new Set((this.objectArt.rotors ?? []).map((rotor: any) => rotor.name))));
         const isWarpedOut = this.gameObject.warpedOutTrait.isActive();

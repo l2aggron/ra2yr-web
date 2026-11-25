@@ -5,21 +5,45 @@ import '@/game/gameobject/trait/HarvesterTrait';
 import * as THREE from 'three';
 
 const { Building } = await import('@/engine/renderable/entity/Building');
-const { ExtraLightHelper } = await import('@/engine/renderable/entity/unit/ExtraLightHelper');
 
-// Task yr-boris-airstrike-retail, fix 5. A building painted by Boris' laser
-// carries Techno.airstrikeMark with the [ColorAdd] triple named by
-// LaserTargetColor (HighRed=24,0,0 in the 5-6-5 domain). The renderable tints
-// the building with that colour, scaled every frame by the mark's tint-stage
-// curve; tintStage 6 is the curve's steady middle (f = 256, ratio 1.0). The
-// Iron Curtain keeps precedence; the base light comes back when the mark clears.
+// A building's tint, as BuildingClass::Draw builds it (asm:110845-110955) and
+// the shape draw scales it (gamemd.exe.c:638143-638152):
+//
+//  - brightness: the draw's intensity goes through the Iron Curtain curve
+//    @0x70E380 and then the airstrike curve @0x70E4B0. Neither state has
+//    precedence - a building that is both marked and curtained gets both.
+//  - colour: LaserTargetColor under an airstrike mark, ForceShieldColor under
+//    a Force Shield, OR-ed. The plain Iron Curtain adds no colour.
+//
+// Task yr-boris-airstrike-retail introduced the mark; task
+// yr-object-tints-retail (yr-port 5.4t) replaced the colour-scaling pulse
+// with retail's brightness pulse and removed the Iron Curtain's precedence.
 
 const HIGH_RED = [24, 0, 0];
+const HIGH_BLUE = [0, 0, 24];
+const RED_GAIN = 1 + 24 / 31;
+const COLOR_ADD = [[0, 0, 0], [31, 0, 0], [0, 63, 0], [0, 0, 31], [24, 0, 0], [0, 56, 0], [0, 0, 24]];
 
-function makeBuilding(mark?: any) {
+function makeBuilding(state: { mark?: any; curtain?: { tintStage: number; tintTicks: number; forceShielded?: boolean } } = {}) {
     const building: any = Object.create(Building.prototype);
     Object.assign(building, {
-        gameObject: { airstrikeMark: mark },
+        gameObject: {
+            isBuilding: () => true,
+            isVehicle: () => false,
+            isInfantry: () => false,
+            isAircraft: () => false,
+            airstrikeMark: state.mark,
+            invulnerableTrait: {
+                isActive: () => !!state.curtain,
+                tintStage: state.curtain?.tintStage ?? 0,
+                tintTicks: state.curtain?.tintTicks ?? 0,
+                forceShielded: !!state.curtain?.forceShielded,
+            },
+        },
+        rules: {
+            audioVisual: { ironCurtainColor: 0, berserkColor: 4, forceShieldColor: 6 },
+            colorAdd: COLOR_ADD,
+        },
         baseVxlExtraLight: new THREE.Vector3(1, 1, 1),
         baseShpExtraLight: new THREE.Vector3(0, 0, 0),
         vxlExtraLight: new THREE.Vector3(1, 1, 1),
@@ -31,92 +55,133 @@ function makeBuilding(mark?: any) {
     return building;
 }
 
-describe('airstrike target mark tint', () => {
-    test('a marked building is tinted red at tint stage 6, the curve\'s steady middle', () => {
-        const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
-        building.updateAirstrikeTint(false, false);
-        expect(building.vxlExtraLight.x).toBeGreaterThan(1);
+describe('building object tint', () => {
+    test('a marked building is reddened at tint stage 6, the airstrike curve\'s steady middle', () => {
+        const building = makeBuilding({ mark: { color: HIGH_RED, tintStage: 6, tintTicks: 1 } });
+        building.updateObjectTint(false);
+        // Ratio 1 (f = 256): only the colour moves the light.
+        expect(building.vxlExtraLight.x).toBeCloseTo(RED_GAIN);
         expect(building.vxlExtraLight.y).toBe(1);
         expect(building.vxlExtraLight.z).toBe(1);
-        expect(building.shpExtraLight.x).toBeGreaterThan(0);
+        expect(building.shpExtraLight.x).toBeCloseTo(RED_GAIN - 1);
         expect(building.shpExtraLight.y).toBe(0);
         expect(building.shpExtraLight.z).toBe(0);
-        // The tint is the ColorAdd triple scaled the way the Iron Curtain's red is.
-        const expectedVxl = new THREE.Vector3(1, 1, 1);
-        ExtraLightHelper.colorAddVxl(expectedVxl, new THREE.Vector3(1, 1, 1), HIGH_RED);
-        expect(building.vxlExtraLight.x).toBeCloseTo(expectedVxl.x);
     });
 
-    test('recomputing an unchanged mark is idempotent', () => {
-        const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
-        building.updateAirstrikeTint(false, false);
-        const once = building.vxlExtraLight.x;
-        building.updateAirstrikeTint(false, false);
-        expect(building.vxlExtraLight.x).toBe(once);
+    test('recomputing an unchanged tint is idempotent', () => {
+        const building = makeBuilding({ mark: { color: HIGH_RED, tintStage: 2, tintTicks: 1 } });
+        building.updateObjectTint(false);
+        const once = building.vxlExtraLight.toArray();
+        building.updateObjectTint(false);
+        expect(building.vxlExtraLight.toArray()).toEqual(once);
     });
 
     test('the base light comes back when the mark clears', () => {
-        const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
-        building.updateAirstrikeTint(false, false);
+        const building = makeBuilding({ mark: { color: HIGH_RED, tintStage: 6, tintTicks: 1 } });
+        building.updateObjectTint(false);
         building.gameObject.airstrikeMark = undefined;
-        building.updateAirstrikeTint(false, false);
+        building.updateObjectTint(false);
         expect(building.vxlExtraLight.toArray()).toEqual([1, 1, 1]);
         expect(building.shpExtraLight.toArray()).toEqual([0, 0, 0]);
     });
 
-    test('the tint is re-applied after another light write in the same frame', () => {
-        const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
-        building.updateAirstrikeTint(false, false);
-        building.vxlExtraLight.set(1, 1, 1);
-        building.updateAirstrikeTint(false, true);
-        expect(building.vxlExtraLight.x).toBeGreaterThan(1);
+    test('an untinted building\'s light is not touched', () => {
+        const building = makeBuilding();
+        building.vxlExtraLight.set(1.3, 1.3, 1.3);
+        building.updateObjectTint(false);
+        expect(building.vxlExtraLight.toArray()).toEqual([1.3, 1.3, 1.3]);
     });
 
-    test('a global lighting change does not erase a standing mark (F3)', () => {
-        const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
-        building.updateAirstrikeTint(false, false);
+    test('the tint is laid over a highlight written in the same frame', () => {
+        const building = makeBuilding({ mark: { color: HIGH_RED, tintStage: 6, tintTicks: 1 } });
+        // The highlight block just wrote base x 1.2.
+        building.vxlExtraLight.set(1.2, 1.2, 1.2);
+        building.shpExtraLight.set(0.2, 0.2, 0.2);
+        building.updateObjectTint(true);
+        expect(building.vxlExtraLight.x).toBeCloseTo(1.2 * RED_GAIN);
+        expect(building.vxlExtraLight.y).toBeCloseTo(1.2);
+        expect(1 + building.shpExtraLight.x).toBeCloseTo(1.2 * RED_GAIN);
+    });
+
+    test('a global lighting change does not erase a standing tint (F3)', () => {
+        const building = makeBuilding({ mark: { color: HIGH_RED, tintStage: 6, tintTicks: 1 } });
+        building.updateObjectTint(false);
         building.updateLighting();
-        building.updateAirstrikeTint(false, false);
-        expect(building.vxlExtraLight.x).toBeGreaterThan(1);
-        expect(building.shpExtraLight.x).toBeGreaterThan(0);
+        building.updateObjectTint(false);
+        expect(building.vxlExtraLight.x).toBeCloseTo(RED_GAIN);
+        expect(building.shpExtraLight.x).toBeCloseTo(RED_GAIN - 1);
     });
 
-    test('an Iron-Curtained building keeps its Iron Curtain tint', () => {
-        const building = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
-        building.vxlExtraLight.set(2, 0.65, 0.5);
-        building.updateAirstrikeTint(true, true);
-        expect(building.vxlExtraLight.toArray()).toEqual([2, 0.65, 0.5]);
+    // The airstrike curve @0x70E4B0 scales the brightness, not the colour:
+    // stage 2 is f = 512, twice the light on every channel.
+    test('the airstrike pulse scales the brightness with the stage multiplier f/256', () => {
+        const stageTwo = makeBuilding({ mark: { color: HIGH_RED, tintStage: 2, tintTicks: 1 } });
+        stageTwo.updateObjectTint(false);
+        expect(stageTwo.vxlExtraLight.y).toBe(2);
+        expect(stageTwo.vxlExtraLight.z).toBe(2);
+        expect(1 + stageTwo.shpExtraLight.y).toBe(2);
+        expect(stageTwo.vxlExtraLight.x).toBeCloseTo(2 * RED_GAIN);
     });
 
-    // Task yr-airstrike-tint-pulse. The intensity curve TechnoClass::
-    // GetAirstrikeTintIntensity @0x70E4B0 scales the [ColorAdd] tint by a
-    // per-stage multiplier f, in 1/256ths (256 = 1.0x): stage 6 (the pulse's
-    // steady middle) is exactly today's constant tint; stage 2 doubles it.
-    test('AC-16 the tint scales with the stage multiplier f/256', () => {
-        const stageSix = makeBuilding({ color: HIGH_RED, tintStage: 6, tintTicks: 1 });
-        stageSix.updateAirstrikeTint(false, false);
-        const baseline = new THREE.Vector3(1, 1, 1);
-        ExtraLightHelper.colorAddVxl(baseline, new THREE.Vector3(1, 1, 1), HIGH_RED);
-        // f(stage 6) = 256 -> ratio 1: the same tint the constant mark gives today.
-        expect(stageSix.vxlExtraLight.x).toBeCloseTo(baseline.x);
-
-        const stageTwo = makeBuilding({ color: HIGH_RED, tintStage: 2, tintTicks: 1 });
-        stageTwo.updateAirstrikeTint(false, false);
-        // f(stage 2) = 512 -> ratio 2: twice the extra light over the base.
-        const deltaSix = stageSix.vxlExtraLight.x - 1;
-        const deltaTwo = stageTwo.vxlExtraLight.x - 1;
-        expect(deltaTwo).toBeCloseTo(2 * deltaSix);
-    });
-
-    test('AC-17 the tint is recomputed every frame, not cached against the mark identity', () => {
+    test('the tint is recomputed every frame, not cached against the mark identity', () => {
         const mark = { color: HIGH_RED, tintStage: 1, tintTicks: 1 };
-        const building = makeBuilding(mark);
-        building.updateAirstrikeTint(false, false);
-        const atTintTicksOne = building.vxlExtraLight.x;
+        const building = makeBuilding({ mark });
+        building.updateObjectTint(false);
+        const atTintTicksOne = building.vxlExtraLight.y;
         // Same mark object, same stage, only the pulse's own remainder moves -
         // exactly what a real tick does without swapping the mark reference.
         mark.tintTicks = 6;
-        building.updateAirstrikeTint(false, false);
-        expect(building.vxlExtraLight.x).not.toBeCloseTo(atTintTicksOne, 5);
+        building.updateObjectTint(false);
+        expect(building.vxlExtraLight.y).not.toBeCloseTo(atTintTicksOne, 5);
+    });
+
+    test('AC-9 a marked building under the Iron Curtain has the ratio air(iron(256))/256', () => {
+        // iron stage 6: f = 51 -> iron(256) = 51. air stage 2: f = 512 ->
+        // air(51) = (51 * 512) >> 8 = 102. Ratio 102/256.
+        const building = makeBuilding({
+            mark: { color: HIGH_RED, tintStage: 2, tintTicks: 1 },
+            curtain: { tintStage: 6, tintTicks: 0 },
+        });
+        building.updateObjectTint(false);
+        expect(building.vxlExtraLight.y).toBe(102 / 256);
+        expect(building.vxlExtraLight.z).toBe(102 / 256);
+        expect(1 + building.shpExtraLight.y).toBeCloseTo(102 / 256);
+        // The mark's colour is still there: the curtain does not cancel it.
+        expect(building.vxlExtraLight.x).toBeCloseTo((102 / 256) * RED_GAIN);
+    });
+
+    test('AC-9 the two curves compound, and the light stops at twice normal', () => {
+        // iron stage 2 (512) then air stage 2 (512): ratio 4; retail caps the
+        // intensity at 2000 against a normal 1000.
+        const building = makeBuilding({
+            mark: { color: [0, 0, 0], tintStage: 2, tintTicks: 1 },
+            curtain: { tintStage: 2, tintTicks: 2 },
+        });
+        building.updateObjectTint(false);
+        expect(building.vxlExtraLight.toArray()).toEqual([2, 2, 2]);
+        expect(building.shpExtraLight.toArray()).toEqual([1, 1, 1]);
+    });
+
+    test('a curtained building with no mark only changes brightness', () => {
+        const building = makeBuilding({ curtain: { tintStage: 6, tintTicks: 0 } });
+        building.updateObjectTint(false);
+        expect(building.vxlExtraLight.toArray()).toEqual([51 / 256, 51 / 256, 51 / 256]);
+    });
+
+    test('AC-10 a Force-Shielded building is tinted with ForceShieldColor over the curtain\'s brightness', () => {
+        const building = makeBuilding({ curtain: { tintStage: 6, tintTicks: 0, forceShielded: true } });
+        building.updateObjectTint(false);
+        expect(building.vxlExtraLight.x).toBe(51 / 256);
+        expect(building.vxlExtraLight.z).toBeCloseTo((51 / 256) * (1 + HIGH_BLUE[2] / 31));
+    });
+
+    test('the base light comes back when the curtain ends', () => {
+        const state = { curtain: { tintStage: 6, tintTicks: 0 } as any };
+        const building = makeBuilding(state);
+        building.updateObjectTint(false);
+        building.gameObject.invulnerableTrait = { isActive: () => false, tintStage: 0, tintTicks: 0, forceShielded: false };
+        building.updateObjectTint(false);
+        expect(building.vxlExtraLight.toArray()).toEqual([1, 1, 1]);
+        expect(building.shpExtraLight.toArray()).toEqual([0, 0, 0]);
     });
 });

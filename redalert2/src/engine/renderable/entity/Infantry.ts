@@ -24,6 +24,7 @@ import { MovementZone } from "@/game/type/MovementZone";
 import { BlobShadow } from "@/engine/renderable/entity/unit/BlobShadow";
 import { BoxIntersectObject3D } from "@/engine/renderable/entity/BoxIntersectObject3D";
 import { ExtraLightHelper } from "@/engine/renderable/entity/unit/ExtraLightHelper";
+import { computeObjectTint, isNeutralTint, ObjectTint } from "@/engine/renderable/entity/unit/ObjectTint";
 import { DebugRenderable } from "@/engine/renderable/DebugRenderable";
 import { MathUtils } from "@/engine/gfx/MathUtils";
 export class Infantry {
@@ -72,7 +73,7 @@ export class Infantry {
     private lastVeteranLevel: VeteranLevel;
     private lastElevation: number;
     private lastLightTile: any;
-    private lastBerserk?: boolean;
+    private lastTinted?: boolean;
     private lastOwnerColor: any;
     private lastWarpedOut: boolean;
     private lastCloakOpacity: number;
@@ -125,11 +126,16 @@ export class Infantry {
         this.plugins.forEach((plugin) => plugin.updateLighting?.());
         this.updateBaseLight();
         this.extraLight.copy(this.baseExtraLight);
-        this.applyBerserkTint();
+        this.applyObjectTint();
     }
-    private applyBerserkTint(): void {
-        if (this.gameObject.berserkTrait?.isActive()) {
-            ExtraLightHelper.tintShpRed(this.extraLight);
+    /**
+     * Lays the object tint (ObjectTint.ts: BerserkColor, and the Iron
+     * Curtain's brightness pulse) over the extra light, which the caller has
+     * just written from the base.
+     */
+    private applyObjectTint(tint: ObjectTint = computeObjectTint(this.gameObject, this.rules)): void {
+        if (!isNeutralTint(tint)) {
+            ExtraLightHelper.applyObjectTintShp(this.extraLight, tint);
         }
     }
     get3DObject(): THREE.Object3D {
@@ -193,24 +199,29 @@ export class Infantry {
         // Refresh cell lighting on any tile change (not just elevation) so
         // lamp pools follow units moving horizontally, as in retail.
         const elevation = this.gameObject.tile.z + this.gameObject.tileElevation;
-        if (this.lastElevation === undefined || this.lastElevation !== elevation || this.lastLightTile !== this.gameObject.tile) {
+        const lightTileChanged = this.lastElevation === undefined || this.lastElevation !== elevation || this.lastLightTile !== this.gameObject.tile;
+        if (lightTileChanged) {
             this.lastElevation = elevation;
             this.lastLightTile = this.gameObject.tile;
             this.updateBaseLight();
-            this.extraLight.copy(this.baseExtraLight);
-            this.applyBerserkTint();
         }
-        if (this.highlightAnimRunner.shouldUpdate()) {
-            this.highlightAnimRunner.tick(deltaTime);
-            ExtraLightHelper.multiplyShp(this.extraLight as any, this.baseExtraLight as any, this.highlightAnimRunner.getValue());
-            this.applyBerserkTint();
+        // The tint's pulse moves every simulation tick, so a tinted
+        // infantryman rewrites its light every frame; the frame after the
+        // tint ends rewrites it once more, back to the base.
+        const tint = computeObjectTint(this.gameObject, this.rules);
+        const tinted = !isNeutralTint(tint);
+        const highlighting = this.highlightAnimRunner.shouldUpdate();
+        if (lightTileChanged || highlighting || tinted || this.lastTinted) {
+            if (highlighting) {
+                this.highlightAnimRunner.tick(deltaTime);
+                ExtraLightHelper.multiplyShp(this.extraLight as any, this.baseExtraLight as any, this.highlightAnimRunner.getValue());
+            }
+            else {
+                this.extraLight.copy(this.baseExtraLight);
+            }
+            this.applyObjectTint(tint);
         }
-        const berserk = !!this.gameObject.berserkTrait?.isActive();
-        if (berserk !== this.lastBerserk) {
-            this.lastBerserk = berserk;
-            this.extraLight.copy(this.baseExtraLight);
-            this.applyBerserkTint();
-        }
+        this.lastTinted = tinted;
         const currentOwner = this.disguise?.owner ?? owner;
         if (this.lastOwnerColor !== currentOwner.color) {
             this.palette.remap(currentOwner.color);

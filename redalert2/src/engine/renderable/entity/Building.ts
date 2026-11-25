@@ -27,10 +27,9 @@ import { PrismStage } from "@/game/gameobject/trait/PrismTrait";
 import * as FactoryTrait from "@/game/gameobject/trait/FactoryTrait";
 import * as UnitRepairTrait from "@/game/gameobject/trait/UnitRepairTrait";
 import * as DeathType from "@/game/gameobject/common/DeathType";
-import * as InvulnerableAnimRunner from "@/engine/renderable/entity/InvulnerableAnimRunner";
 import * as BuildingShpHelper from "@/engine/renderable/entity/building/BuildingShpHelper";
 import * as ExtraLightHelper from "@/engine/renderable/entity/unit/ExtraLightHelper";
-import { getAirstrikeTintIntensity } from "@/game/gameobject/trait/AirstrikeTintPulse";
+import { computeObjectTint, isNeutralTint } from "@/engine/renderable/entity/unit/ObjectTint";
 import * as AlphaRenderable from "@/engine/renderable/AlphaRenderable";
 import * as DebugRenderable from "@/engine/renderable/DebugRenderable";
 import * as MathUtils from "@/engine/gfx/MathUtils";
@@ -58,7 +57,6 @@ const w = AttackTrait;
 const C = FactoryTrait;
 const E = UnitRepairTrait;
 const n = DeathType;
-const B = InvulnerableAnimRunner;
 const N = BuildingShpHelper;
 const x = ExtraLightHelper;
 const o = AlphaRenderable;
@@ -159,7 +157,6 @@ export class Building {
     repairStopRequested: boolean;
     repairStartRequested: boolean;
     highlightAnimRunner: any;
-    invulnAnimRunner: any;
     plugins: any[];
     objectArt: any;
     objectRules: any;
@@ -194,8 +191,7 @@ export class Building {
     muzzleAnims: any;
     currentAnimType: any;
     lastHasC4Charge: any;
-    lastInvulnerable: any;
-    lastAirstrikeMark: any;
+    lastTinted: any;
     lastWarpedOut: any;
     lastAttackState: any;
     lastFactoryStatus: any;
@@ -246,7 +242,6 @@ export class Building {
         this.repairStopRequested = false;
         this.repairStartRequested = false;
         this.highlightAnimRunner = new k.HighlightAnimRunner(this.gameSpeed);
-        this.invulnAnimRunner = new B.InvulnerableAnimRunner(this.gameSpeed);
         this.plugins = [];
         this.objectArt = e.art;
         this.objectRules = e.rules;
@@ -292,39 +287,29 @@ export class Building {
             (this.withPosition = new R.WithPosition());
     }
     /**
-     * The laser designator's mark (Techno.airstrikeMark, set by AirstrikeTrait)
-     * tints the building with its [ColorAdd] triple, scaled by the mark's own
-     * pulse (TechnoClass::GetAirstrikeTintIntensity @0x70E4B0, driven off
-     * tintStage/tintTicks by AirstrikeTintPulse.ts) - a steady tint would be
-     * stage 6, ratio 1. The curve moves every frame, so the tint is recomputed
-     * every frame rather than cached against the mark's identity. The Iron
-     * Curtain keeps precedence: while it is active its shimmer owns the extra
-     * light and the mark is left for when it ends. `lightWritten` says the
-     * highlight/Iron Curtain block just rewrote the extra light this frame, so
-     * a standing mark has to be laid on again.
+     * Lays the frame's object tint (ObjectTint.ts) over the extra light: the
+     * brightness of the Iron Curtain / Force Shield pulse and of the airstrike
+     * mark's pulse, and the [ColorAdd] colours of the mark and of the Force
+     * Shield. The pulses move every simulation tick, so a tinted building is
+     * recomputed every frame. `lightWritten` says the highlight block already
+     * rewrote the extra light from the base this frame; otherwise the light
+     * still holds the previous frame's tint and is taken back to the base
+     * first. The frame after the tint ends restores the base the same way.
      */
-    updateAirstrikeTint(invulnerable: boolean, lightWritten: boolean) {
-        if (invulnerable) {
-            return;
+    updateObjectTint(lightWritten: boolean) {
+        const tint = computeObjectTint(this.gameObject, this.rules);
+        const tinted = !isNeutralTint(tint);
+        if (tinted || this.lastTinted) {
+            if (!lightWritten) {
+                this.vxlExtraLight.copy(this.baseVxlExtraLight);
+                this.shpExtraLight.copy(this.baseShpExtraLight);
+            }
+            if (tinted) {
+                x.ExtraLightHelper.applyObjectTintVxl(this.vxlExtraLight, tint);
+                x.ExtraLightHelper.applyObjectTintShp(this.shpExtraLight, tint);
+            }
         }
-        const mark = this.gameObject.airstrikeMark;
-        if (mark) {
-            // ceiling: the 256 fed in is a neutral base so the call only computes
-            // `f` in its own 1/256 units; retail's 2000 clamp (in light units)
-            // never fires here because the real base brightness (Intensity_Normal,
-            // CellClass+0x10A) is not decompiled yet. Swap in the real base once
-            // the cell-light path is, and the clamp starts doing real work.
-            const f = getAirstrikeTintIntensity(mark.tintStage, mark.tintTicks, 256);
-            const ratio = f / 256;
-            const scaledColor = mark.color.map((c: number) => c * ratio);
-            x.ExtraLightHelper.colorAddVxl(this.vxlExtraLight, this.baseVxlExtraLight, scaledColor);
-            x.ExtraLightHelper.colorAddShp(this.shpExtraLight, this.baseShpExtraLight, scaledColor);
-        }
-        else if (this.lastAirstrikeMark && !lightWritten) {
-            this.vxlExtraLight.copy(this.baseVxlExtraLight);
-            this.shpExtraLight.copy(this.baseShpExtraLight);
-        }
-        this.lastAirstrikeMark = mark;
+        this.lastTinted = tinted;
     }
     updateBaseLight() {
         (this.baseShpExtraLight = this.lighting
@@ -339,9 +324,6 @@ export class Building {
         this.updateBaseLight(),
             this.vxlExtraLight.copy(this.baseVxlExtraLight),
             this.shpExtraLight.copy(this.baseShpExtraLight),
-            // The copy above erased a standing airstrike mark; forget it so the
-            // next update lays the tint on again.
-            (this.lastAirstrikeMark = undefined),
             this.plugins.forEach((e) => e.updateLighting?.());
     }
     get3DObject() {
@@ -506,23 +488,14 @@ export class Building {
                 this.lastHasC4Charge !== t &&
                 t &&
                 ((this.lastHasC4Charge = t), this.highlight());
-            var r = this.highlightAnimRunner.shouldUpdate(), s = this.gameObject.invulnerableTrait.isActive(), t = (s !== this.lastInvulnerable) as any;
-            (this.lastInvulnerable = s) &&
-                t &&
-                this.invulnAnimRunner.animate(),
-                this.invulnAnimRunner.shouldUpdate() &&
-                    this.invulnAnimRunner.tick(i),
-                (r || t || s) &&
-                    (r && this.highlightAnimRunner.tick(i),
-                        (n =
-                            (r ? this.highlightAnimRunner.getValue() : 0) ||
-                                (s ? this.invulnAnimRunner.getValue() : 0)),
-                        s
-                            ? (x.ExtraLightHelper.ironCurtainVxl(this.vxlExtraLight, this.baseVxlExtraLight, this.invulnAnimRunner.getValue()),
-                                x.ExtraLightHelper.ironCurtainShp(this.shpExtraLight, this.baseShpExtraLight, this.invulnAnimRunner.getValue()))
-                            : (x.ExtraLightHelper.multiplyVxl(this.vxlExtraLight, this.baseVxlExtraLight, this.lighting.getAmbientIntensity(), n),
-                                x.ExtraLightHelper.multiplyShp(this.shpExtraLight, this.baseShpExtraLight, n)));
-            this.updateAirstrikeTint(s, r || t || s);
+            var r = this.highlightAnimRunner.shouldUpdate();
+            if (r) {
+                this.highlightAnimRunner.tick(i);
+                const highlight = this.highlightAnimRunner.getValue();
+                x.ExtraLightHelper.multiplyVxl(this.vxlExtraLight, this.baseVxlExtraLight, this.lighting.getAmbientIntensity(), highlight);
+                x.ExtraLightHelper.multiplyShp(this.shpExtraLight, this.baseShpExtraLight, highlight);
+            }
+            this.updateObjectTint(r);
             var a, n = this.gameObject.warpedOutTrait.isActive();
             if (n !== this.lastWarpedOut) {
                 let t = (this.lastWarpedOut = n) ? 0.5 : 1;

@@ -11,6 +11,17 @@ export class AudioVisualRules {
     // designator's airstrike target is tinted with (AirstrikeClass::SpawnAircraft
     // @0x41D860 reads RulesClass' ColorAdd table at that index).
     public laserTargetColor: number = 0;
+    // The three other `[ColorAdd]` indices the object draws read, each a plain
+    // integer that defaults to 0 = `None` (RulesClass ctor zeroes +0x18A4..
+    // +0x18B0, ReadMiscINI re-reads each with its old value as the default,
+    // asm:1068350-1068390). Stock rulesmd.ini:626-628 has IronCurtainColor=0,
+    // BerserkColor=4 (HighRed), ForceShieldColor=6 (HighBlue).
+    //  - IronCurtainColor (+0x18A8): a vehicle under the Iron Curtain.
+    //  - BerserkColor (+0x18AC): a berserk vehicle or infantryman.
+    //  - ForceShieldColor (+0x18B0): a building under the Force Shield.
+    public ironCurtainColor: number = 0;
+    public berserkColor: number = 0;
+    public forceShieldColor: number = 0;
     // [AudioVisual] AirstrikeAttackVoice / AirstrikeAbortSound - played on launch
     // (@0x41D860) and when the strike's target vanishes (@0x41D540).
     public airstrikeAttackVoice: string = '';
@@ -82,6 +93,9 @@ export class AudioVisualRules {
         this.chronoBeamColor = ini.getNumberArray("ChronoBeamColor");
         this.magnaBeamColor = ini.getNumberArray("MagnaBeamColor");
         this.laserTargetColor = ini.getNumber("LaserTargetColor");
+        this.ironCurtainColor = ini.getNumber("IronCurtainColor");
+        this.berserkColor = ini.getNumber("BerserkColor");
+        this.forceShieldColor = ini.getNumber("ForceShieldColor");
         this.airstrikeAttackVoice = str("AirstrikeAttackVoice");
         this.airstrikeAbortSound = str("AirstrikeAbortSound");
         this.spyPlaneCameraFrames = ini.getNumber("SpyPlaneCameraFrames", 16);

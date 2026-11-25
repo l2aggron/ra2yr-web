@@ -268,7 +268,12 @@ function makeUpdatableBuilding(options: Parameters<typeof makeBuilding>[0] & {
     Object.assign(building.gameObject, {
         isDestroyed: false,
         buildStatus: BuildStatus.Ready,
-        invulnerableTrait: { isActive: () => false },
+        // The object tint (ObjectTint.ts) reads the class and the curtain.
+        isBuilding: () => true,
+        isVehicle: () => false,
+        isInfantry: () => false,
+        isAircraft: () => false,
+        invulnerableTrait: { isActive: () => false, tintStage: 0, tintTicks: 0, forceShielded: false },
         warpedOutTrait: { isActive: () => false },
         owner: { color: '#ffffff' },
         rules: { techLevel: 1 },
@@ -278,8 +283,6 @@ function makeUpdatableBuilding(options: Parameters<typeof makeBuilding>[0] & {
         currentAnimType: options.currentAnimType,
         plugins: [],
         highlightAnimRunner: idleRunner,
-        invulnAnimRunner: idleRunner,
-        lastInvulnerable: false,
         lastWarpedOut: false,
         lastOwnerColor: '#ffffff',
         lastAttackState: undefined,

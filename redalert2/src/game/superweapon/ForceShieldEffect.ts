@@ -20,7 +20,7 @@ export class ForceShieldEffect extends SuperWeaponEffect {
             for (const object of game.map.getGroundObjectsOnTile(tile)) {
                 if (object.isBuilding() && !object.isDestroyed && !shielded.has(object)) {
                     shielded.add(object);
-                    object.invulnerableTrait.setActiveFor(duration, game.currentTick);
+                    object.invulnerableTrait.setActiveFor(duration, game.currentTick, true);
                 }
             }
         }

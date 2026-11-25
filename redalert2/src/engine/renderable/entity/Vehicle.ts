@@ -22,12 +22,12 @@ import * as DeathType from "@/game/gameobject/common/DeathType";
 import * as FacingUtil from "@/game/gameobject/unit/FacingUtil";
 import * as ZoneType from "@/game/gameobject/unit/ZoneType";
 import { bridgeBucketIfChanged, BridgeBucketMemo, DeckNeighbourhood } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
-import * as InvulnerableAnimRunner from "@/engine/renderable/entity/InvulnerableAnimRunner";
 import * as GameSpeed from "@/game/GameSpeed";
 import * as BoxIntersectObject3D from "@/engine/renderable/entity/BoxIntersectObject3D";
 import * as RotorHelper from "@/engine/renderable/entity/unit/RotorHelper";
 import * as DeployedVoxelClass from "@/engine/renderable/entity/unit/deployedVoxelClass";
 import * as ExtraLightHelper from "@/engine/renderable/entity/unit/ExtraLightHelper";
+import { computeObjectTint, isNeutralTint, TintedObject } from "@/engine/renderable/entity/unit/ObjectTint";
 import * as DebugRenderable from "@/engine/renderable/DebugRenderable";
 import * as GfxMathUtils from "@/engine/gfx/MathUtils";
 import * as THREE from "three";
@@ -52,7 +52,6 @@ const r = HarvesterTrait;
 const l = DeathType;
 const c = FacingUtil;
 const M = ZoneType;
-const v = InvulnerableAnimRunner;
 const u = GameSpeed;
 const d = BoxIntersectObject3D;
 const g = RotorHelper;
@@ -67,7 +66,7 @@ enum SquidGrabAnimType {
     Shake2 = 2
 }
 I = SquidGrabAnimType;
-interface GameObjectInterface {
+interface GameObjectInterface extends TintedObject {
     id: string;
     rules: any;
     art: any;
@@ -88,9 +87,6 @@ interface GameObjectInterface {
     };
     moveTrait: {
         velocity: any;
-    };
-    invulnerableTrait: {
-        isActive(): boolean;
     };
     warpedOutTrait: {
         isActive(): boolean;
@@ -192,7 +188,6 @@ export class Vehicle {
     rotorSpeeds: number[] = [];
     vxlBuilders: any[] = [];
     highlightAnimRunner: any;
-    invulnAnimRunner: any;
     plugins: any[] = [];
     objectRules: any;
     objectArt: any;
@@ -234,9 +229,8 @@ export class Vehicle {
     lastLightTile?: any;
     barrelPitch?: number;
     rotorSectionNames?: Set<string>;
-    lastBerserk?: boolean;
+    lastTinted?: boolean;
     lastRobotOffline?: boolean;
-    lastInvulnerable?: boolean;
     lastWarpedOut?: boolean;
     lastCloakOpacity?: number;
     lastSubmerged?: boolean;
@@ -285,7 +279,6 @@ export class Vehicle {
             (this.turretVxlBuilders = []),
             (this.barrelVxlBuilders = []),
             (this.highlightAnimRunner = new T.HighlightAnimRunner(this.gameSpeed)),
-            (this.invulnAnimRunner = new v.InvulnerableAnimRunner(this.gameSpeed)),
             (this.plugins = []),
             (this.objectRules = e.rules),
             (this.objectArt = e.art),
@@ -324,12 +317,18 @@ export class Vehicle {
             this.updateBaseLight(),
             this.vxlExtraLight.copy(this.baseVxlExtraLight),
             this.shpExtraLight.copy(this.baseShpExtraLight),
-            this.applyBerserkTint();
+            this.applyObjectTint();
     }
-    applyBerserkTint() {
-        this.gameObject.berserkTrait?.isActive() &&
-            (A.ExtraLightHelper.tintVxlRed(this.vxlExtraLight),
-                A.ExtraLightHelper.tintShpRed(this.shpExtraLight));
+    /**
+     * Lays the object tint (ObjectTint.ts: the Iron Curtain's brightness
+     * pulse, IronCurtainColor, BerserkColor) over the extra light, which the
+     * caller has just written from the base.
+     */
+    applyObjectTint(tint = computeObjectTint(this.gameObject, this.rules)) {
+        if (!isNeutralTint(tint)) {
+            A.ExtraLightHelper.applyObjectTintVxl(this.vxlExtraLight, tint);
+            A.ExtraLightHelper.applyObjectTintShp(this.shpExtraLight, tint);
+        }
     }
     get3DObject() {
         return this.target;
@@ -397,16 +396,14 @@ export class Vehicle {
                 (this.lastLightTile = this.gameObject.tile),
                 this.updateBaseLight(),
                 this.updateClippingPlanes(this.gameObject.tile.z));
-        var s = this.gameObject.invulnerableTrait.isActive(), a = s !== this.lastInvulnerable;
-        this.lastInvulnerable = s;
-        var bk = !!this.gameObject.berserkTrait?.isActive(), bkChanged = bk !== this.lastBerserk;
-        this.lastBerserk = bk;
+        // The tint's pulse moves every simulation tick, so a tinted vehicle
+        // rewrites its light every frame; the frame after the tint ends
+        // rewrites it once more, back to the base.
+        var tint = computeObjectTint(this.gameObject, this.rules), s = !isNeutralTint(tint), a = this.lastTinted;
+        this.lastTinted = s;
         var ro = !!this.gameObject.robotControlTrait?.isOffline(), roChanged = ro !== this.lastRobotOffline;
         (this.lastRobotOffline = ro), roChanged && this.updateBaseLight();
         var n = this.highlightAnimRunner.shouldUpdate();
-        s && a && this.invulnAnimRunner.animate(),
-            this.invulnAnimRunner.shouldUpdate() &&
-                this.invulnAnimRunner.tick(i);
         var o = this.gameObject.warpedOutTrait.isActive(), l = o !== this.lastWarpedOut;
         this.lastWarpedOut = o;
         var c = cloakOpacity(this.gameObject.cloakableTrait?.getVisualLevel()), h = c !== this.lastCloakOpacity;
@@ -422,16 +419,12 @@ export class Vehicle {
                 }),
                 this.placeholder?.setOpacity(t);
         }
-        if ((t || a || s || n || bkChanged || roChanged) &&
+        if ((t || a || s || n || roChanged) &&
             (n && this.highlightAnimRunner.tick(i),
-                (p = s ? this.invulnAnimRunner.getValue() : 0),
-                (highlightIntensity = (n ? this.highlightAnimRunner.getValue() : 0) || p),
-                s
-                    ? (A.ExtraLightHelper.ironCurtainVxl(this.vxlExtraLight, this.baseVxlExtraLight, p as any),
-                        A.ExtraLightHelper.ironCurtainShp(this.shpExtraLight, this.baseShpExtraLight, p as any))
-                    : (A.ExtraLightHelper.multiplyVxl(this.vxlExtraLight, this.baseVxlExtraLight, this.lighting.getAmbientIntensity(), highlightIntensity as any),
-                        A.ExtraLightHelper.multiplyShp(this.shpExtraLight, this.baseShpExtraLight, highlightIntensity as any)),
-                this.applyBerserkTint(),
+                (highlightIntensity = n ? this.highlightAnimRunner.getValue() : 0),
+                A.ExtraLightHelper.multiplyVxl(this.vxlExtraLight, this.baseVxlExtraLight, this.lighting.getAmbientIntensity(), highlightIntensity as any),
+                A.ExtraLightHelper.multiplyShp(this.shpExtraLight, this.baseShpExtraLight, highlightIntensity as any),
+                this.applyObjectTint(tint),
             this.gameObject.isDestroyed && this.resolveObjectRemove)) {
             if ((this.squidGrabAnim &&
                 (this.posObj?.remove(this.squidGrabAnim.get3DObject()),
