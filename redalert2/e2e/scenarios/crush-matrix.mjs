@@ -33,13 +33,17 @@
 //                          explodes, so its crush plays the LAST Explosion= entry
 //   stage 6  5.3g AC-9/11  a loaded IFV crushed by a BFRT: the rifleman inside dies with
 //                          it, never appears on the map, and plays no DieSound
+//   stage 7  5.4f AC-14    yr-auto-crush (task 5.4f, written "5.4f AC-n"): a guarding AI
+//            5.4f AC-14b   Rhino shot by a player GI one cell away gets the auto-crush
+//                          MoveTargetTask and drives at the GI; a second AI Rhino shot from
+//                          3 cells (beyond [CombatDamage] Crush=1.8) stays and fires back
 //
 // Everything is read per TICK: the page wraps game.update, so a tile crossing
 // that lasts ~15 ticks cannot slip between two 200 ms polls. Ticks are reported
 // next to seconds (ticks / 60 at speed 6).
 import {
-    ObjectType, OrderType, EventType, spawnCast, spawnOverlays, overlaysOnTile, orderUnitsAtTile,
-    markAction, caption, frameCast, revealCast,
+    ObjectType, OrderType, EventType, spawnCast, spawnOverlays, overlaysOnTile, orderUnits, orderUnitsAtTile,
+    selectUnits, markAction, caption, frameCast, revealCast,
 } from '../lib/game.mjs';
 import { toSkirmish } from '../lib/browser.mjs';
 import { DeathType } from '../../src/game/gameobject/common/DeathType.ts';
@@ -57,8 +61,8 @@ const SCENE_START_POS = 0;
 export const description =
     'A Battle Fortress through a Rhino (explosion anim, approach tilt), Kremlin walls, the scatter gate '
     + '(walking, Fraidycat, standing, own house, SCATTER veteran, elite cellmate), the crush sound, '
-    + 'a Demolition Truck and a loaded IFV '
-    + '(AC-1, AC-7, AC-8, AC-10, AC-11, AC-13, AC-17; 5.3g AC-1, 2, 7, 8, 9, 11, 12; 5.3o AC-4, 5, 6)';
+    + 'a Demolition Truck, a loaded IFV and the AI auto-crush '
+    + '(AC-1, AC-7, AC-8, AC-10, AC-11, AC-13, AC-17; 5.3g AC-1, 2, 7, 8, 9, 11, 12; 5.3o AC-4, 5, 6; 5.4f AC-14, 14b)';
 
 const POLL_MS = Number(process.env.E2E_POLL_MS ?? 200);
 const TICKS_PER_SECOND = 60;
@@ -106,10 +110,10 @@ const findArea = (page) => page.evaluate(([w, h]) => {
  * the cast keys in `__crush.keys`, every ObjectDestroy (with the killer info and
  * the crusher's position at that tick), and every worldSound.playEffect call.
  */
-const installTaps = (page) => page.evaluate(([destroyType]) => {
+const installTaps = (page) => page.evaluate(([destroyType, fireType]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
-    const state = { keys: [], trace: {}, destroys: [], sounds: [], anims: [], muted: false };
+    const state = { keys: [], trace: {}, destroys: [], sounds: [], anims: [], fires: [], muted: false };
     window.__crush = state;
     const pos = (v) => (v ? { x: Math.round(v.x), z: Math.round(v.z ?? v.y) } : null);
     const original = game.update.bind(game);
@@ -119,6 +123,8 @@ const installTaps = (page) => page.evaluate(([destroyType]) => {
             const unit = window.__e2eCast?.[key];
             if (!unit) continue;
             const tasks = unit.unitOrderTrait?.getTasks?.() ?? [];
+            // The live order: the first task not being cancelled (crush.ts isAutoCrushingOn).
+            const live = tasks.find((task) => task.status !== 3 /* TaskStatus.Cancelling */);
             (state.trace[key] ??= []).push({
                 tick: game.currentTick,
                 rx: unit.tile?.rx ?? null, ry: unit.tile?.ry ?? null,
@@ -129,6 +135,9 @@ const installTaps = (page) => page.evaluate(([destroyType]) => {
                 spawned: !!unit.isSpawned,
                 // The forwards tilt of a vehicle (Vehicle.rocking): 180 is nose up, retail's -0.05.
                 rockFacing: unit.rocking?.facing ?? null,
+                live: live?.constructor.name ?? null,
+                // AutoCrushTrait's mark on its move (crush.ts AUTO_CRUSH_TARGET): the attacker's id.
+                crushOn: live?.autoCrushTarget?.id ?? null,
             });
         }
         return result;
@@ -143,6 +152,16 @@ const installTaps = (page) => page.evaluate(([destroyType]) => {
             deathType: target.deathType, crush: killer?.crush === true,
             crusherId: killer?.obj?.id ?? null, crusher: killer?.obj ? pos(killer.obj.position.worldPosition) : null,
             at: pos(target.position?.worldPosition),
+        });
+    });
+    // Every shot out of a weapon (Weapon.afterShot dispatches WeaponFireEvent), with the
+    // firer's current target as AttackTrait holds it (TypeScript-private, present at runtime).
+    game.events.subscribe(fireType, (event) => {
+        if (state.muted) return;
+        const firer = event.gameObject;
+        state.fires.push({
+            tick: game.currentTick, id: firer?.id ?? null, weapon: event.weapon?.rules?.name ?? null,
+            target: firer?.attackTrait?.currentTarget?.obj?.id ?? null,
         });
     });
     // Every transient anim the renderer creates (a crushed vehicle's Explosion= entry), read after
@@ -165,7 +184,7 @@ const installTaps = (page) => page.evaluate(([destroyType]) => {
         return play(name, at, ...rest);
     };
     return { ticksPerSecond: game.speed.value * 15, sound: true };
-}, [EventType.ObjectDestroy]);
+}, [EventType.ObjectDestroy, EventType.WeaponFire]);
 
 const reset = (page, keys) => page.evaluate((list) => {
     const state = window.__crush;
@@ -174,12 +193,16 @@ const reset = (page, keys) => page.evaluate((list) => {
     state.destroys = [];
     state.sounds = [];
     state.anims = [];
+    state.fires = [];
     return window.__ra2debug.game.currentTick;
 }, keys);
 
 const snapshot = (page) => page.evaluate(() => {
     const state = window.__crush;
-    return { tick: window.__ra2debug.game.currentTick, trace: state.trace, destroys: state.destroys, sounds: state.sounds, anims: state.anims };
+    return {
+        tick: window.__ra2debug.game.currentTick, trace: state.trace, destroys: state.destroys, sounds: state.sounds,
+        anims: state.anims, fires: state.fires,
+    };
 });
 
 /** Give cast member(s) back their legs; weapons stay off so nobody shoots instead of crushing. */
@@ -686,6 +709,144 @@ export async function run({ page, expect, section, log, table }) {
         expect(dieNames.length > 0, '[E1] has a DieSound (the check below is not vacuous)', loaded);
         expect(dieHits.length === 0, '5.3g AC-11: 0 E1 DieSound entries in the sound tap', dieHits);
         await end('transport');
+    }
+
+    // ------------------------------------------------------------ stage 7
+    // yr-auto-crush (5.4f). Retail UnitClass::ReceiveDamage 0x737C90 at 0x738583: a damaged
+    // computer vehicle whose attacker passes ShouldCrashIt 0x7438F0 (3D distance <=
+    // [CombatDamage] Crush = 460 leptons) gets SetDestination(attacker) + QueueMission(Move).
+    // It still shoots on the way (the attacker is its target), so the GI may die by fire
+    // before the crush: the stage asserts the drive, not the kill. Two lanes eight rows
+    // apart, so neither Rhino has the other lane's GI in weapon range (5.75 cells).
+    if (want('autocrush')) {
+        const lane = { a: 1, b: 9 };
+        await begin('autocrush', '5.4f AC-14 / 5.4f AC-14b',
+            'AI Rhino shot by a GI 1 cell away drives at it to crush (5.4f AC-14); '
+            + 'AI Rhino shot by a GI 3 cells away stays and fires back (5.4f AC-14b)',
+            {
+                htnkA: ['HTNK', ObjectType.Vehicle, 3, lane.a, 'enemy'],
+                giA: ['E1', ObjectType.Infantry, 4, lane.a],
+                htnkB: ['HTNK', ObjectType.Vehicle, 3, lane.b, 'enemy'],
+                giB: ['E1', ObjectType.Infantry, 6, lane.b],
+            }, ['htnkA', 'giA', 'htnkB', 'giB']);
+        // The lobby's bot is Easy (AiDifficulty 2), and ShouldCrashIt refuses an Easy house
+        // (measured 2026-11-25, run 1: Rhino A stood and fired). The stage lifts the house to
+        // Normal for its own few seconds and restores it before cleanup. Player.aiDifficulty is
+        // read at run time only by crush.ts and ReturnOreTask's ore income; the bot itself was
+        // built from it at the start (BotFactory), so the AI's play does not change.
+        const difficulty = await page.evaluate(() => {
+            const owner = window.__e2eCast.htnkA.owner;
+            const was = owner.aiDifficulty;
+            owner.aiDifficulty = 4 /* AiDifficulty.Normal */;
+            return { was, now: owner.aiDifficulty };
+        });
+        log(`  computer house difficulty for the stage: ${difficulty.was} -> ${difficulty.now}`);
+        const inputs = await page.evaluate(() => {
+            const { htnkA, htnkB, giA, giB, game } = window.__e2eCast;
+            const flat = (u, v) => {
+                const p = u.position.worldPosition;
+                const q = v.position.worldPosition;
+                return Math.trunc(Math.hypot(p.x - q.x, (p.z ?? p.y) - (q.z ?? q.y)));
+            };
+            return {
+                aiA: htnkA.owner.isAi, aiB: htnkB.owner.isAi, difficulty: htnkA.owner.aiDifficulty,
+                iq: htnkA.owner.iq, iqAutoCrush: game.rules.iq.autoCrush, crush: game.rules.combatDamage.crush,
+                giHuman: !giA.owner.isAi && giA.owner === giB.owner, crusher: !!htnkA.crusher,
+                distA: flat(htnkA, giA), distB: flat(htnkB, giB),
+                giRange: giA.primaryWeapon?.range ?? null, htnkRange: htnkA.primaryWeapon?.range ?? null,
+            };
+        });
+        log(`  auto-crush inputs: ${JSON.stringify(inputs)}`);
+        expect(inputs.aiA && inputs.aiB && inputs.difficulty !== 2 /* AiDifficulty.Easy */
+            && inputs.iq >= inputs.iqAutoCrush && inputs.giHuman && inputs.crusher,
+            '5.4f AC-14 input: both Rhinos are Crusher=yes, owned by a computer house that is not Easy, '
+            + 'with IQ >= [IQ] AutoCrush; both GIs are the human player\'s', inputs);
+        expect(inputs.crush === 460 && inputs.distA <= inputs.crush && inputs.distB > inputs.crush,
+            '5.4f AC-14 input: Crush is 460 leptons; GI A is inside it, GI B (3 cells) is beyond it', inputs);
+        const keys = ['htnkA', 'giA', 'htnkB', 'giB'];
+        const start = await reset(page, keys);
+        const ids = await page.evaluate((list) => Object.fromEntries(list.map((key) => [key, window.__e2eCast[key].id])), keys);
+        // All four get their legs and guns back in one call; the Rhinos guard where they stand.
+        await page.evaluate((list) => {
+            for (const key of list) {
+                window.__e2eCast[key].moveTrait?.setDisabled(false);
+                window.__e2eCast[key].attackTrait?.setDisabled(false);
+            }
+            return true;
+        }, keys);
+        await orderUnits(page, [ids.giA], OrderType.Attack, ids.htnkA);
+        await orderUnits(page, [ids.giB], OrderType.Attack, ids.htnkB);
+        await selectUnits(page, [ids.htnkA, ids.htnkB]);
+        const firstHit = (trace, key) => {
+            const rows = trace[key] ?? [];
+            return rows.find((row) => row.hp !== null && row.hp < rows[0].hp)?.tick ?? null;
+        };
+        const snap = await waitUntil(page, start, 900, (s) => {
+            const a = firstHit(s.trace, 'htnkA');
+            const b = firstHit(s.trace, 'htnkB');
+            return a !== null && b !== null && s.tick - Math.max(a, b) >= 240;
+        });
+        const hitA = firstHit(snap.trace, 'htnkA');
+        const hitB = firstHit(snap.trace, 'htnkB');
+        const rel = (tick) => (tick === null || tick === undefined ? null : tick - start);
+        log(`  first hit on Rhino A tick ${rel(hitA)}, on Rhino B tick ${rel(hitB)}, window end tick ${rel(snap.tick)}`);
+
+        await caption(page, 'crush-matrix 5.4f AC-14: the AI Rhino hit by a GI 1 cell away takes the auto-crush move and drives at the GI');
+        const rowsA = snap.trace.htnkA ?? [];
+        const homeA = rowsA[0];
+        const giHome = snap.trace.giA?.[0];
+        const crushRow = hitA === null ? null
+            : rowsA.find((row) => row.tick >= hitA && row.live === 'MoveTargetTask' && row.crushOn === ids.giA);
+        const moveRow = hitA === null ? null : rowsA.find((row) => row.tick >= hitA && row.moving);
+        const cheb = (row, tile) => Math.max(Math.abs(row.rx - tile.rx), Math.abs(row.ry - tile.ry));
+        const nearerRow = hitA === null ? null
+            : rowsA.find((row) => row.tick >= hitA && cheb(row, giHome) < cheb(homeA, giHome));
+        const giADeath = snap.destroys.find((d) => d.id === ids.giA);
+        const tCrush = crushRow ? crushRow.tick - hitA : null;
+        const tMove = moveRow ? moveRow.tick - hitA : null;
+        const tNearer = nearerRow ? nearerRow.tick - hitA : null;
+        const firesA = snap.fires.filter((f) => f.id === ids.htnkA);
+        log(`  Rhino A: auto-crush move first ${tCrush} ticks (${tCrush === null ? '-' : secs(tCrush)}) after the hit, `
+            + `moving ${tMove} ticks (${tMove === null ? '-' : secs(tMove)}), on a cell nearer the GI `
+            + `${tNearer} ticks (${tNearer === null ? '-' : secs(tNearer)}): ${homeA ? `${homeA.rx - x0},${homeA.ry - y0}` : '-'} -> `
+            + `${nearerRow ? `${nearerRow.rx - x0},${nearerRow.ry - y0}` : '-'}, GI at ${giHome ? `${giHome.rx - x0},${giHome.ry - y0}` : '-'}`);
+        log(`  Rhino A shots ${JSON.stringify(firesA.map((f) => [rel(f.tick), f.target === ids.giA ? 'giA' : f.target]))}; `
+            + `GI A ${giADeath ? `destroyed tick ${rel(giADeath.tick)} (crush ${giADeath.crush})` : `alive, hp ${lastOf(snap.trace, 'giA')?.hp}`}`);
+        log(`  Rhino A live order per tick from the hit: ${JSON.stringify(rowsA.filter((r) => hitA !== null && r.tick >= hitA - 2 && r.tick <= hitA + 32)
+            .map((r) => [r.tick - hitA, r.live, r.crushOn === ids.giA ? 'giA' : r.crushOn]).filter((r, i, a) => i === 0 || r[1] !== a[i - 1][1] || r[2] !== a[i - 1][2]))}`);
+        expect(hitA !== null, '5.4f AC-14: GI A hit Rhino A (its hit points dropped)', { first: rowsA[0], last: lastOf(snap.trace, 'htnkA') });
+        expect(tCrush !== null && tCrush <= 30,
+            '5.4f AC-14: within 30 ticks (0.5 s) of the first hit, Rhino A\'s live order is the auto-crush MoveTargetTask on GI A',
+            { tCrush, rows: rowsA.filter((r) => hitA !== null && r.tick >= hitA && r.tick <= hitA + 40).map((r) => [r.tick - hitA, r.live, r.crushOn]) });
+        expect(tMove !== null && tMove <= 30, '5.4f AC-14: Rhino A is moving within 30 ticks (0.5 s) of the first hit', { tMove });
+        // ceiling: the cell change needs the turn and the first 128 leptons of the drive, so it
+        // gets 180 ticks (3 s) rather than the 30 of the order; the measured value is logged.
+        expect(tNearer !== null && tNearer <= 180,
+            '5.4f AC-14: Rhino A stands on a cell nearer GI A\'s cell within 180 ticks (3 s) of the first hit',
+            { tNearer, home: homeA, gi: giHome, path: [...new Set(rowsA.map((r) => `${r.rx - x0},${r.ry - y0}`))] });
+
+        await caption(page, 'crush-matrix 5.4f AC-14b: the AI Rhino hit by a GI 3 cells away (beyond Crush) stays in its cell and fires back');
+        const rowsB = snap.trace.htnkB ?? [];
+        const homeB = rowsB[0];
+        const leftB = rowsB.filter((row) => row.rx !== homeB.rx || row.ry !== homeB.ry);
+        const crushB = rowsB.filter((row) => row.crushOn !== null);
+        const firesB = snap.fires.filter((f) => f.id === ids.htnkB);
+        const answers = hitB === null ? [] : firesB.filter((f) => f.tick >= hitB);
+        const giBRows = snap.trace.giB ?? [];
+        const giBHurt = giBRows.some((row) => row.hp !== null && row.hp < giBRows[0].hp) || snap.destroys.some((d) => d.id === ids.giB);
+        log(`  Rhino B: cells left ${leftB.length}, auto-crush rows ${crushB.length}, shots ${JSON.stringify(firesB.map((f) => [rel(f.tick),
+            f.target === ids.giB ? 'giB' : f.target]))} (first answer ${answers.length ? `${answers[0].tick - hitB} ticks, ${secs(answers[0].tick - hitB)} after the hit` : 'none'}); `
+            + `GI B hp ${giBRows[0]?.hp} -> ${lastOf(snap.trace, 'giB')?.hp}, alive ${lastOf(snap.trace, 'giB')?.alive}; `
+            + `window ${hitB === null ? '-' : `${snap.tick - hitB} ticks (${secs(snap.tick - hitB)})`} after the hit`);
+        expect(hitB !== null, '5.4f AC-14b: GI B hit Rhino B (its hit points dropped)', { first: rowsB[0], last: lastOf(snap.trace, 'htnkB') });
+        expect(hitB !== null && snap.tick - hitB >= 240, '5.4f AC-14b: the control lane was watched for 240 ticks (4 s) after its first hit',
+            { hitB: rel(hitB), end: rel(snap.tick) });
+        expect(leftB.length === 0, '5.4f AC-14b: Rhino B never left its cell', { home: homeB, left: leftB.slice(0, 3) });
+        expect(crushB.length === 0, '5.4f AC-14b: Rhino B never had an auto-crush move', crushB.slice(0, 3));
+        expect(answers.length > 0 && answers.some((f) => f.target === ids.giB), '5.4f AC-14b: Rhino B fired at GI B after the first hit', { answers, firesB });
+        expect(giBHurt, '5.4f AC-14b: GI B lost hit points to the answer', { first: giBRows[0], last: lastOf(snap.trace, 'giB') });
+        await page.evaluate((was) => { window.__e2eCast.htnkA.owner.aiDifficulty = was; return true; }, difficulty.was);
+        await end('autocrush');
     }
 
     log(`  stages run: ${stages.join(', ')}`);

@@ -32,7 +32,9 @@ import { Vector3 } from '@/game/math/Vector3';
 // When the decision holds it calls SetDestination(attacker, 1) and
 // QueueMission(Move): the vehicle drives at the attacker. The same
 // ReceiveDamage has already made the attacker its target (TechnoClass::
-// ReceiveDamage 0x701900, Override_Mission(Attack, attacker)), and the unit's
+// ReceiveDamage 0x701900, Override_Mission(Attack, attacker)) when
+// ValidateAttackTarget 0x7087C0 passes it (c:635985; it reads the mission's
+// `Retaliate=`, and stock [Harvest], [Hunt], [Sleep] say no), and the unit's
 // per-frame firing 0x736DF0 has no mission gate, so it shoots on the way.
 
 /** Verbatim keys from kflow/sources/gamemd-decompile/cache/rulesmd.ini. */
@@ -442,7 +444,11 @@ describe('AC-11: the attacker is shot on the move while the vehicle drives at it
         // The held answer is the unit's target: no passive scan runs beside it.
         expect(scans).toEqual([]);
     });
-    test('control: a different attacker is still answered while the move runs', () => {
+    // ceiling: retail would decide on this hit again; when it fails ShouldCrashIt,
+    // CanRetaliate (c:639950-639961) can let Override_Mission(Attack) stand and
+    // the unit stops for a full attack. Here the move runs on and the other
+    // attacker is answered as opportunity fire. Queue row 5.4zf.
+    test('control: a different attacker is still answered while the move runs (ceiling, queue row 5.4zf)', () => {
         const rhino = vehicle(AI);
         const { trait, attacks } = countingAttackTrait();
         const gi = infantry(ENEMY, LEPTONS);

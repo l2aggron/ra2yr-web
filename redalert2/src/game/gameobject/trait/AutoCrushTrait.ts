@@ -13,23 +13,30 @@ import { AUTO_CRUSH_TARGET, isAutoCrushingOn, shouldAutoCrush, shouldTryAutoCrus
  * drives at the attacker to crush it (RA2YR_ReSource gamemd.exe.c:678823-678834).
  *
  * It shoots on the way. The same ReceiveDamage has already run
- * TechnoClass::ReceiveDamage (0x701900, through 0x4D7330), whose
- * Override_Mission(Attack, attacker) (c:636004; 0x4D8F40, 0x7013A0) made the
- * attacker the unit's target, and neither SetDestination (0x741970),
- * QueueMission (0x5B35E0) nor the Move mission (0x740A90, 0x4D4200) clears
- * it. UnitClass::Update (0x7360C0) calls the unit's firing (0x736DF0) every
- * frame with no test of the mission, and that fires at the target whenever
- * the fire error (0x740FD0) is OK. The queued Move replaces the Attack the
- * override started, so the answer is fire on the move and not an attack
+ * TechnoClass::ReceiveDamage (0x701900, through 0x4D7330). When
+ * ValidateAttackTarget 0x7087C0 passes the attacker (c:635985) - it reads the
+ * current mission's `Retaliate=`, and stock `[Harvest]`, `[Hunt]` and
+ * `[Sleep]` say no - its Override_Mission(Attack, attacker) (c:636004;
+ * 0x4D8F40, 0x7013A0) makes the attacker the unit's target, and neither
+ * SetDestination (0x741970), QueueMission (0x5B35E0) nor the Move mission
+ * (0x740A90, 0x4D4200) clears it. UnitClass::Update (0x7360C0) calls the
+ * unit's firing (0x736DF0) every frame with no test of the mission, and that
+ * fires at the target whenever the fire error (0x740FD0) is OK. For a
+ * standing unit the queued Move replaces the Attack the override started on
+ * the next frame; for a unit that is already moving,
+ * UnitClass::ReadyToNextMission 0x744270 (c:686956-686966) holds the switch
+ * while it moves. So the answer is fire on the move and not an attack
  * order. Here AttackTrait hears the hit first; the move is not an order it
  * can suspend (UnitOrderTrait.canResume does not list MoveTargetTask), so it
  * answers as opportunity fire beside the move.
  * ceiling: retail decides on every hit. A later hit that fails the decision
- * (the attacker beyond `Crush`, or another attacker) leaves retail's
- * Override_Mission(Attack) standing: the unit stops for a full attack and the
- * crush move becomes the saved mission. Here the move runs on and that hit is
- * answered as opportunity fire. A MoveTargetTask that canResume lists, with a
- * duplicate that keeps its mark, would close this.
+ * (the attacker beyond `Crush`) can leave retail's Override_Mission(Attack)
+ * standing: for a computer unit that already has a target, TechnoClass::
+ * CanRetaliate (c:639950-639961) lets the new attacker take over only when it
+ * scores at least as high as the current target. Then the unit stops for a
+ * full attack and the crush move becomes the saved mission. Here the move
+ * runs on and that hit is answered as opportunity fire. Making MoveTargetTask
+ * resumable would also break AC-11; the divergence is queue row 5.4zf.
  *
  * The move replaces the running order as a fresh order does (UnitOrderTrait.
  * addOrder): queued tasks and orders go, the running task cancels, and the
