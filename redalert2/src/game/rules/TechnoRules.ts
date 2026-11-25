@@ -333,6 +333,7 @@ export class TechnoRules extends ObjectRules {
     declare leadershipRating: number;
     declare unnatural: boolean;
     declare natural: boolean;
+    declare closeRange: boolean;
     declare buildTimeMultiplier: number;
     declare leptonMindControlOffset: number;
     declare allowedToStartInMultiplayer: boolean;
@@ -793,6 +794,11 @@ export class TechnoRules extends ObjectRules {
         this.leadershipRating = this.ini.getNumber("LeadershipRating", 5);
         this.unnatural = this.ini.getBool("Unnatural");
         this.natural = this.ini.getBool("Natural");
+        // TechnoTypeClass+0x695, read at 0x714973 in LoadFromINI 0x712170; the
+        // constructor writes 0 at 0x71111C. Stock carriers: BRUTE, DNOA, MUMY.
+        // Read by the approach (MoveInWeaponRangeTask, FootClass::Approach_Target
+        // 0x4D5690).
+        this.closeRange = this.ini.getBool("CloseRange");
         // TechnoTypeClass+0x608 is a float32: ReadDouble's "%f" value stored by fstp dword (asm 1356669-1356674).
         this.buildTimeMultiplier = Math.fround(this.ini.getNumber("BuildTimeMultiplier", 1));
         // TechnoTypeClass+0x3DC (default 0x46 at 0x710D28). CaptureManagerClass::

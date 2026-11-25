@@ -14,6 +14,40 @@ import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { Vector2 } from "@/game/math/Vector2";
 import { deckBridgeOnTile } from "@/game/map/bridgeLevel";
 export const STRAFE_CLOSE_ENOUGH = 2;
+// The `CloseRange=yes` clauses of FootClass::Approach_Target 0x4D5690
+// (TechnoTypeClass+0x695), all in leptons.
+/** Cell centres further apart than this get no step inside the cell (dbl_7E9240, read at 0x4D5E88). */
+const CLOSE_RANGE_INTRACELL_LEPTONS = 384;
+/** A stop spot nearer the target than this is taken whatever the weapon reaches (dbl_7E9230, read at 0x4D6251). */
+const CLOSE_RANGE_ACCEPT_LEPTONS = 307.2;
+// CellClass::FindInfantrySubposition 0x481180.
+/** Coordinates nearer their cell's centre than this name no spot of their own. */
+const SPOT_CENTRE_LEPTONS = 60;
+/**
+ * The spots the function tries, in order, WHEN the one the coordinates name is
+ * taken: its rows at 0x81CC84 + 4 * spot are {0,1,4,3}, {0,1,4,2} and
+ * {0,2,3,1}, and its loop passes over every entry below 2.
+ */
+const SPOT_ALTERNATES: Record<number, number[]> = { 2: [4, 3], 3: [4, 2], 4: [2, 3] };
+const INFANTRY_SPOTS = [2, 3, 4];
+/**
+ * The flat distance as retail holds it: an int out of `_ftol` 0x7C5F00, which
+ * truncates (X87Chop.ts). The correction steps make the integer exact whatever
+ * the host's last bit of Math.sqrt.
+ */
+function truncatedLeptons(from: Vector2, to: Vector2): number {
+    const dx = from.x - to.x;
+    const dy = from.y - to.y;
+    const squared = dx * dx + dy * dy;
+    let leptons = Math.floor(Math.sqrt(squared));
+    while (leptons * leptons > squared) {
+        leptons--;
+    }
+    while ((leptons + 1) * (leptons + 1) <= squared) {
+        leptons++;
+    }
+    return leptons;
+}
 export class MoveInWeaponRangeTask extends MoveTask {
     public target: any;
     private weapon: any;
@@ -24,6 +58,12 @@ export class MoveInWeaponRangeTask extends MoveTask {
     private losHelper: LosHelper;
     private bomberManeuverTile?: any;
     private bomberQueuedTargetTile?: any;
+    /** The tile a CloseRange infantryman stood on when this approach started. */
+    private closeRangeStartTile?: any;
+    /** The approach has asked once for the step inside the start tile (0x4D5D41). */
+    private closeRangeStartSeen: boolean = false;
+    /** The unit is on its last leg, inside one tile, to the sub-cell the approach ends on. */
+    private closeRangeStepping: boolean = false;
     constructor(game: any, target: any, unit: any, weapon: any) {
         super(game, target instanceof GameObject
             ? target.isBuilding()
@@ -82,8 +122,14 @@ export class MoveInWeaponRangeTask extends MoveTask {
                 this.updateTarget(tile, false);
             }
         }
+        this.closeRangeStartTile = unit.tile;
         this.bomberInitialLock = this.isCloseEnoughToDest(unit, unit.tile);
         super.onStart(unit);
+    }
+    updateTarget(tile: any, toBridge: boolean, targetOffset?: Vector2): void {
+        // A new destination replaces the leg inside the tile with a path.
+        this.closeRangeStepping = false;
+        super.updateTarget(tile, toBridge, targetOffset);
     }
     cancel() {
         if (this.bomberManeuverTile) {
@@ -120,6 +166,10 @@ export class MoveInWeaponRangeTask extends MoveTask {
         return tileFinder.getNextTile();
     }
     hasReachedDestination(unit: any): boolean {
+        if (this.closeRangeStepping) {
+            // The leg ends on the sub-cell, not where the tile first allows a stop.
+            return super.hasReachedDestination(unit);
+        }
         return (super.hasReachedDestination(unit) ||
             this.canStopAtTile(unit, unit.tile, unit.onBridge));
     }
@@ -184,19 +234,210 @@ export class MoveInWeaponRangeTask extends MoveTask {
             const parkSpot = this.getHoverParkSpot(unit);
             return this.rangeHelper.isInTileRange(tile, parkSpot ? parkSpot.tile : this.target, 0, 0);
         }
+        if (this.isInWeaponRangeAt(unit, tile)) {
+            return true;
+        }
+        return this.isCloseRangeInfantry(unit) &&
+            ((this.closeRangeStepping && tile === unit.tile) ||
+                this.findCloseRangeStopSubCell(unit, tile) !== undefined);
+    }
+    /**
+     * Whether the weapon reaches the target from `tile`. An infantryman is
+     * measured on `subCell` of the tile, or without one on the offset it
+     * carries.
+     */
+    private isInWeaponRangeAt(unit: any, tile: any, subCell?: number): boolean {
         if (this.weapon.rules.cellRangefinding || !unit.isInfantry()) {
             return (this.rangeHelper.isInWeaponRange(unit, this.target, this.weapon, this.game.rules, this.rangeSourceAt(tile, unit)) &&
                 this.losHelper.hasLineOfSight(tile, this.target, this.weapon));
         }
-        const offset = unit.zone === ZoneType.Air
-            ? unit.position.computeSubCellOffset(unit.position.desiredSubCell)
-            : unit.position.getTileOffset();
+        const offset = subCell !== undefined
+            ? unit.position.computeSubCellOffset(subCell)
+            : unit.zone === ZoneType.Air
+                ? unit.position.computeSubCellOffset(unit.position.desiredSubCell)
+                : unit.position.getTileOffset();
         const { minRange, range } = this.rangeHelper.computeWeaponRangeVsTarget(tile, this.target, this.weapon, this.game.rules);
         const worldPos = Coords.tile3dToWorld(tile.rx + offset.x / Coords.LEPTONS_PER_TILE, tile.ry + offset.y / Coords.LEPTONS_PER_TILE, tile.z + unit.position.tileElevation);
         return ((unit.isUnit() && unit.rules.movementZone === MovementZone.Fly
             ? this.rangeHelper.isInRange2(worldPos, this.target, minRange, range)
             : this.rangeHelper.isInRange3(worldPos, this.target, minRange, range)) &&
             this.losHelper.hasLineOfSight(tile, this.target, this.weapon));
+    }
+    /**
+     * `CloseRange=yes` (TechnoTypeClass+0x695) changes the approach of an
+     * infantryman on the ground. Stock carriers: BRUTE, DNOA, MUMY.
+     * ceiling: retail gates only two of its seven reads on WhatAmI() ==
+     * Infantry (0x4D5D05, 0x4D6096), so the key on a vehicle would still
+     * step inside the cell and take the 307.2 clause; no stock vehicle
+     * carries it. Upgrade path: drop the isInfantry() term and give a vehicle
+     * the cell centre as its only spot.
+     */
+    private isCloseRangeInfantry(unit: any): boolean {
+        return unit.isInfantry() && !!unit.rules.closeRange && unit.zone !== ZoneType.Air;
+    }
+    /** The target's coordinate (GetCoords, vtable +0x48) in map leptons; a target cell answers with its centre. */
+    private closeRangeTargetCoords(): Vector2 {
+        if (this.target instanceof GameObject) {
+            const position = this.target.position.worldPosition;
+            return new Vector2(position.x, position.z);
+        }
+        return this.cellCentre(this.target.rx, this.target.ry);
+    }
+    private cellCentre(rx: number, ry: number): Vector2 {
+        return new Vector2(rx + 0.5, ry + 0.5).multiplyScalar(Coords.LEPTONS_PER_TILE);
+    }
+    private subCellCoords(unit: any, tile: any, subCell: number): Vector2 {
+        return unit.position
+            .computeSubCellOffset(subCell)
+            .add(new Vector2(tile.rx, tile.ry).multiplyScalar(Coords.LEPTONS_PER_TILE));
+    }
+    /**
+     * CellClass::FindInfantrySubposition 0x481180 the way Approach_Target
+     * calls it at 0x4D5EC6 and 0x4D60E4 (ignoreContents 0, alt 0,
+     * useCellCoords 1): the infantry spot of `tile` that `coords` name, or
+     * undefined WHEN no spot is free.
+     *
+     * The function was written for coordinates inside the cell it is asked
+     * about and reads only the low byte of each one. Handed the target's
+     * coordinates it therefore answers with the spot the TARGET stands on in
+     * its own cell - spot 2 for x > 128 and y <= 128, 3 for x <= 128 and
+     * y > 128, 4 for both above 128 - and with that row's fallbacks WHEN the
+     * spot is taken.
+     *
+     * `selfIsThere`: the unit's own spot counts as taken. Retail lifts the
+     * unit off the map (Mark, vtable +0x124, at 0x4D62D4) only round the
+     * cell-clear test that follows, not round this call.
+     *
+     * Not carried over: the function returns no spot for a cell that a
+     * vehicle or a building occupies (flags 0x20 and 0x40). Here the caller's
+     * stop test (canStopAtTile, Terrain.findObstacles) refuses such a tile.
+     *
+     * ceiling: coordinates within 60 leptons of their cell's centre (a parked
+     * vehicle, a building), or in the quarter with no spot (x <= 128 and
+     * y <= 128), name none. Retail then draws one of four rotations of
+     * {1,2,3,4} from the scenario RNG (0x81CC98) and takes the first free spot
+     * of it; a spot that fails the caller's test is drawn again on the next
+     * approach call. This takes the free spot nearest the coordinates, the
+     * one those repeated draws settle on WHEN any spot passes. Upgrade path:
+     * draw the rotation from the game's RNG and hold it for the approach.
+     */
+    private findInfantrySubposition(unit: any, tile: any, coords: Vector2, selfIsThere: boolean): number | undefined {
+        const bridge = tile === unit.tile
+            ? unit.onBridge
+                ? this.game.map.tileOccupation.getBridgeOnTile(tile)
+                : undefined
+            : deckBridgeOnTile(this.game.map.tileOccupation, tile);
+        const taken = this.getOccupiedSubCells(unit, { tile, onBridge: bridge });
+        if (selfIsThere) {
+            taken.push(unit.position.subCell);
+        }
+        const isFree = (subCell: number) => !taken.includes(subCell);
+        const inCell = new Vector2(Math.floor(coords.x) & 0xff, Math.floor(coords.y) & 0xff);
+        const half = Coords.LEPTONS_PER_TILE / 2;
+        let named = 0;
+        if (truncatedLeptons(inCell, new Vector2(half, half)) >= SPOT_CENTRE_LEPTONS) {
+            named = (inCell.x > half ? 1 : 0) | (inCell.y > half ? 2 : 0);
+            if (named) {
+                named++;
+            }
+        }
+        if (named) {
+            return isFree(named) ? named : SPOT_ALTERNATES[named].find(isFree);
+        }
+        let nearest: number | undefined;
+        let nearestLeptons = Number.POSITIVE_INFINITY;
+        for (const subCell of INFANTRY_SPOTS.filter(isFree)) {
+            const leptons = truncatedLeptons(this.subCellCoords(unit, tile, subCell), coords);
+            if (leptons < nearestLeptons) {
+                nearest = subCell;
+                nearestLeptons = leptons;
+            }
+        }
+        return nearest;
+    }
+    /**
+     * The step inside the unit's own tile, 0x4D5D41-0x4D5F62: with the two
+     * cell centres at most 384 leptons apart, the spot FindInfantrySubposition
+     * names in the unit's cell is taken WHEN it is nearer the target than the
+     * unit's cell centre is. For a techno both distances run to the centre of
+     * its cell (GetCell 0x5F6960, vtable +0x1BC: the cell of its Location,
+     * which for a building is the top-left foundation cell); for anything
+     * else the spot is measured to the target's own coordinate.
+     */
+    private findCloseRangeIntraCellStep(unit: any): number | undefined {
+        const coords = this.closeRangeTargetCoords();
+        const targetCell = this.target instanceof GameObject && this.target.isTechno()
+            ? this.cellCentre(this.target.tile.rx, this.target.tile.ry)
+            : this.cellCentre(Math.floor(coords.x / Coords.LEPTONS_PER_TILE), Math.floor(coords.y / Coords.LEPTONS_PER_TILE));
+        const measuredTo = this.target instanceof GameObject && this.target.isTechno() ? targetCell : coords;
+        const betweenCentres = truncatedLeptons(this.cellCentre(unit.tile.rx, unit.tile.ry), targetCell);
+        if (betweenCentres > CLOSE_RANGE_INTRACELL_LEPTONS) {
+            return undefined;
+        }
+        const subCell = this.findInfantrySubposition(unit, unit.tile, coords, true);
+        return subCell !== undefined &&
+            truncatedLeptons(this.subCellCoords(unit, unit.tile, subCell), measuredTo) < betweenCentres
+            ? subCell
+            : undefined;
+    }
+    /**
+     * The sub-cell a CloseRange infantryman would stop on in `tile`, or
+     * undefined WHEN the tile is no stop for it. Retail judges a candidate
+     * cell from the spot FindInfantrySubposition names in it, not from the
+     * cell centre (0x4D60A5), and takes the cell WHEN IsCloseEnough 0x6F7220
+     * holds from that spot or the spot is less than 307.2 leptons from the
+     * target (0x4D623F; the distance is an int by then, so 307 is the last
+     * one in).
+     *
+     * The cell-clear test that follows in retail, IsClearToMove 0x4834A0
+     * between Mark(0) at 0x4D62D4 and Mark(1) at 0x4D637D, is the caller's
+     * canStopAtTile, which never counts the unit itself. Its result lands in
+     * the slot the plain branch writes at 0x4D641D: the listing shows another
+     * one at 0x4D6379 only because it counts two arguments for Mark, which
+     * takes one.
+     */
+    private findCloseRangeStopSubCell(unit: any, tile: any): number | undefined {
+        const coords = this.closeRangeTargetCoords();
+        const standsOnStart = tile === unit.tile && tile === this.closeRangeStartTile;
+        const subCell = this.findInfantrySubposition(unit, tile, coords, standsOnStart);
+        if (subCell === undefined) {
+            return undefined;
+        }
+        return this.isInWeaponRangeAt(unit, tile, subCell) ||
+            truncatedLeptons(this.subCellCoords(unit, tile, subCell), coords) < CLOSE_RANGE_ACCEPT_LEPTONS
+            ? subCell
+            : undefined;
+    }
+    /**
+     * Runs WHEN a CloseRange infantryman stands between two waypoints, before
+     * MoveTask decides whether the approach is over.
+     * - In weapon range from where it stands, nothing changes: retail leaves
+     *   Approach_Target at its top on IsCloseEnough (gamemd.exe.c:178588).
+     * - On the tile it started on it is asked once for the step inside the
+     *   cell (findCloseRangeIntraCellStep).
+     * - On any tile that is a stop for it (findCloseRangeStopSubCell) it
+     *   walks to the sub-cell the tile was judged by.
+     * The approach ends WHEN that last leg does, in weapon range or not; the
+     * attack that started it decides what follows.
+     */
+    private tickCloseRange(unit: any): void {
+        if (this.closeRangeStepping ||
+            this.isCancelling() ||
+            unit.moveTrait.isDisabled() ||
+            unit.moveTrait.moveState !== MoveState.ReachedNextWaypoint ||
+            this.isInWeaponRangeAt(unit, unit.tile)) {
+            return;
+        }
+        let subCell: number | undefined;
+        if (!this.closeRangeStartSeen && unit.tile === this.closeRangeStartTile) {
+            this.closeRangeStartSeen = true;
+            subCell = this.findCloseRangeIntraCellStep(unit);
+        }
+        subCell ??= this.findCloseRangeStopSubCell(unit, unit.tile);
+        if (subCell !== undefined && subCell !== unit.position.subCell) {
+            this.closeRangeStepping = true;
+            this.startIntraCellMove(unit, subCell);
+        }
     }
     /**
      * The unit's firing position at `tile`, at the height it would actually fire
@@ -346,6 +587,9 @@ export class MoveInWeaponRangeTask extends MoveTask {
                 this.cancelRequested = false;
                 this.cancel();
             }
+        }
+        if (this.isCloseRangeInfantry(unit)) {
+            this.tickCloseRange(unit);
         }
         return !!(this.isBombingRun(unit) &&
             this.isCancelling() &&

@@ -1116,6 +1116,11 @@ export class MoveTask extends Task {
         }
     }
     private findFreeSubCell(unit: Unit, node: PathNode): number | undefined {
+        const allOccupied = this.getOccupiedSubCells(unit, node);
+        return Infantry.SUB_CELLS.find((subCell) => !allOccupied.includes(subCell));
+    }
+    /** The infantry sub-cells of `node` that another infantryman or a terrain object holds. */
+    protected getOccupiedSubCells(unit: Unit, node: PathNode): number[] {
         const groundObjects = this.game.map.getGroundObjectsOnTile(node.tile);
         const occupiedByInfantry = groundObjects
             .filter((obj) => obj.isInfantry() &&
@@ -1126,8 +1131,37 @@ export class MoveTask extends Task {
             .filter((obj) => obj.isTerrain())
             .map((terrain) => terrain.rules.getOccupiedSubCells(this.game.map.getTheaterType()))
             .flat();
-        const allOccupied = [...occupiedByInfantry, ...occupiedByTerrain];
-        return Infantry.SUB_CELLS.find((subCell) => !allOccupied.includes(subCell));
+        return [...occupiedByInfantry, ...occupiedByTerrain];
+    }
+    /**
+     * Replaces the route with one leg inside the tile the unit stands on: it
+     * walks to `subCell` and the move ends there. For a unit that is between
+     * waypoints (MoveState.ReachedNextWaypoint), from a subclass's onTick
+     * before it hands the tick to this class.
+     *
+     * A computed path never holds such a leg - it starts on the unit's tile
+     * and onTick drops that node as already reached - so the tile is listed
+     * twice: the copy is the start node onTick drops, the other one is the
+     * waypoint the locomotor walks to. Retail does the same thing with
+     * ILocomotion::Force_Immediate_Destination (vtable +0x78), which
+     * FootClass::Approach_Target calls at 0x4D5F5F.
+     */
+    protected startIntraCellMove(unit: Unit, subCell: number): void {
+        const bridge = !Target.usesGroundLayerUnderBridge(unit) && unit.onBridge
+            ? this.game.map.tileOccupation.getBridgeOnTile(unit.tile)
+            : undefined;
+        const leg: PathNode = { tile: unit.tile, onBridge: bridge };
+        this.targetTile = unit.tile;
+        this.toBridge = !!bridge;
+        unit.position.desiredSubCell = subCell;
+        this.targetOffset = unit.position.computeSubCellOffset(subCell);
+        this.path = [leg, { ...leg }];
+        this.targetLinesConfig.pathNodes = this.path;
+        unit.moveTrait.currentWaypoint = undefined;
+        this.updateDestination(this.path, this.targetOffset);
+        // A path update still pending from updateTarget would replace the leg.
+        this.needsPathUpdate = false;
+        this.targetChangeRequested = false;
     }
     private relocateToSubCell(unit: Unit, subCell: number): void {
         unit.position.desiredSubCell = subCell;
