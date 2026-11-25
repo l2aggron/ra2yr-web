@@ -892,15 +892,19 @@ const underReadback = (page, options) => page.evaluate(({ source, who, radiusTil
         return { error: 'the caster projects outside the world viewport', tilePx, rect };
     }
 
-    // The deck SPRITES of the span: every child of each piece's root except
-    // its own deck receiver, which must keep drawing in all four renders.
+    // The deck SPRITES of the span: every mesh under each piece's root except
+    // its own deck receiver and its baked shadow (yr-high-bridge-baked-shadow),
+    // which must keep drawing in all four renders -- hiding the baked shadow
+    // with the deck would put its ground pixels into the mask.
     const deckSprites = [];
     for (const object of window.__e2eSpan.bridges) {
         const root = debug.renderableManager?.getRenderableByGameObject(object)?.get3DObject?.();
         if (!root) continue;
-        for (const child of root.children) {
-            if (child.name !== 'bridge_deck_shadow') deckSprites.push(child);
-        }
+        root.traverse((child) => {
+            if (child.isMesh && child.name !== 'bridge_deck_shadow' && child.name !== 'high_bridge_shadow') {
+                deckSprites.push(child);
+            }
+        });
     }
     if (!deckSprites.length) throw new Error('underReadback: found no deck sprite object for the span');
     const sources = [];

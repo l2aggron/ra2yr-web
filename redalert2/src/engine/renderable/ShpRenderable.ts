@@ -97,6 +97,13 @@ export class ShpRenderable {
     getShadowMesh(): THREE.Object3D | undefined {
         return this.shadowMesh;
     }
+    /** See ShadowRenderable.setOffsetShift; a no-op without a shadow. */
+    setShadowOffsetShift(shift: {
+        x: number;
+        y: number;
+    }): void {
+        this.shadowRenderable?.setOffsetShift(shift);
+    }
     setShadowVisible(visible: boolean): void {
         this.shadowRenderable?.setVisible(visible);
     }

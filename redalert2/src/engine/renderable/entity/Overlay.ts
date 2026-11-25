@@ -14,8 +14,29 @@ import { MapSurface, MAGIC_OFFSET } from "@/engine/renderable/entity/map/MapSurf
 import { wallTypes } from "@/game/map/wallTypes";
 import { ReachLimitedShadowMaterial } from "@/engine/gfx/material/ReachLimitedShadowMaterial";
 import { computeShadowReach } from "@/engine/renderable/ShadowCamera";
-import { HIGH_BRIDGE_RENDER_ORDER } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
+import { HIGH_BRIDGE_RENDER_ORDER, SHADOW_BATCH_SLOT_OFFSET, drawInCasterSlot } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as THREE from "three";
+/**
+ * Render order of the overlay layer: MapRenderable sets it on the batched
+ * overlay layer (MapRenderable.ts:85), and a low bridge's sprite uses it too.
+ * The high-bridge shadow draws in this layer's shadow slot.
+ */
+export const OVERLAY_LAYER_RENDER_ORDER = -1;
+/** Name of a high bridge's baked shadow mesh, for tests and e2e probes. */
+export const HIGH_BRIDGE_SHADOW_NAME = "high_bridge_shadow";
+/**
+ * Screen-px shift (y down) of a high bridge's baked shadow off its deck
+ * sprite's draw point. Retail `0x47F510` (`gamemd.exe.c:101784-101791`): on a
+ * high-bridge cell (flag 0x80) with OverlayData 9..17, `x -= 15`, `y += 7`.
+ * Bridges.ts:303-305 adds 9 to the value of every non-X piece, so the range
+ * is fixed by the piece's orientation and never changes at run time.
+ */
+export function highBridgeShadowShift(value: number): {
+    x: number;
+    y: number;
+} {
+    return value >= 9 && value <= 17 ? { x: -15, y: 7 } : { x: 0, y: 0 };
+}
 interface GameObject {
     id: string;
     name: string;
@@ -285,7 +306,7 @@ export class Overlay {
                 }
             }
             if (this.gameObject.isBridge()) {
-                const renderOrder = this.gameObject.isHighBridge() ? HIGH_BRIDGE_RENDER_ORDER : -1;
+                const renderOrder = this.gameObject.isHighBridge() ? HIGH_BRIDGE_RENDER_ORDER : OVERLAY_LAYER_RENDER_ORDER;
                 const shapeMesh = mainRenderable.getShapeMesh();
                 if (shapeMesh) {
                     (shapeMesh as THREE.Mesh).renderOrder = renderOrder;
@@ -293,12 +314,10 @@ export class Overlay {
                     mat.depthTest = false;
                     mat.depthWrite = false;
                 }
-                const shadowMesh = mainRenderable.getShadowMesh();
+                // Only a high bridge has one (createMainObject).
+                const shadowMesh = mainRenderable.getShadowMesh() as THREE.Mesh | undefined;
                 if (shadowMesh) {
-                    (shadowMesh as THREE.Mesh).renderOrder = renderOrder;
-                    const smat = (shadowMesh as THREE.Mesh).material as THREE.Material;
-                    smat.depthTest = false;
-                    smat.depthWrite = false;
+                    this.prepareHighBridgeShadow(shadowMesh, renderOrder);
                 }
             }
             container.updateMatrix();
@@ -350,6 +369,33 @@ export class Overlay {
         mesh.updateMatrix();
         return mesh;
     }
+    /**
+     * Draw state of a high bridge's baked shadow. Retail draws every overlay's
+     * shadow after all overlay colour sprites (`0x6D6D10`), with ZRead (flags
+     * 0x4601 of `0x47F510`) at the cell's ground level, and the deck drawn at
+     * Level + 4 covers it. Here: the overlay layer's shadow slot of three's
+     * opaque list (-0.75), so the deck sprite (HIGH_BRIDGE_RENDER_ORDER, opaque)
+     * paints over it; depth test on, so bank terrain in front of the water
+     * cuts it as ZRead does; no depth write. The material is the shadow
+     * builder's own (key: atlas, shadow palette, transparent), never the
+     * deck's, so the deck sprite is untouched.
+     */
+    private prepareHighBridgeShadow(shadowMesh: THREE.Mesh, legacyRenderOrder: number): void {
+        shadowMesh.name = HIGH_BRIDGE_SHADOW_NAME;
+        const material = shadowMesh.material as THREE.Material;
+        // The pre-fix state, which the RED knob keeps.
+        material.depthTest = false;
+        material.depthWrite = false;
+        drawInCasterSlot(shadowMesh, OVERLAY_LAYER_RENDER_ORDER, legacyRenderOrder, {
+            slotOffset: SHADOW_BATCH_SLOT_OFFSET,
+            depthWrite: false,
+        });
+        // drawInCasterSlot leaves the material transparent only under the RED
+        // knob; everywhere else the shadow reads depth.
+        if (!material.transparent) {
+            material.depthTest = true;
+        }
+    }
     private createWireframe(foundation: {
         width: number;
         height: number;
@@ -362,8 +408,14 @@ export class Overlay {
     private createMainObject(imageSource: any, drawOffset: THREE.Vector3): ShpRenderable {
         const isWall = this.objectRules.wall;
         const heightOffset = this.gameObject.isHighBridge() ? 4 : 0;
-        const hasShadow = this.objectArt.hasShadow && !this.gameObject.isLowBridge() && !this.gameObject.isHighBridge();
+        // A low bridge's deck is the ground plane and its virtual SHP has no
+        // shadow half (buildVirtualBridgeFile). A high bridge draws its shadow
+        // half, as retail does for every overlay (0x47F510).
+        const hasShadow = this.objectArt.hasShadow && !this.gameObject.isLowBridge();
         const renderable = ShpRenderable.factory(imageSource, this.palette, this.camera, drawOffset, hasShadow, heightOffset, isWall);
+        if (hasShadow && this.gameObject.isHighBridge()) {
+            renderable.setShadowOffsetShift(highBridgeShadowShift(this.gameObject.value));
+        }
         renderable.setBatched(this.useSpriteBatching);
         if (this.useSpriteBatching) {
             renderable.setBatchPalettes([this.palette]);

@@ -20,6 +20,7 @@ export class ShadowRenderable {
     private builder?: ShpBuilder;
     private object3d?: THREE.Object3D;
     private shpSize?: number;
+    private offsetShift = { x: 0, y: 0 };
     static getOrCreateShadowPalette(): Palette {
         let palette = ShadowRenderable.shadowPalette;
         if (!palette) {
@@ -55,6 +56,20 @@ export class ShadowRenderable {
     setBatched(batched: boolean): void {
         this.useBatching = batched;
         this.builder?.setBatched(batched);
+    }
+    /**
+     * Moves the shadow `shift` screen px (y down, ShpBuilder's offset
+     * convention) off its colour sprite's draw point. Only before
+     * create3DObject, like ShpBuilder.setOffset.
+     */
+    setOffsetShift(shift: {
+        x: number;
+        y: number;
+    }): void {
+        if (this.object3d) {
+            throw new Error("Offset shift can only be set before calling create3DObject()");
+        }
+        this.offsetShift = { x: shift.x, y: shift.y };
     }
     setBaseFrame(frameNo: number): void {
         this.baseFrameNo = frameNo;
@@ -92,6 +107,8 @@ export class ShadowRenderable {
                 const heightAdjust = IsoCoords.tileHeightToScreen(this.shadowHeightTileAdjust);
                 this.drawOffset.y += -heightAdjust;
             }
+            this.drawOffset.x += this.offsetShift.x;
+            this.drawOffset.y += this.offsetShift.y;
             builder.setOffset(this.drawOffset);
             builder.setOpacity(0.5);
             const object = builder.build();
