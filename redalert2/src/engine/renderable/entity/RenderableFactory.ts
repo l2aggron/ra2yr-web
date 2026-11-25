@@ -1,3 +1,5 @@
+import type { Player } from "@/game/Player";
+import type { BoxedVar } from "@/util/BoxedVar";
 import { DeckNeighbourhood } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import { Building } from "@/engine/renderable/entity/Building";
 import { Vehicle } from "@/engine/renderable/entity/Vehicle";
@@ -67,8 +69,7 @@ interface GameEntity {
     isOverlay(): boolean;
     isSmudge(): boolean;
 }
-interface LocalPlayer {
-}
+type LocalPlayer = Player | BoxedVar<Player> | undefined;
 interface UnitSelection {
     getOrCreateSelectionModel(entity: GameEntity): any;
 }
@@ -267,7 +268,7 @@ export class RenderableFactory {
                 const isoPalette = this.theater.isoPalette;
                 renderable = new Building(entity, selectionModel, this.rules, this.art, this.imageFinder, this.theater, this.voxels, this.voxelAnims, palette, animPalette, isoPalette, this.camera, this.lighting, this.debugWireframes, this.gameSpeed, this.vxlBuilderFactory, this.useSpriteBatching, new ShpAggregator(), this.buildingImageDataCache, pipOverlay, this.worldSound, initialBuildingAnimType((entity as unknown as { buildStatus: BuildStatus }).buildStatus));
                 if (entity.psychicDetectorTrait) {
-                    plugins.push(new PsychicDetectPlugin(entity, entity.psychicDetectorTrait, this.localPlayer as any, this.camera as any));
+                    plugins.push(new PsychicDetectPlugin(entity, entity.psychicDetectorTrait, this.localPlayer, this.camera as any));
                 }
             }
             else if (entity.isVehicle()) {

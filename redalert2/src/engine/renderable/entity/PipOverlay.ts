@@ -1,4 +1,5 @@
-import { unbox } from "@/util/BoxedVar";
+import { unbox, BoxedVar } from "@/util/BoxedVar";
+import type { Player } from "@/game/Player";
 import { absorberPipFrames, garrisonPipFrames, garrisonPipsKey } from "@/engine/renderable/entity/occupantPips";
 import { PERSON_EMPTY_PIP } from "@/game/type/PipIndex";
 import { buildingSelectionBoxSegments } from '@/engine/renderable/entity/buildingSelectionBox';
@@ -163,9 +164,7 @@ export class PipOverlay {
     private paradropRules: any;
     private audioVisualRules: any;
     private gameObject: GameObject;
-    private viewer: {
-        value?: any;
-    };
+    private viewer: Player | BoxedVar<Player> | undefined;
     private alliances: any;
     private selectionModel: SelectionModel;
     private imageFinder: any;
@@ -228,9 +227,7 @@ export class PipOverlay {
         PipOverlay.primaryFactoryMaterials.forEach(material => material.dispose());
         PipOverlay.primaryFactoryMaterials.clear();
     }
-    constructor(paradropRules: any, audioVisualRules: any, gameObject: GameObject, viewer: {
-        value?: any;
-    }, alliances: any, selectionModel: SelectionModel, imageFinder: any, palette: any, camera: THREE.Camera, strings: Map<string, string>, flyerHelperOpt: {
+    constructor(paradropRules: any, audioVisualRules: any, gameObject: GameObject, viewer: Player | BoxedVar<Player> | undefined, alliances: any, selectionModel: SelectionModel, imageFinder: any, palette: any, camera: THREE.Camera, strings: Map<string, string>, flyerHelperOpt: {
         value: FlyerHelperMode;
     }, hiddenObjectsOpt: {
         value: boolean;
@@ -751,7 +748,7 @@ export class PipOverlay {
         return wrench;
     }
     private objectIsOpaqueToViewer(): boolean {
-        const viewer = unbox<any>(this.viewer);
+        const viewer = unbox<Player>(this.viewer);
         return !(!viewer || viewer.isObserver) &&
             !(this.gameObject.owner === viewer ||
                 this.alliances.areAllied(this.gameObject.owner, viewer));

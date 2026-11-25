@@ -85,6 +85,20 @@ describe('VehicleDisguisePlugin viewer shapes', () => {
             expect(p.getUiNameOverride()).toBe('');
         }
     });
+    test('AC-6 control: own and observer viewers see through the terrain disguise, bare and boxed', () => {
+        const wraps = [(x: any) => x, (x: any) => ({ value: x })];
+        for (const wrap of wraps) {
+            const own = makePlayer();
+            const ownPlugin: any = vehicle(wrap(own));
+            ownPlugin.gameObject.owner = own;
+            ownPlugin.update(0);
+            expect(ownPlugin.getUiNameOverride()).toBeUndefined();
+
+            const observerPlugin = vehicle(wrap(makePlayer(true)));
+            observerPlugin.update(0);
+            expect(observerPlugin.getUiNameOverride()).toBeUndefined();
+        }
+    });
     test('AC-7 undefined viewer updates without throwing', () => {
         expect(() => vehicle(undefined).update(0)).not.toThrow();
     });

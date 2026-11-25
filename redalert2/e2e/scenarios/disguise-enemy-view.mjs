@@ -159,8 +159,10 @@ export async function run({ page, config, expect, table, section, log }) {
         'the enemy Spy stands on its own cell', { placed, land });
 
     section('framing');
-    const revealed = await revealCast(page, ['own', 'enemy']);
-    const framed = await frameCast(page, ['own', 'enemy']);
+    // The two ping tiles (AC-16) are asserted on too, so they join the framed box.
+    const pingTiles = [{ rx: placed.own[0] - 2, ry: placed.own[1] }, { rx: placed.own[0] + 2, ry: placed.own[1] }];
+    const revealed = await revealCast(page, ['own', 'enemy'], { extraTiles: pingTiles });
+    const framed = await frameCast(page, ['own', 'enemy'], { extraTiles: pingTiles });
     log(`  framed ${JSON.stringify(framed)}`);
     expect(revealed.clear, 'both Spies are out of the shroud', revealed);
     expect(framed.visible, 'both Spies are on screen', framed);
@@ -180,7 +182,8 @@ export async function run({ page, config, expect, table, section, log }) {
     const name = await hoverName(page, 'enemy');
     const disguisedPct = enemySamples.length
         ? (100 * enemySamples.filter((s) => s.disguised).length) / enemySamples.length : 0;
-    log(`  enemy Spy: ${enemySamples.length} samples over ${((enemySamples.at(-1)?.t ?? 0) - (enemySamples[0]?.t ?? 0)).toFixed(0)} ms, ${disguisedPct.toFixed(1)}% disguised, hover name "${name}"`);
+    const windowOf = (list) => `${((list.at(-1)?.t ?? 0) - (list[0]?.t ?? 0)).toFixed(0)} ms / ${(list.at(-1)?.tick ?? 0) - (list[0]?.tick ?? 0)} ticks`;
+    log(`  enemy Spy: ${enemySamples.length} samples over ${windowOf(enemySamples)}, ${disguisedPct.toFixed(1)}% disguised, hover name "${name}"`);
     section('AC-14 - the enemy Spy is drawn as its disguise');
     expect(enemySamples.length >= 30, 'at least 30 animation-frame samples over 3 s', { samples: enemySamples.length });
     expect(enemySamples.length > 0 && enemySamples.every((s) => s.disguised),
@@ -197,7 +200,7 @@ export async function run({ page, config, expect, table, section, log }) {
     const ownSamples = rec.own.slice(ownMark);
     const shown = ownSamples.filter((s) => s.disguised).length;
     const plain = ownSamples.length - shown;
-    log(`  own Spy: ${ownSamples.length} samples, ${shown} disguised, ${plain} plain`);
+    log(`  own Spy: ${ownSamples.length} samples over ${windowOf(ownSamples)}, ${shown} disguised, ${plain} plain`);
     section('AC-15 - the own Spy blinks');
     expect(shown > 0 && plain > 0, 'both the disguise and the plain Spy show over 6 s',
         { samples: ownSamples.length, shown, plain });

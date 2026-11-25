@@ -1,19 +1,16 @@
-import { unbox } from "@/util/BoxedVar";
+import { unbox, BoxedVar } from "@/util/BoxedVar";
+import type { Player } from "@/game/Player";
 import { DetectionLineFx } from "@/engine/renderable/fx/DetectionLineFx";
 import * as THREE from "three";
 export class PsychicDetectPlugin {
     private gameObject: any;
     private psychicDetectorTrait: any;
-    private localPlayer: {
-        value: any;
-    };
+    private localPlayer: Player | BoxedVar<Player> | undefined;
     private camera: THREE.Camera;
     private lineEffects: Map<string, DetectionLineFx>;
     private renderableManager?: any;
     private lastDetectionLines?: any[];
-    constructor(gameObject: any, psychicDetectorTrait: any, localPlayer: {
-        value: any;
-    }, camera: THREE.Camera) {
+    constructor(gameObject: any, psychicDetectorTrait: any, localPlayer: Player | BoxedVar<Player> | undefined, camera: THREE.Camera) {
         this.gameObject = gameObject;
         this.psychicDetectorTrait = psychicDetectorTrait;
         this.localPlayer = localPlayer;
@@ -24,7 +21,7 @@ export class PsychicDetectPlugin {
         this.renderableManager = renderableManager;
     }
     update(delta: number): void {
-        const localPlayer = unbox<any>(this.localPlayer);
+        const localPlayer = unbox<Player>(this.localPlayer);
         if (localPlayer === this.gameObject.owner) {
             const detectionLines = this.psychicDetectorTrait.detectionLines;
             const hasChanged = detectionLines !== this.lastDetectionLines;
