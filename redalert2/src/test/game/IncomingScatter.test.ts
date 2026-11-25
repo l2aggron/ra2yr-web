@@ -23,13 +23,17 @@ import { IniFile } from '@/data/IniFile';
 import { ObjectRules } from '@/game/rules/ObjectRules';
 import { WeaponRules } from '@/game/rules/WeaponRules';
 import { CombatDamageRules } from '@/game/rules/CombatDamageRules';
+import { ProjectileRules } from '@/game/rules/ProjectileRules';
+import { ObjectType } from '@/engine/type/ObjectType';
 
 // Task 5.3y yr-incoming-scatter (AC-1..AC-10).
 // Retail InfantryClass FireTechnoAtTarget 0x5206B0 (gamemd.exe.asm:511922-512032):
-// after Fire, an infantryman whose primary weapon's Speed byte is below
+// after Fire, an infantryman whose primary weapon's +0xA8 byte is below
 // [CombatDamage] Incoming (Rules+0x16C0) calls CellClass::ScatterContent
-// (target cell, filter on, ground list). Both keys go through 0x474810:
-// atoi, clamp 0..100, trunc(v x 256 / 100), at most 255.
+// (target cell, filter on, ground list). Incoming and Speed go through
+// 0x474810: atoi, clamp 0..100, trunc(v x 256 / 100), at most 255.
+// WeaponTypeClass::CalculateSpeed 0x7729F0 then replaces +0xA8 for a weapon
+// whose projectile has ROT 0: trunc(sqrt(|Range leptons x Gravity x 1.2|)).
 
 const COMPUTER = { isAi: true, isNeutral: false, iq: 5, removeOwnedObject() { } };
 const HUMAN = { isAi: false, isNeutral: false, iq: 0, removeOwnedObject() { } };
@@ -38,6 +42,11 @@ const SEAL = { name: 'GHOST', fraidycat: false };
 const WIDTH = 10;
 const HEIGHT = 10;
 const INCOMING = 25; // stock Incoming=10 through 0x474810
+const GRAVITY = 6; // stock [AudioVisual] Gravity
+// A homing projectile (ROT > 0): CalculateSpeed leaves the Speed byte as read.
+const HOMING = { name: 'Homing', iniRot: 10, floater: false };
+// Stock [Invisible]: no ROT key, so CalculateSpeed overwrites the byte.
+const INVISIBLE = { name: 'Invisible', iniRot: 0, floater: false };
 
 let nextId = 1;
 
@@ -73,7 +82,10 @@ function makeWorld() {
         currentTick: 100,
         events: { dispatch() { } },
         generateRandomInt: (min: number) => min,
-        rules: { combatDamage: { playerScatter: false, incoming: INCOMING }, iq: { maxIqLevels: 5, scatter: 2 } },
+        rules: {
+            combatDamage: { playerScatter: false, incoming: INCOMING }, iq: { maxIqLevels: 5, scatter: 2 },
+            audioVisual: { gravity: GRAVITY },
+        },
         map: {
             tiles: collection,
             tileOccupation: occupation,
@@ -117,13 +129,15 @@ function spawnUnit(world: World, rules: any, rx: number, ry: number, options: { 
 
 type Kind = 'infantry' | 'vehicle' | 'building';
 
-function makeWeapon(firer: any, type: WeaponType, speedByte: number, name = 'IvanBomber') {
-    const rules: any = { name, damage: 50, rof: 10, range: 6, burst: 1, iniSpeed: 0, speedByte };
-    return new Weapon(type, firer, rules, { rules: {} } as any, { name: 'Bomb', iniRot: 0 } as any, new FlhCoords([0, 0, 0]), {} as any);
+function makeWeapon(firer: any, type: WeaponType, speedByte: number, name = 'Slow',
+    projectile: any = HOMING, range = 6) {
+    const rules: any = { name, damage: 50, rof: 10, range, burst: 1, iniSpeed: 0, speedByte };
+    return new Weapon(type, firer, rules, { rules: {} } as any, projectile, new FlhCoords([0, 0, 0]), {} as any);
 }
 
 /** A firer of the given kind with the primary weapon's speed byte (and optional secondary). */
-function armedFirer(kind: Kind, primarySpeed: number, secondarySpeed?: number) {
+function armedFirer(kind: Kind, primarySpeed: number, secondarySpeed?: number,
+    primary?: { projectile: any; range: number; name: string }) {
     const firer: any = {
         id: nextId++, name: 'FIRER', owner: HUMAN, isDestroyed: false, lastFireTick: -100,
         rules: { burst: 1, distributedFire: false, radialFireSegments: 0, fighter: false },
@@ -134,7 +148,9 @@ function armedFirer(kind: Kind, primarySpeed: number, secondarySpeed?: number) {
         isInfantry: () => kind === 'infantry', isBuilding: () => kind === 'building', isTechno: () => true,
         getFoundationCenterOffset: () => ({ x: 0, y: 0 }),
     };
-    firer.primaryWeapon = makeWeapon(firer, WeaponType.Primary, primarySpeed);
+    firer.primaryWeapon = primary
+        ? makeWeapon(firer, WeaponType.Primary, primarySpeed, primary.name, primary.projectile, primary.range)
+        : makeWeapon(firer, WeaponType.Primary, primarySpeed);
     if (secondarySpeed !== undefined) {
         firer.secondaryWeapon = makeWeapon(firer, WeaponType.Secondary, secondarySpeed, 'Sec');
     }
@@ -171,6 +187,27 @@ describe('the Incoming conversion 0x474810 (AC-1, AC-2)', () => {
         expect(new WeaponRules(ini.getSection('Slow')).speedByte).toBe(2);
         expect(new WeaponRules(ini.getSection('Fast')).speedByte).toBe(255);
         expect(new WeaponRules(ini.getSection('None')).speedByte).toBe(0);
+    });
+
+    test('AC-2: CalculateSpeed 0x7729F0 replaces the byte for a ROT 0 projectile', () => {
+        const ini = new IniFile('[Ivan]\nRange=1.5\n[Long]\nRange=6\nSpeed=1\n[Sentinel]\nRange=-2\n'
+            + '[Invisible]\nInviso=yes\n[Float]\nFloater=yes\n[Homing]\nROT=10\n');
+        const weapon = (name: string) => new WeaponRules(ini.getSection(name));
+        const projectile = (name: string) => new ProjectileRules(ObjectType.Projectile, ini.getSection(name)!);
+        const byte = (w: string, p: string) => ObjectRules.retailWeaponSpeedByte(weapon(w), projectile(p), GRAVITY);
+        // trunc(sqrt(384 x 6 x 1.2)) = trunc(52.58)
+        expect(byte('Ivan', 'Invisible')).toBe(52);
+        // trunc(sqrt(1536 x 6 x 1.2)) = trunc(105.16); the Speed key is ignored
+        expect(byte('Long', 'Invisible')).toBe(105);
+        // Floater halves Gravity: trunc(sqrt(384 x 3 x 1.2)) = trunc(37.18)
+        expect(byte('Ivan', 'Float')).toBe(37);
+        // Range=-2 is -512 leptons; Math__Sqrt negates: trunc(sqrt(3686.4)) = 60
+        expect(byte('Sentinel', 'Invisible')).toBe(60);
+        // ROT > 0 keeps the Speed key through 0x474810
+        expect(byte('Long', 'Homing')).toBe(2);
+        expect(byte('Ivan', 'Homing')).toBe(0);
+        // No projectile at all keeps it too
+        expect(ObjectRules.retailWeaponSpeedByte(weapon('Long'), undefined, GRAVITY)).toBe(2);
     });
 });
 
@@ -241,6 +278,15 @@ describe('an infantry shot with a slow primary scatters the target cell (AC-3..A
         expect(scatters(victim)).toHaveLength(0);
     });
 
+    test('a stock IvanBomber (Invisible projectile, ROT 0, Range 1.5, no Speed key) scatters nothing', () => {
+        const world = makeWorld();
+        const victim = spawnUnit(world, RIFLEMAN, 4, 4);
+        const ivan = { name: 'IvanBomber', projectile: INVISIBLE, range: 1.5 };
+        shoot(world, armedFirer('infantry', 0, undefined, ivan).primaryWeapon, victim);
+        expect(world.projectiles).toHaveLength(1);
+        expect(scatters(victim)).toHaveLength(0);
+    });
+
     test('AC-9: a vehicle and a building with a slow weapon scatter nothing', () => {
         for (const kind of ['vehicle', 'building'] as Kind[]) {
             const world = makeWorld();
@@ -260,10 +306,13 @@ const STOCK_INI_PATHS = [
 const STOCK_INI = STOCK_INI_PATHS.find(path => existsSync(path)) ?? STOCK_INI_PATHS[0];
 
 describe.skipIf(!existsSync(STOCK_INI))('stock data (AC-10)', () => {
-    test('AC-10: the infantry whose Primary or ElitePrimary is slower than stock Incoming are IVAN, CIVAN, TERROR', () => {
+    test('AC-10: the only stock infantry whose Primary or ElitePrimary final byte is below stock Incoming is WEEDGUY', () => {
         const ini = new IniFile(readFileSync(STOCK_INI, 'utf-8'));
         const incoming = new CombatDamageRules().readIni(ini.getSection('CombatDamage')).incoming;
         expect(incoming).toBe(25);
+        const gravity = ini.getSection('AudioVisual')!.getNumber('Gravity');
+        expect(gravity).toBe(6);
+        const bytes: Record<string, number> = {};
         const slow: string[] = [];
         for (const name of ini.getSection('InfantryTypes')!.entries.values()) {
             const unit = ini.getSection(String(name));
@@ -271,13 +320,27 @@ describe.skipIf(!existsSync(STOCK_INI))('stock data (AC-10)', () => {
                 continue;
             }
             for (const key of ['Primary', 'ElitePrimary']) {
-                const weapon = unit.getString(key);
-                const section = weapon ? ini.getSection(weapon) : undefined;
-                if (section && new WeaponRules(section).speedByte < incoming && !slow.includes(String(name))) {
+                const weaponName = unit.getString(key);
+                const section = weaponName ? ini.getSection(weaponName) : undefined;
+                if (!section) {
+                    continue;
+                }
+                const weapon = new WeaponRules(section);
+                const projectileSection = weapon.projectile ? ini.getSection(weapon.projectile) : undefined;
+                const projectile = projectileSection ? new ProjectileRules(ObjectType.Projectile, projectileSection) : undefined;
+                const byte = ObjectRules.retailWeaponSpeedByte(weapon, projectile, gravity);
+                bytes[weaponName] = byte;
+                if (byte < incoming && !slow.includes(String(name))) {
                     slow.push(String(name));
                 }
             }
         }
-        expect(slow.sort()).toEqual(['CIVAN', 'IVAN', 'TERROR']);
+        // The three suicide bombers that the Speed key alone put below Incoming.
+        expect([bytes.IvanBomber, bytes.IvanBomberE, bytes.TerrorBomb]).toEqual([52, 52, 52]);
+        // WEEDGUY (TechLevel=-1, a holder that registers [NukeCarrier]) is the
+        // one hit: GiantNukeUp has no ROT and NukeCarrier no Range, so 0.
+        // No buildable stock infantry reaches the scatter.
+        expect(bytes.NukeCarrier).toBe(0);
+        expect(slow.sort()).toEqual(['WEEDGUY']);
     });
 });

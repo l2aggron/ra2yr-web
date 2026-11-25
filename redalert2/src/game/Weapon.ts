@@ -150,6 +150,7 @@ interface ProjectileRules {
     rot?: boolean;
     inviso?: boolean;
     iniRot: number;
+    floater?: boolean;
 }
 interface WarheadRules {
     parasite?: boolean;
@@ -555,14 +556,20 @@ export class Weapon {
         //
         // Retail InfantryClass FireTechnoAtTarget 0x5206B0 (gamemd.exe.asm:
         // 511922-512032) does the same after Fire for an infantryman whose
-        // PRIMARY weapon's Speed byte (the elite one for an elite) is strictly
-        // below [CombatDamage] Incoming - whichever weapon fired (SPEC-CRUSH-40).
-        // ceiling: retail's `from` argument (the firer) is not used by our
-        // scatterCellContent; a shot that returns before afterShot scatters
-        // nothing, as above.
-        const incomingScatter = gameObject.isInfantry() &&
-            gameObject.primaryWeapon !== undefined &&
-            gameObject.primaryWeapon.rules.speedByte < (engine as any).rules.combatDamage.incoming;
+        // PRIMARY weapon's +0xA8 byte (the elite one for an elite) is strictly
+        // below [CombatDamage] Incoming - whichever weapon fired. The byte is
+        // the one CalculateSpeed 0x7729F0 leaves after load, so a weapon with
+        // a ROT 0 projectile compares its range-derived value (SPEC-CRUSH-40).
+        // ceiling: retail also scatters when CanFire fails at the fire frame
+        // (asm:511952-511996 jumps to loc_520A57 without calling Fire), and
+        // when fire() returns early (see above); here only a shot that reaches
+        // afterShot scatters. Retail's `from` argument (the firer) is not used
+        // by our scatterCellContent. Upgrade path: run the scatter from the
+        // infantry fire-frame code instead of afterShot.
+        const primary = gameObject.primaryWeapon;
+        const incomingScatter = gameObject.isInfantry() && primary !== undefined &&
+            ObjectRules.retailWeaponSpeedByte(primary.rules, primary.projectileRules,
+                (engine as any).rules.audioVisual.gravity) < (engine as any).rules.combatDamage.incoming;
         if ((gameObject.isAircraft() || incomingScatter) && this.type !== WeaponType.DeathWeapon) {
             const coords = target.getWorldCoords();
             const cell = engine.map.tiles.getByMapCoords(Math.floor(coords.x / Coords.LEPTONS_PER_TILE), Math.floor(coords.z / Coords.LEPTONS_PER_TILE));

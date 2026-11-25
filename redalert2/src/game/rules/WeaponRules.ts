@@ -55,8 +55,10 @@ export class WeaponRules {
     public spawner!: boolean;
     public iniSpeed!: number;
     public speed!: number;
-    // Retail WeaponType+0xA8: Speed through 0x474810, an absent key 0. The
-    // infantry Incoming scatter compares it with [CombatDamage] Incoming.
+    // The Speed key through 0x474810, an absent key 0: retail WeaponType+0xA8
+    // as read. CalculateSpeed 0x7729F0 then overwrites it for a weapon whose
+    // projectile has ROT 0; ObjectRules.retailWeaponSpeedByte gives the final
+    // byte that the infantry Incoming scatter compares with Incoming.
     public speedByte!: number;
     public suicide!: boolean;
     public useSparkParticles!: boolean;
