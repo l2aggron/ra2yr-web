@@ -119,17 +119,46 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
             (target.isAircraft() && healer?.rules.unitReload)) {
             return;
         }
-        if (this.parasite.rules.organic) {
+        this.exitSuppressed(target, gameState);
+    }
+    // Retail's armed ParasiteClass::ExitUnit (gamemd.exe 0x62A4A0), reached by
+    // FootClass::ReceiveDamage 0x4D7330:30-36 on negative damage and by the depot's
+    // RadioCommand 0x1C (0x6F4AB0:89-100), both arming the SuppressionTimer first.
+    // It forks on the parasite type's Naval flag (:30-31,39), not on Organic: a
+    // Naval parasite is placed and stunned (:66-70, :148-153), any other one is
+    // killed by UnInit (:40-53).
+    private exitSuppressed(host: any, gameState: any): void {
+        if (this.parasite.rules.naval) {
             const parasite = this.parasite;
             const weapon = this.parasiteWeapon;
-            this.evictOrDestroyParasite(target, gameState);
-            this.stunParasite(parasite, weapon, gameState);
+            // ceiling: a failed placement here goes through evictOrDestroyParasite,
+            // which kills with credit to the host's owner; retail's failed placement
+            // is an uncredited UnInit (ParasiteClass_ExitUnit_0x62A4A0.c:177-179).
+            // Upgrade path: SPEC-DRON-20 / task 5.4s.
+            this.evictOrDestroyParasite(host, gameState);
+            if (!parasite.isDestroyed) {
+                this.stunParasite(parasite, weapon, gameState);
+            }
         }
         else {
-            this.parasite.deathType = DeathType.None;
-            gameState.destroyObject(this.parasite, healer ? { player: healer.owner, obj: healer } : undefined);
-            this.uninfest();
+            this.killUncredited(gameState);
         }
+    }
+    // Retail's ExitUnit sets Health = 0 and calls ObjectClass::UnInit (vt+0xF8,
+    // 0x62A4A0:40-53): no ReceiveDamage, no RegisterDestruction, no attacker, so no
+    // kill credit, no DieSound and no death weapon. `destroyedByUnInit` is the
+    // marker that keeps the DieSound silent, and the death weapon is disarmed
+    // before the destroy (see TransportTrait.destroyPassengersUncredited).
+    // ceiling: the destroy still counts the drone as a loss for its owner; retail's
+    // UnInit without RegisterDestruction probably does not (inferred, not read).
+    private killUncredited(gameState: any): void {
+        this.parasite.deathType = DeathType.None;
+        this.parasite.limboData.destroyedByUnInit = true;
+        if (this.parasite.armedTrait) {
+            this.parasite.armedTrait.deathWeapon = undefined;
+        }
+        gameState.destroyObject(this.parasite, undefined, true);
+        this.uninfest();
     }
     [NotifyDamage.onDamage](target: any, gameState: any, damage: number, attacker: any): void {
         if (attacker?.obj !== this.parasite) {
@@ -191,7 +220,7 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
             this.stunParasite(parasite, weapon, gameState);
         }
     }
-    // ceiling: only the organic heal, sonic hit and teleport routes call this —
+    // ceiling: only the Naval repair branch, the sonic hit and the teleport call this —
     // the host's death (onDestroy) and the crashing host (onTick) still place a
     // parasite with no stun, unlike retail's ExitUnit, which stuns every placement.
     private stunParasite(parasite: any, weapon: any, gameState: any): void {

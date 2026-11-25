@@ -25,12 +25,12 @@ function countTicks(task: any): number {
     return ticks;
 }
 
-function setup(rof: number, options: { submergible?: boolean; rofGetter?: number; route?: 'teleport' | 'sonic' | 'organicHeal' } = {}) {
+function setup(rof: number, options: { submergible?: boolean; rofGetter?: number; route?: 'teleport' | 'sonic' | 'navalHeal' } = {}) {
     const route = options.route ?? 'teleport';
     const tasks: any[] = [];
     const cooldowns: number[] = [];
     const parasite: any = {
-        rules: { organic: route === 'organicHeal', speedType: 'Track' },
+        rules: { organic: false, naval: route === 'navalHeal', speedType: 'Track' },
         isDestroyed: false,
         isInfantry: () => false,
         isVehicle: () => true,
@@ -47,7 +47,7 @@ function setup(rof: number, options: { submergible?: boolean; rofGetter?: number
         };
     }
     // A tile-shaped object rather than a bare string, since the sonic and
-    // organic-heal routes run evictOrDestroyParasite's RadialTileFinder search
+    // naval-heal routes run evictOrDestroyParasite's RadialTileFinder search
     // (the teleport route skips it, per ParasiteableTrait.ts:213).
     const hostTile: any = { rx: 5, ry: 5 };
     const host: any = {
@@ -97,7 +97,7 @@ function setup(rof: number, options: { submergible?: boolean; rofGetter?: number
             trait[NotifyAttack.onAttack](host, attacker, gameState);
             break;
         }
-        case 'organicHeal': {
+        case 'navalHeal': {
             const healer: any = { rules: {} };
             trait[NotifyHeal.onHeal](host, gameState, 10, healer);
             break;
@@ -140,8 +140,8 @@ describe('ParasiteableTrait stuns an evicted parasite for 3 x the infesting weap
         expect(countTicks(tasks[0])).toBe(180);
     });
 
-    test('AC-2 organic-heal route: healing a host past an organic parasite stuns it for 3 x ROF too', () => {
-        const { tasks } = setup(60, { route: 'organicHeal' });
+    test('AC-2 naval-heal route: healing a host past a naval parasite stuns it for 3 x ROF too', () => {
+        const { tasks } = setup(60, { route: 'navalHeal' });
         expect(tasks.length).toBe(1);
         expect(countTicks(tasks[0])).toBe(180);
     });
