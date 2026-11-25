@@ -17,6 +17,16 @@ export class CombatDamageRules {
     // whether a human house's units scatter of their own accord. Stock no.
     // InfantryClass::Scatter (0x51D0D0) reads it for a moving infantryman.
     public playerScatter: boolean = false;
+    // Retail Rules+0x1728, `Crush` (rulesmd.ini:890, "if this close (cells) to
+    // crushable target, then crush instead of firing upon it (computer only)"):
+    // read by ReadCoord as trunc(value x 256) leptons, constructor default 1.5
+    // cells = 384, stock 1.8 = 460. UnitClass::ShouldCrashIt (0x7438F0) compares
+    // the truncated 3D distance to the attacker against it.
+    public crush: number = 384;
+    // Retail Rules+0x17EB, `PlayerAutoCrush` (rulesmd.ini:898), default and stock
+    // no. ShouldCrashIt reads it for a human house only, a branch its one caller
+    // (UnitClass::ReceiveDamage 0x737C90 at 0x738583) never reaches.
+    public playerAutoCrush: boolean = false;
     // Retail Rules+0xFC0 / +0xFC4, read from [CombatDamage] beside the V3 and
     // DMisl pairs: the warheads a cruise missile detonates with.
     public cMislEliteWarhead: string = '';
@@ -91,6 +101,8 @@ export class CombatDamageRules {
         this.fallingDamageMultiplier = ini.getFixed("FallingDamageMultiplier", 1);
         this.currentStrengthDamage = ini.getBool("CurrentStrengthDamage");
         this.playerScatter = ini.getBool("PlayerScatter");
+        this.crush = Math.trunc(ini.getNumber("Crush", 1.5) * 256);
+        this.playerAutoCrush = ini.getBool("PlayerAutoCrush");
         this.maxDamage = ini.getNumber("MaxDamage", 1000);
         this.cMislEliteWarhead = ini.getString("CMislEliteWarhead");
         this.cMislWarhead = ini.getString("CMislWarhead");

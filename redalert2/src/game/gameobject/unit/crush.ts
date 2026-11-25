@@ -3,6 +3,9 @@ import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { Coords } from "@/game/Coords";
 import { VeteranAbility } from "@/game/gameobject/unit/VeteranAbility";
 import { VeteranLevel } from "@/game/gameobject/unit/VeteranLevel";
+import { AiDifficulty } from "@/game/gameopts/GameOpts";
+import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
+import { DockableTrait } from "@/game/gameobject/trait/DockableTrait";
 
 /**
  * Retail UnitClass::TryCrushCell (gamemd.exe 0x7416A0) skips a victim whose
@@ -338,4 +341,139 @@ export function isCrushableOverlay(overlay: CrushObject, crusher: CrushObject): 
  */
 export function crushesAllWalls(movementZone: MovementZone | undefined): boolean {
     return movementZone === MovementZone.CrusherAll;
+}
+
+interface AutoCrushHouse {
+    isAi?: boolean;
+    isNeutral?: boolean;
+    iq: number;
+    aiDifficulty?: AiDifficulty;
+    sharedDetectDisguiseTrait?: { has(obj: any): boolean };
+}
+
+interface AutoCrushGame {
+    areFriendly(a: any, b: any): boolean;
+    alliances: { areAllied(a: any, b: any): boolean };
+    rules: {
+        combatDamage: { crush: number; playerAutoCrush: boolean };
+        iq: { autoCrush: number };
+    };
+}
+
+/**
+ * Retail HouseClass::IsControlledByHuman (0x50B730): in a skirmish or network
+ * game the house's IsHumanPlayer (+0x1EC). This engine's human house is the one
+ * that is neither AI nor neutral (BerserkTrait's convention, scattersFromCrushWarning).
+ */
+function isHumanHouse(owner: { isAi?: boolean; isNeutral?: boolean }): boolean {
+    return !owner.isAi && !owner.isNeutral;
+}
+
+/**
+ * Retail TechnoClass::IsDisguisedAs(house), vtable +0xC8 (InfantryClass
+ * 0x5227F0, UnitClass 0x746750): true while the techno is disguised, is not
+ * allied with `house`, stands where `house` does not sense it, and its
+ * DisguisedAsHouse (+0x51C) is unset, `house` or an ally of `house`. This
+ * engine's detection is the owner's shared detect-disguise set, which stands
+ * for the sensed cell.
+ */
+function isDisguisedAs(target: any, house: AutoCrushHouse, game: AutoCrushGame): boolean {
+    const disguise = target.disguiseTrait?.getDisguise?.();
+    if (!disguise) {
+        return false;
+    }
+    if (target.owner === house || game.alliances.areAllied(target.owner, house)) {
+        return false;
+    }
+    if (house.sharedDetectDisguiseTrait?.has(target)) {
+        return false;
+    }
+    return (!disguise.owner || disguise.owner === house || game.alliances.areAllied(house, disguise.owner));
+}
+
+/**
+ * Retail UnitClass::ShouldCrashIt (gamemd.exe 0x7438F0, RA2YR_ReSource
+ * gamemd.exe.c:686560-686591): whether a vehicle drives at `target` to crush
+ * it. The terms, in retail order, each one short-circuiting:
+ * 1. the type states `Crusher=yes` (+0xD28) or the unit has the CRUSHER
+ *    ability (TechnoClass::HasAbility 0x70D0D0, ability 17);
+ * 2. ObjectClass::IsCrushable(target, this) (0x5F6CD0, isCrushableBy);
+ * 3. the distance between the two centre coords (vtable +0x48 GetCoords),
+ *    sqrt(dx^2+dy^2+dz^2) truncated by Math::RoundToInt (_ftol), is at most
+ *    `[CombatDamage] Crush` (Rules+0x1728);
+ * 4. a human house also needs `PlayerAutoCrush` (Rules+0x17EB) or the type's
+ *    `AutoCrush` (+0xD2D);
+ * 5. the owner's AIDifficulty (HouseClass+0x184) is not Easy (2);
+ * 6. a computer house's IQ (+0x24C) is at least `[IQ] AutoCrush` (Rules+0x1448);
+ * 7. the target is not disguised as the owner's house (vtable +0xC8).
+ * The distance is RangeHelper.distance3, the 3D lepton distance between the
+ * world positions. ceiling: this engine's height level is 104.5 leptons
+ * (Coords.tileHeightToWorld) where retail's is 104, so a cliff-top target
+ * reads half a lepton per level farther; exact only on flat ground.
+ */
+export function shouldAutoCrush(unit: any, target: any, game: AutoCrushGame, rangeHelper: {
+    distance3(source: any, target: any): number;
+}): boolean {
+    const owner: AutoCrushHouse = unit.owner;
+    const human = isHumanHouse(owner);
+    return ((!!unit.crusher || !!unit.veteranTrait?.hasVeteranAbility(VeteranAbility.CRUSHER)) &&
+        !!target &&
+        isCrushableBy(target, unit, game) &&
+        Math.trunc(rangeHelper.distance3(target, unit)) <= game.rules.combatDamage.crush &&
+        (!human || game.rules.combatDamage.playerAutoCrush || !!unit.rules.autoCrush) &&
+        owner.aiDifficulty !== AiDifficulty.Easy &&
+        (human || owner.iq >= game.rules.iq.autoCrush) &&
+        !isDisguisedAs(target, owner, game));
+}
+
+/**
+ * The gate UnitClass::ReceiveDamage (0x737C90) runs before ShouldCrashIt, at
+ * 0x738535-0x73856F (RA2YR_ReSource gamemd.exe.c:678823-678830): the hit did
+ * not destroy the unit, the unit has no Team (+0x5D4), there is an attacker,
+ * the unit is not tethered (+0x418), its house is not allied with the
+ * attacker (Object::IsAlliedWithObjectHouse) and its house is not
+ * human-controlled (0x50B730). The last test is why the human half of
+ * ShouldCrashIt is never reached.
+ * ceiling: this engine has no tether flag. Two tests stand for it: a unit
+ * docked at a building (DockTrait.isDocked - a harvester unloading, a unit on
+ * the repair pad), and a unit whose order may not be cancelled, which a new
+ * order could not replace anyway. Where retail raises +0x418 has not been
+ * read, so the two tests may hold a unit for less or more time than the flag
+ * does. A tether flag kept by the docking tasks would replace both.
+ * ceiling: a team member never auto-crushes in retail; this engine keeps no
+ * Team on a unit, so every computer vehicle qualifies. A team reference on the
+ * unit would add the test here.
+ */
+export function shouldTryAutoCrush(unit: any, attacker: any, game: { areFriendly(a: any, b: any): boolean }): boolean {
+    if (!attacker || !(unit.healthTrait?.getHitPoints() > 0)) {
+        return false;
+    }
+    const dock = unit.traits?.find(DockableTrait)?.dock;
+    if (dock?.isSpawned && dock.dockTrait?.isDocked(unit)) {
+        return false;
+    }
+    const current = unit.unitOrderTrait?.getCurrentTask();
+    if (current && (!current.cancellable || current.children.some((child: any) => !child.cancellable))) {
+        return false;
+    }
+    return !game.areFriendly(unit, attacker) && !isHumanHouse(unit.owner);
+}
+
+/**
+ * The mark AutoCrushTrait puts on the move it queues: the attacker it drives at.
+ */
+export const AUTO_CRUSH_TARGET = "autoCrushTarget";
+
+/**
+ * True while the unit's live order - the first task in its queue that is not
+ * being cancelled, the one UnitOrderTrait runs next - is an auto-crush move on
+ * `attacker`. AutoCrushTrait asks it so that a further hit from the same
+ * attacker does not queue the move again.
+ */
+export function isAutoCrushingOn(unit: any, attacker: any): boolean {
+    if (!attacker || !unit.unitOrderTrait) {
+        return false;
+    }
+    const live = unit.unitOrderTrait.getTasks().find((task: any) => task.status !== TaskStatus.Cancelling);
+    return !!live && live[AUTO_CRUSH_TARGET] === attacker;
 }

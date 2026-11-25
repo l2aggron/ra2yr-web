@@ -13,9 +13,14 @@ export class IqRules {
     // default 3, stock 2. CellClass::ScatterContent (0x481670) lets an
     // occupant whose house IQ is at least this scatter.
     public scatter: number = 3;
+    // Retail Rules+0x1448, `AutoCrush`, constructor default 2, stock 2.
+    // UnitClass::ShouldCrashIt (0x7438F0) lets a computer house whose IQ
+    // (HouseClass+0x24C) is at least this drive at an attacker to crush it.
+    public autoCrush: number = 2;
     readIni(ini: any): this {
         this.maxIqLevels = ini.getNumber("MaxIQLevels", this.maxIqLevels);
         this.scatter = ini.getNumber("Scatter", this.scatter);
+        this.autoCrush = ini.getNumber("AutoCrush", this.autoCrush);
         return this;
     }
 }

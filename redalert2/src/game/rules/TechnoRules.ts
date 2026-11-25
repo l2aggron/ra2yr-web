@@ -215,6 +215,7 @@ export class TechnoRules extends ObjectRules {
     declare omniCrusher: boolean;
     declare omniCrushResistant: boolean;
     declare tiltsWhenCrushes: boolean;
+    declare autoCrush: boolean;
     declare deployedCrushable: boolean;
     declare consideredAircraft: boolean;
     declare crashable: boolean;
@@ -614,6 +615,10 @@ export class TechnoRules extends ObjectRules {
         this.omniCrusher = this.ini.getBool("OmniCrusher");
         this.omniCrushResistant = this.ini.getBool("OmniCrushResistant");
         this.tiltsWhenCrushes = this.ini.getBool("TiltsWhenCrushes", true);
+        // TechnoTypeClass+0xD2D, `AutoCrush`, default no; stock yes on [CMIN] and
+        // [HARV] only. UnitClass::ShouldCrashIt (0x7438F0) reads it for a human
+        // house only, a branch its one caller never reaches.
+        this.autoCrush = this.ini.getBool("AutoCrush");
         this.deployedCrushable = this.ini.getBool("DeployedCrushable", true);
         this.consideredAircraft = this.ini.getBool("ConsideredAircraft");
         this.crashable = this.ini.getBool("Crashable");

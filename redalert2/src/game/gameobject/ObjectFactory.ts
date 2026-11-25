@@ -12,6 +12,7 @@ import { UnitOrderTrait } from "@/game/gameobject/trait/UnitOrderTrait";
 import { ObjectPosition } from "@/game/gameobject/ObjectPosition";
 import { AttackTrait } from "@/game/gameobject/trait/AttackTrait";
 import { GattlingTrait } from "@/game/gameobject/trait/GattlingTrait";
+import { AutoCrushTrait } from "@/game/gameobject/trait/AutoCrushTrait";
 import { Projectile } from "@/game/gameobject/Projectile";
 import { DeployerTrait } from "@/game/gameobject/trait/DeployerTrait";
 import { HealthTrait } from "@/game/gameobject/trait/HealthTrait";
@@ -147,6 +148,13 @@ export class ObjectFactory {
                 if (gameObject.rules.isGattling) {
                     gameObject.traits.add(new GattlingTrait());
                 }
+            }
+            // Retail's auto-crush lives in UnitClass::ReceiveDamage (0x737C90),
+            // so every vehicle carries it: the CRUSHER veteran ability can make
+            // a Crusher=no type a crusher later. AttackTrait, added above,
+            // hears the hit first and shoots the attacker on the move.
+            if (gameObject.isVehicle()) {
+                gameObject.traits.add(new AutoCrushTrait());
             }
             if ((gameObject.isInfantry() || gameObject.isVehicle()) &&
                 (gameObject.rules.deployer || gameObject.rules.isSimpleDeployer)) {
