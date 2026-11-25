@@ -14,6 +14,15 @@ enum WaypointType {
 interface HoverRules {
     acceleration: number;
     brake: number;
+    boost: number;
+}
+/**
+ * Retail hover speed step 0x515ED0: the target fraction T times
+ * Rules->HoverBoost (+0x5D8) when the next two path steps share one direction,
+ * else times 1.0, capped at 1.0 (dbl_7E1718, asm 494940-494965).
+ */
+export function hoverSpeedFraction(target: number, straight: boolean, boost: number): number {
+    return Math.min((straight ? boost : 1) * target, 1);
 }
 export class HoverLocomotor {
     private hoverRules: HoverRules;
@@ -22,6 +31,8 @@ export class HoverLocomotor {
     private carryOverDistance: number;
     private currentWaypointType: WaypointType;
     private nextWaypointDir: Vector2;
+    /** The two path steps after the current waypoint share one direction (retail PathDirections[0] == [1]). */
+    private straightRun: boolean = false;
     private initialPosition?: Vector2;
     private totalDistanceToTravel: number;
     private maxSpeed: number;
@@ -44,6 +55,12 @@ export class HoverLocomotor {
         if (this.currentWaypointType === WaypointType.Start) {
             this.currentSpeed = 0;
         }
+        // The path is target-first and per tile, so the waypoint is the last
+        // node and the two steps after it run toward the front of the array.
+        const n = waypoints.length;
+        this.straightRun = n >= 3 &&
+            waypoints[n - 2].tile.rx - waypoints[n - 1].tile.rx === waypoints[n - 3].tile.rx - waypoints[n - 2].tile.rx &&
+            waypoints[n - 2].tile.ry - waypoints[n - 1].tile.ry === waypoints[n - 3].tile.ry - waypoints[n - 2].tile.ry;
         if (waypoints.length <= 1) {
             this.currentWaypointType =
                 this.currentWaypointType === WaypointType.Start
@@ -80,7 +97,7 @@ export class HoverLocomotor {
         const distance = direction.length();
         const maxSpeed = this.maxSpeed;
         if (this.currentWaypointType === WaypointType.Single) {
-            this.currentSpeed = maxSpeed / 2;
+            this.currentSpeed = hoverSpeedFraction(0.5, this.straightRun, this.hoverRules.boost) * maxSpeed;
         }
         else if (this.currentWaypointType === WaypointType.End) {
             const brakeDistance = this.computeBrakeDistance(this.currentSpeed, this.deceleration);
@@ -89,7 +106,7 @@ export class HoverLocomotor {
             }
         }
         else {
-            this.currentSpeed = Math.min(this.currentSpeed + this.acceleration, maxSpeed);
+            this.currentSpeed = Math.min(this.currentSpeed + this.acceleration, hoverSpeedFraction(1, this.straightRun, this.hoverRules.boost) * maxSpeed);
         }
         const currentFacing = FacingUtil.fromMapCoords(direction);
         const targetFacing = FacingUtil.fromMapCoords(this.nextWaypointDir);
