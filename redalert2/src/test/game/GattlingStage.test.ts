@@ -11,6 +11,7 @@ import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { GattlingStageUpEvent } from '@/game/event/GattlingStageUpEvent';
 import { EventType } from '@/game/event/EventType';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
+import { BuildStatus } from '@/game/gameobject/BuildStatus';
 
 // Task yr-gatling-stage-thresholds: retail drives the gattling escalation off
 // the Stage<n>/EliteStage<n> thresholds (TechnoClass::GattlingRateUp 0x70DE70,
@@ -63,6 +64,7 @@ function makeGattling(rules: any, elite: boolean = false, building: boolean = fa
         isCrashing: false,
         lastFireTick: -100,
         isBuilding: () => building,
+        buildStatus: BuildStatus.Ready,
         veteranLevel: elite ? VeteranLevel.Elite : VeteranLevel.None,
         armedTrait: {
             selectGattlingStage: (stage: number, isElite: boolean) => {
@@ -427,6 +429,12 @@ describe('an idle gattling building decays in guard-pass batches', () => {
         expect(drawn).toBe(3);
         g.tick(200);
         expect(g.draws.length).toBe(drawn);
+    });
+    test('AC-8: a building being sold makes no guard pass and draws nothing', () => {
+        const { g } = spunUpAndShot(true, YTNK.replace('RateUp=1', 'RateUp=50'));
+        g.gameObject.buildStatus = BuildStatus.BuildDown;
+        g.tick(29);
+        expect(g.draws).toEqual([]);
     });
     test('AC-8: a building that never fired draws nothing while idle', () => {
         const g = makeGattling(makeRules(YTNK, 'YTNK'), false, true);

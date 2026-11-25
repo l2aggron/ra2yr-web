@@ -1,6 +1,7 @@
 import { NotifyTick } from './interface/NotifyTick';
 import { GattlingStageUpEvent } from '@/game/event/GattlingStageUpEvent';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
+import { BuildStatus } from '@/game/gameobject/BuildStatus';
 
 /**
  * Whether a gattling's barrels should keep spinning up this tick. Retail asks
@@ -64,7 +65,10 @@ export class GattlingTrait {
             // pass (asm:129284-129297). Retail draws on every pass of every
             // armed building; we draw only while there is a timer to take
             // down, so an idle YAGGUN does not move the PRNG all match long.
-            if ((this.value > 0 || this.stage > 0) &&
+            // A building being sold runs the selling mission, not Mission_Guard:
+            // no pass and no draw; only the grace decay below still applies.
+            if (gameObject.buildStatus === BuildStatus.Ready &&
+                (this.value > 0 || this.stage > 0) &&
                 (this.nextPassTick === null || game.currentTick >= this.nextPassTick)) {
                 this.rateDown(gameObject, this.framesSincePass);
                 this.framesSincePass = 0;
