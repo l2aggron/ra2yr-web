@@ -440,6 +440,19 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             }
         }
     }
+    /**
+     * True while a hit's answer is pending: onDamage runs inside
+     * HealthTrait.inflictDamage, so right after the hit this says whether
+     * the unit took the CanRetaliate @0x7087C0 branch of TechnoClass::
+     * ReceiveDamage @0x701900 for it. Warhead reads it for the scatter step
+     * (scattersFromDamage, SPEC-CRUSH-41). A live opportunityFireTask counts
+     * too: the trait runs it itself while the order queue is empty (onTick),
+     * onDamage then records no answer, and retail's unit has a Target
+     * (+0x2B4) at that point, so it stays.
+     */
+    isAnsweringHit(): boolean {
+        return !!this.retaliateTarget || !!this.opportunityFireTask;
+    }
     [NotifyTeleport.onBeforeTeleport](e: any, t: any, i: any, r: boolean): void {
         if (!r) {
             this.attackState = AttackState.Idle;

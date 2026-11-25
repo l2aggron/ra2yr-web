@@ -4,6 +4,7 @@ import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
+import { scattersFromDamage } from "@/game/gameobject/unit/crush";
 import { BridgeOverlayTypes } from "@/game/map/BridgeOverlayTypes";
 import { NotifyAttack } from "@/game/trait/interface/NotifyAttack";
 import { ArmorType } from "@/game/type/ArmorType";
@@ -73,6 +74,7 @@ interface TechnoObject extends GameObject {
     crashableTrait?: CrashableTrait;
     submergibleTrait?: SubmergibleTrait;
     delayedKillTrait?: DelayedKillTrait;
+    attackTrait?: { isAnsweringHit(): boolean };
 }
 interface UnitObject extends TechnoObject {
     crateBonuses: CrateBonuses;
@@ -243,6 +245,7 @@ interface CombatDamageRules {
     c4Warhead: string;
     maxDamage: number;
     bridgeStrength: number;
+    playerScatter: boolean;
 }
 interface GameOptions {
     destroyableBridges: boolean;
@@ -435,9 +438,6 @@ export class Warhead {
         });
         target.onAttack(gameWorld as any, weaponInfo);
         gameWorld.events.dispatch(new ObjectAttackedEvent(target, weaponInfo, isDirectHit));
-        if (target.isTechno() && !this.rules.temporal) {
-            this.suppressOrScatterTarget(target as TechnoObject, gameWorld);
-        }
         if (!healthTrait.health) {
             if (target.isInfantry()) {
                 const infantry = target as InfantryObject;
@@ -468,6 +468,19 @@ export class Warhead {
                 gameWorld.destroyObject(target, weaponInfo, undefined, isDirectHit);
             }
             return true;
+        }
+        // Retail runs the scatter step last in ReceiveDamage 0x701900, and
+        // only for a victim that survived; Temporal and the Iron Curtain
+        // leave the function earlier (SPEC-CRUSH-41). Retail skips the Iron
+        // Curtain exit when IgnoreDefenses (param_5) is set (.c:89); no path
+        // here reaches this gate with IgnoreDefenses, so the test is left out.
+        // ceiling: retail also returns before the step on the vtable +0x1D4
+        // test (.c:100-103), unread, possibly IsBeingWarpedOut. An idle AI
+        // unit frozen by the Chronosphere (warpedOutTrait) and hit here queues
+        // a ScatterTask it runs when the freeze ends. Upgrade path: read +0x1D4
+        // and add a warpedOutTrait term to this gate.
+        if (target.isTechno() && !this.rules.temporal && !(target as TechnoObject).invulnerableTrait?.isActive()) {
+            this.suppressOrScatterTarget(target as TechnoObject, gameWorld);
         }
         return false;
     }
@@ -549,23 +562,42 @@ export class Warhead {
         }
         return (obj as any).tankBunkerTrait?.getUnit() ?? obj;
     }
+    /**
+     * What a surviving techno does after a hit. A `Fraidycat=yes`
+     * infantryman with no task panics and runs: this engine's stand-in for
+     * InfantryClass::ReceiveDamage 0x517FA0, which calls Scatter(attacker's
+     * coordinate, 0, 0) and sets the panic timer (300 or 100). Any other
+     * infantryman goes prone (SuppressionTrait). Then the scatter step of
+     * TechnoClass::ReceiveDamage 0x701900 (scattersFromDamage) queues one
+     * ScatterTask with an empty coordinate. One hit queues at most one
+     * ScatterTask, and the Fraidycat run comes first.
+     * ceiling: the Fraidycat run takes no attacker coordinate, ignores
+     * the house and SCATTER, and holds isPanicked until the run ends in
+     * place of the panic timer
+     * (task doc yr-receive-damage-scatter, D5).
+     */
     private suppressOrScatterTarget(target: TechnoObject, gameWorld: GameWorld): void {
-        if (target.rules.fraidycat || (target.isVehicle() && !target.owner.isCombatant() && target.rules.insignificant)) {
+        if (target.rules.fraidycat) {
             if (!target.unitOrderTrait.hasTasks()) {
                 if (target.isInfantry()) {
                     (target as InfantryObject).isPanicked = true;
                 }
-                target.unitOrderTrait.addTask(new ScatterTask(gameWorld, undefined as any, undefined as any));
+                target.unitOrderTrait.addTask(new ScatterTask(gameWorld));
                 if (target.isInfantry()) {
                     target.unitOrderTrait.addTask(new CallbackTask(() => (target as InfantryObject).isPanicked = false).setCancellable(false));
                 }
             }
+            return;
         }
-        else if (target.isInfantry()) {
+        if (target.isInfantry()) {
             const infantry = target as InfantryObject;
             if ((infantry.moveTrait.isIdle() || infantry.suppressionTrait?.isSuppressed()) && infantry.suppressionTrait) {
                 infantry.suppressionTrait.suppress();
             }
+        }
+        const answering = !!target.attackTrait?.isAnsweringHit();
+        if (scattersFromDamage(target as any, gameWorld.rules.combatDamage.playerScatter, answering)) {
+            target.unitOrderTrait.addTask(new ScatterTask(gameWorld));
         }
     }
     createDummyWeaponInfo(): WeaponInfo {

@@ -202,7 +202,9 @@ function gasVictim(tile: any, overrides: any = {}) {
         isOverlay: () => false,
         isTerrain: () => false,
         isBridge: () => false,
-        moveTrait: { reservedPathNodes: [] },
+        moveTrait: { reservedPathNodes: [], isMoving: () => false },
+        // Read by Warhead's ReceiveDamage scatter step for a survivor (SPEC-CRUSH-41).
+        unitOrderTrait: { hasTasks: () => false },
         warpedOutTrait: { isInvulnerable: () => false },
         invulnerableTrait: { isActive: () => false },
         crateBonuses: { armor: 1 },
@@ -227,7 +229,7 @@ function makeGame(overrides: any = {}) {
     return {
         currentTick: 0,
         generateRandomInt: (min: number) => min,
-        rules: { general: { windDirection: 0 } },
+        rules: { general: { windDirection: 0 }, combatDamage: { playerScatter: false } },
         gameOpts: { destroyableBridges: true },
         traits: { filter: () => [] },
         events: { dispatch: () => undefined },

@@ -261,6 +261,9 @@ function fakeBystander(hitPoints = 1000, kind: { vehicle?: boolean; building?: b
         isBridge: () => false,
         rules: { armor: ArmorType.None, insignificant: false, fraidycat: false },
         owner: { name: 'allies', isCombatant: () => true },
+        // Read by Warhead's ReceiveDamage scatter step for a survivor (SPEC-CRUSH-41).
+        unitOrderTrait: { hasTasks: () => false },
+        moveTrait: { isMoving: () => false },
         zone: ZoneType.Ground,
         healthTrait: {
             get health() { return (remaining / hitPoints) * 100; },

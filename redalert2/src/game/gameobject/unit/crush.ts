@@ -241,6 +241,66 @@ export function scattersFromCrushWarning(infantry: ScatterCandidate, playerScatt
         !!infantry.veteranTrait?.hasVeteranAbility(VeteranAbility.SCATTER));
 }
 
+interface DamageScatterVictim extends ScatterCandidate {
+    isUnit(): boolean;
+    isInfantry(): boolean;
+    isAircraft(): boolean;
+    unitOrderTrait: { hasTasks(): boolean };
+    limboData?: unknown;
+}
+
+/**
+ * The scatter step at the end of retail TechnoClass::ReceiveDamage (0x701900,
+ * out/TechnoClass_ReceiveDamage_0x701900.c:565-667, gamemd.exe.asm:
+ * 1329013-1329248). It runs only for a hit that is not negative and did not
+ * kill (the caller's gate, with the Iron Curtain and Temporal early exits),
+ * and calls the victim's Scatter(empty coordinate, ignoreMission=1, 0) at
+ * vtable +0x174. No Random call decides it.
+ * - `answering`: CanRetaliate 0x7087C0 held and the victim took the answer
+ *   (Override_Mission(Attack)); it then has a Target, which the step tests,
+ *   so it stays.
+ * - Otherwise (asm:1329160-1329239) the victim goes only IF it is a Foot that
+ *   is not an aircraft (WhatAmI 2), is not moving (locomotor Is_Moving), and
+ *   has no Target and no Destination in a mission whose MissionControl
+ *   `Scatter=yes`. A human house (IsControlledByHuman 0x50B730) needs
+ *   `[CombatDamage] PlayerScatter=yes` (Rules+0x17ED) or the SCATTER ability;
+ *   an AI or neutral house always goes.
+ * - InfantryClass::Scatter 0x51D0D0 then runs its own filter
+ *   (scattersFromCrushWarning): a human house's deployed infantryman stays.
+ * - A victim in limbo stays: the tank dug into a Tank Bunker
+ *   (EnterBunkerTask -> Game.limboObject) is out of the sim, and a
+ *   PenetratesBunker hit reaches it; a ScatterTask queued then would run
+ *   before the exit task TankBunkerTrait queues when the bunker lets it out.
+ *   ceiling: retail reaches the same result by its own tests, which are
+ *   unread here - the tether flag (TechnoClass+0x418) and
+ *   UnitClass::Scatter 0x743A50; reading them may replace this limbo test.
+ * This engine has no mission layer: an idle unit (no task)
+ * stands in for a Guard-class mission with `Scatter=yes`, no Target and no
+ * Destination.
+ * ceiling: four retail tests have no stand-in here - the mission's own
+ * `Scatter=` key, the tether flag (TechnoClass+0x418), branch A's own scatter
+ * when CanRetaliate holds but a human house declines the answer past
+ * `Sight + 0.5` cells (it then needs PlayerScatter or SCATTER, with no house
+ * test), and UnitClass::Scatter 0x743A50, which is unread: a vehicle takes the
+ * generic ScatterTask. A mission layer would add the first three here.
+ */
+export function scattersFromDamage(victim: DamageScatterVictim, playerScatter: boolean, answering: boolean): boolean {
+    if (answering) {
+        return false;
+    }
+    if (!victim.isUnit() || victim.isAircraft() || victim.limboData) {
+        return false;
+    }
+    if (victim.unitOrderTrait.hasTasks() || victim.moveTrait.isMoving()) {
+        return false;
+    }
+    const human = !victim.owner.isAi && !victim.owner.isNeutral;
+    if (human && !playerScatter && !victim.veteranTrait?.hasVeteranAbility(VeteranAbility.SCATTER)) {
+        return false;
+    }
+    return !victim.isInfantry() || scattersFromCrushWarning(victim, playerScatter);
+}
+
 /**
  * Retail ObjectClass::IsCrushable (gamemd.exe 0x5F6CD0): two branches sharing
  * the alliance and iron-curtain tests. The first ignores `Crushable` and the
