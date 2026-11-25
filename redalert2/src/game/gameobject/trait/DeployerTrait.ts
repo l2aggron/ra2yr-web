@@ -67,6 +67,17 @@ interface GameContext {
         dispatch(event: any): void;
     };
 }
+/**
+ * The target a deploy-fire shot aims at: the firer's own tile, on the bridge
+ * when the firer stands on one. Shared by the infantry deploy fire
+ * (DeployerTrait) and the vehicle Mission_Unload pass (UnloadFireTask).
+ */
+export function createOwnTileTarget(gameObject: { onBridge: boolean; tile: any }, context: Pick<GameContext, "map" | "createTarget">): any {
+    const bridge = gameObject.onBridge
+        ? context.map.tileOccupation.getBridgeOnTile(gameObject.tile)
+        : undefined;
+    return context.createTarget(bridge, gameObject.tile);
+}
 export class DeployerTrait implements NotifyTick {
     private gameObject: GameObject;
     private deployed: boolean = false;
@@ -215,6 +226,9 @@ export class DeployerTrait implements NotifyTick {
             this.beginTransition(deploying);
             return;
         }
+        // A vehicle with DeployFire and without IsSimpleDeployer (the Chaos Drone)
+        // never comes here: DeployOrder gives it UnloadFireTask (retail
+        // Mission_Unload 0x73D630), and retail never sets its Deployed flag.
         this.setDeployed(!this.isDeployed());
     }
     /** Retail UnitClass::Deploy/Undeploy: DeployingAnim (if any) times the transition. */
@@ -289,10 +303,7 @@ export class DeployerTrait implements NotifyTick {
             }
             if (this.deployFireState === DeployFireState.Firing) {
                 gameObject.isFiring = false;
-                const bridge = gameObject.onBridge
-                    ? context.map.tileOccupation.getBridgeOnTile(gameObject.tile)
-                    : undefined;
-                this.deployWeapon.fire(context.createTarget(bridge, gameObject.tile), context);
+                this.deployWeapon.fire(createOwnTileTarget(gameObject, context), context);
                 this.deployFireCount++;
                 const otherWeapon = this.deployWeapon === gameObject.primaryWeapon
                     ? gameObject.secondaryWeapon

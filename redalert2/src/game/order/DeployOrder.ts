@@ -9,6 +9,7 @@ import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { UnitDeployUndeployEvent } from "@/game/event/UnitDeployUndeployEvent";
 import { PrimaryFactoryChangeEvent } from "@/game/event/PrimaryFactoryChangeEvent";
 import { EvacuateTransportTask } from "@/game/gameobject/task/EvacuateTransportTask";
+import { UnloadFireTask } from "@/game/gameobject/task/UnloadFireTask";
 import { SpeedType } from "@/game/type/SpeedType";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { OrderFeedbackType } from "./OrderFeedbackType";
@@ -106,6 +107,13 @@ export class DeployOrder extends Order {
         }
         if (sourceObject.isVehicle() && sourceObject.rules.deploysInto) {
             return [new DeployIntoTask(this.game)];
+        }
+        // Retail UnitClass::Mission_Unload 0x73D630 (asm:1427153-1427159): a vehicle
+        // with DeployFire and without IsSimpleDeployer does not deploy; it fires
+        // its Primary at its own cell every 14-16 ticks until another order
+        // comes. No Deployed flag, so no deploy event either.
+        if (sourceObject.isVehicle() && sourceObject.rules.deployFire && !sourceObject.rules.isSimpleDeployer) {
+            return [new UnloadFireTask(this.game)];
         }
         if ((sourceObject.isInfantry() || sourceObject.isVehicle()) && sourceObject.deployerTrait) {
             return [

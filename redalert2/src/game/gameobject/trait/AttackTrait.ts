@@ -153,7 +153,9 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         // Retail UnitClass::SelectWeapon 0x746CD0 takes the DeployFire branch
         // only for a deployed unit; an undeployed vehicle uses the ordinary
         // chooser (TechnoClass::SelectWeapon 0x6F3330). Infantry keep their own
-        // InfantryClass::SelectWeapon 0x5218E0 rule.
+        // InfantryClass::SelectWeapon 0x5218E0 rule. A DeployFire vehicle that is
+        // not IsSimpleDeployer (the Chaos Drone) is never deployed: its deploy
+        // order runs UnloadFireTask, which fires the Primary directly.
         if (e.rules.deployFire && (e.isInfantry() || (e.isVehicle() && e.deployerTrait?.isDeployed()))) {
             const t = e.armedTrait?.getDeployFireWeapon();
             i = e.deployerTrait?.isDeployed()
