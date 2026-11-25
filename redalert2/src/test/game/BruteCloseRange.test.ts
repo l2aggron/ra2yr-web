@@ -18,6 +18,7 @@ import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { MoveInWeaponRangeTask } from '@/game/gameobject/task/move/MoveInWeaponRangeTask';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
+import { Vector2 } from '@/game/math/Vector2';
 
 // Task yr-brute-close-range (AC-1..AC-5). `CloseRange=yes` is
 // TechnoTypeClass+0x695, and its readers that move a unit are all in
@@ -320,20 +321,46 @@ describe('AC-2 / AC-2b: beside its target a close-range infantry steps inside it
     // The GI stands on spot 4 of (5,5), lepton (1472,1472); the Brute on spot
     // 2 of (4,4) is 461 leptons out. Spot 4 of its own cell is free and 271
     // from the target's cell centre, so it steps there - and is then 362 from
-    // the GI: past Punch's 358.4 and past 307.2. The step still ends the
-    // approach, as 0x4D5F62 does (the flag that sends retail straight to its
-    // exit); the attack that asked for the approach decides what follows.
-    test('AC-2: the step ends the approach on the own tile where the weapon still does not reach', () => {
+    // the GI: past Punch's 358.4 and past 307.2. The step does not end the
+    // approach: 0x4D5F62 sets v158 and jumps to LABEL_143, which hands
+    // SetDestination (gamemd.exe.c:178780) v159, still the target's own cell
+    // (c:178673). So the Brute walks on towards the GI's tile and ends in range.
+    test('AC-2: a step that leaves the weapon short does not end the approach; the Brute walks on towards the target and ends in range', () => {
         const world = makeWorld(12, 12);
         const gi = spawn(world, GI, 'infantry', 'enemy', 5, 5, 4);
         const brute = spawn(world, BRUTE, 'infantry', 'me', 4, 4, 2);
-        const run = approach(world, brute, gi, PUNCH_RANGE);
+        const task = new MoveInWeaponRangeTask(world.game, gi, false as any, weapon(PUNCH_RANGE));
+        brute.unitOrderTrait.addTask(task);
+        // Where the Brute is after each tick, as tile:sub-cell:leptons.
+        const trail: string[] = [];
+        let ticks = 0;
+        while (ticks < 600 && brute.unitOrderTrait.hasTasks()) {
+            world.game.currentTick = ++ticks;
+            brute.unitOrderTrait[NotifyTick.onTick](brute, 1);
+            trail.push(brute.tile.id + ':' + brute.position.subCell + ':' + Math.round(leptonsBetween(brute, gi)));
+        }
+        // The step inside (4,4) reaches spot 4, 362 leptons out, and the walk goes on from there.
+        const stepEnd = trail.indexOf('4_4:4:362');
+        expect(stepEnd).toBeGreaterThan(-1);
+        expect(stepEnd).toBeLessThan(trail.length - 1);
+        expect(task.status).toBe(TaskStatus.Finished);
+        expect(brute.moveTrait.lastMoveResult).toBe(MoveResult.Success);
+        expect(brute.tile.id).not.toBe('4_4');
+        expect(leptonsBetween(brute, gi)).toBeLessThanOrEqual(PUNCH_RANGE * LEPTONS);
+    });
+
+    // The AC-2b layout with a Rhino on (5,5): the step to spot 3 of (6,5)
+    // ends 202 leptons out, inside Smash's 281.6, so the approach ends there.
+    test('AC-2: a step that ends in weapon range ends the approach on the start tile', () => {
+        const world = makeWorld(12, 12);
+        const rhino = spawn(world, RHINO, 'vehicle', 'enemy', 5, 5);
+        const brute = spawn(world, BRUTE, 'infantry', 'me', 6, 5, 2);
+        const run = approach(world, brute, rhino, SMASH_RANGE);
         expect(run.finished).toBe(true);
         expect(run.result).toBe(MoveResult.Success);
-        expect(run.visited).toEqual(['4_4']);
-        expect(run.subCell).toBe(4);
-        expect(Math.round(run.leptons)).toBe(362);
-        expect(run.leptons).toBeGreaterThan(PUNCH_RANGE * LEPTONS);
+        expect(run.visited).toEqual(['6_5']);
+        expect(run.subCell).toBe(3);
+        expect(run.leptons).toBeLessThanOrEqual(SMASH_RANGE * LEPTONS);
     });
 });
 
@@ -434,5 +461,99 @@ describe('AC-5: an infantry without CloseRange approaches as before', () => {
         const gi = spawn(world, GI, 'infantry', 'me', 9, 5, 2);
         const run = approach(world, gi, rhino, SMASH_RANGE);
         expect(outcome(run)).toEqual({ tile: '5_6', subCell: 2, finished: true, result: MoveResult.Success });
+    });
+});
+
+describe('F2: a stop taken under 307.2 but out of weapon range does not strand the Brute', () => {
+    // TechnoClass::SelectWeapon 0x6F3330 gives the Brute Smash (1.1 cells)
+    // only against a target its Punch warhead does 0% to: a vehicle
+    // ([Battering] Verses light/medium/heavy 0%, [Smashing] 100%/20%/100%).
+    // Against a vehicle on its cell centre every neighbouring spot is 202,
+    // 271, 326, 373, 384 or 452 leptons out (flat), so the 307.2 clause only
+    // takes a spot Smash cannot reach WHEN the range is measured in 3D: a Rhino
+    // one level up (104.5 leptons) is 291 leptons from the diagonal spot.
+    const dist3 = (a: any, b: any) => {
+        const p = a.position.worldPosition;
+        const q = b.position.worldPosition;
+        return Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+    };
+
+    test('the first approach stops on the diagonal out of range; the next one, as AttackTask starts it, leaves that tile and ends in range', () => {
+        const world = makeWorld(12, 12);
+        world.tileAt(5, 5).z = 1;
+        const rhino = spawn(world, RHINO, 'vehicle', 'enemy', 5, 5);
+        const brute = spawn(world, BRUTE, 'infantry', 'me', 9, 1, 2);
+
+        const first = approach(world, brute, rhino, SMASH_RANGE);
+        expect(first.finished).toBe(true);
+        expect(first.tile).toBe('6_4');
+        expect(Math.round(first.leptons)).toBe(272);
+        expect(Math.round(dist3(brute, rhino))).toBe(291);
+        expect(dist3(brute, rhino)).toBeGreaterThan(SMASH_RANGE * LEPTONS);
+
+        // AttackTask counts a re-approach that ends on the same tile towards
+        // MAX_MOVE_ATTEMPTS (3) and drops the attack past it; this one must
+        // not: on its start tile the Brute's own spot counts as taken
+        // (0x4D60E4 runs with the unit on the map), so the tile is no stop.
+        const second = approach(world, brute, rhino, SMASH_RANGE);
+        expect(second.finished).toBe(true);
+        expect(second.tile).not.toBe('6_4');
+        expect(Math.round(dist3(brute, rhino))).toBe(228);
+        expect(dist3(brute, rhino)).toBeLessThanOrEqual(SMASH_RANGE * LEPTONS);
+    });
+});
+
+describe('ported constants of 0x481180 and 0x4D623F, pinned at their boundaries', () => {
+    // The Brute stands well away on (9,5), so its own spot plays no part. The
+    // tile asked about is (6,5); the coordinates handed in lie in (5,5), the way
+    // Approach_Target hands over its target's coordinates (useCellCoords 1).
+    const setup = (range = SMASH_RANGE) => {
+        const world = makeWorld(12, 12);
+        const target = spawn(world, GI, 'infantry', 'enemy', 5, 5, 2);
+        const brute = spawn(world, BRUTE, 'infantry', 'me', 9, 5, 2);
+        const task: any = new MoveInWeaponRangeTask(world.game, target, false as any, weapon(range));
+        return { world, target, brute, task, tile: world.tileAt(6, 5) };
+    };
+    /** Absolute leptons of an in-cell point of (5,5). */
+    const inCell55 = (x: number, y: number) => new Vector2(5 * LEPTONS + x, 5 * LEPTONS + y);
+
+    // Rows of 0x81CC84: spot 3 -> {0,1,4,2}, spot 4 -> {0,2,3,1}; entries below 2 are passed over.
+    test('spot 3 named and taken: the fallback row tries spot 4, then spot 2', () => {
+        const { world, brute, task, tile } = setup();
+        const named3 = inCell55(100, 200);
+        spawn(world, GI, 'infantry', 'me', 6, 5, 3);
+        expect(task.findInfantrySubposition(brute, tile, named3, false)).toBe(4);
+        spawn(world, GI, 'infantry', 'me', 6, 5, 4);
+        expect(task.findInfantrySubposition(brute, tile, named3, false)).toBe(2);
+    });
+
+    test('spot 4 named and taken: the fallback row tries spot 2, then spot 3', () => {
+        const { world, brute, task, tile } = setup();
+        const named4 = inCell55(200, 200);
+        spawn(world, GI, 'infantry', 'me', 6, 5, 4);
+        expect(task.findInfantrySubposition(brute, tile, named4, false)).toBe(2);
+        spawn(world, GI, 'infantry', 'me', 6, 5, 2);
+        expect(task.findInfantrySubposition(brute, tile, named4, false)).toBe(3);
+    });
+
+    // In-cell (188,128) is exactly 60 leptons from the centre and names spot 2
+    // (x > 128, y = 128). One lepton nearer, (187,128), names none, and the
+    // free spot of (6,5) nearest the point is spot 3 (147 leptons; spot 2 is 268).
+    test('the centre threshold: 60 leptons out names a spot, 59 does not', () => {
+        const { brute, task, tile } = setup();
+        expect(task.findInfantrySubposition(brute, tile, inCell55(188, 128), false)).toBe(2);
+        expect(task.findInfantrySubposition(brute, tile, inCell55(187, 128), false)).toBe(3);
+    });
+
+    // The target at in-cell (x, 192) of (5,5) names spot 4; spot 4 of (6,5) is
+    // lepton (1728,1472), so the flat distance is 448 - x. Weapon range 0.5 cell
+    // (128 leptons) reaches neither, so only the 307.2 clause can take the tile,
+    // on the distance as an int out of _ftol (truncated).
+    test('the 307.2 clause: a truncated 307 (307.6) takes the tile, a truncated 308 (308.5) does not', () => {
+        const { target, brute, task, tile } = setup(0.5);
+        target.position.setTileOffset(new Vector2(140.4, 192));
+        expect(task.findCloseRangeStopSubCell(brute, tile)).toBe(4);
+        target.position.setTileOffset(new Vector2(139.5, 192));
+        expect(task.findCloseRangeStopSubCell(brute, tile)).toBeUndefined();
     });
 });

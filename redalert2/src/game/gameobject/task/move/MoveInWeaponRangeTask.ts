@@ -62,8 +62,12 @@ export class MoveInWeaponRangeTask extends MoveTask {
     private closeRangeStartTile?: any;
     /** The approach has asked once for the step inside the start tile (0x4D5D41). */
     private closeRangeStartSeen: boolean = false;
-    /** The unit is on its last leg, inside one tile, to the sub-cell the approach ends on. */
+    /** The unit is on a leg inside one tile, to a sub-cell (startIntraCellMove). */
     private closeRangeStepping: boolean = false;
+    /** That leg is the step inside the start tile (0x4D5D41), not the walk to a stop tile's sub-cell. */
+    private closeRangeIntraCellStep: boolean = false;
+    /** The approach's bridge layer before the step overwrote it, for the walk on after the step. */
+    private closeRangeStepFromBridge: boolean = false;
     constructor(game: any, target: any, unit: any, weapon: any) {
         super(game, target instanceof GameObject
             ? target.isBuilding()
@@ -129,6 +133,7 @@ export class MoveInWeaponRangeTask extends MoveTask {
     updateTarget(tile: any, toBridge: boolean, targetOffset?: Vector2): void {
         // A new destination replaces the leg inside the tile with a path.
         this.closeRangeStepping = false;
+        this.closeRangeIntraCellStep = false;
         super.updateTarget(tile, toBridge, targetOffset);
     }
     cancel() {
@@ -237,8 +242,10 @@ export class MoveInWeaponRangeTask extends MoveTask {
         if (this.isInWeaponRangeAt(unit, tile)) {
             return true;
         }
+        // The leg to a stop tile's sub-cell ends the approach wherever it ends
+        // (the 307.2 clause); the step inside the start tile only in range.
         return this.isCloseRangeInfantry(unit) &&
-            ((this.closeRangeStepping && tile === unit.tile) ||
+            ((this.closeRangeStepping && !this.closeRangeIntraCellStep && tile === unit.tile) ||
                 this.findCloseRangeStopSubCell(unit, tile) !== undefined);
     }
     /**
@@ -320,6 +327,18 @@ export class MoveInWeaponRangeTask extends MoveTask {
      * approach call. This takes the free spot nearest the coordinates, the
      * one those repeated draws settle on WHEN any spot passes. Upgrade path:
      * draw the rotation from the game's RNG and hold it for the approach.
+     *
+     * ceiling: both retail calls pass alt 0 (the pushes at 0x4D5EAD and 0x4D60C8),
+     * so retail counts the spots taken on the ground layer
+     * (OccupationFlags, cell+0x124) even for a cell with a bridge deck and a
+     * unit on that deck; AltOccupationFlags (cell+0x128) is never read here.
+     * This counts the layer the unit would stand on, because the stop test
+     * (MoveTask.canStopAtTile) and startIntraCellMove keep one infantryman
+     * per spot PER LAYER: a ground-only count would send the unit onto a deck
+     * spot another infantryman holds. Only a CloseRange infantryman next to
+     * its target on or under a deck sees a difference. Upgrade path: count
+     * the ground layer here and let the arrival on a taken deck spot fall
+     * back to MoveTask's free-spot relocation (relocateToSubCell).
      */
     private findInfantrySubposition(unit: any, tile: any, coords: Vector2, selfIsThere: boolean): number | undefined {
         const bridge = tile === unit.tile
@@ -416,28 +435,52 @@ export class MoveInWeaponRangeTask extends MoveTask {
      * - On the tile it started on it is asked once for the step inside the
      *   cell (findCloseRangeIntraCellStep).
      * - On any tile that is a stop for it (findCloseRangeStopSubCell) it
-     *   walks to the sub-cell the tile was judged by.
-     * The approach ends WHEN that last leg does, in weapon range or not; the
-     * attack that started it decides what follows.
+     *   walks to the sub-cell the tile was judged by. The approach ends WHEN
+     *   that leg does, in weapon range or not (the 307.2 clause).
+     * - WHEN the step inside the start tile ends out of weapon range, the
+     *   approach goes on to the target's tile. Retail's step sets v158 and
+     *   jumps to LABEL_143, which hands SetDestination (vtable +0x480,
+     *   gamemd.exe.c:178780) v159, on that path still the target's own cell
+     *   (c:178673); the next calls leave at the top once IsCloseEnough holds.
+     *   closeRangeStartSeen keeps the step from repeating on that tile.
      */
     private tickCloseRange(unit: any): void {
-        if (this.closeRangeStepping ||
-            this.isCancelling() ||
+        if (this.isCancelling() ||
             unit.moveTrait.isDisabled() ||
             unit.moveTrait.moveState !== MoveState.ReachedNextWaypoint ||
             this.isInWeaponRangeAt(unit, unit.tile)) {
             return;
         }
+        if (this.closeRangeStepping) {
+            // The leg's one waypoint is set while the unit walks it, and
+            // ReachedNextWaypoint with it set means the leg is over.
+            if (this.closeRangeIntraCellStep && unit.moveTrait.currentWaypoint) {
+                this.updateTarget(this.targetTileOf(this.target), this.closeRangeStepFromBridge);
+            }
+            return;
+        }
         let subCell: number | undefined;
+        let intraCell = false;
         if (!this.closeRangeStartSeen && unit.tile === this.closeRangeStartTile) {
             this.closeRangeStartSeen = true;
             subCell = this.findCloseRangeIntraCellStep(unit);
+            intraCell = subCell !== undefined;
         }
         subCell ??= this.findCloseRangeStopSubCell(unit, unit.tile);
         if (subCell !== undefined && subCell !== unit.position.subCell) {
-            this.closeRangeStepping = true;
+            this.closeRangeStepFromBridge = this.toBridge;
             this.startIntraCellMove(unit, subCell);
+            this.closeRangeStepping = true;
+            this.closeRangeIntraCellStep = intraCell;
         }
+    }
+    /** The tile an approach aims at for `target`: a building's centre tile, a unit's own tile, a cell itself. */
+    private targetTileOf(target: any): any {
+        return target instanceof GameObject
+            ? target.isBuilding()
+                ? (target as any).centerTile
+                : target.tile
+            : target;
     }
     /**
      * The unit's firing position at `tile`, at the height it would actually fire
@@ -489,11 +532,7 @@ export class MoveInWeaponRangeTask extends MoveTask {
         }
     }
     retarget(newTarget: any, updatePath: boolean) {
-        const targetTile = newTarget instanceof GameObject
-            ? newTarget.isBuilding()
-                ? (newTarget as any).centerTile
-                : newTarget.tile
-            : newTarget;
+        const targetTile = this.targetTileOf(newTarget);
         if (this.bomberManeuverTile) {
             this.bomberQueuedTargetTile = targetTile;
         }
@@ -525,11 +564,7 @@ export class MoveInWeaponRangeTask extends MoveTask {
             }
         }
         if (this.shouldAirStrafe(unit) && !this.isCancelling()) {
-            this.updateTarget(this.target instanceof GameObject
-                ? this.target.isBuilding()
-                    ? (this.target as any).centerTile
-                    : this.target.tile
-                : this.target, false);
+            this.updateTarget(this.targetTileOf(this.target), false);
             if (!this.isAirStrafeCloseEnough(unit)) {
                 const strafeDest = this.findStrafeDestination(unit, this.targetTile);
                 if (strafeDest) {
@@ -543,11 +578,7 @@ export class MoveInWeaponRangeTask extends MoveTask {
             !this.bomberManeuverTile) {
             this.bomberInitialLock = false;
             const unitPos = unit.position.getMapPosition();
-            const targetTile = this.target instanceof GameObject
-                ? this.target.isBuilding()
-                    ? (this.target as any).centerTile
-                    : this.target.tile
-                : this.target;
+            const targetTile = this.targetTileOf(this.target);
             const direction = new Vector2(targetTile.rx + 0.5, targetTile.ry + 0.5)
                 .clone()
                 .multiplyScalar(Coords.LEPTONS_PER_TILE)
