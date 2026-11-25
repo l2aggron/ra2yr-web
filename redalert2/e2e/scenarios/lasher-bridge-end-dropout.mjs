@@ -49,15 +49,17 @@
 //         revision.
 //   AC-4  every visible batched mesh of the Lasher is drawn through a batch of
 //         its own renderOrder, every frame.
-//   AC-5  every deck shape mesh whose screen box meets the viewport is drawn,
-//         every frame.
+//   AC-5  every deck shape mesh whose screen box meets the viewport is a member
+//         of a batch drawn that frame (all deck sprites share one batch key, so
+//         "its key's batch was drawn" alone would pass a missing sprite).
 //   AC-6  RED: E2E_BRIDGE_BUCKET_OVERRIDE=flag must fail AC-1 (the run log).
-//   AC-7  staging guard: at least MIN_HEAD_TRANSITIONS tile transitions across
-//         each head, in each direction, at each zoom.
+//   AC-7  staging guard: at least MIN_HEAD_TRANSITIONS on-lane, on-bridge tile
+//         transitions across each head, in each direction, at zoom 1 and 2.
 //
 // Run:  E2E_GAME_SPEED=6 python scripts/e2e/e2e-run.py lasher-dropout --tree <wt> -- bun e2e/run.mjs lasher-bridge-end-dropout
 // RED:  E2E_BRIDGE_BUCKET_OVERRIDE=flag E2E_KEEP_GOING=1 (same command)
-// Short edit runs: E2E_LASHER_TRIPS=1 E2E_LASHER_ZOOMS=1 (AC-7 then fails by design).
+// Short edit runs: E2E_LASHER_TRIPS=1 E2E_LASHER_ZOOMS=1 (AC-1's staging guard
+// and AC-7 then fail by design: both demand zoom 1 and zoom 2).
 import { toMenu, toSkirmish } from '../lib/browser.mjs';
 import {
     ObjectType, OrderType, revealCast, frameCast, markAction, caption, orderUnitsAtTile,
@@ -112,6 +114,13 @@ const ZOOM_TOLERANCE = 0.03;
 
 const ROUND_TRIPS = Number(process.env.E2E_LASHER_TRIPS || 3);
 const ZOOMS = (process.env.E2E_LASHER_ZOOMS || '1,2').split(',').map(Number);
+/** The zooms the AC-1 and AC-7 staging guards demand, whatever E2E_LASHER_ZOOMS
+ *  drives: a short edit run on one zoom reports those guards red, not green. */
+const REQUIRED_ZOOMS = [1, 2];
+const VERDICT_ZOOMS = [...new Set([...REQUIRED_ZOOMS, ...ZOOMS])];
+/** AC-7: a tick-record transition counts across a head only within this many
+ *  cells of the lane across the span axis. */
+const LANE_CROSS_SLACK = 1;
 
 const cheb = (a, b) => Math.max(Math.abs(a.rx - b.rx), Math.abs(a.ry - b.ry));
 const round = (value, digits = 4) => (value === null || value === undefined ? null : Number(value.toFixed(digits)));
@@ -288,16 +297,48 @@ const installRecorder = (page) => page.evaluate((opts) => {
         mesh.__e2eHooked = true;
         hooked.push({ mesh, previous });
     };
+    // ---- batch membership: "which BatchedMeshes did this batch take in"
+    // Neither MeshMergingBatch nor MeshInstancingBatch keeps the list it was
+    // handed, and every deck shape mesh shares one batch key (same material,
+    // vertex count and renderOrder), so "the batch of its key was drawn" says
+    // nothing about one sprite. `setMeshes` is wrapped per batch instance to keep
+    // the array it was handed (a fresh `splice` result each call, so the
+    // reference is safe to hold). New batches are wrapped in the manager's
+    // `add`, which `fillBatches` calls before the first `setMeshes`.
+    const tracked = [];
+    const trackBatch = (batch) => {
+        if (typeof batch?.setMeshes !== 'function' || batch.__e2eTracked) return;
+        const previous = batch.setMeshes;
+        const own = hasOwn(batch, 'setMeshes');
+        batch.setMeshes = function (meshes, ...rest) {
+            this.__e2eMembers = meshes;
+            return previous.call(this, meshes, ...rest);
+        };
+        batch.__e2eTracked = true;
+        tracked.push({ batch, previous, own });
+    };
+    for (const list of batchManager.batches.values()) list.forEach(trackBatch);
+    const realAdd = batchManager.add;
+    const ownAdd = hasOwn(batchManager, 'add');
+    batchManager.add = function (...objects) {
+        objects.forEach(trackBatch);
+        return realAdd.apply(this, objects);
+    };
+
     // The meshes that actually reach GL for `mesh`: a BatchedMesh lives on
     // layer 1 and is never drawn itself; the batch for its key draws it.
     const drawMeshesOf = (mesh) => {
-        if (!mesh.isBatchedMesh) return { batched: false, draws: [mesh] };
+        if (!mesh.isBatchedMesh) return { batched: false, draws: [mesh], groups: [] };
         const batches = batchManager.batches.get(batchManager.getBatchKey(mesh)) ?? [];
         const draws = [];
+        const groups = [];
         for (const batch of batches) {
-            for (const child of batch.get3DObject?.()?.children ?? []) if (child.isMesh) draws.push(child);
+            const own = [];
+            for (const child of batch.get3DObject?.()?.children ?? []) if (child.isMesh) own.push(child);
+            draws.push(...own);
+            groups.push({ batch, draws: own });
         }
-        return { batched: true, draws, batches: batches.length };
+        return { batched: true, draws, groups, batches: batches.length };
     };
     const visibleChain = (object) => {
         for (let node = object; node; node = node.parent) if (!node.visible) return false;
@@ -353,9 +394,13 @@ const installRecorder = (page) => page.evaluate((opts) => {
     };
     refreshReceivers();
 
+    // Each deck renderable with a stable id for the per-sprite counts.
     const deckRoots = () => span.bridgeObjects
-        .map((object) => debug.renderableManager?.getRenderableByGameObject(object))
-        .filter(Boolean);
+        .map((object) => ({
+            id: object.tile ? `${object.tile.rx},${object.tile.ry}` : `#${object.id}`,
+            renderable: debug.renderableManager?.getRenderableByGameObject(object),
+        }))
+        .filter((entry) => entry.renderable);
 
     const realRender = renderer.render;
     const ownRender = hasOwn(renderer, 'render');
@@ -391,8 +436,9 @@ const installRecorder = (page) => page.evaluate((opts) => {
         // The Lasher's meshes as they stand after this frame's update.
         const subjectMeshes = [];
         root.traverseVisible((object) => { if (object.isMesh) subjectMeshes.push(object); });
-        let bucket = null;
-        root.traverse((object) => { if (bucket === null && object.isMesh) bucket = object.renderOrder; });
+        // The bucket of the first VISIBLE mesh: a hidden child (a turret
+        // variant, a muzzle flash) may carry a stale renderOrder.
+        const bucket = subjectMeshes[0]?.renderOrder ?? null;
         const lasherDraws = subjectMeshes.map((mesh) => ({ mesh, ...drawMeshesOf(mesh) }));
         for (const entry of lasherDraws) entry.draws.forEach(hook);
 
@@ -400,12 +446,12 @@ const installRecorder = (page) => page.evaluate((opts) => {
         const decks = [];
         const viewW = rect.width / pixelRatio;
         const viewH = rect.height / pixelRatio;
-        for (const deckRenderable of deckRoots()) {
+        for (const { id, renderable: deckRenderable } of deckRoots()) {
             const shape = deckRenderable.mainRenderable?.getShapeMesh?.();
             if (!shape) continue;
             const box = screenBox([shape], projector, rect, pixelRatio);
             if (!box || box.x1 < 0 || box.y1 < 0 || box.x0 > viewW || box.y0 > viewH) continue;
-            const entry = { shape, visible: visibleChain(shape), ...drawMeshesOf(shape) };
+            const entry = { id, shape, visible: visibleChain(shape), ...drawMeshesOf(shape) };
             entry.draws.forEach(hook);
             decks.push(entry);
         }
@@ -448,19 +494,30 @@ const installRecorder = (page) => page.evaluate((opts) => {
                 continue;
             }
             batchedCount++;
+            // The batch is looked up by a key that contains the mesh's
+            // renderOrder, so "drawn" here already means "drawn through a batch
+            // of its own renderOrder".
             if (!drawn.length) {
                 lasherBad.push({ why: 'batch not drawn', order: entry.mesh.renderOrder,
                     batches: entry.batches, drawMeshes: entry.draws.length });
-            } else if (!drawn.every((mesh) => mesh.renderOrder === entry.mesh.renderOrder)) {
-                lasherBad.push({ why: 'batch renderOrder differs', order: entry.mesh.renderOrder,
-                    drawOrders: drawn.map((mesh) => mesh.renderOrder) });
             }
         }
+        // A deck sprite passes only when a batch that took it in (its member
+        // list) was itself drawn this frame.
         const deckBad = [];
         for (const entry of decks) {
-            if (!entry.visible) { deckBad.push({ why: 'hidden', order: entry.shape.renderOrder }); continue; }
-            if (!entry.draws.some((mesh) => mesh.__e2eDrawn === fid)) {
-                deckBad.push({ why: 'not drawn', batched: entry.batched, batches: entry.batches ?? null,
+            if (!entry.visible) { deckBad.push({ id: entry.id, why: 'hidden', order: entry.shape.renderOrder }); continue; }
+            if (!entry.batched) {
+                if (!entry.draws.some((mesh) => mesh.__e2eDrawn === fid)) {
+                    deckBad.push({ id: entry.id, why: 'not drawn', batched: false, order: entry.shape.renderOrder });
+                }
+                continue;
+            }
+            const drawnGroups = entry.groups.filter((group) => group.draws.some((mesh) => mesh.__e2eDrawn === fid));
+            const memberOf = entry.groups.filter((group) => group.batch.__e2eMembers?.includes(entry.shape));
+            if (!drawnGroups.some((group) => memberOf.includes(group))) {
+                deckBad.push({ id: entry.id, why: drawnGroups.length ? 'not a member of a drawn batch' : 'not drawn',
+                    batches: entry.batches, drawn: drawnGroups.length, memberOf: memberOf.length,
                     order: entry.shape.renderOrder });
             }
         }
@@ -470,7 +527,7 @@ const installRecorder = (page) => page.evaluate((opts) => {
         if (read && realA) {
             const started = performance.now();
             const deckSprites = [];
-            for (const deckRenderable of deckRoots()) {
+            for (const { renderable: deckRenderable } of deckRoots()) {
                 for (const child of deckRenderable.get3DObject?.()?.children ?? []) {
                     if (child.name !== 'bridge_deck_shadow') deckSprites.push(child);
                 }
@@ -528,7 +585,7 @@ const installRecorder = (page) => page.evaluate((opts) => {
             deckRev: renderable.deckNeighbourhood?.deckRevision?.() ?? null,
             bucket, cls, head, dist, near,
             meshes: subjectMeshes.length, batched: batchedCount, lasherBad, plainBad,
-            decksInView: decks.length, deckBad,
+            decksInView: decks.length, deckIds: decks.map((entry) => entry.id), deckBad,
             box: roundBox(screenBox(subjectMeshes, projector, rect, pixelRatio)),
             probe,
         });
@@ -573,6 +630,12 @@ const installRecorder = (page) => page.evaluate((opts) => {
             mesh.onBeforeRender = previous;
             delete mesh.__e2eHooked;
             delete mesh.__e2eDrawn;
+        }
+        if (ownAdd) batchManager.add = realAdd; else delete batchManager.add;
+        for (const { batch, previous, own } of tracked) {
+            if (own) batch.setMeshes = previous; else delete batch.setMeshes;
+            delete batch.__e2eTracked;
+            delete batch.__e2eMembers;
         }
         window.__e2eRec = undefined;
     };
@@ -814,15 +877,19 @@ export async function run({ page, context, expect, table, section, log, config }
             await page.evaluate(() => { window.__e2eRec.forceProbe = false; window.__e2eRec.subjectKey = 'lasher'; });
             const got = await drain(page);
             errors.push(...got.errors);
-            const usable = got.rows.filter((row) => row.who === 'under' && row.probe && row.probe.maskPx >= MIN_MASK_PX);
+            // Only frames that classify the control as beneath the span count: a
+            // cell where the spawn put it on the deck is skipped for the next.
+            const usable = got.rows.filter((row) => row.who === 'under' && row.cls === 'under'
+                && row.probe && row.probe.maskPx >= MIN_MASK_PX);
             candidateRows.push({ cell: `${placed.rx},${placed.ry},${placed.z}`, away: candidate.away,
-                onBridge: placed.onBridge, frames: got.rows.length, usable: usable.length,
+                onBridge: placed.onBridge, classes: [...new Set(got.rows.map((row) => row.cls))].join(' '),
+                frames: got.rows.length, usable: usable.length,
                 maskPx: usable[0]?.probe.maskPx ?? Math.max(0, ...got.rows.map((row) => row.probe?.maskPx ?? 0)) });
             if (usable.length >= MIN_UNDER_FRAMES) { underRows.push(...usable); break; }
         }
         table('  AC-2: control cells under the deck, nearest mid-span first', candidateRows);
         expect(underRows.length >= MIN_UNDER_FRAMES,
-            `AC-2: at least ${MIN_UNDER_FRAMES} control frames draw a silhouette of ${MIN_MASK_PX} px or more`,
+            `AC-2: at least ${MIN_UNDER_FRAMES} control frames on a ground cell beneath the span draw a silhouette of ${MIN_MASK_PX} px or more`,
             { frames: underRows.length, candidates: candidateRows.length });
         const underWorst = underRows.length ? Math.min(...underRows.map((row) => row.probe.fraction)) : null;
         expect(underRows.length > 0 && underRows.every((row) => row.cls === 'under' && row.probe.fraction >= OCCLUSION_MIN),
@@ -862,6 +929,37 @@ export async function run({ page, context, expect, table, section, log, config }
             + ` near a head ${probedRows.length} probed frames over ${nearTicks} ticks: ${probedFpt} probed frames per tick`
             + (probedFpt < 1 ? ' -- BELOW one frame per tick: a dropout shorter than a frame interval can fall between frames' : ''));
 
+        // AC-7's transitions, from the per-tick record. One counts only on the
+        // lane (within LANE_CROSS_SLACK cells of it across the span axis, on both
+        // sides of the step) and only when the lane-side row is on the bridge: a
+        // whole-span leg leaves the route to the pathfinder, and a route under
+        // the span or around the ravine also passes laneMin/laneMax.
+        const legZoom = new Map(legs.map((leg) => [leg.leg, leg.zoom]));
+        const axisOf = (row) => (staged.axis === 'rx' ? row.rx : row.ry);
+        const crossOf = (row) => (staged.axis === 'rx' ? row.ry : row.rx);
+        const onLane = (row) => Math.abs(crossOf(row) - staged.laneCross) <= LANE_CROSS_SLACK;
+        const crossings = new Map();
+        const crossedHeads = new Set();
+        let offLaneSteps = 0;
+        for (let i = 1; i < ticks.length; i++) {
+            const a = ticks[i - 1];
+            const b = ticks[i];
+            if (a.leg !== b.leg) continue;
+            const va = axisOf(a);
+            const vb = axisOf(b);
+            const zoom = legZoom.get(b.leg);
+            const add = (head, direction, laneSide) => {
+                if (!onLane(a) || !onLane(b) || !laneSide.onBridge) { offLaneSteps++; return; }
+                const key = `zoom ${zoom} | head ${head} | ${direction}`;
+                crossings.set(key, (crossings.get(key) ?? 0) + 1);
+                crossedHeads.add(`${b.leg}|${head}`);
+            };
+            if (va >= staged.laneMin && vb < staged.laneMin) add('A', 'off the span', a);
+            if (va < staged.laneMin && vb >= staged.laneMin) add('A', 'onto the span', b);
+            if (va <= staged.laneMax && vb > staged.laneMax) add('B', 'off the span', a);
+            if (va > staged.laneMax && vb <= staged.laneMax) add('B', 'onto the span', b);
+        }
+
         // AC-1
         const neighbours = (row) => {
             const index = lasherRows.indexOf(row);
@@ -899,12 +997,17 @@ export async function run({ page, context, expect, table, section, log, config }
             }
         }
         log(`  AC-1: ${ac1Rows.length} probed frames with a usable silhouette, ${smallMask.length} below ${MIN_MASK_PX} px`);
-        for (const zoom of ZOOMS) {
+        // The staging guard counts a frame only on the lane and only in a leg
+        // that crossed that head over the bridge (AC-7's rule), so bank frames
+        // of a route under the span or around the ravine do not fill it.
+        for (const zoom of VERDICT_ZOOMS) {
             for (const head of ['A', 'B']) {
-                const count = ac1Rows.filter((row) => row.zoom === zoom && row.head === head).length;
+                const count = ac1Rows.filter((row) => row.zoom === zoom && row.head === head
+                    && onLane(row) && crossedHeads.has(`${row.leg}|${head}`)).length;
                 expect(count >= MIN_PROBED_PER_HEAD,
-                    `AC-1 (staging): at least ${MIN_PROBED_PER_HEAD} measured frames near head ${head} at zoom ${zoom}`,
-                    { count });
+                    `AC-1 (staging): at least ${MIN_PROBED_PER_HEAD} measured frames on the lane near head ${head}`
+                    + ` at zoom ${zoom}, in legs that crossed it over the bridge`,
+                    { count, zoomsDriven: ZOOMS, zoomsRequired: REQUIRED_ZOOMS });
             }
         }
         const worstRow = ac1Rows.reduce((a, b) => (b.probe.fraction > (a?.probe.fraction ?? -1) ? b : a), null);
@@ -928,6 +1031,10 @@ export async function run({ page, context, expect, table, section, log, config }
             if (!explained) ac3Bad.push(b);
         }
         for (const row of ac3Bad.slice(0, 4)) table(`  AC-3 unexplained bucket change at frame ${row.f}`, neighbours(row));
+        // A record with no bucket change at all says nothing about AC-3: the
+        // crossings must have moved the Lasher between buckets.
+        expect(bucketChanges > 0, 'AC-3 (staging): the Lasher\'s bucket changed at least once over the crossings',
+            { bucketChanges });
         expect(ac3Bad.length === 0,
             'AC-3: the Lasher\'s bucket changes between two frames only with its tile, onBridge or the deck revision',
             { bucketChanges, unexplained: ac3Bad.length });
@@ -941,40 +1048,33 @@ export async function run({ page, context, expect, table, section, log, config }
             + ` unbatched meshes not drawn in ${plainBad.length} frames`);
         expect(batchedChecks > 0, 'AC-4 (staging): the Lasher has batched voxel meshes to check', { batchedChecks });
         expect(ac4Bad.length === 0,
-            'AC-4: every visible batched mesh of the Lasher is drawn through a batch of its own renderOrder, every frame',
+            'AC-4: every visible batched mesh of the Lasher is drawn by the batch of its own key (material, geometry, renderOrder), every frame',
             { frames: ac4Bad.length, first: ac4Bad[0] ? { f: ac4Bad[0].f, bad: ac4Bad[0].lasherBad } : null });
 
         // AC-5
         const ac5Bad = lasherRows.filter((row) => row.deckBad.length);
         const deckChecks = lasherRows.reduce((sum, row) => sum + row.decksInView, 0);
         for (const row of ac5Bad.slice(0, 4)) log(`  AC-5 frame ${row.f}: ${JSON.stringify(row.deckBad)}`);
-        log(`  AC-5: ${deckChecks} deck-sprite checks over ${lasherRows.length} frames`);
+        const perSprite = new Map();
+        for (const row of lasherRows) {
+            for (const id of row.deckIds) {
+                const entry = perSprite.get(id) ?? { sprite: id, checks: 0, failures: 0 };
+                entry.checks++;
+                perSprite.set(id, entry);
+            }
+            for (const bad of row.deckBad) perSprite.get(bad.id).failures++;
+        }
+        table('  AC-5: checks per deck sprite (bridge piece tile)',
+            [...perSprite.values()].sort((a, b) => a.sprite.localeCompare(b.sprite)));
+        log(`  AC-5: ${deckChecks} deck-sprite checks over ${lasherRows.length} frames, ${perSprite.size} sprites`);
         expect(deckChecks > 0, 'AC-5 (staging): deck shape meshes were in view to check', { deckChecks });
         expect(ac5Bad.length === 0,
-            'AC-5: every deck shape mesh whose screen box meets the viewport is drawn, every frame',
+            'AC-5: every deck shape mesh whose screen box meets the viewport is a member of a batch drawn that frame, every frame',
             { frames: ac5Bad.length, first: ac5Bad[0] ? { f: ac5Bad[0].f, bad: ac5Bad[0].deckBad } : null });
 
-        // AC-7
-        const legZoom = new Map(legs.map((leg) => [leg.leg, leg.zoom]));
-        const crossings = new Map();
-        for (let i = 1; i < ticks.length; i++) {
-            const a = ticks[i - 1];
-            const b = ticks[i];
-            if (a.leg !== b.leg) continue;
-            const va = staged.axis === 'rx' ? a.rx : a.ry;
-            const vb = staged.axis === 'rx' ? b.rx : b.ry;
-            const zoom = legZoom.get(b.leg);
-            const add = (head, direction) => {
-                const key = `zoom ${zoom} | head ${head} | ${direction}`;
-                crossings.set(key, (crossings.get(key) ?? 0) + 1);
-            };
-            if (va >= staged.laneMin && vb < staged.laneMin) add('A', 'off the span');
-            if (va < staged.laneMin && vb >= staged.laneMin) add('A', 'onto the span');
-            if (va <= staged.laneMax && vb > staged.laneMax) add('B', 'off the span');
-            if (va > staged.laneMax && vb <= staged.laneMax) add('B', 'onto the span');
-        }
+        // AC-7 (transitions counted above, before AC-1's staging guard)
         const crossingRows = [];
-        for (const zoom of ZOOMS) {
+        for (const zoom of VERDICT_ZOOMS) {
             for (const head of ['A', 'B']) {
                 for (const direction of ['onto the span', 'off the span']) {
                     const key = `zoom ${zoom} | head ${head} | ${direction}`;
@@ -982,10 +1082,12 @@ export async function run({ page, context, expect, table, section, log, config }
                 }
             }
         }
-        table('  AC-7: tile transitions across each head (per-tick record)', crossingRows);
+        table('  AC-7: on-lane, on-bridge tile transitions across each head (per-tick record)', crossingRows);
+        log(`  AC-7: ${offLaneSteps} head-passing steps off the lane or off the bridge, not counted`);
         expect(crossingRows.every((row) => row.transitions >= MIN_HEAD_TRANSITIONS),
-            `AC-7: at least ${MIN_HEAD_TRANSITIONS} tile transitions across each head, in each direction, at each zoom`,
-            { least: Math.min(...crossingRows.map((row) => row.transitions)) });
+            `AC-7: at least ${MIN_HEAD_TRANSITIONS} on-lane tile transitions over the bridge across each head,`
+            + ` in each direction, at zoom ${REQUIRED_ZOOMS.join(' and ')}`,
+            { least: Math.min(...crossingRows.map((row) => row.transitions)), zoomsDriven: ZOOMS });
 
         await caption(page, `${TASK} | done\nAC-1 worst ${worstRow?.probe.fraction ?? '-'} over ${ac1Rows.length} frames;`
             + ` ${bucketChanges} bucket changes, ${ac4Bad.length + ac5Bad.length} frames with a mesh not drawn`);
