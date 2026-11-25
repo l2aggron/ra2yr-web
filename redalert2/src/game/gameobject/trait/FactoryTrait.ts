@@ -100,7 +100,11 @@ export class FactoryTrait {
     isDoorMissionRunning(): boolean {
         return this.doorStage !== undefined;
     }
-    /** The factories that run retail's door mission; barracks and naval yards do not. */
+    /**
+     * The factories that run retail's door mission; barracks do not.
+     * Naval yards are left out on a guess: GAYARD and NAYARD carry WeaponsFactory=yes,
+     * and the flag at +3278 (c:66214) that may route them elsewhere is not identified.
+     */
     private usesDoorMission(building: any): boolean {
         return this.type === FactoryType.UnitType && !!building.rules.weaponsFactory;
     }
@@ -295,6 +299,10 @@ export class FactoryTrait {
                 }
                 break;
             case FactoryDoorStage.Close:
+                // ceiling: retail queues Guard here (c:66394-66400) and KickOutUnit
+                // accepts the factory once that mission starts; the exact tick is not
+                // traced, so the next Ready unit leaves on the following tick. Upgrade:
+                // trace QueueMission -> Mission_Guard switch in 0x44D880's caller.
                 if (now >= this.doorTimerEndTick) {
                     ended = true;
                 }

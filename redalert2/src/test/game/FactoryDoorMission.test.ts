@@ -277,7 +277,9 @@ describe('the next Ready vehicle waits for the closed door (AC-5)', () => {
         expect(closedAt).toBeDefined();
         const second = s.spawned[1];
         expect(second.tick).toBeGreaterThan(closedAt!);
-        expect(second.tick - closedAt!).toBe(1);
+        // ceiling: retail's stage-4 hand-off to Guard is not traced, so the gap
+        // after the closed door is pinned only from below (see FactoryTrait stage 4).
+        expect(second.tick - closedAt!).toBeGreaterThanOrEqual(1);
         expect(second.tick - first.tick).toBeGreaterThanOrEqual(42 + 15 + 42);
     });
 });
