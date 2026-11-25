@@ -6,6 +6,7 @@ import { MapShroudLayer } from "@/engine/renderable/entity/map/MapShroudLayer";
 import { ShpAggregator } from "@/engine/renderable/builder/ShpAggregator";
 import { MapSpriteBatchLayer } from "@/engine/renderable/entity/map/MapSpriteBatchLayer";
 import { BridgeOverlayTypes } from "@/game/map/BridgeOverlayTypes";
+import { DeckRevision } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as THREE from "three";
 export class MapRenderable {
     private gameObj: any;
@@ -34,6 +35,8 @@ export class MapRenderable {
     public terrainLayer: any;
     public overlayLayer: any;
     public smudgeLayer: any;
+    private deckRevision = new DeckRevision();
+    private detachDeckRevision?: () => void;
     private handleRadChange = (tiles: any) => {
         for (const tile of tiles) {
             this.invalidatedRadTiles.add(tile);
@@ -57,6 +60,9 @@ export class MapRenderable {
     }
     get3DObject() {
         return this.target;
+    }
+    getDeckRevision(): DeckRevision {
+        return this.deckRevision;
     }
     getGameObject() {
         return this.gameObj;
@@ -93,6 +99,7 @@ export class MapRenderable {
         this.smudgeLayer.meshNoDepth = true;
         this.addObject(this.smudgeLayer);
         this.mapRadiation.onChange.subscribe(this.handleRadChange);
+        this.detachDeckRevision = this.deckRevision.attach(gameObject.tileOccupation);
     }
     setShroud(shroud: any) {
         if (shroud !== this.mapShroud) {
@@ -185,6 +192,7 @@ export class MapRenderable {
         this.smudgeLayer.updateLighting();
     }
     dispose() {
+        this.detachDeckRevision?.();
         this.mapRadiation.onChange.unsubscribe(this.handleRadChange);
         this.tileLayer.dispose();
         this.debugLayer.dispose();

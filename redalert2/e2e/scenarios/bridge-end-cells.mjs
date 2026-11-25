@@ -57,6 +57,9 @@
 // comes from `gl.readPixels` in the same task as the render it belongs to.
 //
 // Run:  E2E_PORT=<port> E2E_VIDEO=1 bun run e2e bridge-end-cells
+// Repair act (task yr-bridge-bucket-memo-stale-on-repair): a tank parked on the
+// covered seam cell while the span is broken must be in front of the span once
+// it is repaired. RED: E2E_BRIDGE_DECK_REVISION_OVERRIDE=frozen (the stale memo).
 // RED:  E2E_BRIDGE_BUCKET_OVERRIDE=flag bun run e2e bridge-end-cells
 //       restores the pre-fix, flag-keyed bucket. The knob is read once and
 //       cached (`bridgeRenderOrder.ts:66-77`), so it is installed with
@@ -150,6 +153,9 @@ const PROBE_MS = 120;
 /** Standing still this long, short of the target, is a stuck drive. */
 const STUCK_SECONDS = 8;
 const LEG_SECONDS = 120;
+/** The repair act: the readback waits at least this many ticks after the
+ *  repair, so the new deck renderables and the unit's per-frame update have run. */
+const MIN_TICKS_AFTER_REPAIR = 15;
 const FRAME_PADDINGS = [0.85, 0.7, 0.55, 0.45, 0.35];
 
 const LEPTONS_PER_TILE = Coords.LEPTONS_PER_TILE;
@@ -323,6 +329,7 @@ const stage = (page, tankName, seamTiles) => page.evaluate(([unitName, vehicleTy
     window.__e2eCast = { game, seam: seamTank, under: underTank };
     window.__e2eSpan = {
         bridgeObjects, axis,
+        specKey: `${span.spec.start.id}:${span.spec.end.id}`,
         deckMid: mid.tile, deckElev, deckPlane,
         bankA, bankB,
         deckTiles: span.deck.map((cell) => cell.tile),
@@ -723,6 +730,15 @@ export async function run({ page, context, expect, table, section, log, config }
         }, override);
     }
 
+    // The repair act's RED knob: `DeckRevision.attach` reads it when the map
+    // renderable is built, i.e. at map load, so it is installed the same way.
+    const revisionOverride = process.env.E2E_BRIDGE_DECK_REVISION_OVERRIDE || null;
+    if (revisionOverride) {
+        await context.addInitScript((value) => {
+            (window.__ra2debug ??= {}).bridgeDeckRevisionOverride = value;
+        }, revisionOverride);
+    }
+
     const menu = await toMenu(page, { shell: true });
     log(`  menu: ${menu.slice(0, 100)}`);
     const previousMap = await page.evaluate((key) => localStorage.getItem(key), MAP_KEY);
@@ -739,6 +755,13 @@ export async function run({ page, context, expect, table, section, log, config }
             ? `the pre-fix, flag-keyed bucket override "${override}" is in force`
             : 'no bucket override is in force: this is the shipped bucket',
         { installed, wanted: override });
+
+    const revisionInstalled = await page.evaluate(() => window.__ra2debug.bridgeDeckRevisionOverride ?? null);
+    expect(revisionInstalled === revisionOverride,
+        revisionOverride
+            ? `the frozen-deck-revision override "${revisionOverride}" is in force (RED run)`
+            : 'no deck-revision override is in force: this is the shipped memo key',
+        { installed: revisionInstalled, wanted: revisionOverride });
 
     const phases = [];
     const phase = async (name) => {
@@ -1126,6 +1149,145 @@ export async function run({ page, context, expect, table, section, log, config }
             { ended: [arrival.rx, arrival.ry, arrival.tileZ], onBridge: arrival.onBridge, elev: arrival.elev,
                 onSpanDeck, hover, wouldOrder, aimedAt: staged.deckMid });
         await phase('deck pick');
+
+        // ------------------------------------------- the repair act (task
+        // yr-bridge-bucket-memo-stale-on-repair, its AC-5)
+        // A tank parked on the covered seam cell while the span is BROKEN is
+        // put in bucket 0 (no deck near it). Repairing the span must put it back
+        // in front of the restored deck. The unit never moves, so only the map's
+        // deck revision can tell its memo that the bucket is stale: with the
+        // revision frozen the tank keeps bucket 0 and the restored deck paints
+        // over it (RED).
+        section('repair act: a parked tank beside a repaired span');
+        await caption(page, 'yr-bridge-bucket-memo-stale-on-repair | AC-5\nbreaking the span, then parking a tank on the seam cell');
+        const broken = await page.evaluate(() => {
+            const debug = window.__ra2debug;
+            const game = debug.game;
+            const cast = window.__e2eCast;
+            const span = window.__e2eSpan;
+            // The mover may stand on the deck (the deck-pick step ended there):
+            // take it off before the span goes, or the span takes it.
+            const mover = cast.mover;
+            if (mover?.isSpawned) game.unspawnObject(mover);
+            mover?.dispose();
+            cast.moverGone = true;
+            // One destroy only takes its domino neighbours (3 of 51 deck tiles on
+            // this span, measured), so every piece goes: the span is broken.
+            const pieces = span.bridgeObjects.filter((object) => !object.isDestroyed);
+            if (!pieces.length) return { error: 'no standing deck piece to destroy' };
+            for (const piece of pieces) {
+                if (!piece.isDestroyed) game.destroyObject(piece, undefined, true);
+            }
+            return { destroyedAtTick: game.currentTick, pieces: pieces.length };
+        });
+        expect(!broken.error, 'repair act: a deck piece of the span was destroyed through the sim', broken);
+        let gone = null;
+        for (let i = 0; i < 100; i++) {
+            await page.waitForTimeout(200);
+            gone = await page.evaluate(() => {
+                const game = window.__ra2debug.game;
+                const left = window.__e2eSpan.deckTiles
+                    .filter((tile) => game.map.tileOccupation.getBridgeOnTile(tile)).length;
+                return { left, tick: game.currentTick };
+            });
+            if (gone.left === 0) break;
+        }
+        expect(gone.left === 0, 'repair act: the destroyed span left no deck on the map', gone);
+
+        // Park the tank NOW: its renderable decides its bucket with no deck near.
+        await page.evaluate(() => { const cast = window.__e2eCast; cast.seam = null; cast.seamGone = false; });
+        const parked = await placeTank(page, 'seam', TANK, { rx: seamShot.rx, ry: seamShot.ry });
+        expect(!parked.error, 'repair act: the tank was parked on the seam cell', parked);
+        const routeTilesAct = [...routeTiles, { rx: seamShot.rx, ry: seamShot.ry }];
+        const revealedAct = await revealCast(page, ['seam'], { extraTiles: routeTilesAct });
+        expect(revealedAct.clear, 'repair act: the seam cell and the span are out of the shroud', revealedAct);
+        let framedAct = null;
+        for (const padding of FRAME_PADDINGS) {
+            framedAct = await frameCast(page, ['seam'], { padding, extraTiles: routeTilesAct });
+            framedAct.padding = padding;
+            if (framedAct.visible) break;
+        }
+        expect(framedAct.visible && framedAct.shrouded.length === 0,
+            'repair act: the seam tank and the whole span are on screen at once, out of the shroud', framedAct);
+        // A caption, not a second markAction: markAction resets the recording's
+        // start, and the grouped clip must keep the acts before this one.
+        await caption(page, 'yr-bridge-bucket-memo-stale-on-repair | AC-5\nspan broken, tank parked on the seam cell; now repairing the span');
+        await page.waitForTimeout(2700);
+        const renderOrderOf = () => page.evaluate(() => {
+            const debug = window.__ra2debug;
+            const object = debug.renderableManager?.getRenderableByGameObject(window.__e2eCast.seam)?.get3DObject?.();
+            let order = null;
+            object?.traverse((child) => { if (child.isMesh && order === null) order = child.renderOrder; });
+            return order;
+        });
+        const orderBroken = await renderOrderOf();
+        // Staging precondition: with the span broken the parked tank sits behind
+        // deck height (bucket 0). Were it already in bucket 2, the readback below
+        // would pass with the revision frozen too and prove nothing.
+        expect(orderBroken === 0,
+            'repair act: with the span broken, the parked tank is in draw bucket 0', { orderBroken });
+        const repaired = await page.evaluate(() => {
+            const debug = window.__ra2debug;
+            const game = debug.game;
+            const span = window.__e2eSpan;
+            const huts = game.world.getAllObjects().filter((object) => object.isBuilding?.() && object.cabHutTrait);
+            const hut = huts.find((object) => {
+                const bounds = object.cabHutTrait.findClosestBridgeBounds();
+                return bounds && `${bounds.start.id}:${bounds.end.id}` === span.specKey;
+            });
+            if (!hut) return { error: `no bridge repair hut belongs to the span ${span.specKey}`, huts: huts.length };
+            if (!hut.cabHutTrait.canRepairBridge()) return { error: 'the hut says the span cannot be repaired' };
+            hut.cabHutTrait.repairBridge(game, debug.localPlayer);
+            const standing = span.deckTiles.filter((tile) => game.map.tileOccupation.getBridgeOnTile(tile));
+            // The repaired deck is NEW objects: point the readback at them.
+            span.bridgeObjects = [...new Set(standing.map((tile) => game.map.tileOccupation.getBridgeOnTile(tile)))];
+            return { repairedAtTick: game.currentTick, standing: standing.length, of: span.deckTiles.length,
+                hut: [hut.tile.rx, hut.tile.ry] };
+        });
+        expect(!repaired.error, 'repair act: the span was repaired through the sim (the repair hut)', repaired);
+        expect(repaired.standing > 0, 'repair act: the repair put deck pieces back on the map', repaired);
+        let afterTicks = null;
+        for (let i = 0; i < 50; i++) {
+            await page.waitForTimeout(100);
+            afterTicks = await page.evaluate((from) => window.__ra2debug.game.currentTick - from, repaired.repairedAtTick);
+            if (afterTicks >= MIN_TICKS_AFTER_REPAIR) break;
+        }
+        expect(afterTicks >= MIN_TICKS_AFTER_REPAIR,
+            `repair act: at least ${MIN_TICKS_AFTER_REPAIR} ticks passed after the repair before the readback`, { afterTicks });
+        await page.waitForTimeout(500);
+        await caption(page, 'yr-bridge-bucket-memo-stale-on-repair | AC-5\nspan repaired: the restored deck must not paint over the parked tank');
+        const repairShot = await occlusion(page, {
+            who: 'seam', radiusTiles: SUBJECT_RADIUS_TILES, threshold: DIFF_THRESHOLD,
+            leptonsPerTile: LEPTONS_PER_TILE,
+        });
+        expect(!repairShot.error, 'repair act: the tank was read back after the repair', repairShot);
+        const orderRepaired = await renderOrderOf();
+        const ticksAfterRepair = repairShot.tick - repaired.repairedAtTick;
+        log(`  repair act: tank render order ${orderBroken} while broken -> ${orderRepaired} after the repair;`
+            + ` readback ${JSON.stringify(repairShot)}`);
+        table('  repair act: the parked tank across the repair', [{
+            cell: `${repairShot.rx},${repairShot.ry}`, repairedAtTick: repaired.repairedAtTick,
+            readbackTick: repairShot.tick, ticksAfterRepair, orderBroken, orderRepaired,
+            deckPiecesBack: repaired.standing, maskPx: repairShot.maskPx,
+            coverFraction: repairShot.coverFraction, occludedPx: repairShot.occludedPx,
+            fraction: repairShot.fraction, limit: OCCLUSION_MAX,
+        }]);
+        await phase('repair act readback');
+        expect(repairShot.shrouded === false, 'repair act: the tank is out of the shroud', repairShot);
+        expect(repairShot.maskPx >= MIN_MASK_PX,
+            `repair act: the tank draws a silhouette of at least ${MIN_MASK_PX} px`, repairShot);
+        expect(repairShot.coverFraction >= MIN_COVER,
+            'repair act: the restored deck really does stand over this cell -- it paints at least'
+            + ` ${(MIN_COVER * 100).toFixed(0)}% of the tank's silhouette when the tank is not there`,
+            { coverFraction: repairShot.coverFraction, floor: MIN_COVER });
+        expect(ticksAfterRepair >= MIN_TICKS_AFTER_REPAIR,
+            `repair act (AC-5): the readback is at least ${MIN_TICKS_AFTER_REPAIR} ticks after the repair`,
+            { ticksAfterRepair });
+        expect(repairShot.fraction <= OCCLUSION_MAX,
+            'repair act (AC-5): the restored deck does not paint over the parked tank -- at most'
+            + ` ${(OCCLUSION_MAX * 100).toFixed(0)}% of its silhouette covered`,
+            { fraction: repairShot.fraction, limit: OCCLUSION_MAX, ticksAfterRepair, orderBroken, orderRepaired });
+        await page.waitForTimeout(2000);
 
         await caption(page, 'yr-bridge-end-cells | done\n'
             + `seam ${seamShot.fraction} covered, under-deck ${underShot.fraction}, ${samples.length} drive samples`);

@@ -98,6 +98,8 @@ interface MapRenderable {
     smudgeLayer?: any;
     /** The map object the layer is built over (MapRenderable.ts:61). */
     getGameObject?(): any;
+    /** The map-wide bridge deck change counter (MapRenderable.getDeckRevision). */
+    getDeckRevision?(): { value: number };
 }
 interface ImageFinder {
 }
@@ -216,9 +218,20 @@ export class RenderableFactory {
      * there the lookup is absent and the bucket falls back to the onBridge flag,
      * which is all a bridgeless test map can say.
      */
+    private deckNeighbourhood?: DeckNeighbourhood;
     private getDeckNeighbourhood(): DeckNeighbourhood | undefined {
-        const map = this.mapRenderable?.getGameObject?.();
-        return map?.tiles && map?.tileOccupation ? map as DeckNeighbourhood : undefined;
+        const mapRenderable = this.mapRenderable;
+        const map = mapRenderable?.getGameObject?.();
+        if (!map?.tiles || !map?.tileOccupation) {
+            return undefined;
+        }
+        // One object per map: the revision reads the MapRenderable's counter.
+        this.deckNeighbourhood ??= {
+            tiles: map.tiles,
+            tileOccupation: map.tileOccupation,
+            deckRevision: () => mapRenderable?.getDeckRevision?.().value ?? 0,
+        };
+        return this.deckNeighbourhood;
     }
     create(entity: GameEntity): RenderableEntity {
         let palette = this.theater.getPalette(entity.art.paletteType, entity.art.customPaletteName);

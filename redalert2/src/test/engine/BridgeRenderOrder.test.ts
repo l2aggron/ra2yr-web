@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { TerrainType } from '@/engine/type/TerrainType';
+import { TileOccupation } from '@/game/map/TileOccupation';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import {
     computeBridgeRenderOrder,
@@ -7,6 +9,7 @@ import {
     bridgeBucketIfChanged,
     BridgeBucketMemo,
     resetBridgeBucketOverride,
+    DeckRevision,
 } from '@/engine/renderable/entity/unit/bridgeRenderOrder';
 
 // Task yr-bridge-end-cells.
@@ -159,7 +162,7 @@ describe('deck neighbourhood', () => {
 });
 
 // The memo exists to skip the nine-cell scan for a unit that is standing
-// still, so it must key on EVERY input the decision reads. Keying on the tile
+// still, so it must key on each input the decision reads. Keying on the tile
 // and the draw height alone -- the pair that moves when a unit drives -- left
 // two transitions that never reached the renderer.
 describe('the per-frame memo', () => {
@@ -229,5 +232,75 @@ describe('the flag-only override', () => {
             delete debugRoot.bridgeBucketOverride;
             resetBridgeBucketOverride();
         }
+    });
+});
+
+// Task yr-bridge-bucket-memo-stale-on-repair: a unit that stands still keeps
+// its memo while a span beside it is repaired or destroyed.
+describe('deck revision', () => {
+    const tiles = [{ rx: 4, ry: 4, terrainType: TerrainType.Clear }, { rx: 4, ry: 5, terrainType: TerrainType.Clear }];
+    const makeOccupation = () =>
+        new TileOccupation({
+            getAll: () => tiles,
+            getInRectangle: (pos: any) => [pos],
+        });
+    const bridgeObject = { isOverlay: () => true, isBridge: () => true, isBuilding: () => false, isTiberium: () => false, isHighBridge: () => true, isBridgePlaceholder: () => false, rules: { land: 0, wall: false }, getFoundation: () => ({ width: 1, height: 1 }) };
+    const otherObject = { isOverlay: () => false, isBridge: () => false, isBuilding: () => false, rules: {}, getFoundation: () => ({ width: 1, height: 1 }) };
+
+    test('a bridge overlay added bumps the revision', () => {
+        const occupation = makeOccupation();
+        const revision = new DeckRevision();
+        revision.attach(occupation);
+        occupation.occupyTileRange(tiles[0], bridgeObject);
+        expect(revision.value).toBe(1);
+    });
+
+    test('a bridge overlay removed bumps the revision', () => {
+        const occupation = makeOccupation();
+        const revision = new DeckRevision();
+        revision.attach(occupation);
+        occupation.occupyTileRange(tiles[0], bridgeObject);
+        occupation.unoccupyTileRange(tiles[0], bridgeObject);
+        expect(revision.value).toBe(2);
+    });
+
+    test('a non-bridge object occupying or leaving a tile keeps the revision', () => {
+        const occupation = makeOccupation();
+        const revision = new DeckRevision();
+        revision.attach(occupation);
+        occupation.occupyTileRange(tiles[0], otherObject);
+        occupation.unoccupyTileRange(tiles[0], otherObject);
+        expect(revision.value).toBe(0);
+    });
+
+    test('a payload without an object never throws', () => {
+        const revision = new DeckRevision();
+        const listeners: any[] = [];
+        revision.attach({ onChange: { subscribe: (l: any) => listeners.push(l), unsubscribe: () => {} } });
+        expect(() => listeners[0](undefined)).not.toThrow();
+        expect(() => listeners[0]({ object: {} })).not.toThrow();
+        expect(revision.value).toBe(0);
+    });
+
+    test('detach stops bumps', () => {
+        const occupation = makeOccupation();
+        const revision = new DeckRevision();
+        const detach = revision.attach(occupation);
+        detach();
+        occupation.occupyTileRange(tiles[0], bridgeObject);
+        expect(revision.value).toBe(0);
+    });
+
+    test('a standing unit gets a fresh bucket when the deck appears and again when it goes', () => {
+        const memo: BridgeBucketMemo = {};
+        const withDeck = mapWithDecksAt([[4, 4]]);
+        const bare = mapWithDecksAt([]);
+        const inputs = { tile: UNIT_TILE, onBridge: false, zone: ZoneType.Ground, drawHeight: DECK };
+        expect([
+            bridgeBucketIfChanged(memo, { ...inputs, deckRevision: 0 }, bare),
+            bridgeBucketIfChanged(memo, { ...inputs, deckRevision: 0 }, bare),
+            bridgeBucketIfChanged(memo, { ...inputs, deckRevision: 1 }, withDeck),
+            bridgeBucketIfChanged(memo, { ...inputs, deckRevision: 2 }, bare),
+        ]).toEqual([0, undefined, 2, 0]);
     });
 });

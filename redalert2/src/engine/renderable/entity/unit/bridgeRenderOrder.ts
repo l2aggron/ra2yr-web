@@ -163,6 +163,51 @@ export interface DeckNeighbourhood {
             tileElevation: number;
         } | undefined | null;
     };
+    /** Counts bridge decks added or removed on the map (DeckRevision.value). */
+    deckRevision?(): number;
+}
+
+/** Freezes the revision so an e2e run can be watched red (the stale memo). */
+const FROZEN_REVISION_OVERRIDE = "frozen";
+
+function readDeckRevisionOverride(): string | null {
+    // Read at attach time, once per map renderable, so a scenario sets the knob
+    // before the skirmish starts.
+    const scope = globalThis as any;
+    return scope.__ra2debug?.bridgeDeckRevisionOverride ??
+        scope.process?.env?.E2E_BRIDGE_DECK_REVISION_OVERRIDE ??
+        null;
+}
+
+/**
+ * A map-wide counter of bridge deck changes, for the bucket memo's key. A deck
+ * appears (repair) or vanishes (destroy) through TileOccupation.onChange, and
+ * the memo of a unit that stands still would otherwise keep the bucket it was
+ * given before. Damage frames change the overlay id, not the occupation, and
+ * move no deck plane, so they need no bump.
+ *
+ * The handler runs inside the simulation's own dispatch, which has no try/catch
+ * (util/event.ts), so it must never throw: it reads only the payload's
+ * isOverlay/isBridge, through optional chaining.
+ */
+export class DeckRevision {
+    value = 0;
+
+    private handle = (event: any): void => {
+        const object = event?.object;
+        if (object?.isOverlay?.() && object?.isBridge?.()) {
+            this.value++;
+        }
+    };
+
+    /** Subscribes to the occupation's changes; returns the detach function. */
+    attach(tileOccupation: { onChange: { subscribe(l: any): void; unsubscribe(l: any): void } }): () => void {
+        if (readDeckRevisionOverride() === FROZEN_REVISION_OVERRIDE) {
+            return () => {};
+        }
+        tileOccupation.onChange.subscribe(this.handle);
+        return () => tileOccupation.onChange.unsubscribe(this.handle);
+    }
 }
 
 export interface BridgeBucketUnit {
@@ -281,6 +326,8 @@ export function computeBridgeRenderOrder(unit: BridgeBucketUnit, liftedByNearbyD
 export interface BridgeOrderInputs extends BridgeBucketUnit {
     /** The unit's tile, compared by identity - moving cell swaps the object. */
     tile: DeckTile | undefined;
+    /** DeckRevision.value when the bucket was decided; absent without a map. */
+    deckRevision?: number;
 }
 
 /** The previous call's inputs, owned by the renderable across frames. */
@@ -294,7 +341,9 @@ export interface BridgeBucketMemo {
  *
  * The scan behind this is nine cell lookups per unit per frame, on bridgeless
  * maps too, so a standing unit must not pay for it - but the memo has to cover
- * EVERY input, not just the pair that changes when a unit drives. `onBridge`
+ * each input the decision reads, not just the pair that changes when a unit
+ * drives. `deckRevision` moves when a span is repaired or destroyed beside a
+ * unit that stands still (the map is an input too). `onBridge`
  * moves on its own when a low bridge is destroyed under a stationary unit
  * (BridgeTrait.ts:45-51; a low deck sits at tileElevation 0, so the draw height
  * does not move with it), and `zone` moves a frame before the elevation does
@@ -306,7 +355,8 @@ export function bridgeBucketIfChanged(memo: BridgeBucketMemo, inputs: BridgeOrde
         && last.tile === inputs.tile
         && last.drawHeight === inputs.drawHeight
         && last.onBridge === inputs.onBridge
-        && last.zone === inputs.zone) {
+        && last.zone === inputs.zone
+        && last.deckRevision === inputs.deckRevision) {
         return undefined;
     }
     memo.last = inputs;
