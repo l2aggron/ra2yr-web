@@ -84,6 +84,7 @@ import {
     selectUnits, orderUnitsAtTile,
 } from '../lib/game.mjs';
 import { Coords } from '../../src/game/Coords.ts';
+import { deckOcclusionSource } from '../lib/deckOcclusion.mjs';
 
 export const description =
     'A tank on the cell just past a high-bridge head keeps its silhouette, a tank under the deck stays behind it, and driving across the head does not pop';
@@ -392,54 +393,33 @@ const stage = (page, tankName, seamTiles) => page.evaluate(([unitName, vehicleTy
  */
 const occlusion = (page, options) => page.evaluate(({
     who, radiusTiles, threshold, leptonsPerTile, deckTiles = null, partition = null, forceBucket0 = false,
+    helpersSource,
 }) => {
+    // The pixel-diff method lives in `e2e/lib/deckOcclusion.mjs`; it crosses
+    // the evaluate boundary as source.
+    const H = new Function(`return ${helpersSource}`)();
     const debug = window.__ra2debug;
     const three = debug.renderer.renderer;
     const worldScene = debug.worldScene;
     const scene = worldScene.scene;
     const camera = worldScene.camera;
     const gl = three.getContext();
-    const Vector3 = camera.position.constructor;
     const span = window.__e2eSpan;
     const subject = window.__e2eCast[who];
     if (!subject) throw new Error(`occlusion: no cast member '${who}'`);
 
-    // The exact rect `Renderer.render` hands to GL for this scene (device px,
-    // GL origin bottom-left). This is `computeSceneViewport`
-    // (`src/engine/gfx/Renderer.ts:89-107`) reproduced line for line -- the
-    // duplication is forced by the `page.evaluate` boundary, which takes a
-    // source string with no imports. Its rounding rule is pinned by
-    // `src/test/engine/ShroudPixelGrid.test.ts:87`; a change there has to be
-    // mirrored here or every projected point shifts.
+    // The exact rect `Renderer.render` hands to GL for this scene.
     const ratio = debug.renderer.pixelRatio ?? three.getPixelRatio();
-    const canvasHeight = three.domElement.height;
-    const vp = worldScene.viewport;
-    const top = Math.round(vp.y * ratio);
-    const rect = {
-        x: Math.round(vp.x * ratio),
-        width: Math.max(1, Math.round(vp.width * ratio)),
-        height: Math.min(Math.max(1, Math.round(vp.height * ratio)), Math.max(1, canvasHeight - top)),
-    };
-    rect.y = canvasHeight - top - rect.height;
-
-    const project = (x, y, z) => {
-        const v = new Vector3(x, y, z).project(camera);
-        return { x: (v.x + 1) / 2 * rect.width, y: (v.y + 1) / 2 * rect.height };
-    };
-    const origin = project(0, 0, 0);
-    const oneTile = project(leptonsPerTile, 0, 0);
-    const tilePx = Math.hypot(oneTile.x - origin.x, oneTile.y - origin.y);
+    const rect = H.sceneRect(worldScene.viewport, ratio, three.domElement.height);
+    const projector = H.makeProjector(camera, rect);
+    const project = projector.project;
+    const tilePx = projector.tilePx(leptonsPerTile);
 
     const position = subject.position.worldPosition;
     const centre = project(position.x, position.y, position.z);
     const radiusPx = radiusTiles * tilePx;
-    const read = {
-        x0: Math.max(0, Math.floor(centre.x - radiusPx)),
-        y0: Math.max(0, Math.floor(centre.y - radiusPx)),
-    };
-    read.w = Math.min(rect.width, Math.ceil(centre.x + radiusPx)) - read.x0;
-    read.h = Math.min(rect.height, Math.ceil(centre.y + radiusPx)) - read.y0;
-    if (!(read.w > 0 && read.h > 0)) {
+    const read = H.cropAround(centre, radiusPx, rect);
+    if (!read) {
         return { error: 'the subject projects outside the world viewport',
             centre: { x: Math.round(centre.x), y: Math.round(centre.y) }, rect, tilePx };
     }
@@ -491,43 +471,19 @@ const occlusion = (page, options) => page.evaluate(({
     });
     const bucketNow = subjectOrders.length ? subjectOrders[0].order : null;
 
-    // Sprites are BATCHED: `MeshBatchManager.collectMeshes` walks the scene with
-    // `traverseVisible` and merges what it finds, and `WorldScene.update` runs
-    // it once per frame (`WorldScene.ts:382`) -- not inside a direct
-    // `renderer.render`. So flipping `visible` on a sprite changes nothing until
-    // the batch is rebuilt: measured 2026-09-06, hiding all 17 deck sprites
-    // moved exactly 0 pixels until this call was added. `meshBatchManager` is
-    // `private` in TypeScript (`WorldScene.ts:100`) and reached here at runtime;
-    // a rename must fail the run loudly rather than silently return a scenario
-    // that toggles nothing and passes.
+    // Sprites are BATCHED, so a visibility toggle needs a batch rebuild before
+    // each render (`H.rebuildBatches`). `meshBatchManager` is `private` in
+    // TypeScript (`WorldScene.ts:100`) and reached here at runtime; a rename
+    // must fail the run loudly rather than silently return a scenario that
+    // toggles nothing and passes.
     const batchManager = worldScene.meshBatchManager;
     if (!batchManager?.updateMeshes) {
         throw new Error('occlusion: WorldScene has no meshBatchManager.updateMeshes;'
             + ' a visibility toggle would not reach the batched sprites and every'
             + ' number this scenario prints would be about nothing');
     }
-    const rebuildBatches = () => {
-        scene.updateMatrixWorld(false);
-        batchManager.updateMeshes();
-    };
-
-    const render = () => {
-        rebuildBatches();
-        // Scissor the clear to this scene's own rect: the app runs with
-        // `autoClear = false` (`Renderer.ts:205-206`) and clears the whole canvas
-        // once per frame before drawing every scene in turn, so an unscoped
-        // `clear()` here wipes the HUD's last frame -- three times a sample,
-        // which reads as a flicker in the recording.
-        three.setViewport(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
-        three.setScissor(rect.x / ratio, rect.y / ratio, rect.width / ratio, rect.height / ratio);
-        three.setScissorTest(true);
-        three.clear();
-        three.render(scene, camera);
-        three.setScissorTest(false);
-        const pixels = new Uint8Array(read.w * read.h * 4);
-        gl.readPixels(rect.x + read.x0, rect.y + read.y0, read.w, read.h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-        return pixels;
-    };
+    const rebuildBatches = () => H.rebuildBatches(scene, batchManager);
+    const render = () => H.renderCrop({ three, gl, scene, camera, batchManager, rect, ratio, read });
 
     let frames;
     try {
@@ -566,19 +522,6 @@ const occlusion = (page, options) => page.evaluate(({
         debug.renderer.render();
     }
 
-    const differs = (a, b, i) => Math.max(
-        Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) >= threshold;
-    let maskPx = 0;
-    let maskPxLoose = 0;
-    let occludedPx = 0;
-    // How much of the subject's own silhouette the deck sprite paints when the
-    // subject is not there: the size of the test. A cell where this is ~0 cannot
-    // discharge anything, whatever its occlusion comes out as.
-    let coverPx = 0;
-    // Pixels the deck toggle changes ANYWHERE in the crop, mask or not -- the
-    // coarser version of the same guard, kept for the diagnosis.
-    let deckChangedPx = 0;
-    let occludedBucket0Px = 0;
     const occludedByCell = new Map();
     // The direction act splits the cover by the deck CELL each covering pixel
     // shows: the pixel's ray is cut with the deck plane, and the cell under that
@@ -587,6 +530,7 @@ const occlusion = (page, options) => page.evaluate(({
     // objects cannot separate a deck cell drawn in front of the subject from its
     // neighbour drawn behind it -- the cell has to be read off the pixel.
     const coverByCell = new Map();
+    const Vector3 = projector.Vector3;
     const cutAt = (screenX, screenY, worldY) => {
         const nx = screenX / rect.width * 2 - 1;
         const ny = screenY / rect.height * 2 - 1;
@@ -599,40 +543,24 @@ const occlusion = (page, options) => page.evaluate(({
         };
     };
     const planeY = partition ? partition.planeHeight * partition.heightUnit : 0;
-    let box = null;
-    for (let y = 0; y < read.h; y++) {
-        for (let x = 0; x < read.w; x++) {
-            const i = (y * read.w + x) * 4;
-            if (differs(frames.withDeck, frames.withoutDeck, i)) deckChangedPx++;
-            if (Math.max(
-                Math.abs(frames.withoutDeck[i] - frames.withoutSubject[i]),
-                Math.abs(frames.withoutDeck[i + 1] - frames.withoutSubject[i + 1]),
-                Math.abs(frames.withoutDeck[i + 2] - frames.withoutSubject[i + 2])) > 0) maskPxLoose++;
-            if (!differs(frames.withoutDeck, frames.withoutSubject, i)) continue;
-            maskPx++;
-            box = box === null
-                ? { x0: x, x1: x, y0: y, y1: y }
-                : { x0: Math.min(box.x0, x), x1: Math.max(box.x1, x),
-                    y0: Math.min(box.y0, y), y1: Math.max(box.y1, y) };
-            if (differs(frames.withDeck, frames.withoutDeck, i)) {
-                occludedPx++;
-                if (partition) {
-                    const cell = cutAt(read.x0 + x + 0.5, read.y0 + y + 0.5, planeY);
-                    const key = `${cell.rx},${cell.ry}`;
-                    occludedByCell.set(key, (occludedByCell.get(key) ?? 0) + 1);
-                }
-            }
-            if (frames.withDeckBucket0 && differs(frames.withDeckBucket0, frames.withoutDeck, i)) occludedBucket0Px++;
-            if (differs(frames.deckOnly, frames.withoutSubject, i)) {
-                coverPx++;
-                if (partition) {
-                    const cell = cutAt(read.x0 + x + 0.5, read.y0 + y + 0.5, planeY);
-                    const key = `${cell.rx},${cell.ry}`;
-                    coverByCell.set(key, (coverByCell.get(key) ?? 0) + 1);
-                }
-            }
-        }
-    }
+    const tally = (byCell) => (x, y) => {
+        const cell = cutAt(read.x0 + x + 0.5, read.y0 + y + 0.5, planeY);
+        const key = `${cell.rx},${cell.ry}`;
+        byCell.set(key, (byCell.get(key) ?? 0) + 1);
+    };
+    // `cover` = how much of the subject's own silhouette the deck sprite paints
+    // when the subject is not there: the size of the test. A cell where this is
+    // ~0 cannot discharge anything, whatever its occlusion comes out as.
+    const counts = H.countSilhouette({
+        mask: [frames.withoutDeck, frames.withoutSubject],
+        occluded: [frames.withDeck, frames.withoutDeck],
+        cover: [frames.deckOnly, frames.withoutSubject],
+        bucket0: frames.withDeckBucket0 ? [frames.withDeckBucket0, frames.withoutDeck] : null,
+        w: read.w, h: read.h, threshold,
+        onOccluded: partition ? tally(occludedByCell) : null,
+        onCover: partition ? tally(coverByCell) : null,
+    });
+    const { maskPx, maskPxLoose, occludedPx, coverPx, deckChangedPx, occludedBucket0Px, box } = counts;
     let split = null;
     if (partition) {
         // Which side of the subject each deck cell is drawn on: in front exactly
@@ -692,7 +620,7 @@ const occlusion = (page, options) => page.evaluate(({
         occludedBucket0Px: frames.withDeckBucket0 ? occludedBucket0Px : null,
         split,
     };
-}, options);
+}, { ...options, helpersSource: deckOcclusionSource });
 
 /**
  * Move a staged subject to another cell, disposing the one that was there.
