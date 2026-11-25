@@ -201,7 +201,7 @@ describe('a sold infested vehicle releases its parasite (0x4D9F70 -> 0x62A260)',
         const { parasite, destroyed, placed, hitByOther, gameState, sell } = setup();
         const damage = SUPPRESSION_THRESHOLD + 50;
         hitByOther(damage, 10);
-        gameState.currentTick = 10 + 2 * damage - 1;
+        gameState.currentTick = 10 + 2 * damage - SUPPRESSION_THRESHOLD - 1;
         sell();
         const entry = destroyed.find((args) => args[0] === parasite);
         expect(entry).toBeDefined();
@@ -216,7 +216,7 @@ describe('a sold infested vehicle releases its parasite (0x4D9F70 -> 0x62A260)',
         parasite.invulnerableTrait = { isActive: () => true };
         const damage = SUPPRESSION_THRESHOLD + 50;
         hitByOther(damage, 10);
-        gameState.currentTick = 10 + 2 * damage - 1;
+        gameState.currentTick = 10 + 2 * damage - SUPPRESSION_THRESHOLD - 1;
         sell();
         expect(destroyed.some((args) => args[0] === parasite)).toBe(false);
         expect(placed.map((p) => p.obj)).toContain(parasite);

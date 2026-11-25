@@ -48,7 +48,7 @@ function setup(rof: number, options: { submergible?: boolean; rofGetter?: number
     }
     // A tile-shaped object rather than a bare string, since the sonic and
     // naval-heal routes run evictOrDestroyParasite's RadialTileFinder search
-    // (the teleport route skips it, per ParasiteableTrait.ts:213).
+    // (the teleport route skips it: ParasiteableTrait.findExitTile).
     const hostTile: any = { rx: 5, ry: 5 };
     const host: any = {
         tile: hostTile,

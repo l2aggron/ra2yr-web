@@ -18,6 +18,13 @@ export class Techno extends GameObject {
      * like the weapon's own cooldown.
      */
     lastFireTick: number;
+    /**
+     * A parasite's SuppressionTimer - retail ParasiteClass+0x2C Start /
+     * +0x34 TimeLeft, armed by FootClass::ReceiveDamage 0x4D7330:19-29 on the
+     * host. It lives on the parasite, so a new infestation keeps it
+     * (TryInfect 0x62A980 resets only +0x38..+0x40). Unset = never armed.
+     */
+    suppressionTimer?: { startTick: number; timeLeft: number };
     guardArea?: any;
     /** Set while a laser designator's airstrike has this building painted. */
     airstrikeMark?: AirstrikeTargetMark;
