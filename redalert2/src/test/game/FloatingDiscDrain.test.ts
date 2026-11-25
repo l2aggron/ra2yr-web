@@ -477,7 +477,6 @@ function hoverScenario({ discAt, drainWeapon = true, withApproach = true, founda
             isDisabled: () => false, isOnCooldown: () => false,
             expirePassiveScanCooldown: () => undefined,
         },
-        armedTrait: { isEquippedWithWeapon: () => true },
         moveTrait: {
             baseSpeed: 15, isDisabled: () => false, lastMoveResult: 0, lastTeleportTick: -1,
             moveState: 0, lastTargetOffset: undefined, lastVelocity: undefined,

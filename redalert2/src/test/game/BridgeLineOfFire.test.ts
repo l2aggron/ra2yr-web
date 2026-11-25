@@ -286,7 +286,6 @@ describe('SPEC bridge line of fire: the refusal must not end the attack task', (
         weapon.hasBurstsLeft = () => false;
         const task = new AttackTask(gameOf(map), targetOf(under, under.tile), weapon);
         shooter.ammo = 5;
-        shooter.armedTrait = { isEquippedWithWeapon: () => true };
         shooter.magnetronVictim = undefined;
         shooter.attackTrait = {
             attackState: AttackState.FireUp,
@@ -323,7 +322,6 @@ describe('SPEC bridge line of fire: the refusal runs on every path into Firing',
         weapon.hasBurstsLeft = () => false;
         const task = new AttackTask(gameOf(map), targetOf(under, under.tile), weapon);
         shooter.ammo = 5;
-        shooter.armedTrait = { isEquippedWithWeapon: () => true };
         shooter.magnetronVictim = undefined;
         shooter.attackTrait = {
             attackState,
@@ -431,7 +429,6 @@ describe('SPEC bridge line of fire: a shooter that may not move is not left aimi
             passive: true,
         });
         shooter.ammo = 5;
-        shooter.armedTrait = { isEquippedWithWeapon: () => true };
         shooter.magnetronVictim = undefined;
         shooter.attackTrait = {
             attackState: AttackState.CheckRange,

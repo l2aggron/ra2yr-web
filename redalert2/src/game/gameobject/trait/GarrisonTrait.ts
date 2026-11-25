@@ -179,8 +179,10 @@ export class GarrisonTrait {
     /**
      * Weapon.fire advances FiringOccupantIndex as the shot leaves, so the next
      * man's gun has to be in place before the shared cooldown runs out. Retail
-     * re-resolves GetWeapon per shot; here the swap is a new Weapon instance, and
-     * AttackTask picks it up through ArmedTrait.isEquippedWithWeapon.
+     * re-resolves GetWeapon per shot; here the swap is a new Weapon instance.
+     * AttackTask asks AttackTrait.selectWeaponVersus again on every pass with a
+     * valid target, gets the new instance from the garrison's one-weapon list,
+     * and takes it with setWeapon because it is not the held weapon.
      */
     [NotifyTick.onTick](building: any, context: GameContext): void {
         if (this.canOccupyFire() &&

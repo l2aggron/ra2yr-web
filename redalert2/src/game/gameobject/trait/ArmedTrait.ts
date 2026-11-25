@@ -194,9 +194,6 @@ export class ArmedTrait implements NotifyTick, NotifyDestroy {
         }
         return undefined;
     }
-    public isEquippedWithWeapon(weapon: Weapon): boolean {
-        return [this.primaryWeapon, this.secondaryWeapon].includes(weapon);
-    }
     public getWeapons(): Weapon[] {
         return [this.primaryWeapon, this.secondaryWeapon].filter(isNotNullOrUndefined);
     }

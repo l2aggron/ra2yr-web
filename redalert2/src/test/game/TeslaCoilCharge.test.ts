@@ -123,7 +123,6 @@ function building(game: any, owner: any, section: string, art: any, rx: number, 
         isInfantry: () => false,
         isVehicle: () => false,
         direction: 0,
-        armedTrait: { isEquippedWithWeapon: () => true },
         prismTrait: factoryBuilding(section, art).prismTrait,
     };
     b.unitOrderTrait = { hasTasks: () => b.tasks > 0, getCurrentTask: () => undefined };

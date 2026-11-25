@@ -1015,6 +1015,37 @@ Verses=100%,100%,100%,100%,100%,1%,100%,100%,100%,100%,100%
 
 [Bullet]
 AG=yes
+
+[SECONLY]
+Secondary=Sec
+Armor=heavy
+
+[THREATY]
+Primary=PriZero
+Secondary=SecAAOnly
+Armor=heavy
+
+[THREATOK]
+Primary=PriZero
+Secondary=Sec
+Armor=heavy
+
+[SecAAOnly]
+Damage=50
+Projectile=AAOnly
+Warhead=FullWH
+
+[AAOnly]
+AA=yes
+AG=no
+
+[ROBOINF]
+Armor=none
+Organic=no
+
+[MEATVEH]
+Armor=light
+Organic=yes
 `;
 
 const ini = new IniFile(STOCK + SYNTH);
@@ -1136,7 +1167,6 @@ function techno(name: string, kind: Kind, o: Opts = {}): any {
         getDeployFireWeapon: () => rules.deployFire
             ? rules.deployFireWeapon === WeaponType.Primary ? obj.primaryWeapon : obj.secondaryWeapon
             : undefined,
-        isEquippedWithWeapon: (w: any) => w === obj.primaryWeapon || w === obj.secondaryWeapon,
     };
     return obj;
 }
@@ -1406,7 +1436,6 @@ describe('AC-24: the attack task re-asks the chooser on every valid-target pass'
                 isDisabled: () => false,
                 selectWeaponVersus: () => chosen,
             },
-            armedTrait: { isEquippedWithWeapon: () => true },
         };
         let passes = 0;
         const world: any = {
@@ -1476,5 +1505,73 @@ describe('AC-25: master\'s weapon for the stock regression pairs', () => {
         expect(choose(red('DEST', 'vehicle', { landType: LandType.Water }), ship())).toBe('155mm');
         expect(choose(red('GHOST', 'infantry'), ship())).toBe('Sapper');
         expect(choose(red('GHOST', 'infantry'), gi())).toBe('MP5');
+    });
+});
+
+describe('Branch C: no Primary means no weapon for the ordinary pair', () => {
+    // Retail c:625720-725: a missing Weapon(0) answers slot 0, and slot 0 holds nothing.
+    test('a type with only Secondary= gets no weapon against a ground target', () => {
+        const f = techno('SECONLY', 'vehicle', { owner: RED });
+        expect(f.primaryWeapon).toBeUndefined();
+        expect(f.secondaryWeapon?.rules.name).toBe('Sec');
+        expect(choose(f, htk())).toBeUndefined();
+        expect(attackTrait.getAvailableWeapons(f)).toEqual([]);
+    });
+});
+
+describe('Threat: the candidate is scored by the weapon of its chosen slot, legal or not', () => {
+    // Retail ThreatCoefficients 0x70CD10 reads Weapon(SelectWeapon(shooter)) and never asks
+    // GetFireError. Only TargetEffectiveness is weighted here, so the score is 1e5 + Verses.
+    const threatGame: any = {
+        ...game,
+        rules: {
+            general: {
+                threat: {
+                    dumb: { targetEffectiveness: 1, targetSpecialThreat: 0, myEffectiveness: 0, targetStrength: 0, targetDistance: 0 },
+                    enemyHouseThreatBonus: 0,
+                },
+            },
+        },
+    };
+    const candidateOf = (name: string) => {
+        const c = techno(name, 'vehicle', { owner: RED });
+        c.attackTrait = attackTrait;
+        c.healthTrait = { getHitPoints: () => 100, maxHitPoints: 100 };
+        return c;
+    };
+    const shooter = () => {
+        const s = techno('SOLO', 'vehicle');
+        s.owner = { ...BLUE, hasThreatNode: false, enemyHouse: undefined };
+        return s;
+    };
+    test('a Secondary chosen by branch N but refused by legality still scores the candidate', () => {
+        const target = shooter();
+        const candidate = candidateOf('THREATY');
+        // The setup: branch N picks the Secondary (the Primary does 0% to heavy), and the
+        // AG=no Secondary cannot fire at the ground shooter.
+        expect(slotOf(candidate, target)).toBe(1);
+        expect(legal(candidate, 'secondaryWeapon', target)).toBe(false);
+        expect(attackTrait.computeThreat(candidate, target, target.primaryWeapon, 0, threatGame, true)).toBe(100001);
+    });
+    test('the same pair with a legal Secondary scores the same', () => {
+        const target = shooter();
+        expect(attackTrait.computeThreat(candidateOf('THREATOK'), target, target.primaryWeapon, 0, threatGame, true)).toBe(100001);
+    });
+});
+
+describe('Organic: the InfantryTypeClass default, overridden by the ini key', () => {
+    // Retail InfantryTypeClass ctor sets Organic=1 (gamemd.exe.asm:517274), the Unit,
+    // Aircraft and Building ctors set 0, and Organic= overrides (asm 1357578-1357586).
+    test('an infantry type with Organic=no parses false', () => {
+        expect(new TechnoRules(ObjectType.Infantry, section('ROBOINF'), 0, {}).organic).toBe(false);
+    });
+    test('a vehicle with Organic=yes parses true', () => {
+        expect(new TechnoRules(ObjectType.Vehicle, section('MEATVEH'), 0, {}).organic).toBe(true);
+    });
+    test('a plain infantry type parses true', () => {
+        expect(new TechnoRules(ObjectType.Infantry, section('E1'), 0, {}).organic).toBe(true);
+    });
+    test('a plain vehicle type parses false', () => {
+        expect(new TechnoRules(ObjectType.Vehicle, section('HTK'), 0, {}).organic).toBe(false);
     });
 });

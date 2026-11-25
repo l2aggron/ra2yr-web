@@ -323,7 +323,6 @@ function masterAttack(game: any, master: any, target: any, aim?: any): { task: A
     master.isInfantry = () => false;
     master.isVehicle = () => false;
     master.direction = 0;
-    master.armedTrait = { isEquippedWithWeapon: () => true };
     master.attackTrait.attackState = AttackState.PrepareToFire;
     master.attackTrait.setCurrentTarget = () => {};
     // AttackTask asks the chooser on every pass; a tower's answer is its Primary.

@@ -197,12 +197,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                 t?.isAircraft() &&
                 t.missileSpawnTrait &&
                 t.zone !== ZoneType.Air)) {
-                // Two entries are the ordinary [Primary, Secondary] pair of
-                // getAvailableWeapons, and retail's chooser picks the slot. One
-                // entry is an override's only weapon (deploy fire, garrison,
-                // overpowered building, a TurretCount special weapon) or a type
-                // with one usable slot, which is what branch C answers too.
-                const c = r.length > 1 ? r[this.retailWeaponSlot(e, t, i, s)] : r[0];
+                const c = this.chosenWeapon(e, t, i, s, r);
                 const l = t?.isTechno() ? t.rules.armor : undefined;
                 if (c &&
                     c.targeting.canTarget(t, i, s, a, n) &&
@@ -212,6 +207,17 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             }
         }
         return undefined;
+    }
+    /**
+     * The weapon of the slot retail's chooser names, with no legality test.
+     * Two entries in `r` are the ordinary [Primary, Secondary] pair of
+     * getAvailableWeapons, and retailWeaponSlot picks the slot. One entry is
+     * an override's only weapon (deploy fire, garrison, overpowered building,
+     * a TurretCount special weapon) or a type with one usable slot, which is
+     * what branch C answers too. No entry gives no weapon.
+     */
+    chosenWeapon(e: any, t: any, i: any, s: any, r: any[] = this.getAvailableWeapons(e)): any {
+        return r.length > 1 ? r[this.retailWeaponSlot(e, t, i, s)] : r[0];
     }
     /**
      * Retail TechnoClass::SelectWeapon 0x6F3330 (gamemd.exe.c:625701-625827,
@@ -350,7 +356,9 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             r = [e.overpoweredTrait.getWeapon()];
         }
         else {
-            r = [e.primaryWeapon, e.secondaryWeapon];
+            // Branch C (c:625720-725): with no Weapon(0) the chooser answers
+            // slot 0, which holds nothing, so a Secondary alone never fires.
+            r = e.primaryWeapon ? [e.primaryWeapon, e.secondaryWeapon] : [];
         }
         return r.filter((e) => e && !e.rules.neverUse);
     }
@@ -989,10 +997,12 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         const coefficients = shooter.owner.hasThreatNode
             ? shooter.rules.threatCoefficients
             : game.rules.general.threat.dumb;
-        // Retail SelectWeapon @0x6F3330 always answers with a slot and falls
-        // back to slot 0, so a candidate that cannot fire at the shooter is
-        // still scored by its primary.
-        const candidateWeapon = candidate.attackTrait?.selectWeaponVersus(candidate, shooter, game, false) ??
+        // Retail scores the candidate with Weapon(SelectWeapon(shooter)) and
+        // never asks GetFireError, so the chosen slot's weapon counts even
+        // when it could not fire at the shooter. An empty weapon list (a
+        // garrison that cannot fire, a deployed AreaFire deploy-fire type)
+        // reads as slot 0, the Primary - branch B answers 0 for a garrison.
+        const candidateWeapon = candidate.attackTrait?.chosenWeapon(candidate, shooter, shooter.tile, game) ??
             candidate.primaryWeapon;
         // Every multiply and add below is an x87 op under control word 0xE7F,
         // so each one rounds toward zero (X87Chop). The order is the asm's:
