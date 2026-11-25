@@ -197,6 +197,19 @@ describe('yr-chaos-drone-deploy-gas: CAOS deploy runs the vehicle branch of Miss
         expect(s.shots[0].target.obj).toBe(s.bridge);
     });
 
+    test('AC-4 a pass while the attack is disabled (Magnetron lift, SPEC-MAG-8) does not fire, but still draws', () => {
+        const s = stage(CAOS, [0, 0, 0]);
+        let disabled = true;
+        s.unit.attackTrait = { isDisabled: () => disabled };
+        s.deploy();
+        s.step(28);
+        expect(s.draws.map((d) => d.tick)).toEqual([1, 15]);
+        expect(s.shots).toEqual([]);
+        disabled = false;
+        s.step();
+        expect(s.shots.map((x) => [x.tick, x.weapon])).toEqual([[29, 'ChaosAttack']]);
+    });
+
     test('AC-4 a pass with the Primary reloading does not fire, and the next loaded pass does', () => {
         // Passes at ticks 1, 15, 29 (rolls 0, 0); the Primary reloads 20 ticks from tick 1.
         const s = stage(CAOS, [0, 0, 0]);

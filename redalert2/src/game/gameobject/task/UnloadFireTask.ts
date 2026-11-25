@@ -21,13 +21,18 @@ import { createOwnTileTarget } from "@/game/gameobject/trait/DeployerTrait";
  * the same tick on every client.
  *
  * ceiling: `GetFireError` is not traced; the Primary's cooldown stands in for its
- * RearmTimer test, so ammo, an EMP or a disabled weapon do not stop a pass here.
+ * RearmTimer test, so ammo and an EMP do not stop a pass here (a disabled
+ * attackTrait does).
  * Upgrade path: route the pass through the shared fire-error check once one exists.
  *
  * ceiling: `SetTarget(own cell)` is reduced to the shot's target; its side
  * effects on the unit's Target field (target lines, what the unit reports it is
  * attacking, the turret facing) are not modelled. The retail condition
  * `BunkerLinked == 0` is not checked either: stock [CAOS] is Bunkerable=no.
+ *
+ * ceiling: the task never ends by itself, so an order shift-queued behind the
+ * deploy never runs. Retail has no queued deploy (planning mode refuses it,
+ * MSG:PlanningModeNoDeploy), so only our shift-queue reaches this dead end.
  */
 export class UnloadFireTask extends Task {
     private game: any;
@@ -45,7 +50,9 @@ export class UnloadFireTask extends Task {
             return false;
         }
         const primary = unit.primaryWeapon;
-        if (primary && primary.getCooldownTicks() === 0) {
+        // A disabled attack (a vehicle lifted by a Magnetron, SPEC-MAG-8) holds the
+        // shot; the pass and its draw still run, as retail draws when GetFireError refuses.
+        if (primary && !unit.attackTrait?.isDisabled() && primary.getCooldownTicks() === 0) {
             primary.fire(createOwnTileTarget(unit, this.game), this.game);
         }
         // The pass itself is tick 1 of the wait, so the next pass runs exactly
