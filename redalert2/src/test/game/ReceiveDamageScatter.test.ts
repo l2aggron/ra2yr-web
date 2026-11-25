@@ -11,6 +11,7 @@ import { VeteranAbility } from '@/game/gameobject/unit/VeteranAbility';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { NotifyDamage } from '@/game/gameobject/trait/interface/NotifyDamage';
 import { scattersFromDamage } from '@/game/gameobject/unit/crush';
+import { HealthLevel } from '@/game/gameobject/unit/HealthLevel';
 
 // Task yr-receive-damage-scatter (yr-port 5.3z): the scatter step at the end of
 // retail TechnoClass::ReceiveDamage 0x701900
@@ -61,11 +62,13 @@ function victim(o: VictimOpts = {}) {
             isCombatant: () => o.house !== 'neutral',
         },
         stance: o.stance ?? StanceType.None,
-        isPanicked: false,
+        panicTrait: { frames: 0 },
+        position: { worldPosition: { x: 10 * 256 + 128, y: 0, z: 10 * 256 + 128 } },
         invulnerableTrait: { isActive: () => !!o.invulnerable },
         moveTrait: { isIdle: () => !o.moving, isMoving: () => !!o.moving },
         unitOrderTrait: {
             tasks,
+            getTasks: () => tasks,
             hasTasks: () => tasks.length > 0,
             isIdle: () => tasks.length === 0,
             addTask: (task: any) => tasks.push(task),
@@ -85,6 +88,7 @@ function victim(o: VictimOpts = {}) {
     obj.healthTrait = {
         hitPoints: o.hitPoints ?? 100,
         health: 100,
+        level: HealthLevel.Green,
         getHitPoints() { return this.hitPoints; },
         inflictDamage(amount: number, source: any, world: any) {
             this.hitPoints = Math.max(0, this.hitPoints - amount);
@@ -101,7 +105,8 @@ function victim(o: VictimOpts = {}) {
 
 function world(playerScatter = false) {
     return {
-        rules: { combatDamage: { playerScatter } },
+        // Every mission states Scatter=yes, the [MissionControl] default.
+        rules: { combatDamage: { playerScatter }, missionControl: () => ({ scatter: true }) },
         traits: { filter: () => [] },
         events: { dispatch: () => undefined },
         destroyObject: () => undefined,
@@ -111,6 +116,13 @@ function world(playerScatter = false) {
 // The attacker is not a techno here, so the hit adds no house anger (Warhead.addHitAnger);
 // anger has its own tests in HouseAngerNodes.test.ts.
 const attacker = { obj: { name: 'attacker', isTechno: () => false }, player: { name: 'p' }, weapon: { warhead: { rules: {} } } };
+
+// A techno attacker 4 tiles due east of the victim (10, 10); the mock victim
+// has no Strength, so the hit adds no house anger here either.
+const technoAttacker = {
+    obj: { name: 'attacker', isTechno: () => true, isDestroyed: false, owner: { name: 'p' }, position: { worldPosition: { x: 14 * 256 + 128, y: 0, z: 10 * 256 + 128 } } },
+    player: { name: 'p' },
+};
 
 function hit(target: any, opts: { playerScatter?: boolean; damage?: number; weaponInfo?: any } = {}) {
     const weaponInfo = 'weaponInfo' in opts ? opts.weaponInfo : attacker;
@@ -193,7 +205,7 @@ describe('the ReceiveDamage scatter step (SPEC-CRUSH-41)', () => {
         const v = victim({ kind: 'infantry', house: 'neutral', fraidycat: true, hitPoints: 10 });
         hit(v, { damage: 10 });
         expect(scatters(v)).toBe(0);
-        expect(v.isPanicked).toBe(false);
+        expect(v.panicTrait.frames).toBe(0);
     });
 
     test('AC-10 a building queues no ScatterTask', () => {
@@ -233,16 +245,27 @@ describe('the ReceiveDamage scatter step (SPEC-CRUSH-41)', () => {
         expect(scatters(gas)).toBe(1);
     });
 
-    test('AC-15 an idle Fraidycat civilian that survives a hit is panicked', () => {
+    // Task 5.3zz (yr-fraidycat-receive-damage): InfantryClass::ReceiveDamage
+    // 0x517FA0 sends a Fraidycat hit by an attacker object away from it and
+    // sets its panic counter to 300; FraidycatReceiveDamage.test.ts holds the rest.
+    test('AC-15 an idle Fraidycat civilian hit by a techno has panic 300', () => {
         const v = victim({ kind: 'infantry', house: 'neutral', fraidycat: true });
-        hit(v);
-        expect(v.isPanicked).toBe(true);
+        hit(v, { weaponInfo: technoAttacker });
+        expect(v.panicTrait.frames).toBe(300);
     });
 
-    test('AC-16 an idle Fraidycat civilian that survives a hit queues one ScatterTask', () => {
+    test('AC-16 an idle Fraidycat civilian hit by a techno queues one ScatterTask away from it', () => {
+        const v = victim({ kind: 'infantry', house: 'neutral', fraidycat: true });
+        hit(v, { weaponInfo: technoAttacker });
+        expect(scatters(v)).toBe(1);
+        expect(v.unitOrderTrait.tasks[0].options?.awayFrom).toEqual({ x: 14 * 256 + 128, y: 10 * 256 + 128 });
+    });
+
+    test('AC-16 an idle Fraidycat civilian hit with no attacker object queues one ScatterTask with no coordinate', () => {
         const v = victim({ kind: 'infantry', house: 'neutral', fraidycat: true });
         hit(v);
         expect(scatters(v)).toBe(1);
+        expect(v.unitOrderTrait.tasks[0].options?.awayFrom).toBeUndefined();
     });
 
     test('a bunkered AI tank hit by a PenetratesBunker warhead queues no ScatterTask', () => {

@@ -75,8 +75,8 @@ export class BerserkTrait implements NotifyTick {
         orderTrait.clearOrders();
         // A task that never started cannot be cancelled (Task.cancel leaves it
         // NotStarted), so it is removed, as UnitOrderTrait.addOrder does - unless
-        // it may not be cancelled at all (a panicked civilian's reset,
-        // Warhead.suppressOrScatterTarget): that one stays and runs first.
+        // it may not be cancelled at all (setCancellable(false)): that one
+        // stays and runs first.
         for (const task of orderTrait.getTasks()) {
             if (task.status === TaskStatus.NotStarted && task.cancellable) {
                 orderTrait.removeTask(task);

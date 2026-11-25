@@ -7,6 +7,7 @@ import { AiDifficulty } from "@/game/gameopts/GameOpts";
 import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { DockableTrait } from "@/game/gameobject/trait/DockableTrait";
 import { Mission } from "@/game/type/Mission";
+import { HealthLevel } from "@/game/gameobject/unit/HealthLevel";
 
 /**
  * Retail UnitClass::TryCrushCell (gamemd.exe 0x7416A0) skips a victim whose
@@ -255,9 +256,18 @@ export function passesScatterContentFilter(
  *   (Rules+0x17ED).
  * - A standing infantryman goes whatever it is doing: ignoreMission is still
  *   set, so the mission's key is not read.
- * ceiling: on the moving branch, a human house's infantryman without SCATTER
- * and with PlayerScatter off also needs a Team (FootClass+0x5D4,
- * asm:506246-506278; the standing branch skips that test); this engine has
+ * - `ignoreMission = false` is the call InfantryClass::ReceiveDamage 0x517FA0
+ *   makes, Scatter(attacker's coordinate, 0, 0) (asm:499390-499398): the
+ *   flag is clear from the start, so the standing infantryman takes the moving
+ *   branch's tests too - mission `Scatter=yes`, `Fraidycat=yes`, and for a
+ *   human house SCATTER or PlayerScatter. The `Target` test at
+ *   asm:506194-506200 (a non-Fraidycat with a Target stays) is covered by
+ *   the Fraidycat test that follows it.
+ * ceiling: with ignoreMission clear (the moving branch, and every call with
+ * `ignoreMission = false`), a human house's infantryman without SCATTER and
+ * with PlayerScatter off also needs a Team (FootClass+0x5D4,
+ * asm:506246-506278; a standing one called with ignoreMission set skips that
+ * test); this engine has
  * no team layer, so that test is always false here and the infantryman stays,
  * which is what retail does for a unit with no team. A team layer adds the
  * test at this place.
@@ -266,11 +276,11 @@ export function passesScatterContentFilter(
  * sequence table here, so the test is not made. A sequence layer adds it at
  * this place.
  */
-export function scattersFromCrushWarning(infantry: CrushWarnCandidate, playerScatter: boolean, rules: MissionControlTable): boolean {
+export function scattersFromCrushWarning(infantry: CrushWarnCandidate, playerScatter: boolean, rules: MissionControlTable, ignoreMission: boolean = true): boolean {
     if (staysDeployed(infantry)) {
         return false;
     }
-    if (!infantry.moveTrait.isMoving()) {
+    if (ignoreMission && !infantry.moveTrait.isMoving()) {
         return true;
     }
     if (!missionAllowsScatter(infantry, rules)) {
@@ -283,6 +293,89 @@ export function scattersFromCrushWarning(infantry: CrushWarnCandidate, playerSca
     return (!human ||
         playerScatter ||
         !!infantry.veteranTrait?.hasVeteranAbility(VeteranAbility.SCATTER));
+}
+
+/** Retail's panic ceiling: InfantryClass::ReceiveDamage 0x517FA0 stores 300 for a sum of 300 or more. */
+export const PANIC_MAX_FRAMES = 300;
+/**
+ * The panic counter (InfantryClass+0x6D4) at which the infantryman shows the
+ * Panic sequence (task doc yr-fraidycat-receive-damage, planner's decode).
+ */
+export const PANIC_SEQUENCE_FRAMES = 200;
+/**
+ * InfantryClass::ProcessIdleDeploy 0x5200C0 (asm:511126, `cmp [esi+6D4h], 32h;
+ * jle`): a Fraidycat runs again only WHILE its panic is above 50.
+ */
+export const PANIC_RUN_FRAMES = 50;
+
+interface PanicHit {
+    /** The hit has an attacker object (param_4 of 0x517FA0 is set). */
+    attacker: boolean;
+    /** `Fraidycat=yes` (InfantryTypeClass+0xEBF). */
+    fraidycat: boolean;
+    /** `Fearless=yes` (InfantryTypeClass+0xEBC) or the FEARLESS ability (HasAbility 13). */
+    fearless: boolean;
+    /** The health after the hit, against ConditionYellow and ConditionRed. */
+    level: HealthLevel;
+}
+
+/**
+ * The panic counter (InfantryClass+0x6D4) after a hit the infantryman
+ * survives, InfantryClass::ReceiveDamage 0x517FA0
+ * (out/InfantryClass_ReceiveDamage_0x517FA0.c:94-122). No Random call.
+ * - With an attacker and a counter below 100: a Fraidycat takes 300 (Fearless
+ *   or not, the type test comes first); any other infantryman takes 100 unless
+ *   it is Fearless (type or ability), which keeps its counter.
+ * - Otherwise (no attacker, or a counter of 100 or more): a Fearless
+ *   infantryman keeps its counter; any other adds 50, 25 above ConditionRed
+ *   (Rules+0x1708), halved to 12 above ConditionYellow (Rules+0x1700, an
+ *   unsigned `/ 2`), and the sum stops at 300.
+ */
+export function nextPanicFrames(frames: number, hit: PanicHit): number {
+    if (hit.attacker && frames < 100) {
+        if (hit.fraidycat) {
+            return PANIC_MAX_FRAMES;
+        }
+        return hit.fearless ? frames : 100;
+    }
+    if (hit.fearless) {
+        return frames;
+    }
+    let step = 50;
+    if (hit.level !== HealthLevel.Red) {
+        step = 25;
+    }
+    if (hit.level === HealthLevel.Green) {
+        step = step >>> 1;
+    }
+    return Math.min(frames + step, PANIC_MAX_FRAMES);
+}
+
+/** Retail `dbl_7E2818`: the radians-to-DirStruct factor, -65536 / 2pi. */
+const RADIANS_TO_DIR16 = -10430.06004058427;
+
+/**
+ * The first neighbour InfantryClass::Scatter 0x51D0D0 tries when it is given
+ * a coordinate (asm:506282-506332), as an index into the adjacency table
+ * 0x89F688 (0 = north, clockwise). The bearing runs from `attacker` to
+ * `self`, away from the attacker:
+ * `CalcAngle(attacker.Y - self.Y, self.X - attacker.X)`, minus pi/2, times
+ * -65536/2pi, cut to a 16-bit direction by Math::RoundToInt (0x7C5F00, which
+ * chops: Math.trunc), then to eight octants by `((dir16 >> 12) + 1) >> 1 & 7`.
+ * `roll` is `Random::Range(0, 4)` on the synchronised generator; the sweep
+ * starts at `octant + roll - 2`. Positions are leptons, x east and y south
+ * (retail's coordinate X and Y, this engine's worldPosition x and z); retail
+ * coordinates are whole leptons, so the inputs are floored.
+ */
+export function fleeFacing8(self: { x: number; y: number }, attacker: { x: number; y: number }, roll: number): number {
+    const selfX = Math.floor(self.x);
+    const selfY = Math.floor(self.y);
+    const attackerX = Math.floor(attacker.x);
+    const attackerY = Math.floor(attacker.y);
+    const angle = Math.atan2(attackerY - selfY, selfX - attackerX);
+    const dir16 = Math.trunc((angle - Math.PI / 2) * RADIANS_TO_DIR16) & 0xffff;
+    const octant = (((dir16 >> 12) + 1) >> 1) & 7;
+    return (octant + roll - 2) & 7;
 }
 
 interface DamageScatterVictim extends ScatterCandidate {

@@ -64,18 +64,24 @@ export function scatterCellContent(game: Game, tile: Tile): void {
  * - In mid-step behind such a task the infantryman is left alone this time:
  *   a second move cannot start while a waypoint is live (MoveTask.onStart),
  *   and the caller warns again on its next pass.
+ * - `awayFrom` is the coordinate a hit passes (Warhead, the attacker's
+ *   position): the scatter then runs away from it (ScatterTask).
  * ceiling: a moving Fraidycat infantryman behind a task that cannot be
  * restarted waits for a pass that finds it standing, where retail's Scatter
  * gives it a new destination on the first warn; a nested move would carry it
  * over.
  */
-export function queueScatter(game: Game, infantry: GameObject): void {
+export function queueScatter(game: Game, infantry: GameObject, awayFrom?: { x: number; y: number }): void {
     const orders = infantry.unitOrderTrait;
     const tasks = orders.getTasks();
+    // ceiling: a ScatterTask already in the queue keeps its own target; retail's
+    // Scatter called again with a coordinate sets a new destination away from
+    // the latest attacker. Replacing a ScatterTask that has not started with
+    // the newer one would carry that over.
     if (tasks.some((task: Task) => task instanceof ScatterTask)) {
         return;
     }
-    const scatter = new ScatterTask(game, undefined, undefined);
+    const scatter = new ScatterTask(game, undefined, awayFrom ? { awayFrom } : undefined);
     const current = tasks[0];
     if (!current) {
         orders.addTask(scatter);

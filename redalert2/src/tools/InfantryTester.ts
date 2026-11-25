@@ -259,7 +259,8 @@ export class InfantryTester {
         panic.disabled = !this.currentInfantry.rules.fraidycat;
         panic.style.display = "block";
         panic.addEventListener("change", (e) => {
-            this.currentInfantry.isPanicked = (e.target as HTMLInputElement).checked;
+            // The Panic sequence plays while the panic counter is at least 200 (PanicTrait).
+            this.currentInfantry.panicTrait.frames = (e.target as HTMLInputElement).checked ? 300 : 0;
             this.syncState();
         });
         controls.appendChild(panic);

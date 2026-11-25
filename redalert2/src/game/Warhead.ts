@@ -2,9 +2,11 @@ import { DeathType } from "@/game/gameobject/common/DeathType";
 import { InfDeathType } from "@/game/gameobject/infantry/InfDeathType";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
-import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
-import { scattersFromDamage } from "@/game/gameobject/unit/crush";
+import { nextPanicFrames, scattersFromCrushWarning, scattersFromDamage } from "@/game/gameobject/unit/crush";
+import { queueScatter } from "@/game/gameobject/unit/scatterContent";
+import { VeteranAbility } from "@/game/gameobject/unit/VeteranAbility";
+import type { HealthLevel } from "@/game/gameobject/unit/HealthLevel";
 import { BridgeOverlayTypes } from "@/game/map/BridgeOverlayTypes";
 import { NotifyAttack } from "@/game/trait/interface/NotifyAttack";
 import { ArmorType } from "@/game/type/ArmorType";
@@ -82,13 +84,15 @@ interface UnitObject extends TechnoObject {
 }
 interface InfantryObject extends UnitObject {
     stance: StanceType;
-    isPanicked: boolean;
+    /** The panic counter, InfantryClass+0x6D4 (PanicTrait). */
+    panicTrait?: { frames: number };
     infDeathType: InfDeathType;
     deathAnimRemapHouse?: Player;
     tile: any;
 }
 interface HealthTrait {
     health: number;
+    level: HealthLevel;
     getHitPoints(): number;
     getMaxHitPoints(): number;
     inflictDamage(amount: number, weaponInfo?: WeaponInfo, gameWorld?: GameWorld): void;
@@ -104,6 +108,7 @@ interface GameObjectRules {
     immuneToPoison: boolean;
     invisibleInGame: boolean;
     fraidycat: boolean;
+    fearless?: boolean;
     insignificant: boolean;
     typeImmune: boolean;
     wall: boolean;
@@ -178,6 +183,7 @@ interface Player {
     updateAnger(amount: number, house: Player, isAllied: (other: Player) => boolean): void;
 }
 interface Position {
+    worldPosition: Vector3;
     getMapPosition(): Vector3;
     clone(): Position;
     sub(other: Vector3): Position;
@@ -199,6 +205,7 @@ interface InvulnerableTrait {
 }
 interface VeteranTrait {
     getVeteranArmorMultiplier(): number;
+    hasVeteranAbility(ability: VeteranAbility): boolean;
 }
 interface MoveTrait {
     reservedPathNodes: PathNode[];
@@ -486,7 +493,7 @@ export class Warhead {
         // a ScatterTask it runs when the freeze ends. Upgrade path: read +0x1D4
         // and add a warpedOutTrait term to this gate.
         if (target.isTechno() && !this.rules.temporal && !(target as TechnoObject).invulnerableTrait?.isActive()) {
-            this.suppressOrScatterTarget(target as TechnoObject, gameWorld);
+            this.suppressOrScatterTarget(target as TechnoObject, weaponInfo, gameWorld);
         }
         return false;
     }
@@ -609,41 +616,65 @@ export class Warhead {
         return (obj as any).tankBunkerTrait?.getUnit() ?? obj;
     }
     /**
-     * What a surviving techno does after a hit. A `Fraidycat=yes`
-     * infantryman with no task panics and runs: this engine's stand-in for
-     * InfantryClass::ReceiveDamage 0x517FA0, which calls Scatter(attacker's
-     * coordinate, 0, 0) and sets the panic timer (300 or 100). Any other
-     * infantryman goes prone (SuppressionTrait). Then the scatter step of
-     * TechnoClass::ReceiveDamage 0x701900 (scattersFromDamage) queues one
-     * ScatterTask with an empty coordinate. One hit queues at most one
-     * ScatterTask, and the Fraidycat run comes first.
-     * ceiling: the Fraidycat run takes no attacker coordinate, ignores
-     * the house and SCATTER, and holds isPanicked until the run ends in
-     * place of the panic timer
-     * (task doc yr-receive-damage-scatter, D5).
+     * What a surviving techno does after a hit.
+     * - An infantryman runs InfantryClass::ReceiveDamage 0x517FA0
+     *   (out/InfantryClass_ReceiveDamage_0x517FA0.c:78-122): WHEN the hit has
+     *   an attacker object (param_4), Scatter(attacker's coordinate, 0, 0)
+     *   (asm:499390-499398), whose filter is scattersFromCrushWarning with
+     *   ignoreMission=false; one that passes runs away from the attacker
+     *   (queueScatter with awayFrom). Then the panic counter
+     *   (nextPanicFrames).
+     * - Any other infantryman that is not a Fraidycat goes prone
+     *   (SuppressionTrait).
+     * - Then the scatter step of TechnoClass::ReceiveDamage 0x701900
+     *   (scattersFromDamage) queues one ScatterTask with an empty coordinate,
+     *   for an infantryman that did not run, and for any other Foot.
+     * ceiling: retail runs the 0x701900 step first (FUN_004d7330 at c:70,
+     * before the infantry block), so an infantryman can get both an empty
+     * Scatter and the directed one from the same hit; here the directed one
+     * replaces it, and one hit queues at most one ScatterTask. The PRNG stream
+     * already differs (the roll is drawn when the ScatterTask starts), so the
+     * order cannot be matched draw for draw.
+     * ceiling: the same block also switches a computer-house Fraidycat on
+     * Guard or Area_Guard to Hunt (c:89-93, vtable +0x1E8 with mission 0xF);
+     * this engine has no mission layer to switch, so the block is left out.
+     * A mission layer adds it here.
      */
-    private suppressOrScatterTarget(target: TechnoObject, gameWorld: GameWorld): void {
-        if (target.rules.fraidycat) {
-            if (!target.unitOrderTrait.hasTasks()) {
-                if (target.isInfantry()) {
-                    (target as InfantryObject).isPanicked = true;
-                }
-                target.unitOrderTrait.addTask(new ScatterTask(gameWorld));
-                if (target.isInfantry()) {
-                    target.unitOrderTrait.addTask(new CallbackTask(() => (target as InfantryObject).isPanicked = false).setCancellable(false));
-                }
-            }
-            return;
-        }
+    private suppressOrScatterTarget(target: TechnoObject, weaponInfo: WeaponInfo | undefined, gameWorld: GameWorld): void {
+        const attacker = weaponInfo?.obj?.isTechno() ? weaponInfo.obj : undefined;
+        const playerScatter = gameWorld.rules.combatDamage.playerScatter;
+        let directed = false;
         if (target.isInfantry()) {
             const infantry = target as InfantryObject;
-            if ((infantry.moveTrait.isIdle() || infantry.suppressionTrait?.isSuppressed()) && infantry.suppressionTrait) {
+            if (attacker && scattersFromCrushWarning(infantry as any, playerScatter, gameWorld.rules as any, false)) {
+                const at = attacker.position.worldPosition;
+                queueScatter(gameWorld as any, infantry as any, { x: at.x, y: at.z });
+                directed = true;
+            }
+            else if (!infantry.rules.fraidycat &&
+                (infantry.moveTrait.isIdle() || infantry.suppressionTrait?.isSuppressed()) &&
+                infantry.suppressionTrait) {
                 infantry.suppressionTrait.suppress();
             }
         }
-        const answering = !!target.attackTrait?.isAnsweringHit();
-        if (scattersFromDamage(target as any, gameWorld.rules.combatDamage.playerScatter, answering)) {
-            target.unitOrderTrait.addTask(new ScatterTask(gameWorld));
+        if (!directed) {
+            const answering = !!target.attackTrait?.isAnsweringHit();
+            if (scattersFromDamage(target as any, playerScatter, answering)) {
+                target.unitOrderTrait.addTask(new ScatterTask(gameWorld));
+            }
+        }
+        if (target.isInfantry()) {
+            const infantry = target as InfantryObject;
+            const panic = infantry.panicTrait;
+            if (panic && infantry.healthTrait) {
+                panic.frames = nextPanicFrames(panic.frames, {
+                    attacker: !!attacker,
+                    fraidycat: !!infantry.rules.fraidycat,
+                    fearless: !!infantry.rules.fearless ||
+                        !!infantry.veteranTrait?.hasVeteranAbility(VeteranAbility.FEARLESS),
+                    level: infantry.healthTrait.level,
+                });
+            }
         }
     }
     createDummyWeaponInfo(): WeaponInfo {

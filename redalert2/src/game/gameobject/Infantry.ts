@@ -11,6 +11,7 @@ import { AgentTrait } from '@/game/gameobject/trait/AgentTrait';
 import { CrateBonuses } from '@/game/gameobject/unit/CrateBonuses';
 import { HarvesterTrait } from '@/game/gameobject/trait/HarvesterTrait';
 import { DockableTrait } from '@/game/gameobject/trait/DockableTrait';
+import { PanicTrait } from '@/game/gameobject/trait/PanicTrait';
 export class Infantry extends Techno {
     static SUB_CELLS = [2, 4, 3];
     direction: number;
@@ -18,7 +19,6 @@ export class Infantry extends Techno {
     zone: ZoneType;
     private _stance: StanceType;
     isFiring: boolean;
-    isPanicked: boolean;
     infDeathType: InfDeathType;
     /**
      * The house whose colours the death animation is drawn in: set only by an
@@ -33,8 +33,13 @@ export class Infantry extends Techno {
     agentTrait?: AgentTrait;
     harvesterTrait?: HarvesterTrait;
     idleActionTrait: IdleActionTrait;
+    panicTrait: PanicTrait;
     get isMoving(): boolean {
         return this.moveTrait.isMoving();
+    }
+    /** Retail shows the Panic sequence WHILE the panic counter (+0x6D4) is at least 200. */
+    get isPanicked(): boolean {
+        return !!this.panicTrait?.isPanicked;
     }
     static factory(id: string, rules: any, owner: any, general: any): Infantry {
         const infantry = new this(id, rules, owner);
@@ -61,6 +66,8 @@ export class Infantry extends Techno {
         }
         infantry.idleActionTrait = new IdleActionTrait();
         infantry.traits.add(infantry.idleActionTrait);
+        infantry.panicTrait = new PanicTrait();
+        infantry.traits.add(infantry.panicTrait);
         return infantry;
     }
     constructor(id: string, rules: any, owner: any) {
@@ -70,7 +77,6 @@ export class Infantry extends Techno {
         this.zone = ZoneType.Ground;
         this._stance = StanceType.None;
         this.isFiring = false;
-        this.isPanicked = false;
         this.infDeathType = InfDeathType.Gunfire;
         this.crateBonuses = new CrateBonuses();
     }

@@ -18,6 +18,19 @@
 //   must turn round, close in and fire, and after the attacker is gone resume
 //   the same order. A human-owned unit on the same Move keeps driving.
 //
+// Phase 3 `fraidycat` (task 5.3zz yr-fraidycat-receive-damage, AC-24, AC-25,
+//   SPEC-CRUSH-42) -- a neutral CIV1 (Fraidycat=yes) hit once by a frozen
+//   Grizzly 4 tiles east of it. Retail InfantryClass::ReceiveDamage 0x517FA0
+//   sends it away from the attacker: the first tile it runs to is not east of
+//   where it stood. The panic counter then holds at 300 and drops one a tick;
+//   InfantryClass::ProcessIdleDeploy 0x5200C0 sends it off again each time it
+//   stands with the counter above 50, so it takes more than one ScatterTask
+//   within 250 ticks. This hit goes through Warhead.inflictDamage (the
+//   Grizzly's own warhead), the path a landed shot takes; phases 1-2 call
+//   healthTrait.inflictDamage, which skips the warhead's scatter block.
+//   Red without the fix: the pre-5.3zz engine gives the CIV1 one random
+//   ScatterTask and nothing after it.
+//
 // Every hit is one call of healthTrait.inflictDamage credited to the
 // attacker's weapon, and the attacker is frozen (no move, no fire), so the
 // measurement is the retaliation alone. Ticks are printed beside seconds; the
@@ -39,6 +52,10 @@ const HUMAN_REACH = 8;  // Sight; 8.5 rounds down to the same whole tile
 const CORRIDOR = 21;
 const BREAK = process.env.E2E_RETALIATE_BREAK ?? '';
 const WINDOW_TICKS = Number(process.env.E2E_RETALIATE_WINDOW_TICKS ?? 720); // 720 ticks: long enough for a 16-tile approach
+const FRAIDYCAT = 'CIV1';
+const FRAIDYCAT_AT = 8;            // corridor column of the CIV1; the Grizzly stands 4 tiles east
+const FRAIDYCAT_WINDOW_TICKS = 250; // retail's run lasts about 250 frames (300 down to 50)
+const FRAIDYCAT_ROWS = 4;          // rows framed above and below the corridor for the run
 
 /** Install the break knob in the page: it patches the trait the victims use. */
 const installBreak = (page, corridor, mode) => page.evaluate(([how, rx, ry]) => {
@@ -166,6 +183,75 @@ const orderedRow = (page, corridor, victimIsAi, orderType, windowTicks) =>
         return out;
     }, [corridor.rx, corridor.ry, UNIT, victimIsAi, orderType, windowTicks]);
 
+/**
+ * Phase 3: a neutral CIV1 at corridor +8, a frozen Grizzly at +12, one hit
+ * through the Grizzly's warhead. Every ScatterTask that reaches the CIV1's
+ * queue is recorded with its tick and its flee coordinate.
+ */
+const fraidycatRow = (page, corridor, windowTicks) =>
+    page.evaluate(async ([rx, ry, civName, attackerName, at, limit]) => {
+        const api = window.__aq;
+        const victim = api.spawn(civName, api.game.getCivilianPlayer(), rx + at, ry);
+        const attacker = api.spawn(attackerName, api.enemy, rx + at + 4, ry);
+        api.freeze(attacker);
+        api.cast({ victim, attacker });
+        await api.waitTicks(30);
+        const orders = victim.unitOrderTrait;
+        const scatters = [];
+        for (const method of ['addTask', 'addTaskNext', 'addTaskToFront']) {
+            const original = orders[method].bind(orders);
+            orders[method] = (task) => {
+                if (task?.constructor?.name === 'ScatterTask') scatters.push({ task, tick: api.tick() });
+                return original(task);
+            };
+        }
+        const start = { rx: victim.tile.rx, ry: victim.tile.ry };
+        const tasksBefore = orders.getTasks().map((task) => task.constructor.name).join('>');
+        const weapon = attacker.primaryWeapon;
+        const t0 = api.tick();
+        weapon.warhead.inflictDamage(10, victim, { obj: attacker, player: attacker.owner, weapon }, api.game, true);
+        const panicAtHit = victim.panicTrait?.frames ?? null;
+        const panickedAtHit = !!victim.isPanicked;
+        let firstMoveTick = null;
+        let firstMove = null;
+        // The first ScatterTask's move target, read while it runs: a finished
+        // task no longer holds its child.
+        let target = null;
+        const box = { minDrx: 0, maxDrx: 0, minDry: 0, maxDry: 0 };
+        while (api.tick() - t0 < limit) {
+            await api.sleep(20);
+            if (!victim.tile) break;
+            target ??= scatters[0]?.task?.children?.[0]?.targetTile ?? null;
+            const drx = victim.tile.rx - start.rx;
+            const dry = victim.tile.ry - start.ry;
+            if (firstMove === null && (drx || dry)) {
+                firstMove = { drx, dry };
+                firstMoveTick = api.tick() - t0;
+            }
+            box.minDrx = Math.min(box.minDrx, drx);
+            box.maxDrx = Math.max(box.maxDrx, drx);
+            box.minDry = Math.min(box.minDry, dry);
+            box.maxDry = Math.max(box.maxDry, dry);
+        }
+        const elapsed = api.tick() - t0;
+        const first = scatters[0]?.task;
+        const out = {
+            tasksBefore, panicAtHit, panickedAtHit, panicAtEnd: victim.panicTrait?.frames ?? null,
+            hp: victim.healthTrait.health, owner: victim.owner.name, ownerIsNeutral: !!victim.owner.isNeutral,
+            scatterCount: scatters.filter((entry) => entry.tick - t0 <= limit).length,
+            scatterTicks: scatters.map((entry) => entry.tick - t0).join(','),
+            idleScatters: scatters.filter((entry) => entry.task.options?.noSlopes).length,
+            firstAwayFrom: first?.options?.awayFrom ?? null,
+            attackerAt: { x: attacker.position.worldPosition.x, y: attacker.position.worldPosition.z },
+            firstTargetDrx: target ? target.rx - start.rx : null,
+            firstTargetDry: target ? target.ry - start.ry : null,
+            firstMove, firstMoveTick, elapsed, ...box,
+        };
+        api.kill(victim);
+        api.kill(attacker);
+        return out;
+    }, [corridor.rx, corridor.ry, FRAIDYCAT, UNIT, FRAIDYCAT_AT, windowTicks]);
+
 // Sim ticks per wall second at the running speed (GameSpeed x 15), read once from the page.
 let ticksPerSecond = 60;
 const seconds = (ticks) => (ticks === null ? null : +(ticks / ticksPerSecond).toFixed(2));
@@ -219,6 +305,34 @@ export async function run({ page, expect, table, section, log }) {
         ...row, answeredS: seconds(row.answeredTick), firedS: seconds(row.firedTick), resumedS: seconds(row.resumedTick),
     })), ['victim', 'order', 'underWayAt', 'tasksAtHit', 'answeredTick', 'answeredS', 'firedTick', 'firedS',
         'turnedTo', 'tasksAfterFire', 'resumedTick', 'resumedS', 'endRx', 'ordersSeen', 'orderTypes']);
+
+    section('phase 3 -- fraidycat: a neutral CIV1 hit once by a frozen Grizzly 4 tiles east (AC-24, AC-25)');
+    // The run is a random walk after its first step: frame and reveal more
+    // rows around the corridor so the CIV1 stays on screen. The centre stays
+    // where it was, so the camera zooms out rather than pans.
+    const rows = [];
+    for (let k = 0; k <= CORRIDOR; k += 4) {
+        rows.push({ rx: corridor.rx + k, ry: corridor.ry - FRAIDYCAT_ROWS }, { rx: corridor.rx + k, ry: corridor.ry + FRAIDYCAT_ROWS });
+    }
+    rows.push({ rx: corridor.rx + CORRIDOR, ry: corridor.ry - FRAIDYCAT_ROWS }, { rx: corridor.rx + CORRIDOR, ry: corridor.ry + FRAIDYCAT_ROWS });
+    await page.evaluate(() => window.__aq.cast({}));
+    const runReveal = await revealCast(page, [], { extraTiles: rows });
+    let runFrame;
+    for (const padding of [0.85, 0.7, 0.55, 0.45]) {
+        runFrame = await frameCast(page, [], { extraTiles: rows, padding });
+        if (runFrame.visible) break;
+    }
+    log(`  fraidycat frame: zoom ${runFrame.zoom.got}, box ${JSON.stringify(runFrame.box)}, `
+        + `visible ${runFrame.visible}, shrouded ${runReveal.shrouded.length}`);
+    await caption(page, 'ai-unit-returns-fire / fraidycat: neutral CIV1 hit once by a Grizzly 4 tiles east\n'
+        + 'AC-24: first run tile is not east of the start; AC-25: two or more runs within 250 ticks; speed 6');
+    const fraidycat = await fraidycatRow(page, corridor, FRAIDYCAT_WINDOW_TICKS);
+    table('  fraidycat run', [{
+        ...fraidycat, firstMove: JSON.stringify(fraidycat.firstMove), firstAwayFrom: JSON.stringify(fraidycat.firstAwayFrom),
+        attackerAt: JSON.stringify(fraidycat.attackerAt), elapsedS: seconds(fraidycat.elapsed), firstMoveS: seconds(fraidycat.firstMoveTick),
+    }], ['ownerIsNeutral', 'panicAtHit', 'panickedAtHit', 'panicAtEnd', 'scatterCount', 'idleScatters', 'scatterTicks',
+        'firstTargetDrx', 'firstTargetDry', 'firstMove', 'firstMoveTick', 'firstMoveS', 'firstAwayFrom', 'attackerAt',
+        'minDrx', 'maxDrx', 'minDry', 'maxDry', 'elapsed', 'elapsedS']);
     await caption(page, 'ai-unit-returns-fire: done');
 
     section('expectations');
@@ -253,6 +367,20 @@ export async function run({ page, expect, table, section, log }) {
             `AC-8: bot unit on ${row.order} resumes the same order once the attacker is gone`,
             { resumedTick: row.resumedTick, endRx: row.endRx, tasksAfterFire: row.tasksAfterFire });
     }
+    expect(runReveal.clear, 'fraidycat: the framed rows are out of the shroud', { shrouded: runReveal.shrouded });
+    expect(runFrame.visible, 'fraidycat: the framed rows are in the viewport', runFrame);
+    expect(fraidycat.ownerIsNeutral, 'fraidycat: the CIV1 belongs to the neutral house', { owner: fraidycat.owner });
+    expect(fraidycat.firstTargetDrx !== null && fraidycat.firstTargetDrx <= 0,
+        "AC-24: the CIV1's first scatter tile has rx at most its start rx (it runs away from the attacker in the east)",
+        { firstTargetDrx: fraidycat.firstTargetDrx, firstTargetDry: fraidycat.firstTargetDry, firstMove: fraidycat.firstMove,
+            firstAwayFrom: fraidycat.firstAwayFrom, attackerAt: fraidycat.attackerAt });
+    expect(fraidycat.scatterCount >= 2,
+        `AC-25: the CIV1 takes at least two ScatterTasks within ${FRAIDYCAT_WINDOW_TICKS} ticks`,
+        { scatterCount: fraidycat.scatterCount, scatterTicks: fraidycat.scatterTicks, idleScatters: fraidycat.idleScatters,
+            panicAtHit: fraidycat.panicAtHit, panicAtEnd: fraidycat.panicAtEnd });
+    expect(fraidycat.minDrx >= -FRAIDYCAT_AT && fraidycat.maxDrx <= CORRIDOR - FRAIDYCAT_AT
+        && fraidycat.minDry >= -FRAIDYCAT_ROWS && fraidycat.maxDry <= FRAIDYCAT_ROWS,
+        'fraidycat: the CIV1 stayed inside the framed rows', fraidycat);
     const human = ordered.find((entry) => entry.victim === 'human');
     expect(human.firedTick === null && human.turnedTo <= human.underWayAt + 1 && human.endRx <= 2,
         'AC-9: a human unit on a Move order, hit from outside its Sight, keeps driving to its destination',

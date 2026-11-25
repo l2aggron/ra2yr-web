@@ -457,8 +457,8 @@ describe('AC-10: a human-owned techno is left idle after expiry', () => {
 });
 
 describe('a task that may not be cancelled survives the start of berserk', () => {
-    // Warhead.suppressOrScatterTarget queues a panicked civilian's reset as a
-    // CallbackTask with setCancellable(false) behind its ScatterTask.
+    // A task queued with setCancellable(false) behind a running one, the shape
+    // a reset CallbackTask takes.
     test('the queued reset is kept, and it runs before the hunt', () => {
         const h = huntingUnit({ isAi: true, isNeutral: false });
         let panicked = true;
