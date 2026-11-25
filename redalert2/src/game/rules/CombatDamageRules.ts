@@ -1,3 +1,4 @@
+import { X87Chop } from "@/game/math/X87Chop";
 import { ObjectRules } from './ObjectRules';
 export class CombatDamageRules {
     private ballisticScatter: number = 0;
@@ -74,8 +75,8 @@ export class CombatDamageRules {
     // 1.0f and 5 (gamemd.exe.asm:1062441-1062444). The two multipliers are held
     // as float32 in retail. For an integer damage the float32 rounding changes
     // nothing (30 x 1.2 is 36 in JS doubles as well); it matters on the ROF
-    // side, e.g. trunc(20 / fround(1.2)). GarrisonTrait rounds them back to
-    // float32 where the formulas use them.
+    // side, e.g. trunc(20 / fround(1.2)). The reader stores both as float32
+    // (fstp dword, Rules__ReadCombatINI asm 1069590-1069604; SPEC-RULES-20).
     public occupyDamageMultiplier: number = 1;
     public occupyRofMultiplier: number = 1;
     public occupyWeaponRange: number = 5;
@@ -103,16 +104,16 @@ export class CombatDamageRules {
     public v3EliteWarhead: string = '';
     public v3Warhead: string = '';
     readIni(ini: any): CombatDamageRules {
-        this.ballisticScatter = ini.getNumber("BallisticScatter");
+        this.ballisticScatter = ini.getDouble("BallisticScatter");
         this.bridgeStrength = ini.getNumber("BridgeStrength", 1000);
-        this.c4Delay = ini.getNumber("C4Delay");
+        this.c4Delay = ini.getDouble("C4Delay");
         this.c4Warhead = ini.getString("C4Warhead");
         this.crushWarhead = ini.getString("CrushWarhead");
-        this.fallingDamageMultiplier = ini.getFixed("FallingDamageMultiplier", 1);
+        this.fallingDamageMultiplier = X87Chop.toFloat32(ini.getDouble("FallingDamageMultiplier", Math.fround(1)));
         this.currentStrengthDamage = ini.getBool("CurrentStrengthDamage");
         this.playerScatter = ini.getBool("PlayerScatter");
         this.incoming = ObjectRules.iniSpeedToRetailByte(ini.getNumber("Incoming"));
-        this.crush = Math.trunc(ini.getNumber("Crush", 1.5) * 256);
+        this.crush = Math.trunc(ini.getDouble("Crush", 1.5) * 256);
         this.playerAutoCrush = ini.getBool("PlayerAutoCrush");
         this.maxDamage = ini.getNumber("MaxDamage", 1000);
         this.cMislEliteWarhead = ini.getString("CMislEliteWarhead");
@@ -126,15 +127,15 @@ export class CombatDamageRules {
         this.ivanIconFlickerRate = ini.getNumber("IvanIconFlickerRate");
         this.ivanTimedDelay = ini.getNumber("IvanTimedDelay");
         this.ivanWarhead = ini.getString("IvanWarhead");
-        this.bunkerDamageMultiplier = ini.getNumber("BunkerDamageMultiplier", 1.3);
-        this.bunkerROFMultiplier = ini.getNumber("BunkerROFMultiplier", 1.3);
+        this.bunkerDamageMultiplier = X87Chop.toFloat32(ini.getDouble("BunkerDamageMultiplier", Math.fround(1.3)));
+        this.bunkerROFMultiplier = X87Chop.toFloat32(ini.getDouble("BunkerROFMultiplier", Math.fround(1.3)));
         this.bunkerWeaponRangeBonus = ini.getNumber("BunkerWeaponRangeBonus", 2);
         // Retail rulesmd.ini keeps OpenToppedRangeBonus in [CombatDamage], not [General]
         this.openToppedRangeBonus = ini.getNumber("OpenToppedRangeBonus", 1);
-        this.openToppedDamageMultiplier = ini.getNumber("OpenToppedDamageMultiplier", 1);
+        this.openToppedDamageMultiplier = X87Chop.toFloat32(ini.getDouble("OpenToppedDamageMultiplier", Math.fround(1)));
         this.openToppedWarpDistance = ini.getNumber("OpenToppedWarpDistance", 7);
-        this.occupyDamageMultiplier = ini.getNumber("OccupyDamageMultiplier", 1);
-        this.occupyRofMultiplier = ini.getNumber("OccupyROFMultiplier", 1);
+        this.occupyDamageMultiplier = X87Chop.toFloat32(ini.getDouble("OccupyDamageMultiplier", Math.fround(1)));
+        this.occupyRofMultiplier = X87Chop.toFloat32(ini.getDouble("OccupyROFMultiplier", Math.fround(1)));
         this.occupyWeaponRange = ini.getNumber("OccupyWeaponRange", 5);
         this.drainMoneyAmount = ini.getNumber("DrainMoneyAmount");
         this.drainMoneyFrameDelay = ini.getNumber("DrainMoneyFrameDelay");

@@ -23,17 +23,19 @@ const section = (ini: string) => new IniFile(ini).getSection('Guard') as any;
 describe('MissionControlRules reads [Guard] (AC-1, AC-2)', () => {
     test('AC-1: stock [Guard] gives rate .030 and aaRate .016', () => {
         const guard = new MissionControlRules().readIni(section(GUARD_INI));
-        expect(guard.rate).toBe(0.03);
-        expect(guard.aaRate).toBe(0.016);
+        // MissionClass::LoadFromINI stores both by fstp qword (asm 754736, 754754) after
+        // ReadDouble's float32 of the text (SPEC-RULES-20).
+        expect(guard.rate).toBe(Math.fround(0.03));
+        expect(guard.aaRate).toBe(Math.fround(0.016));
     });
     test('AC-1: a tuned AARate is read as written', () => {
-        expect(new MissionControlRules().readIni(section('[Guard]\nRate=.030\nAARate=.032\n')).aaRate).toBe(0.032);
+        expect(new MissionControlRules().readIni(section('[Guard]\nRate=.030\nAARate=.032\n')).aaRate).toBe(Math.fround(0.032));
     });
     test('AC-2: an absent AARate takes Rate', () => {
-        expect(new MissionControlRules().readIni(section('[Guard]\nRate=.050\n')).aaRate).toBe(0.05);
+        expect(new MissionControlRules().readIni(section('[Guard]\nRate=.050\n')).aaRate).toBe(Math.fround(0.05));
     });
     test('AC-2: an AARate of 0 takes Rate', () => {
-        expect(new MissionControlRules().readIni(section('[Guard]\nRate=.050\nAARate=0\n')).aaRate).toBe(0.05);
+        expect(new MissionControlRules().readIni(section('[Guard]\nRate=.050\nAARate=0\n')).aaRate).toBe(Math.fround(0.05));
     });
     test('AC-2: with no keys at all both stay at the constructor .016', () => {
         const guard = new MissionControlRules().readIni(section('[Guard]\nRetaliate=yes\n'));
@@ -59,8 +61,8 @@ function rulesWithOnlyMissions(ini: string): Rules {
 describe('Rules reads [Guard] into rules.guardMission (AC-1)', () => {
     test('AC-1: a Rules built off the stock [Guard] section carries aaRate .016 and rate .030', () => {
         const rules = rulesWithOnlyMissions(GUARD_INI.replace('AARate=.016', 'AARate=.024'));
-        expect((rules as any).guardMission.aaRate).toBe(0.024);
-        expect((rules as any).guardMission.rate).toBe(0.03);
+        expect((rules as any).guardMission.aaRate).toBe(Math.fround(0.024));
+        expect((rules as any).guardMission.rate).toBe(Math.fround(0.03));
     });
     test('AC-2: a Rules built off an ini with no [Guard] keeps .016', () => {
         const rules = rulesWithOnlyMissions('[General]\nName=x\n');
@@ -211,7 +213,7 @@ describe('MissionControlRules reads Scatter (5.4w AC-1..AC-4)', () => {
     test('AC-2: the stock [Attack] line reads no', () => {
         const attack = new MissionControlRules().readIni(new IniFile(STOCK_MISSIONS_INI).getSection('Attack') as any);
         expect(attack.scatter).toBe(false);
-        expect(attack.rate).toBe(0.016);
+        expect(attack.rate).toBe(Math.fround(0.016));
     });
     test('AC-3: stock Scatter=no list', () => {
         const rules = rulesWithOnlyMissions(STOCK_MISSIONS_INI);
@@ -235,8 +237,8 @@ describe('MissionControlRules reads Scatter (5.4w AC-1..AC-4)', () => {
     test('AC-4: rules.guardMission stays the [Guard] entry with rate .030', () => {
         const rules = rulesWithOnlyMissions(STOCK_MISSIONS_INI);
         expect(rules.guardMission).toBe(rules.missionControl(Mission.Guard));
-        expect(rules.guardMission.rate).toBe(0.03);
-        expect(rules.guardMission.aaRate).toBe(0.016);
-        expect(rules.missionControl(Mission.AreaGuard).aaRate).toBe(0.032);
+        expect(rules.guardMission.rate).toBe(Math.fround(0.03));
+        expect(rules.guardMission.aaRate).toBe(Math.fround(0.016));
+        expect(rules.missionControl(Mission.AreaGuard).aaRate).toBe(Math.fround(0.032));
     });
 });

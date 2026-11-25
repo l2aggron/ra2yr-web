@@ -1,3 +1,4 @@
+import { X87Chop } from "@/game/math/X87Chop";
 import { InfDeathType } from '../gameobject/infantry/InfDeathType';
 export class WarheadRules {
     private rules: any;
@@ -60,10 +61,10 @@ export class WarheadRules {
         this.bombDisarm = this.rules.getBool("BombDisarm");
         this.bullets = this.rules.getBool("Bullets");
         this.causesDelayKill = this.rules.getBool("CausesDelayKill");
-        this.cellSpread = this.rules.getNumber("CellSpread");
+        this.cellSpread = X87Chop.toFloat32(this.rules.getDouble("CellSpread"));
         this.conventional = this.rules.getBool("Conventional");
         this.culling = this.rules.getBool("Culling");
-        this.delayKillAtMax = this.rules.getNumber("DelayKillAtMax");
+        this.delayKillAtMax = X87Chop.toFloat32(this.rules.getDouble("DelayKillAtMax"));
         this.delayKillFrames = this.rules.getNumber("DelayKillFrames");
         this.electricAssault = this.rules.getBool("ElectricAssault");
         this.emEffect = this.rules.getBool("EMEffect");
@@ -76,9 +77,9 @@ export class WarheadRules {
         this.paralyzes = this.rules.getNumber("Paralyzes");
         this.parasite = this.rules.getBool("Parasite");
         this.penetratesBunker = this.rules.getBool("PenetratesBunker");
-        this.percentAtMax = this.rules.getNumber("PercentAtMax", 1);
+        this.percentAtMax = X87Chop.toFloat32(this.rules.getDouble("PercentAtMax", Math.fround(1)));
         this.poison = this.rules.getBool("Poison");
-        this.proneDamage = this.rules.getFixed("ProneDamage", 1);
+        this.proneDamage = this.rules.getDouble("ProneDamage", 1);
         this.psychicDamage = this.rules.getBool("PsychicDamage");
         this.radiation = this.rules.getBool("Radiation");
         this.rocker = this.rules.getBool("Rocker");

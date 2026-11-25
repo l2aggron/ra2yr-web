@@ -1,5 +1,7 @@
+import { X87Chop } from "@/game/math/X87Chop";
 interface IniReader {
     getNumber(key: string, defaultValue?: number): number;
+    getDouble(key: string, defaultValue?: number): number;
     getString(key: string): string;
     getBool(key: string, defaultValue?: boolean): boolean;
 }
@@ -34,11 +36,14 @@ export class MissileRules {
         const prefix = this.iniPrefix;
         this.pauseFrames = ini.getNumber(prefix + "PauseFrames");
         this.tiltFrames = ini.getNumber(prefix + "TiltFrames");
-        this.pitchInitial = ini.getNumber(prefix + "PitchInitial");
-        this.pitchFinal = ini.getNumber(prefix + "PitchFinal");
-        this.turnRate = ini.getNumber(prefix + "TurnRate");
-        this.raiseRate = ini.getNumber(prefix + "RaiseRate");
-        this.acceleration = ini.getNumber(prefix + "Acceleration");
+        this.pitchInitial = X87Chop.toFloat32(ini.getDouble(prefix + "PitchInitial"));
+        this.pitchFinal = X87Chop.toFloat32(ini.getDouble(prefix + "PitchFinal"));
+        this.turnRate = X87Chop.toFloat32(ini.getDouble(prefix + "TurnRate"));
+        // ceiling: retail stores <prefix>RaiseRate as an int: ReadDouble, then Math::RoundToInt
+        // (truncation) into Rules+0x4C4 (asm:1075643-1075645). We keep the double. Upgrade path:
+        // Math.trunc here once the missile flight reads the int field the way retail does.
+        this.raiseRate = ini.getDouble(prefix + "RaiseRate");
+        this.acceleration = X87Chop.toFloat32(ini.getDouble(prefix + "Acceleration"));
         this.altitude = ini.getNumber(prefix + "Altitude");
         this.damage = ini.getNumber(prefix + "Damage");
         this.eliteDamage = ini.getNumber(prefix + "EliteDamage");

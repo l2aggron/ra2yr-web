@@ -56,7 +56,7 @@ export class ProjectileRules extends ObjectRules {
         this.detonationAltitude = this.ini.getNumber("DetonationAltitude");
         this.dropping = this.ini.getBool("Dropping");
         // Ballistic bounce coefficient; retail ctor default 0.75 (BulletTypeClass 0x46BBC0).
-        this.elasticity = this.ini.getNumber("Elasticity", 0.75);
+        this.elasticity = this.ini.getDouble("Elasticity", 0.75);
         this.firersPalette = this.ini.getBool("FirersPalette");
         this.flakScatter = this.ini.getBool("FlakScatter");
         this.floater = this.ini.getBool("Floater");

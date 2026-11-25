@@ -16,12 +16,12 @@ export class MapLighting {
         this.forceTint = false;
     }
     read(reader: any, prefix: string = ""): MapLighting {
-        this.level = reader.getNumber(prefix + "Level", 0.032);
-        this.ambient = reader.getNumber(prefix + "Ambient", 1);
-        this.red = reader.getNumber(prefix + "Red", 1);
-        this.green = reader.getNumber(prefix + "Green", 1);
-        this.blue = reader.getNumber(prefix + "Blue", 1);
-        this.ground = reader.getNumber(prefix + "Ground", 0);
+        this.level = reader.getDouble(prefix + "Level", 0.032);
+        this.ambient = reader.getDouble(prefix + "Ambient", 1);
+        this.red = reader.getDouble(prefix + "Red", 1);
+        this.green = reader.getDouble(prefix + "Green", 1);
+        this.blue = reader.getDouble(prefix + "Blue", 1);
+        this.ground = reader.getDouble(prefix + "Ground", 0);
         return this;
     }
     copy(source: MapLighting): MapLighting {

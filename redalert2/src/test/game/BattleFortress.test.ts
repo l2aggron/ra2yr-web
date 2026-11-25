@@ -72,7 +72,8 @@ describe('open-topped rules (AC-1)', () => {
         expect(new WeaponRules(ini.getSection('M60') as any).fireInTransport).toBe(true);
         const combat = new CombatDamageRules().readIni(ini.getSection('CombatDamage'));
         expect(combat.openToppedRangeBonus).toBe(2);
-        expect(combat.openToppedDamageMultiplier).toBe(1.2);
+        // INIClass::ReadDouble keeps the float32 of the text (SPEC-RULES-20) and Rules__ReadCombatINI stores it by fstp dword (asm 1069644).
+        expect(combat.openToppedDamageMultiplier).toBe(Math.fround(1.2));
         expect(new CombatDamageRules().readIni(new IniFile('[CombatDamage]\n').getSection('CombatDamage')).openToppedDamageMultiplier).toBe(1);
     });
 });

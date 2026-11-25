@@ -1,3 +1,4 @@
+import { X87Chop } from "@/game/math/X87Chop";
 import { ObjectRules } from './ObjectRules';
 import { TheaterType } from '@/engine/TheaterType';
 import { ObjectType } from '@/engine/type/ObjectType';
@@ -40,7 +41,7 @@ export class TerrainRules extends ObjectRules {
     protected parse(): void {
         super.parse();
         this.animationRate = this.ini.getNumber("AnimationRate");
-        this.animationProbability = this.ini.getNumber("AnimationProbability");
+        this.animationProbability = X87Chop.toFloat32(this.ini.getDouble("AnimationProbability"));
         this.gate = this.ini.getBool("Gate");
         this.immune = this.ini.getBool("Immune");
         this.isAnimated = this.ini.getBool("IsAnimated");

@@ -112,8 +112,10 @@ function occupyWeapon(building: any, overrides: any = {}): Weapon {
 
 describe('AC-1 the three [CombatDamage] keys and CanOccupyFire parse', () => {
     test('the verbatim urban-combat block gives 1.2 / 1.2 / 5', () => {
-        expect(combatDamage.occupyDamageMultiplier).toBe(1.2);
-        expect(combatDamage.occupyRofMultiplier).toBe(1.2);
+        // AC-7 of yr-readdouble-float32-keys: INIClass::ReadDouble keeps the float32 of the text (SPEC-RULES-20), and
+        // Rules__ReadCombatINI stores both by fstp dword (asm 1069592, 1069601).
+        expect(combatDamage.occupyDamageMultiplier).toBe(Math.fround(1.2));
+        expect(combatDamage.occupyRofMultiplier).toBe(Math.fround(1.2));
         expect(combatDamage.occupyWeaponRange).toBe(5);
     });
 

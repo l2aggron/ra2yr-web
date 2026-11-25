@@ -1,3 +1,4 @@
+import { X87Chop } from "@/game/math/X87Chop";
 export enum RadarEventType {
     GenericCombat = 0,
     GenericNonCombat = 1,
@@ -23,9 +24,9 @@ export class RadarRules {
         this.flashFrameTime = ini.getNumber("FlashFrameTime");
         this.combatFlashTime = ini.getNumber("RadarCombatFlashTime");
         this.eventMinRadius = ini.getNumber("RadarEventMinRadius");
-        this.eventSpeed = ini.getNumber("RadarEventSpeed");
-        this.eventRotationSpeed = ini.getNumber("RadarEventRotationSpeed");
-        this.eventColorSpeed = ini.getNumber("RadarEventColorSpeed");
+        this.eventSpeed = X87Chop.toFloat32(ini.getDouble("RadarEventSpeed"));
+        this.eventRotationSpeed = X87Chop.toFloat32(ini.getDouble("RadarEventRotationSpeed"));
+        this.eventColorSpeed = X87Chop.toFloat32(ini.getDouble("RadarEventColorSpeed"));
         return this;
     }
     getEventSuppresionDistance(eventType: RadarEventType): number {

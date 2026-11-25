@@ -1,3 +1,4 @@
+import { X87Chop } from "@/game/math/X87Chop";
 import { SoundSpec } from "./SoundSpec";
 export enum SoundType {
     Global = 0,
@@ -38,9 +39,9 @@ export class SoundSpecs {
         let defaultsSection = this.ini.getSection("Defaults");
         if (defaultsSection) {
             this.defaults = {
-                minVolume: defaultsSection.getNumber("MinVolume"),
+                minVolume: X87Chop.toFloat32(defaultsSection.getDouble("MinVolume")),
                 range: defaultsSection.getNumber("Range"),
-                volume: defaultsSection.getNumber("Volume"),
+                volume: X87Chop.toFloat32(defaultsSection.getDouble("Volume")),
                 limit: defaultsSection.getNumber("Limit"),
                 type: defaultsSection.getEnumArray("Type", SoundType, /\s+/, [], true),
                 priority: defaultsSection.getEnum("Priority", SoundPriority, SoundPriority.Normal, true),

@@ -91,6 +91,13 @@ describe('engineer capture, retail thresholds', () => {
         expect(general('EngineerCaptureLevel=0.5').engineerCaptureLevel).toBe(0.5);
     });
 
+    test('AC-10 (yr-readdouble-float32-keys): EngineerCaptureLevel=0.33 holds the float32 0.33', () => {
+        // RulesClass reads it by INIClass::ReadDouble and stores it by fstp dword at Rules+0x17F8
+        // (asm 1076379-1076388): float32(0.33) = 0.33000001311..., not the old 1/65536 fixed
+        // point (21626 / 65536 = 0.32998657...) nor the double 0.33.
+        expect(general('EngineerCaptureLevel=0.33').engineerCaptureLevel).toBe(Math.fround(0.33));
+    });
+
     test('AC-3: default level gives Occupy on a full-health enemy building', () => {
         const { order } = setup({ multiEngineer: true });
         expect(order.getPointerType(false)).toBe(PointerType.Occupy);

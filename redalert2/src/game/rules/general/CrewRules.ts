@@ -8,10 +8,10 @@ export class CrewRules {
     readIni(ini: any): CrewRules {
         this.alliedCrew = ini.getString("AlliedCrew");
         this.alliedSurvivorDivisor = ini.getNumber("AlliedSurvivorDivisor");
-        this.crewEscape = ini.getNumber("CrewEscape");
+        this.crewEscape = ini.getDouble("CrewEscape");
         this.sovietCrew = ini.getString("SovietCrew");
         this.sovietSurvivorDivisor = ini.getNumber("SovietSurvivorDivisor");
-        this.survivorRate = ini.getNumber("SurvivorRate");
+        this.survivorRate = ini.getDouble("SurvivorRate");
         return this;
     }
 }

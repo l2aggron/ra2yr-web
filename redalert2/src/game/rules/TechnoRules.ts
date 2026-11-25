@@ -1,3 +1,4 @@
+import { X87Chop } from "@/game/math/X87Chop";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { SideType } from "@/game/SideType";
 import { SpeedType } from "@/game/type/SpeedType";
@@ -430,11 +431,11 @@ export class TechnoRules extends ObjectRules {
         this.techLevel = this.ini.getNumber("TechLevel", -1);
         this.cost = this.ini.getNumber("Cost");
         this.factoryPlant = this.ini.getBool("FactoryPlant");
-        this.infantryCostBonus = this.ini.getNumber("InfantryCostBonus", 1);
-        this.unitsCostBonus = this.ini.getNumber("UnitsCostBonus", 1);
-        this.aircraftCostBonus = this.ini.getNumber("AircraftCostBonus", 1);
-        this.buildingsCostBonus = this.ini.getNumber("BuildingsCostBonus", 1);
-        this.defensesCostBonus = this.ini.getNumber("DefensesCostBonus", 1);
+        this.infantryCostBonus = X87Chop.toFloat32(this.ini.getDouble("InfantryCostBonus", Math.fround(1)));
+        this.unitsCostBonus = X87Chop.toFloat32(this.ini.getDouble("UnitsCostBonus", Math.fround(1)));
+        this.aircraftCostBonus = X87Chop.toFloat32(this.ini.getDouble("AircraftCostBonus", Math.fround(1)));
+        this.buildingsCostBonus = X87Chop.toFloat32(this.ini.getDouble("BuildingsCostBonus", Math.fround(1)));
+        this.defensesCostBonus = X87Chop.toFloat32(this.ini.getDouble("DefensesCostBonus", Math.fround(1)));
         this.points = this.ini.getNumber("Points");
         this.power = this.ini.getNumber("Power");
         this.powered = this.ini.getBool("Powered");
@@ -451,8 +452,8 @@ export class TechnoRules extends ObjectRules {
         this.adjacent = this.ini.getNumber("Adjacent", 1);
         this.baseNormal = this.ini.getBool("BaseNormal", true);
         this.buildLimit = this.ini.getNumber("BuildLimit", Number.POSITIVE_INFINITY);
-        this.airRangeBonus = this.ini.getNumber("AirRangeBonus");
-        this.guardRange = this.ini.getNumber("GuardRange");
+        this.airRangeBonus = this.ini.getDouble("AirRangeBonus");
+        this.guardRange = this.ini.getDouble("GuardRange");
         this.defaultToGuardArea = this.ini.getBool("DefaultToGuardArea");
         this.eligibileForAllyBuilding = this.ini.getBool("EligibileForAllyBuilding");
         // -1 = the key is absent, as BuildingTypeClass seeds it in retail: the whole
@@ -469,7 +470,7 @@ export class TechnoRules extends ObjectRules {
         this.unitSell = this.ini.getBool("UnitSell");
         this.isBaseDefense = this.ini.getBool("IsBaseDefense");
         this.superWeapon = this.parseWeaponName(this.ini.getString("SuperWeapon"));
-        this.chargedAnimTime = this.ini.getNumber("ChargedAnimTime");
+        this.chargedAnimTime = X87Chop.toFloat32(this.ini.getDouble("ChargedAnimTime"));
         const naval = this.ini.getBool("Naval");
         this.naval = naval;
         this.underwater = this.ini.getBool("Underwater");
@@ -531,7 +532,7 @@ export class TechnoRules extends ObjectRules {
         this.leaveRubble = this.ini.getBool("LeaveRubble");
         this.undeploysInto = this.ini.getString("UndeploysInto");
         this.deploysInto = this.ini.getString("DeploysInto");
-        this.deployTime = this.ini.getNumber("DeployTime");
+        this.deployTime = this.ini.getDouble("DeployTime");
         this.capturable = this.ini.getBool("Capturable");
         this.spyable = this.ini.getBool("Spyable");
         this.needsEngineer = this.ini.getBool("NeedsEngineer");
@@ -583,7 +584,7 @@ export class TechnoRules extends ObjectRules {
             }
         }
         this.deathWeapon = this.parseWeaponName(this.ini.getString("DeathWeapon"));
-        this.deathWeaponDamageModifier = this.ini.getNumber("DeathWeaponDamageModifier", 1);
+        this.deathWeaponDamageModifier = X87Chop.toFloat32(this.ini.getDouble("DeathWeaponDamageModifier", Math.fround(1)));
         this.occupyWeapon = this.parseWeaponName(this.ini.getString("OccupyWeapon"));
         this.eliteOccupyWeapon = this.parseWeaponName(this.ini.getString("EliteOccupyWeapon"));
         this.veteranAbilities = new Set(this.ini.getEnumArray("VeteranAbilities", VeteranAbility));
@@ -707,20 +708,20 @@ export class TechnoRules extends ObjectRules {
         this.agent = this.ini.getBool("Agent");
         this.infiltrate = this.ini.getBool("Infiltrate");
         this.threatPosed = this.ini.getNumber("ThreatPosed");
-        this.specialThreatValue = this.ini.getNumber("SpecialThreatValue");
+        this.specialThreatValue = this.ini.getDouble("SpecialThreatValue");
         // Retail TechnoTypeClass::LoadFromINI @0x712170 (gamemd.exe.asm:1357938-1358093)
         // reads each of the five keys with the [General] *Default value as its
         // default; ThreatCoefficients @0x70CD10 then reads only these fields
         // (TechnoTypeClass+0x2C8..+0x2E8). INIClass::ReadDouble keeps a float32
-        // (SPEC-RULES-20), hence the fround; the *Default values arrive already
-        // rounded the same way.
+        // (SPEC-RULES-20, IniSection.getDouble); the *Default values arrive
+        // already rounded the same way.
         const threatDefaults = this.generalRules.threat;
         this.threatCoefficients = {
-            myEffectiveness: Math.fround(this.ini.getNumber("MyEffectivenessCoefficient", threatDefaults?.myEffectivenessCoefficientDefault ?? 0)),
-            targetEffectiveness: Math.fround(this.ini.getNumber("TargetEffectivenessCoefficient", threatDefaults?.targetEffectivenessCoefficientDefault ?? 0)),
-            targetSpecialThreat: Math.fround(this.ini.getNumber("TargetSpecialThreatCoefficient", threatDefaults?.targetSpecialThreatCoefficientDefault ?? 0)),
-            targetStrength: Math.fround(this.ini.getNumber("TargetStrengthCoefficient", threatDefaults?.targetStrengthCoefficientDefault ?? 0)),
-            targetDistance: Math.fround(this.ini.getNumber("TargetDistanceCoefficient", threatDefaults?.targetDistanceCoefficientDefault ?? 0)),
+            myEffectiveness: this.ini.getDouble("MyEffectivenessCoefficient", threatDefaults?.myEffectivenessCoefficientDefault ?? 0),
+            targetEffectiveness: this.ini.getDouble("TargetEffectivenessCoefficient", threatDefaults?.targetEffectivenessCoefficientDefault ?? 0),
+            targetSpecialThreat: this.ini.getDouble("TargetSpecialThreatCoefficient", threatDefaults?.targetSpecialThreatCoefficientDefault ?? 0),
+            targetStrength: this.ini.getDouble("TargetStrengthCoefficient", threatDefaults?.targetStrengthCoefficientDefault ?? 0),
+            targetDistance: this.ini.getDouble("TargetDistanceCoefficient", threatDefaults?.targetDistanceCoefficientDefault ?? 0),
         };
         this.canPassiveAquire = this.ini.getBool("CanPassiveAquire", true);
         this.canRetaliate = this.ini.getBool("CanRetaliate", true);
@@ -736,14 +737,14 @@ export class TechnoRules extends ObjectRules {
         this.suppressionThreshold = this.ini.getNumber("SuppressionThreshold");
         this.reselectIfLimboed = this.ini.getBool("ReselectIfLimboed");
         this.rejoinTeamIfLimboed = this.ini.getBool("RejoinTeamIfLimboed");
-        this.weight = this.ini.getNumber("Weight");
+        this.weight = this.ini.getDouble("Weight");
         this.accelerates = this.ini.getBool("Accelerates", true);
-        this.accelerationFactor = this.ini.getNumber("AccelerationFactor", 0.03);
+        this.accelerationFactor = this.ini.getDouble("AccelerationFactor", 0.03);
         // TechnoTypeClass+0x300 and +0x2F8: the constructor stores 0.002 and 500
         // (asm 1352357-1352359) and the loader reads both with the current
         // value as the default (asm 1354121-1354136). Read by the Drive
         // (0x4B0F20) and Ship (0x6A05F0) speed fraction step, see DriveLocomotor.
-        this.deaccelerationFactor = this.ini.getNumber("DeaccelerationFactor", 0.002);
+        this.deaccelerationFactor = this.ini.getDouble("DeaccelerationFactor", 0.002);
         this.slowdownDistance = Math.trunc(this.ini.getNumber("SlowdownDistance", 500));
         this.speedByte = TechnoRules.iniSpeedToByte(this.ini.getNumber("Speed"));
         this.teleporter = this.ini.getBool("Teleporter");
@@ -800,8 +801,8 @@ export class TechnoRules extends ObjectRules {
         this.spawnRegenRate = this.ini.getNumber("SpawnRegenRate");
         this.spawnReloadRate = this.ini.getNumber("SpawnReloadRate");
         this.missileSpawn = this.ini.getBool("MissileSpawn");
-        this.size = this.ini.getNumber("Size", 1);
-        this.sizeLimit = this.ini.getNumber("SizeLimit");
+        this.size = this.ini.getDouble("Size", 1);
+        this.sizeLimit = this.ini.getDouble("SizeLimit");
         this.sight = Math.min(TechnoRules.MAX_SIGHT, this.needsEngineer ? 6 : this.ini.getNumber("Sight", 1));
         this.spySat = this.ini.getBool("SpySat");
         this.gapGenerator = this.ini.getBool("GapGenerator");
@@ -827,7 +828,7 @@ export class TechnoRules extends ObjectRules {
         // 0x4D5690).
         this.closeRange = this.ini.getBool("CloseRange");
         // TechnoTypeClass+0x608 is a float32: ReadDouble's "%f" value stored by fstp dword (asm 1356669-1356674).
-        this.buildTimeMultiplier = Math.fround(this.ini.getNumber("BuildTimeMultiplier", 1));
+        this.buildTimeMultiplier = X87Chop.toFloat32(this.ini.getDouble("BuildTimeMultiplier", Math.fround(1)));
         // TechnoTypeClass+0x3DC (default 0x46 at 0x710D28). CaptureManagerClass::
         // DrawLinks @0x472160 adds it to the victim's Z before drawing the link
         // line. The control ring's own offset is the separate key
@@ -842,16 +843,16 @@ export class TechnoRules extends ObjectRules {
         // constructor constants (0x710AF0, gamemd.exe.c:647093-647101: TurnRate 4,
         // Speed 14, Climb/Crash 5.0, Height 500, Accel 2.0, Wobbles 0.15, Deviation 40),
         // not [JumpjetControls]. SPEC-RULES-18.
-        this.jumpjetAccel = this.ini.getNumber("JumpjetAccel", 2);
-        this.jumpjetClimb = this.ini.getNumber("JumpjetClimb", 5);
-        this.jumpjetCrash = this.ini.getNumber("JumpjetCrash", 5);
+        this.jumpjetAccel = X87Chop.toFloat32(this.ini.getDouble("JumpjetAccel", Math.fround(2)));
+        this.jumpjetClimb = X87Chop.toFloat32(this.ini.getDouble("JumpjetClimb", Math.fround(5)));
+        this.jumpjetCrash = X87Chop.toFloat32(this.ini.getDouble("JumpjetCrash", Math.fround(5)));
         this.jumpjetDeviation = this.ini.getNumber("JumpjetDeviation", 40);
         this.jumpjetHeight = this.ini.getNumber("JumpjetHeight", 500);
         this.jumpjetNoWobbles = this.ini.getBool("JumpjetNoWobbles");
         this.jumpjetSpeed = this.ini.getNumber("JumpjetSpeed", 14);
         this.jumpjetTurnRate = ObjectRules.iniRotToDegsPerTick(this.ini.getNumber("JumpjetTurnRate", 4));
-        this.jumpjetWobbles = this.ini.getNumber("JumpjetWobbles", 0.15);
-        this.pitchSpeed = this.ini.getNumber("PitchSpeed", 0.25);
+        this.jumpjetWobbles = X87Chop.toFloat32(this.ini.getDouble("JumpjetWobbles", Math.fround(0.15)));
+        this.pitchSpeed = this.ini.getDouble("PitchSpeed", 0.25);
         this.pitchAngle = this.pitchSpeed >= 1 ? 0 : 20;
         this.damageParticleSystems = this.ini.getArray("DamageParticleSystems");
         const damageSmokeOffsetArray = this.ini.getNumberArray("DamageSmokeOffset", undefined, [0, 0, 0]);
@@ -867,10 +868,10 @@ export class TechnoRules extends ObjectRules {
         // invisibleInGame is already read in the shared pass above; reuse it.
         this.isLightpost = this.invisibleInGame;
         this.lightVisibility = this.ini.getNumber("LightVisibility", 5000);
-        this.lightIntensity = this.ini.getNumber("LightIntensity");
-        this.lightRedTint = this.ini.getNumber("LightRedTint", 1);
-        this.lightGreenTint = this.ini.getNumber("LightGreenTint", 1);
-        this.lightBlueTint = this.ini.getNumber("LightBlueTint", 1);
+        this.lightIntensity = this.ini.getDouble("LightIntensity");
+        this.lightRedTint = this.ini.getDouble("LightRedTint", 1);
+        this.lightGreenTint = this.ini.getDouble("LightGreenTint", 1);
+        this.lightBlueTint = this.ini.getDouble("LightBlueTint", 1);
         this.ambientSound = this.ini.getString("AmbientSound") || undefined;
         this.createSound = this.ini.getString("CreateSound") || undefined;
         this.deploySound = this.ini.getString("DeploySound") || undefined;

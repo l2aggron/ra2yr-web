@@ -31,21 +31,20 @@ export class ThreatRules {
     public enemyHouseThreatBonus: number = 0;
     readIni(ini: any): ThreatRules {
         // All eleven are INIClass::ReadDouble reads, which keep a float32
-        // (SPEC-RULES-20), so each value is rounded to one here.
-        const read = (key: string) => Math.fround(ini.getNumber(key));
-        this.myEffectivenessCoefficientDefault = read("MyEffectivenessCoefficientDefault");
-        this.targetEffectivenessCoefficientDefault = read("TargetEffectivenessCoefficientDefault");
-        this.targetSpecialThreatCoefficientDefault = read("TargetSpecialThreatCoefficientDefault");
-        this.targetStrengthCoefficientDefault = read("TargetStrengthCoefficientDefault");
-        this.targetDistanceCoefficientDefault = read("TargetDistanceCoefficientDefault");
+        // (SPEC-RULES-20); IniSection.getDouble does the rounding.
+        this.myEffectivenessCoefficientDefault = ini.getDouble("MyEffectivenessCoefficientDefault");
+        this.targetEffectivenessCoefficientDefault = ini.getDouble("TargetEffectivenessCoefficientDefault");
+        this.targetSpecialThreatCoefficientDefault = ini.getDouble("TargetSpecialThreatCoefficientDefault");
+        this.targetStrengthCoefficientDefault = ini.getDouble("TargetStrengthCoefficientDefault");
+        this.targetDistanceCoefficientDefault = ini.getDouble("TargetDistanceCoefficientDefault");
         this.dumb = {
-            myEffectiveness: read("DumbMyEffectivenessCoefficient"),
-            targetEffectiveness: read("DumbTargetEffectivenessCoefficient"),
-            targetSpecialThreat: read("DumbTargetSpecialThreatCoefficient"),
-            targetStrength: read("DumbTargetStrengthCoefficient"),
-            targetDistance: read("DumbTargetDistanceCoefficient"),
+            myEffectiveness: ini.getDouble("DumbMyEffectivenessCoefficient"),
+            targetEffectiveness: ini.getDouble("DumbTargetEffectivenessCoefficient"),
+            targetSpecialThreat: ini.getDouble("DumbTargetSpecialThreatCoefficient"),
+            targetStrength: ini.getDouble("DumbTargetStrengthCoefficient"),
+            targetDistance: ini.getDouble("DumbTargetDistanceCoefficient"),
         };
-        this.enemyHouseThreatBonus = read("EnemyHouseThreatBonus");
+        this.enemyHouseThreatBonus = ini.getDouble("EnemyHouseThreatBonus");
         return this;
     }
 }

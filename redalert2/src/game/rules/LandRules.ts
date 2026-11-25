@@ -1,4 +1,5 @@
 import { SpeedType } from "@/game/type/SpeedType";
+import { X87Chop } from "@/game/math/X87Chop";
 export class LandRules {
     private speedModifiers: Map<SpeedType, number>;
     private buildable: boolean;
@@ -9,7 +10,11 @@ export class LandRules {
         this.buildable = ini.getBool("Buildable", false);
         [...ini.entries.keys()].forEach((key) => {
             if (SpeedType[key] !== undefined) {
-                this.speedModifiers.set(SpeedType[key as keyof typeof SpeedType], ini.getNumber(key));
+                // Retail LoadSpeedTypes (asm:1079584-1079605): `fcomp dbl_7E1718` keeps the value
+                // only when it is below 1.0 (a negative one too), else loads 1.0; then
+                // `fstp dword` stores it as a float32 under the game's chop mode.
+                this.speedModifiers.set(SpeedType[key as keyof typeof SpeedType],
+                    X87Chop.toFloat32(Math.min(ini.getDouble(key), 1)));
             }
         });
         return this;
@@ -32,6 +37,7 @@ export class LandRules {
             this.speedModifiers.get(SpeedType.Track) === 0) {
             return 0;
         }
-        return Math.min(this.speedModifiers.get(speedType) ?? 1, 1);
+        // readIni stores the value already capped at 1.0.
+        return this.speedModifiers.get(speedType) ?? 1;
     }
 }

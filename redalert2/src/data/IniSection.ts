@@ -1,3 +1,8 @@
+import { X87Chop } from "@/game/math/X87Chop";
+
+/** The double at gamemd.exe 0x7E3808 (bytes 0x3F847AE147AE147B), ReadDouble's `%` scale. */
+const READ_DOUBLE_PERCENT = 0.01;
+
 export class IniSection {
     public entries: Map<string, string | string[]>;
     public sections: Map<string, IniSection>;
@@ -69,8 +74,26 @@ export class IniSection {
     private toFixedPointPrecision(num: number): number {
         return ((65536 * num) | 0) / 65536;
     }
-    public getFixed(key: string, defaultValue: number = 0): number {
-        return this.toFixedPointPrecision(this.getNumber(key, defaultValue));
+    /**
+     * Retail `INIClass::ReadDouble` 0x5283D0 (ReSource `INIClass__ReadDouble_Overwrite`). The parse
+     * block 0x528540 reads the text with `sscanf("%f")` into a dword and loads it with `fld dword`,
+     * so a value is the nearest float32 of its text, held as a double. A text containing `%` is then
+     * multiplied by the double at 0x7E3808 (0.01) under the game's round-toward-zero x87 mode. An
+     * absent key returns the caller's default as it is, without the float32 step.
+     */
+    public getDouble(key: string, defaultValue: number = 0): number {
+        const value = this.getString(key);
+        if (value === "") {
+            return defaultValue;
+        }
+        const percent = value.includes('%');
+        const num = Number(percent ? value.replace('%', '') : value);
+        if (isNaN(num)) {
+            console.warn(`[IniSection: ${this.name}] Invalid value for key "${key}". "${value}" is not a valid number or percentage string.`);
+            return defaultValue;
+        }
+        const single = Math.fround(num);
+        return percent ? X87Chop.mul(single, READ_DOUBLE_PERCENT) : single;
     }
     public getBool(key: string, defaultValue: boolean = false): boolean {
         let valueStr = this.getString(key).trim().toLowerCase();

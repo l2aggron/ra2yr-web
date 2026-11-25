@@ -38,8 +38,8 @@ export class SoundSpec {
             .getArray("Sounds", /\s+/)
             .map((sound: string) => sound.replace(/^\$/, ""));
         this.volume = section.has("Volume")
-            ? section.getNumber("Volume", defaults.volume)
-            : section.getNumber("volume", defaults.volume);
+            ? section.getDouble("Volume", defaults.volume)
+            : section.getDouble("volume", defaults.volume);
         this.delay = this.createMinMaxPair(section.getNumberArray("Delay", /\s+/, []));
         this.priority = section.getEnum("Priority", SoundPriority, defaults.priority, true);
         this.type = section.getEnumArray("Type", SoundType, /\s+/, defaults.type, true);
@@ -53,7 +53,7 @@ export class SoundSpec {
         this.limit = section.getNumber("Limit", defaults.limit);
         this.loop = section.getNumber("Loop");
         this.range = range;
-        this.minVolume = section.getNumber("MinVolume", defaults.minVolume);
+        this.minVolume = section.getDouble("MinVolume", defaults.minVolume);
         this.vShift = this.createMinMaxPair(section.getNumberArray(section.has("Vshift") ? "Vshift" : "VShift", /\s+/, []));
         this.attack = section.getNumber("Attack");
         this.decay = section.getNumber("Decay");

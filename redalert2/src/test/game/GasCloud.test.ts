@@ -101,7 +101,8 @@ describe('ParticleRules', () => {
         expect(rules.nextParticle).toBe('VirusCloudD1');
         expect(rules.nextParticleOffset).toEqual([10, 20, 30]);
         expect(rules.velocity).toBe(1.5);
-        expect(rules.deacc).toBe(0.01);
+        // ParticleTypeClass stores Deacc by fstp dword (asm 1006366) after ReadDouble's float32.
+        expect(rules.deacc).toBe(Math.fround(0.01));
     });
 
     test('AC-4: BehavesLike resolves through the particle type\'s own table (Gas=0, Smoke=1, Fire=2, Spark=3, Railgun=4)', () => {

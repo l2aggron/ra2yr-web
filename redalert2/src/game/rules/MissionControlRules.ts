@@ -25,8 +25,8 @@ export class MissionControlRules {
     public aaRate: number = 0.016;
     readIni(ini: any): this {
         this.scatter = ini.getBool("Scatter", this.scatter);
-        this.rate = ini.getNumber("Rate", this.rate);
-        const aaRate = ini.getNumber("AARate", 0);
+        this.rate = ini.getDouble("Rate", this.rate);
+        const aaRate = ini.getDouble("AARate", 0);
         this.aaRate = aaRate === 0 ? this.rate : aaRate;
         return this;
     }

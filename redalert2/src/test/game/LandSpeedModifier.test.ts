@@ -3,6 +3,13 @@ import { IniFile } from '@/data/IniFile';
 import { LandRules } from '@/game/rules/LandRules';
 import { SpeedType } from '@/game/type/SpeedType';
 
+/** The float32 with the given bit pattern, as a double. */
+function f32(bits: number): number {
+    const view = new DataView(new ArrayBuffer(4));
+    view.setUint32(0, bits);
+    return view.getFloat32(0);
+}
+
 // Stock rulesmd.ini land sections, verbatim
 // (kflow/sources/gamemd-decompile/cache/rulesmd.ini:30182-30319).
 const STOCK_LANDS = `
@@ -160,12 +167,16 @@ function oldRule(name: string, speedType: SpeedType): number {
 }
 
 describe('LandRules.getSpeedModifier — retail LoadSpeedTypes 0x674000', () => {
+    // Retail LoadSpeedTypes (asm:1079584-1079605): ReadDouble (float32 of the text; a `%` text
+    // x 0.01 under chop, asm:526125-526131), kept below 1.0 else 1.0, then `fstp dword` under chop.
     test('AC-1: Foot on stock [Tiberium] is 0.9', () => {
-        expect(land('Tiberium').getSpeedModifier(SpeedType.Foot)).toBe(0.9);
+        // Foot=90%: chop(f32(90) x 0.01) = 0.8999999999999999, stored chopped: 0x3F666666.
+        expect(land('Tiberium').getSpeedModifier(SpeedType.Foot)).toBe(f32(0x3F666666));
     });
 
     test('AC-2: Track on stock [Tiberium] is 0.7', () => {
-        expect(land('Tiberium').getSpeedModifier(SpeedType.Track)).toBe(0.7);
+        // Track=70%: chop(f32(70) x 0.01), stored chopped: 0x3F333333.
+        expect(land('Tiberium').getSpeedModifier(SpeedType.Track)).toBe(f32(0x3F333333));
     });
 
     test('AC-3: Hover on stock [Clear] is 0.5', () => {
@@ -173,7 +184,9 @@ describe('LandRules.getSpeedModifier — retail LoadSpeedTypes 0x674000', () => 
     });
 
     test('AC-4: Amphibious on stock [Clear] is 0.8', () => {
-        expect(land('Clear').getSpeedModifier(SpeedType.Amphibious)).toBe(0.8);
+        // Amphibious=80%: chop(f32(80) x 0.01) = 0.7999999999999999, stored chopped: 0x3F4CCCCC,
+        // one float32 ulp under the nearest float32 of 0.8 (0x3F4CCCCD).
+        expect(land('Clear').getSpeedModifier(SpeedType.Amphibious)).toBe(f32(0x3F4CCCCC));
     });
 
     test('AC-5: Winged is 1 on every land', () => {

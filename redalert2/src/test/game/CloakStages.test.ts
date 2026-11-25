@@ -282,7 +282,8 @@ Cloakable=yes
     test('AC-11: CloakingStages reads 9 from retail [General]', () => {
         const rules = general('CloakDelay=.02          ; forced delay that subs will remain on surface before allowing to submerge\nCloakingStages=9');
         expect(rules.cloakingStages).toBe(9);
-        expect(rules.cloakDelay).toBe(0.02);
+        // INIClass::ReadDouble keeps the float32 of the text (SPEC-RULES-20); Rules+CloakDelay is a double holding it (fstp qword, asm 1075142).
+        expect(rules.cloakDelay).toBe(Math.fround(0.02));
     });
 
     test('CloakingStages defaults to 9 when [General] omits it', () => {

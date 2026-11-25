@@ -185,7 +185,8 @@ describe('TechnoRules reads the slowdown keys (SPEC-LOCO-31, SPEC-LOCO-34)', () 
 
     test('AC-3: the keys are read when a type sets them', () => {
         const rules = rulesOf('TUNED');
-        expect(rules.deaccelerationFactor).toBe(0.01);
+        // INIClass::ReadDouble keeps the float32 of the text (SPEC-RULES-20); TechnoType+DeaccelerationFactor is a double holding it (fstp qword, asm 1354135).
+        expect(rules.deaccelerationFactor).toBe(Math.fround(0.01));
         expect(rules.slowdownDistance).toBe(300);
     });
 });
@@ -233,7 +234,9 @@ describe('Drive speed fraction near the destination (SPEC-LOCO-31..33)', () => {
         const { steps } = drive(rules, 8);
         const slow = steps.filter((step) => step.d < 300);
         expect(steps[steps.indexOf(slow[0]) - 1].after).toBe(1);
-        expect(slow[0].after).toBe(1 - 15 * 0.01);
+        // Retail 0x4B0F20: fild N (15), fmul qword DeaccelerationFactor (float32 0.01), fsubr the
+        // fraction 1. Both steps are exact under chop, so the JS expression gives the retail double.
+        expect(slow[0].after).toBe(1 - 15 * Math.fround(0.01));
         expect(steps.filter((step) => step.d >= 300 && step.after < step.before).length).toBe(0);
     });
 
@@ -283,10 +286,13 @@ describe('Drive speed fraction near the destination (SPEC-LOCO-31..33)', () => {
 
     test('AC-6: the AccelerationFactor of the type is the step', () => {
         const rules = rulesOf('V3');
-        expect(rules.accelerationFactor).toBe(0.01);
+        // AccelerationFactor is a ReadDouble key (fstp qword, asm 1354144): the float32 of 0.01.
+        // The step adds it to the fraction (fadd, exact here).
+        const step = Math.fround(0.01);
+        expect(rules.accelerationFactor).toBe(step);
         const { steps } = drive(rules, 8);
-        expect(steps[0].after).toBe(0.01);
-        expect(steps[1].after).toBe(0.01 + 0.01);
+        expect(steps[0].after).toBe(step);
+        expect(steps[1].after).toBe(step + step);
     });
 
     test('AC-6: a unit exactly SlowdownDistance away still accelerates; one lepton closer it is slowed', () => {

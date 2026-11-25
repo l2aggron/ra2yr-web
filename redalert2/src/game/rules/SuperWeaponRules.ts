@@ -1,3 +1,4 @@
+import { X87Chop } from "@/game/math/X87Chop";
 import { SuperWeaponType } from '../type/SuperWeaponType';
 export class SuperWeaponRules {
     public index: number;
@@ -30,9 +31,9 @@ export class SuperWeaponRules {
         this.preClick = ini.getBool("PreClick");
         this.preDependent = ini.getEnum("PreDependent", SuperWeaponType, undefined);
         this.postClick = ini.getBool("PostClick");
-        this.range = ini.getNumber("Range");
+        this.range = X87Chop.toFloat32(ini.getDouble("Range"));
         this.lineMultiplier = ini.getNumber("LineMultiplier", 0);
-        this.rechargeTime = ini.getNumber("RechargeTime", 5);
+        this.rechargeTime = ini.getDouble("RechargeTime", 5);
         this.showTimer = ini.getBool("ShowTimer");
         this.startSound = ini.getString("StartSound") || undefined;
         this.specialSound = ini.getString("SpecialSound") || undefined;

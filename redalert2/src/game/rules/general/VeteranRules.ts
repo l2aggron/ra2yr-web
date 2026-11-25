@@ -8,13 +8,13 @@ export class VeteranRules {
     private veteranCap: number = 2;
     public initialVeteran: boolean = false;
     readIni(ini: any): VeteranRules {
-        this.veteranRatio = ini.getNumber("VeteranRatio", 3);
-        this.veteranCombat = ini.getNumber("VeteranCombat", 1);
-        this.veteranSpeed = ini.getNumber("VeteranSpeed", 1);
-        this.veteranSight = Math.max(1, ini.getNumber("VeteranSight", 1));
-        this.veteranArmor = ini.getNumber("VeteranArmor", 1);
-        this.veteranROF = ini.getNumber("VeteranROF", 1);
-        this.veteranCap = ini.getNumber("VeteranCap", 2);
+        this.veteranRatio = ini.getDouble("VeteranRatio", 3);
+        this.veteranCombat = ini.getDouble("VeteranCombat", 1);
+        this.veteranSpeed = ini.getDouble("VeteranSpeed", 1);
+        this.veteranSight = Math.max(1, ini.getDouble("VeteranSight", 1));
+        this.veteranArmor = ini.getDouble("VeteranArmor", 1);
+        this.veteranROF = ini.getDouble("VeteranROF", 1);
+        this.veteranCap = ini.getDouble("VeteranCap", 2);
         this.initialVeteran = ini.getBool("InitialVeteran");
         return this;
     }

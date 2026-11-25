@@ -92,13 +92,13 @@ export class WeaponRules {
         this.fireInTransport = this.rules.getBool("FireInTransport", true);
         this.infiniteMindControl = this.rules.getBool("InfiniteMindControl");
         this.openToppedAnim = this.rules.getString("OpenToppedAnim");
-        this.minimumRange = this.rules.getNumber("MinimumRange");
+        this.minimumRange = this.rules.getDouble("MinimumRange");
         this.name = this.rules.name;
         this.neverUse = this.rules.getBool("NeverUse");
         this.omniFire = this.rules.getBool("OmniFire");
         this.projectile = this.rules.getString("Projectile");
         this.radLevel = this.rules.getNumber("RadLevel");
-        this.range = this.rules.getNumber("Range");
+        this.range = this.rules.getDouble("Range");
         if (this.range === -2) {
             this.range = Number.POSITIVE_INFINITY;
         }

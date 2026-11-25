@@ -7,14 +7,14 @@ export class HoverRules {
     public brake: number = 0;
     readIni(ini: any): HoverRules {
         this.height = ini.getNumber("HoverHeight");
-        this.dampen = ini.getNumber("HoverDampen");
-        this.bob = ini.getNumber("HoverBob");
+        this.dampen = ini.getDouble("HoverDampen");
+        this.bob = ini.getDouble("HoverBob");
         // ceiling: a missing key reads 0 here (IniSection default) and stops a hover
         // unit on every straight run; retail ReadDouble keeps the constructor default.
         // Stock rulesmd.ini sets HoverBoost=150%. Upgrade path: pass the retail default.
-        this.boost = ini.getNumber("HoverBoost");
-        this.acceleration = ini.getNumber("HoverAcceleration");
-        this.brake = ini.getNumber("HoverBrake");
+        this.boost = ini.getDouble("HoverBoost");
+        this.acceleration = ini.getDouble("HoverAcceleration");
+        this.brake = ini.getDouble("HoverBrake");
         return this;
     }
 }

@@ -1,3 +1,4 @@
+import { X87Chop } from "@/game/math/X87Chop";
 import { RadarRules } from './general/RadarRules';
 import { RepairRules } from './general/RepairRules';
 import { VeteranRules } from './general/VeteranRules';
@@ -22,7 +23,7 @@ interface IniReader {
     getString(key: string): string;
     getArray(key: string): string[];
     getNumberArray(key: string): number[];
-    getFixed(key: string, defaultValue?: number): number;
+    getDouble(key: string, defaultValue?: number): number;
     getBool(key: string, defaultValue?: boolean): boolean;
     has(key: string): boolean;
 }
@@ -200,7 +201,7 @@ export class GeneralRules {
         // fstp dword; asm 1074678-1074694). The RulesClass ctor zeroes both
         // (asm 161687-161688), which is the default for a missing key.
         this.aiCaptureLowMoneyMark = Math.trunc(ini.getNumber('AICaptureLowMoneyMark', 0));
-        this.aiCaptureWoundedMark = Math.fround(ini.getNumber('AICaptureWoundedMark', 0));
+        this.aiCaptureWoundedMark = X87Chop.toFloat32(ini.getDouble('AICaptureWoundedMark', Math.fround(0)));
         this.aircraftFogReveal = ini.getNumber('AircraftFogReveal');
         this.alliedDisguise = ini.getString('AlliedDisguise');
         this.thirdDisguise = ini.getString('ThirdDisguise');
@@ -208,11 +209,9 @@ export class GeneralRules {
         this.bridgeVoxelMax = ini.getNumber('BridgeVoxelMax');
         // INIClass::ReadDouble 0x5283D0 (parse block 0x528540) parses with sscanf("%f") and loads the result as a dword, so
         // every key it reads holds the nearest float32 of the ini text, even where the rules field is
-        // a double (BuildSpeed, +0x1748). The build-time keys below are read the same way.
-        // ceiling: a "50%" value is N x 0.01 (double, rounded toward zero) in retail and N / 100
-        // (rounded to nearest) here; no stock build-time key uses "%".
-        this.buildSpeed = Math.fround(ini.getNumber('BuildSpeed'));
-        this.buildupTime = ini.getNumber('BuildupTime');
+        // a double (BuildSpeed, +0x1748). IniSection.getDouble reads it that way (SPEC-RULES-20).
+        this.buildSpeed = ini.getDouble('BuildSpeed');
+        this.buildupTime = ini.getDouble('BuildupTime');
         this.chronoDelay = ini.getNumber('ChronoDelay');
         this.chronoDistanceFactor = ini.getNumber('ChronoDistanceFactor', 32);
         this.chronoHarvTooFarDistance = ini.getNumber('ChronoHarvTooFarDistance');
@@ -220,11 +219,11 @@ export class GeneralRules {
         this.chronoRangeMinimum = ini.getNumber('ChronoRangeMinimum');
         this.chronoTrigger = ini.getBool('ChronoTrigger', true);
         this.cliffBackImpassability = ini.getNumber('CliffBackImpassability', 2);
-        this.cloakDelay = ini.getNumber('CloakDelay');
+        this.cloakDelay = ini.getDouble('CloakDelay');
         // Rules+0x628 (store 0x66F153): the scale of the cloak stage counter.
         // Retail [General] CloakingStages=9.
         this.cloakingStages = ini.getNumber('CloakingStages', 9);
-        this.closeEnough = ini.getNumber('CloseEnough');
+        this.closeEnough = ini.getDouble('CloseEnough');
         this.cMisl = new MissileRules('CMisl').readIni(ini);
         this.crew = new CrewRules().readIni(ini);
         this.defaultMirageDisguises = ini.getArray('DefaultMirageDisguises');
@@ -232,50 +231,50 @@ export class GeneralRules {
         this.dropPodWeapon = ini.getString('DropPodWeapon');
         this.engineer = ini.getString('Engineer');
         // Rules+0x17F8, default 1.0 (RulesClass ctor, gamemd.exe.asm:1062952).
-        this.engineerCaptureLevel = ini.getFixed('EngineerCaptureLevel', 1.0);
+        this.engineerCaptureLevel = X87Chop.toFloat32(ini.getDouble('EngineerCaptureLevel', Math.fround(1.0)));
         this.flightLevel = ini.getNumber('FlightLevel');
         this.guardAreaTargetingDelay = ini.getNumber('GuardAreaTargetingDelay');
         this.harvesterTooFarDistance = ini.getNumber('HarvesterTooFarDistance');
         // ReadCoord stores value x 256 truncated; the callers' /256 truncates again.
-        this.tiberiumShortScan = Math.trunc(Math.trunc(ini.getNumber('TiberiumShortScan', 6) * 256) / 256);
-        this.tiberiumLongScan = Math.trunc(Math.trunc(ini.getNumber('TiberiumLongScan', 32) * 256) / 256);
-        this.slaveMinerShortScan = ini.getNumber('SlaveMinerShortScan', 8);
-        this.slaveMinerLongScan = ini.getNumber('SlaveMinerLongScan', 48);
-        this.slaveMinerScanCorrection = ini.getNumber('SlaveMinerScanCorrection', 3);
+        this.tiberiumShortScan = Math.trunc(Math.trunc(ini.getDouble('TiberiumShortScan', 6) * 256) / 256);
+        this.tiberiumLongScan = Math.trunc(Math.trunc(ini.getDouble('TiberiumLongScan', 32) * 256) / 256);
+        this.slaveMinerShortScan = ini.getDouble('SlaveMinerShortScan', 8);
+        this.slaveMinerLongScan = ini.getDouble('SlaveMinerLongScan', 48);
+        this.slaveMinerScanCorrection = ini.getDouble('SlaveMinerScanCorrection', 3);
         this.slaveMinerKickFrameDelay = ini.getNumber('SlaveMinerKickFrameDelay', 150);
         // Rules+0x1784, ReadCoord like the Tiberium scans; ProcessSlaves divides
         // by 256 (gamemd.exe.c:569837-569845), so whole cells. Stock 14.
-        this.slaveMinerSlaveScan = Math.trunc(Math.trunc(ini.getNumber('SlaveMinerSlaveScan', 14) * 256) / 256);
+        this.slaveMinerSlaveScan = Math.trunc(Math.trunc(ini.getDouble('SlaveMinerSlaveScan', 14) * 256) / 256);
         this.harvesterUnit = ini.getArray('HarvesterUnit');
         this.hover = new HoverRules().readIni(ini);
         this.infantryBlinkDisguiseTime = ini.getNumber('InfantryBlinkDisguiseTime');
         this.lightningStorm = new LightningStormRules().readIni(ini);
         // Rules+0x578/0x570/0x574 are float32 (ReadDouble, then fstp dword; asm 1072783-1072805).
-        this.lowPowerPenaltyModifier = Math.fround(ini.getNumber('LowPowerPenaltyModifier', 1));
-        this.minLowPowerProductionSpeed = Math.fround(ini.getNumber('MinLowPowerProductionSpeed', 0.5));
-        this.maxLowPowerProductionSpeed = Math.fround(ini.getNumber('MaxLowPowerProductionSpeed', 1));
+        this.lowPowerPenaltyModifier = X87Chop.toFloat32(ini.getDouble('LowPowerPenaltyModifier', Math.fround(1)));
+        this.minLowPowerProductionSpeed = X87Chop.toFloat32(ini.getDouble('MinLowPowerProductionSpeed', Math.fround(0.5)));
+        this.maxLowPowerProductionSpeed = X87Chop.toFloat32(ini.getDouble('MaxLowPowerProductionSpeed', Math.fround(1)));
         this.maximumCheerRate = ini.getNumber('MaximumCheerRate');
         this.maximumQueuedObjects = ini.getNumber('MaximumQueuedObjects');
         this.maxWaypointPathLength = ini.getNumber('MaxWaypointPathLength');
-        // ReadDouble keeps the float32 of the ini text (see BuildSpeed above).
-        this.trackedUphill = Math.fround(ini.getNumber('TrackedUphill', 1));
-        this.trackedDownhill = Math.fround(ini.getNumber('TrackedDownhill', 1));
-        this.wheeledUphill = Math.fround(ini.getNumber('WheeledUphill', 1));
-        this.wheeledDownhill = Math.fround(ini.getNumber('WheeledDownhill', 1));
+        // ReadDouble keeps the float32 of the ini text (see BuildSpeed above); the fields are doubles.
+        this.trackedUphill = ini.getDouble('TrackedUphill', 1);
+        this.trackedDownhill = ini.getDouble('TrackedDownhill', 1);
+        this.wheeledUphill = ini.getDouble('WheeledUphill', 1);
+        this.wheeledDownhill = ini.getDouble('WheeledDownhill', 1);
         // Rules+0x57C is a float32 (ReadDouble, then fstp dword; asm 1072810-1072813).
-        this.multipleFactory = Math.fround(ini.getNumber('MultipleFactory', 1));
+        this.multipleFactory = X87Chop.toFloat32(ini.getDouble('MultipleFactory', Math.fround(1)));
         this.normalTargetingDelay = ini.getNumber('NormalTargetingDelay');
         this.padAircraft = ini.getArray('PadAircraft');
         this.parachuteMaxFallRate = ini.getNumber('ParachuteMaxFallRate');
         this.paradrop = new ParadropRules().readIni(ini);
         this.prism = new PrismRules().readIni(ini);
-        this.purifierBonus = ini.getNumber('PurifierBonus');
+        this.purifierBonus = X87Chop.toFloat32(ini.getDouble('PurifierBonus'));
         this.radar = new RadarRules().readIni(ini);
-        this.refundPercent = clamp(ini.getNumber('RefundPercent'), 0, 1);
+        this.refundPercent = clamp(ini.getDouble('RefundPercent'), 0, 1);
         this.repair = new RepairRules().readIni(ini);
         this.returnStructures = ini.getBool('ReturnStructures');
         this.revealTriggerRadius = Math.min(10, ini.getNumber('RevealTriggerRadius'));
-        this.shipSinkingWeight = ini.getNumber('ShipSinkingWeight');
+        this.shipSinkingWeight = ini.getDouble('ShipSinkingWeight');
         // Retail reads these four as ints, with the RulesClass ctor defaults
         // (0x665650) when the key is absent: frames 1000, amounts 1.
         this.selfHealInfantryFrames = Math.trunc(ini.getNumber('SelfHealInfantryFrames', 1000));
@@ -283,7 +282,7 @@ export class GeneralRules {
         this.selfHealUnitFrames = Math.trunc(ini.getNumber('SelfHealUnitFrames', 1000));
         this.selfHealUnitAmount = Math.trunc(ini.getNumber('SelfHealUnitAmount', 1));
         this.sovietDisguise = ini.getString('SovietDisguise');
-        this.spyMoneyStealPercent = ini.getNumber('SpyMoneyStealPercent');
+        this.spyMoneyStealPercent = X87Chop.toFloat32(ini.getDouble('SpyMoneyStealPercent'));
         this.spyPowerBlackout = ini.getNumber('SpyPowerBlackout');
         this.technician = ini.getString('Technician');
         this.threat = new ThreatRules().readIni(ini);
@@ -310,7 +309,7 @@ export class GeneralRules {
         this.veteran = new VeteranRules().readIni(ini);
         this.windDirection = ini.getNumber('WindDirection');
         // Rules+0x758 is a double holding ReadDouble's float32 value (asm 1076005-1076009).
-        this.wallBuildSpeedCoefficient = Math.fround(ini.getNumber('WallBuildSpeedCoefficient'));
+        this.wallBuildSpeedCoefficient = ini.getDouble('WallBuildSpeedCoefficient');
         this.readPrereqCategories(ini);
         this.readSecretLabLists(ini);
     }

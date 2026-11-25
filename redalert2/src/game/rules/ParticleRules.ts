@@ -1,3 +1,4 @@
+import { X87Chop } from "@/game/math/X87Chop";
 // Retail's ParticleTypeClass::BehavesLike table (.data:008370BC). This is a
 // DIFFERENT ordering than ParticleSystemTypeClass's own table (see
 // ParticleSystemRules.ts) -- YRpp/ReSource mislabel the two as one shared
@@ -40,8 +41,8 @@ export class ParticleRules {
         this.windEffect = ini.getNumber("WindEffect");
         this.nextParticle = ini.getString("NextParticle");
         this.nextParticleOffset = ini.getNumberArray("NextParticleOffset");
-        this.velocity = ini.getNumber("Velocity");
-        this.deacc = ini.getNumber("Deacc");
+        this.velocity = X87Chop.toFloat32(ini.getDouble("Velocity"));
+        this.deacc = X87Chop.toFloat32(ini.getDouble("Deacc"));
         this.behavesLike = ini.getEnumNumeric("BehavesLike", behavesLikeTable, -1);
         return this;
     }

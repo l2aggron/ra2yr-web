@@ -11,8 +11,8 @@ export class CrateRules {
     readIni(ini: any): CrateRules {
         this.crateMaximum = ini.getNumber("CrateMaximum");
         this.crateMinimum = ini.getNumber("CrateMinimum");
-        this.crateRadius = ini.getNumber("CrateRadius");
-        this.crateRegen = ini.getNumber("CrateRegen");
+        this.crateRadius = ini.getDouble("CrateRadius");
+        this.crateRegen = ini.getDouble("CrateRegen");
         const unitCrateType = ini.getString("UnitCrateType");
         this.unitCrateType = unitCrateType.toLowerCase() !== "none" ? unitCrateType : undefined;
         this.healCrateSound = ini.getString("HealCrateSound");

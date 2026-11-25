@@ -15,9 +15,9 @@ export class RadiationRules {
         this.radLevelMax = ini.getNumber("RadLevelMax");
         this.radLevelDelay = ini.getNumber("RadLevelDelay");
         this.radLightDelay = ini.getNumber("RadLightDelay");
-        this.radLevelFactor = ini.getNumber("RadLevelFactor");
-        this.radLightFactor = ini.getNumber("RadLightFactor");
-        this.radTintFactor = ini.getNumber("RadTintFactor");
+        this.radLevelFactor = ini.getDouble("RadLevelFactor");
+        this.radLightFactor = ini.getDouble("RadLightFactor");
+        this.radTintFactor = ini.getDouble("RadTintFactor");
         this.radColor = ini.getNumberArray("RadColor");
         this.radSiteWarhead = ini.getString("RadSiteWarhead");
         return this;

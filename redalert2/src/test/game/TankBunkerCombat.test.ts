@@ -52,8 +52,9 @@ const combatDamage = new CombatDamageRules().readIni(RULES.getSection('CombatDam
 
 describe('AC-1: the three [CombatDamage] Bunker keys', () => {
     test('parse off retail values, trailing comments and all', () => {
-        expect(combatDamage.bunkerDamageMultiplier).toBe(1.3);
-        expect(combatDamage.bunkerROFMultiplier).toBe(1.3);
+        // ReadDouble's float32 of 1.3, stored by fstp dword at Rules+0xF4C/+0xF50 (asm 1069618-1069627).
+        expect(combatDamage.bunkerDamageMultiplier).toBe(Math.fround(1.3));
+        expect(combatDamage.bunkerROFMultiplier).toBe(Math.fround(1.3));
         expect(combatDamage.bunkerWeaponRangeBonus).toBe(2);
     });
 
@@ -169,11 +170,13 @@ describe('AC-2: BunkerDamageMultiplier multiplies every shot the bunker fires', 
         return { projectile, baseDamage: shot.computeBaseDamage(engine) };
     }
 
-    test('a bunkered Rhino fires 90 for 117, an unmanned bunker for 90', () => {
+    test('a bunkered Rhino fires 90 for 116, an unmanned bunker for 90', () => {
         const bunkered = firingScenario({ occupied: true });
-        expect(bunkered.projectile.baseDamageMultiplier).toBeCloseTo(1.3);
-        // F2I truncates towards zero; the verses pass floors the same way.
-        expect(Math.trunc(bunkered.baseDamage)).toBe(117);
+        expect(bunkered.projectile.baseDamageMultiplier).toBe(Math.fround(1.3));
+        // Retail TechnoClass::Fire, block loc_6FE40B (asm 1322183-1322198): fild 90, fmul dword [Rules+0xF4C], RoundToInt.
+        // The dword is float32(1.3) = 1.2999999523..., so 90 x it = 116.99999571 (exact, 31
+        // bits) and the truncation gives 116, not the 117 of the double 1.3.
+        expect(Math.trunc(bunkered.baseDamage)).toBe(116);
 
         const plain = firingScenario({ occupied: false });
         expect(plain.projectile.baseDamageMultiplier).toBe(1);

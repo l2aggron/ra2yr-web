@@ -4,8 +4,8 @@ export class ElevationModelRules {
     private bonusCap: number = 0;
     readIni(ini: any): ElevationModelRules {
         this.increment = ini.getNumber("ElevationIncrement");
-        this.incrementBonus = ini.getNumber("ElevationIncrementBonus", 1);
-        this.bonusCap = ini.getNumber("ElevationBonusCap");
+        this.incrementBonus = ini.getDouble("ElevationIncrementBonus", 1);
+        this.bonusCap = ini.getDouble("ElevationBonusCap");
         return this;
     }
     getBonus(elevation: number, targetElevation: number): number {
