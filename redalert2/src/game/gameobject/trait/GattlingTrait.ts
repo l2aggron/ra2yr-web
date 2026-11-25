@@ -69,6 +69,25 @@ export class GattlingTrait {
                 this.setStage(this.stage - 1, armedTrait, isElite);
             }
         }
+        // BuildingClass::Update 0x43FB20 (asm:114830-114848): a gattling
+        // building whose mission is not Attack, and whose last bullet is more
+        // than GuardAreaTargetingDelay + 5 frames old (strict), takes a second,
+        // plain RateDown (0x70DE40: floored at 0, and a zero RateDown zeroes the
+        // timer, asm:1347076-1347081) and at most one more step
+        // down. It adds to the decay above rather than holding it off. Units
+        // have no such path.
+        // ceiling: the decay above stands in for Mission_Guard 0x4496B0, which
+        // takes RateDown x frames in a batch every AARate x 900 + Random(0, 2)
+        // frames with one step per pass (SPEC-GAT-21). Same total, coarser
+        // stage timing in retail; port the batches if a measurement needs them.
+        if (gameObject.isBuilding() &&
+            gameObject.attackTrait.isIdle() &&
+            game.currentTick - gameObject.lastFireTick > game.rules.general.guardAreaTargetingDelay + 5) {
+            this.value = rules.rateDown > 0 ? Math.max(0, this.value - rules.rateDown) : 0;
+            if (this.stage > 0 && this.value < thresholds[this.stage - 1]) {
+                this.setStage(this.stage - 1, armedTrait, isElite);
+            }
+        }
     }
 
     private setStage(stage: number, armedTrait: any, isElite: boolean): void {

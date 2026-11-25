@@ -13,6 +13,7 @@ interface GameMap {
     isWithinHardBounds(position: any): boolean;
 }
 interface GameEngine {
+    currentTick: number;
     map: GameMap;
     events: {
         dispatch(event: WeaponFireEvent): void;
@@ -62,6 +63,7 @@ interface GameObject {
         removeOwnedObject(obj: GameObject): void;
     };
     baseDamageMultiplier?: number;
+    lastFireTick?: number;
     isBuilding(): boolean;
     isUnit(): boolean;
     isAircraft(): boolean;
@@ -515,6 +517,11 @@ export class Weapon {
         else {
             engine.spawnObject(projectile, projectile.position.tile);
         }
+        // Retail FireWeapon 0x6FDD50 writes CurrentFrame to +0x120
+        // LastFireBulletFrame only here, once the bullet is out
+        // (gamemd.exe.asm:1323781-1323782); the DiskLaser, drain, failed-spawn
+        // and off-map returns above leave it alone.
+        gameObject.lastFireTick = engine.currentTick;
         this.afterShot(target, engine);
     }
     /** What every shot does once it is out, whether a bullet carries it or not. */

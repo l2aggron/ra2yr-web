@@ -11,6 +11,13 @@ export class Techno extends GameObject {
     defaultToGuardArea: boolean;
     guardMode: boolean;
     purchaseValue: number;
+    /**
+     * The tick the last bullet left this techno's weapon - retail
+     * TechnoClass+0x120 LastFireBulletFrame, -100 from the constructor
+     * (gamemd.exe.asm:1304056). Weapon.fire writes it; off the state hash,
+     * like the weapon's own cooldown.
+     */
+    lastFireTick: number;
     guardArea?: any;
     /** Set while a laser designator's airstrike has this building painted. */
     airstrikeMark?: AirstrikeTargetMark;
@@ -39,6 +46,7 @@ export class Techno extends GameObject {
         this.defaultToGuardArea = this.rules.defaultToGuardArea;
         this.guardMode = this.rules.defaultToGuardArea;
         this.purchaseValue = this.rules.cost;
+        this.lastFireTick = -100;
     }
     resetGuardModeToIdle() {
         this.guardMode = this.defaultToGuardArea;

@@ -39,16 +39,21 @@ function makeRules(ini: string, section: string): any {
     return new TechnoRules(ObjectType.Vehicle, new IniFile(ini).getSection(section) as any, 0, {} as any);
 }
 
-function makeGattling(rules: any, elite: boolean = false) {
+function makeGattling(rules: any, elite: boolean = false, building: boolean = false) {
     const selected: number[] = [];
     const attackTrait: any = {
         disabled: false,
         engaging: true,
+        // AttackState.Idle: no target at all (retail's mission is not Attack).
+        idle: false,
         isDisabled() {
             return this.disabled;
         },
         isEngagingTarget() {
             return this.engaging;
+        },
+        isIdle() {
+            return this.idle;
         },
     };
     const gameObject: any = {
@@ -56,6 +61,8 @@ function makeGattling(rules: any, elite: boolean = false) {
         attackTrait,
         isDestroyed: false,
         isCrashing: false,
+        lastFireTick: -100,
+        isBuilding: () => building,
         veteranLevel: elite ? VeteranLevel.Elite : VeteranLevel.None,
         armedTrait: {
             selectGattlingStage: (stage: number, isElite: boolean) => {
@@ -67,13 +74,19 @@ function makeGattling(rules: any, elite: boolean = false) {
     };
     const trait = new GattlingTrait();
     const events: any[] = [];
-    const game: any = { events: { dispatch: (event: any) => events.push(event) } };
+    const game: any = {
+        currentTick: 0,
+        rules: { general: { guardAreaTargetingDelay: 36 } },
+        events: { dispatch: (event: any) => events.push(event) },
+    };
+    // As Game.update: the objects tick, then the frame counter moves on.
     const tick = (n: number) => {
         for (let i = 0; i < n; i++) {
             trait[NotifyTick.onTick](gameObject, game);
+            game.currentTick++;
         }
     };
-    return { trait, gameObject, attackTrait, tick, selected, events };
+    return { trait, gameObject, attackTrait, game, tick, selected, events };
 }
 
 describe('TechnoRules gattling stage thresholds (AC-1)', () => {
@@ -229,5 +242,82 @@ describe('GattlingStageUp event (task yr-gattling-stage-sounds)', () => {
         g.tick(20);
         expect(g.trait.getStage()).toBe(0);
         expect(g.events).toEqual([]);
+    });
+});
+
+// Task yr-gattling-building-decay-grace (AC-4..AC-6, SPEC-GAT-13). Besides
+// the guard pass's decay, BuildingClass::Update 0x43FB20 (asm:114830-114848)
+// takes a second, plain RateDown off an IsGattling building whose mission is
+// not Attack once CurrentFrame - LastFireBulletFrame > GuardAreaTargetingDelay
+// + 5 (strict). A unit has no such path.
+const GRACE_RULES = YTNK.replace('RateUp=1', 'RateUp=50').replace('RateDown=50', 'RateDown=1');
+
+/** Spin up to the top, fire one last shot at tick T, then lose the target. */
+function spunUpAndShot(building: boolean) {
+    const g = makeGattling(makeRules(GRACE_RULES, 'YTNK'), false, building);
+    g.tick(20);
+    const shotTick = g.game.currentTick;
+    g.gameObject.lastFireTick = shotTick;
+    g.tick(1);
+    expect(g.trait.getValue()).toBe(600);
+    g.attackTrait.engaging = false;
+    g.attackTrait.idle = true;
+    return { g, shotTick };
+}
+
+describe('a gattling building decays twice once the grace runs out', () => {
+    test('AC-4: within GuardAreaTargetingDelay + 5 ticks of the shot, RateDown per tick', () => {
+        const { g, shotTick } = spunUpAndShot(true);
+        g.tick(41);
+        expect(g.game.currentTick - 1).toBe(shotTick + 41);
+        expect(g.trait.getValue()).toBe(559);
+    });
+    test('AC-5: past it, 2 x RateDown per tick, clamped at 0', () => {
+        const { g } = spunUpAndShot(true);
+        g.tick(41);
+        g.tick(1);
+        expect(g.trait.getValue()).toBe(557);
+        g.tick(10);
+        expect(g.trait.getValue()).toBe(537);
+        g.tick(1000);
+        expect(g.trait.getValue()).toBe(0);
+        expect(g.trait.getStage()).toBe(0);
+    });
+    test('AC-5: a building still on a target (mission Attack) gets no second decay', () => {
+        const { g } = spunUpAndShot(true);
+        // Out of range of the target it still holds: CheckRange, not Idle.
+        g.attackTrait.idle = false;
+        g.tick(52);
+        expect(g.trait.getValue()).toBe(548);
+    });
+    test('AC-5: the second decay steps the stage down on its own crossing', () => {
+        const g = makeGattling(makeRules(YTNK.replace('RateDown=50', 'RateDown=40'), 'YTNK'), false, true);
+        g.tick(1000);
+        expect(g.trait.getStage()).toBe(2);
+        g.attackTrait.engaging = false;
+        g.attackTrait.idle = true;
+        // lastFireTick is still -100, so the grace is long gone and each tick
+        // takes 40 twice: 600 -> 560 -> 520, 480 -> 440, then 400 (still
+        // Stage2, no step) -> 360, where the second decay alone crosses it.
+        g.tick(2);
+        expect(g.trait.getValue()).toBe(440);
+        expect(g.trait.getStage()).toBe(2);
+        g.tick(1);
+        expect(g.trait.getValue()).toBe(360);
+        expect(g.trait.getStage()).toBe(1);
+        // A step down dispatches nothing, from either path.
+        expect(g.events.map((e: any) => e.stage)).toEqual([1, 2]);
+    });
+});
+
+describe('a gattling unit has no grace path (AC-6)', () => {
+    test('RateDown per tick whatever its lastFireTick is', () => {
+        const { g } = spunUpAndShot(false);
+        g.tick(41);
+        expect(g.trait.getValue()).toBe(559);
+        g.tick(1);
+        expect(g.trait.getValue()).toBe(558);
+        g.tick(100);
+        expect(g.trait.getValue()).toBe(458);
     });
 });
