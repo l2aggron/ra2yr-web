@@ -309,24 +309,22 @@ async function runBrownoutVsDrain({ page, expect, table, section, log }) {
     log(`  ${removed} other power producer(s) of ${survivor.enemy} removed`);
 
     // A plant's output is proportional to its hit points (GetPowerOutput
-    // @0x44E7B0 scales by the health ratio) and a freshly placed one gains them
-    // over its build-up, so heal both to full here rather than wait the ramp
-    // out (a long wait lets the AI's army reach the local base and end the match).
-    await page.evaluate(([name, ids]) => {
+    // @0x44E7B0 scales by the health ratio). A fresh plant stands at full hit
+    // points (SPEC-BIOR-40), but these two may have taken hits since they were
+    // placed (the local base is 3-20 cells away), and the check below compares
+    // the house tally with the nominal Power, which agree only at full health. healToFull is
+    // synchronous: the tally follows in the same call (SPEC-BIOR-41). The tally
+    // is read inside that call, because a hit landing between the heal and a
+    // later read would lower it again.
+    const full = await page.evaluate(([name, ids]) => {
         const game = window.__ra2debug.game;
         const enemy = game.playerList.getCombatants().find((player) => player.name === name);
         for (const id of ids) {
             const plant = enemy.getOwnedObjectById(id);
             plant.healthTrait.healToFull(plant, game);
         }
+        return { ...enemy.powerTrait.debugGetState(), level: enemy.powerTrait.level };
     }, [survivor.enemy, [doomed.id, survivor.id]]);
-    await page.waitForTimeout(REACT_MS);
-    // healToFull settles over a few ticks; give it a bounded moment.
-    let full = await houseState(page, survivor.enemy);
-    for (let tries = 0; tries < 5 && full.power < 2 * plantOutput; tries++) {
-        await page.waitForTimeout(REACT_MS);
-        full = await houseState(page, survivor.enemy);
-    }
     expect(full.power >= 2 * plantOutput, 'both plants are at full output before the consumers are sized', full);
 
     // Raise the house's drain until losing one plant tips it into low power,

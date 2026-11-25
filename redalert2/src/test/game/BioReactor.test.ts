@@ -295,21 +295,21 @@ describe('AC-2: trunc(healthRatio x (Power + N x ExtraPower))', () => {
 });
 
 // Retail @0x44E7B0:35-36 multiplies the health RATIO (@0x5F5C60:11,
-// Strength / Type->Strength) by the sum and chops it (_ftol @0x7C5F00). Going
-// through a 0..100 percentage first rounds twice more and lands 1 low at some
-// hit points. Both points below give the same value at 24-, 53- and 64-bit
-// FPU precision, so they do not depend on retail's precision control.
-describe('AC-8: trunc((hp / maxHp) x sum), no percentage in between', () => {
-    test('a 700-HP Bio Reactor at 18 hp with two men gives trunc(18/700 x 350) = 9', () => {
-        // The percentage route gave trunc(350 x 2.571428.. / 100) = 8.
-        expect(outputOf(reactor('YAPOWR', 2, 18))).toBe(9);
-        expect(outputOf(reactor('YAPOWR', 2, 34))).toBe(17);
+// Strength / Type->Strength) by the sum and chops it (_ftol @0x7C5F00). The
+// match runs the x87 under control word 0xE7F (53-bit, rounding toward zero,
+// [[hypothesis-fpu-chop-mode]]), so the division lands below an inexact ratio
+// and the product stays below an exact integer: these points, whose exact
+// products are integers, come out one lower than round-to-nearest gives.
+describe('AC-8: trunc((hp / maxHp) x sum) under x87 chop', () => {
+    test('a 700-HP Bio Reactor at 18 hp with two men gives 8: 18/700 x 350 is 9 exactly, chop lands below', () => {
+        expect(outputOf(reactor('YAPOWR', 2, 18))).toBe(8);
+        expect(outputOf(reactor('YAPOWR', 2, 34))).toBe(16);
     });
 
-    test('a plain Tesla Reactor at 125/750 hp gives trunc(1/6 x 150) = 25', () => {
-        // The percentage route gave 24. No absorb term is involved: the
-        // formula is the shared one of every power plant.
-        expect(outputOf(reactor('NAPOWR', 0, 125))).toBe(25);
+    test('a plain Tesla Reactor at 125/750 hp gives 24: 1/6 x 150 is 25 exactly, chop lands below', () => {
+        // No absorb term is involved: the formula is the shared one of every
+        // power plant.
+        expect(outputOf(reactor('NAPOWR', 0, 125))).toBe(24);
     });
 });
 

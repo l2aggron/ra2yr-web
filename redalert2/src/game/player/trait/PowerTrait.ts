@@ -3,6 +3,7 @@ import { PowerRestoreEvent } from '../../event/PowerRestoreEvent';
 import { PowerChangeEvent } from '../../event/PowerChangeEvent';
 import { NotifyPower } from '../../trait/interface/NotifyPower';
 import { fnv32a } from '@/util/math';
+import { X87Chop } from '@/game/math/X87Chop';
 /**
  * Whether GetPowerOutput / GetPowerDrain (@0x44E7B0 / @0x44E880) can ever be
  * non-zero for the type: its own Power term, or the passenger term of an
@@ -111,14 +112,12 @@ export class PowerTrait {
      * negative still outputs once its passengers lift the sum above 0.
      *
      * GetHealthRatio @0x5F5C60:11 is `Strength / Type->Strength` as a ratio,
-     * not a percentage, and _ftol @0x7C5F00 chops it. Our max hit points are
-     * Type->Strength. Scaling by the 0..100 `health` instead rounds twice more
-     * and lands 1 low at some hit points (18/700 hp x 350 gave 8, not 9).
-     * The ratio comes back as float10 in ST0 (0x5F5C60), never stored, so under
-     * the MSVC CRT's default 53-bit precision control a JS double reproduces
-     * it exactly. ceiling: if something in retail sets 24- or 64-bit precision,
-     * a few hit points truncate differently (750-HP plant at 435 hp: 115 here,
-     * 116 at 24/64-bit); no write of the precision bits has been found.
+     * not a percentage (asm: fild, fdivr qword), returned in ST0; 0x44E7B0
+     * then does `fimul` by the int sum and _ftol @0x7C5F00 truncates. Our max
+     * hit points are Type->Strength. The match runs the x87 under control word
+     * 0xE7F (53-bit, round toward zero, [[hypothesis-fpu-chop-mode]]), so both
+     * operations chop: X87Chop below. Round-to-nearest lands 1 high wherever
+     * the exact product is an integer (18/700 hp x 350: retail 8, nearest 9).
      *
      * One truncation over the whole sum: the absorbed batteries are inside the
      * health scaling, so a Bio Reactor at half health pays half of its
@@ -137,7 +136,10 @@ export class PowerTrait {
             return 0;
         }
         const health = object.healthTrait;
-        return Math.trunc((health.getHitPoints() / health.getMaxHitPoints()) * sum);
+        // GetHealthRatio 0x5F5C60 divides and 0x44E7B0 multiplies on the x87
+        // under chop (control word 0xE7F, [[hypothesis-fpu-chop-mode]]), then
+        // _ftol truncates: 300 of 750 hit points on a 200 plant count 79, not 80.
+        return Math.trunc(X87Chop.mul(X87Chop.div(health.getHitPoints(), health.getMaxHitPoints()), sum));
     }
     /**
      * Retail BuildingClass::GetPowerDrain @0x44E880 is the mirror of the output
