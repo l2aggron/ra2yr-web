@@ -17,6 +17,9 @@ export class EnterRecyclerTask extends EnterBuildingTask {
             e.owner === this.target.owner);
     }
     onEnter(e: any): void {
+        // Retail's Grinder (UnitClass 0x739EC0) pays and exits the riding parasite
+        // before the vehicle's own teardown; see ParasiteableTrait.onConsumed.
+        e.parasiteableTrait?.onConsumed(e, this.target.owner, this.game);
         this.game.sellTrait.sell(e);
         // A Grinder plays one pass of its SpecialAnim per unit fed in; the
         // Cloning Vats (the other user of this task) has no such anim.

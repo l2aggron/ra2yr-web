@@ -6,6 +6,7 @@ import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyHeal } from './interface/NotifyHeal';
 import { NotifyDamage } from './interface/NotifyDamage';
 import { NotifyTeleport } from './interface/NotifyTeleport';
+import { NotifySell } from './interface/NotifySell';
 import { NotifyTick } from './interface/NotifyTick';
 import { WaitTicksTask } from '../task/system/WaitTicksTask';
 import { RadialTileFinder } from '../../map/tileFinder/RadialTileFinder';
@@ -21,7 +22,7 @@ const PARASITE_ROCK_DISTANCE = 2;
 // instead, so its rock saturates (0x70B280 caps the tilt speed at 0.05 rad/frame)
 // regardless of how heavy the host is.
 const ORGANIC_PARASITE_ROCK_MAGNITUDE = Infinity;
-export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, NotifyAttack, NotifyDestroy, NotifyTeleport {
+export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, NotifyAttack, NotifyDestroy, NotifyTeleport, NotifySell {
     private gameObject: any;
     private beingBoarded: boolean = false;
     private parasite?: any;
@@ -32,7 +33,15 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     constructor(gameObject: any) {
         this.gameObject = gameObject;
     }
-    infest(parasite: any, weapon: any): void {
+    // Retail refuses a second parasite on the victim: ParasiteClass::CanInfect
+    // (gamemd.exe 0x62A8E0) fails while the victim's ParasiteEatingMe is set
+    // (gamemd.exe.c:460129), and TryInfect 0x62A980 then puts the incoming drone back
+    // (gamemd.exe.c:460206-233); the incumbent is untouched. A false return tells the
+    // projectile to take that return path.
+    infest(parasite: any, weapon: any): boolean {
+        if (this.parasite && !this.parasite.isDestroyed) {
+            return false;
+        }
         this.beingBoarded = false;
         this.parasite = parasite;
         this.parasiteWeapon = weapon;
@@ -42,6 +51,7 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
         if (weapon.warhead.rules.paralyzes) {
             this.gameObject.moveTrait.setDisabled(true);
         }
+        return true;
     }
     isInfested(): boolean {
         return (!(!this.parasite || this.parasite.isDestroyed)) || this.beingBoarded;
@@ -160,6 +170,42 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
         gameState.destroyObject(this.parasite, undefined, true);
         this.uninfest();
     }
+    // Retail's Grinder (UnitClass 0x739EC0, the consume-on-entry branch for a unit
+    // on mission Eaten) credits the parasite's TechnoClass::GetRefund (vt+0x2BC)
+    // to the grinder's owner (gamemd.exe.c:680311-315,
+    // UnitClass_sub739EC0_frees_MC_0x739EC0.c:110-112), then arms the
+    // SuppressionTimer to 50 and calls ParasiteClass::ExitUnit 0x62A4A0
+    // (gamemd.exe.c:680316-320), before the vehicle's own UnInit (gamemd.exe.c:680336).
+    // ceiling: computeRefundValue returns the flat Soylent; retail's
+    // TechnoTypeClass::GetRefund 0x711F60 scales it by the house cost multiplier
+    // (SPEC-DRON-21, D6 — every Soylent unit, not only the drone).
+    onConsumed(host: any, payee: any, gameState: any): void {
+        if (!this.parasite || this.parasite.isDestroyed)
+            return;
+        payee.credits += gameState.sellTrait.computeRefundValue(this.parasite);
+        this.exitSuppressed(host, gameState);
+    }
+    // Retail's unit sale (0x4D9F70, gamemd.exe.c:181371-392) never reads the parasite: the
+    // host's UnInit reaches FootClass::PointerExpired 0x4D9960, which calls the
+    // parasite's PointerExpired 0x62A260 (ParasiteClass vtable 0x7EF890, slot
+    // +0x28). With the SuppressionTimer running and the drone not Iron-Curtained
+    // the drone is UnInit'd silently (gamemd.exe.c:459880-885); otherwise it is placed and
+    // its orders cleared, with no ParalysisTimer (gamemd.exe.c:459839-874). A sale after
+    // onConsumed finds no parasite and does nothing.
+    [NotifySell.onSell](target: any, gameState: any): void {
+        if (!this.parasite || this.parasite.isDestroyed)
+            return;
+        if (!this.parasite.invulnerableTrait.isActive() && this.isSuppressionWindowOpen(gameState)) {
+            this.killUncredited(gameState);
+        }
+        else {
+            this.parasiteWeapon.expireCooldown();
+            // ceiling: a failed placement here kills with credit to the host's
+            // owner; retail's failed placement sets Health = 0 and UnInits
+            // (gamemd.exe.c:459827-838). Upgrade path: SPEC-DRON-20 / task 5.4s.
+            this.evictOrDestroyParasite(target, gameState);
+        }
+    }
     [NotifyDamage.onDamage](target: any, gameState: any, damage: number, attacker: any): void {
         if (attacker?.obj !== this.parasite) {
             this.lastExternalDamageInflicted = damage;
@@ -203,11 +249,16 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
         }
     }
     private shouldSupressParasite(gameState: any, parasite: any, destroyer: any): boolean {
-        return destroyer?.obj !== parasite ||
-            (this.lastExternalDamageInflicted &&
-                this.lastExternalDamageInflicted > parasite.rules.suppressionThreshold &&
-                gameState.currentTick - this.lastExternalDamageTick! <
-                    2 * this.lastExternalDamageInflicted);
+        return destroyer?.obj !== parasite || this.isSuppressionWindowOpen(gameState);
+    }
+    // The port's stand-in for retail's running SuppressionTimer: damage above the
+    // parasite's SuppressionThreshold from anyone but the parasite opens a window
+    // of twice that damage in ticks.
+    private isSuppressionWindowOpen(gameState: any): boolean {
+        return !!this.lastExternalDamageInflicted &&
+            this.lastExternalDamageInflicted > this.parasite.rules.suppressionThreshold &&
+            gameState.currentTick - this.lastExternalDamageTick! <
+                2 * this.lastExternalDamageInflicted;
     }
     [NotifyTeleport.onBeforeTeleport](target: any, gameState: any, fromTile: any, toTile: any): void {
         if (!fromTile || !toTile || !this.parasite || this.parasite.isDestroyed)

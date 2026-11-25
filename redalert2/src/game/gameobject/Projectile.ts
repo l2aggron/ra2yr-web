@@ -748,6 +748,7 @@ export class Projectile extends GameObject {
         let parasiteSuccess = false;
         // Flag for a parasite warhead instantly killing infantry (distinct from vehicle parasitism; after an infantry kill the attacking unit must return to the map)
         let parasiteInfantryKill = false;
+        let parasiteRefused = false;
         if (warhead.rules.parasite &&
             targetObj?.isUnit() &&
             detonationTile === targetObj.tile &&
@@ -767,13 +768,21 @@ export class Projectile extends GameObject {
                 if (!(this.fromWeapon instanceof Weapon)) {
                     throw new Error("Projectile with parasite warhead must have a weapon reference");
                 }
-                targetObj.parasiteableTrait.infest(this.fromObject, this.fromWeapon);
-                parasiteSuccess = true;
+                if (targetObj.parasiteableTrait.infest(this.fromObject, this.fromWeapon)) {
+                    parasiteSuccess = true;
+                }
+                else {
+                    // Retail's TryInfect 0x62A980 refuses an occupied victim
+                    // (CanInfect 0x62A8E0, gamemd.exe.c:460129) and unlimbos the incoming
+                    // drone (gamemd.exe.c:460206-229) without a detonation; the limboLaunch
+                    // return path below puts it back.
+                    parasiteRefused = true;
+                }
             }
         }
         let shouldDetonate = true;
-        // Skip normal warhead detonation after a successful vehicle infestation or an infantry instant kill
-        if (parasiteSuccess || parasiteInfantryKill) {
+        // Skip normal warhead detonation after a vehicle infestation (taken or refused) or an infantry instant kill
+        if (parasiteSuccess || parasiteRefused || parasiteInfantryKill) {
             shouldDetonate = false;
         }
         if (warhead.rules.sonic) {
