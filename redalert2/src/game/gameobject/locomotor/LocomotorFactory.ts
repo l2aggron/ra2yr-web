@@ -32,7 +32,7 @@ export class LocomotorFactory {
             case LocomotorType.Missile:
                 return new MissileLocomotor(this.game, this.game.rules.general.getMissileRules(obj.name));
             case LocomotorType.Hover:
-                return new HoverLocomotor(this.game.rules.general.hover);
+                return new HoverLocomotor(this.game);
             default:
                 throw new Error(`Unhandled locomotor type ${locomotorType}`);
         }
