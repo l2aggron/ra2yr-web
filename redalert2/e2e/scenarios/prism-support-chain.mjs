@@ -1,5 +1,6 @@
 // The Prism Tower support chain at speed 6 -- the live half of
-// yr-prism-tower-support-retail AC-6, AC-7, AC-10 and AC-13
+// yr-prism-tower-support-retail AC-6, AC-7, AC-10 and AC-13, and of
+// yr-prism-master-shot-timing AC-11
 // (kflow/specs/prism-and-tesla.md, SPEC-PRISM-3..7, -11, -13).
 //
 // Retail: BuildingClass::Mission_Attack 0x44ACF0 recruits ONE nearest Prism
@@ -7,6 +8,9 @@
 // (PrismStage 1, countdown DelayedFireDelay). Each recruit gets PrismStage 2 and
 // the countdown DelayedFireDelay=28 ([GAPRIS]); BuildingClass::UpdatePrism
 // 0x4503F0 counts it down every frame and fires the support beam at zero. The
+// master's own countdown runs in the same UpdatePrism, after the mission in
+// BuildingClass::Update 0x43FB20, so it is decremented on the arming frame and
+// the master fires DelayedFireDelay - 1 = 27 frames after it armed. The
 // master's shot carries (n x PrismSupportModifier + 100) / 100.
 //
 // Scene: one flat row. A frozen enemy Rhino, then tower A seven cells away (in
@@ -28,7 +32,9 @@
 //         when the supporter's update runs after A's in the same tick -- the
 //         exact offsets are printed);
 //   AC-10 A's shot carries 1 + 2 x PrismSupportModifier = 4.0 at the stock 150%;
-//   AC-13 B and C are drawn in SPECIAL_SHOOT while they charge.
+//   AC-13 B and C are drawn in SPECIAL_SHOOT while they charge;
+//   master-shot-timing AC-11  A's shot leaves exactly 27 ticks after its FireUp
+//         tick (DelayedFireDelay - 1).
 //
 // Run:  python scripts/e2e/e2e-run.py prism-support-chain --tree <worktree> -- bun run e2e prism-support-chain
 import { ObjectType, AnimationType, spawnOnTile, orFail, markAction, caption, frameCast, revealCast } from '../lib/game.mjs';
@@ -42,7 +48,8 @@ const SCENE_START_POS = 0;
 
 export const description =
     'Prism support chain at speed 6: A recruits B then C one per tick, FireUps right after, each beam 28 ticks '
-    + 'after its recruit, A shot x4.0, supporters in SPECIAL_SHOOT (AC-6, AC-7, AC-10, AC-13)';
+    + 'after its recruit, A shot x4.0 27 ticks after its FireUp, supporters in SPECIAL_SHOOT '
+    + '(support-retail AC-6, AC-7, AC-10, AC-13; master-shot-timing AC-11)';
 
 const TICKS_PER_SECOND = 60;
 const DELAYED_FIRE = 28;
@@ -286,7 +293,8 @@ export async function run({ page, expect, section, log, table }) {
     log(`  Rhino #${order.rhino} at ${order.tile.rx},${order.tile.ry}; A ordered onto it at tick ${order.tick}`);
     await waitFor(page, () => window.__psc.shots.length >= 1 && window.__psc.beams.length >= 2,
         { label: "A's shot and both support beams" });
-    await caption(page, 'prism-support-chain AC-7 / AC-10\neach support beam 28 ticks after its recruit; A fires x(1 + 2 x 150%) = x4.0');
+    await caption(page, 'prism-support-chain AC-7 / AC-10 / master-shot-timing AC-11\neach support beam 28 ticks after its recruit; '
+        + 'A fires x(1 + 2 x 150%) = x4.0, 27 ticks after its FireUp');
     // Stop A after its first shot, so the second cycle does not muddle the record.
     const record = await page.evaluate(() => {
         const cast = window.__e2eCast;
@@ -338,6 +346,14 @@ export async function run({ page, expect, section, log, table }) {
     expect(!!shot && offsets.every((o) => o.beam !== null && o.beam <= shot.tick),
         'both support beams leave before or on the tick of A\'s shot', { offsets, shot });
 
+    section('master-shot-timing AC-11 - the master fires at its countdown zero, FireUp + 27');
+    const shotOffset = fireUp && shot ? shot.tick - fireUp.tick : null;
+    log(`  FireUp at tick ${fireUp?.tick}, shot at tick ${shot?.tick}: offset ${shotOffset} tick(s)`
+        + (shotOffset === null ? '' : ` (${secs(shotOffset)})`));
+    expect(shotOffset === DELAYED_FIRE - 1,
+        `master-shot-timing AC-11: A's shot lands ${DELAYED_FIRE - 1} ticks (DelayedFireDelay - 1) after its FireUp tick`,
+        { fireUp, shot, shotOffset });
+
     section('AC-13 - the supporters play SPECIAL_SHOOT while they charge');
     const anims = record.anims;
     const perTower = ['b', 'c'].map((who) => {
@@ -349,6 +365,6 @@ export async function run({ page, expect, section, log, table }) {
     expect(perTower.every((t) => t.frames > 0 && t.specialShoot > 0),
         'AC-13: B and C are each drawn in SPECIAL_SHOOT during their charge', perTower);
     await caption(page, `prism-support-chain done\nrecruits ${record.recruits.map((r) => `${r.who}@${r.tick}`).join(', ')}; FireUp +${fireUpOffset}; `
-        + `beams +${offsets.map((o) => o.offset).join('/')}; shot x${shot?.multiplier}`);
+        + `beams +${offsets.map((o) => o.offset).join('/')}; shot x${shot?.multiplier} at FireUp +${shotOffset}`);
     await page.waitForTimeout(2500);
 }

@@ -18,10 +18,14 @@ export enum PrismStage {
  *   gate (BuildingClass::Mission_Attack 0x44ACF0): each call recruits the one
  *   nearest eligible tower, and the call that finds none (or hits
  *   PrismSupportMax) turns the master into a Master with the charge countdown.
+ *   The task then binds its shot with `bindCharge`.
  * - `onTick` is BuildingClass::UpdatePrism 0x4503F0, run every frame from
  *   BuildingClass::Update: it counts the charge down; at zero a Slave fires its
- *   support beam at the master and a Master returns to Idle (its shot itself is
- *   fired by its AttackTask after the FireUp wait).
+ *   support beam at the master and a Master hands the tick to the AttackTask
+ *   bound to the charge, which fires the master's shot in that same tick
+ *   (0x4503F0, gamemd.exe.c:68269-68288). Retail fires at whatever target the
+ *   master holds at zero, so an attack task that starts during the charge
+ *   binds the shot to itself (`hasUnboundCharge`).
  * - While the countdown runs, TechnoClass::GetFireError 0x6FC0B0 answers REARM:
  *   `isCharging` is that gate.
  */
@@ -37,6 +41,15 @@ export class PrismTrait {
      * which wants a target, so the master itself is kept.
      */
     private master?: any;
+    /**
+     * The armed master's shot, bound by an AttackTask. Kept as a callback so
+     * this trait never imports AttackTask (the task modules form an import
+     * cycle). `chargeOwner` is the task that bound it.
+     */
+    private onCharged?: () => void;
+    private chargeOwner?: object;
+    /** The game tick of the last `onTick`, to tell the two arming orders apart. */
+    private lastTick: number = -1;
 
     /** Retail GetFireError REARM while +0x714 != 0. */
     isCharging(): boolean {
@@ -47,7 +60,8 @@ export class PrismTrait {
      * One pass of the master's recruiting scan. Returns true when a supporter
      * was recruited on this call: the caller ends its tick and scans again on
      * the next one. Returns false once the scan has nothing left to take; the
-     * building is then a Master and the caller starts its FireUp wait.
+     * building is then a Master, and the callback given to `bindCharge` runs
+     * on the tick its countdown reaches zero.
      */
     prepareMasterShot(master: any, game: any): boolean {
         if (this.supportingCount < game.rules.general.prism.supportMax && this.recruit(master, game)) {
@@ -55,10 +69,39 @@ export class PrismTrait {
             return true;
         }
         // 0x44ACF0 loc_44B595: the master takes its own type's DelayedFireDelay
-        // (+0x16EC) as the countdown and PrismStage 1.
+        // (+0x16EC) as the countdown and PrismStage 1. Retail's Mission_Attack
+        // runs before UpdatePrism in the same frame, so the first decrement
+        // falls in the arming frame. A task ticked from UnitOrderTrait arms
+        // before this trait's tick; a passive acquisition ticks its new task
+        // from AttackTrait, after this trait's tick: then the arming frame's
+        // decrement is already spent, and it is taken here. Both paths fire
+        // DelayedFireDelay - 1 frames after the arming frame.
+        // ceiling: with DelayedFireDelay <= 1 the late path fires one frame
+        // after retail (the arming frame's tick is gone); stock values are 28.
         this.stage = PrismStage.Master;
-        this.countdown = master.art.fireUp;
+        this.countdown = this.lastTick === game.currentTick
+            ? Math.max(master.art.fireUp - 1, 1)
+            : master.art.fireUp;
+        this.onCharged = undefined;
+        this.chargeOwner = undefined;
         return false;
+    }
+
+    /**
+     * Binds the Master's shot to `owner`'s callback, run on the tick the
+     * countdown reaches zero. The countdown and the stage are not touched.
+     */
+    bindCharge(owner: object, onCharged: () => void): void {
+        this.chargeOwner = owner;
+        this.onCharged = onCharged;
+    }
+
+    /**
+     * True while a Master's countdown runs and no attack task holds its shot:
+     * the task that armed it ended, and a new one may take the shot over.
+     */
+    hasUnboundCharge(): boolean {
+        return this.stage === PrismStage.Master && this.countdown > 0 && !this.onCharged;
     }
 
     /**
@@ -134,7 +177,22 @@ export class PrismTrait {
         this.supportingCount = 0;
     }
 
+    /**
+     * `owner`'s attack ended: unless another task binds the charge, the
+     * countdown runs out without a shot. Retail fires at zero only while the
+     * master still holds a target (0x4503F0, gamemd.exe.c:68269-68270). A
+     * binding made by another task is left alone.
+     */
+    clearCharge(owner: object): void {
+        if (this.chargeOwner !== owner) {
+            return;
+        }
+        this.chargeOwner = undefined;
+        this.onCharged = undefined;
+    }
+
     [NotifyTick.onTick](building: any, game: any): void {
+        this.lastTick = game.currentTick;
         if (this.stage === PrismStage.Idle) {
             return;
         }
@@ -144,10 +202,17 @@ export class PrismTrait {
             return;
         }
         this.countdown = 0;
-        if (this.stage === PrismStage.Slave) {
+        const stage = this.stage;
+        this.stage = PrismStage.Idle;
+        if (stage === PrismStage.Slave) {
             this.fireSupportBeam(building, game);
         }
-        this.stage = PrismStage.Idle;
+        else {
+            const onCharged = this.onCharged;
+            this.onCharged = undefined;
+            this.chargeOwner = undefined;
+            onCharged?.();
+        }
     }
 
     /**
