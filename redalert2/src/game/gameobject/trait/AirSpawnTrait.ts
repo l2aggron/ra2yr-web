@@ -16,6 +16,7 @@ import { NotifyWarpChange } from "@/game/gameobject/trait/interface/NotifyWarpCh
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { missileBlastScorer } from "@/game/gameobject/trait/MissileSpawnTrait";
 import { TriggerAnimEvent } from "@/game/event/TriggerAnimEvent";
+import { TriggerSoundFxEvent } from "@/game/event/TriggerSoundFxEvent";
 // RocketLocomotionClass::Process @0x6622C0 starts the anim named by the string
 // at off_8399AC ('V3TAKOFF', no ini key) at the missile's own coordinate and
 // re-arms its TrailerTimer (+0x3C) with 24 (`mov ecx, 18h`). The cruise missile
@@ -35,6 +36,8 @@ interface MissileLaunch {
     pauseFrames?: number;
     liftFrames?: number;
     takeoffPuffTicks?: number;
+    lifts?: boolean;
+    tiltFramesLeft?: number;
 }
 export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySpawn, NotifyTeleport, NotifyTick, NotifyUnspawn, NotifyWarpChange {
     private spawns: any[] = [];
@@ -142,11 +145,14 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
         for (const launch of this.missileLaunches.slice()) {
             const missileRules = world.rules.general.getMissileRules(launch.missile.name);
             const isCruiseMissile = missileRules === world.rules.general.cMisl;
-            if (isCruiseMissile && (launch.takeoffPuffTicks === undefined || --launch.takeoffPuffTicks <= 0)) {
+            launch.pauseFrames ??= missileRules.pauseFrames;
+            // Retail Move_To @0x6632E0 sends the cruise missile to the lift (state 6) only
+            // while CMislPauseFrames is non-zero; with 0 it goes straight to the tilt (state 2).
+            launch.lifts ??= isCruiseMissile && missileRules.pauseFrames !== 0;
+            if (launch.lifts && (launch.takeoffPuffTicks === undefined || --launch.takeoffPuffTicks <= 0)) {
                 this.emitTakeoffPuff(launch.missile, world, launch.missile.position.worldPosition.clone());
                 launch.takeoffPuffTicks = TAKEOFF_PUFF_INTERVAL;
             }
-            launch.pauseFrames ??= missileRules.pauseFrames;
             if (launch.pauseFrames > 0) {
                 launch.pauseFrames--;
             }
@@ -160,7 +166,7 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
                 // PitchInitial (CMislPitchInitial=1 is already vertical), and only
                 // then takes PitchFinal and hands over to the locomotor. The test
                 // is on the rocket struct's identity, exactly as retail's is.
-                if (isCruiseMissile) {
+                if (launch.lifts) {
                     launch.liftFrames ??= missileRules.tiltFrames;
                     if (launch.liftFrames > 0) {
                         launch.liftFrames--;
@@ -170,30 +176,43 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
                     }
                     missile.pitch = finalPitch;
                 }
-                if (missile.pitch < finalPitch) {
-                    missile.pitch = Math.min(finalPitch, missile.pitch + pitchIncrement);
-                }
                 else {
-                    if (!isCruiseMissile) {
-                        this.emitTakeoffPuff(missile, world, missile.position.worldPosition.clone());
+                    // The tilt ends by frame count, as retail's timer does, not by a float pitch sum.
+                    launch.tiltFramesLeft ??= missileRules.tiltFrames;
+                    if (launch.tiltFramesLeft > 0) {
+                        launch.tiltFramesLeft--;
+                        missile.pitch = launch.tiltFramesLeft === 0 ? finalPitch : missile.pitch + pitchIncrement;
+                        continue;
                     }
-                    missile.unitOrderTrait.addTask(new TaskGroup(new MoveTask(world, launch.targetTile, !!launch.targetBridge), new CallbackTask(() => {
-                        if (!missile.isDestroyed) {
-                            world.unspawnObject(missile);
-                            missile.dispose();
-                            const offset = Coords.vecGroundToWorld(FacingUtil.toMapCoords(missile.direction).multiplyScalar(1));
-                            const detonationPos = launch.targetWorldPos.clone().add(offset);
-                            const targetZone = world.map.getTileZone(launch.targetTile);
-                            launch.warhead.detonate(world, launch.damage, launch.targetTile, launch.targetBridge?.tileElevation ?? 0, detonationPos, targetZone, launch.targetBridge ? CollisionType.OnBridge : CollisionType.None, launch.target, { player: missile.owner, obj: missileBlastScorer(gameObject), weapon: undefined } as any, false, undefined, undefined);
-                        }
-                    })).setCancellable(false));
-                    const missileIndex = this.spawns.indexOf(missile);
-                    if (missileIndex === -1) {
-                        throw new Error("Missile not found in spawns list");
-                    }
-                    this.spawns.splice(missileIndex, 1);
-                    this.missileLaunches.splice(this.missileLaunches.indexOf(launch), 1);
                 }
+                if (!launch.lifts) {
+                    this.emitTakeoffPuff(missile, world, missile.position.worldPosition.clone());
+                }
+                // AuxSound1 of the missile type plays at the end of the lift / tilt
+                // (c:508895-508914, c:508572-508604). ceiling: played at the tile
+                // centre, retail plays it at the missile's own coordinate.
+                const auxSound = missile.rules.auxSound1;
+                if (auxSound) {
+                    world.events.dispatch(new TriggerSoundFxEvent(auxSound, missile.tile));
+                }
+                // RocketLocomotionClass::IsInFlight @0x661F90 (state 3..5) opens the V3TRAIL block.
+                missile.missileSpawnTrait.markInFlight();
+                missile.unitOrderTrait.addTask(new TaskGroup(new MoveTask(world, launch.targetTile, !!launch.targetBridge), new CallbackTask(() => {
+                    if (!missile.isDestroyed) {
+                        world.unspawnObject(missile);
+                        missile.dispose();
+                        const offset = Coords.vecGroundToWorld(FacingUtil.toMapCoords(missile.direction).multiplyScalar(1));
+                        const detonationPos = launch.targetWorldPos.clone().add(offset);
+                        const targetZone = world.map.getTileZone(launch.targetTile);
+                        launch.warhead.detonate(world, launch.damage, launch.targetTile, launch.targetBridge?.tileElevation ?? 0, detonationPos, targetZone, launch.targetBridge ? CollisionType.OnBridge : CollisionType.None, launch.target, { player: missile.owner, obj: missileBlastScorer(gameObject), weapon: undefined } as any, false, undefined, undefined);
+                    }
+                })).setCancellable(false));
+                const missileIndex = this.spawns.indexOf(missile);
+                if (missileIndex === -1) {
+                    throw new Error("Missile not found in spawns list");
+                }
+                this.spawns.splice(missileIndex, 1);
+                this.missileLaunches.splice(this.missileLaunches.indexOf(launch), 1);
             }
         }
     }

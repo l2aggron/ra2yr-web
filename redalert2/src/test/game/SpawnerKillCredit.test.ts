@@ -114,7 +114,8 @@ function arrive(launcher: any, flying: any = missile()): any {
     flying.direction = 0;
     flying.unitOrderTrait = { addTask: (task: any) => queued.push(task) };
     flying.dispose = () => undefined;
-    const missileRules = { pauseFrames: 0, pitchInitial: 0, pitchFinal: 0, tiltFrames: 1 };
+    flying.missileSpawnTrait = new MissileSpawnTrait();
+    const missileRules = { pauseFrames: 0, pitchInitial: 0, pitchFinal: 0, tiltFrames: 0 };
     const tickWorld: any = {
         rules: { general: { getMissileRules: () => missileRules, cMisl: {} } },
         map: { getTileZone: () => 0 },

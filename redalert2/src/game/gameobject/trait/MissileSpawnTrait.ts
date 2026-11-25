@@ -20,6 +20,14 @@ export class MissileSpawnTrait {
     private warhead?: any;
     private damage?: number;
     private launcher?: GameObject;
+    private inFlight = false;
+    /** Handed to the locomotor: RocketLocomotionClass::IsInFlight @0x661F90 (states 3..5). */
+    markInFlight(): void {
+        this.inFlight = true;
+    }
+    isInFlight(): boolean {
+        return this.inFlight;
+    }
     setWarhead(warhead: any): this {
         this.warhead = warhead;
         return this;

@@ -1,5 +1,8 @@
 import { TrailerSmokeFx } from "@/engine/renderable/fx/TrailerSmokeFx";
 import * as THREE from "three";
+// RocketLocomotionClass::Process @0x6622C0 restarts the shared trailer timer with the
+// constant 3 (c:508747); the V3TRAIL art's SpawnDelay is not read there.
+const MISSILE_TRAIL_DELAY_FRAMES = 3;
 export class TrailerSmokePlugin {
     private gameObject: any;
     private art: any;
@@ -23,10 +26,14 @@ export class TrailerSmokePlugin {
     update(time: number): void {
         if (this.renderableManager &&
             !this.trailerFx &&
-            !this.gameObject.position.worldPosition.equals(this.initialPosition)) {
+            (this.gameObject.rules?.missileSpawn
+                ? this.gameObject.missileSpawnTrait?.isInFlight()
+                : !this.gameObject.position.worldPosition.equals(this.initialPosition))) {
             if (this.gameObject.isAircraft()) {
                 let anim;
-                if (this.gameObject.rules.missileSpawn) {
+                const isMissile = !!this.gameObject.rules.missileSpawn;
+                if (isMissile) {
+                    // Only after the hand-over to the locomotor (IsInFlight @0x661F90).
                     anim = this.art.getAnimation("V3TRAIL");
                 }
                 else if (this.gameObject.isCrashing) {
@@ -35,7 +42,7 @@ export class TrailerSmokePlugin {
                 if (anim) {
                     const images = this.imageFinder.findByObjectArt(anim);
                     const palette = this.theater.getPalette(anim.paletteType);
-                    const spawnDelay = this.gameObject.art.spawnDelay;
+                    const spawnDelay = isMissile ? MISSILE_TRAIL_DELAY_FRAMES : this.gameObject.art.spawnDelay;
                     this.trailerFx = new TrailerSmokeFx(this.gameObject.position.worldPosition, spawnDelay, anim, images, palette, this.gameSpeed);
                     this.renderableManager.addEffect(this.trailerFx);
                 }

@@ -10,6 +10,10 @@ import { GeneralRules } from '@/game/rules/GeneralRules';
 import { CombatDamageRules } from '@/game/rules/CombatDamageRules';
 import { Weapon } from '@/game/Weapon';
 import { EventType } from '@/game/event/EventType';
+import { MissileSpawnTrait } from '@/game/gameobject/trait/MissileSpawnTrait';
+
+/** Stock AuxSound1 of the three missile types (rulesmd.ini). */
+const STOCK_AUX_SOUND: Record<string, string> = { CMISL: 'BoomerAttack1', V3ROCKET: 'V3Attack', DMISL: 'DreadnoughtAttack' };
 
 // Task yr-boomer-cruise-missile. RulesClass holds three inline RocketStructs
 // (V3Rocket +0x4B0, DMisl +0x4E4, CMisl +0x518) and every site that needs one
@@ -104,7 +108,7 @@ function fakeMissile(name: string) {
         ammo: 1,
         limboData: undefined as any,
         tile: { rx: 3, ry: 4, z: 0 },
-        rules: { missileSpawn: true },
+        rules: { missileSpawn: true, auxSound1: STOCK_AUX_SOUND[name] as string | undefined },
         position: {
             worldPosition,
             setAbsoluteElevationWorld(elevation: number) {
@@ -112,14 +116,14 @@ function fakeMissile(name: string) {
             },
         },
         unitOrderTrait: { addTask: (task: any) => tasks.push(task) },
-        missileSpawnTrait: {
+        missileSpawnTrait: Object.assign(new MissileSpawnTrait(), {
             damage: undefined as number | undefined,
             warhead: undefined as any,
             launcher: undefined as any,
             setDamage(damage: number) { this.damage = damage; return this; },
             setWarhead(warhead: any) { this.warhead = warhead; return this; },
             setLauncher(launcher: any) { this.launcher = launcher; return this; },
-        },
+        }),
     };
 }
 
@@ -166,8 +170,9 @@ function fakeTarget() {
     };
 }
 
-function fireSecondary(missileType: string, isElite: boolean = false) {
+function fireSecondary(missileType: string, isElite: boolean = false, mutate?: (general: GeneralRules) => void) {
     const { general, combatDamage } = readRules();
+    mutate?.(general);
     const aircraftType = { name: missileType, missileSpawn: true };
     const world = fakeWorld(general, combatDamage, aircraftType);
     const launcher = fakeLauncher(missileType, isElite);
@@ -368,4 +373,76 @@ describe('V3TAKOFF puffs (AC-1..AC-6)', () => {
             expect(puffs).toEqual([handOverTick]);
         });
     }
+});
+
+function soundTicks(trait: AirSpawnTrait, launcher: any, world: any, count: number) {
+    const sounds: { tick: number; id: string }[] = [];
+    for (let t = 1; t <= count; t++) {
+        const before = world.dispatched.length;
+        tick(trait, launcher, world, 1);
+        for (const event of world.dispatched.slice(before)) {
+            if (event.type === EventType.TriggerSoundFx) sounds.push({ tick: t, id: event.soundId });
+        }
+    }
+    return sounds;
+}
+
+// Task yr-cruise-missile-launch-cosmetics (yr-port 5.4ze).
+describe('hand-over, AuxSound1 and pause 0 (AC-1, AC-4..AC-11)', () => {
+    test('AC-1: a CMISL is marked in flight on tick 120, not on tick 119', () => {
+        const { trait, launcher, world, missile } = fireSecondary('CMISL');
+        tick(trait, launcher, world, 119);
+        expect(missile.missileSpawnTrait.isInFlight()).toBe(false);
+        tick(trait, launcher, world, 1);
+        expect(missile.missileSpawnTrait.isInFlight()).toBe(true);
+    });
+
+    test('AC-4: the cruise missile plays BoomerAttack1 once, on its hand-over tick', () => {
+        const { trait, launcher, world } = fireSecondary('CMISL');
+        expect(soundTicks(trait, launcher, world, 150)).toEqual([{ tick: 120, id: 'BoomerAttack1' }]);
+    });
+
+    for (const [type, id, handOver] of [['V3ROCKET', 'V3Attack', 61], ['DMISL', 'DreadnoughtAttack', 80]] as const) {
+        test(`AC-5, AC-6, AC-11: ${type} plays ${id} once, on hand-over tick ${handOver}`, () => {
+            const { trait, launcher, world, missile } = fireSecondary(type);
+            expect(soundTicks(trait, launcher, world, handOver - 1)).toEqual([]);
+            expect(missile.tasks.length).toBe(0);
+            expect(soundTicks(trait, launcher, world, 1)).toEqual([{ tick: 1, id }]);
+            expect(missile.tasks.length).toBe(1);
+            expect(missile.missileSpawnTrait.isInFlight()).toBe(true);
+        });
+    }
+
+    test('AC-7: a missile type without AuxSound1 plays nothing at hand-over', () => {
+        const { trait, launcher, world, missile } = fireSecondary('CMISL');
+        missile.rules.auxSound1 = undefined;
+        expect(soundTicks(trait, launcher, world, 150)).toEqual([]);
+        expect(missile.tasks.length).toBe(1);
+    });
+
+    test('AC-8, AC-9, AC-10: CMislPauseFrames=0 tilts for CMislTiltFrames, no lift, one puff, hand-over on tick 101', () => {
+        const { trait, launcher, world, missile } = fireSecondary('CMISL', false, (g) => { g.cMisl.pauseFrames = 0; });
+        const startY = missile.position.worldPosition.y;
+        const puffs: number[] = [];
+        let handOver = 0;
+        for (let t = 1; t <= 150; t++) {
+            const before = world.dispatched.length;
+            tick(trait, launcher, world, 1);
+            expect(missile.position.worldPosition.y).toBe(startY);
+            if (world.dispatched.slice(before).some((e: any) => e.name === 'V3TAKOFF')) puffs.push(t);
+            if (missile.tasks.length > 0 && handOver === 0) handOver = t;
+        }
+        expect(handOver).toBe(101);
+        expect(puffs).toEqual([101]);
+    });
+
+    test('AC-11: the hand-over tick does not depend on float pitch sums', () => {
+        // An increment that does not sum to the final pitch exactly in float.
+        const { trait, launcher, world, missile } = fireSecondary('V3ROCKET', false, (g) => { g.v3Rocket.tiltFrames = 7; g.v3Rocket.pitchInitial = 0.1; });
+        tick(trait, launcher, world, 7);
+        expect(missile.tasks.length).toBe(0);
+        tick(trait, launcher, world, 1);
+        expect(missile.tasks.length).toBe(1);
+        expect(missile.pitch).toBeCloseTo(45);
+    });
 });
