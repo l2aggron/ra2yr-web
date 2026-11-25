@@ -956,13 +956,16 @@ export class Projectile extends GameObject {
             if (this.fromObject &&
                 !this.fromObject.isDestroyed &&
                 targetObj?.isTechno() &&
-                warhead.canDamage(targetObj, detonationTile, detonationZone) &&
-                !targetObj.invulnerableTrait.isActive()) {
-                warhead.inflictDamage(0, targetObj, {
-                    player: this.fromPlayer,
-                    weapon: weapon,
-                    obj: this.fromObject,
-                }, game);
+                warhead.canDamage(targetObj, detonationTile, detonationZone)) {
+                // Retail TemporalClass::Fire 0x71AF20 lets the shot through to
+                // the link; the CanWarpTarget gates live in updateTarget.
+                if (!targetObj.invulnerableTrait.isActive()) {
+                    warhead.inflictDamage(0, targetObj, {
+                        player: this.fromPlayer,
+                        weapon: weapon,
+                        obj: this.fromObject,
+                    }, game);
+                }
                 this.effectSource.temporalTrait.updateTarget(targetObj, weapon, game);
             }
         }

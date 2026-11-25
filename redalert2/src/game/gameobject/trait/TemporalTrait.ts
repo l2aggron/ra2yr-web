@@ -4,6 +4,8 @@ import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyTick } from './interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
+import { isOnContactWarFactoryCell } from '@/game/gameobject/task/move/ExitFactoryTask';
+import { GattlingTrait } from '@/game/gameobject/trait/GattlingTrait';
 import { World } from '@/game/World';
 export class TemporalTrait {
     private gameObject: GameObject;
@@ -53,9 +55,31 @@ export class TemporalTrait {
     getTarget(): GameObject | undefined {
         return this.currentTarget;
     }
+    /**
+     * TemporalClass::CanWarpTarget 0x71AE50, in retail order: a target whose
+     * type is not Warpable, an Iron Curtained target, or a vehicle in contact
+     * with its own war factory on the factory cell is not warpable.
+     */
+    canWarpTarget(target: GameObject, world: World): boolean {
+        return target.rules.warpable !== false &&
+            !target.invulnerableTrait?.isActive() &&
+            !isOnContactWarFactoryCell(target, world.map);
+    }
+    /**
+     * TemporalClass::Fire 0x71AF20 order: free the target's captured units,
+     * let go of the previous target, then the CanWarpTarget gate, then link
+     * and take one RateDown frame off a gattling target.
+     */
     updateTarget(target: GameObject, weapon: any, world: World): void {
+        target.mindControllerTrait?.releaseAll(world);
         if (this.currentTarget !== target) {
             this.releaseCurrentTarget(world);
+        }
+        if (!this.canWarpTarget(target, world)) {
+            this.releaseCurrentTarget(world);
+            return;
+        }
+        if (this.currentTarget !== target) {
             this.currentTarget = target;
             this.currentWeapon = weapon;
             const attackerCount = target.temporalTrait.attackers.size;
@@ -70,6 +94,7 @@ export class TemporalTrait {
                 target.temporalTrait.eraseTicks = 10 * target.healthTrait.maxHitPoints;
             }
         }
+        target.traits.filter(GattlingTrait)[0]?.rateDown(target, 1);
     }
     releaseCurrentTarget(world: World): void {
         if (this.currentTarget) {

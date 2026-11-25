@@ -4,6 +4,7 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { MovementZone } from "@/game/type/MovementZone";
 import { SpeedType } from "@/game/type/SpeedType";
+import { isOnContactWarFactoryCell } from "@/game/gameobject/task/move/ExitFactoryTask";
 import { SuperWeaponEffect } from "@/game/superweapon/SuperWeaponEffect";
 export class ChronoSphereEffect extends SuperWeaponEffect {
     private tile2: any;
@@ -39,7 +40,11 @@ export class ChronoSphereEffect extends SuperWeaponEffect {
                         if ((s.rules.organic && !s.rules.teleporter) || !n) {
                             t.destroyObject(s, { player: this.owner });
                         }
-                        else if (!s.warpedOutTrait.isActive()) {
+                        // Retail checks the war-factory contact in the warp
+                        // branch only (c:596042-596046); the organic kill has
+                        // no factory gate (c:596188-596199).
+                        else if (!s.warpedOutTrait.isActive() &&
+                            !isOnContactWarFactoryCell(s, t.map)) {
                             s.warpedOutTrait.setActive(true, true, t);
                             this.objectsToTeleport.push({
                                 obj: s,

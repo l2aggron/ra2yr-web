@@ -2,6 +2,23 @@ import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { MoveState } from "@/game/gameobject/trait/MoveTrait";
 import { FactoryType } from "@/game/rules/TechnoRules";
 import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
+/**
+ * Retail's radio-contact gate (SuperClass::Launch 0x6CC390 case 4, and
+ * TemporalClass::CanWarpTarget 0x71AE50): a vehicle in contact with a weapons
+ * factory that stands on that factory's cell is left alone by the ChronoSphere
+ * and the Chrono Legionnaire. The contact is modelled as a running
+ * ExitFactoryTask - the only radio link a fresh vehicle holds with its factory.
+ */
+export function isOnContactWarFactoryCell(unit: any, map: any): boolean {
+    if (!unit.isVehicle?.()) {
+        return false;
+    }
+    const task = unit.unitOrderTrait?.getCurrentTask();
+    const factory = task instanceof ExitFactoryTask ? task.getFactory() : undefined;
+    return !!factory?.rules.weaponsFactory &&
+        map.tileOccupation.isTileOccupiedBy(unit.tile, factory);
+}
+
 export class ExitFactoryTask extends MoveTask {
     private factory: any;
     private rallyPoint: any;
@@ -19,6 +36,9 @@ export class ExitFactoryTask extends MoveTask {
         this.rallyPoint = rallyPoint;
         this.preventOpportunityFire = true;
         this.cancellable = false;
+    }
+    getFactory(): any {
+        return this.factory;
     }
     onStart(unit: any): void {
         // Set before the first path is planned - super.onStart computes it.

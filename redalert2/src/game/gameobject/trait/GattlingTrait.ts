@@ -60,14 +60,7 @@ export class GattlingTrait {
             }
         }
         else {
-            // GattlingRateDown: a zero decrement is retail's documented
-            // override — the timer drops to zero outright instead of decaying.
-            // The step down reads the value already decremented, so it lands on
-            // the same tick the threshold is crossed, one stage at a time.
-            this.value = rules.rateDown > 0 ? Math.max(0, this.value - rules.rateDown) : 0;
-            if (this.stage > 0 && this.value < thresholds[this.stage - 1]) {
-                this.setStage(this.stage - 1, armedTrait, isElite);
-            }
+            this.rateDown(gameObject, 1);
         }
         // BuildingClass::Update 0x43FB20 (asm:114830-114848): a gattling
         // building whose mission is not Attack, and whose last bullet is more
@@ -87,6 +80,24 @@ export class GattlingTrait {
             if (this.stage > 0 && this.value < thresholds[this.stage - 1]) {
                 this.setStage(this.stage - 1, armedTrait, isElite);
             }
+        }
+    }
+
+    /**
+     * GattlingRateDown 0x70E000: a zero decrement is retail's documented
+     * override - the timer drops to zero outright instead of decaying. The step
+     * down reads the value already decremented, so it lands on the same tick the
+     * threshold is crossed, one stage at a time. Also called from outside:
+     * a temporal link takes one frame of it off its target (Fire 0x71AF20).
+     */
+    rateDown(gameObject: any, frames: number): void {
+        const armedTrait = gameObject.armedTrait;
+        const rules = gameObject.rules;
+        const isElite = gameObject.veteranLevel === VeteranLevel.Elite;
+        const thresholds: number[] = isElite ? rules.eliteStage : rules.weaponStage;
+        this.value = rules.rateDown > 0 ? Math.max(0, this.value - rules.rateDown * frames) : 0;
+        if (this.stage > 0 && this.value < thresholds[this.stage - 1]) {
+            this.setStage(this.stage - 1, armedTrait, isElite);
         }
     }
 
