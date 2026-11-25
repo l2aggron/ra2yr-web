@@ -149,6 +149,9 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
             // Retail Move_To @0x6632E0 sends the cruise missile to the lift (state 6) only
             // while CMislPauseFrames is non-zero; with 0 it goes straight to the tilt (state 2).
             launch.lifts ??= isCruiseMissile && missileRules.pauseFrames !== 0;
+            // ceiling: a negative pause (a malformed mod value) enters retail's state 1, which
+            // switches state on tick 1 and steps from tick 2; here `> 0` below steps on tick 1,
+            // one tick early. Stock values are 0 or positive.
             if (launch.lifts && (launch.takeoffPuffTicks === undefined || --launch.takeoffPuffTicks <= 0)) {
                 this.emitTakeoffPuff(launch.missile, world, launch.missile.position.worldPosition.clone());
                 launch.takeoffPuffTicks = TAKEOFF_PUFF_INTERVAL;
