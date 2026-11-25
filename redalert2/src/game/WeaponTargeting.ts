@@ -53,6 +53,7 @@ interface GameObject {
     isAircraft(): boolean;
     isBuilding(): boolean;
     isTechno(): boolean;
+    isOverlay(): boolean;
 }
 interface ProjectileRules {
     isAntiGround: boolean;
@@ -252,6 +253,12 @@ export class WeaponTargeting {
             return isOnNavalCell(target)
                 ? selectNavalTargeting(this.gameObject, target) !== -1
                 : this.gameObject.rules.landTargeting !== LandTargeting.LandNotOk;
+        }
+        // Only a cell (WhatAmI 11) is asked LandTargeting=1 (c:631951): any
+        // other object - a TerrainClass tree - goes to LABEL_139. An overlay
+        // (a wall) is not an object in retail but part of its cell.
+        if (target && !target.isOverlay()) {
+            return true;
         }
         return context?.landType === LandType.Water ||
             context?.landType === LandType.Beach ||

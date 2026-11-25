@@ -17,6 +17,7 @@ import { Target } from '@/game/Target';
 import { ZoneType, getZoneType } from '@/game/gameobject/unit/ZoneType';
 import { LandTargeting } from '@/game/type/LandTargeting';
 import { LandType } from '@/game/type/LandType';
+import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 
 // Task yr-select-weapon-retail (yr-port 5.4zg). Retail TechnoClass::SelectWeapon
 // 0x6F3330 (gamemd.exe.c:625701-625827), its naval helper 0x6F3820 and the
@@ -1046,6 +1047,55 @@ Organic=no
 [MEATVEH]
 Armor=light
 Organic=yes
+
+[HVYBLD]
+Armor=heavy
+
+[GATSYN]
+Armor=light
+IsGattling=yes
+TurretCount=1
+WeaponCount=4
+Weapon1=Pri
+Weapon2=Sec
+Weapon3=Pri
+Weapon4=SecAA
+WeaponStages=2
+
+[GATSYNR]
+Armor=light
+IsGattling=yes
+TurretCount=1
+WeaponCount=4
+Weapon1=Pri
+Weapon2=SecAA
+Weapon3=Pri
+Weapon4=Sec
+WeaponStages=2
+
+[GATSYNE]
+Armor=light
+IsGattling=yes
+TurretCount=1
+WeaponCount=4
+Weapon1=Pri
+Weapon2=Sec
+Weapon3=Pri
+Weapon4=SecAA
+EliteWeapon1=Pri
+EliteWeapon2=SecAA
+EliteWeapon3=Pri
+EliteWeapon4=Sec
+WeaponStages=2
+
+[SecAA]
+Damage=50
+Projectile=AAAndAG
+Warhead=FullWH
+
+[AAAndAG]
+AA=yes
+AG=yes
 `;
 
 const ini = new IniFile(STOCK + SYNTH);
@@ -1064,6 +1114,11 @@ const BLUE: any = { name: 'blue', country: { side: 0 } };
 const game: any = {
     areFriendly: (a: any, b: any) => a.owner === b.owner,
     alliances: { haveSharedIntel: () => false, areAllied: () => false },
+    // Rules.getWeapon / getProjectile over the excerpt: branch E reads the type's literal Weapon(1).
+    rules: {
+        getWeapon: (name: string) => new WeaponRules(section(name)),
+        getProjectile: (name: string) => new ProjectileRules(ObjectType.Projectile, section(name), 0, {}),
+    },
 };
 const tileOccupation: any = { getBridgeOnTile: () => undefined };
 const attackTrait: any = new AttackTrait({} as any, { calculateTilesForGameObject: (tile: any) => [tile] } as any);
@@ -1223,6 +1278,33 @@ describe('AC-3, AC-4 (branch E): a gattling takes its stage pair, air weapon onl
     test('AC-4: a ship on water too (retailWeaponSlot: E returns before O)', () => {
         expect(slotOf(techno('YTNK', 'vehicle', { stage: 1, owner: RED }), ship())).toBe(0);
     });
+    test('AC-4: E decides before O - a NavalTargeting=1 gattling keeps its ground weapon against a Boomer on water', () => {
+        // Without E first, O asks 0x6F3820: NavalTargeting=1 answers 1 for an Underwater target.
+        const ytnk = techno('YTNK', 'vehicle', { stage: 1, owner: RED, rules: { navalTargeting: 1 } });
+        const boomer = techno('BSUB', 'vehicle', { landType: LandType.Water });
+        expect(WeaponTargetingModule.selectNavalTargeting(ytnk, boomer)).toBe(1);
+        expect(slotOf(ytnk, boomer)).toBe(0);
+    });
+});
+
+describe('Branch E reads the type\'s literal Weapon(1), not the stage\'s Secondary', () => {
+    // Retail c:625817: v4 is GetWeapon(1), with no stage shift; the elite table when the unit is elite.
+    test('stage 2 Secondary is AA, Weapon(1) is not: the air target gets the stage\'s ground weapon', () => {
+        const f = techno('GATSYN', 'vehicle', { stage: 1, owner: RED });
+        expect(f.secondaryWeapon.rules.name).toBe('SecAA');
+        expect(slotOf(f, orca())).toBe(0);
+    });
+    test('Weapon(1) is AA, the stage 2 Secondary is not: the air target gets the stage\'s Secondary', () => {
+        const f = techno('GATSYNR', 'vehicle', { stage: 1, owner: RED });
+        expect(f.secondaryWeapon.rules.name).toBe('Sec');
+        expect(slotOf(f, orca())).toBe(1);
+    });
+    test('an elite unit reads EliteWeapon2', () => {
+        const f = techno('GATSYNE', 'vehicle', { stage: 1, owner: RED });
+        expect(slotOf(f, orca())).toBe(0);
+        f.veteranLevel = VeteranLevel.Elite;
+        expect(slotOf(f, orca())).toBe(1);
+    });
 });
 
 describe('AC-5..AC-7 (branch F): an Airstrike Secondary designates only a CanC4 building', () => {
@@ -1256,11 +1338,19 @@ describe('AC-8 (branch G): an IsLocomotor Primary hands a building to the Second
     test('retailWeaponSlot: slot 1 before the Verses test (LocomotorBeam does 0% to wood)', () => {
         expect(slotOf(techno('TELE', 'vehicle', { owner: RED }), plant())).toBe(1);
     });
+    test('retailWeaponSlot: slot 1 where N alone would answer 0 (MagneShakeWH 0%, LocomotorBeam 100% to heavy)', () => {
+        expect(slotOf(techno('TELE', 'vehicle', { owner: RED }), techno('HVYBLD', 'building'))).toBe(1);
+    });
 });
 
 describe('AC-9, AC-10 (branch N): the Verses test', () => {
     test('AC-9: a Secondary with 0% against the armor leaves the Primary', () => {
         expect(choose(techno('SYN', 'vehicle', { owner: RED, secondary: 'SecZero' }), htk())).toBe('Pri');
+    });
+    test('AC-9: N decides before P - a LandTargeting=2 firer whose Secondary does 0% fires the Primary at a land techno', () => {
+        const f = techno('SYN', 'vehicle', { owner: RED, secondary: 'SecZero', rules: { landTargeting: LandTargeting.LandSecondary } });
+        expect(slotOf(f, htk())).toBe(0);
+        expect(choose(f, htk())).toBe('Pri');
     });
     test('AC-10: a Primary with 0% and a Secondary that hits takes the Secondary', () => {
         expect(choose(techno('SYN', 'vehicle', { owner: RED, primary: 'PriZero' }), htk())).toBe('Sec');
@@ -1378,6 +1468,18 @@ describe('AC-19, AC-20: LandTargeting legality', () => {
         expect(legal(f, 'primaryWeapon', cell(LandType.Water), true)).toBe(true);
         expect(legal(f, 'primaryWeapon', cell(LandType.Beach), true)).toBe(true);
     });
+    test('AC-19: a tree (TerrainClass, neither techno nor cell) skips the land test; a wall is its cell', () => {
+        // Retail c:631951: WhatAmI != 11 (not a cell) goes to LABEL_139 without the LandTargeting test.
+        const f = landFirer(LandTargeting.LandNotOk);
+        const tile: any = { landType: LandType.Clear, onBridgeLandType: undefined };
+        const obj = (overlay: boolean): any => ({
+            tile,
+            isTechno: () => false, isUnit: () => false, isInfantry: () => false, isVehicle: () => false,
+            isAircraft: () => false, isBuilding: () => false, isOverlay: () => overlay, isTerrain: () => !overlay,
+        });
+        expect(legal(f, 'primaryWeapon', obj(false), true)).toBe(true);
+        expect(legal(f, 'primaryWeapon', obj(true), true)).toBe(false);
+    });
     test('AC-19: stock [SQD] cannot attack an infantryman on land', () => {
         const squid = techno('SQD', 'vehicle', { owner: RED, landType: LandType.Water });
         expect(legal(squid, 'primaryWeapon', gi())).toBe(false);
@@ -1454,6 +1556,40 @@ describe('AC-24: the attack task re-asks the chooser on every valid-target pass'
         expect(() => task.onTick(obj)).toThrow('second pass');
         expect(task.getWeapon()).toBe(chosen);
         expect(obj.attackTrait.attackState).toBe(AttackState.CheckRange);
+    });
+});
+
+describe('Attack pass: the re-ask runs no disguise gate', () => {
+    test('a non-force attack keeps its weapon and target when the target turns into a tree mid-attack', () => {
+        // Before 5.4zg the pass tested only the held weapon's canTarget; 0x6F3330 and GetFireError
+        // read no disguise. A stock [MGTK] Mirage that disguises must not end the ordered attack.
+        const firer = techno('SYN', 'vehicle', { owner: RED });
+        const trait = Object.create(attackTrait);
+        trait.attackState = AttackState.PrepareToFire;
+        trait.setCurrentTarget = () => undefined;
+        trait.isDisabled = () => false;
+        firer.attackTrait = trait;
+        const victim = htk();
+        victim.disguiseTrait = { hasTerrainDisguise: () => true };
+        const held = firer.primaryWeapon;
+        let armed = false;
+        const world: any = {
+            ...game,
+            map: { tileOccupation, tiles: {} },
+            isValidTarget: () => true,
+            // Read only where the pass still holds a valid target (the teleport check): the sentinel ends the tick there.
+            get currentTick() {
+                if (armed) {
+                    throw new Error('target kept');
+                }
+                return 1;
+            },
+        };
+        const task = new AttackTask(world, new Target(victim, victim.tile, tileOccupation), held, {});
+        task.onTargetChange(firer);
+        armed = true;
+        expect(() => task.onTick(firer)).toThrow('target kept');
+        expect(task.getWeapon()).toBe(held);
     });
 });
 

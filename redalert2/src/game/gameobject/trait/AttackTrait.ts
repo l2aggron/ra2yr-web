@@ -25,6 +25,7 @@ import { isCrossDeckShot } from "@/game/map/bridgeLevel";
 import { isInAir, isOnNavalCell, selectNavalTargeting } from "@/game/WeaponTargeting";
 import { LandTargeting } from "@/game/type/LandTargeting";
 import { LandType } from "@/game/type/LandType";
+import { VeteranLevel } from "@/game/gameobject/unit/VeteranLevel";
 // The whole map, for the hunt scan (QuadTree.queryRange takes a box).
 const MAP_WIDE = new Box2(new Vector2(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY), new Vector2(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY));
 export enum AttackState {
@@ -178,10 +179,19 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         }
         return i;
     }
-    selectWeaponVersus(e: any, t: any, i: any, r: boolean = false, s: boolean = false): any {
+    /**
+     * `attackPass` is the attack task's per-pass re-ask (Mission_Attack asks
+     * 0x6F3330 on every pass): the chooser's weapon and its legality, with no
+     * disguise gate. Neither 0x6F3330 nor GetFireError 0x6FC0B0 reads
+     * disguise, so an ordered attack on a Mirage that turns into a tree
+     * mid-attack goes on.
+     */
+    selectWeaponVersus(e: any, t: any, i: any, r: boolean = false, s: boolean = false, attackPass: boolean = false): any {
         const a = t.tile;
         const n = t instanceof Target ? t.obj : t;
-        return this.selectWeaponFromList(e, n, a, this.getAvailableWeapons(e), i, r, s, false);
+        return attackPass
+            ? this.legalChosenWeapon(e, n, a, this.getAvailableWeapons(e), i, r, s)
+            : this.selectWeaponFromList(e, n, a, this.getAvailableWeapons(e), i, r, s, false);
     }
     /**
      * Retail TechnoClass::SelectWeapon 0x6F3330 followed by the fire gate: the
@@ -197,16 +207,20 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                 t?.isAircraft() &&
                 t.missileSpawnTrait &&
                 t.zone !== ZoneType.Air)) {
-                const c = this.chosenWeapon(e, t, i, s, r);
-                const l = t?.isTechno() ? t.rules.armor : undefined;
-                if (c &&
-                    c.targeting.canTarget(t, i, s, a, n) &&
-                    (l === undefined || this.checkArmor(c.warhead.rules, l, n))) {
-                    return c;
-                }
+                return this.legalChosenWeapon(e, t, i, r, s, a, n);
             }
         }
         return undefined;
+    }
+    /** The chooser's weapon if it passes canTarget and the armor test, else none. */
+    private legalChosenWeapon(e: any, t: any, i: any, r: any[], s: any, a: boolean, n: boolean): any {
+        const c = this.chosenWeapon(e, t, i, s, r);
+        const l = t?.isTechno() ? t.rules.armor : undefined;
+        return c &&
+            c.targeting.canTarget(t, i, s, a, n) &&
+            (l === undefined || this.checkArmor(c.warhead.rules, l, n))
+            ? c
+            : undefined;
     }
     /**
      * The weapon of the slot retail's chooser names, with no legality test.
@@ -246,9 +260,16 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         const techno = t?.isTechno() ? t : undefined;
         // E (c:625729, 625816-826): the gattling stage's pair - ArmedTrait.
         // selectGattlingStage arms Weapon(2n) as the Primary and Weapon(2n+1)
-        // as the Secondary - and nothing after it is asked.
+        // as the Secondary - and nothing after it is asked. The AA test reads
+        // the type's literal Weapon(1) (v4, c:625817: GetWeapon(1), no stage
+        // shift), the elite table for an elite unit, not the stage's Secondary.
         if (e.rules.isGattling) {
-            return techno && secondary.projectileRules.isAntiAir && isInAir(techno) ? 1 : 0;
+            if (!techno || !isInAir(techno)) {
+                return 0;
+            }
+            const weapon1 = (e.veteranLevel === VeteranLevel.Elite && e.rules.getEliteWeaponAtIndex(1)) ||
+                e.rules.getWeaponAtIndex(1);
+            return weapon1 && s.rules.getProjectile(s.rules.getWeapon(weapon1).projectile).isAntiAir ? 1 : 0;
         }
         // F (c:625731-743): an Airstrike Secondary designates a building whose
         // type has CanC4 (BuildingTypeClass+0x1577, gamemd.exe.asm:164732),

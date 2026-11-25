@@ -404,7 +404,9 @@ export class AttackTask extends Task {
             // Giant Squid that grabbed nothing turns to SquidPunch, a gattling
             // stage change re-arms - and the chosen weapon's own legality
             // decides the target. No answer means the target is no longer legal.
-            const chosen = attackTrait.selectWeaponVersus(obj, this.target, this.game, this.options.force, this.options.passive);
+            // No disguise gate here: neither 0x6F3330 nor GetFireError reads
+            // disguise, so a target that disguises mid-attack stays the target.
+            const chosen = attackTrait.selectWeaponVersus(obj, this.target, this.game, this.options.force, this.options.passive, true);
             if (!chosen) {
                 isValidTarget = false;
             }
