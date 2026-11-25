@@ -17,8 +17,6 @@ import { MovementZone } from '@/game/type/MovementZone';
 import { StanceType } from './infantry/StanceType';
 import { MovePositionHelper } from './unit/MovePositionHelper';
 import { GameSpeed } from '@/game/GameSpeed';
-import { VeteranLevel } from './unit/VeteranLevel';
-import { ScatterTask } from './task/ScatterTask';
 import { Warhead } from '@/game/Warhead';
 import { ObjectRules } from '@/game/rules/ObjectRules';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
@@ -155,17 +153,6 @@ export class Projectile extends GameObject {
                     .getWorldCoords()
                     .clone()
                     .sub(this.position.worldPosition);
-            }
-            if (this.fromObject?.isAircraft() &&
-                this.rules.isAntiGround &&
-                !this.rules.isAntiAir) {
-                const targetObj = this.target.obj;
-                if (targetObj?.isVehicle() &&
-                    !targetObj.isDestroyed &&
-                    targetObj.veteranLevel === VeteranLevel.Elite &&
-                    !targetObj.unitOrderTrait.hasTasks()) {
-                    targetObj.unitOrderTrait.addTask(new ScatterTask(game as any, undefined as any, undefined as any));
-                }
             }
         }
         else if (this.rules.vertical) {

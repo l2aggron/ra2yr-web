@@ -19,7 +19,6 @@ import { RandomTileFinder } from "@/game/map/tileFinder/RandomTileFinder";
 import { ObjectTeleportEvent } from "@/game/event/ObjectTeleportEvent";
 import { NotifyTeleport } from "@/game/gameobject/trait/interface/NotifyTeleport";
 import { PowerupType } from "@/game/type/PowerupType";
-import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
 import { Vector2 } from "@/game/math/Vector2";
 import type { Game } from "@/game/Game";
 import type { Tile } from "@/game/map/Tile";
@@ -31,6 +30,7 @@ import type { Locomotor } from "@/game/gameobject/locomotor/Locomotor";
 import type { Weapon } from "@/game/gameobject/Weapon";
 import { Target } from "@/game/Target";
 import { crushesAllWalls, isCrushableBy, passesScatterContentFilter, scattersFromCrushWarning, tiltOnCrushApproach, tiltOnWallApproach, tiltsOnCrushApproach } from "@/game/gameobject/unit/crush";
+import { queueScatter } from "@/game/gameobject/unit/scatterContent";
 const VELOCITY_FACTOR = 1.5;
 const MAX_PLANNING_TICKS = 200;
 const WAIT_TICKS = 40;
@@ -1002,23 +1002,7 @@ export class MoveTask extends Task {
      * - InfantryClass::Scatter's (scattersFromCrushWarning): a standing one
      *   goes whatever it is doing, a moving one only WHEN it is Fraidycat, a
      *   human house's deployed one never.
-     * One scatter at a time, so a crusher warning every planning tick does
-     * not stack them.
-     * - A running order the queue can restart (UnitOrderTrait.canResume, the
-     *   list ExitFactoryTask clears a ramp with) is cancelled, which lets a move
-     *   finish its step, and restarted after the scatter.
-     * - Any other task - not started, not cancellable, or not restartable (an
-     *   engineer on a capture, an Ivan planting, an infantryman entering a
-     *   garrison) - waits behind the scatter, which goes in front of it and runs
-     *   at once (TaskRunner stops at the first blocking task). A move inside it
-     *   replans from wherever the scatter left the infantryman.
-     * - In mid-step behind such a task the infantryman is left alone this tick:
-     *   a second move cannot start while a waypoint is live (MoveTask.onStart),
-     *   and the crusher warns again on its next planning tick.
-     * ceiling: a moving Fraidycat infantryman behind a task that cannot be
-     * restarted waits for a planning tick that finds it standing, where
-     * retail's Scatter gives it a new destination on the first warn; a nested
-     * move would carry it over.
+     * One that passes both gets its scatter from queueScatter (scatterContent.ts).
      */
     private scatterAhead(infantry: GameObject, cellOccupants: GameObject[]): void {
         const playerScatter = this.game.rules.combatDamage.playerScatter;
@@ -1026,34 +1010,7 @@ export class MoveTask extends Task {
             !scattersFromCrushWarning(infantry as any, playerScatter)) {
             return;
         }
-        const orders = infantry.unitOrderTrait;
-        const tasks = orders.getTasks();
-        if (tasks.some((task: Task) => task instanceof ScatterTask)) {
-            return;
-        }
-        const scatter = new ScatterTask(this.game, undefined, undefined);
-        const current = tasks[0];
-        if (!current) {
-            orders.addTask(scatter);
-            return;
-        }
-        if (current.isRunning() && current.cancellable && orders.canResume(current)) {
-            const resumed = (current as any).duplicate();
-            current.cancel();
-            orders.addTaskNext(resumed);
-            orders.addTaskNext(scatter);
-            return;
-        }
-        const moveTrait = infantry.moveTrait;
-        if (moveTrait.isMoving()) {
-            return;
-        }
-        // A move waiting in PlanMove holds its next waypoint; the scatter's own
-        // move needs it clear, and the waiting move replans when it resumes.
-        moveTrait.currentWaypoint = undefined;
-        moveTrait.unreservePathNodes();
-        requestReplan(current);
-        orders.addTaskToFront(scatter);
+        queueScatter(this.game, infantry);
     }
     /** The move resumes from another tile than the one its path starts at. */
     requestPathUpdate(): void {
@@ -1201,12 +1158,4 @@ export class MoveTask extends Task {
     private log(unit: Unit, message: string): void {
         this.logger.debug(`<${unit.id}>: ${message}`);
     }
-}
-
-/** Every move running inside `task` replans when it next ticks. */
-function requestReplan(task: Task): void {
-    if (task instanceof MoveTask && (task.isRunning() || task.isCancelling())) {
-        task.requestPathUpdate();
-    }
-    task.children.forEach(requestReplan);
 }

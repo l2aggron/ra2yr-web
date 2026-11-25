@@ -9,8 +9,12 @@ import { WeaponTargeting } from "@/game/WeaponTargeting";
 import { WeaponType } from "@/game/WeaponType";
 import { Vector2 } from "@/game/math/Vector2";
 import { Vector3 } from "@/game/math/Vector3";
+import { scatterCellContent } from "@/game/gameobject/unit/scatterContent";
 interface GameMap {
     isWithinHardBounds(position: any): boolean;
+    tiles: {
+        getByMapCoords(x: number, y: number): any;
+    };
 }
 interface GameEngine {
     currentTick: number;
@@ -120,6 +124,7 @@ interface GameObject {
 }
 interface Target {
     obj?: GameObject;
+    getWorldCoords(): Vector3;
 }
 interface WeaponRules {
     name: string;
@@ -535,6 +540,23 @@ export class Weapon {
         }
         if (this.rules.decloakToFire) {
             gameObject.cloakableTrait?.uncloak(engine);
+        }
+        // Retail AircraftClass::Mission_Attack 0x417FE0 runs
+        // CellClass::ScatterContent 0x481670 on the cell of the target's
+        // coordinate after every Fire (gamemd.exe.asm:44472, :44701, :44824,
+        // :44924, :45027, :45118), so AttackTask and AirstrikeTrait both reach
+        // it here (SPEC-CRUSH-39). A crashing aircraft's death weapon is not a
+        // Mission_Attack shot and scatters nothing.
+        // ceiling: retail calls it even when Fire launched nothing; fire()'s
+        // early returns (a drain link, a failed spawn, a firer off the map)
+        // skip afterShot and with it the scatter. Upgrade path: an aircraft
+        // branch at each of those returns.
+        if (gameObject.isAircraft() && this.type !== WeaponType.DeathWeapon) {
+            const coords = target.getWorldCoords();
+            const cell = engine.map.tiles.getByMapCoords(Math.floor(coords.x / Coords.LEPTONS_PER_TILE), Math.floor(coords.z / Coords.LEPTONS_PER_TILE));
+            if (cell) {
+                scatterCellContent(engine as any, cell);
+            }
         }
         engine.events.dispatch(new WeaponFireEvent(this, gameObject));
     }
