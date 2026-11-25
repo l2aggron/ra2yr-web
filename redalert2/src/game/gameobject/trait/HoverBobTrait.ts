@@ -150,7 +150,7 @@ export class HoverBobTrait {
         // ceiling: retail's ramp height is its own plane arithmetic (the cell height routine
         // ReSource names Isometric__InitTables, asm 210390), unread; rounding the engine's
         // bilinear ramp may differ from it by a lepton mid-ramp. A whole level counts the engine-wide
-        // scale (Coords.tileHeightToWorld, 104.5 rounded to 105), where retail's LevelHeight is 104;
+        // scale (Coords.tileHeightToWorld, 104.51 per level: rounded steps of 105 and 104 in turn), where retail's LevelHeight is 104;
         // the spring pulls the height back within a few frames, so the lepton per level does not
         // accumulate. Moving the whole engine to 104 is the upgrade path, not this trait.
         const floor = Math.round(Coords.tileHeightToWorld(this.groundLevel(gameObject.tile, position) + bridgeElevation));

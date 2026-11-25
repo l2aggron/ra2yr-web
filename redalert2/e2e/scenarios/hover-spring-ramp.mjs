@@ -303,10 +303,6 @@ export async function run({ page, expect, table, section, log }) {
     log(`  moved per tick from the first speed step (${moving.length} moving ticks, ${seconds(moving.length)} s): `
         + (rampStart === -1 ? '' : legSteps.slice(rampStart, leg.last + 1).map((step) => round(step.moved)).join(' ')));
     log(`  retail step for the live rules, the ramp: ${rampModel.join(' ')}`);
-    if (!retailKeys) {
-        log(`  note: the live rules hold HoverAcceleration=${actor.hover.acceleration} and HoverBrake=${actor.hover.brake} as doubles; `
-            + `retail holds float32 values, whose ramp is ${RETAIL_RAMP.join(' ')}`);
-    }
     log(`  inside the near zone (${nearSteps.length} ticks, ${seconds(nearSteps.length)} s): ${nearSteps.map((step) => round(step.moved)).join(' ')}`);
     log(`  retail step for the live rules, the near zone: ${nearModel.join(' ')}`);
     if (brake) {
@@ -359,6 +355,8 @@ export async function run({ page, expect, table, section, log }) {
     expect(rampModel.length >= 18 && ramp.length === rampModel.length && ramp.every((moved, index) => near(moved, rampModel[index])),
         `AC-19: every one of the ${rampModel.length} ticks of the ramp moved trunc(15 x V) leptons, V by the retail acceleration step for the live rules`,
         { ramp, model: rampModel, retailKeys });
+    expect(ramp.length === RETAIL_RAMP.length && ramp.every((moved, index) => near(moved, RETAIL_RAMP[index])),
+        `AC-19: the live ramp is retail's ${RETAIL_RAMP.length}-tick ramp for the stock keys`, { ramp, retail: RETAIL_RAMP, retailKeys });
     expect(nearSteps.length > brakeModel.length && nearSteps.every((step, index) => near(step.moved, nearModel[index])),
         'AC-19: every tick inside the near zone moved what the retail brake step gives, then half of cruise',
         { near: nearSteps.map((step) => round(step.moved)), model: nearModel });
