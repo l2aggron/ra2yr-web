@@ -890,12 +890,15 @@ export class PipOverlay {
                 this.gameObject.art.canBeHidden &&
                 this.gameObject.zone !== ZoneType.Air;
             if (shouldShow) {
-                this.behindAnim.update(deltaTime);
+                // Build before the first update: an Anim has no animation to
+                // start until its 3D object exists, so the other order showed
+                // SHP frame 0 for one rendered frame instead of Start=1.
                 if (!this.behindAnim.get3DObject()?.parent) {
                     this.behindAnim.create3DObject();
                     this.rootObj!.add(this.behindAnim.get3DObject());
                     this.behindAnim.get3DObject().updateMatrix();
                 }
+                this.behindAnim.update(deltaTime);
             }
             else if (this.behindAnim.get3DObject()?.parent) {
                 this.rootObj!.remove(this.behindAnim.get3DObject());
