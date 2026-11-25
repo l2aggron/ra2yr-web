@@ -23,10 +23,22 @@
 //   AC-20  a shell fired from flat ground beside the bridge -- below the deck,
 //          within the arcing gate's 3 levels of it -- at a tank on the deck
 //          stops AT the deck elevation, not above or below it.
-//   AC-21  and the bridge piece under that tank loses hit points, from the
-//          [CombatDamage] BridgeStrength it starts at. [AP] (the Rhino's 120mm
-//          warhead) carries Wall=yes; a warhead without it cannot hurt a bridge
-//          at all, which would make AC-21 fail for a reason that is not a bug.
+//   AC-21  and the bridge piece under that tank starts at [CombatDamage]
+//          BridgeStrength and loses whole damage stages of ceil(maxHP/2)
+//          (task yr-bridge-collapse-roll AC-16), never a Verses-scaled nibble.
+//          Retail MapClass::DamageArea 0x489280 rolls once per blast,
+//          Random::Range(1, BridgeStrength) < raw damage -- 89/1500 for the
+//          Rhino's 90 -- so at stock odds a window may end with no stage lost,
+//          and "0 stages" would pass a whole-multiple check without the roll
+//          ever firing. For this window the scenario therefore FORCES the
+//          roll: it puts a getter on the page's [CombatDamage] BridgeStrength
+//          that answers 1 (every roll succeeds) until the piece has lost its
+//          first stage, then 1e9 (a success is ~1e-7), so exactly one stage
+//          goes and the bridge does not collapse under the AC-20 shells. The
+//          stage size is fixed at spawn (maxHP = the stock 1500), so the
+//          override does not change it. The stock value is put back after the
+//          window. [AP] (the Rhino's 120mm warhead) carries Wall=yes; a warhead
+//          without it never rolls.
 //
 // Evidence: a 15 ms in-page recorder that walks the world's projectiles and
 // keeps every sample of each one (source, target, tile, elevation, world y),
@@ -373,6 +385,22 @@ const pairState = () => {
     };
 };
 
+/**
+ * Take the AC-21 getter off [CombatDamage] BridgeStrength and put a plain
+ * value back. Returns the roll counts, or null when no getter is installed
+ * (the teardown call after a normal finish). `stock` null is the teardown
+ * after a failure, before the window could restore it.
+ */
+const restoreBridgeStrength = (page, stock) => page.evaluate(([value]) => {
+    const combat = window.__ra2debug?.game?.rules?.combatDamage;
+    const counts = window.__e2eBridgeRolls;
+    if (!combat || !counts) return null;
+    delete combat.bridgeStrength;
+    combat.bridgeStrength = value ?? counts.stock;
+    delete window.__e2eBridgeRolls;
+    return { ...counts, restoredTo: combat.bridgeStrength };
+}, [stock]);
+
 export async function run({ page, expect, table, section, log, sample, config }) {
     const phases = [];
     const phase = async (name) => {
@@ -521,7 +549,7 @@ export async function run({ page, expect, table, section, log, sample, config })
 
         // ------------------------------------------------------------ AC-20/21
         section('AC-20 / AC-21: a shell from beside the bridge stops on the deck and chews it');
-        await caption(page, 'bridge-line-of-fire | AC-20 + AC-21\nfrom flat ground at a tank on the deck: the shell stops at the deck and damages the bridge');
+        await caption(page, 'bridge-line-of-fire | AC-20 + AC-21\nfrom flat ground at a tank on the deck: the shell stops at the deck;\nthe bridge roll is forced to succeed once, so the piece loses exactly one whole stage');
         // Clear the first arm out: the ordered tank has driven off and its
         // target is riddled, and neither belongs in the AC-20 frame.
         await page.evaluate(() => {
@@ -549,6 +577,33 @@ export async function run({ page, expect, table, section, log, sample, config })
         const framed2 = await frameCast(page);
         log(`  frame ${JSON.stringify(framed2)}`);
         expect(framed2.visible && framed2.shrouded.length === 0, 'the second arm is on screen', framed2);
+        // AC-21: force the bridge roll (see the header). Only the in-page rules
+        // object is touched; the getter counts every roll it answers.
+        const forcing = await page.evaluate(([stock]) => {
+            const game = window.__ra2debug.game;
+            const combat = game.rules.combatDamage;
+            const piece = window.__e2eCast.piece;
+            const full = piece?.healthTrait?.getHitPoints?.() ?? null;
+            const counts = { rolls: 0, forced: 0, stock };
+            window.__e2eBridgeRolls = counts;
+            // The getter answers every Wall roll on every bridge in the
+            // window, keyed on cast.piece's HP only: another bridge hit while
+            // cast.piece is still full also succeeds and counts as forced.
+            // The deciding assert is stagesLost on cast.piece.
+            Object.defineProperty(combat, 'bridgeStrength', {
+                configurable: true,
+                get() {
+                    counts.rolls++;
+                    if (piece?.healthTrait?.getHitPoints?.() === full) {
+                        counts.forced++;
+                        return 1;
+                    }
+                    return 1e9;
+                },
+            });
+            return { destroyableBridges: game.gameOpts.destroyableBridges, stock, full };
+        }, [geometry.bridgeStrength]);
+        log(`  forcing ${JSON.stringify(forcing)}`);
         const ac20From = await phase('AC-20 start');
         const shooterId = arm.shooter[0];
         const victimId = arm.victim[0];
@@ -582,6 +637,7 @@ export async function run({ page, expect, table, section, log, sample, config })
         table('  the bridge piece under fire', shelling,
             ['t', 'tick', 'pieceHp', 'victimHp', 'at', 'onBridge', 'state', 'target', 'firing', 'shots']);
         const ac20To = await phase('AC-20 end');
+        const rolls = await restoreBridgeStrength(page, geometry.bridgeStrength);
         await stopShotRecorder(page);
         const allShots = await readShots(page, ac20From);
         table('  every projectile during AC-20/21', allShots,
@@ -624,12 +680,20 @@ export async function run({ page, expect, table, section, log, sample, config })
             measuredFrom: [...new Set(landed.map((row) => row.source))],
             windowTicks: ac20To - ac20From, windowSeconds: seconds(ac20To - ac20From),
         };
+        const bridgeStage = geometry.bridgeStrength === null ? null : Math.ceil(geometry.bridgeStrength / 2);
         const ac21 = {
             bridgeStrength: geometry.bridgeStrength,
+            stage: bridgeStage,
             startHitPoints: arm.pieceHitPoints,
             endHitPoints: shelling[shelling.length - 1].pieceHp,
             lost: arm.pieceHitPoints === null ? null : arm.pieceHitPoints - shelling[shelling.length - 1].pieceHp,
+            shellsOnDeck: landed.filter((row) => row.onDeck).length,
+            destroyableBridges: forcing.destroyableBridges,
+            rolls: rolls?.rolls ?? null,
+            forcedRolls: rolls?.forced ?? null,
+            restoredTo: rolls?.restoredTo ?? null,
         };
+        ac21.stagesLost = ac21.lost === null || !bridgeStage ? null : ac21.lost / bridgeStage;
         await page.waitForTimeout(2000);
         await phase('done');
 
@@ -659,13 +723,22 @@ export async function run({ page, expect, table, section, log, sample, config })
             ac20);
         expect(ac21.startHitPoints === ac21.bridgeStrength,
             `AC-21: the piece under the target starts at [CombatDamage] BridgeStrength ${ac21.bridgeStrength}`, ac21);
-        expect(ac21.lost > 0, 'AC-21: and loses hit points to the shells that stopped on it', ac21);
+        expect(ac21.destroyableBridges === true,
+            'AC-21 precondition: the game runs with destroyable bridges, so a Wall blast may roll', ac21);
+        expect(ac21.rolls > 0,
+            `AC-21: the shells on the deck drew the bridge roll (${ac21.rolls} rolls, ${ac21.forcedRolls} forced)`, ac21);
+        expect(ac21.stagesLost !== null && ac21.stagesLost >= 1 && Number.isInteger(ac21.stagesLost),
+            `AC-21 (yr-bridge-collapse-roll AC-16): with the roll forced, the piece loses at least one stage, and only`
+            + ` whole stages of ceil(BridgeStrength/2) = ${ac21.stage}, never a Verses-scaled amount`, ac21);
+        expect(ac21.restoredTo === ac21.bridgeStrength,
+            `AC-21 teardown: [CombatDamage] BridgeStrength is back at ${ac21.bridgeStrength}`, ac21);
     } finally {
         table('  phases (speed 6 = 60 ticks/s)', phases, ['phase', 'tick', 'seconds']);
         // Teardown runs after a failed assertion too, when the page may already
         // be gone; a recorder that cannot be detached costs nothing, and letting
         // it throw here would replace the real failure with a teardown error.
         await stopShotRecorder(page).catch((error) => log(`  (could not stop the shot recorder: ${error})`));
+        await restoreBridgeStrength(page, null).catch((error) => log(`  (could not restore BridgeStrength: ${error})`));
         await page.evaluate(() => {
             const cast = window.__e2eCast;
             if (!cast) return;

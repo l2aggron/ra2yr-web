@@ -4,12 +4,12 @@ import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
-import { BridgeOverlayTypes, OverlayBridgeType } from "@/game/map/BridgeOverlayTypes";
+import { BridgeOverlayTypes } from "@/game/map/BridgeOverlayTypes";
 import { NotifyAttack } from "@/game/trait/interface/NotifyAttack";
 import { ArmorType } from "@/game/type/ArmorType";
 import { CollisionType } from "@/game/gameobject/unit/CollisionType";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
-import { deckBridgeOnTile } from "@/game/map/bridgeLevel";
+import { deckBridgeOnTile, hasDeck } from "@/game/map/bridgeLevel";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { Coords } from "@/game/Coords";
 import * as MathUtils from "@/util/math";
@@ -27,6 +27,11 @@ import { TiberiumTrait } from "@/game/gameobject/trait/TiberiumTrait";
 const ROCKER_MAX_MAGNITUDE = 4;
 const ROCKER_MIN_MAGNITUDE = 0.3;
 const ROCKER_SOURCE_DISTANCE = 10;
+// Retail DamageArea's bridge roll (see Warhead.rollBridgeDamage): the height
+// window around a raised deck, in levels, and the damage stages of a piece.
+const BRIDGE_ROLL_LEVELS_BELOW_DECK = 2;
+const BRIDGE_ROLL_LEVELS_ABOVE_DECK = 1;
+const BRIDGE_DAMAGE_STAGES = 2;
 interface GameObject {
     isSpawned: boolean;
     isDisposed: boolean;
@@ -82,6 +87,7 @@ interface InfantryObject extends UnitObject {
 interface HealthTrait {
     health: number;
     getHitPoints(): number;
+    getMaxHitPoints(): number;
     inflictDamage(amount: number, weaponInfo?: WeaponInfo, gameWorld?: GameWorld): void;
     healBy(amount: number, healer: GameObject, gameWorld: GameWorld): void;
 }
@@ -236,6 +242,7 @@ interface CombatDamageRules {
     splashList: string[];
     c4Warhead: string;
     maxDamage: number;
+    bridgeStrength: number;
 }
 interface GameOptions {
     destroyableBridges: boolean;
@@ -365,7 +372,10 @@ export class Warhead {
                 return 0;
             }
         }
-        if (!gameWorld.gameOpts.destroyableBridges && target.isOverlay() && target.isBridge()) {
+        // A bridge takes no damage from the object loop at all: retail
+        // DamageArea 0x489280 hurts it only through the one roll per blast in
+        // rollBridgeDamage (SPEC-BRDG-34).
+        if (target.isOverlay() && target.isBridge()) {
             return 0;
         }
         if (!this.rules.radiation && !this.rules.temporal && target.isInfantry()) {
@@ -375,17 +385,8 @@ export class Warhead {
             }
         }
         if (target.isTechno() || target.isOverlay() || target.isTerrain()) {
-            let armorType = target.isTerrain() ? ArmorType.Wood : target.rules.armor;
-            if (target.isOverlay() && target.isBridge()) {
-                const bridgeType = BridgeOverlayTypes.getOverlayBridgeType(target.overlayId!);
-                if (bridgeType === OverlayBridgeType.Wood) {
-                    armorType = ArmorType.Wood;
-                }
-                else if (bridgeType === OverlayBridgeType.Concrete) {
-                    armorType = ArmorType.Concrete;
-                }
-            }
-            if (!(isWeatherStorm && target.isOverlay() && (target.isBridge() || target.rules.wall))) {
+            const armorType = target.isTerrain() ? ArmorType.Wood : target.rules.armor;
+            if (!(isWeatherStorm && target.isOverlay() && target.rules.wall)) {
                 // `?? 1`, not `|| 1`: an explicit Verses=0% is a real zero and
                 // must not fall through to the "armour not listed" default of
                 // 1. [LocomotorBeam] is 0% against every building armour, and
@@ -420,9 +421,6 @@ export class Warhead {
                 // Rounding stays ours (floor after, retail rounds before).
                 damage = baseDamage;
             }
-        }
-        if (target.isOverlay() && target.isBridge() && !this.rules.wall) {
-            damage = 0;
         }
         return damage > 0 ? Math.floor(damage) : Math.ceil(damage);
     }
@@ -582,7 +580,7 @@ export class Warhead {
         };
     }
     // `isWeatherStorm` belongs to the Weather Control storm alone: it suppresses
-    // the AnimList explosion, skips verses against bridges and walls, and marks
+    // the AnimList explosion, skips verses against walls, and marks
     // the event so the renderer draws a WCLBOLT and plays thunder. It is not a
     // general "no explosion animation" switch.
     /**
@@ -767,6 +765,7 @@ export class Warhead {
                 hasInvulnerableHit = true;
             }
         }
+        this.rollBridgeDamage(gameWorld, baseDamage, centerTile, elevation, weaponInfo);
         const radLevel = (weapon as any).rules.radLevel;
         if (radLevel && cellSpread) {
             gameWorld.mapRadiationTrait.createRadSite(centerTile, radLevel, cellSpread + 1);
@@ -787,6 +786,57 @@ export class Warhead {
                 terrainEffect.spawnSmudges(animation, centerTile, gameWorld);
         }
         gameWorld.events.dispatch(new WarheadDetonateEvent(this, centerCoords, animation, isWeatherStorm));
+    }
+    /**
+     * The one bridge roll of a blast - retail MapClass::DamageArea 0x489280
+     * (gamemd.exe.c:110393-110483), after the object loop. The gates run in
+     * retail's order: DestroyableBridges (Scenario flag, asm:1198056-1198061)
+     * and the warhead's Wall (+0x144); a bridge piece on the blast cell itself
+     * (a spread never reaches a neighbour's piece); for a raised deck a blast
+     * height in (deck - 2 levels, deck + 1 level] (c:110435-110436, cell Level
+     * +0x11B, BridgeHeight 416 = 4 levels of 104); a low span has no height
+     * test. Then `Random::Range(1, BridgeStrength) < damage` on the RAW damage
+     * - no Verses, no falloff, no armour. Success advances the bridge one
+     * damage stage (0x587180).
+     *
+     * Every bridge kind has two stages before it is gone: a high deck's frame
+     * goes 0-5 -> 6 -> destroyed and 9-14 -> 15 -> destroyed (0x576BA0,
+     * c:312082-312161); a low span's overlay goes 74-79 -> 80 -> 100 (the
+     * destroyed placeholder) through 0x57BAA0 -> 0x57BCF0 (c:316002-316031),
+     * and 205-210 -> 211 -> 231 through 0x57CCF0 -> 0x57CF60 (c:317033-317062). Our piece
+     * carries hit points instead of a stage, so one stage is half of them:
+     * ceil(maxHP/2) twice always reaches 0, and the damaged art already
+     * switches at 50% (Bridges.ts).
+     *
+     * One piece spans the bridge's whole 3-cell cross-section
+     * (Overlay.getFoundation, one piece per row in Game.createInitialMapOverlays),
+     * so damaging the blast cell's piece stages the same three cells 0x57BCF0
+     * writes together.
+     *
+     * ceiling: three parts of retail's block are not ported (bridges.md Known
+     * gaps 14-16). IonCannonWarhead passes without a draw and retries the
+     * stage up to 3 times - no stock YR weapon fires it. A low-bridge head
+     * cell is skipped, where 0x57BAA0 moves the stage to the centre row and
+     * 0x57BCF0 turns head 92 into 93. The upgrade path is a head-aware stage
+     * call beside inflictDamage.
+     */
+    private rollBridgeDamage(gameWorld: GameWorld, baseDamage: number, centerTile: Position, elevation: number, weaponInfo: WeaponInfo | undefined): void {
+        if (!gameWorld.gameOpts.destroyableBridges || !this.rules.wall) {
+            return;
+        }
+        const piece = gameWorld.map.getObjectsOnTile(centerTile).find((obj: GameObject) => obj.isOverlay() && obj.isBridge());
+        if (!piece || piece.isDestroyed || !piece.healthTrait ||
+            BridgeOverlayTypes.isLowBridgeHead(piece.overlayId!)) {
+            return;
+        }
+        if (hasDeck(piece) && !(elevation > piece.tileElevation - BRIDGE_ROLL_LEVELS_BELOW_DECK &&
+            elevation <= piece.tileElevation + BRIDGE_ROLL_LEVELS_ABOVE_DECK)) {
+            return;
+        }
+        if (gameWorld.generateRandomInt(1, gameWorld.rules.combatDamage.bridgeStrength) >= baseDamage) {
+            return;
+        }
+        this.inflictDamage(Math.ceil(piece.healthTrait.getMaxHitPoints() / BRIDGE_DAMAGE_STAGES), piece, weaponInfo, gameWorld);
     }
     /**
      * Retail DamageArea 0x489280 (gamemd.exe.c:110101-110103): the cell's

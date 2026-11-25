@@ -1,7 +1,12 @@
 import { ObjectRules } from './ObjectRules';
 export class CombatDamageRules {
     private ballisticScatter: number = 0;
-    private bridgeStrength: number = 0;
+    // Retail Rules+0x1740, [CombatDamage] BridgeStrength, stock 1500: the top
+    // of the per-blast bridge roll in MapClass::DamageArea 0x489280. Absent
+    // key: RulesClass::Constructor 0x665650 stores 1000 (`mov dword ptr
+    // [esi+1740h], 3E8h`, gamemd.exe.asm:1062893) and Rules__ReadCombatINI
+    // keeps it as the read default (asm:1070140-1070148).
+    public bridgeStrength: number = 1000;
     private c4Delay: number = 0;
     private c4Warhead: string = '';
     // Retail keeps the crush warhead in [CombatDamage] beside C4Warhead
@@ -99,7 +104,7 @@ export class CombatDamageRules {
     public v3Warhead: string = '';
     readIni(ini: any): CombatDamageRules {
         this.ballisticScatter = ini.getNumber("BallisticScatter");
-        this.bridgeStrength = ini.getNumber("BridgeStrength");
+        this.bridgeStrength = ini.getNumber("BridgeStrength", 1000);
         this.c4Delay = ini.getNumber("C4Delay");
         this.c4Warhead = ini.getString("C4Warhead");
         this.crushWarhead = ini.getString("CrushWarhead");

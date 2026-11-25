@@ -55,6 +55,7 @@ function health(hitPoints: number) {
         health: 100,
         taken: () => taken,
         getHitPoints: () => hitPoints - taken,
+        getMaxHitPoints: () => hitPoints,
         inflictDamage: (amount: number) => { taken += amount; },
         healBy: () => undefined,
     };
@@ -161,7 +162,7 @@ function makeWorld(objects: any[], withBridge = true) {
         events: { dispatch: () => undefined },
         rules: {
             audioVisual: { weaponNullifyAnim: 'IRONFX', weatherConBoltExplosion: 'EXPLOLB' },
-            combatDamage: { maxDamage: 10000, splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead' },
+            combatDamage: { maxDamage: 10000, splashList: ['H2O_EXP1'], c4Warhead: 'C4Warhead', bridgeStrength: 1500 },
         },
         gameOpts: { destroyableBridges: true },
         mapRadiationTrait: { createRadSite: () => undefined },
@@ -200,11 +201,13 @@ describe('bridge blast split', () => {
         expect(onDeck.healthTrait.taken()).toBe(0);
     });
 
-    test('a Wall=yes shell costs the deck hit points', () => {
+    test('a Wall=yes shell costs the deck one damage stage when its roll passes', () => {
         const piece = makeBridgePiece();
         const world = makeWorld([piece]);
+        // The stub's roll is always 1, below the 100 damage: one stage is half
+        // the piece's hit points (BridgeCollapseRoll.test.ts covers the roll).
         detonateAt(makeWarhead('AP'), world, DECK_ELEVATION);
-        expect(piece.healthTrait.taken()).toBeGreaterThan(0);
+        expect(piece.healthTrait.taken()).toBe(500);
     });
 
     test('a warhead without Wall leaves the deck untouched', () => {
