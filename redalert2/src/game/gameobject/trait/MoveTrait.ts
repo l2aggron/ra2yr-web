@@ -161,12 +161,6 @@ export class MoveTrait {
                 this.velocity.set(0, 0, 0);
                 this.moveState = MoveState.Idle;
                 this.locomotor = undefined;
-                if (!currentTask &&
-                    !gameObject.attackTrait?.currentTarget &&
-                    gameObject.isVehicle() &&
-                    gameObject.turretTrait) {
-                    gameObject.turretTrait.desiredFacing = gameObject.direction;
-                }
             }
         }
         if (this.moveState === MoveState.Idle) {
@@ -207,9 +201,6 @@ export class MoveTrait {
             this.lastMoveResult = MoveResult.Cancel;
             if (gameObject.isVehicle()) {
                 gameObject.spinVelocity = 0;
-                if (gameObject.turretTrait) {
-                    gameObject.turretTrait.desiredFacing = gameObject.direction;
-                }
             }
         }
         this.lastTeleportTick = gameState.currentTick;

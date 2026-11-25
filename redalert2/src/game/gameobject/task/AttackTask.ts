@@ -218,9 +218,6 @@ export class AttackTask extends Task {
         return { reachable: tileFinder.getNextTile(), fallback };
     }
     onEnd(obj: any): void {
-        if (obj.isVehicle() && obj.turretTrait) {
-            obj.turretTrait.desiredFacing = obj.direction;
-        }
         obj.attackTrait.attackState = AttackState.Idle;
         obj.attackTrait.setCurrentTarget(obj, undefined, this.game);
         // A prism master whose attack ends gets no shot when its countdown

@@ -1,5 +1,6 @@
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { TurnTask } from "@/game/gameobject/task/TurnTask";
+import { turretMayIdle } from "@/game/gameobject/trait/TurretTrait";
 import { Coords } from "@/game/Coords";
 import * as geometry from "@/game/math/geometry";
 import { Vector2 } from "@/game/math/Vector2";
@@ -85,6 +86,11 @@ export class DriveLocomotor {
             : direction.length();
         const facing = FacingUtil.fromMapCoords(direction);
         if (facing !== unit.direction) {
+            // ceiling: the turret is asked once here, then the TurnTask runs
+            // and tick() is silent; a grace that ends mid-turn leaves the
+            // turret still until the hull turn is done. Retail asks every
+            // frame (UnitClass::UpdateRotation 0x736990). Upgrade path: ask
+            // from TurnTask too.
             this.pointTurretToTarget(unit, target);
             if (!this.moveOnCurve) {
                 unit.moveTrait.velocity.set(0, 0, 0);
@@ -160,11 +166,25 @@ export class DriveLocomotor {
             done: !movementDelta.length() || !!this.carryOverDistance
         };
     }
+    // `target` is the move order's destination (MoveTask.destinationLeptons),
+    // not the current waypoint. With no attack target the turret takes the
+    // destination's bearing only through the retail idle gate (turretMayIdle,
+    // UnitClass::UpdateRotation 0x736990 -> CalcTargetFacing 0x5F3DB0).
     private pointTurretToTarget(unit: any, target: any): void {
         if (unit.turretTrait) {
             let targetPosition = target;
-            if (unit.attackTrait?.currentTarget?.obj) {
-                targetPosition = unit.attackTrait.currentTarget.obj.position.getMapPosition();
+            const currentTarget = unit.attackTrait?.currentTarget;
+            if (currentTarget?.obj) {
+                targetPosition = currentTarget.obj.position.getMapPosition();
+            }
+            // Retail faces any Target every frame, a cell included
+            // (CalcTargetFacing(this+0x2B4), gamemd.exe.c:677953-677971):
+            // force-fire at ground and AttackTask's lost-object cell fallback.
+            else if (currentTarget?.tile) {
+                targetPosition = new Vector2((currentTarget.tile.rx + 0.5) * Coords.LEPTONS_PER_TILE, (currentTarget.tile.ry + 0.5) * Coords.LEPTONS_PER_TILE);
+            }
+            else if (!turretMayIdle(unit, this.game)) {
+                return;
             }
             const unitPosition = unit.position.getMapPosition();
             const directionToTarget = new Vector2().copy(targetPosition).sub(unitPosition);

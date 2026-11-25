@@ -74,11 +74,14 @@ const SPIN_STEP_DEG = (8 * 360) / 256;
 
 function spinningTurret(rules: any) {
     const trait = new TurretTrait();
-    const gameObject = { rules, direction: 0, isUnit: () => true };
+    // Not a vehicle: these cases pin the spin and the plain turn, so the
+    // idle return to the hull (task yr-turret-idle-return) stays out of them.
+    const gameObject = { rules, direction: 0, isUnit: () => true, isVehicle: () => false };
+    const game = { currentTick: 0, rules: { general: { guardAreaTargetingDelay: 36 } } };
     (trait as any)[NotifySpawn.onSpawn](gameObject);
     return {
         trait,
-        tick: () => (trait as any)[NotifyTick.onTick](gameObject),
+        tick: () => (trait as any)[NotifyTick.onTick](gameObject, game),
         facing: () => (trait as any).facing as number,
     };
 }
