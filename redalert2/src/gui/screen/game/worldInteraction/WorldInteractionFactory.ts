@@ -2,6 +2,7 @@ import { EntityIntersectHelper } from '@/engine/util/EntityIntersectHelper';
 import { MapTileIntersectHelper } from '@/engine/util/MapTileIntersectHelper';
 import { RaycastHelper } from '@/engine/util/RaycastHelper';
 import { WorldViewportHelper } from '@/engine/util/WorldViewportHelper';
+import type { Palette } from '@/data/Palette';
 import { TargetLines } from '@/engine/renderable/entity/TargetLines';
 import { MapPanningHelper } from '@/engine/util/MapPanningHelper';
 import { DefaultActionHandler } from './DefaultActionHandler';
@@ -16,7 +17,7 @@ import { UnitSelectionHandler } from './UnitSelectionHandler';
 import { WorldInteraction } from './WorldInteraction';
 import { KeyboardHandler } from './keyboard/KeyboardHandler';
 export class WorldInteractionFactory {
-    constructor(private localPlayer: any, private game: any, private unitSelection: any, private renderableManager: any, private uiScene: any, private worldScene: any, private pointer: any, private renderer: any, private keyBinds: any, public readonly generalOptions: any, private freeCamera: any, private debugPaths: any, private devMode: boolean, private document: Document, private minimap: any, private strings: any, private textColor: string, private debugText: any, private battleControlApi: any) { }
+    constructor(private localPlayer: any, private game: any, private unitSelection: any, private renderableManager: any, private uiScene: any, private worldScene: any, private pointer: any, private renderer: any, private keyBinds: any, public readonly generalOptions: any, private freeCamera: any, private debugPaths: any, private devMode: boolean, private document: Document, private minimap: any, private strings: any, private textColor: string, private debugText: any, private battleControlApi: any, private ovlPalette: Palette) { }
     create(): any {
         const map = this.game.map;
         const worldScene = this.worldScene;
@@ -36,11 +37,12 @@ export class WorldInteractionFactory {
         const arrowScrollHandler = new ArrowScrollHandler(mapScrollHandler);
         const customScrollHandler = new CustomScrollHandler(mapScrollHandler);
         const minimapHandler = new MinimapHandler(this.minimap, map, shroud, worldScene, new MapPanningHelper(map));
-        const targetLines = new TargetLines(this.localPlayer, this.unitSelection, worldScene.camera, this.debugPaths, this.generalOptions.targetLines);
+        const targetLines = new TargetLines(this.localPlayer, this.unitSelection, worldScene.camera, this.debugPaths, this.generalOptions.targetLines, this.game, this.ovlPalette);
         const worldInteraction = new WorldInteraction(worldScene, pointer, pointer.pointerEvents, new CameraPanHandler(worldScene.cameraPan, pointer, this.generalOptions.scrollRate, this.freeCamera, worldScene), mapScrollHandler, mapHoverHandler, tooltipHandler, entityIntersectHelper, unitSelectionHandler, defaultActionHandler, keyboardHandler, arrowScrollHandler, customScrollHandler, minimapHandler, worldScene.cameraZoom, this.document, renderer, targetLines, this.generalOptions.rightClickMove, this.generalOptions.rightClickScroll, this.battleControlApi);
         const debugRoot = ((window as any).__ra2debug ??= {});
         debugRoot.entityIntersectHelper = entityIntersectHelper;
         debugRoot.mapTileIntersectHelper = mapTileIntersectHelper;
+        debugRoot.targetLines = targetLines;
         return worldInteraction;
     }
 }

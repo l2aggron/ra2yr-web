@@ -1,10 +1,24 @@
 import * as THREE from "three";
+import { MeshLine, MeshLineMaterial } from "three.meshline";
 import { Coords } from "@/game/Coords";
+import type { Palette } from "@/data/Palette";
+import { getMeshLineResolution } from "@/engine/renderable/fx/MeshLineResolution";
+import { CAP_CAMERA_UNITS, capShiftWorld, meshLineWidthFor } from "@/engine/renderable/entity/RetailPixelLine";
 import { cloneConfig, configsAreEqual, configHasTarget } from "@/game/gameobject/task/system/TargetLinesConfig";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
+// Retail FootClass::DrawActionLines 0x4DC060: a solid line, colour THEATER_PAL
+// index 8 toward a Target and index 3 toward a destination, shown while a
+// global 25-frame timer (FrameTimer::Init25 0x70D150) runs.
+const TARGET_PALETTE_INDEX = 8;
+const DESTINATION_PALETTE_INDEX = 3;
+const SHOW_TICKS = 25;
 interface LineObjects {
     root: THREE.Object3D;
-    line: THREE.Line;
+    line: THREE.Mesh;
+    meshLine: MeshLine;
+    points: number[];
+    srcEnd: THREE.Vector3;
+    destEnd: THREE.Vector3;
     srcLineHead: THREE.Mesh;
     destLineHead: THREE.Mesh;
 }
@@ -13,14 +27,41 @@ export class TargetLines {
     private unitPaths = new Map<any, any>();
     private unitLines = new Map<any, LineObjects>();
     private lineHeadGeometry: THREE.PlaneGeometry;
-    private attackLineMaterial?: THREE.LineBasicMaterial;
-    private moveLineMaterial?: THREE.LineBasicMaterial;
+    private attackLineMaterial?: MeshLineMaterial;
+    private moveLineMaterial?: MeshLineMaterial;
     private attackLineHeadMaterial?: THREE.MeshBasicMaterial;
     private moveLineHeadMaterial?: THREE.MeshBasicMaterial;
     private selectionHash?: string;
-    private showStart?: number;
-    constructor(private currentPlayer: any, private unitSelection: any, private camera: any, private debugPaths: any, private enabled: any) {
-        this.lineHeadGeometry = new THREE.PlaneGeometry(3 * Coords.ISO_WORLD_SCALE, 3 * Coords.ISO_WORLD_SCALE);
+    private showStartTick?: number;
+    private cameraHash?: string;
+    private capShift: THREE.Vector3;
+    constructor(private currentPlayer: any, private unitSelection: any, private camera: any, private debugPaths: any, private enabled: any, private game: { currentTick: number }, private palette: Palette) {
+        this.lineHeadGeometry = new THREE.PlaneGeometry(CAP_CAMERA_UNITS, CAP_CAMERA_UNITS);
+        this.capShift = capShiftWorld(camera);
+    }
+    // The meshline fragment shader writes its colour with no <colorspace_fragment>
+    // (three.meshline meshline_frag: `gl_FragColor = c`), so the uniform's raw
+    // components reach the sRGB canvas unencoded. Store the palette bytes as-is
+    // (no sRGB -> linear conversion) so the line's on-screen bytes are the
+    // palette bytes; the caps go through MeshBasicMaterial, which encodes.
+    private createLineMaterial(paletteIndex: number): MeshLineMaterial {
+        return new MeshLineMaterial({
+            color: new THREE.Color().setHex(this.palette.getColorAsHex(paletteIndex), THREE.LinearSRGBColorSpace),
+            lineWidth: meshLineWidthFor(this.camera.zoom),
+            resolution: getMeshLineResolution(this.camera),
+            sizeAttenuation: 0,
+            transparent: true,
+            depthTest: false,
+            depthWrite: false,
+        });
+    }
+    private createHeadMaterial(paletteIndex: number): THREE.MeshBasicMaterial {
+        return new THREE.MeshBasicMaterial({
+            color: new THREE.Color(this.palette.getColorAsHex(paletteIndex)),
+            transparent: true,
+            depthTest: false,
+            depthWrite: false,
+        });
     }
     create3DObject(): void {
         if (this.obj) {
@@ -29,30 +70,28 @@ export class TargetLines {
         this.obj = new THREE.Object3D();
         this.obj.name = "target_lines";
         this.obj.matrixAutoUpdate = false;
-        this.attackLineMaterial = new THREE.LineBasicMaterial({
-            color: 0xad0000,
-            transparent: true,
-            depthTest: false,
-            depthWrite: false,
-        });
-        this.moveLineMaterial = new THREE.LineBasicMaterial({
-            color: 0x00aa00,
-            transparent: true,
-            depthTest: false,
-            depthWrite: false,
-        });
-        this.attackLineHeadMaterial = new THREE.MeshBasicMaterial({
-            color: 0xad0000,
-            transparent: true,
-            depthTest: false,
-            depthWrite: false,
-        });
-        this.moveLineHeadMaterial = new THREE.MeshBasicMaterial({
-            color: 0x00aa00,
-            transparent: true,
-            depthTest: false,
-            depthWrite: false,
-        });
+        this.attackLineMaterial = this.createLineMaterial(TARGET_PALETTE_INDEX);
+        this.moveLineMaterial = this.createLineMaterial(DESTINATION_PALETTE_INDEX);
+        this.attackLineHeadMaterial = this.createHeadMaterial(TARGET_PALETTE_INDEX);
+        this.moveLineHeadMaterial = this.createHeadMaterial(DESTINATION_PALETTE_INDEX);
+        this.cameraHash = this.computeCameraHash();
+    }
+    private computeCameraHash(): string {
+        return this.camera.zoom + "_" + this.camera.top + "_" + this.camera.right;
+    }
+    // The meshline width is zoom-dependent (SPEC-PX-22), so re-set it when the camera changes.
+    private syncCamera(): void {
+        const hash = this.computeCameraHash();
+        if (hash === this.cameraHash) {
+            return;
+        }
+        this.cameraHash = hash;
+        for (const material of [this.attackLineMaterial, this.moveLineMaterial]) {
+            if (material) {
+                material.lineWidth = meshLineWidthFor(this.camera.zoom);
+                material.uniforms.resolution.value.copy(getMeshLineResolution(this.camera));
+            }
+        }
     }
     get3DObject(): THREE.Object3D | undefined {
         return this.obj;
@@ -60,10 +99,11 @@ export class TargetLines {
     forceShow(): void {
         this.selectionHash = undefined;
     }
-    update(now: number): void {
+    update(_now: number): void {
         if (this.obj) {
             this.obj.visible = this.enabled.value;
         }
+        this.syncCamera();
         if (!this.enabled.value) {
             return;
         }
@@ -81,7 +121,7 @@ export class TargetLines {
                 this.updateLines(unit);
                 if (unit.zone === ZoneType.Air ||
                     configHasTarget(unit.unitOrderTrait.targetLinesConfig)) {
-                    this.showLines(unit, now);
+                    this.showLines(unit);
                 }
             });
             return;
@@ -101,7 +141,7 @@ export class TargetLines {
                 pathsChanged = true;
                 this.updateLines(unit);
                 if (configHasTarget(targetLinesConfig)) {
-                    this.showLines(unit, now);
+                    this.showLines(unit);
                 }
             }
             this.updateLineEndpoints(unit);
@@ -109,20 +149,20 @@ export class TargetLines {
         if (pathsChanged) {
             return;
         }
-        if (this.showStart !== undefined && now - this.showStart >= 1000) {
+        if (this.showStartTick !== undefined && this.game.currentTick - this.showStartTick >= SHOW_TICKS) {
             this.hideAllLines();
         }
     }
-    showLines(unit: any, now: number): void {
+    showLines(unit: any): void {
         const lineObjects = this.unitLines.get(unit);
         if (!lineObjects) {
             return;
         }
-        this.showStart = now;
+        this.showStartTick = this.game.currentTick;
         lineObjects.root.visible = true;
     }
     hideAllLines(): void {
-        this.showStart = undefined;
+        this.showStartTick = undefined;
         this.unitLines.forEach((objects) => {
             objects.root.visible = false;
         });
@@ -162,15 +202,18 @@ export class TargetLines {
             const target = config.target;
             positions.push(target.position.worldPosition.x, target.position.worldPosition.y, target.position.worldPosition.z, unit.position.worldPosition.x, unit.position.worldPosition.y, unit.position.worldPosition.z);
         }
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-        geometry.computeBoundingSphere();
         const isAttack = !!config.isAttack;
-        const line = new THREE.Line(geometry, isAttack ? this.attackLineMaterial! : this.moveLineMaterial!);
+        const meshLine = new MeshLine();
+        meshLine.setPoints(positions);
+        const line = new THREE.Mesh(meshLine.geometry, isAttack ? this.attackLineMaterial! : this.moveLineMaterial!);
         line.matrixAutoUpdate = false;
+        line.frustumCulled = false;
         const srcLineHead = this.createLineHead(isAttack);
         const destLineHead = this.createLineHead(isAttack);
-        this.syncLineHeadPositions(line, srcLineHead, destLineHead);
+        const srcEnd = new THREE.Vector3(positions[positions.length - 3], positions[positions.length - 2], positions[positions.length - 1]);
+        const destEnd = new THREE.Vector3(positions[0], positions[1], positions[2]);
+        this.placeLineHead(srcLineHead, srcEnd);
+        this.placeLineHead(destLineHead, destEnd);
         line.renderOrder = 1000000;
         srcLineHead.renderOrder = 1000000;
         destLineHead.renderOrder = 1000000;
@@ -188,10 +231,18 @@ export class TargetLines {
         this.unitLines.set(unit, {
             root,
             line,
+            meshLine,
+            points: positions,
+            srcEnd,
+            destEnd,
             srcLineHead,
             destLineHead,
         });
         this.obj?.add(root);
+    }
+    private placeLineHead(head: THREE.Mesh, endpoint: THREE.Vector3): void {
+        head.position.copy(endpoint).add(this.capShift);
+        head.updateMatrix();
     }
     createLineHead(isAttack: boolean): THREE.Mesh {
         const lineHead = new THREE.Mesh(this.lineHeadGeometry, isAttack ? this.attackLineHeadMaterial! : this.moveLineHeadMaterial!);
@@ -207,7 +258,7 @@ export class TargetLines {
         this.unitLines.clear();
     }
     disposeLineObjects(lineObjects: LineObjects): void {
-        lineObjects.line.geometry.dispose();
+        lineObjects.meshLine.dispose();
     }
     dispose(): void {
         this.disposeUnitLines();
@@ -219,41 +270,30 @@ export class TargetLines {
     }
     private updateLineEndpoints(unit: any): void {
         const lineObjects = this.unitLines.get(unit);
-        if (!lineObjects) {
+        // A hidden line is not dragged: meshline reallocates every attribute per
+        // setPoints, and showLines always follows a fresh updateLines.
+        if (!lineObjects || !lineObjects.root.visible || lineObjects.points.length < 6) {
             return;
         }
         const worldPosition = unit.position.worldPosition;
-        const srcChanged = !worldPosition.equals(lineObjects.srcLineHead.position);
+        const srcChanged = !worldPosition.equals(lineObjects.srcEnd);
         const target = unit.unitOrderTrait.targetLinesConfig?.target;
         const targetPosition = target?.position.worldPosition;
-        const destChanged = !!targetPosition && !targetPosition.equals(lineObjects.destLineHead.position);
+        const destChanged = !!targetPosition && !targetPosition.equals(lineObjects.destEnd);
         if (!srcChanged && !destChanged) {
             return;
         }
-        const positions = lineObjects.line.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
-        if (!positions || positions.count < 2) {
-            return;
-        }
+        const points = lineObjects.points;
         if (srcChanged) {
-            const srcIndex = positions.count - 1;
-            positions.setXYZ(srcIndex, worldPosition.x, worldPosition.y, worldPosition.z);
-            lineObjects.srcLineHead.position.copy(worldPosition);
-            lineObjects.srcLineHead.updateMatrix();
+            points.splice(points.length - 3, 3, worldPosition.x, worldPosition.y, worldPosition.z);
+            lineObjects.srcEnd.copy(worldPosition);
+            this.placeLineHead(lineObjects.srcLineHead, lineObjects.srcEnd);
         }
         if (targetPosition && destChanged) {
-            positions.setXYZ(0, targetPosition.x, targetPosition.y, targetPosition.z);
-            lineObjects.destLineHead.position.copy(targetPosition);
-            lineObjects.destLineHead.updateMatrix();
+            points.splice(0, 3, targetPosition.x, targetPosition.y, targetPosition.z);
+            lineObjects.destEnd.copy(targetPosition);
+            this.placeLineHead(lineObjects.destLineHead, lineObjects.destEnd);
         }
-        positions.needsUpdate = true;
-        lineObjects.line.geometry.computeBoundingSphere();
-    }
-    private syncLineHeadPositions(line: THREE.Line, srcLineHead: THREE.Mesh, destLineHead: THREE.Mesh): void {
-        const positions = line.geometry.getAttribute("position") as THREE.BufferAttribute;
-        const srcIndex = positions.count - 1;
-        srcLineHead.position.set(positions.getX(srcIndex), positions.getY(srcIndex), positions.getZ(srcIndex));
-        srcLineHead.updateMatrix();
-        destLineHead.position.set(positions.getX(0), positions.getY(0), positions.getZ(0));
-        destLineHead.updateMatrix();
+        lineObjects.meshLine.setPoints(points);
     }
 }

@@ -330,6 +330,7 @@ export class SceneSandboxTester {
             '#ffd84a',
             game.debugText,
             undefined,
+            theater.ovlPalette,
         ).create();
         worldInteraction.init?.();
         this.disposables.add(worldInteraction);

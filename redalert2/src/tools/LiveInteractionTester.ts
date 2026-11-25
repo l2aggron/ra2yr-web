@@ -943,6 +943,7 @@ export class LiveInteractionTester {
             '#ffd84a',
             debugText,
             undefined,
+            theater.ovlPalette,
         ).create();
         worldInteraction.init?.();
         this.disposables.add(worldInteraction);

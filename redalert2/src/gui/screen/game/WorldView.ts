@@ -230,6 +230,7 @@ export class WorldView {
             worldScene,
             worldSound,
             renderableManager,
+            ovlPalette: theater.ovlPalette,
             superWeaponFxHandler,
             beaconFxHandler
         };

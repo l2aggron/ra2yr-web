@@ -1,3 +1,4 @@
+import type { Palette } from '@/data/Palette';
 import { powerFrameCap } from '@/engine/PowerState';
 import { Engine } from '@/engine/Engine';
 import { SidebarModel } from '@/gui/screen/game/component/hud/viewmodel/SidebarModel';
@@ -315,7 +316,7 @@ export class ReplayScreen extends RootScreen {
         minimap.setPointerEvents(this.pointer.pointerEvents);
         const hudDimensions = { width: hud.sidebarWidth, height: hud.actionBarHeight };
         const worldView = new WorldView(hudDimensions, game, this.sound, this.renderer, this.runtimeVars, minimap, this.strings, this.generalOptions, this.vxlGeometryPool, this.buildingImageDataCache);
-        const { worldScene, worldSound, renderableManager } = worldView.init(undefined, this.viewport.value, theater);
+        const { worldScene, worldSound, renderableManager, ovlPalette } = worldView.init(undefined, this.viewport.value, theater);
         this.worldView = worldView;
         this.disposables.add(worldView, () => (this.worldView = undefined));
         worldScene.create3DObject();
@@ -341,7 +342,7 @@ export class ReplayScreen extends RootScreen {
         };
         gameTurnMgr.onReplayEvent.subscribe(handleReplayEvent);
         this.disposables.add(() => gameTurnMgr.onReplayEvent.unsubscribe(handleReplayEvent));
-        this.onGameStart(game, minimap, messageList, worldScene, worldSound, renderableManager);
+        this.onGameStart(game, minimap, messageList, worldScene, worldSound, renderableManager, ovlPalette);
         DevToolsApi.registerCommand("reset", async () => {
             await this.onLeave();
             await this.onEnter(params);
@@ -371,7 +372,7 @@ export class ReplayScreen extends RootScreen {
             this.initHudEvents(hud, this.messageList!);
         }
     }
-    private onGameStart(game: Game, minimap: Minimap, messageList: MessageList, worldScene: any, worldSound: any, renderableManager: any): void {
+    private onGameStart(game: Game, minimap: Minimap, messageList: MessageList, worldScene: any, worldSound: any, renderableManager: any, ovlPalette: Palette): void {
         this.loadingScreenApi?.dispose();
         this.music?.play(MusicType.Normal);
         const evaSpecs = new EvaSpecs(SideType.GDI).readIni(Engine.getIni("eva.ini"));
@@ -379,7 +380,7 @@ export class ReplayScreen extends RootScreen {
         eva.init();
         this.disposables.add(eva);
         try {
-            this.initUi(game, worldScene, worldSound, eva, renderableManager, minimap, messageList);
+            this.initUi(game, worldScene, worldSound, eva, renderableManager, minimap, messageList, ovlPalette);
         }
         catch (error: any) {
             const message = error.message?.match(/memory|allocation/i)
@@ -412,7 +413,7 @@ export class ReplayScreen extends RootScreen {
         this.gameTurnMgr!.onFinished.subscribe(handleReplayFinished);
         this.disposables.add(() => this.gameTurnMgr?.onFinished.unsubscribe(handleReplayFinished));
     }
-    private initUi(game: Game, worldScene: any, worldSound: any, eva: Eva, renderableManager: any, minimap: Minimap, messageList: MessageList): void {
+    private initUi(game: Game, worldScene: any, worldSound: any, eva: Eva, renderableManager: any, minimap: Minimap, messageList: MessageList, ovlPalette: Palette): void {
         const soundHandler = new SoundHandler(game, worldSound, eva, this.sound, game.events, messageList, this.strings, undefined);
         soundHandler.init();
         this.disposables.add(soundHandler);
@@ -439,7 +440,7 @@ export class ReplayScreen extends RootScreen {
         const debugPaths = this.runtimeVars.debugPaths;
         const debugText = this.runtimeVars.debugText;
         const devMode = this.config.devMode;
-        const worldInteractionFactory = new WorldInteractionFactory(undefined, game, unitSelection, renderableManager, this.uiScene, worldScene, this.pointer, this.renderer, this.keyBinds, this.generalOptions, freeCamera, debugPaths, devMode, document, minimap, this.strings, this.hud!.getTextColor(), debugText, this.battleControlApi);
+        const worldInteractionFactory = new WorldInteractionFactory(undefined, game, unitSelection, renderableManager, this.uiScene, worldScene, this.pointer, this.renderer, this.keyBinds, this.generalOptions, freeCamera, debugPaths, devMode, document, minimap, this.strings, this.hud!.getTextColor(), debugText, this.battleControlApi, ovlPalette);
         const discordUrl = this.config.discordUrl;
         const playerUi = this.playerUi = new ObserverUi(game, undefined, this.sidebarModel!, this.params!.replay, this.renderer, worldScene, this.sound, worldInteractionFactory, menu, this.runtimeVars, this.strings, renderableManager, this.messageBoxApi, discordUrl) as any;
         playerUi.onPlayerChange.subscribe(({ player, sidebarModel }) => {
