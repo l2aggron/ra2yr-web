@@ -60,8 +60,15 @@ export function hoverGateOpen(powered: boolean, heading: number, bearing: number
  * 0.5 less than 256 leptons from the Destination, else 1.0. The distance is the 3D one,
  * `heightAbove` being the unit's Z over the Destination's ground, so a hover 90 leptons
  * up reads "near" about 240 flat leptons out. Retail truncates Math::Sqrt of the squared
- * distance and tests it against 256; the table root is exact at 65536 and never above the
- * true root, so the squared test is the same test.
+ * distance and tests it against 256 (asm 494904-494908). Math::Sqrt 0x4CAC40 (asm
+ * 354028-354072) is not the x87 fsqrt: it stores the argument as a float32, halves the
+ * unbiased exponent, and takes the mantissa from the table dword_8650BC, indexed by the top
+ * mantissa bits and the exponent's parity. So a square of 65536 or more (exponent 16 up)
+ * roots to 2^8 or more, and the squared test agrees there whatever the table holds.
+ * ceiling: below 65536 (exponent 15 down) the root stays under 256 only if every table
+ * entry is a bare mantissa below 0x800000. The table is filled at run time and that is
+ * assumed, not read; an entry that carried into the exponent would read 256 one square
+ * early. Upgrade path: dump dword_8650BC from a running gamemd.exe.
  */
 export function hoverTargetFraction(gateOpen: boolean, flatDistance: number, heightAbove: number): number {
     if (!gateOpen) {

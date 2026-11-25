@@ -7,14 +7,28 @@ import { retailAtan2, retailAtanTable } from '@/game/math/RetailAtan';
 import { Coords } from '@/game/Coords';
 import { Vector2 } from '@/game/math/Vector2';
 import { fnv32a } from '@/util/math';
+import { IniSection } from '@/data/IniSection';
+import { HoverRules } from '@/game/rules/general/HoverRules';
 
 // Task yr-hover-spring-and-ramp. Retail's hover height spring 0x513D20 (ReSource asm
 // 491562-491745), run by Hover Process 0x514310 at the end of every frame. The x87 runs
-// under round toward zero, the ini keys hold float32 values, and the sine is the exe's
+// under round toward zero, the ini keys are what ReadDouble gives (SPEC-RULES-20), and the sine is the exe's
 // table (Math::SinCos 0x4CACB0, flt_84F084).
 
-/** Stock rulesmd.ini: [General] HoverHeight=120, HoverBob=.04, HoverDampen=40%; [AudioVisual] Gravity=6. */
-const RULES = { height: 120, bob: Math.fround(0.04), dampen: Math.fround(0.4), gravity: 6 };
+/**
+ * Stock rulesmd.ini:349-354 [General] hover keys, read by the game's own reader, and
+ * [AudioVisual] Gravity=6. HoverDampen=40% reads as float32(40) x 0.01 under chop,
+ * 0.39999999999999997 (SPEC-RULES-20a); HoverBob=.04 as the float32 0.03999999910593033.
+ */
+const HOVER = new HoverRules().readIni(new IniSection('General').fromJson({
+    HoverHeight: '120',
+    HoverDampen: '40%',
+    HoverBob: '.04',
+    HoverBoost: '150%',
+    HoverAcceleration: '.02',
+    HoverBrake: '.03',
+}));
+const RULES = { height: HOVER.height, bob: HOVER.bob, dampen: HOVER.dampen, gravity: 6 };
 
 const step = (height: number, vz: number, input: Partial<{ phase: number; oddId: boolean; powered: boolean; groundAheadHigher: boolean }> = {}) =>
     hoverSpringStep({ height, vz }, { phase: 0, oddId: true, powered: true, groundAheadHigher: false, ...input }, RULES);
@@ -29,7 +43,8 @@ interface Scene {
 }
 
 /** A hover unit on a flat map, driven through the trait the way the game does. */
-function scene(id: number, options: { magnetized?: () => boolean; offline?: () => boolean; nextPathStep?: Vector2; tiles?: Record<string, { z: number; rampType: number }> } = {}): Scene {
+function scene(id: number, options: { magnetized?: () => boolean; offline?: () => boolean; nextPathStep?: Vector2; tiles?: Record<string, { z: number; rampType: number }>; rules?: typeof RULES } = {}): Scene {
+    const rules = options.rules ?? RULES;
     const tileAt = (rx: number, ry: number) => ({ rx, ry, z: 0, rampType: 0, ...options.tiles?.[`${rx},${ry}`] });
     const position: any = {
         tile: tileAt(5, 5),
@@ -48,8 +63,8 @@ function scene(id: number, options: { magnetized?: () => boolean; offline?: () =
     const world: any = {
         currentTick: 0,
         rules: {
-            general: { hover: RULES },
-            audioVisual: { gravity: RULES.gravity },
+            general: { hover: rules },
+            audioVisual: { gravity: rules.gravity },
         },
         map: {
             tiles: { getByMapCoords: tileAt },
@@ -135,32 +150,33 @@ describe('retailAtan2 is the exe table arctangent (Math::CalcAngle 0x4CAE30, flt
 describe('one frame of the spring (0x513D20)', () => {
     test('AC-10 a powered hover below HoverHeight adds G x (2HH - h) / HH to vz', () => {
         // (240 - 100) / 120 = 1.1666666666666665 under chop, x 6 = 6.999999999999999,
-        // - 6 = 0.9999999999999991, x 0.4f. Round to nearest gives 0.4000000059604645.
-        expect(step(100, 0)).toEqual({ height: 100, vz: 0.4000000059604641 });
-        // Unpowered: only gravity, (0 - 6) x 0.4f.
-        expect(step(100, 0, { powered: false })).toEqual({ height: 100, vz: -2.400000035762787 });
+        // - 6 = 0.9999999999999991, x HoverDampen 0.39999999999999997 (40% through the
+        // reader). Round to nearest would give 0.39999999999999963.
+        expect(step(100, 0)).toEqual({ height: 100, vz: 0.3999999999999996 });
+        // Unpowered: only gravity, (0 - 6) x HoverDampen.
+        expect(step(100, 0, { powered: false })).toEqual({ height: 100, vz: -2.3999999999999995 });
         // At HoverHeight and above there is no lift.
-        expect(step(120, 0).vz).toBe(-2.400000035762787);
+        expect(step(120, 0).vz).toBe(-2.3999999999999995);
         expect(step(119, 0).vz).toBeGreaterThan(-2.4);
     });
 
     test('AC-11 below HH / 4 the spring adds trunc(G / 3), powered or not', () => {
-        // 29 < 30: (0 + 2 - 6) x 0.4f.
-        expect(step(29, 0, { powered: false }).vz).toBe(-1.600000023841858);
-        // 30 is not below 30: (0 - 6) x 0.4f.
-        expect(step(30, 0, { powered: false }).vz).toBe(-2.400000035762787);
-        // Powered, both terms: ((240 - 29) / 120 x 6 + 2 - 6) x 0.4f.
-        expect(step(29, 0).vz).toBe(2.6200000390410416);
+        // 29 < 30: (0 + 2 - 6) x HoverDampen.
+        expect(step(29, 0, { powered: false }).vz).toBe(-1.5999999999999999);
+        // 30 is not below 30: (0 - 6) x HoverDampen.
+        expect(step(30, 0, { powered: false }).vz).toBe(-2.3999999999999995);
+        // Powered, both terms: ((240 - 29) / 120 x 6 + 2 - 6) x HoverDampen.
+        expect(step(29, 0).vz).toBe(2.619999999999999);
     });
 
     test('AC-12 vz becomes (vz - G) x HoverDampen, and the height takes trunc(h + vz)', () => {
-        expect(step(130, 10)).toEqual({ height: 140, vz: 1.600000023841858 });
+        expect(step(130, 10)).toEqual({ height: 140, vz: 1.5999999999999999 });
         expect(step(130, -3.7).height).toBe(126);
     });
 
     test('AC-13 a height below 0 becomes 0 with vz 0, before the lift is added', () => {
-        // trunc(3 - 10) = -7: height 0, vz 0; then ((240 - 3) / 120 x 6 + 2 - 6) x 0.4f.
-        expect(step(3, -10)).toEqual({ height: 0, vz: 3.140000046789645 });
+        // trunc(3 - 10) = -7: height 0, vz 0; then ((240 - 3) / 120 x 6 + 2 - 6) x HoverDampen.
+        expect(step(3, -10)).toEqual({ height: 0, vz: 3.139999999999999 });
     });
 
     test('AC-14 the bob period is 35 frames for an odd id and 39 for an even one at HoverBob=.04f', () => {
@@ -183,9 +199,9 @@ describe('one frame of the spring (0x513D20)', () => {
     });
 
     test('AC-16 with higher ground one path step ahead the spring reads h - HH', () => {
-        // h' = 130 - 120 = 10: ((240 - 10) / 120 x 6 + 2 - 6) x 0.4f against no lift at 130.
-        expect(step(130, 0, { groundAheadHigher: true }).vz).toBe(3.0000000447034827);
-        expect(step(130, 0).vz).toBe(-2.400000035762787);
+        // h' = 130 - 120 = 10: ((240 - 10) / 120 x 6 + 2 - 6) x HoverDampen against no lift at 130.
+        expect(step(130, 0, { groundAheadHigher: true }).vz).toBe(2.9999999999999987);
+        expect(step(130, 0).vz).toBe(-2.3999999999999995);
     });
 });
 
@@ -260,5 +276,28 @@ describe('the hover unit rides the spring (HoverBobTrait)', () => {
         const after = s.tick();
         expect(after).toBeLessThan(before - 15);
         expect(after).toBeGreaterThan(before - 40);
+    });
+
+    test('a full ramp under the unit takes exactly one level of whole leptons away, with no drift per step', () => {
+        // HoverDampen 0 and HoverBob 0 make the spring the identity on the height: vz is
+        // 0 after every step and there is no bob. The height then reads the floor shift alone.
+        const s = scene(1, { rules: { ...RULES, bob: 0, dampen: 0 }, tiles: { '5,5': { z: 0, rampType: 1 } } });
+        let x = 0;
+        s.unit.position.getTileOffset = () => new Vector2(x, 128);
+        s.unit.position.tileElevation = Coords.worldToTileHeight(200);
+        expect(s.tick()).toBe(200);
+        // Ramp type 1 rises one level along x. 16 steps of 16 leptons cross it; each step
+        // takes a fractional 6.53 leptons of floor, which must not round on its own.
+        const heights: number[] = [];
+        for (x = 16; x <= 256; x += 16) {
+            heights.push(s.tick());
+        }
+        const level = Math.round(Coords.tileHeightToWorld(1));
+        expect(level).toBe(105);
+        expect(heights[heights.length - 1]).toBe(200 - level);
+        // Every step is the change of the whole-lepton floor: 6 or 7.
+        const drops = heights.map((h, i) => (i === 0 ? 200 : heights[i - 1]) - h);
+        expect(drops.every((d) => d === 6 || d === 7)).toBe(true);
+        expect(drops.reduce((a, b) => a + b, 0)).toBe(level);
     });
 });

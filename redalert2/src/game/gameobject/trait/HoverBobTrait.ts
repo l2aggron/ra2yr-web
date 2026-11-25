@@ -123,7 +123,7 @@ export function hoverSpringStep(state: HoverSpringState, input: HoverSpringInput
  */
 export class HoverBobTrait {
     private vz: number = 0;
-    /** The floor under the unit at the last step, in leptons; undefined forces no terrain shift. */
+    /** The floor under the unit at the last step, in whole leptons; undefined forces no terrain shift. */
     private lastFloor: number | undefined;
     [NotifySpawn.onSpawn](gameObject: GameObject, world: World): void {
         gameObject.position.tileElevation = this.bridgeElevation(gameObject, world);
@@ -146,13 +146,21 @@ export class HoverBobTrait {
         }
         const position = gameObject.position;
         const bridgeElevation = this.bridgeElevation(gameObject, world);
-        const floor = Coords.tileHeightToWorld(this.groundLevel(gameObject.tile, position) + bridgeElevation);
+        // Cell::GetGroundHeight returns whole leptons, so the floor is rounded to one here.
+        // ceiling: retail's ramp height is its own plane arithmetic (the cell height routine
+        // ReSource names Isometric__InitTables, asm 210390), unread; rounding the engine's
+        // bilinear ramp may differ from it by a lepton mid-ramp. A whole level counts the engine-wide
+        // scale (Coords.tileHeightToWorld, 104.5 rounded to 105), where retail's LevelHeight is 104;
+        // the spring pulls the height back within a few frames, so the lepton per level does not
+        // accumulate. Moving the whole engine to 104 is the upgrade path, not this trait.
+        const floor = Math.round(Coords.tileHeightToWorld(this.groundLevel(gameObject.tile, position) + bridgeElevation));
         // Retail keeps the absolute Z across the horizontal step (Process 0x514310 passes
         // the old Z to SetLocation, gamemd.exe.c:233806-233832), so rising ground takes
         // height away and falling ground gives it. Here the elevation rides on the floor,
-        // so the change of the floor since the last step is taken off first.
+        // so the change of the floor since the last step is taken off first. Both floors
+        // are whole leptons, so the steps over a ramp sum to its full height.
         const shift = this.lastFloor === undefined ? 0 : floor - this.lastFloor;
-        const height = Math.round(Coords.tileHeightToWorld(position.tileElevation - bridgeElevation) - shift);
+        const height = Math.round(Coords.tileHeightToWorld(position.tileElevation - bridgeElevation)) - shift;
         const hover = world.rules.general.hover;
         const next = hoverSpringStep({ height, vz: this.vz }, {
             phase: world.currentTick + 2 * gameObject.id,
