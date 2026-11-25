@@ -156,6 +156,23 @@ describe('deck neighbourhood', () => {
         ]).toEqual([false, true]);
     });
 
+    test('a deck behind and a deck in front at one height', () => {
+        // The scan is existential in direction as well as height (SPEC-PASS-50):
+        // one admitted deck lifts the unit, even when the loop rejected another
+        // deck at the same plane that is drawn in front. The geometry is the one
+        // the census found on shipped maps (599 of 626 hit cells): the admitting
+        // deck sits on the same screen row (dx + dy = 0, the (-1,+1) diagonal),
+        // the rejecting one a step down-screen at (0,+1). Measured on grinder:
+        // the in-front deck covers 0 px of a tank there, so the lift is kept.
+        const sameRow: [number, number] = [3, 6];
+        const inFront: [number, number] = [4, 6];
+        expect([
+            hasLiftingDeckNearby(mapWithDecksAt([inFront]), UNIT_TILE, DECK),
+            hasLiftingDeckNearby(mapWithDecksAt([sameRow]), UNIT_TILE, DECK),
+            hasLiftingDeckNearby(mapWithDecksAt([sameRow, inFront]), UNIT_TILE, DECK),
+        ]).toEqual([false, true, true]);
+    });
+
     test('no map means no deck', () => {
         expect(hasLiftingDeckNearby(undefined, UNIT_TILE, DECK)).toBe(false);
     });

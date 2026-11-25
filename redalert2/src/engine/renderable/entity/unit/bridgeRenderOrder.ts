@@ -292,6 +292,13 @@ export function hasLiftingDeckNearby(map: DeckNeighbourhood | undefined, tile: D
             if (dx + dy > deck - drawHeight) {
                 continue;
             }
+            // ceiling: existential in direction too (SPEC-PASS-50) - the first
+            // admitted deck lifts the unit even over a deck at its plane that the
+            // skip above rejected as drawn in front. Census: 626 such cells on 70
+            // of 214 maps (scripts/bridge-deck-census.ts); measured cover on
+            // grinder's 8 is 0 px, and forcing bucket 0 changes 0 px of the tank.
+            // Upgrade: per-deck render order instead of buckets, or a veto by an
+            // in-front deck at or below the unit's plane if a map shows cover.
             return true;
         }
     }

@@ -57,6 +57,12 @@
 // comes from `gl.readPixels` in the same task as the render it belongs to.
 //
 // Run:  E2E_PORT=<port> E2E_VIDEO=1 bun run e2e bridge-end-cells
+// Direction act (task yr-lifting-deck-direction, AC-8a): a tank on each census
+// direction hit -- a cell where the neighbourhood scan admits one deck and
+// rejects another -- and the share of its silhouette that the REJECTED deck
+// cells would paint over in bucket 0. The cover is split by the deck cell each
+// pixel shows (see `occlusion`'s `partition`). E2E_BRIDGE_ACTS=direction runs
+// the staging and this act only.
 // Repair act (task yr-bridge-bucket-memo-stale-on-repair): a tank parked on the
 // covered seam cell while the span is broken must be in front of the span once
 // it is repaired. RED: E2E_BRIDGE_DECK_REVISION_OVERRIDE=frozen (the stale memo).
@@ -157,6 +163,25 @@ const LEG_SECONDS = 120;
  *  repair, so the new deck renderables and the unit's per-frame update have run. */
 const MIN_TICKS_AFTER_REPAIR = 15;
 const FRAME_PADDINGS = [0.85, 0.7, 0.55, 0.45, 0.35];
+/** The direction act (task yr-lifting-deck-direction): the ground cells of this
+ *  map where `hasLiftingDeckNearby` admits one deck and rejects another at the
+ *  same height, as `scripts/bridge-deck-census.ts` lists them for grinder.map
+ *  (2026-11-25: 8 of the 626 hits on 70 maps). The act rescans the running map
+ *  and asserts it finds exactly these, so the live numbers and the census talk
+ *  about the same cells. */
+const CENSUS_DIRECTION_HITS = [
+    '78,66', '79,66', '118,66', '119,66', '78,110', '79,110', '118,110', '119,110',
+];
+/** AC-8a: the largest fraction of the tank's silhouette the REJECTED deck cells
+ *  may cover on a hit cell before the direction case stops being a ceiling and
+ *  becomes a rule change (task plan step 3). Not tuned to a measurement. */
+const DIRECTION_FRONT_COVER_MAX = 0.15;
+/** At least this many hit cells must yield a silhouette: the four of one span
+ *  pair plus one of the other. */
+const MIN_DIRECTION_CELLS = 5;
+/** `E2E_BRIDGE_ACTS=direction` runs the staging and the direction act only, for
+ *  a quick re-measure while the act is edited. The full run is the default. */
+const ACTS_FILTER = process.env.E2E_BRIDGE_ACTS || null;
 
 const LEPTONS_PER_TILE = Coords.LEPTONS_PER_TILE;
 
@@ -365,7 +390,9 @@ const stage = (page, tankName, seamTiles) => page.evaluate(([unitName, vehicleTy
  * throw: a run that dies mid-measurement must not leave the recording showing
  * a world with the bridge or a tank switched off.
  */
-const occlusion = (page, options) => page.evaluate(({ who, radiusTiles, threshold, leptonsPerTile }) => {
+const occlusion = (page, options) => page.evaluate(({
+    who, radiusTiles, threshold, leptonsPerTile, deckTiles = null, partition = null, forceBucket0 = false,
+}) => {
     const debug = window.__ra2debug;
     const three = debug.renderer.renderer;
     const worldScene = debug.worldScene;
@@ -421,8 +448,17 @@ const occlusion = (page, options) => page.evaluate(({ who, radiusTiles, threshol
     // deck's own shadow receiver, Overlay.ts:328-348) is a sibling of the sprite
     // container under the same overlay object, and hiding it with the sprite
     // would put shadow pixels into the diff.
+    // `deckTiles` (the direction act) replaces the span with the high-bridge
+    // objects lying on the named cells, so a neighbourhood that straddles a
+    // span's head row is toggled as one set.
+    const deckObjects = deckTiles
+        ? [...new Set(deckTiles
+            .map(([rx, ry]) => debug.game.map.tiles.getByMapCoords(rx, ry))
+            .map((tile) => tile && debug.game.map.tileOccupation.getBridgeOnTile(tile))
+            .filter(Boolean))]
+        : span.bridgeObjects;
     const deckSprites = [];
-    for (const object of span.bridgeObjects) {
+    for (const object of deckObjects) {
         const renderable = debug.renderableManager?.getRenderableByGameObject(object);
         const root = renderable?.get3DObject?.();
         if (!root) continue;
@@ -447,6 +483,13 @@ const occlusion = (page, options) => page.evaluate(({ who, radiusTiles, threshol
     const wasReceiverVisible = receivers.map((mesh) => mesh.visible);
     const wasDeckVisible = deckSprites.map((mesh) => mesh.visible);
     const wasSubjectVisible = subjectObject.visible;
+    // The subject's draw bucket as it stands, read off its first mesh (the
+    // renderable writes one order onto every mesh, Vehicle.updateBridgeRenderOrder).
+    const subjectOrders = [];
+    subjectObject.traverse((child) => {
+        if (child.isMesh) subjectOrders.push({ object: child, order: child.renderOrder });
+    });
+    const bucketNow = subjectOrders.length ? subjectOrders[0].order : null;
 
     // Sprites are BATCHED: `MeshBatchManager.collectMeshes` walks the scene with
     // `traverseVisible` and merges what it finds, and `WorldScene.update` runs
@@ -505,10 +548,19 @@ const occlusion = (page, options) => page.evaluate(({ who, radiusTiles, threshol
         subjectObject.visible = true;
         const withoutDeck = render();
         frames = { withDeck, withoutDeck, withoutSubject, deckOnly };
+        if (forceBucket0) {
+            // The same frame with the subject moved to bucket 0 (behind every
+            // deck sprite): what the decks WOULD paint over it there. Each mesh
+            // keeps its offset inside the bucket, only the bucket drops to 0.
+            for (const mesh of deckSprites) mesh.visible = true;
+            for (const entry of subjectOrders) entry.object.renderOrder = entry.order - bucketNow;
+            frames.withDeckBucket0 = render();
+        }
     } finally {
         receivers.forEach((mesh, index) => { mesh.visible = wasReceiverVisible[index]; });
         deckSprites.forEach((mesh, index) => { mesh.visible = wasDeckVisible[index]; });
         subjectObject.visible = wasSubjectVisible;
+        for (const entry of subjectOrders) entry.object.renderOrder = entry.order;
         rebuildBatches();
         three.setScissorTest(false);
         debug.renderer.render();
@@ -526,6 +578,27 @@ const occlusion = (page, options) => page.evaluate(({ who, radiusTiles, threshol
     // Pixels the deck toggle changes ANYWHERE in the crop, mask or not -- the
     // coarser version of the same guard, kept for the diagnosis.
     let deckChangedPx = 0;
+    let occludedBucket0Px = 0;
+    const occludedByCell = new Map();
+    // The direction act splits the cover by the deck CELL each covering pixel
+    // shows: the pixel's ray is cut with the deck plane, and the cell under that
+    // point is the one whose deck surface the pixel paints. A bridge piece is
+    // one overlay object three cells wide (Overlay.getFoundation), so toggling
+    // objects cannot separate a deck cell drawn in front of the subject from its
+    // neighbour drawn behind it -- the cell has to be read off the pixel.
+    const coverByCell = new Map();
+    const cutAt = (screenX, screenY, worldY) => {
+        const nx = screenX / rect.width * 2 - 1;
+        const ny = screenY / rect.height * 2 - 1;
+        const near = new Vector3(nx, ny, -1).unproject(camera);
+        const far = new Vector3(nx, ny, 1).unproject(camera);
+        const t = (worldY - near.y) / (far.y - near.y);
+        return {
+            rx: Math.floor((near.x + t * (far.x - near.x)) / leptonsPerTile),
+            ry: Math.floor((near.z + t * (far.z - near.z)) / leptonsPerTile),
+        };
+    };
+    const planeY = partition ? partition.planeHeight * partition.heightUnit : 0;
     let box = null;
     for (let y = 0; y < read.h; y++) {
         for (let x = 0; x < read.w; x++) {
@@ -541,9 +614,60 @@ const occlusion = (page, options) => page.evaluate(({ who, radiusTiles, threshol
                 ? { x0: x, x1: x, y0: y, y1: y }
                 : { x0: Math.min(box.x0, x), x1: Math.max(box.x1, x),
                     y0: Math.min(box.y0, y), y1: Math.max(box.y1, y) };
-            if (differs(frames.withDeck, frames.withoutDeck, i)) occludedPx++;
-            if (differs(frames.deckOnly, frames.withoutSubject, i)) coverPx++;
+            if (differs(frames.withDeck, frames.withoutDeck, i)) {
+                occludedPx++;
+                if (partition) {
+                    const cell = cutAt(read.x0 + x + 0.5, read.y0 + y + 0.5, planeY);
+                    const key = `${cell.rx},${cell.ry}`;
+                    occludedByCell.set(key, (occludedByCell.get(key) ?? 0) + 1);
+                }
+            }
+            if (frames.withDeckBucket0 && differs(frames.withDeckBucket0, frames.withoutDeck, i)) occludedBucket0Px++;
+            if (differs(frames.deckOnly, frames.withoutSubject, i)) {
+                coverPx++;
+                if (partition) {
+                    const cell = cutAt(read.x0 + x + 0.5, read.y0 + y + 0.5, planeY);
+                    const key = `${cell.rx},${cell.ry}`;
+                    coverByCell.set(key, (coverByCell.get(key) ?? 0) + 1);
+                }
+            }
         }
+    }
+    let split = null;
+    if (partition) {
+        // Which side of the subject each deck cell is drawn on: in front exactly
+        // while dx + dy > deck - drawHeight (the admission bound of
+        // hasLiftingDeckNearby, bridgeRenderOrder.ts).
+        const map = debug.game.map;
+        const unitHeight = subject.tile.z + (subject.tileElevation ?? 0);
+        const listed = (list, key) => list.some(([rx, ry]) => `${rx},${ry}` === key);
+        split = { frontPx: 0, behindPx: 0, frontAnyPx: 0, behindAnyPx: 0, noDeckPx: 0, cells: {} };
+        for (const [key, px] of coverByCell) {
+            const [rx, ry] = key.split(',').map(Number);
+            const tile = map.tiles.getByMapCoords(rx, ry);
+            const bridge = tile && map.tileOccupation.getBridgeOnTile(tile);
+            const deck = bridge ? tile.z + (bridge.tileElevation ?? 0) : null;
+            const side = deck === null ? 'noDeck'
+                : (rx - subject.tile.rx) + (ry - subject.tile.ry) > deck - unitHeight ? 'front' : 'behind';
+            split.cells[key] = { px, side, deck };
+            if (listed(partition.front, key)) split.frontPx += px;
+            if (listed(partition.behind, key)) split.behindPx += px;
+            if (side === 'front') split.frontAnyPx += px;
+            else if (side === 'behind') split.behindAnyPx += px;
+            else split.noDeckPx += px;
+        }
+        // AC-8b's numerator: the part of the listed front cells' cover that the
+        // current render actually paints over the subject.
+        split.occludedFrontPx = 0;
+        for (const [key, px] of occludedByCell) {
+            if (listed(partition.front, key)) split.occludedFrontPx += px;
+        }
+        // The inverse projection checked on a point whose cell is known: the
+        // subject's own centre, cut at its own height, must land on its tile.
+        const centreCell = cutAt(centre.x, centre.y, position.y);
+        split.selfCheck = centreCell.rx === subject.tile.rx && centreCell.ry === subject.tile.ry;
+        split.centreCell = [centreCell.rx, centreCell.ry];
+        split.deckObjects = deckObjects.length;
     }
 
     const game = debug.game;
@@ -564,6 +688,9 @@ const occlusion = (page, options) => page.evaluate(({ who, radiusTiles, threshol
         bridgeHere: !!bridge, bridgeElev: bridge?.tileElevation ?? null,
         shrouded: shroud.isShrouded(subject.tile, subject.tileElevation ?? 0),
         hp: subject.healthTrait.getHitPoints(),
+        bucket: bucketNow,
+        occludedBucket0Px: frames.withDeckBucket0 ? occludedBucket0Px : null,
+        split,
     };
 }, options);
 
@@ -604,6 +731,45 @@ const placeTank = (page, key, tankName, tile) => page.evaluate(([who, unitName, 
         deckPlane: target.z + (bridge?.tileElevation ?? 0),
     };
 }, [key, tankName, ObjectType.Vehicle, tile]);
+
+/**
+ * The direction hits of the running map, by the census rule: a ground cell
+ * (draw height = tile z) with a deck at or below that height within
+ * DECK_NEIGHBOURHOOD_RADIUS (1) that the admission bound accepts
+ * (dx + dy <= deck - h) and another one it rejects. Per hit: both deck lists
+ * and whether one overlay object carries an admitted and a rejected cell.
+ */
+const directionHits = (page) => page.evaluate(() => {
+    const map = window.__ra2debug.game.map;
+    const hits = [];
+    for (const tile of map.tiles.getAll()) {
+        const h = tile.z;
+        const admitting = [];
+        const rejecting = [];
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+                const neighbour = map.tiles.getByMapCoords(tile.rx + dx, tile.ry + dy);
+                const bridge = neighbour && map.tileOccupation.getBridgeOnTile(neighbour);
+                if (!bridge) continue;
+                const deck = neighbour.z + (bridge.tileElevation ?? 0);
+                if (deck > h) continue;
+                const ref = { rx: neighbour.rx, ry: neighbour.ry, dx, dy, deck, object: bridge };
+                (dx + dy <= deck - h ? admitting : rejecting).push(ref);
+            }
+        }
+        if (!admitting.length || !rejecting.length) continue;
+        const shared = admitting.some((a) => rejecting.some((r) => r.object === a.object));
+        const strip = (refs) => refs.map(({ rx, ry, dx, dy, deck }) => ({ rx, ry, dx, dy, deck }));
+        hits.push({
+            rx: tile.rx, ry: tile.ry, z: tile.z,
+            underDeck: !!map.tileOccupation.getBridgeOnTile(tile),
+            admitting: strip(admitting), rejecting: strip(rejecting),
+            pieces: new Set([...admitting, ...rejecting].map((ref) => ref.object)).size,
+            shared,
+        });
+    }
+    return hits;
+});
 
 /** Cheap per-poll sim state of the driving tank (no render). */
 const moverProbe = () => {
@@ -768,6 +934,131 @@ export async function run({ page, context, expect, table, section, log, config }
         const tick = await page.evaluate(() => window.__ra2debug.game.currentTick);
         phases.push({ phase: name, tick, seconds: Number((tick / ticksPerSecond).toFixed(2)) });
     };
+    // ------------------------------------------ the direction act (task
+    // yr-lifting-deck-direction, AC-8a; AC-8b's numbers are logged for branch b)
+    // On a hit cell `hasLiftingDeckNearby` returns on the admitted deck and puts
+    // the tank in bucket 2, in front of every deck sprite -- including the deck
+    // cells it rejected because they are drawn in front of the tank. How much of
+    // the tank those rejected cells would paint over in bucket 0 (`cover_front`)
+    // decides whether that is a documented ceiling or a rule change.
+    const directionAct = async () => {
+        section('direction act: a deck behind lifts the tank over a deck in front');
+        await caption(page, 'yr-lifting-deck-direction | AC-8a + AC-8b\nclearing the earlier cast, scanning the map for direction hits');
+        await page.evaluate(() => {
+            const cast = window.__e2eCast;
+            for (const key of ['seam', 'under', 'mover']) {
+                const unit = cast[key];
+                if (!unit || cast[`${key}Gone`]) continue;
+                if (unit.isSpawned) cast.game.unspawnObject(unit);
+                unit.dispose();
+                cast[key] = null;
+                cast[`${key}Gone`] = true;
+            }
+        });
+        const hits = await directionHits(page);
+        const found = hits.map((hit) => `${hit.rx},${hit.ry}`);
+        log(`  direction hits on the running map: ${found.join(' ')}`);
+        expect(found.length === CENSUS_DIRECTION_HITS.length
+                && CENSUS_DIRECTION_HITS.every((cell) => found.includes(cell)),
+            'direction act: the running map has exactly the census\'s direction hits',
+            { found, census: CENSUS_DIRECTION_HITS });
+        const heightUnit = Coords.tileHeightToWorld(1);
+        const rows = [];
+        const measured = [];
+        for (const [index, hit] of hits.entries()) {
+            const cell = `${hit.rx},${hit.ry}`;
+            const neighbourhood = [];
+            for (let dx = -1; dx <= 1; dx++) {
+                for (let dy = -1; dy <= 1; dy++) neighbourhood.push({ rx: hit.rx + dx, ry: hit.ry + dy });
+            }
+            // Every deck within two cells is toggled, so a row further down-screen
+            // that also reaches the tank shows up in the cover rather than hiding
+            // in the "deck hidden" frames.
+            const near = [];
+            for (let dx = -2; dx <= 2; dx++) {
+                for (let dy = -2; dy <= 2; dy++) near.push([hit.rx + dx, hit.ry + dy]);
+            }
+            const placed = await placeTank(page, 'dir', TANK, { rx: hit.rx, ry: hit.ry });
+            if (placed.error) { rows.push({ cell, error: placed.error }); continue; }
+            await page.evaluate(() => { window.__e2eCast.dirGone = false; });
+            const revealed = await revealCast(page, ['dir'], { extraTiles: neighbourhood });
+            expect(revealed.clear, `direction act ${cell}: the tank and its neighbourhood are out of the shroud`, revealed);
+            let framed = null;
+            for (const padding of FRAME_PADDINGS) {
+                framed = await frameCast(page, ['dir'], { padding, extraTiles: neighbourhood });
+                if (framed.visible) break;
+            }
+            expect(framed.visible && framed.shrouded.length === 0,
+                `direction act ${cell}: the tank and its 3x3 neighbourhood are on screen, out of the shroud`, framed);
+            await caption(page, `yr-lifting-deck-direction | AC-8a + AC-8b\nhit ${index + 1} of ${hits.length}, cell ${cell}:`
+                + ' how much of the tank do the decks in front cover?');
+            await page.waitForTimeout(600);
+            const planeHeight = hit.rejecting[0].deck;
+            const shot = await occlusion(page, {
+                who: 'dir', radiusTiles: SUBJECT_RADIUS_TILES, threshold: DIFF_THRESHOLD,
+                leptonsPerTile: LEPTONS_PER_TILE, deckTiles: near, forceBucket0: true,
+                partition: {
+                    planeHeight, heightUnit,
+                    front: hit.rejecting.map((ref) => [ref.rx, ref.ry]),
+                    behind: hit.admitting.map((ref) => [ref.rx, ref.ry]),
+                },
+            });
+            expect(!shot.error, `direction act ${cell}: the tank was read back`, shot);
+            expect(shot.split.selfCheck,
+                `direction act ${cell}: the pixel-to-deck-cell cut lands the tank's own centre on its own tile`,
+                { centreCell: shot.split.centreCell, tile: [shot.rx, shot.ry] });
+            expect(shot.shrouded === false, `direction act ${cell}: the tank is out of the shroud`, shot);
+            const fraction = (px) => (shot.maskPx ? Number((px / shot.maskPx).toFixed(4)) : null);
+            const row = {
+                cell, tick: shot.tick, seconds: Number((shot.tick / ticksPerSecond).toFixed(2)),
+                bucket: shot.bucket, maskPx: shot.maskPx,
+                cover: shot.coverFraction,
+                coverFront: fraction(shot.split.frontPx),
+                coverBehind: fraction(shot.split.behindPx),
+                coverFrontAny: fraction(shot.split.frontAnyPx),
+                coverNoDeck: fraction(shot.split.noDeckPx),
+                occludedNow: shot.fraction,
+                occludedBucket0: fraction(shot.occludedBucket0Px),
+                frontPainted: shot.split.frontPx
+                    ? Number((shot.split.occludedFrontPx / shot.split.frontPx).toFixed(4)) : null,
+                rejected: hit.rejecting.map((ref) => `${ref.dx},${ref.dy}`).join(' '),
+                admitted: hit.admitting.map((ref) => `${ref.dx},${ref.dy}`).join(' '),
+                pieces: hit.pieces, shared: hit.shared, plane: planeHeight,
+                drawHeight: shot.drawHeight, onBridge: shot.onBridge,
+            };
+            rows.push(row);
+            log(`  direction ${cell}: cover by deck cell ${JSON.stringify(shot.split.cells)}`);
+            if (shot.maskPx >= MIN_MASK_PX) measured.push(row);
+            await page.waitForTimeout(1200);
+        }
+        await page.evaluate(() => {
+            const cast = window.__e2eCast;
+            const unit = cast.dir;
+            if (unit?.isSpawned) cast.game.unspawnObject(unit);
+            unit?.dispose();
+            cast.dir = null;
+            cast.dirGone = true;
+        });
+        table('  direction act: one row per census hit cell (fractions of the tank silhouette)', rows,
+            ['cell', 'tick', 'seconds', 'bucket', 'maskPx', 'cover', 'coverFront', 'coverBehind',
+                'coverFrontAny', 'coverNoDeck', 'occludedNow', 'occludedBucket0', 'frontPainted',
+                'rejected', 'admitted', 'pieces', 'shared', 'error']);
+        await phase('direction act');
+        expect(measured.length >= MIN_DIRECTION_CELLS,
+            `direction act: at least ${MIN_DIRECTION_CELLS} hit cells draw the tank at ${MIN_MASK_PX} px or more`,
+            { measured: measured.length, of: hits.length, rows });
+        const worst = measured.reduce((a, b) => (b.coverFront > (a?.coverFront ?? -1) ? b : a), null);
+        await caption(page, 'yr-lifting-deck-direction | AC-8a\n'
+            + `largest cover by the decks in front: ${worst?.coverFront} at ${worst?.cell} (limit ${DIRECTION_FRONT_COVER_MAX})`);
+        for (const row of measured) {
+            expect(row.coverFront < DIRECTION_FRONT_COVER_MAX,
+                `AC-8a ${row.cell}: the rejected deck cells cover less than`
+                + ` ${(DIRECTION_FRONT_COVER_MAX * 100).toFixed(0)}% of the tank's silhouette`,
+                { ...row, limit: DIRECTION_FRONT_COVER_MAX });
+        }
+        await page.waitForTimeout(2000);
+    };
+
     const samples = [];
     let staged = null;
     try {
@@ -826,6 +1117,13 @@ export async function run({ page, context, expect, table, section, log, config }
         // into the silhouette mask and dilutes the fraction. They are for the
         // framing shot, not for the measurement.
         await selectUnits(page, []);
+        expect(ACTS_FILTER === null || ACTS_FILTER === 'direction',
+            'E2E_BRIDGE_ACTS is unset or "direction"', { E2E_BRIDGE_ACTS: ACTS_FILTER });
+        if (ACTS_FILTER === 'direction') {
+            log('  E2E_BRIDGE_ACTS=direction: only the direction act runs after the staging');
+            await directionAct();
+            return;
+        }
 
         section('AC-4: the seam-cell tank keeps its silhouette');
         await caption(page, 'yr-bridge-end-cells | AC-4\nseam cell: the deck sprite must not paint over the tank');
@@ -1150,6 +1448,11 @@ export async function run({ page, context, expect, table, section, log, config }
                 onSpanDeck, hover, wouldOrder, aimedAt: staged.deckMid });
         await phase('deck pick');
 
+        // Before the repair act, which destroys and rebuilds the span: the
+        // direction hits stand beside the up-screen heads of the map's spans as
+        // the map ships them.
+        await directionAct();
+
         // ------------------------------------------- the repair act (task
         // yr-bridge-bucket-memo-stale-on-repair, its AC-5)
         // A tank parked on the covered seam cell while the span is BROKEN is
@@ -1306,7 +1609,7 @@ export async function run({ page, context, expect, table, section, log, config }
             await page.evaluate(() => {
                 const cast = window.__e2eCast;
                 if (!cast) return;
-                for (const key of ['seam', 'under', 'mover']) {
+                for (const key of ['seam', 'under', 'mover', 'dir']) {
                     if (cast[`${key}Gone`]) continue;
                     const unit = cast[key];
                     if (!unit) continue;
