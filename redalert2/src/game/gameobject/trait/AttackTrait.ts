@@ -146,7 +146,11 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     }
     selectDefaultWeapon(e: any): any {
         let i;
-        if ((e.isInfantry() || e.isVehicle()) && e.rules.deployFire) {
+        // Retail UnitClass::SelectWeapon 0x746CD0 takes the DeployFire branch
+        // only for a deployed unit; an undeployed vehicle uses the ordinary
+        // chooser (TechnoClass::SelectWeapon 0x6F3330). Infantry keep their own
+        // InfantryClass::SelectWeapon 0x5218E0 rule.
+        if (e.rules.deployFire && (e.isInfantry() || (e.isVehicle() && e.deployerTrait?.isDeployed()))) {
             const t = e.armedTrait?.getDeployFireWeapon();
             i = e.deployerTrait?.isDeployed()
                 ? t && !t.rules.areaFire
@@ -222,7 +226,8 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     getAvailableWeapons(e: any, t: boolean, i: boolean): any[] {
         let r;
         let s;
-        if ((e.isInfantry() || e.isVehicle()) &&
+        // Vehicles take this branch only while deployed (UnitClass::SelectWeapon 0x746CD0).
+        if ((e.isInfantry() || (e.isVehicle() && e.deployerTrait?.isDeployed())) &&
             e.rules.deployFire &&
             e.armedTrait) {
             s = e.armedTrait.getDeployFireWeapon();
