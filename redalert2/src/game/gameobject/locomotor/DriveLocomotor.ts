@@ -36,7 +36,11 @@ export class DriveLocomotor {
         this.game = game;
     }
     selectNextWaypoint(unit: any, waypoints: any[]): any {
-        this.currentWaypointType = this.currentWaypointType && this.currentWaypointType !== WaypointType.End
+        // A finished move (End or Single) makes the next waypoint a Start, so a
+        // reused locomotor restarts the fraction from 0 as retail does.
+        this.currentWaypointType = this.currentWaypointType &&
+            this.currentWaypointType !== WaypointType.End &&
+            this.currentWaypointType !== WaypointType.Single
             ? WaypointType.Normal
             : WaypointType.Start;
         this.initialPosition = unit.position.getMapPosition();

@@ -184,7 +184,7 @@ export function measureLeg(leg) {
     for (let i = 1; i < samples.length; i++) {
         all.push({
             tick: samples[i].tick, moved: distance(samples[i], samples[i - 1]),
-            d: Math.round(distance(samples[i - 1], stop)), fraction: samples[i].fraction, y: samples[i].y,
+            d: Math.trunc(distance(samples[i - 1], stop)), fraction: samples[i].fraction, y: samples[i].y,
         });
     }
     const first = all.findIndex((step) => step.moved > 0);
