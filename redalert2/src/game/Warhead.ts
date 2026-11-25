@@ -24,6 +24,7 @@ import { ProjectileRules } from "@/game/rules/ProjectileRules";
 import { AnimTerrainEffect } from "@/game/gameobject/common/AnimTerrainEffect";
 import { ObjectAttackedEvent } from "@/game/event/ObjectAttackedEvent";
 import { TiberiumTrait } from "@/game/gameobject/trait/TiberiumTrait";
+import { X87Chop } from "@/game/math/X87Chop";
 // Retail's warhead rocker, BulletClass::Detonate (gamemd.exe 0x489280).
 const ROCKER_MAX_MAGNITUDE = 4;
 const ROCKER_MIN_MAGNITUDE = 0.3;
@@ -110,6 +111,8 @@ interface GameObjectRules {
     jumpJet: boolean;
     tiberium?: boolean;
     chainReaction?: boolean;
+    cost?: number;
+    strength?: number;
 }
 interface WarheadRules {
     temporal: boolean;
@@ -172,6 +175,7 @@ interface GameMap {
 }
 interface Player {
     isCombatant(): boolean;
+    updateAnger(amount: number, house: Player, isAllied: (other: Player) => boolean): void;
 }
 interface Position {
     getMapPosition(): Vector3;
@@ -432,7 +436,9 @@ export class Warhead {
         if (damage === Number.POSITIVE_INFINITY) {
             damage = healthTrait.getHitPoints();
         }
+        const hitPointsBefore = healthTrait.getHitPoints();
         healthTrait.inflictDamage(damage, weaponInfo, gameWorld);
+        this.addHitAnger(target, weaponInfo?.obj, hitPointsBefore - healthTrait.getHitPoints(), gameWorld);
         gameWorld.traits.filter(NotifyAttack).forEach((trait: any) => {
             trait[NotifyAttack.onAttack](target, weaponInfo?.obj, gameWorld);
         });
@@ -483,6 +489,46 @@ export class Warhead {
             this.suppressOrScatterTarget(target as TechnoObject, gameWorld);
         }
         return false;
+    }
+    /**
+     * Retail TechnoClass::ReceiveDamage @0x701900, right after
+     * ObjectClass::ReceiveDamage (@0x701E4x, gamemd.exe.asm:1327957-1327985;
+     * SPEC-TGT-36): when the hit has an attacker techno, the victim's house
+     * calls UpdateAngerNodes @0x504790 for the attacker's house with
+     *
+     *   RoundToInt(Cost x (damage / Strength))
+     *
+     * `fild damage / fild Strength / fdivr`, then `fild Cost / fmul`, every op
+     * under the chop control word, and RoundToInt @0x7C5F00 truncates. Cost is
+     * TechnoTypeClass::GetCost (vtable +0xAC, `mov eax, [ecx+610h]`), the raw
+     * Cost= the type read; Strength is ObjectTypeClass+0xA0. `damage` is what
+     * the hit removed, so a lethal hit counts only the hit points that were
+     * left. The call also runs on a hit that removed nothing: it re-picks the
+     * enemy. Kills and buildings count; a capture changes the owner without a
+     * hit and adds none.
+     *
+     * Retail leaves ReceiveDamage before this point for a Temporal warhead and
+     * an Iron Curtained victim, so neither adds anger
+     * (TechnoClass_ReceiveDamage_0x701900.c:88-98, :145-170; the call is :198-208).
+     * ceiling: retail adds negative anger for a heal (ReceiveDamage with a
+     * negative damage). Detonate here routes a negative hit to
+     * HealthTrait.healBy, which adds none; the upgrade path is the same call
+     * from that branch with the healed hit points negated.
+     */
+    private addHitAnger(target: GameObject, attacker: GameObject | undefined, applied: number, gameWorld: GameWorld): void {
+        if (!attacker || attacker.isDestroyed || !attacker.isTechno() || !target.isTechno() || this.rules.temporal) {
+            return;
+        }
+        if ((target as TechnoObject).invulnerableTrait?.isActive() || applied < 0) {
+            return;
+        }
+        const strength = target.rules.strength ?? 0;
+        if (strength <= 0) {
+            return;
+        }
+        const victimHouse = target.owner;
+        const amount = Math.trunc(X87Chop.mul(target.rules.cost ?? 0, X87Chop.div(applied, strength)));
+        victimHouse.updateAnger(amount, attacker.owner, (other) => gameWorld.alliances.areAllied(victimHouse, other));
     }
     /**
      * The InfDeath=9 death of InfantryClass::ReceiveDamage @0x517FA0, in

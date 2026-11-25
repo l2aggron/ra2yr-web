@@ -108,7 +108,9 @@ function world(playerScatter = false) {
     };
 }
 
-const attacker = { obj: { name: 'attacker' }, player: { name: 'p' }, weapon: { warhead: { rules: {} } } };
+// The attacker is not a techno here, so the hit adds no house anger (Warhead.addHitAnger);
+// anger has its own tests in HouseAngerNodes.test.ts.
+const attacker = { obj: { name: 'attacker', isTechno: () => false }, player: { name: 'p' }, weapon: { warhead: { rules: {} } } };
 
 function hit(target: any, opts: { playerScatter?: boolean; damage?: number; weaponInfo?: any } = {}) {
     const weaponInfo = 'weaponInfo' in opts ? opts.weaponInfo : attacker;

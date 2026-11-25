@@ -26,6 +26,7 @@ import { SuperWeaponsTrait } from './trait/SuperWeaponsTrait';
 import { SharedDetectDisguiseTrait } from './trait/SharedDetectDisguiseTrait';
 import { SharedDetectCloakTrait } from './trait/SharedDetectCloakTrait';
 import { HouseSelfHealTrait } from './trait/HouseSelfHealTrait';
+import { HouseAngerTrait } from './trait/HouseAngerTrait';
 import { AnimToInfantryTrait } from './trait/AnimToInfantryTrait';
 import { CrateGeneratorTrait } from './trait/CrateGeneratorTrait';
 import { StalemateDetectTrait } from './trait/StalemateDetectTrait';
@@ -143,6 +144,7 @@ export class GameFactory {
         game.traits.add(new SharedDetectDisguiseTrait());
         game.traits.add(new SharedDetectCloakTrait());
         game.traits.add(new HouseSelfHealTrait());
+        game.traits.add(new HouseAngerTrait());
         const animToInfantryTrait: AnimToInfantryTrait = new AnimToInfantryTrait();
         game.animToInfantryTrait = animToInfantryTrait;
         game.traits.add(animToInfantryTrait);

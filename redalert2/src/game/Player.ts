@@ -12,6 +12,17 @@ interface PlayerOwnedObject {
     buildLimit: number;
     limboData?: any;
 }
+/**
+ * Retail AngerStruct, one element of HouseClass+0x5604 AngerNodes: the anger
+ * this house holds toward `house`. The HouseClass constructor (gamemd.exe.asm:
+ * 438379-438543) gives every existing house a zero node for the new house and
+ * the new house a zero node for every existing one, in array order; no house
+ * holds a node for itself. Game.addPlayer does the same (SPEC-TGT-37).
+ */
+export interface AngerNode {
+    house: Player;
+    anger: number;
+}
 export class Player {
     private _credits: number = 0;
     public readonly name: string;
@@ -52,6 +63,15 @@ export class Player {
      * without a type owns a unit, so it could never change the value.
      */
     public readonly hasThreatNode: boolean;
+    /** Retail HouseClass+0x5604 AngerNodes, in player-list order (SPEC-TGT-37). */
+    public readonly angerNodes: AngerNode[] = [];
+    /**
+     * Retail HouseClass+0x5600 EnemyHouseIndex (-1 = none): the house that
+     * updateAnger last picked. ThreatCoefficients @0x70CD10 adds
+     * [General] EnemyHouseThreatBonus to a candidate of this house
+     * (SPEC-TGT-22).
+     */
+    public enemyHouse?: Player;
     public aiDifficulty?: any;
     public customBotId?: string;
     public powerTrait?: any;
@@ -159,6 +179,46 @@ export class Player {
         }
         return [...this.unitsLostByType.values()].reduce((sum, count) => sum + count, 0);
     }
+    addAngerNode(house: Player): void {
+        this.angerNodes.push({ house, anger: 0 });
+    }
+    /** The anger this house holds toward `house`; 0 without a node. */
+    angerToward(house: Player): number {
+        return this.angerNodes.find(node => node.house === house)?.anger ?? 0;
+    }
+    /**
+     * Retail HouseClass::UpdateAngerNodes @0x504790 (gamemd.exe.asm:
+     * 462471-462570), line by line (SPEC-TGT-38):
+     * 1. `amount` is added to every node whose house is `house` (an int add);
+     *    a house holds no node for itself, so `house === this` adds nothing.
+     * 2. The nodes are walked in order. The best starts at 0 and a node wins
+     *    only on a strict `>`, so only positive anger counts and the first of
+     *    equal nodes keeps it. A node is skipped when its house is defeated
+     *    (+0x1F5), is this house (same ArrayIndex) or is allied to this house
+     *    (this house's +0x5788 bit for it).
+     * 3. The winner becomes the enemy; no winner leaves no enemy.
+     * There is no random draw.
+     *
+     * `isAllied` answers this house's alliance bit for another house. A caller
+     * that still counts a broken alliance (MakeEnemy @0x4F9F90 adds before it
+     * clears the bit) passes its own answer.
+     */
+    updateAnger(amount: number, house: Player, isAllied: (other: Player) => boolean): void {
+        for (const node of this.angerNodes) {
+            if (node.house === house) {
+                node.anger = (node.anger + amount) | 0;
+            }
+        }
+        let best = 0;
+        let enemy: Player | undefined;
+        for (const node of this.angerNodes) {
+            if (node.anger > best && !node.house.defeated && node.house !== this && !isAllied(node.house)) {
+                best = node.anger;
+                enemy = node.house;
+            }
+        }
+        this.enemyHouse = enemy;
+    }
     isCombatant(): boolean {
         return !this.isNeutral && !this.isObserver && !this.defeated;
     }
@@ -174,6 +234,10 @@ export class Player {
     getHash(): number {
         return fnv32a([
             this.credits,
+            // Retail stores EnemyHouseIndex; the node position names the same
+            // house on every client because the nodes follow the player list.
+            this.enemyHouse ? this.angerNodes.findIndex(node => node.house === this.enemyHouse) : -1,
+            ...this.angerNodes.map(node => node.anger),
             ...this.traits.getAll().map(trait => trait.getHash?.() ?? 0)
         ]);
     }

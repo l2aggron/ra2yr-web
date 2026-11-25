@@ -891,11 +891,11 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * The result is the raw double. The auto-target scans convert it in
      * `autoTargetScore`; CanRetaliate compares it as it is.
      *
-     * ceiling: no [General]EnemyHouseThreatBonus term (SPEC-TGT-22). Retail
-     * adds it when the candidate's house is the shooter house's
-     * EnemyHouseIndex (HouseClass+0x5600), which HouseClass::UpdateAngerNodes
-     * @0x504790 picks from the anger each house earned by dealing damage. This
-     * engine keeps no anger nodes; the term needs that mechanic first.
+     * [General] EnemyHouseThreatBonus (RulesClass+0x1090) is added right after
+     * the special-threat term when the shooter house's EnemyHouseIndex
+     * (HouseClass+0x5600, Player.enemyHouse) is the candidate's house
+     * (gamemd.exe.asm:1345212-1345228; SPEC-TGT-22). The enemy comes from the
+     * anger nodes, Player.updateAnger.
      */
     computeThreat(candidate: any, shooter: any, weapon: any, distanceLeptons: number, game: any, coordsGiven: boolean = false): number {
         const coefficients = shooter.owner.hasThreatNode
@@ -920,6 +920,9 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             }
         }
         score = X87Chop.add(X87Chop.mul(coefficients.targetSpecialThreat, candidate.rules.specialThreatValue), score);
+        if (shooter.owner.enemyHouse !== undefined && shooter.owner.enemyHouse === candidate.owner) {
+            score = X87Chop.add(score, game.rules.general.threat.enemyHouseThreatBonus);
+        }
         score = X87Chop.add(X87Chop.mul(coefficients.myEffectiveness,
             weapon.warhead.rules.verses.get(candidate.rules.armor) ?? 0), score);
         // GetHealthRatio @0x5F5C60 is one division, `fild Health` by
@@ -958,8 +961,10 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * the two target vectors GreatestThreat clears when type+0x6B0 is set);
      * neither path was read here. Nor is the `Owner+0x249` rule after VHPScan
      * (gamemd.exe.asm:1312854-1312866), which sets the score to 1 for a
-     * candidate outside the shooter house's EnemyHouseIndex - that needs the
-     * same anger nodes as EnemyHouseThreatBonus.
+     * candidate outside the shooter house's EnemyHouseIndex. The enemy itself
+     * now exists (Player.enemyHouse); the house flag +0x249 that switches the
+     * rule on and its writers were not read, so the rule stays out until they
+     * are (task yr-house-anger-nodes, Known gaps in kflow/specs/targeting.md).
      */
     autoTargetScore(candidate: any, shooter: any, weapon: any, distanceLeptons: number, game: any, coordsGiven: boolean = false): number {
         let score = Math.trunc(this.computeThreat(candidate, shooter, weapon, distanceLeptons, game, coordsGiven));

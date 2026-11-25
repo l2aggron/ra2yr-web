@@ -114,6 +114,18 @@ export class Game {
         this.botManager = botManager;
     }
     addPlayer(player: any) {
+        // Retail HouseClass constructor (gamemd.exe.asm:438379-438543): each
+        // existing house gets a zero anger node for the new one, and the new
+        // house one per existing house, in array order (SPEC-TGT-37). An
+        // observer is not a house that fights, so it holds and gets none.
+        if (!player.isObserver) {
+            for (const other of this.playerList.getAll()) {
+                if (!other.isObserver) {
+                    other.addAngerNode(player);
+                    player.addAngerNode(other);
+                }
+            }
+        }
         this.playerList.addPlayer(player);
         this.constructionWorkers.set(player, this.createConstructionWorker(player));
     }
@@ -796,7 +808,7 @@ export class Game {
     onAllianceChange(alliance: any, initiator: any, formed: boolean) {
         this.events.dispatch(new AllianceChangeEvent(alliance, formed ? AllianceEventType.Formed : AllianceEventType.Broken, initiator));
         this.traits.filter(NotifyAllianceChange).forEach((trait: NotifyAllianceChange) => {
-            trait[NotifyAllianceChange.onChange](alliance, formed, this);
+            trait[NotifyAllianceChange.onChange](alliance, formed, this, initiator);
         });
     }
     update() {

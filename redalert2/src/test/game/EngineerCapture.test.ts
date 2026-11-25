@@ -57,7 +57,9 @@ function setup(opts: { multiEngineer: boolean; hp?: number; captureLevel?: numbe
     // A neighbour that would be hit by any splash-based damage path.
     const neighbour: any = { healthTrait: new HealthTrait(STRENGTH, {} as any, 0.5, CONDITION_RED) };
     const engineerOwner = { buildingsCaptured: 0 };
-    const engineer: any = { owner: engineerOwner };
+    // Not a techno here, so the entry damage adds no house anger (Warhead.addHitAnger);
+    // anger has its own tests in HouseAngerNodes.test.ts.
+    const engineer: any = { owner: engineerOwner, isTechno: () => false };
     const changedOwners: any[] = [];
     const game: any = {
         gameOpts: { multiEngineer: opts.multiEngineer },

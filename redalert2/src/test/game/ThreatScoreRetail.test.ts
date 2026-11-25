@@ -513,3 +513,42 @@ describe('the score is computed the way 0x70CD10 computes it', () => {
         expect((technoRules('', general) as any).threatCoefficients.targetDistance).toBe(f32);
     });
 });
+
+describe('SPEC-TGT-22: [General] EnemyHouseThreatBonus for the shooter house\'s enemy (task yr-house-anger-nodes)', () => {
+    // 0x70CD10 adds RulesClass+0x1090 right after the special-threat term when
+    // Owner+0x5600 (EnemyHouseIndex) is the candidate owner's ArrayIndex
+    // (gamemd.exe.asm:1345215-1345227). Player.enemyHouse is that index.
+    const OTHER = { name: 'Other', isNeutral: false, isAi: false, hasThreatNode: true };
+    const angry = { ...SMART, enemyHouse: ENEMY };
+
+    /** A smart shooter whose weapon hits light armour at 30%, so the later terms are fractions. */
+    const shooter = (owner: any) => {
+        const unit = shooterOf(owner);
+        unit.primaryWeapon = weapon(5, 0.3);
+        return unit;
+    };
+
+    test('SPEC-TGT-22: the enemy house gains 400', () => {
+        // 400 lands right after the special-threat term (0 here), then
+        // 200 x 0.3 = 59.99999999999999 and -200 x 1.0 and 100000 follow, each
+        // chopped: 100259.99999999999, which the scans truncate to 100259.
+        // The bonus added last would give exactly 100260.
+        const value = score(shooter(angry), techno(ENEMY, 3), 3);
+        expect(value).toBe(100259.99999999999);
+        expect(Math.trunc(value)).toBe(100259);
+        expect(score(shooter(SMART), techno(ENEMY, 3), 3)).toBe(99860);
+    });
+
+    test('SPEC-TGT-22: other houses gain nothing', () => {
+        expect(score(shooter(angry), techno(OTHER, 3), 3)).toBe(99860);
+        // A house with no enemy adds nothing to anyone.
+        expect(score(shooter({ ...SMART, enemyHouse: undefined }), techno(ENEMY, 3), 3)).toBe(99860);
+    });
+
+    test('SPEC-TGT-22: the scan prefers the enemy house over an equal candidate of another house', () => {
+        const other = techno(OTHER, 3);
+        const enemy = techno(ENEMY, 3);
+        expect(scan(shooter(angry), [other, enemy])).toBe(enemy);
+        expect(scan(shooter(SMART), [other, enemy])).toBe(other);
+    });
+});
