@@ -1,3 +1,4 @@
+import { unbox } from "@/util/BoxedVar";
 import { MapSpriteTranslation } from "@/engine/renderable/MapSpriteTranslation";
 import { ShpRenderable } from "@/engine/renderable/ShpRenderable";
 import { ObjectType } from "@/engine/type/ObjectType";
@@ -74,7 +75,7 @@ export class VehicleDisguisePlugin {
             this.disguisedAt = isTraitDisguised ? time : undefined;
         }
 
-        const localPlayer = this.localPlayer.value;
+        const localPlayer = unbox<any>(this.localPlayer);
 
         // Update detection status
         if (isTraitDisguised) {

@@ -1,3 +1,4 @@
+import { unbox } from "@/util/BoxedVar";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { SoundKey } from "@/engine/sound/SoundKey";
 export class TntFxPlugin {
@@ -61,7 +62,8 @@ export class TntFxPlugin {
                 }
                 this.disposeBombAnim();
                 const chargeOwner = this.gameObject.tntChargeTrait.getChargeOwner();
-                if (!this.viewer.value || this.alliances.haveSharedIntel(chargeOwner, this.viewer.value)) {
+                const viewer = unbox<any>(this.viewer);
+                if (!viewer || this.alliances.haveSharedIntel(chargeOwner, viewer)) {
                     const anim = this.bombAnim = this.animFactory("BOMBCURS");
                     anim.setRenderOrder(999995);
                     anim.create3DObject();

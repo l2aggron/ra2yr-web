@@ -1,3 +1,4 @@
+import { unbox } from "@/util/BoxedVar";
 import { absorberPipFrames, garrisonPipFrames, garrisonPipsKey } from "@/engine/renderable/entity/occupantPips";
 import { PERSON_EMPTY_PIP } from "@/game/type/PipIndex";
 import { buildingSelectionBoxSegments } from '@/engine/renderable/entity/buildingSelectionBox';
@@ -750,7 +751,7 @@ export class PipOverlay {
         return wrench;
     }
     private objectIsOpaqueToViewer(): boolean {
-        const viewer = this.viewer?.value;
+        const viewer = unbox<any>(this.viewer);
         return !(!viewer || viewer.isObserver) &&
             !(this.gameObject.owner === viewer ||
                 this.alliances.areAllied(this.gameObject.owner, viewer));

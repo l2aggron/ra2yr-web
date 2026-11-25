@@ -1,3 +1,4 @@
+import { unbox } from "@/util/BoxedVar";
 import { EventType } from '@/game/event/EventType';
 import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
 import { Coords } from '@/game/Coords';
@@ -50,18 +51,14 @@ interface Beacon {
 }
 export class BeaconFxHandler {
     private game: Game;
-    private localPlayer: {
-        value: Player;
-    };
+    private localPlayer: Player | { value: Player | undefined } | undefined;
     private renderableManager: RenderableManager;
     private renderer: Renderer;
     private worldSound: WorldSound;
     private disposables: CompositeDisposable;
     private beacons: Map<Player, Beacon[]>;
     private now?: number;
-    constructor(game: Game, localPlayer: {
-        value: Player;
-    }, renderableManager: RenderableManager, renderer: Renderer, worldSound: WorldSound) {
+    constructor(game: Game, localPlayer: Player | { value: Player | undefined } | undefined, renderableManager: RenderableManager, renderer: Renderer, worldSound: WorldSound) {
         this.game = game;
         this.localPlayer = localPlayer;
         this.renderableManager = renderableManager;
@@ -74,7 +71,7 @@ export class BeaconFxHandler {
         player: Player;
         tile: Tile;
     }) => {
-        const localPlayer = this.localPlayer.value;
+        const localPlayer = unbox<Player>(this.localPlayer);
         if ((!localPlayer ||
             localPlayer.isObserver ||
             event.player === localPlayer ||

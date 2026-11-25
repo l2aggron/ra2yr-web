@@ -1,3 +1,4 @@
+import { unbox } from "@/util/BoxedVar";
 import { ObjectType } from "@/engine/type/ObjectType";
 export class InfantryDisguisePlugin {
     private gameObject: any;
@@ -30,7 +31,7 @@ export class InfantryDisguisePlugin {
                 this.lastDisguise = disguise;
                 this.disguisedAt = disguise ? time : undefined;
             }
-            const player = this.localPlayer.value;
+            const player = unbox<any>(this.localPlayer);
             if (disguise) {
                 this.canSeeThroughDisguise =
                     !player ||

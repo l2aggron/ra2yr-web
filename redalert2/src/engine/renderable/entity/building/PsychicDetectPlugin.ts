@@ -1,3 +1,4 @@
+import { unbox } from "@/util/BoxedVar";
 import { DetectionLineFx } from "@/engine/renderable/fx/DetectionLineFx";
 import * as THREE from "three";
 export class PsychicDetectPlugin {
@@ -23,7 +24,7 @@ export class PsychicDetectPlugin {
         this.renderableManager = renderableManager;
     }
     update(delta: number): void {
-        const localPlayer = this.localPlayer?.value ?? this.localPlayer;
+        const localPlayer = unbox<any>(this.localPlayer);
         if (localPlayer === this.gameObject.owner) {
             const detectionLines = this.psychicDetectorTrait.detectionLines;
             const hasChanged = detectionLines !== this.lastDetectionLines;

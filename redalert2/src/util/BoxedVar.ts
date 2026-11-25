@@ -24,3 +24,16 @@ export class BoxedVar<T> {
         return this._onChange.asEvent();
     }
 }
+
+/**
+ * Reads a value that callers pass either boxed or bare. WorldView hands the
+ * render plugins a bare Player, other call sites (and tests) a BoxedVar or a
+ * `{ value }` stub; an `undefined` viewer is a replay.
+ * ceiling: duck typing on `'value' in v` — a Player class that ever grows a
+ * `value` field would be read as a box; switch to an instanceof BoxedVar check
+ * then, and give the `{ value }` stubs a real BoxedVar.
+ */
+export function unbox<T extends object>(v: T | { value: T | undefined } | undefined): T | undefined {
+    if (v === undefined || v === null) return undefined;
+    return 'value' in v ? (v as { value: T | undefined }).value : (v as T);
+}

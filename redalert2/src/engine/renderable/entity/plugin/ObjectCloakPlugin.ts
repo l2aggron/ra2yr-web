@@ -1,3 +1,4 @@
+import { unbox } from "@/util/BoxedVar";
 import { CloakVisualLevel } from "@/game/gameobject/trait/CloakableTrait";
 
 /**
@@ -45,7 +46,7 @@ export class ObjectCloakPlugin {
         // pass a BoxedVar of it. Reading `.value` off a bare Player gave
         // undefined, which counted as "no local player" and drew every enemy's
         // Cloaked object.
-        const player = this.localPlayer && 'value' in this.localPlayer ? this.localPlayer.value : this.localPlayer;
+        const player = unbox<any>(this.localPlayer);
         const canSeeThroughCloak = isCloaked && (!player ||
             this.alliances.haveSharedIntel(player, this.gameObject.owner));
         const visibilityChanged = canSeeThroughCloak !== this.lastCanSeeThroughCloak;
