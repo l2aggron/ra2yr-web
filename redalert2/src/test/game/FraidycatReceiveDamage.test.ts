@@ -27,7 +27,7 @@ import * as crush from '@/game/gameobject/unit/crush';
 // an attacker object, then the panic counter (+0x6D4). InfantryClass::Scatter
 // 0x51D0D0 with a coordinate (asm:506282-506332) runs away from the attacker
 // over the eight neighbours, clockwise from the octant away from it plus a
-// Random::Range(0, 4) - 2 roll. InfantryClass::ProcessIdleDeploy 0x5200C0
+// Random::Range(0, 4) - 2 roll. InfantryClass::ProcessIdleDeploy 0x5200B0
 // (asm:511020-511250) lowers the counter by one a frame and sends a standing
 // Fraidycat off again while it is above 50.
 
@@ -138,7 +138,6 @@ function soldier(game: any, o: InfOpts = {}) {
             currentWaypoint: undefined,
             unreservePathNodes: () => undefined,
         },
-        suppressions: 0,
         attackTrait: { isAnsweringHit: () => false },
         veteranTrait: { hasVeteranAbility: (ability: VeteranAbility) => (o.abilities ?? []).includes(ability) },
         isTechno: () => true,
@@ -148,10 +147,6 @@ function soldier(game: any, o: InfOpts = {}) {
         isAircraft: () => false,
         isBuilding: () => false,
         onAttack: () => undefined,
-    };
-    unit.suppressionTrait = {
-        isSuppressed: () => false,
-        suppress: () => { unit.suppressions++; },
     };
     unit.unitOrderTrait = new UnitOrderTrait(unit);
     unit.healthTrait = {
@@ -398,7 +393,7 @@ describe('the panic counter of 0x517FA0', () => {
     });
 });
 
-describe('the panic tick of 0x5200C0', () => {
+describe('the panic tick of 0x5200B0', () => {
     function idleCivilian(o: InfOpts = {}) {
         const game = fakeGame();
         return { game, unit: soldier(game, o) };

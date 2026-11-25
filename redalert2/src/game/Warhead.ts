@@ -72,7 +72,6 @@ interface TechnoObject extends GameObject {
     veteranTrait?: VeteranTrait;
     moveTrait: MoveTrait;
     unitOrderTrait: UnitOrderTrait;
-    suppressionTrait?: SuppressionTrait;
     missileSpawnTrait?: MissileSpawnTrait;
     crashableTrait?: CrashableTrait;
     submergibleTrait?: SubmergibleTrait;
@@ -217,10 +216,6 @@ interface PathNode {
 interface UnitOrderTrait {
     hasTasks(): boolean;
     addTask(task: any): void;
-}
-interface SuppressionTrait {
-    isSuppressed(): boolean;
-    suppress(): void;
 }
 interface MissileSpawnTrait {
 }
@@ -623,9 +618,8 @@ export class Warhead {
      *   (asm:499390-499398), whose filter is scattersFromCrushWarning with
      *   ignoreMission=false; one that passes runs away from the attacker
      *   (queueScatter with awayFrom). Then the panic counter
-     *   (nextPanicFrames).
-     * - Any other infantryman that is not a Fraidycat goes prone
-     *   (SuppressionTrait).
+     *   (nextPanicFrames). The hit puts no one prone: PanicTrait's tick
+     *   lays a non-Fraidycat down from that counter (0x5200B0).
      * - Then the scatter step of TechnoClass::ReceiveDamage 0x701900
      *   (scattersFromDamage) queues one ScatterTask with an empty coordinate,
      *   for an infantryman that did not run, and for any other Foot.
@@ -655,11 +649,6 @@ export class Warhead {
                 const at = attacker.position.worldPosition;
                 queueScatter(gameWorld as any, infantry as any, { x: at.x, y: at.z });
                 directed = true;
-            }
-            else if (!infantry.rules.fraidycat &&
-                (infantry.moveTrait.isIdle() || infantry.suppressionTrait?.isSuppressed()) &&
-                infantry.suppressionTrait) {
-                infantry.suppressionTrait.suppress();
             }
         }
         if (!directed) {

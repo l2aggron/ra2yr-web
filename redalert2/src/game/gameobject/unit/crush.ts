@@ -303,10 +303,16 @@ export const PANIC_MAX_FRAMES = 300;
  */
 export const PANIC_SEQUENCE_FRAMES = 200;
 /**
- * InfantryClass::ProcessIdleDeploy 0x5200C0 (asm:511126, `cmp [esi+6D4h], 32h;
+ * InfantryClass::ProcessIdleDeploy 0x5200B0 (asm:511126, `cmp [esi+6D4h], 32h;
  * jle`): a Fraidycat runs again only WHILE its panic is above 50.
  */
 export const PANIC_RUN_FRAMES = 50;
+/**
+ * InfantryClass::ProcessIdleDeploy 0x5200B0 (asm 511050-511087, `cmp eax, 32h`):
+ * a non-Fraidycat lies down (sequence 5) WHILE its panic is 50 or more and
+ * gets up (sequence 7) below it.
+ */
+export const PANIC_PRONE_FRAMES = 50;
 
 interface PanicHit {
     /** The hit has an attacker object (param_4 of 0x517FA0 is set). */
@@ -563,7 +569,7 @@ interface AutoCrushGame {
  * game the house's IsHumanPlayer (+0x1EC). This engine's human house is the one
  * that is neither AI nor neutral (BerserkTrait's convention, scattersFromCrushWarning).
  */
-function isHumanHouse(owner: { isAi?: boolean; isNeutral?: boolean }): boolean {
+export function isHumanHouse(owner: { isAi?: boolean; isNeutral?: boolean }): boolean {
     return !owner.isAi && !owner.isNeutral;
 }
 

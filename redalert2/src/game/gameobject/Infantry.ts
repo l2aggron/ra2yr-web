@@ -3,7 +3,6 @@ import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { StanceType } from '@/game/gameobject/infantry/StanceType';
 import { InfDeathType } from '@/game/gameobject/infantry/InfDeathType';
 import { MoveTrait } from '@/game/gameobject/trait/MoveTrait';
-import { SuppressionTrait } from '@/game/gameobject/trait/SuppressionTrait';
 import { Techno } from '@/game/gameobject/Techno';
 import { IdleActionTrait } from '@/game/gameobject/trait/IdleActionTrait';
 import { CrashableTrait } from '@/game/gameobject/trait/CrashableTrait';
@@ -29,7 +28,6 @@ export class Infantry extends Techno {
     crateBonuses: CrateBonuses;
     moveTrait: MoveTrait;
     crashableTrait?: CrashableTrait;
-    suppressionTrait?: SuppressionTrait;
     agentTrait?: AgentTrait;
     harvesterTrait?: HarvesterTrait;
     idleActionTrait: IdleActionTrait;
@@ -48,10 +46,6 @@ export class Infantry extends Techno {
         if (infantry.rules.crashable) {
             infantry.crashableTrait = new CrashableTrait(infantry);
             infantry.traits.add(infantry.crashableTrait);
-        }
-        if (!infantry.rules.fearless) {
-            infantry.suppressionTrait = new SuppressionTrait();
-            infantry.traits.add(infantry.suppressionTrait);
         }
         if (infantry.rules.agent) {
             infantry.agentTrait = new AgentTrait();
@@ -80,14 +74,17 @@ export class Infantry extends Techno {
         this.infDeathType = InfDeathType.Gunfire;
         this.crateBonuses = new CrateBonuses();
     }
+    /** Prone comes from the panic counter (PanicTrait.prone, retail +0x6DB, 0x5200B0). */
     get stance(): StanceType {
-        return this._stance === StanceType.None &&
-            this.suppressionTrait?.isSuppressed()
+        return this._stance === StanceType.None && this.panicTrait?.prone
             ? StanceType.Prone
             : this._stance;
     }
     set stance(value: StanceType) {
         this._stance = value;
+        if (value === StanceType.Deployed && this.panicTrait) {
+            this.panicTrait.prone = false;
+        }
         this.moveTrait.setDisabled([StanceType.Deployed, StanceType.Cheer].includes(value));
         this.attackTrait?.setDisabled([StanceType.Paradrop, StanceType.Cheer].includes(value));
     }

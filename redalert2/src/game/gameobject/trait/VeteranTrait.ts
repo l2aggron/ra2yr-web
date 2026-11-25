@@ -19,7 +19,6 @@ interface GameObject {
     armedTrait?: ArmedTrait;
     cloakableTrait?: CloakableTrait;
     sensorsTrait?: SensorsTrait;
-    suppressionTrait?: any;
     unitOrderTrait: any;
     explodes?: boolean;
     radarInvisible?: boolean;
@@ -239,9 +238,6 @@ export class VeteranTrait implements NotifyTargetDestroy {
                 gameObject.sensorsTrait = new SensorsTrait();
                 gameManager.addObjectTrait(gameObject, gameObject.sensorsTrait);
             }
-        }
-        if (gameObject.isInfantry() && this.hasVeteranAbility(VeteranAbility.FEARLESS)) {
-            gameObject.suppressionTrait?.disable?.();
         }
         if (this.hasVeteranAbility(VeteranAbility.C4)) {
             if (!gameObject.c4) {

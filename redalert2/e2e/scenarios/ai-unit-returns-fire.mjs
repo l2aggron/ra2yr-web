@@ -1,6 +1,6 @@
 // A unit that takes a hit turns on whoever fired it -- task
 // yr-auto-acquire-range, SPEC-TGT-15/16/16a/27/28/29. Grouped: one corridor,
-// one fixed view, two phases.
+// one fixed view, four phases.
 //
 // Retail TechnoClass::ReceiveDamage 0x701900 asks CanRetaliate 0x7087C0 and,
 // when it passes, calls Override_Mission(Attack, attacker) (vtable +0x1F4):
@@ -23,13 +23,27 @@
 //   Grizzly 4 tiles east of it. Retail InfantryClass::ReceiveDamage 0x517FA0
 //   sends it away from the attacker: the first tile it runs to is not east of
 //   where it stood. The panic counter then holds at 300 and drops one a tick;
-//   InfantryClass::ProcessIdleDeploy 0x5200C0 sends it off again each time it
+//   InfantryClass::ProcessIdleDeploy 0x5200B0 sends it off again each time it
 //   stands with the counter above 50, so it takes more than one ScatterTask
 //   within 250 ticks. This hit goes through Warhead.inflictDamage (the
 //   Grizzly's own warhead), the path a landed shot takes; phases 1-2 call
 //   healthTrait.inflictDamage, which skips the warhead's scatter block.
 //   Red without the fix: the pre-5.3zz engine gives the CIV1 one random
 //   ScatterTask and nothing after it.
+//
+// Phase 4 `prone` (task 5.5cc yr-prone-from-panic-counter, AC-13, AC-14) --
+//   three E1 (Fraidycat=no) in turn at corridor +8, each hit once through the
+//   warhead of a frozen Grizzly 4 tiles east of it: an idle AI E1, an idle
+//   human E1, and a human E1 that gets a Move order 4 tiles west 10 ticks
+//   after it lies down. The hit sets the panic counter to 100; retail
+//   InfantryClass::ProcessIdleDeploy 0x5200B0 lays a non-Fraidycat down
+//   (sequence 5) WHILE the counter is 50 or more and stands it up (sequence 7)
+//   below 50, so the AI E1 lies for 50 ticks. A move order stands a prone
+//   human-house infantryman up (asm:502384-502407), so the ordered E1 walks
+//   upright with its counter still above 50. Every write of PanicTrait.prone
+//   is recorded with its tick.
+//   Red without the fix: the pre-5.5cc engine has no PanicTrait.prone, and
+//   its 30-tick SuppressionTrait timer lays the E1 down for 30 ticks.
 //
 // Every hit is one call of healthTrait.inflictDamage credited to the
 // attacker's weapon, and the attacker is frozen (no move, no fire), so the
@@ -56,6 +70,12 @@ const FRAIDYCAT = 'CIV1';
 const FRAIDYCAT_AT = 8;            // corridor column of the CIV1; the Grizzly stands 4 tiles east
 const FRAIDYCAT_WINDOW_TICKS = 250; // retail's run lasts about 250 frames (300 down to 50)
 const FRAIDYCAT_ROWS = 4;          // rows framed above and below the corridor for the run
+const PRONE_INFANTRY = 'E1';       // GI: Fraidycat=no, Fearless=no, Crawls=yes (artmd [GISequence] Down=260,2,2)
+const PRONE_AT = 8;                // corridor column of the E1; the Grizzly stands 4 tiles east
+const PRONE_WINDOW_TICKS = 120;    // 0x5200B0 holds it down from 100 to 50: 50 ticks, plus margin
+const PRONE_MOVE_DELAY = 10;       // ticks after it lies down before the Move order
+const PRONE_MOVE_TILES = 4;        // the Move order sends the E1 this far west
+const PRONE_STANCE = 2;            // StanceType.Prone
 
 /** Retail's adjacency table 0x89F688 as (drx, dry): N, NE, E, SE, S, SW, W, NW (ScatterPositionHelper.ts). */
 const ADJACENT_CELLS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
@@ -270,6 +290,88 @@ const fraidycatRow = (page, corridor, windowTicks) =>
         return out;
     }, [corridor.rx, corridor.ry, FRAIDYCAT, UNIT, FRAIDYCAT_AT, windowTicks]);
 
+/**
+ * Phase 4: an E1 at corridor +8 and a frozen Grizzly at +12, one hit through
+ * the Grizzly's warhead. Every change of PanicTrait.prone is recorded with its
+ * tick, the panic counter and MoveTrait.isIdle. `moveDelay` (null: no order)
+ * is the wait in ticks after the E1 lies down before a Move order sends it
+ * PRONE_MOVE_TILES west; samples taken while it moves count how often its
+ * stance reads Prone.
+ */
+const proneRow = (page, corridor, victimIsAi, moveDelay, windowTicks) =>
+    page.evaluate(async ([rx, ry, name, attackerName, at, isAi, delay, limit, proneStance, moveOrder, moveTiles]) => {
+        const api = window.__aq;
+        const victim = api.spawn(name, isAi ? api.enemy : api.me, rx + at, ry);
+        const attacker = api.spawn(attackerName, isAi ? api.me : api.enemy, rx + at + 4, ry);
+        api.freeze(attacker);
+        api.cast({ victim, attacker });
+        await api.waitTicks(30);
+        const panic = victim.panicTrait;
+        const hasProneFlag = !!panic && 'prone' in panic;
+        let prone = !!panic?.prone;
+        const flips = [];
+        if (panic) {
+            Object.defineProperty(panic, 'prone', {
+                configurable: true,
+                get: () => prone,
+                set: (value) => {
+                    if (value !== prone) {
+                        flips.push({ prone: value, tick: api.tick(), frames: panic.frames, idle: victim.moveTrait.isIdle() });
+                    }
+                    prone = value;
+                },
+            });
+        }
+        const start = { rx: victim.tile.rx, ry: victim.tile.ry };
+        const weapon = attacker.primaryWeapon;
+        const t0 = api.tick();
+        weapon.warhead.inflictDamage(10, victim, { obj: attacker, player: attacker.owner, weapon }, api.game, true);
+        const panicAtHit = panic?.frames ?? null;
+        let orderTick = null;
+        let movingSamples = 0;
+        let movingProneSamples = 0;
+        let proneStanceSamples = 0;
+        const box = { minDrx: 0, maxDrx: 0, minDry: 0, maxDry: 0 };
+        while (api.tick() - t0 < limit) {
+            await api.sleep(10);
+            if (!victim.tile) break;
+            const stanceProne = victim.stance === proneStance;
+            if (stanceProne) proneStanceSamples++;
+            if (victim.moveTrait.isMoving()) {
+                movingSamples++;
+                if (stanceProne) movingProneSamples++;
+            }
+            const drx = victim.tile.rx - start.rx;
+            const dry = victim.tile.ry - start.ry;
+            box.minDrx = Math.min(box.minDrx, drx);
+            box.maxDrx = Math.max(box.maxDrx, drx);
+            box.minDry = Math.min(box.minDry, dry);
+            box.maxDry = Math.max(box.maxDry, dry);
+            if (delay !== null && orderTick === null && flips[0]?.prone && api.tick() - flips[0].tick >= delay) {
+                window.__ra2debug.actionsApi.orderUnits([victim.id], moveOrder, start.rx - moveTiles, start.ry);
+                orderTick = api.tick() - t0;
+            }
+        }
+        const down = flips.find((flip) => flip.prone);
+        const up = down ? flips.find((flip) => !flip.prone && flip.tick >= down.tick) : undefined;
+        const out = {
+            ownerIsAi: victim.owner.isAi, hasProneFlag, panicAtHit, panicAtEnd: panic?.frames ?? null,
+            downTick: down ? down.tick - t0 : null,
+            upTick: up ? up.tick - t0 : null,
+            proneTicks: down && up ? up.tick - down.tick : null,
+            panicAtUp: up ? up.frames : null,
+            idleAtUp: up ? up.idle : null,
+            flips: flips.map((flip) => `${flip.prone ? 'down' : 'up'}@${flip.tick - t0}(p${flip.frames}${flip.idle ? '' : ',moving'})`).join(' '),
+            orderTick, movingSamples, movingProneSamples, proneStanceSamples,
+            endDrx: victim.tile ? victim.tile.rx - start.rx : null,
+            elapsed: api.tick() - t0, ...box,
+        };
+        api.kill(victim);
+        api.kill(attacker);
+        return out;
+    }, [corridor.rx, corridor.ry, PRONE_INFANTRY, UNIT, PRONE_AT, victimIsAi, moveDelay, windowTicks,
+        PRONE_STANCE, OrderType.Move, PRONE_MOVE_TILES]);
+
 // Sim ticks per wall second at the running speed (GameSpeed x 15), read once from the page.
 let ticksPerSecond = 60;
 const seconds = (ticks) => (ticks === null ? null : +(ticks / ticksPerSecond).toFixed(2));
@@ -355,6 +457,33 @@ export async function run({ page, expect, table, section, log }) {
         'scatterTicks', 'firstTargetDrx', 'firstTargetDry', 'firstTarget', 'allowedFirst', 'firstMove', 'firstMoveTick',
         'firstMoveS', 'firstAwayFrom', 'attackerAt', 'victimAt',
         'minDrx', 'maxDrx', 'minDry', 'maxDry', 'elapsed', 'elapsedS']);
+
+    section('phase 4 -- prone: an E1 hit once by a frozen Grizzly 4 tiles east (AC-13, AC-14)');
+    // The same rows and camera as phase 3: the E1 and its Grizzly stand on the corridor row.
+    await page.evaluate(() => window.__aq.cast({}));
+    const proneReveal = await revealCast(page, [], { extraTiles: rows });
+    let proneFrame;
+    for (const padding of [0.85, 0.7, 0.55, 0.45]) {
+        proneFrame = await frameCast(page, [], { extraTiles: rows, padding });
+        if (proneFrame.visible) break;
+    }
+    log(`  prone frame: zoom ${proneFrame.zoom.got}, box ${JSON.stringify(proneFrame.box)}, `
+        + `visible ${proneFrame.visible}, shrouded ${proneReveal.shrouded.length}`);
+    const prone = [];
+    await caption(page, 'ai-unit-returns-fire / prone: idle AI E1 hit once by a Grizzly 4 tiles east\n'
+        + 'AC-13: lies down for 48-52 ticks (panic 100 -> 50); speed 6');
+    prone.push({ victim: 'ai idle', ...(await proneRow(page, corridor, true, null, PRONE_WINDOW_TICKS)) });
+    await caption(page, 'ai-unit-returns-fire / prone: idle human E1 hit once by a Grizzly 4 tiles east\n'
+        + 'F1: a move-idle human E1 lies down too; speed 6');
+    prone.push({ victim: 'human idle', ...(await proneRow(page, corridor, false, null, PRONE_WINDOW_TICKS)) });
+    await caption(page, `ai-unit-returns-fire / prone: prone human E1 ordered ${PRONE_MOVE_TILES} tiles west\n`
+        + 'AC-14: the Move order stands it up, it walks upright; speed 6');
+    prone.push({ victim: 'human move', ...(await proneRow(page, corridor, false, PRONE_MOVE_DELAY, PRONE_WINDOW_TICKS)) });
+    table('  prone rows', prone.map((row) => ({
+        ...row, downS: seconds(row.downTick), upS: seconds(row.upTick), proneS: seconds(row.proneTicks), orderS: seconds(row.orderTick),
+    })), ['victim', 'ownerIsAi', 'hasProneFlag', 'panicAtHit', 'downTick', 'downS', 'upTick', 'upS', 'proneTicks', 'proneS',
+        'panicAtUp', 'idleAtUp', 'orderTick', 'orderS', 'movingSamples', 'movingProneSamples', 'proneStanceSamples',
+        'endDrx', 'flips', 'panicAtEnd', 'elapsed']);
     await caption(page, 'ai-unit-returns-fire: done');
 
     section('expectations');
@@ -410,6 +539,41 @@ export async function run({ page, expect, table, section, log }) {
     expect(fraidycat.minDrx >= -FRAIDYCAT_AT && fraidycat.maxDrx <= CORRIDOR - FRAIDYCAT_AT
         && fraidycat.minDry >= -FRAIDYCAT_ROWS && fraidycat.maxDry <= FRAIDYCAT_ROWS,
         'fraidycat: the CIV1 stayed inside the framed rows', fraidycat);
+    expect(proneReveal.clear, 'prone: the framed rows are out of the shroud', { shrouded: proneReveal.shrouded });
+    expect(proneFrame.visible, 'prone: the framed rows are in the viewport', proneFrame);
+    for (const row of prone) {
+        expect(row.ownerIsAi === (row.victim === 'ai idle'), `prone ${row.victim}: the E1 belongs to the intended house`, row);
+        expect(row.hasProneFlag && row.panicAtHit === 100, `prone ${row.victim}: the hit sets the panic counter to 100`,
+            { hasProneFlag: row.hasProneFlag, panicAtHit: row.panicAtHit });
+        expect(row.minDrx >= -PRONE_AT && row.maxDrx <= CORRIDOR - PRONE_AT
+            && row.minDry >= -FRAIDYCAT_ROWS && row.maxDry <= FRAIDYCAT_ROWS,
+            `prone ${row.victim}: the E1 stayed inside the framed rows`, row);
+    }
+    const proneAi = prone.find((row) => row.victim === 'ai idle');
+    expect(proneAi.downTick !== null && proneAi.downTick <= 2,
+        'AC-13: the idle AI E1 lies down on the first tick after the hit',
+        { downTick: proneAi.downTick, flips: proneAi.flips });
+    expect(proneAi.proneTicks !== null && proneAi.proneTicks >= 48 && proneAi.proneTicks <= 52,
+        'AC-13: the idle AI E1 stays prone for 48 to 52 ticks (0x5200B0: the counter falls from 100 below 50)',
+        { proneTicks: proneAi.proneTicks, proneS: seconds(proneAi.proneTicks), panicAtUp: proneAi.panicAtUp, flips: proneAi.flips });
+    const proneHuman = prone.find((row) => row.victim === 'human idle');
+    expect(proneHuman.downTick !== null,
+        'F1: the idle human E1 lies down too',
+        { downTick: proneHuman.downTick, proneTicks: proneHuman.proneTicks, flips: proneHuman.flips });
+    const proneMove = prone.find((row) => row.victim === 'human move');
+    expect(proneMove.downTick !== null && proneMove.orderTick !== null,
+        'AC-14: the human E1 lay down before it got the Move order',
+        { downTick: proneMove.downTick, orderTick: proneMove.orderTick, flips: proneMove.flips });
+    expect(proneMove.upTick !== null && proneMove.upTick >= proneMove.orderTick && proneMove.panicAtUp >= 50
+        && proneMove.idleAtUp === false,
+        'AC-14: the Move order stands the human E1 up while its counter is still 50 or more',
+        { orderTick: proneMove.orderTick, upTick: proneMove.upTick, panicAtUp: proneMove.panicAtUp,
+            idleAtUp: proneMove.idleAtUp, flips: proneMove.flips });
+    expect(proneMove.movingSamples > 0 && proneMove.movingProneSamples === 0
+        && proneMove.endDrx !== null && proneMove.endDrx <= 1 - PRONE_MOVE_TILES,
+        'AC-14: the human E1 walks to its destination upright (no moving sample reads Prone)',
+        { movingSamples: proneMove.movingSamples, movingProneSamples: proneMove.movingProneSamples,
+            endDrx: proneMove.endDrx, flips: proneMove.flips });
     const human = ordered.find((entry) => entry.victim === 'human');
     expect(human.firedTick === null && human.turnedTo <= human.underWayAt + 1 && human.endRx <= 2,
         'AC-9: a human unit on a Move order, hit from outside its Sight, keeps driving to its destination',
