@@ -58,6 +58,9 @@ export class Anim {
     public extraLight: THREE.Vector3;
     public worldSound?: WorldSound;
     public renderOrder: number = 0;
+    // The bridge bucket (bridgeRenderOrder.ts): 0 leaves the meshes alone. Kept
+    // apart from `renderOrder`, which also turns depth testing off and bars batching.
+    private bridgeBucket: number = 0;
     public name: string;
     public palette: Palette;
     public withPosition: WithPosition;
@@ -184,6 +187,13 @@ export class Anim {
                 (shapeMesh as any).material.transparent = !!this.renderOrder;
             }
             const mainObj3D = this.mainObj.get3DObject();
+            if (this.bridgeBucket && mainObj3D) {
+                // Only the draw order moves; depthTest and transparent stay as
+                // the sprite made them. Batches key on renderOrder (MeshBatchManager).
+                mainObj3D.traverse((object) => {
+                    object.renderOrder = this.bridgeBucket;
+                });
+            }
             if (mainObj3D) {
                 container.add(mainObj3D);
             }
@@ -205,6 +215,13 @@ export class Anim {
             throw new Error("Render order must be set before 3DObject is created");
         }
         this.renderOrder = order;
+    }
+    /** Puts the anim's meshes in a bridge bucket; like setRenderOrder, before the 3D object exists. */
+    setBridgeBucket(bucket: number): void {
+        if (this.mainObj) {
+            throw new Error("Bridge bucket must be set before 3DObject is created");
+        }
+        this.bridgeBucket = bucket;
     }
     private computeSpriteAnchorOffset(spriteOffset: {
         x: number;

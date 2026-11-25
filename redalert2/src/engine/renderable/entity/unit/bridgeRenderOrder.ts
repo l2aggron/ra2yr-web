@@ -369,3 +369,43 @@ export function bridgeBucketIfChanged(memo: BridgeBucketMemo, inputs: BridgeOrde
     return computeBridgeRenderOrder(inputs, bucketNeedsDeckScan(inputs)
         && hasLiftingDeckNearby(map, inputs.tile, inputs.drawHeight));
 }
+
+/** What a muzzle anim reads off the unit that fires it. */
+export interface BridgeFirer {
+    tile?: DeckTile;
+    onBridge?: boolean;
+    zone?: ZoneType;
+    tileElevation: number;
+}
+
+/** Restores the pre-fix bucket 0 for every muzzle anim, so an e2e run can be watched red. */
+const LEGACY_MUZZLE_OVERRIDE = "legacy";
+
+function readMuzzleBucketOverride(): string | null {
+    // Read per shot, not cached: a firing is rare next to the per-frame scans above.
+    const scope = globalThis as any;
+    return scope.__ra2debug?.muzzleBucketOverride ??
+        scope.process?.env?.E2E_MUZZLE_BUCKET_OVERRIDE ??
+        null;
+}
+
+/**
+ * The bridge bucket of a weapon's muzzle anim. Retail draws the flash with the
+ * Z-buffer at the firer's own height (AnimClass created at the FLH point,
+ * 0x421EA0), so the flash sits in front of the deck exactly when its firer
+ * does. The inputs come from the FIRER, not from the flash position: the flash
+ * stands one FLH offset off the firer's cell and its own tile can say "ground"
+ * while the firer stands on the deck.
+ */
+export function firerAnimBucket(firer: BridgeFirer, map: DeckNeighbourhood | undefined): number {
+    if (readMuzzleBucketOverride() === LEGACY_MUZZLE_OVERRIDE) {
+        return 0;
+    }
+    const inputs: BridgeBucketUnit = {
+        onBridge: !!firer.onBridge,
+        zone: firer.zone as ZoneType,
+        drawHeight: firer.tile ? firer.tile.z + firer.tileElevation : 0,
+    };
+    return computeBridgeRenderOrder(inputs, bucketNeedsDeckScan(inputs)
+        && hasLiftingDeckNearby(map, firer.tile, inputs.drawHeight));
+}

@@ -18,6 +18,7 @@ import { BatchedMesh } from "@/engine/gfx/batch/BatchedMesh";
 import { ObjectRules } from "@/game/rules/ObjectRules";
 import { quaternionFromVec3 } from "@/game/math/geometry";
 import { PaletteType } from "@/engine/type/PaletteType";
+import { DeckNeighbourhood, firerAnimBucket } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import * as THREE from "three";
 export class Projectile {
     private static sonicWaveGeometry?: THREE.PlaneGeometry;
@@ -53,7 +54,9 @@ export class Projectile {
     public renderableManager?: any;
     public vxlBuilder?: any;
     public lineTrailFx?: LineTrailFx;
-    constructor(gameObject: any, rules: any, imageFinder: any, voxels: any, voxelAnims: any, theater: any, palette: any, specialPalette: any, camera: any, gameSpeed: any, lighting: any, lightingDirector: any, vxlBuilderFactory: any, useSpriteBatching: boolean, useMeshInstancing: boolean) {
+    private deckNeighbourhood?: DeckNeighbourhood;
+    constructor(gameObject: any, rules: any, imageFinder: any, voxels: any, voxelAnims: any, theater: any, palette: any, specialPalette: any, camera: any, gameSpeed: any, lighting: any, lightingDirector: any, vxlBuilderFactory: any, useSpriteBatching: boolean, useMeshInstancing: boolean, deckNeighbourhood?: DeckNeighbourhood) {
+        this.deckNeighbourhood = deckNeighbourhood;
         this.gameObject = gameObject;
         this.rules = rules;
         this.imageFinder = imageFinder;
@@ -317,6 +320,10 @@ export class Projectile {
             if (animName) {
                 renderableManager.createTransientAnim(animName, (anim: any) => {
                     anim.setPosition(this.gameObject.position.worldPosition);
+                    // The flash is drawn in front of the deck exactly when its firer is.
+                    if (this.gameObject.fromObject) {
+                        anim.setBridgeBucket(firerAnimBucket(this.gameObject.fromObject, this.deckNeighbourhood));
+                    }
                     if (fireOffset.length) {
                         anim.extraOffset = { x: fireOffset[0], y: -fireOffset[1] / 2 };
                     }
