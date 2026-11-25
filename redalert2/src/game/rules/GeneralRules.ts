@@ -85,6 +85,14 @@ export class GeneralRules {
     public cliffBackImpassability!: number;
     public closeEnough!: number;
     public maxWaypointPathLength!: number;
+    // Retail [General] TrackedUphill / TrackedDownhill / WheeledUphill /
+    // WheeledDownhill (Rules+0x768 / +0x770 / +0x778 / +0x780, ReadDouble,
+    // gamemd.exe.asm:1073281-1073319): the slope factors of the Drive and Ship
+    // speed target, see DriveLocomotor.computeSpeedTarget. Default 1.0.
+    public trackedUphill!: number;
+    public trackedDownhill!: number;
+    public wheeledUphill!: number;
+    public wheeledDownhill!: number;
     public engineer!: string;
     public engineerCaptureLevel!: number;
     public technician!: string;
@@ -249,6 +257,11 @@ export class GeneralRules {
         this.maximumCheerRate = ini.getNumber('MaximumCheerRate');
         this.maximumQueuedObjects = ini.getNumber('MaximumQueuedObjects');
         this.maxWaypointPathLength = ini.getNumber('MaxWaypointPathLength');
+        // ReadDouble keeps the float32 of the ini text (see BuildSpeed above).
+        this.trackedUphill = Math.fround(ini.getNumber('TrackedUphill', 1));
+        this.trackedDownhill = Math.fround(ini.getNumber('TrackedDownhill', 1));
+        this.wheeledUphill = Math.fround(ini.getNumber('WheeledUphill', 1));
+        this.wheeledDownhill = Math.fround(ini.getNumber('WheeledDownhill', 1));
         // Rules+0x57C is a float32 (ReadDouble, then fstp dword; asm 1072810-1072813).
         this.multipleFactory = Math.fround(ini.getNumber('MultipleFactory', 1));
         this.normalTargetingDelay = ini.getNumber('NormalTargetingDelay');

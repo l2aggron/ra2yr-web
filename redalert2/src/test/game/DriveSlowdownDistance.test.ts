@@ -91,18 +91,20 @@ type Step = {
 function drive(rules: TechnoRules, cells: number, startOffset = 0): { steps: Step[]; locomotor: any } {
     const game: any = {
         currentTick: 100,
-        rules: { general: {} },
+        // Flat clear land at full health: the speed target is 1 (5.3zc).
+        rules: { general: {}, audioVisual: { conditionYellow: 0.5 } },
         map: { terrain: { getPassableSpeed: () => 1 } },
     };
     const position = new Vector2(CELL / 2 + startOffset, CELL / 2);
     const unit: any = {
         rules,
         direction: FacingUtil.fromMapCoords(new Vector2(1, 0)),
-        tile: { rx: 0, ry: 0 },
+        tile: { rx: 0, ry: 0, z: 0, rampType: 0 },
         onBridge: false,
         isInfantry: () => false,
         isVehicle: () => true,
-        moveTrait: { baseSpeed: rules.speed, velocity: new Vector3(), speedPenalty: 0 },
+        healthTrait: { getHitPoints: () => 100, getMaxHitPoints: () => 100 },
+        moveTrait: { maxSpeed: rules.speed, velocity: new Vector3() },
         position: { getMapPosition: () => position.clone() },
     };
     const locomotor: any = new LocomotorFactory(game).create(unit);
@@ -110,7 +112,7 @@ function drive(rules: TechnoRules, cells: number, startOffset = 0): { steps: Ste
     // MoveTask keeps the path reversed: the last node is the next waypoint.
     const path: any[] = [];
     for (let k = cells; k >= 1; k--) {
-        path.push({ tile: { rx: k, ry: 0 } });
+        path.push({ tile: { rx: k, ry: 0, z: 0, rampType: 0 } });
     }
     const steps: Step[] = [];
     let open: Step | undefined;
@@ -134,7 +136,7 @@ function drive(rules: TechnoRules, cells: number, startOffset = 0): { steps: Ste
             position.x += distance.x;
             position.y += distance.z;
             open.moved += Math.abs(distance.x) + Math.abs(distance.z);
-            unit.tile = { rx: Math.floor(position.x / CELL), ry: Math.floor(position.y / CELL) };
+            unit.tile = { rx: Math.floor(position.x / CELL), ry: Math.floor(position.y / CELL), z: 0, rampType: 0 };
             if (done) {
                 // Same game tick: MoveTask takes the next waypoint and ticks again.
                 break;
@@ -208,20 +210,20 @@ describe('Drive speed fraction near the destination (SPEC-LOCO-31..33)', () => {
         expect(steps[firstSlow - 1].after).toBe(1);
     });
 
-    test('AC-4: the movement per tick follows the fraction (floor of fraction x baseSpeed)', () => {
+    test('AC-4: the movement per tick follows the fraction (floor of fraction x floor(maxSpeed), 0x4DB1A0)', () => {
         const rules = rulesOf('APOC');
         const { steps } = drive(rules, 8);
         const cruise = Math.floor(rules.speed);
         expect(cruise).toBe(15);
-        // Every tick but the arrival one moves floor(fraction x baseSpeed).
+        // Every tick but the arrival one moves floor(fraction x floor(maxSpeed)).
         for (const step of steps.slice(0, -1)) {
-            const speed = step.after * rules.speed;
+            const speed = step.after * cruise;
             expect(step.moved).toBeCloseTo(speed > 1 ? Math.floor(speed) : speed, 9);
         }
         const atFloor = steps.filter((step) => step.after === FLOOR).slice(0, -1);
         expect(atFloor.length).toBeGreaterThan(10);
         for (const step of atFloor) {
-            // floor(0.3 x 15.75) = 4 leptons a tick against 15 at cruise.
+            // floor(0.3f x 15) = 4 leptons a tick against 15 at cruise.
             expect(step.moved).toBeCloseTo(4, 9);
         }
     });

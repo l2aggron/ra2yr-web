@@ -1,6 +1,6 @@
 import { Coords } from '../Coords';
 import { EventDispatcher } from '../../util/event';
-import { rampHeights } from '@/game/theater/rampHeights';
+import { rampHeightAt } from '@/game/theater/rampHeights';
 import { Vector3 } from '../math/Vector3';
 import { Vector2 } from '../math/Vector2';
 import { roundToDecimals } from '../../util/math';
@@ -182,13 +182,7 @@ export class ObjectPosition {
         return new Vector2(half + offset.width, half + offset.height);
     }
     interpolateRampHeight(x: number, y: number, rampType: number): number {
-        const heights = rampHeights[rampType];
-        const h1 = heights[1];
-        const h0 = heights[0];
-        return (h1 * (1 - x) * (1 - y) +
-            heights[2] * x * (1 - y) +
-            h0 * (1 - x) * y +
-            heights[3] * x * y);
+        return rampHeightAt(x, y, rampType);
     }
     updateWorldPosition(tile: Tile, offset: Vector2): void {
         const x = offset.x + this._centerOffset.x;

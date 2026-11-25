@@ -10,7 +10,6 @@ import { PlantC4Task } from "@/game/gameobject/task/PlantC4Task";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { MovementZone } from "@/game/type/MovementZone";
-import { LocomotorType } from "@/game/type/LocomotorType";
 interface AttackOrderOptions {
     forceAttack?: boolean;
     noIvanBomb?: boolean;
@@ -185,12 +184,6 @@ export class AttackOrder extends Order {
                 }
             }
             else {
-                if (tasks.length &&
-                    unit.isUnit() &&
-                    (unit.rules.locomotor === LocomotorType.Vehicle ||
-                        unit.rules.locomotor === LocomotorType.Ship)) {
-                    unit.moveTrait.speedPenalty = 0.5;
-                }
                 const existingAttackTask = tasks.find((task) => task.constructor === AttackTask && !task.isCancelling());
                 if (existingAttackTask?.getWeapon().warhead.rules.temporal) {
                     existingAttackTask.setForceAttack(this.forceAttack);

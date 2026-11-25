@@ -98,7 +98,6 @@ export class MoveTrait {
     private gameObject: GameObject;
     private tileOccupation: TileOccupation;
     private disabled: boolean = false;
-    private speedPenalty: number = 0;
     private velocity: Vector3 = new Vector3();
     private reservedPathNodes: PathNode[] = [];
     private moveState: MoveState = MoveState.Idle;
@@ -116,16 +115,25 @@ export class MoveTrait {
      * locomotor for the life of the unit.
      */
     jumpjetWobblePhase: number = 0;
-    get baseSpeed(): number {
+    /**
+     * The speed with no damage factor: what the Drive and Ship locomotors
+     * multiply their speed fraction by. Retail puts the damage factor into the
+     * fraction's target, once per cell step (DriveLocomotor.computeSpeedTarget),
+     * and a cancelled move slows through Stop_Moving's 0.3f cap on that target
+     * (0x4AFE00, SPEC-LOCO-35).
+     */
+    get maxSpeed(): number {
         return (this.gameObject.rules.speed *
             (this.gameObject.veteranTrait?.getVeteranSpeedMultiplier() ?? 1) *
-            this.gameObject.crateBonuses.speed *
+            this.gameObject.crateBonuses.speed);
+    }
+    get baseSpeed(): number {
+        return (this.maxSpeed *
             (this.gameObject.isVehicle() &&
                 this.gameObject.healthTrait.health <= 50 &&
                 this.gameObject.rules.locomotor !== LocomotorType.Hover
                 ? 0.75
-                : 1) *
-            (1 - this.speedPenalty));
+                : 1));
     }
     constructor(gameObject: GameObject, tileOccupation: TileOccupation) {
         this.gameObject = gameObject;
@@ -190,7 +198,6 @@ export class MoveTrait {
         this.handleTileChange(oldTile, bridge, true, gameState, true);
         if (!preserveMovement) {
             this.unreservePathNodes();
-            this.speedPenalty = 0;
             this.velocity.set(0, 0, 0);
             this.moveState = MoveState.Idle;
             this.collisionState = CollisionState.Resolved;

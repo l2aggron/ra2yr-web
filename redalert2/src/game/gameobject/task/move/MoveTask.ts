@@ -966,7 +966,7 @@ export class MoveTask extends Task {
         }
         if (unit.moveTrait.moveState === MoveState.Moving) {
             const locomotor = unit.moveTrait.locomotor;
-            const { distance, done, isTeleport } = locomotor.tick(unit, this.currentWaypointLeptons, this.destinationLeptons, (this.isCancelling() || !this.path!.length) && !this.cancelRepositionPending);
+            const { distance, done, isTeleport } = locomotor.tick(unit, this.currentWaypointLeptons, this.destinationLeptons, (this.isCancelling() || !this.path!.length) && !this.cancelRepositionPending, this.isCancelling() && !this.cancelRepositionPending);
             if (isTeleport) {
                 unit.traits.filter(NotifyTeleport).forEach((trait) => {
                     trait[NotifyTeleport.onBeforeTeleport](unit, this.game, true, true);

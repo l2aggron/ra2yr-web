@@ -44,7 +44,7 @@ function vehicle(options: { ticksSinceFire?: number; moving?: boolean } = {}) {
         onBridge: false,
         tile: { rx: 0, ry: 0 },
         attackTrait: { currentTarget: undefined },
-        moveTrait: { isIdle: () => !options.moving, baseSpeed: 0, velocity: new Vector3() },
+        moveTrait: { isIdle: () => !options.moving, baseSpeed: 0, maxSpeed: 0, velocity: new Vector3() },
         position: { getMapPosition: () => new Vector2(0, 0) },
         turretTrait: trait,
     };

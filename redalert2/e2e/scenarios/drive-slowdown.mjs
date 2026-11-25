@@ -162,9 +162,12 @@ const driveLeg = (page, name, from, to, timeoutTicks) => page.evaluate(async ([t
     return out;
 }, [name, from, to, timeoutTicks, OrderType.Move]);
 
-/** Leptons a tick at speed fraction `fraction`, the way DriveLocomotor.tick() rounds it. */
+/**
+ * Leptons a tick at speed fraction `fraction`, the way DriveLocomotor.tick()
+ * rounds it: retail 0x4DB1A0 truncates the max speed, then the product.
+ */
 function leptonsPerTick(fraction, baseSpeed, land) {
-    let speed = fraction * baseSpeed;
+    let speed = fraction * Math.floor(baseSpeed);
     if (speed > 1) speed = Math.floor(speed);
     speed *= land;
     if (speed > 1) speed = Math.floor(speed);

@@ -8,7 +8,6 @@ import { PlantC4Task } from "@/game/gameobject/task/PlantC4Task";
 import { AttackMoveTargetTask } from "@/game/gameobject/task/move/AttackMoveTargetTask";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { AttackTask } from "@/game/gameobject/task/AttackTask";
-import { LocomotorType } from "@/game/type/LocomotorType";
 export class AttackMoveOrder extends AttackOrder {
     private map: any;
     constructor(game: any, map: any) {
@@ -103,13 +102,6 @@ export class AttackMoveOrder extends AttackOrder {
                         }
                     }
                 }
-            }
-            else if (this.isTargetted() &&
-                taskList.length &&
-                unit.isUnit() &&
-                (unit.rules.locomotor === LocomotorType.Vehicle ||
-                    unit.rules.locomotor === LocomotorType.Ship)) {
-                unit.moveTrait.speedPenalty = 0.5;
             }
         }
         return true;
