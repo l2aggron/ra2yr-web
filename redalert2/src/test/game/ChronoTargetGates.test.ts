@@ -173,7 +173,7 @@ describe('chrono target gates', () => {
         expect(eraseTicks(v)).toBe(50);
     });
 
-    function sphere(v: any, occupied: (tile: any, obj: any) => boolean) {
+    function sphere(v: any, occupied: (tile: any, obj: any) => boolean, noDest = false) {
         const tile = { rx: 5, ry: 5 };
         const dest = { rx: 20, ry: 20 };
         const effect: any = new ChronoSphereEffect({}, {}, tile, dest);
@@ -181,7 +181,10 @@ describe('chrono target gates', () => {
         const game: any = {
             rules: { general: { chronoDelay: 5 } },
             map: {
-                tiles: { getByMapCoords: (x: number, y: number) => (x === 5 && y === 5 ? tile : { rx: x, ry: y }) },
+                tiles: {
+                    getByMapCoords: (x: number, y: number) =>
+                        x === 5 && y === 5 ? tile : noDest && x >= 19 ? undefined : { rx: x, ry: y },
+                },
                 getGroundObjectsOnTile: (t: any) => (t === tile ? [v] : []),
                 tileOccupation: { isTileOccupiedBy: occupied },
             },
@@ -220,5 +223,20 @@ describe('chrono target gates', () => {
         const { effect, destroyed } = sphere(v, (_t, o) => o === factory);
         expect(destroyed).toEqual([v]);
         expect(effect.objectsToTeleport).toHaveLength(0);
+    });
+
+    test('AC-7 (no destination): a vehicle on its contact factory cell is spared the no-destination kill', () => {
+        const factory = factoryAt();
+        const v = sphereVictim(exitTask(factory));
+        const { effect, destroyed } = sphere(v, (_t, o) => o === factory, true);
+        expect(destroyed).toHaveLength(0);
+        expect(effect.objectsToTeleport).toHaveLength(0);
+    });
+
+    test('AC-8 (no destination): the same vehicle off the factory cells is killed', () => {
+        const factory = factoryAt();
+        const v = sphereVictim(exitTask(factory));
+        const { destroyed } = sphere(v, () => false, true);
+        expect(destroyed).toEqual([v]);
     });
 });

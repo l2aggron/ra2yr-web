@@ -94,7 +94,7 @@ export class TemporalTrait {
                 target.temporalTrait.eraseTicks = 10 * target.healthTrait.maxHitPoints;
             }
         }
-        target.traits.filter(GattlingTrait)[0]?.rateDown(target, 1);
+        target.traits.find(GattlingTrait)?.rateDown(target, 1);
     }
     releaseCurrentTarget(world: World): void {
         if (this.currentTarget) {

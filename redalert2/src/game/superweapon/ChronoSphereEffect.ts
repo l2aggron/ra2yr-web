@@ -37,14 +37,22 @@ export class ChronoSphereEffect extends SuperWeaponEffect {
                             s.invulnerableTrait.isActive()) {
                             continue;
                         }
-                        if ((s.rules.organic && !s.rules.teleporter) || !n) {
+                        if (s.rules.organic && !s.rules.teleporter) {
+                            t.destroyObject(s, { player: this.owner });
+                            continue;
+                        }
+                        // Retail checks the war-factory contact after the
+                        // organic kill (c:596188-596199, no factory gate there)
+                        // and before anything else happens to a vehicle
+                        // (c:596038-596046), so the no-destination kill below
+                        // spares it as well.
+                        if (isOnContactWarFactoryCell(s, t.map)) {
+                            continue;
+                        }
+                        if (!n) {
                             t.destroyObject(s, { player: this.owner });
                         }
-                        // Retail checks the war-factory contact in the warp
-                        // branch only (c:596042-596046); the organic kill has
-                        // no factory gate (c:596188-596199).
-                        else if (!s.warpedOutTrait.isActive() &&
-                            !isOnContactWarFactoryCell(s, t.map)) {
+                        else if (!s.warpedOutTrait.isActive()) {
                             s.warpedOutTrait.setActive(true, true, t);
                             this.objectsToTeleport.push({
                                 obj: s,

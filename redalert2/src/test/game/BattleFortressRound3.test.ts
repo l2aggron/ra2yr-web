@@ -22,7 +22,7 @@ import { WeaponRules } from '@/game/rules/WeaponRules';
 // inside a transport is promoted by it AND hands the kill credit to the transport
 // (retail TemporalClass::Update + TechnoClass::RegisterDestruction).
 
-const noTraits = { filter: () => [] };
+const noTraits = { filter: () => [], find: () => undefined };
 
 class TestOpenToppedTrait extends OpenToppedTrait {
     public created: string[] = [];
