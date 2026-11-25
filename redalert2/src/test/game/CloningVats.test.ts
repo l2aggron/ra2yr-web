@@ -10,6 +10,7 @@ import { Game } from '@/game/Game';
 import { FactoryTrait } from '@/game/gameobject/trait/FactoryTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { ProductionQueue, QueueStatus, QueueType } from '@/game/player/production/ProductionQueue';
+import { MissionControlRules } from '@/game/rules/MissionControlRules';
 import { FactoryType, TechnoRules } from '@/game/rules/TechnoRules';
 
 // Task yr-cloning-vats-broadcast. Retail BuildingClass::KickOutUnit @0x443C60
@@ -255,6 +256,10 @@ function scene(opts: SceneOpts = {}) {
     world.spawnObject = (unit: any, tile: any) => { spawned.push({ unit, tile }); };
     world.traits = { filter: () => [] };
     world.events = { dispatch: () => undefined };
+    // A war factory polls its door mission (Mission_Unload) in the delivery tick.
+    world.currentTick = 0;
+    world.rules = { missionControl: () => new MissionControlRules() };
+    world.generateRandomInt = () => 0;
 
     const queue = new ProductionQueue(item === E1 ? QueueType.Infantry : QueueType.Vehicles, 10, 10);
     queue.push(item, 1, 100);

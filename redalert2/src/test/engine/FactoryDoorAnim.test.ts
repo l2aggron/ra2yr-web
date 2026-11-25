@@ -13,7 +13,8 @@ const {
     factoryDoorLayerDepth,
 } = await import('@/engine/renderable/entity/building/AnimationType');
 const { Building } = await import('@/engine/renderable/entity/Building');
-const { FactoryStatus, FactoryTrait, factoryDoorHoldTicks } = await import('@/game/gameobject/trait/FactoryTrait');
+const { FactoryDoorStage, FactoryStatus, FactoryTrait } = await import('@/game/gameobject/trait/FactoryTrait');
+const { MissionControlRules } = await import('@/game/rules/MissionControlRules');
 const { BuildStatus } = await import('@/game/gameobject/Building');
 const { FactoryType } = await import('@/game/rules/TechnoRules');
 const { NotifyTick } = await import('@/game/gameobject/trait/interface/NotifyTick');
@@ -261,31 +262,47 @@ describe('door layer depth: floor < unit < door (0x43D290, 0x704350)', () => {
     });
 });
 
-describe('the door stays open for the closing time (0x44D880 stage 4)', () => {
-    const building = { rules: { deployTime: 0.044 }, owner: {} };
-
-    test('the door is open for 45 ticks after the unit has cleared', () => {
+describe('the door stays open for the closing time (0x44D880 stages 3 and 4)', () => {
+    const building = { rules: { deployTime: 0.044, weaponsFactory: true }, owner: {} };
+    const worldWith = (draw: number, rate = 0.016) => {
+        const unload = new MissionControlRules();
+        unload.rate = rate;
+        return { currentTick: 0, rules: { missionControl: () => unload }, generateRandomInt: () => draw };
+    };
+    /**
+     * A war factory whose unit has just cleared: Mission_Unload stage 3 with
+     * the link dropped. Returns the ticks the door look stays up, and checks
+     * that the link stays dropped, so the close draws the front pair.
+     */
+    const openTicks = (world: any) => {
         const factory: any = new FactoryTrait(FactoryType.UnitType);
         factory.status = FactoryStatus.Delivering;
+        factory.doorStage = FactoryDoorStage.AwaitClear;
         expect(factory.isDoorOpen()).toBe(true);
-        let ticks = 0;
-        while (factory.status === FactoryStatus.Delivering) {
-            factory[NotifyTick.onTick](building, {});
-            if (++ticks > 10) throw new Error('never went idle');
-        }
         let open = 0;
-        while (factory.isDoorOpen()) {
+        for (;;) {
+            factory[NotifyTick.onTick](building, world);
+            if (!factory.isDoorOpen()) break;
+            expect(factory.deliveringUnit).toBeUndefined();
             open++;
-            factory[NotifyTick.onTick](building, {});
-            if (open > 100) throw new Error('never closed');
+            world.currentTick++;
+            if (open > 200) throw new Error('never closed');
         }
-        expect(open).toBe(45);
+        expect(factory.status).toBe(FactoryStatus.Idle);
+        return open;
+    };
+
+    test('the door closes on the first poll past DeployTime after stage 3: 42 to 48 ticks', () => {
+        // Stage 3 polls at tick 0 and arms trunc(.044 x 900) = 39 ticks; the
+        // polls every 14 (all draws 0) or 16 (all draws 2) ticks find it run
+        // out on the third.
+        expect(openTicks(worldWith(0))).toBe(42);
+        expect(openTicks(worldWith(2))).toBe(48);
     });
 
-    test('the hold is the first 15-tick poll past DeployTime', () => {
-        expect(factoryDoorHoldTicks(0.044)).toBe(45);
-        expect(factoryDoorHoldTicks(0)).toBe(0);
-        expect(factoryDoorHoldTicks(1 / 60)).toBe(15);
+    test('the poll comes from [Unload] Rate', () => {
+        // Rate .032: trunc(28.8) = 28 a poll, so the second poll is past 39.
+        expect(openTicks(worldWith(0, 0.032))).toBe(56);
     });
 
     test('an idle factory that never delivered has a shut door', () => {

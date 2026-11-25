@@ -23,17 +23,46 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { WaitMinutesTask } from "@/game/gameobject/task/system/WaitMinutesTask";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { TaskGroup } from "@/game/gameobject/task/system/TaskGroup";
-import { GameSpeed } from "@/game/GameSpeed";
+import { Task } from "@/game/gameobject/task/system/Task";
+import { Mission } from "@/game/type/Mission";
 export enum FactoryStatus {
     Idle = 0,
     Delivering = 1
 }
-/** `[Unload] Rate=.016` minutes, the mean of retail's 14-16 tick poll (0x44D880 tail). */
-const FACTORY_DOOR_POLL_TICKS = 15;
-/** Ticks the door stays open after the delivered unit has cleared the factory. */
-export function factoryDoorHoldTicks(deployTimeMinutes: number): number {
-    const deployTicks = Math.floor(GameSpeed.BASE_TICKS_PER_SECOND * deployTimeMinutes * 60);
-    return Math.ceil(deployTicks / FACTORY_DOOR_POLL_TICKS) * FACTORY_DOOR_POLL_TICKS;
+/**
+ * The stages of retail `BuildingClass::Mission_Unload` (gamemd.exe 0x44D880,
+ * `gamemd.exe.c:66085-66581`) on a `WeaponsFactory`: the stage number is the
+ * building's `+0xBC` field, and one poll runs one stage.
+ */
+export enum FactoryDoorStage {
+    /** Arms the door timer for `DeployTime` (c:66203-66228). */
+    Open = 0,
+    /** Clears the exit cell (c:66229-66235). */
+    ClearExit = 1,
+    /** Waits for the door and sends the unit, or closes without one (c:66236-66385). */
+    Release = 2,
+    /** Waits for the link `+0x418` to drop, then arms the closing timer (c:66386-66393). */
+    AwaitClear = 3,
+    /** Waits for the closing timer, then ends the mission (c:66394-66400). */
+    Close = 4
+}
+/**
+ * Keeps a delivered vehicle on its spawn point until Mission_Unload stage 2
+ * lets it go. A player cannot cancel it. It also ends when the factory leaves
+ * the map, so a sold or destroyed factory never strands the unit.
+ */
+class FactoryDoorHoldTask extends Task {
+    private released: boolean = false;
+    constructor(private building: any) {
+        super();
+        this.cancellable = false;
+    }
+    release(): void {
+        this.released = true;
+    }
+    onTick(): boolean {
+        return this.released || !this.building.isSpawned;
+    }
 }
 export class FactoryTrait {
     public type: FactoryType;
@@ -43,26 +72,37 @@ export class FactoryTrait {
     public buildingProductionTicks?: number;
     private deliveryRally?: { rallyPoint: any; rallyNode: any };
     private exitRetryTicks: number = 0;
-    private doorCloseTicks: number = 0;
+    /** The running Mission_Unload stage; undefined while no door mission runs. */
+    private doorStage?: FactoryDoorStage;
+    private nextDoorPollTick: number = 0;
+    /** The tick the door timer (`DeployTime`, both ways) runs out. */
+    private doorTimerEndTick: number = 0;
+    private doorHold?: FactoryDoorHoldTask;
     constructor(type: FactoryType, isCloningVats: boolean = false) {
         this.type = type;
         this.isCloningVats = isCloningVats;
         this.status = FactoryStatus.Idle;
     }
     /**
-     * The door look stays up while the door closes: retail's Mission_Unload
-     * (gamemd.exe 0x44D880) holds the mission through stage 4 until the door
-     * timer, started for `DeployTime`, runs out, and Draw keys the door shape on
-     * that mission.
-     * ceiling: the hold is the first FACTORY_DOOR_POLL_TICKS poll past
-     * `DeployTime` (45 ticks for .044). Retail polls every 14-16 ticks with sim
-     * RNG jitter, so its door closes 42-64 ticks after the tether drops; the
-     * jitter is not reproduced, because this state is render-only. Retail also
-     * holds the next delivery until the door has closed, and this port does not
-     * (`yr-factory-door-holds-next-delivery`).
+     * The door look is up for the whole door mission: retail's Draw keys the
+     * door shape on Mission_Unload (gamemd.exe 0x43D290), which runs from the
+     * delivery through stage 4, when the closing timer has run out. A war
+     * factory stays `Delivering` for exactly that span.
      */
     isDoorOpen(): boolean {
-        return this.status === FactoryStatus.Delivering || this.doorCloseTicks > 0;
+        return this.status === FactoryStatus.Delivering;
+    }
+    /**
+     * True while the war factory runs Mission_Unload. Retail KickOutUnit
+     * (0x443C60, c:59396-59428) refuses such a factory, so the next Ready
+     * vehicle waits for the closed door or goes to another war factory.
+     */
+    isDoorMissionRunning(): boolean {
+        return this.doorStage !== undefined;
+    }
+    /** The factories that run retail's door mission; barracks and naval yards do not. */
+    private usesDoorMission(building: any): boolean {
+        return this.type === FactoryType.UnitType && !!building.rules.weaponsFactory;
     }
     [NotifySpawn.onSpawn](building: any, world: any): void {
         this.resetRallyPoint(building, world);
@@ -106,8 +146,9 @@ export class FactoryTrait {
         }
     }
     [NotifyTick.onTick](building: any, world: any): void {
-        if (this.doorCloseTicks > 0 && this.status !== FactoryStatus.Delivering) {
-            this.doorCloseTicks--;
+        if (this.doorStage !== undefined) {
+            this.tickDoorMission(building, world);
+            return;
         }
         if (this.status === FactoryStatus.Delivering) {
             if (!this.deliveringUnit || this.deliveringUnit.isDestroyed) {
@@ -118,35 +159,19 @@ export class FactoryTrait {
                 this.buildingProductionTicks = undefined;
             }
             else if (!this.unitHasClearedFactory(this.deliveringUnit, building, world)) {
-                // Self-heal: if the exit task died (blocked exit, failed path)
-                // the unit would sit inside forever, wedging this factory in
-                // Delivering and freezing the whole vehicle queue at "Ready".
-                // Re-issue the exit move periodically until it rolls clear.
-                const unit = this.deliveringUnit;
-                if (!unit.unitOrderTrait.getCurrentTask() &&
-                    !unit.unitOrderTrait.hasTasks?.() &&
-                    this.unitIsInsideFactory(unit, building, world)) {
-                    if (this.exitRetryTicks-- <= 0) {
-                        this.exitRetryTicks = 90;
-                        const rally = this.deliveryRally;
-                        if (rally) {
-                            unit.unitOrderTrait.addTask(new ExitFactoryTask(world, building, rally.rallyPoint, rally.rallyNode));
-                        }
-                    }
-                }
+                this.reissueStalledExit(this.deliveringUnit, building, world);
                 return;
             }
             this.status = FactoryStatus.Idle;
             this.deliveringUnit = undefined;
             this.deliveryRally = undefined;
-            this.doorCloseTicks = factoryDoorHoldTicks(building.rules.deployTime ?? 0);
             return;
         }
         if (building.owner.production && !building.warpedOutTrait.isActive()) {
             const primaryFactory = building.owner.production.getPrimaryFactory(this.type);
             if ((primaryFactory?.warpedOutTrait.isActive() ||
                 primaryFactory === building ||
-                (primaryFactory?.factoryTrait?.deliveringUnit &&
+                (primaryFactory?.factoryTrait?.isDoorMissionRunning() &&
                     primaryFactory.factoryTrait.type === FactoryType.UnitType)) &&
                 this.type !== FactoryType.BuildingType) {
                 const queue = building.owner.production.getQueueForFactory(this.type);
@@ -201,6 +226,120 @@ export class FactoryTrait {
             }
         }
     }
+    /**
+     * One tick of the war factory's door mission. The link to the delivered
+     * unit drops on the tick the unit leaves, as retail's radio drops it; the
+     * stages advance only on a poll.
+     */
+    private tickDoorMission(building: any, world: any): void {
+        const unit = this.deliveringUnit;
+        if (unit) {
+            // ceiling: retail drops the link +0x418 on the radio "over and out"
+            // that 0x738970 sends when the tether ends; that path is not fully
+            // traced, so the link drops when the unit's cell is off the
+            // footprint (unitHasClearedFactory). Upgrade: trace 0x738970 and
+            // drop the link on its condition.
+            if (unit.isDestroyed || this.unitHasClearedFactory(unit, building, world)) {
+                this.dropDeliveryLink();
+            }
+            else {
+                this.reissueStalledExit(unit, building, world);
+            }
+        }
+        if (world.currentTick >= this.nextDoorPollTick) {
+            this.pollDoorMission(building, world);
+        }
+    }
+    /**
+     * One call of retail Mission_Unload (0x44D880): runs the current stage and
+     * schedules the next call `trunc([Unload] Rate x 900) + Random(0, 2)` ticks
+     * later (c:66578-66580). Retail draws on every call, the last one included.
+     * `RoundToInt` runs under control word 0xE7F, which truncates.
+     */
+    private pollDoorMission(building: any, world: any): void {
+        const now = world.currentTick;
+        let ended = false;
+        switch (this.doorStage) {
+            case FactoryDoorStage.Open:
+                this.doorTimerEndTick = now + Math.trunc((building.rules.deployTime ?? 0) * 900);
+                this.doorStage = FactoryDoorStage.ClearExit;
+                break;
+            case FactoryDoorStage.ClearExit:
+                // ceiling: retail's 0x449540 checks the cell (x+w-1, y+h) and
+                // pushes an object off it before stage 2; the port passes this
+                // stage in one poll, and its exit cell is (x+w, y+h/2).
+                // Upgrade: yr-port row 5.5cn.
+                this.doorStage = FactoryDoorStage.Release;
+                break;
+            case FactoryDoorStage.Release:
+                if (now >= this.doorTimerEndTick) {
+                    const unit = this.deliveringUnit;
+                    if (unit) {
+                        // A factory being sold sends no unit out; the hold ends
+                        // and the unit is free, as before the door mission.
+                        const rally = this.deliveryRally;
+                        if (building.buildStatus !== BuildStatus.BuildDown && rally) {
+                            this.addExitMove(unit, building, world, rally.rallyPoint, rally.rallyNode);
+                        }
+                        this.releaseDoorHold();
+                        this.doorStage = FactoryDoorStage.AwaitClear;
+                    }
+                    else {
+                        this.startDoorClose(building, now);
+                    }
+                }
+                break;
+            case FactoryDoorStage.AwaitClear:
+                if (!this.deliveringUnit) {
+                    this.startDoorClose(building, now);
+                }
+                break;
+            case FactoryDoorStage.Close:
+                if (now >= this.doorTimerEndTick) {
+                    ended = true;
+                }
+                break;
+        }
+        this.nextDoorPollTick = now +
+            Math.trunc(world.rules.missionControl(Mission.Unload).rate * 900) +
+            world.generateRandomInt(0, 2);
+        if (ended) {
+            this.doorStage = undefined;
+            this.status = FactoryStatus.Idle;
+        }
+    }
+    private startDoorClose(building: any, now: number): void {
+        this.doorTimerEndTick = now + Math.trunc((building.rules.deployTime ?? 0) * 900);
+        this.doorStage = FactoryDoorStage.Close;
+    }
+    private dropDeliveryLink(): void {
+        this.releaseDoorHold();
+        this.deliveringUnit = undefined;
+        this.deliveryRally = undefined;
+    }
+    private releaseDoorHold(): void {
+        this.doorHold?.release();
+        this.doorHold = undefined;
+    }
+    /**
+     * Self-heal: if the exit task died (blocked exit, failed path) the unit
+     * would sit inside forever, wedging this factory and freezing the whole
+     * vehicle queue at "Ready". Re-issue the exit move periodically until it
+     * rolls clear.
+     */
+    private reissueStalledExit(unit: any, building: any, world: any): void {
+        if (!unit.unitOrderTrait.getCurrentTask() &&
+            !unit.unitOrderTrait.hasTasks?.() &&
+            this.unitIsInsideFactory(unit, building, world)) {
+            if (this.exitRetryTicks-- <= 0) {
+                this.exitRetryTicks = 90;
+                const rally = this.deliveryRally;
+                if (rally) {
+                    unit.unitOrderTrait.addTask(new ExitFactoryTask(world, building, rally.rallyPoint, rally.rallyNode));
+                }
+            }
+        }
+    }
     unitIsInsideFactory(unit: any, building: any, world: any): boolean {
         return world.map.tileOccupation.isTileOccupiedBy(unit.tile, building) &&
             unit.zone !== ZoneType.Air;
@@ -243,37 +382,49 @@ export class FactoryTrait {
                 .map((obj: any) => obj.position.subCell);
             unit.position.subCell = Infantry.SUB_CELLS.find(sc => !occupiedSubCells.includes(sc)) ?? Infantry.SUB_CELLS[0];
         }
-        const createMoveTask = () => {
-            if (unit.rules.consideredAircraft) {
-                const target = rallyNode ?? { tile: rallyPoint, onBridge: undefined };
-                unit.unitOrderTrait.addTaskNext(new MoveTask(world, target.tile, !!target.onBridge, {
-                    closeEnoughTiles: world.rules.general.closeEnough
-                }));
-            }
-            else {
-                unit.unitOrderTrait.addTaskNext(new ExitFactoryTask(world, building, rallyPoint, rallyNode));
-            }
-        };
         unit.direction = 270;
         world.spawnObject(unit, spawnTile);
         world.traits.filter(NotifyProduceUnit).forEach((trait: any) => {
             trait[NotifyProduceUnit.onProduce](unit, world);
         });
         world.events.dispatch(new FactoryProduceUnitEvent(unit));
-        if (building.rules.deployTime) {
+        const doorMission = this.usesDoorMission(building);
+        if (doorMission) {
+            // Mission_Unload stage 2 sends the unit; until then it holds.
+            this.doorHold = new FactoryDoorHoldTask(building);
+            unit.unitOrderTrait.addTask(this.doorHold);
+        }
+        else if (building.rules.deployTime) {
             unit.unitOrderTrait.addTask(new TaskGroup(new WaitMinutesTask(building.rules.deployTime), new CallbackTask(() => {
                 if (building.isSpawned && building.buildStatus !== BuildStatus.BuildDown) {
-                    createMoveTask();
+                    this.addExitMove(unit, building, world, rallyPoint, rallyNode);
                 }
             })).setCancellable(false));
         }
         else {
-            createMoveTask();
+            this.addExitMove(unit, building, world, rallyPoint, rallyNode);
         }
         this.status = FactoryStatus.Delivering;
         this.deliveringUnit = unit;
         this.deliveryRally = { rallyPoint, rallyNode };
         this.exitRetryTicks = 90;
+        if (doorMission) {
+            // Stage 0 runs in the delivery tick.
+            this.doorStage = FactoryDoorStage.Open;
+            this.pollDoorMission(building, world);
+        }
+    }
+    /** The order that takes a delivered unit from its spawn point to the rally point. */
+    private addExitMove(unit: any, building: any, world: any, rallyPoint: any, rallyNode: any): void {
+        if (unit.rules.consideredAircraft) {
+            const target = rallyNode ?? { tile: rallyPoint, onBridge: undefined };
+            unit.unitOrderTrait.addTaskNext(new MoveTask(world, target.tile, !!target.onBridge, {
+                closeEnoughTiles: world.rules.general.closeEnough
+            }));
+        }
+        else {
+            unit.unitOrderTrait.addTaskNext(new ExitFactoryTask(world, building, rallyPoint, rallyNode));
+        }
     }
     produceAircraftAt(building: any, item: any, world: any): boolean {
         const dockTrait = building.traits.find(DockTrait);
