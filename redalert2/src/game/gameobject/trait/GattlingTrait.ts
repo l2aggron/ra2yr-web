@@ -36,6 +36,14 @@ export class GattlingTrait {
     // Retail TechnoClass+0x148: the HVA frame counter of the barrels. Render-only
     // state (read by Vehicle.ts), not part of any sim hash and not serialised.
     private barrelCounter: number = 0;
+    // Retail TechnoClass+0xC4: frames since the last mission AI call that took
+    // the rate down. TechnoClass::Update adds 1 per frame (asm:1315925-1315928);
+    // Mission_Guard and Mission_Attack hand it to the rate update and zero it.
+    private framesSincePass: number = 0;
+    // The tick of an idle building's next guard pass; null means one is due
+    // now, so the first idle tick after a target is lost is a pass. A mission
+    // change zeroes +0xC4 in retail (asm:753735, :754373).
+    private nextPassTick: number | null = null;
 
     [NotifyTick.onTick](gameObject: any, game: any): void {
         const armedTrait = gameObject.armedTrait;
@@ -46,7 +54,26 @@ export class GattlingTrait {
         const isElite = gameObject.veteranLevel === VeteranLevel.Elite;
         const thresholds: number[] = isElite ? rules.eliteStage : rules.weaponStage;
         const lastStage = Math.max(1, rules.weaponStages) - 1;
-        if (isGattlingSpinningUp(gameObject)) {
+        this.framesSincePass++;
+        const isGuarding = gameObject.isBuilding() && gameObject.attackTrait.isIdle();
+        if (isGuarding) {
+            // BuildingClass::Mission_Guard 0x4496B0 (asm:129206-129215): an
+            // IsGattling building takes RateDown x the frames since the last
+            // pass in one call of 0x70E000 (one stage step at most), then waits
+            // trunc([Guard] AARate x 900) + Random(0, 2) frames for the next
+            // pass (asm:129284-129297). Retail draws on every pass of every
+            // armed building; we draw only while there is a timer to take
+            // down, so an idle YAGGUN does not move the PRNG all match long.
+            if ((this.value > 0 || this.stage > 0) &&
+                (this.nextPassTick === null || game.currentTick >= this.nextPassTick)) {
+                this.rateDown(gameObject, this.framesSincePass);
+                this.framesSincePass = 0;
+                this.nextPassTick = game.currentTick +
+                    Math.trunc(game.rules.guardMission.aaRate * 900) +
+                    game.generateRandomInt(0, 2);
+            }
+        }
+        else if (isGattlingSpinningUp(gameObject)) {
             // GattlingRateUp: the timer climbs only while below the last
             // stage's threshold, and the step up is decided on the value the
             // tick started with — so a stage is entered one tick after its
@@ -65,19 +92,23 @@ export class GattlingTrait {
         else {
             this.rateDown(gameObject, 1);
         }
+        if (!isGuarding) {
+            // A unit, or a building on a target (mission Attack, whose rate
+            // update zeroes +0xC4 every call, asm:131639-131643): per tick, and
+            // the frames up to here never reach a guard pass. The next idle
+            // tick starts the schedule over.
+            this.framesSincePass = 0;
+            this.nextPassTick = null;
+        }
         // BuildingClass::Update 0x43FB20 (asm:114830-114848): a gattling
         // building whose mission is not Attack, and whose last bullet is more
         // than GuardAreaTargetingDelay + 5 frames old (strict), takes a second,
         // plain RateDown (0x70DE40: floored at 0, and a zero RateDown zeroes the
         // timer, asm:1347076-1347081) and at most one more step
         // down. It adds to the decay above rather than holding it off. Units
-        // have no such path.
-        // ceiling: the decay above stands in for Mission_Guard 0x4496B0, which
-        // takes RateDown x frames in a batch every AARate x 900 + Random(0, 2)
-        // frames with one step per pass (SPEC-GAT-21). Same total, coarser
-        // stage timing in retail; port the batches if a measurement needs them.
-        if (gameObject.isBuilding() &&
-            gameObject.attackTrait.isIdle() &&
+        // have no such path. It runs after the guard pass of the same frame
+        // (Mission_Guard from asm:114797, this decay at asm:114830-114853).
+        if (isGuarding &&
             game.currentTick - gameObject.lastFireTick > game.rules.general.guardAreaTargetingDelay + 5) {
             this.value = rules.rateDown > 0 ? Math.max(0, this.value - rules.rateDown) : 0;
             if (this.stage > 0 && this.value < thresholds[this.stage - 1]) {

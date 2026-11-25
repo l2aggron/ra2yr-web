@@ -18,6 +18,7 @@ import { ParticleSystemRules } from "@/game/rules/ParticleSystemRules";
 import { ParticleRules } from "@/game/rules/ParticleRules";
 import { AiRules } from "@/game/rules/AiRules";
 import { IqRules } from "@/game/rules/IqRules";
+import { MissionControlRules } from "@/game/rules/MissionControlRules";
 import { ElevationModelRules } from "@/game/rules/ElevationModelRules";
 import { RadiationRules } from "@/game/rules/RadiationRules";
 import { SpecialWeaponsRules } from "@/game/rules/SpecialWeaponsRules";
@@ -93,6 +94,8 @@ export class Rules {
     public general = new GeneralRules();
     public ai = new AiRules();
     public iq = new IqRules();
+    // [Guard]: the guard mission control (SPEC-GAT-21 reads AARate).
+    public guardMission = new MissionControlRules();
     public crateRules = new CrateRules();
     public elevationModel = new ElevationModelRules();
     public mpDialogSettings = new MpDialogSettings();
@@ -310,6 +313,7 @@ export class Rules {
         this.readGeneral();
         this.readAi();
         this.readIq();
+        this.readGuardMission();
         this.readCrateRules();
         this.readElevationModel();
         this.readMpDialogSettings();
@@ -406,6 +410,16 @@ export class Rules {
         const section = this.ini.getSection("IQ");
         if (section) {
             this.iq.readIni(section);
+        }
+    }
+    // Retail MissionClass::LoadFromINI (gamemd.exe.asm:754582) runs per
+    // mission over its own section. Without [Guard] its defaults give the
+    // constructor's .016 for both keys, so a missing section is skipped as
+    // readIq skips [IQ].
+    private readGuardMission(): void {
+        const section = this.ini.getSection("Guard");
+        if (section) {
+            this.guardMission.readIni(section);
         }
     }
     private readCrateRules(): void {
