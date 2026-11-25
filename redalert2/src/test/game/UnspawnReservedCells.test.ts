@@ -73,6 +73,8 @@ function makeUnit(tiles: any, tileOccupation: TileOccupation) {
 }
 
 /** The reservation exactly as MoveTask.ts:957-962 makes it. */
+// ceiling: a copy of the MoveTask reservation, not MoveTask itself; if MoveTask changes how it
+// reserves (SPEC-LOCO-44 names the head-to-only upgrade), add a test that plans a real MoveTask.
 function reservePath(unit: any, tileOccupation: TileOccupation, pathTiles: any[]) {
     const pathToCheck = pathTiles.map((tile) => ({ tile }));
     if (!unit.moveTrait.reservedPathNodes.length) {
