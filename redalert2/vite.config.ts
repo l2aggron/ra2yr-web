@@ -69,9 +69,14 @@ export default defineConfig({
         strictPort: true,
     },
     resolve: {
-        alias: {
-            '@': '/src'
-        }
+        // Array form so `three` can match as an exact regex and leave `three/...` subpaths alone.
+        // three.meshline's UMD wrapper does require('three'), which three's `exports` sends to
+        // build/three.cjs while every import goes to build/three.module.js: two copies load.
+        // Pinning the bare specifier to the module build keeps one instance (SPEC-BUN-1).
+        alias: [
+            { find: '@', replacement: '/src' },
+            { find: /^three$/, replacement: path.resolve(__dirname, 'node_modules/three/build/three.module.js') }
+        ]
     },
     optimizeDeps: {
         exclude: ['7z-wasm', '@ffmpeg/ffmpeg'],

@@ -1,6 +1,5 @@
 import { EventType } from '@/game/event/EventType';
 import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
-import { getRandomInt } from '@/util/math';
 import { LightningStormFx } from '@/engine/gfx/lighting/LightningStormFx';
 import { GameSpeed } from '@/game/GameSpeed';
 import { SuperWeaponType } from '@/game/type/SuperWeaponType';
@@ -13,7 +12,6 @@ interface Game {
     };
     rules: {
         audioVisual: {
-            weatherConClouds: string[];
             ironCurtainInvokeAnim: string;
             chronoBlast: string;
             chronoBlastDest: string;
@@ -52,6 +50,7 @@ interface LightingDirector {
 }
 interface LightningStormEvent {
     position: any;
+    animName: string;
 }
 interface SuperWeaponActivateEvent {
     target: SuperWeaponType;
@@ -73,9 +72,7 @@ export class SuperWeaponFxHandler {
     }
     init(): void {
         this.disposables.add(this.game.events.subscribe(EventType.LightningStormCloud, (event: LightningStormEvent) => {
-            const clouds = this.game.rules.audioVisual.weatherConClouds;
-            const cloudAnim = clouds[getRandomInt(0, clouds.length - 1)];
-            const anim = this.renderableManager.createTransientAnim(cloudAnim, (anim) => {
+            const anim = this.renderableManager.createTransientAnim(event.animName, (anim) => {
                 anim.setPosition(event.position);
             });
             this.lightingFx?.waitForCloudAnim(anim);

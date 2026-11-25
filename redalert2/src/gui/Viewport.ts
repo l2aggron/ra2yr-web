@@ -107,6 +107,9 @@ export interface DesktopLayout {
     pixelRatio: number;
 }
 
+/** The smallest logical viewport the desktop layout renders; the window shows less when it is smaller. */
+export const MIN_DESKTOP_VIEWPORT = { width: 800, height: 600 };
+
 /**
  * The desktop logical viewport, its CSS transform scale, and the pixel ratio
  * that pairs with them.

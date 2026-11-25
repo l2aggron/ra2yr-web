@@ -16,7 +16,7 @@ import { GameRes } from './engine/gameRes/GameRes';
 import { GameResConfig } from './engine/gameRes/GameResConfig';
 import { GameResSource } from './engine/gameRes/GameResSource';
 import { LocalPrefs, StorageKey } from './LocalPrefs';
-import { computeDesktopLayout, DEFAULT_UI_SCALE, normalizeViewportDimension, PixelScaleMode, stepUiScale, type Viewport, type ViewportRect } from './gui/Viewport';
+import { computeDesktopLayout, DEFAULT_UI_SCALE, MIN_DESKTOP_VIEWPORT, normalizeViewportDimension, PixelScaleMode, stepUiScale, type Viewport, type ViewportRect } from './gui/Viewport';
 import { Gui } from './Gui';
 import { BasicErrorBoxApi } from './gui/component/BasicErrorBoxApi';
 import { Engine } from './engine/Engine';
@@ -86,7 +86,6 @@ export class Application {
     // In-game the HUD scales fine below the menus' 600px design height, so a
     // smaller logical resolution buys a much larger (more readable) UI on phones.
     private static readonly MOBILE_GAME_VIEWPORT = { width: 800, height: 480 };
-    private static readonly MIN_DESKTOP_VIEWPORT = { width: 800, height: 600 };
     private async importOptionalDevModule<T = any>(path: string): Promise<T> {
         const importer = optionalDevModuleImporters[path];
         if (!importer) {
@@ -441,7 +440,7 @@ export class Application {
             pixelRatio = scale * devicePixelRatio;
         }
         else {
-            const layout = computeDesktopLayout(availableSize, devicePixelRatio, this.generalOptions.graphics.pixelScale.value, isFullScreen ? undefined : this.getDesktopRequestedResolution(), isFullScreen ? { width: 2, height: 2 } : Application.MIN_DESKTOP_VIEWPORT, this.generalOptions.graphics.uiScale.value);
+            const layout = computeDesktopLayout(availableSize, devicePixelRatio, this.generalOptions.graphics.pixelScale.value, isFullScreen ? undefined : this.getDesktopRequestedResolution(), isFullScreen ? { width: 2, height: 2 } : MIN_DESKTOP_VIEWPORT, this.generalOptions.graphics.uiScale.value);
             logicalSize = { width: layout.width, height: layout.height };
             scale = layout.scale;
             pixelRatio = layout.pixelRatio;

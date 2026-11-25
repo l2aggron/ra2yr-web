@@ -461,3 +461,34 @@ describe('computeDesktopLayout — the UI scale is the HUD knob (AC-5)', () => {
         }
     });
 });
+
+// Task yr-minor-render-remainder, SPEC-PX-23: the Options "Native (W x H)" label shows the
+// logical layout the game renders, not the raw device size of the window.
+describe('Native resolution label (AC-9, AC-10)', () => {
+    const SCREEN = { width: 1186, height: 606 };
+    // The label before SPEC-PX-23: the window in device pixels, no even rounding, no UI scale.
+    const oldLabel = (screen: { width: number; height: number }, dpr: number) => ({
+        width: Math.floor(screen.width * dpr),
+        height: Math.floor(screen.height * dpr),
+    });
+
+    test('AC-9: the label size is the width and height computeDesktopLayout returns', async () => {
+        const { nativeLabelSize } = await import('@/gui/screen/options/component/Resolution');
+        const layout = computeDesktopLayout(SCREEN, 1.5, PixelScaleMode.Native, undefined, { width: 800, height: 600 }, 1);
+        expect(nativeLabelSize(SCREEN, 1.5, 1)).toEqual({ width: layout.width, height: layout.height });
+        expect(nativeLabelSize(SCREEN, 1.5, 1)).toEqual({ width: 1778, height: 908 });
+        // The old formula read 1779 x 909 here: odd, so never a size the layout renders.
+        expect(oldLabel(SCREEN, 1.5)).toEqual({ width: 1779, height: 909 });
+    });
+
+    test('AC-10: a UI scale other than 1 changes the label with the layout', async () => {
+        const { nativeLabelSize } = await import('@/gui/screen/options/component/Resolution');
+        expect(nativeLabelSize(SCREEN, 1.5, 1.25).width).toBe(1422);
+        expect(nativeLabelSize(SCREEN, 1.5, 1.25).width).not.toBe(oldLabel(SCREEN, 1.5).width);
+    });
+
+    test('at scale 1 and an even device size the label equals the device size', async () => {
+        const { nativeLabelSize } = await import('@/gui/screen/options/component/Resolution');
+        expect(nativeLabelSize({ width: 1920, height: 1080 }, 1, 1)).toEqual({ width: 1920, height: 1080 });
+    });
+});

@@ -94,7 +94,8 @@ export class LightningStormEffect extends SuperWeaponEffect {
     private spawnCloudAt(tile: TileCoord, game: Game): void {
         const clouds = game.rules.audioVisual.weatherConClouds;
         const cloudIndex = game.generateRandomInt(0, clouds.length - 1);
-        const durationTicks = getAnimDurationTicks(game.art.getAnimation(clouds[cloudIndex]));
+        const animName = clouds[cloudIndex];
+        const durationTicks = getAnimDurationTicks(game.art.getAnimation(animName));
         this.clouds.push({
             tile,
             durationTicks,
@@ -103,6 +104,6 @@ export class LightningStormEffect extends SuperWeaponEffect {
         const elevation = (game.map.tileOccupation.getBridgeOnTile(tile)?.tileElevation ?? 0) +
             Coords.worldToTileHeight(game.rules.general.flightLevel);
         const position = Coords.tile3dToWorld(tile.rx + 0.5, tile.ry + 0.5, tile.z + elevation);
-        game.events.dispatch(new LightningStormCloudEvent(position));
+        game.events.dispatch(new LightningStormCloudEvent(position, animName));
     }
 }

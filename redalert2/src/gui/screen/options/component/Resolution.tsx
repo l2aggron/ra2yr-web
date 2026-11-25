@@ -2,6 +2,7 @@ import { Select } from "@/gui/component/Select";
 import { Option } from "@/gui/component/Option";
 import React, { useEffect, useMemo, useState } from "react";
 import { BoxedVar } from "@/util/BoxedVar";
+import { computeDesktopLayout, DEFAULT_UI_SCALE, MIN_DESKTOP_VIEWPORT, PixelScaleMode } from "@/gui/Viewport";
 interface Resolution {
     width: number;
     height: number;
@@ -22,6 +23,8 @@ interface ResolutionSelectProps {
     strings: Strings;
     /** Native pixel scale owns the viewport size, so the list is inert there. */
     nativePixels?: boolean;
+    /** The UI scale the Native layout divides the window by. */
+    uiScale?: number;
 }
 const desktopResolutions: Resolution[] = [
     { width: 1920, height: 1080 },
@@ -48,7 +51,12 @@ const isSameResolution = (left?: Resolution, right?: Resolution) => !!left &&
     !!right &&
     left.width === right.width &&
     left.height === right.height;
-export const ResolutionSelect: React.FC<ResolutionSelectProps> = ({ resolution, fullScreen, strings, nativePixels, }) => {
+/** The logical size the Native layout renders for a window: what the label shows (SPEC-PX-23). */
+export const nativeLabelSize = (screen: Resolution, devicePixelRatio: number, uiScale: number): Resolution => {
+    const layout = computeDesktopLayout(screen, devicePixelRatio, PixelScaleMode.Native, undefined, MIN_DESKTOP_VIEWPORT, uiScale);
+    return { width: layout.width, height: layout.height };
+};
+export const ResolutionSelect: React.FC<ResolutionSelectProps> = ({ resolution, fullScreen, strings, nativePixels, uiScale, }) => {
     const [screenSize, setScreenSize] = useState<Resolution>(() => getCurrentScreenSize());
     const [currentResolution, setCurrentResolution] = useState<Resolution | undefined>(resolution.value);
     const [fullScreenMode, setFullScreenMode] = useState(() => fullScreen.isFullScreen());
@@ -92,10 +100,7 @@ export const ResolutionSelect: React.FC<ResolutionSelectProps> = ({ resolution, 
         // In Native mode the viewport is the window measured in device pixels;
         // a fixed resolution would draw a small pixel-exact island instead. Show
         // what is actually rendered rather than a control that does nothing.
-        const deviceSize = {
-            width: Math.floor(screenSize.width * (window.devicePixelRatio || 1)),
-            height: Math.floor(screenSize.height * (window.devicePixelRatio || 1)),
-        };
+        const deviceSize = nativeLabelSize(screenSize, window.devicePixelRatio || 1, uiScale ?? DEFAULT_UI_SCALE);
         return (<Select className="resolution-select" initialValue="" disabled={true} onSelect={() => { }}>
         <Option value="" label={`Native (${formatResolution(deviceSize)})`}/>
       </Select>);
