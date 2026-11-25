@@ -704,7 +704,7 @@ export class AttackTask extends Task {
             return false;
         }
         // Retail TechnoClass::GetFireError 0x6FC0B0 answers REARM while a Prism
-        // Tower's charge countdown (+0x714) runs, as a supporter or a master.
+        // Tower's or a Tesla Coil's charge countdown (+0x714) runs.
         if (obj.prismTrait?.isCharging()) {
             return false;
         }

@@ -299,6 +299,11 @@ describe('the Tesla Coil fires from the stage-1 countdown (5.4zd)', () => {
     test('AC-8 a charge armed with the overcharged weapon fires it', () => {
         const s = coilScene();
         s.task.setWeapon(s.coil.secondaryWeapon);
+        // The target stands where only the overcharged weapon reaches: the
+        // zero-tick range gate must check the armed weapon (+0x708), not the
+        // task's weapon after the swap back (SPEC-PRISM-19).
+        (s.task as any).rangeHelper.isInWeaponRange =
+            (_o: any, _t: any, weapon: any) => weapon === s.coil.secondaryWeapon;
         const armTick = runToArm(frame, s.game, s.coil, s.tasks, s.buildings);
         frame(s.game, s.coil, s.tasks, s.buildings);
         // The trooper walks off: the weapon swaps back mid-charge.

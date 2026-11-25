@@ -128,6 +128,10 @@ export class PrismTrait {
         // DelayedFireDelay - 1 frames after the arming frame.
         // ceiling: with DelayedFireDelay <= 1 the late path fires one frame
         // after retail (the arming frame's tick is gone); stock values are 28.
+        // ceiling: art.fireUp is FireUp || DelayedFireDelay, retail reads only
+        // DelayedFireDelay (+0x16EC, gamemd.exe.c:64390); an IsAnimDelayedFire
+        // art that also sets FireUp= charges for FireUp. No stock art does; read
+        // DelayedFireDelay here directly if a mod needs it.
         this.stage = PrismStage.Master;
         this.countdown = this.lastTick === game.currentTick
             ? Math.max(building.art.fireUp - 1, 1)
@@ -292,7 +296,7 @@ export class PrismTrait {
     }
 
     getHash(): number {
-        return fnv32a([this.stage, this.countdown, this.supportingCount]);
+        return fnv32a([this.stage, this.countdown, this.supportingCount, this.armedSlot ?? -1]);
     }
 
     debugGetState(): any {
