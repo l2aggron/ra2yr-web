@@ -1,9 +1,8 @@
-import { Building, BuildStatus } from "@/game/gameobject/Building";
+import { BuildStatus } from "@/game/gameobject/Building";
 import { BuildingCaptureEvent } from "@/game/event/BuildingCaptureEvent";
 import { Warhead } from "@/game/Warhead";
-import { CollisionType } from "@/game/gameobject/unit/CollisionType";
-import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { EnterBuildingTask } from "@/game/gameobject/task/EnterBuildingTask";
+import { retailEngineerHit } from "@/game/rules/engineerCapture";
 export class CaptureBuildingTask extends EnterBuildingTask {
     isAllowed(e: any): boolean {
         return (e.rules.engineer &&
@@ -14,20 +13,19 @@ export class CaptureBuildingTask extends EnterBuildingTask {
     }
     onEnter(t: any): void {
         this.game.unspawnObject(t);
+        // Retail InfantryClass::Mission_Enter 0x519630 (gamemd.exe.c:237604-237635):
+        // the damage branch needs MultiEngineer and a health ratio above
+        // ConditionRed (Rules+0x1708); no NeedsEngineer exemption.
         if (this.game.gameOpts.multiEngineer) {
-            const generalRules = this.game.rules.general;
-            if ((!this.target.rules.needsEngineer || !generalRules.engineerAlwaysCaptureTech) &&
-                this.target.healthTrait.health > 100 * generalRules.engineerCaptureLevel) {
-                let damage = Math.floor(generalRules.engineerDamage * this.target.healthTrait.maxHitPoints);
-                const minHealth = Math.floor((1 - Math.floor(1 / generalRules.engineerDamage) * generalRules.engineerDamage) *
-                    this.target.healthTrait.maxHitPoints);
-                damage = Math.min(damage, this.target.healthTrait.getHitPoints() - minHealth);
-                if (damage > 0) {
-                    const warheadId = this.game.rules.combatDamage.c4Warhead;
-                    const warhead = new Warhead(this.game.rules.getWarhead(warheadId));
-                    warhead.detonate(this.game, damage, this.target.tile, 0, this.target.position.worldPosition, ZoneType.Ground, CollisionType.None, this.game.createTarget(this.target, this.target.tile), { player: t.owner, obj: t, weapon: undefined } as any, false, undefined, 0);
-                    return;
-                }
+            const health = this.target.healthTrait;
+            const conditionRed = this.game.rules.audioVisual.conditionRed;
+            if (health.health > 100 * conditionRed) {
+                const damage = retailEngineerHit(health.getHitPoints(), health.getMaxHitPoints(), conditionRed);
+                // Retail ReceiveDamage with IgnoreDefenses=1: the raw amount goes
+                // to the target building only, with no splash, Verses or anim.
+                const warhead = new Warhead(this.game.rules.getWarhead(this.game.rules.combatDamage.c4Warhead));
+                warhead.inflictDamage(damage, this.target, { player: t.owner, obj: t, weapon: undefined } as any, this.game, true);
+                return;
             }
         }
         t.owner.buildingsCaptured++;

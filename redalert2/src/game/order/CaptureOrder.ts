@@ -20,13 +20,10 @@ export class CaptureOrder extends Order {
         if (isMini) {
             return PointerType.OccupyMini;
         }
-        if (this.game.gameOpts.multiEngineer) {
-            const generalRules = this.game.rules.general;
-            const targetObj = this.target.obj;
-            if ((!targetObj.owner.isNeutral || !generalRules.engineerAlwaysCaptureTech) &&
-                targetObj.healthTrait.health > 100 * generalRules.engineerCaptureLevel) {
-                return PointerType.EngineerDamage;
-            }
+        // Retail InfantryClass::What_Action 0x51E3B0 (gamemd.exe.c:240578-240586):
+        // Damage above EngineerCaptureLevel (Rules+0x17F8), no MultiEngineer or owner term.
+        if (this.target.obj.healthTrait.health > 100 * this.game.rules.general.engineerCaptureLevel) {
+            return PointerType.EngineerDamage;
         }
         return PointerType.Occupy;
     }

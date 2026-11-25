@@ -24,12 +24,13 @@ import { PreferredHostOpts } from '@/gui/screen/mainMenu/lobby/PreferredHostOpts
 import { Parser } from '@/network/gameopt/Parser';
 import { Serializer } from '@/network/gameopt/Serializer';
 import { BotRegistry } from '@/game/ai/thirdpartbot/BotRegistry';
+import { engineersToCapture } from '@/game/rules/engineerCapture';
 
 interface Rules {
     getMultiplayerCountries(): any[];
     getMultiplayerColors(): Map<number, any>;
     mpDialogSettings: any;
-    general?: any;
+    audioVisual: { conditionRed: number };
 }
 
 interface GameMode {
@@ -365,8 +366,7 @@ export class PregameController {
             hostTeams: gameOpts.hostTeams ?? false,
             destroyableBridges: gameOpts.destroyableBridges,
             multiEngineer: gameOpts.multiEngineer,
-            multiEngineerCount: Math.ceil((1 - ((this.rules as any).general?.engineerCaptureLevel || 0.5)) /
-                ((this.rules as any).general?.engineerDamage || 0.25)) + 1,
+            multiEngineerCount: engineersToCapture(this.rules.audioVisual.conditionRed),
             noDogEngiKills: gameOpts.noDogEngiKills,
             gameSpeed: gameOpts.gameSpeed,
             credits: gameOpts.credits,

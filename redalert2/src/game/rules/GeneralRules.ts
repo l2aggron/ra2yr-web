@@ -76,8 +76,6 @@ export class GeneralRules {
     public maxWaypointPathLength!: number;
     public engineer!: string;
     public engineerCaptureLevel!: number;
-    public engineerDamage!: number;
-    public engineerAlwaysCaptureTech!: boolean;
     public technician!: string;
     public harvesterTooFarDistance!: number;
     // Retail [General] TiberiumShortScan / TiberiumLongScan: the ring counts of
@@ -204,9 +202,8 @@ export class GeneralRules {
         this.dMisl = new MissileRules('DMisl').readIni(ini);
         this.dropPodWeapon = ini.getString('DropPodWeapon');
         this.engineer = ini.getString('Engineer');
-        this.engineerCaptureLevel = ini.getFixed('EngineerCaptureLevel', 0.25);
-        this.engineerDamage = ini.getFixed('EngineerDamage', 0.437);
-        this.engineerAlwaysCaptureTech = ini.getBool('EngineerAlwaysCaptureTech', true);
+        // Rules+0x17F8, default 1.0 (RulesClass ctor, gamemd.exe.asm:1062952).
+        this.engineerCaptureLevel = ini.getFixed('EngineerCaptureLevel', 1.0);
         this.flightLevel = ini.getNumber('FlightLevel');
         this.guardAreaTargetingDelay = ini.getNumber('GuardAreaTargetingDelay');
         this.harvesterTooFarDistance = ini.getNumber('HarvesterTooFarDistance');
