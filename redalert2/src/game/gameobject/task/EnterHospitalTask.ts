@@ -1,3 +1,4 @@
+import { Mission } from "@/game/type/Mission";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { MoveOutsideTask } from "@/game/gameobject/task/move/MoveOutsideTask";
 import { MoveInsideTask } from "@/game/gameobject/task/move/MoveInsideTask";
@@ -16,6 +17,10 @@ enum EnterHospitalState {
     ClearTarget = 4
 }
 export class EnterHospitalTask extends Task {
+    /** Retail Enter. */
+    getMission(): Mission {
+        return Mission.Enter;
+    }
     private game: any;
     private target: any;
     private movePerformed: boolean = false;

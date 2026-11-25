@@ -1,3 +1,4 @@
+import { Mission } from "@/game/type/Mission";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { WaitMinutesTask } from "@/game/gameobject/task/system/WaitMinutesTask";
@@ -45,6 +46,10 @@ interface Position {
     onBridge?: any;
 }
 export class AttackTask extends Task {
+    /** Retail Attack. */
+    getMission(): Mission {
+        return Mission.Attack;
+    }
     public game: any;
     private target: any;
     private weapon: any;

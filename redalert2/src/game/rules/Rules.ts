@@ -18,7 +18,8 @@ import { ParticleSystemRules } from "@/game/rules/ParticleSystemRules";
 import { ParticleRules } from "@/game/rules/ParticleRules";
 import { AiRules } from "@/game/rules/AiRules";
 import { IqRules } from "@/game/rules/IqRules";
-import { MissionControlRules } from "@/game/rules/MissionControlRules";
+import { MissionControlRules, readMissionControls } from "@/game/rules/MissionControlRules";
+import { Mission, MISSION_INI_NAMES } from "@/game/type/Mission";
 import { ElevationModelRules } from "@/game/rules/ElevationModelRules";
 import { RadiationRules } from "@/game/rules/RadiationRules";
 import { SpecialWeaponsRules } from "@/game/rules/SpecialWeaponsRules";
@@ -94,8 +95,10 @@ export class Rules {
     public general = new GeneralRules();
     public ai = new AiRules();
     public iq = new IqRules();
+    // One MissionControl per mission, indexed by Mission (retail 0xA8E3A8).
+    private missionControls: MissionControlRules[] = MISSION_INI_NAMES.map(() => new MissionControlRules());
     // [Guard]: the guard mission control (SPEC-GAT-21 reads AARate).
-    public guardMission = new MissionControlRules();
+    public guardMission = this.missionControls[Mission.Guard];
     public crateRules = new CrateRules();
     public elevationModel = new ElevationModelRules();
     public mpDialogSettings = new MpDialogSettings();
@@ -313,7 +316,7 @@ export class Rules {
         this.readGeneral();
         this.readAi();
         this.readIq();
-        this.readGuardMission();
+        this.readMissionControls();
         this.readCrateRules();
         this.readElevationModel();
         this.readMpDialogSettings();
@@ -413,14 +416,16 @@ export class Rules {
         }
     }
     // Retail MissionClass::LoadFromINI (gamemd.exe.asm:754582) runs per
-    // mission over its own section. Without [Guard] its defaults give the
-    // constructor's .016 for both keys, so a missing section is skipped as
-    // readIq skips [IQ].
-    private readGuardMission(): void {
-        const section = this.ini.getSection("Guard");
-        if (section) {
-            this.guardMission.readIni(section);
-        }
+    // mission over its own section. Without a section the constructor's
+    // values stay (Rate and AARate .016, Scatter yes), so a missing section is
+    // skipped as readIq skips [IQ].
+    private readMissionControls(): void {
+        this.missionControls = readMissionControls(this.ini);
+        this.guardMission = this.missionControls[Mission.Guard];
+    }
+    /** Retail GetMissionControl 0x5B3A00: the record of `mission`. */
+    missionControl(mission: Mission): MissionControlRules {
+        return this.missionControls[mission];
     }
     private readCrateRules(): void {
         const section = this.ini.getSection("CrateRules");

@@ -1,7 +1,12 @@
+import { Mission } from "@/game/type/Mission";
 import { GameSpeed } from "@/game/GameSpeed";
 import { EnterObjectEvent } from "@/game/event/EnterObjectEvent";
 import { EnterBuildingTask } from "@/game/gameobject/task/EnterBuildingTask";
 export class PlantC4Task extends EnterBuildingTask {
+    /** Retail Sabotage. */
+    getMission(): Mission {
+        return Mission.Sabotage;
+    }
     isAllowed(e: any): boolean {
         return (!this.target.isDestroyed &&
             !this.target.invulnerableTrait.isActive());

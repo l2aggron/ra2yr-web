@@ -1,12 +1,21 @@
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { MoveState, CollisionState } from "@/game/gameobject/trait/MoveTrait";
 import { MovementZone } from "@/game/type/MovementZone";
+import { Mission } from "@/game/type/Mission";
 export class AttackMoveTask extends MoveTask {
     private attackPerformed: boolean = false;
     private passedFirstWaypoint: boolean = false;
     constructor(game: any, targetTile: any, toBridge: boolean, options?: any) {
         super(game, targetTile, toBridge, options);
         this.isAttackMove = true;
+    }
+    /**
+     * Retail Attack Move; Attack while it engages, that is while it holds the
+     * attack child it pushes on a target found at a waypoint (YR's attack-move
+     * hands the unit to Mission_Attack for the fight).
+     */
+    getMission(): Mission {
+        return this.children.some((child) => child.getMission() === Mission.Attack) ? Mission.Attack : Mission.AttackMove;
     }
     duplicate(): AttackMoveTask {
         return new AttackMoveTask(this.game, this.targetTile, this.toBridge, this.options);

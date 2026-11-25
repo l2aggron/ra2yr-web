@@ -1,3 +1,4 @@
+import { Mission } from '@/game/type/Mission';
 import { LeaveTransportEvent } from '@/game/event/LeaveTransportEvent';
 import { FacingUtil } from '@/game/gameobject/unit/FacingUtil';
 import { MovePositionHelper } from '@/game/gameobject/unit/MovePositionHelper';
@@ -85,6 +86,10 @@ interface Game {
     unlimboObject(obj: any, tile: any): void;
 }
 export class EvacuateTransportTask extends Task {
+    /** Retail Unload. */
+    getMission(): Mission {
+        return Mission.Unload;
+    }
     private game: Game;
     private soft: boolean;
     private evacState: EvacuationState = EvacuationState.None;

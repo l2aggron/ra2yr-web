@@ -1,8 +1,13 @@
+import { Mission } from "@/game/type/Mission";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { LocomotorType } from "@/game/type/LocomotorType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { MoveState } from "../../trait/MoveTrait";
 export class TeleportMoveToRefineryTask extends MoveTask {
+    /** Retail Harvest: the dump leg of the harvest loop. */
+    getMission(): Mission {
+        return Mission.Harvest;
+    }
     private teleportTile: any;
     private teleportCondition: ((unit: any, tile: any) => boolean) | undefined;
     private refinery: any;

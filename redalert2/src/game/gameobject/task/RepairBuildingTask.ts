@@ -1,7 +1,12 @@
+import { Mission } from "@/game/type/Mission";
 import { BuildingRepairFullEvent } from "@/game/event/BuildingRepairFullEvent";
 import { BridgeRepairEvent } from "@/game/event/BridgeRepairEvent";
 import { EnterBuildingTask } from "@/game/gameobject/task/EnterBuildingTask";
 export class RepairBuildingTask extends EnterBuildingTask {
+    /** Retail Capture: an engineer enters to repair (the stock [Capture] comment: engineer entry logic). */
+    getMission(): Mission {
+        return Mission.Capture;
+    }
     isAllowed(e: any): boolean {
         return this.target.cabHutTrait
             ? this.target.cabHutTrait.canRepairBridge()

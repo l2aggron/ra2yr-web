@@ -1,3 +1,4 @@
+import { Mission } from "@/game/type/Mission";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { HarvesterTrait, HarvesterStatus } from "@/game/gameobject/trait/HarvesterTrait";
@@ -14,6 +15,10 @@ import { MoveResult } from "@/game/gameobject/trait/MoveTrait";
 import { MovementZone } from "@/game/type/MovementZone";
 import { isEnslaved } from "@/game/gameobject/unit/isEnslaved";
 export class GatherOreTask extends Task {
+    /** Retail Harvest. */
+    getMission(): Mission {
+        return Mission.Harvest;
+    }
     private game: any;
     private initialTarget: any;
     private explicitOrder: boolean;

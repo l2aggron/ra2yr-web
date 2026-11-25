@@ -1,3 +1,4 @@
+import { Mission } from "@/game/type/Mission";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { Infantry } from "@/game/gameobject/Infantry";
 import { MovementZone } from "@/game/type/MovementZone";
@@ -71,6 +72,10 @@ interface UnreachableTarget {
     toBridge: boolean;
 }
 export class MoveTask extends Task {
+    /** Retail Move: a move order. */
+    getMission(): Mission {
+        return Mission.Move;
+    }
     protected game: Game;
     protected targetTile: Tile;
     protected toBridge: boolean;
@@ -1039,14 +1044,14 @@ export class MoveTask extends Task {
      *   above [IQ] Scatter. In stock a computer house passes on its IQ and a
      *   human house's rookie does not, so a crusher runs it down.
      * - InfantryClass::Scatter's (scattersFromCrushWarning): a standing one
-     *   goes whatever it is doing, a moving one only WHEN it is Fraidycat, a
-     *   human house's deployed one never.
+     *   goes whatever it is doing, a moving one only WHEN its mission states
+     *   `Scatter=yes` and it is Fraidycat, a human house's deployed one never.
      * One that passes both gets its scatter from queueScatter (scatterContent.ts).
      */
     private scatterAhead(infantry: GameObject, cellOccupants: GameObject[]): void {
         const playerScatter = this.game.rules.combatDamage.playerScatter;
         if (!passesScatterContentFilter(infantry as any, cellOccupants as any[], playerScatter, this.game.rules.iq.scatter) ||
-            !scattersFromCrushWarning(infantry as any, playerScatter)) {
+            !scattersFromCrushWarning(infantry as any, playerScatter, this.game.rules)) {
             return;
         }
         queueScatter(this.game, infantry);

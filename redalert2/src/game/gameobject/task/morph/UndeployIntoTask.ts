@@ -1,6 +1,11 @@
+import { Mission } from "@/game/type/Mission";
 import { MorphIntoTask } from "@/game/gameobject/task/morph/MorphIntoTask";
 import { ObjectType } from "@/engine/type/ObjectType";
 export class UndeployIntoTask extends MorphIntoTask {
+    /** Retail Unload: an undeploy runs under it. */
+    getMission(): Mission {
+        return Mission.Unload;
+    }
     onStart(unit: any): void {
         const undeploysInto = unit.rules.undeploysInto;
         if (!undeploysInto) {

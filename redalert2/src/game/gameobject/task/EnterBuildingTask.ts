@@ -1,8 +1,13 @@
+import { Mission } from "@/game/type/Mission";
 import { Task } from "./system/Task";
 import { MoveOutsideTask } from "./move/MoveOutsideTask";
 import { MoveInsideTask } from "./move/MoveInsideTask";
 import { EnterObjectEvent } from "@/game/event/EnterObjectEvent";
 export class EnterBuildingTask extends Task {
+    /** Retail Enter. */
+    getMission(): Mission {
+        return Mission.Enter;
+    }
     protected game: any;
     public target: any;
     private aborted: boolean = false;

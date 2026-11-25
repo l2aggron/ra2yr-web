@@ -1,3 +1,4 @@
+import { Mission } from "@/game/type/Mission";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
@@ -20,6 +21,10 @@ import { SpeedType } from "@/game/type/SpeedType";
 // farther than 768 leptons (3 cells) from it.
 const QUEUEING_SEARCH_RADIUS = 4;
 export class ReturnOreTask extends Task {
+    /** Retail Harvest. */
+    getMission(): Mission {
+        return Mission.Harvest;
+    }
     private game: any;
     private forceTarget: any;
     private resetLastOreSite: boolean;

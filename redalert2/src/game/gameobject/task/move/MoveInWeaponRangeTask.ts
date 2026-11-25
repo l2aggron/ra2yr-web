@@ -1,3 +1,4 @@
+import { Mission } from "@/game/type/Mission";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { GameObject } from "@/game/gameobject/GameObject";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
@@ -49,6 +50,10 @@ function truncatedLeptons(from: Vector2, to: Vector2): number {
     return leptons;
 }
 export class MoveInWeaponRangeTask extends MoveTask {
+    /** Retail Attack: the approach of an attack order. */
+    getMission(): Mission {
+        return Mission.Attack;
+    }
     public target: any;
     private weapon: any;
     private recalcMinRange: boolean = true;

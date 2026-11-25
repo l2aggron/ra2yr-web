@@ -6,6 +6,7 @@ import { VeteranLevel } from "@/game/gameobject/unit/VeteranLevel";
 import { AiDifficulty } from "@/game/gameopts/GameOpts";
 import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { DockableTrait } from "@/game/gameobject/trait/DockableTrait";
+import { Mission } from "@/game/type/Mission";
 
 /**
  * Retail UnitClass::TryCrushCell (gamemd.exe 0x7416A0) skips a victim whose
@@ -158,6 +159,42 @@ interface ScatterCandidate {
     veteranTrait?: { hasVeteranAbility(ability: VeteranAbility): boolean };
 }
 
+interface MissionCarrier {
+    unitOrderTrait: { getTasks(): readonly { getMission(): Mission }[] };
+}
+
+interface CrushWarnCandidate extends ScatterCandidate, MissionCarrier {}
+
+/** The mission table as Rules.missionControl serves it. */
+export interface MissionControlTable {
+    missionControl(mission: Mission): { scatter: boolean };
+}
+
+/**
+ * Retail `GetMissionControl(this)[9]` (GetMissionControl 0x5B3A00: the record
+ * 0xA8E3A8 + CurrentMission x 0x20, byte +0x9), the `Scatter=` key of the
+ * unit's current mission, as InfantryClass::Scatter 0x51D0D0 tests it
+ * (asm:506214-506221). This engine has no mission layer: the current mission
+ * is the one the unit's first task reports (Task.getMission), and a unit with
+ * no task is on Guard.
+ */
+export function missionAllowsScatter(unit: MissionCarrier, rules: MissionControlTable): boolean {
+    const task = unit.unitOrderTrait.getTasks()[0];
+    return rules.missionControl(task ? task.getMission() : Mission.Guard).scatter;
+}
+
+/**
+ * InfantryClass::Scatter 0x51D0D0 (asm:506179-506193): a human house's
+ * infantryman in a deployed sequence (Deploy..DeployedIdle, 27..30) stays.
+ * This engine's deployed stance flips at the deploy and undeploy orders, so it
+ * stands for that range. A human house is neither AI nor neutral
+ * (BerserkTrait's convention).
+ */
+function staysDeployed(infantry: ScatterCandidate): boolean {
+    const human = !infantry.owner.isAi && !infantry.owner.isNeutral;
+    return human && infantry.stance === StanceType.Deployed;
+}
+
 interface ScatterFilterObject {
     isTechno?(): boolean;
     veteranLevel?: VeteranLevel;
@@ -205,37 +242,44 @@ export function passesScatterContentFilter(
  * UnitClass::TryCrushCell (0x7416A0) -> CellClass::ScatterContent (0x481670)
  * with an empty coordinate, ignoreMission=1 and the third argument 0, for an
  * infantryman that passed the cell's filter (passesScatterContentFilter).
- * - A human house's infantryman in a deployed sequence (Deploy..DeployedIdle,
- *   27..30) stays (asm:506179-506193). This engine's deployed stance flips at
- *   the deploy and undeploy orders, so it stands for that range.
+ * AircraftClass::Mission_Attack 0x417FE0 passes the same values
+ * (scatterCellContent).
+ * - A human house's deployed infantryman stays (staysDeployed).
  * - WHILE the locomotor Is_Moving, ignoreMission is cleared (asm:506205-506212)
- *   and the infantryman goes only WHEN its type states `Fraidycat=yes`
+ *   and the infantryman goes only WHEN its mission's MissionControl states
+ *   `Scatter=yes` (missionAllowsScatter, asm:506214-506221; stock `Scatter=no`
+ *   in [Sleep], [Sticky], [Attack], [Capture], [Harvest], [Unload],
+ *   [Construction], [Selling]), WHEN its type states `Fraidycat=yes`
  *   (InfantryTypeClass+0xEBF), and for a human house only WHEN it also has the
  *   SCATTER veteran ability or `[CombatDamage] PlayerScatter=yes`
  *   (Rules+0x17ED).
- * - A standing infantryman goes whatever it is doing.
- * A human house is neither AI nor neutral (BerserkTrait's convention).
- * ceiling: the moving branch first needs the mission's MissionControl
- * `Scatter=` key (stock `Scatter=no` in [Sleep], [Attack], [Capture],
- * [Harvest], [Sticky], [Unload], [Construction], [Selling]) and, for a human
- * house's infantryman without SCATTER, a Team; and every branch needs the
- * current sequence to be interruptible (none, Undeploy, or a set byte in the
- * table 0x7EAF7C). This engine has no mission layer, no team on a human
- * house's units and no sequence table here, so the moving branch reads none of
- * the three and the standing branch always goes; a mission and sequence layer
- * would add those tests at this one place.
+ * - A standing infantryman goes whatever it is doing: ignoreMission is still
+ *   set, so the mission's key is not read.
+ * ceiling: on the moving branch, a human house's infantryman without SCATTER
+ * and with PlayerScatter off also needs a Team (FootClass+0x5D4,
+ * asm:506246-506278; the standing branch skips that test); this engine has
+ * no team layer, so that test is always false here and the infantryman stays,
+ * which is what retail does for a unit with no team. A team layer adds the
+ * test at this place.
+ * ceiling: every branch also needs the current sequence to be interruptible
+ * (none, Undeploy, or a set byte in the table 0x7EAF7C); this engine has no
+ * sequence table here, so the test is not made. A sequence layer adds it at
+ * this place.
  */
-export function scattersFromCrushWarning(infantry: ScatterCandidate, playerScatter: boolean): boolean {
-    const human = !infantry.owner.isAi && !infantry.owner.isNeutral;
-    if (human && infantry.stance === StanceType.Deployed) {
+export function scattersFromCrushWarning(infantry: CrushWarnCandidate, playerScatter: boolean, rules: MissionControlTable): boolean {
+    if (staysDeployed(infantry)) {
         return false;
     }
     if (!infantry.moveTrait.isMoving()) {
         return true;
     }
+    if (!missionAllowsScatter(infantry, rules)) {
+        return false;
+    }
     if (!infantry.rules.fraidycat) {
         return false;
     }
+    const human = !infantry.owner.isAi && !infantry.owner.isNeutral;
     return (!human ||
         playerScatter ||
         !!infantry.veteranTrait?.hasVeteranAbility(VeteranAbility.SCATTER));
@@ -265,8 +309,9 @@ interface DamageScatterVictim extends ScatterCandidate {
  *   `Scatter=yes`. A human house (IsControlledByHuman 0x50B730) needs
  *   `[CombatDamage] PlayerScatter=yes` (Rules+0x17ED) or the SCATTER ability;
  *   an AI or neutral house always goes.
- * - InfantryClass::Scatter 0x51D0D0 then runs its own filter
- *   (scattersFromCrushWarning): a human house's deployed infantryman stays.
+ * - InfantryClass::Scatter 0x51D0D0 then runs its own filter: a human
+ *   house's deployed infantryman stays (staysDeployed). The victim stands
+ *   here, so ignoreMission is still set and the mission's key is not read.
  * - A victim in limbo stays: the tank dug into a Tank Bunker
  *   (EnterBunkerTask -> Game.limboObject) is out of the sim, and a
  *   PenetratesBunker hit reaches it; a ScatterTask queued then would run
@@ -298,7 +343,7 @@ export function scattersFromDamage(victim: DamageScatterVictim, playerScatter: b
     if (human && !playerScatter && !victim.veteranTrait?.hasVeteranAbility(VeteranAbility.SCATTER)) {
         return false;
     }
-    return !victim.isInfantry() || scattersFromCrushWarning(victim, playerScatter);
+    return !victim.isInfantry() || !staysDeployed(victim);
 }
 
 /**

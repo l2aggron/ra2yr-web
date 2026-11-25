@@ -1,10 +1,17 @@
+import { MISSION_INI_NAMES } from "@/game/type/Mission";
+
 /**
  * One mission's control section ([Guard], [Attack], ...): retail
  * MissionControlClass, a 0x20-byte record per mission (table at 0xA8E3A8,
- * GetMissionControl asm:754916). Only [Guard] is read so far, for the
- * gattling building's guard pass (SPEC-GAT-21).
+ * GetMissionControl 0x5B3A00, asm:754916). [Guard] feeds the gattling
+ * building's guard pass (SPEC-GAT-21); `Scatter=` feeds
+ * InfantryClass::Scatter 0x51D0D0 (missionAllowsScatter, SPEC-CRUSH-15).
  */
 export class MissionControlRules {
+    // Retail +0x9, `Scatter`: the unit may scatter from threats while on this
+    // mission. The constructor (asm:754543-754561) sets 1, and LoadFromINI
+    // reads the key with the current value as its default (asm:754711-754717).
+    public scatter: boolean = true;
     // Retail +0x10, `Rate`: minutes between mission AI passes. The constructor
     // (asm:754543, mislabelled MissionClass__FindName) sets .016, and
     // MissionClass::LoadFromINI (asm:754582) reads the key with the current
@@ -17,9 +24,26 @@ export class MissionControlRules {
     // Random(0, 2) frames to the next pass (asm:129284-129297).
     public aaRate: number = 0.016;
     readIni(ini: any): this {
+        this.scatter = ini.getBool("Scatter", this.scatter);
         this.rate = ini.getNumber("Rate", this.rate);
         const aaRate = ini.getNumber("AARate", 0);
         this.aaRate = aaRate === 0 ? this.rate : aaRate;
         return this;
     }
+}
+
+/**
+ * Retail MissionClass::LoadFromINI (asm:754582) for every mission of
+ * off_816CAC: one record per mission, indexed by Mission. A mission with no
+ * section keeps the constructor's values, as readIq skips a missing [IQ].
+ */
+export function readMissionControls(ini: { getSection(name: string): any }): MissionControlRules[] {
+    return MISSION_INI_NAMES.map((name) => {
+        const control = new MissionControlRules();
+        const section = ini.getSection(name);
+        if (section) {
+            control.readIni(section);
+        }
+        return control;
+    });
 }

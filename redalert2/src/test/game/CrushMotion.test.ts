@@ -35,6 +35,8 @@ import { VeteranAbility } from '@/game/gameobject/unit/VeteranAbility';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { VeteranTrait } from '@/game/gameobject/trait/VeteranTrait';
 import { crushKiller, isCrushableBy, scattersFromCrushWarning } from '@/game/gameobject/unit/crush';
+import { readMissionControls } from '@/game/rules/MissionControlRules';
+import type { Mission } from '@/game/type/Mission';
 
 // Task yr-crush-matrix-omnicrusher, work order 2026-11-22 (AC-8..AC-12,
 // AC-14, AC-15, AC-17, AC-18). These drive the real MoveTask over a real
@@ -192,6 +194,8 @@ const GGI_SEQUENCES = new SequenceReader().readIni(new IniFile(GGI_SEQUENCE_INI)
 const noopEvent = { subscribe: () => {}, unsubscribe: () => {} };
 let nextId = 1;
 
+const missionControls = readMissionControls(new IniFile(RULES_INI));
+
 /** A width x height map of clear ground, with the real TileOccupation and Terrain on it. */
 function makeWorld(width: number, height: number) {
     const tiles: any[] = [];
@@ -237,7 +241,15 @@ function makeWorld(width: number, height: number) {
             isWithinBounds: (t: any) => mapBounds.isWithinBounds(t),
             getTheaterType: () => 'temperate',
         },
-        rules: { ...landRules, combatDamage: { playerScatter: false }, iq: { maxIqLevels: 5, scatter: 2 } },
+        // The mission table read off RULES_INI, which states no mission
+        // section: every mission keeps the constructor's Scatter=yes, as the
+        // stock [Move] does (5.4w; MissionScatter.test covers the no list).
+        rules: {
+            ...landRules,
+            combatDamage: { playerScatter: false },
+            iq: { maxIqLevels: 5, scatter: 2 },
+            missionControl: (mission: Mission) => missionControls[mission],
+        },
         alliances: { haveSharedIntel: (a: any, b: any) => a === b },
         areFriendly: (a: any, b: any) => a.owner === b.owner,
         events: { dispatch: () => {} },
@@ -636,7 +648,7 @@ describe('the warn pass scatters busy infantry too (AC-17)', () => {
         const holdTask = running(new HoldTask());
         victim.unitOrderTrait.addTask(holdTask);
         (victim.moveTrait as any).moveState = MoveState.Moving;
-        expect(scattersFromCrushWarning(victim, false)).toBe(true);
+        expect(scattersFromCrushWarning(victim, false, world.game.rules)).toBe(true);
         (new MoveTask(world.game, world.tileAt(6, 1), false) as any).scatterAhead(victim, cellOf(world, victim));
         expect(victim.unitOrderTrait.getTasks().map((t: any) => t.constructor)).toEqual([HoldTask]);
         expect(victim.unitOrderTrait.getTasks()[0]).toBe(holdTask);

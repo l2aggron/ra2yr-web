@@ -1,8 +1,13 @@
+import { Mission } from "@/game/type/Mission";
 import { MorphIntoTask } from "@/game/gameobject/task/morph/MorphIntoTask";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { findDeployableCell } from "@/game/gameobject/unit/findDeployableCell";
 export class DeployIntoTask extends MorphIntoTask {
+    /** Retail Unload: a deploy runs under it. */
+    getMission(): Mission {
+        return Mission.Unload;
+    }
     static readonly MAX_PLACEMENT_ATTEMPTS = 3;
     private placementRadius: number;
     private placementAttempts = 0;

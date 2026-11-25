@@ -1,9 +1,14 @@
+import { Mission } from "@/game/type/Mission";
 import { BuildStatus } from "@/game/gameobject/Building";
 import { BuildingCaptureEvent } from "@/game/event/BuildingCaptureEvent";
 import { Warhead } from "@/game/Warhead";
 import { EnterBuildingTask } from "@/game/gameobject/task/EnterBuildingTask";
 import { retailEngineerHit } from "@/game/rules/engineerCapture";
 export class CaptureBuildingTask extends EnterBuildingTask {
+    /** Retail Capture: engineer entry logic. */
+    getMission(): Mission {
+        return Mission.Capture;
+    }
     isAllowed(e: any): boolean {
         return (e.rules.engineer &&
             this.target.rules.capturable &&

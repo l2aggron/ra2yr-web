@@ -40,7 +40,7 @@ export function scatterCellContent(game: Game, tile: Tile): void {
             continue;
         }
         if (occupant.isInfantry()) {
-            if (scattersFromCrushWarning(occupant as any, playerScatter)) {
+            if (scattersFromCrushWarning(occupant as any, playerScatter, game.rules)) {
                 queueScatter(game, occupant);
             }
         }

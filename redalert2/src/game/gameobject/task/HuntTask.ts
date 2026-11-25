@@ -1,3 +1,4 @@
+import { Mission } from "@/game/type/Mission";
 import { Task } from "@/game/gameobject/task/system/Task";
 /**
  * Retail Mission::Hunt (0x0F): seek out the greatest threat anywhere on the
@@ -15,6 +16,10 @@ import { Task } from "@/game/gameobject/task/system/Task";
  * allied target while Berzerk is set, SPEC-BSRK-11).
  */
 export class HuntTask extends Task {
+    /** Retail Hunt. */
+    getMission(): Mission {
+        return Mission.Hunt;
+    }
     private game: any;
     private nextScanTick: number = Number.NEGATIVE_INFINITY;
     constructor(game: any) {

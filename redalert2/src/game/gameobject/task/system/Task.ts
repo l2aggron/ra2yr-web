@@ -1,4 +1,5 @@
 import { TaskStatus } from "./TaskStatus";
+import { Mission } from "@/game/type/Mission";
 export class Task {
     public status: TaskStatus;
     public children: Task[];
@@ -52,4 +53,14 @@ export class Task {
         }
     }
     getTargetLinesConfig(object: any): any { }
+    /**
+     * The retail mission (FootClass CurrentMission) this order stands for.
+     * This engine has no mission layer, so each task reports its own; a task
+     * that wraps a child reports its own mission, not the child's. An order
+     * with no retail counterpart of its own stands for Guard, the mission a
+     * unit returns to between orders.
+     */
+    getMission(): Mission {
+        return Mission.Guard;
+    }
 }
