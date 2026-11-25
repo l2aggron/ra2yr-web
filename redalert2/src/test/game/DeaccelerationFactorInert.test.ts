@@ -14,7 +14,7 @@ import { DriveLocomotor } from '@/game/gameobject/locomotor/DriveLocomotor';
 // Retail reads DeaccelerationFactor, but both consumers (Drive 0x4B0F20, Ship
 // 0x6A05F0) sit behind Accelerates. [DRON], [CAOS] and [SMIN] set
 // Accelerates=false and use the Drive locomotor, so the key does nothing for
-// them and the port needs no read of it. This test pins the two facts that
+// them (5.3zb reads it for Accelerates=yes types). This test pins the two facts that
 // make it inert: Accelerates parses false, and the type runs on DriveLocomotor.
 //
 // The fixture lines are verbatim from the retail rulesmd.ini (comment tails

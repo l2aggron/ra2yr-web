@@ -33,6 +33,16 @@ export enum FactoryType {
 }
 export class TechnoRules extends ObjectRules {
     static readonly MAX_SIGHT = 11;
+    /**
+     * Retail TechnoTypeClass+0x678, the value TechnoClass::GetMaxSpeed
+     * (0x70EFE0) returns. The loader reads `Speed` as an integer and stores
+     * min(trunc(clamp(Speed, 0, 100) * 256 / 100), 255) (asm 1356875-1356905).
+     * Not derived from `speed`: that one is leptons per tick on our own scale.
+     */
+    static iniSpeedToByte(speed: number): number {
+        const clamped = Math.max(0, Math.min(100, Math.trunc(speed)));
+        return Math.min(255, Math.trunc((clamped * 256) / 100));
+    }
     declare owner: string[];
     declare aiBasePlanningSide?: number;
     declare requiredHouses: string[];
@@ -281,6 +291,9 @@ export class TechnoRules extends ObjectRules {
     declare weight: number;
     declare accelerates: boolean;
     declare accelerationFactor: number;
+    declare deaccelerationFactor: number;
+    declare slowdownDistance: number;
+    declare speedByte: number;
     declare teleporter: boolean;
     declare canDisguise: boolean;
     declare disguiseWhenStill: boolean;
@@ -726,6 +739,13 @@ export class TechnoRules extends ObjectRules {
         this.weight = this.ini.getNumber("Weight");
         this.accelerates = this.ini.getBool("Accelerates", true);
         this.accelerationFactor = this.ini.getNumber("AccelerationFactor", 0.03);
+        // TechnoTypeClass+0x300 and +0x2F8: the constructor stores 0.002 and 500
+        // (asm 1352357-1352359) and the loader reads both with the current
+        // value as the default (asm 1354121-1354136). Read by the Drive
+        // (0x4B0F20) and Ship (0x6A05F0) speed fraction step, see DriveLocomotor.
+        this.deaccelerationFactor = this.ini.getNumber("DeaccelerationFactor", 0.002);
+        this.slowdownDistance = Math.trunc(this.ini.getNumber("SlowdownDistance", 500));
+        this.speedByte = TechnoRules.iniSpeedToByte(this.ini.getNumber("Speed"));
         this.teleporter = this.ini.getBool("Teleporter");
         this.canDisguise = this.ini.getBool("CanDisguise");
         this.disguiseWhenStill = this.ini.getBool("DisguiseWhenStill");

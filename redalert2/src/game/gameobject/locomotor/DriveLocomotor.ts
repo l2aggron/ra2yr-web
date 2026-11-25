@@ -8,7 +8,9 @@ import { Vector3 } from "@/game/math/Vector3";
 import { CurvePath } from "@/game/math/CurvePath";
 import { LineCurve } from "@/game/math/LineCurve";
 import { QuadraticBezierCurve } from "@/game/math/QuadraticBezierCurve";
-import * as math from "@/util/math";
+// Retail floor of the speed fraction inside SlowdownDistance: dbl_7E6240
+// (Drive) and dbl_7F1308 (Ship) hold the float 0.3 widened to a double.
+const SLOWDOWN_FLOOR = Math.fround(0.3);
 enum WaypointType {
     None = 0,
     Start = 1,
@@ -20,14 +22,16 @@ export class DriveLocomotor {
     private game: any;
     private hasMomentum: boolean = false;
     private moveOnCurve: boolean = false;
-    private currentSpeed: number = 0;
+    // Retail FootClass+0x578 (SpeedPercentage), 0..1 of baseSpeed.
+    private speedFraction: number = 0;
+    // The game tick of the last fraction step; undefined forces a step.
+    private speedFractionTick: number | undefined;
     private distanceTravelled: number = 0;
     private carryOverDistance: number = 0;
     private currentWaypointType: WaypointType = WaypointType.None;
     private initialPosition: Vector2;
     private steerCurve: CurvePath;
     private lastPosition: Vector2;
-    private totalDistanceToTravel: number;
     constructor(game: any) {
         this.game = game;
     }
@@ -40,7 +44,13 @@ export class DriveLocomotor {
             unit.moveTrait.speedPenalty = 0;
         }
         else {
-            this.currentSpeed = 0;
+            // Retail zeroes the fraction of a stopped unit: the Process tail
+            // (Drive 0x4B0828-0x4B0880, Ship 0x69FEF0-0x69FF47) calls
+            // SetSpeedPercentage(0) once the locomotor has no Destination, no
+            // HeadToCoord and no path. Move_To (0x4AFD40) and Stop_Moving
+            // (0x4AFE00) do not write it, so a new move starts from 0.
+            this.speedFraction = 0;
+            this.speedFractionTick = undefined;
         }
         if (waypoints.length > 1) {
             const lastWaypoint = waypoints[waypoints.length - 1];
@@ -81,9 +91,6 @@ export class DriveLocomotor {
     onNewWaypoint(unit: any, targetPosition: Vector2, target: any): any[] | undefined {
         const direction = new Vector2().copy(targetPosition).sub(this.initialPosition);
         this.distanceTravelled = 0;
-        this.totalDistanceToTravel = this.moveOnCurve
-            ? this.steerCurve.getLength()
-            : direction.length();
         const facing = FacingUtil.fromMapCoords(direction);
         if (facing !== unit.direction) {
             // ceiling: the turret is asked once here, then the TurnTask runs
@@ -103,16 +110,8 @@ export class DriveLocomotor {
         done: boolean;
     } {
         this.pointTurretToTarget(unit, target);
-        let speed = this.currentSpeed;
-        if (unit.rules.accelerates) {
-            const progress = this.distanceTravelled / this.totalDistanceToTravel;
-            this.currentSpeed = this.applyAcceleration(unit, speed, unit.moveTrait.baseSpeed, progress);
-            speed = this.currentSpeed;
-        }
-        else {
-            this.currentSpeed = unit.moveTrait.baseSpeed;
-            speed = this.currentSpeed;
-        }
+        this.stepSpeedFraction(unit, target);
+        let speed = this.speedFraction * unit.moveTrait.baseSpeed;
         if (speed > 1) {
             speed = Math.floor(speed);
         }
@@ -194,17 +193,57 @@ export class DriveLocomotor {
             }
         }
     }
-    private applyAcceleration(unit: any, currentSpeed: number, baseSpeed: number, progress: number): number {
-        if (this.currentWaypointType === WaypointType.Single) {
-            return baseSpeed / 2;
+    /**
+     * The speed fraction step of retail DriveLocomotionClass 0x4B0F20 (asm
+     * 310604-310846) and ShipLocomotionClass 0x6A05F0 (asm 1156810-1157047),
+     * once per frame. `destination` is the end of the move (retail locomotor
+     * +0x34, Destination), not the current waypoint.
+     *
+     * Accelerates=yes: the rounded distance d to the destination decides.
+     * d < SlowdownDistance: fraction = max(fraction - N * DeaccelerationFactor,
+     * 0.3f). Otherwise it rises by AccelerationFactor up to the target. N is
+     * TechnoClass::GetMaxSpeed (0x70EFE0) = TechnoType+0x678, `speedByte`.
+     * Accelerates=no: the fraction is the target (loc_4B1261).
+     *
+     * ceiling: d is flat; retail adds the height difference to the ground of
+     * the destination cell (plus the bridge height on a bridge). Upgrade path:
+     * a 3D distance once a move carries its destination height.
+     * ceiling: the target is 1. Retail's target (locomotor +0x50, set per cell
+     * step at 0x4B3C8D-0x4B3E02) is the land speed modifier times the slope
+     * and damage factors, so its floor on slow land is 0.3 of full speed; here
+     * tick() multiplies the land modifier in afterwards. Upgrade path: make
+     * the land modifier the target and drop the multiplication.
+     * ceiling: no sinking branch. Retail, outside SlowdownDistance with
+     * Foot+0x3CD set: fraction = max(fraction - N * 0.0015, 0.1). Upgrade
+     * path: port it with the sinking state.
+     * ceiling: no crush cap. Retail caps the target at 0.2 while Foot+0x6B5 is
+     * set. Upgrade path: task 5.5au.
+     * ceiling: no UnitType+0xE0C gate. Retail skips the whole step for a
+     * UnitClass whose type sets that byte. Upgrade path: name the flag first.
+     * ceiling: no track gate. Retail skips the step on track numbers 0x40 and
+     * up (locomotor +0x58). Upgrade path: port it with the retail turn tracks.
+     * ceiling: a cancelled move keeps the target 1. Retail Stop_Moving
+     * (0x4AFE00) caps the target at 0.3f, so the unit slows by N *
+     * DeaccelerationFactor while it finishes its cell. Upgrade path: pass
+     * MoveTask's cancel flag, the fourth tick() argument, into this step.
+     */
+    private stepSpeedFraction(unit: any, destination: Vector2): void {
+        const rules = unit.rules;
+        if (!rules.accelerates) {
+            this.speedFraction = 1;
+            return;
         }
-        if (this.currentWaypointType !== WaypointType.End) {
-            return Math.min(currentSpeed + unit.rules.accelerationFactor * baseSpeed, baseSpeed);
+        // MoveTask calls tick() again in the same game tick after a waypoint
+        // is reached; the fraction still steps once per tick.
+        const now = this.game.currentTick;
+        if (this.speedFractionTick === now) {
+            return;
         }
-        let adjustedProgress = progress;
-        if (this.moveOnCurve && this.currentWaypointType === WaypointType.End) {
-            adjustedProgress = progress <= 0.5 ? 0 : 2 * (progress - 0.5);
-        }
-        return math.lerp(1, baseSpeed, 1 - adjustedProgress);
+        this.speedFractionTick = now;
+        // Math__RoundToInt runs with the control word 0xE7F (round toward zero).
+        const distance = Math.trunc(new Vector2().copy(destination).sub(unit.position.getMapPosition()).length());
+        this.speedFraction = distance < rules.slowdownDistance
+            ? Math.max(this.speedFraction - rules.speedByte * rules.deaccelerationFactor, SLOWDOWN_FLOOR)
+            : Math.min(this.speedFraction + rules.accelerationFactor, 1);
     }
 }
