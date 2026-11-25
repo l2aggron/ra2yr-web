@@ -46,6 +46,17 @@ export class GeneralRules {
     public secretInfantry: string[] = [];
     public secretUnits: string[] = [];
     public secretBuildings: string[] = [];
+    // [General] AICapture*: the fate tables CaptureManagerClass::DecideUnitFate
+    // 0x4723B0 rolls for a unit an AI house captures or gets back
+    // (captureFate.ts). Read by INIClass::ReadIntList into Rules+0xE4C Normal,
+    // +0xE68 Wounded, +0xE84 LowPower, +0xEA0 LowMoney (gamemd.exe.asm:
+    // 1074610-1074676); a missing key leaves an empty table.
+    public aiCaptureNormal: number[] = [];
+    public aiCaptureWounded: number[] = [];
+    public aiCaptureLowPower: number[] = [];
+    public aiCaptureLowMoney: number[] = [];
+    public aiCaptureLowMoneyMark: number = 0;
+    public aiCaptureWoundedMark: number = 0;
     public aircraftFogReveal!: number;
     public flightLevel!: number;
     public alliedDisguise!: string;
@@ -173,6 +184,15 @@ export class GeneralRules {
     // redalert2/src/game/gas/windTable.ts.
     public windDirection!: number;
     public readIni(ini: IniReader): void {
+        this.aiCaptureNormal = ini.getNumberArray('AICaptureNormal').map(Math.trunc);
+        this.aiCaptureWounded = ini.getNumberArray('AICaptureWounded').map(Math.trunc);
+        this.aiCaptureLowPower = ini.getNumberArray('AICaptureLowPower').map(Math.trunc);
+        this.aiCaptureLowMoney = ini.getNumberArray('AICaptureLowMoney').map(Math.trunc);
+        // Rules+0xEBC is an int (ReadInt); +0xEC0 a float32 (ReadDouble, then
+        // fstp dword; asm 1074678-1074694). The RulesClass ctor zeroes both
+        // (asm 161687-161688), which is the default for a missing key.
+        this.aiCaptureLowMoneyMark = Math.trunc(ini.getNumber('AICaptureLowMoneyMark', 0));
+        this.aiCaptureWoundedMark = Math.fround(ini.getNumber('AICaptureWoundedMark', 0));
         this.aircraftFogReveal = ini.getNumber('AircraftFogReveal');
         this.alliedDisguise = ini.getString('AlliedDisguise');
         this.thirdDisguise = ini.getString('ThirdDisguise');

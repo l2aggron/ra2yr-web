@@ -19,6 +19,8 @@ import { SpeedType } from '@/game/type/SpeedType';
 import { getAnimDurationTicks } from '@/game/art/animDuration';
 import { NotifyTick } from '@/game/trait/interface/NotifyTick';
 import { Warhead } from '@/game/Warhead';
+import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
+import { HuntTask } from '@/game/gameobject/task/HuntTask';
 
 // Task yr-infdeath-virus-mutate-brute: InfDeath 8/9/10 and the MakeInfantry ->
 // [General] AnimToInfantry hook that turns GENDEATH into a Brute.
@@ -152,7 +154,8 @@ function world(opts: WorldOpts = {}) {
     const created: any[] = [];
     const spawned: { obj: any; tile: any }[] = [];
     const destroyed: any[] = [];
-    const civilian = { name: 'civilian', isCombatant: () => false };
+    // The real Civilian house is neutral (Player.isNeutral: an unplayable country).
+    const civilian = { name: 'civilian', isAi: false, isNeutral: true, isCombatant: () => false };
     const animToInfantryTrait = new AnimToInfantryTrait();
     // The scenario's one global gas system, unowned as in play (GameFactory.ts).
     const gasCloudTrait = new GasCloudTrait(undefined);
@@ -215,15 +218,19 @@ function world(opts: WorldOpts = {}) {
         createUnitForPlayer: (rules: any, player: any) => {
             // What a freshly constructed Infantry carries: on the ground, at
             // elevation 0, in the Ground zone.
-            const unit = {
+            const unit: any = {
                 name: rules.name,
                 rules,
                 owner: player,
                 onBridge: false,
                 zone: ZoneType.Ground,
                 position: { tileElevation: 0 },
+                isSpawned: true,
+                traits: { filter: () => [] },
+                resetGuardModeToIdle: () => undefined,
                 isInfantry: () => true,
             };
+            unit.unitOrderTrait = new UnitOrderTrait(unit);
             created.push(unit);
             return unit;
         },
@@ -824,6 +831,51 @@ describe('AC-10 a mutation records the killer house for the GENDEATH remap', () 
         // on the GENDEATH anim only; :293-301 (VIRUSD) sets the owner alone.
         expect(mutated.deathAnimRemapHouse).toBe(killer);
         expect(virused.deathAnimRemapHouse).toBeUndefined();
+    });
+});
+
+// Task yr-ai-house-reflexes (SPEC-INFD-17): AnimClass_Update_0x423AC0.c:557-559
+// queues Mission::Hunt on the product WHEN its owner, after the Civilian
+// fallback, is not HouseClass+0x1EC IsHumanPlayer.
+describe('SPEC-INFD-17 a MakeInfantry product of a house that is not human hunts', () => {
+    const liveTasks = (unit: any) => unit.unitOrderTrait.getTasks().filter((task: any) => !task.isCancelling());
+
+    test('AC-15 a Brute made for an AI house holds one HuntTask', () => {
+        const { game, tiles, spawned, tick } = world();
+        const ai = { name: 'yuri', isAi: true, isNeutral: false, isCombatant: () => true };
+
+        kill(game, 'Mutate', infantryAt(tiles.get('4,4')), ai);
+        tick(61);
+
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].obj.owner).toBe(ai);
+        const live = liveTasks(spawned[0].obj);
+        expect(live).toHaveLength(1);
+        expect(live[0]).toBeInstanceOf(HuntTask);
+    });
+
+    test('AC-16 a Brute made for a human house holds no task', () => {
+        const { game, tiles, spawned, tick } = world();
+        const human = { name: 'player', isAi: false, isNeutral: false, isCombatant: () => true };
+
+        kill(game, 'Mutate', infantryAt(tiles.get('4,4')), human);
+        tick(61);
+
+        expect(spawned).toHaveLength(1);
+        expect(liveTasks(spawned[0].obj)).toHaveLength(0);
+    });
+
+    test('AC-17 a Brute that falls back to the Civilian house holds one HuntTask', () => {
+        const { game, tiles, spawned, civilian, tick } = world();
+
+        kill(game, 'Mutate', infantryAt(tiles.get('4,4')), undefined);
+        tick(61);
+
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0].obj.owner).toBe(civilian);
+        const live = liveTasks(spawned[0].obj);
+        expect(live).toHaveLength(1);
+        expect(live[0]).toBeInstanceOf(HuntTask);
     });
 });
 

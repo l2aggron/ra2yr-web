@@ -2,6 +2,7 @@ import { NotifyTick } from './interface/NotifyTick';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { decideCaptureFate } from './captureFate';
 export class MindControllableTrait {
     private gameObject: GameObject;
     private controller?: GameObject;
@@ -53,10 +54,19 @@ export class MindControllableTrait {
         // carry no rules at all; both mean the same thing - no forced line.
         this.linkDrawFrames = world.rules?.combatDamage?.mindControlAttackLineFrames ?? 0;
         world.changeObjectOwner(this.gameObject, controller.owner);
+        // Retail CaptureManagerClass::CaptureUnit 0x471D40 calls DecideUnitFate
+        // after the owner change: a unit an AI house takes gets its fate.
+        decideCaptureFate(this.gameObject, controller, world);
     }
     restore(world: World): void {
         if (this.prevOwner) {
             world.changeObjectOwner(this.gameObject, this.prevOwner);
+            // Retail CaptureManagerClass::FreeUnit calls DecideUnitFate after
+            // the owner is restored, with the controller's house still the
+            // one whose money and power choose the table. `controller` is set
+            // whenever `prevOwner` is: controlBy sets both, and restore and
+            // makePermanent clear both.
+            decideCaptureFate(this.gameObject, this.controller, world);
             this.prevOwner = undefined;
             this.controller = undefined;
             this.linkDrawFrames = 0;

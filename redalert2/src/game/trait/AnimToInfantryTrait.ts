@@ -4,6 +4,7 @@ import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { deckBridgeOnTile, placeOnBridgeLevel } from '@/game/map/bridgeLevel';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
 import { SpeedType } from '@/game/type/SpeedType';
+import { HuntTask } from '@/game/gameobject/task/HuntTask';
 import { NotifyTick } from './interface/NotifyTick';
 
 /** How far retail's MapClass::NearByLocation looks for somewhere to put the result. */
@@ -167,6 +168,13 @@ export class AnimToInfantryTrait {
         this.releaseCell(entry, game);
         placeOnBridgeLevel(game.map, entry.product, entry.tile, deck);
         game.spawnObject(entry.product, entry.tile);
+        // AnimClass_Update_0x423AC0.c:557-559: when the owner (after the
+        // Civilian fallback above) is not IsHumanPlayer (HouseClass+0x1EC),
+        // the product is queued on Mission::Hunt (QueueMission(0xF)). A house
+        // here is human when it is neither AI nor neutral.
+        if (owner.isAi || owner.isNeutral) {
+            entry.product.unitOrderTrait.addTask(new HuntTask(game));
+        }
         return true;
     }
 
