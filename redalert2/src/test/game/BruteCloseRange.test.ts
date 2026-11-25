@@ -268,7 +268,7 @@ describe('AC-2 / AC-2b: beside its target a close-range infantry steps inside it
         expect(run.result).toBe(MoveResult.Success);
     });
 
-    test('AC-2b: it stands on its own free sub-cell nearest the target, in weapon range', () => {
+    test('AC-2b: a target on its cell centre names no spot, so it stands on the own free sub-cell nearest the target, in weapon range', () => {
         const { world, rhino, brute } = beside();
         expect(leptonsBetween(brute, rhino)).toBeGreaterThan(SMASH_RANGE * LEPTONS);
         const run = approach(world, brute, rhino, SMASH_RANGE);

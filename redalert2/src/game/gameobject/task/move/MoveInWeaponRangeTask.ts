@@ -244,6 +244,11 @@ export class MoveInWeaponRangeTask extends MoveTask {
         }
         // The leg to a stop tile's sub-cell ends the approach wherever it ends
         // (the 307.2 clause); the step inside the start tile only in range.
+        // ceiling: if another infantryman takes the chosen spot during the leg,
+        // MoveTask.relocateToSubCell moves the unit to the first free spot and the
+        // leg still ends here, maybe out of range; AttackTask then spends one move
+        // attempt and the next approach recovers. Upgrade path: remember the
+        // judged spot and accept only while desiredSubCell still equals it.
         return this.isCloseRangeInfantry(unit) &&
             ((this.closeRangeStepping && !this.closeRangeIntraCellStep && tile === unit.tile) ||
                 this.findCloseRangeStopSubCell(unit, tile) !== undefined);
