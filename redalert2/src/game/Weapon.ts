@@ -179,7 +179,8 @@ export class Weapon {
     public readonly rules: WeaponRules;
     public readonly warhead: Warhead;
     public readonly projectileRules: ProjectileRules;
-    public readonly flh: FlhCoords;
+    // Mutable: an open-topped gunner's slot follows its place in the passenger list (OpenToppedTrait.gunnerFlh).
+    public flh: FlhCoords;
     public readonly targeting: WeaponTargeting;
     private cooldownTicks: number = 0;
     private burstsLeft: number = 0;

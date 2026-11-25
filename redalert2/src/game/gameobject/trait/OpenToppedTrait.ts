@@ -4,6 +4,10 @@ import { WeaponType } from '@/game/WeaponType';
 import { RangeHelper } from '@/game/gameobject/unit/RangeHelper';
 import { LosHelper } from '@/game/gameobject/unit/LosHelper';
 import { Coords } from '@/game/Coords';
+import { FlhCoords } from '@/game/art/FlhCoords';
+
+// TechnoClass::GetFLH 0x6F3AD0 reads five AlternateFLH keys; a passenger past slot 5 gets (0,0,0).
+const ALTERNATE_FLH_SLOTS = 5;
 
 export interface Gunner {
     passenger: any;
@@ -66,6 +70,7 @@ export class OpenToppedTrait implements NotifyTick {
         const ordered = transport.attackTrait?.currentTarget?.obj;
         const damageMultiplier = game.rules.combatDamage.openToppedDamageMultiplier;
         for (const gunner of this.gunners) {
+            gunner.weapon.flh = this.gunnerFlh(transport, gunner.passenger);
             gunner.weapon.tick();
             if (!canFire) {
                 gunner.target = undefined;
@@ -169,8 +174,31 @@ export class OpenToppedTrait implements NotifyTick {
             !weapon.rules.limboLaunch &&
             !weapon.rules.spawner;
     }
+    /**
+     * The launch point of a passenger's shot. Retail InfantryClass::GetFLH
+     * 0x523250 takes i = Passengers.IndexOf(passenger) (1-based from the list
+     * head, counting every passenger, armed or not) and asks the transport for
+     * GetFLH(-i), which reads AlternateFLH{i-1} (TechnoClass::GetFLH 0x6F3AD0).
+     * AddPassenger 0x4733A0 puts the newest passenger at the head. Our `units`
+     * list runs oldest first (EnterTransportTask pushes, EvacuateTransportTask
+     * pops the end), so the head-based index is length - position. Slots 6 and
+     * up have no key: the FLH is (0,0,0).
+     */
+    protected gunnerFlh(transport: any, passenger: any): FlhCoords {
+        const units: any[] = transport.transportTrait.units;
+        const index = units.indexOf(passenger);
+        if (index < 0) {
+            // Not aboard: no list place, so no gun port.
+            return new FlhCoords();
+        }
+        const slot = units.length - index;
+        if (slot < 1 || slot > ALTERNATE_FLH_SLOTS) {
+            return new FlhCoords();
+        }
+        return transport.art.getAlternateFlh(slot - 1);
+    }
     protected createGunnerWeapon(passenger: any, transport: any, game: any): any {
-        const weapon = Weapon.factory(this.gunnerWeaponOf(passenger).rules.name, WeaponType.Primary, transport, game.rules, transport.art.primaryFireFlh);
+        const weapon = Weapon.factory(this.gunnerWeaponOf(passenger).rules.name, WeaponType.Primary, transport, game.rules, this.gunnerFlh(transport, passenger));
         weapon.rangeBonus = game.rules.combatDamage.openToppedRangeBonus;
         weapon.effectSource = passenger;
         return weapon;

@@ -57,6 +57,7 @@ function scenario(passengers: any[]) {
         id: 100, isDestroyed: false, isSpawned: true,
         primaryWeapon: ownGun,
         attackTrait: { disabled: false, isDisabled() { return this.disabled; }, currentTarget: undefined as any },
+        art: { getAlternateFlh: () => ({ forward: 0, lateral: 0, vertical: 0 }) },
         transportTrait: { units: passengers },
     };
     const trait = new TestOpenToppedTrait();

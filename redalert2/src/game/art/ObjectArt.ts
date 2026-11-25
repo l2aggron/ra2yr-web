@@ -526,8 +526,10 @@ export class ObjectArt {
      * valid for -1..-5). Two callers use them: CaptureManagerClass::DrawLinks
      * @0x472160 asks for `-1 - node % 5` to scatter the mind-control lines
      * ([MIND] in artmd.ini says so in as many words), and InfantryClass::GetFLH
-     * @0x523250 asks for `-gunner slot` so a limboed passenger fires out of the
-     * transport's gun ports ([BFRT]'s five).
+     * @0x523250 asks for `-i`, i being the passenger's 1-based place from the
+     * head of the passenger list (the newest passenger is 1), so a limboed
+     * passenger fires out of the transport's gun ports ([BFRT]'s five) -
+     * OpenToppedTrait.gunnerFlh.
      */
     getAlternateFlh(index: number): FlhCoords {
         return new FlhCoords(this.art.getNumberArray(`AlternateFLH${index}`));
