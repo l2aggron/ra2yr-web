@@ -1,6 +1,7 @@
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { NotifyDestroy } from "@/game/gameobject/trait/interface/NotifyDestroy";
+import { NotifyUnspawn } from "@/game/gameobject/trait/interface/NotifyUnspawn";
 import { ZoneType, getZoneType } from "@/game/gameobject/unit/ZoneType";
 import { InfDeathType } from "@/game/gameobject/infantry/InfDeathType";
 import { ObjectTeleportEvent } from "@/game/event/ObjectTeleportEvent";
@@ -182,6 +183,19 @@ export class MoveTrait {
         }
     }
     [NotifyDestroy.onDestroy](gameObject: GameObject, gameState: GameState): void {
+        this.unreservePathNodes();
+    }
+    /**
+     * A unit that leaves the map without dying (unspawn, or limbo: a Terror
+     * Drone or Squid jumping in, a transport, a Tank Bunker) frees the cells
+     * its move still holds. Retail FootClass::Limbo 0x4DB260 (c:182225-182263,
+     * asm 381373-381499) calls Mark_All_Occupation_Bits(MARK_UP) through the
+     * locomotor (ILocomotion +0x9C); for Drive that is 0x4B48D0 -> 0x4B0AD0 ->
+     * UnitClass 0x744210, which clears bit 0x20 on the head-to cell
+     * (SPEC-LOCO-44). Game.doUnspawnObject has already cleared the unit's own
+     * cell, so the own-cell skip in unreservePathNodes loses nothing.
+     */
+    [NotifyUnspawn.onUnspawn](gameObject: GameObject, gameState: GameState): void {
         this.unreservePathNodes();
     }
     teleportUnitToTile(targetTile: any, bridge: any, fromTile: any, preserveMovement: boolean, gameState: GameState): void {
