@@ -30,6 +30,8 @@
 //                 weapon's Range=1.5) holds no target and never moves
 //   AC-7 the stage  the run opens framed and out of the shroud, and every
 //                   phase captions its behaviour and the criterion it settles
+// and discharges the live checks of kflow/tasks/ACTIVE/yr-disc-frozen-while-draining
+// (AC-5 phase 6 displacement, AC-3 phase 9, AC-2 and AC-4 phase 10),
 // and re-runs the house-wide animation rule of
 // kflow/tasks/REVIEW/yr-disc-drain-power-anim, plus the coordinate, stacking
 // and beam claims that carry no AC of their own
@@ -70,6 +72,12 @@ const BUILDUP_MS = 6000;
  */
 const CELL_CHECK_PERIOD = 16;
 
+/**
+ * `E2E_DISC_STOP_AFTER=2` ends the run after phase 2 (the beam), for a
+ * debugging pass on that phase alone; unset, every phase runs.
+ */
+const STOP_AFTER = process.env.E2E_DISC_STOP_AFTER ? Number(process.env.E2E_DISC_STOP_AFTER) : null;
+
 const LEPTONS = 256;
 /** Retail's building coordinate: Location + Foundation x 128 - 128 leptons. */
 const HALF_TILE = 128;
@@ -103,6 +111,32 @@ const discProbe = ([key, buildingKey]) => {
         facing: Number(disc.turretTrait?.facing?.toFixed(2) ?? -1),
         drainTarget: disc.drainTrait?.getTarget()?.id ?? null,
         tasks: disc.unitOrderTrait?.getTasks?.().length ?? 0,
+    };
+};
+
+/**
+ * What a cast attacker is doing against a cast target: both tiles, the
+ * Chebyshev distance between them, the weapon its attack task holds, the task
+ * on top of its queue and the attack state, and its drain link. Phase 2 logs
+ * it per poll, so a beam that never comes says why.
+ */
+const attackProbe = ([key, targetKey]) => {
+    const unit = window.__e2eCast[key];
+    const target = window.__e2eCast[targetKey];
+    if (!unit || !target) return { error: `no cast member '${key}' or '${targetKey}'` };
+    const tasks = unit.unitOrderTrait?.getTasks?.() ?? [];
+    const top = tasks[0];
+    const leaf = (task) => (task?.children?.length ? leaf(task.children[task.children.length - 1]) : task);
+    return {
+        tile: `${unit.tile.rx},${unit.tile.ry}`,
+        targetTile: target.isSpawned ? `${target.tile.rx},${target.tile.ry}` : 'gone',
+        tiles: Math.max(Math.abs(unit.tile.rx - target.tile.rx), Math.abs(unit.tile.ry - target.tile.ry)),
+        weapon: top?.getWeapon?.()?.name ?? null,
+        task: top ? `${top.constructor.name}>${leaf(top)?.constructor.name}` : null,
+        state: unit.attackTrait?.attackState ?? null,
+        drainTarget: unit.drainTrait?.getTarget()?.id ?? null,
+        aimed: unit.attackTrait?.currentTarget?.obj?.id ?? null,
+        target: target.id,
     };
 };
 
@@ -382,6 +416,78 @@ const farPlantSpot = (page) => page.evaluate((waterLand) => {
     return best ?? { error: 'no free 2x2 spot 14-18 tiles from the anchor and clear of the map edge' };
 }, LandType.Water);
 
+/**
+ * A free 2x2 spot between `min` and `max` tiles (Chebyshev) from a cast disc,
+ * dry and inside the playable rectangle, the nearest ring first and then the one nearest the map middle: the building a
+ * draining disc has to fly to in phase 10.
+ */
+const freeSpotNear = (page, discKey, min, max) => page.evaluate(([key, lo, hi, waterLand]) => {
+    const game = window.__ra2debug.game;
+    const from = window.__e2eCast[key].tile;
+    const tiles = game.map.tiles;
+    const free = (rx, ry) => {
+        for (let dx = 0; dx < 2; dx++) {
+            for (let dy = 0; dy < 2; dy++) {
+                const tile = tiles.getByMapCoords(rx + dx, ry + dy);
+                if (!tile || tile.landType === waterLand) return false;
+                if (game.map.tileOccupation.getObjectsOnTile(tile).length) return false;
+            }
+        }
+        return true;
+    };
+    const local = game.map.mapBounds.getLocalSize();
+    const inset = 8;
+    const middle = { rx: local.x + local.width / 2, ry: local.y + local.height / 2 };
+    let best = null;
+    for (let dx = -hi; dx <= hi; dx++) {
+        for (let dy = -hi; dy <= hi; dy++) {
+            const ring = Math.max(Math.abs(dx), Math.abs(dy));
+            if (ring < lo || ring > hi) continue;
+            const rx = from.rx + dx;
+            const ry = from.ry + dy;
+            if (rx < local.x + inset || rx > local.x + local.width - inset) continue;
+            if (ry < local.y + inset || ry > local.y + local.height - inset) continue;
+            if (!free(rx, ry)) continue;
+            const candidate = { rx, ry, distance: ring, toMiddle: Math.hypot(rx - middle.rx, ry - middle.ry) };
+            if (!best || ring < best.distance || (ring === best.distance && candidate.toMiddle < best.toMiddle)) {
+                best = candidate;
+            }
+        }
+    }
+    return best ?? { error: `no free 2x2 spot ${lo}-${hi} tiles from ${key}` };
+}, [discKey, min, max, LandType.Water]);
+
+/**
+ * The tile for phase 2's Rhino: the one nearest `wanted` that is inside the
+ * map's buildable rectangle, dry, empty, and more than the DiskLaser's Range=7
+ * from every disc in `discKeys`. The bounds test is the one that matters: the
+ * stage is laid out in rx/ry offsets but the playable rectangle is in iso
+ * dx/dy, and at the north start (anchor 65,20) the plain `at(14, -2)` landed on
+ * 51,18 -- iso y = dy - z = 6, outside the rectangle -- where `AttackTask`
+ * ends an explicit order instead of approaching (its `needsMove` branch asks
+ * `map.isWithinBounds(targetTile)`), so discA never moved and never fired
+ * (measured 2026-11-25, 132 polls, no task on discA after the order).
+ */
+const laserTargetSpot = (page, wanted, discKeys) => page.evaluate(([want, keys, waterLand]) => {
+    const game = window.__ra2debug.game;
+    const discs = keys.map((key) => window.__e2eCast[key]);
+    const reach = 7;
+    for (let ring = 0; ring <= 8; ring++) {
+        for (let dx = -ring; dx <= ring; dx++) {
+            for (let dy = -ring; dy <= ring; dy++) {
+                if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+                const tile = game.map.tiles.getByMapCoords(want.rx + dx, want.ry + dy);
+                if (!tile || tile.landType === waterLand || !game.map.isWithinBounds(tile)) continue;
+                if (game.map.tileOccupation.getObjectsOnTile(tile).length) continue;
+                const clear = discs.every((disc) =>
+                    Math.max(Math.abs(disc.tile.rx - tile.rx), Math.abs(disc.tile.ry - tile.ry)) > reach);
+                if (clear) return { rx: tile.rx, ry: tile.ry };
+            }
+        }
+    }
+    return { error: `no in-bounds dry tile within 8 of ${want.rx},${want.ry} out of laser reach of ${keys}` };
+}, [wanted, discKeys, LandType.Water]);
+
 /** Order a cast unit to attack a cast object through the UI's own action api. */
 const orderAttack = async (page, unitKey, targetKey) => {
     const ids = await page.evaluate(([unit, target]) => {
@@ -525,13 +631,23 @@ export async function run({ page, config, expect, table, section, log }) {
             + `${built[key].foundation.width}x${built[key].foundation.height}`);
     }
 
-    // The second disc goes down on the tile immediately west of the plant --
-    // a foundation grows east and south from its top-left tile, so `rx - 1` is
-    // always outside it, and one tile is inside the drain weapon's Range=1.5.
-    // That is the review check "a disc left idle NEXT TO an enemy power plant
-    // no longer drains on its own": at this range retail's passive acquisition
-    // would have to pick the plant for the claim to mean anything.
-    const idleTile = { rx: built.plant.tile.rx - 1, ry: built.plant.tile.ry };
+    // The second disc goes down on the tile immediately beside the plant, on
+    // the side away from the stage's far end -- one tile is inside the drain
+    // weapon's Range=1.5. That is the review check "a disc left idle NEXT TO an
+    // enemy power plant no longer drains on its own": at this range retail's
+    // passive acquisition would have to pick the plant for the claim to mean
+    // anything. A foundation grows east and south from its top-left tile, so
+    // the tile beside it is `rx - 1` on a +x stage and `rx + width` on a -x one.
+    // The side matters: the Rhino of phase 2 sits at the stage's far end, and a
+    // disc parked on the near side of the plant (`rx - 1` on a -x stage) is 5
+    // tiles from it, inside the DiskLaser's Range=7, so it acquires and kills
+    // the Rhino before phase 2 orders discA at it (measured 2026-11-25 at the
+    // north start, anchor 65,20, on the trees with and without
+    // yr-disc-frozen-while-draining: the Rhino gone, no beam in 140 polls).
+    const idleTile = {
+        rx: anchor.sx > 0 ? built.plant.tile.rx - 1 : built.plant.tile.rx + built.plant.foundation.width,
+        ry: built.plant.tile.ry,
+    };
     const discB = orFail(await spawnOnTile(page, 'DISK', ObjectType.Vehicle, idleTile), 'spawn discB');
     const discBCast = await addToCast(page, 'discB', discB.id);
     // The tile it actually came down on, in `discProbe`'s own `rx,ry` form:
@@ -543,8 +659,11 @@ export async function run({ page, config, expect, table, section, log }) {
 
     // The disc's laser needs a target that is NOT drainable, or the weapon
     // selection hands it the drain weapon instead (SPEC-DRAIN-9). Far enough
-    // from both discs that neither acquires it during the idle-spin phase.
-    const rhino = orFail(await spawnOnTile(page, 'HTNK', ObjectType.Vehicle, at(14, -2), { house: 'enemy' }),
+    // from both discs that neither acquires it during the idle-spin phase:
+    // phase 2 checks that it is still alive when the order goes out.
+    const rhinoSpot = orFail(await laserTargetSpot(page, at(14, -2), ['discA', 'discB']),
+        'find a spot for the laser target');
+    const rhino = orFail(await spawnOnTile(page, 'HTNK', ObjectType.Vehicle, rhinoSpot, { house: 'enemy' }),
         'spawn the laser target');
     const rhinoCast = await addToCast(page, 'rhino', rhino.id);
     log(`  laser target ${rhinoCast.name}#${rhinoCast.id} of ${rhinoCast.owner} at `
@@ -627,6 +746,26 @@ export async function run({ page, config, expect, table, section, log }) {
     // ------------------------------------------------- phase 2: the DiskLaser
     await caption(page, 'Phase 2 · SPEC-LASER-2 · the DiskLaser beam'
         + '\n[DiskLaser] DiskLaser=yes, LaserInnerColor 216,0,184');
+    // Precondition: neither disc has acquired the Rhino on its own before the
+    // order. Out of the DiskLaser's Range=7 of both, it is still on the map.
+    const rhinoBefore = await page.evaluate(() => {
+        const cast = window.__e2eCast;
+        const tiles = (a, b) => Math.max(Math.abs(a.tile.rx - b.tile.rx), Math.abs(a.tile.ry - b.tile.ry));
+        return {
+            spawned: !!cast.rhino.isSpawned,
+            hp: cast.rhino.healthTrait?.getHitPoints?.() ?? null,
+            fromA: tiles(cast.discA, cast.rhino),
+            fromB: tiles(cast.discB, cast.rhino),
+            // AttackTask ends an order whose target tile is outside the map's
+            // buildable rectangle instead of approaching it.
+            inBounds: window.__ra2debug.game.map.isWithinBounds(cast.rhino.tile),
+            iso: { dx: cast.rhino.tile.dx, dy: cast.rhino.tile.dy, z: cast.rhino.tile.z },
+        };
+    });
+    log(`  the Rhino before the order: ${JSON.stringify(rhinoBefore)}`);
+    expect(rhinoBefore.spawned && rhinoBefore.inBounds && rhinoBefore.fromA > 7 && rhinoBefore.fromB > 7,
+        'the Rhino is alive, inside the map bounds and out of both discs\' laser range when the order goes out'
+        + ' (precondition)', rhinoBefore);
     await orderAttack(page, 'discA', 'rhino');
     const beams = [];
     for (let poll = 0; poll < APPROACH_POLLS; poll++) {
@@ -634,21 +773,30 @@ export async function run({ page, config, expect, table, section, log }) {
         const row = {
             t: Number((((poll + 1) * 100) / 1000).toFixed(2)),
             ...(await page.evaluate(sceneProbe, [['fx_laser', 'fx_mclink']])),
+            disc: await page.evaluate(attackProbe, ['discA', 'rhino']),
         };
         beams.push(row);
-        if (row.fx_laser.visible > 0) break;
+        if (row.fx_laser.visible > 0 && row.disc.aimed === row.disc.target) break;
     }
-    const withBeam = beams.filter((row) => row.fx_laser.total > 0);
+    // A beam counts only while discA aims at the Rhino: a passive pick of some
+    // passing unit draws the same mesh and once passed this check by itself.
+    const withBeam = beams.filter((row) => row.fx_laser.total > 0 && row.disc.aimed === row.disc.target);
     // `sceneProbe` reads the three.js scene, not the sim, so it carries no tick
     // of its own; the tick column is the poll's wall time at the speed this run
     // booted at, which is what makes a beam latency comparable between speeds.
     const beamTicks = (seconds) => Math.round(seconds * ticksPerSecond);
     table(`  the scene while the disc engages the Rhino (speed ${config.gameSpeed}`
         + `, ${ticksPerSecond} ticks/s)`,
-    beams.slice(-6).map((row) => ({
+    // Every poll where what the disc is doing changed, then the last six: a
+    // beam that comes late shows where the time went.
+    beams.filter((row, i) => i === 0 || row.disc.task !== beams[i - 1].disc.task
+        || row.disc.aimed !== beams[i - 1].disc.aimed).concat(beams.slice(-6)).map((row) => ({
         t: row.t, ticks: beamTicks(row.t), lasers: row.fx_laser.total, visible: row.fx_laser.visible,
         colors: [...new Set(row.fx_laser.colors)].join(','), mclinks: row.fx_mclink.total,
-    })), ['t', 'ticks', 'lasers', 'visible', 'colors', 'mclinks']);
+        disc: row.disc.tile, target: row.disc.targetTile, tiles: row.disc.tiles, weapon: row.disc.weapon,
+        task: row.disc.task, state: row.disc.state, link: row.disc.drainTarget, aimed: row.disc.aimed,
+    })), ['t', 'ticks', 'lasers', 'visible', 'colors', 'mclinks', 'disc', 'target', 'tiles', 'weapon', 'task',
+        'state', 'link', 'aimed']);
 
     section('phase 2 -- the beam (SPEC-LASER-2)');
     expect(withBeam.length > 0, 'the disc drew a beam when it fired',
@@ -661,6 +809,10 @@ export async function run({ page, config, expect, table, section, log }) {
         'in the retail [DiskLaser] LaserInnerColor 216,0,184 = d800b8',
         { colors: beamColors });
     await page.evaluate(() => window.__e2eCast.discA.unitOrderTrait.cancelAllTasks());
+    if (STOP_AFTER === 2) {
+        log('  E2E_DISC_STOP_AFTER=2: stopping after phase 2');
+        return;
+    }
 
     // -------------------------------------- phase 3: the link on the 2x2 plant
     await caption(page, 'Phase 3 · AC-5 · the link: DISKRAY on, no mc beam'
@@ -803,6 +955,7 @@ export async function run({ page, config, expect, table, section, log }) {
     const away = { rx: built.plant.tile.rx - anchor.sx * 3, ry: built.plant.tile.ry + anchor.sy * 3 };
     log(`  moving ${holder} to ${away.rx},${away.ry}`);
     await watchLink(page, holder, 'plant');
+    const beforeMove = await page.evaluate(discProbe, [holder, 'plant']);
     await orderMove(page, holder, away.rx, away.ry);
     const breaking = [];
     for (let poll = 0; poll < BREAK_POLLS; poll++) {
@@ -812,10 +965,16 @@ export async function run({ page, config, expect, table, section, log }) {
         if (row.drainTarget === null && row.over === false) break;
     }
     const link = await stopWatchingLink(page);
+    const afterMove = breaking[breaking.length - 1];
+    const moved = Math.hypot(afterMove.x - beforeMove.x, afterMove.y - beforeMove.y);
     table(`  ${holder} leaving the plant`, breaking.slice(0, 12), DISC_COLUMNS);
     log(`  link watch: ${JSON.stringify(link)}`);
 
     section(`phase 6 -- the ${CELL_CHECK_PERIOD}-tick cell test (AC-1, AC-4, AC-5; SPEC-DRAIN-7)`);
+    expect(moved > 0,
+        'a draining disc ordered onto empty ground flies: displacement above 0 (AC-5 of yr-disc-frozen-while-draining)',
+        { from: { x: beforeMove.x, y: beforeMove.y }, to: { x: afterMove.x, y: afterMove.y }, leptons: moved,
+            ticks: afterMove.tick - beforeMove.tick });
     expect(link.firstOffTick !== null, 'the disc really left the foundation (AC-4)',
         { lastOver: link.lastOverTick, firstOff: link.firstOffTick, frames: link.frames });
     expect(link.firstUnlinkedTick !== null, 'and the link really ended (AC-4)',
@@ -944,10 +1103,9 @@ export async function run({ page, config, expect, table, section, log }) {
 
     // The one camera move of the run: the far plant is by construction outside
     // the stage's frame, and nothing may be asserted off camera.
-    // The FREE disc, not the one still holding the refinery: a drainer keeps
-    // its link until it leaves the cell, and what an order given to an already
-    // draining disc does is a different question from this one -- measured
-    // while writing this scenario, such a disc does not move at all.
+    // The FREE disc crosses the map here, so the draining one stays on the
+    // refinery for phase 9. What an order given to a draining disc does is
+    // pinned by phases 9 and 10 (yr-disc-frozen-while-draining), not sidestepped.
     await page.evaluate((key) => window.__e2eCast[key].unitOrderTrait.cancelAllTasks(), passenger);
     // Reveal before framing here too (AC-7): the local `reveal` above cleared a
     // radius around the plant's top-left tile for the ORDER, `revealCast` is
@@ -1003,6 +1161,98 @@ export async function run({ page, config, expect, table, section, log }) {
         'and no link to it existed for a single poll of the flight',
         { offFoundationLinks: distances.filter((row) => row.linked && row.over === false) });
 
+    // ------------- phase 9: a draining disc ordered at a building in laser range
+    // yr-disc-frozen-while-draining AC-3. Retail's SelectWeapon 0x6F3330 hands
+    // out the drain weapon only while DrainTarget is empty, so a disc that holds
+    // the refinery attacks the next building with the DiskLaser (Range=7), and
+    // within that range it neither moves nor drops its link.
+    await page.evaluate((key) => window.__e2eCast[key].unitOrderTrait.cancelAllTasks(), holder);
+    // A fresh plant 3 tiles off the holder: the stage's own buildings sit 5 to 8
+    // tiles from the refinery, either side of the laser range of 7.
+    const spot9 = orFail(await freeSpotNear(page, holder, 3, 4), 'find a spot 3-4 tiles from the draining disc');
+    const spawned9 = orFail(await spawnOnTile(page, 'GAPOWR', ObjectType.Building, spot9, { house: 'enemy' }),
+        'spawn the phase 9 plant');
+    built.t9 = await addToCast(page, 't9', spawned9.id);
+    orFail(await reveal(page, spawned9.tile, 6), 'reveal the phase 9 plant');
+    await page.waitForTimeout(BUILDUP_MS / 2);
+    const holdRevealed = await revealCast(page, [holder, 't9', 'refinery']);
+    expect(holdRevealed.clear, 'phase 9 cast is out of the shroud (AC-7)', holdRevealed);
+    const holdFramed = await frameCast(page, [holder, 't9', 'refinery']);
+    expect(holdFramed.visible, 'phase 9 cast is on screen (AC-7)', holdFramed);
+    const holdStart = await page.evaluate(discProbe, [holder, 'refinery']);
+    const nearDistance = Math.hypot(built.t9.tile.rx - holdStart.x / LEPTONS, built.t9.tile.ry - holdStart.y / LEPTONS);
+    await caption(page, 'Phase 9 · yr-disc-frozen-while-draining AC-3 · a draining disc, a building in laser range'
+        + `\n${nearDistance.toFixed(1)} tiles away: it holds its cell and its link and fires the laser`);
+    await orderAttack(page, holder, 't9');
+    const holding = [];
+    const aimedAt = (key) => window.__e2eCast[key].attackTrait.currentTarget?.obj?.id ?? null;
+    for (let poll = 0; poll < HOLD_POLLS * 4; poll++) {
+        await page.waitForTimeout(POLL_MS);
+        holding.push({
+            t: Number((((poll + 1) * POLL_MS) / 1000).toFixed(2)),
+            ...(await page.evaluate(discProbe, [holder, 'refinery'])),
+            laser: (await page.evaluate(sceneProbe, [['fx_laser']])).fx_laser.visible,
+            aimed: await page.evaluate(aimedAt, holder),
+        });
+    }
+    table(`  ${holder} ordered at the near plant ${nearDistance.toFixed(1)} tiles away while linked to the GAREFN`,
+        holding.slice(-8), [...DISC_COLUMNS, 'laser', 'aimed']);
+    section('phase 9 -- hold within laser range (AC-3 of yr-disc-frozen-while-draining)');
+    log(`  start ${holdStart.x},${holdStart.y}, link #${holdStart.drainTarget}, distance ${nearDistance.toFixed(1)} `
+        + `tiles; ${holding.length} polls = ${holding[holding.length - 1].tick - holdStart.tick} ticks `
+        + `(${holding[holding.length - 1].t}s)`);
+    expect(holdStart.drainTarget === built.refinery.id && nearDistance <= 6,
+        'the holder links the refinery and the near plant is inside the laser range of 7 (precondition)',
+        { link: holdStart.drainTarget, refinery: built.refinery.id, tiles: nearDistance });
+    expect(holding.some((row) => row.aimed === built.t9.id), 'the order took: the disc aimed at the near plant',
+        { aimed: holding.map((row) => row.aimed) });
+    const holdDisplacement = Math.max(...holding.map((row) => Math.hypot(row.x - holdStart.x, row.y - holdStart.y)));
+    expect(holdDisplacement === 0, 'displacement 0 over the whole window: the disc never left its cell',
+        { leptons: holdDisplacement, ticks: holding[holding.length - 1].tick - holdStart.tick });
+    expect(holding.every((row) => row.drainTarget === built.refinery.id),
+        'and its link to the refinery never dropped', { links: [...new Set(holding.map((row) => row.drainTarget))] });
+    expect(holding.some((row) => row.laser > 0), 'and the DiskLaser beam was drawn at the near plant',
+        { visible: holding.map((row) => row.laser) });
+
+    // ------------- phase 10: a draining disc ordered at a building out of range
+    // AC-2 and AC-4. Beyond the laser range the disc must leave its cell; the
+    // next 16-tick cell test drops the link, and the attack task asks for the
+    // weapon again, gets the drain weapon and carries on to the coordinate.
+    const spot10 = orFail(await freeSpotNear(page, passenger, 10, 13), 'find a spot 10+ tiles from the draining disc');
+    const spawned10 = orFail(await spawnOnTile(page, 'GAPOWR', ObjectType.Building, spot10, { house: 'enemy' }),
+        'spawn the phase 10 plant');
+    built.t10 = await addToCast(page, 't10', spawned10.id);
+    orFail(await reveal(page, spawned10.tile, 6), 'reveal the phase 10 plant');
+    await page.waitForTimeout(BUILDUP_MS / 2);
+    await page.evaluate((key) => window.__e2eCast[key].unitOrderTrait.cancelAllTasks(), passenger);
+    const t10Revealed = await revealCast(page, [passenger, 'far', 't10']);
+    expect(t10Revealed.clear, 'phase 10 cast is out of the shroud (AC-7)', t10Revealed);
+    const t10Framed = await frameCast(page, [passenger, 'far', 't10']);
+    expect(t10Framed.visible, 'phase 10 cast is on screen (AC-7)', t10Framed);
+    const t10Start = await page.evaluate(discProbe, [passenger, 't10']);
+    const t10Distance = Math.hypot(built.t10.tile.rx - t10Start.x / LEPTONS, built.t10.tile.ry - t10Start.y / LEPTONS);
+    await caption(page, 'Phase 10 · yr-disc-frozen-while-draining AC-2 · AC-4 · a draining disc, a building out of range'
+        + `\n${t10Distance.toFixed(1)} tiles away: the link drops by the cell test, the disc flies on and links`);
+    const hop = await approachAndLink(page, passenger, 't10', log, { polls: APPROACH_POLLS * 2 });
+    const t10End = hop.settled;
+    const wantT10 = retailCoord(built.t10);
+    const hopped = Math.hypot(t10End.x - t10Start.x, t10End.y - t10Start.y);
+    table(`  ${passenger} flying from the far plant to the new one`, hop.rows.slice(-8), DISC_COLUMNS);
+    const farStillDrained = await page.evaluate(() => window.__e2eCast.far.drainableTrait.isDrained());
+    section('phase 10 -- release and re-pick out of range (AC-2, AC-4 of yr-disc-frozen-while-draining)');
+    log(`  start ${t10Start.x},${t10Start.y}, link #${t10Start.drainTarget}, ${t10Distance.toFixed(1)} tiles to `
+        + `the target; hop ${Math.round(hopped)} leptons`);
+    expect(t10Start.drainTarget === built.far.id && t10Distance >= 10,
+        'the disc starts linked to the far plant and the target is 10+ tiles off (precondition)',
+        { link: t10Start.drainTarget, far: built.far.id, tiles: t10Distance });
+    expect(hopped > 0, 'the draining disc moved: displacement above 0', { leptons: hopped });
+    expect(farStillDrained === false, 'the old link is gone', { drained: farStillDrained });
+    expect(hop.linked && t10End.drainTarget === built.t10.id,
+        'and the disc linked to the new building (AC-4)', { last: t10End, want: built.t10.id });
+    expect(t10End.x === wantT10.x && t10End.y === wantT10.y,
+        'standing on its coordinate, delta 0,0 (AC-2)',
+        { got: { x: t10End.x, y: t10End.y }, want: wantT10 });
+
     await page.evaluate(() => {
         const cast = window.__e2eCast;
         for (const key of ['discA', 'discB']) cast[key].unitOrderTrait.cancelAllTasks();
@@ -1010,5 +1260,6 @@ export async function run({ page, config, expect, table, section, log }) {
     const ids = await page.evaluate(() => [window.__e2eCast.discA.id, window.__e2eCast.discB.id]);
     await despawnOwned(page, ids);
     await caption(page, 'disc-drain · done'
-        + '\nAC-1 · AC-4 · AC-5 · AC-6 · AC-7 discharged');
+        + '\nAC-1 · AC-4 · AC-5 · AC-6 · AC-7 discharged; yr-disc-frozen-while-draining'
+        + ' AC-5 (phase 6) · AC-3 (phase 9) · AC-2 · AC-4 (phase 10)');
 }

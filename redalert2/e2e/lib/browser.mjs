@@ -454,6 +454,24 @@ export async function setLobbySpeed(page, speed = config.gameSpeed) {
 }
 
 /**
+ * Put the local player on start position `pos` (1-based, the label the lobby's
+ * Start column shows) before the game starts. Like the speed, the snapshot on
+ * `__ra2debug` is a clone, so the host's own control is the entry point: the
+ * first `.player-start-pos-select` is the local player's row, and its option
+ * click calls `PregameController.handleStartPosSelect`.
+ */
+export async function setLobbyStartPos(page, pos) {
+    await page.click('.player-start-pos-select .select-value');
+    const option = page.locator('.player-start-pos-select .select-layer .option', { hasText: new RegExp(`^${pos}$`) });
+    if (await option.count() === 0) throw new Error(`the lobby offers no start position ${pos}`);
+    await option.first().click();
+    await page.waitForFunction(
+        (wanted) => window.__ra2debug?.skirmishLobby?.gameOpts?.humanPlayers?.[0]?.startPos === wanted,
+        pos - 1, { timeout: 5000 });
+    return pos;
+}
+
+/**
  * Choose the map the skirmish lobby opens on, BEFORE entering it.
  *
  * The lobby has no map api on `__ra2debug`; `PregameController.initOptions`
@@ -556,6 +574,10 @@ export async function toSkirmish(page, { speed = config.gameSpeed, frame = true,
         console.log(`  map: ${loaded} (requested)`);
     }
     await setLobbySpeed(page, speed);
+    if (config.startPos !== null) {
+        await setLobbyStartPos(page, config.startPos);
+        console.log(`  start position: ${config.startPos} (E2E_START_POS)`);
+    }
     await page.evaluate(() => window.__ra2debug.skirmishLobby.startGame());
     await page.waitForFunction(
         () => !!window.__ra2debug?.worldScene && !!window.__ra2debug?.game && !!window.__ra2debug?.helpers,

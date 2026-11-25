@@ -143,6 +143,11 @@ export const config = {
     // else whatever the profile's lobby remembers (`_r_lastMap`) or the first
     // Battle map -- the scenarios that do not care keep that.
     map: process.env.E2E_MAP || null,
+    // The local player's start position in the skirmish lobby, 1-based as the
+    // lobby's Start column shows it. Unset: the lobby's default (random), so a
+    // scenario whose staging depends on the terrain around the start can be
+    // reproduced at the start that went red.
+    startPos: process.env.E2E_START_POS ? Number(process.env.E2E_START_POS) : null,
     // Camera zoom the game is framed at from its first frame (CameraZoom.MAX_ZOOM
     // is 2); a scenario that measures the zoom itself exports `frame = false`.
     zoom: num(process.env.E2E_ZOOM, 2),

@@ -29,6 +29,14 @@ import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { MovementZone } from '@/game/type/MovementZone';
 import { LocomotorType } from '@/game/type/LocomotorType';
 import { WeaponType } from '@/game/WeaponType';
+import { LandType } from '@/game/type/LandType';
+import { TerrainType } from '@/engine/type/TerrainType';
+import { Terrain } from '@/game/map/Terrain';
+import { TileOccupation } from '@/game/map/TileOccupation';
+import { TileCollection } from '@/game/map/TileCollection';
+import { ObjectPosition } from '@/game/gameobject/ObjectPosition';
+import { MoveTrait as RealMoveTrait } from '@/game/gameobject/trait/MoveTrait';
+import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 
 // Task yr-floating-disc-drain: retail [DiskDrain] DrainWeapon=yes versus Drainable=yes buildings.
 // Task yr-disk-drain-cell-break: the link ends by the cell under the drainer,
@@ -634,6 +642,213 @@ describe('yr-disk-drain-hover: the drain link needs the disc over the building',
         }
         expect(s.disc.drainTrait.getTarget()).toBeUndefined();
         expect(s.victim.powerTrait.isLowPower()).toBe(false);
+    });
+});
+
+// Task yr-disc-frozen-while-draining: retail's TechnoClass::SelectWeapon
+// 0x6F3330 picks the drain weapon only while DrainTarget (+0x1CC) is empty, and
+// Mission_Attack asks it again every pass. So when the link is released while
+// an explicit attack on a Drainable building is running, the next pass swaps the
+// laser for the drain weapon and the disc flies onto the building; while the
+// link holds, the disc keeps the laser and stays where it is.
+
+function laserDrainScenario(discAt: [number, number], laserRange = 7) {
+    const s = hoverScenario({ discAt, drainWeapon: false });
+    const laser: any = s.weapon;
+    laser.range = laserRange;
+    laser.rules.fireOnce = false;
+    laser.fire = function (target: any) { s.fired.push(target); };
+    const drain: any = Object.create(laser);
+    drain.rules = { ...laser.rules, drainWeapon: true, fireOnce: true };
+    drain.range = 1.5;
+    drain.fire = function (target: any) { s.fired.push(target); s.disc.drainTrait.startDrain(target.obj, this, s.game); };
+    // Retail SelectWeapon: the drain weapon only while the drainer holds no link.
+    s.disc.attackTrait.selectWeaponVersus = () => (s.disc.drainTrait.isActive() ? laser : drain);
+    return { ...s, laser, drain };
+}
+
+describe('yr-disc-frozen-while-draining: the weapon is picked again once the link is gone', () => {
+    test('AC-1: a released link swaps the laser for the drain weapon', () => {
+        const s = laserDrainScenario([9, 10]);
+        expect(s.task.getWeapon()).toBe(s.laser);
+        s.task.onTick(s.disc);
+        expect(s.task.getWeapon()).toBe(s.drain);
+    });
+    test('AC-2: the approach keeps running until the disc stands on the coordinate, then the link starts', () => {
+        const s = laserDrainScenario([9, 10]);
+        expect(s.task.onTick(s.disc)).toBe(false);
+        expect(s.approach.cancelled).toBe(false);
+        expect(s.fired.length).toBe(0);
+        s.disc.tile = s.at(11, 11);
+        expect(s.task.onTick(s.disc)).toBe(true);
+        expect(s.fired.length).toBe(1);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+    });
+    test('AC-3: a disc holding the link keeps its tile, the link and the laser for 64 ticks', () => {
+        const s = laserDrainScenario([11, 11]);
+        s.disc.drainTrait.startDrain(s.plant, s.drain, s.game);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        const tile = s.disc.tile;
+        for (let i = 0; i < 64; i++) {
+            s.game.currentTick++;
+            s.task.onTick(s.disc);
+            s.disc.drainTrait[NotifyTick.onTick](s.disc, s.game);
+        }
+        expect(s.disc.tile).toBe(tile);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        expect(s.task.getWeapon()).toBe(s.laser);
+        expect(s.approach.cancelled).toBe(true);
+    });
+    test('AC-3: a linked disc standing on a foundation tile other than the coordinate launches no approach for the laser', () => {
+        const s = laserDrainScenario([10, 10]);
+        s.task.children.length = 0;
+        s.disc.drainTrait.startDrain(s.plant, s.drain, s.game);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        s.task.onTick(s.disc);
+        expect(s.task.children.some((task: any) => task instanceof MoveInWeaponRangeTask)).toBe(false);
+        expect(s.disc.tile).toBe(s.at(10, 10));
+    });
+    test('AC-3: a disc linked on one building and ordered at another within laser range keeps its tile and its link for 64 ticks', () => {
+        const s = laserDrainScenario([11, 11]);
+        s.disc.drainTrait.startDrain(s.plant, s.drain, s.game);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        // Building B: a second plant 3 tiles east, inside the laser's range of 7.
+        const own = (value: any) => ({ value, writable: true, enumerable: true, configurable: true });
+        const other: any = Object.create(Object.getPrototypeOf(s.plant), {
+            ...Object.getOwnPropertyDescriptors(s.plant),
+            id: own(3), tile: own(s.at(14, 10)), centerTile: own(s.at(14, 10)),
+        });
+        other.drainableTrait = new DrainableTrait(other);
+        const order = new AttackTask(s.game, new Target(other, other.centerTile, s.tileOccupation), s.laser, {});
+        order.onStart(s.disc);
+        const tile = s.disc.tile;
+        for (let i = 0; i < 64; i++) {
+            s.game.currentTick++;
+            order.onTick(s.disc);
+            s.disc.drainTrait[NotifyTick.onTick](s.disc, s.game);
+        }
+        expect(order.children.some((task: any) => task instanceof MoveInWeaponRangeTask)).toBe(false);
+        expect(s.disc.tile).toBe(tile);
+        expect(s.disc.drainTrait.getTarget()).toBe(s.plant);
+        expect(order.getWeapon()).toBe(s.laser);
+        expect(s.fired.length).toBeGreaterThan(0);
+        expect(s.fired.every((target: any) => target.obj === other)).toBe(true);
+    });
+});
+
+// AC-5 of yr-disc-frozen-while-draining: a move order given to a draining disc
+// moves it. Driven through the real UnitOrderTrait -> MoveTask -> MoveTrait over
+// a real TileOccupation and Terrain (the CrushMotion.test.ts world, cut down to
+// what a move needs), with a straight-line stand-in for the Jumpjet locomotor.
+const DISK_INI = new IniFile(`
+[DISK]
+Name=Floating Disc
+Strength=600
+Armor=heavy
+Speed=15
+BalloonHover=yes
+Locomotor={92612C46-F71F-11d1-AC9F-006008055BB5}
+SpeedType=Hover
+MovementZone=Fly
+`);
+
+function moveWorld(width: number, height: number) {
+    const tiles: any[] = [];
+    const tilesByRxy: any[] = new Array(width * height);
+    for (let ry = 0; ry < height; ry++) {
+        for (let rx = 0; rx < width; rx++) {
+            const tile = {
+                rx, ry, dx: rx - ry + height, dy: rx + ry, z: 0, rampType: 0, id: rx + '_' + ry,
+                landType: LandType.Clear, onBridgeLandType: undefined, terrainType: TerrainType.Clear,
+            };
+            tiles.push(tile);
+            tilesByRxy[rx + ry * width] = tile;
+        }
+    }
+    const collection: any = Object.create(TileCollection.prototype);
+    collection.tiles = tiles;
+    collection.tilesByRxy = tilesByRxy;
+    collection.rSize = { width, height };
+    collection.getByMapCoords = (x: number, y: number) =>
+        x < 0 || y < 0 || x >= width || y >= height ? undefined : tilesByRxy[x + y * width];
+    const occupation = new TileOccupation(collection);
+    const noopEvent = { subscribe: () => {}, unsubscribe: () => {} };
+    const mapBounds = {
+        isWithinBounds: (t: any) => !!t && t.rx >= 0 && t.ry >= 0 && t.rx < width && t.ry < height,
+        onLocalResize: noopEvent,
+    };
+    const landRules = { getLandRules: () => ({ getSpeedModifier: () => 1 }) };
+    const terrain = new Terrain(collection, 'temperate' as any, mapBounds as any, occupation as any, landRules as any);
+    const game: any = {
+        currentTick: 0,
+        generateRandomInt: (min: number) => min,
+        map: {
+            tiles: collection, mapBounds, tileOccupation: occupation, terrain,
+            technosByTile: { updateObject: () => {} },
+            getObjectsOnTile: (t: any) => occupation.getObjectsOnTile(t),
+            getGroundObjectsOnTile: (t: any) => occupation.getGroundObjectsOnTile(t),
+            isWithinBounds: (t: any) => mapBounds.isWithinBounds(t),
+            getTheaterType: () => 'temperate',
+        },
+        rules: { ...landRules, combatDamage: { playerScatter: false }, iq: { maxIqLevels: 5, scatter: 2 } },
+        alliances: { haveSharedIntel: (a: any, b: any) => a === b },
+        areFriendly: (a: any, b: any) => a.owner === b.owner,
+        events: { dispatch: () => {} },
+        traits: noTraits,
+        crateGeneratorTrait: { pickupCrate: () => {}, peekInsideCrate: () => undefined },
+        createTarget: (obj: any, tile: any) => ({ obj, tile }),
+    };
+    return { game, occupation, tileAt: (rx: number, ry: number) => tilesByRxy[rx + ry * width] };
+}
+
+describe('yr-disc-frozen-while-draining: a draining disc ordered onto empty ground moves (AC-5)', () => {
+    test('AC-5: a disc holding a drain link leaves its tile on a move order', () => {
+        const world = moveWorld(16, 4);
+        const rules = new TechnoRules(ObjectType.Vehicle, DISK_INI.getSection('DISK') as any, 0, {} as any);
+        const position = new ObjectPosition(world.game.map.tiles, world.occupation as any);
+        const disc: any = {
+            id: 1, name: 'DISK', rules, owner: 'yuri', isSpawned: true, isDestroyed: false,
+            position, onBridge: false, zone: ZoneType.Ground, direction: 0, crusher: false,
+            crateBonuses: { speed: 1 }, healthTrait: { health: 100 }, traits: noTraits,
+            invulnerableTrait: { isActive: () => false },
+            get tile() { return position.tile; },
+            get tileElevation() { return position.tileElevation; },
+            getFoundation: () => ({ width: 1, height: 1 }),
+            isUnit: () => true, isVehicle: () => true, isInfantry: () => false, isAircraft: () => false,
+            isBuilding: () => false, isOverlay: () => false, isTerrain: () => false, isTechno: () => true,
+            isSmudge: () => false,
+        };
+        position.tile = world.tileAt(1, 1);
+        position.subCell = 0;
+        disc.moveTrait = new RealMoveTrait(disc, world.occupation as any);
+        disc.unitOrderTrait = new UnitOrderTrait(disc);
+        world.occupation.occupyTileRange(disc.tile, disc);
+        // Straight-line stand-in for the Jumpjet locomotor: 32 leptons a tick.
+        disc.moveTrait.locomotor = {
+            ignoresTerrain: false, allowOutOfBounds: false, onNewWaypoint: () => undefined,
+            tick(unit: any, waypoint: { x: number; y: number }) {
+                const pos = unit.position.worldPosition;
+                const dx = waypoint.x - pos.x;
+                const dz = waypoint.y - pos.z;
+                const dist = Math.hypot(dx, dz);
+                const step = dist <= 32 ? 1 : 32 / dist;
+                const distance = new Vector3(dx * step, 0, dz * step);
+                unit.moveTrait.velocity.set(distance.x, 0, distance.z);
+                return { distance, done: dist <= 32 };
+            },
+        };
+        // The link: DrainTrait's own state, held on a building elsewhere.
+        disc.drainTrait = new DrainTrait(disc);
+        (disc.drainTrait as any).target = { id: 99 };
+        expect(disc.drainTrait.isActive()).toBe(true);
+        const start = disc.tile;
+        disc.unitOrderTrait.addTask(new MoveTask(world.game, world.tileAt(9, 1), false));
+        for (let tick = 1; tick <= 120 && disc.unitOrderTrait.hasTasks(); tick++) {
+            world.game.currentTick = tick;
+            disc.unitOrderTrait[NotifyTick.onTick](disc, 1);
+        }
+        expect(disc.tile).not.toBe(start);
+        expect(disc.tile).toBe(world.tileAt(9, 1));
     });
 });
 

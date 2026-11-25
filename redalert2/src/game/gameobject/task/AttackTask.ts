@@ -373,6 +373,25 @@ export class AttackTask extends Task {
             this.onTargetChange(obj);
         }
         let isValidTarget = this.game.isValidTarget(targetObj) && !this.shouldDropTarget(targetObj);
+        if (isValidTarget &&
+            !this.options.passive &&
+            obj.drainTrait &&
+            !obj.drainTrait.isActive() &&
+            !this.weapon.rules.drainWeapon &&
+            targetObj?.isBuilding() &&
+            targetObj.rules.drainable) {
+            // Retail Mission_Attack asks TechnoClass::SelectWeapon 0x6F3330 on
+            // every pass, and that returns the drain weapon whenever the target
+            // is a hostile Drainable building and DrainTarget (+0x1CC) is
+            // empty. So a link released mid-attack (SPEC-DRAIN-7) swaps the
+            // laser for the drain weapon, and the approach flies onto the building.
+            const drainWeapon = attackTrait.selectWeaponVersus(obj, this.target, this.game, this.options.force, this.options.passive);
+            if (drainWeapon?.rules.drainWeapon) {
+                this.setWeapon(drainWeapon);
+                attackTrait.attackState = AttackState.CheckRange;
+                return this.onTick(obj);
+            }
+        }
         if (isValidTarget) {
             let canTarget = this.weapon.targeting.canTarget(targetObj, this.target.tile, this.game, !!this.options.force, !!this.options.passive);
             if (!canTarget || !obj.armedTrait.isEquippedWithWeapon(this.weapon)) {
@@ -484,7 +503,11 @@ export class AttackTask extends Task {
                     // approach on that same `hoverParkTile`, so the two agree.
                     // The drain LINK is looser on purpose and still accepts any
                     // foundation tile (DrainTrait.isOverTarget).
-                    (!moveTask || this.weapon.rules.drainWeapon) &&
+                    // A disc that already holds a link keeps its cell for any
+                    // weapon but the drain one (SPEC-DRAIN-37): only the cell
+                    // test ends that link, so the "launch an approach" half
+                    // does not apply to it.
+                    ((!moveTask && !obj.drainTrait?.isActive()) || this.weapon.rules.drainWeapon) &&
                     obj.tile !== hoverParkTile &&
                     !this.options.holdGround) ||
                 (obj.isAircraft() &&
