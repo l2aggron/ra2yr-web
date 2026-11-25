@@ -9,6 +9,7 @@ import { IniFile } from '@/data/IniFile';
 import { GeneralRules } from '@/game/rules/GeneralRules';
 import { CombatDamageRules } from '@/game/rules/CombatDamageRules';
 import { Weapon } from '@/game/Weapon';
+import { EventType } from '@/game/event/EventType';
 
 // Task yr-boomer-cruise-missile. RulesClass holds three inline RocketStructs
 // (V3Rocket +0x4B0, DMisl +0x4E4, CMisl +0x518) and every site that needs one
@@ -92,7 +93,7 @@ function readRules() {
  * (ObjectPosition.moveByLeptons3, MissileLocomotor's cruise altitude).
  */
 function fakeMissile(name: string) {
-    const worldPosition = { x: 0, y: 512, z: 0 };
+    const worldPosition = { x: 0, y: 512, z: 0, clone() { return { x: this.x, y: this.y, z: this.z }; } };
     const tasks: any[] = [];
     return {
         name,
@@ -102,6 +103,7 @@ function fakeMissile(name: string) {
         direction: 0,
         ammo: 1,
         limboData: undefined as any,
+        tile: { rx: 3, ry: 4, z: 0 },
         rules: { missileSpawn: true },
         position: {
             worldPosition,
@@ -125,8 +127,11 @@ type FakeMissile = ReturnType<typeof fakeMissile>;
 
 function fakeWorld(general: GeneralRules, combatDamage: CombatDamageRules, aircraftType: any) {
     const requestedWarheads: string[] = [];
+    const dispatched: any[] = [];
     return {
         requestedWarheads,
+        dispatched,
+        events: { dispatch: (event: any) => dispatched.push(event) },
         rules: {
             general,
             combatDamage,
@@ -303,4 +308,64 @@ describe('the vertical lift, state 6 (AC-5)', () => {
         expect(missile.pitch).toBeCloseTo(90 * 0.21 + (10 * (90 * (0.5 - 0.21))) / 60);
         expect(missile.position.worldPosition.y).toBe(startY);
     });
+});
+
+/** Ticks one at a time and records (launch tick number, event) for every V3TAKOFF dispatched on it. */
+function puffTicks(trait: AirSpawnTrait, launcher: any, world: any, count: number) {
+    const puffs: { tick: number; event: any }[] = [];
+    for (let t = 1; t <= count; t++) {
+        const before = world.dispatched.length;
+        tick(trait, launcher, world, 1);
+        for (const event of world.dispatched.slice(before)) {
+            if (event.type === EventType.TriggerAnim && event.name === 'V3TAKOFF') {
+                puffs.push({ tick: t, event });
+            }
+        }
+    }
+    return puffs;
+}
+
+// Task yr-missile-takeoff-puffs. RocketLocomotionClass::Process @0x6622C0 runs
+// the TrailerTimer block (anim "V3TAKOFF", then the timer set to 24) at the top
+// of states 1 and 6 for the cruise missile only, and once at the end of the
+// tilt (state 2) for V3 and DMisl.
+describe('V3TAKOFF puffs (AC-1..AC-6)', () => {
+    test('AC-1, AC-2, AC-3: a CMISL puffs on launch ticks 1,25,49,73,97 and never after the hand-over', () => {
+        const { trait, launcher, world, missile } = fireSecondary('CMISL');
+        const puffs = puffTicks(trait, launcher, world, 120);
+        expect(puffs.map((p) => p.tick)).toEqual([1, 25, 49, 73, 97]);
+        // Tick 120 handed the missile over; a long tail adds no puff.
+        expect(missile.tasks.length).toBe(1);
+        expect(puffTicks(trait, launcher, world, 60).length).toBe(0);
+    });
+
+    test('AC-4: the puff carries the missile position from before that tick raises', () => {
+        const { trait, launcher, world, missile } = fireSecondary('CMISL');
+        const startY = missile.position.worldPosition.y;
+        // The lift starts on tick 20; the tick-25 puff fires before that tick's
+        // own raise, so it sees the 5 raises of ticks 20..24.
+        const puffs = puffTicks(trait, launcher, world, 25);
+        expect(puffs[0].event.worldPos.y).toBe(startY);
+        expect(puffs[1].tick).toBe(25);
+        expect(puffs[1].event.worldPos.y).toBe(startY + 5);
+        expect(missile.position.worldPosition.y).toBe(startY + 6);
+    });
+
+    // AC-5 and AC-6 at once: the only puff falls on the tick the move task is
+    // added, so every pause and tilt tick before it is silent.
+    for (const type of ['V3ROCKET', 'DMISL']) {
+        test(`AC-5/AC-6: ${type} puffs once, exactly on the tick it adds the move task`, () => {
+            const { trait, launcher, world, missile } = fireSecondary(type);
+            let handOverTick = 0;
+            const puffs: number[] = [];
+            for (let t = 1; t <= 200 && handOverTick === 0; t++) {
+                const before = world.dispatched.length;
+                tick(trait, launcher, world, 1);
+                if (world.dispatched.slice(before).some((e: any) => e.name === 'V3TAKOFF')) puffs.push(t);
+                if (missile.tasks.length > 0) handOverTick = t;
+            }
+            expect(handOverTick).toBeGreaterThan(1);
+            expect(puffs).toEqual([handOverTick]);
+        });
+    }
 });

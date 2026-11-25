@@ -140,7 +140,6 @@ export class Aircraft {
     private lastInvulnerable: boolean = false;
     private lastWarpedOut: boolean = false;
     private lastCloakOpacity: number = 1;
-    private lastZone?: ZoneType;
     private tiltObj: THREE.Object3D;
     private posObj: THREE.Object3D;
     private rotors?: THREE.Object3D[];
@@ -287,15 +286,6 @@ export class Aircraft {
             this.lastOwnerColor = ownerColor;
             this.vxlBuilders.forEach((builder) => builder.setPalette(this.palette as any));
             this.placeholder?.setPalette(this.palette as any);
-        }
-        const zone = this.gameObject.zone;
-        if (zone !== this.lastZone) {
-            if (this.gameObject.rules.missileSpawn &&
-                zone === ZoneType.Air &&
-                this.lastZone !== ZoneType.Air) {
-                this.renderableManager?.createTransientAnim("V3TAKOFF", (anim) => anim.setPosition(this.withPosition.getPosition()));
-            }
-            this.lastZone = zone;
         }
         this.updateVxlRotation();
     }

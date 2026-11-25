@@ -69,7 +69,7 @@ function missile(): any {
         owner: { name: 'Owner' },
         tile: { rx: 1, ry: 1 },
         tileElevation: 0,
-        position: { worldPosition: {} },
+        position: { worldPosition: { clone: () => ({}) } },
         zone: 0,
         veteranLevel: VeteranLevel.None,
     };
@@ -119,6 +119,7 @@ function arrive(launcher: any, flying: any = missile()): any {
         rules: { general: { getMissileRules: () => missileRules, cMisl: {} } },
         map: { getTileZone: () => 0 },
         unspawnObject: () => undefined,
+        events: { dispatch: () => undefined },
     };
     launcher.rules.spawnsNumber = 1;
     const spawner = new AirSpawnTrait();

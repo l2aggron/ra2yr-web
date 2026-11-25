@@ -15,6 +15,15 @@ import { NotifyUnspawn } from "@/game/gameobject/trait/interface/NotifyUnspawn";
 import { NotifyWarpChange } from "@/game/gameobject/trait/interface/NotifyWarpChange";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { missileBlastScorer } from "@/game/gameobject/trait/MissileSpawnTrait";
+import { TriggerAnimEvent } from "@/game/event/TriggerAnimEvent";
+// RocketLocomotionClass::Process @0x6622C0 starts the anim named by the string
+// at off_8399AC ('V3TAKOFF', no ini key) at the missile's own coordinate and
+// re-arms its TrailerTimer (+0x3C) with 24 (`mov ecx, 18h`). The cruise missile
+// runs that block at the top of every pause and lift frame (states 1 and 6);
+// V3 and DMisl run it once, when the tilt timer ends (state 2).
+// ceiling: the constructor's LoopDelay=2, ForceZAdjust=-10 and flags 0x600 are not modelled.
+const TAKEOFF_ANIM = "V3TAKOFF";
+const TAKEOFF_PUFF_INTERVAL = 24;
 interface MissileLaunch {
     missile: any;
     targetTile: any;
@@ -25,6 +34,7 @@ interface MissileLaunch {
     damage: number;
     pauseFrames?: number;
     liftFrames?: number;
+    takeoffPuffTicks?: number;
 }
 export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySpawn, NotifyTeleport, NotifyTick, NotifyUnspawn, NotifyWarpChange {
     private spawns: any[] = [];
@@ -87,6 +97,9 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
         this.storage.length = 0;
         this.missileLaunches.length = 0;
     }
+    private emitTakeoffPuff(missile: any, world: any, worldPos: any): void {
+        world.events.dispatch(new TriggerAnimEvent(TAKEOFF_ANIM, missile.tile, worldPos));
+    }
     [NotifyTick.onTick](gameObject: any, world: any): void {
         this.spawns = this.spawns.filter(spawn => !spawn.isDestroyed);
         this.missileLaunches = this.missileLaunches.filter(launch => !launch.missile.isDestroyed);
@@ -128,6 +141,11 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
         }
         for (const launch of this.missileLaunches.slice()) {
             const missileRules = world.rules.general.getMissileRules(launch.missile.name);
+            const isCruiseMissile = missileRules === world.rules.general.cMisl;
+            if (isCruiseMissile && (launch.takeoffPuffTicks === undefined || --launch.takeoffPuffTicks <= 0)) {
+                this.emitTakeoffPuff(launch.missile, world, launch.missile.position.worldPosition.clone());
+                launch.takeoffPuffTicks = TAKEOFF_PUFF_INTERVAL;
+            }
             launch.pauseFrames ??= missileRules.pauseFrames;
             if (launch.pauseFrames > 0) {
                 launch.pauseFrames--;
@@ -142,7 +160,7 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
                 // PitchInitial (CMislPitchInitial=1 is already vertical), and only
                 // then takes PitchFinal and hands over to the locomotor. The test
                 // is on the rocket struct's identity, exactly as retail's is.
-                if (missileRules === world.rules.general.cMisl) {
+                if (isCruiseMissile) {
                     launch.liftFrames ??= missileRules.tiltFrames;
                     if (launch.liftFrames > 0) {
                         launch.liftFrames--;
@@ -156,6 +174,9 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
                     missile.pitch = Math.min(finalPitch, missile.pitch + pitchIncrement);
                 }
                 else {
+                    if (!isCruiseMissile) {
+                        this.emitTakeoffPuff(missile, world, missile.position.worldPosition.clone());
+                    }
                     missile.unitOrderTrait.addTask(new TaskGroup(new MoveTask(world, launch.targetTile, !!launch.targetBridge), new CallbackTask(() => {
                         if (!missile.isDestroyed) {
                             world.unspawnObject(missile);

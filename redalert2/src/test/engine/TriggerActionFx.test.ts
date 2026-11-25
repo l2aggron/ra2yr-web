@@ -24,6 +24,7 @@ class EventBusStub {
 function makeHandler() {
     const bus = new EventBusStub();
     const anims: string[] = [];
+    const placed: any[] = [];
     const played: any[] = [];
     const localPlayer = { name: 'local' };
     const worldSound = {
@@ -38,10 +39,13 @@ function makeHandler() {
         },
     };
     const handler = new TriggerActionFxHandler({ events: bus } as any, {
-        createTransientAnim: (name: string) => anims.push(name),
+        createTransientAnim: (name: string, init?: (anim: any) => void) => {
+            anims.push(name);
+            init?.({ setPosition: (position: any) => placed.push(position) });
+        },
     } as any, worldSound as any, sound as any, localPlayer as any);
     handler.init();
-    return { bus, anims, played, playedGlobal, localPlayer, handler };
+    return { bus, anims, placed, played, playedGlobal, localPlayer, handler };
 }
 
 describe('TriggerActionFxHandler', () => {
@@ -67,5 +71,18 @@ describe('TriggerActionFxHandler', () => {
         bus.dispatch(new TriggerAnimEvent('RING1', { rx: 1, ry: 1, z: 0 }));
         expect(anims).toEqual(['RING1']);
         expect(played.length).toBe(0);
+    });
+
+    test('AC-7: a TriggerAnim event with a world position places the anim there', () => {
+        const { bus, placed } = makeHandler();
+        const worldPos = { x: 10, y: 99, z: 20 };
+        bus.dispatch(new TriggerAnimEvent('V3TAKOFF', { rx: 1, ry: 1, z: 0 }, worldPos as any));
+        expect(placed).toEqual([worldPos]);
+    });
+
+    test('AC-8: a TriggerAnim event without a world position places the anim at the tile centre', () => {
+        const { bus, placed } = makeHandler();
+        bus.dispatch(new TriggerAnimEvent('RING1', { rx: 4, ry: 7, z: 2 }));
+        expect(placed).toEqual([Coords.tile3dToWorld(4.5, 7.5, 2)]);
     });
 });

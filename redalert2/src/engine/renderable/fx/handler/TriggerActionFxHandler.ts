@@ -27,6 +27,7 @@ interface TriggerAnimEvent {
     type: EventType.TriggerAnim;
     name: string;
     tile: Tile;
+    worldPos?: any;
 }
 interface TriggerSoundFxEvent {
     type: EventType.TriggerSoundFx;
@@ -60,7 +61,7 @@ export class TriggerActionFxHandler {
                 case EventType.TriggerAnim: {
                     const animEvent = event as TriggerAnimEvent;
                     this.renderableManager.createTransientAnim(animEvent.name, (anim) => {
-                        anim.setPosition(this.tileToWorld(animEvent.tile));
+                        anim.setPosition(animEvent.worldPos ?? this.tileToWorld(animEvent.tile));
                     });
                     break;
                 }
