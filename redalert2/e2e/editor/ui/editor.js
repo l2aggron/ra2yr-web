@@ -342,7 +342,9 @@ function localPrompt(edits, notes, why) {
 
 function renderNote() {
     const notes = loadNotes(state.model.name);
-    $('note-step').textContent = state.stepId ?? '—';
+    // The step's number in the list (1-based), not its internal id, which counts from 0.
+    const at = state.model.steps.findIndex((s) => s.id === state.stepId);
+    $('note-step').textContent = at < 0 ? '—' : String(at + 1);
     $('note').value = notes[state.stepId] ?? '';
 }
 
