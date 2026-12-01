@@ -224,3 +224,16 @@ test('spanEdits writes the movement onto the literal in the file, not the new of
     ]);
     expect(spanEdits([{ key: 'x', spans: null, from: { dx: 0, dy: 0 }, to: { dx: 1, dy: 0 } }])).toEqual([]);
 });
+
+// The theme is one block: every colour the editor paints is a :root variable,
+// and the page declares itself dark so the browser paints scrollbars and form
+// controls to match. A literal colour outside :root would escape a palette change.
+test('editor.css is a dark theme whose colours all live in :root', async () => {
+    const css = await Bun.file(new URL('./ui/editor.css', import.meta.url)).text();
+    const root = css.match(/:root\s*\{([^}]*)\}/);
+    expect(root).not.toBeNull();
+    expect(root[1]).toMatch(/color-scheme:\s*dark/);
+    const rest = css.replace(root[0], '').replace(/\/\*[\s\S]*?\*\//g, '');
+    const literals = rest.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|:\s*(?:white|black)\b/g) ?? [];
+    expect(literals).toEqual([]);
+});
