@@ -20,9 +20,9 @@
 // a sick server: the branch that FIRES is the one worth testing, and it has to be
 // reachable on demand.
 import { existsSync, rmSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { pageUrl, config as e2eConfig } from '../lib/config.mjs';
 import { closeContext, waitForShell } from '../lib/browser.mjs';
+import { profileDir } from '../lib/profileStore.mjs';
 
 export const description =
     'The OPFS seed reports bytes as they copy, resumes where it stopped, and fails by name when it stalls';
@@ -32,6 +32,8 @@ export const boot = 'self';
 // Its own profile: this one is deliberately wiped and half-seeded, which is the
 // opposite of what every other scenario wants from the shared one.
 const PROFILE = 'opfs-seed-probe';
+// The runner dedupes the OPFS of the profiles a `boot: 'self'` scenario declares.
+export const profiles = [PROFILE];
 
 // Chromium keeps the profile lock for a moment after close().
 const settle = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -77,8 +79,8 @@ async function seedRun(launch, log, { onProgress = null, stopAfterMb = null } = 
     }
 }
 
-export async function run({ launch, config, expect, table, section, log }) {
-    const dir = resolve(config.profilesDir, PROFILE);
+export async function run({ launch, expect, table, section, log }) {
+    const dir = profileDir(PROFILE);
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
 
     // --- run 1: a cold profile, stopped part-way -------------------------------

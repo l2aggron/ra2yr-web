@@ -20,7 +20,8 @@ What it does:
      (vite's fs.allow is the served root's parent, so another worktree's server says 403).
   4. runs <command> through lowprio.py in <tree>/redalert2 (E2E_VIDEO=1 unless the
      environment sets it) with E2E_PORT, E2E_HOST,
-     E2E_OUT_DIR, E2E_PROFILES_DIR, E2E_GAMERES_DIR set to the private values.
+     E2E_OUT_DIR, E2E_PROFILES_DIR, E2E_GAMERES_DIR set to the private values, and
+     E2E_BLOBS_DIR (unless set) to the main tree's shared OPFS blob store.
   5. kills its own process tree and nothing else: every child is created suspended,
      put into a job object owned by this script, then resumed, so vite, the command,
      Chromium and every grandchild are in the job. TerminateJobObject ends exactly those;
@@ -46,6 +47,9 @@ from e2e_state import wt_root  # noqa: E402
 WT_ROOT = wt_root()
 MAIN_TREE = "D:/my/repos/ra2yr-web"
 GAMERES = MAIN_TREE + "/gameres-export"
+# The OPFS blob store every lane's profiles hard-link to (redalert2/e2e/lib/profileStore.mjs):
+# one per volume, so every lane shares the main tree's.
+BLOBS = MAIN_TREE + "/redalert2/e2e/.opfs-blobs"
 LOWPRIO = os.path.expanduser("~/.claude/hooks/lowprio.py")
 PORT_BASE, PORT_SPAN = 4200, 600  # clear of the operator's 4000 and the workers' 40xx-41xx
 SERVE_TIMEOUT_S = 180
@@ -216,11 +220,12 @@ def leftovers(run_dir):
 def child_env(base, port, out_dir, profiles_dir, slug, tree):
     """The environment the command runs in. E2E_VIDEO defaults to 1 (every agent run
     records, so the last green run is the recording); a value already set, `0` included,
-    passes unchanged."""
+    passes unchanged. E2E_BLOBS_DIR defaults to the main tree's blob store the same way."""
     env = dict(base, E2E_PORT=str(port), E2E_HOST="127.0.0.1", E2E_OUT_DIR=out_dir,
                E2E_PROFILES_DIR=profiles_dir, E2E_GAMERES_DIR=GAMERES, RA2_GAMERES_DIR=GAMERES,
                E2E_RUN_SLUG=slug, E2E_RUN_TREE=tree)
     env.setdefault("E2E_VIDEO", "1")
+    env.setdefault("E2E_BLOBS_DIR", BLOBS)
     return env
 
 

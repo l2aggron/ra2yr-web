@@ -11,6 +11,7 @@ import { config, hostCandidates, pageUrl, serverCommand, useHost } from './lib/c
 import { launch, toMenu, toSkirmish, closeContext, saveVideo } from './lib/browser.mjs';
 import { sample, actionMark } from './lib/game.mjs';
 import { expect, table, section, log, takeFailures, scenarioVerdict } from './lib/report.mjs';
+import { profileDir, pruneStores, dedupeProfile, gcBlobs } from './lib/profileStore.mjs';
 
 const scenariosDir = path.join(config.e2eDir, 'scenarios');
 
@@ -50,6 +51,27 @@ const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Playwright's wording when the browser went away under it. */
 const BROWSER_DIED = /Target (page, )?context or browser has been closed|Target closed|browser has been closed/i;
 
+/** The profile names a scenario runs in: its declared ones, else the run's default. */
+const profilesOf = (module) => {
+    if ((module.boot ?? 'skirmish') === 'self') return module.profiles ?? [];
+    return [module.profile ?? config.profile];
+};
+
+/**
+ * Hard-link the big OPFS files of the profiles a scenario used to the shared
+ * blob store (AC-11), once its browser is gone. A failure here costs disk, not
+ * a result: it is logged and the run goes on.
+ */
+async function dedupeAfter(names) {
+    for (const name of names) {
+        try {
+            await dedupeProfile(profileDir(name), { log });
+        } catch (error) {
+            log(`  (dedupe of profile ${name} failed: ${String(error?.message ?? error).slice(0, 200)})`);
+        }
+    }
+}
+
 /** Print the scenario's verdict line and return whether it passed. */
 function conclude(name, error) {
     const verdict = scenarioVerdict(name, error, takeFailures());
@@ -80,6 +102,7 @@ async function runScenario(entry) {
             // measured 2026-09-21, opfs-seed-resume after browser-zoom-invariance,
             // "goto: Target page, context or browser has been closed".
             await settle(config.settleBetweenMs);
+            await dedupeAfter(profilesOf(module));
         }
     }
 
@@ -146,7 +169,9 @@ async function runScenario(entry) {
                 keep: actionAt ? ((endAt ?? closedAt) - actionAt) / 1000 : 0,
             });
             if (recording) recordings.push(recording);
+            // After the settle: Chromium holds its files for a moment past close().
             await settle(config.settleBetweenMs);
+            await dedupeAfter(profilesOf(module));
         }
     }
     console.log(`=== ${name}: FAIL — the browser did not survive two boots`);
@@ -164,7 +189,8 @@ No argument runs every scenario, one browser at a time.
 env: E2E_PORT E2E_HOST E2E_DSF E2E_WINDOW E2E_WINDOW_POS E2E_HEADLESS E2E_SAMPLE_MS
      E2E_GAME_SPEED E2E_ZOOM E2E_VIDEO E2E_FFMPEG E2E_OUT_DIR E2E_BOOT_TIMEOUT_MS
      E2E_CLOSE_TIMEOUT_MS E2E_SETTLE_BETWEEN_MS E2E_PROFILES_DIR E2E_PROFILE
-     E2E_SEED_STALL_MS E2E_MIN_SERVE_MBPS E2E_GAMERES_DIR E2E_KEEP_GOING`);
+     E2E_SEED_STALL_MS E2E_MIN_SERVE_MBPS E2E_GAMERES_DIR E2E_KEEP_GOING
+     E2E_PRUNE (on|dry|off) E2E_BLOBS_DIR`);
     process.exit(0);
 }
 
@@ -248,6 +274,32 @@ if (rate) {
         process.exit(1);
     }
 }
+
+/**
+ * Rotate the profile stores and drop unlinked blobs before the first scenario
+ * (AC-7, AC-8, AC-14). The profiles this run will use are spared whatever their
+ * age, so the import below is only to read the scenarios' `profile`/`profiles`
+ * exports; one that fails to import is reported by the loop that follows.
+ */
+async function rotateStores() {
+    const keep = new Set([config.profile]);
+    for (const entry of selected) {
+        try {
+            for (const name of profilesOf((await load(entry)).module)) keep.add(name);
+        } catch {
+            // Reported as FAILED TO LOAD by the scenario loop, with the stack.
+        }
+    }
+    log(`profiles: ${config.profilesDir} (E2E_PRUNE=${config.prune}, blobs ${config.blobsDir})`);
+    try {
+        pruneStores({ keepProfiles: [...keep].map((name) => profileDir(name)), log });
+        gcBlobs({ log });
+    } catch (error) {
+        log(`  (profile rotation failed: ${String(error?.stack ?? error).slice(0, 300)})`);
+    }
+}
+
+await rotateStores();
 
 const failed = [];
 for (const entry of selected) {

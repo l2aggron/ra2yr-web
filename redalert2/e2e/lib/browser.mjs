@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright';
 import { config, pageUrl } from './config.mjs';
+import { profileDir } from './profileStore.mjs';
 // The engine's own key, not a mirrored string, so a rename cannot desync the harness.
 import { StorageKey } from '../../src/LocalPrefs.ts';
 import { GameSpeed, panTo } from './game.mjs';
@@ -75,13 +76,26 @@ export async function launch({
     profile = 'default', log = null, window = config.window, dsf = config.dsf,
     record = true, attempts = 3, resetState = true,
 } = {}) {
-    const profileDir = path.join(config.profilesDir, profile);
-    fs.mkdirSync(profileDir, { recursive: true });
+    // `<name>-<port>`: one profile holds the OPFS copy of one origin (AC-9).
+    const userDataDir = profileDir(profile);
+    fs.mkdirSync(userDataDir, { recursive: true });
     const placed = placeWindow(config.windowPos, window, console.log);
     const args = [
         `--window-size=${placed.window}`,
         `--window-position=${placed.position}`,
         '--use-angle=d3d11',
+        // Cap the HTTP disk cache to nothing (AC-10). The seed downloads the whole
+        // 721 MB bundle into OPFS, and the cache kept a second 150-300 MB copy of
+        // the same responses in every profile (measured 2026-12-01); nothing reads
+        // it back, since a seeded profile never fetches /gameres/ again.
+        //
+        // 1 byte, not 1 MB: the cap only refuses entries above 1/8 of it, and the
+        // eviction that should hold the rest under it did not run within a
+        // session. Measured 2026-12-01 on a scratch server (one 40 MB file plus
+        // 200 of 100 KB): 1 MB left 21.1 MB in Default/Cache, 64 KB left 1.6 MB,
+        // 1 byte 0.6 MB (the empty index); a seeded game profile at 1 MB held 25.8 MB.
+        // The dev server is local, so refetching a module costs nothing.
+        '--disk-cache-size=1',
     ];
     if (dsf) args.push(`--force-device-scale-factor=${dsf}`);
     const [videoWidth, videoHeight] = placed.window.split(',').map(Number);
@@ -101,7 +115,7 @@ export async function launch({
         let context;
         let page;
         try {
-            context = await chromium.launchPersistentContext(profileDir, {
+            context = await chromium.launchPersistentContext(userDataDir, {
                 headless: config.headless,
                 viewport: null,
                 args,

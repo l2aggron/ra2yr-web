@@ -20,6 +20,7 @@ import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { config as e2eConfig, pageUrl } from '../lib/config.mjs';
 import { closeContext } from '../lib/browser.mjs';
+import { profileDir } from '../lib/profileStore.mjs';
 import { expectClose } from '../lib/report.mjs';
 
 export const description =
@@ -28,12 +29,14 @@ export const description =
 export const boot = 'self';
 
 const PROFILE = 'browser-zoom-invariance';
+// The runner dedupes the OPFS of the profiles a `boot: 'self'` scenario declares.
+export const profiles = [PROFILE];
 const ZOOMS = [1, 1.25, 1.5, 0.8];
 // Chromium stores a zoom FACTOR as log(factor) / log(1.2).
 const zoomLevel = (factor) => Math.log(factor) / Math.log(1.2);
 
-function writeZoom(profilesDir, factor) {
-    const prefs = resolve(profilesDir, PROFILE, 'Default', 'Preferences');
+function writeZoom(factor) {
+    const prefs = resolve(profileDir(PROFILE), 'Default', 'Preferences');
     if (!existsSync(prefs)) return false;
     const data = JSON.parse(readFileSync(prefs, 'utf-8'));
     data.partition = data.partition ?? {};
@@ -90,18 +93,18 @@ async function launchAndRead(launch, log, attempt) {
     }
 }
 
-export async function run({ launch, config, expect, table, section, log }) {
+export async function run({ launch, expect, table, section, log }) {
     // A fresh profile each run: the whole point is a known starting zoom.
-    const dir = resolve(config.profilesDir, PROFILE);
+    const dir = profileDir(PROFILE);
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
 
     const rows = [];
     for (const zoom of ZOOMS) {
         // The first launch creates the Preferences file the zoom is written to,
         // so seed once before the measured runs.
-        if (!writeZoom(config.profilesDir, zoom)) {
+        if (!writeZoom(zoom)) {
             await launchAndRead(launch, log, 0);
-            expect(writeZoom(config.profilesDir, zoom),
+            expect(writeZoom(zoom),
                 'the profile exposes a per-host zoom level to write');
         }
         let measured = null;

@@ -52,8 +52,11 @@ export default defineConfig({
             // 7-12 minutes against a 300 s boot timeout, so every cold profile times
             // out mid-seed and leaves a partial one behind for the next scenario to
             // add to. Nothing under these paths is ever a source file.
-            // Globs mirror .gitignore's `e2e/.profiles*/` and `e2e/out*/`.
-            ignored: ['**/e2e/.profiles*/**', '**/e2e/out*/**'],
+            // The OPFS blob store (e2e/lib/profileStore.mjs) is the same bytes again,
+            // hard-linked: a dedupe pass links hundreds of MB into it after every
+            // scenario.
+            // Globs mirror .gitignore's `e2e/.profiles*/`, `e2e/out*/` and `e2e/.opfs-blobs/`.
+            ignored: ['**/e2e/.profiles*/**', '**/e2e/out*/**', '**/e2e/.opfs-blobs/**'],
         },
         headers: {
             'Cross-Origin-Embedder-Policy': 'require-corp',

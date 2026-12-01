@@ -31,8 +31,7 @@ const repoRoot = path.resolve(e2eDir, '..', '..');
  *
  * `E2E_OUT_DIR` still wins, for a run that deliberately wants its own directory.
  */
-function sharedOutDir() {
-    const local = path.join(e2eDir, 'out');
+function mainRepoRoot() {
     let commonDir;
     try {
         commonDir = execFileSync(
@@ -43,16 +42,64 @@ function sharedOutDir() {
     } catch (error) {
         // No git on PATH, or not a checkout. Say so rather than quietly
         // scattering recordings - being findable is this function's whole job.
-        console.warn(`[e2e/config] git could not locate the main worktree (${error.message}); recordings stay in ${local}`);
-        return local;
+        console.warn(`[e2e/config] git could not locate the main worktree (${error.message}); using this tree's own e2e/`);
+        return null;
     }
     if (!commonDir) {
-        console.warn(`[e2e/config] git returned no common dir; recordings stay in ${local}`);
-        return local;
+        console.warn("[e2e/config] git returned no common dir; using this tree's own e2e/");
+        return null;
     }
-    // Mirror this tree's own layout under the main root rather than hardcoding
-    // `redalert2/e2e`, so moving the app inside the repo cannot break it.
-    return path.join(path.dirname(commonDir), path.relative(repoRoot, e2eDir), 'out');
+    return path.dirname(commonDir);
+}
+
+const mainRoot = mainRepoRoot();
+// This tree's own layout mirrored under the main root rather than a hardcoded
+// `redalert2/e2e`, so moving the app inside the repo cannot break it. Running in
+// the main tree resolves to exactly `e2eDir`.
+const mainE2eDir = mainRoot ? path.join(mainRoot, path.relative(repoRoot, e2eDir)) : e2eDir;
+
+function sharedOutDir() {
+    return path.join(mainE2eDir, 'out');
+}
+
+/**
+ * Where the lane wrappers keep their state: the same rule as
+ * scripts/e2e/e2e_state.py `wt_root()` -- `E2E_WT_ROOT`, else the
+ * `ra2yr-web-wt/` this tree sits in, else the one beside it.
+ */
+function stateRoot() {
+    if (process.env.E2E_WT_ROOT) return path.resolve(process.env.E2E_WT_ROOT);
+    const parent = path.dirname(repoRoot);
+    return path.basename(parent) === 'ra2yr-web-wt' ? parent : path.join(parent, 'ra2yr-web-wt');
+}
+
+/**
+ * The hard-link blob store of OPFS files (profileStore.mjs `dedupeProfile`).
+ *
+ * ONE store for every tree on the volume, in the MAIN tree's e2e/ (located
+ * through `git --git-common-dir`, as the recordings are): a blob is shared by
+ * every profile that links to it, so a store per worktree would hold a copy per
+ * worktree again, and would die with the worktree while its profiles live on.
+ * `E2E_BLOBS_DIR` overrides it, but only with a directory named `.opfs-blobs`:
+ * the store is a place `gcBlobs` deletes from, and an override pointing
+ * anywhere else is refused rather than trusted.
+ */
+function blobsDir() {
+    const fallback = path.join(mainE2eDir, '.opfs-blobs');
+    const forced = process.env.E2E_BLOBS_DIR;
+    if (!forced) return fallback;
+    if (path.basename(path.resolve(forced)) !== '.opfs-blobs') {
+        console.warn(`[e2e/config] E2E_BLOBS_DIR=${forced} is not named .opfs-blobs; using ${fallback}`);
+        return fallback;
+    }
+    return path.resolve(forced);
+}
+
+function pruneMode() {
+    const mode = (process.env.E2E_PRUNE || 'on').toLowerCase();
+    if (['on', 'dry', 'off'].includes(mode)) return mode;
+    console.warn(`[e2e/config] E2E_PRUNE must be on, dry or off; got ${process.env.E2E_PRUNE}, using dry`);
+    return 'dry';
 }
 
 export const config = {
@@ -89,6 +136,13 @@ export const config = {
     // that is what E2E_PROFILES_DIR is for (one per worktree), not a name per
     // scenario.
     profile: process.env.E2E_PROFILE || 'shared',
+    // Profile rotation and OPFS dedupe (profileStore.mjs, AC-7/8/11/14).
+    // E2E_PRUNE: `on` deletes idle stores and profiles and unlinked blobs before
+    // a run, `dry` only logs what it would delete, `off` skips both.
+    prune: pruneMode(),
+    blobsDir: blobsDir(),
+    mainE2eDir,
+    stateRoot: stateRoot(),
     // The player's country, as the INDEX the lobby saves (`_r_lastCountry`).
     //
     // `PregameController.initOptions` falls back to RANDOM_COUNTRY_ID when

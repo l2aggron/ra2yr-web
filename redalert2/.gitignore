@@ -144,3 +144,5 @@ _temp_builtIn/
 # e2e/out-<slug>/).
 e2e/.profiles*/
 e2e/out*/
+# The hard-linked OPFS blobs the profiles share (e2e/lib/profileStore.mjs).
+e2e/.opfs-blobs/

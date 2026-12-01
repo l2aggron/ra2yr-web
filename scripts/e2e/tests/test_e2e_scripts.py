@@ -35,6 +35,13 @@ class RunEnv(unittest.TestCase):
         self.assertEqual(self.build({"E2E_VIDEO": "0"})["E2E_VIDEO"], "0")
         self.assertEqual(self.build({"E2E_VIDEO": "raw"})["E2E_VIDEO"], "raw")
 
+    def test_lanes_share_the_main_tree_blob_store(self):
+        # profileStore.mjs hard-links OPFS files to one blob store per volume;
+        # every lane points at the main tree's, whatever tree it serves.
+        env = self.build({})
+        self.assertEqual(env["E2E_BLOBS_DIR"], self.mod.MAIN_TREE + "/redalert2/e2e/.opfs-blobs")
+        self.assertEqual(self.build({"E2E_BLOBS_DIR": "x/.opfs-blobs"})["E2E_BLOBS_DIR"], "x/.opfs-blobs")
+
 
 class LockLog(unittest.TestCase):
     def run_lock(self, root, *args):
