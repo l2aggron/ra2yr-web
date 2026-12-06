@@ -881,7 +881,11 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      */
     private canDropCurrentTarget(e: any, attacker: any, world: any): boolean {
         const current = this.currentTarget?.obj;
-        if (!current || current === attacker) {
+        // A target destroyed this tick is still held until the attack task's
+        // next tick clears it, and its traits are disposed. Retail has no such
+        // window: AnnounceExpiredPointer already zeroed the Target, so the
+        // unit holds none and the hit is answered.
+        if (!current || current === attacker || !world.isValidTarget(current)) {
             return true;
         }
         if (!e.owner.isAi) {
