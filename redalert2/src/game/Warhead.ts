@@ -389,8 +389,15 @@ export class Warhead {
         }
         if (!this.rules.radiation && !this.rules.temporal && target.isInfantry()) {
             const infantry = target as InfantryObject;
-            if (infantry.stance === StanceType.Prone) {
-                damage *= this.rules.proneDamage;
+            // Retail InfantryClass::ReceiveDamage 0x517FA0 (gamemd.exe.asm:498300-498315):
+            // a prone (+0x6DB) infantryman hit for a positive amount takes
+            // RoundToInt(damage * ProneDamage) - RoundToInt truncates - and at
+            // least 1, before TechnoClass::ReceiveDamage applies Verses.
+            // A negative (healing) amount and an IgnoreDefenses hit skip it;
+            // no IgnoreDefenses caller reaches computeDamage (the Genetic
+            // Mutator sweep calls inflictDamage directly) (SPEC-CRUSH-42g).
+            if (infantry.stance === StanceType.Prone && damage > 0) {
+                damage = Math.max(1, Math.trunc(damage * this.rules.proneDamage));
             }
         }
         if (target.isTechno() || target.isOverlay() || target.isTerrain()) {

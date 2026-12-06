@@ -66,7 +66,8 @@ describe('FootLocomotor ignores the land speed percent (retail Walk 0x75AEC0)', 
 
     test('AC-8: the other speed modifiers still apply on a 0.5 tile', () => {
         expect(advanceOneTick(0.5, 12.7, { panicked: true, fraidycat: true })).toBe(24);
-        expect(advanceOneTick(0.5, 12.7, { prone: true })).toBe(6);
+        // 5.5cm: retail crawl speed is speed - trunc(speed / 3): 12 -> 8.
+        expect(advanceOneTick(0.5, 12.7, { prone: true })).toBe(8);
     });
 });
 

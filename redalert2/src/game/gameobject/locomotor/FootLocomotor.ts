@@ -31,8 +31,14 @@ export class FootLocomotor {
     } {
         let speed = obj.moveTrait.baseSpeed;
         speed = Math.floor(speed);
+        // Retail InfantryClass speed factor, vtable entry .rdata:007EB590 (ReSource
+        // name ComputeDeploySpeedFactor, gamemd.exe.asm:514078-514113),
+        // gated on the prone flag +0x6DB: a Crawls type keeps
+        // speed - trunc(speed / 3) (GI 4 -> 3), a Crawls=no type moves at
+        // speed + trunc(speed / 2). Integer arithmetic on the integer speed
+        // (SPEC-CRUSH-42f).
         if (obj.stance === StanceType.Prone) {
-            speed *= obj.art.crawls ? 0.5 : 2;
+            speed = obj.art.crawls ? speed - Math.trunc(speed / 3) : speed + Math.trunc(speed / 2);
         }
         // No retail source (crush.md Known gaps, D11): kept on Fraidycat
         // infantry only, its reach before the panic counter ran on every
