@@ -77,7 +77,7 @@ function world(opts: WorldOpts = {}) {
     const onTile = (tile: any) => objects.filter((o) => o.tile === tile);
     const game: any = {
         currentTick: 0,
-        traits: noTraits,
+        traits: { ...noTraits, get: () => ({ addSuperweaponActivatedEvent: () => undefined }) },
         rules: {
             // Only the pre-task code read [General] through rules.ini; kept so its RED run is behavioural.
             ini: new IniFile(GENERAL_INI),

@@ -179,6 +179,7 @@ describe('chrono target gates', () => {
         const effect: any = new ChronoSphereEffect({}, {}, tile, dest);
         const destroyed: any[] = [];
         const game: any = {
+            traits: { get: () => ({ addSuperweaponActivatedEvent: () => undefined }) },
             rules: { general: { chronoDelay: 5 } },
             map: {
                 tiles: {

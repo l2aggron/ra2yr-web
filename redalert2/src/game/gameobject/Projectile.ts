@@ -1,3 +1,4 @@
+import { RadarTrait } from "@/game/trait/RadarTrait";
 import { GameObject } from './GameObject';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { Weapon } from '@/game/Weapon';
@@ -510,6 +511,8 @@ export class Projectile extends GameObject {
                 }
                 this.collisionType = collisionType;
                 if (this.isNuke) {
+                    // Retail BulletClass::Update 0x467EA7: NUKE warhead impact raises SuperweaponActivated at the bullet cell.
+                    game.traits.get(RadarTrait).addSuperweaponActivatedEvent(this.tile, game);
                     this.state = ProjectileState.Impact;
                     this.detonationTimer = 2.5 * GameSpeed.BASE_TICKS_PER_SECOND;
                 }

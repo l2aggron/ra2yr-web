@@ -1,3 +1,4 @@
+import { RadarTrait } from "@/game/trait/RadarTrait";
 import { Coords } from "@/game/Coords";
 import { LightningStormCloudEvent } from "@/game/event/LightningStormCloudEvent";
 import { LightningStormManifestEvent } from "@/game/event/LightningStormManifestEvent";
@@ -39,6 +40,8 @@ export class LightningStormEffect extends SuperWeaponEffect {
             }
             else {
                 this.state = LightningStormState.Manifesting;
+                // Retail LightningStorm::Start 0x539F89 raises the event only once the deferment is over.
+                game.traits.get(RadarTrait).addSuperweaponActivatedEvent(this.tile, game);
                 game.events.dispatch(new LightningStormManifestEvent(this.tile));
             }
         }

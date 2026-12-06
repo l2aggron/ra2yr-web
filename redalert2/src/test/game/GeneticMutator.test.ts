@@ -174,7 +174,7 @@ function world(opts: WorldOpts = {}) {
         alliances: { areAllied: () => false },
         gameOpts: { destroyableBridges: true },
         mapRadiationTrait: { createRadSite: () => undefined },
-        traits: { filter: () => [] },
+        traits: { filter: () => [], get: () => ({ addSuperweaponActivatedEvent: () => undefined }) },
         events: { dispatch: (event: any) => events.push(event) },
         createTarget: (obj: any, tile: any) => ({ obj, tile }),
         getCivilianPlayer: () => civilian,

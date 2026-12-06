@@ -60,6 +60,7 @@ function world() {
         getBridgeOverlayOnTile: () => undefined,
     };
     const game: any = {
+        traits: { get: () => ({ addSuperweaponActivatedEvent: () => undefined }) },
         currentTick: 0,
         rules: {
             general: {

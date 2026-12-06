@@ -7,7 +7,7 @@ import { IsoCoords } from "../../../../engine/IsoCoords";
 import { CompositeDisposable } from "../../../../util/disposable/CompositeDisposable";
 import { EventDispatcher } from "../../../../util/event";
 import { EventType } from "../../../../game/event/EventType";
-import { MinimapPing, RadarRules as MinimapPingRadarRules } from "./MinimapPing";
+import { MinimapPing, advancePingTimer, RadarRules as MinimapPingRadarRules } from "./MinimapPing";
 import { RadarEventType } from "../../../../game/rules/general/RadarRules";
 import { MinimapModel } from "../../../../engine/renderable/entity/map/MinimapModel";
 import { GameSpeed } from "../../../../game/GameSpeed";
@@ -28,7 +28,7 @@ interface PingColorConfig {
 }
 interface MinimapPingData {
     obj: MinimapPing;
-    startTime: number | undefined;
+    startTime: number | null | undefined; // undefined: not added yet; null: intro still running
     duration: number;
 }
 interface RenderResult {
@@ -404,19 +404,16 @@ export class Minimap extends UiObject {
                 this.queuedHoverUv = undefined;
             }
             this.pings.forEach((ping) => {
-                if (ping.startTime) {
-                    const elapsed = time - ping.startTime;
-                    const adjustedDuration = ping.duration /
-                        ((GameSpeed.BASE_TICKS_PER_SECOND / 1000) * this.game.speed.value);
-                    if (elapsed > adjustedDuration) {
-                        this.remove(ping.obj);
-                        ping.obj.destroy();
-                        this.pings.splice(this.pings.indexOf(ping), 1);
-                    }
-                }
-                else {
-                    ping.startTime = time;
+                if (ping.startTime === undefined) {
                     this.add(ping.obj);
+                }
+                const adjustedDuration = ping.duration /
+                    ((GameSpeed.BASE_TICKS_PER_SECOND / 1000) * this.game.speed.value);
+                ping.startTime = advancePingTimer(ping.obj.isIntroDone(), ping.startTime, time);
+                if (ping.startTime !== null && time - ping.startTime >= adjustedDuration) {
+                    this.remove(ping.obj);
+                    ping.obj.destroy();
+                    this.pings.splice(this.pings.indexOf(ping), 1);
                 }
             });
         }

@@ -1,3 +1,4 @@
+import { RadarTrait } from "@/game/trait/RadarTrait";
 import { DeathType } from "@/game/gameobject/common/DeathType";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
@@ -20,6 +21,9 @@ export class ChronoSphereEffect extends SuperWeaponEffect {
     }
     onStart(t: any): void {
         this.delayTicks = t.rules.general.chronoDelay;
+        // Retail Launch 0x6CC4B2 raises two events: the first-click source tile, then the warp target.
+        t.traits.get(RadarTrait).addSuperweaponActivatedEvent(this.tile, t);
+        t.traits.get(RadarTrait).addSuperweaponActivatedEvent(this.tile2, t);
         let i = t.map.tiles;
         for (let o = -1; o <= 1; o++) {
             for (let e = -1; e <= 1; e++) {

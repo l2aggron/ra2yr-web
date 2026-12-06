@@ -1,3 +1,4 @@
+import { RadarTrait } from "@/game/trait/RadarTrait";
 import { Coords } from "@/game/Coords";
 import { CollisionType } from "@/game/gameobject/unit/CollisionType";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
@@ -27,6 +28,8 @@ const MANUAL_SWEEP_RADIUS = 1;
  */
 export class GeneticConverterEffect extends SuperWeaponEffect {
     onStart(game: Game): void {
+        // Retail SuperClass::Launch raises SuperweaponActivated at the target (0x6CC390).
+        game.traits.get(RadarTrait).addSuperweaponActivatedEvent(this.tile, game);
         const tile = this.tile;
         const bridge = game.map.tileOccupation.getBridgeOnTile(tile);
         const elevation = bridge?.tileElevation ?? 0;

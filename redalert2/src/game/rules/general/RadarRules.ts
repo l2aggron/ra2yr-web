@@ -5,7 +5,36 @@ export enum RadarEventType {
     DropZone = 2,
     BaseUnderAttack = 3,
     HarvesterUnderAttack = 4,
-    EnemyObjectSensed = 5
+    EnemyObjectSensed = 5,
+    UnitProduced = 6,
+    UnitLost = 7,
+    UnitRepaired = 8,
+    BuildingInfiltrated = 9,
+    BuildingCaptured = 10,
+    BeaconPlaced = 11,
+    SuperweaponDetected = 12,
+    SuperweaponActivated = 13,
+    BridgeRepaired = 14,
+    GarrisonAbandoned = 15,
+    AllyBaseUnderAttack = 16
+}
+// Retail's hardcoded event table (gamemd 0x7F0998, 16 bytes per type):
+// [suppressionDistance, visibilityDuration, duration, suppressible].
+// ceiling: retail ignores the rulesmd.ini RadarEvent* arrays and reads only this table;
+// we still prefer the ini value where it has an entry (types 0..5). Follow-up: yr-radar-event-static-table.
+const RETAIL_EVENT_TABLE: ReadonlyArray<readonly [number, number, number, number]> = [
+    [8, 200, 400, 1], [8, 200, 400, 0], [8, 200, 400, 0], [8, 200, 600, 1],
+    [8, 200, 400, 1], [6, 200, 400, 1], [2, 0, 200, 1], [8, 0, 200, 1],
+    [2, 0, 400, 1], [5, 0, 400, 0], [8, 0, 100, 0], [8, 200, 200, 1],
+    [8, 200, 400, 0], [8, 0, 5, 0], [8, 0, 200, 1], [8, 0, 400, 1],
+    [8, 200, 600, 1],
+];
+function retailEntry(eventType: RadarEventType): readonly [number, number, number, number] {
+    const entry = RETAIL_EVENT_TABLE[eventType];
+    if (!entry) {
+        throw new RangeError(`No radar event is defined for type ${eventType}`);
+    }
+    return entry;
 }
 export class RadarRules {
     private eventSuppressionDistances: number[] = [];
@@ -30,21 +59,15 @@ export class RadarRules {
         return this;
     }
     getEventSuppresionDistance(eventType: RadarEventType): number {
-        if (eventType > this.eventSuppressionDistances.length - 1) {
-            throw new RangeError(`No event suppression distance is defined for type ${RadarEventType[eventType]}`);
-        }
-        return this.eventSuppressionDistances[eventType];
+        return this.eventSuppressionDistances[eventType] ?? retailEntry(eventType)[0];
     }
     getEventVisibilityDuration(eventType: RadarEventType): number {
-        if (eventType > this.eventVisibilityDurations.length - 1) {
-            throw new RangeError(`No event visibility duration is defined for type ${RadarEventType[eventType]}`);
-        }
-        return this.eventVisibilityDurations[eventType];
+        return this.eventVisibilityDurations[eventType] ?? retailEntry(eventType)[1];
     }
     getEventDuration(eventType: RadarEventType): number {
-        if (eventType > this.eventDurations.length - 1) {
-            throw new RangeError(`No event duration is defined for type ${RadarEventType[eventType]}`);
-        }
-        return this.eventDurations[eventType];
+        return this.eventDurations[eventType] ?? retailEntry(eventType)[2];
+    }
+    isEventSuppressible(eventType: RadarEventType): boolean {
+        return retailEntry(eventType)[3] === 1;
     }
 }

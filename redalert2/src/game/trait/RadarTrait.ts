@@ -95,14 +95,23 @@ export class RadarTrait {
             this.addEventForPlayer(RadarEventType.BaseUnderAttack, attacker.owner, attacker.tile, game);
         }
     }
-    private addEventForPlayer(eventType: RadarEventType, player: any, tile: any, game: any): void {
+    // Retail raises the event for every player (RadarEventClass::Create 0x65FA70, type 13).
+    addSuperweaponActivatedEvent(tile: any, game: any): void {
+        for (const combatant of game.getCombatants()) {
+            this.addEventForPlayer(RadarEventType.SuperweaponActivated, combatant, tile, game);
+        }
+    }
+    addEventForPlayer(eventType: RadarEventType, player: any, tile: any, game: any): void {
         const radarTrait = player.radarTrait;
         if (!radarTrait)
             return;
         const radarRules = game.rules.general.radar;
         radarTrait.activeEvents = radarTrait.activeEvents.filter((event: any) => game.currentTick - event.startTick < radarRules.getEventDuration(event.type));
         const rangeHelper = new RangeHelper(game.map.tileOccupation);
-        const hasExistingEvent = radarTrait.activeEvents.find((event: any) => event.type === eventType &&
+        // Retail skips the suppression loop for non-suppressible types (0x65FA8A). ceiling: applied to
+        // types >= 6 only, so 0..5 keep their ini-driven behaviour (see RadarRules table, yr-radar-event-static-table).
+        const checkSuppression = eventType < RadarEventType.UnitProduced || radarRules.isEventSuppressible(eventType);
+        const hasExistingEvent = checkSuppression && radarTrait.activeEvents.find((event: any) => event.type === eventType &&
             rangeHelper.isInTileRange(tile, event.tile, 0, radarRules.getEventSuppresionDistance(event.type)));
         if (!hasExistingEvent) {
             radarTrait.activeEvents.push({

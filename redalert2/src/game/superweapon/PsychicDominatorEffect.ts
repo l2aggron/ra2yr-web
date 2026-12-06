@@ -1,3 +1,4 @@
+import { RadarTrait } from "@/game/trait/RadarTrait";
 import { Coords } from "@/game/Coords";
 import { CollisionType } from "@/game/gameobject/unit/CollisionType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
@@ -36,6 +37,8 @@ export class PsychicDominatorEffect extends SuperWeaponEffect {
     private clock?: AnimFrameClock;
 
     onStart(game: Game): void {
+        // Retail SuperClass::Launch raises SuperweaponActivated at the target (0x6CC390).
+        game.traits.get(RadarTrait).addSuperweaponActivatedEvent(this.tile, game);
         const { dominatorFirstAnim, dominatorSecondAnim } = game.rules.general;
         // PsyDom::Start bails out unless both anims are set.
         if (!dominatorFirstAnim || !dominatorSecondAnim) {

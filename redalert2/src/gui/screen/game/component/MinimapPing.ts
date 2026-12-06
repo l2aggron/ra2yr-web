@@ -6,6 +6,16 @@ export interface RadarRules {
     eventRotationSpeed: number;
     eventColorSpeed: number;
 }
+/**
+ * Retail starts a ping's visibility timer when its shrink-in ends (0x65FED4..0x65FF15).
+ * Returns the timer start: null while the intro runs, the first intro-done time afterwards.
+ */
+export function advancePingTimer(introDone: boolean, startTime: number | null | undefined, now: number): number | null {
+    if (startTime !== undefined && startTime !== null) {
+        return startTime;
+    }
+    return introDone ? now : null;
+}
 export class MinimapPing extends UiObject {
     radarRules: RadarRules;
     colorLerpFactor: number;
@@ -70,6 +80,12 @@ export class MinimapPing extends UiObject {
         let lerpT = Math.min(1, this.colorLerpFactor) - Math.max(0, this.colorLerpFactor - 1);
         this.matHiColor.copy(this.hiColor).lerp(this.lowColor, lerpT);
         this.matLowColor.copy(this.lowColor).lerp(this.hiColor, lerpT);
+    }
+    // True once the shrink-in animation has reached its resting scale (retail 0x65FED4).
+    isIntroDone(): boolean {
+        // A modded ini with no positive shrink speed would never end the intro; treat it as done.
+        const shrinkSpeed = this.radarRules.eventSpeed / this.radarRules.eventMinRadius;
+        return !(shrinkSpeed > 0) || this.get3DObject().scale.x === 1;
     }
     override destroy(): void {
         super.destroy();
