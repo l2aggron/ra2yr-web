@@ -83,7 +83,12 @@ export class Projectile extends GameObject {
         // fromWeapon is assigned before fromObject (Game.createProjectile); a gunner's
         // passenger contributes its own promotion.
         const source = this.fromWeapon?.effectSource ?? value;
-        if (source && source.veteranTrait && !source.isDestroyed) {
+        // A death weapon takes no promotion (SPEC-VET-22): retail fires it
+        // through TechnoClass::ComputeCombatDamage 0x70D690, which never reads
+        // VeteranCombat; only TechnoClass::Fire 0x6FDD50 does. The multiplier
+        // stays 1, so sub-projectiles copied from this one carry 1 as well.
+        if (source && source.veteranTrait && !source.isDestroyed &&
+            this.fromWeapon?.type !== WeaponType.DeathWeapon) {
             this.veteranDamageMult = source.veteranTrait.getVeteranDamageMultiplier();
         }
     }
@@ -727,8 +732,18 @@ export class Projectile extends GameObject {
             damage = game.rules.combatDamage.ivanDamage;
         }
         let totalDamage = damage * this.baseDamageMultiplier;
-        if (weapon.type === WeaponType.DeathWeapon && this.fromObject) {
-            totalDamage *= this.fromObject.rules.deathWeaponDamageModifier;
+        if (weapon.type === WeaponType.DeathWeapon) {
+            // Retail 0x70D690: fild Damage; fmul DeathWeaponDamageModifier;
+            // call Math::RoundToInt (asm:1346151-1346153), an _ftol that
+            // truncates toward zero. No veterancy term (SPEC-VET-22).
+            // ceiling: baseDamageMultiplier still carries the tank bunker's
+            // BunkerDamageMultiplier from Weapon.fire, which retail applies
+            // only in TechnoClass::Fire. Upgrade path: skip that term for a
+            // death weapon in Weapon.fire.
+            if (this.fromObject) {
+                totalDamage *= this.fromObject.rules.deathWeaponDamageModifier;
+            }
+            return Math.trunc(totalDamage);
         }
         totalDamage *= this.veteranDamageMult;
         return totalDamage;
