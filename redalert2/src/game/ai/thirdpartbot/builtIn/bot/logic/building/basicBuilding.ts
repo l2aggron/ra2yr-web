@@ -50,7 +50,7 @@ export class BasicBuilding implements AiBuildingRules {
 
         // SPEC-BOT-3b: a building with a floating-credits amount (radar,
         // airfield, tech, superweapon, depot) waits for the first war factory.
-        // Retail's base plan (HouseClass::GenerateAIBuildList 0x5054B0) moves
+        // Retail's base plan (HouseClass_GenerateAIBuildList_EnsureSanity 0x5054B0) moves
         // [AI] BuildWeapons= to candidate slot 1, so the war factory is the
         // first building of the pass that lists its prerequisites, ahead of
         // the radar that the refinery also unlocks. Before this rule the tech
@@ -67,6 +67,10 @@ export class BasicBuilding implements AiBuildingRules {
         if (this.onlyBuildWhenFloatingCreditsAmount && !ownsWarFactory(game, playerData)) {
             return 0;
         }
+        // ceiling: awaitsCollector tests only that the side owns a collector
+        // type; a bot whose war factory can never build it (a tech level that
+        // forbids it) keeps these buildings at 0 for good. Upgrade path: test
+        // that the collector is buildable now, as queueController's hold does.
         if ((this.onlyBuildWhenFloatingCreditsAmount || numOwned > 0) && awaitsCollector(game, playerData)) {
             return 0;
         }

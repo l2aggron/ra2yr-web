@@ -69,7 +69,7 @@ export class ResourceCollectionBuilding extends BasicBuilding {
         }
         // SPEC-BOT-3a: the first refinery goes right after the first power
         // plant, ahead of the barracks. This is NOT the order of retail's AI,
-        // whose base plan (HouseClass::GenerateAIBuildList 0x5054B0) reads
+        // whose base plan (HouseClass_GenerateAIBuildList_EnsureSanity 0x5054B0) reads
         // construction yard, power, barracks, refinery, war factory. Measured
         // headless: with the barracks first, infantry spent about 2700 credits
         // during the refinery's 1250 ticks, before the war factory entered the
