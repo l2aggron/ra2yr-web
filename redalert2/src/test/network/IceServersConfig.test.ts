@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { IniFile } from '@/data/IniFile';
 import { Config } from '@/Config';
 import { DEFAULT_STUN_URLS, parseIceServers } from '@/network/lan/IceServersConfig';
@@ -39,9 +39,30 @@ describe('ICE servers from config', () => {
         ]);
     });
 
-    test('AC-5: TURN without a credential is skipped', () => {
-        const servers = parseIceServers(webRtcSection('turnUrls=turn:t.example:3478\nturnUsername=u1\nturnCredential='));
-        expect(servers).toEqual([{ urls: [...DEFAULT_STUN_URLS] }]);
+    test('AC-5: TURN without a credential is skipped with a warning', () => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            const servers = parseIceServers(webRtcSection('turnUrls=turn:t.example:3478\nturnUsername=u1\nturnCredential='));
+            expect(servers).toEqual([{ urls: [...DEFAULT_STUN_URLS] }]);
+            expect(warn).toHaveBeenCalledTimes(1);
+        }
+        finally {
+            warn.mockRestore();
+        }
+    });
+
+    test('AC-9: a url of the wrong scheme is skipped with a warning', () => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            const servers = parseIceServers(webRtcSection(
+                'stunUrls=stun:a.example:3478,turn:wrong.example:3478\nturnUrls=http://t.example\nturnUsername=u1\nturnCredential=p1',
+            ));
+            expect(servers).toEqual([{ urls: ['stun:a.example:3478'] }]);
+            expect(warn).toHaveBeenCalledTimes(2);
+        }
+        finally {
+            warn.mockRestore();
+        }
     });
 
     test('AC-6: Config.load exposes the parsed servers; a fresh Config holds the default', () => {

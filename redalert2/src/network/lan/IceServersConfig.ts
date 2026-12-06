@@ -1,7 +1,7 @@
 import type { IniSection } from '@/data/IniSection';
 
 /**
- * ICE servers for the WebRTC mesh (SPEC-NETPLAY-ICE-1..6).
+ * ICE servers for the WebRTC mesh (SPEC-NETPLAY-ICE-1..8).
  *
  * Read from the `[WebRTC]` section of the application config (`public/config.ini`):
  *
@@ -27,11 +27,19 @@ export interface IceServerEntry {
     credential?: string;
 }
 
-function splitUrls(value: string): string[] {
+function splitUrls(value: string, key: string, schemes: readonly string[]): string[] {
     return value
         .split(',')
         .map((url) => url.trim())
-        .filter((url) => url.length > 0);
+        .filter((url) => url.length > 0)
+        .filter((url) => {
+            // A url of the wrong scheme makes `new RTCPeerConnection` throw, which would break LAN play too.
+            if (schemes.some((scheme) => url.startsWith(scheme))) {
+                return true;
+            }
+            console.warn(`[IceServersConfig] [${ICE_CONFIG_SECTION}] ${key}: '${url}' does not start with ${schemes.join(' or ')}; skipped`);
+            return false;
+        });
 }
 
 function readString(section: IniSection, key: string): string | undefined {
@@ -57,14 +65,17 @@ export function parseIceServers(section: IniSection | undefined): IceServerEntry
     const servers: IceServerEntry[] = [];
 
     const stunValue = readString(section, 'stunUrls');
-    const stunUrls = stunValue === undefined ? [...DEFAULT_STUN_URLS] : splitUrls(stunValue);
+    const stunUrls = stunValue === undefined ? [...DEFAULT_STUN_URLS] : splitUrls(stunValue, 'stunUrls', ['stun:', 'stuns:']);
     if (stunUrls.length > 0) {
         servers.push({ urls: stunUrls });
     }
 
-    const turnUrls = splitUrls(readString(section, 'turnUrls') ?? '');
+    const turnUrls = splitUrls(readString(section, 'turnUrls') ?? '', 'turnUrls', ['turn:', 'turns:']);
     if (turnUrls.length > 0) {
         const username = readString(section, 'turnUsername') ?? '';
+        // ceiling: IniParser cuts a value at ';' or '#', so such a credential arrives truncated and the
+        // TURN login fails silently; static credentials in config.ini are public anyway, and 8.3d
+        // replaces them with short-lived ones passed to LanMeshSession directly.
         const credential = readString(section, 'turnCredential') ?? '';
         if (username.length > 0 && credential.length > 0) {
             servers.push({ urls: turnUrls, username, credential });

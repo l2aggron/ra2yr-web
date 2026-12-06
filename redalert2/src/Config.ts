@@ -19,7 +19,7 @@ export class Config {
         string,
         string
     ][] = [];
-    /** ICE servers for the WebRTC mesh, from [WebRTC] (SPEC-NETPLAY-ICE-1..6). */
+    /** ICE servers for the WebRTC mesh, from [WebRTC] (SPEC-NETPLAY-ICE-1..8). */
     public iceServers: IceServerEntry[] = defaultIceServers();
     constructor() {
         this.corsProxies = [];
