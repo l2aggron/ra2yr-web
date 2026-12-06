@@ -324,6 +324,14 @@ python ../scripts/e2e/e2e-run.py bot-full-game -- bun run e2e bot-full-game
 | `E2E_BOT_BUDGET_TICKS` | `43200` | ticks before the run stops (12 min at speed 6); in a shorter run a whole-match criterion (AC-7, AC-9, AC-10) that was not met is UNJUDGED for a bot still standing and FAIL for a defeated one; a met one is PASS |
 | `E2E_BOT_BREAK` | unset | `bot:<n>` silences the bot in AI slot n from its first tick (`breakEngine`); its AC-3..AC-6 must turn red |
 | `E2E_MAP` | `riverram.map` | the 2-on-2 run uses `mojosprt.map` (Mojo Sprite, 4 slots) |
+| `E2E_BOT_SUPERWEAPONS` | `1` | the lobby's Superweapons option, `1` or `0`; AC-17 expects the match to carry it |
+| `E2E_BOT_PROBE` | `0` | ticks between logged looks inside each bot's structure choice (`botBuildProbe`); `0` = off. The probe asks no placement that draws a random number (static defences print `@skip`) |
+
+Task `bot-superweapon-tech` adds two criteria. AC-17: the match carries the
+lobby's Superweapons option. AC-18, per bot: a main superweapon within 12000
+ticks of the start of the first battle-lab stand that lasted that long (the tap
+records each lab's loss and rebuild in `swLost`); FAIL only when the bank held
+2500 credits at a sample of that window.
 
 The atomic grain of this scenario is the same file with knobs, not a second
 file. `E2E_BOT_BUDGET_TICKS=5400` stops the run at the economy deadline, so it

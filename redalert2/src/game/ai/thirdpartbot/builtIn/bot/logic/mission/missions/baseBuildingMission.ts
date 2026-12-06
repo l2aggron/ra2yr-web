@@ -53,8 +53,11 @@ const QUEUED_PLACEMENT_REFRESH_TICKS = 60;
 // On an idle queue, the options tried for a placement per pass, best first.
 // ceiling: a placement search scores hundreds of tiles, so a pass stops after
 // this many misses; a fourth-ranked option with room waits until one of the
-// first three is placed or drops out. Upgrade path: cache misses per name for a
-// few hundred ticks and walk further down the list.
+// first three is placed or drops out. A miss of the default placement runs two
+// searches (the 2-cell gap, then the 1-cell fallback in buildingRules.ts
+// getDefaultPlacementLocation), so a pass can run up to twice this number of
+// failed searches (6). Upgrade path: cache misses per name for a few hundred
+// ticks and walk further down the list.
 const MAX_PLACEMENT_SEARCHES_PER_PASS = 3;
 
 // Legacy mission encompassing the old "build queue" logic.

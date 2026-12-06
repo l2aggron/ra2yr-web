@@ -92,45 +92,93 @@ export function judgeSuperweapons(bot, horizon) {
 }
 
 /**
+ * The stands of one superweapon building name: `[{ name, from, to, lost }]`,
+ * from its first sighting (`bot.swBuilt`) through each loss and rebuild
+ * (`bot.swLost`); `to` is the loss tick, or `horizon` while it still stands.
+ */
+const standsOf = (bot, name, horizon) => {
+    const first = bot.swBuilt?.[name];
+    if (first === undefined || first === null || first > horizon) return [];
+    const stands = [];
+    let from = first;
+    for (const loss of bot.swLost?.[name] ?? []) {
+        if (loss.tick > horizon) break;
+        stands.push({ name, from, to: loss.tick, lost: true });
+        if (loss.rebuiltTick === null || loss.rebuiltTick === undefined || loss.rebuiltTick > horizon) return stands;
+        from = loss.rebuiltTick;
+    }
+    stands.push({ name, from, to: horizon, lost: false });
+    return stands;
+};
+
+/**
  * AC-18 (task bot-superweapon-tech, AC-6): a main superweapon (`MAIN_SW`) within
- * `LIMITS.mainSw` ticks of the bot's first battle lab (`LABS`). Both ticks come
- * from `bot.swBuilt`: a lab carries SuperWeapon=ForceShieldSpecial, so the tap
- * records it there. `horizon` is the bot's end of observation (its defeat or
- * the run's last tick).
+ * `LIMITS.mainSw` ticks of a battle lab (`LABS`) that stood that long. The ticks
+ * come from `bot.swBuilt` and `bot.swLost`: a lab carries
+ * SuperWeapon=ForceShieldSpecial, so the tap records it there. A lab stand runs
+ * from a lab's first sighting (built or captured alike) or its rebuild to the
+ * loss of the last lab the bot held; two labs standing at once make one stand.
+ * `horizon` is the bot's end of observation (its defeat or the run's last tick).
  *
- * PASS: a main superweapon came by the window's end. FAIL: the window closed
- * inside the observation, a `bot.timeline` sample inside it showed at least
- * `LIMITS.mainSwBank` credits, and no main superweapon came. UNJUDGED with the
- * reason otherwise: no lab, a lab younger than the window at the end, or a bank
- * under `LIMITS.mainSwBank` for the whole window (a broke bot spends on
- * survival, not on a superweapon).
+ * The judged window starts with the first stand that lasted `LIMITS.mainSw`
+ * ticks (a stand still up at the horizon counts once it is that old).
+ * PASS: a main superweapon first seen within `LIMITS.mainSw` ticks of the start
+ * of the judged stand or of any earlier one, or before the first lab (kept
+ * generous: a captured superweapon owns the clause as well). FAIL: the judged
+ * window lies inside the observation, a `bot.timeline` sample inside it showed
+ * at least `LIMITS.mainSwBank` credits, and no main superweapon came. UNJUDGED
+ * with the reason otherwise: no lab, no stand of `LIMITS.mainSw` ticks (each
+ * lost too early, or the last one younger at the end), or a bank under
+ * `LIMITS.mainSwBank` for the whole window (a broke bot spends on survival, not
+ * on a superweapon).
  */
 export function judgeMainSuperweapon(bot, horizon) {
     const built = Object.entries(bot.swBuilt ?? {});
-    const labs = built.filter(([name]) => LABS.includes(name)).sort((a, b) => a[1] - b[1]);
     const mains = built.filter(([name]) => MAIN_SW.includes(name)).sort((a, b) => a[1] - b[1]);
     const list = (rows) => rows.map(([name, tick]) => `${name}@${tick}`).join(', ');
-    if (!labs.length) {
+    const stands = [];
+    for (const s of LABS.flatMap((name) => standsOf(bot, name, horizon)).sort((a, b) => a.from - b.from)) {
+        const prev = stands[stands.length - 1];
+        if (prev && s.from <= prev.to) {
+            if (s.to >= prev.to) Object.assign(prev, { to: s.to, lost: s.lost });
+        } else {
+            stands.push({ ...s });
+        }
+    }
+    if (!stands.length) {
         return { verdict: UNJUDGED, detail: `no battle lab by tick ${horizon} (superweapon buildings: ${list(built) || 'none'})` };
     }
-    const [labName, labTick] = labs[0];
-    const windowEnd = labTick + LIMITS.mainSw;
-    const lab = `${labName}@${labTick}`;
-    const inWindow = mains.filter(([, tick]) => tick <= windowEnd);
-    if (inWindow.length) {
-        return { verdict: PASS, detail: `${inWindow.map(([name, tick]) => `${name}@${tick} (+${tick - labTick} after ${lab})`).join(', ')} (limit +${LIMITS.mainSw})` };
+    const label = (s) => `${s.name}@${s.from}`;
+    const judgedAt = stands.findIndex((s) => s.to - s.from >= LIMITS.mainSw);
+    const counted = judgedAt < 0 ? stands : stands.slice(0, judgedAt + 1);
+    const early = mains.filter(([, tick]) => tick < stands[0].from);
+    if (early.length) {
+        return { verdict: PASS, detail: `${list(early)} before the first lab ${label(stands[0])}` };
+    }
+    for (const s of counted) {
+        const inWindow = mains.filter(([, tick]) => tick >= s.from && tick <= s.from + LIMITS.mainSw);
+        if (inWindow.length) {
+            return { verdict: PASS, detail: `${inWindow.map(([name, tick]) => `${name}@${tick} (+${tick - s.from} after ${label(s)})`).join(', ')} (limit +${LIMITS.mainSw})` };
+        }
     }
     const later = mains.length ? `; later: ${list(mains)}` : '';
-    if (windowEnd > horizon) {
-        return { verdict: UNJUDGED, detail: `${lab} is younger than ${LIMITS.mainSw} ticks at the end of observation (tick ${horizon}); no main superweapon yet` };
+    const short = (s) => (s.lost
+        ? `${label(s)} stood only ${s.to - s.from} ticks before its loss at ${s.to}`
+        : `${label(s)} is younger than ${LIMITS.mainSw} ticks at the end of observation (tick ${horizon})`);
+    if (judgedAt < 0) {
+        return { verdict: UNJUDGED, detail: `${stands.map(short).join('; ')}; no main superweapon yet${later}` };
     }
-    const samples = (bot.timeline ?? []).filter((row) => row.tick >= labTick && row.tick <= windowEnd);
+    const judged = stands[judgedAt];
+    const windowEnd = judged.from + LIMITS.mainSw;
+    const lab = label(judged);
+    const earlier = judgedAt > 0 ? `; earlier: ${stands.slice(0, judgedAt).map(short).join('; ')}` : '';
+    const samples = (bot.timeline ?? []).filter((row) => row.tick >= judged.from && row.tick <= windowEnd);
     const richest = samples.reduce((best, row) => (best === null || row.credits > best.credits ? row : best), null);
     const bank = richest ? `${richest.credits} credits at tick ${richest.tick}` : 'no timeline sample';
     if (richest && richest.credits >= LIMITS.mainSwBank) {
-        return { verdict: FAIL, detail: `no main superweapon within ${LIMITS.mainSw} ticks of ${lab} (window to ${windowEnd}), though the bank held ${bank}${later}` };
+        return { verdict: FAIL, detail: `no main superweapon within ${LIMITS.mainSw} ticks of ${lab} (window to ${windowEnd}), though the bank held ${bank}${earlier}${later}` };
     }
-    return { verdict: UNJUDGED, detail: `the bank stayed under ${LIMITS.mainSwBank} in the window ${labTick}..${windowEnd} after ${lab} (most: ${bank})${later}` };
+    return { verdict: UNJUDGED, detail: `the bank stayed under ${LIMITS.mainSwBank} in the window ${judged.from}..${windowEnd} after ${lab} (most: ${bank})${earlier}${later}` };
 }
 
 /**

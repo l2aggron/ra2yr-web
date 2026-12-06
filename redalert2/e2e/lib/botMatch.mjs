@@ -275,7 +275,11 @@ export async function recheckFrame(page, { pad }) {
  *     refineries, firstRefineryTick, collectors, maxCollectors, twoCollectorsTick,
  *     income { base, credited, unloads, firstTick }, credits,
  *     produced[name] = { count, firstTick, combat, exclusive, buildable },
- *     swBuilt[name] = tick, swReady [{ name, type, tick, lostTick }], swActivated [{ type, tick }],
+ *     swBuilt[name] = tick (first sample with a superweapon building of that name),
+ *     swLost[name] = [{ tick, rebuiltTick }] (each sample where the bot no longer
+ *       held any building of a name in swBuilt, and the sample where one stood
+ *       again, null while none has), swReady [{ name, type, tick, lostTick }],
+ *     swActivated [{ type, tick }],
  *     intrusion { tick, unit, dist, yardOf } | null,
  *     structureHits { hits, hp, firstTick, last [rows] } on the strict rule (the
  *       attacker's own target, a hostile tapped bot's building), loose { hits, hp }
@@ -343,7 +347,7 @@ export const installBotTap = (page, { every = 30, radius = 15, timelineEvery = 6
             cyTick: null, hasYard: false, buildings: 0, maxBuildings: 0, types: {},
             refineries: 0, firstRefineryTick: null, collectors: 0, maxCollectors: 0, twoCollectorsTick: null,
             income: { base: 0, credited: 0, unloads: 0, firstTick: null }, credits: p.credits,
-            produced: {}, swBuilt: {}, swReady: [], swActivated: [],
+            produced: {}, swBuilt: {}, swLost: {}, swReady: [], swActivated: [],
             intrusion: null, structureHits: { hits: 0, hp: 0, firstTick: null, last: [], loose: { hits: 0, hp: 0 } },
             allyAimed: { count: 0, hp: 0, rows: [] }, allySplash: { count: 0, hp: 0, rows: [] },
             defeatedTick: null, timeline: [],
@@ -377,6 +381,16 @@ export const installBotTap = (page, { every = 30, radius = 15, timelineEvery = 6
             if (s.collectors >= 2 && s.twoCollectorsTick === null) s.twoCollectorsTick = tick;
             s.credits = p.credits;
             for (const b of buildings) if (b.rules.superWeapon && s.swBuilt[b.name] === undefined) s.swBuilt[b.name] = tick;
+            // A loss (destroyed, sold, captured) and the next appearance of a
+            // superweapon building name, so AC-18 can judge one stand of a lab.
+            for (const name of Object.keys(s.swBuilt)) {
+                const losses = s.swLost[name] ?? [];
+                const last = losses[losses.length - 1];
+                const standing = !last || last.rebuiltTick !== null;
+                const held = s.types[name] > 0;
+                if (standing && !held) s.swLost[name] = [...losses, { tick, rebuiltTick: null }];
+                else if (!standing && held) last.rebuiltTick = tick;
+            }
             const swNames = new Set((p.superWeaponsTrait?.getAll() ?? []).map((sw) => sw.name));
             for (const r of s.swReady) if (!r.activatedTick && r.lostTick === null && !swNames.has(r.name)) r.lostTick = tick;
             const combat = units.filter((o) => o.isSpawned && o.tile && combatRules(o.rules));
@@ -544,11 +558,30 @@ export const botMatchTick = (page) => page.evaluate(() =>
  * superweapon building with its priority. Reads private fields of the built-in
  * bot (`innerBot`, `missionController.missions`, the mission's
  * `getPriorityForBuildingOption`), so it is a probe, not an assertion.
+ *
+ * The location after `@` comes from the mission's own
+ * `getBestLocationForStructure`, asked only for an option whose placement draws
+ * no random number. A static defence (an `AntiGroundStaticDefence`, its
+ * `DualPurposeStaticDefence` subclass, or an `AntiAirStaticDefence` in
+ * `BUILDING_NAME_TO_RULES`; also any rule with IsBaseDefense= or Wall=) picks
+ * its spot with `game.generateRandom()` (building/common.ts,
+ * antiAirStaticDefence.ts, map/map.ts getPointTowardsOtherPoint), and that is
+ * the game's own RNG while `GameApi.useGameRandom` holds, so asking would
+ * change the match. Such an option prints `@skip`. IsBaseDefense= alone does
+ * not cover them: retail GTGCAN, YAPSYT and the walls do not set it.
  */
 export async function botBuildProbe(page, { top = 6 } = {}) {
-    return page.evaluate((topN) => {
+    return page.evaluate(async (topN) => {
         const game = window.__ra2debug?.game;
         if (!game?.botManager) return null;
+        const base = '/src/game/ai/thirdpartbot/builtIn/bot/logic/building';
+        const [{ BUILDING_NAME_TO_RULES }, { AntiGroundStaticDefence }, { AntiAirStaticDefence }] = await Promise.all([
+            import(`${base}/buildingRules.ts`), import(`${base}/antiGroundStaticDefence.ts`), import(`${base}/antiAirStaticDefence.ts`)]);
+        const drawsRandom = (o) => {
+            const rule = BUILDING_NAME_TO_RULES.get(o.name);
+            return Boolean(o.isBaseDefense || o.wall)
+                || rule instanceof AntiGroundStaticDefence || rule instanceof AntiAirStaticDefence;
+        };
         const out = [];
         for (const [player, adapter] of game.botManager.bots) {
             const inner = adapter?.innerBot;
@@ -567,10 +600,12 @@ export async function botBuildProbe(page, { top = 6 } = {}) {
                     const scored = options.map((o) => ({ name: o.name, sw: !!o.superWeapon,
                         p: mission ? Math.round(mission.getPriorityForBuildingOption(o, api, data, threat) * 100) / 100 : null }));
                     scored.sort((a, b) => (b.p ?? -1e9) - (a.p ?? -1e9));
-                    // "-" = the mission finds no location (it then requests nothing this pass).
+                    // "-" = the mission finds no location (it then requests nothing this pass);
+                    // "skip" = a placement that draws a random number, not asked (see above).
                     const where = (name) => {
                         const o = options.find((x) => x.name === name);
                         if (!o || typeof mission?.getBestLocationForStructure !== 'function') return '?';
+                        if (drawsRandom(o)) return 'skip';
                         const at = mission.getBestLocationForStructure(api, data, o);
                         return at ? `${at.rx},${at.ry}` : '-';
                     };

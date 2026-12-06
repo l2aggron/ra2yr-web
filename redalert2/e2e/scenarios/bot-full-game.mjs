@@ -27,7 +27,8 @@
 //   end           onEnd and the score screen                             AC-11 AC-12
 // AC-17 (lobby): the match carries the lobby's Superweapons option (E2E_BOT_SUPERWEAPONS).
 // AC-18 (per bot): a main superweapon within 12000 ticks of the first battle
-// lab, judged when the bank held 2500 credits in that window.
+// lab stand that lasted 12000 ticks without a loss, judged when the bank held
+// 2500 credits in that window (botVerdicts.judgeMainSuperweapon).
 // The verdict table (PASS / FAIL / UNJUDGED with the numbers, botVerdicts.mjs)
 // is printed and written as JSON to the output directory before the
 // expectations run; UNJUDGED is reported, never asserted.
