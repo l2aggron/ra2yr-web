@@ -358,9 +358,15 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     }
     // Retail's TeleportLocomotionClass::Process 0x7192F0 calls a plain ExitUnit
     // (0x7195CF, gamemd.exe.c:653029-653031) with the victim still on its cell and
-    // the SuppressionTimer as it stands.
-    [NotifyTeleport.onBeforeTeleport](target: any, gameState: any, fromTile: any, toTile: any): void {
-        if (!fromTile || !toTile || !this.parasite || this.parasite.isDestroyed)
+    // the SuppressionTimer as it stands. Every teleport reaches it: the Chrono
+    // Miner's own locomotor and the Chronosphere, whose ChronoWarp arm
+    // (SuperClass::Launch 0x6CC390 case 4) piggybacks the Teleport locomotor
+    // (CLSID 0x7E9A90, 0x6CC99E) onto each warped unit. That arm exits a Naval
+    // parasite itself first (0x6CC7B7); the Naval branch of ExitUnit reaches the
+    // same placement, so this one hook serves both. The exit does not depend on
+    // the caller's preserveMovement flag, which the Chronosphere passes as false.
+    [NotifyTeleport.onBeforeTeleport](target: any, gameState: any, _fromTile: any, _preserveMovement: boolean): void {
+        if (!this.parasite || this.parasite.isDestroyed)
             return;
         if (!this.parasite.rules.naval && this.isSuppressionWindowOpen(gameState)) {
             this.killUncredited(gameState);

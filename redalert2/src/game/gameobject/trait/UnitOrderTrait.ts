@@ -126,8 +126,8 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
         this.clearOrders();
         this.cancelAllTasks();
     }
-    [NotifyTeleport.onBeforeTeleport](gameObject: GameObject, fromPos: any, toPos: any, crossRealm: boolean): void {
-        if (toPos && !crossRealm) {
+    [NotifyTeleport.onBeforeTeleport](gameObject: GameObject, gameState: any, fromTile: any, preserveMovement: boolean): void {
+        if (fromTile && !preserveMovement) {
             this.clearOrders();
             this.tasks.length = 0;
         }
