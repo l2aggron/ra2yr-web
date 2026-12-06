@@ -109,7 +109,9 @@ describe('AC-3 / AC-5: BunkerROFMultiplier divides the cooldown', () => {
         // Retail's guard here is `!= 0`, not `> 0` like the occupy branch above
         // it, so the asymmetry is reproduced rather than tidied away.
         const weapon = cannon({ bunkered: true });
-        weapon.bunkerRofMultiplier = -1.3;
+        // The rules reader stores the key as float32 (CombatDamageRules), and
+        // GetROF divides under chop: 65 / fround(-1.3) = -50.0000018 -> -50.
+        weapon.bunkerRofMultiplier = Math.fround(-1.3);
         expect(weapon.rof).toBe(-50);
     });
 });

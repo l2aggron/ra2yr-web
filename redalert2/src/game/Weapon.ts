@@ -82,6 +82,8 @@ interface GameObject {
     dispose(): void;
     overpoweredTrait?: any;
     primaryWeapon?: Weapon;
+    /** A Tank Bunker's dug-in unit; GetROF reads its promotion (SPEC-DIFF-17). */
+    tankBunkerTrait?: { getUnit(): { veteranTrait?: { getVeteranRofMultiplier(): number } } | undefined };
     garrisonTrait?: {
         isOccupied(): boolean;
         canOccupyFire(): boolean;
