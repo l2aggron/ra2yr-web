@@ -12,7 +12,7 @@
 // Nothing here decides the outcome: the tap only observes `game.onEnd`, the
 // `PlayerDefeated` event and the `defeated` flags the engine itself sets.
 import { click, toMenu, toSkirmish } from './browser.mjs';
-import { EventType } from './game.mjs';
+import { EventType, ObjectType } from './game.mjs';
 import { NO_TEAM_ID } from '../../src/game/gameopts/constants.ts';
 
 /** The tick the page is on, or the last one the tap saw once the game is gone. */
@@ -85,12 +85,12 @@ export async function toMatch(page, log, {
  * Observation only: `game.update` is wrapped to read, never to write.
  *
  * `window.__e2eMatch`: `ended`/`endTick`/`endStatus`, `defeatedAtEnd` (the
- * flags as they stood when `onEnd` fired), `stalemate` (the draw route),
+ * flags as they stood when `onEnd` fired, plus each player's `buildingsKilled`), `stalemate` (the draw route),
  * `defeats` (PlayerDefeated events with their tick), and the bot sampler:
  * `cyTick` (first tick the bot owned a ConstructionYard), `maxBuildings`,
  * `newUnits` (units owned by the bot whose id was absent at install time).
  */
-export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluate(([defeatedType, every]) => {
+export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluate(([defeatedType, every, buildingType]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
     const me = debug.localPlayer;
@@ -132,12 +132,14 @@ export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluat
         // getCombatants() drops a defeated player; getNonNeutralPlayers() is the list the score table reads.
         rec.defeatedAtEnd = game.getNonNeutralPlayers().map((p) => ({
             name: p.name, local: p === me, defeated: Boolean(p.defeated),
+            // Kills are credited only with a killer (Game.ts:730); the defeat sweep (Game.ts:916-935) credits none.
+            buildingsKilled: p.getUnitsKilled(buildingType),
         }));
         rec.stalemate = Boolean(game.stalemateDetectTrait?.isStale());
     });
     window.__e2eMatch = rec;
     return { tick: game.currentTick, baseline: baseline.size, bot: bot.name };
-}, [EventType.PlayerDefeated, sampleEvery]);
+}, [EventType.PlayerDefeated, sampleEvery, ObjectType.Building]);
 
 /** A copy of the tap's record that survives the bridge. */
 export const matchState = (page) => page.evaluate(() => ({ ...window.__e2eMatch }));
@@ -176,6 +178,10 @@ export const pickTarget = (page, forceIds, threatRadius = THREAT_RADIUS) => page
     const base = { force: force.length, targets: assets.length, alive: force.map((u) => u.id) };
     const botPlayer = game.playerList.getCombatants().find((p) => p.name === botName);
     const nearForce = (u) => Math.min(...force.map((f) => Math.hypot(f.tile.rx - u.tile.rx, f.tile.ry - u.tile.ry)));
+    // ceiling: the filter does not test whether the force can hit the threat. An airborne jumpjet
+    // infantry, or a submerged or cloaked unit within the radius, would hold the force's orders: a
+    // false red, never a false pass. No instance seen yet. Upgrade path: skip objects the force's
+    // weapons cannot target.
     const threats = (botPlayer?.getOwnedObjects() ?? [])
         .filter((o) => o.isSpawned && !o.isDestroyed && !o.limboData && o.tile
             && !o.isBuilding() && !o.isAircraft() && !o.rules.harvester && (o.primaryWeapon || o.secondaryWeapon))

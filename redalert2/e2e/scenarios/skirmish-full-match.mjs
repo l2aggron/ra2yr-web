@@ -15,6 +15,9 @@
 //                   -- or, with E2E_MATCH_OUTCOME=lose, nobody orders anything
 //                   and the bot's own attack waves must defeat the player
 //                                                          AC-14 (lose)
+//                   In the lose branch an end inside phase B's window also counts, when the
+//                   bot defeated the player AND destroyed at least one of its buildings
+//                   (the engine's kill count; a spurious defeat credits no kill).
 //   D  end          `game.onEnd`, then the score screen   AC-7..AC-10, AC-15
 //
 // The outcome is read ONLY from the engine: the `defeated` flags, `game.onEnd`
@@ -276,7 +279,7 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     // liveness checks below then judge what the bot built up to the end.
     const localBeaten = !win && live.ended
         && (live.defeatedAtEnd ?? []).some((q) => q.local && q.defeated)
-        && (live.defeatedAtEnd ?? []).some((q) => !q.local && !q.defeated);
+        && (live.defeatedAtEnd ?? []).some((q) => !q.local && !q.defeated && q.buildingsKilled >= 1);
     if (localBeaten) log(`  the bot defeated the player inside the window, at tick ${live.endTick}`);
     expect(!live.ended || localBeaten,
         win ? 'the match is still running at the end of the liveness window'
@@ -357,7 +360,7 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     expect(end.ended && end.endTick <= deadline,
         `${win ? 'AC-6' : 'AC-14'}: onEnd fired by the tick deadline (${p.budgetTicks} ticks after the window)`, { endTick: end.endTick, deadline });
     // No end: the cell is already failed above; the reads below would only crash on null.
-    if (!end.ended) return null;
+    if (!end.ended) return { endTick: end.endTick ?? null, forceLeft, outcome: p.outcome, side: side.key, playerCountry: seat.player.country, botCountry: seat.bot.country, forceLanded: force.landed ?? null };
     const endAt = Date.now();
     await caption(page, `${head}\nD: onEnd fired; the score screen is GUI, not world (${win ? 'AC-7..AC-10' : 'AC-14 AC-15 AC-9'})`);
     log(`  onEnd at tick ${end.endTick}: ${sec(end.endTick - windowTick)} after the window, ${sec(end.endTick - startTick)} from the mark`);
@@ -374,6 +377,8 @@ export async function playMatch({ page, config, expect, table, section, log }, p
         expect(local.defeated === true && end.defeats.some((d) => d.player === local.name),
             'AC-14: the engine flagged the local player defeated (flag and PlayerDefeated event)', { local, defeats: end.defeats });
         expect(botEnd.defeated === false, 'the bot is not defeated when the player is', botEnd);
+        expect(botEnd.buildingsKilled >= 1,
+            "AC-14: the bot destroyed at least one of the player's buildings (the defeat is earned, not a spurious flag)", { botEnd });
     }
 
     // The engine waits 5 s, then routes to the score screen (GameScreen.onGameEnd).
@@ -403,7 +408,7 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     const localRow = scoreRows.find((r) => r.local);
     const botRow = scoreRows.find((r) => !r.local);
     expect(Boolean(localRow) && Boolean(botRow), 'the table has one local row and one other row', scoreRows);
-    if (!localRow || !botRow) return null;
+    if (!localRow || !botRow) return { endTick: end.endTick, forceLeft, outcome: p.outcome, side: side.key, playerCountry: seat.player.country, botCountry: seat.bot.country, forceLanded: force.landed ?? null };
     if (win) {
         expect(localRow.kills > 0, 'AC-10: the local player shows Kills above 0', localRow);
         expect(botRow.defeated && !localRow.defeated, 'the bot row is marked defeated, the local row is not', score.rows);

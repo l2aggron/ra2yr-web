@@ -285,7 +285,7 @@ E2E_PORT=4073 E2E_GAME_SPEED=6 E2E_VIDEO=1 bun run e2e skirmish-full-match
 | `E2E_MATCH_PLAYER` / `E2E_MATCH_BOT` | `0` / `1` | country name (regex) or countryId of each side |
 | `E2E_MATCH_DIFFICULTY` | `easy` (win), `normal` (lose) | bot difficulty: `brutal`, `medium`, `easy`, `normal`. A Normal bot wrecks the undefended player base by about tick 6800, racing the player's own attack; an Easy bot holds its first offensive for 235 s |
 | `E2E_MATCH_START` / `E2E_MATCH_BOT_START` | `0` / `1` | start positions |
-| `E2E_MATCH_OUTCOME` | `win` | `lose`: nobody orders anything and the bot must defeat the player (AC-14, AC-15) |
+| `E2E_MATCH_OUTCOME` | `win` | `lose`: nobody orders anything and the bot must defeat the player (AC-14, AC-15). An end inside the liveness window counts when the bot defeated the player and destroyed at least one of its buildings |
 | `E2E_MATCH_WINDOW_TICKS` | `5400` | length of the bot liveness window |
 | `E2E_MATCH_BUDGET_TICKS` / `E2E_MATCH_LOSE_BUDGET_TICKS` | `9000` / `24000` | ticks after the window before the run fails with "no end within budget" |
 | `E2E_MATCH_BREAK` | unset | `end` silences the engine's end check, `bot` silences the bot's tick once its yard stands, `freeze` stops the sim at the start of phase C (the stall check fails the run when the tick has not moved for 10 s of wall time, naming the stuck tick). Each must turn the run red (AC-12, AC-13) |
