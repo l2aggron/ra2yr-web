@@ -40,7 +40,12 @@ describe('absent [CombatDamage] bunker keys keep the constructor 1.0 (AC-1, AC-2
 describe('absent MaxLowPowerProductionSpeed keeps float32 0.9 (AC-3)', () => {
     test('AC-3: Rules+0x574 = 3F666666h (asm:1061779)', () => {
         const general = new GeneralRules();
-        general.readIni(new IniFile('[General]\nMinLowPowerProductionSpeed=.5\n').getSection('General') as any);
+        // ParadropPlane and the prerequisite lists are scaffolding GeneralRules.readIni refuses to go without.
+        general.readIni(new IniFile([
+            '[General]', 'MinLowPowerProductionSpeed=.5', 'ParadropPlane=PDPLANE',
+            'PrerequisitePower=GAPOWR', 'PrerequisiteFactory=GAWEAP', 'PrerequisiteBarracks=GAPILE',
+            'PrerequisiteRadar=GAAIRC', 'PrerequisiteTech=GATECH', 'PrerequisiteProc=GAREFN', '',
+        ].join('\n')).getSection('General') as any);
         expect(general.maxLowPowerProductionSpeed).toBe(f32(0x3F666666));
         expect(general.maxLowPowerProductionSpeed).toBe(Math.fround(0.9));
         // The neighbours keep their constructor values too (asm:1061777, :1061780-1061781).

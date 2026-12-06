@@ -393,7 +393,7 @@ describe('retail ReadDouble key fixture', () => {
             const source = read(file!);
             if (extra?.source === '*') {
                 // [<Land>] <SpeedType>= is read by iterating the section's keys.
-                if (!/\.getDouble\(key\)/.test(source) || /\.get(Number|Fixed)\(key\)/.test(source)) {
+                if (!/\.getDouble\(key[,)]/.test(source) || /\.get(Number|Fixed)\(key[,)]/.test(source)) {
                     offenders.push(`${file} [${section}] ${key}`);
                 }
                 continue;
@@ -412,9 +412,9 @@ describe('retail ReadDouble key fixture', () => {
         for (const [key, section, store, , file, extra] of listed) {
             if (store !== 'f32') continue;
             const source = read(file!);
-            // [<Land>] <SpeedType>= is read by iterating the section's keys: the `.getDouble(key)` call.
+            // [<Land>] <SpeedType>= is read by iterating the section's keys: the `.getDouble(key, 1)` call.
             const found = extra?.source === '*'
-                ? [...source.matchAll(/\.getDouble\(key\)/g)].map((m) => ({ index: m.index! }))
+                ? [...source.matchAll(/\.getDouble\(key[,)]/g)].map((m) => ({ index: m.index! }))
                 : reads(source, extra?.source ?? key);
             if (found.length === 0) {
                 offenders.push(`${file} [${section}] ${key}: not found`);
