@@ -27,7 +27,7 @@ const T = 50;
 const AREA: readonly [number, number] = [5, 5];
 const DEST: readonly [number, number] = [20, 20];
 
-function setup(opts: { naval?: boolean; curtained?: boolean; hostAt?: readonly [number, number] } = {}) {
+function setup(opts: { naval?: boolean; curtained?: boolean; warping?: boolean; hostAt?: readonly [number, number] } = {}) {
     const tileCache = new Map<string, any>();
     const tileAt = (rx: number, ry: number) => {
         const key = `${rx},${ry}`;
@@ -64,7 +64,7 @@ function setup(opts: { naval?: boolean; curtained?: boolean; hostAt?: readonly [
     };
     const [hostX, hostY] = opts.hostAt ?? AREA;
     const origin = tileAt(hostX, hostY);
-    let warpedOut = false;
+    let warpedOut = !!opts.warping;
     const host: any = {
         name: 'HOST',
         tile: origin,
@@ -233,6 +233,16 @@ describe('a parasite on a Chronosphere warp (SPEC-DRON-17)', () => {
         s.finishWarp();
         expect(s.host.tile).toBe(s.origin);
         expect(s.destroyed).toHaveLength(0);
+    });
+
+    // Fails when the launch exit moves below the effect's already-warping skip
+    // (retail tests +0x27C after the exit, SuperClass_Launch_0x6CC390.c:427-430).
+    test('AC-3 (already warping): a Squid leaves a ship that is already mid-warp, and the ship is not queued again', () => {
+        const s = setup({ naval: true, warping: true, hostAt: [AREA[0] + 1, AREA[1]] });
+        s.launch();
+        expect(s.placedTile()).toBe(s.tileAt(AREA[0] + 2, AREA[1]));
+        expect(s.trait.isInfested()).toBe(false);
+        expect(s.queued()).toHaveLength(0);
     });
 
     // A regression pin: it passes before and after this task. It fails on a
