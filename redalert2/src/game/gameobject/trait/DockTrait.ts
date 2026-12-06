@@ -11,6 +11,7 @@ import { MoveTask } from '../task/move/MoveTask';
 import { CallbackTask } from '../task/system/CallbackTask';
 import { TaskGroup } from '../task/system/TaskGroup';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
+import { refineryDockMapCoords } from './refineryDock';
 interface Building {
     name: string;
     position: {
@@ -235,6 +236,13 @@ export class DockTrait implements NotifyDestroy, NotifyOwnerChange, NotifySell, 
     private findDockTile(dockIndex: number): Tile | undefined {
         if (dockIndex > this.numberOfDocks - 1) {
             throw new RangeError(`Index ${dockIndex} exceeds available docks (${this.numberOfDocks})`);
+        }
+        // A refinery's dock ignores art DockingOffset, as retail GetDockCoords
+        // 0x447B20 does (SPEC-HARV-33): its tile is the pad ReturnOreTask
+        // drives the harvester to, so the docked harvester stays docked.
+        if (this.building.rules.refinery) {
+            const pad = refineryDockMapCoords(this.building.tile, this.building.getFoundation());
+            return this.tiles.getByMapCoords(pad.x, pad.y);
         }
         const mapPos = this.building.position.getMapPosition();
         const offset = this.getDockOffset(dockIndex);

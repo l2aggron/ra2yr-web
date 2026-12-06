@@ -16,6 +16,7 @@ import { MoveTrait, MoveResult } from "@/game/gameobject/trait/MoveTrait";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { Vector2 } from "@/game/math/Vector2";
 import { SpeedType } from "@/game/type/SpeedType";
+import { refineryDockMapCoords } from "@/game/gameobject/trait/refineryDock";
 // Rings searched around the art QueueingCell for a free waiting cell. Our
 // choice: retail picks any free cell near the refinery once the harvester is
 // farther than 768 leptons (3 cells) from it.
@@ -475,10 +476,9 @@ export class ReturnOreTask extends Task {
                 !this.game.map.terrain.findObstacles({ tile, onBridge: undefined }, unit).length);
     }
     private findRefineryDockingTile(refinery: any): any {
-        const dockingPos = {
-            x: refinery.tile.rx + refinery.getFoundation().width - 1,
-            y: refinery.tile.ry + Math.floor(refinery.getFoundation().height / 2),
-        };
+        // One owner for the pad cell: DockTrait reads the same function, so a
+        // harvester that arrives here is docked and stays docked (SPEC-HARV-33).
+        const dockingPos = refineryDockMapCoords(refinery.tile, refinery.getFoundation());
         const canonicalTile = this.game.map.tiles.getByMapCoords(dockingPos.x, dockingPos.y);
         // Classic refineries keep their docking pad passable, but Yuri's slave
         // miner occupies its whole foundation — slaves deliver by walking up
