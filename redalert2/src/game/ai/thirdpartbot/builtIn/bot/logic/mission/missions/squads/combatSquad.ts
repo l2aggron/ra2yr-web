@@ -52,8 +52,10 @@ const STANDOFF_MIN_RANGE = 7;
 // after the pick; the squad then heads straight in. Task 5.6i (SPEC-BOT-8):
 // re-picking every 150 ticks from the leader's current position slid the
 // waypoint along with the squad, which orbited 28-55 cells off the target and
-// never reached a building. 900 ticks lets a slow ground leader cover the
-// longest detour leg (about 40 cells) with room to spare.
+// never reached a building. 900 ticks covers a center or flank leg; a
+// backdoor leg (sqrt((d/2)^2 + 40^2), 55-65 cells on a 70-100-cell approach)
+// can outlast it for a slow leader, which then goes straight in: the safe
+// fallback, not a stall.
 const WAYPOINT_GIVE_UP_TICKS = 900;
 const WAYPOINT_REACHED_RADIUS = 6;
 const SECTOR_SAMPLE_STEP = 8;
