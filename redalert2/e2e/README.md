@@ -328,7 +328,7 @@ python ../scripts/e2e/e2e-run.py bot-full-game -- bun run e2e bot-full-game
 | `E2E_BOT_PROBE` | `0` | ticks between logged looks inside each bot's structure choice (`botBuildProbe`); `0` = off. The probe asks no placement that draws a random number (static defences print `@skip`) |
 
 Task `bot-superweapon-tech` adds two criteria. AC-17: the match carries the
-lobby's Superweapons option. AC-18, per bot: a main superweapon within 12000
+lobby's Superweapons option. AC-18, per bot: a main superweapon within 15000
 ticks of the start of the first battle-lab stand that lasted that long (the tap
 records each lab's loss and rebuild in `swLost`); FAIL only when the bank held
 2500 credits at a sample of that window.

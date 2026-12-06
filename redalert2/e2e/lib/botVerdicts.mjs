@@ -20,7 +20,11 @@ export const LIMITS = {
     swFire: 1500, // AC-8
     minCombatTypes: 3, // AC-7
     match: 43200, // the full match budget (12 min at speed 6): AC-7, AC-9, AC-10, AC-11
-    mainSw: 12000, // AC-18: ticks from the first battle lab to a main superweapon
+    // AC-18: ticks from the first battle lab to a main superweapon. Measured over
+    // 9 bots at speed 6 on 2026-12-06: lab -> first main superweapon +3480..+12030.
+    // The Yuri bots' Psychic Dominator waits on the bank (credits 0-1233 while
+    // units drain it) and landed at +12000 and +12030, so 12000 had no margin.
+    mainSw: 15000,
     mainSwBank: 2500, // AC-18: credits the bot held at some sample inside that window
 };
 

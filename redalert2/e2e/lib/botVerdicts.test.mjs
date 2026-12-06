@@ -140,7 +140,10 @@ describe('AC-7 / AC-9 / AC-10 in a run shorter than the match budget', () => {
     });
 });
 
-describe('AC-18 (task bot-superweapon-tech, AC-6): a main superweapon within 12000 ticks of the battle lab', () => {
+describe(`AC-18 (task bot-superweapon-tech, AC-6): a main superweapon within LIMITS.mainSw (${LIMITS.mainSw}) ticks of the battle lab`, () => {
+    // Every tick below that sits on a window edge is derived from LIMITS.mainSw,
+    // so each case keeps its branch when the window changes.
+    const W = LIMITS.mainSw;
     // A timeline sample every 600 ticks, as the tap writes it, with a flat bank.
     const timeline = (from, to, credits) => {
         const rows = [];
@@ -156,7 +159,7 @@ describe('AC-18 (task bot-superweapon-tech, AC-6): a main superweapon within 120
     });
 
     test('PASS: a main superweapon exactly at the window end; the Allied pair is named by its first one', () => {
-        expect(judgeBot(yuri({ GATECH: 9060, GAWEAT: 9060 + LIMITS.mainSw }), { lastTick: 43200 })['AC-18'].verdict).toBe(PASS);
+        expect(judgeBot(yuri({ GATECH: 9060, GAWEAT: 9060 + W }), { lastTick: 43200 })['AC-18'].verdict).toBe(PASS);
         const v = judgeBot(yuri({ GATECH: 9060, GACSPH: 17640, GAWEAT: 14880 }), { lastTick: 43200 })['AC-18'];
         expect(v.detail.indexOf('GAWEAT@14880')).toBeLessThan(v.detail.indexOf('GACSPH@17640'));
     });
@@ -168,11 +171,11 @@ describe('AC-18 (task bot-superweapon-tech, AC-6): a main superweapon within 120
         expect(v.detail).toContain('YATECH@15540');
         expect(v.detail).toContain('7555 credits');
         // A main superweapon after the window does not save the verdict; it is named.
-        const late = judgeBot(yuri({ YATECH: 15540, YAGNTC: 15540 + LIMITS.mainSw + 1 }), { lastTick: 43323 })['AC-18'];
+        const late = judgeBot(yuri({ YATECH: 15540, YAGNTC: 15540 + W + 1 }), { lastTick: 43323 })['AC-18'];
         expect(late.verdict).toBe(FAIL);
-        expect(late.detail).toContain(`later: YAGNTC@${15540 + LIMITS.mainSw + 1}`);
+        expect(late.detail).toContain(`later: YAGNTC@${15540 + W + 1}`);
         // A defeat after the window closes the observation as the run's end does.
-        expect(judgeBot({ ...yuri({ NATECH: 10000 }), defeatedTick: 22000 }, { lastTick: 22000 })['AC-18'].verdict).toBe(FAIL);
+        expect(judgeBot({ ...yuri({ NATECH: 10000 }), defeatedTick: 10000 + W + 1000 }, { lastTick: 10000 + W + 1000 })['AC-18'].verdict).toBe(FAIL);
     });
 
     test('UNJUDGED: no battle lab', () => {
@@ -181,21 +184,21 @@ describe('AC-18 (task bot-superweapon-tech, AC-6): a main superweapon within 120
         expect(v.detail).toContain('no battle lab');
     });
 
-    test('UNJUDGED: the lab is younger than 12000 ticks at the end of observation (run end or defeat)', () => {
-        const run = judgeBot(yuri({ YATECH: 35000 }), { lastTick: 43200 })['AC-18'];
+    test('UNJUDGED: the lab is younger than LIMITS.mainSw ticks at the end of observation (run end or defeat)', () => {
+        const run = judgeBot(yuri({ YATECH: 43200 - W + 1 }), { lastTick: 43200 })['AC-18'];
         expect(run.verdict).toBe(UNJUDGED);
-        expect(run.detail).toContain('younger than 12000 ticks');
-        expect(judgeBot({ ...yuri({ YATECH: 10500 }), defeatedTick: 20000 }, { lastTick: 43200 })['AC-18'].verdict).toBe(UNJUDGED);
+        expect(run.detail).toContain(`younger than ${W} ticks`);
+        expect(judgeBot({ ...yuri({ YATECH: 10500 }), defeatedTick: 10500 + W - 1 }, { lastTick: 43200 })['AC-18'].verdict).toBe(UNJUDGED);
     });
 
     test('UNJUDGED: the bank stayed under 2500 at every sample of the window', () => {
         // Measure 4, AI3: YATECH at 10500, credits 0..361 for the rest of the match.
-        const v = judgeBot(yuri({ YATECH: 10500 }, 361), { lastTick: 30066 })['AC-18'];
+        const v = judgeBot(yuri({ YATECH: 10500 }, 361), { lastTick: Math.max(30066, 10500 + W) })['AC-18'];
         expect(v.verdict).toBe(UNJUDGED);
         expect(v.detail).toContain('under 2500');
         // A rich sample outside the window does not count.
-        const outside = bot({ swBuilt: { YATECH: 10500 }, timeline: [...timeline(10500, 22500, 361), { tick: 23100, credits: 9000 }] });
-        expect(judgeBot(outside, { lastTick: 30066 })['AC-18'].verdict).toBe(UNJUDGED);
+        const outside = bot({ swBuilt: { YATECH: 10500 }, timeline: [...timeline(10500, 10500 + W, 361), { tick: 10500 + W + 600, credits: 9000 }] });
+        expect(judgeBot(outside, { lastTick: Math.max(30066, 10500 + W + 600) })['AC-18'].verdict).toBe(UNJUDGED);
     });
 
     // swLost[name] = [{ tick, rebuiltTick }], as the tap writes it: the loss of
@@ -208,18 +211,18 @@ describe('AC-18 (task bot-superweapon-tech, AC-6): a main superweapon within 120
         expect(v.detail).toContain('GATECH@9000 stood only 1000 ticks before its loss at 10000');
     });
 
-    test('a rebuilt lab opens a new window: FAIL when it stood 12000 ticks with a rich bank, PASS on a superweapon inside it', () => {
+    test('a rebuilt lab opens a new window: FAIL when it stood LIMITS.mainSw ticks with a rich bank, PASS on a superweapon inside it', () => {
         const swLost = { GATECH: [{ tick: 10000, rebuiltTick: 15000 }] };
         const v = judgeBot(lossy({ GATECH: 9000 }, swLost), { lastTick: 43200 })['AC-18'];
         expect(v.verdict).toBe(FAIL);
-        expect(v.detail).toContain(`GATECH@15000 (window to ${15000 + LIMITS.mainSw})`);
+        expect(v.detail).toContain(`GATECH@15000 (window to ${15000 + W})`);
         expect(v.detail).toContain('GATECH@9000 stood only 1000 ticks');
         // GAWEAT 10000 ticks after the rebuild: inside the rebuilt lab's window, past the first one's.
         const ok = judgeBot(lossy({ GATECH: 9000, GAWEAT: 25000 }, swLost), { lastTick: 43200 })['AC-18'];
         expect(ok.verdict).toBe(PASS);
         expect(ok.detail).toContain('GAWEAT@25000 (+10000 after GATECH@15000)');
-        // The rebuilt lab lost again after 12000 ticks still closes its window.
-        const again = judgeBot(lossy({ GATECH: 9000 }, { GATECH: [{ tick: 10000, rebuiltTick: 15000 }, { tick: 28000, rebuiltTick: null }] }), { lastTick: 43200 })['AC-18'];
+        // The rebuilt lab lost again after LIMITS.mainSw ticks still closes its window.
+        const again = judgeBot(lossy({ GATECH: 9000 }, { GATECH: [{ tick: 10000, rebuiltTick: 15000 }, { tick: 15000 + W + 1000, rebuiltTick: null }] }), { lastTick: 43200 })['AC-18'];
         expect(again.verdict).toBe(FAIL);
     });
 
@@ -228,7 +231,7 @@ describe('AC-18 (task bot-superweapon-tech, AC-6): a main superweapon within 120
         const swLost = { NATECH: [{ tick: 6000, rebuiltTick: null }] };
         const v = judgeBot(lossy({ NATECH: 5000, GATECH: 20000 }, swLost), { lastTick: 43200 })['AC-18'];
         expect(v.verdict).toBe(FAIL);
-        expect(v.detail).toContain(`GATECH@20000 (window to ${20000 + LIMITS.mainSw})`);
+        expect(v.detail).toContain(`GATECH@20000 (window to ${20000 + W})`);
         const ok = judgeBot(lossy({ NATECH: 5000, GATECH: 20000, NAIRON: 30000 }, swLost), { lastTick: 43200 })['AC-18'];
         expect(ok.verdict).toBe(PASS);
         expect(ok.detail).toContain('NAIRON@30000 (+10000 after GATECH@20000)');
@@ -243,6 +246,6 @@ describe('AC-18 (task bot-superweapon-tech, AC-6): a main superweapon within 120
     test('two labs standing at once count as one stand: the loss of one does not end it', () => {
         const v = judgeBot(lossy({ GATECH: 9000, NATECH: 9600 }, { GATECH: [{ tick: 10000, rebuiltTick: null }] }), { lastTick: 43200 })['AC-18'];
         expect(v.verdict).toBe(FAIL);
-        expect(v.detail).toContain(`GATECH@9000 (window to ${9000 + LIMITS.mainSw})`);
+        expect(v.detail).toContain(`GATECH@9000 (window to ${9000 + W})`);
     });
 });
