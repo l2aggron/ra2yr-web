@@ -468,8 +468,9 @@ export async function setLobbySpeed(page, speed = config.gameSpeed) {
 }
 
 /**
- * Set the lobby's "Superweapons allowed" option. The skirmish default is off
- * (`PreferredHostOpts.superWeapons`), and with it off a house can build no
+ * Set the lobby's "Superweapons allowed" option. The skirmish default is on,
+ * as in retail (`PreferredHostOpts.superWeapons`); a profile that saved a
+ * lobby choice (`_r_hostOpts`) restores that choice instead. With it off a house can build no
  * structure whose super weapon is `DisableableFromShell=yes`, which is every
  * main superweapon (`Production.isSuperWeaponBuildingBanned`). The checkbox's
  * own click is the entry point: it calls `onToggleSuperWeapons`.

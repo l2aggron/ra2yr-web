@@ -4,7 +4,9 @@ export class PreferredHostOpts {
     credits: number = 10000;
     unitCount: number = 10;
     shortGame: boolean = true;
-    superWeapons: boolean = false;
+    // Retail program default: RulesClass::RulesClass sets SuperWeaponsAllowed
+    // (Rules+0x14B9) to 1; rulesmd.ini [MultiplayerDialogSettings] does not set it.
+    superWeapons: boolean = true;
     buildOffAlly: boolean = true;
     mcvRepacks: boolean = true;
     cratesAppear: boolean = false;

@@ -36,7 +36,8 @@ export class MpDialogSettings {
         this.gameSpeed = this.readOptionalNumber(section, "GameSpeed");
         this.mcvRedeploys = this.readOptionalBool(section, "MCVRedeploys");
         this.shortGame = this.readOptionalBool(section, "ShortGame");
-        this.superWeapons = this.readOptionalBool(section, "SuperWeapons");
+        // Retail key name: string at 0x83CF94, read by Dialog::ReadMultiplayerDialogSettings (0x671EA0).
+        this.superWeapons = this.readOptionalBool(section, "SuperWeaponsAllowed");
         this.techLevel = this.readOptionalNumber(section, "TechLevel");
         this.alliesAllowed = this.readOptionalBool(section, "AlliesAllowed", true);
         this.allyChangeAllowed = this.readOptionalBool(section, "AllyChangeAllowed", true);
