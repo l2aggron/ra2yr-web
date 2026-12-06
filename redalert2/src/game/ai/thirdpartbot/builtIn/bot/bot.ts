@@ -3,7 +3,9 @@ import { ApiEventType, Bot, GameApi, ApiEvent, ObjectType, FactoryType, QueueTyp
 import { MissionController } from "./logic/mission/missionController";
 import { QueueController } from "./logic/building/queueController";
 import { MatchAwareness, MatchAwarenessImpl } from "./logic/awareness";
-import { Countries, formatTimeDuration, isRefineryBuilding } from "./logic/common/utils";
+import { Countries, formatTimeDuration, isOreIncomeSource } from "./logic/common/utils";
+import { getCachedTechnoRules } from "./logic/common/rulesCache";
+import { pickEmergencySale } from "./logic/building/emergencySale";
 import { IncrementalGridCache } from "./logic/map/incrementalGridCache";
 import { SupabotContext } from "./logic/common/context";
 import { Strategy } from "./strategy/strategy";
@@ -236,25 +238,12 @@ export class BuiltInBot extends Bot {
         }
     }
 
-    // RA1 AI_Raise_Money sell ladder: what a broke bot liquidates, in order.
-    // Never production, refineries, power, or defenses — the ladder trades
-    // luxury tech for survival cash.
-    // NOTE: GAAIRC/AMRADR deliberately absent — they're the Allied AIRCRAFT
-    // FACTORY (and the USA radar); selling them grounds the air force and
-    // crashes any airborne Harriers.
-    private static readonly SELL_LADDER = [
-        "GAGAP", "GASPYSAT",
-        "GADEPT", "NADEPT", "YADEPT", "YAGRND",
-        "NARADR", "NAPSIS",
-        "GAWEAT", "GACSPH", "NAMISL", "NAIRON", "YAPPET", "YAGNTC",
-        "GATECH", "NATECH", "YATECH",
-    ];
-
     /**
-     * RA1-style desperation selling: broke AND no income (harvesters and
-     * refineries gone) -> sell ONE ladder building per pass to fund the
-     * rebuild. Visible drama: the battle lab comes down so the war factory
-     * can keep running.
+     * Desperation selling to rebuild the refinery: broke (credits < 100), no
+     * ore income (SPEC-BOT-18) and a construction yard to build a refinery
+     * with -> sell ONE building per pass (SPEC-BOT-19, `pickEmergencySale`).
+     * Without a yard there is nothing to rebuild, and `maybeFireSale` takes
+     * over once the production is gone too.
      */
     private maybeEmergencySell(context: SupabotContext): void {
         if (this.fireSaleDone) {
@@ -270,22 +259,28 @@ export class BuiltInBot extends Bot {
         if (myPlayer.credits >= 100) {
             return;
         }
-        const hasIncome =
-            game.getVisibleUnits(this.name, "self", (r) => r.harvester).length > 0 ||
-            // A mobile Slave Miner is not a refinery, but it is income: it deploys
-            // into one (SPEC-BOT-13).
-            game.getVisibleUnits(this.name, "self", (r) => isRefineryBuilding(r) || !!r.enslaves).length > 0;
-        if (hasIncome) {
+        // SPEC-BOT-18: an ore collector without a refinery is not income. Counting
+        // it kept a bot that lost its refinery and kept its collectors from ever
+        // selling, and its queued refinery froze at 0 credits for the rest of
+        // the match (bot-full-game runs 2 and 4).
+        if (game.getVisibleUnits(this.name, "self", isOreIncomeSource).length > 0) {
             return;
         }
-        for (const name of BuiltInBot.SELL_LADDER) {
-            const owned = game.getVisibleUnits(this.name, "self", (r) => r.name === name);
-            if (owned.length > 0) {
-                this.logBotStatus(`Broke with no income — selling ${name} to refill the war chest.`);
-                this.actionsApi.sellBuilding(owned[0]);
-                return;
-            }
+        if (game.getVisibleUnits(this.name, "self", (r) => r.constructionYard).length === 0) {
+            return;
         }
+        const owned = game
+            .getVisibleUnits(this.name, "self", (r) => r.type === ObjectType.Building)
+            .flatMap((id) => {
+                const rules = getCachedTechnoRules(game, id);
+                return rules ? [{ id, rules }] : [];
+            });
+        const sale = pickEmergencySale(owned);
+        if (!sale) {
+            return;
+        }
+        this.logBotStatus(`Broke with no income — selling ${sale.rules.name} to rebuild the refinery.`);
+        this.actionsApi.sellBuilding(sale.id);
     }
 
     /**

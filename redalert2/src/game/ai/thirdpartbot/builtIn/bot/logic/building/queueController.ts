@@ -24,6 +24,7 @@ import { SupabotContext } from "../common/context";
 import { UnitRequest } from "../mission/missionController";
 import { isBaseUnderAttack } from "../mission/missions/defenceMission";
 import { EffectiveBotConfig } from "../../../botProfiles";
+import { isRefineryBuilding } from "../common/utils";
 
 export const QUEUES = [
     QueueType.Structures,
@@ -85,6 +86,33 @@ type CollectorHold = {
     buildable?: { queue: QueueType; priority: number };
 };
 
+/**
+ * The state "refinery hold" (SPEC-BOT-20, SPEC-BOT-21): an Allied or Soviet bot
+ * owns a construction yard and no refinery, and can queue a refinery. Without
+ * a refinery the bot has no ore income (SPEC-BOT-18), and every active queue
+ * draws about the same credits per tick (ProductionTrait.tickQueue), so a unit
+ * or a lesser structure started now takes part of the refinery's money.
+ */
+type RefineryHold = {
+    /** The refinery the bot can queue (GAREFN, NAREFN). */
+    refinery: TechnoRules;
+    /**
+     * Credits a new unit purchase must leave in the bank: the refinery's
+     * full price, also while the refinery is in the Structures queue. A
+     * queued refinery draws its price over its build time, so money in the
+     * bank is not yet its money. Measured live (bot-refinery-rebuild, first
+     * green run): with the reserve at 0 once queued, both bots bought
+     * infantry from their sale money and their refineries stalled at 76-77%.
+     * ceiling: the full price over-reserves once the refinery is part-built;
+     * the queue API exposes no build progress to subtract.
+     */
+    reserve: number;
+    /** The refinery's own priority: a structure below it waits (SPEC-BOT-21). */
+    priority: number;
+    /** False while hostiles stand at the base: the unit-queue term is dropped (SPEC-BOT-20). */
+    holdsUnits: boolean;
+};
+
 // Retail [AI] CreditReserve=100: don't wrench-repair below this bank
 // (conyard exempt — always worth repairing). Check cadence per difficulty
 // from retail RepairDelay (.02/.02/.05 min): easy bases smolder longer.
@@ -114,6 +142,7 @@ const CENSUS_INTERVAL_TICKS = 450;
 export class QueueController {
     private queueStates: QueueState[] = [];
     private collectorHold: CollectorHold | undefined;
+    private refineryHold: RefineryHold | undefined;
     /**
      * SPEC-BOT-17: per building queue, the request its current item had at the
      * last update that saw the item in the queue.
@@ -226,7 +255,11 @@ export class QueueController {
                 options,
             };
         });
-        this.collectorHold = this.findCollectorHold(context, playerData, threatCache);
+        this.refineryHold = this.findRefineryHold(context, playerData, threatCache);
+        // SPEC-BOT-20: the collector needs a refinery (Prerequisite=PROC) and a
+        // new refinery brings one (FreeUnit=), so while the refinery hold
+        // lasts it stands in place of the collector hold.
+        this.collectorHold = this.refineryHold ? undefined : this.findCollectorHold(context, playerData, threatCache);
         // A queue with no top item contributes nothing. `?.` without a
         // fallback yields `undefined` and `0 + undefined` is NaN — with six
         // queues at least one is always requestless (Ships always is), so both
@@ -390,6 +423,93 @@ export class QueueController {
     }
 
     /**
+     * SPEC-BOT-20, SPEC-BOT-21: the refinery hold, or undefined. Must run after
+     * `this.queueStates` is filled.
+     * ceiling: a Yuri bot is left out. Its refinery is the Slave Miner
+     * (YAREFN / a deployed SMIN, `Enslaves=`), which its count-based rule
+     * already orders (SPEC-BOT-2); give it its own term here if a Yuri bot
+     * is seen stuck without one.
+     * ceiling: a refinery that the bot can queue but never place keeps the
+     * hold for good; test the placement here if that is ever seen.
+     */
+    private findRefineryHold(
+        context: SupabotContext,
+        playerData: PlayerData,
+        threatCache: GlobalThreat | null,
+    ): RefineryHold | undefined {
+        const { game } = context;
+        const owns = (filter: (r: TechnoRules) => boolean) =>
+            game.getVisibleUnits(playerData.name, "self", filter).length;
+        if (owns((r) => r.constructionYard) === 0 || owns(isRefineryBuilding) > 0) {
+            return undefined;
+        }
+        const structures = this.queueStates.find((state) => state.queue === QueueType.Structures);
+        const refinery = structures?.options.find((option) => isRefineryBuilding(option) && !option.enslaves);
+        if (!refinery) {
+            return undefined;
+        }
+        const reserve = game.getPurchaseValue(playerData.name, refinery);
+        // The rule's priority, not the mission's request: the Structures
+        // mission requests only its best option, so a refinery that is not the
+        // best has no request to compare against.
+        const priority =
+            BUILDING_NAME_TO_RULES.get(refinery.name)?.getPriority(game, playerData, refinery, threatCache) ?? 0;
+        // A context without match awareness (no hostile map) keeps the unit term.
+        const holdsUnits = !(context.matchAwareness && isBaseUnderAttack(context));
+        return { refinery, reserve, priority, holdsUnits };
+    }
+
+    /**
+     * SPEC-BOT-20, SPEC-BOT-21: true when the refinery hold keeps `unit` from
+     * starting now.
+     * - A refinery is never held, nor a defence (the Armory queue): its
+     *   priority answers a measured threat.
+     * - A structure whose priority is below the refinery's does not start,
+     *   whatever the credits (SPEC-BOT-21).
+     * - A unit on the Infantry, Vehicles or Aircraft queue must leave the
+     *   reserve in the bank, unless hostiles stand at the base (SPEC-BOT-20).
+     */
+    private refineryHoldDefers(
+        game: GameApi,
+        playerData: PlayerData,
+        queueType: QueueType,
+        unit: TechnoRules,
+        priority: number = 0,
+    ): boolean {
+        const hold = this.refineryHold;
+        if (!hold || queueType === QueueType.Armory || isRefineryBuilding(unit)) {
+            return false;
+        }
+        // ceiling: `priority` is the mission layer's (after personality, doctrine,
+        // opening and cash multipliers), `hold.priority` the refinery rule's raw
+        // score. No multiplier lowers a refinery today (doctrines.ts: 1.6 at most),
+        // so the mission always asks for the refinery first. A book that scaled it
+        // below 1 could hold every structure while the refinery is never asked for;
+        // compare on the mission's scale then.
+        if (queueType === QueueType.Structures) {
+            return priority < hold.priority;
+        }
+        if (!hold.holdsUnits || !BACKGROUND_PRODUCTION_QUEUES.includes(queueType)) {
+            return false;
+        }
+        return playerData.credits - game.getPurchaseValue(playerData.name, unit) < hold.reserve;
+    }
+
+    /** True when the refinery hold or the collector hold keeps `unit` from starting now. */
+    private purchaseHeld(
+        game: GameApi,
+        playerData: PlayerData,
+        queueType: QueueType,
+        unit: TechnoRules,
+        priority: number = 0,
+    ): boolean {
+        return (
+            this.refineryHoldDefers(game, playerData, queueType, unit, priority) ||
+            this.collectorHoldDefers(game, playerData, queueType, unit, priority)
+        );
+    }
+
+    /**
      * Queues a personality-weighted unit on any idle unit queue that has no
      * pending mission request, as long as credits stay above the structure
      * reserve. Harvester shortfalls take precedence (economy first).
@@ -494,8 +614,9 @@ export class QueueController {
                 }
             }
             // The personality reserve above sits below a collector's price,
-            // so it alone let the army take the second collector's money.
-            if (this.collectorHoldDefers(game, playerData, queueType, picked)) {
+            // so it alone let the army take the second collector's money (and,
+            // with no refinery, the refinery's).
+            if (this.purchaseHeld(game, playerData, queueType, picked)) {
                 continue;
             }
             actionsApi.queueForProduction(queueType, picked.name, picked.type, 1);
@@ -545,11 +666,12 @@ export class QueueController {
             ) {
                 return;
             }
-            // Start building the decided item, unless the bot is short of ore
-            // collectors and this purchase would take the collector's money.
+            // Start building the decided item, unless the bot is short of a
+            // refinery or of ore collectors and this purchase would take that
+            // money (SPEC-BOT-14..16, SPEC-BOT-20..21).
             if (
                 decision !== undefined &&
-                !this.collectorHoldDefers(game, playerData, queueType, decision.unit, decision.priority)
+                !this.purchaseHeld(game, playerData, queueType, decision.unit, decision.priority)
             ) {
                 logger(`Decision (${queueTypeToName(queueType)}): ${decision.unit.name}`);
                 actionsApi.queueForProduction(queueType, decision.unit.name, decision.unit.type, 1);
@@ -738,7 +860,12 @@ export class QueueController {
         const hold = this.collectorHold
             ? `Collector hold: ${this.collectorHold.collector.name}, reserve ${this.collectorHold.reserve}\n`
             : "";
+        const refineryHold = this.refineryHold
+            ? `Refinery hold: ${this.refineryHold.refinery.name}, reserve ${this.refineryHold.reserve}, priority ${
+                  Math.round(this.refineryHold.priority * 10) / 10
+              }${this.refineryHold.holdsUnits ? "" : ", units free (base under attack)"}\n`
+            : "";
 
-        return `Production: ${productionState}\n${queueStates}${hold}`;
+        return `Production: ${productionState}\n${queueStates}${refineryHold}${hold}`;
     }
 }

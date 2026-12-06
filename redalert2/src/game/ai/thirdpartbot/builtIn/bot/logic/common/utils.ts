@@ -149,3 +149,13 @@ export function isTechnoRulesObject(obj: GameObjectData | undefined): obj is Tec
  */
 export const isRefineryBuilding = (rules: { refinery?: boolean; type?: ObjectType }): boolean =>
     !!rules.refinery && rules.type === ObjectType.Building;
+
+/**
+ * SPEC-BOT-18: a source of ore income for the bot's "do I have income" tests.
+ * A refinery building, or a mobile Slave Miner (`Enslaves=`), which deploys
+ * into one (SPEC-BOT-13). An ore collector without a refinery is not income:
+ * it has nowhere to unload, so a bot that lost its refinery and kept its
+ * collectors earns nothing.
+ */
+export const isOreIncomeSource = (rules: { refinery?: boolean; type?: ObjectType; enslaves?: string }): boolean =>
+    isRefineryBuilding(rules) || !!rules.enslaves;

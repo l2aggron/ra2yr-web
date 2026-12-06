@@ -185,6 +185,7 @@ export class BuiltInBotAdapter extends Bot {
         // A mobile Slave Miner counts as income here: it deploys into a refinery (SPEC-BOT-13).
         const hasRefinery = gameApi.getVisibleUnits(this.name, 'self', (r: any) => isRefineryBuilding(r) || !!r.enslaves).length > 0;
         const hasHarvester = gameApi.getVisibleUnits(this.name, 'self', (r: any) => r.harvester).length > 0;
+        // ceiling: still counts an ore collector as income, unlike the bot's own sell (SPEC-BOT-18): this failsafe queues buildings past the bot, and the bot recovers by itself now; align it if a bot is seen dead with collectors.
         const incomeDead =
             !hasRefinery &&
             !hasHarvester &&
