@@ -242,3 +242,46 @@ describe('MissionControlRules reads Scatter (5.4w AC-1..AC-4)', () => {
         expect(rules.missionControl(Mission.AreaGuard).aaRate).toBe(Math.fround(0.032));
     });
 });
+
+// Task 5.4zf yr-auto-crush-per-hit (AC-1, AC-2). Retail MissionControlClass
+// +0x8 `Retaliate`: the constructor 0x5B3700 (asm:754543-754561, mislabelled
+// MissionClass__FindName) sets 1 (`mov [eax+8], cl` with cl = 1), and
+// MissionClass::LoadFromINI (asm:754695-754699) reads the key with the current
+// value as its default. TechnoClass::ValidateAttackTarget 0x7087C0 tests the
+// byte for every house (asm loc_708867, gamemd.exe.asm:1338133-1338137).
+describe('MissionControlRules reads Retaliate (5.4zf AC-1, AC-2)', () => {
+    test('AC-1: the constructor value and an absent Retaliate key are yes', () => {
+        expect(new MissionControlRules().retaliate).toBe(true);
+        const move = new MissionControlRules().readIni(new IniFile('[Move]\nRate=.016\n').getSection('Move') as any);
+        expect(move.retaliate).toBe(true);
+    });
+    test('AC-1: Retaliate=no and Retaliate=yes are read as written', () => {
+        expect(new MissionControlRules().readIni(new IniFile('[Guard]\nRetaliate=no\n').getSection('Guard') as any).retaliate).toBe(false);
+        expect(new MissionControlRules().readIni(new IniFile('[Guard]\nRetaliate=yes\n').getSection('Guard') as any).retaliate).toBe(true);
+    });
+    test('AC-2: stock [Harvest], [Hunt] and [Sleep] read retaliate no', () => {
+        const rules = rulesWithOnlyMissions(STOCK_MISSIONS_INI);
+        expect(rules.missionControl(Mission.Harvest).retaliate).toBe(false);
+        expect(rules.missionControl(Mission.Hunt).retaliate).toBe(false);
+        expect(rules.missionControl(Mission.Sleep).retaliate).toBe(false);
+    });
+    test('AC-2: the stock Retaliate=no list, every other mission yes', () => {
+        const rules = rulesWithOnlyMissions(STOCK_MISSIONS_INI);
+        const refusing = MISSION_INI_NAMES
+            .map((_, mission) => mission as Mission)
+            .filter((mission) => !rules.missionControl(mission).retaliate);
+        expect(refusing).toEqual([
+            Mission.Sleep,
+            Mission.Retreat,
+            Mission.Enter,
+            Mission.Capture,
+            Mission.Eaten,
+            Mission.Harvest,
+            Mission.Hunt,
+            Mission.Unload,
+            Mission.Construction,
+            Mission.Selling,
+            Mission.Harmless,
+        ]);
+    });
+});

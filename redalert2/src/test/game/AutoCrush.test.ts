@@ -444,20 +444,31 @@ describe('AC-11: the attacker is shot on the move while the vehicle drives at it
         // The held answer is the unit's target: no passive scan runs beside it.
         expect(scans).toEqual([]);
     });
-    // ceiling: retail would decide on this hit again; when it fails ShouldCrashIt,
-    // CanRetaliate (c:639950-639961) can let Override_Mission(Attack) stand and
-    // the unit stops for a full attack. Here the move runs on and the other
-    // attacker is answered as opportunity fire. Queue row 5.4zf.
-    test('control: a different attacker is still answered while the move runs (ceiling, queue row 5.4zf)', () => {
+    // Task 5.4zf flipped this control: retail decides on every hit
+    // (UnitClass::ReceiveDamage 0x737C90). A hit from an attacker beyond Crush
+    // fails ShouldCrashIt, and the Override_Mission(Attack) that
+    // TechnoClass::ReceiveDamage 0x701900 made stands: the unit stops for a
+    // full attack and the crush move is the saved order behind it.
+    test('5.4zf: a different attacker beyond Crush suspends the running move for an attack on it', () => {
         const rhino = vehicle(AI);
         const { trait, attacks } = countingAttackTrait();
+        rhino.attackTrait = trait;
         const gi = infantry(ENEMY, LEPTONS);
         const other = infantry(ENEMY, 5 * LEPTONS);
         hit(rhino, gi);
+        const move = rhino.unitOrderTrait.getTasks()[0];
+        move.status = TaskStatus.Running;
         trait[NotifyDamage.onDamage](rhino, world(), 10, killerOf(other));
+        new AutoCrushTrait()[NotifyDamage.onDamage](rhino, world(), 10, killerOf(other));
         trait[NotifyTick.onTick](rhino, world());
         expect(attacks.map((a) => a.target)).toEqual([other]);
-        expect(kinds(rhino)).toEqual([MoveTargetTask]);
+        expect(attacks[0].options).toMatchObject({ holdGround: false, disallowTurning: false });
+        expect(trait.opportunityFireTask).toBeUndefined();
+        expect(move.status).toBe(TaskStatus.Cancelling);
+        const live = rhino.unitOrderTrait.getTasks().filter((t: any) => !t.isCancelling());
+        expect(live[0]).toBe(attacks[0].task);
+        expect(live[1]).toBeInstanceOf(MoveTargetTask);
+        expect(live[1].getTargetLinesConfig(rhino).target).toBe(gi);
     });
     test('control: without the auto-crush move the same hit is answered as an order of its own', () => {
         const rhino = vehicle(AI);

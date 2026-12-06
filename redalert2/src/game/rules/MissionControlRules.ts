@@ -5,9 +5,17 @@ import { MISSION_INI_NAMES } from "@/game/type/Mission";
  * MissionControlClass, a 0x20-byte record per mission (table at 0xA8E3A8,
  * GetMissionControl 0x5B3A00, asm:754916). [Guard] feeds the gattling
  * building's guard pass (SPEC-GAT-21); `Scatter=` feeds
- * InfantryClass::Scatter 0x51D0D0 (missionAllowsScatter, SPEC-CRUSH-15).
+ * InfantryClass::Scatter 0x51D0D0 (missionAllowsScatter, SPEC-CRUSH-15);
+ * `Retaliate=` feeds TechnoClass::ValidateAttackTarget 0x7087C0
+ * (missionAllowsRetaliate).
  */
 export class MissionControlRules {
+    // Retail +0x8, `Retaliate`: the unit may answer a hit while on this
+    // mission. The constructor (asm:754543-754561) sets 1, and LoadFromINI
+    // reads the key with the current value as its default (asm:754695-754699).
+    // TechnoClass::ValidateAttackTarget 0x7087C0 tests it for every house
+    // (missionAllowsRetaliate).
+    public retaliate: boolean = true;
     // Retail +0x9, `Scatter`: the unit may scatter from threats while on this
     // mission. The constructor (asm:754543-754561) sets 1, and LoadFromINI
     // reads the key with the current value as its default (asm:754711-754717).
@@ -24,6 +32,7 @@ export class MissionControlRules {
     // Random(0, 2) frames to the next pass (asm:129284-129297).
     public aaRate: number = 0.016;
     readIni(ini: any): this {
+        this.retaliate = ini.getBool("Retaliate", this.retaliate);
         this.scatter = ini.getBool("Scatter", this.scatter);
         this.rate = ini.getDouble("Rate", this.rate);
         const aaRate = ini.getDouble("AARate", 0);

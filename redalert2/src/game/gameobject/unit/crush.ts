@@ -168,20 +168,44 @@ interface CrushWarnCandidate extends ScatterCandidate, MissionCarrier {}
 
 /** The mission table as Rules.missionControl serves it. */
 export interface MissionControlTable {
-    missionControl(mission: Mission): { scatter: boolean };
+    missionControl(mission: Mission): { scatter: boolean; retaliate: boolean };
 }
 
 /**
- * Retail `GetMissionControl(this)[9]` (GetMissionControl 0x5B3A00: the record
- * 0xA8E3A8 + CurrentMission x 0x20, byte +0x9), the `Scatter=` key of the
- * unit's current mission, as InfantryClass::Scatter 0x51D0D0 tests it
- * (asm:506214-506221). This engine has no mission layer: the current mission
- * is the one the unit's first task reports (Task.getMission), and a unit with
- * no task is on Guard.
+ * Retail CurrentMission (MissionClass+0xAC), the index GetMissionControl
+ * 0x5B3A00 reads (the record 0xA8E3A8 + CurrentMission x 0x20). This engine
+ * has no mission layer: the current mission is the one the unit's first task
+ * reports (Task.getMission), and a unit with no task is on Guard.
+ * ceiling: a building reports the mission of its own tasks, so Construction
+ * and Selling (stock `Retaliate=no`, `Scatter=no`) are never current here -
+ * a building builds up under WaitForBuildUpTask (Guard) and is sold with no
+ * task at all. A building mission layer would report them here.
+ */
+export function currentMission(unit: MissionCarrier): Mission {
+    const task = unit.unitOrderTrait.getTasks()[0];
+    return task ? task.getMission() : Mission.Guard;
+}
+
+/**
+ * Retail `GetMissionControl(this)[9]`, the `Scatter=` key of the unit's
+ * current mission, as InfantryClass::Scatter 0x51D0D0 tests it
+ * (asm:506214-506221).
  */
 export function missionAllowsScatter(unit: MissionCarrier, rules: MissionControlTable): boolean {
-    const task = unit.unitOrderTrait.getTasks()[0];
-    return rules.missionControl(task ? task.getMission() : Mission.Guard).scatter;
+    return rules.missionControl(currentMission(unit)).scatter;
+}
+
+/**
+ * Retail `GetMissionControl(this)[8]`, the `Retaliate=` key of the unit's
+ * current mission, as TechnoClass::ValidateAttackTarget 0x7087C0 tests it
+ * (gamemd.exe.asm:1338133-1338137, loc_708867; out/
+ * TechnoClass_ValidateAttackTarget_0x7087C0.c:24-25). Both branches of the
+ * House::IsCurrentPlayer test before it reach loc_708867, so the gate holds
+ * for every house. Stock `Retaliate=no`: Sleep, Retreat, Enter, Capture,
+ * Eaten, Harvest, Hunt, Unload, Construction, Selling, Harmless.
+ */
+export function missionAllowsRetaliate(unit: MissionCarrier, rules: MissionControlTable): boolean {
+    return rules.missionControl(currentMission(unit)).retaliate;
 }
 
 /**
@@ -664,6 +688,25 @@ export function shouldTryAutoCrush(unit: any, attacker: any, game: { areFriendly
 }
 
 /**
+ * The crush half of UnitClass::ReceiveDamage 0x737C90 for one hit
+ * (out/UnitClass_ReceiveDamage_0x737C90.c:82-102): the caller's gate
+ * (shouldTryAutoCrush) and UnitClass::ShouldCrashIt 0x7438F0
+ * (shouldAutoCrush), which measures the attacker anew on every hit. True means
+ * the hit queues the crush move on `attacker`.
+ * ceiling: MoveTargetTask follows its target's tile and movement, so an
+ * attacker without a movement trait (a Crushable=yes building) is not driven
+ * at, where retail's SetDestination takes any object. A plain MoveTask onto
+ * the attacker's cell would cover it.
+ */
+export function autoCrushVerdict(unit: any, attacker: any, game: any, rangeHelper: {
+    distance3(source: any, target: any): number;
+}): boolean {
+    return (shouldTryAutoCrush(unit, attacker, game) &&
+        !!attacker.moveTrait &&
+        shouldAutoCrush(unit, attacker, game, rangeHelper));
+}
+
+/**
  * The mark AutoCrushTrait puts on the move it queues: the attacker it drives at.
  */
 export const AUTO_CRUSH_TARGET = "autoCrushTarget";
@@ -675,9 +718,17 @@ export const AUTO_CRUSH_TARGET = "autoCrushTarget";
  * attacker does not queue the move again.
  */
 export function isAutoCrushingOn(unit: any, attacker: any): boolean {
-    if (!attacker || !unit.unitOrderTrait) {
-        return false;
-    }
-    const live = unit.unitOrderTrait.getTasks().find((task: any) => task.status !== TaskStatus.Cancelling);
-    return !!live && live[AUTO_CRUSH_TARGET] === attacker;
+    return !!attacker && autoCrushTargetOf(unit) === attacker;
+}
+
+/**
+ * The attacker the unit's live order drives at to crush it - the
+ * AUTO_CRUSH_TARGET mark on the first task in its queue that is not being
+ * cancelled - or undefined while the live order is anything else. A crush
+ * move that an override attack suspended sits second behind that attack, so
+ * it does not count until the attack is over.
+ */
+export function autoCrushTargetOf(unit: any): any {
+    const live = unit.unitOrderTrait?.getTasks().find((task: any) => task.status !== TaskStatus.Cancelling);
+    return live?.[AUTO_CRUSH_TARGET];
 }

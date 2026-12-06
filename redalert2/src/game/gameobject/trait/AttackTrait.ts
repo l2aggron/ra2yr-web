@@ -26,6 +26,7 @@ import { isInAir, isOnNavalCell, selectNavalTargeting } from "@/game/WeaponTarge
 import { LandTargeting } from "@/game/type/LandTargeting";
 import { LandType } from "@/game/type/LandType";
 import { VeteranLevel } from "@/game/gameobject/unit/VeteranLevel";
+import { autoCrushTargetOf, missionAllowsRetaliate } from "@/game/gameobject/unit/crush";
 // The whole map, for the hunt scan (QuadTree.queryRange takes a box).
 const MAP_WIDE = new Box2(new Vector2(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY), new Vector2(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY));
 export enum AttackState {
@@ -48,6 +49,14 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     private losHelper: LosHelper;
     private opportunityFireTask?: any;
     private retaliateTarget?: any;
+    /**
+     * The attacker a hit on a running auto-crush move made the unit's target
+     * (answerRefusedCrushHit): the next tick suspends the move for an attack
+     * on it.
+     */
+    private crushOverrideTarget?: any;
+    /** The auto-crush move that was the live order when that hit landed. */
+    private crushOverrideMove?: any;
     /** The attack an order override queued (see `overrideOrderWithAttack`), and on whom, until it leaves the queue. */
     private overrideAttackTask?: any;
     private overrideAttacker?: any;
@@ -426,6 +435,9 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     }
     [NotifyTick.onTick](a: any, n: any): void {
         if (!this.isDisabled()) {
+            if (this.crushOverrideTarget) {
+                this.overrideCrushMove(a, n);
+            }
             if (this.opportunityFireTask &&
                 (!a.unitOrderTrait.hasTasks() ||
                     (a.isUnit() &&
@@ -570,13 +582,112 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * (+0x2B4) at that point, so it stays.
      */
     isAnsweringHit(): boolean {
-        return !!this.retaliateTarget || !!this.opportunityFireTask;
+        return !!this.retaliateTarget || !!this.opportunityFireTask || !!this.crushOverrideTarget;
+    }
+    /**
+     * Retail UnitClass::ReceiveDamage 0x737C90 for a hit on a unit whose live
+     * order is an auto-crush move, when the crush verdict (autoCrushVerdict)
+     * fails for this attacker - it is beyond `Crush`, or it is not the one
+     * being driven at and cannot be crushed. TechnoClass::ReceiveDamage
+     * 0x701900 has already run: when ValidateAttackTarget 0x7087C0 passes
+     * (shouldRetaliate, out/TechnoClass_ReceiveDamage_0x701900.c:568), its
+     * Override_Mission(Attack, attacker) (:631) makes the attacker the target
+     * and saves the Move mission, and no QueueMission(Move) follows to replace
+     * it. The unit stops for a full attack and drives on afterwards.
+     * AutoCrushTrait calls this after this trait's own onDamage, which recorded
+     * no answer while an opportunity fire task was live, or a retaliateTarget
+     * that this override replaces.
+     */
+    answerRefusedCrushHit(unit: any, game: any, amount: number, source: any): void {
+        if (this.isDisabled() || !source?.obj || !source.weapon) {
+            return;
+        }
+        if (this.shouldRetaliate(unit, game, amount, source.obj, source.weapon.warhead)) {
+            this.crushOverrideTarget = source.obj;
+            this.crushOverrideMove = liveOrder(unit);
+            this.retaliateTarget = undefined;
+        }
+    }
+    /**
+     * The tick half of answerRefusedCrushHit: while the attacker is still a
+     * valid target the unit has a weapon against, and the live order is still
+     * the auto-crush move the hit found, the move is suspended for an attack
+     * on the attacker (overrideOrderWithAttack). Its duplicate keeps the
+     * AUTO_CRUSH_TARGET mark (MoveTargetTask.duplicate), so the crush move
+     * runs again once the attack is over. The opportunity fire answering the
+     * crush target ends first: retail's override replaces the Target, so the
+     * shots at the old target stop on this frame.
+     *
+     * A crush move that has not started yet (it waits behind a task that is
+     * still cancelling) keeps the attacker for the next tick: retail's
+     * Override_Mission(Attack) replaces a queued Move mission as well, so the
+     * hit is answered once the move is the running order. When the override
+     * cannot run - the move cannot be cancelled, or the live order is no longer
+     * the crush move the hit found - the hit gets the answer onDamage would
+     * have given it (retaliateTarget). With no weapon against the attacker
+     * nothing can answer it, and it is dropped, as the retaliate path drops it.
+     * ceiling: retail's UnitClass::ReadyToNextMission 0x744270 may hold the
+     * mission switch while the unit moves with a target; what it decides
+     * depends on 0x4D5690, which is not traced (task 5.4zf F3). Here the
+     * override takes effect once the move finishes its cell step, as a
+     * standing unit's would.
+     */
+    private overrideCrushMove(unit: any, game: any): void {
+        const attacker = this.crushOverrideTarget;
+        const found = this.crushOverrideMove;
+        this.crushOverrideTarget = undefined;
+        this.crushOverrideMove = undefined;
+        if (!game.isValidTarget(attacker)) {
+            return;
+        }
+        const weapon = this.selectWeaponVersus(unit, attacker, game, false);
+        if (!weapon) {
+            return;
+        }
+        const orders = unit.unitOrderTrait;
+        const move = liveOrder(unit);
+        if (autoCrushTargetOf(unit) === undefined || move !== found) {
+            this.retaliateTarget ??= attacker;
+            return;
+        }
+        if (!move.isRunning() || move !== orders.getCurrentTask()) {
+            this.crushOverrideTarget = attacker;
+            this.crushOverrideMove = found;
+            return;
+        }
+        if (!move.cancellable) {
+            this.retaliateTarget ??= attacker;
+            return;
+        }
+        // ceiling: the passive scan below runs in this same tick with the
+        // cancelling crush move first, and an OpportunityFire=yes crusher may
+        // start a new opportunity fire task there; it fires for the few ticks
+        // the move needs to finish its cell step and is dropped unstarted once
+        // the override attack is first. Skipping the passive scan on the tick
+        // of an override would close it.
+        this.endOpportunityFire(unit);
+        this.overrideOrderWithAttack(unit, attacker, weapon, game);
+    }
+    /**
+     * End the opportunity fire task as if it had finished: a started task gets
+     * its onEnd, which puts attackState back to Idle and clears the target, so
+     * neither outlives the answer.
+     */
+    private endOpportunityFire(unit: any): void {
+        const task = this.opportunityFireTask;
+        this.opportunityFireTask = undefined;
+        if (task && (task.status === TaskStatus.Running || task.status === TaskStatus.Cancelling)) {
+            task.onEnd(unit);
+            task.status = TaskStatus.Cancelled;
+        }
     }
     [NotifyTeleport.onBeforeTeleport](e: any, t: any, i: any, r: boolean): void {
         if (!r) {
             this.attackState = AttackState.Idle;
             this.setCurrentTarget(e, undefined, t);
             this.retaliateTarget = undefined;
+            this.crushOverrideTarget = undefined;
+            this.crushOverrideMove = undefined;
             this.opportunityFireTask = undefined;
         }
     }
@@ -605,6 +716,14 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         }
         return true;
     }
+    /**
+     * Whether a hit from `r` gets an answer: retail TechnoClass::ReceiveDamage
+     * 0x701900's ValidateAttackTarget 0x7087C0 and the distance gate after it.
+     * The current mission's `Retaliate=` (missionAllowsRetaliate) is one term of
+     * ValidateAttackTarget's conjunction for every house (gamemd.exe.asm:
+     * 1338133-1338137): a unit on a harvest, a hunt, an enter, an unload or a
+     * capture does not answer at all.
+     */
     shouldRetaliate(e: any, t: any, i: number, r: any, s: any): boolean {
         if (i < 1 ||
             t.areFriendly(e, r) ||
@@ -614,6 +733,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             s.rules.temporal ||
             r.rules.missileSpawn ||
             !t.isValidTarget(r) ||
+            !missionAllowsRetaliate(e, t.rules) ||
             ((r.isInfantry() || r.isVehicle()) &&
                 r.disguiseTrait &&
                 !e.rules.detectDisguise) ||
@@ -686,17 +806,21 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             // approach, so steady fire would keep it from ever shooting. The
             // answer is made as opportunity fire instead, and the tick drops
             // it unstarted because a HuntTask is first in the queue.
-            // Divergence from retail, recorded (SPEC-BSRK-9/10): retail
-            // CanRetaliate 0x7087C0 (gamemd.exe.c:639856-639968) never reads
-            // Berzerk (this+664); its gate is the current mission's
-            // mission-control Retaliate flag (:639884), which Hunt sets, and
-            // ReceiveDamage calls Override_Mission(Attack, attacker)
-            // (:636004), restored to Hunt afterwards - so retail answers a hit
-            // while berserk. Ours refuses the override and drops the answer.
-            // ceiling: the retail-faithful version needs BerserkTrait's
-            // queue sweep (BerserkTrait.ts:64-68) to keep the override attack
-            // and the hunt it resumes; a design change, a separate task.
-            unit.berserkTrait?.isActive()) {
+            // Retail CanRetaliate 0x7087C0 (gamemd.exe.c:639856-639968) never
+            // reads Berzerk (this+664); its gate is the current mission's
+            // mission-control Retaliate flag (:639884, asm:1338133-1338137),
+            // and stock [Hunt] states Retaliate=no, so retail does not answer
+            // a hit while the unit hunts. shouldRetaliate reads the same flag
+            // (missionAllowsRetaliate), so with the HuntTask first this test
+            // is not reached; it holds for the ticks before the hunt is first
+            // (a cancelling task still ahead of it).
+            unit.berserkTrait?.isActive() ||
+            // The live order is an auto-crush move: AutoCrushTrait decides on
+            // every hit (autoCrushVerdict). A hit it accepts re-queues the
+            // move, and one it refuses overrides the move through
+            // answerRefusedCrushHit. A hit that reaches this path while the
+            // move runs is answered as opportunity fire beside it.
+            autoCrushTargetOf(unit) !== undefined) {
             return false;
         }
         const orders = unit.unitOrderTrait;
@@ -1130,4 +1254,8 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     dispose(): void {
         this.distributedFireHistory.clear();
     }
+}
+/** The first task of the queue that is not cancelling: the order the unit is on. */
+function liveOrder(unit: any): any {
+    return unit.unitOrderTrait.getTasks().find((task: any) => !task.isCancelling());
 }

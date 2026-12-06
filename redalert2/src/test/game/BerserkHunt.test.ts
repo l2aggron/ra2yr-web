@@ -14,6 +14,9 @@ import { CallbackTask } from '@/game/gameobject/task/system/CallbackTask';
 import { NotifyDamage } from '@/game/gameobject/trait/interface/NotifyDamage';
 import { VhpScan } from '@/game/type/VhpScan';
 import { Vector2 } from '@/game/math/Vector2';
+import { IniFile } from '@/data/IniFile';
+import { readMissionControls } from '@/game/rules/MissionControlRules';
+import { Mission } from '@/game/type/Mission';
 
 // Task yr-berserk-retail-gaps. Retail queues Mission::Hunt on the rising edge
 // of berserk for every owner (TechnoClass::ReceiveDamage 0x701900, loc_701DA0:
@@ -486,13 +489,24 @@ describe('a task that may not be cancelled survives the start of berserk', () =>
  * attack trait's weapon choice and its attack tasks are stubbed, and its hunt
  * scan finds nothing, so every attack it records is an answer to a hit.
  */
+/**
+ * Verbatim from kflow/sources/gamemd-decompile/cache/rulesmd.ini; every other
+ * mission keeps the constructor's Retaliate=yes.
+ */
+const HUNT_MISSIONS = readMissionControls(new IniFile(`
+[Hunt]
+Recruitable=no
+Retaliate=no
+Rate=.016
+`) as any);
+
 function retaliatingUnit(scan: () => any = () => ({})) {
     const weapon = { range: 5, rules: { range: 5 }, warhead: { rules: { verses: new Map() } } };
     const game: any = {
         currentTick: 0,
         areFriendly: () => false,
         isValidTarget: () => true,
-        rules: { general: { normalTargetingDelay: DELAY } },
+        rules: { general: { normalTargetingDelay: DELAY }, missionControl: (mission: Mission) => HUNT_MISSIONS[mission] },
     };
     const attackTrait: any = new AttackTrait({} as any, tileOccupation);
     const attacks: FakeAttack[] = [];
@@ -541,8 +555,12 @@ function retaliatingUnit(scan: () => any = () => ({})) {
     return { unit, game, attackTrait, attacks, attacker, tick, hit, liveTasks };
 }
 
-describe('AC-14: an AI unit hunting after its berserk fires back at an attacker', () => {
-    test('the hunt is suspended for a full attack on the attacker, then resumes', () => {
+// Task 5.4zf flipped AC-14: retail ValidateAttackTarget 0x7087C0 tests the
+// current mission's Retaliate= for every house (gamemd.exe.asm:1338133-1338137)
+// and stock [Hunt] states Retaliate=no, so a hunting unit answers no hit - in
+// or out of berserk. It goes on with its hunt.
+describe('AC-14: an AI unit on its hunt does not fire back at an attacker ([Hunt] Retaliate=no)', () => {
+    test('5.4zf: after its berserk, the hit gets no answer and the hunt runs on', () => {
         const h = retaliatingUnit();
         h.unit.berserkTrait.refresh(3, h.game);
         for (let i = 0; i < 4; i++) {
@@ -554,33 +572,27 @@ describe('AC-14: an AI unit hunting after its berserk fires back at an attacker'
         expect(hunt.isRunning()).toBe(true);
 
         h.hit();
+        expect(h.attackTrait.retaliateTarget).toBeUndefined();
         for (let i = 0; i < 3; i++) {
             h.tick();
         }
-        const answer = h.attacks.find((a) => a.target === h.attacker);
-        expect(answer).toBeDefined();
-        // A full attack, free to approach - not opportunity fire that holds ground.
-        expect(answer!.options.holdGround).toBe(false);
-        expect(answer!.isRunning()).toBe(true);
-        const tasks = h.unit.unitOrderTrait.getTasks();
-        expect(tasks[0]).toBe(answer);
-        expect(tasks[1]).toBeInstanceOf(HuntTask);
-        expect(tasks[1].status).toBe(TaskStatus.NotStarted);
+        expect(h.attacks.find((a) => a.target === h.attacker)).toBeUndefined();
+        expect(h.unit.unitOrderTrait.getTasks()).toEqual([hunt]);
+        expect(hunt.isRunning()).toBe(true);
     });
 
-    test('while berserk, the same hit does not suspend the hunt: the answer is opportunity fire', () => {
+    test('5.4zf: while berserk, the same hit gets no answer either', () => {
         const h = retaliatingUnit();
         h.unit.berserkTrait.refresh(600, h.game);
         const hunt = h.unit.unitOrderTrait.getCurrentTask();
         h.tick();
         h.hit();
+        expect(h.attackTrait.retaliateTarget).toBeUndefined();
         for (let i = 0; i < 3; i++) {
             h.tick();
             expect(h.unit.unitOrderTrait.getTasks().some((t: any) => t instanceof FakeAttack)).toBe(false);
         }
-        const answer = h.attacks.find((a) => a.target === h.attacker);
-        expect(answer).toBeDefined();
-        expect(answer!.options.holdGround).toBe(true);
+        expect(h.attacks.find((a) => a.target === h.attacker)).toBeUndefined();
         expect(hunt.isRunning()).toBe(true);
         const live = h.liveTasks();
         expect(live).toHaveLength(1);
@@ -624,8 +636,9 @@ describe('a berserk unit under steady fire still fires on its hunt target', () =
         const victim = techno(HOUSE, 3, 0);
         const h = retaliatingUnit(() => ({ target: victim, weapon: {} }));
         // The own victim is no target for the weapon outside a forced attack
-        // (WeaponTargeting), so CanRetaliate scores it -infinity and the enemy
-        // attacker out-scores the hunt target: every hit is answered.
+        // (WeaponTargeting), so CanRetaliate would score it -infinity and the
+        // enemy attacker would out-score the hunt target. Since 5.4zf the hunt's
+        // mission (Retaliate=no) refuses every hit before that comparison.
         const weaponVersus = h.attackTrait.selectWeaponVersus;
         h.attackTrait.selectWeaponVersus = (unit: any, target: any, ...rest: any[]) =>
             (target === victim ? undefined : weaponVersus(unit, target, ...rest));
@@ -646,10 +659,8 @@ describe('a berserk unit under steady fire still fires on its hunt target', () =
         expect(huntAttack.shots - shotsBefore).toBe(10);
         expect(h.attackTrait.attackState).not.toBe(AttackState.Idle);
         expect(h.attackTrait.currentTarget?.obj).toBe(victim);
-        // Hits got answers (onDamage skips hits while one is pending), and no answer was ever started.
-        const answers = h.attacks.filter((a) => a.target === h.attacker);
-        expect(answers.length).toBeGreaterThan(0);
-        expect(answers.every((a) => a.status === TaskStatus.NotStarted)).toBe(true);
+        // 5.4zf: the hunt's mission states Retaliate=no, so no hit got an answer.
+        expect(h.attacks.filter((a) => a.target === h.attacker)).toEqual([]);
     });
 });
 

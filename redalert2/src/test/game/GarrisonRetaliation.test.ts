@@ -7,6 +7,8 @@ import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { GeneralRules } from '@/game/rules/GeneralRules';
 import { VhpScan } from '@/game/type/VhpScan';
 import { IniFile } from '@/data/IniFile';
+import { readMissionControls } from '@/game/rules/MissionControlRules';
+import { Mission } from '@/game/type/Mission';
 
 // Task yr-garrison-retaliation: an occupied building is a threat, and a busy unit still shoots back.
 
@@ -33,11 +35,21 @@ const worldPos = (rx: number) => ({
     },
 });
 
+/** Verbatim from kflow/sources/gamemd-decompile/cache/rulesmd.ini; every other mission keeps the constructor's Retaliate=yes. */
+const MISSIONS = readMissionControls(new IniFile(`
+[Harvest]
+Retaliate=no
+Recruitable=no
+Scatter=no
+Rate=.016
+`) as any);
+
 const world = (overrides: any = {}): any => ({
     areFriendly: () => false,
     isValidTarget: () => true,
     createTarget: (obj: any, tile: any) => ({ obj, tile }),
     rules: {
+        missionControl: (mission: Mission) => MISSIONS[mission],
         general: {
             threatPerOccupant: 10,
             paradrop: { paradropPlane: 'PDPLANE' },
@@ -82,9 +94,11 @@ describe('AC-1 an occupied building carries a threat value', () => {
 });
 
 // A harvester on its ore: a GatherOreTask is always queued, and it does not
-// prevent opportunity fire.
-function harvesterScenario(ownerIsAi: boolean) {
-    const gatherTask: any = { preventOpportunityFire: false, isAttackMove: false };
+// prevent opportunity fire. `mission` is the one its first task reports
+// (Task.getMission): Harvest for the GatherOreTask, another to stand for a
+// unit busy with an order whose mission states Retaliate=yes.
+function harvesterScenario(ownerIsAi: boolean, mission: Mission = Mission.Harvest) {
+    const gatherTask: any = { preventOpportunityFire: false, isAttackMove: false, getMission: () => mission };
     const added: any[] = [];
     const weapon = {
         range: 5,
@@ -137,23 +151,35 @@ function garrison(specialThreatValue: number, rx: number) {
     } as any;
 }
 
-describe('AC-2 a unit busy with a non-attack task still retaliates', () => {
-    test('a damaged harvester with a GatherOreTask queued sets retaliateTarget', () => {
+// Task 5.4zf flipped AC-2 for the harvester: retail ValidateAttackTarget
+// 0x7087C0 tests the current mission's Retaliate= for every house
+// (gamemd.exe.asm:1338133-1338137), and stock [Harvest] states Retaliate=no.
+describe('AC-2 a harvester on its ore does not retaliate; a unit busy with a Retaliate=yes task does', () => {
+    test('5.4zf: a damaged harvester with a GatherOreTask queued ([Harvest] Retaliate=no) sets no retaliateTarget', () => {
         const trait = new AttackTrait({} as any, tileOccupation);
         const { harvester } = harvesterScenario(false);
+        const attacker = garrison(0, 3);
+        trait[NotifyDamage.onDamage](harvester, world(), 10, { obj: attacker, weapon: { warhead: { rules: {} } } });
+        expect((trait as any).retaliateTarget).toBeUndefined();
+        expect(trait.isAnsweringHit()).toBe(false);
+    });
+
+    test('a damaged unit busy with a Move-mission task sets retaliateTarget', () => {
+        const trait = new AttackTrait({} as any, tileOccupation);
+        const { harvester } = harvesterScenario(false, Mission.Move);
         const attacker = garrison(0, 3);
         trait[NotifyDamage.onDamage](harvester, world(), 10, { obj: attacker, weapon: { warhead: { rules: {} } } });
         expect((trait as any).retaliateTarget).toBe(attacker);
     });
 
-    test('the retaliation fires as opportunity fire, leaving the GatherOreTask queued', () => {
+    test('the retaliation of a unit busy with a Move-mission task fires as opportunity fire, leaving the task queued', () => {
         class TestAttackTrait extends AttackTrait {
             public createAttackTask(...args: any[]): any {
                 return { marker: 'attack', args, cancel: () => undefined };
             }
         }
         const trait = new TestAttackTrait({} as any, tileOccupation);
-        const { harvester, gatherTask, added } = harvesterScenario(false);
+        const { harvester, gatherTask, added } = harvesterScenario(false, Mission.Move);
         const attacker = garrison(0, 3);
         trait[NotifyDamage.onDamage](harvester, world(), 10, { obj: attacker, weapon: { warhead: { rules: {} } } });
         trait[NotifyTick.onTick](harvester, world());
@@ -169,7 +195,7 @@ describe('AC-3 switching away from a target the unit already holds', () => {
 
     test('an AI house switches when the attacker outweighs the current target', () => {
         const trait = new AttackTrait({} as any, tileOccupation);
-        const { harvester } = harvesterScenario(true);
+        const { harvester } = harvesterScenario(true, Mission.Move);
         (trait as any).currentTarget = { obj: garrison(0, 5) };
         const attacker = garrison(100, 3);
         damage(trait, harvester, attacker);
@@ -178,7 +204,7 @@ describe('AC-3 switching away from a target the unit already holds', () => {
 
     test('an AI house keeps the current target when the attacker is worth less', () => {
         const trait = new AttackTrait({} as any, tileOccupation);
-        const { harvester } = harvesterScenario(true);
+        const { harvester } = harvesterScenario(true, Mission.Move);
         (trait as any).currentTarget = { obj: garrison(100, 5) };
         damage(trait, harvester, garrison(0, 3));
         expect((trait as any).retaliateTarget).toBeUndefined();
@@ -186,7 +212,7 @@ describe('AC-3 switching away from a target the unit already holds', () => {
 
     test('a human-controlled house never drops the target it already has', () => {
         const trait = new AttackTrait({} as any, tileOccupation);
-        const { harvester } = harvesterScenario(false);
+        const { harvester } = harvesterScenario(false, Mission.Move);
         (trait as any).currentTarget = { obj: garrison(0, 5) };
         damage(trait, harvester, garrison(100, 3));
         expect((trait as any).retaliateTarget).toBeUndefined();

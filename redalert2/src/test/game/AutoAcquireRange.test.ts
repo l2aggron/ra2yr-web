@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 // AttackTrait / Weapon sit in the task-module import cycle; HarvesterTrait first gives the app's load order.
 import '@/game/gameobject/trait/HarvesterTrait';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
+import { MissionControlRules } from '@/game/rules/MissionControlRules';
 import { ArmedTrait } from '@/game/gameobject/trait/ArmedTrait';
 import { AttackTask } from '@/game/gameobject/task/AttackTask';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
@@ -132,6 +133,9 @@ const world = (): any => ({
     // An empty map for the passive scan that runs in the same tick.
     map: { technosByTile: { queryRange: () => [] } },
     rules: {
+        // The constructor's mission controls: every mission Retaliate=yes, so
+        // the answer is decided by distance and threat alone (5.4zf).
+        missionControl: () => new MissionControlRules(),
         elevationModel: { getBonus: () => 0, bonusCap: 0 },
         general: {
             threatPerOccupant: 10,
@@ -181,8 +185,10 @@ describe('AC-3 AC-4 AC-5 how far a unit answers its attacker — retail ReceiveD
 // A unit under an order: retail ReceiveDamage @0x701900 answers a hit that
 // passes CanRetaliate @0x7087C0 with Override_Mission(Attack, attacker) (vtable
 // +0x1F4): the running mission is suspended, the attack runs as a full one
-// (approach included), and Restore_Mission picks the order up afterwards. For
-// an AI house CanRetaliate does not look at the mission at all.
+// (approach included), and Restore_Mission picks the order up afterwards.
+// CanRetaliate tests the current mission's `Retaliate=` for every house (out/
+// TechnoClass_ValidateAttackTarget_0x7087C0.c:24-25): a move passes it, a
+// harvest or a hunt does not.
 describe('AC-7 AC-8 AC-9 an AI unit on an order answers its attacker and then resumes the order', () => {
     // The unit's real order queue, holding a running move the way MoveOrder leaves it.
     const orderedVictim = (ownerIsAi: boolean) => {

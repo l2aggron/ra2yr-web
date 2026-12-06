@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 // AttackTrait / Weapon sit in the task-module import cycle; HarvesterTrait first gives the app's load order.
 import '@/game/gameobject/trait/HarvesterTrait';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
+import { MissionControlRules } from '@/game/rules/MissionControlRules';
 import { RangeHelper } from '@/game/gameobject/unit/RangeHelper';
 import { NotifyDamage } from '@/game/gameobject/trait/interface/NotifyDamage';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
@@ -126,6 +127,8 @@ describe('AC-2 the garrison answers fire', () => {
         createTarget: (obj: any, tile: any) => ({ obj, tile }),
         map: { tileOccupation, tiles: {} },
         rules: {
+            // The constructor's mission controls: every mission Retaliate=yes (5.4zf).
+            missionControl: () => new MissionControlRules(),
             elevationModel: { getBonus: () => 0, bonusCap: 0 },
             general: { threatPerOccupant: 10, normalTargetingDelay: 0, guardAreaTargetingDelay: 0, paradrop: { paradropPlane: 'PDPLANE' } },
         },
