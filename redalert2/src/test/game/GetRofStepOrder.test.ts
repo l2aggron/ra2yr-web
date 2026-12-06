@@ -61,8 +61,8 @@ describe('AC-1: the promotion truncates under chop', () => {
 
 describe('AC-2: the bunker division comes last, after the promotion', () => {
     test('an elite tank in a Tank Bunker reloads in 29 frames', () => {
-        // 65 -> promotion 38 -> 38 / 1.2999999523 = 29.23 -> 29. The old order
-        // (bunker first: 50, then x 0.6 = 30) gave 30.
+        // 65 -> promotion 38 -> 38 / 1.2999999523 = 29.23 -> 29. The old code
+        // read no promotion on the bunker building and gave 50.
         expect(weapon(65, bunker({ veteranTrait: promoted }), { bunker: true }).rof).toBe(29);
     });
     test('an unpromoted tank in a Tank Bunker still gets 50 (SPEC-DIFF-18)', () => {

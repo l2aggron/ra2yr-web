@@ -64,7 +64,7 @@ export class CombatDamageRules {
     // `this->MaxDamage = 0` at :511684 is a mislabelled field.
     public maxDamage: number = 1000;
     public bunkerDamageMultiplier: number = 1.3;
-    public bunkerROFMultiplier: number = 1.3;
+    public bunkerROFMultiplier: number = Math.fround(1.3);
     public bunkerWeaponRangeBonus: number = 2;
     public openToppedRangeBonus: number = 1;
     public openToppedDamageMultiplier: number = 1;

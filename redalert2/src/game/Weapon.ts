@@ -326,7 +326,8 @@ export class Weapon {
         // comes before every step below: house, promotion, occupy and bunker
         // (SPEC-DIFF-5, SPEC-DIFF-15).
         if (this.rules.isSonic) {
-            return this.rules.rof;
+            // Retail stores ROF as an integer dword (fild [edi+0B0h]).
+            return Math.trunc(this.rules.rof);
         }
         // ceiling: retail takes the same early return in three more cases
         // (asm:1320138-1320159): UseSparkParticles with the techno's spark
