@@ -23,8 +23,17 @@ interface Building {
     owner: {
         buildings: Set<Building>;
     };
+    tile: {
+        rx: number;
+        ry: number;
+    };
+    getFoundation(): {
+        width: number;
+        height: number;
+    };
     rules: {
         unitRepair?: boolean;
+        refinery?: boolean;
         naval: boolean;
     };
     helipadTrait?: any;

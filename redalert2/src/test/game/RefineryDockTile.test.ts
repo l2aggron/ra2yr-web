@@ -81,7 +81,8 @@ describe('a refinery dock is the pad the harvester parks on (SPEC-HARV-33)', () 
 
     test('AC-4: an art DockingOffset0 does not move a refinery dock', () => {
         // retail GetDockCoords 0x447B20 tests Refinery= before DockingOffset%d
-        const tile = refinery({ x: 256, y: 0, z: 0 }).dockTrait.getDockTile(0);
+        // -256 X: the offset path would give (11, 21); +256 X would land on the pad by chance.
+        const tile = refinery({ x: -256, y: 0, z: 0 }).dockTrait.getDockTile(0);
         expect({ rx: tile.rx, ry: tile.ry }).toEqual({ rx: 13, ry: 21 });
     });
 
