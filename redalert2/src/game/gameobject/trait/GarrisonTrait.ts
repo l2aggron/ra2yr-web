@@ -224,28 +224,41 @@ export class GarrisonTrait {
         const building = this.building;
         const units = this.units;
         if (units.length) {
-            const speedTypeMap = new Map<string, Unit[]>();
-            for (const unit of units) {
-                speedTypeMap.set(unit.rules.speedType, (speedTypeMap.get(unit.rules.speedType) || []).concat(unit));
-            }
-            for (const [speedType, typeUnits] of speedTypeMap) {
-                const finder = new RadialTileFinder(context.map.tiles, context.map.mapBounds, building.tile, building.art.foundation, 1, 1, (tile) => {
-                    return context.map.terrain.getPassableSpeed(tile, speedType, true, false) > 0 &&
-                        Math.abs(tile.z - building.tile.z) < 2 &&
-                        !context.map.terrain.findObstacles({ tile, onBridge: undefined }, typeUnits[0]).length;
-                });
-                const exitTile = finder.getNextTile();
-                for (const unit of typeUnits) {
-                    const unitIndex = units.indexOf(unit);
-                    if (exitTile) {
-                        units.splice(unitIndex, 1);
-                        context.unlimboObject(unit, exitTile);
-                        unit.unitOrderTrait.addTask(new ScatterTask(context));
-                    }
-                    else if (!forceDestroy) {
-                        context.destroyObject(unit, { player: unit.owner });
-                        units.splice(unitIndex, 1);
-                    }
+            // Retail eject sweep @0x457DE0 (called from Mission_Unload
+            // @0x44D880): it searches ONE exit cell on the ring around the
+            // foundation, testing each cell against occupant 0 only
+            // (Occupants[0]->IsCellOccupied, vtable +0x1AC, over
+            // MapClass::operator[] @0x5657A0), and unlimbos every occupant
+            // onto that cell. There is no per-SpeedType cell and no per-slot
+            // exit table: the +0x1588 point table is read only by
+            // KillOccupants(killer) @0x4585C0, which kills the men.
+            // ceiling: the ring is walked in RadialTileFinder's order, not
+            // retail's; the decompile of @0x457DE0 loses the start corner and
+            // the direction of its four edge loops. Decode them from the
+            // disassembly to place the man on retail's exact first cell.
+            // ceiling: an occupant whose SpeedType cannot stand on occupant 0's
+            // cell is still placed there; retail's Unlimbo (vtable +0xD8) may
+            // refuse it, and then deletes him (vtable +0xF8).
+            const pathfinder = units[0];
+            const speedType = pathfinder.rules.speedType;
+            const finder = new RadialTileFinder(context.map.tiles, context.map.mapBounds, building.tile, building.art.foundation, 1, 1, (tile) => {
+                return context.map.terrain.getPassableSpeed(tile, speedType, true, false) > 0 &&
+                    Math.abs(tile.z - building.tile.z) < 2 &&
+                    !context.map.terrain.findObstacles({ tile, onBridge: undefined }, pathfinder).length;
+            });
+            const exitTile = finder.getNextTile();
+            // Retail @0x457DE0 walks Occupants (+0x688) from Count-1 (+0x694)
+            // down to 0, so the last man in is the first man out (SPEC-GAR-16).
+            for (let index = units.length - 1; index >= 0; index--) {
+                const unit = units[index];
+                if (exitTile) {
+                    units.splice(index, 1);
+                    context.unlimboObject(unit, exitTile);
+                    unit.unitOrderTrait.addTask(new ScatterTask(context));
+                }
+                else if (!forceDestroy) {
+                    context.destroyObject(unit, { player: unit.owner });
+                    units.splice(index, 1);
                 }
             }
             if (!units.length) {
