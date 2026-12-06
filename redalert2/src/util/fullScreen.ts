@@ -1,13 +1,15 @@
 export type FullScreenChangeHandler = (isFullScreen: boolean) => void;
 /**
  * How far, in CSS pixels, the window may fall short of `screen.*` and still
- * count as covering it (SPEC-PX-24). Under a fractional devicePixelRatio
- * (1.5 measured on the dev laptop panel, wiki hypothesis-chromium-window-fit)
- * the browser rounds `screen.height` and `innerHeight` from device pixels
- * separately, so an F11 window reports 800 against a screen of 801. Each
- * rounding is off by under 1 px, so the two disagree by under 2 px; real
- * window chrome (frame, tab strip) and a taskbar are tens of pixels, so 2 px
- * cannot mistake a maximized window for fullscreen.
+ * count as covering it (SPEC-PX-24). Observed on the dev laptop: the screen
+ * reports 1280x801 while the F11 window is 1280x800, so a strict comparison
+ * never held. The cause is a hypothesis, not checked: the browser rounds the
+ * two sizes from device pixels separately at a non-integer devicePixelRatio,
+ * possibly with a scale mismatch between monitors (wiki
+ * hypothesis-chromium-window-fit: dpr 1.5 on a 200 % panel, where Chromium
+ * kept the primary monitor's scale). Not checked on a monitor at integer scale.
+ * 2 px = the 1 px gap measured plus 1 px margin; real window chrome (frame,
+ * tab strip) and a taskbar are 30+ px, so a maximized window still fails.
  */
 export const SCREEN_COVER_TOLERANCE_PX = 2;
 /**

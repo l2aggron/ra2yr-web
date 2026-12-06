@@ -104,8 +104,20 @@ export async function run({ page, context, config, expect, table, section, log }
     }
 
     // --- F11-style browser fullscreen --------------------------------------
+    // Capture the `fullScreen` flag of every `updateViewportSize` the F11
+    // switch triggers (src/Application.ts logs it), so the stage can assert
+    // the game took the fullscreen layout and not just that the window grew.
+    const f11Layouts = [];
+    const onConsole = (message) => {
+        if (!message.text().includes('[Application] updateViewportSize')) return;
+        const payload = message.args()[1];
+        if (payload) f11Layouts.push(payload.jsonValue().catch((error) => ({ error: String(error) })));
+    };
+    page.on('console', onConsole);
     await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'fullscreen' } });
     await page.waitForTimeout(2500);
+    page.off('console', onConsole);
+    const f11Logged = await Promise.all(f11Layouts);
     const f11 = await layoutState(page);
     rows.push(row('F11 fullscreen', f11));
     section('F11 fullscreen');
@@ -117,6 +129,10 @@ export async function run({ page, context, config, expect, table, section, log }
         { inner: f11.inner, screen: f11.screen });
     expect(f11.fullscreenElement === false,
         'F11 fullscreen: no document.fullscreenElement, so isNativeFullScreen() is the only signal');
+    const lastF11Layout = f11Logged.at(-1);
+    expect(lastF11Layout?.fullScreen === true,
+        'F11 fullscreen (AC-5): the game switched to the fullscreen layout (isNativeFullScreen() held)',
+        { updateViewportSizeCalls: f11Logged.length, last: lastF11Layout ?? null });
     assertNoClip(expect, 'F11 fullscreen', f11);
 
     // Chromium refuses fullscreen -> maximized in one step ("restore it to
