@@ -37,8 +37,24 @@ export class ChronoSphereEffect extends SuperWeaponEffect {
                             (s.isInfantry() &&
                                 s.stance === StanceType.Paradrop &&
                                 2 < s.tileElevation) ||
-                            s.isDisposed ||
-                            s.invulnerableTrait.isActive()) {
+                            s.isDisposed) {
+                            continue;
+                        }
+                        // Retail releases a Naval parasite (the Squid) here, ahead
+                        // of every skip below: SuperClass::Launch 0x6CC390, the
+                        // exit at out/SuperClass_Launch_0x6CC390.c:393-400 against
+                        // the skips at :423-430. A Squid on an Iron-Curtained ship
+                        // leaves too. A Terror Drone stays in its host.
+                        // ceiling: the port walks the 3x3 block column by column.
+                        // Retail walks the table at 0xB0C038 (filled by 0x6CAE00,
+                        // gamemd.exe.c:594261-594269): the centre, then E, NE, N,
+                        // NW, W, SW, S, SE. A Squid placed on a cell that the walk
+                        // has yet to reach is handled there as a unit of its own
+                        // (Organic, so killed) on both sides, and the two orders
+                        // disagree on which cells those are. Upgrade path: walk
+                        // the block in the retail order.
+                        s.parasiteableTrait?.onChronoWarpLaunch(s, t);
+                        if (s.invulnerableTrait.isActive()) {
                             continue;
                         }
                         if (s.rules.organic && !s.rules.teleporter) {

@@ -358,15 +358,23 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     }
     // Retail's TeleportLocomotionClass::Process 0x7192F0 calls a plain ExitUnit
     // (0x7195CF, gamemd.exe.c:653029-653031) with the victim still on its cell and
-    // the SuppressionTimer as it stands. Every teleport reaches it: the Chrono
-    // Miner's own locomotor and the Chronosphere, whose ChronoWarp arm
-    // (SuperClass::Launch 0x6CC390 case 4) piggybacks the Teleport locomotor
-    // (CLSID 0x7E9A90, 0x6CC99E) onto each warped unit. That arm exits a Naval
-    // parasite itself first (0x6CC7B7); the Naval branch of ExitUnit reaches the
-    // same placement, so this one hook serves both. The exit does not depend on
-    // the caller's preserveMovement flag, which the Chronosphere passes as false.
-    [NotifyTeleport.onBeforeTeleport](target: any, gameState: any, _fromTile: any, _preserveMovement: boolean): void {
-        if (!this.parasite || this.parasite.isDestroyed)
+    // the SuppressionTimer as it stands. That call sits in the branch Process
+    // takes while the unit's byte +0x27C is clear (`else if (v3 <= 0)`,
+    // gamemd.exe.c:652933): a teleport the unit makes itself, the Chrono Miner's.
+    // A Chronosphere warp sets +0x27C (SuperClass::Launch 0x6CC390,
+    // out/SuperClass_Launch_0x6CC390.c:569). Process then takes the other branch
+    // (gamemd.exe.c:652921) and runs the warp states 1..7
+    // (gamemd.exe.c:653081-653205), which hold no ExitUnit call, and neither does
+    // their placement helper 0x718260 (gamemd.exe.c:652132-652362). So a
+    // Chronosphere warp does not run this exit: a Terror Drone stays in its host
+    // and arrives with it. A Naval parasite has left the host before the warp,
+    // at the launch (onChronoWarpLaunch).
+    // ceiling: preserveMovement stands in for retail's +0x27C byte. It is true
+    // from the unit's own teleport (TeleportMoveToRefineryTask, MoveTask) and
+    // false from ChronoSphereEffect. Upgrade path: an argument that names the
+    // cause of the teleport, when a caller needs a third combination.
+    [NotifyTeleport.onBeforeTeleport](target: any, gameState: any, fromTile: any, preserveMovement: boolean): void {
+        if (!fromTile || !preserveMovement || !this.parasite || this.parasite.isDestroyed)
             return;
         if (!this.parasite.rules.naval && this.isSuppressionWindowOpen(gameState)) {
             this.killUncredited(gameState);
@@ -380,7 +388,28 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
             this.stunParasite(parasite, weapon, gameState);
         }
     }
-    // ceiling: only the Naval repair branch, the sonic hit and the teleport call this —
+    // Retail's ChronoWarp arm of SuperClass::Launch 0x6CC390
+    // (out/SuperClass_Launch_0x6CC390.c:393-400, the call at 0x6CC7B7). For each
+    // Foot object of the source area that is not in the air, and whose parasite's
+    // type is Naval (TechnoType+0xCCE), it writes the parasite's SuppressionTimer
+    // (ParasiteClass+0x2C = the current frame 0xA8ED84, +0x34 = 500) and calls
+    // ExitUnit 0x62A4A0. The arm's own skips come after it (:423-430: the organic
+    // kill, the Iron Curtain, a unit already warping, the war-factory contact),
+    // so the Squid also leaves a host that the Chronosphere then does not move.
+    // ExitUnit's Naval branch does not read the timer
+    // (out/ParasiteClass_ExitUnit_0x62A4A0.c:39, 66-70): the Squid is placed and
+    // stunned, which is exitSuppressed. A non-naval parasite fails the Naval test
+    // and stays (onBeforeTeleport).
+    // The 500-frame timer matters later: PointerExpired 0x62A260 reads it with
+    // no Naval test (gamemd.exe.c:459880-459885), so a Squid whose next host is
+    // removed inside those 500 frames is UnInit'd with it (onDestroy, onSell).
+    onChronoWarpLaunch(host: any, gameState: any): void {
+        if (!this.parasite || this.parasite.isDestroyed || !this.parasite.rules.naval)
+            return;
+        this.parasite.suppressionTimer = { startTick: gameState.currentTick, timeLeft: 500 };
+        this.exitSuppressed(host, gameState);
+    }
+    // ceiling: only the Naval exits (repair, Chronosphere launch), the sonic hit and the teleport call this —
     // the host's death (onDestroy) and the crashing host (onTick) still place a
     // parasite with no stun, unlike retail's ExitUnit, which stuns every placement.
     private stunParasite(parasite: any, weapon: any, gameState: any): void {
