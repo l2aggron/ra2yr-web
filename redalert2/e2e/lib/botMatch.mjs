@@ -15,7 +15,7 @@
 //     `ReturnOreTask.prototype.onTick` to read, never to write.
 //
 // The verdicts drawn from the tap live in `botVerdicts.mjs` (pure, unit-tested).
-import { click, toMenu, setLobbyMap, setLobbySpeed, gameSpeedState } from './browser.mjs';
+import { click, toMenu, setLobbyMap, setLobbySpeed, setLobbySuperWeapons, gameSpeedState } from './browser.mjs';
 import { EventType, revealMap, revealCast, frameCast } from './game.mjs';
 import { config } from './config.mjs';
 import { IsoCoords } from '../../src/engine/IsoCoords.ts';
@@ -44,7 +44,7 @@ const openLobby = async (page) => {
  * `onStart(page)` runs the moment `__ra2debug.game` exists, before any settle
  * wait (a deliberate break goes there, so the bot it silences has not acted).
  */
-export async function toBotMatch(page, log, { bots, map, speed, onStart = null }) {
+export async function toBotMatch(page, log, { bots, map, speed, superWeapons = null, onStart = null }) {
     let countries = null;
     if (bots.some((b) => !(typeof b.country === 'number' || /^\d+$/.test(String(b.country))))) {
         await openLobby(page);
@@ -86,6 +86,9 @@ export async function toBotMatch(page, log, { bots, map, speed, onStart = null }
     }, bots.length);
     log(`  lobby ${JSON.stringify(lobby)}`);
     await setLobbySpeed(page, speed);
+    if (superWeapons !== null) await setLobbySuperWeapons(page, superWeapons);
+    lobby.superWeapons = await page.evaluate(() => window.__ra2debug.skirmishLobby.gameOpts.superWeapons);
+    log(`  lobby superWeapons ${lobby.superWeapons}`);
     await page.evaluate(() => window.__ra2debug.skirmishLobby.startGame());
     await page.waitForFunction(() => !!window.__ra2debug?.game && !!window.__ra2debug?.helpers, null, { timeout: config.bootTimeoutMs });
     if (onStart) await onStart(page);
@@ -530,3 +533,60 @@ export const botTapState = (page) => page.evaluate(() => JSON.parse(JSON.stringi
 /** The tick the page is on, or the last one the tap saw once the game is gone. */
 export const botMatchTick = (page) => page.evaluate(() =>
     window.__ra2debug?.game?.currentTick ?? window.__e2eBots?.lastTick ?? null);
+
+/**
+ * One look inside each bot's structure choice, for a diagnosis run
+ * (`E2E_BOT_PROBE=<ticks>` of bot-full-game). Per bot: credits, then for the
+ * Structures queue (q0) and the Armory queue (q1, defences and superweapons)
+ * (status 0 Idle, 1 Active, 2 OnHold, 3 Ready, with the items and their
+ * progress), and the `top` available structures by the building mission's own
+ * priority (personality, doctrine, caps applied), plus every available
+ * superweapon building with its priority. Reads private fields of the built-in
+ * bot (`innerBot`, `missionController.missions`, the mission's
+ * `getPriorityForBuildingOption`), so it is a probe, not an assertion.
+ */
+export async function botBuildProbe(page, { top = 6 } = {}) {
+    return page.evaluate((topN) => {
+        const game = window.__ra2debug?.game;
+        if (!game?.botManager) return null;
+        const out = [];
+        for (const [player, adapter] of game.botManager.bots) {
+            const inner = adapter?.innerBot;
+            if (!inner || player.defeated) continue;
+            const row = { bot: player.name, credits: player.credits };
+            try {
+                const api = inner.gameApi;
+                const prod = inner.productionApi;
+                const data = api.getPlayerData(player.name);
+                const threat = inner.matchAwareness?.getThreatCache?.() ?? null;
+                // QueueType 0 Structures, 1 Armory (defences and superweapons).
+                for (const qt of [0, 1]) {
+                    const queue = prod.getQueueData(qt);
+                    const mission = (inner.missionController?.missions ?? []).find((m) => m.queueType === qt && typeof m.getPriorityForBuildingOption === 'function');
+                    const options = prod.getAvailableObjects(qt);
+                    const scored = options.map((o) => ({ name: o.name, sw: !!o.superWeapon,
+                        p: mission ? Math.round(mission.getPriorityForBuildingOption(o, api, data, threat) * 100) / 100 : null }));
+                    scored.sort((a, b) => (b.p ?? -1e9) - (a.p ?? -1e9));
+                    // "-" = the mission finds no location (it then requests nothing this pass).
+                    const where = (name) => {
+                        const o = options.find((x) => x.name === name);
+                        if (!o || typeof mission?.getBestLocationForStructure !== 'function') return '?';
+                        const at = mission.getBestLocationForStructure(api, data, o);
+                        return at ? `${at.rx},${at.ry}` : '-';
+                    };
+                    row[`q${qt}`] = {
+                        status: queue.status,
+                        items: queue.items.map((i) => i.rules.name),
+                        top: scored.slice(0, topN).map((o, i) => `${o.name}:${o.p}${i === 0 && (o.p ?? 0) > 0 ? `@${where(o.name)}` : ''}`),
+                        sw: scored.filter((o) => o.sw).map((o) => `${o.name}:${o.p}@${where(o.name)}`),
+                        mission: !!mission,
+                    };
+                }
+            } catch (e) {
+                row.error = String(e?.stack ?? e).slice(0, 300);
+            }
+            out.push(row);
+        }
+        return { tick: game.currentTick, bots: out };
+    }, top);
+}

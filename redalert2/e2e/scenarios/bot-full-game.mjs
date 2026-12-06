@@ -36,13 +36,15 @@
 //   E2E_BOT_BUDGET_TICKS ticks before the run stops                      (43200 = 12 min at speed 6)
 //   E2E_BOT_BREAK        bot:<n> silences the bot in AI slot n from its first tick (AC-16)
 //   E2E_MAP              the map                                         (riverram.map)
+//   E2E_BOT_SUPERWEAPONS 1 | 0: the lobby's Superweapons option          (1)
+//   E2E_BOT_PROBE        ticks between logged looks inside each bot's structure choice, 0 = off (0)
 // The 2-on-2 run of AC-13: E2E_MAP=mojosprt.map
 //   E2E_BOT_SIDES=Americans,Russians,YuriCountry,Americans E2E_BOT_TEAMS=0,0,1,1
 import fs from 'node:fs';
 import path from 'node:path';
 import { GameSpeed, caption, markAction } from '../lib/game.mjs';
 import { breakEngine, scoreScreenState } from '../lib/match.mjs';
-import { toBotMatch, frameBots, recheckFrame, installBotTap, botTapState, botMatchTick } from '../lib/botMatch.mjs';
+import { toBotMatch, frameBots, recheckFrame, installBotTap, botTapState, botMatchTick, botBuildProbe } from '../lib/botMatch.mjs';
 import { judgeBot, judgeEnd, judgeAllies, lateFor, LIMITS, PASS, FAIL, UNJUDGED } from '../lib/botVerdicts.mjs';
 import { AiDifficulty } from '../../src/game/gameopts/GameOpts.ts';
 import { NO_TEAM_ID } from '../../src/game/gameopts/constants.ts';
@@ -93,6 +95,7 @@ const param = () => {
             team: teams.length ? teams[i] : NO_TEAM_ID,
         })),
         sides, teams, difficultyName, broken,
+        superWeapons: (env.E2E_BOT_SUPERWEAPONS ?? '1') !== '0',
         budget: Number(env.E2E_BOT_BUDGET_TICKS ?? DEFAULT_BUDGET),
     };
 };
@@ -132,7 +135,7 @@ export async function run({ page, config, expect, table, section, log }) {
     section(`lobby: observer + ${p.bots.length} ${p.difficultyName} bots (${p.sides.join(' vs ')}) on ${mapName}`);
     let brokeAt = null;
     const { lobby, seat, saved, speed } = await toBotMatch(page, log, {
-        bots: p.bots, map: mapName, speed: config.gameSpeed,
+        bots: p.bots, map: mapName, speed: config.gameSpeed, superWeapons: p.superWeapons,
         onStart: p.broken ? async (pg) => {
             const what = await breakEngine(pg, p.broken);
             brokeAt = await botMatchTick(pg);
@@ -155,6 +158,9 @@ export async function run({ page, config, expect, table, section, log }) {
     const sameTeam = (i, j) => p.bots[i].team !== NO_TEAM_ID && p.bots[i].team === p.bots[j].team;
     const hostileOk = seat.hostile.every((row, i) => row.every((h, j) => i === j || h === !sameTeam(i, j)));
     expect(hostileOk, `AC-2: bots are hostile across teams${p.teams.length ? ` (${p.teams.join(',')})` : ''} and allied within one`, seat.hostile);
+    const gameSuperWeapons = await page.evaluate(() => window.__ra2debug.game.gameOpts.superWeapons);
+    expect(gameSuperWeapons === p.superWeapons,
+        `AC-8: the match has the Superweapons option ${p.superWeapons ? 'on' : 'off'} (E2E_BOT_SUPERWEAPONS)`, { lobby: lobby.superWeapons, game: gameSuperWeapons });
     const hasAlliance = p.bots.some((_, i) => p.bots.some((__, j) => i !== j && sameTeam(i, j)));
 
     const tap = await installBotTap(page, { radius: INTRUSION_RADIUS });
@@ -180,6 +186,8 @@ export async function run({ page, config, expect, table, section, log }) {
     let stalled = null;
     const rechecks = [];
     let nextRecheck = lastTick + RECHECK_TICKS;
+    const probeEvery = Number(env.E2E_BOT_PROBE ?? 0);
+    let nextProbe = probeEvery > 0 ? lastTick + probeEvery : Infinity;
     const recheck = async () => {
         const row = await recheckFrame(page, { pad: FRAME_PAD });
         if (!row) return;
@@ -212,6 +220,11 @@ export async function run({ page, config, expect, table, section, log }) {
         }
         if (polls++ % 4 === 0) log(`  t=${s.tick} ${PHASES[phase].name}: ${bots.map(botLine).join(' || ')}`);
         if (s.ended || s.tick >= p.budget) break;
+        if (s.status !== null && s.tick >= nextProbe) {
+            const probe = await botBuildProbe(page);
+            if (probe) for (const b of probe.bots) log(`  probe t=${probe.tick} ${JSON.stringify(b)}`);
+            nextProbe = s.tick + probeEvery;
+        }
         if (s.status !== null && s.tick >= nextRecheck) {
             await recheck();
             nextRecheck = s.tick + RECHECK_TICKS;

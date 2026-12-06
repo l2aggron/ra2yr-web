@@ -468,6 +468,27 @@ export async function setLobbySpeed(page, speed = config.gameSpeed) {
 }
 
 /**
+ * Set the lobby's "Superweapons allowed" option. The skirmish default is off
+ * (`PreferredHostOpts.superWeapons`), and with it off a house can build no
+ * structure whose super weapon is `DisableableFromShell=yes`, which is every
+ * main superweapon (`Production.isSuperWeaponBuildingBanned`). The checkbox's
+ * own click is the entry point: it calls `onToggleSuperWeapons`.
+ */
+export async function setLobbySuperWeapons(page, wanted) {
+    const result = await page.evaluate((on) => {
+        const box = document.querySelector('input[type=checkbox][name=superWeapons]');
+        if (!box) return { error: 'no superWeapons checkbox in the lobby form' };
+        if (box.disabled) return { error: 'the superWeapons checkbox is disabled (this side is not the host)' };
+        if (box.checked !== on) box.click();
+        return { checked: box.checked };
+    }, wanted);
+    if (result.error) throw new Error(result.error);
+    await page.waitForFunction(
+        (on) => window.__ra2debug?.skirmishLobby?.gameOpts?.superWeapons === on, wanted, { timeout: 5000 });
+    return wanted;
+}
+
+/**
  * Put the local player on start position `pos` (1-based, the label the lobby's
  * Start column shows) before the game starts. Like the speed, the snapshot on
  * `__ra2debug` is a clone, so the host's own control is the entry point: the
