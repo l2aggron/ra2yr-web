@@ -320,11 +320,12 @@ export class Weapon {
         // ceiling: retail adds Random::Range(0, 2) before the RoundToInt; that
         // term is queue row 5.4z yr-rof-last-burst-jitter.
         // Retail returns the raw Weapon.ROF for an IsSonic weapon (WeaponType
-        // +0x130, asm:1320135-1320137 -> loc_6FD1FA asm:1320339), before the
-        // house term (SPEC-DIFF-5).
-        // ceiling: that early return also skips the bunker, veterancy and
-        // occupy steps below; we still apply them to a sonic weapon. The gap
-        // predates the house term; upgrade path: return here as well.
+        // +0x130, asm:1320135-1320137 -> loc_6FD1FA asm:1320339). The return
+        // comes before every step below: house, promotion, occupy and bunker
+        // (SPEC-DIFF-5, SPEC-DIFF-15).
+        if (this.rules.isSonic) {
+            return this.rules.rof;
+        }
         // ceiling: retail takes the same early return in three more cases
         // (asm:1320138-1320159): UseSparkParticles with the techno's spark
         // particle system live, UseFireParticles with its fire particle system
@@ -332,29 +333,37 @@ export class Weapon {
         // keeps no per-techno "particle system live" state, so these weapons
         // take the house term. Upgrade path: track those three systems on the
         // techno and return the raw ROF while one is live (SPEC-DIFF-5).
-        let rateOfFire = this.rules.isSonic
-            ? this.rules.rof
-            : Math.trunc(X87Chop.mul(this.rules.rof, this.gameObject.owner.rofMultiplier));
-        // Retail TechnoClass::GetROF @0x6FD1B1: ROF is a frame delay, so the
-        // bunker modifier divides - a bigger multiplier fires faster. The guard
-        // is asymmetric on purpose: the occupy division below skips on <= 0, this
-        // one only on == 0, so a negative multiplier really does yield a
-        // negative delay. F2I truncates towards zero.
-        if (this.bunkerRofMultiplier !== undefined && this.bunkerRofMultiplier !== 0) {
-            rateOfFire = Math.trunc(rateOfFire / this.bunkerRofMultiplier);
-        }
+        let rateOfFire = Math.trunc(X87Chop.mul(this.rules.rof, this.gameObject.owner.rofMultiplier));
+        // Step 2, the promotion (asm:1320225-1320269): fild; fmul
+        // Rules.VeteranROF (qword +0x690); RoundToInt, which truncates. A
+        // veteran needs ROF in VeteranAbilities, an elite in either list.
         // A gunner fires "as-is": the passenger's promotion, not the transport's.
-        const veteranSource = this.effectSource ?? this.gameObject;
-        if (veteranSource.veteranTrait) {
-            rateOfFire *= veteranSource.veteranTrait.getVeteranRofMultiplier();
+        // A Tank Bunker holds the dug-in tank's weapons on the building, while
+        // retail runs GetROF on the tank, so the tank's promotion counts.
+        const bunkeredTank = this.bunkerRofMultiplier !== undefined
+            ? this.gameObject.tankBunkerTrait?.getUnit()
+            : undefined;
+        const veteranSource = this.effectSource ?? bunkeredTank ?? this.gameObject;
+        const veteranRof = veteranSource.veteranTrait?.getVeteranRofMultiplier() ?? 1;
+        if (veteranRof !== 1) {
+            rateOfFire = Math.trunc(X87Chop.mul(rateOfFire, veteranRof));
         }
-        // Retail TechnoClass::GetROF @0x6FD150 applies the promotion first and
-        // the two occupy divisions after it, on the truncated result.
+        // Step 3, the two occupy divisions (asm:1320273-1320304): an integer
+        // idiv by the occupant count, then / OccupyROFMultiplier truncated.
         const garrisonTrait = this.gameObject.garrisonTrait;
         if (garrisonTrait?.canOccupyFire()) {
-            rateOfFire = garrisonTrait.applyOccupyRof(Math.floor(rateOfFire));
+            rateOfFire = garrisonTrait.applyOccupyRof(rateOfFire);
         }
-        return Math.floor(rateOfFire);
+        // Step 4, last, the bunker division (TechnoClass::GetROF @0x6FD1B1,
+        // asm:1320308-1320325): ROF is a frame delay, so the bunker modifier
+        // divides - a bigger multiplier fires faster. The guard is asymmetric
+        // on purpose: the occupy division above skips on <= 0, this one only
+        // on == 0, so a negative multiplier really does yield a negative
+        // delay. fdiv runs under chop and F2I truncates towards zero.
+        if (this.bunkerRofMultiplier !== undefined && this.bunkerRofMultiplier !== 0) {
+            rateOfFire = Math.trunc(X87Chop.div(rateOfFire, this.bunkerRofMultiplier));
+        }
+        return rateOfFire;
     }
     /**
      * The damage one shot carries before the crate, veterancy and warhead terms
