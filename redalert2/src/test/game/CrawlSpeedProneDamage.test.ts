@@ -83,6 +83,13 @@ describe('ProneDamage rounding as retail (SPEC-CRUSH-42g, 42h)', () => {
         expect(warhead('50%', '200%').computeDamage(3, infantry(false), {} as any)).toBe(6);
     });
 
+    test('AC-3: the prone product is taken under chop rounding (10 x 70% = 6, 10 x 30% = 2)', () => {
+        // Retail fmul [wh+0xF8] runs with the x87 control word set to chop (WinMain
+        // __controlfp(0x300, 0x300)); a round-to-nearest product gives 7 and 3.
+        expect(warhead('70%', '100%').computeDamage(10, infantry(true), {} as any)).toBe(6);
+        expect(warhead('30%', '100%').computeDamage(10, infantry(true), {} as any)).toBe(2);
+    });
+
     test('AC-4: a positive hit on a prone infantryman keeps at least 1 before Verses', () => {
         expect(warhead('10%', '100%').computeDamage(1, infantry(true), {} as any)).toBe(1);
         expect(warhead('10%', '300%').computeDamage(2, infantry(true), {} as any)).toBe(3);

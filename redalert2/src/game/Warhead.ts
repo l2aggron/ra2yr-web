@@ -397,7 +397,8 @@ export class Warhead {
             // no IgnoreDefenses caller reaches computeDamage (the Genetic
             // Mutator sweep calls inflictDamage directly) (SPEC-CRUSH-42g).
             if (infantry.stance === StanceType.Prone && damage > 0) {
-                damage = Math.max(1, Math.trunc(damage * this.rules.proneDamage));
+                // fmul runs under the game's chop rounding (X87Chop): 10 x 70% is 6, not 7.
+                damage = Math.max(1, Math.trunc(X87Chop.mul(damage, this.rules.proneDamage)));
             }
         }
         if (target.isTechno() || target.isOverlay() || target.isTerrain()) {
