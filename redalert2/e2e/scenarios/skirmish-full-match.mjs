@@ -9,8 +9,9 @@
 //                   construction yard by tick 1800, reach 4 buildings and
 //                   produce at least one unit             AC-3 AC-4 AC-5
 //   C  decisive     the force is spawned next to the bot and sent through ordinary Attack
-//                   orders (actionsApi) at the bot's remaining qualifying assets
-//                   until the ENGINE ends the match      AC-6 (win)
+//                   orders (actionsApi): first at the bot's armed ground units within
+//                   6 tiles of the force (threat first, nearest wins), else at the bot's
+//                   nearest qualifying building, until the ENGINE ends the match      AC-6 (win)
 //                   -- or, with E2E_MATCH_OUTCOME=lose, nobody orders anything
 //                   and the bot's own attack waves must defeat the player
 //                                                          AC-14 (lose)
@@ -309,7 +310,9 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     }
     const deadline = windowTick + p.budgetTicks;
     let sent = 0;
+    let sentAtThreats = 0;
     let lastTarget = null;
+    let forceLeft = null;
     let polls = 0;
     if (win) {
         section('C: the force arrives and attacks through the order path');
@@ -324,18 +327,20 @@ export async function playMatch({ page, config, expect, table, section, log }, p
         await caption(page, `${head}\nC: the force attacks the bot's base by Attack orders (AC-6)`);
         await waitForEnd(page, expect, deadline, async (now) => {
             const pick = await pickTarget(page, force.ids);
+            forceLeft = pick.force; // the last poll before the end is the surviving force
             if (pick.target && (!lastTarget || pick.target.id !== lastTarget || polls % 5 === 0)) {
                 await orderUnits(page, pick.alive, OrderType.Attack, pick.target.id);
                 sent++;
+                if (pick.threat) sentAtThreats++;
                 if (pick.target.id !== lastTarget) {
-                    log(`  tick ${now}: ${pick.force} force units -> Attack ${pick.target.name}#${pick.target.id}`
+                    log(`  tick ${now}: ${pick.force} force units -> Attack${pick.threat ? ' (threat)' : ''} ${pick.target.name}#${pick.target.id}`
                         + ` at ${pick.target.rx},${pick.target.ry} (${pick.targets} qualifying assets left)`);
                     lastTarget = pick.target.id;
                 }
             }
             polls++;
         });
-        log(`  ${sent} Attack orders sent in ${polls} polls`);
+        log(`  ${sent} Attack orders sent in ${polls} polls, ${sentAtThreats} at threats`);
     } else {
         section('C: nobody orders anything; the bot must defeat the player');
         await caption(page, `${head}\nC: the bot attacks the player base on its own (AC-14)`);
@@ -410,6 +415,6 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     return {
         endTick: end.endTick, outcome: p.outcome, side: side.key,
         playerCountry: seat.player.country, botCountry: seat.bot.country,
-        forceLanded: force.landed ?? null, scoreMs: routeMs,
+        forceLanded: force.landed ?? null, forceLeft, scoreMs: routeMs,
     };
 }

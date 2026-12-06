@@ -269,7 +269,12 @@ The outcome is read only from the engine: the `defeated` flags, `game.onEnd`
 clears `__ra2debug`) and the score screen's DOM. The scenario never calls
 `game.end()`, never writes `defeated`, never resigns, never removes or damages a
 bot asset and never uses `castAttack`. `getVictoryBlockers` only picks which
-asset to order the force at.
+asset to order the force at. In phase C the force first attacks the bot's armed
+ground units within 6 tiles of any force unit (nearest first; a unit under an
+Attack order on a building does not answer what shoots it), then the nearest
+qualifying building. The outcome still comes only from the engine. The result
+carries `forceLeft`, the force size at the last poll, which `match-matrix` shows
+as a column.
 
 ```
 E2E_PORT=4073 E2E_GAME_SPEED=6 E2E_VIDEO=1 bun run e2e skirmish-full-match

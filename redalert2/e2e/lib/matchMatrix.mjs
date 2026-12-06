@@ -75,6 +75,7 @@ export function cellRow(cell, n, total, { result = null, failures = [], error = 
         n, label: cellLabel(cell, n, total), player: cell.player, bot: cell.bot, outcome: cell.outcome,
         difficulty: cell.difficulty, verdict: first === null ? 'PASS' : 'FAIL', firstFailure: first, error: errorText,
         failed: failures.length + (error ? 1 : 0), endTick: result?.endTick ?? null,
+        forceLeft: result?.forceLeft ?? null,
     };
 }
 

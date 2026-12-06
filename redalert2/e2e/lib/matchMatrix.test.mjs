@@ -136,8 +136,8 @@ describe('sideForces', () => {
 describe('rows and summary', () => {
     const cell = MATRIX_CELLS[0];
     test('a cell with no failure is PASS', () => {
-        const row = cellRow(cell, 1, 12, { result: { endTick: 8000 } });
-        expect(row).toMatchObject({ n: 1, verdict: 'PASS', firstFailure: null, failed: 0, endTick: 8000 });
+        const row = cellRow(cell, 1, 12, { result: { endTick: 8000, forceLeft: 9 } });
+        expect(row).toMatchObject({ n: 1, verdict: 'PASS', firstFailure: null, failed: 0, endTick: 8000, forceLeft: 9 });
         expect(cellLabel(cell, 1, 12)).toBe('match-matrix 1/12: Americans vs Americans (win)');
     });
     test('the first recorded failure names the cell failure', () => {

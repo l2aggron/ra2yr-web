@@ -77,7 +77,7 @@ export async function run({ page, config, expect, table, section, log }) {
     }
 
     section('match-matrix: one row per cell');
-    table('  cells', rows, ['n', 'player', 'bot', 'outcome', 'difficulty', 'verdict', 'endTick', 'failed', 'firstFailure']);
+    table('  cells', rows, ['n', 'player', 'bot', 'outcome', 'difficulty', 'verdict', 'endTick', 'forceLeft', 'failed', 'firstFailure']);
     const report = { speed: config.gameSpeed, map: config.map ?? map, selected: order, summary: summary(rows), rows };
     fs.mkdirSync(config.outDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');

@@ -142,8 +142,27 @@ export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluat
 /** A copy of the tap's record that survives the bridge. */
 export const matchState = (page) => page.evaluate(() => ({ ...window.__e2eMatch }));
 
-/** The bot's qualifying assets and the force's centroid, for picking an attack target. */
-export const pickTarget = (page, forceIds) => page.evaluate((ids) => {
+/** A bot combat unit counts as a threat to the force within this many tiles of any force unit. */
+export const THREAT_RADIUS = 6;
+
+/**
+ * What the force should attack next. Threat first: a bot combat unit within
+ * `THREAT_RADIUS` tiles of any alive force unit (the unit nearest to the force
+ * wins), because a unit under an Attack order on a building does not answer
+ * what shoots it. Otherwise the bot's nearest qualifying building
+ * (`getVictoryBlockers`). `targets` counts the qualifying assets either way.
+ *
+ * "Combat unit" = owned by the bot, `isSpawned` (GameObject.ts:20; unspawn/limbo
+ * clears it, Game.ts:653), no `limboData` (Game.ts:654), not a building, not an
+ * aircraft (GameObject.ts:65/74), and armed: `primaryWeapon`/`secondaryWeapon`
+ * (Techno.ts:32-37, set by the ArmedTrait that ObjectFactory.ts:131-135 adds
+ * to every techno with a Primary/Secondary weapon). Gatherers are left out by
+ * `rules.harvester` (TechnoRules.ts:818, and :936-937 sets it for `Slaved=`): retail
+ * arms the War Miner (`HARV Primary=20mmRapid`) and the Slave (`SLAV Primary=SHOVEL`),
+ * but chasing them is not how the force breaks a base. The undeployed Slave Miner
+ * (`SMIN`, armed, no `Harvester=`) stays a threat.
+ */
+export const pickTarget = (page, forceIds, threatRadius = THREAT_RADIUS) => page.evaluate(([ids, radius]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
     const botName = window.__e2eMatch.botName;
@@ -154,14 +173,26 @@ export const pickTarget = (page, forceIds) => page.evaluate((ids) => {
     const cx = force.reduce((s, u) => s + u.tile.rx, 0) / force.length;
     const cy = force.reduce((s, u) => s + u.tile.ry, 0) / force.length;
     const assets = (bot?.qualifyingAssets ?? []).filter((a) => a.isSpawned && !a.isDestroyed && a.tile);
+    const base = { force: force.length, targets: assets.length, alive: force.map((u) => u.id) };
+    const botPlayer = game.playerList.getCombatants().find((p) => p.name === botName);
+    const nearForce = (u) => Math.min(...force.map((f) => Math.hypot(f.tile.rx - u.tile.rx, f.tile.ry - u.tile.ry)));
+    const threats = (botPlayer?.getOwnedObjects() ?? [])
+        .filter((o) => o.isSpawned && !o.isDestroyed && !o.limboData && o.tile
+            && !o.isBuilding() && !o.isAircraft() && !o.rules.harvester && (o.primaryWeapon || o.secondaryWeapon))
+        .map((o) => ({ o, d: nearForce(o) }))
+        .filter((e) => e.d <= radius)
+        .sort((a, b) => a.d - b.d);
+    if (threats.length) {
+        const t = threats[0].o;
+        return { ...base, threat: true, target: { id: t.id, name: t.name, rx: t.tile.rx, ry: t.tile.ry } };
+    }
     assets.sort((a, b) => Math.hypot(a.tile.rx - cx, a.tile.ry - cy) - Math.hypot(b.tile.rx - cx, b.tile.ry - cy));
     const t = assets[0];
     return {
-        force: force.length, targets: assets.length,
+        ...base, threat: false,
         target: t ? { id: t.id, name: t.name, rx: t.tile.rx, ry: t.tile.ry } : null,
-        alive: force.map((u) => u.id),
     };
-}, forceIds);
+}, [forceIds, threatRadius]);
 
 /**
  * Deliberate-break knobs, for the scenario's own red runs. `end` silences the
