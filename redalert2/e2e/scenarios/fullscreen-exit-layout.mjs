@@ -109,7 +109,11 @@ export async function run({ page, context, config, expect, table, section, log }
     const f11 = await layoutState(page);
     rows.push(row('F11 fullscreen', f11));
     section('F11 fullscreen');
-    expect(f11.inner[1] >= f11.screen[1], 'F11 fullscreen: the window really covers the screen',
+    // Same 2 px as SCREEN_COVER_TOLERANCE_PX in src/util/fullScreen.ts
+    // (SPEC-PX-24): at a fractional devicePixelRatio the screen reports 801
+    // while the F11 window is 800, and a strict >= never held.
+    expect(f11.inner[0] + 2 >= f11.screen[0] && f11.inner[1] + 2 >= f11.screen[1],
+        'F11 fullscreen: the window really covers the screen',
         { inner: f11.inner, screen: f11.screen });
     expect(f11.fullscreenElement === false,
         'F11 fullscreen: no document.fullscreenElement, so isNativeFullScreen() is the only signal');

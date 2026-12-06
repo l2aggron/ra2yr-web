@@ -1,6 +1,7 @@
 import { BoxedVar } from './util/BoxedVar';
 import { EventDispatcher } from './util/event';
 import { Routing } from './util/Routing';
+import { windowCoversScreen } from './util/fullScreen';
 import { Config } from './Config';
 import { IniFile } from './data/IniFile';
 import { IniSection } from './data/IniSection';
@@ -472,9 +473,9 @@ export class Application {
         this.rootEl.dataset.compactLayout = String(viewport.height <= 640 || viewport.width <= 800);
     }
     private isNativeFullScreen(): boolean {
-        const width = window.innerWidth ?? 0;
-        const height = window.innerHeight ?? 0;
-        return width >= screen.width && height >= screen.height;
+        // F11 sets no document.fullscreenElement, so the window size is the
+        // only signal; the tolerance absorbs fractional-DPI rounding.
+        return windowCoversScreen({ width: window.innerWidth ?? 0, height: window.innerHeight ?? 0 }, { width: screen.width, height: screen.height });
     }
     private updateViewportSize(isFullScreen: boolean = this.fullScreen.isFullScreen() || this.isNativeFullScreen()): void {
         const nextViewport = this.computeViewportLayout(isFullScreen);
