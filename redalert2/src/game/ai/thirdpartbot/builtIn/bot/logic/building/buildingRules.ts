@@ -78,7 +78,16 @@ export function getAdjacencyTiles(
             width: foundation?.width,
             height: foundation?.height,
         };
-        const range = computeAdjacentRect(buildingBase, buildingSize, technoRules.adjacent, placementRules.foundation);
+        const ring = computeAdjacentRect(buildingBase, buildingSize, technoRules.adjacent, placementRules.foundation);
+        // The ring holds the new building's top-left cells. It starts
+        // `adjacent + width` west of the building, so it must also reach
+        // `adjacent` cells east of it: one column (and one row) more than
+        // computeAdjacentRect gives. The engine accepts both ends
+        // (ConstructionWorker.meetsAdjacency, an inclusive rectIntersect).
+        // Without the extra column and row, an `Adjacent=2` building with
+        // the 2-cell gap below had candidates only on the west and north
+        // sides of its neighbours.
+        const range = { ...ring, width: ring.width + 1, height: ring.height + 1 };
         const adjacentTiles = getAdjacentTiles(game, range, onWater);
         if (adjacentTiles.length === 0) {
             continue;
@@ -145,8 +154,6 @@ export function getDefaultPlacementLocation(
     if (!size) {
         return undefined;
     }
-    const tiles = getAdjacencyTiles(game, playerData, technoRules, onWater, minSpace);
-
     // Score tiles: prefer close to ideal point but penalize crowding near many buildings.
     // This encourages a more spread-out base layout with room for unit movement.
     const buildings = game.getVisibleUnits(playerData.name, "self", (r: TechnoRules) => r.type === ObjectType.Building) as any;
@@ -156,6 +163,28 @@ export function getDefaultPlacementLocation(
         if (bd?.tile) buildingPositions.push(new Vector2(bd.tile.rx, bd.tile.ry));
     }
 
+    const found = findPlacement(game, playerData, idealPoint, technoRules, onWater, minSpace, buildingPositions);
+    if (found || minSpace <= 1) {
+        return found;
+    }
+    // ceiling: a 1-cell gap can crowd the paths units take between buildings.
+    // A dense base had no cell for a 3x3 building with the 2-cell gap, and its
+    // queue stood idle for the rest of the match. Retail's own AI placement
+    // (HouseClass_AutoBuild 0x4FE3E0 -> FindBuildLocation) was not read, so its
+    // gap is unknown. Upgrade path: decompile FindBuildLocation and keep its gap.
+    return findPlacement(game, playerData, idealPoint, technoRules, onWater, 1, buildingPositions);
+}
+
+function findPlacement(
+    game: GameApi,
+    playerData: PlayerData,
+    idealPoint: Vector2,
+    technoRules: TechnoRules,
+    onWater: boolean,
+    minSpace: number,
+    buildingPositions: Vector2[],
+): Tile | undefined {
+    const tiles = getAdjacencyTiles(game, playerData, technoRules, onWater, minSpace);
     const scored = tiles.map((tile) => {
         const distToIdeal = distance(tile.rx, tile.ry, idealPoint.x, idealPoint.y);
         // Count nearby buildings within 3 tiles — more neighbors = higher crowding penalty

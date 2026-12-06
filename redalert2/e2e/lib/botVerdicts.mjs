@@ -1,5 +1,6 @@
 // Verdicts for a bot-vs-bot match, drawn from the tap record of
-// `botMatch.installBotTap` (task bot-full-game, AC-3..AC-11 and AC-13).
+// `botMatch.installBotTap` (task bot-full-game, AC-3..AC-11 and AC-13; task
+// bot-superweapon-tech, AC-18).
 // Pure: no page, no browser, so the judging is unit-tested on its own
 // (botVerdicts.test.mjs).
 //
@@ -19,11 +20,17 @@ export const LIMITS = {
     swFire: 1500, // AC-8
     minCombatTypes: 3, // AC-7
     match: 43200, // the full match budget (12 min at speed 6): AC-7, AC-9, AC-10, AC-11
+    mainSw: 12000, // AC-18: ticks from the first battle lab to a main superweapon
+    mainSwBank: 2500, // AC-18: credits the bot held at some sample inside that window
 };
 
 /** SuperWeaponType ids the bot fires only on a condition: IronCurtain 1,
  * ChronoSphere 3, ChronoWarp 4, ForceShield 10 (src/game/type/SuperWeaponType.ts). */
 export const CONDITIONAL_SW = new Set([1, 3, 4, 10]);
+
+/** AC-18: the main superweapons of the three sides, and the battle labs that unlock them. */
+export const MAIN_SW = ['NAMISL', 'NAIRON', 'GAWEAT', 'GACSPH', 'YAPPET', 'YAGNTC'];
+export const LABS = ['GATECH', 'NATECH', 'YATECH'];
 
 const by = (tick, limit) => tick !== null && tick !== undefined && tick <= limit;
 
@@ -85,6 +92,48 @@ export function judgeSuperweapons(bot, horizon) {
 }
 
 /**
+ * AC-18 (task bot-superweapon-tech, AC-6): a main superweapon (`MAIN_SW`) within
+ * `LIMITS.mainSw` ticks of the bot's first battle lab (`LABS`). Both ticks come
+ * from `bot.swBuilt`: a lab carries SuperWeapon=ForceShieldSpecial, so the tap
+ * records it there. `horizon` is the bot's end of observation (its defeat or
+ * the run's last tick).
+ *
+ * PASS: a main superweapon came by the window's end. FAIL: the window closed
+ * inside the observation, a `bot.timeline` sample inside it showed at least
+ * `LIMITS.mainSwBank` credits, and no main superweapon came. UNJUDGED with the
+ * reason otherwise: no lab, a lab younger than the window at the end, or a bank
+ * under `LIMITS.mainSwBank` for the whole window (a broke bot spends on
+ * survival, not on a superweapon).
+ */
+export function judgeMainSuperweapon(bot, horizon) {
+    const built = Object.entries(bot.swBuilt ?? {});
+    const labs = built.filter(([name]) => LABS.includes(name)).sort((a, b) => a[1] - b[1]);
+    const mains = built.filter(([name]) => MAIN_SW.includes(name)).sort((a, b) => a[1] - b[1]);
+    const list = (rows) => rows.map(([name, tick]) => `${name}@${tick}`).join(', ');
+    if (!labs.length) {
+        return { verdict: UNJUDGED, detail: `no battle lab by tick ${horizon} (superweapon buildings: ${list(built) || 'none'})` };
+    }
+    const [labName, labTick] = labs[0];
+    const windowEnd = labTick + LIMITS.mainSw;
+    const lab = `${labName}@${labTick}`;
+    const inWindow = mains.filter(([, tick]) => tick <= windowEnd);
+    if (inWindow.length) {
+        return { verdict: PASS, detail: `${inWindow.map(([name, tick]) => `${name}@${tick} (+${tick - labTick} after ${lab})`).join(', ')} (limit +${LIMITS.mainSw})` };
+    }
+    const later = mains.length ? `; later: ${list(mains)}` : '';
+    if (windowEnd > horizon) {
+        return { verdict: UNJUDGED, detail: `${lab} is younger than ${LIMITS.mainSw} ticks at the end of observation (tick ${horizon}); no main superweapon yet` };
+    }
+    const samples = (bot.timeline ?? []).filter((row) => row.tick >= labTick && row.tick <= windowEnd);
+    const richest = samples.reduce((best, row) => (best === null || row.credits > best.credits ? row : best), null);
+    const bank = richest ? `${richest.credits} credits at tick ${richest.tick}` : 'no timeline sample';
+    if (richest && richest.credits >= LIMITS.mainSwBank) {
+        return { verdict: FAIL, detail: `no main superweapon within ${LIMITS.mainSw} ticks of ${lab} (window to ${windowEnd}), though the bank held ${bank}${later}` };
+    }
+    return { verdict: UNJUDGED, detail: `the bank stayed under ${LIMITS.mainSwBank} in the window ${labTick}..${windowEnd} after ${lab} (most: ${bank})${later}` };
+}
+
+/**
  * Whether the whole-match clauses AC-7, AC-9 and AC-10 can FAIL for this bot:
  * the run reached the full match budget (`LIMITS.match`, not a shortened
  * `E2E_BOT_BUDGET_TICKS`), or this bot itself was defeated. A winner of a short
@@ -94,7 +143,7 @@ export const lateFor = (bot, lastTick, budget = LIMITS.match) =>
     lastTick >= budget || (bot.defeatedTick !== null && bot.defeatedTick !== undefined);
 
 /**
- * Per-bot verdicts, AC-3..AC-10. `run`: `{ lastTick, budget, enemyYard,
+ * Per-bot verdicts, AC-3..AC-10 and AC-18. `run`: `{ lastTick, budget, enemyYard,
  * enemyBuilt }`. AC-7, AC-9 and AC-10 PASS whenever their condition was met;
  * FAIL only when `lateFor` holds; UNJUDGED otherwise. `enemyYard` /
  * `enemyBuilt` say whether a hostile bot ever stood a construction yard / any
@@ -118,6 +167,7 @@ export function judgeBot(bot, { lastTick, budget = LIMITS.match, enemyYard = tru
     if (combat.length >= LIMITS.minCombatTypes && exclusive.length > 0) out['AC-7'] = { verdict: PASS, detail: ac7 };
     else out['AC-7'] = open(ac7);
     out['AC-8'] = judgeSuperweapons(bot, horizon);
+    out['AC-18'] = judgeMainSuperweapon(bot, horizon);
     if (bot.intrusion) out['AC-9'] = { verdict: PASS, detail: `${bot.intrusion.unit} ${bot.intrusion.dist} cells from ${bot.intrusion.yardOf}'s yard at tick ${bot.intrusion.tick}` };
     else if (!enemyYard) out['AC-9'] = { verdict: UNJUDGED, detail: `no enemy construction yard ever stood (tick ${horizon})` };
     else out['AC-9'] = open(`no combat unit within the radius of an enemy yard by tick ${horizon}`);

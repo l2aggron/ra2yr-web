@@ -1,6 +1,7 @@
 // Bots play a whole skirmish against each other while the local player observes
-// (task bot-full-game, yr-port 5.6a; AC-1..AC-16 of its doc). A measuring run:
-// a red per-bot criterion is a defect of the bot, recorded with its numbers.
+// (task bot-full-game, yr-port 5.6a; AC-1..AC-16 of its doc; AC-17 and AC-18 from
+// task bot-superweapon-tech, yr-port 5.6e). A measuring run: a red per-bot
+// criterion is a defect of the bot, recorded with its numbers.
 //
 // The scene: the local player is an observer; N bots (default two, Brutal,
 // Americans against Russians) on riverram.map at game speed 6. The free camera
@@ -21,9 +22,12 @@
 // Phases, each captioned on the recording with the criteria in play:
 //   economy       ticks 0..5400: yard, refinery, two collectors, income  AC-3..AC-6
 //   army          the factories produce                                  AC-7
-//   superweapons  from the first superweapon building                    AC-8
+//   superweapons  from the first superweapon building                    AC-8 AC-18
 //   assault       from the first intrusion near an enemy yard            AC-9 AC-10 (AC-13)
 //   end           onEnd and the score screen                             AC-11 AC-12
+// AC-17 (lobby): the match carries the lobby's Superweapons option (E2E_BOT_SUPERWEAPONS).
+// AC-18 (per bot): a main superweapon within 12000 ticks of the first battle
+// lab, judged when the bank held 2500 credits in that window.
 // The verdict table (PASS / FAIL / UNJUDGED with the numbers, botVerdicts.mjs)
 // is printed and written as JSON to the output directory before the
 // expectations run; UNJUDGED is reported, never asserted.
@@ -70,7 +74,7 @@ const POLL_MS = 4000;
 const PHASES = [
     { name: 'economy', acs: 'AC-3 AC-4 AC-5 AC-6' },
     { name: 'army', acs: 'AC-7' },
-    { name: 'superweapons', acs: 'AC-8' },
+    { name: 'superweapons', acs: 'AC-8 AC-18' },
     { name: 'assault', acs: 'AC-9 AC-10 AC-13' },
     { name: 'end', acs: 'AC-11 AC-12' },
 ];
@@ -144,7 +148,7 @@ export async function run({ page, config, expect, table, section, log }) {
     });
     log(`  skirmish running at speed ${config.gameSpeed} (lobby ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);
 
-    section('AC-1 / AC-2: speed and seats');
+    section('AC-1 / AC-2 / AC-17: speed, seats and the Superweapons option');
     expect(config.gameSpeed === 6 && speed.lobbySpeed === 6 && speed.speed === GameSpeed.computeGameSpeed(6),
         'AC-1: the match runs at game speed 6 (x4 = 60 ticks/s)', speed);
     expect(lobby.map?.toLowerCase() === mapName.toLowerCase(), `the lobby is on ${mapName}`, lobby.map);
@@ -160,7 +164,7 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(hostileOk, `AC-2: bots are hostile across teams${p.teams.length ? ` (${p.teams.join(',')})` : ''} and allied within one`, seat.hostile);
     const gameSuperWeapons = await page.evaluate(() => window.__ra2debug.game.gameOpts.superWeapons);
     expect(gameSuperWeapons === p.superWeapons,
-        `AC-8: the match has the Superweapons option ${p.superWeapons ? 'on' : 'off'} (E2E_BOT_SUPERWEAPONS)`, { lobby: lobby.superWeapons, game: gameSuperWeapons });
+        `AC-17: the match has the Superweapons option ${p.superWeapons ? 'on' : 'off'} (E2E_BOT_SUPERWEAPONS)`, { lobby: lobby.superWeapons, game: gameSuperWeapons });
     const hasAlliance = p.bots.some((_, i) => p.bots.some((__, j) => i !== j && sameTeam(i, j)));
 
     const tap = await installBotTap(page, { radius: INTRUSION_RADIUS });

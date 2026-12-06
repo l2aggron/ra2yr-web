@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { judgeBot, judgeSuperweapons, judgeEnd, judgeAllies, lateFor, PASS, FAIL, UNJUDGED } from './botVerdicts.mjs';
+import { judgeBot, judgeSuperweapons, judgeEnd, judgeAllies, lateFor, LIMITS, PASS, FAIL, UNJUDGED } from './botVerdicts.mjs';
 
 // Task bot-full-game: the verdict rules of the bot-full-game scenario, judged
 // without a browser.
@@ -137,5 +137,64 @@ describe('AC-7 / AC-9 / AC-10 in a run shorter than the match budget', () => {
         expect(lateFor(bot(), 5400)).toBe(false);
         expect(lateFor(bot(), 43200)).toBe(true);
         expect(lateFor(bot({ defeatedTick: 100 }), 200)).toBe(true);
+    });
+});
+
+describe('AC-18 (task bot-superweapon-tech, AC-6): a main superweapon within 12000 ticks of the battle lab', () => {
+    // A timeline sample every 600 ticks, as the tap writes it, with a flat bank.
+    const timeline = (from, to, credits) => {
+        const rows = [];
+        for (let tick = from; tick <= to; tick += 600) rows.push({ tick, credits });
+        return rows;
+    };
+    const yuri = (swBuilt, credits = 7555) => bot({ swBuilt, timeline: timeline(0, 43200, credits) });
+
+    test('PASS: YAPPET 4890 ticks after YATECH, through judgeBot', () => {
+        const v = judgeBot(yuri({ YATECH: 9540, YAPPET: 14430 }), { lastTick: 43200 })['AC-18'];
+        expect(v.verdict).toBe(PASS);
+        expect(v.detail).toContain('YAPPET@14430 (+4890 after YATECH@9540)');
+    });
+
+    test('PASS: a main superweapon exactly at the window end; the Allied pair is named by its first one', () => {
+        expect(judgeBot(yuri({ GATECH: 9060, GAWEAT: 9060 + LIMITS.mainSw }), { lastTick: 43200 })['AC-18'].verdict).toBe(PASS);
+        const v = judgeBot(yuri({ GATECH: 9060, GACSPH: 17640, GAWEAT: 14880 }), { lastTick: 43200 })['AC-18'];
+        expect(v.detail.indexOf('GAWEAT@14880')).toBeLessThan(v.detail.indexOf('GACSPH@17640'));
+    });
+
+    test('FAIL: the window closed inside the run, the bank held 2500 or more in it, no main superweapon', () => {
+        // Measure 2: YATECH at 15540, then NACLON only, with 7555..13790 credits.
+        const v = judgeBot(yuri({ YATECH: 15540 }), { lastTick: 43323 })['AC-18'];
+        expect(v.verdict).toBe(FAIL);
+        expect(v.detail).toContain('YATECH@15540');
+        expect(v.detail).toContain('7555 credits');
+        // A main superweapon after the window does not save the verdict; it is named.
+        const late = judgeBot(yuri({ YATECH: 15540, YAGNTC: 15540 + LIMITS.mainSw + 1 }), { lastTick: 43323 })['AC-18'];
+        expect(late.verdict).toBe(FAIL);
+        expect(late.detail).toContain(`later: YAGNTC@${15540 + LIMITS.mainSw + 1}`);
+        // A defeat after the window closes the observation as the run's end does.
+        expect(judgeBot({ ...yuri({ NATECH: 10000 }), defeatedTick: 22000 }, { lastTick: 22000 })['AC-18'].verdict).toBe(FAIL);
+    });
+
+    test('UNJUDGED: no battle lab', () => {
+        const v = judgeBot(yuri({ AMRADR: 5490 }), { lastTick: 43200 })['AC-18'];
+        expect(v.verdict).toBe(UNJUDGED);
+        expect(v.detail).toContain('no battle lab');
+    });
+
+    test('UNJUDGED: the lab is younger than 12000 ticks at the end of observation (run end or defeat)', () => {
+        const run = judgeBot(yuri({ YATECH: 35000 }), { lastTick: 43200 })['AC-18'];
+        expect(run.verdict).toBe(UNJUDGED);
+        expect(run.detail).toContain('younger than 12000 ticks');
+        expect(judgeBot({ ...yuri({ YATECH: 10500 }), defeatedTick: 20000 }, { lastTick: 43200 })['AC-18'].verdict).toBe(UNJUDGED);
+    });
+
+    test('UNJUDGED: the bank stayed under 2500 at every sample of the window', () => {
+        // Measure 4, AI3: YATECH at 10500, credits 0..361 for the rest of the match.
+        const v = judgeBot(yuri({ YATECH: 10500 }, 361), { lastTick: 30066 })['AC-18'];
+        expect(v.verdict).toBe(UNJUDGED);
+        expect(v.detail).toContain('under 2500');
+        // A rich sample outside the window does not count.
+        const outside = bot({ swBuilt: { YATECH: 10500 }, timeline: [...timeline(10500, 22500, 361), { tick: 23100, credits: 9000 }] });
+        expect(judgeBot(outside, { lastTick: 30066 })['AC-18'].verdict).toBe(UNJUDGED);
     });
 });

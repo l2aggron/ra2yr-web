@@ -1,6 +1,6 @@
 import { GameApi, PlayerData, QueueStatus, QueueType, TechnoRules } from "../../../../game-api";
 import { MissionContext } from "../../common/context";
-import { DebugLogger, maxBy } from "../../common/utils";
+import { DebugLogger } from "../../common/utils";
 import { buildStructureAtLocation, Mission, MissionAction, noop } from "../mission";
 import { GlobalThreat } from "../../threat/threat";
 import {
@@ -49,6 +49,13 @@ const SAME_STRUCTURE_HARD_CAP = 8;
 // While a structure is in production, the placement search only needs to be
 // fresh when the building actually completes — not every mission pass.
 const QUEUED_PLACEMENT_REFRESH_TICKS = 60;
+
+// On an idle queue, the options tried for a placement per pass, best first.
+// ceiling: a placement search scores hundreds of tiles, so a pass stops after
+// this many misses; a fourth-ranked option with room waits until one of the
+// first three is placed or drops out. Upgrade path: cache misses per name for a
+// few hundred ticks and walk further down the list.
+const MAX_PLACEMENT_SEARCHES_PER_PASS = 3;
 
 // Legacy mission encompassing the old "build queue" logic.
 export class BaseBuildingMission extends Mission {
@@ -148,19 +155,24 @@ export class BaseBuildingMission extends Mission {
             };
         });
 
-        const bestOption = maxBy(optionWithPriority, (option) => option.priority);
+        // Ask for the best option that has somewhere to stand. Stopping at the
+        // top option alone left a whole queue idle while that one building had
+        // no place: a Yuri bot's Armory queue held YAGNTC as its best option
+        // with no location from tick 17585 to the end of a 30066-tick match,
+        // and built neither the Genetic Mutator nor a single defence after it.
+        // The sort is stable: of two equal priorities the earlier option wins.
+        const ranked = optionWithPriority
+            .filter((entry) => entry.priority > 0)
+            .sort((a, b) => b.priority - a.priority)
+            .slice(0, MAX_PLACEMENT_SEARCHES_PER_PASS);
 
-        if (!bestOption || bestOption.priority <= 0) {
-            return noop();
+        for (const { option, priority } of ranked) {
+            const location = this.getBestLocationForStructure(game, playerData, option);
+            if (location) {
+                return buildStructureAtLocation(option.name, priority, location.rx, location.ry);
+            }
         }
-
-        const bestLocation = this.getBestLocationForStructure(game, playerData, bestOption.option);
-
-        if (!bestLocation) {
-            return noop();
-        }
-
-        return buildStructureAtLocation(bestOption.option.name, bestOption.priority, bestLocation.rx, bestLocation.ry);
+        return noop();
     }
 
     getGlobalDebugText(): string | undefined {
