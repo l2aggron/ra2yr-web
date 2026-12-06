@@ -991,12 +991,13 @@ export class Projectile extends GameObject {
             }
         }
         if (warhead.rules.electricAssault) {
-            if (this.fromObject?.isUnit() &&
+            // Retail BulletClass::Detonate 0x4690B0 (c:84068-84081): infantry shooter,
+            // building target, no owner test.
+            if (this.fromObject?.isInfantry() &&
                 !this.fromObject.isDestroyed &&
                 targetObj?.isBuilding() &&
                 !targetObj.isDestroyed &&
-                targetObj.overpoweredTrait &&
-                targetObj.owner === this.fromPlayer) {
+                targetObj.overpoweredTrait) {
                 targetObj.overpoweredTrait.chargeFrom(this.fromObject);
             }
             shouldDetonate = false;

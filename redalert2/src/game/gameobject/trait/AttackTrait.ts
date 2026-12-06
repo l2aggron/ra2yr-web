@@ -309,12 +309,10 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             return 1;
         }
         // K (c:625765-771): an ElectricAssault Secondary at an Overpowerable building.
-        // ceiling: own buildings only; retail takes an allied one too
-        // (IsAlliedWithObjectSimpleHouse). Row 5.4zk moves this, the
-        // WeaponTargeting gate and OverpoweredTrait together.
+        // Own or allied building (IsAlliedWithObjectSimpleHouse, c:625765-771).
         if (techno?.isBuilding() &&
             techno.overpoweredTrait &&
-            techno.owner === e.owner &&
+            s.areFriendly(techno, e) &&
             secondary.warhead.rules.electricAssault) {
             return 1;
         }

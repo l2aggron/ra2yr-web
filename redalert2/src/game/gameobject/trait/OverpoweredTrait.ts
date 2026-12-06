@@ -28,7 +28,6 @@ export class OverpoweredTrait {
             this.chargers.forEach((charger) => {
                 if (charger.isDestroyed ||
                     charger.isCrashing ||
-                    charger.owner !== gameObject.owner ||
                     charger.attackTrait?.currentTarget?.obj !== gameObject) {
                     this.chargers.delete(charger);
                     needsUpdate = true;

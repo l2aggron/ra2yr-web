@@ -6,6 +6,7 @@ import { AttackState } from '@/game/gameobject/trait/AttackTrait';
 import { AttackTask } from '@/game/gameobject/task/AttackTask';
 import { WaitTicksTask } from '@/game/gameobject/task/system/WaitTicksTask';
 import { TaskRunner } from '@/game/gameobject/task/system/TaskRunner';
+import { OverpoweredTrait } from '@/game/gameobject/trait/OverpoweredTrait';
 import { PrismStage, PrismTrait } from '@/game/gameobject/trait/PrismTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { Building } from '@/game/gameobject/Building';
@@ -405,5 +406,21 @@ describe('the Building factory attaches the charge state (5.4zd AC-13, AC-14)', 
         const pillbox = factoryBuilding('GAPILL', { fireUp: 0, isAnimDelayedFire: false });
         expect(pillbox.prismTrait).toBeUndefined();
         expect(pillbox.traits.find(PrismTrait)).toBeUndefined();
+    });
+});
+
+describe('OverpoweredTrait keeps a charger of another owner (yr-allied-overpower-charge AC-8)', () => {
+    test('AC-8 an allied charger that targets the coil stays counted after a tick', () => {
+        const coil: any = { poweredTrait: { isPoweredOn: () => true }, unitOrderTrait: { getCurrentTask: () => undefined }, owner: { name: 'red' } };
+        const trait = new OverpoweredTrait(coil);
+        const ally: any = { owner: { name: 'ally' }, isDestroyed: false, isCrashing: false, attackTrait: { currentTarget: { obj: coil } } };
+        trait.chargeFrom(ally);
+        expect(trait.isOverpowered()).toBe(true);
+        trait[NotifyTick.onTick](coil);
+        expect(trait.isOverpowered()).toBe(true);
+        // The prune still works for the other reasons: the charger turns elsewhere.
+        ally.attackTrait.currentTarget = { obj: {} };
+        trait[NotifyTick.onTick](coil);
+        expect(trait.isOverpowered()).toBe(false);
     });
 });

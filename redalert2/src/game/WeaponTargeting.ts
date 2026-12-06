@@ -156,7 +156,18 @@ export class WeaponTargeting {
             this.targetChecks.push((target, context, alliances, forcefire, shift) => !(!shift || !target?.isBuilding() || target.name !== prismType || target.owner !== this.gameObject.owner));
         }
         else if (this.warheadRules.electricAssault) {
-            this.targetChecks.push((target, context, alliances, forcefire, shift) => !((!forcefire && !shift) || !target?.isBuilding() || !target.overpoweredTrait || target.owner !== this.gameObject.owner));
+            // Forced: own or allied building (SelectWeapon K, c:625765-771). Passive:
+            // own house only (retail searches 0x4D4FC0, 0x4D5070, 0x4D6AA0 compare owners).
+            // Here `alliances` is the game and `shift` is the passive flag.
+            this.targetChecks.push((target, context, alliances, forcefire, shift) => {
+                if (!target?.isBuilding() || !target.overpoweredTrait) {
+                    return false;
+                }
+                if (forcefire) {
+                    return !!alliances?.areFriendly(target, this.gameObject);
+                }
+                return !!shift && target.owner === this.gameObject.owner;
+            });
         }
         else if (this.weaponRules.damage < 0) {
             this.targetChecks.push((target, context, alliances) => !!(target !== this.gameObject &&

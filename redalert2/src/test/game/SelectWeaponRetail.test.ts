@@ -1633,6 +1633,35 @@ describe('AC-25: master\'s weapon for the stock regression pairs', () => {
         expect(choose(red('SHK', 'infantry'), gi())).toBe('ElectricBolt');
         expect(choose(red('SHK', 'infantry'), techno('TESLA', 'building'))).toBe('ElectricBolt');
     });
+    describe('[SHK] against an allied or enemy coil (yr-allied-overpower-charge)', () => {
+        const ALLY: any = { name: 'ally', country: { side: 1 } };
+        // RED and ALLY are friends; BLUE is the enemy.
+        const alliedGame: any = { ...game, areFriendly: (a: any, b: any) => a.owner === b.owner || [a.owner, b.owner].every((o: any) => o === RED || o === ALLY) };
+        const chooseAllied = (firer: any, target: any, o: { force?: boolean; passive?: boolean } = {}) =>
+            attackTrait.selectWeaponVersus(firer, target, alliedGame, !!o.force, !!o.passive)?.rules.name;
+        const canTarget = (target: any, force: boolean, passive: boolean) =>
+            red('SHK', 'infantry').secondaryWeapon.targeting.canTarget(target, target.tile, alliedGame, force, passive);
+        const allyCoil = () => techno('TESLA', 'building', { owner: ALLY });
+
+        test('AC-1 a force order at an allied coil chooses the Secondary', () => {
+            expect(chooseAllied(red('SHK', 'infantry'), allyCoil(), { force: true })).toBe('AssaultBolt');
+        });
+        test('AC-2 the legality gate accepts a forced allied coil', () => {
+            expect(canTarget(allyCoil(), true, false)).toBe(true);
+        });
+        test('AC-3 the legality gate refuses an allied coil in a passive scan', () => {
+            expect(canTarget(allyCoil(), false, true)).toBe(false);
+        });
+        test('AC-4 the legality gate accepts the own coil in a passive scan', () => {
+            expect(canTarget(techno('TESLA', 'building', { owner: RED }), false, true)).toBe(true);
+        });
+        test('AC-5 the legality gate refuses an enemy coil, forced or passive', () => {
+            const enemy = techno('TESLA', 'building', { owner: BLUE });
+            expect(canTarget(enemy, true, false)).toBe(false);
+            expect(canTarget(enemy, false, true)).toBe(false);
+            expect(chooseAllied(red('SHK', 'infantry'), enemy, { force: true })).toBe('ElectricBolt');
+        });
+    });
     test('[SCHP], [CAOS]', () => {
         expect(choose(red('SCHP', 'vehicle'), htk())).toBe('BlackHawkCannon');
         expect(choose(red('CAOS', 'vehicle'), htk())).toBe('ChaosAttack');
