@@ -127,8 +127,10 @@ export class CombatDamageRules {
         this.ivanIconFlickerRate = ini.getNumber("IvanIconFlickerRate");
         this.ivanTimedDelay = ini.getNumber("IvanTimedDelay");
         this.ivanWarhead = ini.getString("IvanWarhead");
-        this.bunkerDamageMultiplier = X87Chop.toFloat32(ini.getDouble("BunkerDamageMultiplier", Math.fround(1.3)));
-        this.bunkerROFMultiplier = X87Chop.toFloat32(ini.getDouble("BunkerROFMultiplier", Math.fround(1.3)));
+        // Rules+0xF4C/+0xF50 are float32; RulesClass::RulesClass stores 1.0 in both
+        // (`mov [esi+0F4Ch], eax` with eax = 3F800000h, asm:1062439-1062447).
+        this.bunkerDamageMultiplier = X87Chop.toFloat32(ini.getDouble("BunkerDamageMultiplier", Math.fround(1)));
+        this.bunkerROFMultiplier = X87Chop.toFloat32(ini.getDouble("BunkerROFMultiplier", Math.fround(1)));
         this.bunkerWeaponRangeBonus = ini.getNumber("BunkerWeaponRangeBonus", 2);
         // Retail rulesmd.ini keeps OpenToppedRangeBonus in [CombatDamage], not [General]
         this.openToppedRangeBonus = ini.getNumber("OpenToppedRangeBonus", 1);

@@ -265,9 +265,11 @@ export class GeneralRules {
         this.infantryBlinkDisguiseTime = ini.getNumber('InfantryBlinkDisguiseTime');
         this.lightningStorm = new LightningStormRules().readIni(ini);
         // Rules+0x578/0x570/0x574 are float32 (ReadDouble, then fstp dword; asm 1072783-1072805).
+        // Constructor defaults: +0x570 = 3F000000h (0.5), +0x574 = 3F666666h (float32 0.9),
+        // +0x578 = +0x57C = 3F800000h (1.0) (asm:1061777-1061781).
         this.lowPowerPenaltyModifier = X87Chop.toFloat32(ini.getDouble('LowPowerPenaltyModifier', Math.fround(1)));
         this.minLowPowerProductionSpeed = X87Chop.toFloat32(ini.getDouble('MinLowPowerProductionSpeed', Math.fround(0.5)));
-        this.maxLowPowerProductionSpeed = X87Chop.toFloat32(ini.getDouble('MaxLowPowerProductionSpeed', Math.fround(1)));
+        this.maxLowPowerProductionSpeed = X87Chop.toFloat32(ini.getDouble('MaxLowPowerProductionSpeed', Math.fround(0.9)));
         this.maximumCheerRate = ini.getNumber('MaximumCheerRate');
         this.maximumQueuedObjects = ini.getNumber('MaximumQueuedObjects');
         this.maxWaypointPathLength = ini.getNumber('MaxWaypointPathLength');

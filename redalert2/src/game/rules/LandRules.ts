@@ -12,9 +12,11 @@ export class LandRules {
             if (SpeedType[key] !== undefined) {
                 // Retail LoadSpeedTypes (asm:1079584-1079605): `fcomp dbl_7E1718` keeps the value
                 // only when it is below 1.0 (a negative one too), else loads 1.0; then
-                // `fstp dword` stores it as a float32 under the game's chop mode.
+                // `fstp dword` stores it as a float32 under the game's chop mode. Every read
+                // pushes the default 1.0 (`push 3FF00000h; push 0`, asm:1079579-1079580), so a
+                // present but empty key (`Track=`) reads 1.0, not 0.
                 this.speedModifiers.set(SpeedType[key as keyof typeof SpeedType],
-                    X87Chop.toFloat32(Math.min(ini.getDouble(key), 1)));
+                    X87Chop.toFloat32(Math.min(ini.getDouble(key, 1), 1)));
             }
         });
         return this;
