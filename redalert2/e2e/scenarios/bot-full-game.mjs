@@ -42,14 +42,15 @@
 //   E2E_BOT_BREAK        bot:<n> silences the bot in AI slot n from its first tick (AC-16)
 //   E2E_MAP              the map                                         (riverram.map)
 //   E2E_BOT_SUPERWEAPONS 1 | 0: the lobby's Superweapons option          (1)
-//   E2E_BOT_PROBE        ticks between logged looks inside each bot's structure choice, 0 = off (0)
+//   E2E_BOT_PROBE        ticks between logged looks inside each bot's structure choice and attacks,
+//                        plus the damage counters on the log line, 0 = off (0)
 // The 2-on-2 run of AC-13: E2E_MAP=mojosprt.map
 //   E2E_BOT_SIDES=Americans,Russians,YuriCountry,Americans E2E_BOT_TEAMS=0,0,1,1
 import fs from 'node:fs';
 import path from 'node:path';
 import { GameSpeed, caption, markAction } from '../lib/game.mjs';
 import { breakEngine, scoreScreenState } from '../lib/match.mjs';
-import { toBotMatch, frameBots, recheckFrame, installBotTap, botTapState, botMatchTick, botBuildProbe } from '../lib/botMatch.mjs';
+import { toBotMatch, frameBots, recheckFrame, installBotTap, botTapState, botMatchTick, botBuildProbe, botAttackProbe } from '../lib/botMatch.mjs';
 import { judgeBot, judgeEnd, judgeAllies, lateFor, LIMITS, PASS, FAIL, UNJUDGED } from '../lib/botVerdicts.mjs';
 import { AiDifficulty } from '../../src/game/gameopts/GameOpts.ts';
 import { NO_TEAM_ID } from '../../src/game/gameopts/constants.ts';
@@ -124,6 +125,7 @@ const pollState = (page) => page.evaluate(() => {
         collectors: s.collectors, income: s.income, produced: s.produced, swBuilt: s.swBuilt,
         swReady: s.swReady, swActivated: s.swActivated, intrusion: s.intrusion,
         structureHits: { hits: s.structureHits.hits, hp: s.structureHits.hp }, allyAimed: { count: s.allyAimed.count },
+        structureDamage: s.structureDamage, unitDamage: s.unitDamage,
         defeatedTick: s.defeatedTick, credits: s.credits,
     }]));
     return { tick: game?.currentTick ?? tap.lastTick, status: game?.status ?? null, ended: tap.ended, bots };
@@ -223,11 +225,17 @@ export async function run({ page, config, expect, table, section, log }) {
         if (s.status !== null) {
             await caption(page, `${title}  t=${s.tick}\n${PHASES[phase].name} (${PHASES[phase].acs})\n${bots.map(botLine).join('\n')}`);
         }
-        if (polls++ % 4 === 0) log(`  t=${s.tick} ${PHASES[phase].name}: ${bots.map(botLine).join(' || ')}`);
+        // A probe run (E2E_BOT_PROBE > 0) adds the diagnosis counters to each bot's part of the line.
+        const logLine = (b) => probeEvery > 0
+            ? `${botLine(b)} sdmg ${JSON.stringify(b.structureDamage)} udmg ${b.unitDamage.hits}/${b.unitDamage.hp}`
+            : botLine(b);
+        if (polls++ % 4 === 0) log(`  t=${s.tick} ${PHASES[phase].name}: ${bots.map(logLine).join(' || ')}`);
         if (s.ended || s.tick >= p.budget) break;
         if (s.status !== null && s.tick >= nextProbe) {
             const probe = await botBuildProbe(page);
             if (probe) for (const b of probe.bots) log(`  probe t=${probe.tick} ${JSON.stringify(b)}`);
+            const attack = await botAttackProbe(page);
+            if (attack) for (const b of attack.bots) log(`  attack-probe t=${attack.tick} ${JSON.stringify(b)}`);
             nextProbe = s.tick + probeEvery;
         }
         if (s.status !== null && s.tick >= nextRecheck) {

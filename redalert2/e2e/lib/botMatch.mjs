@@ -18,6 +18,8 @@
 import { click, toMenu, setLobbyMap, setLobbySpeed, setLobbySuperWeapons, gameSpeedState } from './browser.mjs';
 import { EventType, revealMap, revealCast, frameCast } from './game.mjs';
 import { config } from './config.mjs';
+import { OrderType } from '../../src/game/order/OrderType.ts';
+import { ObjectType } from '../../src/engine/type/ObjectType.ts';
 import { IsoCoords } from '../../src/engine/IsoCoords.ts';
 import { NO_TEAM_ID, OBS_COUNTRY_ID } from '../../src/game/gameopts/constants.ts';
 
@@ -284,7 +286,13 @@ export async function recheckFrame(page, { pad }) {
  *     structureHits { hits, hp, firstTick, last [rows] } on the strict rule (the
  *       attacker's own target, a hostile tapped bot's building), loose { hits, hp }
  *       on the looser one,
- *     allyAimed / allySplash { count, hp, rows },
+ *     structureDamage[attacker name] = { hits, hp, strict, aimedNone, aimedOther }:
+*       every hit on a building of a hostile tapped bot, whatever the attacker
+*       aimed at (strict = its own target was that building, aimedNone = it had
+*       no target, aimedOther = it aimed at some other object); a diagnosis
+*       field, no verdict reads it,
+*     unitDamage { hits, hp }: hits on non-building objects of a hostile tapped bot,
+*     allyAimed / allySplash { count, hp, rows },
  *     defeatedTick, timeline [{ tick, credits, buildings, refineries, collectors, income, combat }]
  *   }
  *
@@ -349,6 +357,7 @@ export const installBotTap = (page, { every = 30, radius = 15, timelineEvery = 6
             income: { base: 0, credited: 0, unloads: 0, firstTick: null }, credits: p.credits,
             produced: {}, swBuilt: {}, swLost: {}, swReady: [], swActivated: [],
             intrusion: null, structureHits: { hits: 0, hp: 0, firstTick: null, last: [], loose: { hits: 0, hp: 0 } },
+            structureDamage: {}, unitDamage: { hits: 0, hp: 0 },
             allyAimed: { count: 0, hp: 0, rows: [] }, allySplash: { count: 0, hp: 0, rows: [] },
             defeatedTick: null, timeline: [],
         };
@@ -508,6 +517,22 @@ export const installBotTap = (page, { every = 30, radius = 15, timelineEvery = 6
             if (bucket.rows.length < 30) bucket.rows.push(row);
             return;
         }
+        // Diagnosis counters (no verdict reads them): every hit on a hostile
+        // tapped bot's object, regardless of aim; neutral owners are not tapped.
+        if (state.has(to)) {
+            if (e.target?.isBuilding?.()) {
+                const name = e.attacker?.obj?.name ?? 'none';
+                const b = s.structureDamage[name] ??= { hits: 0, hp: 0, strict: 0, aimedNone: 0, aimedOther: 0 };
+                b.hits++;
+                b.hp += e.damageHitPoints;
+                if (aimedStrict) b.strict++;
+                else if (!aimedAt) b.aimedNone++;
+                else b.aimedOther++;
+            } else {
+                s.unitDamage.hits++;
+                s.unitDamage.hp += e.damageHitPoints;
+            }
+        }
         if (!e.target?.isBuilding?.()) return;
         if (aimed) {
             s.structureHits.loose.hits++;
@@ -624,4 +649,105 @@ export async function botBuildProbe(page, { top = 6 } = {}) {
         }
         return { tick: game.currentTick, bots: out };
     }, top);
+}
+
+/**
+ * One look inside each bot's attacks, for a diagnosis run (`E2E_BOT_PROBE=<ticks>`
+ * of bot-full-game; task bot-allied-structure-assault). Per bot:
+ *   attacks [{ name, state (AttackMissionState: 0 Preparing, 1 Attacking,
+ *     2 Retreating), units, unitNames { name: count }, area { x, y }, intent,
+ *     squad (SquadState: 0 Gathering, 1 Attacking), lastTarget (the squad's
+ *     `debugLastTarget`), leader { x, y, dist } (dist to the attack area),
+ *     near { buildings, armedBuildings, units } (hostiles within the squad's
+ *     ATTACK_SCAN_AREA of the leader, neutral owners skipped),
+ *     orders { 'Attack:building' | 'AttackMove' | ...: count } (the last order
+ *     the squad gave each unit) }],
+ *   targets { building, armedBuilding, unit, none: count } over every combat
+ *     unit the bot owns (not a building, not a harvester), by its
+ *     `attackTrait.currentTarget`, plus deployedInf (deployed E1/GGI),
+ *   missions { constructor name: count } for the other missions.
+ * Reads private fields of the built-in bot (`innerBot`,
+ * `missionController.missions`, AttackMission `state`/`squad`/`attackArea`/
+ * `targetIntent`, CombatSquad `state`/`leaderId`/`debugLastTarget`/
+ * `lastOrderGiven`), so it is a probe, not an assertion. It only reads: no call
+ * draws from the game RNG or changes bot state.
+ */
+export async function botAttackProbe(page) {
+    const orderNames = Object.fromEntries(Object.entries(OrderType).filter(([, v]) => typeof v === 'number').map(([k, v]) => [v, k]));
+    const typeNames = Object.fromEntries(Object.entries(ObjectType).filter(([, v]) => typeof v === 'number').map(([k, v]) => [v, k]));
+    return page.evaluate(([orderName, typeName]) => {
+        const game = window.__ra2debug?.game;
+        if (!game?.botManager) return null;
+        // combatSquad.ts ATTACK_SCAN_AREA (module-private, mirrored here).
+        const SCAN = 15;
+        const inc = (h, k) => { h[k] = (h[k] ?? 0) + 1; };
+        const armed = (o) => Boolean(o?.primaryWeapon || o?.secondaryWeapon);
+        const out = [];
+        for (const [player, adapter] of game.botManager.bots) {
+            const inner = adapter?.innerBot;
+            if (!inner || player.defeated) continue;
+            const row = { bot: player.name };
+            try {
+                const api = inner.gameApi;
+                const unitData = (id) => {
+                    try {
+                        return api.getUnitData(id);
+                    } catch {
+                        // getUnitData throws on a non-techno id; such an id is "unknown" here.
+                        return undefined;
+                    }
+                };
+                const kindOf = (d) => !d ? 'gone' : d.type === 2 ? (armed(d) ? 'armedBuilding' : 'building') : (typeName[d.type] ?? String(d.type));
+                row.attacks = [];
+                row.missions = {};
+                for (const m of inner.missionController?.missions ?? []) {
+                    const cls = m?.constructor?.name ?? '?';
+                    if (cls !== 'AttackMission') {
+                        inc(row.missions, cls);
+                        continue;
+                    }
+                    const sq = m.squad;
+                    const ids = m.getUnitIds?.() ?? [];
+                    const unitNames = {};
+                    for (const id of ids) inc(unitNames, unitData(id)?.name ?? 'gone');
+                    const a = { name: m.getUniqueName?.(), state: m.state, units: ids.length, unitNames,
+                        area: m.attackArea ? { x: m.attackArea.x, y: m.attackArea.y } : null, intent: m.targetIntent ?? null,
+                        squad: sq?.state ?? null, lastTarget: sq?.debugLastTarget ?? null, leader: null, near: null, orders: {} };
+                    const leader = sq?.leaderId != null ? unitData(sq.leaderId) : undefined;
+                    if (leader?.tile) {
+                        const lx = leader.tile.rx, ly = leader.tile.ry;
+                        a.leader = { x: lx, y: ly, dist: a.area ? Math.round(Math.hypot(lx - a.area.x, ly - a.area.y) * 10) / 10 : null };
+                        const near = { buildings: 0, armedBuildings: 0, units: 0 };
+                        for (const { unitId } of inner.matchAwareness?.getHostilesNearPoint?.(lx, ly, SCAN) ?? []) {
+                            const d = unitData(unitId);
+                            if (!d || d.owner === '@@NEUTRAL@@') continue;
+                            if (d.type === 2) near[armed(d) ? 'armedBuildings' : 'buildings']++;
+                            else near.units++;
+                        }
+                        a.near = near;
+                    }
+                    for (const { action } of Object.values(sq?.lastOrderGiven ?? {})) {
+                        const order = orderName[action?.orderType] ?? String(action?.orderType);
+                        inc(a.orders, action?.targetId != null ? `${order}:${kindOf(unitData(action.targetId))}` : order);
+                    }
+                    row.attacks.push(a);
+                }
+                const targets = { building: 0, armedBuilding: 0, unit: 0, none: 0, deployedInf: 0 };
+                for (const o of player.getOwnedObjects()) {
+                    if (o.isBuilding?.() || o.rules?.harvester) continue;
+                    if (!o.attackTrait) continue;
+                    const t = o.attackTrait.currentTarget?.obj;
+                    if (!t) targets.none++;
+                    else if (t.isBuilding?.()) targets[armed(t) ? 'armedBuilding' : 'building']++;
+                    else targets.unit++;
+                    if ((o.name === 'E1' || o.name === 'GGI') && o.deployerTrait?.isDeployed?.()) targets.deployedInf++;
+                }
+                row.targets = targets;
+            } catch (e) {
+                row.error = String(e?.stack ?? e).slice(0, 300);
+            }
+            out.push(row);
+        }
+        return { tick: game.currentTick, bots: out };
+    }, [orderNames, typeNames]);
 }
