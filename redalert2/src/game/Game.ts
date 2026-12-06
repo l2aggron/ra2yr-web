@@ -27,7 +27,6 @@ import { ObjectUnspawnEvent } from "./event/ObjectUnspawnEvent";
 import { registerKillCredit } from "./gameobject/KillCredit";
 import { VeteranLevel } from "./gameobject/unit/VeteranLevel";
 import { ObjectSpawnEvent } from "./event/ObjectSpawnEvent";
-import { OverlayTibType } from "../engine/type/OverlayTibType";
 import { OreOverlayTypes } from "./map/OreOverlayTypes";
 import { Weapon } from "./Weapon";
 import { GameSpeed } from "./GameSpeed";
@@ -304,11 +303,6 @@ export class Game {
             }
             else {
                 if (overlayObj.isTiberium()) {
-                    const tibType = OreOverlayTypes.getOverlayTibType(overlayObj.overlayId);
-                    if (![OverlayTibType.Ore, OverlayTibType.Gems, OverlayTibType.Vinifera].includes(tibType)) {
-                        console.warn(`Found unsupported TS tiberium overlay ${overlayObj.overlayId} @${tile.rx},${tile.ry}. Skipping.`);
-                        continue;
-                    }
                     if (this.map.getObjectsOnTile(tile).find((obj: any) => obj.isTerrain())) {
                         overlayObj.dispose();
                         continue;

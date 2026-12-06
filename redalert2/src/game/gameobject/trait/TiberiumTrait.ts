@@ -23,7 +23,13 @@ export class TiberiumTrait {
                 return TiberiumType.Ore;
             case OverlayTibType.Gems:
                 return TiberiumType.Gems;
+            // Retail keeps Vinifera (2) and Aboreus (3) as their own tiberium indices
+            // (TiberiumClass::FindIndex 0x5FDD20); rulesmd.ini gives both Value=25,
+            // the Riparius ore value, so they harvest and pay as ore.
+            // ceiling: a rules mod giving them a Value other than ore's is paid at ore's;
+            // per-type harvester storage (retail's four-slot tiberium store) lifts it.
             case OverlayTibType.Vinifera:
+            case OverlayTibType.Aboreus:
                 return TiberiumType.Ore;
             default:
                 throw new Error(`Unsupported tiberium type ${overlayTibType}`);

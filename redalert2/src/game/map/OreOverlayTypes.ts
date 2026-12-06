@@ -1,7 +1,10 @@
 import { OverlayTibType } from '@/engine/type/OverlayTibType';
+// Overlay windows of the retail TiberiumClass ini reader (Image= jump table 0x721CF8):
+// Riparius TIB01 +20, Cruentus GEM01 +12, Vinifera TIB2_01 +20, Aboreus TIB3_01 +20.
+// 122..126 (LOBRDGE1..4, DUMMYOLD) belong to no tiberium.
 export class OreOverlayTypes {
     static minIdRiparius = 102;
-    static maxIdRiparius = 127;
+    static maxIdRiparius = 121;
     static minIdCruentus = 27;
     static maxIdCruentus = 38;
     static minIdVinifera = 127;
