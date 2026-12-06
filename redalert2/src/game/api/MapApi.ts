@@ -37,7 +37,8 @@ interface Map {
     terrain: {
         getPassableSpeed(tile: any, speedType: SpeedType, isFoot: boolean, options: any): number;
         computePath(tile: any, isFoot: boolean, startTile: any, startOnBridge: boolean, endTile: any, endOnBridge: boolean, options: any): any[];
-        getIslandIdMap?(speedType: SpeedType, onBridge: boolean): {
+        // The second argument selects the foot (infantry) passability graph, not a bridge layer.
+        getIslandIdMap?(speedType: SpeedType, isInfantry: boolean): {
             get(tile: any, onBridge: boolean): number | undefined;
         };
     };
@@ -181,9 +182,10 @@ export class MapApi {
         }
         return data;
     }
-    getReachabilityMap(speedType: SpeedType, onBridge: boolean) {
+    // isInfantry selects the foot passability graph (Terrain.getIslandIdMap); bridges are per node in isReachable.
+    getReachabilityMap(speedType: SpeedType, isInfantry: boolean) {
         const terrain = this.map.terrain as any;
-        const islandIdMap = terrain.getIslandIdMap(speedType, onBridge);
+        const islandIdMap = terrain.getIslandIdMap(speedType, isInfantry);
         return {
             isReachable(from: { tile: any; onBridge?: boolean }, to: { tile: any; onBridge?: boolean }): boolean {
                 const fromId = islandIdMap.get(from.tile, !!from.onBridge);

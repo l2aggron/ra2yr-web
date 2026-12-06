@@ -614,7 +614,10 @@ export class CombatSquad implements Squad {
             leader && leader.rules.movementZone !== MovementZone.Fly && leader.zone !== ZoneType.Air ? leader : null;
         const reachability =
             groundLeader && groundLeader.rules.speedType !== undefined
-                ? game.mapApi.getReachabilityMap(groundLeader.rules.speedType, !!groundLeader.onBridge)
+                ? game.mapApi.getReachabilityMap(
+                      groundLeader.rules.speedType,
+                      (groundLeader.type as any) === ObjectType.Infantry,
+                  )
                 : null;
 
         let best: { point: Vector2 | null; score: number } = { point: null, score: Number.POSITIVE_INFINITY };

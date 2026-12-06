@@ -4,6 +4,7 @@ import { Vector2 } from '@/game/math/Vector2';
 import { MovementZone } from '@/game/type/MovementZone';
 import { SpeedType } from '@/game/type/SpeedType';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { ObjectType } from '@/engine/type/ObjectType';
 import { CombatSquad } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/missions/squads/combatSquad';
 
 // Task bot-allied-structure-assault (yr-port 5.6i), AC-1..AC-6; SPEC-BOT-8.
@@ -23,25 +24,31 @@ import { CombatSquad } from '@/game/ai/thirdpartbot/builtIn/bot/logic/mission/mi
 const TARGET = new Vector2(100, 64);
 const RALLY = new Vector2(10, 64);
 
-/** A stub GameApi: a 128x128 map; `reachable` decides the island map. */
+/**
+ * A stub GameApi: a 128x128 map; `reachable` decides the island map.
+ * `reachabilityRequests` records each getReachabilityMap call.
+ */
 function stubGame(reachable: (x: number, y: number) => boolean = () => true) {
+    const reachabilityRequests: { speedType: SpeedType; isInfantry: boolean }[] = [];
     const mapApi: any = {
         getTile: (x: number, y: number) =>
             x >= 0 && y >= 0 && x < 128 && y < 128 ? { rx: x, ry: y } : undefined,
-        getReachabilityMap: (_speedType: SpeedType, _onBridge: boolean) => ({
-            isReachable: (_from: any, to: any) => reachable(to.tile.rx, to.tile.ry),
-        }),
+        getReachabilityMap: (speedType: SpeedType, isInfantry: boolean) => {
+            reachabilityRequests.push({ speedType, isInfantry });
+            return { isReachable: (_from: any, to: any) => reachable(to.tile.rx, to.tile.ry) };
+        },
     };
-    return { mapApi, map: mapApi } as any;
+    return { mapApi, map: mapApi, reachabilityRequests } as any;
 }
 
 /** No threat anywhere: candidates are scored by detour length alone. */
 const quietAwareness: any = { getSectorCache: () => ({ getCell: () => undefined }) };
 
-/** A ground (or air) leader standing at (x,y). */
-function leaderAt(x: number, y: number, air = false): any {
+/** A ground (or air) leader standing at (x,y); a vehicle unless `type` says otherwise. */
+function leaderAt(x: number, y: number, air = false, type: ObjectType = ObjectType.Vehicle): any {
     return {
         id: 1,
+        type,
         tile: { rx: x, ry: y },
         onBridge: false,
         zone: air ? ZoneType.Air : ZoneType.Ground,
@@ -53,14 +60,22 @@ function leaderAt(x: number, y: number, air = false): any {
 }
 
 /** The approach point the squad returns this tick with its leader at (x,y). */
-function approach(squad: CombatSquad, game: any, x: number, y: number, tick: number, air = false): Vector2 {
+function approach(
+    squad: CombatSquad,
+    game: any,
+    x: number,
+    y: number,
+    tick: number,
+    air = false,
+    type: ObjectType = ObjectType.Vehicle,
+): Vector2 {
     return (squad as any).getApproachPoint(
         game,
         quietAwareness,
         new Vector2(x, y),
         (squad as any).targetArea,
         tick,
-        leaderAt(x, y, air),
+        leaderAt(x, y, air, type),
     );
 }
 
@@ -173,5 +188,35 @@ describe('combat squad approach waypoint (task 5.6i)', () => {
             approach(squad, game, 42, 60, 2320),
         ].map(key);
         expect(seen).toEqual(['65,52', '65,52']);
+    });
+
+    test('AC-5: an infantry leader requests the foot island map (isInfantry = true)', () => {
+        const squad = new CombatSquad(RALLY, TARGET, 10, true, 'flank');
+        const game = stubGame();
+        approach(squad, game, 20, 64, 1000, false, ObjectType.Infantry);
+        expect(game.reachabilityRequests.length).toBeGreaterThan(0);
+        expect(game.reachabilityRequests.every((r: any) => r.isInfantry === true)).toBe(true);
+    });
+
+    test('AC-5: a vehicle leader on a bridge requests the non-foot island map (isInfantry = false)', () => {
+        const squad = new CombatSquad(RALLY, TARGET, 10, true, 'flank');
+        const game = stubGame();
+        // On a bridge, so a bridge flag passed in the isInfantry slot shows.
+        const leader = { ...leaderAt(20, 64), onBridge: true };
+        (squad as any).getApproachPoint(game, quietAwareness, new Vector2(20, 64), TARGET, 1000, leader);
+        expect(game.reachabilityRequests.length).toBeGreaterThan(0);
+        expect(game.reachabilityRequests.every((r: any) => r.isInfantry === false)).toBe(true);
+    });
+
+    test('AC-1: re-sending the same attack area (defence squads do it every update) keeps the held waypoint', () => {
+        const squad = new CombatSquad(RALLY, TARGET, 10, true, 'flank');
+        const game = stubGame();
+        expect(key(approach(squad, game, 20, 64, 1000))).toBe('60,52');
+        // Same x,y in a fresh Vector2, as a defence mission re-sends it.
+        squad.setAttackArea(new Vector2(TARGET.x, TARGET.y));
+        // From (36,60) a fresh pick would give midpoint (68,62) and a new detour.
+        expect(key(approach(squad, game, 36, 60, 1160))).toBe('60,52');
+        squad.setAttackArea(new Vector2(TARGET.x, TARGET.y));
+        expect(key(approach(squad, game, 44, 58, 1320))).toBe('60,52');
     });
 });
