@@ -65,7 +65,8 @@ describe('an empty [<Land>] speed key reads the pushed default 1.0 (AC-4, AC-5)'
     });
 
     test('AC-5: an empty Track= does not make Foot impassable', () => {
-        expect(land('Track=\nFoot=').getSpeedModifier(SpeedType.Foot)).toBe(1);
+        // Foot is absent, so only the port rule (Track 0 makes Foot impassable, LandRules) can zero it.
+        expect(land('Track=').getSpeedModifier(SpeedType.Foot)).toBe(1);
     });
 
     test('Track=0 still reads 0 (present value wins over the default)', () => {
