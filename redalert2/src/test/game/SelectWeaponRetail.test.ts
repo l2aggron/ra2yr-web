@@ -972,7 +972,6 @@ Primary=ChronoMP5
 Secondary=FakeC4
 Armor=none
 Teleporter=yes
-C4=yes
 
 [ChronoMP5]
 Damage=125

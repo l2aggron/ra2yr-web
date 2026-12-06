@@ -418,7 +418,7 @@ async function firePhase({ page, live, log, stage, lay, block }) {
         }, shooterIds),
     });
     if (!warpIn.stopped) log(`  warning: a shooter is still warped out after ${warpIn.ticks} ticks`);
-    else if (warpIn.ticks) log(`  shooters warped in after ${warpIn.ticks} ticks`);
+    else log(`  shooters warped in after ${warpIn.ticks} ticks`);
     await page.evaluate(() => window.__roster.beginPhase({ move: false }));
     for (const s of shooters) await orderUnits(page, [s.spawn.objectId], OrderType.Attack, s.dummy.id);
     const budget = Math.max(...shooters.map((s) => budgets(s.info).fire));
