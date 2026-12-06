@@ -10,8 +10,8 @@ import { NotifyHeal } from '@/game/gameobject/trait/interface/NotifyHeal';
 // (gamemd.exe 0x62A4A0:148-153) holds an evicted parasite still for
 // 3 * the infesting weapon's raw rules ROF ticks, not a hardcoded ten
 // seconds. Teleport eviction is used as the trigger for most cases here
-// because, unlike the sonic/heal eviction paths, it skips RadialTileFinder
-// and drops the parasite straight back on the host's own tile.
+// because it needs no weapon setup; like every other route it places the
+// parasite through evictOrDestroyParasite's cell search (SPEC-DRON-20).
 
 /** Counts how many ticks a WaitTicksTask-derived task stays not-done. */
 function countTicks(task: any): number {
