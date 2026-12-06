@@ -303,3 +303,36 @@ export const BUILDING_NAME_TO_RULES = new Map<string, AiBuildingRules>([
     ["YURIPR", new BasicGroundUnit(3, 1, 2, 0)], // Yuri Prime
     ["CAOS", new BasicGroundUnit(3, 1, 1.5, 0)], // Chaos Drone (BerserkTrait implemented + verified)
 ]);
+
+// The factory-built collectors and their rules (CMIN, HARV). A Yuri bot has
+// none: its Slave Miner brings its own slaves.
+export const COLLECTOR_RULES = [...BUILDING_NAME_TO_RULES].filter(
+    (entry): entry is [string, Harvester] => entry[1] instanceof Harvester,
+);
+
+export function ownsWarFactory(game: GameApi, playerData: PlayerData): boolean {
+    return (
+        game.getVisibleUnits(
+            playerData.name,
+            "self",
+            (r) => r.name === "GAWEAP" || r.name === "NAWEAP" || r.name === "YAWEAP",
+        ).length > 0
+    );
+}
+
+/**
+ * SPEC-BOT-3c: true while the bot owns a war factory and fewer ore collectors
+ * than its collector rule needs, so its next purchase is a collector from that
+ * factory. Always false for a bot with no factory-built collector (Yuri).
+ */
+export function awaitsCollector(game: GameApi, playerData: PlayerData): boolean {
+    const country = playerData.country;
+    if (!country || !ownsWarFactory(game, playerData)) {
+        return false;
+    }
+    const collectors = game.getVisibleUnits(playerData.name, "self", (r) => r.harvester).length;
+    return COLLECTOR_RULES.some(([name, rule]) => {
+        const collector: TechnoRules | undefined = game.rulesApi.vehicleRules.get(name);
+        return !!collector && collector.hasOwner(country) && collectors < rule.getMinNeeded();
+    });
+}

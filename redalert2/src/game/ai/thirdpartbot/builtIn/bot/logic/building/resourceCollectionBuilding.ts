@@ -7,6 +7,9 @@ import { isRefineryBuilding } from "../common/utils";
 
 const NO_REFINERY_DISTANCE = 10;
 const REFINERY_HARD_LIMIT = 6;
+// SPEC-BOT-3a. Above the highest barracks priority, 12 x 2 (cash-rich) x 1.8
+// (the barracks-first opening) = 43.2, and below a power plant on low power (100).
+const FIRST_REFINERY_PRIORITY = 50;
 
 export class ResourceCollectionBuilding extends BasicBuilding {
     constructor(basePriority: number, maxNeeded: number, onlyBuildWhenFloatingCreditsAmount?: number) {
@@ -52,6 +55,30 @@ export class ResourceCollectionBuilding extends BasicBuilding {
             selectedLocation = new Vector2(closeOre.rx, closeOre.ry);
         }
         return getDefaultPlacementLocation(game, playerData, selectedLocation, technoRules, false, 2);
+    }
+
+    getPriority(
+        game: GameApi,
+        playerData: PlayerData,
+        technoRules: TechnoRules,
+        threatCache: GlobalThreat | null,
+    ): number {
+        const priority = super.getPriority(game, playerData, technoRules, threatCache);
+        if (priority <= 0) {
+            return priority;
+        }
+        // SPEC-BOT-3a: the first refinery goes right after the first power
+        // plant, ahead of the barracks. This is NOT the order of retail's AI,
+        // whose base plan (HouseClass::GenerateAIBuildList 0x5054B0) reads
+        // construction yard, power, barracks, refinery, war factory. Measured
+        // headless: with the barracks first, infantry spent about 2700 credits
+        // during the refinery's 1250 ticks, before the war factory entered the
+        // queue and raised the collector reserve (SPEC-BOT-14), and the Soviet
+        // bot had its second collector by tick 5400 in 2 of 9 matches.
+        if (game.getVisibleUnits(playerData.name, "self", isRefineryBuilding).length === 0) {
+            return Math.max(priority, FIRST_REFINERY_PRIORITY);
+        }
+        return priority;
     }
 
     // Don't build/start selling these if we don't have any harvesters

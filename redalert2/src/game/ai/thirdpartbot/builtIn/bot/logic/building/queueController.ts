@@ -11,11 +11,15 @@ import {
     Vector2,
 } from "../../../game-api";
 import { GlobalThreat } from "../threat/threat";
-import { BUILDING_NAME_TO_RULES, TechnoRulesWithPriority, getDefaultPlacementLocation } from "./buildingRules";
+import {
+    BUILDING_NAME_TO_RULES,
+    COLLECTOR_RULES,
+    TechnoRulesWithPriority,
+    getDefaultPlacementLocation,
+} from "./buildingRules";
 import { BasicGroundUnit } from "./basicGroundUnit";
 import { BasicAirUnit } from "./basicAirUnit";
 import { ArtilleryUnit } from "./artilleryUnit";
-import { Harvester } from "./harvester";
 import { SupabotContext } from "../common/context";
 import { UnitRequest } from "../mission/missionController";
 import { isBaseUnderAttack } from "../mission/missions/defenceMission";
@@ -81,12 +85,6 @@ type CollectorHold = {
     buildable?: { queue: QueueType; priority: number };
 };
 
-// The factory-built collectors and their rules (CMIN, HARV). A Yuri bot has
-// none: its Slave Miner brings its own slaves and never enters this state.
-const COLLECTOR_RULES = [...BUILDING_NAME_TO_RULES].filter(
-    (entry): entry is [string, Harvester] => entry[1] instanceof Harvester,
-);
-
 // Retail [AI] CreditReserve=100: don't wrench-repair below this bank
 // (conyard exempt — always worth repairing). Check cadence per difficulty
 // from retail RepairDelay (.02/.02/.05 min): easy bases smolder longer.
@@ -116,6 +114,11 @@ const CENSUS_INTERVAL_TICKS = 450;
 export class QueueController {
     private queueStates: QueueState[] = [];
     private collectorHold: CollectorHold | undefined;
+    /**
+     * SPEC-BOT-17: per building queue, the request its current item had at the
+     * last update that saw the item in the queue.
+     */
+    private inProductionRequests: Map<QueueType, UnitRequest> = new Map();
     private lastRepairCheckAt = 0;
     private placementFailures: Map<string, number> = new Map();
     private config?: EffectiveBotConfig;
@@ -515,7 +518,33 @@ export class QueueController {
         const myCredits = playerData.credits;
 
         const queueData = productionApi.getQueueData(queueType);
+        if (isBuildingQueue(queueType) && queueData.status != QueueStatus.Idle && queueData.items.length > 0) {
+            const request = unitTypeRequests.get(queueData.items[0].rules.name);
+            if (request) {
+                this.inProductionRequests.set(queueType, request);
+            } else {
+                this.inProductionRequests.delete(queueType);
+            }
+        }
         if (queueData.status == QueueStatus.Idle) {
+            // SPEC-BOT-17: a request that the mission layer issued while its
+            // building was still in the queue only keeps that building alive
+            // until it is placed. The missions run every third bot update and
+            // this controller every update (bot.ts), so after the placement
+            // the same request object is still here for up to two updates. It
+            // must not start a second copy: measured, each bot built every
+            // opening structure twice (the copy placed or refunded at Ready)
+            // and its first refinery stood at tick 2822-3030, about 950 late.
+            // MissionController makes a new object for every request on each
+            // pass, so the same object means "no pass since the placement".
+            const leftover = this.inProductionRequests.get(queueType);
+            if (
+                decision !== undefined &&
+                leftover !== undefined &&
+                unitTypeRequests.get(decision.unit.name) === leftover
+            ) {
+                return;
+            }
             // Start building the decided item, unless the bot is short of ore
             // collectors and this purchase would take the collector's money.
             if (

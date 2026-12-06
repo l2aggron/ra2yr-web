@@ -1,5 +1,11 @@
 import { GameApi, PlayerData, TechnoRules, Tile, Vector2 } from "../../../game-api";
-import { AiBuildingRules, getDefaultPlacementLocation, numBuildingsOwnedOfType } from "./buildingRules";
+import {
+    AiBuildingRules,
+    awaitsCollector,
+    getDefaultPlacementLocation,
+    numBuildingsOwnedOfType,
+    ownsWarFactory,
+} from "./buildingRules";
 import { GlobalThreat } from "../threat/threat";
 
 export class BasicBuilding implements AiBuildingRules {
@@ -42,6 +48,29 @@ export class BasicBuilding implements AiBuildingRules {
 
         const priority = this.basePriority * (1.0 - numOwned / max);
 
+        // SPEC-BOT-3b: a building with a floating-credits amount (radar,
+        // airfield, tech, superweapon, depot) waits for the first war factory.
+        // Retail's base plan (HouseClass::GenerateAIBuildList 0x5054B0) moves
+        // [AI] BuildWeapons= to candidate slot 1, so the war factory is the
+        // first building of the pass that lists its prerequisites, ahead of
+        // the radar that the refinery also unlocks. Before this rule the tech
+        // multipliers of a personality and a doctrine (turtle 2 x air 1.2)
+        // lifted AMRADR to 24 over GAWEAP's 15, and an American bot had no
+        // factory to buy its second collector from.
+        // SPEC-BOT-3c: while that factory can supply a missing collector, such
+        // a building and a further copy of an owned one (a second refinery, a
+        // second war factory) wait for the collector. A guess with no retail
+        // reference, kept for its measured effect: the radar (1000) started
+        // beside the collector (1400) and took a share of the same bank.
+        // 0 is the transient "not now": an item already in the queue is still
+        // finished (baseBuildingMission floors it at 1).
+        if (this.onlyBuildWhenFloatingCreditsAmount && !ownsWarFactory(game, playerData)) {
+            return 0;
+        }
+        if ((this.onlyBuildWhenFloatingCreditsAmount || numOwned > 0) && awaitsCollector(game, playerData)) {
+            return 0;
+        }
+
         if (this.onlyBuildWhenFloatingCreditsAmount && playerData.credits < this.onlyBuildWhenFloatingCreditsAmount) {
             const scale = playerData.credits / this.onlyBuildWhenFloatingCreditsAmount;
             // Retail techs on a SCHEDULE, not on a bank balance. A healthy bot
@@ -51,13 +80,7 @@ export class BasicBuilding implements AiBuildingRules {
             // can only save toward a request that exists. Once a war factory
             // stands (core base established), keep at least 40% desire so the
             // tech ladder enters the queue and completes as income arrives.
-            const hasWarFactory =
-                game.getVisibleUnits(
-                    playerData.name,
-                    "self",
-                    (r) => r.name === "GAWEAP" || r.name === "NAWEAP" || r.name === "YAWEAP",
-                ).length > 0;
-            return priority * (hasWarFactory ? Math.max(scale, 0.4) : scale);
+            return priority * Math.max(scale, 0.4);
         }
 
         return priority;
