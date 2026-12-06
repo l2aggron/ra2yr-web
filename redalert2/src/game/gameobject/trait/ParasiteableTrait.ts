@@ -280,6 +280,11 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     // (+0xD6C): Start = the current frame, TimeLeft = 2 * damage - threshold.
     // Each such hit overwrites the timer, a shorter one included; a hit at or
     // below the threshold leaves it as it was.
+    // A sonic hit arms nothing: its branch (0x4D735F, 0x4D7330:15-18) runs
+    // ExitUnit first, ExitUnit clears the victim's ParasiteEatingMe (+0x694,
+    // 0x62A4A0:49 and :186) on every path, and the arming test re-reads that
+    // null pointer (0x4D7330:19-20). Warhead.inflictDamage runs this hook before
+    // [NotifyAttack.onAttack], which must see the timer as it stood.
     // ceiling: `damage` is the post-armour amount, and the hook runs only when
     // the host's hit points change (HealthTrait.inflictDamage). Retail reads the
     // damage before the armour multipliers and so also arms on an Iron-Curtained
@@ -288,7 +293,8 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     // hook, and call the hook for a host whose hit points do not change.
     [NotifyDamage.onDamage](target: any, gameState: any, damage: number, attacker: any): void {
         const parasite = this.parasite;
-        if (!parasite || parasite.isDestroyed || attacker?.obj === parasite)
+        if (!parasite || parasite.isDestroyed || attacker?.obj === parasite ||
+            attacker?.weapon?.warhead.rules.sonic)
             return;
         const threshold = parasite.rules.suppressionThreshold;
         if (damage > threshold) {
@@ -302,7 +308,7 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
             return;
         }
         // Retail's sonic branch (FootClass::ReceiveDamage 0x4D735F) calls ExitUnit
-        // with the SuppressionTimer as it stands, before this hit arms it, and then
+        // with the SuppressionTimer as it stands (this hit arms nothing, see onDamage), and then
         // clears the attacker's target whatever the exit did (0x4D7330:14-17).
         const parasite = this.parasite;
         const weapon = this.parasiteWeapon;

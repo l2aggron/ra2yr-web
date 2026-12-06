@@ -8,6 +8,7 @@ import { NotifyAttack } from '@/game/gameobject/trait/interface/NotifyAttack';
 import { NotifyTeleport } from '@/game/gameobject/trait/interface/NotifyTeleport';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { LandType } from '@/game/type/LandType';
+import { AttackTask } from '@/game/gameobject/task/AttackTask';
 
 // Task yr-parasite-suppression-and-exit (yr-port 5.4s). Retail, gamemd.exe:
 // - FootClass::ReceiveDamage 0x4D7330:19-29 arms the parasite's SuppressionTimer
@@ -139,10 +140,17 @@ function setup(opts: { naval?: boolean; infantryParasite?: boolean } = {}) {
                 inflictDamage: (d: number, obj: any) => sonicLog.push(['damage', d, obj]),
             },
         },
-        obj: { unitOrderTrait: { getCurrentTask: () => undefined } },
+        obj: { unitOrderTrait: { getCurrentTask: (): any => undefined } },
     };
     const sonicAt = (tick: number, on: any = host) => {
         gameState.currentTick = tick;
+        on.parasiteableTrait[NotifyAttack.onAttack](on, sonicAttacker, gameState);
+    };
+    // The whole sonic hit in Warhead.inflictDamage's order: HealthTrait fires
+    // NotifyDamage.onDamage, then the target's NotifyAttack.onAttack runs.
+    const sonicHitAt = (tick: number, damage: number, on: any = host) => {
+        gameState.currentTick = tick;
+        on.parasiteableTrait[NotifyDamage.onDamage](on, gameState, damage, sonicAttacker);
         on.parasiteableTrait[NotifyAttack.onAttack](on, sonicAttacker, gameState);
     };
     const placedTile = () => placed.find((p) => p.obj === parasite)?.tile;
@@ -150,7 +158,7 @@ function setup(opts: { naval?: boolean; infantryParasite?: boolean } = {}) {
     return {
         host, trait, parasite, weapon, gameState, world, tileAt, put, bridges, obstacleQueries,
         destroyed, placed, tasks, makeHost, makeParasite, hitAt, sellAt, exit, placedTile, killed,
-        teleportAt, sonicAt, sonicLog,
+        teleportAt, sonicAt, sonicHitAt, sonicAttacker, sonicLog,
     };
 }
 
@@ -347,14 +355,14 @@ describe('the exit cell (ParasiteClass::ExitUnit 0x62A4A0, 0x62AB40)', () => {
 const building = () => ({ isUnit: () => false, isBuilding: () => true, isTerrain: () => false });
 
 describe('the sale placement (0x62A260 -> 0x62AC30, gamemd.exe.c:460285-460436)', () => {
-    test("AC-16: a sale onto a clear host cell places the drone on that cell, the live host notwithstanding", () => {
+    test("AC-18: a sale onto a clear host cell places the drone on that cell, the live host notwithstanding", () => {
         const s = setup();
         s.sellAt(0);
         expect(s.placedTile()).toBe(s.tileAt(5, 5));
         expect(s.killed()).toBeUndefined();
     });
 
-    test('AC-17: a sale with a building on the host cell places the drone on the facing neighbour, no turn', () => {
+    test('AC-19: a sale with a building on the host cell places the drone on the facing neighbour, no turn', () => {
         // Port direction (ccw from north) -> retail octant neighbour (AdjacentCell).
         const cases: Array<[number, number, number]> = [
             [0, 0, -1], [45, -1, -1], [90, -1, 0], [135, -1, 1],
@@ -370,7 +378,7 @@ describe('the sale placement (0x62A260 -> 0x62AC30, gamemd.exe.c:460285-460436)'
         }
     });
 
-    test('AC-18: a sale whose neighbour is Water, Rock or Beach destroys a non-naval drone uncredited', () => {
+    test('AC-20: a sale whose neighbour is Water, Rock or Beach destroys a non-naval drone uncredited', () => {
         for (const landType of [LandType.Water, LandType.Rock, LandType.Beach]) {
             const s = setup();
             s.put(s.tileAt(5, 5), building());
@@ -396,7 +404,7 @@ describe('the sale placement (0x62A260 -> 0x62AC30, gamemd.exe.c:460285-460436)'
         expect(bridged.placedTile()).toBe(bridged.tileAt(5, 4));
     });
 
-    test('AC-19: a sale from a host in the air zone places the drone on the facing neighbour', () => {
+    test('AC-21: a sale from a host in the air zone places the drone on the facing neighbour', () => {
         const s = setup();
         s.host.zone = ZoneType.Air;
         s.sellAt(0);
@@ -405,7 +413,7 @@ describe('the sale placement (0x62A260 -> 0x62AC30, gamemd.exe.c:460285-460436)'
 });
 
 describe('the sonic hit and the teleport read the running SuppressionTimer', () => {
-    test('AC-20: a sonic hit inside an open window destroys a non-naval drone uncredited, with no stun and no damage', () => {
+    test('AC-22: a sonic hit inside an open window destroys a non-naval drone uncredited, with no stun and no damage', () => {
         const s = setup();
         s.hitAt(10, 100); // open to tick 160
         s.sonicAt(100);
@@ -417,7 +425,7 @@ describe('the sonic hit and the teleport read the running SuppressionTimer', () 
         expect(s.sonicLog).toHaveLength(0);
     });
 
-    test('AC-21: a sonic hit after the window closes places and stuns the drone', () => {
+    test('AC-23: a sonic hit after the window closes places and stuns the drone', () => {
         const s = setup();
         s.hitAt(10, 100); // closed from tick 160
         s.sonicAt(160);
@@ -426,7 +434,7 @@ describe('the sonic hit and the teleport read the running SuppressionTimer', () 
         expect(s.tasks).toHaveLength(1);
     });
 
-    test('AC-22: a naval parasite is not destroyed by a sonic hit inside the window', () => {
+    test('AC-24: a naval parasite is not destroyed by a sonic hit inside the window', () => {
         const s = setup({ naval: true });
         s.hitAt(10, 100);
         s.sonicAt(100);
@@ -434,7 +442,7 @@ describe('the sonic hit and the teleport read the running SuppressionTimer', () 
         expect(s.placed).toHaveLength(1);
     });
 
-    test('AC-23: a teleport inside an open window destroys a non-naval drone uncredited', () => {
+    test('AC-25: a teleport inside an open window destroys a non-naval drone uncredited', () => {
         const s = setup();
         s.hitAt(10, 100);
         s.teleportAt(100);
@@ -444,12 +452,50 @@ describe('the sonic hit and the teleport read the running SuppressionTimer', () 
         expect(s.tasks).toHaveLength(0);
     });
 
-    test('AC-24: a teleport with the host on its cell places the drone in ring 1', () => {
+    test('AC-26: a teleport with the host on its cell places the drone in ring 1', () => {
         const s = setup();
         s.teleportAt(0);
         const tile = s.placedTile();
         expect(tile).toBeDefined();
         expect(Math.max(Math.abs(tile.rx - 5), Math.abs(tile.ry - 5))).toBe(1);
         expect(s.obstacleQueries[0]).toBe(s.tileAt(5, 5));
+    });
+});
+
+describe('a sonic hit arms nothing (0x4D735F: ExitUnit clears ParasiteEatingMe before the arming test)', () => {
+    test('AC-27: a sonic hit d > T through onDamage then onAttack leaves the SuppressionTimer as it was', () => {
+        const s = setup();
+        s.hitAt(10, 100); // {start 10, left 150}: closed from tick 160
+        const before = { ...s.parasite.suppressionTimer };
+        s.sonicHitAt(200, 100);
+        expect(s.parasite.suppressionTimer).toEqual(before);
+        const fresh = setup(); // no timer at all
+        fresh.sonicHitAt(0, 100);
+        expect(fresh.parasite.suppressionTimer).toBeUndefined();
+    });
+
+    test('AC-28: the same sonic hit on a host whose window is closed places and stuns the drone', () => {
+        const s = setup();
+        s.hitAt(10, 100); // closed from tick 160
+        s.sonicHitAt(200, 100);
+        expect(s.killed()).toBeUndefined();
+        expect(s.placed).toHaveLength(1);
+        expect(s.tasks).toHaveLength(1);
+    });
+
+    test("AC-29: the attacker's sonic AttackTask is cancelled whether the drone is placed or destroyed", () => {
+        const run = (sonicTick: number) => {
+            const s = setup();
+            let cancelled = 0;
+            const task: any = Object.create(AttackTask.prototype);
+            task.getWeapon = () => s.sonicAttacker.weapon;
+            task.cancel = () => { cancelled++; };
+            s.sonicAttacker.obj.unitOrderTrait.getCurrentTask = () => task;
+            s.hitAt(10, 100); // open until tick 160
+            s.sonicHitAt(sonicTick, 100);
+            return { placed: s.placed.length, killed: !!s.killed(), cancelled };
+        };
+        expect(run(200)).toEqual({ placed: 1, killed: false, cancelled: 1 });
+        expect(run(100)).toEqual({ placed: 0, killed: true, cancelled: 1 });
     });
 });
