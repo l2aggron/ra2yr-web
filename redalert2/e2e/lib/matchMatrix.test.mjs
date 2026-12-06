@@ -68,7 +68,7 @@ describe('SIDE_FORCES (AC-3)', () => {
     test('the table is the one the plan fixes, with more than 10 force units and 4 guard units', () => {
         expect(SIDE_FORCES.allied).toEqual({ force: [['SREF', 6], ['MTNK', 8]], guard: [['MTNK', 6]] });
         expect(SIDE_FORCES.soviet).toEqual({ force: [['APOC', 6], ['HTNK', 8]], guard: [['APOC', 3], ['HTNK', 3]] });
-        expect(SIDE_FORCES.yuri).toEqual({ force: [['LTNK', 10], ['YTNK', 6]], guard: [['LTNK', 3], ['YTNK', 3]] });
+        expect(SIDE_FORCES.yuri).toEqual({ force: [['LTNK', 14], ['YTNK', 10]], guard: [['LTNK', 3], ['YTNK', 3]] });
         for (const { force, guard } of Object.values(SIDE_FORCES)) {
             expect(force.reduce((n, [, c]) => n + c, 0)).toBeGreaterThanOrEqual(10);
             expect(guard.reduce((n, [, c]) => n + c, 0)).toBeGreaterThanOrEqual(4);

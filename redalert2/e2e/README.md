@@ -284,7 +284,7 @@ E2E_PORT=4073 E2E_GAME_SPEED=6 E2E_VIDEO=1 bun run e2e skirmish-full-match
 | `E2E_MATCH_WINDOW_TICKS` | `5400` | length of the bot liveness window |
 | `E2E_MATCH_BUDGET_TICKS` / `E2E_MATCH_LOSE_BUDGET_TICKS` | `9000` / `24000` | ticks after the window before the run fails with "no end within budget" |
 | `E2E_MATCH_BREAK` | unset | `end` silences the engine's end check, `bot` silences the bot's tick once its yard stands, `freeze` stops the sim at the start of phase C (the stall check fails the run when the tick has not moved for 10 s of wall time, naming the stuck tick). Each must turn the run red (AC-12, AC-13) |
-| `E2E_MATCH_FORCE` | the player's side | the decisive force, `UNIT:COUNT,...` (e.g. `APOC:6,HTNK:8`). Default: Allied `SREF:6,MTNK:8`, Soviet `APOC:6,HTNK:8`, Yuri `LTNK:10,YTNK:6` (and a home guard of the same side), from `lib/matchMatrix.mjs` |
+| `E2E_MATCH_FORCE` | the player's side | the decisive force, `UNIT:COUNT,...` (e.g. `APOC:6,HTNK:8`). Default: Allied `SREF:6,MTNK:8`, Soviet `APOC:6,HTNK:8`, Yuri `LTNK:14,YTNK:10` (and a home guard of the same side), from `lib/matchMatrix.mjs` |
 | `E2E_MAP` | `riverram.map` | the map; it must have 2 slots |
 
 Parameters are env knobs so item 5.7 `match-matrix` can sweep sides,

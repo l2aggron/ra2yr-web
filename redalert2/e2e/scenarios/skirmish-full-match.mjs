@@ -269,7 +269,17 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     })}`);
     table('  bot buildings (first tick each count was seen)', live.buildingsAt);
     table('  bot units absent at the baseline', live.newUnits.slice(0, 12));
-    expect(!live.ended, 'the match is still running at the end of the liveness window',
+    // In the lose branch the bot may finish the idle player inside the window: that is
+    // the outcome sought, not a broken match (measured 2026-12-06, match-matrix cell 11:
+    // a Normal Russians bot's conscripts razed a lone Yuri yard at tick 4904). The
+    // liveness checks below then judge what the bot built up to the end.
+    const localBeaten = !win && live.ended
+        && (live.defeatedAtEnd ?? []).some((q) => q.local && q.defeated)
+        && (live.defeatedAtEnd ?? []).some((q) => !q.local && !q.defeated);
+    if (localBeaten) log(`  the bot defeated the player inside the window, at tick ${live.endTick}`);
+    expect(!live.ended || localBeaten,
+        win ? 'the match is still running at the end of the liveness window'
+            : 'the match is still running at the end of the liveness window, or the bot has already defeated the player',
         { endTick: live.endTick, defeats: live.defeats, defeatedAtEnd: live.defeatedAtEnd });
     expect(live.cyTick !== null && live.cyTick <= 1800,
         'AC-3: the bot owned a construction yard by tick 1800', { cyTick: live.cyTick });

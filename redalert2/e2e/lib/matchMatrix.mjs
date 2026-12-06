@@ -18,7 +18,10 @@ export const MATRIX_CELLS = Object.freeze([
 export const SIDE_FORCES = Object.freeze({
     allied: { force: [['SREF', 6], ['MTNK', 8]], guard: [['MTNK', 6]] },
     soviet: { force: [['APOC', 6], ['HTNK', 8]], guard: [['APOC', 3], ['HTNK', 3]] },
-    yuri: { force: [['LTNK', 10], ['YTNK', 6]], guard: [['LTNK', 3], ['YTNK', 3]] },
+    // Yuri is larger: 10 LTNK + 6 YTNK died to a Russians bot's Tesla Troopers before
+    // razing its base (match-matrix cell 8, 2026-12-06); an Attack order on a building
+    // does not answer infantry, and a short game never makes the infantry a target.
+    yuri: { force: [['LTNK', 14], ['YTNK', 10]], guard: [['LTNK', 3], ['YTNK', 3]] },
 });
 
 /** The country of each cell's player -> its side key. */
