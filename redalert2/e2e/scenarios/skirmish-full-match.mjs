@@ -131,6 +131,8 @@ const waitForEnd = async (page, expect, deadline, each = async () => {}) => {
         } else {
             expect(Date.now() - movedAt < STALL_MS,
                 `the game loop advances: tick ${now} has not moved for ${STALL_MS / 1000} s of wall time`, { stuckAtTick: now, deadline });
+            // A recording expect (match-matrix) does not throw, so stop the loop here.
+            if (Date.now() - movedAt >= STALL_MS) throw new Error(`the game loop stalled at tick ${now}`);
         }
         await each(now);
         await page.waitForTimeout(1000);
@@ -337,8 +339,10 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     expect(end.ended,
         end.ended ? 'the engine ended the match within the budget' : `no end within budget: the engine did not end the match within ${sec(deadline - windowTick)} of the window`,
         { lastTick, deadline, defeats: end.defeats });
-    expect(end.endTick <= deadline,
+    expect(end.ended && end.endTick <= deadline,
         `${win ? 'AC-6' : 'AC-14'}: onEnd fired by the tick deadline (${p.budgetTicks} ticks after the window)`, { endTick: end.endTick, deadline });
+    // No end: the cell is already failed above; the reads below would only crash on null.
+    if (!end.ended) return null;
     const endAt = Date.now();
     await caption(page, `${head}\nD: onEnd fired; the score screen is GUI, not world (${win ? 'AC-7..AC-10' : 'AC-14 AC-15 AC-9'})`);
     log(`  onEnd at tick ${end.endTick}: ${sec(end.endTick - windowTick)} after the window, ${sec(end.endTick - startTick)} from the mark`);

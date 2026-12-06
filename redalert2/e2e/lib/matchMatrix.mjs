@@ -16,7 +16,7 @@ export const MATRIX_CELLS = Object.freeze([
 
 /** The decisive force and the home guard each side may own (`Owner=` in rulesmd.ini), as [unit, count] pairs. */
 export const SIDE_FORCES = Object.freeze({
-    allied: { force: [['SREF', 6], ['MTNK', 8]], guard: [['MTNK', 3], ['TNKD', 3]] },
+    allied: { force: [['SREF', 6], ['MTNK', 8]], guard: [['MTNK', 6]] },
     soviet: { force: [['APOC', 6], ['HTNK', 8]], guard: [['APOC', 3], ['HTNK', 3]] },
     yuri: { force: [['LTNK', 10], ['YTNK', 6]], guard: [['LTNK', 3], ['YTNK', 3]] },
 });
@@ -65,12 +65,12 @@ export const cellLabel = (cell, n, total) =>
  * `error` the exception that ended it (or null), `result` playMatch's return (or null).
  */
 export function cellRow(cell, n, total, { result = null, failures = [], error = null } = {}) {
-    const first = error
-        ? `error: ${String(error?.message ?? error).split('\n')[0]}`
-        : failures[0] ? `${failures[0].label}${failures[0].detail ? ` (${failures[0].detail})` : ''}` : null;
+    const errorText = error ? `error: ${String(error?.message ?? error).split('\n')[0]}` : null;
+    // The first recorded failure is the cause; a later exception is usually its fallout.
+    const first = failures[0] ? `${failures[0].label}${failures[0].detail ? ` (${failures[0].detail})` : ''}` : errorText;
     return {
         n, label: cellLabel(cell, n, total), player: cell.player, bot: cell.bot, outcome: cell.outcome,
-        difficulty: cell.difficulty, verdict: first === null ? 'PASS' : 'FAIL', firstFailure: first,
+        difficulty: cell.difficulty, verdict: first === null ? 'PASS' : 'FAIL', firstFailure: first, error: errorText,
         failed: failures.length + (error ? 1 : 0), endTick: result?.endTick ?? null,
     };
 }

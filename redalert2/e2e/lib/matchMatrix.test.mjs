@@ -13,7 +13,6 @@ import {
 const OWNERS = {
     SREF: ['British', 'French', 'Germans', 'Americans', 'Alliance'],
     MTNK: ['British', 'French', 'Germans', 'Americans', 'Alliance'],
-    TNKD: ['British', 'French', 'Germans', 'Americans', 'Alliance'],
     APOC: ['Russians', 'Confederation', 'Africans', 'Arabs'],
     HTNK: ['Russians', 'Confederation', 'Africans', 'Arabs'],
     LTNK: ['YuriCountry'],
@@ -66,7 +65,7 @@ describe('parseForce', () => {
 
 describe('SIDE_FORCES (AC-3)', () => {
     test('the table is the one the plan fixes, with more than 10 force units and 4 guard units', () => {
-        expect(SIDE_FORCES.allied).toEqual({ force: [['SREF', 6], ['MTNK', 8]], guard: [['MTNK', 3], ['TNKD', 3]] });
+        expect(SIDE_FORCES.allied).toEqual({ force: [['SREF', 6], ['MTNK', 8]], guard: [['MTNK', 6]] });
         expect(SIDE_FORCES.soviet).toEqual({ force: [['APOC', 6], ['HTNK', 8]], guard: [['APOC', 3], ['HTNK', 3]] });
         expect(SIDE_FORCES.yuri).toEqual({ force: [['LTNK', 10], ['YTNK', 6]], guard: [['LTNK', 3], ['YTNK', 3]] });
         for (const { force, guard } of Object.values(SIDE_FORCES)) {
@@ -106,6 +105,21 @@ describe('SIDE_FORCES (AC-3)', () => {
             }
             expect(line?.slice(6).split(';')[0].split(',').map((s) => s.trim()), unit).toEqual(owners);
         }
+        // A unit the country may not build: RequiredHouses= without it, or ForbiddenHouses= with it.
+        const keyOf = (unit, key) => {
+            const at = ini.findIndex((l) => l.trim() === `[${unit}]`);
+            for (let i = at + 1; i < ini.length && !ini[i].startsWith('['); i++) {
+                if (ini[i].startsWith(`${key}=`)) return ini[i].slice(key.length + 1).split(';')[0].split(',').map((s) => s.trim()).filter(Boolean);
+            }
+            return null;
+        };
+        for (const [side, { force, guard }] of Object.entries(SIDE_FORCES)) {
+            for (const [unit] of [...force, ...guard]) {
+                const required = keyOf(unit, 'RequiredHouses');
+                if (required) expect(required, `${unit} RequiredHouses`).toContain(SIDE_COUNTRY[side]);
+                expect(keyOf(unit, 'ForbiddenHouses') ?? [], `${unit} ForbiddenHouses`).not.toContain(SIDE_COUNTRY[side]);
+            }
+        }
     });
 });
 
@@ -129,6 +143,12 @@ describe('rows and summary', () => {
         const row = cellRow(cell, 2, 12, { failures: [{ label: 'no end within budget: x', detail: '{}' }, { label: 'later', detail: '' }] });
         expect(row.verdict).toBe('FAIL');
         expect(row.firstFailure).toBe('no end within budget: x ({})');
+        expect(row.failed).toBe(2);
+    });
+    test('a recorded failure outranks a later exception; the error stays in its own field', () => {
+        const row = cellRow(cell, 4, 12, { failures: [{ label: 'no end within budget: x', detail: '' }], error: new Error('null deref') });
+        expect(row.firstFailure).toBe('no end within budget: x');
+        expect(row.error).toBe('error: null deref');
         expect(row.failed).toBe(2);
     });
     test('an exception is a FAIL with its first line', () => {

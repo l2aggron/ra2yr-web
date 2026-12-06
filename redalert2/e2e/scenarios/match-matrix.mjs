@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { toMenu } from '../lib/browser.mjs';
+import { actionMark } from '../lib/game.mjs';
 import { playMatch, buildParams } from './skirmish-full-match.mjs';
 import { MATRIX_CELLS, selectCells, cellLabel, cellRow, summary } from '../lib/matchMatrix.mjs';
 
@@ -37,6 +38,9 @@ export async function run({ page, config, expect, table, section, log }) {
     const breakAt = process.env.E2E_MATRIX_BREAK ? selectCells(process.env.E2E_MATRIX_BREAK)[0] : null;
     if (process.env.E2E_MATRIX_BREAK && selectCells(process.env.E2E_MATRIX_BREAK).length !== 1) {
         throw new Error('E2E_MATRIX_BREAK takes one cell index');
+    }
+    if (breakAt !== null && !order.includes(breakAt)) {
+        throw new Error(`E2E_MATRIX_BREAK ${breakAt} is not among the selected cells ${order.join(',')}`);
     }
     log(`  matrix cells ${order.join(',')} of ${total}${breakAt ? `; end check broken in cell ${breakAt}` : ''}`);
 
@@ -61,7 +65,7 @@ export async function run({ page, config, expect, table, section, log }) {
                 player: cell.player, bot: cell.bot, difficulty: cell.difficulty, outcome: cell.outcome,
                 playerStart: cell.playerStart, botStart: cell.botStart, broken: breakAt === n ? 'end' : null,
             });
-            result = await playMatch({ page, config, expect: cellExpect, table, section, log }, params, { label, mark: i === 0 });
+            result = await playMatch({ page, config, expect: cellExpect, table, section, log }, params, { label, mark: actionMark.at === null });
         } catch (e) {
             error = e;
             console.log(`  FAIL  ${label} threw -- ${String(e?.stack ?? e).split('\n').slice(0, 3).join(' | ')}`);
