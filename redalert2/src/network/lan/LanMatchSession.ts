@@ -116,7 +116,7 @@ function cloneBatch(batch: LanMatchTurnBatch): LanMatchTurnBatch {
     };
 }
 
-/** Network input is untrusted: a checkpoint is accepted only with an integer tick and an int32 hash. */
+/** Network input is untrusted: a checkpoint is accepted only with a non-negative integer tick and an integer hash. */
 function parseCheckpoint(value: unknown): LanTurnCheckpoint | undefined {
     if (!value || typeof value !== 'object') {
         return undefined;

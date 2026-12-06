@@ -158,7 +158,9 @@ export class LanLockstepTurnManager {
         }
         const hash = this.game.getHash();
         this.localHashByTick.set(tick, hash);
-        this.pendingCheckpoints.push({ tick, hash });
+        // At most one pending: after the local defeat (status Ended) update() still runs but no turn
+        // is submitted, so an unbounded queue would grow; only the newest checkpoint is worth sending.
+        this.pendingCheckpoints.splice(0, this.pendingCheckpoints.length, { tick, hash });
         const oldestKept = tick - LAN_CHECKPOINT_INTERVAL * LOCAL_HASH_KEEP_INTERVALS;
         for (const keptTick of this.localHashByTick.keys()) {
             if (keptTick < oldestKept) {
