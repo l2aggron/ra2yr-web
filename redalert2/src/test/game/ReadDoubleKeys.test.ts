@@ -55,11 +55,11 @@ const ROWS: Row[] = [
     ["LightBlueTint", "BuildingType", "derived", 165725, "game/rules/TechnoRules.ts"],
     ["GateCloseDelay", "BuildingType", "f64", 165737, null],
     ["Elasticity", "BulletType", "f64", 181909, "game/rules/ProjectileRules.ts"],
-    ["Firepower", "HouseType", "f64", 486924, null],
+    ["Firepower", "HouseType", "f64", 486924, "game/rules/CountryRules.ts"],
     ["Groundspeed", "HouseType", "f64", 486933, null],
     ["Airspeed", "HouseType", "f64", 486942, null],
     ["Armor", "HouseType", "f64", 486951, null],
-    ["ROF", "HouseType", "f64", 486960, null],
+    ["ROF", "HouseType", "f64", 486960, "game/rules/CountryRules.ts"],
     ["Cost", "HouseType", "f64", 486969, null],
     ["BuildTime", "HouseType", "f64", 486978, null],
     ["ArmorInfantryMult", "HouseType", "f32", 487014, null],
@@ -135,15 +135,15 @@ const ROWS: Row[] = [
     ["ElevationIncrementBonus", "ElevationModel", "f64", 1070474, "game/rules/ElevationModelRules.ts"],
     ["ElevationBonusCap", "ElevationModel", "f64", 1070484, "game/rules/ElevationModelRules.ts"],
     ["WallPenetratorThreshold", "WallModel", "f64", 1070538, null],
-    ["FirePower", "Difficulty", "f64", 1070583, null],
-    ["Groundspeed", "Difficulty", "f64", 1070590, null],
-    ["Airspeed", "Difficulty", "f64", 1070597, null],
-    ["Armor", "Difficulty", "f64", 1070604, null],
-    ["ROF", "Difficulty", "f64", 1070611, null],
-    ["Cost", "Difficulty", "f64", 1070618, null],
-    ["RepairDelay", "Difficulty", "f64", 1070625, null],
-    ["BuildDelay", "Difficulty", "f64", 1070632, null],
-    ["BuildTime", "Difficulty", "f64", 1070645, null],
+    ["FirePower", "Difficulty", "f64", 1070583, "game/rules/DifficultyRules.ts"],
+    ["Groundspeed", "Difficulty", "f64", 1070590, "game/rules/DifficultyRules.ts"],
+    ["Airspeed", "Difficulty", "f64", 1070597, "game/rules/DifficultyRules.ts"],
+    ["Armor", "Difficulty", "f64", 1070604, "game/rules/DifficultyRules.ts"],
+    ["ROF", "Difficulty", "f64", 1070611, "game/rules/DifficultyRules.ts"],
+    ["Cost", "Difficulty", "f64", 1070618, "game/rules/DifficultyRules.ts"],
+    ["RepairDelay", "Difficulty", "f64", 1070625, "game/rules/DifficultyRules.ts"],
+    ["BuildDelay", "Difficulty", "f64", 1070632, "game/rules/DifficultyRules.ts"],
+    ["BuildTime", "Difficulty", "f64", 1070645, "game/rules/DifficultyRules.ts"],
     ["TiberiumHeal", "General", "f64", 1072445, null],
     ["ZoomInFactor", "General", "f64", 1072752, null],
     ["MinLowPowerProductionSpeed", "General", "f32", 1072785, "game/rules/GeneralRules.ts"],
@@ -383,8 +383,8 @@ describe('retail ReadDouble key fixture', () => {
             ROWS.filter((row) => row[2] === store && (row[4] !== null) === isRead).length;
         expect(ROWS.length).toBe(319);
         expect(new Set(ROWS.map(([key, section]) => `${section}:${key}`)).size).toBe(319);
-        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 78, 14, 28]);
-        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 91, 8, 14]);
+        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 89, 14, 28]);
+        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 80, 8, 14]);
     });
 
     test('AC-5: no listed key is read by getNumber or getFixed', () => {

@@ -65,6 +65,8 @@ const STOCK_GENERAL = {
     purifierBonus: 0.25,
     harvesterLoadRate: 2,
     harvesterDumpRate: 0.016,
+    // rulesmd.ini [General] AIVirtualPurifiers=4,2,0, by difficulty index.
+    aiVirtualPurifiers: [4, 2, 0],
 };
 
 function makeWorld(ore: Record<number, number>, general: any = {}): World {
@@ -135,7 +137,8 @@ interface HarvesterOptions {
     minerRx?: number;
     storage?: number;
     purifiers?: number;
-    ai?: { difficulty: number };
+    /** `difficultyIndex`: the house's section index, 0 = [Easy] (SPEC-DIFF-2). */
+    ai?: { difficulty: number; difficultyIndex: number };
 }
 
 function makeHarvester(world: World, opts: HarvesterOptions): any {
@@ -146,6 +149,7 @@ function makeHarvester(world: World, opts: HarvesterOptions): any {
     }
     const owner: any = {
         name: 'p1', credits: 0, isAi: !!opts.ai, aiDifficulty: opts.ai?.difficulty,
+        difficultyIndex: opts.ai?.difficultyIndex,
         buildings, isCombatant: () => true,
     };
     const unit: any = {
@@ -381,9 +385,10 @@ describe('the dump', () => {
     });
 
     test('AC-10 the AI virtual purifiers join the bonus call', () => {
-        // Brutal AI: 4 virtual purifiers, 4 x .25 x 13 = 13 bales -> 325.
+        // Brutal AI (difficulty index 0, [Easy]): AIVirtualPurifiers[0] = 4
+        // virtual purifiers, 4 x .25 x 13 = 13 bales -> 325.
         const world = makeWorld({});
-        const unit = makeHarvester(world, { rx: 12, ai: { difficulty: 0 } });
+        const unit = makeHarvester(world, { rx: 12, ai: { difficulty: 0, difficultyIndex: 0 } });
         runDock(world, unit, { ore: 13, gems: 3 });
         // Gems: 3 x 50 = 150, then 4 x .25 x 3 = 3 bales -> 150.
         expect(unit.owner.credits).toBe(650 + 300);

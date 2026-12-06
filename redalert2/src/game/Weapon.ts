@@ -643,9 +643,20 @@ export class Weapon {
      * Equal to retail while the product times the damage is an integer, which
      * holds at stock (every house 1.0, no crate). Upgrade path: the same as
      * the `damage` getter's.
+     * An IsSonic weapon takes neither term: TechnoClass::Fire reads
+     * WeaponType+0x130 and zeroes the damage, jumping past the product
+     * (xor edi,edi; jmp loc_6FE3DF, asm:1322097-1322109) (SPEC-DIFF-6).
+     * ceiling: the same branch zeroes a UseFireParticles weapon
+     * (WeaponType+0x129, asm:1322103-1322105); this engine does not read that
+     * key, so such a weapon still takes the product. Upgrade path: read
+     * UseFireParticles and exempt it here.
+     * A death weapon takes neither term: retail fires it through 0x70D690,
+     * whose damage is fild Damage; fmul TechnoType DeathWeaponDamageModifier;
+     * RoundToInt (asm:1346151-1346153), with no house multiplier and no crate
+     * bonus (SPEC-DIFF-6).
      */
     private houseFirepowerFactor(): number {
-        if (this.rules.damage <= 0) {
+        if (this.rules.damage <= 0 || this.rules.isSonic || this.type === WeaponType.DeathWeapon) {
             return 1;
         }
         const bonusSource = this.effectSource ?? this.gameObject;

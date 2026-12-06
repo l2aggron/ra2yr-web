@@ -32,22 +32,21 @@ export class DifficultyRules {
 
     readIni(ini: any): this {
         // INIClass::ReadDouble 0x5283D0 returns the pushed default unchanged
-        // when the key is absent (loc_528525, asm:526090-526092) and the sscanf("%f") float32
-        // when it is present (SPEC-RULES-20).
-        const read = (key: string, current: number) => ini.has(key) ? Math.fround(ini.getNumber(key)) : current;
-        // Key order as in 0x66D270. Retail spells the key `FirePower`
-        // (string at asm:1794628); a key that differs in case is a different
-        // key (SPEC-RULES-17).
-        this.firePower = read("FirePower", this.firePower);
-        this.groundspeed = read("Groundspeed", this.groundspeed);
-        this.airspeed = read("Airspeed", this.airspeed);
-        this.armor = read("Armor", this.armor);
-        this.rof = read("ROF", this.rof);
-        this.cost = read("Cost", this.cost);
-        this.repairDelay = read("RepairDelay", this.repairDelay);
-        this.buildDelay = read("BuildDelay", this.buildDelay);
+        // when the key is absent (loc_528525, asm:526090-526092) and the
+        // sscanf("%f") float32 when it is present: IniSection.getDouble
+        // (SPEC-RULES-20). Key order as in 0x66D270. Retail spells the key
+        // `FirePower` (string at asm:1794628); a key that differs in case is a
+        // different key (SPEC-RULES-17).
+        this.firePower = ini.getDouble("FirePower", this.firePower);
+        this.groundspeed = ini.getDouble("Groundspeed", this.groundspeed);
+        this.airspeed = ini.getDouble("Airspeed", this.airspeed);
+        this.armor = ini.getDouble("Armor", this.armor);
+        this.rof = ini.getDouble("ROF", this.rof);
+        this.cost = ini.getDouble("Cost", this.cost);
+        this.repairDelay = ini.getDouble("RepairDelay", this.repairDelay);
+        this.buildDelay = ini.getDouble("BuildDelay", this.buildDelay);
         this.buildSlowdown = ini.getBool("BuildSlowdown", this.buildSlowdown);
-        this.buildTime = read("BuildTime", this.buildTime);
+        this.buildTime = ini.getDouble("BuildTime", this.buildTime);
         this.destroyWalls = ini.getBool("DestroyWalls", this.destroyWalls);
         this.contentScan = ini.getBool("ContentScan", this.contentScan);
         return this;

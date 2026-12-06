@@ -258,12 +258,12 @@ function firer(owner: any): any {
     };
 }
 
-function weapon(gameObject: any, overrides: any = {}): Weapon {
+function weapon(gameObject: any, overrides: any = {}, type: WeaponType = WeaponType.Primary): Weapon {
     const rules: any = {
         name: 'Test', rof: 50, damage: 30, range: 6, minimumRange: 0, burst: 1,
         projectile: 'InvisibleLow', warhead: 'SA', iniSpeed: 100, ...overrides,
     };
-    return new Weapon(WeaponType.Primary, gameObject, rules, { rules: {} } as any,
+    return new Weapon(type, gameObject, rules, { rules: {} } as any,
         { name: 'InvisibleLow', iniRot: 0 } as any, new FlhCoords(), {} as any);
 }
 
@@ -333,6 +333,39 @@ describe('AC-6: the damage of a shot includes the house FirePower multiplier', (
         expect(projectile.baseDamageMultiplier).toBe(1);
     });
 
+    /** The projectile multiplier of one shot by a FirePower=2 human house with a 1.5 crate bonus. */
+    function firepower2Shot(overrides: any, type: WeaponType = WeaponType.Primary): number {
+        const r = factoryRules(FIREPOWER2);
+        const factory = new PlayerFactory(r, { humanPlayers: [human('me')], aiPlayers: [] }, []);
+        const me = factory.createCombatant('me', country(), 0, 'Gold', false, undefined);
+        expect(me.firepowerMultiplier).toBe(2);
+        const gameObject = firer(me);
+        gameObject.crateBonuses.firepower = 1.5;
+        const projectile: any = { isAircraft: () => false };
+        const engine: any = {
+            map: { isWithinHardBounds: () => false },
+            createProjectile: () => projectile,
+            events: { dispatch: () => undefined },
+        };
+        weapon(gameObject, overrides, type).fire({}, engine);
+        return projectile.baseDamageMultiplier;
+    }
+
+    test('an IsSonic weapon is not scaled by FirePower 2 (retail zeroes its damage before the multiplier)', () => {
+        // TechnoClass::Fire: IsSonic (WeaponType+0x130) -> xor edi,edi and a
+        // jump past the house x crate product (asm:1322097-1322109).
+        expect(firepower2Shot({ isSonic: true })).toBe(1);
+        expect(firepower2Shot({ isSonic: false })).toBe(3);
+    });
+
+    test('a death weapon is not scaled by FirePower 2 (0x70D690 has no house term)', () => {
+        // The death weapon fires through 0x70D690: fild Damage; fmul
+        // DeathWeaponDamageModifier; RoundToInt (asm:1346151-1346153), no
+        // house multiplier and no crate bonus.
+        expect(firepower2Shot({}, WeaponType.DeathWeapon)).toBe(1);
+        expect(firepower2Shot({}, WeaponType.Primary)).toBe(3);
+    });
+
     test('stock FirePower leaves every house at 1.0', () => {
         for (const d of [AiDifficulty.Brutal, AiDifficulty.Easy, AiDifficulty.Normal]) {
             expect(bot(d).firepowerMultiplier).toBe(1);
@@ -341,20 +374,28 @@ describe('AC-6: the damage of a shot includes the house FirePower multiplier', (
 });
 
 describe('AC-7: a computer house adds [General] AIVirtualPurifiers[d] purifiers', () => {
-    /** One harvester with 10 ore bales (25 each) unloading at a refinery; returns the credits gained. */
-    function unload(owner: any, purifiers: number[]): number {
+    /**
+     * One harvester with 10 ore bales (25 each) on its first unload pass at a
+     * refinery; returns the credits gained. Both retail paths add the virtual
+     * purifiers (SPEC-DIFF-7): a vehicle harvester dumps one ore type through
+     * ReturnOreTask.dumpOneOreType (Mission_Unload 0x73D630: 250, then
+     * trunc(25 x float32(n x .25 x 10))), an infantry slave pays its load in
+     * one step through payInOneStep (0x522D50: 250 + n x floor(250 x .25)).
+     */
+    function unload(owner: any, purifiers: number[], infantry: boolean): number {
         const refinery: any = {
             owner, isSpawned: true, warpedOutTrait: { isActive: () => false },
             dockTrait: {},
         };
         const game: any = {
-            rules: { general: { purifierBonus: 0.25, aiVirtualPurifiers: purifiers }, getTiberium: () => ({ value: 25 }) },
+            rules: { general: { purifierBonus: 0.25, harvesterDumpRate: 0.016, aiVirtualPurifiers: purifiers }, getTiberium: () => ({ value: 25 }) },
             map: { tileOccupation: {} },
             areFriendly: () => true,
         };
         const unit: any = {
             harvesterTrait: new HarvesterTrait(10),
             unitOrderTrait: { getTasks: () => [] },
+            isInfantry: () => infantry,
         };
         (unit.harvesterTrait as any).ore = 10;
         unit.harvesterTrait.status = HarvesterStatus.Unloading;
@@ -366,16 +407,27 @@ describe('AC-7: a computer house adds [General] AIVirtualPurifiers[d] purifiers'
     }
     const house = (isAi: boolean, aiDifficulty: AiDifficulty | undefined, difficultyIndex: number) =>
         ({ isAi, aiDifficulty, difficultyIndex, credits: 0, buildings: [], powerTrait: undefined });
+    /** Vehicle dump: 250 + trunc(25 x n x .25 x 10); n x 2.5 bales is exact in float32 here. */
+    const vehicle = (n: number) => 250 + Math.trunc(25 * n * 2.5);
 
-    test('a modded 7,5,3 list: 250 + n x floor(250 x 0.25) for n = 7, 5, 3', () => {
+    test('a modded 7,5,3 list, vehicle harvester: 250 + trunc(25 x n x .25 x 10) for n = 7, 5, 3', () => {
         const list = [7, 5, 3];
-        expect(unload(house(true, AiDifficulty.Brutal, 0), list)).toBe(250 + 7 * 62);
-        expect(unload(house(true, AiDifficulty.Medium, 1), list)).toBe(250 + 5 * 62);
-        expect(unload(house(true, AiDifficulty.Easy, 2), list)).toBe(250 + 3 * 62);
+        expect(unload(house(true, AiDifficulty.Brutal, 0), list, false)).toBe(vehicle(7));
+        expect(unload(house(true, AiDifficulty.Medium, 1), list, false)).toBe(vehicle(5));
+        expect(unload(house(true, AiDifficulty.Easy, 2), list, false)).toBe(vehicle(3));
+        expect(vehicle(7)).toBe(687);
+    });
+
+    test('a modded 7,5,3 list, infantry slave: 250 + n x floor(250 x 0.25) for n = 7, 5, 3', () => {
+        const list = [7, 5, 3];
+        expect(unload(house(true, AiDifficulty.Brutal, 0), list, true)).toBe(250 + 7 * 62);
+        expect(unload(house(true, AiDifficulty.Medium, 1), list, true)).toBe(250 + 5 * 62);
+        expect(unload(house(true, AiDifficulty.Easy, 2), list, true)).toBe(250 + 3 * 62);
     });
 
     test('a human house gets no virtual purifier', () => {
-        expect(unload(house(false, undefined, 1), [7, 5, 3])).toBe(250);
+        expect(unload(house(false, undefined, 1), [7, 5, 3], false)).toBe(250);
+        expect(unload(house(false, undefined, 1), [7, 5, 3], true)).toBe(250);
     });
 });
 

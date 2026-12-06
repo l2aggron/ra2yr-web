@@ -57,12 +57,9 @@ export class CountryRules {
         this.veteranUnits = ini.getArray("VeteranUnits");
         // The house type spells it `Firepower`; the difficulty sections spell
         // it `FirePower`. The lookup is case-sensitive (SPEC-RULES-17).
-        if (ini.has("Firepower")) {
-            this.firepowerMult = Math.fround(ini.getNumber("Firepower"));
-        }
-        if (ini.has("ROF")) {
-            this.rofMult = Math.fround(ini.getNumber("ROF"));
-        }
+        // INIClass::ReadDouble keeps the default when the key is absent.
+        this.firepowerMult = ini.getDouble("Firepower", this.firepowerMult);
+        this.rofMult = ini.getDouble("ROF", this.rofMult);
         return this;
     }
 }
