@@ -284,6 +284,7 @@ E2E_PORT=4073 E2E_GAME_SPEED=6 E2E_VIDEO=1 bun run e2e skirmish-full-match
 | `E2E_MATCH_WINDOW_TICKS` | `5400` | length of the bot liveness window |
 | `E2E_MATCH_BUDGET_TICKS` / `E2E_MATCH_LOSE_BUDGET_TICKS` | `9000` / `24000` | ticks after the window before the run fails with "no end within budget" |
 | `E2E_MATCH_BREAK` | unset | `end` silences the engine's end check, `bot` silences the bot's tick once its yard stands, `freeze` stops the sim at the start of phase C (the stall check fails the run when the tick has not moved for 10 s of wall time, naming the stuck tick). Each must turn the run red (AC-12, AC-13) |
+| `E2E_MATCH_FORCE` | the player's side | the decisive force, `UNIT:COUNT,...` (e.g. `APOC:6,HTNK:8`). Default: Allied `SREF:6,MTNK:8`, Soviet `APOC:6,HTNK:8`, Yuri `LTNK:10,YTNK:6` (and a home guard of the same side), from `lib/matchMatrix.mjs` |
 | `E2E_MAP` | `riverram.map` | the map; it must have 2 slots |
 
 Parameters are env knobs so item 5.7 `match-matrix` can sweep sides,
@@ -296,6 +297,37 @@ shot on the base where the action happens (the bot's; the player's for
 `revealCast.clear` and `frameCast.visible` before `markAction`. The other base is
 off-camera and is checked only through the engine's `defeated` flag, and the
 score screen is GUI, not world. Decided by the orchestrator, 2026-11-22.
+
+## Every side pairing: `match-matrix`
+
+The grouped grain of `skirmish-full-match` (task `match-matrix`, yr-port 5.7): 12 full
+matches against the built-in bot at game speed 6, one browser, the main menu between
+cells. The guard for "Skirmish stays whole while the campaign is built".
+
+- Cells 1-9: win, every player country (Americans, Russians, YuriCountry) against every bot
+  country, bot Easy. Cells 10-12: lose, bot Normal: (Russians, Americans),
+  (YuriCountry, Russians), (Americans, YuriCountry). Start positions 0 (player) and 1 (bot).
+- Each side fights with its own units (`SIDE_FORCES` in `lib/matchMatrix.mjs`; every unit's
+  `Owner=` lists the side's country).
+- A failed expectation or an exception marks the cell FAIL and the next cell is played.
+  After the last cell the table is printed, `match-matrix.json` (and a stamped copy) is
+  written to the output directory, then one expectation per cell decides the exit code.
+- The recording keeps the action mark of the first played cell; every caption starts
+  with `match-matrix <n>/12: <player> vs <bot> (<outcome>)`.
+
+```
+python ../scripts/e2e/e2e-run.py match-matrix -- bun run e2e match-matrix
+```
+
+| variable | default | meaning |
+|---|---|---|
+| `E2E_MATRIX_CELLS` | all | 1-based cell indexes, played in the listed order (`3,1`); an unknown index is an error |
+| `E2E_MATRIX_BREAK` | unset | cell index whose engine end check is silenced at the start of phase C; that cell must go red with "no end within budget" while the others still play |
+| `E2E_MATCH_FORCE`, `E2E_MATCH_WINDOW_TICKS`, `E2E_MATCH_BUDGET_TICKS`, `E2E_MATCH_LOSE_BUDGET_TICKS` | as in `skirmish-full-match` | apply to every cell |
+
+The atomic tool for one cell is `skirmish-full-match` with its `E2E_MATCH_*` knobs
+(`E2E_MATCH_PLAYER`, `E2E_MATCH_BOT`, `E2E_MATCH_OUTCOME`, ...): when the matrix goes red,
+rerun that one cell there.
 
 ## Bots against bots: `bot-full-game`
 
