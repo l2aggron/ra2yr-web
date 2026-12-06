@@ -184,9 +184,14 @@ def jump_tables(pe, funcs, fstart):
 
 
 def script_executor_sites(pe):
-    """CMP EAX,0x40 ; JA rel ; JMP [EAX*4+table] - the 1.000 team-script executor shape."""
-    pats = [re.compile(rb"\x83\xF8\x40\x0F\x87....\xFF\x24\x85(....)", re.S),
-            re.compile(rb"\x83\xF8\x40\x77.\xFF\x24\x85(....)", re.S)]
+    """CMP EAX,0x40 ; JA rel ; JMP [EAX*4+table] - the 1.000 team-script executor shape.
+
+    1.001 schedules two MOVs between the CMP and the JA (TeamClass__Update, asm:1287204-1287208:
+    cmp eax,40h / mov ecx,[ecx+4] / mov [esp+..],ecx / ja / jmp ds:jpt_6E945B[eax*4]), so up to
+    12 bytes may sit between them.
+    """
+    pats = [re.compile(rb"\x83\xF8\x40.{0,12}?\x0F\x87....\xFF\x24\x85(....)", re.S),
+            re.compile(rb"\x83\xF8\x40.{0,12}?\x77.\xFF\x24\x85(....)", re.S)]
     out = []
     for lo, hi in pe.code_ranges():
         for p in pats:
