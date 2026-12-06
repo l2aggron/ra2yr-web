@@ -15,9 +15,9 @@
 // HARV, CMIN, SMIN, SLAV), the ore income at the unload point, the units out of
 // its factories, its superweapons (built, SuperWeaponReady, SuperWeaponActivate),
 // the first combat unit within 15 cells of an enemy's first construction yard,
-// aimed damage on enemy structures (the attacker's own target was the hurt
-// building of a hostile bot), damage between allies (aimed or splash, as in
-// ai-team-alliance), and its defeat.
+// aimed damage on enemy structures (the attacker's own target, at impact or at
+// its last shot, was the hurt building of a hostile bot), damage between allies
+// (aimed or splash, as in ai-team-alliance), and its defeat.
 //
 // Phases, each captioned on the recording with the criteria in play:
 //   economy       ticks 0..5400: yard, refinery, two collectors, income  AC-3..AC-6

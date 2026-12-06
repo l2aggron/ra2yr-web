@@ -488,6 +488,14 @@ export const installBotTap = (page, { every = 30, radius = 15, timelineEvery = 6
         if (pending) pending.activatedTick = tick;
     });
     const owner = (src) => src?.player ?? src?.obj?.owner ?? src?.owner;
+    // The firer's own target at its last shot. An aircraft drops its target as
+    // soon as its missiles leave, so at impact its current target is gone;
+    // the target it held when it fired is what it aimed at (task 5.6i).
+    const shotAt = new WeakMap();
+    game.events.subscribe(types.fire, (e) => {
+        const target = e.gameObject?.attackTrait?.currentTarget?.obj;
+        if (e.gameObject && target) shotAt.set(e.gameObject, target);
+    });
     game.events.subscribe(types.damage, (e) => {
         const from = owner(e.attacker);
         const to = e.target?.owner;
@@ -501,13 +509,17 @@ export const installBotTap = (page, { every = 30, radius = 15, timelineEvery = 6
         //             another object of the same house (ai-team-alliance's
         //             classification). Used ONLY for the ally check AC-13, where
         //             counting too much errs toward FAIL.
-        //   strict -- the attacker's own target was the very object it hurt.
-        //             AC-10 counts a structure hit only on this rule, and only
-        //             on a building of a tapped bot hostile to the attacker, so
-        //             splash on a structure next to the target never passes it.
-        const aimedAt = e.attacker?.obj?.attackTrait?.currentTarget?.obj;
-        const aimed = Boolean(aimedAt && (aimedAt === e.target || aimedAt.owner === to));
-        const aimedStrict = Boolean(aimedAt && aimedAt === e.target);
+        //   strict -- the attacker's own target, now or at its last shot, was
+        //             the very object it hurt. AC-10 counts a structure hit
+        //             only on this rule, and only on a building of a tapped bot
+        //             hostile to the attacker, so splash on a structure next to
+        //             the target never passes it.
+        const current = e.attacker?.obj?.attackTrait?.currentTarget?.obj;
+        const shot = e.attacker?.obj ? shotAt.get(e.attacker.obj) : undefined;
+        const aimedAt = current ?? shot;
+        const aimed = Boolean((current && (current === e.target || current.owner === to))
+            || (shot && (shot === e.target || shot.owner === to)));
+        const aimedStrict = current === e.target || shot === e.target;
         const row = { tick: game.currentTick, to: to.name, attacker: e.attacker?.obj?.name ?? null,
             weapon: e.attacker?.weapon?.name ?? null, target: e.target?.name ?? null, aimedAt: aimedAt?.name ?? null, hp: e.damageHitPoints };
         if (game.alliances.areAllied(from, to)) {
@@ -563,7 +575,7 @@ export const installBotTap = (page, { every = 30, radius = 15, timelineEvery = 6
     return { tick: game.currentTick, bots: players.map((p) => ({ name: p.name, slot: slotOf.get(p), country: p.country.name })) };
 }, [{
     produce: EventType.FactoryProduceUnit, swReady: EventType.SuperWeaponReady, swActivate: EventType.SuperWeaponActivate,
-    damage: EventType.InflictDamage, defeated: EventType.PlayerDefeated,
+    damage: EventType.InflictDamage, defeated: EventType.PlayerDefeated, fire: EventType.WeaponFire,
 }, every, radius, timelineEvery]);
 
 /** A plain copy of the tap's record (it survives the bridge and the game screen). */

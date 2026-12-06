@@ -225,7 +225,7 @@ export function judgeBot(bot, { lastTick, budget = LIMITS.match, enemyYard = tru
     else out['AC-9'] = open(`no combat unit within the radius of an enemy yard by tick ${horizon}`);
     const hits = bot.structureHits;
     const loose = hits.loose ? `; looser rule (any object of the house aimed at): ${hits.loose.hits} hits, ${hits.loose.hp} HP` : '';
-    if (hits.hits > 0) out['AC-10'] = { verdict: PASS, detail: `${hits.hits} aimed hits, ${hits.hp} HP on enemy structures (strict: the attacker's own target), first at tick ${hits.firstTick}${loose}` };
+    if (hits.hits > 0) out['AC-10'] = { verdict: PASS, detail: `${hits.hits} aimed hits, ${hits.hp} HP on enemy structures (strict: the attacker's own target at impact or at its last shot), first at tick ${hits.firstTick}${loose}` };
     else if (!enemyBuilt) out['AC-10'] = { verdict: UNJUDGED, detail: `no enemy structure ever stood (tick ${horizon})${loose}` };
     else out['AC-10'] = open(`no aimed hit on an enemy structure by tick ${horizon}${loose}`);
     return out;
