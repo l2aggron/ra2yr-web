@@ -1571,7 +1571,7 @@ const REARM_TICKS = 20 * GameSpeed.BASE_TICKS_PER_SECOND;
 /** fakeGame plus the [General] rules GatherOreTask reads on construction. */
 function harvesterGame() {
     const game = fakeGame();
-    game.rules.general = { closeEnough: 2, tiberiumShortScan: 6, tiberiumLongScan: 21 };
+    game.rules.general = { harvesterLoadRate: 2, harvesterDumpRate: 0.016, closeEnough: 2, tiberiumShortScan: 6, tiberiumLongScan: 21 };
     return game;
 }
 

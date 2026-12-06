@@ -32,6 +32,8 @@ export class ReturnOreTask extends Task {
     private rangeHelper: RangeHelper;
     private target?: any;
     private reservedDockNumber?: number;
+    /** Retail status 4: a dump pass found the store empty; the next pass leaves. */
+    private storeFoundEmpty: boolean = false;
     constructor(game: any, forceTarget?: any, resetLastOreSite: boolean = false, explicitOrder: boolean = false) {
         super();
         this.game = game;
@@ -189,8 +191,11 @@ export class ReturnOreTask extends Task {
         }
         if (harvesterTrait.status === HarvesterStatus.PreparingToUnload) {
             this.preventOpportunityFire = true;
-            this.children.push(new WaitMinutesTask(2 / 60));
+            this.children.push(unit.isInfantry()
+                ? new WaitMinutesTask(2 / 60)
+                : new WaitTicksTask(this.dumpWaitTicks()));
             harvesterTrait.status = HarvesterStatus.Unloading;
+            this.storeFoundEmpty = false;
             return false;
         }
         // A status this task does not own (something else rewrote it) would
@@ -198,25 +203,32 @@ export class ReturnOreTask extends Task {
         // trait's Idle re-arm needs the order queue empty.
         if (harvesterTrait.status !== HarvesterStatus.Unloading)
             return true;
-        const oreValue = harvesterTrait.ore * this.game.rules.getTiberium(TiberiumType.Ore).value +
-            harvesterTrait.gems * this.game.rules.getTiberium(TiberiumType.Gems).value;
-        this.target.owner.credits += oreValue;
-        let purifierCount = [...this.target.owner.buildings].filter((building: any) => building.rules.orePurifier &&
-            (!building.poweredTrait || !this.target.owner.powerTrait?.isLowPower())).length;
-        // Retail AIVirtualPurifiers=4,2,0: AI houses refine ore as if they
-        // owned extra Ore Purifiers, scaled by difficulty (brutal +100%,
-        // normal +50% at PurifierBonus=0.25). This is THE hidden economy
-        // bonus that lets retail's brutal AI field endless armies without
-        // literally printing money. Deterministic: derived from immutable
-        // player state, identical on every lockstep client.
-        if (this.target.owner.isAi) {
-            const difficulty = (this.target.owner as any).aiDifficulty;
-            purifierCount += difficulty === 0 ? 4 : difficulty === 4 ? 2 : 0; // AiDifficulty.Brutal=0, Normal=4
+        if (unit.isInfantry()) {
+            this.payInOneStep(harvesterTrait);
         }
-        const purifierBonus = this.game.rules.general.purifierBonus;
-        this.target.owner.credits += purifierCount * Math.floor(oreValue * purifierBonus);
-        harvesterTrait.ore = 0;
-        harvesterTrait.gems = 0;
+        else if (!this.storeFoundEmpty) {
+            if (this.dumpOneOreType(harvesterTrait)) {
+                // A dump zeroes only the stage value (asm 1427874) and the pass
+                // returns 1 (loc_73E5B1, asm 1427960-1427968), so the gate runs
+                // every frame and the pass k ticks on reads k: the next dump is
+                // ceil(rate x 900) ticks later (every tick at a zero rate).
+                this.children.push(new WaitTicksTask(Math.max(this.dumpWaitTicks(), 1) - 1));
+                return false;
+            }
+            // Retail sets status 4 on this pass and returns 1; the status-4 pass
+            // on the next frame leaves the dock (out/UnitClass_MissionUnload_0x73D630.c:557).
+            // ceiling: the leave pass calls ReadyToNextMission 0x744270 (vtable
+            // +0x200, out/...0x73D630.c:573, :592); when it returns false the
+            // switch to Harvest waits another 14..16 frames. Untraced: we leave
+            // on the next tick. Trace 0x744270 if a live run ever shows a late leave.
+            // ceiling: the leave pass holds while the cell's Refinery=yes building
+            // has a live Production anim (anim slot 8, +0x57c; out/...0x73D630.c:565-569).
+            // Stock GAREFN/NAREFN carry no ProductionAnim, so it is not modelled;
+            // hold here on that anim if a mod refinery defines one.
+            this.storeFoundEmpty = true;
+            this.children.push(new WaitTicksTask(0));
+            return false;
+        }
         if (unit.unitOrderTrait.getTasks().length === 1) {
             // An enslaved slave rests SlaveReloadRate frames after paying:
             // ProcessSlaves 0x6AF6C0 puts its node in state 5 with the master's
@@ -235,6 +247,87 @@ export class ReturnOreTask extends Task {
             }
         }
         return true;
+    }
+    /**
+     * Retail UnitClass::Mission_Unload 0x73D630 resets the dock stage with rate 1
+     * on the entry pass (gamemd.exe.c:682683-682691) and dumps once
+     * HarvesterDumpRate x 900 <= the stage value (682730; asm 1427751-1427758).
+     * The value is read before the frame's step, so the first dump comes
+     * ceil(rate x 900) + 1 frames after the entry (16 at .016), and
+     * WaitTicksTask(n) resumes this task n + 1 ticks after it was pushed.
+     * The entry pass returns the mission delay RoundToInt([Unload] Rate x 900)
+     * + Random(0,2) (asm 1427677-1427698), and so does the leave pass. Neither
+     * draw is modelled: under stock rules (14..16 frames against a 16-frame
+     * gate) they move no tick.
+     * ceiling: retail's first dump comes at E + max(D, ceil(rate x 900) + 1),
+     * where D = RoundToInt([Unload] Rate x 900) + Random(0,2) is the entry
+     * delay; ours is E + ceil(rate x 900) + 1. They differ only when
+     * ceil(rate x 900) + 1 < D, which no stock rule reaches; model the draw on
+     * the synchronous RNG if a mod lowers the rate that far.
+     * ceiling: after any dump retail also sets status 4 when a queued mission
+     * other than Unload waits (out/UnitClass_MissionUnload_0x73D630.c:534-543);
+     * not modelled, since a player order cancels this task anyway.
+     */
+    private dumpWaitTicks(): number {
+        return Math.ceil(this.game.rules.general.harvesterDumpRate * 900);
+    }
+    /**
+     * One retail dump cycle (gamemd.exe.c:682730-682774): the first ore type
+     * aboard, ore before gems, is sold whole with GiveTiberium(amount), then
+     * GiveTiberium(purifiers x PurifierBonus x amount). HouseClass::GiveTiberium
+     * 0x4F9610 truncates each call on its own (gamemd.exe.c:210976-210981, the
+     * game's x87 chop mode), so 13 ore bales with 5 purifiers pay 325 + 406.
+     * Returns false when nothing was aboard: retail sets status 4 and the
+     * harvester leaves the dock on the next frame (682750-682758).
+     */
+    private dumpOneOreType(harvesterTrait: any): boolean {
+        const type = harvesterTrait.ore > 0 ? TiberiumType.Ore
+            : harvesterTrait.gems > 0 ? TiberiumType.Gems
+            : undefined;
+        if (type === undefined) {
+            return false;
+        }
+        const amount = type === TiberiumType.Ore ? harvesterTrait.ore : harvesterTrait.gems;
+        const value = this.game.rules.getTiberium(type).value;
+        const owner = this.target.owner;
+        owner.credits += Math.trunc(value * amount);
+        // The bonus is stored to a float before the second call (682749, 682770-682772).
+        const bonus = Math.fround(this.purifierCount(owner) * this.game.rules.general.purifierBonus * amount);
+        if (bonus > 0) {
+            owner.credits += Math.trunc(value * bonus);
+        }
+        if (type === TiberiumType.Ore) {
+            harvesterTrait.ore = 0;
+        }
+        else {
+            harvesterTrait.gems = 0;
+        }
+        return true;
+    }
+    /** An infantry harvester (a Yuri slave) pays its whole load at once. */
+    private payInOneStep(harvesterTrait: any): void {
+        const owner = this.target.owner;
+        const oreValue = harvesterTrait.ore * this.game.rules.getTiberium(TiberiumType.Ore).value +
+            harvesterTrait.gems * this.game.rules.getTiberium(TiberiumType.Gems).value;
+        owner.credits += oreValue;
+        owner.credits += this.purifierCount(owner) * Math.floor(oreValue * this.game.rules.general.purifierBonus);
+        harvesterTrait.ore = 0;
+        harvesterTrait.gems = 0;
+    }
+    private purifierCount(owner: any): number {
+        let purifierCount = [...owner.buildings].filter((building: any) => building.rules.orePurifier &&
+            (!building.poweredTrait || !owner.powerTrait?.isLowPower())).length;
+        // Retail AIVirtualPurifiers=4,2,0: AI houses refine ore as if they
+        // owned extra Ore Purifiers, scaled by difficulty (brutal +100%,
+        // normal +50% at PurifierBonus=0.25). This is THE hidden economy
+        // bonus that lets retail's brutal AI field endless armies without
+        // literally printing money. Deterministic: derived from immutable
+        // player state, identical on every lockstep client.
+        if (owner.isAi) {
+            const difficulty = owner.aiDifficulty;
+            purifierCount += difficulty === 0 ? 4 : difficulty === 4 ? 2 : 0; // AiDifficulty.Brutal=0, Normal=4
+        }
+        return purifierCount;
     }
     private isValidTargetRefinery(refinery: any, unit: any): boolean {
         return refinery.isSpawned &&

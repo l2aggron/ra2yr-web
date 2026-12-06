@@ -88,7 +88,7 @@ function world(): any {
         rules: {
             combatDamage: { crush: CRUSH, playerAutoCrush: false },
             iq: { autoCrush: 2 },
-            general: { tiberiumShortScan: 6, tiberiumLongScan: 32 },
+            general: { harvesterLoadRate: 2, harvesterDumpRate: 0.016, tiberiumShortScan: 6, tiberiumLongScan: 32 },
             missionControl: (mission: Mission) => CONTROLS[mission],
         },
     };

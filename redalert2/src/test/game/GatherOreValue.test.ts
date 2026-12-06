@@ -40,7 +40,7 @@ function scan(cells: Record<string, Cell>, opts: Scan = {}): string | undefined 
     };
     const game: any = {
         rules: {
-            general: { tiberiumShortScan: opts.shortScan ?? 11, tiberiumLongScan: opts.longScan ?? 41 },
+            general: { harvesterLoadRate: 2, harvesterDumpRate: 0.016, tiberiumShortScan: opts.shortScan ?? 11, tiberiumLongScan: opts.longScan ?? 41 },
             getTiberium: (type: TiberiumType) => ({ value: VALUE[type] }),
         },
         map: {

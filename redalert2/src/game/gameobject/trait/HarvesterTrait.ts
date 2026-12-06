@@ -19,6 +19,9 @@ export enum HarvesterStatus {
     PreparingToUnload = 7,
     Unloading = 8
 }
+// Retail UnitClass::Mission_Harvest case 0: a failed long scan sets status 4 and
+// returns a 105-frame mission delay (gamemd.exe.c:683366-683371).
+const LOOKING_FOR_ORE_SITE_TICKS = 105;
 export class HarvesterTrait {
     private storage: number;
     private ore: number;
@@ -28,6 +31,8 @@ export class HarvesterTrait {
     private autoGatherOnNextIdle: boolean;
     private ticksSinceLastRefineryCheck: number;
     private ticksSinceLastOreCheck: number;
+    /** The tick a vehicle entered LookingForOreSite; see enterLookingForOreSite. */
+    private lookingForOreSiteSince?: number;
     private lastOreSite?: any;
     constructor(storage: number) {
         this.storage = storage;
@@ -55,7 +60,15 @@ export class HarvesterTrait {
             });
         }
     }
+    /** Called by the long scan that found no ore, on the tick it failed. */
+    enterLookingForOreSite(tick: number): void {
+        this.status = HarvesterStatus.LookingForOreSite;
+        this.lookingForOreSiteSince = tick;
+    }
     [NotifyTick.onTick](unit: any, world: any): void {
+        if (this.status !== HarvesterStatus.LookingForOreSite) {
+            this.lookingForOreSiteSince = undefined;
+        }
         if (this.status === HarvesterStatus.LookingForRefinery) {
             if (this.ticksSinceLastRefineryCheck++ > 5 * GameSpeed.BASE_TICKS_PER_SECOND) {
                 this.ticksSinceLastRefineryCheck = 0;
@@ -70,7 +83,23 @@ export class HarvesterTrait {
                 }
             }
         }
+        else if (this.status === HarvesterStatus.LookingForOreSite && !unit.isInfantry()) {
+            // A vehicle waits out retail's 105-frame delay and then goes Idle,
+            // with no scan of its own: the Idle re-arm below (SPEC-HARV-7)
+            // starts its 20 s count from here. Retail case 4 hands the unit
+            // to Guard (gamemd.exe.c:683545-683578), where a human War Miner
+            // never resumes Harvest; the re-arm keeps yr-harvester-idle-rearm.
+            // The tick stamp makes the 105 independent of the trait order and
+            // of a count left over from Idle.
+            this.lookingForOreSiteSince ??= world.currentTick;
+            if (world.currentTick - this.lookingForOreSiteSince! >= LOOKING_FOR_ORE_SITE_TICKS) {
+                this.status = HarvesterStatus.Idle;
+                this.lookingForOreSiteSince = undefined;
+                this.ticksSinceLastOreCheck = 0;
+            }
+        }
         else if (this.status === HarvesterStatus.LookingForOreSite) {
+            // An infantry harvester (a Yuri slave) keeps the 20 s re-poll.
             if (this.ticksSinceLastOreCheck++ > 20 * GameSpeed.BASE_TICKS_PER_SECOND) {
                 this.ticksSinceLastOreCheck = 0;
                 if (!unit.unitOrderTrait.hasTasks()) {

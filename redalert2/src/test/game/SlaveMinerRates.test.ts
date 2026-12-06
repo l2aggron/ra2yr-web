@@ -100,6 +100,8 @@ function makeWorld(ore: Record<number, number>, general: any = {}): World {
                 tiberiumLongScan: 32,
                 slaveMinerSlaveScan: 14,
                 purifierBonus: 0.25,
+                harvesterLoadRate: 2,
+                harvesterDumpRate: 0.016,
                 ...general,
             },
             getTiberium: () => ({ value: 25 }),
@@ -271,16 +273,20 @@ describe('SlaveReloadRate: the rest after payment', () => {
     });
 
     test('AC-7 a harvester that is not enslaved goes back out with no pause', () => {
-        for (const opts of [
-            { rx: 12, infantry: false },
-            { rx: 12, minerRx: 11, freed: true },
-        ] as HarvesterOptions[]) {
-            const world = makeWorld({});
-            const unit = makeHarvester(world, opts);
-            const log = runPayment(world, unit, 2);
-            expect(log.payTick).toBeGreaterThan(0);
-            expect(log.gatherStartTick).toBe(log.payTick);
-        }
+        const world = makeWorld({});
+        const freed = makeHarvester(world, { rx: 12, minerRx: 11, freed: true });
+        const log = runPayment(world, freed, 2);
+        expect(log.payTick).toBeGreaterThan(0);
+        expect(log.gatherStartTick).toBe(log.payTick);
+        // A vehicle dumps one ore type per cycle (task 5.5g, SPEC-HARV-17):
+        // its ore is paid on E+16, the gate pass 15 ticks on (E+31) finds the
+        // store empty, and it leaves the dock and starts out on the next tick.
+        const other = makeWorld({});
+        const vehicle = makeHarvester(other, { rx: 12, infantry: false });
+        const run = runPayment(other, vehicle, 17);
+        expect(run.payTick).toBeGreaterThan(0);
+        expect(run.undockTick - run.payTick).toBe(16);
+        expect(run.gatherStartTick).toBe(run.undockTick);
     });
 });
 
@@ -316,13 +322,13 @@ describe('HarvestRate: the bale pace', () => {
         }
     });
 
-    test('AC-9 a vehicle harvester keeps its pace of one bale every 16 ticks', () => {
-        // WaitMinutesTask(1 / 60) = 15 ticks, plus the tick on which the task
-        // resumes after its child: the pace before this task.
+    test('AC-9 a vehicle harvester keeps its own pace of one bale every 19 ticks, not HarvestRate', () => {
+        // Task 5.5g (SPEC-HARV-15): 9 x [General] HarvesterLoadRate (2) + 1.
+        // Before it the pace was WaitMinutesTask(1 / 60) + 1 = 16.
         const world = makeWorld({ 10: 50 });
         const harvester = makeHarvester(world, { rx: 10, infantry: false, harvestRate: 150 });
         digBales(world, harvester, 4);
-        expect(gaps(world.bales.map((b) => b.tick))).toEqual([16, 16, 16]);
+        expect(gaps(world.bales.map((b) => b.tick))).toEqual([19, 19, 19]);
     });
 
     test('AC-9 a vehicle harvester whose bale fills the bin still waits out the bale before it leaves', () => {

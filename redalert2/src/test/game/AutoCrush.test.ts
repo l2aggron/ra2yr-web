@@ -130,7 +130,7 @@ function world(extra: { allied?: [any, any][]; playerAutoCrush?: boolean } = {})
         rules: {
             combatDamage: { crush: CRUSH, playerAutoCrush: !!extra.playerAutoCrush },
             iq: { autoCrush: 2 },
-            general: { tiberiumShortScan: 6, tiberiumLongScan: 32 },
+            general: { harvesterLoadRate: 2, harvesterDumpRate: 0.016, tiberiumShortScan: 6, tiberiumLongScan: 32 },
         },
     };
 }

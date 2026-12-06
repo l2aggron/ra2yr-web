@@ -55,7 +55,7 @@ const gatherGame: any = {
         terrain: oneIsland,
     },
     rules: {
-        general: { slaveMinerShortScan: 8, tiberiumShortScan: 11, tiberiumLongScan: 41 },
+        general: { harvesterLoadRate: 2, harvesterDumpRate: 0.016, slaveMinerShortScan: 8, tiberiumShortScan: 11, tiberiumLongScan: 41 },
     },
     getConstructionWorker: () => ({ canPlaceAt: () => true }),
 };
@@ -346,7 +346,7 @@ const orderGame = (tiles: any, shortScan = 8): any => ({
     mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => false }) },
     map: { tiles, mapBounds: { isWithinBounds: () => true }, terrain: oneIsland },
     rules: {
-        general: { slaveMinerShortScan: shortScan, tiberiumShortScan: 11, tiberiumLongScan: 41 },
+        general: { harvesterLoadRate: 2, harvesterDumpRate: 0.016, slaveMinerShortScan: shortScan, tiberiumShortScan: 11, tiberiumLongScan: 41 },
         getObject: () => ({ name: 'YAREFN', type: ObjectType.Building }),
     },
     // The real ConstructionWorker refuses an ore cell: the overlay is a ground
@@ -702,7 +702,7 @@ const gatherWorld = (tiles: any): any => ({
         }] : []),
     },
     rules: {
-        general: { closeEnough: 2, tiberiumShortScan: 6, tiberiumLongScan: 51, slaveMinerSlaveScan: 14 },
+        general: { harvesterLoadRate: 2, harvesterDumpRate: 0.016, closeEnough: 2, tiberiumShortScan: 6, tiberiumLongScan: 51, slaveMinerSlaveScan: 14 },
         getTiberium: () => ({ value: 25 }),
     },
 });

@@ -98,6 +98,15 @@ export class GeneralRules {
     public engineerCaptureLevel!: number;
     public technician!: string;
     public harvesterTooFarDistance!: number;
+    // Retail [General] HarvesterLoadRate (Rules+0x1520, ReadInt, asm 1075267-1075271):
+    // the bale stage rate, 9 steps per bale (UnitClass::ProcessResourceHarvesting
+    // 0x73D450). Not in rulesmd.ini; RulesClass ctor default 2 (asm 1062761, 1062827).
+    public harvesterLoadRate!: number;
+    // Retail [General] HarvesterDumpRate (Rules+0x1528, a double, ReadDouble, asm
+    // 1075259-1075263): one ore type is dumped once the dock stage reaches
+    // HarvesterDumpRate x 900 (UnitClass::Mission_Unload 0x73D630). Not in
+    // rulesmd.ini; ctor default 0.016 (qword 3F90624D:D2F1A9FC, asm 1062829-1062831).
+    public harvesterDumpRate!: number;
     // Retail [General] TiberiumShortScan / TiberiumLongScan: the ring counts of
     // the harvester ore scan (FootClass::FindMoveTarget 0x4DD0A0). Retail reads
     // them with ReadCoord into Rules+0x1778 / +0x177C (.text:0067028C-006702C5)
@@ -235,6 +244,8 @@ export class GeneralRules {
         this.flightLevel = ini.getNumber('FlightLevel');
         this.guardAreaTargetingDelay = ini.getNumber('GuardAreaTargetingDelay');
         this.harvesterTooFarDistance = ini.getNumber('HarvesterTooFarDistance');
+        this.harvesterLoadRate = Math.trunc(ini.getNumber('HarvesterLoadRate', 2));
+        this.harvesterDumpRate = ini.getDouble('HarvesterDumpRate', 0.016);
         // ReadCoord stores value x 256 truncated; the callers' /256 truncates again.
         this.tiberiumShortScan = Math.trunc(Math.trunc(ini.getDouble('TiberiumShortScan', 6) * 256) / 256);
         this.tiberiumLongScan = Math.trunc(Math.trunc(ini.getDouble('TiberiumLongScan', 32) * 256) / 256);

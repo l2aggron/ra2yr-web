@@ -14,6 +14,14 @@ import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { MoveResult } from "@/game/gameobject/trait/MoveTrait";
 import { MovementZone } from "@/game/type/MovementZone";
 import { isEnslaved } from "@/game/gameobject/unit/isEnslaved";
+// The vehicle bale clock is retail's animation stage (+0xF8 value, +0x10C rate).
+// MissionClass::Update runs before the stage steps (out/TechnoClass_Update_0x6F9E50.c
+// :301 against :481-489), so case 1's "value >= 9" gate (gamemd.exe.c:683383)
+// opens 9 x rate + 1 frames after a stage reset.
+const BALE_STAGE_STEPS = 9;
+// Status 0 -> 1 resets the stage with a literal rate 2, not HarvesterLoadRate
+// (gamemd.exe.c:683346-683352): the first bale comes 19 frames after the scan.
+const FIRST_BALE_DELAY = BALE_STAGE_STEPS * 2 + 1;
 export class GatherOreTask extends Task {
     /** Retail Harvest. */
     getMission(): Mission {
@@ -27,6 +35,13 @@ export class GatherOreTask extends Task {
     private tiberiumShortScan: number;
     private tiberiumLongScan: number;
     private slaveMinerSlaveScan: number;
+    private harvesterLoadRate: number;
+    /**
+     * Vehicles only: the first tick the next bale may be taken. One field holds
+     * the three retail stage resets: the scan (+19), a bale (+9 x rate + 1) and
+     * a dry cell (+9 x rate + 2).
+     */
+    private nextBaleTick?: number;
     private target?: any;
     public useChildTargetLines: boolean = true;
     public preventOpportunityFire: boolean = false;
@@ -39,6 +54,7 @@ export class GatherOreTask extends Task {
         this.tiberiumShortScan = game.rules.general.tiberiumShortScan;
         this.tiberiumLongScan = game.rules.general.tiberiumLongScan;
         this.slaveMinerSlaveScan = game.rules.general.slaveMinerSlaveScan;
+        this.harvesterLoadRate = game.rules.general.harvesterLoadRate;
     }
     onStart(unit: any): void {
         // Harvesters are vehicles OR Yuri's slaves (infantry).
@@ -68,7 +84,7 @@ export class GatherOreTask extends Task {
                     : this.initialTarget), true);
             harvester.lastOreSite = this.target;
             if (!this.target) {
-                harvester.status = HarvesterStatus.LookingForOreSite;
+                harvester.enterLookingForOreSite(this.game.currentTick);
                 const refinery = this.getRefineryOnTile(unit.tile);
                 if (refinery && unit.unitOrderTrait.getTasks().length === 1) {
                     const canFly = unit.rules.movementZone === MovementZone.Fly;
@@ -86,6 +102,15 @@ export class GatherOreTask extends Task {
                     }
                 }
                 return true;
+            }
+            if (!unit.isInfantry() && this.nextBaleTick === undefined) {
+                // Retail case 0 found a cell: status 1 and the stage reset
+                // happen here, before the drive. A harvester that drives longer
+                // than the clock takes its first bale on arrival
+                // (ProcessResourceHarvesting returns 1 while +0x5A4 is set,
+                // gamemd.exe.c:682468-682469, read here as the drive in
+                // progress).
+                this.nextBaleTick = this.game.currentTick + FIRST_BALE_DELAY;
             }
             const closeEnough = this.game.rules.general.closeEnough;
             const wasCloseEnough = previousTarget &&
@@ -115,7 +140,7 @@ export class GatherOreTask extends Task {
                         }
                         const alternativeTarget = this.findClosestReachableOreSite(unit, unit.tile, true, true);
                         if (!alternativeTarget) {
-                            harvester.status = HarvesterStatus.LookingForOreSite;
+                            harvester.enterLookingForOreSite(this.game.currentTick);
                             return true;
                         }
                         this.target = alternativeTarget;
@@ -140,6 +165,12 @@ export class GatherOreTask extends Task {
         if (harvester.status !== HarvesterStatus.Harvesting) {
             return false;
         }
+        // Retail case 1 returns before any test while the stage is short of 9
+        // (gamemd.exe.c:683383): the full and dry checks wait for the clock too.
+        if (!unit.isInfantry() && this.nextBaleTick !== undefined &&
+            this.game.currentTick < this.nextBaleTick) {
+            return false;
+        }
         if (harvester.isFull()) {
             this.returnOreIfPossible(unit);
             return true;
@@ -150,6 +181,14 @@ export class GatherOreTask extends Task {
         if (!tiberiumOverlay) {
             const nextSite = this.findClosestReachableOreSite(unit, this.oreSearchOrigin(unit), false);
             if (nextSite || harvester.isEmpty()) {
+                if (!unit.isInfantry()) {
+                    // A dry cell zeroes the stage rate (gamemd.exe.c:682515-682520);
+                    // case 1 restores HarvesterLoadRate on the next frame
+                    // (683375-683382), so the next bale is 9 x rate + 2 frames
+                    // away, on arrival at the latest.
+                    this.nextBaleTick = this.game.currentTick +
+                        BALE_STAGE_STEPS * this.harvesterLoadRate + 2;
+                }
                 if (isEnslaved(unit)) {
                     // An enslaved slave scans from its master with one radius
                     // (SPEC-SLAV-27, -40), so this result is its destination.
@@ -206,7 +245,9 @@ export class GatherOreTask extends Task {
             this.children.push(new WaitTicksTask(Math.max(0, unit.rules.harvestRate - 1)));
             return false;
         }
-        this.children.push(new WaitMinutesTask(1 / 60));
+        // A bale resets the stage with [General] HarvesterLoadRate
+        // (ProcessResourceHarvesting 0x73D450, gamemd.exe.c:682498-682510).
+        this.nextBaleTick = this.game.currentTick + BALE_STAGE_STEPS * this.harvesterLoadRate + 1;
         return false;
     }
     /**
