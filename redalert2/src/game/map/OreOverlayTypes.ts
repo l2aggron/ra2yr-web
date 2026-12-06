@@ -4,6 +4,13 @@ import { OverlayTibType } from '@/engine/type/OverlayTibType';
 // 122..126 (LOBRDGE1..4, DUMMYOLD) belong to no tiberium.
 export class OreOverlayTypes {
     static minIdRiparius = 102;
+    // ceiling: 122..126 are no longer tiberium, so Terrain.isBlockerObject
+    // falls through to `return true` and an overlay there blocks every ground
+    // unit, while retail LOBRDGE1..4 are Land=Road (passable). No stock map
+    // places them: a scan of the 336 maps in gameres-export (.mmx, .yro and the
+    // mixes, 2026-12-06) found 0 cells with ids 122..126. Upgrade path, when a
+    // map does: exempt an overlay from blocking by its rules (OverlayRules.land
+    // already reads Land=; Road/Clear passable), not by a hard-coded id range.
     static maxIdRiparius = 121;
     static minIdCruentus = 27;
     static maxIdCruentus = 38;

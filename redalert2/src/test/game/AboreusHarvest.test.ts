@@ -87,12 +87,13 @@ describe('Aboreus cells harvest as ore (AC-1, AC-2)', () => {
     });
 });
 
-describe('an Aboreus bail pays the retail [Aboreus] Value (AC-3)', () => {
-    test('AC-3: the value read for the collected bail equals [Aboreus] Value=25', () => {
+describe('an Aboreus bail pays the ore Value, equal to [Aboreus] Value in retail (AC-3)', () => {
+    test('AC-3: the collected bail pays the ore Value, equal to [Aboreus] Value=25 in retail', () => {
         const rules = rulesWithOnlyTiberiums(TIBERIUM_INI);
         const paid = rules.getTiberium(cell(147, 3).collectBail()!).value;
-        expect(rules.getTiberium(TiberiumType.Aboreus).value).toBe(25);
+        expect(paid).toBe(rules.getTiberium(TiberiumType.Ore).value);
         expect(paid).toBe(rules.getTiberium(TiberiumType.Aboreus).value);
+        expect(paid).toBe(25);
     });
 });
 
