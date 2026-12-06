@@ -382,9 +382,13 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     expect(score.result === wantTitle,
         `AC-9: .game-result reads the resolved ${win ? 'gui:gameresultvictory' : 'gui:gameresultdefeat'} string`,
         { rendered: score.result, expected: wantTitle });
-    const localRow = score.rows.find((r) => r.local);
-    const botRow = score.rows.find((r) => !r.local);
-    expect(Boolean(localRow) && Boolean(botRow), 'the table has one local row and one other row', score.rows);
+    // A missing score screen has no `rows` (match.mjs scoreScreenState); a recording
+    // expect (match-matrix) does not throw at AC-8, so the reads below must not crash.
+    const scoreRows = score.rows ?? [];
+    const localRow = scoreRows.find((r) => r.local);
+    const botRow = scoreRows.find((r) => !r.local);
+    expect(Boolean(localRow) && Boolean(botRow), 'the table has one local row and one other row', scoreRows);
+    if (!localRow || !botRow) return null;
     if (win) {
         expect(localRow.kills > 0, 'AC-10: the local player shows Kills above 0', localRow);
         expect(botRow.defeated && !localRow.defeated, 'the bot row is marked defeated, the local row is not', score.rows);

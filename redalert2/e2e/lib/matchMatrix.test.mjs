@@ -49,6 +49,7 @@ describe('selectCells (AC-2)', () => {
         expect(() => selectCells('0')).toThrow(/"0"/);
         expect(() => selectCells('2,x')).toThrow(/"x"/);
         expect(() => selectCells('1.5')).toThrow(/"1.5"/);
+        expect(() => selectCells('13', 12, 'E2E_MATRIX_BREAK')).toThrow(/^E2E_MATRIX_BREAK: "13"/);
     });
 });
 

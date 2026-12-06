@@ -45,13 +45,13 @@ export function parseForce(text) {
 }
 
 /** The 1-based matrix indexes `E2E_MATRIX_CELLS` names, in the listed order; unset or empty = all. */
-export function selectCells(envValue, total = MATRIX_CELLS.length) {
+export function selectCells(envValue, total = MATRIX_CELLS.length, knob = 'E2E_MATRIX_CELLS') {
     const text = String(envValue ?? '').trim();
     if (!text) return Array.from({ length: total }, (_, i) => i + 1);
     return text.split(',').map((part) => {
         const n = Number(part.trim());
         if (!Number.isInteger(n) || n < 1 || n > total) {
-            throw new Error(`E2E_MATRIX_CELLS: "${part.trim()}" is not a cell index from 1 to ${total}`);
+            throw new Error(`${knob}: "${part.trim()}" is not a cell index from 1 to ${total}`);
         }
         return n;
     });

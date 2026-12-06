@@ -35,8 +35,9 @@ const stringify = (value) => (typeof value === 'string' ? value : JSON.stringify
 export async function run({ page, config, expect, table, section, log }) {
     const total = MATRIX_CELLS.length;
     const order = selectCells(process.env.E2E_MATRIX_CELLS);
-    const breakAt = process.env.E2E_MATRIX_BREAK ? selectCells(process.env.E2E_MATRIX_BREAK)[0] : null;
-    if (process.env.E2E_MATRIX_BREAK && selectCells(process.env.E2E_MATRIX_BREAK).length !== 1) {
+    const breakCells = process.env.E2E_MATRIX_BREAK ? selectCells(process.env.E2E_MATRIX_BREAK, total, 'E2E_MATRIX_BREAK') : [];
+    const breakAt = breakCells[0] ?? null;
+    if (breakCells.length > 1) {
         throw new Error('E2E_MATRIX_BREAK takes one cell index');
     }
     if (breakAt !== null && !order.includes(breakAt)) {
