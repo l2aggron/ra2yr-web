@@ -87,5 +87,8 @@ export async function run({ page, config, expect, table, section, log }) {
     log(`  wrote ${file} and match-matrix.json: ${JSON.stringify(report.summary)}`);
 
     section('match-matrix: verdicts');
-    for (const row of rows) expect(row.verdict === 'PASS', `cell ${row.n}: ${row.label} passed`, row.firstFailure ?? undefined);
+    // Passing cells first: the real expect throws at the first failure, so every
+    // verdict line prints only when the red cells come last.
+    const ordered = [...rows.filter((r) => r.verdict === 'PASS'), ...rows.filter((r) => r.verdict !== 'PASS')];
+    for (const row of ordered) expect(row.verdict === 'PASS', `cell ${row.n}: ${row.label} passed`, row.firstFailure ?? undefined);
 }
