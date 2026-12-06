@@ -1,7 +1,7 @@
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyTick } from './interface/NotifyTick';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
-import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
+import type { Tile } from '@/game/map/TileCollection';
 import { NotifyDamage } from './interface/NotifyDamage';
 import { fnv32a } from '@/util/math';
 import { BuildingEvacuateEvent } from '@/game/event/BuildingEvacuateEvent';
@@ -220,33 +220,80 @@ export class GarrisonTrait {
     dispose(): void {
         this.building = undefined;
     }
+    /**
+     * Retail BuildingClass::UnloadUnits @0x457DE0: the exit cell is the first
+     * cell on the ring one cell outside the foundation that occupant 0 may
+     * enter (Occupants[0]->IsCellOccupied, vtable +0x1AC, returns 0 over
+     * MapClass::operator[]). With (x0, y0) the top-left foundation cell
+     * (vtable +0x1B8) and W x H the foundation (0x45EC90 / 0x45ECA0), the
+     * four loops test, in this order:
+     *   1. the right column x0+W, from y0+H up to y0-1;
+     *   2. the bottom row y0+H, from x0+W-1 left to x0-1;
+     *   3. the top row y0-1, from x0 right to x0+W;
+     *   4. the left column x0-1, from y0 down to y0+H.
+     * Each loop moves before it tests, so the top-left corner (x0-1, y0-1)
+     * is never tested.
+     * ceiling: IsCellOccupied is approximated by passable speed, no
+     * obstacle, and the port's own height filter (|dz| < 2, which retail's
+     * loop does not apply). Port IsCellOccupied to drop the approximation.
+     */
+    private findExitTile(context: GameContext, pathfinder: Unit): Tile | undefined {
+        const building = this.building;
+        const { width, height } = building.art.foundation;
+        const x0 = building.tile.rx;
+        const y0 = building.tile.ry;
+        const speedType = pathfinder.rules.speedType;
+        const accepts = (x: number, y: number): Tile | undefined => {
+            const tile = context.map.tiles.getByMapCoords(x, y);
+            if (tile &&
+                context.map.mapBounds.isWithinBounds(tile) &&
+                context.map.terrain.getPassableSpeed(tile, speedType, true, false) > 0 &&
+                Math.abs(tile.z - building.tile.z) < 2 &&
+                !context.map.terrain.findObstacles({ tile, onBridge: undefined }, pathfinder).length) {
+                return tile;
+            }
+            return undefined;
+        };
+        for (let y = y0 + height; y >= y0 - 1; y--) {
+            const tile = accepts(x0 + width, y);
+            if (tile) {
+                return tile;
+            }
+        }
+        for (let x = x0 + width - 1; x >= x0 - 1; x--) {
+            const tile = accepts(x, y0 + height);
+            if (tile) {
+                return tile;
+            }
+        }
+        for (let x = x0; x <= x0 + width; x++) {
+            const tile = accepts(x, y0 - 1);
+            if (tile) {
+                return tile;
+            }
+        }
+        for (let y = y0; y <= y0 + height; y++) {
+            const tile = accepts(x0 - 1, y);
+            if (tile) {
+                return tile;
+            }
+        }
+        return undefined;
+    }
     evacuate(context: GameContext, forceDestroy: boolean = false): void {
         const building = this.building;
         const units = this.units;
         if (units.length) {
-            // Retail eject sweep @0x457DE0 (called from Mission_Unload
-            // @0x44D880): it searches ONE exit cell on the ring around the
-            // foundation, testing each cell against occupant 0 only
-            // (Occupants[0]->IsCellOccupied, vtable +0x1AC, over
-            // MapClass::operator[] @0x5657A0), and unlimbos every occupant
-            // onto that cell. There is no per-SpeedType cell and no per-slot
-            // exit table: the +0x1588 point table is read only by
-            // KillOccupants(killer) @0x4585C0, which kills the men.
-            // ceiling: the ring is walked in RadialTileFinder's order, not
-            // retail's; the decompile of @0x457DE0 loses the start corner and
-            // the direction of its four edge loops. Decode them from the
-            // disassembly to place the man on retail's exact first cell.
+            // Retail BuildingClass::UnloadUnits @0x457DE0 (called from
+            // Mission_Unload @0x44D880) picks ONE exit cell, tested against
+            // occupant 0 only, and unlimbos every occupant onto it. There is
+            // no per-SpeedType cell and no per-slot exit table: the +0x1588
+            // point table is read only by AnimateUnloadUnits(killer)
+            // @0x4585C0, which kills the men.
             // ceiling: an occupant whose SpeedType cannot stand on occupant 0's
             // cell is still placed there; retail's Unlimbo (vtable +0xD8) may
-            // refuse it, and then deletes him (vtable +0xF8).
-            const pathfinder = units[0];
-            const speedType = pathfinder.rules.speedType;
-            const finder = new RadialTileFinder(context.map.tiles, context.map.mapBounds, building.tile, building.art.foundation, 1, 1, (tile) => {
-                return context.map.terrain.getPassableSpeed(tile, speedType, true, false) > 0 &&
-                    Math.abs(tile.z - building.tile.z) < 2 &&
-                    !context.map.terrain.findObstacles({ tile, onBridge: undefined }, pathfinder).length;
-            });
-            const exitTile = finder.getNextTile();
+            // refuse him, and then deletes him (vtable +0xF8).
+            const exitTile = this.findExitTile(context, units[0]);
             // Retail @0x457DE0 walks Occupants (+0x688) from Count-1 (+0x694)
             // down to 0, so the last man in is the first man out (SPEC-GAR-16).
             for (let index = units.length - 1; index >= 0; index--) {

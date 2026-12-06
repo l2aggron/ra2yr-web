@@ -86,3 +86,34 @@ describe('SPEC-GAR-18 every occupant leaves onto the one cell chosen for occupan
         }
     });
 });
+
+describe('SPEC-GAR-18 the exit cell is the first one on retail\'s ring walk (@0x457DE0)', () => {
+    // Foundation 2x2 at (10, 10): x0 = 10, y0 = 10, W = H = 2. The ring is
+    // x 9..12, y 9..12. Retail tests the right column (12, 12..9), then the
+    // bottom row (11..9, 12), then the top row (10..12, 9), then the left
+    // column (9, 10..12); (9, 9) is never tested.
+    function exitOf(open: Array<[number, number]>): [number, number] | undefined {
+        const { ctx, placed } = context((rx, ry) => open.some(([x, y]) => x === rx && y === ry));
+        garrisonOf([occupant('A')]).evacuate(ctx);
+        return placed.length ? [placed[0].tile.rx, placed[0].tile.ry] : undefined;
+    }
+
+    test('AC-4: the right column, bottom to top, wins over the bottom-left corner', () => {
+        expect(exitOf([[9, 12], [12, 9]])).toEqual([12, 9]);
+    });
+
+    test('AC-4: the bottom row, right to left, wins over the top row', () => {
+        expect(exitOf([[10, 9], [9, 12]])).toEqual([9, 12]);
+    });
+
+    test('AC-4: the top row wins over the left column', () => {
+        expect(exitOf([[9, 10], [11, 9]])).toEqual([11, 9]);
+    });
+
+    test('AC-5: the top-left corner is never an exit cell', () => {
+        const { ctx, placed, destroyed } = context((rx, ry) => rx === 9 && ry === 9);
+        garrisonOf([occupant('A')]).evacuate(ctx);
+        expect(placed).toEqual([]);
+        expect(destroyed).toEqual(['A']);
+    });
+});
