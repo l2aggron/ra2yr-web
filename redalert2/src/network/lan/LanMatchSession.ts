@@ -39,6 +39,16 @@ export interface LanMatchTransport {
     };
 }
 
+/**
+ * The state hash a peer computed after `game.update()` of tick `tick`. It rides
+ * in a later turn message of the same peer and is compared on receipt
+ * (SPEC-NET-HASH, task net-hash-exchange).
+ */
+export interface LanTurnCheckpoint {
+    tick: number;
+    hash: number;
+}
+
 interface LanGameTurnMessage {
     type: 'lan-game-turn';
     gameId: string;
@@ -47,6 +57,7 @@ interface LanGameTurnMessage {
     turnId: string;
     actionData: string;
     dropPeerIds: string[];
+    checkpoint?: LanTurnCheckpoint;
 }
 
 interface LanGameLoadProgressMessage {
@@ -63,6 +74,7 @@ export interface LanMatchTurnBatch {
     actionData: Uint8Array;
     dropPeerIds: string[];
     receivedAt: number;
+    checkpoint?: LanTurnCheckpoint;
 }
 
 export interface LanResolvedTurn {
@@ -100,7 +112,23 @@ function cloneBatch(batch: LanMatchTurnBatch): LanMatchTurnBatch {
         actionData: new Uint8Array(batch.actionData),
         dropPeerIds: [...batch.dropPeerIds],
         receivedAt: batch.receivedAt,
+        checkpoint: batch.checkpoint ? { ...batch.checkpoint } : undefined,
     };
+}
+
+/** Network input is untrusted: a checkpoint is accepted only with an integer tick and an int32 hash. */
+function parseCheckpoint(value: unknown): LanTurnCheckpoint | undefined {
+    if (!value || typeof value !== 'object') {
+        return undefined;
+    }
+    const { tick, hash } = value as { tick?: unknown; hash?: unknown };
+    if (typeof tick !== 'number' || !Number.isInteger(tick) || tick < 0) {
+        return undefined;
+    }
+    if (typeof hash !== 'number' || !Number.isInteger(hash)) {
+        return undefined;
+    }
+    return { tick, hash };
 }
 
 function cloneLaunchDescriptor(descriptor: LanLaunchDescriptor): LanLaunchDescriptor {
@@ -212,7 +240,7 @@ export class LanMatchSession {
         return this.getOrderedActivePeerIds().every((peerId) => (this.loadPercentByPeerId.get(peerId) ?? 0) >= 100);
     }
 
-    submitLocalTurn(tick: number, actionData: Uint8Array): string {
+    submitLocalTurn(tick: number, actionData: Uint8Array, checkpoint?: LanTurnCheckpoint): string {
         const existingTurnId = this.localTurnIdByTick.get(tick);
         if (existingTurnId) {
             return existingTurnId;
@@ -230,6 +258,7 @@ export class LanMatchSession {
             actionData: new Uint8Array(actionData),
             dropPeerIds,
             receivedAt: Date.now(),
+            checkpoint: checkpoint ? { ...checkpoint } : undefined,
         };
 
         this.localTurnIdByTick.set(tick, turnId);
@@ -250,6 +279,7 @@ export class LanMatchSession {
             turnId,
             actionData: uint8ArrayToBase64String(actionData),
             dropPeerIds,
+            ...(batch.checkpoint ? { checkpoint: { ...batch.checkpoint } } : {}),
         } satisfies LanGameTurnMessage);
 
         return turnId;
@@ -355,6 +385,7 @@ export class LanMatchSession {
             actionData: base64StringToUint8Array(message.actionData),
             dropPeerIds: this.getSortedPeerIds(new Set((message.dropPeerIds ?? []).filter((peerId) => this.activePeerIds.has(peerId)))),
             receivedAt: entry.timestamp,
+            checkpoint: parseCheckpoint(message.checkpoint),
         });
         logLanMatch('receive-turn', {
             localPeerId: this.transport.getSelf().id,
@@ -423,6 +454,7 @@ export class LanMatchSession {
                 turnId,
                 actionData: uint8ArrayToBase64String(updatedBatch.actionData),
                 dropPeerIds: updatedBatch.dropPeerIds,
+                ...(updatedBatch.checkpoint ? { checkpoint: { ...updatedBatch.checkpoint } } : {}),
             } satisfies LanGameTurnMessage);
         });
     }

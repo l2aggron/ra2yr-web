@@ -4,8 +4,23 @@ import { ActionType } from '@/game/action/ActionType';
 import { NoAction } from '@/game/action/NoAction';
 import { Parser } from '@/network/gameopt/Parser';
 import { Serializer } from '@/network/gameopt/Serializer';
-import { LanMatchSession, LanResolvedTurn } from '@/network/lan/LanMatchSession';
+import { LanMatchSession, LanResolvedTurn, LanTurnCheckpoint } from '@/network/lan/LanMatchSession';
 import { EventDispatcher } from '@/util/event';
+
+export interface LanDesyncInfo {
+    tick: number;
+    peerId: string;
+    localHash: number;
+    remoteHash: number;
+}
+
+/**
+ * Ticks between two state-hash checkpoints (SPEC-NET-HASH-1).
+ * ceiling: a fixed interval, not retail's; the retail cadence is for 8.2c/8.3b to settle.
+ */
+export const LAN_CHECKPOINT_INTERVAL = 30;
+/** Local checkpoint hashes older than this many intervals are dropped (SPEC-NET-HASH-5). */
+const LOCAL_HASH_KEEP_INTERVALS = 16;
 
 export class LanLockstepTurnManager {
     private readonly serializer = new Serializer();
@@ -16,10 +31,13 @@ export class LanLockstepTurnManager {
     private passiveMode = false;
     private lagState = false;
     private matchDisposed = false;
+    private readonly localHashByTick = new Map<number, number>();
+    private readonly pendingCheckpoints: LanTurnCheckpoint[] = [];
 
     public readonly onActionsSent = new EventDispatcher<this, string>();
     public readonly onActionsReceived = new EventDispatcher<this, string>();
     public readonly onLagStateChange = new EventDispatcher<this, boolean>();
+    public readonly onDesync = new EventDispatcher<this, LanDesyncInfo>();
 
     constructor(
         private readonly game: any,
@@ -72,6 +90,13 @@ export class LanLockstepTurnManager {
             }
 
             this.updateLagState(false, tick);
+            const desync = this.findDesync(resolvedTurn);
+            if (desync) {
+                this.setErrorState();
+                this.lockstepLogger?.warn?.(`[lan] desync at tick ${desync.tick}: peer=${desync.peerId} local=${desync.localHash} remote=${desync.remoteHash}`);
+                this.onDesync.dispatch(this, desync);
+                return false;
+            }
             const processedActions = this.processResolvedTurn(tick, resolvedTurn);
             if (processedActions.length) {
                 this.replayRecorder?.recordActions?.(tick, processedActions);
@@ -85,6 +110,7 @@ export class LanLockstepTurnManager {
         // Checkpoint only a tick the update actually ran (see SoloPlayTurnManager).
         if (this.game.currentTick === tick + 1) {
             this.replayRecorder?.recordTick?.(tick);
+            this.recordCheckpoint(tick);
         }
         return true;
     }
@@ -120,7 +146,46 @@ export class LanLockstepTurnManager {
         })));
 
         this.submittedTicks.add(tick);
-        return this.matchSession.submitLocalTurn(tick, actionData);
+        // A checkpoint of tick T rides in the first turn submitted after T ran (SPEC-NET-HASH-2).
+        const checkpoint = this.pendingCheckpoints.shift();
+        return this.matchSession.submitLocalTurn(tick, actionData, checkpoint);
+    }
+
+    /** Hash after `game.update()` of `tick`, the same point as the replay checkpoint. */
+    private recordCheckpoint(tick: number): void {
+        if (tick % LAN_CHECKPOINT_INTERVAL !== 0) {
+            return;
+        }
+        const hash = this.game.getHash();
+        this.localHashByTick.set(tick, hash);
+        this.pendingCheckpoints.push({ tick, hash });
+        const oldestKept = tick - LAN_CHECKPOINT_INTERVAL * LOCAL_HASH_KEEP_INTERVALS;
+        for (const keptTick of this.localHashByTick.keys()) {
+            if (keptTick < oldestKept) {
+                this.localHashByTick.delete(keptTick);
+            }
+        }
+    }
+
+    /** The first batch whose checkpoint differs from the local hash of the same tick (SPEC-NET-HASH-3). */
+    private findDesync(resolvedTurn: LanResolvedTurn): LanDesyncInfo | undefined {
+        for (const batch of resolvedTurn.batches) {
+            const checkpoint = batch.checkpoint;
+            if (!checkpoint) {
+                continue;
+            }
+            const localHash = this.localHashByTick.get(checkpoint.tick);
+            if (localHash === undefined) {
+                // A checkpoint of a tick this peer has not hashed (pruned, or not a checkpoint tick here)
+                // cannot be judged; it is logged, not treated as a desync (SPEC-NET-HASH-5).
+                this.lockstepLogger?.debug?.(`[lan] checkpoint tick=${checkpoint.tick} from ${batch.peerId} has no local hash`);
+                continue;
+            }
+            if (localHash !== checkpoint.hash) {
+                return { tick: checkpoint.tick, peerId: batch.peerId, localHash, remoteHash: checkpoint.hash };
+            }
+        }
+        return undefined;
     }
 
     private processResolvedTurn(tick: number, resolvedTurn: LanResolvedTurn): any[] {

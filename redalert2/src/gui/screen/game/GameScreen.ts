@@ -26,7 +26,7 @@ import { Minimap } from '@/gui/screen/game/component/Minimap';
 import { Replay } from '@/network/gamestate/Replay';
 import { ReplayRecorder } from '@/network/gamestate/ReplayRecorder';
 import { SoloPlayTurnManager } from '@/network/gamestate/SoloPlayTurnManager';
-import { LanLockstepTurnManager } from '@/network/lan/LanLockstepTurnManager';
+import { LanDesyncInfo, LanLockstepTurnManager } from '@/network/lan/LanLockstepTurnManager';
 import { LanMatchSession } from '@/network/lan/LanMatchSession';
 import { CombatantSidebarModel } from '@/gui/screen/game/component/hud/viewmodel/CombatantSidebarModel';
 import { ActionFactoryReg } from '@/game/action/ActionFactoryReg';
@@ -688,6 +688,12 @@ export class GameScreen extends RootScreen {
         };
         lockstepManager.onLagStateChange.subscribe(onLagStateChange);
         this.disposables.add(() => lockstepManager.onLagStateChange.unsubscribe(onLagStateChange));
+        // SPEC-NET-HASH-4: a checkpoint mismatch ends the match with the tick it names.
+        const onDesync = (desync: LanDesyncInfo) => {
+            this.handleError(new Error(`LAN desync at tick ${desync.tick} (peer ${desync.peerId}: local ${desync.localHash}, remote ${desync.remoteHash})`), `Desync at tick ${desync.tick}`);
+        };
+        lockstepManager.onDesync.subscribe(onDesync);
+        this.disposables.add(() => lockstepManager.onDesync.unsubscribe(onDesync));
         return lockstepManager;
     }
     private onGameStart(localPlayer: any, game: any, uiInitResult: any, actionQueue: any, actionFactory: any, replay: any): void {
