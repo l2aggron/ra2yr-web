@@ -5,6 +5,7 @@ import { LanSetup } from '@/gui/screen/mainMenu/lan/component/LanSetup';
 import { MusicType } from '@/engine/sound/Music';
 import { LanMatchSession } from '@/network/lan/LanMatchSession';
 import { LanMeshSession } from '@/network/lan/LanMeshSession';
+import type { IceServerEntry } from '@/network/lan/IceServersConfig';
 import { ChatHistory } from '@/gui/chat/ChatHistory';
 import { LanRoomSession } from '@/network/lan/LanRoomSession';
 import { PregameController, PregameMapSelectionResult } from '@/gui/screen/mainMenu/lobby/PregameController';
@@ -84,7 +85,7 @@ export class LanSetupScreen extends MainMenuScreen {
     private joinNonce = 0;
     private previewRequestId = 0;
 
-    private readonly meshSession = new LanMeshSession();
+    private readonly meshSession: LanMeshSession;
     private readonly chatHistory = new ChatHistory();
     private readonly roomSession: LanRoomSession;
     private pregameController: PregameController;
@@ -100,9 +101,11 @@ export class LanSetupScreen extends MainMenuScreen {
         private readonly gameModes: GameModes,
         private readonly localPrefs: LocalPrefs,
         private readonly messageBoxApi: MessageBoxApi,
-        private readonly mapDir?: MapDirectory
+        private readonly mapDir?: MapDirectory,
+        iceServers?: IceServerEntry[]
     ) {
         super();
+        this.meshSession = new LanMeshSession(iceServers);
         this.title = '';
         this.musicType = MusicType.Intro;
         const savedLanPlayerName = this.localPrefs.getItem(StorageKey.LanPlayerName)?.trim();

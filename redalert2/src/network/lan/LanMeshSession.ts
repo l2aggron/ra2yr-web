@@ -6,6 +6,7 @@ import {
     LanJoinResponsePacket,
     LanPeerIdentity,
 } from '@/network/lan/LanQrPayload';
+import { defaultIceServers, IceServerEntry } from '@/network/lan/IceServersConfig';
 import { formatSdpCandidateSummary, getSdpCandidateWarning, summarizeSdpCandidates } from '@/network/lan/SdpCandidateDiagnostics';
 
 type ControlEnvelope =
@@ -136,12 +137,13 @@ function generateShortCode(): string {
     return generateId().replace(/-/g, '').slice(0, 6).toUpperCase();
 }
 
-function createPeerConnection(): RTCPeerConnection {
+function createPeerConnection(iceServers: readonly IceServerEntry[]): RTCPeerConnection {
     if (typeof RTCPeerConnection === 'undefined') {
         throw new Error('This browser does not support WebRTC.');
     }
+    // A fresh copy per connection: RTCPeerConnection must not share the caller's arrays.
     return new RTCPeerConnection({
-        iceServers: [],
+        iceServers: iceServers.map((server) => ({ ...server, urls: [...server.urls] })),
     });
 }
 
@@ -162,7 +164,10 @@ export class LanMeshSession {
     public readonly onChat = new EventDispatcher<this, LanMeshChatEntry>();
     public readonly onAppMessage = new EventDispatcher<this, LanMeshAppMessage>();
 
-    constructor() {
+    private readonly iceServers: readonly IceServerEntry[];
+
+    constructor(iceServers: readonly IceServerEntry[] = defaultIceServers()) {
+        this.iceServers = iceServers;
         this.members.set(this.self.id, this.self);
     }
 
@@ -373,7 +378,7 @@ export class LanMeshSession {
         const context: LinkContext = {
             key: generateId(),
             peer,
-            pc: createPeerConnection(),
+            pc: createPeerConnection(this.iceServers),
             role,
             status: 'connecting',
         };
@@ -393,7 +398,7 @@ export class LanMeshSession {
         const context: LinkContext = {
             key: generateId(),
             peer,
-            pc: createPeerConnection(),
+            pc: createPeerConnection(this.iceServers),
             role,
             status: 'connecting',
         };

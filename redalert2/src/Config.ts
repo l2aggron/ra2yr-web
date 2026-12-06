@@ -1,5 +1,6 @@
 import { IniFile } from './data/IniFile';
 import { IniSection } from './data/IniSection';
+import { defaultIceServers, IceServerEntry, ICE_CONFIG_SECTION, parseIceServers } from './network/lan/IceServersConfig';
 interface ViewportConfig {
     width: number;
     height: number;
@@ -18,6 +19,8 @@ export class Config {
         string,
         string
     ][] = [];
+    /** ICE servers for the WebRTC mesh, from [WebRTC] (SPEC-NETPLAY-ICE-1..6). */
+    public iceServers: IceServerEntry[] = defaultIceServers();
     constructor() {
         this.corsProxies = [];
     }
@@ -40,6 +43,7 @@ export class Config {
                 lazyLoad: sentrySection.getBool("lazyLoad", true),
             };
         }
+        this.iceServers = parseIceServers(iniFile.getSection(ICE_CONFIG_SECTION));
         const corsProxySection = iniFile.getSection("CorsProxy");
         if (corsProxySection) {
             this.corsProxies = [];
