@@ -79,8 +79,8 @@ const ticksAndSecs = (ticks) => `${ticks} ticks (${secs(ticks)})`;
 const CAPTIONS = {
     act1: '5.5g AC-16 -- harvester-rates act 1: a War Miner mines one planted ore cell\n'
         + 'one bale every 9 x HarvesterLoadRate + 1 = 19 ticks',
-    act2: '5.5g AC-17, AC-18 -- act 2: the miner docks with ore and gems\n'
-        + 'one ore type per gate pass: ore at E+16, gems at E+31, leaves at E+47',
+    act2: '5.5g AC-17, AC-18, 5.5ct AC-6 -- act 2: the miner docks with ore and gems\n'
+        + 'one ore type per gate pass: ore at E+16, gems at E+31, leaves at E+47; docked throughout',
     act3: '5.5g AC-19 -- act 3: no ore within 48 cells\n'
         + 'LookingForOreSite for 105 ticks, then Idle with no new scan',
 };
@@ -402,15 +402,17 @@ export async function run({ page, expect, table, section, log }) {
     const leave = record.leaveTick !== null && dockTick !== null ? record.leaveTick - dockTick : null;
     const undock = record.docked.find((row) => dockTick !== null && row.tick > dockTick && !row.docked);
     // The departure is the harvester status leaving Docking/PreparingToUnload/Unloading.
-    // DockTrait.isDocked is logged but is not the measure: DockTrait.onTick undocks a unit
-    // whose tile is not its getDockTile(i), and the NAREFN pad that ReturnOreTask docks on
-    // is not that tile, so the flag drops one tick after the dock (run 2: E+1), whatever
-    // the dump does. That is outside this task.
+    // DockTrait.onTick undocks a unit whose tile is not its getDockTile(i). Before 5.5ct the
+    // refinery's dock tile was the foundation centre, not the pad ReturnOreTask parks on, so
+    // the flag dropped one tick after the dock (E+1); now both read refineryDockMapCoords.
     log(`  left at tick ${record.leaveTick} (E+${leave}); DockTrait undocked at tick ${undock?.tick}`
         + ` (E+${undock && dockTick !== null ? undock.tick - dockTick : '-'})`);
     expect(leave === LEAVE,
         `5.5g AC-18 the emptied miner leaves the dock at E+${LEAVE} (${secs(LEAVE)})`,
         { dockTick, leaveTick: record.leaveTick, leave });
+    expect(dockTick !== null && record.leaveTick !== null && (!undock || undock.tick >= record.leaveTick),
+        '5.5ct AC-6 the refinery reports the miner docked on every tick of the dump (no undock before it leaves)',
+        { dockTick, leaveTick: record.leaveTick, undockTick: undock?.tick ?? null });
 
     // --------------------------------------------- act 3: LookingForOreSite
     section('act 3 -- 5.5g AC-19: no ore within 48 cells');

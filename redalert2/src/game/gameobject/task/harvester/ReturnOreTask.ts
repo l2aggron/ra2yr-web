@@ -484,6 +484,10 @@ export class ReturnOreTask extends Task {
         // miner occupies its whole foundation — slaves deliver by walking up
         // to the miner instead. Fall back to a deterministic passable tile
         // adjacent to the foundation when the canonical pad is blocked.
+        // ceiling: DockTrait keeps the slave miner's dock on the canonical cell,
+        // so a slave parked here is undocked one tick after it docks (no capture
+        // hand-over, no docked auto-crush guard); one dock cell for both would
+        // need the slave's delivery cell in refineryDockMapCoords (SPEC-HARV-33).
         if (refinery.rules.enslaves &&
             (!canonicalTile ||
                 !this.game.map.terrain.getPassableSpeed(canonicalTile, SpeedType.Foot, true, false))) {
