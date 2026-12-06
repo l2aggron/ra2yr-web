@@ -5,10 +5,16 @@ export class AiRules {
     // reads this list to exempt them from the Superweapons-off build ban,
     // which is what keeps the tech tree reachable with the option off.
     public buildTech: string[] = [];
+    // [AI] CompEasyBonus, Rules+0x17E3 (reader asm:1079291-1079299). The
+    // RulesClass constructor writes 1 (asm:1062768, :1062934); stock says no.
+    // With it set and more than one human, a skirmish computer house takes
+    // the next stronger difficulty section (SPEC-DIFF-4).
+    public compEasyBonus: boolean = true;
     readIni(ini: any): AiRules {
         this.buildPower = ini.getArray("BuildPower");
         this.buildRefinery = ini.getArray("BuildRefinery");
         this.buildTech = ini.getArray("BuildTech");
+        this.compEasyBonus = ini.getBool("CompEasyBonus", this.compEasyBonus);
         return this;
     }
 }

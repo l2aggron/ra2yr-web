@@ -27,7 +27,8 @@ function scenario(options: { targetIsBuilding?: boolean; targetAt?: number } = {
     const projectiles: any[] = [];
     const events: any[] = [];
     const warhead = { rules: {}, detonate: (...args: any[]) => detonations.push({ tick: game.currentTick, args }) };
-    const owner = { name: 'yuri', removeOwnedObject() { } };
+    // A stock [Normal] house: ROF and firepower multipliers 1.0 (SPEC-DIFF-5/6).
+    const owner = { name: 'yuri', removeOwnedObject() { }, rofMultiplier: 1, firepowerMultiplier: 1 };
     const disc: any = {
         id: 1, name: 'DISK', owner, zone: ZoneType.Air, isSpawned: true, isDestroyed: false, isDisposed: false, isCrashing: false,
         rules: { burst: 1, distributedFire: false, radialFireSegments: 0 },

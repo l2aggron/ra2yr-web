@@ -65,6 +65,7 @@ function building(): any {
     return {
         name: 'CAWA2A',
         rules: { cost: 500 },
+        owner: { rofMultiplier: 1, firepowerMultiplier: 1 }, // a stock [Normal] house (SPEC-DIFF-5/6)
         traits: new Traits(),
         healthTrait: { health: 100 },
         veteranLevel: VeteranLevel.None,

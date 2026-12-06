@@ -134,6 +134,10 @@ export class GeneralRules {
     public returnStructures!: boolean;
     public unitsUnsellable!: boolean;
     public purifierBonus!: number;
+    // [General] AIVirtualPurifiers, Rules+0x1320 (ReadIntList, asm:1074718),
+    // stock 4,2,0: the purifiers a computer house counts on top of its own,
+    // indexed by its difficulty index (SPEC-DIFF-7).
+    public aiVirtualPurifiers!: number[];
     public maximumCheerRate!: number;
     public spyMoneyStealPercent!: number;
     public spyPowerBlackout!: number;
@@ -280,6 +284,7 @@ export class GeneralRules {
         this.paradrop = new ParadropRules().readIni(ini);
         this.prism = new PrismRules().readIni(ini);
         this.purifierBonus = X87Chop.toFloat32(ini.getDouble('PurifierBonus'));
+        this.aiVirtualPurifiers = ini.getNumberArray('AIVirtualPurifiers');
         this.radar = new RadarRules().readIni(ini);
         this.refundPercent = clamp(ini.getDouble('RefundPercent'), 0, 1);
         this.repair = new RepairRules().readIni(ini);

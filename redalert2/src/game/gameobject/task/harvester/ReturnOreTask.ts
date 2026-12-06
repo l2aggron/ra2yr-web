@@ -317,15 +317,16 @@ export class ReturnOreTask extends Task {
     private purifierCount(owner: any): number {
         let purifierCount = [...owner.buildings].filter((building: any) => building.rules.orePurifier &&
             (!building.poweredTrait || !owner.powerTrait?.isLowPower())).length;
-        // Retail AIVirtualPurifiers=4,2,0: AI houses refine ore as if they
-        // owned extra Ore Purifiers, scaled by difficulty (brutal +100%,
-        // normal +50% at PurifierBonus=0.25). This is THE hidden economy
-        // bonus that lets retail's brutal AI field endless armies without
-        // literally printing money. Deterministic: derived from immutable
-        // player state, identical on every lockstep client.
+        // Retail UnitClass::Mission_Unload 0x73D630 (gamemd.exe.asm:1427795-
+        // 1427806): a computer house outside a campaign counts
+        // [General] AIVirtualPurifiers[AIDifficulty] extra purifiers (stock
+        // 4,2,0: +100% / +50% / +0% at PurifierBonus=0.25), indexed by the
+        // house difficulty index (SPEC-DIFF-7). This engine has no campaign
+        // yet, so the campaign exclusion has nothing to exclude.
         if (owner.isAi) {
-            const difficulty = owner.aiDifficulty;
-            purifierCount += difficulty === 0 ? 4 : difficulty === 4 ? 2 : 0; // AiDifficulty.Brutal=0, Normal=4
+            // ceiling: retail indexes the list without a bounds check; a list
+            // shorter than the index reads past its end. We add nothing.
+            purifierCount += this.game.rules.general.aiVirtualPurifiers[owner.difficultyIndex] ?? 0;
         }
         return purifierCount;
     }

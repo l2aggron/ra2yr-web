@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { IniFile } from '@/data/IniFile';
 import { IqRules } from '@/game/rules/IqRules';
+import { DifficultyRules } from '@/game/rules/DifficultyRules';
 import { Rules } from '@/game/rules/Rules';
 import { PlayerFactory } from '@/game/player/PlayerFactory';
 import { AiDifficulty } from '@/game/gameopts/GameOpts';
@@ -87,11 +88,16 @@ describe('house IQ at the start of a skirmish (5.3o AC-2, AC-3)', () => {
         const countryRules = {
             id: 'Americans', side: SideType.GDI, name: 'Americans', multiplay: true, multiplayPassive: false,
             veteranAircraft: [], veteranInfantry: [], veteranUnits: [],
+            firepowerMult: 1, rofMult: 1,
             getCountry: () => countryRules,
         };
         const civilian = { ...countryRules, id: 'Neutral', name: 'Neutral', side: SideType.Civilian, multiplay: false };
         return {
             iq: new IqRules().readIni(new IniFile(iqIni).getSection('IQ') as any),
+            // Stock [AI] CompEasyBonus=no and the reader defaults for the three
+            // difficulty sections: PlayerFactory assigns the handicap (SPEC-DIFF-2..6).
+            ai: { compEasyBonus: false },
+            difficulty: [new DifficultyRules(), new DifficultyRules(), new DifficultyRules()],
             mpDialogSettings: { techLevel: 10 },
             general: { maximumQueuedObjects: 5 },
             countryRules: new Map([['Americans', countryRules], ['Neutral', civilian]]),

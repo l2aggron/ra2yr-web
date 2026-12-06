@@ -10,6 +10,7 @@ import { WeaponType } from "@/game/WeaponType";
 import { Vector2 } from "@/game/math/Vector2";
 import { Vector3 } from "@/game/math/Vector3";
 import { scatterCellContent } from "@/game/gameobject/unit/scatterContent";
+import { X87Chop } from "@/game/math/X87Chop";
 interface GameMap {
     isWithinHardBounds(position: any): boolean;
     tiles: {
@@ -65,6 +66,10 @@ interface GameObject {
     tileElevation: number;
     owner: {
         removeOwnedObject(obj: GameObject): void;
+        /** House ROF multiplier, retail HouseClass+0x1A8 (SPEC-DIFF-5). */
+        rofMultiplier: number;
+        /** House firepower multiplier, retail HouseClass+0x188 (SPEC-DIFF-6). */
+        firepowerMultiplier: number;
     };
     baseDamageMultiplier?: number;
     lastFireTick?: number;
@@ -143,6 +148,7 @@ interface WeaponRules {
     diskLaser?: boolean;
     revealOnFire?: boolean;
     decloakToFire?: boolean;
+    isSonic?: boolean;
 }
 interface ProjectileRules {
     name: string;
@@ -306,7 +312,29 @@ export class Weapon {
         return Weapon.computeSpeed(this.rules, this.projectileRules);
     }
     get rof(): number {
-        let rateOfFire = this.rules.rof;
+        // Retail TechnoClass::GetROF 0x6FCFA0, last shot of a burst
+        // (gamemd.exe.asm:1320210-1320224): fild Weapon.ROF; fmul
+        // Owner.ROFMultiplier; RoundToInt, which truncates under the chop
+        // control word (SPEC-DIFF-5). The delays between the shots of a burst
+        // come from fire() and take no house term.
+        // ceiling: retail adds Random::Range(0, 2) before the RoundToInt; that
+        // term is queue row 5.4z yr-rof-last-burst-jitter.
+        // Retail returns the raw Weapon.ROF for an IsSonic weapon (WeaponType
+        // +0x130, asm:1320135-1320137 -> loc_6FD1FA asm:1320339), before the
+        // house term (SPEC-DIFF-5).
+        // ceiling: that early return also skips the bunker, veterancy and
+        // occupy steps below; we still apply them to a sonic weapon. The gap
+        // predates the house term; upgrade path: return here as well.
+        // ceiling: retail takes the same early return in three more cases
+        // (asm:1320138-1320159): UseSparkParticles with the techno's spark
+        // particle system live, UseFireParticles with its fire particle system
+        // live, IsRailgun with its railgun particle system live. Our engine
+        // keeps no per-techno "particle system live" state, so these weapons
+        // take the house term. Upgrade path: track those three systems on the
+        // techno and return the raw ROF while one is live (SPEC-DIFF-5).
+        let rateOfFire = this.rules.isSonic
+            ? this.rules.rof
+            : Math.trunc(X87Chop.mul(this.rules.rof, this.gameObject.owner.rofMultiplier));
         // Retail TechnoClass::GetROF @0x6FD1B1: ROF is a frame delay, so the
         // bunker modifier divides - a bigger multiplier fires faster. The guard
         // is asymmetric on purpose: the occupy division below skips on <= 0, this
@@ -334,7 +362,8 @@ export class Weapon {
      * Retail TechnoClass::Fire @0x6FE3E3 (gamemd.exe.asm:1322115-1322181)
      * applies house firepower x crate and truncates, then veterancy and
      * truncates, then the [CombatDamage]OccupyDamageMultiplier (x1.2f) for an
-     * occupy-firing building.
+     * occupy-firing building. The house x crate factor is houseFirepowerFactor,
+     * folded into the projectile's baseDamageMultiplier in fire().
      * ceiling: ours truncates damage x 1.2f first, then multiplies by
      * baseDamageMultiplier and veteranDamageMult without intermediate
      * truncation. The result differs only for an occupy-firing building with
@@ -483,10 +512,7 @@ export class Weapon {
         const projectile = spawnedProjectile ??
             engine.createProjectile(this.projectileRules.name, gameObject, this, target, false);
         if (!projectile.isAircraft()) {
-            const bonusSource = this.effectSource ?? gameObject;
-            projectile.baseDamageMultiplier =
-                damageMultiplier *
-                    (bonusSource.isUnit() ? bonusSource.crateBonuses.firepower : 1);
+            projectile.baseDamageMultiplier = damageMultiplier * this.houseFirepowerFactor();
         }
         const gameObjectPosition = gameObject.position.getMapPosition();
         if (!engine.map.isWithinHardBounds(gameObjectPosition)) {
@@ -597,11 +623,34 @@ export class Weapon {
      */
     private computeDiskLaserDamage(damageMultiplier: number): number {
         const bonusSource: any = this.effectSource ?? this.gameObject;
-        const crateFirepower = bonusSource.isUnit() ? bonusSource.crateBonuses.firepower : 1;
         const veteranMult = bonusSource.veteranTrait && !bonusSource.isDestroyed
             ? bonusSource.veteranTrait.getVeteranDamageMultiplier()
             : 1;
-        return this.damage * damageMultiplier * crateFirepower * veteranMult;
+        return this.damage * damageMultiplier * this.houseFirepowerFactor() * veteranMult;
+    }
+    /**
+     * Retail TechnoClass::Fire 0x6FDD50 (gamemd.exe.asm:1321411-1321413 and
+     * 1322117-1322119): fld Owner.FirepowerMultiplier; fmul techno+0x160
+     * (the crate firepower bonus); fimul damage; RoundToInt. This is the
+     * house x techno product, under chop and in that order (SPEC-DIFF-6).
+     * Retail applies the product only when the damage is > 0 (test edi,edi;
+     * jle asm:1322113-1322114, test eax,eax; jle asm:1321406-1321407), so a
+     * heal or repair weapon (RepairBullet Damage=-50) takes neither term.
+     * A gunner's crate bonus is the passenger's, as before.
+     * ceiling: the x damage step and its truncation stay in
+     * Projectile.computeBaseDamage, which multiplies the caller's multiplier
+     * and the promotion in before any truncation (see the `damage` getter).
+     * Equal to retail while the product times the damage is an integer, which
+     * holds at stock (every house 1.0, no crate). Upgrade path: the same as
+     * the `damage` getter's.
+     */
+    private houseFirepowerFactor(): number {
+        if (this.rules.damage <= 0) {
+            return 1;
+        }
+        const bonusSource = this.effectSource ?? this.gameObject;
+        const crateFirepower = bonusSource.isUnit() ? bonusSource.crateBonuses.firepower : 1;
+        return X87Chop.mul(this.gameObject.owner.firepowerMultiplier, crateFirepower);
     }
     getMuzzleFacing(): number {
         const gameObject = this.gameObject;

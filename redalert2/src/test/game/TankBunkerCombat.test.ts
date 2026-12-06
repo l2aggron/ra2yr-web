@@ -76,6 +76,7 @@ function cannon({ bunkered }: { bunkered: boolean }) {
     weapon.rules = cannonRules;
     weapon.rangeBonus = 0;
     weapon.gameObject = {
+        owner: { rofMultiplier: 1, firepowerMultiplier: 1 }, // a stock [Normal] house (SPEC-DIFF-5/6)
         isBuilding: () => true,
         isVehicle: () => false,
         isUnit: () => false,
@@ -138,6 +139,7 @@ describe('AC-2: BunkerDamageMultiplier multiplies every shot the bunker fires', 
             isAircraft: () => false, isUnit: () => false, isBuilding: () => true,
             isInfantry: () => false, isVehicle: () => false,
             tankBunkerTrait: { isOccupied: () => occupied },
+            owner: { rofMultiplier: 1, firepowerMultiplier: 1 }, // a stock [Normal] house (SPEC-DIFF-5/6)
             crateBonuses: { firepower: 1 }, art: { turretOffset: 0 }, rules: {}, direction: 0,
             position: { getMapPosition: () => ({ x: 0, y: 0 }), tileElevation: 0, worldPosition: { x: 0, y: 0, z: 0 } },
             tile: {}, tileElevation: 0,

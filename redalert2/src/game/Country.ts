@@ -8,6 +8,8 @@ interface CountryRules {
     veteranAircraft: string[];
     veteranInfantry: string[];
     veteranUnits: string[];
+    firepowerMult: number;
+    rofMult: number;
     getCountry(id: string): CountryRules;
 }
 export class Country {
@@ -26,6 +28,14 @@ export class Country {
     }
     get name(): string {
         return this.rules.name;
+    }
+    /** HouseTypeClass `Firepower=`, float32, default 1.0. */
+    get firepowerMult(): number {
+        return this.rules.firepowerMult;
+    }
+    /** HouseTypeClass `ROF=`, float32, default 1.0. */
+    get rofMult(): number {
+        return this.rules.rofMult;
     }
     isPlayable(): boolean {
         return this.rules.multiplay && !this.rules.multiplayPassive;

@@ -73,6 +73,17 @@ export class Player {
      */
     public enemyHouse?: Player;
     public aiDifficulty?: any;
+    /**
+     * Retail HouseClass+0x184 `AIDifficulty`: the index of the difficulty
+     * section the house took, 0 = [Easy], 1 = [Normal], 2 = [Difficult].
+     * HouseClass::AssignHandicap 0x4F6EC0 writes it; PlayerFactory assigns it
+     * (SPEC-DIFF-2..4). Not the lobby enum `aiDifficulty`.
+     */
+    public difficultyIndex: number = 1;
+    /** Retail HouseClass+0x188, FirePower[d] x the country Firepower (SPEC-DIFF-6). */
+    public firepowerMultiplier: number = 1;
+    /** Retail HouseClass+0x1A8, ROF[d] x the country ROF (SPEC-DIFF-5). */
+    public rofMultiplier: number = 1;
     public customBotId?: string;
     public powerTrait?: any;
     public radarTrait?: any;

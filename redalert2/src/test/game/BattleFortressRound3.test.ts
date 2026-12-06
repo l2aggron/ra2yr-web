@@ -71,7 +71,8 @@ describe('passenger bonuses through effectSource (AC-2, AC-3)', () => {
     test('Weapon.rof uses the passenger\'s veteran multiplier, not the transport\'s', () => {
         const weapon: any = Object.create(Weapon.prototype);
         weapon.rules = { rof: 100 };
-        weapon.gameObject = { isBuilding: () => false, isVehicle: () => true, veteranTrait: { getVeteranRofMultiplier: () => 0.1 } };
+        // A stock [Normal] house: ROF and firepower multipliers 1.0 (SPEC-DIFF-5/6).
+        weapon.gameObject = { owner: { rofMultiplier: 1, firepowerMultiplier: 1 }, isBuilding: () => false, isVehicle: () => true, veteranTrait: { getVeteranRofMultiplier: () => 0.1 } };
         expect(weapon.rof).toBe(10);
         weapon.effectSource = { veteranTrait: { getVeteranRofMultiplier: () => 0.5 } };
         expect(weapon.rof).toBe(50);
@@ -98,7 +99,7 @@ describe('passenger bonuses through effectSource (AC-2, AC-3)', () => {
             isAircraft: () => false, isUnit: () => true, isBuilding: () => false, isInfantry: () => false, isVehicle: () => true,
             crateBonuses: { firepower: 1 }, art: { turretOffset: 0 }, rules: {}, direction: 0,
             position: { getMapPosition: () => ({ x: 0, y: 0 }), tileElevation: 0, worldPosition: { x: 0, y: 0, z: 0 } },
-            tile: {}, tileElevation: 0,
+            tile: {}, tileElevation: 0, owner: { rofMultiplier: 1, firepowerMultiplier: 1 },
         };
         weapon.effectSource = { isUnit: () => true, crateBonuses: { firepower: 2 } };
         const projectile: any = { isAircraft: () => false, position: { moveToLeptons: () => undefined, worldPosition: { clone: () => ({ add: () => ({}) }) }, moveByLeptons3: () => undefined, tile: {} }, tileElevation: 0 };

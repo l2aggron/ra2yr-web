@@ -17,6 +17,7 @@ import { TiberiumRules } from "@/game/rules/TiberiumRules";
 import { ParticleSystemRules } from "@/game/rules/ParticleSystemRules";
 import { ParticleRules } from "@/game/rules/ParticleRules";
 import { AiRules } from "@/game/rules/AiRules";
+import { DifficultyRules, DIFFICULTY_SECTIONS } from "@/game/rules/DifficultyRules";
 import { IqRules } from "@/game/rules/IqRules";
 import { MissionControlRules, readMissionControls } from "@/game/rules/MissionControlRules";
 import { Mission, MISSION_INI_NAMES } from "@/game/type/Mission";
@@ -99,6 +100,9 @@ export class Rules {
     private missionControls: MissionControlRules[] = MISSION_INI_NAMES.map(() => new MissionControlRules());
     // [Guard]: the guard mission control (SPEC-GAT-21 reads AARate).
     public guardMission = this.missionControls[Mission.Guard];
+    // [Easy], [Normal], [Difficult] in index order: difficulty[d] is the
+    // section a house with difficulty index d takes (SPEC-DIFF-1).
+    public difficulty: DifficultyRules[] = DIFFICULTY_SECTIONS.map(() => new DifficultyRules());
     public crateRules = new CrateRules();
     public elevationModel = new ElevationModelRules();
     public mpDialogSettings = new MpDialogSettings();
@@ -317,6 +321,7 @@ export class Rules {
         this.readAi();
         this.readIq();
         this.readMissionControls();
+        this.readDifficulty();
         this.readCrateRules();
         this.readElevationModel();
         this.readMpDialogSettings();
@@ -426,6 +431,17 @@ export class Rules {
     /** Retail GetMissionControl 0x5B3A00: the record of `mission`. */
     missionControl(mission: Mission): MissionControlRules {
         return this.missionControls[mission];
+    }
+    // Retail RulesClass::Addition (gamemd.exe.asm:1064912-1064923) runs
+    // INIClass::ReadDifficultyModifiers 0x66D270 once per section; the reader
+    // returns at once on a missing section, which keeps the defaults.
+    private readDifficulty(): void {
+        DIFFICULTY_SECTIONS.forEach((name, d) => {
+            const section = this.ini.getSection(name);
+            if (section) {
+                this.difficulty[d].readIni(section);
+            }
+        });
     }
     private readCrateRules(): void {
         const section = this.ini.getSection("CrateRules");

@@ -27,6 +27,13 @@ export class CountryRules {
     private veteranAircraft: string[];
     private veteranInfantry: string[];
     private veteranUnits: string[];
+    // HouseTypeClass+0xC8 `Firepower` and +0xE8 `ROF`, read by
+    // HouseTypeClass::LoadFromINI (gamemd.exe.asm:486921-486927 and
+    // 486957-486963) over the constructor's 1.0 (asm:486416-486428). The
+    // float32 of the text (SPEC-RULES-20). Stock countries set neither.
+    // AssignHandicap multiplies them into the house (SPEC-DIFF-5, SPEC-DIFF-6).
+    public firepowerMult: number = 1;
+    public rofMult: number = 1;
     constructor(id: string) {
         this.id = id;
     }
@@ -48,6 +55,14 @@ export class CountryRules {
         this.veteranAircraft = ini.getArray("VeteranAircraft");
         this.veteranInfantry = ini.getArray("VeteranInfantry");
         this.veteranUnits = ini.getArray("VeteranUnits");
+        // The house type spells it `Firepower`; the difficulty sections spell
+        // it `FirePower`. The lookup is case-sensitive (SPEC-RULES-17).
+        if (ini.has("Firepower")) {
+            this.firepowerMult = Math.fround(ini.getNumber("Firepower"));
+        }
+        if (ini.has("ROF")) {
+            this.rofMult = Math.fround(ini.getNumber("ROF"));
+        }
         return this;
     }
 }

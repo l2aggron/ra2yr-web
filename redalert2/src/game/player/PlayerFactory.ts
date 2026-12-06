@@ -6,6 +6,16 @@ import { Production } from './production/Production';
 import { SideType } from '../SideType';
 import { SuperWeaponsTrait } from './trait/SuperWeaponsTrait';
 import { SharedDetectDisguiseTrait } from './trait/SharedDetectDisguiseTrait';
+import { AiDifficulty } from '@/game/gameopts/GameOpts';
+import { OBS_COUNTRY_ID } from '@/game/gameopts/constants';
+import { X87Chop } from '@/game/math/X87Chop';
+
+/** Retail difficulty index of the section a skirmish house takes (HouseClass+0x184). */
+export enum DifficultyIndex {
+    Easy = 0,
+    Normal = 1,
+    Difficult = 2,
+}
 export class PlayerFactory {
     private rules: any;
     private gameOpts: any;
@@ -24,6 +34,7 @@ export class PlayerFactory {
         player.iq = isAi ? this.rules.iq.maxIqLevels : 0;
         player.aiDifficulty = aiDifficulty;
         player.customBotId = customBotId;
+        this.assignHandicap(player, this.difficultyIndexFor(isAi, aiDifficulty));
         player.powerTrait = new PowerTrait(player);
         player.traits.add(player.powerTrait);
         player.radarTrait = new RadarTrait();
@@ -33,6 +44,53 @@ export class PlayerFactory {
         player.production = Production.factory(player, this.rules, this.gameOpts, this.allAvailableObjects);
         player.sharedDetectDisguiseTrait = new SharedDetectDisguiseTrait();
         return player;
+    }
+    /**
+     * Retail SessionClass::AssignHouses 0x687F10. A human house takes index 1,
+     * [Normal] (asm:1115210-1115220). A computer house takes its slot value
+     * (asm:1115330-1115351), stepped one toward [Easy] when [AI] CompEasyBonus
+     * is set, more than one human plays and the index is above 0.
+     * The skirmish label maps onto the index the strong-is-low way:
+     * Brutal -> 0 ([Easy], the bonus section), Easy -> 2 ([Difficult]),
+     * every other lobby value -> 1 (SPEC-DIFF-2..4).
+     */
+    private difficultyIndexFor(isAi: boolean, aiDifficulty: AiDifficulty | undefined): DifficultyIndex {
+        if (!isAi) {
+            return DifficultyIndex.Normal;
+        }
+        let d = aiDifficulty === AiDifficulty.Brutal
+            ? DifficultyIndex.Easy
+            : aiDifficulty === AiDifficulty.Easy
+                ? DifficultyIndex.Difficult
+                : DifficultyIndex.Normal;
+        // Retail compares Game_PlayerCount > 1 (asm:1115335-1115338).
+        // Unverified: whether retail counts an observer in Game_PlayerCount is
+        // not proven from the binary. Excluding observers is a recorded guess
+        // (SPEC-DIFF-4 standing note), not a retail fact.
+        if (this.rules.ai.compEasyBonus && d > 0 && this.countPlayingHumans() > 1) {
+            d--;
+        }
+        return d;
+    }
+    private countPlayingHumans(): number {
+        return this.gameOpts.humanPlayers.filter((info: any) => info && info.countryId !== OBS_COUNTRY_ID).length;
+    }
+    /**
+     * Retail HouseClass::AssignHandicap 0x4F6EC0, the multiplayer branch
+     * (GameMode_Current != 0): firepower = FirePower[d] x HouseType Firepower
+     * (asm:440136-440138), rof = ROF[d] x HouseType ROF (asm:440154-440156),
+     * x87 products under chop. The other seven fields are written there and
+     * read by nothing but the sync checksum, so they are not copied
+     * (SPEC-DIFF-8).
+     * ceiling: no campaign yet; the campaign branch copies FirePower[d] and
+     * ROF[d] without the country term and takes d from Difficulty1/2.
+     */
+    private assignHandicap(player: Player, d: DifficultyIndex): void {
+        const section = this.rules.difficulty[d];
+        const country = player.country!;
+        player.difficultyIndex = d;
+        player.firepowerMultiplier = X87Chop.mul(section.firePower, country.firepowerMult);
+        player.rofMultiplier = X87Chop.mul(section.rof, country.rofMult);
     }
     createObserver(id: any, rules: any): Player {
         let player = new Player(id, undefined, undefined, rules.colors.get("LightGrey"));
