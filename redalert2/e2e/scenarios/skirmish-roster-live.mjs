@@ -402,6 +402,23 @@ async function firePhase({ page, live, log, stage, lay, block }) {
     }
     const shooters = armed.filter((s) => s.dummy);
     if (!shooters.length) return;
+    // A teleporter (CCOMAND, CLEG) is still warping in after the move stage's chrono jump:
+    // ChronoLocomotor sets warpedOutTrait for distance / ChronoDistanceFactor ticks (6 cells:
+    // 32 ticks), and OrderUnitsAction drops any order to a warped-out unit. CLEG hid the dropped
+    // order by acquiring its dummy on its own; CCOMAND's 1% weapon may not acquire, so its fire
+    // stage saw nothing (yr-chrono-commando-attack-heavy-armor). Order only materialised shooters.
+    const shooterIds = shooters.map((s) => s.spawn.objectId);
+    const warpIn = await untilTick(page, 300, {
+        pollMs: POLL_MS,
+        // World.getObjectById throws on an unknown id: a shooter that is gone does not wait.
+        each: () => page.evaluate((ids) => {
+            const game = window.__ra2debug.game;
+            return ids.every((id) => !game.getWorld().hasObjectId(id) ||
+                !game.getObjectById(id).warpedOutTrait?.isActive());
+        }, shooterIds),
+    });
+    if (!warpIn.stopped) log(`  warning: a shooter is still warped out after ${warpIn.ticks} ticks`);
+    else if (warpIn.ticks) log(`  shooters warped in after ${warpIn.ticks} ticks`);
     await page.evaluate(() => window.__roster.beginPhase({ move: false }));
     for (const s of shooters) await orderUnits(page, [s.spawn.objectId], OrderType.Attack, s.dummy.id);
     const budget = Math.max(...shooters.map((s) => budgets(s.info).fire));

@@ -966,6 +966,44 @@ InfDeath=0
 
 [ORCA]
 Armor=light
+
+[CCOMAND]
+Primary=ChronoMP5
+Secondary=FakeC4
+Armor=none
+Teleporter=yes
+C4=yes
+
+[ChronoMP5]
+Damage=125
+ROF=10
+Range=6
+Projectile=InvisibleLow
+Speed=100
+Warhead=HollowPointNoBuilding
+Report=SealAttack
+
+[FakeC4]
+Damage=5000
+ROF=10
+Range=1.5
+CellRangefinding=yes
+Projectile=InvisibleLow
+Speed=100
+Warhead=FakeC4WH
+Report=SealPlaceBomb
+SabotageCursor=yes
+
+[FakeC4WH]
+CellSpread=0
+Verses=0%,0%,0%,0%,0%,0%,100%,100%,100%,0%,100%
+
+[HollowPointNoBuilding]
+Verses=200%,100%,75%,1%,1%,1%,0%,0%,0%,75%,100%
+InfDeath=1
+AnimList=PIFF
+ProneDamage=100%
+Bullets=yes
 `;
 
 /** Synthetic types and weapons for the branches stock does not isolate. `Sec` and `Pri` hit every armor
@@ -1738,5 +1776,22 @@ describe('Organic: the InfantryTypeClass default, overridden by the ini key', ()
     });
     test('a plain vehicle type parses false', () => {
         expect(new TechnoRules(ObjectType.Vehicle, section('HTK'), 0, {}).organic).toBe(false);
+    });
+});
+
+describe('yr-chrono-commando-attack-heavy-armor: a 1% Verses weapon fires on an order, never on a passive scan', () => {
+    // rulesmd.ini:26381-26384: "A 1% means no retaliate, no passive aquire"; 0% also forbids
+    // force fire. checkArmor's threshold is 0 on an order and 1 on a passive scan, and the
+    // fixed-point 1% (655/65536) clears the first and not the second.
+    test('AC-1: stock [CCOMAND] ordered at a heavy [HTK] chooses ChronoMP5 (branch N: FakeC4WH does 0% to heavy)', () => {
+        const commando = techno('CCOMAND', 'infantry', { owner: RED });
+        expect(slotOf(commando, htk())).toBe(0);
+        expect(choose(commando, htk())).toBe('ChronoMP5');
+    });
+    test('AC-2: the same pair on a passive scan gets no weapon', () => {
+        expect(choose(techno('CCOMAND', 'infantry', { owner: RED }), htk(), { passive: true })).toBeUndefined();
+    });
+    test('AC-1 control: stock [GHOST] (MP5, HollowPoint 1% to heavy) ordered at [HTK] chooses MP5', () => {
+        expect(choose(techno('GHOST', 'infantry', { owner: RED }), htk())).toBe('MP5');
     });
 });
