@@ -1,6 +1,8 @@
 import { Coords } from "@/game/Coords";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
+import { crushesAllWalls } from "@/game/gameobject/unit/crush";
 import { retailAtan2 } from "@/game/math/RetailAtan";
+import { retailCos, retailSin } from "@/game/math/RetailSin";
 import { X87Chop } from "@/game/math/X87Chop";
 import { Vector2 } from "@/game/math/Vector2";
 import { Vector3 } from "@/game/math/Vector3";
@@ -10,6 +12,10 @@ import { rampHeightAt } from "@/game/theater/rampHeights";
 const HALF_PI = 1.5707963267948966;
 /** dbl_7E2818: -65534 / 2pi, radians to facing units. */
 const FACING_PER_RADIAN = -10430.060040584269;
+/** dbl_7E2810: -2pi / 65534, facing units to radians (bits 0xBF19222D989F5E57). */
+const RADIANS_PER_FACING = -9.587672516830327e-05;
+/** The facing the movement vector counts its angle from (asm 492569): due east. */
+const EAST_FACING = 0x3fff;
 /** 45 degrees in facing units; the gate of the speed step includes it (asm 494803-494816). */
 const GATE_FACING = 0x2000;
 /** The 256 leptons around the Destination, squared. */
@@ -165,59 +171,145 @@ export class HoverHeading {
 }
 
 /**
- * The hover locomotor's speed: retail HoverLocomotionClass speed step 0x515ED0, which
- * Process 0x514310 runs first on every frame of a move.
+ * The part of retail's HoverLocomotionClass that outlives a move. Retail keeps one
+ * locomotor for the life of the unit, so V (+0x50) and the movement heading (+0x30) carry
+ * from one move to the next: Move_To 0x514D90 writes only T = 1.0 (gamemd.exe.c:234069),
+ * and a hover that stands runs no speed step. MoveTrait drops the locomotor of an idle
+ * unit and MoveTask builds a new one per order, so this state lives on the MoveTrait
+ * (`hoverMotion`), as `jumpjetWobblePhase` does.
+ */
+export class HoverMotion {
+    /** Retail locomotor +0x50, V: the fraction of the speed in use. */
+    speedFraction: number = 0;
+    /**
+     * Retail locomotor +0x30, the movement heading. Link_To_Object 0x513CB0 builds it as
+     * FacingClass(ROT << 1) (asm 491524-491528), whose constructor 0x4C91E0 stores the
+     * facing 0, north (asm 350482-350505). The Unlimbo slot of the hover vtable
+     * (0x7EACFC + 0x50) is the empty base stub 0x55AC20 (`retn 4`), so nothing turns the
+     * heading of a new unit to its body: it starts at north.
+     */
+    readonly heading: HoverHeading;
+    /** The game tick of the last Process 0x514310; it runs once a frame. */
+    stepTick: number | undefined;
+    /** `rot` is the FacingClass rate, facings per frame: min(2 x ROT, 127) x 256. */
+    constructor(rot: number, now: number) {
+        this.heading = new HoverHeading(rot, 0, now);
+    }
+    /**
+     * A refused step. Retail writes V = T = 0 where the path step 0x514F70 is refused
+     * (Process, asm 492492 and 492681, and the refusal branches of 0x514F70 itself). T
+     * is not kept here: the speed step writes it before it reads it.
+     */
+    refuse(): void {
+        this.speedFraction = 0;
+    }
+}
+
+/** The hover state of `unit`, made on first use: V = 0 and the heading at north. */
+export function hoverMotionOf(unit: any, now: number): HoverMotion {
+    // rules.rot is degrees per tick, ROT x 360 / 256 (ObjectRules.iniRotToDegsPerTick).
+    return (unit.moveTrait.hoverMotion ??= new HoverMotion(Math.min(2 * Math.round((unit.rules.rot * 256) / 360), MAX_ROT) << 8, now));
+}
+
+/**
+ * trunc(sqrt(squared)) with no rounding of the root: Math.sqrt gives the estimate and
+ * whole steps settle it, so an exact square never reads one low.
+ */
+function truncatedRoot(squared: number): number {
+    let root = Math.floor(Math.sqrt(squared));
+    while (root * root > squared) {
+        root--;
+    }
+    while ((root + 1) * (root + 1) <= squared) {
+        root++;
+    }
+    return root;
+}
+
+/**
+ * The map position after one frame of `step` leptons along `heading` (Process 0x514310,
+ * asm 492566-492589, gamemd.exe.c:233801-233810):
+ *   a  = (heading - 0x3FFF) x dbl_7E2810, stored as a double;
+ *   Y' = RoundToInt(Y - Math::SinCos(a) x step);
+ *   X' = RoundToInt(Math::ArcTan2(a) x step + X), 0x4CAD00 being the table cosine.
+ * RoundToInt truncates, and the x87 rounds toward zero. So the two `fsin` artefacts of
+ * the table move the unit: due west (heading -16383) reads a sine of 1.2e-16 and loses
+ * one lepton of Y a frame, and due south (32767) reads a cosine of -2.4e-16 and loses one
+ * lepton of X a frame, until the bearing of the waypoint turns the heading off the axis.
+ */
+export function hoverHeadingStep(x: number, y: number, heading: number, step: number): { x: number; y: number } {
+    const angle = X87Chop.mul(heading - EAST_FACING, RADIANS_PER_FACING);
+    return {
+        x: Math.trunc(X87Chop.add(X87Chop.mul(retailCos(angle), step), x)),
+        y: Math.trunc(X87Chop.sub(y, X87Chop.mul(retailSin(angle), step))),
+    };
+}
+
+/**
+ * The hover locomotor: retail HoverLocomotionClass::Process 0x514310, one frame of a move.
  *
- * 1. The movement heading (+0x30) turns to the bearing of the waypoint at twice the
- *    type's ROT: Link_To_Object builds it with `ROT << 1` (asm 491524-491528), where
- *    UnitClass builds the body facing with ROT (asm 1415046-1415053).
+ * 1. The speed step 0x515ED0 runs first (asm 492139). The movement heading (+0x30)
+ *    turns to the bearing of the waypoint at twice the type's ROT: Link_To_Object builds
+ *    it with `ROT << 1` (asm 491524-491528), where UnitClass builds the body facing with
+ *    ROT (asm 1415046-1415053).
  * 2. T: hoverGateOpen and hoverTargetFraction. The heading is read after the new bearing
  *    is set, so the frame a bearing changes still reads the old heading.
- * 3. V: hoverSpeedStep toward D = hoverSpeedFraction(T, straight run, HoverBoost).
+ * 3. V: hoverSpeedStep toward D = hoverSpeedFraction(T, straight run, HoverBoost). V
+ *    and the heading are the unit's HoverMotion: a move starts with what the last one
+ *    left (SPEC-LOCO-39).
  * 4. With T above 0 the body takes a new desired facing: the bearing of the waypoint
  *    moved one cell on along the next path step (asm 495009-495066). Behind a closed gate
  *    the body is not asked to turn.
- * 5. The frame moves trunc(trunc(speed) x V) leptons (Process, gamemd.exe.c:233636-233639).
+ * 5. step = trunc(trunc(speed) x V) (asm 492159-492163).
+ * 6. The waypoint is reached where step >= trunc(sqrt(dx^2 + dy^2)), measured before the
+ *    frame moves (gamemd.exe.c:233667-233673). Nothing pulls the unit onto the waypoint.
+ * 7. With step above 0 the frame moves the whole step along the heading, the arrival
+ *    frame too (hoverHeadingStep, gamemd.exe.c:233758-233822). So the unit passes the
+ *    waypoint by 0..step leptons, and a hover whose heading is off its bearing drifts on
+ *    its old course while V brakes behind the closed gate.
  *
- * ceiling: the unit moves straight to the waypoint and lands on it. Retail moves along
- * the heading (gamemd.exe.c:233818-233826) and stops within one step of the waypoint, so
- * a hover there drifts on its old course while the heading comes round, and its bearings
- * are not the eight compass ones this port produces. Upgrade path: gap row 4.19b.
- * ceiling: V and the heading start anew with each locomotor, V at 0 and the heading at
- * the body facing. Retail keeps its locomotor for the life of the unit and writes V = 0
- * only where a path step is refused (0x514F70, Process 0x514310), so a unit that arrived
- * at V = 0.5 starts its next move from 0.5, and a new unit's heading starts at north. A
- * move that follows another without an idle frame keeps both here too. Upgrade path:
- * keep V and the heading on the unit; it needs the heading-driven movement first, since
- * a leftover V with a closed gate moves the unit along the heading.
- * ceiling: a refused path step does not zero V here; MoveTask re-plans without telling
- * the locomotor. Upgrade path: a hook from MoveTask's blocked branches.
+ * ceiling: a step that ends on a cell the unit cannot enter is refused, and beside a
+ * diagonal path step it is let through or held at the edge of the unit's cell
+ * (stepRefused). Retail's cell change runs no test of the new cell (asm 492626-492672).
+ * ceiling: the next waypoint is the next cell of MoveTask's path. Retail's path step
+ * 0x514F70 takes the centre of the cell next to the unit's current cell along
+ * PathDirections[0] (gamemd.exe.c:234326-234340). The two are one cell while the unit
+ * reaches a waypoint inside that waypoint's cell, which holds for 2 x step < 128: every
+ * stock hover (Speed 6 and 10, 15 and 25 leptons). Upgrade path: MoveTask picks the
+ * waypoint from the unit's cell.
+ * ceiling: a refused path step still moves the unit in the frame it reached the
+ * waypoint. Retail skips the movement of that frame (the jump to loc_514A21, asm
+ * 492672-492681). Here MoveTask finds the refusal after it applied the step, and V goes
+ * to 0 on the MoveTrait tick that follows. Upgrade path: MoveTask asks for the next cell
+ * before it applies the step.
+ * ceiling: the branch for a step of 0 with the heading exactly on the bearing is not
+ * ported (gamemd.exe.c:233646-233666): it writes T = 1.0 and runs the path step. Upgrade
+ * path: port it with the retail path step.
  * ceiling: no push flag. Retail's Push (0x516E10) sets locomotor +0x70, which snaps the
  * heading, opens the gate and writes V = 1.0. Upgrade path: port it with the hover Push.
  * ceiling: the body turns one FacingUtil step per tick of the move and stops with the
  * move; retail's FacingClass finishes its turn on its own timer. Upgrade path: a facing
  * timer on the unit.
- * ceiling: the arrival test is `distance <= step`, or less than one lepton left.
- * Retail's is `step >= trunc(Math::Sqrt(distance squared))` with its table root.
- * Upgrade path: port Math::Sqrt 0x4CAC40 with the heading-driven movement.
+ * ceiling: the arrival test takes the exact root. Retail's Math::Sqrt 0x4CAC40 is a
+ * table root (hoverTargetFraction), which may read one lepton off. Upgrade path: port
+ * Math::Sqrt 0x4CAC40.
  */
 export class HoverLocomotor {
     private game: any;
     private hoverRules: HoverRules;
-    /** Retail locomotor +0x50, V: the fraction of the speed in use. */
-    private speedFraction: number = 0;
     /** Retail locomotor +0x48, T. */
     private targetFraction: number = 0;
-    private heading?: HoverHeading;
     /** The body's desired facing in degrees; undefined until the gate first opens. */
     private bodyFacing?: number;
-    /** The game tick of the last speed step; MoveTask calls tick() again in the tick a waypoint is reached. */
-    private stepTick: number | undefined;
-    private carryOverDistance: number = 0;
     /** The two path steps after the current waypoint share one direction (retail PathDirections[0] == [1]). */
     private straightRun: boolean = false;
     /** Retail PathDirections[0]: the path step after the current waypoint, in cells. */
     private pathStep?: Vector2;
+    /**
+     * MoveTask reads this where the unit changes cell: a cell that is not on the path
+     * gets no crush pass and no crate pass (MoveTrait.handleTileChange, `offPath`).
+     */
+    readonly crushesOnPathOnly: boolean = true;
     constructor(game: any) {
         this.game = game;
         this.hoverRules = game.rules.general.hover;
@@ -245,45 +337,150 @@ export class HoverLocomotor {
      * `destination` is the end of the move (retail locomotor +0x18). `isStopping` is
      * MoveTask's cancel in progress: retail Stop_Moving (0x516320) clears the Destination,
      * and the speed step then measures to the waypoint instead (asm 494823-494856).
+     *
+     * MoveTask calls tick() again in the game tick a waypoint is reached, and a new order
+     * may start its own MoveTask in a tick the old one already moved in. Process runs
+     * once a frame, so every call after the first moves nothing and reaches nothing.
      */
     tick(unit: any, target: Vector2, destination?: Vector2, _lastLeg?: boolean, isStopping: boolean = false): {
         distance: Vector3;
         done: boolean;
     } {
+        const now = this.game.currentTick;
+        const motion = hoverMotionOf(unit, now);
+        const distance = new Vector3();
+        if (motion.stepTick === now) {
+            return { distance, done: false };
+        }
+        motion.stepTick = now;
         const position = unit.position.getMapPosition();
         const toTarget = target.clone().sub(position);
-        const distance = toTarget.length();
-        const now = this.game.currentTick;
-        const firstCall = this.stepTick !== now;
-        let step = this.carryOverDistance;
-        if (firstCall) {
-            this.stepTick = now;
-            this.stepSpeed(unit, position, target, toTarget, isStopping || !destination ? target : destination, now);
-            step = Math.trunc(X87Chop.mul(Math.trunc(unit.moveTrait.baseSpeed), this.speedFraction));
+        this.stepSpeed(unit, motion, position, target, toTarget, isStopping || !destination ? target : destination, now);
+        const step = Math.trunc(X87Chop.mul(Math.trunc(unit.moveTrait.baseSpeed), motion.speedFraction));
+        const done = step >= truncatedRoot(toTarget.x * toTarget.x + toTarget.y * toTarget.y);
+        if (step > 0) {
+            const next = hoverHeadingStep(position.x, position.y, motion.heading.current(now), step);
+            if (this.stepRefused(unit, next, target)) {
+                motion.refuse();
+            }
+            else {
+                distance.set(next.x - position.x, 0, next.y - position.y);
+            }
         }
-        // A step of 0 leaves the unit short of the waypoint: `done` reads the distance, not the step.
-        const done = distance <= step || distance < 1;
-        const moveVector = toTarget.clone().setLength(done ? distance : step);
-        const velocity = moveVector.clone();
-        if (!firstCall) {
-            velocity.add(Coords.vecWorldToGround(unit.moveTrait.velocity));
-        }
-        unit.moveTrait.velocity.set(velocity.x, 0, velocity.y);
-        this.carryOverDistance = done ? Math.max(0, step - distance) : 0;
-        return { distance: new Vector3(moveVector.x, 0, moveVector.y), done };
+        unit.moveTrait.velocity.copy(distance);
+        return { distance, done };
     }
-    private stepSpeed(unit: any, position: Vector2, target: Vector2, toTarget: Vector2, measured: Vector2, now: number): void {
-        const bearing = hoverFacing(toTarget.x, toTarget.y);
-        if (!this.heading) {
-            // rules.rot is degrees per tick, ROT x 360 / 256 (ObjectRules.iniRotToDegsPerTick).
-            const rot = Math.min(2 * Math.round((unit.rules.rot * 256) / 360), MAX_ROT) << 8;
-            this.heading = new HoverHeading(rot, toInt16(Math.round((-unit.direction * 65536) / 360)), now);
+    /**
+     * Whether the frame's step may not end at `next`. A refused step leaves the unit in
+     * place with V = 0. Two cells are never refused:
+     * - the unit's own cell;
+     * - the cell of the waypoint: MoveTask cleared it, with the building link of a unit
+     *   that leaves its factory.
+     * A cell the map does not have is always refused. Any other cell must be one the
+     * pathfinder would link to the unit's cell: at a level it links (levelRefused) and
+     * passable for the unit. A cell that shares an edge with both the unit's cell and
+     * the waypoint's is the exception, in two forms.
+     *
+     * 1. The corner cell: the unit's cell and the waypoint's are diagonal, and this is
+     *    one of the two cells the path step passes between. The pathfinder links two
+     *    diagonal cells whatever stands in those two and whatever their level
+     *    (Terrain.connectTiles), and the bearing of the waypoint leads the unit through
+     *    the corner of one of them. A refusal there repeats for ever: V starts again
+     *    from 0 on the same bearing. So the corner cell is open whatever stands in it.
+     *    At a level the pathfinder does not link (a cliff, the water beside a bridge
+     *    deck) it is not entered and not refused: the end of the step moves to the
+     *    nearest lepton of the unit's own cell, in place in `next`, and V stays. The
+     *    unit runs along the edge of its cell until a step ends in the other corner
+     *    cell or in the cell of the waypoint.
+     * 2. The cell between: the waypoint is two cells on in a straight line, which takes
+     *    a unit that ran wide of its path. It is open whatever stands in it and
+     *    whatever its level.
+     *
+     * ceiling: retail has none of these tests. Its cell change lifts the occupation mark,
+     * sets the unit's OnBridge (+0x8C) by the flag 0x100 of the new cell and places the
+     * mark there (asm 492626-492672), so a retail hover cuts through whatever its
+     * heading crosses. Here a unit left in a closed cell gets its next path from the
+     * pathfinder, which links nothing to a cell 2 levels off. Upgrade path: let every
+     * step through once MoveTask can route a hover out of a cell it may not stand in.
+     * ceiling: the run along the edge of the cell (form 1) has no retail source: a
+     * retail hover crosses the corner of the cliff. It stands in place of a refusal,
+     * which trapped 12122 of 26400 measured starts on cliff and bridge corners. The run
+     * trapped none (task 5.4zj, fix R2). Upgrade path: the same as above.
+     * ceiling: the cell between (form 2) is still entered at any level, so a hover may
+     * cross a cliff top there: 35 of the 26400 starts, each a Robot Tank at full speed
+     * headed away from its waypoint, 11 frames each. Held at the edge or refused, those
+     * 35 never arrive: the waypoint lies straight behind the cliff. Upgrade path:
+     * MoveTask plans again from the unit's own cell where the unit ran wide.
+     * ceiling: a refusal can still repeat for ever where the unit stands two cells from
+     * its waypoint, not in line with it, and a closed cell lies on the bearing. That
+     * takes a hover faster than stock that runs wide on a turn of 135 degrees: 10 of
+     * 1500 fuzzed paths at 30 leptons a frame, none of 9000 at the stock 15 and 25.
+     * Upgrade path: the same replan.
+     */
+    private stepRefused(unit: any, next: { x: number; y: number }, target: Vector2): boolean {
+        const rx = Math.floor(next.x / Coords.LEPTONS_PER_TILE);
+        const ry = Math.floor(next.y / Coords.LEPTONS_PER_TILE);
+        const from = unit.tile;
+        if (rx === from.rx && ry === from.ry) {
+            return false;
         }
-        this.heading.setDesired(bearing, now);
+        const waypointX = Math.floor(target.x / Coords.LEPTONS_PER_TILE);
+        const waypointY = Math.floor(target.y / Coords.LEPTONS_PER_TILE);
+        if (rx === waypointX && ry === waypointY) {
+            return false;
+        }
+        // A cell the map does not have comes first: ObjectPosition throws on a move there.
+        // ceiling: an off-map corner of a diagonal step is refused, not clamped, so a
+        // course through it repeats the refusal (the trap the corner rule removes
+        // elsewhere). The map border lies outside the playable area; clamping as below
+        // would close it.
+        const map = this.game.map;
+        const tile = map.tiles.getByMapCoords(rx, ry);
+        if (!tile) {
+            return true;
+        }
+        const bridge = this.bridgeOffPath(unit, tile);
+        const offLevel = this.levelRefused(unit, from, tile, bridge);
+        if (Math.abs(rx - from.rx) + Math.abs(ry - from.ry) === 1 && Math.abs(rx - waypointX) + Math.abs(ry - waypointY) === 1) {
+            if (offLevel && from.rx !== waypointX && from.ry !== waypointY) {
+                const west = from.rx * Coords.LEPTONS_PER_TILE;
+                const north = from.ry * Coords.LEPTONS_PER_TILE;
+                next.x = Math.min(Math.max(next.x, west), west + Coords.LEPTONS_PER_TILE - 1);
+                next.y = Math.min(Math.max(next.y, north), north + Coords.LEPTONS_PER_TILE - 1);
+            }
+            return false;
+        }
+        return offLevel || !map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), !!bridge, [], false, crushesAllWalls(unit.rules.movementZone));
+    }
+    /**
+     * The deck the unit would stand on in `tile`, a cell off its path: MoveTask puts a
+     * unit on the deck there only where it leaves a deck or heads for a waypoint on one.
+     */
+    private bridgeOffPath(unit: any, tile: any): any {
+        return unit.onBridge || unit.moveTrait.currentWaypoint?.onBridge ? this.game.map.tileOccupation.getBridgeOnTile(tile) : undefined;
+    }
+    /**
+     * Whether `tile` is at a level the pathfinder does not link to the unit's: more
+     * than one level off, or any level off where a bridge deck is one of the two
+     * (Terrain.connectTiles). `bridge` is the deck the unit would stand on in `tile`.
+     * ceiling: connectTiles also links a ground cell under a deck only at the same
+     * height; here a hover off any deck may swing into such a cell one level off
+     * (bridge undefined). The pathfinder still links that cell outward at +-1, so
+     * nothing traps the unit; comparing ground to ground with gap 0 when the tile
+     * has a deck would close it.
+     */
+    private levelRefused(unit: any, from: any, tile: any, bridge: any): boolean {
+        const deck = unit.onBridge ? this.game.map.tileOccupation.getBridgeOnTile(from) : undefined;
+        const gap = Math.abs(from.z + (deck?.tileElevation ?? 0) - (tile.z + (bridge?.tileElevation ?? 0)));
+        return gap > (deck || bridge ? 0 : 1);
+    }
+    private stepSpeed(unit: any, motion: HoverMotion, position: Vector2, target: Vector2, toTarget: Vector2, measured: Vector2, now: number): void {
+        const bearing = hoverFacing(toTarget.x, toTarget.y);
+        motion.heading.setDesired(bearing, now);
         // Hover Is_Powered 0x516C70: the base flag, or any height above the floor.
         const powered = isHoverPowered(unit) || this.heightAboveFloor(unit) > 0;
-        this.targetFraction = hoverTargetFraction(hoverGateOpen(powered, this.heading.current(now), bearing), measured.clone().sub(position).length(), this.heightAboveGround(unit, measured));
-        this.speedFraction = hoverSpeedStep(this.speedFraction, hoverSpeedFraction(this.targetFraction, this.straightRun, this.hoverRules.boost), this.hoverRules.acceleration, this.hoverRules.brake);
+        this.targetFraction = hoverTargetFraction(hoverGateOpen(powered, motion.heading.current(now), bearing), measured.clone().sub(position).length(), this.heightAboveGround(unit, measured));
+        motion.speedFraction = hoverSpeedStep(motion.speedFraction, hoverSpeedFraction(this.targetFraction, this.straightRun, this.hoverRules.boost), this.hoverRules.acceleration, this.hoverRules.brake);
         if (this.targetFraction > 0) {
             const ahead = target.clone().sub(position);
             if (this.pathStep) {

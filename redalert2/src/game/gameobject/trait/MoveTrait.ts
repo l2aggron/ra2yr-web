@@ -9,6 +9,7 @@ import { DeathType } from "@/game/gameobject/common/DeathType";
 import { NotifyTeleport } from "@/game/gameobject/trait/interface/NotifyTeleport";
 import { LocomotorType } from "@/game/type/LocomotorType";
 import { JumpjetLocomotor } from "@/game/gameobject/locomotor/JumpjetLocomotor";
+import type { HoverMotion } from "@/game/gameobject/locomotor/HoverLocomotor";
 import { SpeedType } from "@/game/type/SpeedType";
 import { WingedLocomotor } from "@/game/gameobject/locomotor/WingedLocomotor";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
@@ -117,6 +118,14 @@ export class MoveTrait {
      */
     jumpjetWobblePhase: number = 0;
     /**
+     * Retail HoverLocomotionClass +0x50 and +0x30: the speed fraction V and the
+     * movement heading of a hover unit. They live here for the same reason as the
+     * wobble phase: retail's locomotor carries them from one move to the next
+     * (SPEC-LOCO-39). The HoverLocomotor makes the object on its first frame
+     * (hoverMotionOf).
+     */
+    hoverMotion?: HoverMotion;
+    /**
      * The speed with no damage factor: what the Drive and Ship locomotors
      * multiply their speed fraction by. Retail puts the damage factor into the
      * fraction's target, once per cell step (DriveLocomotor.computeSpeedTarget),
@@ -163,6 +172,20 @@ export class MoveTrait {
         // lifted — SPEC-MAG-54 would be unreachable.
         if (this.disabled) {
             return;
+        }
+        // The unit's tasks ran before this trait in the tick (UnitOrderTrait is
+        // first in the trait list). A hover that MoveTask left in PlanMove did
+        // not get its next path cell: the cell is blocked, the task waits or
+        // plans again, or it gave up and ended. Retail's path step 0x514F70
+        // writes V = 0 where it refuses the next cell, and Process 0x514310
+        // does where the step returns a refusal (asm 492492, 492681). The test
+        // comes before the reset below, which takes a unit whose task ended in
+        // PlanMove to Idle.
+        // ceiling: a refusal that MoveTask answers with a new path inside the
+        // same tick ends that tick in Moving and keeps V. Upgrade path: MoveTask
+        // tells the locomotor at each of its blocked branches.
+        if (this.moveState === MoveState.PlanMove) {
+            this.hoverMotion?.refuse();
         }
         if (this.moveState !== MoveState.Idle && this.collisionState === CollisionState.Resolved) {
             const currentTask = gameObject.unitOrderTrait.getCurrentTask();
@@ -227,7 +250,19 @@ export class MoveTrait {
         this.lastTeleportTick = gameState.currentTick;
         gameState.events.dispatch(new ObjectTeleportEvent(gameObject, fromTile, oldTile));
     }
-    handleTileChange(oldTile: any, bridge: any, teleporting: boolean, gameState: GameState, isTeleport: boolean = false): void {
+    /**
+     * `offPath`: the unit entered a cell that is not on its path. Only a hover does:
+     * its heading takes it through the cell beside a diagonal path step, or wide on a
+     * turn. Retail's hover crushes and takes crates in the per-cell call, unit vtable
+     * +0x18C (UnitClass 0x739EC0), which the locomotor makes where it reaches a
+     * waypoint: from the path step 0x514F70 (asm 494250-494253) and at the end of the
+     * path in Process 0x514310 (asm 492443-492446). The cell change of Process (asm
+     * 492626-492672) lifts the occupation mark, sets OnBridge (+0x8C) by the flag 0x100
+     * of the new cell and places the mark there. It makes no such call. So an off-path
+     * cell gets the occupation, zone and bridge updates and neither the crush pass nor
+     * the crate pass.
+     */
+    handleTileChange(oldTile: any, bridge: any, teleporting: boolean, gameState: GameState, isTeleport: boolean = false, offPath: boolean = false): void {
         const gameObject = this.gameObject;
         if (Target.usesGroundLayerUnderBridge(gameObject)) {
             bridge = undefined;
@@ -266,7 +301,7 @@ export class MoveTrait {
             if (nodeIndex !== -1) {
                 gameObject.moveTrait.reservedPathNodes.splice(nodeIndex, 1);
             }
-            if (gameObject.crusher) {
+            if (gameObject.crusher && !offPath) {
                 // Retail's crush pass, UnitClass::TryCrushCell (0x7416A0) driven
                 // from UnitClass::UpdatePosition (0x739EC0) with warn=0. Two
                 // mechanisms live here: the object predicate for technos, and
@@ -298,7 +333,7 @@ export class MoveTrait {
                     }
                 }
             }
-            if (!gameObject.onBridge) {
+            if (!gameObject.onBridge && !offPath) {
                 const crate = gameState.map.tileOccupation
                     .getGroundObjectsOnTile(gameObject.tile)
                     .find(obj => obj.isOverlay() && obj.rules.crate);

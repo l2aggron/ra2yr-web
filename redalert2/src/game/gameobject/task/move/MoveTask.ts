@@ -1001,7 +1001,7 @@ export class MoveTask extends Task {
                                 ? this.game.map.tileOccupation.getBridgeOnTile(unit.tile)
                                 : undefined
                         : undefined;
-                    unit.moveTrait.handleTileChange(oldTile, newBridge, false, this.game, isTeleport);
+                    unit.moveTrait.handleTileChange(oldTile, newBridge, false, this.game, isTeleport, !currentNode && !!locomotor.crushesOnPathOnly);
                     if (isTeleport) {
                         unit.moveTrait.lastTeleportTick = this.game.currentTick;
                         this.game.events.dispatch(new ObjectTeleportEvent(unit, true, oldTile));

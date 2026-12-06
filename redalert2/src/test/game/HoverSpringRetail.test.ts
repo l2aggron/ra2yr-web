@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { HoverBobTrait, hoverBobPeriod, hoverSpringStep } from '@/game/gameobject/trait/HoverBobTrait';
 import { NotifySpawn } from '@/game/gameobject/trait/interface/NotifySpawn';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
-import { retailSin, retailSinTable } from '@/game/math/RetailSin';
+import { retailCos, retailSin, retailSinTable } from '@/game/math/RetailSin';
 import { retailAtan2, retailAtanTable } from '@/game/math/RetailAtan';
 import { Coords } from '@/game/Coords';
 import { Vector2 } from '@/game/math/Vector2';
@@ -101,9 +101,8 @@ describe('retailSin is the exe table sine (Math::SinCos 0x4CACB0, flt_84F084)', 
 
     test('AC-15 the whole table is the exe table: its FNV-1a hash, and an entry one ulp under Math.fround', () => {
         const table = retailSinTable();
-        expect(table.length).toBe(8192);
-        // FNV-1a over the 32768 little-endian bytes of cache/gamemd.exe at file offset 0x44F084.
-        expect(fnv32a(new Uint8Array(table.buffer, table.byteOffset, table.byteLength))).toBe(0xdb77877f);
+        // FNV-1a over the 32768 little-endian bytes of cache/gamemd.exe at file offset 0x44F084: one turn.
+        expect(fnv32a(new Uint8Array(table.buffer, table.byteOffset, 8192 * 4))).toBe(0xdb77877f);
         // Entry 4 is the double sine truncated to a float32; rounding to nearest gives ...7717.
         expect(table[4]).toBe(0.0030679565388709307);
         expect(Math.fround(Math.sin((4 * 2 * Math.PI) / 8192))).toBe(0.0030679567717015743);
@@ -119,6 +118,48 @@ describe('retailSin is the exe table sine (Math::SinCos 0x4CACB0, flt_84F084)', 
         expect(retailSin(0.0012)).toBe(table[2]);
         // A negative angle: -4095 / 2 = -2047 (C division), plus 8192, plus the odd carry.
         expect(retailSin(-Math.PI / 2)).toBe(table[6146]);
+    });
+});
+
+// Task yr-hover-heading-motion (5.4zj), AC-8. The cosine entry point 0x4CAD00 (ReSource
+// `Math::ArcTan2`, asm 354123-354160) reads the same table a quarter turn on: its index is
+// the sine index plus 2048, up to 10239. The expected values below were read from
+// cache/gamemd.exe (file offset 0x44F084 + 4 x index) by an independent script.
+describe('retailCos is the exe table cosine (0x4CAD00, flt_84F084 a quarter turn on)', () => {
+    test('5.4zj AC-8 the table holds the 10240 entries of the exe, entry 8192 included', () => {
+        const table = retailSinTable();
+        expect(table.length).toBe(10240);
+        // FNV-1a over the 40960 little-endian bytes of cache/gamemd.exe at file offset 0x44F084.
+        expect(fnv32a(new Uint8Array(table.buffer, table.byteOffset, table.byteLength))).toBe(0x746ee786);
+        // Entry 8192 (file offset 0x457084, bits 0xA58D3000) is the x87 fsin of the double 2 pi, not 0.
+        expect(table[8192]).toBe(-2.4492127076447545e-16);
+        expect(table[8193]).toBe(0.0007669902988709509);
+        expect(table[10239]).toBe(0.9999997019767761);
+    });
+
+    test('5.4zj AC-8 retailCos reads entry index + 2048, taken up by one for an odd product below 10239', () => {
+        expect(retailCos(0)).toBe(1);
+        // pi/2 x 2607.5945 = 4095.99..., odd 4095: 2047 + 2048, plus the carry, is entry 4096.
+        expect(retailCos(Math.PI / 2)).toBe(1.2246063538223773e-16);
+        // -4095 / 2 = -2047 (C division), plus 8192, plus 2048, plus the carry: entry 8194.
+        expect(retailCos(-Math.PI / 2)).toBe(0.0015339801320806146);
+        // 6.283 x 2607.5945 = 16383.5, odd: entry 8191 + 2048 = 10239 takes no carry.
+        expect(retailCos(6.283)).toBe(0.9999997019767761);
+    });
+
+    test('5.4zj AC-8 the angle of a due south heading reads entry 8192, a cosine below zero', () => {
+        // Hover Process: angle = (heading - 0x3FFF) x dbl_7E2810 (asm 492568-492572).
+        // Heading 32767: 16384 x -9.587672516830327e-05 x 2607.5945 = -4096.1, index -2048 + 8192 + 2048.
+        const south = 16384 * -9.587672516830327e-05;
+        expect(retailCos(south)).toBe(-2.4492127076447545e-16);
+        expect(retailSin(south)).toBe(-1);
+        // Heading -16383, due west: the sine reads entry 4096 and the cosine entry 6144.
+        const west = -32766 * -9.587672516830327e-05;
+        expect(retailSin(west)).toBe(1.2246063538223773e-16);
+        expect(retailCos(west)).toBe(-1);
+        // The diagonals of hoverFacing, 8315 and 24451: entries 3057 and 9233.
+        expect(retailCos((8315 - 0x3fff) * -9.587672516830327e-05)).toBe(0.7151949405670166);
+        expect(retailCos((24451 - 0x3fff) * -9.587672516830327e-05)).toBe(0.7162662148475647);
     });
 });
 

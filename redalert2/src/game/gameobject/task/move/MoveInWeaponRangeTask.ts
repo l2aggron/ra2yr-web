@@ -184,6 +184,15 @@ export class MoveInWeaponRangeTask extends MoveTask {
             this.canStopAtTile(unit, unit.tile, unit.onBridge));
     }
     canStopAtTile(unit: any, tile: any, onBridge: boolean): boolean {
+        // ceiling: the sub-cell test below reads a stopped hover by where it came to
+        // rest. A hover stops where its last step ended, 0..step leptons past the centre
+        // of its cell (HoverLocomotor, task 5.4zj), so ObjectPosition.subCell gives 1..4
+        // for the quarter of the cell it stands in, and 0 only on a centre line. Every
+        // other vehicle stands on the centre and reads 0. With a hover as the target, an
+        // infantryman whose sub-cell has that number may not stop in the hover's cell,
+        // one on another sub-cell may, and a vehicle (sub-cell 0) is not held off by
+        // this test. Not compared with retail. Upgrade path: compare sub-cells only
+        // where the target is an infantryman.
         if (unit.zone !== ZoneType.Air &&
             this.target instanceof GameObject &&
             this.game.map.tileOccupation.isTileOccupiedBy(tile, this.target) &&
