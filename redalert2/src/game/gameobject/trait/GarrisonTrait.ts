@@ -231,8 +231,9 @@ export class GarrisonTrait {
      *   2. the bottom row y0+H, from x0+W-1 left to x0-1;
      *   3. the top row y0-1, from x0 right to x0+W;
      *   4. the left column x0-1, from y0 down to y0+H.
-     * Each loop moves before it tests, so the top-left corner (x0-1, y0-1)
-     * is never tested.
+     * Loop 1 tests its first cell (the bottom-right corner) before it moves;
+     * loops 2-4 move before they test, so the top-left corner (x0-1, y0-1)
+     * is never tested (asm:152366-152382).
      * ceiling: IsCellOccupied is approximated by passable speed, no
      * obstacle, and the port's own height filter (|dz| < 2, which retail's
      * loop does not apply). Port IsCellOccupied to drop the approximation.
@@ -291,8 +292,11 @@ export class GarrisonTrait {
             // point table is read only by AnimateUnloadUnits(killer)
             // @0x4585C0, which kills the men.
             // ceiling: an occupant whose SpeedType cannot stand on occupant 0's
-            // cell is still placed there; retail's Unlimbo (vtable +0xD8) may
-            // refuse him, and then deletes him (vtable +0xF8).
+            // cell is still placed there. Retail raises IKnowWhatImDoing around
+            // the Unlimbo loop (asm:152564-152567, 152672-152676), which forces
+            // placement; only if Unlimbo (vtable +0xD8) still refuses does it
+            // delete him (vtable +0xF8). Stock Occupier=yes infantry (E1, E2,
+            // INIT) are all foot units, so stock rules cannot reach this.
             const exitTile = this.findExitTile(context, units[0]);
             // Retail @0x457DE0 walks Occupants (+0x688) from Count-1 (+0x694)
             // down to 0, so the last man in is the first man out (SPEC-GAR-16).

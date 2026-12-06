@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+// Breaks the MoveTask <-> harvester-tasks import cycle, as the other Garrison*.test.ts files do.
+import '@/game/gameobject/trait/HarvesterTrait';
 import { GarrisonTrait } from '@/game/gameobject/trait/GarrisonTrait';
 
 // Retail eject sweep @0x457DE0: one exit cell on the ring around the
