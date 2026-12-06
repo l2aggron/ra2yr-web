@@ -47,8 +47,15 @@ const MAX_GATHER_TICKS = 450;
 // Long-range units hold a stand-off ring instead of walking into the base.
 const STANDOFF_MIN_RANGE = 7;
 
-// Approach waypoints are re-scored at most this often.
-const WAYPOINT_REFRESH_TICKS = 150;
+// An approach waypoint is picked once per attack area and abandoned if the
+// leader has not come within WAYPOINT_REACHED_RADIUS of it this many ticks
+// after the pick; the squad then heads straight in. Task 5.6i (SPEC-BOT-8):
+// re-picking every 150 ticks from the leader's current position slid the
+// waypoint along with the squad, which orbited 28-55 cells off the target and
+// never reached a building. 900 ticks lets a slow ground leader cover the
+// longest detour leg (about 40 cells) with room to spare.
+const WAYPOINT_GIVE_UP_TICKS = 900;
+const WAYPOINT_REACHED_RADIUS = 6;
 const SECTOR_SAMPLE_STEP = 8;
 
 // Stuck detection (OpenRA: ~63 ticks of no leader progress): re-path first,
@@ -87,6 +94,11 @@ export class CombatSquad implements Squad {
     // First tick this squad entered Gathering (see MAX_GATHER_TICKS).
     private gatheringSinceTick: number | null = null;
 
+    // Approach state for the current attack area (task 5.6i):
+    //   waypointPickedAt === null      -> a pick is due (new area, attack
+    //                                     start, or a stuck re-path);
+    //   approachWaypoint !== null      -> heading for the picked waypoint;
+    //   picked but approachWaypoint null -> approach done, go straight in.
     private approachWaypoint: Vector2 | null = null;
     private waypointPickedAt: number | null = null;
 
@@ -119,7 +131,13 @@ export class CombatSquad implements Squad {
     }
 
     public setAttackArea(targetArea: Vector2) {
+        // Only a real change of area opens a new approach: a caller that
+        // re-sends the same area must not restart the waypoint (task 5.6i).
+        if (this.targetArea && this.targetArea.x === targetArea.x && this.targetArea.y === targetArea.y) {
+            return;
+        }
         this.targetArea = targetArea;
+        this.approachWaypoint = null;
         this.waypointPickedAt = null;
     }
 
@@ -345,7 +363,7 @@ export class CombatSquad implements Squad {
                             this.lastLeaderTile.y === leaderPos.y
                         ) {
                             this.stuckStrikes++;
-                            this.waypointPickedAt = null; // force a fresh route
+                            this.waypointPickedAt = null; // permits one fresh approach pick
                             if (this.stuckStrikes >= STUCK_STRIKES_TO_ABORT && this.canRetreat) {
                                 logger(`CombatSquad ${mission.getUniqueName()} is stuck, giving up this push.`);
                                 // Undefined reason: a pathing failure is not a
@@ -363,7 +381,14 @@ export class CombatSquad implements Squad {
 
                 // Threat-aware approach: when no enemies are engaged yet,
                 // route the advance through the least-defended flank.
-                const moveTarget = this.getApproachPoint(game, matchAwareness, validCenter, targetPoint, currentTick);
+                const moveTarget = this.getApproachPoint(
+                    game,
+                    matchAwareness,
+                    validCenter,
+                    targetPoint,
+                    currentTick,
+                    leader,
+                );
 
                 for (const unit of nearUnits) {
                     // A dead target must not leave its air cooldown blocking
@@ -511,6 +536,12 @@ export class CombatSquad implements Squad {
      * Cheap threat-aware routing: bend the approach through the flank with the
      * least diffuse sector threat. No pathfinding; 5 fixed candidates scored
      * by sampling the sector cache along both legs.
+     *
+     * One waypoint per approach (task 5.6i): it is picked once and held until
+     * the leader reaches it or WAYPOINT_GIVE_UP_TICKS pass; after either the
+     * squad goes straight to the target and picks nothing more for this area.
+     * setAttackArea and the stuck re-path (waypointPickedAt = null) each allow
+     * exactly one fresh pick.
      */
     private getApproachPoint(
         game: GameApi,
@@ -518,22 +549,28 @@ export class CombatSquad implements Squad {
         centerOfMass: Vector2 | null,
         target: Vector2,
         currentTick: number,
+        leader: UnitData | null = null,
     ): Vector2 {
         const from = centerOfMass ?? this.rallyArea;
         if (!from) {
             return target;
         }
-        if (this.approachWaypoint && from.distanceTo(this.approachWaypoint) <= 6) {
-            // Reached the waypoint; head straight in from here.
-            this.approachWaypoint = null;
+        if (this.waypointPickedAt === null) {
             this.waypointPickedAt = currentTick;
+            this.approachWaypoint = this.pickApproachWaypoint(game, matchAwareness, from, target, leader);
+        }
+        if (!this.approachWaypoint) {
             return target;
         }
-        if (this.waypointPickedAt === null || currentTick > this.waypointPickedAt + WAYPOINT_REFRESH_TICKS) {
-            this.waypointPickedAt = currentTick;
-            this.approachWaypoint = this.pickApproachWaypoint(game, matchAwareness, from, target);
+        if (
+            from.distanceTo(this.approachWaypoint) <= WAYPOINT_REACHED_RADIUS ||
+            currentTick > this.waypointPickedAt + WAYPOINT_GIVE_UP_TICKS
+        ) {
+            // Reached or given up: head straight in, no further pick.
+            this.approachWaypoint = null;
+            return target;
         }
-        return this.approachWaypoint ?? target;
+        return this.approachWaypoint;
     }
 
     private pickApproachWaypoint(
@@ -541,6 +578,7 @@ export class CombatSquad implements Squad {
         matchAwareness: MatchAwareness,
         from: Vector2,
         to: Vector2,
+        leader: UnitData | null,
     ): Vector2 | null {
         const direct = from.distanceTo(to);
         if (direct < SECTOR_SAMPLE_STEP * 2) {
@@ -569,6 +607,16 @@ export class CombatSquad implements Squad {
             return total;
         };
 
+        // A ground leader only takes a waypoint on its own island: a cell in a
+        // river or on the far bank passes getTile but cannot be walked to, and
+        // the squad would stall in front of it (task 5.6i). Flyers skip this.
+        const groundLeader =
+            leader && leader.rules.movementZone !== MovementZone.Fly && leader.zone !== ZoneType.Air ? leader : null;
+        const reachability =
+            groundLeader && groundLeader.rules.speedType !== undefined
+                ? game.mapApi.getReachabilityMap(groundLeader.rules.speedType, !!groundLeader.onBridge)
+                : null;
+
         let best: { point: Vector2 | null; score: number } = { point: null, score: Number.POSITIVE_INFINITY };
         // The mission's lane decides how wide the approach arcs: center goes
         // straight, flank swings the sides, backdoor loops deep around.
@@ -577,7 +625,19 @@ export class CombatSquad implements Squad {
                 offset === 0
                     ? null
                     : new Vector2(Math.round(mid.x + perp.x * offset), Math.round(mid.y + perp.y * offset));
-            if (candidate && !game.mapApi.getTile(candidate.x, candidate.y)) {
+            const candidateTile = candidate ? game.mapApi.getTile(candidate.x, candidate.y) : undefined;
+            if (candidate && !candidateTile) {
+                continue;
+            }
+            if (
+                candidateTile &&
+                groundLeader &&
+                reachability &&
+                !reachability.isReachable(
+                    { tile: groundLeader.tile, onBridge: !!groundLeader.onBridge },
+                    { tile: candidateTile, onBridge: false },
+                )
+            ) {
                 continue;
             }
             const via = candidate ?? mid;
