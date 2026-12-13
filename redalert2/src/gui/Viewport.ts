@@ -190,3 +190,92 @@ export function computeDesktopLayout(available: {
         pixelRatio: scale === cap ? (native ? ui : dpr) : scale * dpr,
     };
 }
+
+/** A translate, in the root's parent CSS pixels, that puts its painted edges on the device grid. */
+export interface DeviceGridShift {
+    dx: number;
+    dy: number;
+}
+
+/**
+ * Below this many DEVICE pixels an edge counts as already on the grid (and a
+ * slack counts as an exact half): `k / dpr` is not exact in doubles (0.8 x 1.25
+ * is 1.0000000000000002), and a root that is already aligned must get no
+ * translate at all.
+ */
+const DEVICE_GRID_EPSILON = 1e-4;
+
+function axisShift(edge: number, dpr: number): number {
+    if (!Number.isFinite(edge)) {
+        return 0;
+    }
+    const device = edge * dpr;
+    // Nearest whole pixel, with an exact half going DOWN (toward the top-left),
+    // not up as Math.round would send it -- see deviceGridShift. The epsilon
+    // makes "exact" survive the float noise of a measured rect: Chrome reported
+    // 0.4000000059604645 for a 0.4 CSS px edge, 0.5000000074505806 device px.
+    const offset = Math.ceil(device - 0.5 - DEVICE_GRID_EPSILON) - device;
+    return Math.abs(offset) < DEVICE_GRID_EPSILON ? 0 : offset / dpr;
+}
+
+/**
+ * The shift that moves the root's painted top-left corner onto the nearest whole
+ * device pixel.
+ *
+ * `<body>` flex-centres the root, and at a fractional display scale the layout
+ * viewport Chrome reports is itself fractional: measured at a 1200x800 window at
+ * 125%, the root sat at x = 0.2 CSS px, a quarter of a device pixel, so the whole
+ * root layer was composited off the device grid. The canvas inside already maps
+ * one backing pixel onto one device pixel in SIZE (SPEC-PX-1); this fixes the
+ * POSITION.
+ *
+ * Rounding to the NEAREST pixel never pushes a centred root out of the window.
+ * In device pixels, let the left slack be `L` (>= 0, the root is centred, so the
+ * right slack is also `L`) and `n` the nearest whole pixel to `L`. Rounding down
+ * leaves the left edge at `n >= 0` and grows the right slack. Rounding up moves
+ * the root right by `n - L < 0.5`, which leaves a right slack of
+ * `L - (n - L) > n - 1 >= 0`, since `n >= 1` whenever `L` rounds up at all --
+ * and under one device pixel of slack the edge is at most 0.5 and goes to 0,
+ * never past it. The same holds per axis, so the top edge stays >= 0 and the
+ * bottom inside the window too.
+ *
+ * ceiling: the proof assumes equal slack on both sides of an axis. `<body>`
+ * pads the top by env(safe-area-inset-top) and the bottom by 0, so on a device
+ * whose top inset is not a whole number of device pixels a round-up can push
+ * the bottom edge past innerHeight by under half a device pixel. iOS and
+ * Android are expected to report whole insets (not measured here); if one is not, measure the content
+ * box and clamp the shift to it.
+ *
+ * A half pixel (within the epsilon, so a rounding-down move can reach
+ * `0.5 + 1e-4`) goes DOWN, and it is the common case, not a corner: the
+ * logical viewport is always an even number of device pixels
+ * (`normalizeViewportDimension`), so whenever the real viewport is an odd number
+ * of device pixels the slack on each side is exactly 0.5. Measured at dsf 1.25,
+ * a 1200x719 window: viewport 1483 device px, root 1482, left edge 0.4 CSS px.
+ * The layout sized the root against `innerWidth`, which Chrome reports rounded
+ * (1186, against a real 1186.4); rounding that half pixel up would put the
+ * root's right edge on the real viewport edge, 0.4 CSS px past `innerWidth`.
+ */
+export function deviceGridShift(edge: { left: number; top: number; }, devicePixelRatio: number): DeviceGridShift {
+    if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) {
+        return { dx: 0, dy: 0 };
+    }
+    return { dx: axisShift(edge.left, devicePixelRatio), dy: axisShift(edge.top, devicePixelRatio) };
+}
+
+/**
+ * The root's `transform`: the device-grid translate FIRST, so it is applied in
+ * the parent's unscaled CSS pixels rather than multiplied by the scale, then the
+ * layout scale. No translate at all where none is needed, and an empty string
+ * for an unscaled, aligned root.
+ */
+export function rootTransform(scale: number | undefined, shift: DeviceGridShift): string {
+    const parts: string[] = [];
+    if (shift.dx !== 0 || shift.dy !== 0) {
+        parts.push(`translate(${shift.dx}px, ${shift.dy}px)`);
+    }
+    if (scale && scale !== 1) {
+        parts.push(`scale(${scale})`);
+    }
+    return parts.join(' ');
+}

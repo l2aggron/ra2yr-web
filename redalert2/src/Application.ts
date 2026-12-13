@@ -17,7 +17,7 @@ import { GameRes } from './engine/gameRes/GameRes';
 import { GameResConfig } from './engine/gameRes/GameResConfig';
 import { GameResSource } from './engine/gameRes/GameResSource';
 import { LocalPrefs, StorageKey } from './LocalPrefs';
-import { computeDesktopLayout, DEFAULT_UI_SCALE, MIN_DESKTOP_VIEWPORT, normalizeViewportDimension, PixelScaleMode, stepUiScale, type Viewport, type ViewportRect } from './gui/Viewport';
+import { computeDesktopLayout, DEFAULT_UI_SCALE, deviceGridShift, MIN_DESKTOP_VIEWPORT, normalizeViewportDimension, PixelScaleMode, rootTransform, stepUiScale, type Viewport, type ViewportRect } from './gui/Viewport';
 import { Gui } from './Gui';
 import { BasicErrorBoxApi } from './gui/component/BasicErrorBoxApi';
 import { Engine } from './engine/Engine';
@@ -465,8 +465,14 @@ export class Application {
         }
         this.rootEl.style.width = `${viewport.width}px`;
         this.rootEl.style.height = `${viewport.height}px`;
-        this.rootEl.style.transform = viewport.scale && viewport.scale !== 1 ? `scale(${viewport.scale})` : '';
         this.rootEl.style.transformOrigin = 'center center';
+        // Measure the painted edge with the scale alone, then move it onto the
+        // nearest whole device pixel: `<body>` flex-centres the root inside a
+        // layout viewport Chrome reports as fractional at a fractional display
+        // scale, which left the whole root layer composited off the device grid.
+        this.rootEl.style.transform = rootTransform(viewport.scale, { dx: 0, dy: 0 });
+        const shift = deviceGridShift(this.rootEl.getBoundingClientRect(), this.getDevicePixelRatio());
+        this.rootEl.style.transform = rootTransform(viewport.scale, shift);
         this.rootEl.style.willChange = 'transform';
         this.rootEl.dataset.mobileLayout = String(Boolean(viewport.isMobileLayout));
         this.rootEl.dataset.orientation = viewport.isPortrait ? 'portrait' : 'landscape';
