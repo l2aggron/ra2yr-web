@@ -105,6 +105,8 @@ export interface LanMeshSnapshot {
     isInRoom: boolean;
     roomReady: boolean;
     directPeerCount: number;
+    /** Direct links whose hello has not matched yet: their peer is not in `members`. */
+    pendingPeerCount: number;
     members: LanMemberSnapshot[];
     activeQrPayloadText: string;
     activeQrPayloadKind?: 'invite' | 'join-response';
@@ -375,6 +377,7 @@ export class LanMeshSession {
             isInRoom: this.isInRoom(),
             roomReady: this.directLinks.size > 0,
             directPeerCount: Array.from(this.directLinks.values()).filter((context) => context.status === 'connected').length,
+            pendingPeerCount: Array.from(this.directLinks.values()).filter((context) => !context.verified).length,
             members,
             activeQrPayloadText: this.activeQrPayload?.text ?? '',
             activeQrPayloadKind: this.activeQrPayload?.kind,

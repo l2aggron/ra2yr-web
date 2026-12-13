@@ -80,6 +80,7 @@ describe('host-math rewrites keep their results', () => {
     test('AC-14: coincident points give the old Math.atan2 result (angle 0), not pi/2', () => {
         expect(oldStartSector(0, 0)).toBe(12);
         expect(diskLaserStartSector(0, 0)).toBe(12);
+        // Old Math.atan2(+0, -0) gave pi (sector 4) here; retail fpatan of a zero vector, and the new code, give 0.
         expect(diskLaserStartSector(-0, -0)).toBe(12);
         const self = { x: 5000.7, y: 5000.2 };
         for (const attacker of [{ x: 5000.7, y: 5000.2 }, { x: 5000.1, y: 5000.9 }]) {

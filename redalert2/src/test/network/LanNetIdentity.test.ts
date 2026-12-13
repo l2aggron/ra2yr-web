@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { LanMeshSession, LanMeshLogEntry } from '@/network/lan/LanMeshSession';
+import { LanRoomSession } from '@/network/lan/LanRoomSession';
 import {
     buildId,
     compareNetIdentity,
@@ -205,6 +206,30 @@ describe('a peer is listed only after its hello matched', () => {
         expect(ids()).not.toContain('joiner');
         feed(context, hello('joiner', LOCAL));
         expect(ids()).toContain('joiner');
+    });
+
+    test('the snapshot counts a link still in the handshake as pending', async () => {
+        const { session, feed, hello, context } = await joinThroughResponse();
+        expect(session.getSnapshot().pendingPeerCount).toBe(1);
+        feed(context, hello('joiner', LOCAL));
+        expect(session.getSnapshot().pendingPeerCount).toBe(0);
+    });
+
+    test('the host cannot start while a joiner is still in the handshake', () => {
+        const session = new LanMeshSession([], LOCAL);
+        const room = new LanRoomSession(session, {} as any, {} as any) as any;
+        const self = session.getSelf();
+        room.roomState = {
+            hostPeerId: self.id,
+            humanAssignments: [{ peerId: self.id, slotIndex: 0, name: self.name }, { peerId: 'b', slotIndex: 1, name: 'B' }],
+            gameOpts: { mapOfficial: true },
+            mapTransferStateByPeerId: {},
+        };
+        const members = [{ ...self, isSelf: true, isDirect: true, status: 'self' }, { ...peer('b'), isSelf: false, isDirect: true, status: 'connected' }];
+        room.lastMeshSnapshot = { ...session.getSnapshot(), members, pendingPeerCount: 1 };
+        expect(room.canStart()).toBe(false);
+        room.lastMeshSnapshot = { ...session.getSnapshot(), members, pendingPeerCount: 0 };
+        expect(room.canStart()).toBe(true);
     });
 
     test('a mismatching hello never lists the joiner', async () => {

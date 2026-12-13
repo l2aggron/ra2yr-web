@@ -960,6 +960,10 @@ export class LanRoomSession {
         if (this.roomState.humanAssignments.length < 2) {
             return false;
         }
+        // A player still in the identity handshake is not a member yet, but must not be left behind.
+        if (this.lastMeshSnapshot.pendingPeerCount > 0) {
+            return false;
+        }
         if (this.roomState.humanAssignments.length !== this.lastMeshSnapshot.members.length) {
             return false;
         }
