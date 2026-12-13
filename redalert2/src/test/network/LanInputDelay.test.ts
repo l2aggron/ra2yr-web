@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { GameStatus } from '@/game/Game';
+import { ActionQueue } from '@/game/action/ActionQueue';
 import { ActionType } from '@/game/action/ActionType';
 import { Parser } from '@/network/gameopt/Parser';
+import { Serializer } from '@/network/gameopt/Serializer';
 import { LanLockstepTurnManager } from '@/network/lan/LanLockstepTurnManager';
 import type { LanTurnSchedule } from '@/network/lan/LanTurnSchedule';
 import { LoopbackGame, LoopbackOrder, LoopbackPeer, loopbackActionFactory, makeLoopbackPeers, runLoopback } from '@/test/support/lanLoopback';
@@ -40,9 +42,12 @@ function recordingSession(failConsumeOnce: number[] = []) {
 
 function singlePeer(schedule: LanTurnSchedule, failConsumeOnce: number[] = []) {
     const game = new LoopbackGame(['alice']);
-    const queue: any[] = [];
+    const queue = new ActionQueue();
     let dequeues = 0;
-    const inputActions = { dequeueAll: () => { dequeues++; return queue.splice(0, queue.length); } };
+    const inputActions = {
+        dequeueAll: () => { dequeues++; return queue.dequeueAll(); },
+        dequeueWhile: (take: any) => { dequeues++; return (queue as any).dequeueWhile(take); },
+    };
     const recording = recordingSession(failConsumeOnce);
     const mgr = new LanLockstepTurnManager(game, game.getPlayerByName('alice'), inputActions, loopbackActionFactory(game), recording.session, schedule);
     return { game, queue, mgr, ...recording, dequeues: () => dequeues };
@@ -57,7 +62,7 @@ describe('input delay: the turn schedule of one peer', () => {
     test.each([
         [5, 15, 5],
         [5, 30, 10],
-        [10, 30, 20],
+        [5, 250, 20],
     ])('AC-3: turns of %d ticks, delay %d: an action dequeued on boundary tick %d is submitted as the turn of T + k', (turnTicks, inputDelayTicks, boundary) => {
         const peer = singlePeer({ turnTicks, inputDelayTicks });
         peer.mgr.init();
@@ -77,7 +82,6 @@ describe('input delay: the turn schedule of one peer', () => {
     test('AC-4: between boundary ticks the manager updates the game and neither submits nor consumes a turn', () => {
         const peer = singlePeer(SHIPPED);
         peer.mgr.init();
-        const afterInit = peer.submitted.length;
         for (let tick = 0; tick < 20; tick++) {
             if (tick === 7) {
                 // Typed on a tick between boundaries: it waits in the queue for boundary tick 10.
@@ -87,7 +91,8 @@ describe('input delay: the turn schedule of one peer', () => {
             expect(peer.game.currentTick).toBe(tick + 1);
         }
         expect(peer.consumed).toEqual([0, 5, 10, 15]);
-        expect(submittedTicks(peer.submitted.slice(afterInit))).toEqual([15, 20, 25, 30]);
+        // The opening turns 0, 5 and 10 go out with the first boundary tick, then one turn per boundary.
+        expect(submittedTicks(peer.submitted)).toEqual([0, 5, 10, 15, 20, 25, 30]);
         expect(peer.dequeues()).toBe(4);
         expect(peer.submitted.find((turn) => turn.tick === 25)!.records.map((r) => r.params[0])).toEqual([9]);
         expect(peer.game.log.filter((entry) => entry.startsWith('update@'))).toHaveLength(20);
@@ -112,21 +117,31 @@ describe('input delay: the turn schedule of one peer', () => {
     test.each([
         [5, 15, [0, 5, 10]],
         [5, 30, [0, 5, 10, 15, 20, 25]],
-        [5, 0, []],
-    ])('AC-5: turns of %d ticks, delay %d: the match opens with empty turns for boundary ticks %p', (turnTicks, inputDelayTicks, expected) => {
+        [1, 0, []],
+    ])('AC-5: turns of %d ticks, delay %d: the first doGameTurn at tick 0 opens the match with empty turns for boundary ticks %p', (turnTicks, inputDelayTicks, expected) => {
         const peer = singlePeer({ turnTicks, inputDelayTicks });
         peer.queue.push(new LoopbackOrder(peer.game, 1));
         peer.mgr.init();
-        expect(submittedTicks(peer.submitted)).toEqual(expected);
-        peer.submitted.forEach((turn) => expect(turn.records.map((record) => record.id)).toEqual([ActionType.NoAction]));
-        // Nothing typed is spent on them, and nothing is consumed before the first doGameTurn.
-        expect(peer.dequeues()).toBe(0);
-        expect(peer.consumed).toEqual([]);
+        // init() runs before the load barrier: it sends nothing (review round 1, finding 6).
+        expect(peer.submitted).toEqual([]);
+        peer.mgr.doGameTurn(0);
+        // The opening turns go out first, then the turn of tick k with what was typed.
+        expect(submittedTicks(peer.submitted)).toEqual([...expected, inputDelayTicks]);
+        peer.submitted.slice(0, expected.length).forEach((turn) => expect(turn.records.map((record) => record.id)).toEqual([ActionType.NoAction]));
+        expect(orderValues(peer.submitted[expected.length])).toEqual([1]);
+        expect(peer.dequeues()).toBe(1);
+        expect(peer.consumed).toEqual([0]);
+        // The next boundary does not send them again.
+        while (peer.game.currentTick <= turnTicks) {
+            peer.mgr.doGameTurn(0);
+        }
+        expect(submittedTicks(peer.submitted)).toEqual([...expected, inputDelayTicks, inputDelayTicks + turnTicks]);
     });
 
     test('a schedule that is not whole turns is refused when the manager is built', () => {
         expect(() => singlePeer({ turnTicks: 5, inputDelayTicks: 12 })).toThrow('Invalid LAN turn schedule');
         expect(() => singlePeer({ turnTicks: 0, inputDelayTicks: 0 })).toThrow('Invalid LAN turn schedule');
+        expect(() => singlePeer({ turnTicks: 10, inputDelayTicks: 30 })).toThrow('Invalid LAN turn schedule');
     });
 });
 
@@ -144,6 +159,12 @@ function scriptedInput(script: Record<string, Array<[tick: number, value: number
         }
     };
 }
+
+/**
+ * The opening turns go out on the first doGameTurn, after the load barrier, so tick 0 waits one
+ * link delay for the other peers' opening turns; nothing waits after it.
+ */
+const OPENING_WAIT = [{ tick: 0, lag: true }, { tick: 0, lag: false }];
 
 describe('input delay: peers over a loopback link', () => {
     const SCRIPT: Record<string, Array<[number, number]>> = {
@@ -180,10 +201,10 @@ describe('input delay: peers over a loopback link', () => {
         expect(a.log.filter((entry) => entry.startsWith('order '))).toHaveLength(SCRIPT.pa.length + SCRIPT.pb.length);
     });
 
-    test('AC-6: with a turn of slack, a one-tick message delay never stalls either peer', () => {
+    test('AC-6: with a turn of slack, a one-tick message delay stalls neither peer past the opening', () => {
         const { hub, peers } = makeLoopbackPeers(NAMES, SHIPPED, true);
         runLoopback(peers, hub, 200, scriptedInput(SCRIPT));
-        peers.forEach((peer) => expect(peer.lagChanges).toEqual([]));
+        peers.forEach((peer) => expect(peer.lagChanges).toEqual(OPENING_WAIT));
         // One turn message per peer per 5 ticks, plus the three opening turns.
         const turnsFromA = hub.sent.filter((m) => m.from === 'pa' && m.payload.type === 'lan-game-turn');
         expect(turnsFromA).toHaveLength(200 / 5 + 3);
@@ -194,6 +215,11 @@ describe('input delay: peers over a loopback link', () => {
         const { hub, peers } = makeLoopbackPeers(names, SHIPPED, true);
         // carol is defeated at tick 40 on every peer; with two players left the match is not
         // decided, so the game status stays Started and her manager runs on as an observer.
+        // Limit of this test: the stand-in game reads no `defeated` flag, so the flag itself
+        // changes nothing here. What it pins is the manager's only gate: the manager stops its
+        // turns on `GameStatus.Ended` alone, never on a player's defeat, and `Game` sets that
+        // status in the update of one tick, the same tick on every peer (K-2 of
+        // kflow/wiki/input-delay-research.md); the next test drives that end.
         const defeat = (peer: LoopbackPeer) => {
             if (peer.game.currentTick === 40) {
                 peer.game.getPlayerByName('carol').defeated = true;
@@ -205,7 +231,7 @@ describe('input delay: peers over a loopback link', () => {
         peers.forEach((peer) => {
             expect(peer.game.currentTick).toBe(300);
             expect(peer.game.status).toBe(GameStatus.Started);
-            expect(peer.lagChanges).toEqual([]);
+            expect(peer.lagChanges).toEqual(OPENING_WAIT);
             expect(peer.game.hashByTick).toEqual(peers[0].game.hashByTick);
         });
         const lastTurnFromC = Math.max(...hub.sent.filter((m) => m.from === 'pc' && m.payload.type === 'lan-game-turn').map((m) => m.payload.tick));
@@ -220,11 +246,131 @@ describe('input delay: peers over a loopback link', () => {
         peers.forEach((peer) => {
             expect(peer.game.currentTick).toBe(200);
             expect(peer.game.status).toBe(GameStatus.Ended);
-            expect(peer.lagChanges).toEqual([]);
+            expect(peer.lagChanges).toEqual(OPENING_WAIT);
             expect(peer.game.hashByTick).toEqual(peers[0].game.hashByTick);
         });
         // The last boundary before the end is 100 itself; its turn ran tick 115, already sent.
         const lastTurn = Math.max(...hub.sent.filter((m) => m.payload.type === 'lan-game-turn').map((m) => m.payload.tick));
         expect(lastTurn).toBe(100 + SHIPPED.inputDelayTicks);
+    });
+});
+
+/** An order whose payload is `size` bytes, to fill a turn up to the serializer's limit. */
+class BulkyOrder {
+    readonly actionType = ActionType.OrderUnits;
+    player: any;
+    constructor(private readonly size: number) {}
+    serialize(): Uint8Array {
+        return new Uint8Array(this.size);
+    }
+}
+
+describe('input delay: a turn stays inside the wire format (review round 1, finding 3)', () => {
+    test('300 queued actions go out as 255 on one boundary and 45 on the next, and run in order on both peers', () => {
+        const { hub, peers } = makeLoopbackPeers({ pa: 'alice', pb: 'bob' }, SHIPPED, true);
+        const [a, b] = peers;
+        runLoopback(peers, hub, 5);
+        for (let i = 0; i < 300; i++) {
+            a.queue.push(new LoopbackOrder(a.game, i % 256) as any);
+        }
+        runLoopback(peers, hub, 60);
+
+        const turnsFromA = hub.sent.filter((m) => m.from === 'pa' && m.payload.type === 'lan-game-turn');
+        const parser = new Parser();
+        const countOf = (tick: number) => {
+            const turn = turnsFromA.find((m) => m.payload.tick === tick)!;
+            return parser.parsePlayerActions(Uint8Array.from(atob(turn.payload.actionData), (c) => c.charCodeAt(0))).length;
+        };
+        expect(countOf(5 + SHIPPED.inputDelayTicks)).toBe(255);
+        expect(countOf(10 + SHIPPED.inputDelayTicks)).toBe(45);
+        const expected = Array.from({ length: 300 }, (_, i) => i % 256);
+        for (const game of [a.game, b.game]) {
+            const orders = game.log.filter((entry) => entry.startsWith('order alice:'));
+            expect(orders.map((entry) => Number(entry.split(':')[1].split('@')[0]))).toEqual(expected);
+        }
+        expect(b.game.hashByTick).toEqual(a.game.hashByTick);
+        peers.forEach((peer) => expect(peer.desyncs).toEqual([]));
+    });
+
+    test('actions that would pass MAX_ACTION_PAYLOAD_SIZE wait for the next boundary, in order', () => {
+        const peer = singlePeer(SHIPPED);
+        peer.mgr.init();
+        // 3 + 30000 bytes each: two fit under 65536 with the count byte, the third does not.
+        peer.queue.push(new BulkyOrder(30000), new BulkyOrder(30000), new BulkyOrder(30001));
+        peer.mgr.doGameTurn(0);
+        const sizes = (tick: number) => peer.submitted.find((turn) => turn.tick === tick)!.records.map((r) => r.params.byteLength);
+        expect(sizes(15)).toEqual([30000, 30000]);
+        for (let tick = 1; tick <= 5; tick++) {
+            peer.mgr.doGameTurn(0);
+        }
+        expect(sizes(20)).toEqual([30001]);
+    });
+
+    test('serializePlayerActions refuses more than 255 actions instead of wrapping the count', () => {
+        const serializer = new Serializer();
+        const actions = (n: number) => Array.from({ length: n }, () => ({ id: ActionType.NoAction, params: new Uint8Array() }));
+        expect(new Parser().parsePlayerActions(serializer.serializePlayerActions(actions(255)))).toHaveLength(255);
+        expect(() => serializer.serializePlayerActions(actions(256))).toThrow(RangeError);
+    });
+});
+
+describe('input delay: the quit path (review round 1, finding 2)', () => {
+    test('the wait resolves only after this peer executed the turn that holds its last action', async () => {
+        const { hub, peers } = makeLoopbackPeers({ pa: 'alice', pb: 'bob' }, SHIPPED, true);
+        const [a] = peers;
+        runLoopback(peers, hub, 7);
+        let executed: boolean | undefined;
+        a.mgr.waitForNextLocalTurnExecuted(5000).then((value) => { executed = value; });
+        a.queue.push(new LoopbackOrder(a.game, 99) as any);
+        // Dequeued on boundary 10, the order runs on tick 25.
+        runLoopback(peers, hub, 25);
+        await Promise.resolve();
+        expect(executed).toBeUndefined();
+        runLoopback(peers, hub, 26);
+        await Promise.resolve();
+        expect(executed).toBe(true);
+        expect(a.game.log).toContain('order alice:99@25');
+    });
+
+    test('a stalled match ends the wait at its bound, and the bound is logged', async () => {
+        const game = new LoopbackGame(['alice']);
+        const warnings: string[] = [];
+        const session: any = {
+            onActionsReceived: { subscribe() {}, unsubscribe() {} },
+            submitLocalTurn: (tick: number) => `t${tick}`,
+            tryConsumeTurn: () => undefined,
+            getHumanAssignment: () => undefined,
+            dispose() {},
+        };
+        const mgr = new LanLockstepTurnManager(game, game.players[1], new ActionQueue(), loopbackActionFactory(game), session, SHIPPED, undefined, { warn: (m: string) => warnings.push(m) });
+        mgr.init();
+        const wait = mgr.waitForNextLocalTurnExecuted(20);
+        mgr.doGameTurn(0);
+        expect(await wait).toBe(false);
+        expect(warnings.some((m) => m.includes('not executed'))).toBe(true);
+    });
+});
+
+describe('a match of three peers keeps one-tick turns (review round 1, finding 1)', () => {
+    test('a peer that drops out of a 3-peer match on (1, 0) is dropped on the same tick by both others, in sync', () => {
+        const names = { pa: 'alice', pb: 'bob', pc: 'carol' };
+        const schedule: LanTurnSchedule = { turnTicks: 1, inputDelayTicks: 0 };
+        const { hub, peers } = makeLoopbackPeers(names, schedule, true);
+        const script = scriptedInput({ pa: [[10, 1], [70, 2]], pb: [[20, 3], [90, 4]], pc: [[15, 5]] });
+        runLoopback(peers, hub, 50, script);
+        hub.disconnect('pc');
+        const [a, b] = peers;
+        runLoopback([a, b], hub, 150, script);
+
+        for (const peer of [a, b]) {
+            expect(peer.game.currentTick).toBe(150);
+            expect(peer.desyncs).toEqual([]);
+            expect(peer.session.getSnapshot().activePeerIds).toEqual(['pa', 'pb']);
+        }
+        const drops = (game: LoopbackGame) => game.log.filter((entry) => entry.startsWith('drop '));
+        expect(drops(a.game)).toHaveLength(1);
+        expect(drops(b.game)).toEqual(drops(a.game));
+        expect(b.game.log).toEqual(a.game.log);
+        expect(b.game.hashByTick).toEqual(a.game.hashByTick);
     });
 });

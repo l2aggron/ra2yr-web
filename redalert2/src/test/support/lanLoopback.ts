@@ -3,6 +3,7 @@
 // that carries every broadcast to the other peers. Used by the lockstep tests
 // under src/test/network (net-hash-exchange, input-delay).
 import { GameStatus } from '@/game/Game';
+import { ActionQueue } from '@/game/action/ActionQueue';
 import { ActionType } from '@/game/action/ActionType';
 import { NoAction } from '@/game/action/NoAction';
 import { LanDesyncInfo, LanLockstepTurnManager } from '@/network/lan/LanLockstepTurnManager';
@@ -105,24 +106,53 @@ export function loopbackActionFactory(game: LoopbackGame) {
 
 /**
  * Transports of `peerIds` wired as a full mesh. A broadcast is recorded in `sent`; it reaches
- * the other peers at once, or, with `delayed`, only at the next `flush()`.
+ * the other peers at once, or, with `delayed`, only at the next `flush()`. `disconnect()`
+ * cuts a peer off, as a closed link does.
  */
 export class LoopbackHub {
     readonly sent: LoopbackMessage[] = [];
     private readonly listeners = new Map<string, Array<(entry: any, source: any) => void>>();
+    private readonly snapshotListeners = new Map<string, Array<(snapshot: any, source: any) => void>>();
+    private readonly gone = new Set<string>();
     private queue: Array<{ to: string; from: string; payload: unknown }> = [];
 
     constructor(private readonly peerIds: readonly string[], private readonly names: Record<string, string>, private readonly delayed = false) {
-        peerIds.forEach((peerId) => this.listeners.set(peerId, []));
+        peerIds.forEach((peerId) => {
+            this.listeners.set(peerId, []);
+            this.snapshotListeners.set(peerId, []);
+        });
+    }
+
+    /**
+     * Cuts `peerId` off: what it still has in flight is lost, it neither sends nor receives from
+     * now on, and every other peer sees it leave the snapshot (status `known`, not `connected`).
+     */
+    disconnect(peerId: string): void {
+        this.gone.add(peerId);
+        this.queue = this.queue.filter((entry) => entry.from !== peerId && entry.to !== peerId);
+        this.peerIds.filter((id) => !this.gone.has(id)).forEach((id) => {
+            this.snapshotListeners.get(id)!.forEach((listener) => listener(this.snapshotOf(id), undefined));
+        });
+    }
+
+    private snapshotOf(self: string) {
+        return {
+            members: this.peerIds.map((id) => ({
+                id,
+                isSelf: id === self,
+                status: id === self ? 'self' : this.gone.has(id) ? 'known' : 'connected',
+            })),
+        };
     }
 
     transport(self: string): LanMatchTransport {
         return {
             getSelf: () => ({ id: self, name: this.names[self] }),
-            getSnapshot: () => ({
-                members: this.peerIds.map((id) => ({ id, isSelf: id === self, status: id === self ? 'self' : 'connected' })),
-            }),
+            getSnapshot: () => this.snapshotOf(self) as any,
             broadcastAppMessage: (payload: unknown) => {
+                if (this.gone.has(self)) {
+                    return;
+                }
                 this.sent.push({ from: self, payload });
                 this.peerIds.filter((peerId) => peerId !== self).forEach((to) => {
                     if (this.delayed) {
@@ -133,7 +163,12 @@ export class LoopbackHub {
                     }
                 });
             },
-            onSnapshotChange: { subscribe() {}, unsubscribe() {} },
+            onSnapshotChange: {
+                subscribe: (listener: any) => this.snapshotListeners.get(self)!.push(listener),
+                unsubscribe: (listener: any) => {
+                    this.snapshotListeners.set(self, this.snapshotListeners.get(self)!.filter((l) => l !== listener));
+                },
+            },
             onAppMessage: {
                 subscribe: (listener: any) => this.listeners.get(self)!.push(listener),
                 unsubscribe: (listener: any) => {
@@ -152,6 +187,9 @@ export class LoopbackHub {
     }
 
     private deliver(to: string, from: string, payload: unknown): void {
+        if (this.gone.has(to) || this.gone.has(from)) {
+            return;
+        }
         this.listeners.get(to)!.forEach((listener) => listener({ from: { id: from, name: this.names[from] }, payload, timestamp: 0 }, undefined));
     }
 }
@@ -180,7 +218,7 @@ export interface LoopbackPeer {
     session: LanMatchSession;
     mgr: LanLockstepTurnManager;
     /** The local input queue: what is pushed here is dequeued on the next boundary tick. */
-    queue: any[];
+    queue: ActionQueue;
     desyncs: LanDesyncInfo[];
     /** Every lag-state change the manager raised, with the tick it happened on. */
     lagChanges: Array<{ tick: number; lag: boolean }>;
@@ -192,9 +230,8 @@ export function makeLoopbackPeers(names: Record<string, string>, schedule: LanTu
     const peers = peerIds.map((peerId) => {
         const game = new LoopbackGame(peerIds.map((id) => names[id]));
         const session = new LanMatchSession(hub.transport(peerId), loopbackDescriptor(peerIds, names, peerId, schedule));
-        const queue: any[] = [];
-        const inputActions = { dequeueAll: () => queue.splice(0, queue.length) };
-        const mgr = new LanLockstepTurnManager(game, game.getPlayerByName(names[peerId]), inputActions, loopbackActionFactory(game), session, schedule);
+        const queue = new ActionQueue();
+        const mgr = new LanLockstepTurnManager(game, game.getPlayerByName(names[peerId]), queue, loopbackActionFactory(game), session, schedule);
         const peer: LoopbackPeer = { peerId, game, session, mgr, queue, desyncs: [], lagChanges: [] };
         mgr.onDesync.subscribe((info) => peer.desyncs.push(info));
         mgr.onLagStateChange.subscribe((lag) => peer.lagChanges.push({ tick: game.currentTick, lag }));
@@ -202,9 +239,9 @@ export function makeLoopbackPeers(names: Record<string, string>, schedule: LanTu
     });
     // Every session exists before any manager starts, as in the lobby: the launch creates the
     // match session on every peer, and only then does each game screen build its manager.
+    // init() sends nothing: the opening turns go out on each peer's first doGameTurn at tick 0,
+    // which in the game runs only after the load barrier (GameScreen.waitForLanPlayersLoaded).
     peers.forEach((peer) => peer.mgr.init());
-    // The opening turns cross the link while the peers wait for each other to load.
-    hub.flush();
     return { hub, peers };
 }
 

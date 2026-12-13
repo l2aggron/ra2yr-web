@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { LanMeshSession } from '@/network/lan/LanMeshSession';
 import { LanRoomSession } from '@/network/lan/LanRoomSession';
-import { computeInputDelayTicks, isValidTurnSchedule, LAN_TURN_TICKS } from '@/network/lan/LanTurnSchedule';
+import { computeInputDelayTicks, decideLanTurnSchedule, isValidTurnSchedule, LAN_TURN_TICKS } from '@/network/lan/LanTurnSchedule';
 import { createNetIdentity } from '@/network/lan/NetIdentity';
+import { OBS_COUNTRY_ID } from '@/game/gameopts/constants';
 
 // Task input-delay (yr-port 8.3b): the host measures the round trip of its own
 // links (AC-2) and decides the turn schedule of the match from the worst one
@@ -99,6 +100,25 @@ describe('round trip per direct link (input-delay AC-2)', () => {
         setup.mesh.reset();
     });
 
+    test('review round 1, finding 5: a pong whose ping is older than 2000 ms is discarded, and said so at debug level', () => {
+        const setup = setupMesh();
+        const a = addLink(setup, 'a');
+        const debug: string[] = [];
+        const original = console.debug;
+        console.debug = (...args: unknown[]) => { debug.push(args.map(String).join(' ')); };
+        try {
+            measure(setup, a, 2500);
+            expect(setup.mesh.getRoundTripMillisByPeer()).toEqual({});
+            expect(debug.some((line) => line.includes('2500'))).toBe(true);
+            measure(setup, a, 2000);
+            expect(setup.mesh.getRoundTripMillisByPeer()).toEqual({ a: 2000 });
+        }
+        finally {
+            console.debug = original;
+        }
+        setup.mesh.reset();
+    });
+
     test('AC-2: closing a link stops its pings and drops its round trip', () => {
         const setup = setupMesh();
         const a = addLink(setup, 'a');
@@ -135,6 +155,21 @@ describe('input delay formula (input-delay AC-1)', () => {
         expect(isValidTurnSchedule({ turnTicks: 0, inputDelayTicks: 0 })).toBe(false);
         expect(isValidTurnSchedule({ turnTicks: 5, inputDelayTicks: -5 })).toBe(false);
         expect(isValidTurnSchedule({ turnTicks: 5, inputDelayTicks: 1e9 })).toBe(false);
+        expect(isValidTurnSchedule({ turnTicks: 5, inputDelayTicks: 250 })).toBe(true);
+    });
+
+    test('a schedule from the network is accepted only as (1, 0) or turns of 5 with a delay of 15..250 (review round 1, finding 4)', () => {
+        expect(isValidTurnSchedule({ turnTicks: 1e9, inputDelayTicks: 0 })).toBe(false);
+        expect(isValidTurnSchedule({ turnTicks: 1e9, inputDelayTicks: 1e9 })).toBe(false);
+        expect(isValidTurnSchedule({ turnTicks: 10, inputDelayTicks: 30 })).toBe(false);   // turn length not retail's 5
+        expect(isValidTurnSchedule({ turnTicks: 3, inputDelayTicks: 15 })).toBe(false);
+        expect(isValidTurnSchedule({ turnTicks: 5, inputDelayTicks: 17 })).toBe(false);    // not a multiple of 5
+        expect(isValidTurnSchedule({ turnTicks: 5, inputDelayTicks: 0 })).toBe(false);     // below the floor 15
+        expect(isValidTurnSchedule({ turnTicks: 5, inputDelayTicks: 10 })).toBe(false);
+        expect(isValidTurnSchedule({ turnTicks: 5, inputDelayTicks: 255 })).toBe(false);   // above the cap 250
+        expect(isValidTurnSchedule({ turnTicks: 1, inputDelayTicks: 5 })).toBe(false);
+        expect(isValidTurnSchedule({ turnTicks: 1, inputDelayTicks: 0 })).toBe(true);
+        expect(isValidTurnSchedule({ turnTicks: 5, inputDelayTicks: 15 })).toBe(true);
         expect(isValidTurnSchedule({ turnTicks: '5', inputDelayTicks: 15 })).toBe(false);
         expect(isValidTurnSchedule({})).toBe(false);
         expect(isValidTurnSchedule(undefined)).toBe(false);
@@ -143,7 +178,7 @@ describe('input delay formula (input-delay AC-1)', () => {
 
 describe('the host decides the schedule (input-delay AC-1)', () => {
     /** A host room with two joined peers whose links answered pings with the given round trips. */
-    function hostRoom(gameSpeed: number, roundTrips: Record<string, number>) {
+    function hostRoom(gameSpeed: number, roundTrips: Record<string, number>, seats: { observers?: string[]; ai?: number } = {}) {
         const setup = setupMesh();
         const links = Object.fromEntries(Object.keys(roundTrips).map((id) => [id, addLink(setup, id)]));
         Object.entries(roundTrips).forEach(([id, roundTrip]) => measure(setup, links[id], roundTrip));
@@ -155,7 +190,19 @@ describe('the host decides the schedule (input-delay AC-1)', () => {
             hostPeerId: self.id,
             memberOrder: [self.id, ...ids],
             humanAssignments: [{ peerId: self.id, slotIndex: 0, name: self.name }, ...ids.map((id, i) => ({ peerId: id, slotIndex: i + 1, name: peer(id).name }))],
-            gameOpts: { mapOfficial: true, gameSpeed, maxSlots: ids.length + 1, humanPlayers: [], aiPlayers: [] },
+            gameOpts: {
+                mapOfficial: true,
+                gameSpeed,
+                maxSlots: ids.length + 1,
+                humanPlayers: [self.name, ...ids.map((id) => peer(id).name)].map((name, i) => ({
+                    name,
+                    countryId: seats.observers?.includes(ids[i - 1]) ? OBS_COUNTRY_ID : 0,
+                    colorId: 0,
+                    startPos: 0,
+                    teamId: 0,
+                })),
+                aiPlayers: [undefined, ...Array.from({ length: seats.ai ?? 0 }, () => ({ difficulty: 0, countryId: 0, colorId: 0, startPos: 0, teamId: 0 }))],
+            },
             slotsInfo: [],
             readyStateByPeerId: {},
             mapTransferStateByPeerId: {},
@@ -164,10 +211,18 @@ describe('the host decides the schedule (input-delay AC-1)', () => {
         return { setup, room, links };
     }
 
-    test('AC-1: the launch descriptor carries turnTicks 5 and the delay of the worst round trip over the host links', () => {
-        const { setup, room, links } = hostRoom(6, { b: 600, c: 1000 });
-        const descriptor = room.startGame({ screenType: 0 });
+    test('AC-1: the delay comes from the worst round trip over the host links', () => {
+        const { setup, links } = hostRoom(6, { b: 600, c: 1000 });
+        expect(Object.keys(links)).toEqual(['b', 'c']);
+        expect(setup.mesh.getWorstRoundTripMillis()).toBe(1000);
         // Worst link c: 60 ticks/s x 1000 ms / 2000 = 30 ticks (link b alone would give 18 -> 20).
+        expect(decideLanTurnSchedule(6, setup.mesh.getWorstRoundTripMillis(), { combatantSeats: 2, peerCount: 2 })).toEqual({ turnTicks: 5, inputDelayTicks: 30 });
+        setup.mesh.reset();
+    });
+
+    test('AC-1: a match of two players gets turnTicks 5 and the delay in the launch descriptor, and every joiner receives it', () => {
+        const { setup, room, links } = hostRoom(6, { c: 1000 });
+        const descriptor = room.startGame({ screenType: 0 });
         expect(descriptor.turnTicks).toBe(5);
         expect(descriptor.inputDelayTicks).toBe(30);
         // Both joiners receive the same values in start-game.
@@ -186,6 +241,24 @@ describe('the host decides the schedule (input-delay AC-1)', () => {
         const lan = hostRoom(6, { b: 40 });          // a LAN link at speed 6
         expect(lan.room.startGame({ screenType: 0 }).inputDelayTicks).toBe(15);
         lan.setup.mesh.reset();
+    });
+
+    test.each([
+        ['three human players', { b: 40, c: 40 }, {}],
+        ['two human players and an AI', { b: 40 }, { ai: 1 }],
+        ['two human players and an observer peer', { b: 40, c: 40 }, { observers: ['c'] }],
+    ])('review round 1, finding 1: %s keep one-tick turns and no delay', (_label, roundTrips, seats) => {
+        const { setup, room } = hostRoom(6, roundTrips, seats);
+        const descriptor = room.startGame({ screenType: 0 });
+        expect([descriptor.turnTicks, descriptor.inputDelayTicks]).toEqual([1, 0]);
+        setup.mesh.reset();
+    });
+
+    test('review round 1, finding 1: decideLanTurnSchedule gives (5, k) to two seats and (1, 0) to three', () => {
+        expect(decideLanTurnSchedule(6, 1000, { combatantSeats: 2, peerCount: 2 })).toEqual({ turnTicks: 5, inputDelayTicks: 30 });
+        expect(decideLanTurnSchedule(6, 1000, { combatantSeats: 3, peerCount: 3 })).toEqual({ turnTicks: 1, inputDelayTicks: 0 });
+        expect(decideLanTurnSchedule(6, 1000, { combatantSeats: 3, peerCount: 2 })).toEqual({ turnTicks: 1, inputDelayTicks: 0 });
+        expect(decideLanTurnSchedule(6, 1000, { combatantSeats: 2, peerCount: 3 })).toEqual({ turnTicks: 1, inputDelayTicks: 0 });
     });
 
     test('a joiner refuses a start-game whose schedule is not whole turns', () => {

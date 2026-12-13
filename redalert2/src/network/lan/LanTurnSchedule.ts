@@ -56,11 +56,28 @@ export function computeInputDelayTicks(ticksPerSecond: number, roundTripMillis: 
     return Math.min(delay, roundUpTo(INPUT_DELAY_CEILING_TICKS, turnTicks));
 }
 
+/** The schedule before task input-delay: a turn every tick, executed on the tick it is sent for. */
+export const LAN_SINGLE_TICK_SCHEDULE: Readonly<LanTurnSchedule> = { turnTicks: 1, inputDelayTicks: 0 };
+
+/** What the host launches: the seats that play (humans and AI, observers excluded) and the peers that send turns. */
+export interface LanMatchSeats {
+    combatantSeats: number;
+    peerCount: number;
+}
+
 /**
  * The schedule of a LAN match, from the host's speed and its worst average round trip.
  * The host decides alone, like retail's master (R-9, c:485238).
+ * ceiling: only a match of two seats and at most two peers gets the delayed schedule. With three
+ * or more peers and k > 0, a peer X can execute a boundary turn that the control peer later
+ * rewrites with a drop list (LanMatchSession.refreshLocalControlTurns), so a quit splits the
+ * match. Such a match keeps one-tick turns and no delay, as before this task. Upgrade path:
+ * queue row 8.3f (K-1), a drop decided on an agreed tick, then lift this guard.
  */
-export function decideLanTurnSchedule(gameSpeed: number, worstRoundTripMillis: number): LanTurnSchedule {
+export function decideLanTurnSchedule(gameSpeed: number, worstRoundTripMillis: number, seats: LanMatchSeats): LanTurnSchedule {
+    if (seats.combatantSeats !== 2 || seats.peerCount > 2) {
+        return { ...LAN_SINGLE_TICK_SCHEDULE };
+    }
     return {
         turnTicks: LAN_TURN_TICKS,
         inputDelayTicks: computeInputDelayTicks(ticksPerSecondOfGameSpeed(gameSpeed), worstRoundTripMillis, LAN_TURN_TICKS),
@@ -68,16 +85,21 @@ export function decideLanTurnSchedule(gameSpeed: number, worstRoundTripMillis: n
 }
 
 /**
- * A schedule received from the network is untrusted: it is accepted only with a positive
- * integer turn length and a non-negative integer delay that is a whole number of turns
- * (so `T + inputDelayTicks` of a boundary tick T is a boundary tick too).
+ * A schedule received from the network is untrusted: it is accepted only as one the host can
+ * decide, the single-tick schedule (1, 0) or turns of `LAN_TURN_TICKS` with a delay that is a
+ * whole number of turns between the retail floor (3 turns) and the ceiling (250 ticks).
  */
 export function isValidTurnSchedule(value: unknown): value is LanTurnSchedule {
     if (!value || typeof value !== 'object') {
         return false;
     }
     const { turnTicks, inputDelayTicks } = value as { turnTicks?: unknown; inputDelayTicks?: unknown };
-    return typeof turnTicks === 'number' && Number.isInteger(turnTicks) && turnTicks > 0 &&
-        typeof inputDelayTicks === 'number' && Number.isInteger(inputDelayTicks) && inputDelayTicks >= 0 &&
-        inputDelayTicks % turnTicks === 0 && inputDelayTicks <= roundUpTo(INPUT_DELAY_CEILING_TICKS, turnTicks);
+    if (turnTicks === LAN_SINGLE_TICK_SCHEDULE.turnTicks && inputDelayTicks === LAN_SINGLE_TICK_SCHEDULE.inputDelayTicks) {
+        return true;
+    }
+    return turnTicks === LAN_TURN_TICKS &&
+        typeof inputDelayTicks === 'number' && Number.isInteger(inputDelayTicks) &&
+        inputDelayTicks % LAN_TURN_TICKS === 0 &&
+        inputDelayTicks >= INPUT_DELAY_FLOOR_TURNS * LAN_TURN_TICKS &&
+        inputDelayTicks <= roundUpTo(INPUT_DELAY_CEILING_TICKS, LAN_TURN_TICKS);
 }

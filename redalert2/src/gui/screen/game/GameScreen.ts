@@ -1247,9 +1247,16 @@ export class GameScreen extends RootScreen {
             // A flagged result decides the match, so there is nothing to resign.
             if (!localPlayer.isObserver && !this.isSinglePlayer && !this.lagState && !this.gameResult) {
                 actionQueue.push(actionFactory.create(ActionType.ResignGame));
-                await new Promise<void>((resolve) => {
-                    this.gameTurnMgr.onActionsSent.subscribeOnce(() => resolve());
-                });
+                if (this.gameTurnMgr instanceof LanLockstepTurnManager) {
+                    // With k > 0 a sent turn may still be dropped with its sender: leave only once
+                    // this peer has executed the resign itself (bounded, logged when it runs out).
+                    await this.gameTurnMgr.waitForNextLocalTurnExecuted();
+                }
+                else {
+                    await new Promise<void>((resolve) => {
+                        this.gameTurnMgr.onActionsSent.subscribeOnce(() => resolve());
+                    });
+                }
             }
             if (this.isLanGame) {
                 this.lanMatchSession?.leaveRoom();

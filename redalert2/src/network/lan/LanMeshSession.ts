@@ -153,6 +153,12 @@ const PING_INTERVAL_MILLIS = 1000;
 const ROUND_TRIP_SAMPLES = 256;
 /** A ping with no pong after this many newer pings is forgotten, so a silent peer cannot grow the set. */
 const MAX_PENDING_PINGS = 16;
+/**
+ * A pong that comes back later than this is discarded, so a held-back pong cannot push the input
+ * delay past 60 ticks at speed 6 (60 ticks/s x 2000 ms / 2000).
+ * ceiling: retail's own sample timeout was not read (research O-1); this bound is ours.
+ */
+const MAX_ROUND_TRIP_MILLIS = 2000;
 
 function generateId(): string {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -734,6 +740,10 @@ export class LanMeshSession {
         }
         const roundTrip = this.now() - payload.t;
         if (!(roundTrip >= 0)) {
+            return;
+        }
+        if (roundTrip > MAX_ROUND_TRIP_MILLIS) {
+            console.debug(`[lan-mesh] pong from ${context.peer?.name ?? 'unknown player'} came back after ${roundTrip} ms, over ${MAX_ROUND_TRIP_MILLIS} ms; the sample is discarded`);
             return;
         }
         const samples = context.roundTripSamples ??= [];

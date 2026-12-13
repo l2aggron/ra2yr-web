@@ -22,6 +22,16 @@ export interface LanDesyncInfo {
 export const LAN_CHECKPOINT_INTERVAL = 30;
 /** Local checkpoint hashes older than this many intervals are dropped (SPEC-NET-HASH-5). */
 const LOCAL_HASH_KEEP_INTERVALS = 16;
+/** Bytes the serializer writes per turn (the action count) and per action (id, payload length). */
+const TURN_HEADER_BYTES = 1;
+const ACTION_HEADER_BYTES = 3;
+/** Upper bound of the quit path's wait for its own last turn, so a stalled match can still be left. */
+const MAX_LOCAL_TURN_WAIT_MILLIS = 5000;
+
+interface ActionRecord {
+    id: number;
+    params: Uint8Array;
+}
 
 export class LanLockstepTurnManager {
     private readonly serializer = new Serializer();
@@ -32,6 +42,7 @@ export class LanLockstepTurnManager {
     private passiveMode = false;
     private lagState = false;
     private matchDisposed = false;
+    private openingTurnsSent = false;
     private readonly localHashByTick = new Map<number, number>();
     private readonly pendingCheckpoints: LanTurnCheckpoint[] = [];
 
@@ -43,7 +54,7 @@ export class LanLockstepTurnManager {
     constructor(
         private readonly game: any,
         private readonly localPlayer: any,
-        private readonly inputActions: { dequeueAll(): any[] },
+        private readonly inputActions: { dequeueWhile(take: (action: any, taken: number) => boolean): any[] },
         private readonly actionFactory: any,
         private readonly matchSession: LanMatchSession,
         private readonly schedule: LanTurnSchedule,
@@ -59,12 +70,6 @@ export class LanLockstepTurnManager {
     init(): void {
         this.computeGameTurn(this.game.speed.value);
         this.matchSession.onActionsReceived.subscribe(this.handleActionsReceived);
-        // Nobody can dequeue an action early enough to run on a boundary tick below the delay, so
-        // every peer opens the match with empty turns for them (retail stamps its first events
-        // CurrentFrame + MaxAhead, c:486851-486855, and runs the frames before them empty).
-        for (let tick = 0; tick < this.schedule.inputDelayTicks; tick += this.schedule.turnTicks) {
-            this.submitTurn(tick, [new NoAction()]);
-        }
     }
 
     getTurnMillis(): number {
@@ -92,6 +97,7 @@ export class LanLockstepTurnManager {
         // Only a boundary tick sends, waits and executes a turn; the ticks between run the
         // simulation alone (retail protocol 2, c:485443-485446 and c:485584-485586).
         if (this.game.status !== GameStatus.Ended && tick % this.schedule.turnTicks === 0) {
+            this.sendOpeningTurns();
             const localTurnId = this.submitLocalTurn(tick + this.schedule.inputDelayTicks);
             if (localTurnId) {
                 this.onActionsSent.dispatch(this, localTurnId);
@@ -138,6 +144,47 @@ export class LanLockstepTurnManager {
         }
     }
 
+    /**
+     * Resolves `true` once this peer has executed its next submitted turn (the one that holds the
+     * actions queued now), `false` when `timeoutMillis` passes first; the bound is logged. The
+     * quit path waits on it so its resign runs here before the peer leaves: with k > 0 a turn
+     * only sent may be dropped with its sender, and the others would see a drop, not a resign.
+     */
+    waitForNextLocalTurnExecuted(timeoutMillis = this.getLocalTurnWaitMillis()): Promise<boolean> {
+        return new Promise<boolean>((resolve) => {
+            let turnId: string | undefined;
+            const onSent = (sentTurnId: string) => {
+                turnId ??= sentTurnId;
+            };
+            const onReceived = (receivedTurnId: string) => {
+                if (turnId !== undefined && receivedTurnId === turnId) {
+                    finish(true);
+                }
+            };
+            const timer = setTimeout(() => {
+                this.lockstepLogger?.warn?.(`[lan] own turn ${turnId ?? '(not sent yet)'} not executed within ${timeoutMillis} ms; leaving without it`);
+                finish(false);
+            }, timeoutMillis);
+            const finish = (executed: boolean) => {
+                clearTimeout(timer);
+                this.onActionsSent.unsubscribe(onSent);
+                this.onActionsReceived.unsubscribe(onReceived);
+                resolve(executed);
+            };
+            this.onActionsSent.subscribe(onSent);
+            this.onActionsReceived.subscribe(onReceived);
+        });
+    }
+
+    /**
+     * Wall time of the next boundary, the delay and one turn of slack at the match speed, plus a
+     * second for the link, at most `MAX_LOCAL_TURN_WAIT_MILLIS`.
+     */
+    private getLocalTurnWaitMillis(): number {
+        const ticks = this.schedule.inputDelayTicks + 2 * this.schedule.turnTicks;
+        return Math.min(MAX_LOCAL_TURN_WAIT_MILLIS, ticks * this.gameTurnMillis + 1000);
+    }
+
     private readonly handleActionsReceived = (turnId: string) => {
         this.onActionsReceived.dispatch(this, turnId);
     };
@@ -147,22 +194,57 @@ export class LanLockstepTurnManager {
     }
 
     /**
+     * Nobody can dequeue an action early enough to run on a boundary tick below the delay, so
+     * every peer opens the match with empty turns for them (retail stamps its first events
+     * CurrentFrame + MaxAhead, c:486851-486855, and runs the frames before them empty). They go
+     * out on the first boundary tick, tick 0, which runs after the load barrier, so no turn
+     * leaves before every peer has loaded.
+     */
+    private sendOpeningTurns(): void {
+        if (this.openingTurnsSent) {
+            return;
+        }
+        this.openingTurnsSent = true;
+        for (let tick = 0; tick < this.schedule.inputDelayTicks; tick += this.schedule.turnTicks) {
+            this.submitTurn(tick, [toRecord(new NoAction())]);
+        }
+    }
+
+    /**
      * Dequeues the local actions as the turn of `executionTick`, at most once per tick: a peer
-     * that waits on its boundary tick calls this again for the same execution tick.
+     * that waits on its boundary tick calls this again for the same execution tick. One turn
+     * takes at most `Serializer.MAX_ACTIONS_PER_TURN` actions and only as many as keep it within
+     * `Serializer.MAX_ACTION_PAYLOAD_SIZE`; the rest stay queued, in order, for the next boundary.
      */
     private submitLocalTurn(executionTick: number): string | undefined {
         if (this.submittedTicks.has(executionTick)) {
             return undefined;
         }
-        const actions = this.inputActions.dequeueAll();
-        return this.submitTurn(executionTick, actions.length ? actions : [new NoAction()]);
+        const records: ActionRecord[] = [];
+        let size = TURN_HEADER_BYTES;
+        this.inputActions.dequeueWhile((action, taken) => {
+            if (taken >= Serializer.MAX_ACTIONS_PER_TURN) {
+                return false;
+            }
+            const record = toRecord(action);
+            const nextSize = size + ACTION_HEADER_BYTES + record.params.byteLength;
+            if (nextSize > Serializer.MAX_ACTION_PAYLOAD_SIZE) {
+                if (taken > 0) {
+                    return false;
+                }
+                // An action too large for any turn would block the queue forever: it is dropped, loudly.
+                console.error(`[lan] action #${record.id} of ${record.params.byteLength} bytes cannot fit in a turn; it is dropped`);
+                return true;
+            }
+            size = nextSize;
+            records.push(record);
+            return true;
+        });
+        return this.submitTurn(executionTick, records.length ? records : [toRecord(new NoAction())]);
     }
 
-    private submitTurn(tick: number, actions: any[]): string {
-        const actionData = this.serializer.serializePlayerActions(actions.map((action: any) => ({
-            id: action.actionType,
-            params: action.serialize?.() ?? new Uint8Array(),
-        })));
+    private submitTurn(tick: number, records: ActionRecord[]): string {
+        const actionData = this.serializer.serializePlayerActions(records);
 
         this.submittedTicks.add(tick);
         // A checkpoint of tick T rides in the first turn submitted after T ran (SPEC-NET-HASH-2).
@@ -262,4 +344,8 @@ export class LanLockstepTurnManager {
             this.lockstepLogger?.warn?.(`[lan] waiting for turn ${tick}${this.passiveMode ? ' (passive)' : ''}`);
         }
     }
+}
+
+function toRecord(action: any): ActionRecord {
+    return { id: action.actionType, params: action.serialize?.() ?? new Uint8Array() };
 }

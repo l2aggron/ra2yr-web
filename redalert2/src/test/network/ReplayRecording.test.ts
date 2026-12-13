@@ -284,7 +284,7 @@ describe('LanLockstepTurnManager recording', () => {
             getHumanAssignment: () => ({ name: 'bob' }),
             dispose() {},
         };
-        const queue = { dequeueAll: () => [] };
+        const queue = { dequeueWhile: () => [] };
         // One-tick turns with no delay: this test is about the order of the recording calls, not the schedule.
         const mgr = new LanLockstepTurnManager(game, game.players[1], queue, fakeFactory(game), session, { turnTicks: 1, inputDelayTicks: 0 }, undefined, undefined, recorder);
         mgr.init();

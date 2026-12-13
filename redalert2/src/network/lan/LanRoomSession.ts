@@ -429,7 +429,12 @@ export class LanRoomSession {
         }
         const self = this.meshSession.getSelf();
         // The host decides the turn schedule alone, from its own links (retail: the master, R-9).
-        const schedule = decideLanTurnSchedule(this.roomState.gameOpts.gameSpeed, this.meshSession.getWorstRoundTripMillis());
+        const { gameOpts, humanAssignments } = this.roomState;
+        const schedule = decideLanTurnSchedule(gameOpts.gameSpeed, this.meshSession.getWorstRoundTripMillis(), {
+            combatantSeats: gameOpts.humanPlayers.filter((player) => player.countryId !== OBS_COUNTRY_ID).length +
+                gameOpts.aiPlayers.filter(Boolean).length,
+            peerCount: humanAssignments.length,
+        });
         const descriptor: LanLaunchDescriptor = {
             kind: 'lan',
             roomId: this.lastMeshSnapshot.roomId ?? '',

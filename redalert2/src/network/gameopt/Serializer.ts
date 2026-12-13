@@ -7,6 +7,8 @@ import { Base64 } from '@/util/Base64';
 import { utf16ToBinaryString, binaryStringToUint8Array } from '@/util/string';
 export class Serializer {
     static readonly MAX_ACTION_PAYLOAD_SIZE = 65536;
+    /** The action count of one turn is written as one byte. */
+    static readonly MAX_ACTIONS_PER_TURN = 255;
     serializeOptions(gameOpts: GameOpts, useLegacyMapName = false): string {
         const gameMode = gameOpts.gameMode;
         const mapTitle = useLegacyMapName
@@ -95,6 +97,10 @@ export class Serializer {
         id: number;
         params: Uint8Array;
     }>): Uint8Array {
+        if (actions.length > Serializer.MAX_ACTIONS_PER_TURN) {
+            console.error(`${actions.length} actions in one turn, the format holds at most ${Serializer.MAX_ACTIONS_PER_TURN}`);
+            throw new RangeError('Maximum action count per turn exceeded');
+        }
         const stream = new DataStream();
         stream.writeUint8(actions.length);
         for (const { id, params } of actions) {
