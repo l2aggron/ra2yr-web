@@ -88,6 +88,8 @@ export async function toMatch(page, log, {
  * flags as they stood when `onEnd` fired, plus each player's `buildingsKilled`), `stalemate` (the draw route),
  * `flagTick` (the tick `game.onResultFlagged` fired; `onEnd` follows SavourDelay x 900 ticks later,
  * SPEC-END-22), `popupTick` (the tick GameScreen showed the result popup, read when `onEnd` fires),
+ * `popupType` (`'victory'` or `'defeat'`, the type of that popup), `localResult` (`game.localResult`
+ * at `onEnd`: `'win'` or `'lose'`, SPEC-END-23),
  * `endAtMs` (`Date.now()` when `onEnd` fired), `scoreAtMs` (`Date.now()` when the score table
  * first showed two rows, polled in the page every 50 ms for 15 s after `onEnd`),
  * `defeats` (PlayerDefeated events with their tick), and the bot sampler:
@@ -104,7 +106,7 @@ export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluat
     const rec = {
         installTick: game.currentTick, lastTick: game.currentTick, botName: bot.name,
         ended: false, endTick: null, endStatus: null, defeatedAtEnd: null, stalemate: null,
-        flagTick: null, popupTick: null, endAtMs: null, scoreAtMs: null,
+        flagTick: null, popupTick: null, popupType: null, localResult: null, endAtMs: null, scoreAtMs: null,
         defeats: [], cyTick: null, maxBuildings: 0, buildingsAt: [], newUnits: [], baselineIds: baseline.size,
     };
     const seen = new Set(baseline);
@@ -139,6 +141,8 @@ export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluat
         rec.endAtMs = Date.now();
         // GameScreen subscribed before this tap, so the popup is up by now on both paths.
         rec.popupTick = window.__ra2debug.resultPopupTick ?? null;
+        rec.popupType = window.__ra2debug.resultPopupType ?? null;
+        rec.localResult = game.localResult ?? null;
         // Timed in the page: the scenario's own poll would add its round-trip lag.
         const watch = setInterval(() => {
             if (document.querySelectorAll('table.score-table tbody tr').length >= 2) {

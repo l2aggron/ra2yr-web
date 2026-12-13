@@ -68,6 +68,10 @@ export class Game {
     // can come up to 9 ticks earlier than in the recorded match. Upgrade path:
     // store the flag in the replay's game options.
     public roundEndToTenTicks: boolean = false;
+    // The result of the local player, set at the flag (SPEC-END-18, -23).
+    // Undefined until the flag, and for a local player that is an observer
+    // from the lobby.
+    public localResult?: 'win' | 'lose';
     public afterTickCallbacks: Array<() => void> = [];
     public events = new GameEventBus();
     public traits = new Traits();
@@ -877,20 +881,93 @@ export class Game {
         this.afterTickCallbacks.push(callback);
     }
     checkGameEndConditions() {
-        this.updateDefeatedPlayers(this.playerList.getCombatants());
-        const shouldEnd = (this.localPlayer?.defeated && !this.localPlayer.isObserver) ||
-            (!this.alliances.getHostilePlayers().length &&
-                this.gameOpts.humanPlayers.length + this.gameOpts.aiPlayers.filter((p: any) => !!p).length > 1);
-        if (shouldEnd && this.resultFlagTick === undefined) {
-            this.flagResult();
+        const combatants = this.playerList.getCombatants();
+        this.updateDefeatedPlayers(combatants);
+        if (this.resultFlagTick === undefined) {
+            const decision = this.acceptDefeat();
+            if (decision) {
+                this.flagResult(decision.result);
+            }
+            return;
         }
+        // Retail HouseClass::Update calls AcceptDefeat only from the defeat
+        // path (asm:443098-443100), so the decision is made again only on a
+        // tick that defeated a player. An alliance change alone does not
+        // change the result. Flag_To_Lose 0x4FCBD0 clears IsWinner (c:213762)
+        // and sets the savour timer again (c:213761-213812). Flag_To_Win does
+        // nothing for a house that is already a winner or a loser (c:213651),
+        // so a result goes from win to lose and never back. SPEC-END-23.
+        // getCombatants() holds no defeated player, so a defeated player in
+        // the list is one that updateDefeatedPlayers defeated on this tick.
+        if (this.status !== GameStatus.Ended && this.localResult === 'win' &&
+            combatants.some((p: any) => p.defeated)) {
+            const decision = this.acceptDefeat();
+            if (decision?.result === 'lose') {
+                this.flagResult('lose');
+            }
+        }
+    }
+    // Retail HouseClass::AcceptDefeat 0x4FC0B0 (c:213190-213392). It counts
+    // the living houses (not Defeated house+501, not MultiplayPassive) and the
+    // living human houses among them (house+492, c:213245-213271). The match
+    // is decided when no living pair is hostile (c:213272-213326), when one
+    // house lives, or when no human lives (c:213327). The return value is
+    // undefined while the match is not decided. Else it holds the result of
+    // the local player, which is undefined for an observer from the lobby.
+    // SPEC-END-9, SPEC-END-18, SPEC-END-23.
+    private acceptDefeat(): { result: 'win' | 'lose' | undefined } | undefined {
+        const living = this.playerList.getCombatants();
+        const hostile = this.alliances.getHostilePlayers().length > 0;
+        const lobbySize = this.gameOpts.humanPlayers.length + this.gameOpts.aiPlayers.filter((p: any) => !!p).length;
+        // Port guard: a lobby of one player (a sandbox) is never decided by
+        // the absence of an enemy.
+        let decided = (!hostile || living.length <= 1) && lobbySize > 1;
+        if (!decided) {
+            // Port fork: retail 1.001 has no skirmish without a human, so the
+            // rule "no living human" applies only when the lobby held a human
+            // combatant. A match of bots under an observer goes on until no
+            // hostile pair is left (SPEC-END-18).
+            const lobbyHadHuman = this.gameOpts.humanPlayers.some((p: any) => p.countryId !== OBS_COUNTRY_ID);
+            decided = lobbyHadHuman && !living.some((p: any) => !p.isAi);
+        }
+        if (!decided) {
+            return undefined;
+        }
+        const me = this.localPlayer;
+        // An observer from the lobby has no country and no result.
+        if (!me || !me.country) {
+            return { result: undefined };
+        }
+        // The local player gets Flag_To_Win when it is not defeated
+        // (c:213328-213339), else Flag_To_Lose (c:213385-213387).
+        if (!me.defeated) {
+            return { result: 'win' };
+        }
+        // Only in LAN and Internet games (GameMode 3 or 4) can a defeated
+        // local player win (c:213341-213384). A skirmish never takes this
+        // branch. Retail also needs v27 == 1 (c:213358). v27 is 1 when no
+        // living pair is hostile (LABEL_72, c:213281). Else v27 is the count
+        // of living houses (c:213326), so v27 == 1 means that one house lives.
+        // ceiling: the two session predicates (virtual calls +4 and +8 on the
+        // object at 0xA8B23C) were not read. Retail's last test (c:213365-213378)
+        // counts each human house that is not defeated, with no ally test and
+        // no MultiplayPassive test. The port reads all of this as "a human
+        // ally of the local player lives". Upgrade path: identify the
+        // predicates and replace the ally test with retail's count.
+        if (this.roundEndToTenTicks && (!hostile || living.length === 1) &&
+            this.alliances.getAllies(me).some((p: any) => !p.isAi && p.isCombatant())) {
+            return { result: 'win' };
+        }
+        return { result: 'lose' };
     }
     // Retail Flag_To_Win 0x4FC9E0 / Flag_To_Lose (c:213650-213720,
     // c:210267-210320) flags the result and sets a timer to
     // RoundToInt(SavourDelay x 900) frames. The match goes on until the timer
     // runs out (SPEC-END-22). The defeat check keeps running for the other
-    // players, but the flag is set once.
-    private flagResult() {
+    // players. A defeat during the savour can flag a winner again as the
+    // loser (checkGameEndConditions).
+    private flagResult(localResult: 'win' | 'lose' | undefined) {
+        this.localResult = localResult;
         this.resultFlagTick = this.currentTick;
         let endTick = this.currentTick + Math.round(this.rules.audioVisual.savourDelay * 900);
         if (this.roundEndToTenTicks) {

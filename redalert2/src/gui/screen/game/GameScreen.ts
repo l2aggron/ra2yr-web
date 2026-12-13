@@ -739,6 +739,8 @@ export class GameScreen extends RootScreen {
         debugRoot.game = game;
         // The tick the result popup was shown; kept after the screen leaves so a scenario can read it.
         debugRoot.resultPopupTick = undefined;
+        // The type of that popup, 'victory' or 'defeat'; kept the same way.
+        debugRoot.resultPopupType = undefined;
         debugRoot.minimap = this.minimap;
         debugRoot.actionQueue = actionQueue;
         debugRoot.actionFactory = actionFactory;
@@ -1331,12 +1333,14 @@ export class GameScreen extends RootScreen {
     }
     // Retail Flag_To_Win 0x4FC9E0 prints TXT_VICTORIOUS and plays
     // EVA_YouAreVictorious when it flags the result (c:213709-213714). The
-    // match goes on (SPEC-END-22).
+    // match goes on (SPEC-END-22). A second flag is retail Flag_To_Lose
+    // 0x4FCBD0 for a winner defeated during the savour (c:213761-213812): the
+    // old popup goes and the Defeat popup with EVA_YouHaveLost comes.
     private onResultFlagged(game: any, localPlayer: any, eva: any): void {
-        if (this.gameResult) {
-            return;
-        }
         try {
+            if (this.gameResult) {
+                this.hideGameResult();
+            }
             this.showGameResult(game, localPlayer, eva);
         }
         catch (error) {
@@ -1344,14 +1348,24 @@ export class GameScreen extends RootScreen {
         }
     }
     private showGameResult(game: any, localPlayer: any, eva: any): void {
-        const isObserver = Boolean(localPlayer?.isObserver);
-        const isVictory = Boolean(!localPlayer?.defeated ||
-            game?.alliances?.getAllies(localPlayer)?.some((ally: any) => !ally.defeated));
+        // Game decides the result at the flag (SPEC-END-23). The popup and EVA
+        // follow that result. updateDefeatedPlayers also marks a defeated
+        // player an observer, so isObserver alone can hide a network win
+        // through an ally, or drop EVA_YouHaveLost. The local player is an
+        // observer here only when it has no result.
+        const hasResult = game?.localResult !== undefined;
+        const isObserver = !hasResult && Boolean(localPlayer?.isObserver);
+        // With no flag (the ForceEnd path of onGameEnd) a local player that is
+        // not defeated wins.
+        const isVictory = hasResult
+            ? game.localResult === 'win'
+            : !localPlayer?.defeated;
         const result: { isVictory: boolean; isObserver: boolean; popup?: any } = { isVictory, isObserver };
         this.gameResult = result;
+        const popupVictory = isVictory && !isObserver;
         if (this.jsxRenderer && this.viewport) {
             [result.popup] = this.jsxRenderer.render(jsx(GameResultPopup, {
-                type: isVictory && !isObserver
+                type: popupVictory
                     ? GameResultType.MpVictory
                     : GameResultType.MpDefeat,
                 viewport: this.viewport.value
@@ -1363,6 +1377,7 @@ export class GameScreen extends RootScreen {
             const debugRoot = (window as any).__ra2debug;
             if (debugRoot) {
                 debugRoot.resultPopupTick = game?.currentTick;
+                debugRoot.resultPopupType = popupVictory ? 'victory' : 'defeat';
             }
         }
         if (!isObserver) {
@@ -1437,7 +1452,8 @@ export class GameScreen extends RootScreen {
                 });
             }
 
-            if (!isObserver && game) {
+            // A player who resigned (Observe) was logged when it resigned.
+            if (!isObserver && !localPlayer?.resigned && game) {
                 this.logGame(game, isVictory);
             }
 

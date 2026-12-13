@@ -22,6 +22,7 @@
 //                   SavourDelay x 900 = 90 ticks later, then the score screen
 //                   within 3 s of `onEnd`              AC-7..AC-10, AC-15,
 //                                                      5.5ck AC-2 AC-8 AC-9
+//                   `game.localResult` and the popup type   5.5ch AC-8
 //
 // The outcome is read ONLY from the engine: the `defeated` flags, `game.onEnd`
 // and the score screen's DOM. The scenario never calls `game.end()`, never
@@ -367,7 +368,7 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     // The page's own clock at onEnd; Date.now() here reads the same system clock.
     const endAt = end.endAtMs ?? Date.now();
     await caption(page, `${head}\nD: result flagged at tick ${end.flagTick}, onEnd at tick ${end.endTick}; `
-        + `the score screen is GUI, not world (${win ? 'AC-7..AC-10' : 'AC-14 AC-15 AC-9'}, 5.5ck AC-2 AC-8 AC-9)`);
+        + `the score screen is GUI, not world (${win ? 'AC-7..AC-10' : 'AC-14 AC-15 AC-9'}, 5.5ck AC-2 AC-8 AC-9, 5.5ch AC-8)`);
     log(`  onEnd at tick ${end.endTick}: ${sec(end.endTick - windowTick)} after the window, ${sec(end.endTick - startTick)} from the mark`);
     log(`  result flagged at tick ${end.flagTick}, popup shown at tick ${end.popupTick}, onEnd ${end.endTick - end.flagTick} ticks after the flag`);
     // yr-savour-delay-end-wait (5.5ck), SPEC-END-22: retail flags the result, keeps the
@@ -380,6 +381,15 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     expect(end.popupTick !== null && end.popupTick < end.endTick,
         '5.5ck AC-8: the result popup is shown on a tick before onEnd',
         { popupTick: end.popupTick, flagTick: end.flagTick, endTick: end.endTick });
+    // yr-last-human-defeat-ends-match (5.5ch), SPEC-END-23: Game decides the result of
+    // the local player at the flag (game.localResult), and the popup follows it.
+    log(`  localResult at onEnd ${end.localResult}, popup type ${end.popupType}`);
+    expect(end.localResult === (win ? 'win' : 'lose'),
+        `5.5ch: game.localResult at onEnd is ${win ? 'win' : 'lose'}`,
+        { localResult: end.localResult, outcome: p.outcome });
+    expect(end.popupType === (win ? 'victory' : 'defeat'),
+        '5.5ch AC-8: the result popup type matches the outcome',
+        { popupType: end.popupType, localResult: end.localResult, outcome: p.outcome });
     log(`  defeated at end ${JSON.stringify(end.defeatedAtEnd)}; PlayerDefeated ${JSON.stringify(end.defeats)}; stalemate ${end.stalemate}`);
     const local = end.defeatedAtEnd.find((q) => q.local);
     const botEnd = end.defeatedAtEnd.find((q) => !q.local);
