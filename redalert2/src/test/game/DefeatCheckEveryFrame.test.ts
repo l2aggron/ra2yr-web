@@ -64,7 +64,11 @@ function makeGame(opts: { shortGame?: boolean } = {}) {
     game._onResultFlagged = new EventDispatcher();
     game.roundEndToTenTicks = false;
     game.gameOpts = { shortGame: !!opts.shortGame, humanPlayers: [], aiPlayers: [{}, {}] };
-    game.rules = { general: { baseUnit: ['AMCV', 'SMCV'] }, audioVisual: { savourDelay: 0.1 } };
+    game.rules = {
+        general: { baseUnit: ['AMCV', 'SMCV'] },
+        audioVisual: { savourDelay: 0.1 },
+        ai: { buildRefineries: ['NAREFN', 'GAREFN', 'YAREFN'] },
+    };
     game.events = { dispatch: () => undefined };
     game.stalemateDetectTrait = undefined;
     game.mapShroudTrait = { getPlayerShroud: () => undefined };
@@ -249,10 +253,14 @@ describe('updateDefeatedPlayers keeps its asset rules (SPEC-END-2, SPEC-END-3)',
         return red.defeated;
     }
 
-    test('Short Game off: any significant object outside a transport counts, limbo included', () => {
+    // Task yr-short-game-off-active-counters (5.5cg) replaced the old rule
+    // ("any significant object outside a transport, limbo included") with the
+    // retail Active counters. ShortGameOffCounters.test.ts covers the rest.
+    test('Short Game off: a unit on the map counts, a unit in limbo does not, Insignificant does not exclude a unit', () => {
         expect(defeatedWith(false, [asset(ObjectType.Infantry, 'E1')])).toBe(false);
-        expect(defeatedWith(false, [asset(ObjectType.Infantry, 'E1', { limboData: {} })])).toBe(false);
+        expect(defeatedWith(false, [asset(ObjectType.Infantry, 'E1', { limboData: {} })])).toBe(true);
         expect(defeatedWith(false, [asset(ObjectType.Infantry, 'E1', { limboData: { inTransport: true } })])).toBe(true);
+        expect(defeatedWith(false, [asset(ObjectType.Infantry, 'CIV1', { insignificant: true })])).toBe(false);
         expect(defeatedWith(false, [asset(ObjectType.Building, 'GAWALL', { insignificant: true })])).toBe(true);
         expect(defeatedWith(false, [])).toBe(true);
     });

@@ -4,7 +4,7 @@ import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
 import { MedianPing } from './MedianPing';
 import { ScreenType, MainMenuScreenType } from '@/gui/screen/ScreenType';
 import { sleep } from '@puzzl/core/lib/async/sleep';
-import { GameStatus, countsAsShortGameBuilding } from '@/game/Game';
+import { GameStatus, countsAsShortGameBuilding, countsAsShortGameOffAsset, isShortGameBaseUnit } from '@/game/Game';
 import { GameTurnManager } from '@/game/GameTurnManager';
 import { ActionFactory } from '@/game/action/ActionFactory';
 import { ActionQueue } from '@/game/action/ActionQueue';
@@ -789,8 +789,8 @@ export class GameScreen extends RootScreen {
                 const ownedObjects = player.getOwnedObjects(true);
                 const qualifyingAssets = shortGame
                     ? ownedObjects.filter((object: any) => (object.isBuilding?.() && countsAsShortGameBuilding(object, game.rules)) ||
-                        game.rules.general.baseUnit.includes(object.name))
-                    : ownedObjects.filter((object: any) => !object.rules.insignificant && !object.limboData?.inTransport);
+                        isShortGameBaseUnit(object, game.rules))
+                    : ownedObjects.filter((object: any) => countsAsShortGameOffAsset(object, game.rules));
                 return {
                     name: player.name,
                     defeated: Boolean(player.defeated),

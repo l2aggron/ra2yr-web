@@ -64,6 +64,8 @@ function makeGame(shortGame: boolean) {
     game.gameOpts = { shortGame, humanPlayers: [], aiPlayers: [{}, {}] };
     game.rules = {
         general: { baseUnit: ['AMCV', 'SMCV'] },
+        // With Short Game off a YAREFN counts as BuildRefinery[2] (SPEC-END-16).
+        ai: { buildRefineries: ['NAREFN', 'GAREFN', 'YAREFN'] },
         hasObject: (name: string, type: ObjectType) => type === ObjectType.Vehicle && name in UNITS,
         getObject: (name: string, type: ObjectType) => (type === ObjectType.Vehicle ? UNITS[name] : undefined),
     };

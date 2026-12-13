@@ -9,7 +9,7 @@ export class ObjectRules {
     private alternateArcticArt: boolean = false;
     private crushable: boolean = false;
     private crushSound?: string;
-    private dontScore: boolean = false;
+    public dontScore: boolean = false;
     private insignificant: boolean = false;
     private legalTarget: boolean = true;
     private noShadow: boolean = false;

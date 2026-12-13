@@ -10,6 +10,13 @@ export class AiRules {
     // With it set and more than one human, a skirmish computer house takes
     // the next stronger difficulty section (SPEC-DIFF-4).
     public compEasyBonus: boolean = true;
+    /**
+     * [AI] BuildRefinery, Rules+0x8E4. With Short Game off, retail's defeat
+     * check counts the on-map buildings of entry [2] (SPEC-END-16).
+     */
+    get buildRefineries(): readonly string[] {
+        return this.buildRefinery;
+    }
     readIni(ini: any): AiRules {
         this.buildPower = ini.getArray("BuildPower");
         this.buildRefinery = ini.getArray("BuildRefinery");

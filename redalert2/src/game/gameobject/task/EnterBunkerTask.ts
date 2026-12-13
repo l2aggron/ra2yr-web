@@ -61,6 +61,9 @@ export class EnterBunkerTask extends EnterBuildingTask {
         this.game.limboObject(e, {
             // Retail keeps the dug-in tank drawn between the bunker's halves.
             keepRendered: true,
+            // Retail never limbos it (UpdateBunker @0x458E50), so it stays in
+            // the Short-Game-off asset count (countsAsShortGameOffAsset).
+            inTankBunker: true,
             selected: false,
             controlGroup: this.game
                 .getUnitSelection()
