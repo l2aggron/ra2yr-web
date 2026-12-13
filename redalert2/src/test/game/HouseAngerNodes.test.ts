@@ -349,3 +349,17 @@ describe('alliances (MakeAlly @0x4F9B70, MakeEnemy @0x4F9F90, SPEC-TGT-43/44)', 
         expect(p('A').enemyHouse).toBe(p('B'));
     });
 });
+
+describe('the AI step for a house without a start location (scenario-load AC-8)', () => {
+    test('a campaign AI house (startLocation undefined) skips the seed step and does not throw', () => {
+        const { p, tick, game } = makeGame([{ name: 'H' }, { name: 'A1', ai: true }, { name: 'A2', ai: true }]);
+        // A campaign house is made with no start location (GameFactory.createCampaignPlayer).
+        (p('A1') as any).startLocation = undefined;
+        expect(() => tick()).not.toThrow();
+        expect(p('A1').angerNodes.every(node => node.anger === 0)).toBe(true);
+        expect(p('A1').enemyHouse).toBeUndefined();
+        // The skirmish bot beside it still seeds (the step runs for a house with a start).
+        expect(p('A2').angerToward(p('H'))).toBe(1);
+        expect(game.currentTick).toBe(1);
+    });
+});

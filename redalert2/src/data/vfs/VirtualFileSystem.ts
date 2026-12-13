@@ -228,21 +228,6 @@ export class VirtualFileSystem {
                 }
             }
         }
-        // The scenario archives, after the expansion mixes: retail
-        // MixFile::LoadAll mounts every `MAPSMD*.MIX` (YR) and then every
-        // `MAPS*.MIX` (gamemd.exe.c c:255377, c:255411), and the scenario
-        // loader names one by `MAPSMD%02d.MIX` / `MAPS%02d.MIX` (c:97281,
-        // c:97288). A campaign map (sov06lmd.map in mapsmd03.mix) resolves by
-        // its file name through them.
-        const scenarioPrefixes = engineType === EngineType.YurisRevenge ? ["mapsmd", "maps"] : ["maps"];
-        for (const prefix of scenarioPrefixes) {
-            for (let i = 0; i <= 99; i++) {
-                const filename = `${prefix}${pad(i, "00")}.mix`;
-                if (rfsEntries.has(filename) && !this.hasArchive(filename)) {
-                    await this.addMixFile(filename);
-                }
-            }
-        }
         const mapExtensions = [".mmx"];
         if (engineType === EngineType.YurisRevenge) {
             mapExtensions.push(".yro");
@@ -263,6 +248,40 @@ export class VirtualFileSystem {
             }
         }
         this.logger.info("Finished loading extra mix files.");
+    }
+    /**
+     * The scenario archives, mounted after the core (implicit) mixes so that
+     * none can shadow a core file (the first archive added wins). Retail's
+     * secondary mix init, no-CD branch (RA2YR_ReSource gamemd.exe.c): it
+     * mounts every `MAPSMD*.MIX` (c:255377-255409); only when none exists does
+     * it mount every `MAPS*.MIX` (c:255411-255440; a found MAPSMD jumps past
+     * that loop). The CD branch (c:255444-255477) mounts one `MAPSMD%02d.MIX`
+     * and one `MAPS%02d.MIX` for the CD number; the port has no CD, so it takes
+     * the no-CD branch. Red Alert 2 has no md set and mounts every `MAPS*.MIX`.
+     * A campaign map (sov06lmd.map in mapsmd03.mix) resolves by its file name
+     * through them.
+     */
+    async loadScenarioMixFiles(engineType: EngineType): Promise<void> {
+        const rfsEntries = new Set<string>();
+        for await (const entry of this.rfs.getEntries()) {
+            rfsEntries.add(entry.toLowerCase());
+        }
+        const present = (prefix: string): string[] => {
+            const found: string[] = [];
+            for (let i = 0; i <= 99; i++) {
+                const filename = `${prefix}${pad(i, "00")}.mix`;
+                if (rfsEntries.has(filename))
+                    found.push(filename);
+            }
+            return found;
+        };
+        const mdArchives = engineType === EngineType.YurisRevenge ? present("mapsmd") : [];
+        const archives = mdArchives.length ? mdArchives : present("maps");
+        for (const filename of archives) {
+            if (!this.hasArchive(filename)) {
+                await this.addMixFile(filename);
+            }
+        }
     }
     async loadStandaloneFiles(options?: {
         exclude?: string[];

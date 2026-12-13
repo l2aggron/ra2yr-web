@@ -146,6 +146,7 @@ export function loadHeadlessEngine(gameResDir: string): Promise<HeadlessEngine> 
         await vfs.loadExtraMixFiles(EngineType.YurisRevenge);
         vfs.addArchive(new MixFile(VirtualFile.fromBytes(readFileSync(CUSTOM_MIX_PATH), 'ra2cd.mix').stream), 'ra2cd.mix');
         await vfs.loadImplicitMixFiles(EngineType.YurisRevenge, { audioBag: false });
+        await vfs.loadScenarioMixFiles(EngineType.YurisRevenge);
         Engine.loadRules();
         return { gameResDir, vfs };
     });

@@ -227,6 +227,11 @@ export class GameFactory {
         if (countryName === undefined) {
             throw new Error("Rules have no [Countries] entry 0");
         }
+        // ceiling: a player house whose HouseType has `Multiplay=no` becomes
+        // neutral (Player.ts, `isNeutral = !country.isPlayable()`), and
+        // GameLoader then throws "The campaign game has no human house". No
+        // stock mission does this; queue row 1.2 (houses from `[Houses]` with
+        // their own playability) lifts it.
         const country: Country = Country.factory(countryName, rules as any);
         const colorKey = houseSection?.getString("Color") ?? "";
         const color = rules.colors.get(colorKey) ?? rules.colors.values().next().value;

@@ -319,7 +319,11 @@ function makeFakeGame() {
     } as any;
 }
 
-function makeBoris(elite: boolean, { startLocation = START_NW, isAi = false } = {}) {
+function makeBoris(elite: boolean, options: { startLocation?: number; isAi?: boolean } = {}) {
+    // An explicit `startLocation: undefined` stays undefined (a campaign house);
+    // only an absent key takes the default.
+    const startLocation = 'startLocation' in options ? options.startLocation : START_NW;
+    const isAi = options.isAi ?? false;
     return {
         rules: borisRules,
         owner: { startLocation, isAi },
@@ -431,11 +435,14 @@ describe('Boris airstrike - the entry edge (SPEC-AIR-9)', () => {
         expect([tile.rx, tile.ry, tile.rx === MAP_SIZE.width - 1 || tile.ry === MAP_SIZE.height - 1]).toEqual([tile.rx, tile.ry, true]);
     });
 
-    test('an owner without a start location gets the edge nearest the target', () => {
-        const { trait } = launch(false, { startLocation: undefined as any });
+    test('an owner without a start location (a campaign house, scenario-load AC-8) gets the edge nearest the target', () => {
+        const { trait, boris, game, building } = launch(false, { startLocation: undefined });
+        expect(boris.owner.startLocation).toBeUndefined();
         expect(trait.getPlanes().length).toBe(2);
-        const tile = trait.getPlanes()[0].obj.tile;
-        expect(tile.rx === 0 || tile.ry === 0 || tile.rx === MAP_SIZE.width - 1 || tile.ry === MAP_SIZE.height - 1).toBe(true);
+        // Target (15, 15) on the 30x30 grid: the south and east edges are 14
+        // away, north and west 15; the first nearest candidate is the south lane.
+        const entry = (trait as any).chooseEntryPoint(boris, building.centerTile, game);
+        expect([entry.x, entry.y]).toEqual([TARGET_TILE.x, MAP_SIZE.height - 1]);
     });
 });
 

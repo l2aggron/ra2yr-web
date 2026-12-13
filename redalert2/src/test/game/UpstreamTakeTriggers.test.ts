@@ -233,3 +233,44 @@ describe('AC-4 executors read their parameter from action.params[1]', () => {
         expect(triggers.getGlobalVariable(12 as any)).toBe(false);
     });
 });
+
+describe('ChangeHouse / AllChangeHouse with a house without a start location (scenario-load AC-8)', () => {
+    // 4475 is the first location house id (start location 0); one start on the map.
+    const LOCATION_0 = 4475;
+    const gameWith = (players: any[], changed: any[]): any => ({
+        map: { startingLocations: [{ x: 1, y: 1 }] },
+        getAllPlayers: () => players,
+        changeObjectOwner: (obj: any, p: any) => changed.push([obj, p]),
+    });
+    const spawnedObject = () => {
+        const obj: any = Object.create(GameObject.prototype);
+        obj.isSpawned = true;
+        return obj;
+    };
+
+    test('ChangeHouse to a location id does not match a campaign house and changes nothing, without a throw', () => {
+        const campaign = { startLocation: undefined, country: { id: 6 } };
+        const changed: any[] = [];
+        const obj = spawnedObject();
+        const executor = executors.create(mapAction(TriggerActionType.ChangeHouse, LOCATION_0), trigger) as any;
+        expect(() => executor.execute(gameWith([campaign], changed), [obj])).not.toThrow();
+        expect(changed).toEqual([]);
+        // The same id finds a skirmish house sitting on start location 0.
+        const skirmish = { startLocation: 0, country: { id: 7 } };
+        executor.execute(gameWith([campaign, skirmish], changed), [obj]);
+        expect(changed).toEqual([[obj, skirmish]]);
+    });
+
+    test('AllChangeHouse to a location id does not match a campaign house and changes nothing, without a throw', () => {
+        const owned = [{ n: 'a' }];
+        const source = { startLocation: undefined, country: { id: 3, name: trigger.houseName }, getOwnedObjects: () => owned };
+        const campaign = { startLocation: undefined, country: { id: 6, name: 'Other' } };
+        const changed: any[] = [];
+        const executor = executors.create(mapAction(TriggerActionType.AllChangeHouse, LOCATION_0), trigger) as any;
+        expect(() => executor.execute(gameWith([source, campaign], changed))).not.toThrow();
+        expect(changed).toEqual([]);
+        const skirmish = { startLocation: 0, country: { id: 7, name: 'Third' } };
+        executor.execute(gameWith([source, campaign, skirmish], changed));
+        expect(changed).toEqual([[owned[0], skirmish]]);
+    });
+});

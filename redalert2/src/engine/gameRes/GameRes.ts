@@ -482,6 +482,8 @@ export class GameRes {
         await vfs.loadExtraMixFiles(Engine.getActiveEngine());
         await this.loadCustomMix(vfs);
         await this.loadMixes(config, cdnLoader, vfs, onProgress);
+        // After the core mixes, so a scenario archive cannot shadow a core file.
+        await vfs.loadScenarioMixFiles(Engine.getActiveEngine());
         await Engine.loadMapList();
         await this.initUiCssVariables(this.rootEl);
         return cdnLoader;

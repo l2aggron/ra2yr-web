@@ -168,3 +168,22 @@ describe("the bot's refinery predicate excludes the mobile Slave Miner (SPEC-BOT
         expect(priority([smin, yarefn])).toBeGreaterThan(0);
     });
 });
+
+describe('getPlayerData for a house without a start location (scenario-load AC-8, SPEC-HSCN-13)', () => {
+    const apiOver = (players: any[]) => {
+        const game: any = {
+            rules: {},
+            map: { startingLocations: [{ x: 3, y: 4 }, { x: 40, y: 50 }] },
+            getPlayerByName: (name: string) => players.find((p) => p.name === name),
+        };
+        return new GameApi(game, false);
+    };
+    const house = (name: string, startLocation: number | undefined) =>
+        ({ name, startLocation, country: undefined, isObserver: false, isAi: false, isCombatant: () => true, credits: 0 });
+
+    test('a campaign house (startLocation undefined) reads no start location and does not throw', () => {
+        const api = apiOver([house('campaign', undefined), house('skirmish', 1)]);
+        expect(api.getPlayerData('campaign').startLocation).toBeUndefined();
+        expect(api.getPlayerData('skirmish').startLocation).toEqual(expect.objectContaining({ x: 40, y: 50 }));
+    });
+});

@@ -155,7 +155,7 @@ function makePlane(rules: any, weaponRules: any, owner: any, id: number) {
     return plane;
 }
 
-function makeOwner(startLocation: number) {
+function makeOwner(startLocation: number | undefined) {
     return { startLocation };
 }
 
@@ -661,5 +661,26 @@ describe('AllyParaDropInf/Num size mismatch is refused by the rules parser (AC-1
     test('AC-16 more Num entries than Inf entries throws a RangeError', () => {
         const ini = new IniFile('[General]\nAllyParaDropInf=GIParadrop\nAllyParaDropNum=5,3\n');
         expect(() => new ParadropRules().readIni(ini.getSection('General')!)).toThrow(RangeError);
+    });
+});
+
+describe('Spy Plane launch - an owner without a start location (scenario-load AC-8)', () => {
+    test('a campaign house (startLocation undefined) launches from the edge nearest the target, without a throw', () => {
+        // The target (TARGET_TILE) is nearest one edge; with no start location
+        // the anchor is the target itself (SpyPlaneEffect.chooseEntryEdge).
+        const owner = makeOwner(undefined);
+        const { spypRules, weaponRules } = buildAircraft();
+        const paradrop = buildParadrop(['GIParadrop'], [5]);
+        const audioVisual = buildAudioVisual();
+        const game = makeFakeGame(owner, { spypRules, weaponRules, paradrop, audioVisual });
+        const targetTile = game.tileAt(TARGET_TILE.x, TARGET_TILE.y);
+        const effect = new SpyPlaneEffect(SuperWeaponType.SpyPlane, owner, targetTile);
+        expect(() => effect.onStart(game)).not.toThrow();
+        expect(game.spawned.length).toBe(1);
+        const tile = game.spawned[0].tile;
+        const distances = [TARGET_TILE.y, MAP_SIZE - 1 - TARGET_TILE.y, TARGET_TILE.x, MAP_SIZE - 1 - TARGET_TILE.x];
+        const nearest = Math.min(...distances);
+        const onEdge = [tile.ry === 0, tile.ry === MAP_SIZE - 1, tile.rx === 0, tile.rx === MAP_SIZE - 1];
+        expect(distances.some((d, i) => d === nearest && onEdge[i])).toBe(true);
     });
 });

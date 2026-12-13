@@ -209,8 +209,12 @@ for (const name of ["ra2md.mix", "langmd.mix", "multimd.mix", "expandmd01.mix"])
     }
 }
 
-// The campaign scenarios: the VFS mounts mapsmdNN.mix and mapsNN.mix from the
-// resource root, as retail MixFile::LoadAll does (VirtualFileSystem.loadExtraMixFiles).
+// The campaign scenarios: after the core mixes the VFS mounts every
+// mapsmdNN.mix from the resource root, or every mapsNN.mix when there is no
+// mapsmdNN.mix (VirtualFileSystem.loadScenarioMixFiles), as retail's secondary
+// mix init does: gamemd.exe.c c:255377-255409 (MAPSMD*), c:255411-255440
+// (MAPS*, only when no MAPSMD), c:255444-255477 (the CD branch). Both sets are
+// copied so an RA2 resource root works too.
 console.log("== Copying scenario archives (maps*.mix, mapsmd*.mix)");
 for (const entry of readdirSync(RETAIL)) {
     if (/^maps(md)?\d\d\.mix$/i.test(entry)) {

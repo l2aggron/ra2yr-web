@@ -15,7 +15,10 @@
  * - `INIClass::GetBool` (asm:199214-199245) on Intro, Brief, Win, Lose, Action,
  *   PostScore and PreMapSelect reads a string and looks it up with
  *   LookupNameIndex (the movie list); an unknown name keeps the default -1.
- *   The port keeps the name, with "" for "no movie".
+ *   The port keeps the raw text of the value (`Win=<none>` gives "<none>"),
+ *   and "" when the key is absent. Resolving the name against the movie list,
+ *   with -1 for a name not in it, belongs to the movie consumer (the campaign
+ *   shell rows).
  * - `Scenario::FindBuildingTypeByName` (asm:199360-199400) on Theme reads a
  *   string and finds it in a string list (the theme list); an unknown name
  *   (`No theme`) gives -1. The port keeps the name, with "" for "no theme".
@@ -29,19 +32,19 @@ export class MapBasic {
     nextScenario = "";
     /** c:539491, string, buffer 0x104. Default "" (c:534368). */
     altNextScenario = "";
-    /** c:539492, movie name. Default "" (field -1, c:534541). */
+    /** c:539492, raw movie name (not resolved to the list). Default "" (field -1, c:534541). */
     intro = "";
-    /** c:539493, movie name. Default "". */
+    /** c:539493, raw movie name (not resolved to the list). Default "". */
     brief = "";
-    /** c:539494 (`off_83E188`), movie name. Default "". */
+    /** c:539494 (`off_83E188`), raw movie name (not resolved to the list). Default "". */
     win = "";
-    /** c:539495, movie name. Default "". */
+    /** c:539495, raw movie name (not resolved to the list). Default "". */
     lose = "";
-    /** c:539496, movie name. Default "". */
+    /** c:539496, raw movie name (not resolved to the list). Default "". */
     action = "";
-    /** c:539497, movie name. Default "". */
+    /** c:539497, raw movie name (not resolved to the list). Default "". */
     postScore = "";
-    /** c:539498, movie name. Default "". */
+    /** c:539498, raw movie name (not resolved to the list). Default "". */
     preMapSelect = "";
     /** c:539499, bool, scenario+0x34BC. Default false (c:534572). */
     multiplayerOnly = false;
