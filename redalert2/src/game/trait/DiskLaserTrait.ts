@@ -130,7 +130,7 @@ export class DiskLaserTrait {
      */
     private rangeTo(firer: any, firerPos: Vector3, target: any, targetPos: Vector3): number {
         let distance = firer.zone === ZoneType.Air
-            ? Math.hypot(targetPos.x - firerPos.x, targetPos.z - firerPos.z)
+            ? Math.sqrt((targetPos.x - firerPos.x) * (targetPos.x - firerPos.x) + (targetPos.z - firerPos.z) * (targetPos.z - firerPos.z))
             : firerPos.distanceTo(targetPos);
         if (target.obj?.isBuilding()) {
             const foundation = target.obj.getFoundation();

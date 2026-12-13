@@ -1,3 +1,4 @@
+import { GameMath } from "@/game/math/GameMath";
 import { MovementZone } from "@/game/type/MovementZone";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { Coords } from "@/game/Coords";
@@ -402,7 +403,9 @@ export function fleeFacing8(self: { x: number; y: number }, attacker: { x: numbe
     const selfY = Math.floor(self.y);
     const attackerX = Math.floor(attacker.x);
     const attackerY = Math.floor(attacker.y);
-    const angle = Math.atan2(attackerY - selfY, selfX - attackerX);
+    // ceiling: GameMath.atan2 is a polynomial (~1e-5 rad error), so a bearing within ~1e-5 rad of a
+    // sector boundary can land in the neighbouring sector. Upgrade path: an exact integer bearing.
+    const angle = GameMath.atan2(attackerY - selfY, selfX - attackerX);
     const dir16 = Math.trunc((angle - Math.PI / 2) * RADIANS_TO_DIR16) & 0xffff;
     const octant = (((dir16 >> 12) + 1) >> 1) & 7;
     return (octant + roll - 2) & 7;

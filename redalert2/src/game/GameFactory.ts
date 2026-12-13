@@ -69,15 +69,15 @@ interface MultiplayerCountry {
     name: string;
 }
 export class GameFactory {
-    static create(gameOptions: GameCreationOptions, mapData: any, baseRules: IniFile, baseArt: IniFile, aiConfig: any, modRules: IniFile, additionalRules: IniFile[], randomSeed1: number | string, randomSeed2: number, gameOpts: GameOpts, gameModeRegistry: GameModeRegistry, skipStalemate: boolean, botConfig: any, debugFlags: any, speedCheat: any, debugBotIndex?: any, actionLogger?: any): Game {
+    static create(gameOptions: GameCreationOptions, mapData: any, baseRules: IniFile, baseArt: IniFile, aiConfig: any, modRules: IniFile, additionalRules: IniFile[], randomSeed1: number | string, randomSeed2: number, gameOpts: GameOpts, gameModeRegistry: GameModeRegistry, skipStalemate: boolean, botConfig: any, logger: any, speedCheat: any, debugBotIndex?: any, actionLogger?: any): Game {
         const mergedRules: IniFile = baseRules.clone().mergeWith(modRules);
         for (const additionalRule of additionalRules) {
             mergedRules.mergeWith(additionalRule);
         }
         mergedRules.mergeWith(gameOptions as any);
         const mergedArt: IniFile = baseArt.clone().mergeWith(gameOptions.artOverrides ?? new IniFile());
-        const rules: Rules = new Rules(mergedRules, debugFlags);
-        const art: Art = new Art(rules, mergedArt, gameOptions, debugFlags);
+        const rules: Rules = new Rules(mergedRules, logger);
+        const art: Art = new Art(rules, mergedArt, gameOptions, logger);
         const ai: Ai = new Ai(aiConfig);
         rules.applySpecialFlags(gameOptions.specialFlags as any);
         GameOptSanitizer.sanitize(gameOpts, rules);

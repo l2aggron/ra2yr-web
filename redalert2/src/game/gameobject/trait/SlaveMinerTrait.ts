@@ -19,7 +19,7 @@ import { GatherOreTask } from '@/game/gameobject/task/harvester/GatherOreTask';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { OrderType } from '@/game/order/OrderType';
 
-const tileDistance = (a: { rx: number; ry: number }, b: { rx: number; ry: number }): number => Math.round(Math.hypot(a.rx - b.rx, a.ry - b.ry));
+const tileDistance = (a: { rx: number; ry: number }, b: { rx: number; ry: number }): number => Math.round(Math.sqrt((a.rx - b.rx) * (a.rx - b.rx) + (a.ry - b.ry) * (a.ry - b.ry)));
 
 /** A live move anywhere in this task: retail's `FootClass::Destination` (+0x5A4) is set. */
 const hasLiveMove = (task: any): boolean => !task.isCancelling() &&

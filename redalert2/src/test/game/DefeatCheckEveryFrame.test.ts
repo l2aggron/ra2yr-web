@@ -62,7 +62,7 @@ function makeGame(opts: { shortGame?: boolean } = {}) {
     game.currentTime = 0;
     game._onEnd = new EventDispatcher();
     game._onResultFlagged = new EventDispatcher();
-    game.roundEndToTenTicks = false;
+    game.isNetworkGame = false;
     game.gameOpts = { shortGame: !!opts.shortGame, humanPlayers: [], aiPlayers: [{}, {}] };
     game.rules = {
         general: { baseUnit: ['AMCV', 'SMCV'] },

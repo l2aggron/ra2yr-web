@@ -3,7 +3,22 @@ import react from '@vitejs/plugin-react';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import fs from 'fs';
 import path from 'path';
+import { execSync } from 'child_process';
 const devPort = 4000;
+// The LAN handshake compares this id (src/network/lan/NetIdentity.ts): two peers on different
+// builds refuse each other instead of playing into a desync.
+// ceiling: a dirty tree gets the same id as its HEAD commit; commit before a network playtest.
+const buildId = (() => {
+    const { version } = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'));
+    let sha = 'nogit';
+    try {
+        sha = execSync('git rev-parse --short HEAD', { cwd: __dirname, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    }
+    catch (e) {
+        console.warn('[vite.config] git rev-parse failed, build id gets "nogit":', (e as Error).message);
+    }
+    return `${version}+${sha}`;
+})();
 // Mirrors the iOS shell's ra2app://app/gameres/ mount so the ?shell code path
 // (first-launch asset seeding) is testable in a desktop browser.
 // RA2_GAMERES_DIR lets a worktree serve the main tree's imported assets
@@ -34,6 +49,7 @@ const manualHttpsConfig = fs.existsSync('./certs/server.key') && fs.existsSync('
 // with the COOP/COEP headers below. Used for embedded-browser dev and the iOS shell.
 const useHttp = !!process.env.RA2_HTTP;
 export default defineConfig({
+    define: { __RA2_BUILD_ID__: JSON.stringify(buildId) },
     plugins: [react(), serveGameResDev(), ...(manualHttpsConfig || useHttp ? [] : [basicSsl()])],
     server: {
         host: '0.0.0.0',

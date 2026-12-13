@@ -225,7 +225,7 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
         // advances the item by one frame of it. It follows the base Cost: a FactoryPlant
         // discount lowers what is paid (creditsEach), not how long the item takes.
         const itemCost = currentItem.creditsEach;
-        const finalBuildTime = currentItem.rules.cost && !this.speedCheat.value
+        const finalBuildTime = currentItem.rules.cost && (gameState.isNetworkGame || !this.speedCheat.value)
             ? this.getBuildTimeFrames(currentItem.rules, factoryCount, player.production.buildSpeedModifier)
             : 54;
         const playerCredits = player.credits;

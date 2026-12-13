@@ -71,6 +71,10 @@ function createInitialMessages(): UiChatMessage[] {
     return [];
 }
 
+export function shouldSurfaceLogEntry(entry: { level?: string; text: string }): boolean {
+    return entry.level === 'error' || shouldSurfaceSystemLog(entry.text);
+}
+
 function shouldSurfaceSystemLog(text: string): boolean {
     return /fail|error|not support|unsupport|unable|cannot|timed out|interrupt|disconnect|closed|denied|not allow|unrecogniz|exception/i.test(text);
 }
@@ -222,13 +226,13 @@ export const LanSetup: React.FC<LanSetupProps> = ({
         const handleRoomSnapshot = (nextSnapshot: LanRoomSnapshot) => {
             setRoomSnapshot(nextSnapshot);
         };
-        const handleMeshLog = (entry: { text: string }) => {
-            if (shouldSurfaceSystemLog(entry.text)) {
+        const handleMeshLog = (entry: { level?: string; text: string }) => {
+            if (shouldSurfaceLogEntry(entry)) {
                 appendSystemMessage(entry.text);
             }
         };
-        const handleRoomLog = (entry: { text: string }) => {
-            if (shouldSurfaceSystemLog(entry.text)) {
+        const handleRoomLog = (entry: { level?: string; text: string }) => {
+            if (shouldSurfaceLogEntry(entry)) {
                 appendSystemMessage(entry.text);
             }
         };

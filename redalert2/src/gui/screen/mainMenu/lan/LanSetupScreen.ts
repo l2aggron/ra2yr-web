@@ -5,6 +5,8 @@ import { LanSetup } from '@/gui/screen/mainMenu/lan/component/LanSetup';
 import { MusicType } from '@/engine/sound/Music';
 import { LanMatchSession } from '@/network/lan/LanMatchSession';
 import { LanMeshSession } from '@/network/lan/LanMeshSession';
+import { createNetIdentity } from '@/network/lan/NetIdentity';
+import { Engine } from '@/engine/Engine';
 import type { IceServerEntry } from '@/network/lan/IceServersConfig';
 import { ChatHistory } from '@/gui/chat/ChatHistory';
 import { LanRoomSession } from '@/network/lan/LanRoomSession';
@@ -105,7 +107,7 @@ export class LanSetupScreen extends MainMenuScreen {
         iceServers?: IceServerEntry[]
     ) {
         super();
-        this.meshSession = new LanMeshSession(iceServers);
+        this.meshSession = new LanMeshSession(iceServers, createNetIdentity(Engine.getModHash()));
         this.title = '';
         this.musicType = MusicType.Intro;
         const savedLanPlayerName = this.localPrefs.getItem(StorageKey.LanPlayerName)?.trim();

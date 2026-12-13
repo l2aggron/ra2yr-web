@@ -7,6 +7,7 @@ import {
     LanPeerIdentity,
 } from '@/network/lan/LanQrPayload';
 import { defaultIceServers, IceServerEntry } from '@/network/lan/IceServersConfig';
+import { compareNetIdentity, createNetIdentity, describeNetRejection, NetIdentity, NetRejectReason } from '@/network/lan/NetIdentity';
 import { formatSdpCandidateSummary, getSdpCandidateWarning, summarizeSdpCandidates } from '@/network/lan/SdpCandidateDiagnostics';
 
 type ControlEnvelope =
@@ -15,6 +16,13 @@ type ControlEnvelope =
         roomId: string;
         self: LanPeerIdentity;
         members: LanPeerIdentity[];
+        identity: NetIdentity;
+    }
+    | {
+        type: 'reject';
+        roomId: string;
+        reason: NetRejectReason;
+        identity: NetIdentity;
     }
     | {
         type: 'room-sync';
@@ -69,6 +77,8 @@ interface LinkContext {
     channel?: RTCDataChannel;
     role: LinkRole;
     status: LinkStatus;
+    /** True once the peer's hello carried an identity equal to ours. Until then only hello and reject are read. */
+    verified: boolean;
 }
 
 interface PendingInvite {
@@ -166,8 +176,11 @@ export class LanMeshSession {
 
     private readonly iceServers: readonly IceServerEntry[];
 
-    constructor(iceServers: readonly IceServerEntry[] = defaultIceServers()) {
+    private readonly localIdentity: NetIdentity;
+
+    constructor(iceServers: readonly IceServerEntry[] = defaultIceServers(), localIdentity: NetIdentity = createNetIdentity(0)) {
         this.iceServers = iceServers;
+        this.localIdentity = localIdentity;
         this.members.set(this.self.id, this.self);
     }
 
@@ -381,6 +394,7 @@ export class LanMeshSession {
             pc: createPeerConnection(this.iceServers),
             role,
             status: 'connecting',
+            verified: false,
         };
         this.linksByKey.set(context.key, context);
         if (peer) {
@@ -401,6 +415,7 @@ export class LanMeshSession {
             pc: createPeerConnection(this.iceServers),
             role,
             status: 'connecting',
+            verified: false,
         };
         this.linksByKey.set(context.key, context);
         this.directLinks.set(peer.id, context);
@@ -541,13 +556,25 @@ export class LanMeshSession {
             roomId: this.roomId,
             self: { ...this.self },
             members: this.getMemberList(),
+            identity: { ...this.localIdentity },
         });
+
+        if (context.role === 'joiner') {
+            this.activeQrPayload = undefined;
+        }
+    }
+
+    // Runs when the peer's hello matched our identity: only now is the peer announced to the room.
+    private handleLinkVerified(context: LinkContext): void {
+        if (!context.peer || !this.roomId) {
+            return;
+        }
 
         if (context.role === 'inviter') {
             this.log('info', `${context.peer.name} joined the room; establishing direct links with the other members.`);
             this.broadcastRoomSync();
             Array.from(this.directLinks.values())
-                .filter((link) => link.peer && link.peer.id !== context.peer!.id && link.status === 'connected')
+                .filter((link) => link.peer && link.peer.id !== context.peer!.id && link.status === 'connected' && link.verified)
                 .forEach((link) => {
                     this.sendDirectEnvelope(link.peer!.id, {
                         type: 'member-join',
@@ -563,7 +590,6 @@ export class LanMeshSession {
         }
 
         if (context.role === 'joiner') {
-            this.activeQrPayload = undefined;
             this.log('info', 'Joined the room. Waiting for direct links with the other members to be set up automatically.');
         }
 
@@ -571,6 +597,62 @@ export class LanMeshSession {
             this.log('info', `Direct link established with ${context.peer.name}.`);
             this.broadcastRoomSync();
         }
+    }
+
+    private handleHello(context: LinkContext, payload: Extract<ControlEnvelope, { type: 'hello' }>): void {
+        const mismatch = compareNetIdentity(this.localIdentity, payload.identity);
+        if (mismatch) {
+            const name = context.peer?.name ?? payload.self?.name ?? 'unknown player';
+            try {
+                this.safeSend(context, {
+                    type: 'reject',
+                    roomId: this.roomId ?? payload.roomId,
+                    reason: mismatch.reason,
+                    identity: { ...this.localIdentity },
+                });
+            }
+            catch (error) {
+                this.log('warn', `Could not tell ${name} why the connection was refused: ${(error as Error).message}`);
+            }
+            this.log('error', `Connection to ${name} refused: ${describeNetRejection(mismatch.reason, mismatch.ours, mismatch.theirs)}.`);
+            const wasJoinerLink = context.role === 'joiner';
+            this.dropPeerLink(context);
+            if (wasJoinerLink) {
+                // The refused peer is our inviter: the room is theirs, so leave it.
+                this.reset();
+            }
+            return;
+        }
+        context.verified = true;
+        this.mergeMembers(payload.self, ...payload.members);
+        this.dispatchSnapshot();
+        this.handleLinkVerified(context);
+    }
+
+    private handleReject(context: LinkContext, payload: Extract<ControlEnvelope, { type: 'reject' }>): void {
+        const name = context.peer?.name ?? 'The other player';
+        const field = payload.reason === 'missing' ? undefined : payload.reason;
+        const ours = field && String(this.localIdentity[field]);
+        const theirs = field && payload.identity ? String(payload.identity[field]) : undefined;
+        this.log('error', `${name} refused the connection: ${describeNetRejection(payload.reason, ours, theirs)}.`);
+        const wasJoinerLink = context.role === 'joiner';
+        this.dropPeerLink(context);
+        if (wasJoinerLink) {
+            this.reset();
+        }
+    }
+
+    // Closes one link and forgets its peer without announcing a leave: the peer never counted as a member.
+    private dropPeerLink(context: LinkContext): void {
+        this.linksByKey.delete(context.key);
+        context.status = 'closed';
+        if (context.peer) {
+            this.directLinks.delete(context.peer.id);
+            this.members.delete(context.peer.id);
+        }
+        this.disposeLink(context);
+        this.broadcastRoomSync();
+        this.dispatchSnapshot();
     }
 
     private handleLinkClosed(context: LinkContext, reason: 'left' | 'disconnect'): void {
@@ -623,10 +705,17 @@ export class LanMeshSession {
             return;
         }
 
+        if (!context.verified && payload.type !== 'hello' && payload.type !== 'reject') {
+            this.log('warn', `Dropped a ${String(payload.type)} message from ${context.peer?.name ?? 'an unverified player'} before its hello.`);
+            return;
+        }
+
         switch (payload.type) {
             case 'hello':
-                this.mergeMembers(payload.self, ...payload.members);
-                this.dispatchSnapshot();
+                this.handleHello(context, payload);
+                return;
+            case 'reject':
+                this.handleReject(context, payload);
                 return;
             case 'room-sync':
                 this.mergeMembers(...payload.members);
@@ -771,7 +860,7 @@ export class LanMeshSession {
 
     private broadcastEnvelope(envelope: ControlEnvelope, excludedPeerId?: string): void {
         Array.from(this.directLinks.values())
-            .filter((context) => context.peer && context.peer.id !== excludedPeerId && context.status === 'connected')
+            .filter((context) => context.peer && context.peer.id !== excludedPeerId && context.status === 'connected' && context.verified)
             .forEach((context) => {
                 try {
                     this.safeSend(context, envelope);

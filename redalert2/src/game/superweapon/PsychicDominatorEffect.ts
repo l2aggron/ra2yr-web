@@ -136,7 +136,7 @@ export class PsychicDominatorEffect extends SuperWeaponEffect {
         const tileFinder = new RadialTileFinder(game.map.tiles, game.map.mapBounds, this.tile, { width: 1, height: 1 }, 0, range, () => true);
         let tile;
         while ((tile = tileFinder.getNextTile())) {
-            if (Math.hypot(tile.rx - this.tile.rx, tile.ry - this.tile.ry) > range + 0.5) {
+            if (Math.sqrt((tile.rx - this.tile.rx) * (tile.rx - this.tile.rx) + (tile.ry - this.tile.ry) * (tile.ry - this.tile.ry)) > range + 0.5) {
                 continue;
             }
             for (const object of game.map.getGroundObjectsOnTile(tile)) {

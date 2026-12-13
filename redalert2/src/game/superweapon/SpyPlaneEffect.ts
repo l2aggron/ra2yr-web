@@ -144,7 +144,7 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
     }
 
     private tileDistance(a: { rx: number; ry: number }, b: { rx: number; ry: number }): number {
-        return Math.hypot(a.rx - b.rx, a.ry - b.ry);
+        return Math.sqrt((a.rx - b.rx) * (a.rx - b.rx) + (a.ry - b.ry) * (a.ry - b.ry));
     }
 
     /**

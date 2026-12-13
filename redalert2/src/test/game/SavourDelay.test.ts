@@ -44,7 +44,7 @@ function building(name: string): any {
  * The listeners attach to the dispatchers directly, so the file loads on a
  * Game with no `onResultFlagged` getter.
  */
-function makeGame(opts: { savourDelay?: number; roundEndToTenTicks?: boolean; killAt: number }) {
+function makeGame(opts: { savourDelay?: number; isNetworkGame?: boolean; killAt: number }) {
     const playerList = new PlayerList();
     const alliances = new Alliances(playerList);
     const red = new Player('Red', PLAYABLE, 0);
@@ -72,7 +72,7 @@ function makeGame(opts: { savourDelay?: number; roundEndToTenTicks?: boolean; ki
     game.currentTime = 0;
     game._onEnd = new EventDispatcher();
     game._onResultFlagged = new EventDispatcher();
-    game.roundEndToTenTicks = !!opts.roundEndToTenTicks;
+    game.isNetworkGame = !!opts.isNetworkGame;
     game.gameOpts = { shortGame: false, humanPlayers: [], aiPlayers: [{}, {}] };
     game.rules = { general: { baseUnit: ['AMCV', 'SMCV'] }, audioVisual: { savourDelay: opts.savourDelay ?? 0.1 } };
     game.events = { dispatch: () => undefined };
@@ -181,15 +181,15 @@ describe('SPEC-END-22: the result is flagged first, the match ends SavourDelay x
         expect(env.ends).toEqual([F + 90]);
     });
 
-    test('AC-6: WHERE roundEndToTenTicks is on, onEnd fires on the first multiple of 10 at or after F + 90', () => {
-        const rounded = makeGame({ killAt: 13, roundEndToTenTicks: true });
+    test('AC-6: WHERE isNetworkGame is on, onEnd fires on the first multiple of 10 at or after F + 90', () => {
+        const rounded = makeGame({ killAt: 13, isNetworkGame: true });
         rounded.runThrough(300);
         expect(rounded.flags).toEqual([13]);
         expect(rounded.ends).toEqual([110]);
-        const even = makeGame({ killAt: 20, roundEndToTenTicks: true });
+        const even = makeGame({ killAt: 20, isNetworkGame: true });
         even.runThrough(300);
         expect(even.ends).toEqual([110]);
-        const plain = makeGame({ killAt: 13, roundEndToTenTicks: false });
+        const plain = makeGame({ killAt: 13, isNetworkGame: false });
         plain.runThrough(300);
         expect(plain.ends).toEqual([103]);
     });

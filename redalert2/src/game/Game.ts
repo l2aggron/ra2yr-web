@@ -62,12 +62,12 @@ export class Game {
     // (SPEC-END-22). Both stay undefined until the flag.
     public resultFlagTick?: number;
     public savourEndTick?: number;
-    // Retail Flag_To_Win 0x4FC9E0 rounds the end frame up to a multiple of 10
-    // when GameMode is neither 0 nor 5 (LAN, Internet; c:213662-213696).
+    // Network game (GameMode neither 0 nor 5): the end frame rounds up to a multiple
+    // of 10 (Flag_To_Win 0x4FC9E0, c:213662-213696) and local cheats are off.
     // ceiling: a network replay played back does not set this flag, so its end
     // can come up to 9 ticks earlier than in the recorded match. Upgrade path:
     // store the flag in the replay's game options.
-    public roundEndToTenTicks: boolean = false;
+    public isNetworkGame: boolean = false;
     // The result of the local player, set at the flag (SPEC-END-18, -23).
     // Undefined until the flag, and for a local player that is an observer
     // from the lobby.
@@ -965,7 +965,7 @@ export class Game {
         // no MultiplayPassive test. The port reads all of this as "a human
         // ally of the local player lives". Upgrade path: identify the
         // predicates and replace the ally test with retail's count.
-        if (this.roundEndToTenTicks && (!hostile || living.length === 1) &&
+        if (this.isNetworkGame && (!hostile || living.length === 1) &&
             this.alliances.getAllies(me).some((p: any) => !p.isAi && p.isCombatant())) {
             return { result: 'win' };
         }
@@ -981,7 +981,7 @@ export class Game {
         this.localResult = localResult;
         this.resultFlagTick = this.currentTick;
         let endTick = this.currentTick + Math.round(this.rules.audioVisual.savourDelay * 900);
-        if (this.roundEndToTenTicks) {
+        if (this.isNetworkGame) {
             endTick = Math.ceil(endTick / 10) * 10;
         }
         this.savourEndTick = endTick;

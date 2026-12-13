@@ -10,6 +10,7 @@
  * initialiser at .c:140300-140412. The link that steps through it lives in the
  * simulation (DiskLaserTrait); this module is the pure part a test can pin.
  */
+import { GameMath } from '@/game/math/GameMath';
 export const RING_POINT_COUNT = 16;
 /** Ring radius in leptons (`* 240.0` in the table initialiser). */
 export const RING_RADIUS = 240;
@@ -18,19 +19,20 @@ export const SWEEP_STEPS = 8;
 /** Retail EndIntensity of a ring segment's LaserDrawClass (`0.5f`, .c:140830, .c:140877); the final beam's is 0 (.c:140754). */
 export const RING_SEGMENT_END_INTENSITY = 0.5;
 
-// Angles in degrees of the 16 table points, copied from the initialiser,
-// including its irregular 235 (a 225 would be regular) and the 22/67/112/157
-// roundings. x = cos * 240, y = sin * 240; point 0 is straight north (y < 0 is
-// north in lepton space), point 4 east, point 8 south, point 12 west.
+// The 16 table points as literals, so no sin or cos runs in the simulation (a host
+// engine may round them differently). They are round(cos * 240), round(sin * 240) of
+// the angles in degrees below, copied from the initialiser, including its irregular
+// 235 (a 225 would be regular) and the 22/67/112/157 roundings. Point 0 is straight
+// north (y < 0 is north in lepton space), point 4 east, point 8 south, point 12 west.
 // The decompile labels the x term `ArcTan2`; it can only be the cosine (the
 // points lie on a circle) - an inference, not a read.
-const RING_ANGLES = [270, 292, 315, 337, 0, 22, 45, 67, 90, 112, 135, 157, 180, 202, 235, 257];
-
-export const RING_POINTS: ReadonlyArray<{ x: number; y: number }> = RING_ANGLES.map((degrees) => {
-    const radians = 0.0174532925199433 * degrees;
-    // `+ 0` turns a rounded -0 into 0.
-    return { x: Math.round(Math.cos(radians) * RING_RADIUS) + 0, y: Math.round(Math.sin(radians) * RING_RADIUS) + 0 };
-});
+// Angles: 270, 292, 315, 337, 0, 22, 45, 67, 90, 112, 135, 157, 180, 202, 235, 257.
+export const RING_POINTS: ReadonlyArray<{ x: number; y: number }> = [
+    { x: 0, y: -240 }, { x: 90, y: -223 }, { x: 170, y: -170 }, { x: 221, y: -94 },
+    { x: 240, y: 0 }, { x: 223, y: 90 }, { x: 170, y: 170 }, { x: 94, y: 221 },
+    { x: 0, y: 240 }, { x: -90, y: 223 }, { x: -170, y: 170 }, { x: -221, y: 94 },
+    { x: -240, y: 0 }, { x: -223, y: -90 }, { x: -138, y: -197 }, { x: -54, y: -234 },
+];
 
 /**
  * Sector (0 = north, clockwise, 16 of them) that `Fire` starts the sweep from:
@@ -40,7 +42,9 @@ export const RING_POINTS: ReadonlyArray<{ x: number; y: number }> = RING_ANGLES.
 export function diskLaserStartSector(dx: number, dy: number): number {
     // Retail CalcAngle(firer.y - target.y, target.x - firer.x): counter-clockwise
     // from east. The 16-bit facing is (angle - 90 degrees) * -65536 / 2pi.
-    const angle = Math.atan2(-dy, dx);
+    // ceiling: GameMath.atan2 is a polynomial (~1e-5 rad error), so a bearing within ~1e-5 rad of a
+    // sector boundary can land in the neighbouring sector. Upgrade path: an exact integer bearing.
+    const angle = GameMath.atan2(-dy, dx);
     const facing = Math.round((angle - Math.PI / 2) * -10430.06004058427) & 0xffff;
     const targetSector = (((facing >> 11) + 1) >> 1) & 0xf;
     return (targetSector + 8) % RING_POINT_COUNT;

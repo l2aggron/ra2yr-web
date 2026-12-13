@@ -56,7 +56,7 @@ function makeGame(opts: {
     local: string | 'observer';
     allies?: [string, string][];
     kills: Record<number, string[]>;
-    roundEndToTenTicks?: boolean;
+    isNetworkGame?: boolean;
     // Seat pairs whose alliance breaks inside an object update of that tick.
     breaks?: Record<number, [string, string][]>;
 }) {
@@ -102,7 +102,7 @@ function makeGame(opts: {
     game.currentTime = 0;
     game._onEnd = new EventDispatcher();
     game._onResultFlagged = new EventDispatcher();
-    game.roundEndToTenTicks = !!opts.roundEndToTenTicks;
+    game.isNetworkGame = !!opts.isNetworkGame;
     game.gameOpts = {
         shortGame: false,
         humanPlayers,
@@ -229,7 +229,7 @@ describe('SPEC-END-23: the result of the local player', () => {
             local: 'L',
             allies: [['L', 'H2']],
             kills: { 5: ['L'], 20: ['E'] },
-            roundEndToTenTicks: true,
+            isNetworkGame: true,
         });
         env.runThrough(19);
         expect(env.flags).toEqual([]);
@@ -298,7 +298,7 @@ describe('the decision is made again on each defeat during the savour (AcceptDef
         allies: [['L', 'H2'], ['L', 'A'], ['H2', 'A']],
         kills,
         breaks,
-        roundEndToTenTicks: true,
+        isNetworkGame: true,
     });
 
     test('a network ally win stays win when a player other than the local one is defeated during the savour', () => {
@@ -346,7 +346,7 @@ describe('the decision is made again on each defeat during the savour (AcceptDef
             local: 'L',
             allies: [['L', 'H2']],
             kills: { 5: ['L'], 10: ['H2'] },
-            roundEndToTenTicks: true,
+            isNetworkGame: true,
         });
         env.runThrough(300);
         expect(env.player('X').defeated).toBe(false);

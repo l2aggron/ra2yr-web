@@ -1128,9 +1128,9 @@ export class GameScreen extends RootScreen {
         const gameEndHandler = () => this.onGameEnd(game, localPlayer, eva, replay);
         game.onEnd.subscribe(gameEndHandler);
         this.disposables.add(() => game.onEnd.unsubscribe(gameEndHandler));
-        // Retail rounds the end frame to a multiple of 10 in the LAN and
-        // Internet modes (Flag_To_Win 0x4FC9E0, c:213662-213696).
-        game.roundEndToTenTicks = !this.isSinglePlayer;
+        // Marks a LAN or Internet game: the end frame rounds to a multiple of 10
+        // (Flag_To_Win 0x4FC9E0) and the local cheats stay off.
+        game.isNetworkGame = !this.isSinglePlayer;
         game.start?.();
         // Save-game load: resimulate the recorded ticks synchronously before
         // the render loop starts, so play resumes exactly at the saved tick.

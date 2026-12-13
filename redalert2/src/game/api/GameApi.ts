@@ -315,9 +315,13 @@ export class GameApi {
         return Math.floor(random * (max - min + 1)) + min;
     }
     generateRandom(): number {
-        return this.useGameRandom
-            ? this.game.generateRandom()
-            : Math.random();
+        if (this.useGameRandom) {
+            return this.game.generateRandom();
+        }
+        if (this.game.isNetworkGame) {
+            throw new Error('GameApi: Math.random in a network game would desync the peers; construct GameApi with useGameRandom = true');
+        }
+        return Math.random();
     }
     getTickRate(): number {
         return this.game.speed.value * GameSpeed.BASE_TICKS_PER_SECOND;

@@ -1,4 +1,5 @@
 import React from 'react';
+import { cheatCommandsAllowed } from '@/gui/screen/game/cheatCommands';
 import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
 import { SoundKey } from '@/engine/sound/SoundKey';
 import { ChannelType } from '@/engine/sound/ChannelType';
@@ -622,7 +623,7 @@ export class CombatantUi {
         worldInteraction.registerKeyCommand(KeyCommandType.CenterOnRadarEvent, lastRadarEventCmd);
         this.disposables.add(this.game.events.subscribe((event: any) => lastRadarEventCmd.handleGameEvent(event)));
         const syncCheatCommands = () => {
-            if (this.runtimeVars.cheatsEnabled.value) {
+            if (cheatCommandsAllowed(this.isSinglePlayer, this.runtimeVars.cheatsEnabled.value)) {
                 worldInteraction
                     .registerKeyCommand(KeyCommandType.BuildCheat, () => (this.speedCheat.value = !this.speedCheat.value))
                     .registerKeyCommand(KeyCommandType.FreeMoney, () => (this.player.credits += 10000))
