@@ -18,7 +18,7 @@ const ally: any = { name: 'ally' };
 const enemy: any = { name: 'enemy' };
 const neutral: any = { name: 'neutral' };
 
-type Spec = { id: string; owner: any; pos: Vector3; size?: number };
+type Spec = { id: string; owner: any; pos: Vector3; size?: number; destroyed?: boolean; unspawned?: boolean };
 
 // The cells a stub building covers: a size x size foundation centred on its coordinates.
 // The map stub lets the pre-fix tile-disc walk run too, so a red run fails on behaviour.
@@ -37,8 +37,8 @@ function setup(buildings: Spec[], opts: { radius?: number } = {}) {
     const shieldArgs: any[] = [];
     const objs = buildings.map((b) => ({
         isBuilding: () => true,
-        isDestroyed: false,
-        isSpawned: true,
+        isDestroyed: !!b.destroyed,
+        isSpawned: !b.unspawned,
         owner: b.owner,
         position: { worldPosition: b.pos },
         cells: coveredCells(b.pos, b.size),
@@ -135,6 +135,26 @@ describe('Force Shield (SPEC-SW-25)', () => {
         ]);
         expect(Math.hypot(high.x - centre().x, high.z - centre().z)).toBeLessThan(RADIUS * L);
         expect(s.shielded).toEqual(['flat']);
+    });
+
+    test('AC-1 a destroyed or unspawned (limbo) building inside the circle is not shielded', () => {
+        const s = run([
+            { id: 'live', owner: caster, pos: at(10, 0) },
+            { id: 'dead', owner: caster, pos: at(20, 0), destroyed: true },
+            { id: 'limbo', owner: ally, pos: at(30, 0), unspawned: true },
+        ]);
+        expect(s.shielded).toEqual(['live']);
+    });
+
+    test('AC-4 on a sloped target cell the centre sits on the slope (CellClass::GetCoords 0x480A30)', () => {
+        // rampType 1 rises half a level at the centre; a building level with that floor,
+        // one lepton inside the radius, is in. Measured from the cell's flat level it
+        // would be about 52 leptons lower and fall outside.
+        const tile = { rx: 20, ry: 30, z: 0, rampType: 1 };
+        const floor = Coords.tile3dToWorld(20.5, 30.5, 0.5);
+        const pos = new Vector3(floor.x + RADIUS * L - 1, floor.y, floor.z);
+        const s = run([{ id: 'level', owner: caster, pos }], tile as any);
+        expect(s.shielded).toEqual(['level']);
     });
 
     test('AC-5 target cell (0, 0) at height 0 shields no building', () => {

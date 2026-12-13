@@ -57,6 +57,13 @@ describe('Force Shield invoke anim (SPEC-SW-25)', () => {
         expect(created[0].pos.y).toBe(deck.y + 5);
     });
 
+    test('AC-7 on a sloped cell the height is the floor at the cell centre (CellClass::GetCoords 0x480A30)', () => {
+        // rampType 1 rises half a level at the centre.
+        const created = fire({ rx: 12, ry: 7, z: 2, rampType: 1 });
+        const floor = Coords.tile3dToWorld(12.5, 7.5, 2.5);
+        expect(created[0].pos.y).toBeCloseTo(floor.y + 5, 9);
+    });
+
     test('AC-7 AudioVisualRules reads ForceShieldInvokeAnim, default FORCSHLD', () => {
         const withKey = new AudioVisualRules().readIni(new IniFile('[AudioVisual]\nForceShieldInvokeAnim=OTHERANIM\n').getSection('AudioVisual') as any);
         expect(withKey.forceShieldInvokeAnim).toBe('OTHERANIM');

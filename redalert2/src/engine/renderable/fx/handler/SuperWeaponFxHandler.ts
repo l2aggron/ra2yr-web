@@ -4,6 +4,7 @@ import { LightningStormFx } from '@/engine/gfx/lighting/LightningStormFx';
 import { GameSpeed } from '@/game/GameSpeed';
 import { SuperWeaponType } from '@/game/type/SuperWeaponType';
 import { Coords } from '@/game/Coords';
+import { rampHeightAt } from '@/game/theater/rampHeights';
 interface Game {
     events: {
         subscribe: (event: EventType, handler: (event: any) => void) => {
@@ -91,8 +92,11 @@ export class SuperWeaponFxHandler {
             }
             else if (weaponType === SuperWeaponType.ForceShield) {
                 // Retail: target cell centre, plus the bridge height, Z + 5 leptons (Launch case 10).
-                const elevation = this.game.map.tileOccupation.getBridgeOnTile(event.atTile)?.tileElevation ?? 0;
-                const pos = Coords.tile3dToWorld(event.atTile.rx + 0.5, event.atTile.ry + 0.5, event.atTile.z + elevation);
+                // CellClass::GetCoords 0x480A30 takes the floor height at the centre, slope included.
+                const tile = event.atTile;
+                const slope = tile.rampType ? rampHeightAt(0.5, 0.5, tile.rampType) : 0;
+                const elevation = this.game.map.tileOccupation.getBridgeOnTile(tile)?.tileElevation ?? 0;
+                const pos = Coords.tile3dToWorld(tile.rx + 0.5, tile.ry + 0.5, tile.z + slope + elevation);
                 pos.y += 5;
                 this.renderableManager.createTransientAnim(this.game.rules.audioVisual.forceShieldInvokeAnim, (anim) => {
                     anim.setPosition(pos);
