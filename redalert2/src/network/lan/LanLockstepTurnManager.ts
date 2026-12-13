@@ -5,6 +5,7 @@ import { NoAction } from '@/game/action/NoAction';
 import { Parser } from '@/network/gameopt/Parser';
 import { Serializer } from '@/network/gameopt/Serializer';
 import { LanMatchSession, LanResolvedTurn, LanTurnCheckpoint } from '@/network/lan/LanMatchSession';
+import { isValidTurnSchedule, LanTurnSchedule } from '@/network/lan/LanTurnSchedule';
 import { EventDispatcher } from '@/util/event';
 
 export interface LanDesyncInfo {
@@ -45,14 +46,25 @@ export class LanLockstepTurnManager {
         private readonly inputActions: { dequeueAll(): any[] },
         private readonly actionFactory: any,
         private readonly matchSession: LanMatchSession,
+        private readonly schedule: LanTurnSchedule,
         private readonly actionLogger?: { debug(message: string): void },
         private readonly lockstepLogger?: { debug?(message: string): void; warn?(message: string): void },
         private readonly replayRecorder?: { recordActions?(tick: number, actions: any[]): void; recordTick?(tick: number): void }
-    ) { }
+    ) {
+        if (!isValidTurnSchedule(schedule)) {
+            throw new Error(`Invalid LAN turn schedule: ${JSON.stringify(schedule)}`);
+        }
+    }
 
     init(): void {
         this.computeGameTurn(this.game.speed.value);
         this.matchSession.onActionsReceived.subscribe(this.handleActionsReceived);
+        // Nobody can dequeue an action early enough to run on a boundary tick below the delay, so
+        // every peer opens the match with empty turns for them (retail stamps its first events
+        // CurrentFrame + MaxAhead, c:486851-486855, and runs the frames before them empty).
+        for (let tick = 0; tick < this.schedule.inputDelayTicks; tick += this.schedule.turnTicks) {
+            this.submitTurn(tick, [new NoAction()]);
+        }
     }
 
     getTurnMillis(): number {
@@ -77,8 +89,10 @@ export class LanLockstepTurnManager {
         }
 
         const tick = this.game.currentTick;
-        if (this.game.status !== GameStatus.Ended) {
-            const localTurnId = this.submitLocalTurn(tick);
+        // Only a boundary tick sends, waits and executes a turn; the ticks between run the
+        // simulation alone (retail protocol 2, c:485443-485446 and c:485584-485586).
+        if (this.game.status !== GameStatus.Ended && tick % this.schedule.turnTicks === 0) {
+            const localTurnId = this.submitLocalTurn(tick + this.schedule.inputDelayTicks);
             if (localTurnId) {
                 this.onActionsSent.dispatch(this, localTurnId);
             }
@@ -90,6 +104,7 @@ export class LanLockstepTurnManager {
             }
 
             this.updateLagState(false, tick);
+            this.submittedTicks.delete(tick);
             const desync = this.findDesync(resolvedTurn);
             if (desync) {
                 this.setErrorState();
@@ -131,15 +146,19 @@ export class LanLockstepTurnManager {
         this.gameTurnMillis = 1000 / (speed * GameSpeed.BASE_TICKS_PER_SECOND);
     }
 
-    private submitLocalTurn(tick: number): string | undefined {
-        if (this.submittedTicks.has(tick)) {
+    /**
+     * Dequeues the local actions as the turn of `executionTick`, at most once per tick: a peer
+     * that waits on its boundary tick calls this again for the same execution tick.
+     */
+    private submitLocalTurn(executionTick: number): string | undefined {
+        if (this.submittedTicks.has(executionTick)) {
             return undefined;
         }
-        let actions = this.inputActions.dequeueAll();
-        if (!actions.length) {
-            actions = [new NoAction()];
-        }
+        const actions = this.inputActions.dequeueAll();
+        return this.submitTurn(executionTick, actions.length ? actions : [new NoAction()]);
+    }
 
+    private submitTurn(tick: number, actions: any[]): string {
         const actionData = this.serializer.serializePlayerActions(actions.map((action: any) => ({
             id: action.actionType,
             params: action.serialize?.() ?? new Uint8Array(),

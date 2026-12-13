@@ -65,6 +65,15 @@ type ControlEnvelope =
         roomId: string;
         from: LanPeerIdentity;
         payload: unknown;
+    }
+    | {
+        // Round-trip probe on one direct link: `t` is the sender's clock, echoed back in the pong.
+        type: 'ping';
+        t: number;
+    }
+    | {
+        type: 'pong';
+        t: number;
     };
 
 type LinkRole = 'inviter' | 'joiner' | 'mesh-offerer' | 'mesh-answerer';
@@ -79,6 +88,11 @@ interface LinkContext {
     status: LinkStatus;
     /** True once the peer's hello carried an identity equal to ours. Until then only hello and reject are read. */
     verified: boolean;
+    /** Send times of the pings that have no pong yet; a pong is accepted only for one of these. */
+    pendingPingTimes?: Set<number>;
+    /** The newest round trips of this link, in ms, at most ROUND_TRIP_SAMPLES of them. */
+    roundTripSamples?: number[];
+    pingTimer?: ReturnType<typeof setInterval>;
 }
 
 interface PendingInvite {
@@ -133,6 +147,12 @@ export interface LanMeshAppMessage {
 }
 
 const ICE_GATHER_TIMEOUT_MILLIS = 10000;
+/** One ping per direct link per second, from the moment its hello matched until it closes. */
+const PING_INTERVAL_MILLIS = 1000;
+/** Retail averages up to 256 samples per connection (lead: ra2-engine net-protocol.md section 3.1). */
+const ROUND_TRIP_SAMPLES = 256;
+/** A ping with no pong after this many newer pings is forgotten, so a silent peer cannot grow the set. */
+const MAX_PENDING_PINGS = 16;
 
 function generateId(): string {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -180,9 +200,16 @@ export class LanMeshSession {
 
     private readonly localIdentity: NetIdentity;
 
-    constructor(iceServers: readonly IceServerEntry[] = defaultIceServers(), localIdentity: NetIdentity = createNetIdentity(0)) {
+    private readonly now: () => number;
+
+    constructor(
+        iceServers: readonly IceServerEntry[] = defaultIceServers(),
+        localIdentity: NetIdentity = createNetIdentity(0),
+        now: () => number = () => performance.now()
+    ) {
         this.iceServers = iceServers;
         this.localIdentity = localIdentity;
+        this.now = now;
         this.members.set(this.self.id, this.self);
     }
 
@@ -192,6 +219,27 @@ export class LanMeshSession {
 
     getSelf(): LanPeerIdentity {
         return { ...this.self };
+    }
+
+    /** The average round trip in ms of each verified direct link that has answered a ping. */
+    getRoundTripMillisByPeer(): Record<string, number> {
+        const result: Record<string, number> = {};
+        this.directLinks.forEach((context, peerId) => {
+            const samples = context.roundTripSamples;
+            if (context.verified && samples?.length) {
+                result[peerId] = samples.reduce((sum, sample) => sum + sample, 0) / samples.length;
+            }
+        });
+        return result;
+    }
+
+    /**
+     * The worst average round trip over this peer's own direct links, in ms, or 0 when no link
+     * has answered a ping yet. Retail's Response_Time() is the same worst-over-connections value
+     * (research R-8.2; lead: ra2-engine net-protocol.md section 3.3).
+     */
+    getWorstRoundTripMillis(): number {
+        return Math.max(0, ...Object.values(this.getRoundTripMillisByPeer()));
     }
 
     ensureLocalRoom(): LanMeshSnapshot {
@@ -626,6 +674,73 @@ export class LanMeshSession {
         this.mergeMembers(payload.self, ...payload.members);
         this.dispatchSnapshot();
         this.handleLinkVerified(context);
+        this.startPinging(context);
+    }
+
+    private startPinging(context: LinkContext): void {
+        if (context.pingTimer !== undefined) {
+            return;
+        }
+        this.sendPing(context);
+        context.pingTimer = setInterval(() => {
+            if (!this.linksByKey.has(context.key)) {
+                this.stopPinging(context);
+                return;
+            }
+            this.sendPing(context);
+        }, PING_INTERVAL_MILLIS);
+    }
+
+    private stopPinging(context: LinkContext): void {
+        if (context.pingTimer !== undefined) {
+            clearInterval(context.pingTimer);
+            context.pingTimer = undefined;
+        }
+    }
+
+    private sendPing(context: LinkContext): void {
+        const t = this.now();
+        const pending = context.pendingPingTimes ??= new Set<number>();
+        try {
+            this.safeSend(context, { type: 'ping', t });
+        }
+        catch (error) {
+            // A closed channel is reported by its own close event; a probe that cannot go out is only skipped.
+            this.log('warn', `Could not send a ping to ${context.peer?.name ?? 'unknown player'}: ${(error as Error).message}`);
+            return;
+        }
+        pending.add(t);
+        if (pending.size > MAX_PENDING_PINGS) {
+            pending.delete(pending.values().next().value as number);
+        }
+    }
+
+    private handlePing(context: LinkContext, payload: Extract<ControlEnvelope, { type: 'ping' }>): void {
+        if (typeof payload.t !== 'number' || !Number.isFinite(payload.t)) {
+            return;
+        }
+        try {
+            this.safeSend(context, { type: 'pong', t: payload.t });
+        }
+        catch (error) {
+            this.log('warn', `Could not answer a ping from ${context.peer?.name ?? 'unknown player'}: ${(error as Error).message}`);
+        }
+    }
+
+    // Network input is untrusted: only the echo of a ping this link sent and has not seen answered counts.
+    private handlePong(context: LinkContext, payload: Extract<ControlEnvelope, { type: 'pong' }>): void {
+        if (typeof payload.t !== 'number' || !context.pendingPingTimes?.delete(payload.t)) {
+            return;
+        }
+        const roundTrip = this.now() - payload.t;
+        if (!(roundTrip >= 0)) {
+            return;
+        }
+        const samples = context.roundTripSamples ??= [];
+        samples.push(roundTrip);
+        if (samples.length > ROUND_TRIP_SAMPLES) {
+            samples.shift();
+        }
     }
 
     private handleReject(context: LinkContext, payload: Extract<ControlEnvelope, { type: 'reject' }>): void {
@@ -753,6 +868,12 @@ export class LanMeshSession {
                     payload: payload.payload,
                     timestamp: Date.now(),
                 });
+                return;
+            case 'ping':
+                this.handlePing(context, payload);
+                return;
+            case 'pong':
+                this.handlePong(context, payload);
                 return;
             default:
                 this.log('warn', 'Received a network control message of unknown type.');
@@ -930,6 +1051,7 @@ export class LanMeshSession {
     }
 
     private disposeLink(context: LinkContext, delayPcClose = false): void {
+        this.stopPinging(context);
         try {
             context.channel?.close();
         }

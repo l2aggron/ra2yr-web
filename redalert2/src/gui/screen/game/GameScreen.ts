@@ -690,7 +690,9 @@ export class GameScreen extends RootScreen {
         };
     }
     private initLockstep(game: any, localPlayer: any, actionFactory: any, actionQueue: any, replayRecorder: any, lanMatchSession: LanMatchSession): any {
-        const lockstepManager = new LanLockstepTurnManager(game, localPlayer, actionQueue, actionFactory, lanMatchSession, this.actionLogger, this.lockstepLogger, replayRecorder);
+        // The host decided the turn schedule before tick 0; every peer reads it from the launch descriptor.
+        const { turnTicks, inputDelayTicks } = lanMatchSession.getLaunchDescriptor();
+        const lockstepManager = new LanLockstepTurnManager(game, localPlayer, actionQueue, actionFactory, lanMatchSession, { turnTicks, inputDelayTicks }, this.actionLogger, this.lockstepLogger, replayRecorder);
         const onLagStateChange = (lagState: boolean) => {
             this.lagState = lagState;
         };

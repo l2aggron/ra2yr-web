@@ -5,6 +5,7 @@ import { NO_TEAM_ID, OBS_COUNTRY_ID, RANDOM_COLOR_ID, RANDOM_COUNTRY_ID, RANDOM_
 import { SlotInfo, SlotType as NetSlotType } from '@/network/gameopt/SlotInfo';
 import { LanPeerIdentity } from '@/network/lan/LanQrPayload';
 import { LanMeshAppMessage, LanMeshSession, LanMeshSnapshot } from '@/network/lan/LanMeshSession';
+import { decideLanTurnSchedule, isValidTurnSchedule, LanTurnSchedule } from '@/network/lan/LanTurnSchedule';
 import { EventDispatcher } from '@/util/event';
 import { base64StringToUint8Array, uint8ArrayToBase64String } from '@/util/string';
 
@@ -70,6 +71,10 @@ export interface LanLaunchDescriptor {
         screenType: number;
         params?: any;
     };
+    /** Ticks per lockstep turn, decided by the host (LanTurnSchedule). */
+    turnTicks: number;
+    /** Ticks from the boundary tick that dequeues an action to the tick that runs it, decided by the host. */
+    inputDelayTicks: number;
 }
 
 export interface LanRoomMemberSnapshot {
@@ -423,6 +428,8 @@ export class LanRoomSession {
             throw new Error('The room is not ready to start the game yet.');
         }
         const self = this.meshSession.getSelf();
+        // The host decides the turn schedule alone, from its own links (retail: the master, R-9).
+        const schedule = decideLanTurnSchedule(this.roomState.gameOpts.gameSpeed, this.meshSession.getWorstRoundTripMillis());
         const descriptor: LanLaunchDescriptor = {
             kind: 'lan',
             roomId: this.lastMeshSnapshot.roomId ?? '',
@@ -435,6 +442,8 @@ export class LanRoomSession {
             humanAssignments: this.roomState.humanAssignments.map((assignment) => ({ ...assignment })),
             mapTransferStateByPeerId: cloneMapTransferState(this.roomState.mapTransferStateByPeerId),
             returnRoute,
+            turnTicks: schedule.turnTicks,
+            inputDelayTicks: schedule.inputDelayTicks,
         };
         this.launchDescriptor = descriptor;
         this.meshSession.broadcastAppMessage({
@@ -644,6 +653,12 @@ export class LanRoomSession {
     }
 
     private handleStartGame(_from: LanPeerIdentity, message: Extract<LanRoomMessage, { type: 'start-game' }>): void {
+        // The descriptor comes from the network: its schedule is checked before anything runs on it.
+        const schedule: Partial<LanTurnSchedule> | undefined = message.descriptor;
+        if (!isValidTurnSchedule(schedule)) {
+            this.log('error', `The host started a game with an invalid turn schedule (turnTicks=${String(schedule?.turnTicks)}, inputDelayTicks=${String(schedule?.inputDelayTicks)}); the start is ignored.`);
+            return;
+        }
         const descriptor = {
             ...message.descriptor,
             localPeerId: this.meshSession.getSelf().id,

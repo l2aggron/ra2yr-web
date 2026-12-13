@@ -3,8 +3,11 @@ import { version } from '@/version';
 // Injected by vite.config.ts as `<package version>+<git short sha>`; undefined under bun test.
 declare const __RA2_BUILD_ID__: string | undefined;
 
-/** Bump when the LAN control-message format changes in a way old builds cannot read. */
-export const NET_PROTOCOL_VERSION = 1;
+/**
+ * Bump when the LAN control-message format changes in a way old builds cannot read.
+ * 2: ping/pong envelopes and the launch descriptor's turnTicks/inputDelayTicks (task input-delay).
+ */
+export const NET_PROTOCOL_VERSION = 2;
 
 export interface NetIdentity {
     protocol: number;

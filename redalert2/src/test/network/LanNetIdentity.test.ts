@@ -99,6 +99,19 @@ describe('LanMeshSession identity handshake', () => {
         }
     });
 
+    // Task input-delay AC-7: the ping/pong envelopes and the schedule in the launch descriptor
+    // raised the protocol to 2, so a build that speaks protocol 1 is refused at the hello.
+    test('input-delay AC-7: a peer of the previous protocol version (1) is refused', () => {
+        expect(NET_PROTOCOL_VERSION).toBe(2);
+        const { session, feed, hello } = setup();
+        const link = makeLink(session, 'old', 'inviter');
+        feed(link.context, hello('old', { ...LOCAL, protocol: 1 }));
+        expect(link.sent.find((e) => e.type === 'reject')?.reason).toBe('protocol');
+        expect(link.context.verified).toBe(false);
+        expect(link.state.closed).toBe(true);
+        expect((session as any).members.has('old')).toBe(false);
+    });
+
     test('AC-2: a matching hello verifies the link and merges its members', () => {
         const { session, feed, hello } = setup();
         const link = makeLink(session, 'a', 'inviter');
@@ -244,7 +257,7 @@ describe('a peer is listed only after its hello matched', () => {
 describe('NetIdentity', () => {
     test('compareNetIdentity: undefined on a match, first differing field otherwise', () => {
         expect(compareNetIdentity(LOCAL, { ...LOCAL })).toBeUndefined();
-        expect(compareNetIdentity(LOCAL, { ...LOCAL, protocol: 2, build: 'x' })?.reason).toBe('protocol');
+        expect(compareNetIdentity(LOCAL, { ...LOCAL, protocol: NET_PROTOCOL_VERSION + 1, build: 'x' })?.reason).toBe('protocol');
         expect(compareNetIdentity(LOCAL, null)?.reason).toBe('missing');
         expect(compareNetIdentity(LOCAL, { protocol: '1', build: 'a', data: 'b' })?.reason).toBe('missing');
     });
