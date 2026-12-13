@@ -300,11 +300,13 @@ export async function playMatch({ page, config, expect, table, section, log }, p
         'AC-4: the bot reached at least 4 buildings by the end of the window', { maxBuildings: live.maxBuildings });
     expect(live.newUnits.length >= 1,
         'AC-5: the bot produced at least one unit that was absent at the baseline', { newUnits: live.newUnits.length });
-    const cyTile = await page.evaluate(() => {
+    // Only the win branch frames the bot's yard, and only it still has a running game here
+    // (a lose run ended by the bot has left the game screen: __ra2debug.game is gone).
+    const cyTile = win ? await page.evaluate(() => {
         const bot = window.__ra2debug.game.playerList.getCombatants().find((c) => c.name === window.__e2eMatch.botName);
         const cy = bot.getOwnedObjects().find((o) => o.isBuilding?.() && o.rules.constructionYard);
         return cy ? { rx: cy.tile.rx, ry: cy.tile.ry } : null;
-    });
+    }) : null;
     if (win && cyTile) {
         const b = framed.box;
         expect(cyTile.rx >= b.minRx && cyTile.rx <= b.maxRx && cyTile.ry >= b.minRy && cyTile.ry <= b.maxRy,
@@ -355,7 +357,8 @@ export async function playMatch({ page, config, expect, table, section, log }, p
         log(`  ${sent} Attack orders sent in ${polls} polls, ${sentAtThreats} at threats`);
     } else {
         section('C: nobody orders anything; the bot must defeat the player');
-        await caption(page, `${head}\nC: the bot attacks the player base on its own (AC-14)`);
+        // The caption writes into the running game, which is gone after an early defeat.
+        if (!localBeaten) await caption(page, `${head}\nC: the bot attacks the player base on its own (AC-14)`);
         await waitForEnd(page, expect, deadline);
     }
 
@@ -372,7 +375,7 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     if (!end.ended) return { endTick: end.endTick ?? null, forceLeft, outcome: p.outcome, side: side.key, playerCountry: seat.player.country, botCountry: seat.bot.country, forceLanded: force.landed ?? null };
     // The page's own clock at onEnd; Date.now() here reads the same system clock.
     const endAt = end.endAtMs ?? Date.now();
-    await caption(page, `${head}\nD: result flagged at tick ${end.flagTick}, onEnd at tick ${end.endTick}; `
+    if (!localBeaten) await caption(page, `${head}\nD: result flagged at tick ${end.flagTick}, onEnd at tick ${end.endTick}; `
         + `the score screen is GUI, not world (${win ? 'AC-7..AC-10' : 'AC-14 AC-15 AC-9'}, 5.5ck AC-2 AC-8 AC-9, 5.5ch AC-8)`);
     log(`  onEnd at tick ${end.endTick}: ${sec(end.endTick - windowTick)} after the window, ${sec(end.endTick - startTick)} from the mark`);
     log(`  result flagged at tick ${end.flagTick}, popup shown at tick ${end.popupTick}, onEnd ${end.endTick - end.flagTick} ticks after the flag`);
