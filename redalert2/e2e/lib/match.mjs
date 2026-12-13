@@ -12,7 +12,7 @@
 // Nothing here decides the outcome: the tap only observes `game.onEnd`, the
 // `PlayerDefeated` event and the `defeated` flags the engine itself sets.
 import { click, toMenu, toSkirmish } from './browser.mjs';
-import { EventType, ObjectType } from './game.mjs';
+import { EventType } from './game.mjs';
 import { NO_TEAM_ID } from '../../src/game/gameopts/constants.ts';
 
 /** The tick the page is on, or the last one the tap saw once the game is gone. */
@@ -85,7 +85,7 @@ export async function toMatch(page, log, {
  * Observation only: `game.update` is wrapped to read, never to write.
  *
  * `window.__e2eMatch`: `ended`/`endTick`/`endStatus`, `defeatedAtEnd` (the
- * flags as they stood when `onEnd` fired, plus each player's `buildingsKilled`), `stalemate` (the draw route),
+ * flags as they stood when `onEnd` fired, plus each player's `buildingsKilled`: buildings of another player it destroyed with a killer), `stalemate` (the draw route),
  * `flagTick` (the tick `game.onResultFlagged` fired; `onEnd` follows SavourDelay x 900 ticks later,
  * SPEC-END-22), `popupTick` (the tick GameScreen showed the result popup, read when `onEnd` fires),
  * `popupType` (`'victory'` or `'defeat'`, the type of that popup), `localResult` (`game.localResult`
@@ -96,7 +96,7 @@ export async function toMatch(page, log, {
  * `cyTick` (first tick the bot owned a ConstructionYard), `maxBuildings`,
  * `newUnits` (units owned by the bot whose id was absent at install time).
  */
-export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluate(([defeatedType, every, buildingType]) => {
+export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluate(([defeatedType, every, destroyType]) => {
     const debug = window.__ra2debug;
     const game = debug.game;
     const me = debug.localPlayer;
@@ -129,6 +129,15 @@ export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluat
             }
         }
     };
+    // Buildings destroyed by a killer of another player, per killer. Kills (getUnitsKilled)
+    // no longer serve: since 5.5cy an owner change (a garrison, a capture) credits a Kill too.
+    const buildingsDestroyedBy = new Map();
+    game.events.subscribe(destroyType, (event) => {
+        const target = event.target;
+        const killer = event.attackerInfo?.player;
+        if (!killer || !target?.isBuilding?.() || target.owner === killer) return;
+        buildingsDestroyedBy.set(killer.name, (buildingsDestroyedBy.get(killer.name) ?? 0) + 1);
+    });
     game.events.subscribe(defeatedType, (event) => {
         rec.defeats.push({ player: event.target?.name, tick: game.currentTick });
     });
@@ -156,14 +165,14 @@ export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluat
         // getCombatants() drops a defeated player; getNonNeutralPlayers() is the list the score table reads.
         rec.defeatedAtEnd = game.getNonNeutralPlayers().map((p) => ({
             name: p.name, local: p === me, defeated: Boolean(p.defeated),
-            // Kills are credited only with a killer (Game.ts:730); the defeat sweep (Game.ts:916-935) credits none.
-            buildingsKilled: p.getUnitsKilled(buildingType),
+            // Buildings of another player this one destroyed with a killer; the defeat walk has no killer.
+            buildingsKilled: buildingsDestroyedBy.get(p.name) ?? 0,
         }));
         rec.stalemate = Boolean(game.stalemateDetectTrait?.isStale());
     });
     window.__e2eMatch = rec;
     return { tick: game.currentTick, baseline: baseline.size, bot: bot.name };
-}, [EventType.PlayerDefeated, sampleEvery, ObjectType.Building]);
+}, [EventType.PlayerDefeated, sampleEvery, EventType.ObjectDestroy]);
 
 /** A copy of the tap's record that survives the bridge. */
 export const matchState = (page) => page.evaluate(() => ({ ...window.__e2eMatch }));

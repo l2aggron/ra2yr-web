@@ -737,14 +737,20 @@ export class Game {
         }
         if (obj.isTechno()) {
             const originalOwner = obj.mindControllableTrait?.getOriginalOwner() ?? obj.owner;
-            if (killer && (obj.isBuilding() || originalOwner.isCombatant())) {
-                killer.player.addUnitsKilled(obj.type, 1);
-                if (killer.player !== originalOwner && !this.alliances.areAllied(killer.player, originalOwner)) {
-                    killer.player.score += obj.rules.points;
-                }
+            // The score line is task 5.5cx: its own gates stay as they were.
+            if (killer && (obj.isBuilding() || originalOwner.isCombatant())
+                && killer.player !== originalOwner && !this.alliances.areAllied(killer.player, originalOwner)) {
+                killer.player.score += obj.rules.points;
             }
-            if (!originalOwner.isNeutral) {
-                originalOwner.addUnitsLost(obj.type, 1);
+            // Retail Record_The_Kill 0x702D40 (c:636170-636290): a DontScore type, and a
+            // building of an Insignificant type, change neither counter.
+            if (!obj.rules.dontScore && !(obj.isBuilding() && obj.rules.insignificant)) {
+                // The kill counter has no alliance or combatant test (c:636262-636268).
+                killer?.player.addUnitsKilled(obj.type, 1);
+                // The loss goes to the present owner (c:636262, c:636277-636280).
+                // ceiling: retail counts a building loss only WHEN OwnerCountryIndex
+                // (building+0x53C) is not -1; which buildings keep -1 is unread, so the port counts every one.
+                obj.owner.addUnitsLost(obj.type, 1);
             }
         }
         obj.isDestroyed = true;
@@ -799,6 +805,11 @@ export class Game {
         }
         newOwner.addOwnedObject(obj);
         if (oldOwner && oldOwner !== newOwner) {
+            // Retail SetOwningHouse 0x7014A0 (c:635198-635210): the new owner gains a Kill
+            // for a techno whose type is not DontScore.
+            if (obj.isTechno() && !obj.rules.dontScore) {
+                newOwner.addUnitsKilled(obj.type, 1);
+            }
             this.traits.filter(NotifyOwnerChange).forEach((trait: NotifyOwnerChange) => {
                 trait[NotifyOwnerChange.onChange](obj, oldOwner, this);
             });

@@ -153,6 +153,7 @@ function house(name: string, isNeutral: boolean = false) {
         hasOwnedObject: (predicate: (obj: any) => boolean, includeLimbo: boolean = false, type?: any) =>
             [...owned].some((obj: any) => (type === undefined || obj.type === type) && (includeLimbo || !obj.limboData) && predicate(obj)),
         addUnitsLost: () => {},
+        addUnitsKilled: () => {},
         isCombatant: () => !isNeutral,
     };
     return self;
