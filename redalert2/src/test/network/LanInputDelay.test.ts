@@ -23,6 +23,8 @@ function recordingSession(failConsumeOnce: number[] = []) {
     const failing = new Set(failConsumeOnce);
     const session: any = {
         onActionsReceived: { subscribe() {}, unsubscribe() {} },
+        onLocalDropped: { subscribe() {}, unsubscribe() {} },
+        getWaitState: () => undefined,
         submitLocalTurn: (tick: number, actionData: Uint8Array) => {
             submitted.push({ tick, records: parser.parsePlayerActions(actionData) });
             return `t${tick}`;
@@ -369,7 +371,8 @@ describe('input delay: the quit path (review round 1, finding 2)', () => {
         expect(b.game.log).toContain(`order alice:200@${R}`);
         const dropAt = b.game.log.find((entry) => entry.startsWith('drop alice@'));
         expect(dropAt).toBeDefined();
-        // The drop lands on a later turn B rewrote after A left (R + 10 here): the resign ran first.
+        // B alone decides the drop tick, one turn above the last turn of A it holds, so the
+        // resign ran first (AC-14 of task peer-timeout: the survivor of two continues).
         expect(Number(dropAt!.split('@')[1])).toBeGreaterThan(R);
     });
 
@@ -419,6 +422,8 @@ describe('input delay: the quit path (review round 1, finding 2)', () => {
         const warnings: string[] = [];
         const session: any = {
             onActionsReceived: { subscribe() {}, unsubscribe() {} },
+            onLocalDropped: { subscribe() {}, unsubscribe() {} },
+            getWaitState: () => undefined,
             submitLocalTurn: (tick: number) => `t${tick}`,
             tryConsumeTurn: () => undefined,
             getHumanAssignment: () => undefined,

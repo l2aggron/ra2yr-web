@@ -81,7 +81,6 @@ describe('LAN state hash exchange (net-hash-exchange)', () => {
                 fromPeerId: 'pa',
                 turnId: `pa:${i}:1`,
                 actionData: '',
-                dropPeerIds: [],
                 checkpoint,
             });
             sessionB.submitLocalTurn(i, new Uint8Array());

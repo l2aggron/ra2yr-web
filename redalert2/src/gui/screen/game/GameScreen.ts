@@ -29,9 +29,10 @@ import { Minimap } from '@/gui/screen/game/component/Minimap';
 import { Replay } from '@/network/gamestate/Replay';
 import { ReplayRecorder } from '@/network/gamestate/ReplayRecorder';
 import { SoloPlayTurnManager } from '@/network/gamestate/SoloPlayTurnManager';
-import { LanDesyncInfo, LanLockstepTurnManager } from '@/network/lan/LanLockstepTurnManager';
+import { LanDesyncInfo, LanLagDialogEvent, LanLockstepTurnManager } from '@/network/lan/LanLockstepTurnManager';
 import { saveDesyncReport } from '@/network/desync/DesyncSave';
 import { writeDesyncReport } from '@/network/desync/DesyncStorage';
+import { LanConInfoSource } from '@/network/lan/LanPeerTimeout';
 import { LanMatchSession } from '@/network/lan/LanMatchSession';
 import { CombatantSidebarModel } from '@/gui/screen/game/component/hud/viewmodel/CombatantSidebarModel';
 import { ActionFactoryReg } from '@/game/action/ActionFactoryReg';
@@ -716,6 +717,45 @@ export class GameScreen extends RootScreen {
         };
         lockstepManager.onDesync.subscribe(onDesync);
         this.disposables.add(() => lockstepManager.onDesync.unsubscribe(onDesync));
+        // Task peer-timeout: the connection-info dialog opens while a turn waits past
+        // LAN_LAG_DIALOG_MILLIS and closes when it resolves (AC-18).
+        let conInfoSource: LanConInfoSource | undefined;
+        const closeConInfo = () => {
+            conInfoSource?.close();
+            conInfoSource = undefined;
+        };
+        const onLagDialog = (event: LanLagDialogEvent) => {
+            if (!event.open) {
+                closeConInfo();
+                this.menu?.closeConnectionInfo();
+                return;
+            }
+            if (!this.menu || conInfoSource) {
+                return;
+            }
+            const peers = lanMatchSession.getLaunchDescriptor().humanAssignments.map(({ peerId, name }) => ({ peerId, name }));
+            conInfoSource = new LanConInfoSource(peers, () => ({ snapshot: lanMatchSession.getSnapshot(), waitState: lanMatchSession.getWaitState() }));
+            // A LAN match has no chat transport in game: the dialog's chat box logs what it would send.
+            const lanChatNetHandler = {
+                submitMessage: (message: string, recipient: any) => {
+                    console.warn('[lan] in-game chat is not wired for LAN matches; message not sent', { message, recipient });
+                },
+            };
+            this.menu.openConnectionInfo(game.getCombatants(), conInfoSource, lanChatNetHandler);
+        };
+        lockstepManager.onLagDialog.subscribe(onLagDialog);
+        this.disposables.add(() => {
+            lockstepManager.onLagDialog.unsubscribe(onLagDialog);
+            closeConInfo();
+        });
+        // The local peer was dropped by the others, or lost every other peer of a match of 3+ (AC-19).
+        const onLocalDropped = (reason: string) => {
+            closeConInfo();
+            this.menu?.closeConnectionInfo();
+            this.handleError(new Error(`LAN: the local peer is out of the match (${reason})`), 'Connection lost');
+        };
+        lockstepManager.onLocalDropped.subscribe(onLocalDropped);
+        this.disposables.add(() => lockstepManager.onLocalDropped.unsubscribe(onLocalDropped));
         return lockstepManager;
     }
     private onGameStart(localPlayer: any, game: any, uiInitResult: any, actionQueue: any, actionFactory: any, replay: any): void {

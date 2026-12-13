@@ -118,6 +118,15 @@ export class GameMenu {
             }
         });
     }
+    /** Closes the connection-info dialog when it is the screen on top; anything else stays open. */
+    closeConnectionInfo(): void {
+        if (!this.controller)
+            return;
+        if (this.controller.getCurrentScreenType() === ScreenType.ConnectionInfo) {
+            this.controller.close();
+            this._onCancel.dispatch(this);
+        }
+    }
     handleHudChange(hud: any): void {
         if (!this.controller)
             return;

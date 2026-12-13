@@ -3,6 +3,7 @@ import { CountryIcon } from '@/gui/component/CountryIcon';
 import { OBS_COUNTRY_NAME } from '@/game/gameopts/constants';
 import { RECIPIENT_ALL, RECIPIENT_TEAM } from '@/network/gservConfig';
 import { Chat } from '@/gui/component/Chat';
+import { LAN_LAG_DIALOG_MILLIS, LAN_PEER_TIMEOUT_MILLIS, LanConnectionStatus } from '@/network/lan/LanPeerTimeout';
 interface Color {
     asHexString(): string;
 }
@@ -41,23 +42,21 @@ interface ConInfoFormProps {
     chatHistory?: ChatHistory;
     onSendMessage: (message: string) => void;
 }
-const TURN_TIMEOUT_MILLIS = 60000;
-const LAG_STATE_THRESH_MILLIS = 5000;
-const CON_INFO_THRESH_MILLIS = 3000;
-const PlayerConnectionStatus = {
-    Connected: 'Connected',
-    Disconnected: 'Disconnected',
-    Lagging: 'Lagging'
-};
+// The timeout and the dialog delay are shared with the LAN turn logic (LanPeerTimeout.ts),
+// which took its values from this form's former TURN_TIMEOUT_MILLIS (60000) and
+// LAG_STATE_THRESH_MILLIS + CON_INFO_THRESH_MILLIS (5000 + 3000).
+const PlayerConnectionStatus = LanConnectionStatus;
 export const ConInfoForm: React.FC<ConInfoFormProps> = ({ strings, conInfos, players, localPlayer, messages, chatHistory, onSendMessage, }) => {
-    const [timeRemaining, setTimeRemaining] = useState(() => Math.floor((TURN_TIMEOUT_MILLIS -
-        LAG_STATE_THRESH_MILLIS -
-        CON_INFO_THRESH_MILLIS) /
-        1000));
+    const [timeRemaining, setTimeRemaining] = useState(() => Math.floor((LAN_PEER_TIMEOUT_MILLIS - LAN_LAG_DIALOG_MILLIS) / 1000));
     useEffect(() => {
         const interval = setInterval(() => setTimeRemaining(Math.max(0, timeRemaining - 1)), 1000);
         return () => clearInterval(interval);
     }, [timeRemaining]);
+    // With infos from the connection, the time allowed is the least allowance of a lagging peer.
+    const laggingAllowances = (conInfos ?? [])
+        .filter((info) => info.status === PlayerConnectionStatus.Lagging && info.lagAllowanceMillis !== undefined)
+        .map((info) => info.lagAllowanceMillis!);
+    const timeAllowed = laggingAllowances.length ? Math.floor(Math.min(...laggingAllowances) / 1000) : timeRemaining;
     return (<div className="con-info-form">
       <div className="con-info-form-content">
         <table>
@@ -110,7 +109,7 @@ export const ConInfoForm: React.FC<ConInfoFormProps> = ({ strings, conInfos, pla
       </div>
       <div className="con-info-form-footer">
         <div className="time-allowed">
-          {strings.get("TXT_TIME_ALLOWED", timeRemaining)}
+          {strings.get("TXT_TIME_ALLOWED", timeAllowed)}
         </div>
         <div className="chat">
           <Chat strings={strings} messages={messages} channels={[RECIPIENT_ALL, RECIPIENT_TEAM] as any} chatHistory={chatHistory} userColors={new Map(players.map((player) => [player.name, player.color.asHexString()]))} localUsername={localPlayer.name} onSendMessage={onSendMessage as any} onCancelMessage={undefined as any}/>

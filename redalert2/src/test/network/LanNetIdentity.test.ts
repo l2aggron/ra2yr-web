@@ -101,8 +101,20 @@ describe('LanMeshSession identity handshake', () => {
 
     // Task input-delay AC-7: the ping/pong envelopes and the schedule in the launch descriptor
     // raised the protocol to 2, so a build that speaks protocol 1 is refused at the hello.
-    test('input-delay AC-7: a peer of the previous protocol version (1) is refused', () => {
-        expect(NET_PROTOCOL_VERSION).toBe(2);
+    // Task peer-timeout AC-16: the drop report and decision envelopes, and the turn message
+    // without its drop list, raised it to 3, so a build that speaks protocol 2 is refused too.
+    test('protocol version 3', () => {
+        expect(NET_PROTOCOL_VERSION).toBe(3);
+        const { session, feed, hello } = setup();
+        const link = makeLink(session, 'old', 'inviter');
+        feed(link.context, hello('old', { ...LOCAL, protocol: 2 }));
+        expect(link.sent.find((e) => e.type === 'reject')?.reason).toBe('protocol');
+        expect(link.context.verified).toBe(false);
+        expect(link.state.closed).toBe(true);
+        expect((session as any).members.has('old')).toBe(false);
+    });
+
+    test('input-delay AC-7: a peer of protocol version 1 is refused', () => {
         const { session, feed, hello } = setup();
         const link = makeLink(session, 'old', 'inviter');
         feed(link.context, hello('old', { ...LOCAL, protocol: 1 }));

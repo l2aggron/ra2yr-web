@@ -107,13 +107,20 @@ export function loopbackActionFactory(game: LoopbackGame) {
 /**
  * Transports of `peerIds` wired as a full mesh. A broadcast is recorded in `sent`; it reaches
  * the other peers at once, or, with `delayed`, only at the next `flush()`. `disconnect()`
- * cuts a peer off, as a closed link does.
+ * cuts a peer off, as a closed link does. `silence()` keeps a peer's links open but loses
+ * everything it sends (a sleeping tab), and `cutLink()` loses what one pair sends each
+ * other while both links stay open, so a batch can reach one peer and not another.
+ * `lose()` loses only the messages a predicate picks, so one message kind can go astray.
  */
 export class LoopbackHub {
     readonly sent: LoopbackMessage[] = [];
     private readonly listeners = new Map<string, Array<(entry: any, source: any) => void>>();
     private readonly snapshotListeners = new Map<string, Array<(snapshot: any, source: any) => void>>();
     private readonly gone = new Set<string>();
+    private readonly left = new Set<string>();
+    private readonly silenced = new Set<string>();
+    private readonly cutPairs = new Set<string>();
+    private readonly losses: Array<(message: { from: string; to: string; payload: any }) => boolean> = [];
     private queue: Array<{ to: string; from: string; payload: unknown }> = [];
 
     constructor(private readonly peerIds: readonly string[], private readonly names: Record<string, string>, private readonly delayed = false) {
@@ -135,6 +142,34 @@ export class LoopbackHub {
         });
     }
 
+    /**
+     * `peerId` leaves the room as LanMeshSession.leaveRoom does: its own snapshot drops to itself
+     * alone (`isInRoom: false`), a broadcast from it throws as the mesh's does once the room is
+     * gone, and the other peers see its link close.
+     */
+    leave(peerId: string): void {
+        this.left.add(peerId);
+        const alone = { isInRoom: false, members: [{ id: peerId, isSelf: true, status: 'self' }] };
+        this.snapshotListeners.get(peerId)!.forEach((listener) => listener(alone, undefined));
+        this.disconnect(peerId);
+    }
+
+    /** From now on nothing `peerId` sends reaches anyone (what it has in flight still does); it still receives, and its links stay open. */
+    silence(peerId: string): void {
+        this.silenced.add(peerId);
+    }
+
+    /** From now on `a` and `b` lose what they send each other, in flight included; neither sees a closed link. */
+    cutLink(a: string, b: string): void {
+        this.cutPairs.add(pairKey(a, b));
+        this.queue = this.queue.filter((entry) => pairKey(entry.from, entry.to) !== pairKey(a, b));
+    }
+
+    /** From now on a message for which `predicate` holds is lost on delivery, in flight included; links stay open. */
+    lose(predicate: (message: { from: string; to: string; payload: any }) => boolean): void {
+        this.losses.push(predicate);
+    }
+
     private snapshotOf(self: string) {
         return {
             members: this.peerIds.map((id) => ({
@@ -149,12 +184,20 @@ export class LoopbackHub {
         return {
             getSelf: () => ({ id: self, name: this.names[self] }),
             getSnapshot: () => this.snapshotOf(self) as any,
-            broadcastAppMessage: (payload: unknown) => {
+            leaveRoom: () => this.leave(self),
+            broadcastAppMessage: (payload: unknown, excludedPeerId?: string) => {
+                if (this.left.has(self)) {
+                    throw new Error('There is no LAN room yet.');
+                }
                 if (this.gone.has(self)) {
                     return;
                 }
+                // A silenced peer still sends, as far as it knows: `sent` records it, nobody gets it.
                 this.sent.push({ from: self, payload });
-                this.peerIds.filter((peerId) => peerId !== self).forEach((to) => {
+                if (this.silenced.has(self)) {
+                    return;
+                }
+                this.peerIds.filter((peerId) => peerId !== self && peerId !== excludedPeerId).forEach((to) => {
                     if (this.delayed) {
                         this.queue.push({ to, from: self, payload });
                     }
@@ -187,11 +230,16 @@ export class LoopbackHub {
     }
 
     private deliver(to: string, from: string, payload: unknown): void {
-        if (this.gone.has(to) || this.gone.has(from)) {
+        if (this.gone.has(to) || this.gone.has(from) || this.cutPairs.has(pairKey(from, to)) ||
+            this.losses.some((lost) => lost({ from, to, payload }))) {
             return;
         }
         this.listeners.get(to)!.forEach((listener) => listener({ from: { id: from, name: this.names[from] }, payload, timestamp: 0 }, undefined));
     }
+}
+
+function pairKey(a: string, b: string): string {
+    return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
 
 export function loopbackDescriptor(peerIds: readonly string[], names: Record<string, string>, localPeerId: string, schedule: LanTurnSchedule): any {
@@ -224,12 +272,21 @@ export interface LoopbackPeer {
     lagChanges: Array<{ tick: number; lag: boolean }>;
 }
 
-export function makeLoopbackPeers(names: Record<string, string>, schedule: LanTurnSchedule, delayed = false): { hub: LoopbackHub; peers: LoopbackPeer[] } {
+/**
+ * A full mesh of loopback peers. `now` is the wall clock every match session reads for its
+ * lag timing (default `Date.now`), so a test can step the time of a wait.
+ */
+export function makeLoopbackPeers(
+    names: Record<string, string>,
+    schedule: LanTurnSchedule,
+    delayed = false,
+    options: { now?: () => number } = {}
+): { hub: LoopbackHub; peers: LoopbackPeer[] } {
     const peerIds = Object.keys(names);
     const hub = new LoopbackHub(peerIds, names, delayed);
     const peers = peerIds.map((peerId) => {
         const game = new LoopbackGame(peerIds.map((id) => names[id]));
-        const session = new LanMatchSession(hub.transport(peerId), loopbackDescriptor(peerIds, names, peerId, schedule));
+        const session = new LanMatchSession(hub.transport(peerId), loopbackDescriptor(peerIds, names, peerId, schedule), { now: options.now });
         const queue = new ActionQueue();
         const mgr = new LanLockstepTurnManager(game, game.getPlayerByName(names[peerId]), queue, loopbackActionFactory(game), session, schedule);
         const peer: LoopbackPeer = { peerId, game, session, mgr, queue, desyncs: [], lagChanges: [] };

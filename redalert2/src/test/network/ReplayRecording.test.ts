@@ -279,6 +279,8 @@ describe('LanLockstepTurnManager recording', () => {
         };
         const session: any = {
             onActionsReceived: { subscribe() {}, unsubscribe() {} },
+            onLocalDropped: { subscribe() {}, unsubscribe() {} },
+            getWaitState: () => undefined,
             submitLocalTurn: (tick: number) => `t${tick}`,
             tryConsumeTurn: (tick: number) => ({ tick, batches: [], dropPeerIds: tick === 1 ? ['p2'] : [] }),
             getHumanAssignment: () => ({ name: 'bob' }),

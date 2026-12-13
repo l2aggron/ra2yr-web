@@ -68,11 +68,11 @@ export interface LanMatchSeats {
 /**
  * The schedule of a LAN match, from the host's speed and its worst average round trip.
  * The host decides alone, like retail's master (R-9, c:485238).
- * ceiling: only a match of two seats and at most two peers gets the delayed schedule. With three
- * or more peers and k > 0, a peer X can execute a boundary turn that the control peer later
- * rewrites with a drop list (LanMatchSession.refreshLocalControlTurns), so a quit splits the
- * match. Such a match keeps one-tick turns and no delay, as before this task. Upgrade path:
- * queue row 8.3f (K-1), a drop decided on an agreed tick, then lift this guard.
+ * ceiling: only a match of two seats and at most two peers gets the delayed schedule; any other
+ * match keeps one-tick turns and no delay (owner P14 Q4: two first). The drop of a peer is now
+ * applied on a tick the survivors agree on (8.3f, LanMatchSession), so no rewritten turn can
+ * split a match of three or more; what is left is to run such a match with k > 0 and check it.
+ * Upgrade path: queue row 8.3h delay-3plus, which lifts this guard.
  */
 export function decideLanTurnSchedule(gameSpeed: number, worstRoundTripMillis: number, seats: LanMatchSeats): LanTurnSchedule {
     if (seats.combatantSeats !== 2 || seats.peerCount > 2) {

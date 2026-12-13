@@ -5,6 +5,7 @@ import { NoAction } from '@/game/action/NoAction';
 import { Parser } from '@/network/gameopt/Parser';
 import { Serializer } from '@/network/gameopt/Serializer';
 import { LanMatchSession, LanResolvedTurn, LanTurnCheckpoint } from '@/network/lan/LanMatchSession';
+import { LAN_LAG_DIALOG_MILLIS, LAN_PEER_TIMEOUT_MILLIS, LanWaitState } from '@/network/lan/LanPeerTimeout';
 import { isValidTurnSchedule, LanTurnSchedule } from '@/network/lan/LanTurnSchedule';
 import type { GameHashParts } from '@/game/HashParts';
 import { buildDesyncReport, captureDesyncState, toHex, TurnRing, type DesyncReport } from '@/network/desync/DesyncReport';
@@ -33,6 +34,12 @@ const ACTION_HEADER_BYTES = 3;
 /** Upper bound of the quit path's wait for its own last turn, so a stalled match can still be left. */
 const MAX_LOCAL_TURN_WAIT_MILLIS = 5000;
 
+/** The lag dialog opens with the wait it shows and closes when the awaited turn resolves. */
+export interface LanLagDialogEvent {
+    open: boolean;
+    waitState?: LanWaitState;
+}
+
 interface ActionRecord {
     id: number;
     params: Uint8Array;
@@ -46,6 +53,8 @@ export class LanLockstepTurnManager {
     private errorState = false;
     private passiveMode = false;
     private lagState = false;
+    private lagDialogOpen = false;
+    private localDropped = false;
     private matchDisposed = false;
     private openingTurnsSent = false;
     private readonly localHashByTick = new Map<number, number>();
@@ -63,6 +72,10 @@ export class LanLockstepTurnManager {
     public readonly onActionsReceived = new EventDispatcher<this, string>();
     public readonly onLagStateChange = new EventDispatcher<this, boolean>();
     public readonly onDesync = new EventDispatcher<this, LanDesyncInfo>();
+    /** Opens after LAN_LAG_DIALOG_MILLIS of waiting on one boundary turn; closes when it resolves. */
+    public readonly onLagDialog = new EventDispatcher<this, LanLagDialogEvent>();
+    /** Raised once, with the reason, when the local peer is out of the match; it submits no turn after it. */
+    public readonly onLocalDropped = new EventDispatcher<this, string>();
 
     constructor(
         private readonly game: any,
@@ -83,6 +96,7 @@ export class LanLockstepTurnManager {
     init(): void {
         this.computeGameTurn(this.game.speed.value);
         this.matchSession.onActionsReceived.subscribe(this.handleActionsReceived);
+        this.matchSession.onLocalDropped.subscribe(this.handleLocalDropped);
     }
 
     getTurnMillis(): number {
@@ -102,7 +116,7 @@ export class LanLockstepTurnManager {
     }
 
     doGameTurn(_timestamp: number): boolean {
-        if (this.errorState) {
+        if (this.errorState || this.localDropped) {
             return false;
         }
 
@@ -119,10 +133,12 @@ export class LanLockstepTurnManager {
             const resolvedTurn = this.matchSession.tryConsumeTurn(tick);
             if (!resolvedTurn) {
                 this.updateLagState(true, tick);
+                this.checkWait();
                 return false;
             }
 
             this.updateLagState(false, tick);
+            this.closeLagDialog();
             this.submittedTicks.delete(tick);
             const desync = this.findDesync(resolvedTurn);
             if (desync) {
@@ -164,6 +180,7 @@ export class LanLockstepTurnManager {
 
     dispose(): void {
         this.matchSession.onActionsReceived.unsubscribe(this.handleActionsReceived);
+        this.matchSession.onLocalDropped.unsubscribe(this.handleLocalDropped);
         if (!this.matchDisposed) {
             this.matchSession.dispose();
             this.matchDisposed = true;
@@ -176,8 +193,9 @@ export class LanLockstepTurnManager {
      * the payload budget leaves it for a later one), and resolves `true` once this peer has also
      * executed its own turn of tick R + k. Consuming R + k needs every other peer's batch for
      * R + k, and a peer sends that batch in the same `doGameTurn` that consumes R: so when this
-     * resolves, every other peer has reached boundary R, and none can still rewrite R into a drop
-     * of this peer once it leaves. With k = 0 the turn awaited is R itself. Resolves `false` when
+     * resolves, every other peer has reached boundary R and holds this peer's turn of R, so the
+     * drop tick the survivors agree on once it leaves (the highest tick they hold, plus a turn)
+     * lies above R. With k = 0 the turn awaited is R itself. Resolves `false` when
      * `timeoutMillis` passes first; the bound is logged. With nothing queued it latches the next
      * turn sent.
      */
@@ -223,6 +241,45 @@ export class LanLockstepTurnManager {
     private readonly handleActionsReceived = (turnId: string) => {
         this.onActionsReceived.dispatch(this, turnId);
     };
+
+    private readonly handleLocalDropped = (reason: string) => {
+        if (this.localDropped) {
+            return;
+        }
+        this.localDropped = true;
+        this.closeLagDialog();
+        this.lockstepLogger?.warn?.(`[lan] the local peer is out of the match: ${reason}`);
+        this.onLocalDropped.dispatch(this, reason);
+    };
+
+    /**
+     * On each failed consume: the lag dialog opens once the wait reaches LAN_LAG_DIALOG_MILLIS,
+     * and the peers still missing are suspected once it reaches LAN_PEER_TIMEOUT_MILLIS.
+     */
+    private checkWait(): void {
+        const waitState = this.matchSession.getWaitState();
+        if (!waitState) {
+            return;
+        }
+        if (waitState.waitedMillis >= LAN_LAG_DIALOG_MILLIS && !this.lagDialogOpen) {
+            this.lagDialogOpen = true;
+            this.onLagDialog.dispatch(this, { open: true, waitState });
+        }
+        if (waitState.waitedMillis >= LAN_PEER_TIMEOUT_MILLIS && waitState.missingPeerIds.length) {
+            const suspected = this.matchSession.suspect(waitState.missingPeerIds, 'timeout');
+            if (suspected.length) {
+                this.lockstepLogger?.warn?.(`[lan] turn ${waitState.tick} waited ${waitState.waitedMillis} ms for ${suspected.join(',')}; suspecting them`);
+            }
+        }
+    }
+
+    private closeLagDialog(): void {
+        if (!this.lagDialogOpen) {
+            return;
+        }
+        this.lagDialogOpen = false;
+        this.onLagDialog.dispatch(this, { open: false });
+    }
 
     private computeGameTurn(speed: number): void {
         this.gameTurnMillis = 1000 / (speed * GameSpeed.BASE_TICKS_PER_SECOND);
