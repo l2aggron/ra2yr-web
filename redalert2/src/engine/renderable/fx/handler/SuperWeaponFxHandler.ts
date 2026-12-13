@@ -13,6 +13,7 @@ interface Game {
     rules: {
         audioVisual: {
             ironCurtainInvokeAnim: string;
+            forceShieldInvokeAnim: string;
             chronoBlast: string;
             chronoBlastDest: string;
             chronoPlacement: string;
@@ -85,6 +86,15 @@ export class SuperWeaponFxHandler {
             if (weaponType === SuperWeaponType.IronCurtain) {
                 this.renderableManager.createTransientAnim(this.game.rules.audioVisual.ironCurtainInvokeAnim, (anim) => {
                     const pos = Coords.tile3dToWorld(event.atTile.rx + 0.5, event.atTile.ry + 0.5, event.atTile.z);
+                    anim.setPosition(pos);
+                });
+            }
+            else if (weaponType === SuperWeaponType.ForceShield) {
+                // Retail: target cell centre, plus the bridge height, Z + 5 leptons (Launch case 10).
+                const elevation = this.game.map.tileOccupation.getBridgeOnTile(event.atTile)?.tileElevation ?? 0;
+                const pos = Coords.tile3dToWorld(event.atTile.rx + 0.5, event.atTile.ry + 0.5, event.atTile.z + elevation);
+                pos.y += 5;
+                this.renderableManager.createTransientAnim(this.game.rules.audioVisual.forceShieldInvokeAnim, (anim) => {
                     anim.setPosition(pos);
                 });
             }

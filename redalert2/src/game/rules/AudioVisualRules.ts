@@ -62,6 +62,8 @@ export class AudioVisualRules {
     /** InfantryClass::Mission_Enter 0x519630 (asm:501551-564, Rules+0x270): an infantryman walks into an InfantryAbsorb building. */
     public enterBioReactorSound: string = '';
     private ironCurtainInvokeAnim: string = '';
+    /** SuperClass::Launch case 10 (0x6CC390): plays at the target cell centre. rulesmd [AudioVisual] ForceShieldInvokeAnim=FORCSHLD. */
+    public forceShieldInvokeAnim: string = '';
     private messageDuration: number = 10;
     // [AudioVisual] SavourDelay, in minutes (asm:1068113, rulesmd.ini:761
     // SavourDelay=.1). Flag_To_Win 0x4FC9E0 sets the end timer to
@@ -131,6 +133,7 @@ export class AudioVisualRules {
         this.enterGrinderSound = str("EnterGrinderSound");
         this.enterBioReactorSound = str("EnterBioReactorSound");
         this.ironCurtainInvokeAnim = str("IronCurtainInvokeAnim", "IRONBLST");
+        this.forceShieldInvokeAnim = str("ForceShieldInvokeAnim", "FORCSHLD");
         this.messageDuration = ini.getNumber("MessageDuration", 10);
         this.savourDelay = ini.getDouble("SavourDelay", 0.1);
         this.metallicDebris = arr("MetallicDebris", ["DBRIS1LG", "DBRIS2LG", "DBRIS3LG", "DBRIS4LG", "DBRIS5LG", "DBRIS6LG", "DBRIS7LG", "DBRIS8LG", "DBRIS9LG", "DBRS10LG", "DBRIS1SM", "DBRIS2SM", "DBRIS3SM", "DBRIS4SM", "DBRIS5SM", "DBRIS6SM", "DBRIS7SM", "DBRIS8SM", "DBRIS9SM", "DBRS10SM"]);
