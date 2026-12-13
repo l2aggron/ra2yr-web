@@ -1021,27 +1021,83 @@ export class Game {
             }
         });
     }
+    /**
+     * Retail HouseClass::DestroyAll 0x4FC6D0 (asm:449234-449319), SPEC-END-19
+     * to SPEC-END-21. The walk covers every techno in the game, limbo
+     * included, and hits each one whose original owner is `player`:
+     * - A captive that the house holds has another original owner. The walk
+     *   skips it, and the death of its controller releases it (SPEC-END-20).
+     * - A unit of the house that another house's controller holds stays
+     *   alive. Its capture record gets the civilian house (SPEC-END-21). With
+     *   no civilian house the walk destroys it, as retail does.
+     * - A wall goes to the civilian house. Retail keeps a placed wall as an
+     *   overlay that DestroyAll does not reach (game-end fork 2).
+     * - A man inside a Bio Reactor that lives goes to the civilian house
+     *   (bio-reactor SPEC-BIOR-38, game-end fork 7).
+     * Retail reads the array length on every step, so it also hits an object
+     * that a death creates: a crew survivor, an occupant that left a
+     * garrison. The port repeats the walk until one pass hits nothing.
+     * Each pass takes the objects on the map first, then the ones in limbo.
+     * So a holder dies before its contents, and its ordinary death decides
+     * what happens to them. One holder differs: a Bio Reactor of the house
+     * kills its absorbed men of every house before the hit (game-end fork 6).
+     */
     removeAllPlayerAssets(player: any) {
-        player.getOwnedObjects().forEach((obj: any) => {
-            if (!obj.isDestroyed) {
-                if (obj.isBuilding() && obj.rules.returnable && obj.rules.needsEngineer && !obj.garrisonTrait) {
-                    this.changeObjectOwner(obj, this.getCivilianPlayer());
+        const civilian = this.getCivilianPlayer();
+        // Built at the first hit: a house with no objects (an observer) reads
+        // no rules. null: the rules have no C4 warhead, see defeatWarhead.
+        let c4Warhead: Warhead | null | undefined;
+        for (let pass = 0; pass < DESTROY_ALL_MAX_PASSES; pass++) {
+            const technos = technosMapFirst(this.playerList.getAll());
+            let hits = 0;
+            for (const obj of technos) {
+                if (obj.isDestroyed) {
+                    continue;
                 }
-                else if (!(obj.isBuilding() && obj.wallTrait)) {
-                    this.destroyObject(obj, undefined, true);
+                const originalOwner = obj.mindControllableTrait?.getOriginalOwner() ?? obj.owner;
+                if (originalOwner !== player) {
+                    continue;
                 }
-            }
-        });
-        player.getOwnedObjects(true).forEach((obj: any) => {
-            if (!obj.isDestroyed) {
-                if (obj.limboData?.inTransport || (obj.isBuilding() && obj.wallTrait)) {
-                    this.changeObjectOwner(obj, this.getCivilianPlayer());
+                if (obj.isBuilding() && obj.wallTrait) {
+                    if (civilian && obj.owner === player) {
+                        this.changeObjectOwner(obj, civilian);
+                    }
+                    continue;
+                }
+                if (obj.owner !== player && civilian) {
+                    obj.mindControllableTrait.repointOriginalOwner(civilian);
+                    continue;
+                }
+                // Retail ObjectClass::ReceiveDamage 0x5F5390 returns on
+                // Health 0 (c:418867): an aircraft that this walk already
+                // sent down keeps falling.
+                if (!obj.healthTrait.getHitPoints()) {
+                    continue;
+                }
+                hits++;
+                if (obj.limboData) {
+                    destroyDefeatedInLimbo(this, obj, technos, civilian);
                 }
                 else {
-                    this.destroyObject(obj, undefined, true);
+                    if (obj.absorbTrait) {
+                        destroyAbsorbedContents(this, obj);
+                    }
+                    if (c4Warhead === undefined) {
+                        c4Warhead = defeatWarhead(this, player);
+                    }
+                    if (c4Warhead) {
+                        inflictDefeatDamage(this, obj, c4Warhead);
+                    }
+                    else {
+                        this.destroyObject(obj, undefined, true);
+                    }
                 }
             }
-        });
+            if (!hits) {
+                return;
+            }
+        }
+        console.error(`[Game] removeAllPlayerAssets: objects of "${player.name}" still appear after ${DESTROY_ALL_MAX_PASSES} passes, the walk stops`);
     }
     redistributeAllPlayerAssets(player: any): boolean {
         if (player.isObserver) {
@@ -1165,4 +1221,128 @@ export function countsAsShortGameOffAsset(obj: any, rules: any): boolean {
             (!obj.rules.dontScore && !obj.limboData && obj.name === rules.ai.buildRefineries[2]);
     }
     return !obj.rules.dontScore && (!obj.limboData || !!obj.limboData.inTankBunker);
+}
+/**
+ * The pass limit of Game.removeAllPlayerAssets. A stock death chain is three
+ * passes deep: a building dies and leaves its crew, the next pass kills the
+ * crew, and the last pass hits nothing.
+ */
+const DESTROY_ALL_MAX_PASSES = 16;
+/**
+ * Every owned techno of `players`, limbo included: the objects on the map
+ * first, then the ones in limbo. The order inside each group is the order of
+ * the player list and of each player's owned sets, which every peer shares.
+ */
+function technosMapFirst(players: any[]): any[] {
+    const onMap: any[] = [];
+    const inLimbo: any[] = [];
+    for (const player of players) {
+        for (const obj of player.getOwnedObjects(true)) {
+            (obj.limboData ? inLimbo : onMap).push(obj);
+        }
+    }
+    return [...onMap, ...inLimbo];
+}
+/**
+ * The lethal hit of retail DestroyAll on an object on the map (SPEC-END-19):
+ * ReceiveDamage(Health, C4Warhead, no attacker, IgnoreDefenses,
+ * PreventPassengerEscape), asm:449287-449299.
+ * - The damage is the hit points, taken raw. No Verses and no Iron Curtain
+ *   test runs: both sit in Warhead.computeDamage, which this hit skips as
+ *   IgnoreDefenses does (c:635449-635485).
+ * - No attack notification runs (base under attack, anger, the attacked
+ *   trigger event). Retail BuildingClass::ReceiveDamage 0x442230 raises
+ *   NotifyUnderAttack only for a hit with an attacker (c:57954-57963).
+ * - The death is the one an ordinary lethal hit gives: Warhead.killTarget,
+ *   then destroyObject with its death traits. A building leaves its crew
+ *   and unloads its garrison. Those objects die in the next pass.
+ * - PreventPassengerEscape is read by UnitClass::ReceiveDamage 0x737C90
+ *   only (c:678985-678992, c:679022): the passengers die inside and no crew
+ *   pilot leaves. Here every non-building takes that branch.
+ */
+function inflictDefeatDamage(game: Game, obj: any, c4Warhead: Warhead): void {
+    const health = obj.healthTrait;
+    health.inflictDamage(health.getHitPoints(), undefined, game);
+    // A damage trait can end the object before the death half runs.
+    if (!obj.isDestroyed) {
+        c4Warhead.killTarget(obj, undefined, game as any, false, !obj.isBuilding());
+    }
+}
+/**
+ * The [CombatDamage] C4Warhead of the defeat hit, or null when the rules have
+ * none. Rules.getWarhead throws on an unknown section. A mod without the key
+ * must still end the defeat and send PlayerDefeatedEvent, so the walk logs
+ * and destroys each object silently, as it did before row 5.5ci.
+ * ceiling: for such a mod the defeat leaves no crew and fires no death
+ * weapon. Upgrade path: a default warhead in CombatDamageRules.
+ */
+function defeatWarhead(game: Game, player: any): Warhead | null {
+    try {
+        return new Warhead(game.rules.getWarhead(game.rules.combatDamage.c4Warhead));
+    }
+    catch (e) {
+        console.error(`[Game] removeAllPlayerAssets: C4Warhead unavailable, the objects of "${player.name}" are destroyed without the hit`, e);
+        return null;
+    }
+}
+/**
+ * Retail kills the contents of a Bio Reactor that the defeat hit destroys.
+ * The death 0x4415F0 sets building+0x6E0 under IgnoreDefenses
+ * (asm:117746-117750), and EjectCrew 0x442D90 then kills each absorbed
+ * object instead of releasing it (c:58286-58300). That loop tests no owner,
+ * so a man of a living house dies too. The port destroys each man as it
+ * destroys any object in limbo, and empties the list first, so the
+ * reactor's own death (AbsorbTrait.releaseAll) puts nobody on the map.
+ */
+function destroyAbsorbedContents(game: Game, reactor: any): void {
+    const units = reactor.absorbTrait.units;
+    reactor.absorbTrait.units = [];
+    for (const unit of units) {
+        if (!unit.isDestroyed) {
+            destroySilentlyInLimbo(game, unit);
+        }
+    }
+}
+/**
+ * The defeat kill of an object in limbo whose holder lives: a passenger of
+ * another house's transport, a parasite inside its victim, a stored spawn.
+ * Retail hits it with the same ReceiveDamage (the DestroyAll walk has no
+ * limbo test), but the per-class death of a limboed object is not traced.
+ * The port destroys it the way it destroys a passenger with its transport:
+ * no crew, no escape of its own passengers, no death weapon from inside.
+ * One exception keeps the rule from before this walk: a man inside a Bio
+ * Reactor that lives goes to the civilian house (bio-reactor SPEC-BIOR-38,
+ * from the C&C wiki's trivia). game-end fork 7 gives the open question.
+ * ceiling: only a transport drops the dead unit from its list. A garrison,
+ * a Hospital, a Tank Bunker and a parasite victim of another house keep the
+ * reference, as before this walk. So does a Bio Reactor in a game with no
+ * civilian house. Upgrade path: a drop method on each of those traits,
+ * called here.
+ */
+function destroyDefeatedInLimbo(game: Game, obj: any, technos: any[], civilian: any): void {
+    for (const holder of technos) {
+        if (holder.isDestroyed) {
+            continue;
+        }
+        if (civilian && holder.absorbTrait?.units.includes(obj)) {
+            game.changeObjectOwner(obj, civilian);
+            return;
+        }
+        if (holder.transportTrait?.drop(obj)) {
+            // The place of the death, as TransportTrait gives it to a passenger that dies with its transport.
+            obj.position.tileElevation = holder.position.tileElevation;
+            obj.zone = holder.zone;
+            obj.onBridge = holder.onBridge;
+            obj.position.tile = holder.tile;
+            break;
+        }
+    }
+    destroySilentlyInLimbo(game, obj);
+}
+/** The death of an object in limbo: no crew, no escape of its own passengers, no death weapon from inside. */
+function destroySilentlyInLimbo(game: Game, obj: any): void {
+    if (obj.armedTrait) {
+        obj.armedTrait.deathWeapon = undefined;
+    }
+    game.destroyObject(obj, undefined, true);
 }

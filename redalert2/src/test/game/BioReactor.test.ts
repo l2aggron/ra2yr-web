@@ -537,7 +537,8 @@ function scenario() {
             (a === owner && b === ally) || (a === ally && b === owner),
         getHostilePlayers: () => [],
     };
-    const playerList: any = { getCivilian: () => civilian };
+    // getAll: the defeat walk reads the objects of every house.
+    const playerList: any = { getCivilian: () => civilian, getAll: () => [owner, ally, civilian] };
 
     const world = new World();
     const game = new Game(
@@ -829,6 +830,10 @@ describe('AC-12: an absorbed man is a passenger to the defeat check', () => {
     test('a house whose only asset sits in an allied reactor is defeated, and the man passes to the civilians', () => {
         const s = scenario();
         const man = s.makeMan('E1', 125, VeteranLevel.None, s.ally);
+        // The game lists a building in its owner's set. The scenario only
+        // sets the owner field, and the defeat walk finds the reactor that
+        // holds the man through the sets.
+        s.owner.addOwnedObject(s.building);
         new AbsorbIntoBuildingTask(s.game, s.building).onEnter(man);
         expect(s.ally.getOwnedObjects(true)).toEqual([man]);
 

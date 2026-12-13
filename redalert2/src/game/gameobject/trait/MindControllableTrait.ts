@@ -26,6 +26,18 @@ export class MindControllableTrait {
     getOriginalOwner(): any {
         return this.prevOwner;
     }
+    /**
+     * Retail 0x472330 (asm:192367-192441): when the house of a held unit is
+     * defeated, the capture record names the civilian house as the owner to
+     * restore. The unit stays with the controller. A later release gives it
+     * to that house (SPEC-END-21).
+     */
+    repointOriginalOwner(owner: any): void {
+        if (!this.controller) {
+            throw new Error(`Object "${this.gameObject?.name}" has no capture record to re-point`);
+        }
+        this.prevOwner = owner;
+    }
     isActive(): boolean {
         return !!this.controller;
     }

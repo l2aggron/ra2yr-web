@@ -34,6 +34,19 @@ export class TransportTrait {
     unitIsFirstInLoadQueue(unit: GameObject): boolean {
         return this.loadQueue[0] === unit;
     }
+    /**
+     * Takes out one passenger that died inside while the transport lives:
+     * the defeat of his house (Game.removeAllPlayerAssets). Answers whether
+     * he was inside.
+     */
+    drop(unit: GameObject): boolean {
+        const index = this.units.indexOf(unit);
+        if (index === -1) {
+            return false;
+        }
+        this.units.splice(index, 1);
+        return true;
+    }
     removeFromLoadQueue(unit: GameObject): void {
         const index = this.loadQueue.indexOf(unit);
         if (index !== -1) {

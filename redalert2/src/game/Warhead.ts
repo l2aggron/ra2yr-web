@@ -455,34 +455,7 @@ export class Warhead {
         target.onAttack(gameWorld as any, weaponInfo);
         gameWorld.events.dispatch(new ObjectAttackedEvent(target, weaponInfo, isDirectHit));
         if (!healthTrait.health) {
-            if (target.isInfantry()) {
-                const infantry = target as InfantryObject;
-                infantry.infDeathType = this.rules.infDeath;
-                if (infantry.stance === StanceType.Paradrop) {
-                    // Retail 0x517FA0.c:184-202: a man on the parachute dies
-                    // as InfDeath=3 whatever the warhead (after the JumpJet
-                    // test, which is also 3); InfDeath=8 first emits one particle.
-                    if (this.rules.infDeath === InfDeathType.Virus) {
-                        this.playVirusDeath(infantry, weaponInfo, gameWorld);
-                    }
-                    infantry.infDeathType = InfDeathType.ExplodeAlt;
-                }
-                else if (this.rules.infDeath === InfDeathType.Mutate) {
-                    this.mutateOrDie(infantry, weaponInfo, gameWorld);
-                }
-                else if (this.rules.infDeath === InfDeathType.Virus) {
-                    this.playVirusDeath(infantry, weaponInfo, gameWorld);
-                }
-            }
-            if (this.rules.temporal) {
-                (target as any).deathType = DeathType.Temporal;
-            }
-            if (target.isUnit() && (target as TechnoObject).crashableTrait && target.zone === ZoneType.Air && !this.rules.temporal) {
-                (target as TechnoObject).crashableTrait!.crash(weaponInfo);
-            }
-            else {
-                gameWorld.destroyObject(target, weaponInfo, undefined, isDirectHit);
-            }
+            this.killTarget(target, weaponInfo, gameWorld, isDirectHit);
             return true;
         }
         // Retail runs the scatter step last in ReceiveDamage 0x701900, and
@@ -499,6 +472,45 @@ export class Warhead {
             this.suppressOrScatterTarget(target as TechnoObject, weaponInfo, gameWorld);
         }
         return false;
+    }
+    /**
+     * The death half of a lethal hit, for a target whose health is 0: the
+     * warhead's InfDeath on an infantryman, the Temporal death type, then the
+     * crash of a flying unit or the destroy. inflictDamage runs it after the
+     * attack notifications. The defeat sweep (Game.removeAllPlayerAssets,
+     * SPEC-END-19) runs it without them, because its hit has no attacker.
+     * `preventPassengerEscape` is retail's ReceiveDamage argument of that
+     * name: the passengers die inside and no crew leaves the wreck.
+     */
+    killTarget(target: GameObject, weaponInfo: WeaponInfo | undefined, gameWorld: GameWorld, isDirectHit = false, preventPassengerEscape = false): void {
+        if (target.isInfantry()) {
+            const infantry = target as InfantryObject;
+            infantry.infDeathType = this.rules.infDeath;
+            if (infantry.stance === StanceType.Paradrop) {
+                // Retail 0x517FA0.c:184-202: a man on the parachute dies
+                // as InfDeath=3 whatever the warhead (after the JumpJet
+                // test, which is also 3); InfDeath=8 first emits one particle.
+                if (this.rules.infDeath === InfDeathType.Virus) {
+                    this.playVirusDeath(infantry, weaponInfo, gameWorld);
+                }
+                infantry.infDeathType = InfDeathType.ExplodeAlt;
+            }
+            else if (this.rules.infDeath === InfDeathType.Mutate) {
+                this.mutateOrDie(infantry, weaponInfo, gameWorld);
+            }
+            else if (this.rules.infDeath === InfDeathType.Virus) {
+                this.playVirusDeath(infantry, weaponInfo, gameWorld);
+            }
+        }
+        if (this.rules.temporal) {
+            (target as any).deathType = DeathType.Temporal;
+        }
+        if (target.isUnit() && (target as TechnoObject).crashableTrait && target.zone === ZoneType.Air && !this.rules.temporal) {
+            (target as TechnoObject).crashableTrait!.crash(weaponInfo);
+        }
+        else {
+            gameWorld.destroyObject(target, weaponInfo, preventPassengerEscape || undefined, isDirectHit);
+        }
     }
     /**
      * Retail TechnoClass::ReceiveDamage @0x701900, right after
