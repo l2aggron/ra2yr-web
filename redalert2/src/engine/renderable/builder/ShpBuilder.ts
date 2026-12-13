@@ -187,7 +187,13 @@ export class ShpBuilder {
             "_" +
             align.y +
             "_" +
-            this.scale);
+            this.scale +
+            // createSpriteGeometry reads only these two camera angles (cosY,
+            // flatScale, applyDepth, the final rotation); equal angles share.
+            "_" +
+            this.camera.rotation.x +
+            "_" +
+            this.camera.rotation.y);
     }
     setFrame(frameNo) {
         if (this.frameNo !== frameNo) {

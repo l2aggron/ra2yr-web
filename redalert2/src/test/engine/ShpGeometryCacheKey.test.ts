@@ -29,11 +29,15 @@ const makeShp = () => ({
 });
 
 /** A builder over `shpFile` at `scale`, with its atlas prepared. */
-const makeBuilder = (shpFile: any, scale: number) => {
+const makeBuilder = (
+    shpFile: any,
+    scale: number,
+    camera: THREE.Camera = new THREE.OrthographicCamera(-1, 1, 1, -1),
+) => {
     const builder: any = new ShpBuilder(
         shpFile,
         new Palette(new Array(768).fill(0)),
-        new THREE.OrthographicCamera(-1, 1, 1, -1),
+        camera,
         scale,
     );
     builder.setSize(shpFile);
@@ -82,5 +86,80 @@ describe('ShpBuilder geometry cache key includes the resolved align and the scal
 
         expect(a.getSpriteGeometryOptions(0).align).toEqual(b.getSpriteGeometryOptions(0).align);
         expect(a.getGeometryCacheKey(0)).toBe(b.getGeometryCacheKey(0));
+    });
+});
+
+// Task yr-shp-geometry-key-ignores-camera.
+//
+// createSpriteGeometry bakes camera.rotation.x and camera.rotation.y into the
+// vertices (cosY scale, flat scale, depth slope, the final rotation). The key
+// must therefore fold in those two angles, and only those: two distinct camera
+// objects with equal angles keep sharing geometry.
+
+/** A camera shaped like WorldScene.createCamera's, at the given rotation. */
+const makeIsoCamera = (alpha: number, beta: number) => {
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1);
+    camera.rotation.order = 'YXZ';
+    camera.rotation.y = beta;
+    camera.rotation.x = -alpha;
+    return camera;
+};
+
+const isoAlpha = Coords.ISO_CAMERA_ALPHA;
+const isoBeta = Coords.ISO_CAMERA_BETA;
+
+describe('ShpBuilder geometry cache key includes the camera rotation', () => {
+    test('AC-5 builders whose cameras differ only in rotation.x get different cache keys', () => {
+        const shpFile = makeShp();
+        const a = makeBuilder(shpFile, Coords.ISO_WORLD_SCALE, makeIsoCamera(isoAlpha, isoBeta));
+        const b = makeBuilder(shpFile, Coords.ISO_WORLD_SCALE, makeIsoCamera(Math.PI / 4, isoBeta));
+
+        expect(a.camera.rotation.y).toBe(b.camera.rotation.y);
+        expect(a.camera.rotation.x).not.toBe(b.camera.rotation.x);
+        expect(a.getGeometryCacheKey(0)).not.toBe(b.getGeometryCacheKey(0));
+    });
+
+    test('AC-6 builders whose cameras differ only in rotation.y get different cache keys', () => {
+        const shpFile = makeShp();
+        const a = makeBuilder(shpFile, Coords.ISO_WORLD_SCALE, makeIsoCamera(isoAlpha, isoBeta));
+        const b = makeBuilder(shpFile, Coords.ISO_WORLD_SCALE, makeIsoCamera(isoAlpha, Math.PI / 3));
+
+        expect(a.camera.rotation.x).toBe(b.camera.rotation.x);
+        expect(a.camera.rotation.y).not.toBe(b.camera.rotation.y);
+        expect(a.getGeometryCacheKey(0)).not.toBe(b.getGeometryCacheKey(0));
+    });
+
+    test('AC-7 distinct camera objects with equal rotation.x and rotation.y share one cache key', () => {
+        const shpFile = makeShp();
+        const camA = makeIsoCamera(isoAlpha, isoBeta);
+        const camB = makeIsoCamera(isoAlpha, isoBeta);
+        const a = makeBuilder(shpFile, Coords.ISO_WORLD_SCALE, camA);
+        const b = makeBuilder(shpFile, Coords.ISO_WORLD_SCALE, camB);
+
+        expect(camA).not.toBe(camB);
+        expect(a.getGeometryCacheKey(0)).toBe(b.getGeometryCacheKey(0));
+    });
+
+    test('AC-8 setFrame on builders with different camera rotation gives each its own geometry with different vertices', () => {
+        const shpFile = makeShp(); // fresh object, so ShpBuilder.geometryCache holds no entry for it
+        const a = makeBuilder(shpFile, Coords.ISO_WORLD_SCALE, makeIsoCamera(isoAlpha, isoBeta));
+        const b = makeBuilder(shpFile, Coords.ISO_WORLD_SCALE, makeIsoCamera(Math.PI / 4, Math.PI / 3));
+        // Stand-in for the mesh build() would create (a real Mesh needs a GL-free
+        // palette material and is not needed here): setFrame only reads/writes
+        // `mesh.geometry`. Assigned after construction, whose setFrame(0) ran meshless.
+        a.mesh = { geometry: undefined };
+        b.mesh = { geometry: undefined };
+
+        a.setFrame(1);
+        b.setFrame(1);
+
+        const geomA: THREE.BufferGeometry = a.mesh.geometry;
+        const geomB: THREE.BufferGeometry = b.mesh.geometry;
+        expect(geomA).toBeDefined();
+        expect(geomB).toBeDefined();
+        expect(geomA).not.toBe(geomB);
+        const posA = Array.from(geomA.getAttribute('position').array as Float32Array);
+        const posB = Array.from(geomB.getAttribute('position').array as Float32Array);
+        expect(posA).not.toEqual(posB);
     });
 });
