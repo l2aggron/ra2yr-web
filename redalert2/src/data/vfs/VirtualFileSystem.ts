@@ -154,7 +154,11 @@ export class VirtualFileSystem {
             this.logger.error(`Failed to add BAG file "${filename}":`, error);
         }
     }
-    async loadImplicitMixFiles(engineType: EngineType): Promise<void> {
+    /**
+     * `audioBag: false` skips audio.bag (sound only; a headless game has no
+     * speakers and decoding the bag copies every sample). Default: loaded.
+     */
+    async loadImplicitMixFiles(engineType: EngineType, options: { audioBag?: boolean } = {}): Promise<void> {
         this.logger.info("Initializing implicit mix files...");
         const YR = engineType === EngineType.YurisRevenge;
         if (YR)
@@ -178,7 +182,8 @@ export class VirtualFileSystem {
         if (YR)
             await this.addMixFile("audiomd.mix");
         await this.addMixFile("audio.mix");
-        await this.addBagFile("audio.bag");
+        if (options.audioBag ?? true)
+            await this.addBagFile("audio.bag");
         await this.addMixFile("conquer.mix");
         if (YR) {
             await this.addMixFile("conqmd.mix");
