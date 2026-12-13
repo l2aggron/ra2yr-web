@@ -307,10 +307,6 @@ export class GatherOreTask extends Task {
             let best: any;
             let bestValue = -1;
             const consider = (x: number, y: number): void => {
-                // getByMapCoords does not reject a negative x: x + y*width wraps it to
-                // (width + x, y - 1) on the opposite edge. Retail rejects the cell by
-                // its coordinates (IsWithinUsableArea, gamemd.exe.c:183554).
-                if (x < 0 || y < 0) return;
                 const tile = tiles.getByMapCoords(x, y);
                 if (!tile || !mapBounds.isWithinBounds(tile) || !isValidTile(tile)) {
                     return;

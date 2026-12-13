@@ -250,13 +250,13 @@ export class TileCollection {
         }
     }
     getByDisplayCoords(x: number, y: number): Tile | undefined {
-        if (x >= this.dSize.width || y >= this.dSize.height) {
+        if (x < 0 || y < 0 || x >= this.dSize.width || y >= this.dSize.height) {
             return undefined;
         }
         return this.tilesByDxy[x + y * this.dSize.width];
     }
     getByMapCoords(x: number, y: number): Tile | undefined {
-        if (x >= this.rSize.width || y >= this.rSize.height) {
+        if (x < 0 || y < 0 || x >= this.rSize.width || y >= this.rSize.height) {
             return undefined;
         }
         return this.tilesByRxy[x + y * this.rSize.width];

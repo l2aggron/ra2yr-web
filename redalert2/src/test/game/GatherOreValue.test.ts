@@ -17,8 +17,8 @@ type Cell = { type: TiberiumType; bails: number };
 
 /**
  * `width`/`height` make getByMapCoords behave like TileCollection: it rejects
- * only x >= width / y >= height and indexes `x + y * width`, so a negative x
- * lands on the tile (width + x, y - 1) at the opposite map edge.
+ * x < 0 / y < 0 / x >= width / y >= height and otherwise indexes
+ * `x + y * width` (task tile-lookup-negative-wrap).
  */
 type Scan = {
     farScan?: boolean; shortScan?: number; longScan?: number;
@@ -48,10 +48,10 @@ function scan(cells: Record<string, Cell>, opts: Scan = {}): string | undefined 
             mapBounds: { isWithinBounds: () => true },
             tiles: {
                 getByMapCoords: (rx: number, ry: number) => {
+                    if (rx < 0 || ry < 0) return undefined;
                     if (opts.width === undefined || opts.height === undefined) return tile(rx, ry);
                     if (rx >= opts.width || ry >= opts.height) return undefined;
                     const index = rx + ry * opts.width;
-                    if (index < 0) return undefined;
                     return tile(index % opts.width, Math.floor(index / opts.width));
                 },
             },
@@ -156,9 +156,12 @@ describe('every ring scores bails x Value', () => {
 });
 
 describe('cells off the map edge are skipped by their coordinates', () => {
-    // A scan from (1,5) reaches x = -1 on ring 2; TileCollection maps (-1,4) to
-    // (19,3) on a 20-wide map. Retail rejects the cell by its coordinates
-    // (IsWithinUsableArea, gamemd.exe.c:183554), so the wrapped ore is not found.
+    // A scan from (1,5) reaches x = -1 on ring 2; a flat x + y*width index would
+    // map (-1,4) to (19,3) on a 20-wide map. Retail never reaches a real cell from
+    // a negative coordinate (GetCellAt 0x5657A0), and neither does TileCollection,
+    // so the ore at (19,3) is not found from (-1,4). The fake lookup above copies
+    // that rule; a wrap brought back into TileCollection itself turns
+    // TileLookupNegativeWrap.test.ts red, not this test.
     const edge = { start: [1, 5] as [number, number], width: 20, height: 20, shortScan: 6 };
     test('ore only at the wrap-around tile of a negative x is not found', () => {
         expect(scan({ '19,3': { type: ORE, bails: 1 } }, edge)).toBeUndefined();

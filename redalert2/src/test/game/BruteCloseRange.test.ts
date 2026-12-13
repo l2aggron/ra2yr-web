@@ -120,10 +120,6 @@ function makeWorld(width: number, height: number) {
     collection.tiles = tiles;
     collection.tilesByRxy = tilesByRxy;
     collection.rSize = { width, height };
-    // TileCollection's own lookup wraps a negative rx onto the row above; a
-    // real map never asks off its border, this small test map does.
-    collection.getByMapCoords = (x: number, y: number) =>
-        x < 0 || y < 0 || x >= width || y >= height ? undefined : tilesByRxy[x + y * width];
     const occupation = new TileOccupation(collection);
     const mapBounds = {
         isWithinBounds: (t: any) => !!t && t.rx >= 0 && t.ry >= 0 && t.rx < width && t.ry < height,
