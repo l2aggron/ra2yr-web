@@ -315,21 +315,103 @@ describe('input delay: a turn stays inside the wire format (review round 1, find
 });
 
 describe('input delay: the quit path (review round 1, finding 2)', () => {
-    test('the wait resolves only after this peer executed the turn that holds its last action', async () => {
+    test('the wait resolves only after this peer executed the turn that holds its last action, and its own turn k ticks later', async () => {
         const { hub, peers } = makeLoopbackPeers({ pa: 'alice', pb: 'bob' }, SHIPPED, true);
         const [a] = peers;
         runLoopback(peers, hub, 7);
         let executed: boolean | undefined;
         a.mgr.waitForNextLocalTurnExecuted(5000).then((value) => { executed = value; });
         a.queue.push(new LoopbackOrder(a.game, 99) as any);
-        // Dequeued on boundary 10, the order runs on tick 25.
-        runLoopback(peers, hub, 25);
-        await Promise.resolve();
-        expect(executed).toBeUndefined();
+        // Dequeued on boundary 10, the order runs on tick 25; the wait ends with the turn of 25 + k.
         runLoopback(peers, hub, 26);
         await Promise.resolve();
-        expect(executed).toBe(true);
         expect(a.game.log).toContain('order alice:99@25');
+        expect(executed).toBeUndefined();
+        runLoopback(peers, hub, 25 + SHIPPED.inputDelayTicks);
+        await Promise.resolve();
+        expect(executed).toBeUndefined();
+        runLoopback(peers, hub, 26 + SHIPPED.inputDelayTicks);
+        await Promise.resolve();
+        expect(executed).toBe(true);
+    });
+
+    test('review 2, finding 1: the other peer runs the resign at R and drops nobody before it, though it is a boundary behind', async () => {
+        const { hub, peers } = makeLoopbackPeers({ pa: 'alice', pb: 'bob' }, SHIPPED, true);
+        const [a, b] = peers;
+        runLoopback(peers, hub, 20);
+        // A runs one boundary ahead of B: A at 25, B at 20.
+        runLoopback([a], hub, 25);
+        expect([a.game.currentTick, b.game.currentTick]).toEqual([25, 20]);
+
+        // The quit path: the resign is pushed, then the wait starts (GameScreen order).
+        a.queue.push(new LoopbackOrder(a.game, 200) as any);
+        let executed: boolean | undefined;
+        a.mgr.waitForNextLocalTurnExecuted(5000).then((value) => { executed = value; });
+        // Dequeued on A's boundary 25, the resign runs on tick R = 40.
+        const R = 25 + SHIPPED.inputDelayTicks;
+        for (let round = 0; round < 200 && executed === undefined; round++) {
+            a.mgr.doGameTurn(0);
+            await Promise.resolve();
+            if (executed !== undefined) {
+                break;
+            }
+            b.mgr.doGameTurn(0);
+            hub.flush();
+            await Promise.resolve();
+        }
+        expect(executed).toBe(true);
+        expect(a.game.log).toContain(`order alice:200@${R}`);
+        // A leaves the moment its wait resolves; B runs on alone.
+        hub.disconnect('pa');
+        runLoopback([b], hub, 120);
+
+        expect(b.game.currentTick).toBe(120);
+        expect(b.game.log).toContain(`order alice:200@${R}`);
+        const dropAt = b.game.log.find((entry) => entry.startsWith('drop alice@'));
+        expect(dropAt).toBeDefined();
+        // The drop lands on a later turn B rewrote after A left (R + 10 here): the resign ran first.
+        expect(Number(dropAt!.split('@')[1])).toBeGreaterThan(R);
+    });
+
+    test('review 2, finding 2: a resign behind 300 queued actions ends the wait only after the turn that carries it', async () => {
+        const { hub, peers } = makeLoopbackPeers({ pa: 'alice', pb: 'bob' }, SHIPPED, true);
+        const [a] = peers;
+        runLoopback(peers, hub, 5);
+        for (let i = 0; i < 300; i++) {
+            a.queue.push(new LoopbackOrder(a.game, i % 200) as any);
+        }
+        a.queue.push(new LoopbackOrder(a.game, 250) as any);
+        let executed: boolean | undefined;
+        a.mgr.waitForNextLocalTurnExecuted(5000).then((value) => { executed = value; });
+        // 255 go on boundary 5 (tick 20), the other 45 and the resign on boundary 10 (tick 25).
+        const R = 10 + SHIPPED.inputDelayTicks;
+        for (let tick = 6; tick <= R + SHIPPED.inputDelayTicks + 1; tick++) {
+            runLoopback(peers, hub, tick);
+            await Promise.resolve();
+            // A latch on the turn of 20 would end the wait at 20 + k = 35, before R + k.
+            if (a.game.currentTick <= R + SHIPPED.inputDelayTicks) {
+                expect(executed).toBeUndefined();
+            }
+        }
+        expect(executed).toBe(true);
+        expect(a.game.log).toContain(`order alice:250@${R}`);
+    });
+
+    test('with no delay (k = 0) the wait resolves on the turn that runs the resign', async () => {
+        const { hub, peers } = makeLoopbackPeers({ pa: 'alice', pb: 'bob' }, { turnTicks: 1, inputDelayTicks: 0 }, true);
+        const [a] = peers;
+        runLoopback(peers, hub, 10);
+        a.queue.push(new LoopbackOrder(a.game, 99) as any);
+        let executed: boolean | undefined;
+        a.mgr.waitForNextLocalTurnExecuted(5000).then((value) => { executed = value; });
+        // Dequeued on tick 10, the order runs on tick 10 itself; the wait ends with that turn.
+        runLoopback(peers, hub, 10);
+        await Promise.resolve();
+        expect(executed).toBeUndefined();
+        runLoopback(peers, hub, 11);
+        await Promise.resolve();
+        expect(a.game.log).toContain('order alice:99@10');
+        expect(executed).toBe(true);
     });
 
     test('a stalled match ends the wait at its bound, and the bound is logged', async () => {
