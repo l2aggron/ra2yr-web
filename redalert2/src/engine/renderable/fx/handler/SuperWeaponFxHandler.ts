@@ -36,6 +36,7 @@ interface Tile {
     rx: number;
     ry: number;
     z: number;
+    rampType?: number;
 }
 interface Bridge {
     tileElevation: number;
