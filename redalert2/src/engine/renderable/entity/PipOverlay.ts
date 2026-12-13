@@ -562,6 +562,7 @@ export class PipOverlay {
                 if (frame >= PipOverlay.pipsFile.numImages) {
                     console.warn(`[PipOverlay] pips.shp has no frame ${frame} (${gameObject.name}); drawing the empty slot`);
                     frame = PERSON_EMPTY_PIP;
+                    frames[i - 1] = frame;
                 }
                 const image = PipOverlay.pipsFile.getImage(frame);
                 const geometry = PipOverlay.geometries.get(image)!.clone();
@@ -575,6 +576,8 @@ export class PipOverlay {
                 : new THREE.Mesh(mergedGeometry, PipOverlay.material!);
             mesh.matrixAutoUpdate = false;
             mesh.renderOrder = 999999;
+            // e2e probe: the pips.shp frame drawn in each slot (occupant-pips.mjs).
+            mesh.userData.pipFrames = frames;
             return mesh;
         }
     }
