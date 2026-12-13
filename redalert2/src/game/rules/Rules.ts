@@ -252,6 +252,13 @@ export class Rules {
         }
         return this.countryRules.get(name)!;
     }
+    hasCountry(name: string): boolean {
+        return this.countryRules.has(name);
+    }
+    /** The HouseType name at `index` in `[Countries]`, or undefined. */
+    getCountryName(index: number): string | undefined {
+        return this.countryTypes.get(index);
+    }
     getMultiplayerCountries(): CountryRules[] {
         // Phase B: Yuri is selectable. Known gap until the slave miner
         // economy lands: no Yuri ore income yet — early game runs on

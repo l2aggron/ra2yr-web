@@ -1,3 +1,4 @@
+import { IniFile } from '@/data/IniFile';
 import { DataStream } from '@/data/DataStream';
 import { Palette } from '@/data/Palette';
 import { OperationCanceledError } from '@puzzl/core/lib/async/cancellation';
@@ -76,7 +77,16 @@ export class GameLoader {
         const { game, theater } = await this.createGame(gameId, timestamp, gameOptions, mapFile, isSinglePlayer, botsLib);
         let hudSide = SideType.GDI;
         let localPlayer: any;
-        if (playerName) {
+        if (gameOptions.campaign) {
+            // A campaign's local player is the house that [Basic] Player=
+            // picked (GameFactory.createCampaignPlayer), not a lobby name.
+            localPlayer = game.getCombatants().find((player: any) => !player.isAi);
+            if (!localPlayer) {
+                throw new Error('The campaign game has no human house');
+            }
+            hudSide = localPlayer.country.side === SideType.GDI ? SideType.GDI : SideType.Nod;
+        }
+        else if (playerName) {
             localPlayer = game.getPlayerByName(playerName);
             if (!localPlayer.isObserver) {
                 // The HUD art pipeline is binary (sidec01 = Allied shell,
@@ -146,7 +156,7 @@ export class GameLoader {
         cancellationToken?.throwIfCancelled();
         loadingScreenApi.onLoadProgress(95);
         await sleep(1);
-        return { game, theater, hudSide, cameoFilenames };
+        return { game, theater, hudSide, cameoFilenames, localPlayer };
     }
     private collectCameoFileNames(game: any): string[] {
         const filenames: string[] = [];
@@ -241,7 +251,11 @@ export class GameLoader {
         game: any;
         theater: any;
     }> {
-        const rulesIni = Engine.getIni(this.gameModes.getById(gameOptions.gameMode).rulesOverride);
+        // Retail reads no mp mode ini in a campaign (GameMode 0): the mode
+        // override files are session data (SPEC-HSCN-12).
+        const rulesIni = gameOptions.campaign
+            ? new IniFile()
+            : Engine.getIni(this.gameModes.getById(gameOptions.gameMode).rulesOverride);
         const mixinRulesInis = MixinRules.getTypes(gameOptions)
             .map(type => Engine.mixinRulesFileNames.get(type))
             .filter(isNotNullOrUndefined)

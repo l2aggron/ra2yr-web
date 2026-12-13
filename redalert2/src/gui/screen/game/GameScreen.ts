@@ -148,7 +148,7 @@ export class GameScreen extends RootScreen {
         const timestamp = lanLaunch?.timestamp ?? params.timestamp;
         this.returnTo = params.returnTo ?? lanLaunch?.returnRoute;
         this.isTournament = params.tournament;
-        const playerName = this.playerName = lanLaunch?.localPlayerName ?? params.playerName;
+        let playerName = this.playerName = lanLaunch?.localPlayerName ?? params.playerName;
         const isSinglePlayer = this.isSinglePlayer = params.create && params.singlePlayer;
         const isLanGame = this.isLanGame = Boolean(lanLaunch);
         if (isSinglePlayer) {
@@ -195,7 +195,7 @@ export class GameScreen extends RootScreen {
                 this.disposables.add(() => this.debugMapFile = undefined);
             }
             mapFile = new MapFile(mapFileData);
-            const mapSupportError = MapSupport.check(mapFile, this.strings);
+            const mapSupportError = MapSupport.check(mapFile, this.strings, Boolean(gameOpts.campaign));
             if (mapSupportError) {
                 this.handleError(mapSupportError, mapSupportError);
                 return;
@@ -242,6 +242,11 @@ export class GameScreen extends RootScreen {
         this.game = game;
         this.disposables.add(game, () => this.game = undefined, () => Engine.unloadTheater(theater.type));
         let localPlayer: any;
+        // A campaign plays the house that the map names, so its name replaces
+        // the lobby name for the rest of the session (orders, replay, stats).
+        if (gameOpts.campaign) {
+            playerName = this.playerName = gameLoadResult.localPlayer.name;
+        }
         try {
             localPlayer = game.getPlayerByName(playerName);
         }

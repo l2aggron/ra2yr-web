@@ -82,7 +82,13 @@ export class SpLoadingScreenApi implements LoadingScreenApi {
     private createExtendedLoadingInfos(loadPercent: number): ExtendedPlayerInfo[] {
         const colors = [...this.rules.getMultiplayerColors().values()];
         const countries = this.rules.getMultiplayerCountries();
-        const localPlayer = this.players!.find(player => player.name === this.localPlayerName)!;
+        const localPlayer = this.players!.find(player => player.name === this.localPlayerName);
+        // A campaign game has no lobby player: its house comes from the map.
+        // ceiling: the screen shows the observer background; the campaign
+        // loading screen of MISSIONMD.INI comes with the campaign shell (phase 2).
+        if (!localPlayer) {
+            return [];
+        }
         return [
             {
                 name: this.localPlayerName!,

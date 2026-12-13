@@ -10,6 +10,9 @@ export class ChangeHouseAllExecutor extends TriggerExecutor {
         }
         const targetHouseId = Number(this.action.params[1]);
         let targetPlayer;
+        // A house with no start location (a campaign house) never matches a
+        // location id. ceiling: a campaign names its houses by [Houses] index,
+        // which comes with queue row 1.4 (houses in triggers).
         if (targetHouseId >= ChangeHouseAllExecutor.locationHouseIdBegin &&
             targetHouseId < ChangeHouseAllExecutor.locationHouseIdBegin + game.map.startingLocations.length) {
             const locationIndex = targetHouseId - ChangeHouseAllExecutor.locationHouseIdBegin;

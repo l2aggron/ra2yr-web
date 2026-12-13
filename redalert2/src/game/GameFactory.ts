@@ -40,6 +40,8 @@ import { Ai } from './ai/Ai';
 import { BotFactory } from './bot/BotFactory';
 import { BotManager } from './BotManager';
 import { isHumanPlayerInfo } from './gameopts/GameOpts';
+import type { MapBasic } from '../data/map/MapBasic';
+import type { IniSection } from '../data/IniSection';
 interface GameMode {
     type: string;
 }
@@ -58,9 +60,14 @@ interface HumanPlayerInfo extends PlayerInfo {
 interface AiPlayerInfo extends PlayerInfo {
     difficulty: string;
 }
+// The map file (MapFile) as GameLoader passes it: merged into the rules, and
+// read for the campaign player house.
 interface GameCreationOptions {
     artOverrides?: IniFile;
     specialFlags: string[];
+    basic?: MapBasic;
+    houseNames?: string[];
+    getSection?(name: string): IniSection | undefined;
 }
 interface StartingLocations {
     [key: number]: any;
@@ -101,6 +108,11 @@ export class GameFactory {
         this.setupGameTraits(game, rules, gameMap, alliances, gameOpts, skipStalemate, speedCheat);
         const productionTrait: ProductionTrait = game.traits.get(ProductionTrait) as ProductionTrait;
         const playerFactory: PlayerFactory = new PlayerFactory(rules, gameOpts, productionTrait.getAvailableObjects());
+        if (gameOpts.campaign) {
+            this.createCampaignPlayer(game, gameOptions, playerFactory, rules);
+            game.addPlayer(playerFactory.createNeutral(rules, "@@NEUTRAL@@"));
+            return game;
+        }
         const randomGen: GameOptRandomGen = GameOptRandomGen.factory(randomSeed1, randomSeed2);
         const generatedColors: Map<PlayerInfo, string> = randomGen.generateColors(gameOpts) as any;
         const generatedCountries: Map<PlayerInfo, string> = randomGen.generateCountries(gameOpts, baseMultiplayerRules) as any;
@@ -187,6 +199,40 @@ export class GameFactory {
             const player = playerFactory.createCombatant(playerName, country, resolvedStartPos, color, isAi, aiDifficulty, customBotId);
             game.addPlayer(player);
         });
+    }
+    /**
+     * The one human house of a campaign game (SPEC-HSCN-10..13). Retail
+     * ScenarioClass::ReadMapINI 0x689E90, where GameMode is 0, skips the
+     * session house assignment (c:539879-539882) and takes the house that
+     * `[Basic] Player=` names, or house 0 when no house has that name
+     * (c:539885-539889). HouseClass::FindByName compares the names with a
+     * case-sensitive byte loop (asm:474951-475000).
+     *
+     * ceiling: only the player house is made. The other `[Houses]` entries,
+     * their credits, tech level, IQ, allies and `Edge=` come with queue row 1.2;
+     * credits still come from gameOpts (Game.init).
+     */
+    private static createCampaignPlayer(game: Game, mapFile: GameCreationOptions, playerFactory: PlayerFactory, rules: Rules): void {
+        const houseNames = mapFile.houseNames ?? [];
+        if (!houseNames.length) {
+            throw new Error("A campaign map needs a [Houses] section");
+        }
+        const wanted = mapFile.basic?.player ?? "";
+        const houseName = houseNames.includes(wanted) ? wanted : houseNames[0];
+        const houseSection = mapFile.getSection?.(houseName);
+        // The house section's Country= names its HouseType; an unknown name
+        // takes HouseType 0 (SPEC-HSCN-11: side 0 for a house not found).
+        const countryKey = houseSection?.getString("Country") ?? "";
+        const countryName = rules.hasCountry(countryKey) ? countryKey : rules.getCountryName(0);
+        if (countryName === undefined) {
+            throw new Error("Rules have no [Countries] entry 0");
+        }
+        const country: Country = Country.factory(countryName, rules as any);
+        const colorKey = houseSection?.getString("Color") ?? "";
+        const color = rules.colors.get(colorKey) ?? rules.colors.values().next().value;
+        // No start location: a campaign house starts from what the map places.
+        const player = playerFactory.createCombatant(houseName, country, undefined, color, false, undefined);
+        game.addPlayer(player);
     }
     private static validateResolvedValues(countryId: string, colorId: string, startPos: number): void {
         if (countryId === (RANDOM_COUNTRY_ID as any)) {

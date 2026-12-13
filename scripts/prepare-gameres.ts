@@ -5,7 +5,7 @@
  *   RA2_RETAIL_DIR=/path/to/steam-retail bun scripts/prepare-gameres.ts
  *
  * Produces:
- *   gameres-export/            ra2.mix, language.mix, multi.mix, music/*.mp3,
+ *   gameres-export/            ra2.mix, language.mix, multi.mix, maps*.mix, music/*.mp3,
  *                              ra2ts_l.webm (menu video), glsl.png (splash)
  *   redalert2/public/general.csf   English in-game strings (from language.mix)
  *
@@ -206,6 +206,16 @@ for (const name of ["ra2md.mix", "langmd.mix", "multimd.mix", "expandmd01.mix"])
         console.log(`   ${name}`);
     } catch {
         console.warn(`   (skip) ${name} not found — YR content unavailable`);
+    }
+}
+
+// The campaign scenarios: the VFS mounts mapsmdNN.mix and mapsNN.mix from the
+// resource root, as retail MixFile::LoadAll does (VirtualFileSystem.loadExtraMixFiles).
+console.log("== Copying scenario archives (maps*.mix, mapsmd*.mix)");
+for (const entry of readdirSync(RETAIL)) {
+    if (/^maps(md)?\d\d\.mix$/i.test(entry)) {
+        copyFileSync(join(RETAIL, entry), join(OUT, entry.toLowerCase()));
+        console.log(`   ${entry.toLowerCase()}`);
     }
 }
 

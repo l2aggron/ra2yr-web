@@ -13,11 +13,16 @@ interface TechnoRule {
     deploysInto?: string;
 }
 export class MapSupport {
-    static check(map: MapFile, translator: Strings): string | undefined {
+    /**
+     * `isCampaign`: a campaign scenario needs no start waypoint (SPEC-HSCN-13):
+     * its house starts from what the map places, so the two-start minimum of
+     * a multiplayer map does not apply.
+     */
+    static check(map: MapFile, translator: Strings, isCampaign: boolean = false): string | undefined {
         if (map.iniFormat < 4) {
             return translator.get("TS:MapUnsupportedGame");
         }
-        if (map.startingLocations.length < 2) {
+        if (!isCampaign && map.startingLocations.length < 2) {
             return translator.get("TXT_SCENARIO_TOO_SMALL", map.startingLocations.length);
         }
         if (!Engine.supportsTheater(map.theaterType)) {

@@ -68,6 +68,9 @@ export class HouseAngerTrait {
      *    though updateAnger never makes an ally the enemy (SPEC-TGT-39). The
      *    step is skipped when the house's own centre is empty; here, when it
      *    has no start location.
+     *    ceiling: a campaign house has no start location, so it skips the
+     *    step; its centre in retail is its base, which needs the houses and
+     *    their objects of queue rows 1.2 and 1.3.
      * 2. When the enemy is defeated (gamemd.exe.asm:451035-451070): the anger
      *    toward it is cancelled with UpdateAngerNodes(-anger) and the enemy
      *    is set to none (SPEC-TGT-42).

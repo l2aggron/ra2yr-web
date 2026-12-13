@@ -228,6 +228,21 @@ export class VirtualFileSystem {
                 }
             }
         }
+        // The scenario archives, after the expansion mixes: retail
+        // MixFile::LoadAll mounts every `MAPSMD*.MIX` (YR) and then every
+        // `MAPS*.MIX` (gamemd.exe.c c:255377, c:255411), and the scenario
+        // loader names one by `MAPSMD%02d.MIX` / `MAPS%02d.MIX` (c:97281,
+        // c:97288). A campaign map (sov06lmd.map in mapsmd03.mix) resolves by
+        // its file name through them.
+        const scenarioPrefixes = engineType === EngineType.YurisRevenge ? ["mapsmd", "maps"] : ["maps"];
+        for (const prefix of scenarioPrefixes) {
+            for (let i = 0; i <= 99; i++) {
+                const filename = `${prefix}${pad(i, "00")}.mix`;
+                if (rfsEntries.has(filename) && !this.hasArchive(filename)) {
+                    await this.addMixFile(filename);
+                }
+            }
+        }
         const mapExtensions = [".mmx"];
         if (engineType === EngineType.YurisRevenge) {
             mapExtensions.push(".yro");

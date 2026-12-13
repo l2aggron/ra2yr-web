@@ -24,6 +24,14 @@ export interface AiPlayerInfo {
     startPos: number;
     teamId: number;
 }
+/**
+ * A single-player campaign game (retail GameMode 0). Its players come from the
+ * scenario's houses, not from lobby slots (SPEC-HSCN-10..13).
+ */
+export interface CampaignOpts {
+    /** The scenario file name, e.g. `sov06lmd.map`. */
+    scenario: string;
+}
 export interface GameOpts {
     gameMode: number;
     gameSpeed: number;
@@ -47,4 +55,6 @@ export interface GameOpts {
     humanPlayers: HumanPlayerInfo[];
     aiPlayers: (AiPlayerInfo | undefined)[];
     unknown?: string;
+    /** Set for a campaign game; absent for a skirmish or a network game. */
+    campaign?: CampaignOpts;
 }

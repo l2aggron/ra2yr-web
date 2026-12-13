@@ -4,6 +4,7 @@ import { UiScene } from './gui/UiScene.js';
 import { JsxRenderer } from './gui/jsx/JsxRenderer.js';
 import { BoxedVar } from './util/BoxedVar.js';
 import { RootController } from './gui/screen/RootController.js';
+import { createCampaignGameOpts, parseMissionEntry, type MissionEntry } from './game/gameopts/CampaignGameOpts';
 import { ScreenType, MainMenuScreenType } from './gui/screen/ScreenType.js';
 import { MainMenuRootScreen } from './gui/screen/mainMenu/MainMenuRootScreen.js';
 import { HomeScreen } from './gui/screen/mainMenu/main/HomeScreen.js';
@@ -391,7 +392,36 @@ export class Gui {
             this.rootController!.goToScreen(ScreenType.MainMenuRoot, params);
         }, clientApi.battleControl);
         this.rootController.addScreen(ScreenType.Replay, replayScreen as any);
-        this.rootController.goToScreen(ScreenType.MainMenuRoot);
+        if (!this.startMissionFromUrl()) {
+            this.rootController.goToScreen(ScreenType.MainMenuRoot);
+        }
+    }
+    /**
+     * Developer entry `?mission=<file>.map[&speed=N]`: opens the game straight
+     * in that single-player scenario, as a campaign game (SPEC-HSCN-10..14).
+     * Returns false when the URL names no mission, or names it badly (the
+     * error is logged and shown, and the main menu opens instead).
+     */
+    private startMissionFromUrl(): boolean {
+        let entry: MissionEntry | undefined;
+        try {
+            entry = parseMissionEntry(window.location.search);
+        }
+        catch (error) {
+            console.error('[Gui] Mission entry refused', error);
+            this.messageBoxApi?.show((error as Error).message, this.strings.get("GUI:OK"));
+            return false;
+        }
+        if (!entry) {
+            return false;
+        }
+        console.log('[Gui] Starting mission from URL', entry);
+        // Second-aligned, as the skirmish start: the replay keeps whole seconds.
+        const timestamp = Math.floor(Date.now() / 1000) * 1000;
+        // The lobby name is a placeholder: GameScreen plays the house that the
+        // map's [Basic] Player= names, under that house's name.
+        this.rootController!.createGame('0', timestamp, '', 'Player', createCampaignGameOpts(entry.scenario, entry.speed), true, false, false, false, undefined);
+        return true;
     }
     private startAnimationLoop(): void {
         console.log('[Gui] Animation loop already started by UiAnimationLoop');

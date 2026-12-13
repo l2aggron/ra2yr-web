@@ -85,7 +85,10 @@ export class GameApi {
         return {
             name: player.name,
             country: player.country,
-            startLocation: this.mapApi.getStartingLocations()[player.startLocation ?? 0],
+            // A campaign house has no start location (SPEC-HSCN-13).
+            startLocation: player.startLocation === undefined
+                ? undefined
+                : this.mapApi.getStartingLocations()[player.startLocation],
             isObserver: player.isObserver,
             isAi: player.isAi,
             isCombatant: player.isCombatant(),

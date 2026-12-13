@@ -68,6 +68,8 @@ export class Game {
     // can come up to 9 ticks earlier than in the recorded match. Upgrade path:
     // store the flag in the replay's game options.
     public isNetworkGame: boolean = false;
+    /** A single-player campaign game (retail GameMode 0, gameOpts.campaign set). */
+    public isCampaign: boolean = false;
     // The result of the local player, set at the flag (SPEC-END-18, -23).
     // Undefined until the flag, and for a local player that is an observer
     // from the lobby.
@@ -119,6 +121,7 @@ export class Game {
         this.startTimestamp = startTimestamp;
         this.prng = Prng.factory(id, startTimestamp);
         this.gameOpts = gameOpts;
+        this.isCampaign = Boolean(gameOpts.campaign);
         this.gameModeType = gameModeType;
         this.playerList = playerList;
         this.unitSelection = unitSelection;
@@ -194,12 +197,20 @@ export class Game {
         this.localPlayer = localPlayer;
         this.createMapObjects();
         this.assignSecretLabProduction();
-        this.createPlayerInitialUnits();
+        // A campaign house gets no MCV and no starting units, and there is no
+        // lobby team to ally: the start-position and session-house calls sit
+        // in retail's non-campaign branch (c:537208, c:537250-537254,
+        // c:539879-539882). SPEC-HSCN-12, SPEC-HSCN-13.
+        if (!this.isCampaign) {
+            this.createPlayerInitialUnits();
+        }
         this.map.terrain.computeAllPassabilityGraphs();
         this.mapShroudTrait.init(this);
         this.crateGeneratorTrait.init(this);
+        // ceiling: a campaign house takes gameOpts.credits too; its own
+        // `Credits=` comes with queue row 1.2.
         this.playerList.getAll().forEach((player: any) => (player.credits = this.gameOpts.credits));
-        if (this.rules.mpDialogSettings.alliesAllowed) {
+        if (!this.isCampaign && this.rules.mpDialogSettings.alliesAllowed) {
             this.createInitialTeams();
         }
     }
@@ -899,8 +910,10 @@ export class Game {
         // the frame, after the object, locomotion and team loops
         // (asm:614110-614129). HouseClass::Update 0x4F8440 runs the defeat
         // check at 0x4F8E86 on every frame, with no timer, and skips frame 0
-        // (asm:443026-443100). SPEC-END-1.
-        if (this.status !== GameStatus.Ended && this.currentTick !== 0) {
+        // (asm:443026-443100). SPEC-END-1. Where GameMode is 0 (a campaign)
+        // the defeat check does not run (asm:443027-443037); a mission ends by
+        // its triggers (queue row 1.5).
+        if (this.status !== GameStatus.Ended && this.currentTick !== 0 && !this.isCampaign) {
             this.checkGameEndConditions();
         }
         this.currentTick++;

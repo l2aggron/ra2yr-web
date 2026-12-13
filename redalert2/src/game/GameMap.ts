@@ -27,6 +27,7 @@ interface MapFile {
     infantries: any[];
     vehicles: any[];
     aircrafts: any[];
+    basic?: { homeCell: number };
 }
 interface Tag {
     id: string;
@@ -143,6 +144,25 @@ export class GameMap {
     }
     getWaypoint(waypointNumber: number): Waypoint | undefined {
         return this.mapFile.waypoints.find((waypoint) => waypoint.number === waypointNumber);
+    }
+    /**
+     * The cell the opening view centres on for `player`: its start location,
+     * or, for a house with none (a campaign house), the waypoint that
+     * `[Basic] HomeCell` names. Retail ScenarioClass::LoadMapData sets the
+     * tactical view on waypoint HomeCell (c:145549-145561), and again where
+     * GameMode is 0 (c:535489-535505).
+     *
+     * ceiling: undefined when the map lacks that waypoint; retail first places
+     * it at the map centre (c:145542-145548), from two MapClass fields that
+     * were not identified. Retail also takes AltHomeCell under a scenario flag
+     * (+0x1CB0, c:145549); the port always takes HomeCell.
+     */
+    getStartViewLocation(player?: { startLocation?: number }): { x: number; y: number } | undefined {
+        if (typeof player?.startLocation === "number") {
+            return this.startingLocations[player.startLocation];
+        }
+        const home = this.getWaypoint(this.mapFile.basic?.homeCell ?? -1);
+        return home ? { x: home.rx, y: home.ry } : undefined;
     }
     getTileAtWaypoint(waypointNumber: number): Tile | undefined {
         const waypoint = this.getWaypoint(waypointNumber);

@@ -60,16 +60,17 @@ export class WorldView {
         worldScene.cameraZoom.onChange.subscribe(zoomListener);
         this.disposables.add(() => worldScene.cameraZoom.onChange.unsubscribe(zoomListener));
         this.updatePanLimits(this.game.map, worldScene.cameraPan, worldViewport);
-        const startLocationIndex = (!localPlayer || localPlayer.isObserver)
-            ? this.game.getCombatants()[0].startLocation
-            : localPlayer.startLocation;
-        const startPos = this.game.map.startingLocations[startLocationIndex];
+        const viewPlayer = (!localPlayer || localPlayer.isObserver)
+            ? this.game.getCombatants()[0]
+            : localPlayer;
+        const startPos = this.game.map.getStartViewLocation(viewPlayer);
         const panningHelper = new MapPanningHelper(this.game.map);
-        worldScene.cameraPan.setPan(panningHelper.computeCameraPanFromTile(startPos.x, startPos.y));
-        try {
-            console.log('[WorldView.init] startLocation', { startLocationIndex, startPos });
+        if (startPos) {
+            worldScene.cameraPan.setPan(panningHelper.computeCameraPanFromTile(startPos.x, startPos.y));
         }
-        catch { }
+        else {
+            console.warn('[WorldView.init] no start location and no HomeCell waypoint; the view keeps its pan', { player: viewPlayer?.name });
+        }
         const fullSize = this.game.map.mapBounds.getFullSize();
         const lightFocus = IsoCoords.screenTileToWorld(fullSize.width / 2, fullSize.height / 2);
         worldScene.setLightFocusPoint(lightFocus.x, lightFocus.y);

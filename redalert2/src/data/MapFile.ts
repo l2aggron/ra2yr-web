@@ -11,6 +11,7 @@ import { MapLighting } from "@/data/map/MapLighting";
 import { CellTagsReader } from "@/data/map/tag/CellTagsReader";
 import { Variable } from "@/data/map/Variable";
 import { SpecialFlags } from "@/data/map/SpecialFlags";
+import { MapBasic } from "@/data/map/MapBasic";
 type MapTile = {
     dx: number;
     dy: number;
@@ -41,6 +42,10 @@ export class MapFile extends IniFile {
     };
     declare theaterType: TheaterType;
     declare iniFormat: number;
+    /** The `[Basic]` section as retail 0x689E90 reads it (SPEC-HSCN-14). */
+    declare basic: MapBasic;
+    /** The `[Houses]` names in key order: a house's index is its place in this list. */
+    declare houseNames: string[];
     declare tiles: MapTile[];
     declare maxTileNum: number;
     declare waypoints: Waypoint[];
@@ -90,8 +95,10 @@ export class MapFile extends IniFile {
         if (this.theaterType === TheaterType.None) {
             throw new Error(`Unsupported theater type "${mapSection.getString("Theater")}"`);
         }
-        const basicSection = this.getSection("Basic");
-        this.iniFormat = basicSection?.getNumber("NewINIFormat") ?? 0;
+        this.basic = new MapBasic().read(this.getSection("Basic"));
+        this.iniFormat = this.basic.newIniFormat;
+        this.houseNames = [...(this.getSection("Houses")?.entries.values() ?? [])]
+            .map((value) => this.normalizeIniEntryValue(value));
         this.readTiles();
         this.readWaypoints(this.getOrCreateSection("Waypoints"));
         this.readStructures(this.getOrCreateSection("Structures"));

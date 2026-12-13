@@ -755,6 +755,10 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
      * This engine models no house edge, so the edge is the one nearest the
      * owner's starting location; a player without one falls back to the edge
      * nearest the target. The lane itself stays the target's own row or column.
+     *
+     * ceiling: a campaign house has no start location and takes that fallback;
+     * retail reads the house's `Edge=` from the scenario, which comes with
+     * queue row 1.2 (houses from [Houses]).
      */
     private chooseEntryPoint(designator: any, targetTile: any, game: any): Vector2 | undefined {
         const mapSize = game.map.tiles.getMapSize();

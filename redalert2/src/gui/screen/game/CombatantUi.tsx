@@ -702,8 +702,10 @@ export class CombatantUi {
             selectNextUnitCmd.execute();
         });
         this.disposables.add(selectNextUnitCmd);
-        const startLocation = this.game.map.startingLocations[this.player.startLocation];
-        const startTile = this.game.map.tiles.getByMapCoords(startLocation.x, startLocation.y);
+        const startLocation = this.game.map.getStartViewLocation(this.player);
+        const startTile = startLocation
+            ? this.game.map.tiles.getByMapCoords(startLocation.x, startLocation.y)
+            : undefined;
         const defaultCameraLocation = startTile
             ? mapPanningHelper.computeCameraPanFromTile(startTile.rx, startTile.ry)
             : this.worldScene.cameraPan.getPan();

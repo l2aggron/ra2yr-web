@@ -268,7 +268,7 @@ const ROWS: Row[] = [
     ["Climb", "JumpjetControls", "f64", 1079952, null],
     ["Acceleration", "JumpjetControls", "f64", 1079970, null],
     ["WobblesPerSecond", "JumpjetControls", "f64", 1079980, null],
-    ["CarryOverMoney", "Basic", "f64", 1118793, null],
+    ["CarryOverMoney", "Basic", "f64", 1118793, "data/map/MapBasic.ts"],
     ["Ambient", "Lighting", "derived", 1119349, "data/map/MapLighting.ts", { source: "Ambient" }],
     ["Red", "Lighting", "derived", 1119363, "data/map/MapLighting.ts", { source: "Red" }],
     ["Green", "Lighting", "derived", 1119375, "data/map/MapLighting.ts", { source: "Green" }],
@@ -383,8 +383,8 @@ describe('retail ReadDouble key fixture', () => {
             ROWS.filter((row) => row[2] === store && (row[4] !== null) === isRead).length;
         expect(ROWS.length).toBe(319);
         expect(new Set(ROWS.map(([key, section]) => `${section}:${key}`)).size).toBe(319);
-        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 90, 14, 28]);
-        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 79, 8, 14]);
+        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 91, 14, 28]);
+        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 78, 8, 14]);
     });
 
     test('AC-5: no listed key is read by getNumber or getFixed', () => {

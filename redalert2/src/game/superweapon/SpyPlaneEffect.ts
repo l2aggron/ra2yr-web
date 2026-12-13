@@ -152,6 +152,10 @@ export class SpyPlaneEffect extends SuperWeaponEffect {
      * derived from the start position). This engine models no house edge, so
      * the edge is the one nearest the owner's starting location - the same
      * approximation AirstrikeTrait uses for the laser-designated airstrike.
+     *
+     * ceiling: a campaign house has no start location, so its planes come from
+     * the edge nearest the target; retail reads the house's `Edge=` from the
+     * scenario there, which comes with queue row 1.2 (houses from [Houses]).
      */
     private chooseEntryEdge(game: any): { fixedAxis: "x" | "y"; fixedValue: number; freeMax: number } {
         const mapSize = game.map.tiles.getMapSize();
