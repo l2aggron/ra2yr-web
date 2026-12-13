@@ -18,6 +18,7 @@ function peer(id: string) {
     return { id, name: `Player-${id}` };
 }
 
+// Does not seed `members`: a link's peer enters the member list only through its hello, as in production.
 function makeLink(session: LanMeshSession, id: string, role: string) {
     const sent: any[] = [];
     const state = { closed: false };
@@ -38,7 +39,6 @@ function makeLink(session: LanMeshSession, id: string, role: string) {
     const s = session as any;
     s.linksByKey.set(context.key, context);
     s.directLinks.set(id, context);
-    s.members.set(id, context.peer);
     return { context, sent, state };
 }
 
@@ -171,6 +171,48 @@ describe('LanMeshSession identity handshake', () => {
         expect(link.state.closed).toBe(true);
         expect((session as any).directLinks.has('mate')).toBe(false);
         expect(session.getSnapshot().isInRoom).toBe(true);
+    });
+});
+
+describe('a peer is listed only after its hello matched', () => {
+    // Drives the real inviter path: acceptJoinResponse registers the link for the joiner.
+    async function joinThroughResponse() {
+        const { session, feed, hello, roomId } = setup();
+        const sent: any[] = [];
+        const state = { closed: false };
+        const context: any = {
+            key: 'key-joiner',
+            peer: undefined,
+            pc: { setRemoteDescription: async () => {}, close() {} },
+            channel: { readyState: 'open', send: (text: string) => sent.push(JSON.parse(text)), close: () => { state.closed = true; } },
+            role: 'inviter',
+            status: 'connected',
+            verified: false,
+        };
+        const s = session as any;
+        s.linksByKey.set(context.key, context);
+        s.pendingInvite = { inviteId: 'inv', context };
+        await s.acceptJoinResponse({ inviterPeerId: s.self.id, inviteId: 'inv', joiner: peer('joiner'), description: {} });
+        const ids = () => session.getSnapshot().members.map((m) => m.id);
+        return { session, feed, hello, context, sent, state, ids, s };
+    }
+
+    test('before the hello the joiner is not a member, after a matching hello it is', async () => {
+        const { s, feed, hello, context, ids } = await joinThroughResponse();
+        expect(s.directLinks.get('joiner')).toBe(context);
+        expect(ids()).not.toContain('joiner');
+        s.handleLinkOpened(context);
+        expect(ids()).not.toContain('joiner');
+        feed(context, hello('joiner', LOCAL));
+        expect(ids()).toContain('joiner');
+    });
+
+    test('a mismatching hello never lists the joiner', async () => {
+        const { feed, hello, context, ids, state } = await joinThroughResponse();
+        feed(context, hello('joiner', { ...LOCAL, data: '00000001' }));
+        expect(ids()).not.toContain('joiner');
+        expect(ids()).not.toContain('stranger');
+        expect(state.closed).toBe(true);
     });
 });
 

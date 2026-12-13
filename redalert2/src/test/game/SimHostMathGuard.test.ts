@@ -8,6 +8,9 @@ import path from 'path';
 
 const GAME_DIR = path.resolve(__dirname, '../../game');
 const HOST_MATH = /(?<![\w$.])Math\.(sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|exp|expm1|log|log1p|log2|log10|pow|cbrt|hypot|random)\s*\(/g;
+// Computed access (Math['sin'](x)) and destructuring (const { sin } = Math) dodge the call pattern above.
+// The stripper blanks string contents, so a computed key is seen as `Math[` followed by blanks.
+const HOST_MATH_ALIAS = /(?<![\w$.])Math\s*\[|=\s*Math\s*;|\}\s*=\s*Math\b/g;
 const EXEMPT = new Set(['math/GameMath.ts']);
 
 function listTs(dir: string): string[] {
@@ -17,7 +20,10 @@ function listTs(dir: string): string[] {
     });
 }
 
-/** Blanks comments and string contents, keeping line breaks so line numbers survive. */
+/**
+ * Blanks comments and string contents, keeping line breaks so line numbers survive.
+ * A simple scanner: template `${}` expressions and regex literals are not parsed.
+ */
 export function stripCommentsAndStrings(source: string): string {
     let out = '';
     let i = 0;
@@ -62,6 +68,9 @@ function findings(): string[] {
         }
         const text = stripCommentsAndStrings(fs.readFileSync(file, 'utf-8'));
         text.split('\n').forEach((line, index) => {
+            for (const match of line.matchAll(HOST_MATH_ALIAS)) {
+                found.push(`src/game/${rel}:${index + 1} ${match[0].trim()}`);
+            }
             for (const match of line.matchAll(HOST_MATH)) {
                 // The one guarded branch: GameApi throws before it in a network game.
                 if (rel === 'api/GameApi.ts' && match[1] === 'random') {
@@ -96,5 +105,10 @@ describe('simulation host-math guard', () => {
         const sample = ['// Math.sin(1)', '/* Math.cos(1)', 'Math.tan(1) */', 'const a = "Math.exp(1)";', 'const b = GameMath.sin(1);', 'const c = Math.hypot(1, 2);'].join('\n');
         const hits = Array.from(stripCommentsAndStrings(sample).matchAll(HOST_MATH)).map((m) => m[1]);
         expect(hits).toEqual(['hypot']);
+    });
+
+    test('AC-13: the scanner sees computed access and destructuring from Math', () => {
+        const sample = ["const a = Math['sin'](1);", 'const { cos } = Math;', 'const f = Math;', 'const ok = Math.max(1, 2);', "// Math['x']"].join('\n');
+        expect(Array.from(stripCommentsAndStrings(sample).matchAll(HOST_MATH_ALIAS))).toHaveLength(3);
     });
 });

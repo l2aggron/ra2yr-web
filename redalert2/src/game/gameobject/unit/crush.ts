@@ -405,7 +405,7 @@ export function fleeFacing8(self: { x: number; y: number }, attacker: { x: numbe
     const attackerY = Math.floor(attacker.y);
     // ceiling: GameMath.atan2 is a polynomial (~1e-5 rad error), so a bearing within ~1e-5 rad of a
     // sector boundary can land in the neighbouring sector. Upgrade path: an exact integer bearing.
-    const angle = GameMath.atan2(attackerY - selfY, selfX - attackerX);
+    const angle = attackerY === selfY && selfX === attackerX ? 0 : GameMath.atan2(attackerY - selfY, selfX - attackerX); // atan2(0,0) = 0 as in retail
     const dir16 = Math.trunc((angle - Math.PI / 2) * RADIANS_TO_DIR16) & 0xffff;
     const octant = (((dir16 >> 12) + 1) >> 1) & 7;
     return (octant + roll - 2) & 7;

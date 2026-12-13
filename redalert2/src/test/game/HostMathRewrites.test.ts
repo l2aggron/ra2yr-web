@@ -76,4 +76,29 @@ describe('host-math rewrites keep their results', () => {
             }
         }
     });
+
+    test('AC-14: coincident points give the old Math.atan2 result (angle 0), not pi/2', () => {
+        expect(oldStartSector(0, 0)).toBe(12);
+        expect(diskLaserStartSector(0, 0)).toBe(12);
+        expect(diskLaserStartSector(-0, -0)).toBe(12);
+        const self = { x: 5000.7, y: 5000.2 };
+        for (const attacker of [{ x: 5000.7, y: 5000.2 }, { x: 5000.1, y: 5000.9 }]) {
+            for (const roll of [0, 2, 4, 7]) {
+                expect(fleeFacing8(self, attacker, roll)).toBe(oldFlee(self, attacker, roll));
+            }
+        }
+    });
+
+    test('AC-14: the four axis directions match the old results, both signs', () => {
+        for (const d of [1, -1, 300, -300, 5000, -5000]) {
+            expect(diskLaserStartSector(d, 0)).toBe(oldStartSector(d, 0));
+            expect(diskLaserStartSector(0, d)).toBe(oldStartSector(0, d));
+            const self = { x: 5000, y: 5000 };
+            for (const attacker of [{ x: 5000 + d, y: 5000 }, { x: 5000, y: 5000 + d }]) {
+                for (const roll of [0, 3]) {
+                    expect(fleeFacing8(self, attacker, roll)).toBe(oldFlee(self, attacker, roll));
+                }
+            }
+        }
+    });
 });

@@ -44,7 +44,8 @@ export function diskLaserStartSector(dx: number, dy: number): number {
     // from east. The 16-bit facing is (angle - 90 degrees) * -65536 / 2pi.
     // ceiling: GameMath.atan2 is a polynomial (~1e-5 rad error), so a bearing within ~1e-5 rad of a
     // sector boundary can land in the neighbouring sector. Upgrade path: an exact integer bearing.
-    const angle = GameMath.atan2(-dy, dx);
+    // Coincident points: retail fpatan gives 0, GameMath.atan2(0, 0) gives pi/2.
+    const angle = dx === 0 && dy === 0 ? 0 : GameMath.atan2(-dy, dx);
     const facing = Math.round((angle - Math.PI / 2) * -10430.06004058427) & 0xffff;
     const targetSector = (((facing >> 11) + 1) >> 1) & 0xf;
     return (targetSector + 8) % RING_POINT_COUNT;

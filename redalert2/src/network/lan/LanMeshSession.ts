@@ -461,9 +461,7 @@ export class LanMeshSession {
                 return;
             }
             context.status = 'connected';
-            if (context.peer) {
-                this.members.set(context.peer.id, { ...context.peer });
-            }
+            // The peer joins `members` only in handleHello, once its identity matched.
             this.handleLinkOpened(context);
             this.dispatchSnapshot();
         });
@@ -498,7 +496,6 @@ export class LanMeshSession {
         this.reset();
         this.roomId = packet.roomId;
         this.members.set(this.self.id, { ...this.self });
-        this.members.set(packet.inviter.id, packet.inviter);
 
         const context = this.createIncomingLink(packet.inviter, 'joiner');
         this.log('info', `Joining room ${packet.roomId}, generating the response QR code...`);
@@ -538,7 +535,6 @@ export class LanMeshSession {
         const { context } = this.pendingInvite;
         context.peer = packet.joiner;
         this.directLinks.set(packet.joiner.id, context);
-        this.members.set(packet.joiner.id, packet.joiner);
         this.log('info', `Connecting to ${packet.joiner.name}...`);
         await context.pc.setRemoteDescription(packet.description);
         this.pendingInvite = undefined;
@@ -616,7 +612,7 @@ export class LanMeshSession {
             }
             this.log('error', `Connection to ${name} refused: ${describeNetRejection(mismatch.reason, mismatch.ours, mismatch.theirs)}.`);
             const wasJoinerLink = context.role === 'joiner';
-            this.dropPeerLink(context);
+            this.dropPeerLink(context, true);
             if (wasJoinerLink) {
                 // The refused peer is our inviter: the room is theirs, so leave it.
                 this.reset();
@@ -643,14 +639,14 @@ export class LanMeshSession {
     }
 
     // Closes one link and forgets its peer without announcing a leave: the peer never counted as a member.
-    private dropPeerLink(context: LinkContext): void {
+    private dropPeerLink(context: LinkContext, rejectSent = false): void {
         this.linksByKey.delete(context.key);
         context.status = 'closed';
         if (context.peer) {
             this.directLinks.delete(context.peer.id);
             this.members.delete(context.peer.id);
         }
-        this.disposeLink(context);
+        this.disposeLink(context, rejectSent);
         this.broadcastRoomSync();
         this.dispatchSnapshot();
     }
@@ -930,16 +926,26 @@ export class LanMeshSession {
         this.pendingInvite = undefined;
     }
 
-    private disposeLink(context: LinkContext): void {
+    private disposeLink(context: LinkContext, delayPcClose = false): void {
         try {
             context.channel?.close();
         }
         catch {
         }
-        try {
-            context.pc.close();
+        const closePc = () => {
+            try {
+                context.pc.close();
+            }
+            catch {
+            }
+        };
+        if (delayPcClose) {
+            // pc.close() tears the transport down at once and drops a just-sent reject; channel.close()
+            // above lets queued messages go out first, so the peer connection follows a second later.
+            setTimeout(closePc, 1000);
         }
-        catch {
+        else {
+            closePc();
         }
     }
 
