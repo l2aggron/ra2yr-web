@@ -225,6 +225,15 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     }
     /** The chooser's weapon if it passes canTarget and the armor test, else none. */
     private legalChosenWeapon(e: any, t: any, i: any, r: any[], s: any, a: boolean, n: boolean): any {
+        // Retail TechnoClass::GetFireError 0x6FC0B0 (gamemd.exe.c:631758): a
+        // berserk shooter (TechnoClass+0x298) at a techno whose type has
+        // BerserkFriendly (TechnoTypeClass+0x690) gets error 5, whoever owns
+        // the target. EvaluateTarget 0x6F7CA0 (gamemd.exe.c:628897) drops such
+        // a candidate, so the berserk hunt (findGreatestThreat) passes it over,
+        // and the attack pass's re-ask ends an attack already under way.
+        if (t?.isTechno() && t.rules.berserkFriendly && e.berserkTrait?.isActive()) {
+            return undefined;
+        }
         const c = this.chosenWeapon(e, t, i, s, r);
         const l = t?.isTechno() ? t.rules.armor : undefined;
         return c &&

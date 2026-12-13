@@ -491,6 +491,22 @@ export class Weapon {
         else {
             this.resetBursts();
         }
+        // Retail TechnoClass::FireWeapon 0x6FDD50
+        // (out/TechnoClass_Fire_0x6FDD50.c:690-697): `rof = GetROF(); if
+        // (Berzerk) rof = rof / 2;` - an integer division, after every GetROF
+        // term, on whichever delay the shot sets (the in-burst one or the full
+        // one). An open-topped gunner fires as itself, so its own state counts.
+        // Only here: resetCooldown()/resetBursts() also run outside a shot.
+        // The DiskLaser branch of the same function (:334-344) sets ROF from
+        // GetROF with no Berzerk test and returns, so it keeps the full delay.
+        // ceiling: the engine's spawner in-burst delay (iniSpeed) and aircraft
+        // in-burst delay (rof) are halved as "the delay the shot sets"; whether
+        // retail's spawner launch spacing goes through GetROF is unread.
+        // Upgrade path: read the spawn manager's launch timer and exempt it here.
+        const shooter = this.effectSource ?? gameObject;
+        if (!this.rules.diskLaser && shooter.berserkTrait?.isActive()) {
+            this.cooldownTicks = Math.trunc(this.cooldownTicks / 2);
+        }
         if (this.rules.limboLaunch) {
             const unitSelection = engine.getUnitSelection();
             engine.limboObject(gameObject, {

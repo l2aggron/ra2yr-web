@@ -216,6 +216,7 @@ export class TechnoRules extends ObjectRules {
     declare immune: boolean;
     declare immuneToRadiation: boolean;
     declare immuneToPsionics: boolean;
+    declare berserkFriendly: boolean;
     declare immuneToPsionicWeapons: boolean;
     declare immuneToPoison: boolean;
     declare typeImmune: boolean;
@@ -612,6 +613,10 @@ export class TechnoRules extends ObjectRules {
         const psionicDefault = this.type === ObjectType.Building;
         this.immuneToPsionics = this.ini.getBool("ImmuneToPsionics", psionicDefault);
         this.immuneToPsionicWeapons = this.ini.getBool("ImmuneToPsionicWeapons", psionicDefault);
+        // TechnoTypeClass+0x690, read by one site only: GetFireError 0x6FC0B0
+        // refuses a berserk shooter's shot at a techno of this type (stock:
+        // [CAOS] only, so a gassed unit never fires on a Chaos Drone).
+        this.berserkFriendly = this.ini.getBool("BerserkFriendly");
         // The same per-damage-type shape as its neighbours ImmuneToRadiation
         // (+0xD37) and ImmuneToPsionicWeapons: a Poison=yes warhead deals 0.
         this.immuneToPoison = this.ini.getBool("ImmuneToPoison");
