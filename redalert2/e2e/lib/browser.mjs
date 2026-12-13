@@ -636,6 +636,63 @@ export async function toSkirmish(page, { speed = config.gameSpeed, frame = true,
     return state;
 }
 
+/**
+ * From a seeded profile straight into a single-player mission, through the
+ * developer entry `?mission=<file>.map&speed=N` (`Gui.startMissionFromUrl`,
+ * URL parsed by `parseMissionEntry` in src/game/gameopts/CampaignGameOpts.ts).
+ * No lobby: the house comes from the map's `[Basic] Player=`.
+ *
+ * Call it after `toMenu`, which seeds OPFS through `?shell=1`; this load is the
+ * plain URL on that seed, like `toMenu({ shell: false })`. The audio prompt
+ * comes before the entry is read (Gui.ts), so it is dismissed on the way. A
+ * refused entry shows a message box and opens the main menu instead -- that is
+ * reported as such rather than waited out.
+ *
+ * The camera is left where the game opens it (`WorldView` centres on
+ * `GameMap.getStartViewLocation`, the `[Basic] HomeCell` waypoint for a
+ * campaign house) and only zoomed; the scenario frames its own cast. The speed
+ * read-back is the same check `toSkirmish` makes.
+ */
+export async function toMission(page, { mission, speed = config.gameSpeed, frame = true } = {}) {
+    if (!mission) throw new Error('toMission: no mission file name (export const mission = "<file>.map")');
+    await page.goto(pageUrl(`?mission=${encodeURIComponent(mission)}&speed=${speed}`), { waitUntil: 'domcontentloaded' });
+    const started = Date.now();
+    for (;;) {
+        // A navigating page answers nothing for a moment; that is not a verdict.
+        const state = await page.evaluate(() => ({
+            game: !!(window.__ra2debug?.worldScene && window.__ra2debug?.game && window.__ra2debug?.helpers),
+            ui: document.getElementById('ra2web-root')?.innerText ?? '',
+        })).catch(() => null);
+        if (state?.game) break;
+        if (state && /Skirmish/i.test(state.ui)) {
+            throw new Error(`the mission entry for "${mission}" fell back to the main menu: ${state.ui.replace(/\n+/g, ' | ').slice(0, 300)}`);
+        }
+        if (state && /(^|\n)\s*OK\s*($|\n)/.test(state.ui)) await dismissAudioPrompt(page);
+        if (Date.now() - started > config.bootTimeoutMs) {
+            throw new Error(`the mission "${mission}" did not start within ${Math.round(config.bootTimeoutMs / 1000)} s`
+                + ` (E2E_BOOT_TIMEOUT_MS): ${(state?.ui ?? '').replace(/\n+/g, ' | ').slice(0, 300)}`);
+        }
+        await page.waitForTimeout(1000);
+    }
+    if (frame) {
+        const zoom = await page.evaluate((wanted) => {
+            const cameraZoom = window.__ra2debug.worldScene.cameraZoom;
+            cameraZoom.setZoom(wanted);
+            return cameraZoom.getZoom();
+        }, config.zoom);
+        console.log(`  camera: zoom ${zoom}, left where the mission opened it`);
+    }
+    // Let the map, the renderables and the first turns settle, as toSkirmish does.
+    await page.waitForTimeout(8000);
+    const state = await gameSpeedState(page);
+    const multiplier = GameSpeed.computeGameSpeed(speed);
+    if (state.speed !== multiplier) {
+        throw new Error(`the mission runs at multiplier ${state.speed}, not the x${multiplier} of speed ${speed}`
+            + ` (${JSON.stringify(state)})`);
+    }
+    return state;
+}
+
 const DEADLINE = Symbol('deadline');
 
 /** Resolve to DEADLINE if `promise` has not settled within `ms`. */

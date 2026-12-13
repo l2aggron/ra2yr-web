@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { config, hostCandidates, pageUrl, serverCommand, useHost } from './lib/config.mjs';
-import { launch, toMenu, toSkirmish, closeContext, saveVideo } from './lib/browser.mjs';
+import { launch, toMenu, toSkirmish, toMission, closeContext, saveVideo } from './lib/browser.mjs';
 import { sample, actionMark } from './lib/game.mjs';
 import { expect, table, section, log, takeFailures, scenarioVerdict } from './lib/report.mjs';
 import { profileDir, pruneStores, dedupeProfile, gcBlobs } from './lib/profileStore.mjs';
@@ -140,6 +140,12 @@ async function runScenario(entry) {
                     const speed = await toSkirmish(page, { frame: module.frame ?? true, map });
                     log(`  skirmish running at speed ${config.gameSpeed}`
                         + ` (lobby ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);
+                } else if (boot === 'mission') {
+                    // `export const mission = '<file>.map'`: the developer
+                    // entry `?mission=`, no lobby (toMission).
+                    const speed = await toMission(page, { mission: module.mission, frame: module.frame ?? true });
+                    log(`  mission ${module.mission} running at speed ${config.gameSpeed}`
+                        + ` (gameOpts ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);
                 }
             }
             booted = true;
