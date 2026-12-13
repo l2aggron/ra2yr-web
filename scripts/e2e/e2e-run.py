@@ -22,6 +22,9 @@ What it does:
      environment sets it) with E2E_PORT, E2E_HOST,
      E2E_OUT_DIR, E2E_PROFILES_DIR, E2E_GAMERES_DIR set to the private values, and
      E2E_BLOBS_DIR (unless set) to the main tree's shared OPFS blob store.
+  4a. before 2., copies the gitignored CSF string tables (general.csf, generalmd.csf)
+     from the main tree into <tree>/redalert2/public when they are missing; exits 1 when
+     the main tree has none either (run scripts/prepare-gameres.ts there).
   5. kills its own process tree and nothing else: every child is created suspended,
      put into a job object owned by this script, then resumed, so vite, the command,
      Chromium and every grandchild are in the job. TerminateJobObject ends exactly those;
@@ -244,7 +247,10 @@ def provide_csf(app):
             continue
         if not os.path.isfile(src):
             sys.exit(f"e2e-run: {src} is missing; run scripts/prepare-gameres.ts in the main tree")
-        shutil.copyfile(src, dst)
+        # Copy then rename: an interrupted copy must not leave a partial file that the
+        # exists-check above would keep skipping.
+        shutil.copyfile(src, dst + ".tmp")
+        os.replace(dst + ".tmp", dst)
         log(f"copied {name} from the main tree into {app}/public")
 
 
