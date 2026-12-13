@@ -105,6 +105,8 @@ export class GameScreen extends RootScreen {
     private debugMapFile?: any;
     private pausedAtSpeed?: number;
     private gameEndHandled = false;
+    // The result shown when the game flagged it (SPEC-END-11, SPEC-END-22).
+    private gameResult?: { isVictory: boolean; isObserver: boolean; popup?: any };
     constructor(private workerHostApi: any, private gservCon: any, private wgameresService: any, private wolService: any, private mapTransferService: any, private engineVersion: string, private engineModHash: string, private errorHandler: any, private gameMenuSubScreens: any, private loadingScreenApiFactory: any, private gameOptsParser: any, private gameOptsSerializer: any, private config: any, private strings: any, private renderer: any, private uiScene: any, private runtimeVars: any, private messageBoxApi: any, private toastApi: any, private uiAnimationLoop: any, private viewport: any, private jsxRenderer: any, private pointer: any, private sound: any, private music: any, private mixer: any, private keyBinds: any, private generalOptions: any, private localPrefs: any, private actionLogger: any, private lockstepLogger: any, private replayManager: any, private fullScreen: any, private mapFileLoader: any, private mapDir: any, private mapList: any, private gameLoader: any, private vxlGeometryPool: any, private buildingImageDataCache: any, private mutedPlayers: any, private tauntsEnabled: any, private speedCheat: any, private sentry: any, private battleControlApi: any) {
         super();
         this.onGservClose = (error: any) => {
@@ -131,6 +133,7 @@ export class GameScreen extends RootScreen {
     }
     async onEnter(params: any): Promise<void> {
         this.gameEndHandled = false;
+        this.gameResult = undefined;
         inGameViewportActive.value = true;
         this.pointer.lock();
         this.pointer.setVisible(false);
@@ -734,6 +737,8 @@ export class GameScreen extends RootScreen {
         debugRoot.worldInteraction = worldInteraction;
         debugRoot.localPlayer = localPlayer;
         debugRoot.game = game;
+        // The tick the result popup was shown; kept after the screen leaves so a scenario can read it.
+        debugRoot.resultPopupTick = undefined;
         debugRoot.minimap = this.minimap;
         debugRoot.actionQueue = actionQueue;
         debugRoot.actionFactory = actionFactory;
@@ -1115,9 +1120,15 @@ export class GameScreen extends RootScreen {
             getVictoryBlockers: () => getVictoryBlockers(),
         };
         this.pointer.setVisible(true);
+        const resultFlaggedHandler = () => this.onResultFlagged(game, localPlayer, eva);
+        game.onResultFlagged.subscribe(resultFlaggedHandler);
+        this.disposables.add(() => game.onResultFlagged.unsubscribe(resultFlaggedHandler));
         const gameEndHandler = () => this.onGameEnd(game, localPlayer, eva, replay);
         game.onEnd.subscribe(gameEndHandler);
         this.disposables.add(() => game.onEnd.unsubscribe(gameEndHandler));
+        // Retail rounds the end frame to a multiple of 10 in the LAN and
+        // Internet modes (Flag_To_Win 0x4FC9E0, c:213662-213696).
+        game.roundEndToTenTicks = !this.isSinglePlayer;
         game.start?.();
         // Save-game load: resimulate the recorded ticks synchronously before
         // the render loop starts, so play resumes exactly at the saved tick.
@@ -1204,6 +1215,9 @@ export class GameScreen extends RootScreen {
             }
         });
         menu.onQuit.subscribe(async () => {
+            // A quit during the savour (result flagged, match still running)
+            // owns the end path; onGameEnd must not run a second one.
+            this.gameEndHandled = true;
             console.log('[Quit] onQuit start', {
                 isSinglePlayer: this.isSinglePlayer,
                 pausedAtSpeed: this.pausedAtSpeed
@@ -1221,7 +1235,8 @@ export class GameScreen extends RootScreen {
             this.pointer.lock();
             this.pointer.setVisible(false);
             this.playerUi.dispose();
-            if (!localPlayer.isObserver && !this.isSinglePlayer && !this.lagState) {
+            // A flagged result decides the match, so there is nothing to resign.
+            if (!localPlayer.isObserver && !this.isSinglePlayer && !this.lagState && !this.gameResult) {
                 actionQueue.push(actionFactory.create(ActionType.ResignGame));
                 await new Promise<void>((resolve) => {
                     this.gameTurnMgr.onActionsSent.subscribeOnce(() => resolve());
@@ -1253,7 +1268,8 @@ export class GameScreen extends RootScreen {
                 });
             }
             if (!localPlayer.isObserver) {
-                this.logGame(game, false);
+                // A winner who quits during the savour is still a winner.
+                this.logGame(game, Boolean(this.gameResult?.isVictory));
             }
             console.log('[Quit] waiting before navigate');
             await sleep(2000);
@@ -1313,18 +1329,79 @@ export class GameScreen extends RootScreen {
         await this.replayManager.saveReplay(save, true);
         this.toastApi?.push?.('Game saved');
     }
+    // Retail Flag_To_Win 0x4FC9E0 prints TXT_VICTORIOUS and plays
+    // EVA_YouAreVictorious when it flags the result (c:213709-213714). The
+    // match goes on (SPEC-END-22).
+    private onResultFlagged(game: any, localPlayer: any, eva: any): void {
+        if (this.gameResult) {
+            return;
+        }
+        try {
+            this.showGameResult(game, localPlayer, eva);
+        }
+        catch (error) {
+            console.error('[GameScreen] onResultFlagged failed', error);
+        }
+    }
+    private showGameResult(game: any, localPlayer: any, eva: any): void {
+        const isObserver = Boolean(localPlayer?.isObserver);
+        const isVictory = Boolean(!localPlayer?.defeated ||
+            game?.alliances?.getAllies(localPlayer)?.some((ally: any) => !ally.defeated));
+        const result: { isVictory: boolean; isObserver: boolean; popup?: any } = { isVictory, isObserver };
+        this.gameResult = result;
+        if (this.jsxRenderer && this.viewport) {
+            [result.popup] = this.jsxRenderer.render(jsx(GameResultPopup, {
+                type: isVictory && !isObserver
+                    ? GameResultType.MpVictory
+                    : GameResultType.MpDefeat,
+                viewport: this.viewport.value
+            }));
+        }
+        if (result.popup) {
+            this.uiScene?.add(result.popup);
+            this.disposables.add(() => this.hideGameResult());
+            const debugRoot = (window as any).__ra2debug;
+            if (debugRoot) {
+                debugRoot.resultPopupTick = game?.currentTick;
+            }
+        }
+        if (!isObserver) {
+            eva?.play?.(isVictory ? 'EVA_YouAreVictorious' : 'EVA_YouHaveLost', true);
+        }
+    }
+    private hideGameResult(): void {
+        const popup = this.gameResult?.popup;
+        if (popup) {
+            this.gameResult!.popup = undefined;
+            this.uiScene?.remove(popup);
+            popup.destroy?.();
+        }
+    }
+    // Retail HouseClass::Update waits on a 0 savour timer while a sound plays,
+    // at most 120 ticks of the system timer (c:210205-210265). The rate of
+    // that timer was not read; 2000 ms assumes 60 ticks per second.
+    private async waitForEva(eva: any, maxMs: number): Promise<void> {
+        const start = performance.now();
+        while (eva?.isPlaying?.() && performance.now() - start < maxMs) {
+            await sleep(50);
+        }
+    }
     private async onGameEnd(game: any, localPlayer: any, eva: any, replay: any): Promise<void> {
         if (this.gameEndHandled) {
             return;
         }
         this.gameEndHandled = true;
 
-        let gameResultPopup: any;
-
         try {
-            const isObserver = Boolean(localPlayer?.isObserver);
-            const isVictory = !localPlayer?.defeated ||
-                game?.alliances?.getAllies(localPlayer)?.some((ally: any) => !ally.defeated);
+            // Fallback: onEnd fired with no onResultFlagged first. The map trigger
+            // action ForceEnd does this: ForceEndExecutor.ts:4 gets the Game as its
+            // context and calls end() directly. ceiling: the EVA line queued here
+            // never starts (the loop stops below), so the popup leaves at once;
+            // retail's timing for ForceEnd was not read.
+            if (!this.gameResult) {
+                this.showGameResult(game, localPlayer, eva);
+            }
+            const { isVictory, isObserver } = this.gameResult!;
 
             console.log('[GameScreen] onGameEnd', {
                 singlePlayer: this.isSinglePlayer,
@@ -1333,15 +1410,6 @@ export class GameScreen extends RootScreen {
                 status: game?.status,
                 gservConAvailable: Boolean(this.gservCon)
             });
-
-            if (this.jsxRenderer && this.viewport) {
-                [gameResultPopup] = this.jsxRenderer.render(jsx(GameResultPopup, {
-                    type: isVictory && !isObserver
-                        ? GameResultType.MpVictory
-                        : GameResultType.MpDefeat,
-                    viewport: this.viewport.value
-                }));
-            }
 
             this.pointer?.setVisible(false);
             this.gameTurnMgr?.setErrorState?.();
@@ -1353,14 +1421,6 @@ export class GameScreen extends RootScreen {
             if (this.usesServerConnection() && this.gservCon) {
                 this.gservCon.onClose.unsubscribe(this.onGservClose);
                 this.gservCon.close();
-            }
-
-            if (gameResultPopup) {
-                this.uiScene?.add(gameResultPopup);
-            }
-
-            if (!isObserver) {
-                eva?.play?.(isVictory ? 'EVA_YouAreVictorious' : 'EVA_YouHaveLost', true);
             }
 
             if (replay) {
@@ -1378,15 +1438,12 @@ export class GameScreen extends RootScreen {
             }
 
             if (!isObserver && game) {
-                this.logGame(game, Boolean(isVictory));
+                this.logGame(game, isVictory);
             }
 
-            await sleep(5000);
+            await this.waitForEva(eva, 2000);
 
-            if (gameResultPopup) {
-                this.uiScene?.remove(gameResultPopup);
-                gameResultPopup.destroy?.();
-            }
+            this.hideGameResult();
 
             const route = localPlayer
                 ? new MainMenuRoute(MainMenuScreenType.Score, {
@@ -1402,10 +1459,7 @@ export class GameScreen extends RootScreen {
         }
         catch (error) {
             console.error('[GameScreen] onGameEnd failed', error);
-            if (gameResultPopup) {
-                this.uiScene?.remove(gameResultPopup);
-                gameResultPopup.destroy?.();
-            }
+            this.hideGameResult();
             this.controller?.goToScreen(ScreenType.MainMenuRoot, {
                 route: new MainMenuRoute(MainMenuScreenType.Home, undefined)
             });

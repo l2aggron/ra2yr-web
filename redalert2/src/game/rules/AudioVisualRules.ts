@@ -63,6 +63,12 @@ export class AudioVisualRules {
     public enterBioReactorSound: string = '';
     private ironCurtainInvokeAnim: string = '';
     private messageDuration: number = 10;
+    // [AudioVisual] SavourDelay, in minutes (asm:1068113, rulesmd.ini:761
+    // SavourDelay=.1). Flag_To_Win 0x4FC9E0 sets the end timer to
+    // RoundToInt(SavourDelay x 900) frames (c:213655-213661). SPEC-END-22.
+    // ceiling: the exe's default for a missing key was not read; 0.1 is the
+    // stock rulesmd.ini value. Upgrade path: read RulesClass ctor +0x14C8.
+    public savourDelay: number = 0.1;
     private metallicDebris: string[] = [];
     private nukeTakeOff: string = '';
     private deadBodies: string[] = [];
@@ -126,6 +132,7 @@ export class AudioVisualRules {
         this.enterBioReactorSound = str("EnterBioReactorSound");
         this.ironCurtainInvokeAnim = str("IronCurtainInvokeAnim", "IRONBLST");
         this.messageDuration = ini.getNumber("MessageDuration", 10);
+        this.savourDelay = ini.getDouble("SavourDelay", 0.1);
         this.metallicDebris = arr("MetallicDebris", ["DBRIS1LG", "DBRIS2LG", "DBRIS3LG", "DBRIS4LG", "DBRIS5LG", "DBRIS6LG", "DBRIS7LG", "DBRIS8LG", "DBRIS9LG", "DBRS10LG", "DBRIS1SM", "DBRIS2SM", "DBRIS3SM", "DBRIS4SM", "DBRIS5SM", "DBRIS6SM", "DBRIS7SM", "DBRIS8SM", "DBRIS9SM", "DBRS10SM"]);
         this.nukeTakeOff = str("NukeTakeOff", "NUKETO");
         this.deadBodies = arr("DeadBodies", ["DEATH_A", "DEATH_B", "DEATH_C", "DEATH_D", "DEATH_E", "DEATH_F"]);

@@ -61,14 +61,18 @@ function makeGame(opts: { shortGame?: boolean } = {}) {
     game.currentTick = 0;
     game.currentTime = 0;
     game._onEnd = new EventDispatcher();
+    game._onResultFlagged = new EventDispatcher();
+    game.roundEndToTenTicks = false;
     game.gameOpts = { shortGame: !!opts.shortGame, humanPlayers: [], aiPlayers: [{}, {}] };
-    game.rules = { general: { baseUnit: ['AMCV', 'SMCV'] } };
+    game.rules = { general: { baseUnit: ['AMCV', 'SMCV'] }, audioVisual: { savourDelay: 0.1 } };
     game.events = { dispatch: () => undefined };
     game.stalemateDetectTrait = undefined;
     game.mapShroudTrait = { getPlayerShroud: () => undefined };
     let ends = 0;
+    let flags = 0;
     game.onEnd.subscribe(() => { ends++; });
-    return { game, red, blue, endCount: () => ends };
+    game.onResultFlagged.subscribe(() => { flags++; });
+    return { game, red, blue, endCount: () => ends, flagCount: () => flags };
 }
 
 /** Gives both players a significant building; returns Red's. */
@@ -126,13 +130,26 @@ describe('SPEC-END-1: the defeat check runs every tick after tick 0, after the o
         expect(red.defeated).toBe(true);
     });
 
-    test('AC-3: that defeat ends the match within the same tick, once', () => {
-        const { game, endCount, arm: fire } = killerSetup();
-        expect(endCount()).toBe(0);
+    // 5.5ck SPEC-END-22: the defeat flags the result within the same tick;
+    // the match ends SavourDelay x 900 = 90 ticks later.
+    test('AC-3: that defeat flags the result within the same tick, once, and ends the match 90 ticks later', () => {
+        const { game, endCount, flagCount, arm: fire } = killerSetup();
+        expect(flagCount()).toBe(0);
+        const deathTick = game.currentTick;
         fire();
+        game.update();
+        expect(flagCount()).toBe(1);
+        expect(game.resultFlagTick).toBe(deathTick);
+        expect(game.status).toBe(GameStatus.Started);
+        expect(endCount()).toBe(0);
+        while (game.currentTick < deathTick + 90) {
+            game.update();
+        }
+        expect(endCount()).toBe(0);
         game.update();
         expect(game.status).toBe(GameStatus.Ended);
         expect(endCount()).toBe(1);
+        expect(flagCount()).toBe(1);
         game.update();
         expect(endCount()).toBe(1);
     });

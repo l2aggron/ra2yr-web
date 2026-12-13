@@ -57,6 +57,14 @@ export class Eva {
         this.renderer.onFrame.unsubscribe(this.handleFrame);
         this.currentEvaPlaying?.stop();
     }
+    /**
+     * True while an EVA line plays. Retail Audio::IsPlaying tests the playing
+     * sound only. The waiting list is not counted: it drains in handleFrame on
+     * renderer.onFrame, which stops with the animation loop.
+     */
+    isPlaying(): boolean {
+        return Boolean(this.currentEvaPlaying?.isPlaying());
+    }
     play(name: string, queue: boolean = false): void {
         let spec = this.evaSpecs.getSpec(name);
         if (spec) {

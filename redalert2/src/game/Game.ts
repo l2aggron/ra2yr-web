@@ -57,6 +57,17 @@ export class Game {
     public currentTime = 0;
     public countdownTimer = new CountdownTimer();
     public _onEnd = new EventDispatcher<Game, void>();
+    public _onResultFlagged = new EventDispatcher<Game, void>();
+    // The tick the end condition first held, and the tick `end()` is due
+    // (SPEC-END-22). Both stay undefined until the flag.
+    public resultFlagTick?: number;
+    public savourEndTick?: number;
+    // Retail Flag_To_Win 0x4FC9E0 rounds the end frame up to a multiple of 10
+    // when GameMode is neither 0 nor 5 (LAN, Internet; c:213662-213696).
+    // ceiling: a network replay played back does not set this flag, so its end
+    // can come up to 9 ticks earlier than in the recorded match. Upgrade path:
+    // store the flag in the replay's game options.
+    public roundEndToTenTicks: boolean = false;
     public afterTickCallbacks: Array<() => void> = [];
     public events = new GameEventBus();
     public traits = new Traits();
@@ -90,6 +101,9 @@ export class Game {
     public animToInfantryTrait: any;
     get onEnd() {
         return this._onEnd.asEvent();
+    }
+    get onResultFlagged() {
+        return this._onResultFlagged.asEvent();
     }
     constructor(world: any, map: any, rules: any, art: any, ai: any, id: any, startTimestamp: any, gameOpts: any, gameModeType: any, playerList: any, unitSelection: any, alliances: any, nextObjectId: any, objectFactory: any, botManager: any) {
         this.world = world;
@@ -841,6 +855,13 @@ export class Game {
         this.afterTickCallbacks.length = 0;
         this.triggers.update(this);
         this.countdownTimer.update(this);
+        // Retail HouseClass::Update checks the savour timer at its start and
+        // runs the defeat check later (c:210205-210265), so the end comes
+        // before this tick's defeat check. SPEC-END-22.
+        if (this.status !== GameStatus.Ended && this.savourEndTick !== undefined &&
+            this.currentTick >= this.savourEndTick) {
+            this.end();
+        }
         // Retail LogicClass::Update 0x55AFB0 updates every house at the end of
         // the frame, after the object, locomotion and team loops
         // (asm:614110-614129). HouseClass::Update 0x4F8440 runs the defeat
@@ -860,9 +881,23 @@ export class Game {
         const shouldEnd = (this.localPlayer?.defeated && !this.localPlayer.isObserver) ||
             (!this.alliances.getHostilePlayers().length &&
                 this.gameOpts.humanPlayers.length + this.gameOpts.aiPlayers.filter((p: any) => !!p).length > 1);
-        if (shouldEnd) {
-            this.end();
+        if (shouldEnd && this.resultFlagTick === undefined) {
+            this.flagResult();
         }
+    }
+    // Retail Flag_To_Win 0x4FC9E0 / Flag_To_Lose (c:213650-213720,
+    // c:210267-210320) flags the result and sets a timer to
+    // RoundToInt(SavourDelay x 900) frames. The match goes on until the timer
+    // runs out (SPEC-END-22). The defeat check keeps running for the other
+    // players, but the flag is set once.
+    private flagResult() {
+        this.resultFlagTick = this.currentTick;
+        let endTick = this.currentTick + Math.round(this.rules.audioVisual.savourDelay * 900);
+        if (this.roundEndToTenTicks) {
+            endTick = Math.ceil(endTick / 10) * 10;
+        }
+        this.savourEndTick = endTick;
+        this._onResultFlagged.dispatch(this, undefined);
     }
     end() {
         if (this.status !== GameStatus.Ended) {

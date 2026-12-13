@@ -86,6 +86,10 @@ export async function toMatch(page, log, {
  *
  * `window.__e2eMatch`: `ended`/`endTick`/`endStatus`, `defeatedAtEnd` (the
  * flags as they stood when `onEnd` fired, plus each player's `buildingsKilled`), `stalemate` (the draw route),
+ * `flagTick` (the tick `game.onResultFlagged` fired; `onEnd` follows SavourDelay x 900 ticks later,
+ * SPEC-END-22), `popupTick` (the tick GameScreen showed the result popup, read when `onEnd` fires),
+ * `endAtMs` (`Date.now()` when `onEnd` fired), `scoreAtMs` (`Date.now()` when the score table
+ * first showed two rows, polled in the page every 50 ms for 15 s after `onEnd`),
  * `defeats` (PlayerDefeated events with their tick), and the bot sampler:
  * `cyTick` (first tick the bot owned a ConstructionYard), `maxBuildings`,
  * `newUnits` (units owned by the bot whose id was absent at install time).
@@ -100,6 +104,7 @@ export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluat
     const rec = {
         installTick: game.currentTick, lastTick: game.currentTick, botName: bot.name,
         ended: false, endTick: null, endStatus: null, defeatedAtEnd: null, stalemate: null,
+        flagTick: null, popupTick: null, endAtMs: null, scoreAtMs: null,
         defeats: [], cyTick: null, maxBuildings: 0, buildingsAt: [], newUnits: [], baselineIds: baseline.size,
     };
     const seen = new Set(baseline);
@@ -125,9 +130,24 @@ export const installMatchTap = (page, { sampleEvery = 30 } = {}) => page.evaluat
     game.events.subscribe(defeatedType, (event) => {
         rec.defeats.push({ player: event.target?.name, tick: game.currentTick });
     });
+    game.onResultFlagged.subscribe(() => {
+        rec.flagTick = game.currentTick;
+    });
     game.onEnd.subscribe(() => {
         rec.ended = true;
         rec.endTick = game.currentTick;
+        rec.endAtMs = Date.now();
+        // GameScreen subscribed before this tap, so the popup is up by now on both paths.
+        rec.popupTick = window.__ra2debug.resultPopupTick ?? null;
+        // Timed in the page: the scenario's own poll would add its round-trip lag.
+        const watch = setInterval(() => {
+            if (document.querySelectorAll('table.score-table tbody tr').length >= 2) {
+                rec.scoreAtMs = Date.now();
+                clearInterval(watch);
+            } else if (Date.now() - rec.endAtMs > 15_000) {
+                clearInterval(watch);
+            }
+        }, 50);
         rec.endStatus = game.status;
         // getCombatants() drops a defeated player; getNonNeutralPlayers() is the list the score table reads.
         rec.defeatedAtEnd = game.getNonNeutralPlayers().map((p) => ({

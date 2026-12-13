@@ -18,7 +18,10 @@
 //                   In the lose branch an end inside phase B's window also counts, when the
 //                   bot defeated the player AND destroyed at least one of its buildings
 //                   (the engine's kill count; a spurious defeat credits no kill).
-//   D  end          `game.onEnd`, then the score screen   AC-7..AC-10, AC-15
+//   D  end          `game.onResultFlagged` and the result popup, `game.onEnd`
+//                   SavourDelay x 900 = 90 ticks later, then the score screen
+//                   within 3 s of `onEnd`              AC-7..AC-10, AC-15,
+//                                                      5.5ck AC-2 AC-8 AC-9
 //
 // The outcome is read ONLY from the engine: the `defeated` flags, `game.onEnd`
 // and the score screen's DOM. The scenario never calls `game.end()`, never
@@ -361,9 +364,22 @@ export async function playMatch({ page, config, expect, table, section, log }, p
         `${win ? 'AC-6' : 'AC-14'}: onEnd fired by the tick deadline (${p.budgetTicks} ticks after the window)`, { endTick: end.endTick, deadline });
     // No end: the cell is already failed above; the reads below would only crash on null.
     if (!end.ended) return { endTick: end.endTick ?? null, forceLeft, outcome: p.outcome, side: side.key, playerCountry: seat.player.country, botCountry: seat.bot.country, forceLanded: force.landed ?? null };
-    const endAt = Date.now();
-    await caption(page, `${head}\nD: onEnd fired; the score screen is GUI, not world (${win ? 'AC-7..AC-10' : 'AC-14 AC-15 AC-9'})`);
+    // The page's own clock at onEnd; Date.now() here reads the same system clock.
+    const endAt = end.endAtMs ?? Date.now();
+    await caption(page, `${head}\nD: result flagged at tick ${end.flagTick}, onEnd at tick ${end.endTick}; `
+        + `the score screen is GUI, not world (${win ? 'AC-7..AC-10' : 'AC-14 AC-15 AC-9'}, 5.5ck AC-2 AC-8 AC-9)`);
     log(`  onEnd at tick ${end.endTick}: ${sec(end.endTick - windowTick)} after the window, ${sec(end.endTick - startTick)} from the mark`);
+    log(`  result flagged at tick ${end.flagTick}, popup shown at tick ${end.popupTick}, onEnd ${end.endTick - end.flagTick} ticks after the flag`);
+    // yr-savour-delay-end-wait (5.5ck), SPEC-END-22: retail flags the result, keeps the
+    // match running RoundToInt(SavourDelay x 900) frames (Flag_To_Win 0x4FC9E0,
+    // c:213655-213661), then ends it. Stock SavourDelay=.1 gives 90; a skirmish has no
+    // network rounding.
+    expect(end.flagTick !== null && end.endTick - end.flagTick === 90,
+        '5.5ck AC-2: onEnd fires 90 ticks (SavourDelay=.1 x 900) after onResultFlagged',
+        { flagTick: end.flagTick, endTick: end.endTick });
+    expect(end.popupTick !== null && end.popupTick < end.endTick,
+        '5.5ck AC-8: the result popup is shown on a tick before onEnd',
+        { popupTick: end.popupTick, flagTick: end.flagTick, endTick: end.endTick });
     log(`  defeated at end ${JSON.stringify(end.defeatedAtEnd)}; PlayerDefeated ${JSON.stringify(end.defeats)}; stalemate ${end.stalemate}`);
     const local = end.defeatedAtEnd.find((q) => q.local);
     const botEnd = end.defeatedAtEnd.find((q) => !q.local);
@@ -381,19 +397,25 @@ export async function playMatch({ page, config, expect, table, section, log }, p
             "AC-14: the bot destroyed at least one of the player's buildings (the defeat is earned, not a spurious flag)", { botEnd });
     }
 
-    // The engine waits 5 s, then routes to the score screen (GameScreen.onGameEnd).
+    // GameScreen.onGameEnd waits while EVA speaks, at most 2000 ms, then routes to the
+    // score screen (SPEC-END-11). The loop still allows 15 s, so AC-8 reports on its own.
     let score = { present: false };
     for (let i = 0; i < 300 && Date.now() - endAt < 15_000; i++) {
         score = await scoreScreenState(page);
         if (score.present && score.rows.length >= 2) break;
         await page.waitForTimeout(100);
     }
-    const routeMs = Date.now() - endAt;
+    // The page's watcher timed the table (match.mjs); the poll's clock is the fallback.
+    const scoreAt = (await matchState(page)).scoreAtMs;
+    const routeMs = (scoreAt ?? Date.now()) - endAt;
     log(`  score screen after ${routeMs} ms: ${JSON.stringify(score)}`);
     section(win ? 'AC-8 / AC-9 / AC-10: the score screen' : 'AC-15 / AC-9: the score screen');
     expect(score.present && score.rows.length === 2 && routeMs <= 15_000,
         `${win ? 'AC-8' : 'AC-15'}: table.score-table shows two player rows within 15 s of onEnd`,
         { present: score.present, rows: score.rows?.length, routeMs });
+    expect(score.present && routeMs <= 3000,
+        '5.5ck AC-9: the score screen is shown within 3000 ms of wall time after onEnd',
+        { present: score.present, routeMs });
     // AC-9 in both branches, against the game's own strings. A victory once rendered
     // no `.game-result` at all: ScoreTable.tsx gated the title on
     // `(resultType || !singlePlayer)` and WolGameReportResult.Win is 0 (found by
