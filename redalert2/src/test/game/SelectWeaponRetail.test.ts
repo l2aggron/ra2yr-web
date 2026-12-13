@@ -1781,7 +1781,7 @@ describe('Organic: the InfantryTypeClass default, overridden by the ini key', ()
 describe('yr-chrono-commando-attack-heavy-armor: a 1% Verses weapon fires on an order, never on a passive scan', () => {
     // rulesmd.ini:26381-26384: "A 1% means no retaliate, no passive aquire"; 0% also forbids
     // force fire. checkArmor's threshold is 0 on an order and 1 on a passive scan, and the
-    // fixed-point 1% (655/65536) clears the first and not the second.
+    // double 1% (0.01, so 100 x Verses = 1) clears the first and not the second.
     test('AC-1: stock [CCOMAND] ordered at a heavy [HTK] chooses ChronoMP5 (branch N: FakeC4WH does 0% to heavy)', () => {
         const commando = techno('CCOMAND', 'infantry', { owner: RED });
         expect(slotOf(commando, htk())).toBe(0);

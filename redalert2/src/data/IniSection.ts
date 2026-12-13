@@ -1,7 +1,41 @@
 import { X87Chop } from "@/game/math/X87Chop";
 
 /** The double at gamemd.exe 0x7E3808 (bytes 0x3F847AE147AE147B), ReadDouble's `%` scale. */
-const READ_DOUBLE_PERCENT = 0.01;
+export const READ_DOUBLE_PERCENT = 0.01;
+
+/** The default text of retail WarheadTypeClass::LoadFromINI's `Verses` read (asm:1811267). */
+const RETAIL_VERSES_DEFAULT = Array(11).fill("100%").join(",");
+
+/**
+ * CRT `atoi`: leading whitespace, an optional sign, then decimal digits up to the first other
+ * character; no digits gives 0. The accumulator wraps at 32 bits like the MSVC one, which has
+ * no overflow check.
+ */
+export function atoi(text: string): number {
+    const match = /^[ \t\n\v\f\r]*([+-]?)(\d*)/.exec(text)!;
+    let total = 0;
+    for (const digit of match[2]) {
+        total = (Math.imul(total, 10) + (digit.charCodeAt(0) - 48)) | 0;
+    }
+    return match[1] === "-" ? -total | 0 : total;
+}
+
+/**
+ * CRT `atof`: leading whitespace, an optional sign, digits with an optional '.', then an
+ * optional exponent introduced by e, E, d or D (the MSVC CRT accepts the FORTRAN letters); the
+ * parse stops at the first character that does not fit, and text with no digits gives 0.
+ * ceiling: the value is the correctly rounded double of the prefix; an old CRT can miss by an
+ * ulp on a long digit string, which no stock value has. A bit-exact `_fltin` port is the upgrade.
+ */
+export function atof(text: string): number {
+    const match = /^[ \t\n\v\f\r]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][+-]?\d+)?)/.exec(text);
+    return match ? Number(match[1].replace(/[dD]/, "e")) : 0;
+}
+
+/** C `strtok` over the whole text: the non-empty pieces between delimiter runs, in order. */
+export function strtok(text: string, delimiter: string): string[] {
+    return text.split(delimiter).filter((token) => token !== "");
+}
 
 export class IniSection {
     public entries: Map<string, string | string[]>;
@@ -71,9 +105,6 @@ export class IniSection {
         }
         return parsedNum;
     }
-    private toFixedPointPrecision(num: number): number {
-        return ((65536 * num) | 0) / 65536;
-    }
     /**
      * Retail `INIClass::ReadDouble` 0x5283D0 (ReSource `INIClass__ReadDouble_Overwrite`). The parse
      * block 0x528540 reads the text with `sscanf("%f")` into a dword and loads it with `fld dword`,
@@ -140,9 +171,24 @@ export class IniSection {
         }
         return numbers;
     }
-    public getFixedArray(key: string, separator: RegExp = /,\s*/, defaultValue: number[] = []): number[] {
-        const numArray = this.getNumberArray(key, separator, defaultValue);
-        return numArray.map((n) => this.toFixedPointPrecision(n));
+    /**
+     * Retail `Verses` read in WarheadTypeClass::LoadFromINI 0x75D3A0 (asm:1481161-1481210).
+     * GetString with eleven `100%` as the default, then strtok(",") -- runs of commas yield no
+     * empty token. A token with '%' is atoi(token), fild, times the double 0.01 under chop (so
+     * `50.5%` is 0.5); any other token is atof(token). Each value is stored as a double.
+     * Retail crashes on fewer than `count` tokens (strchr on a null token); here the armours
+     * past the last token keep the default 1.0. Tokens past `count` are not read.
+     */
+    public getRetailVerses(key: string, count: number = 11): number[] {
+        const tokens = strtok(this.getString(key) || RETAIL_VERSES_DEFAULT, ",");
+        const values: number[] = [];
+        for (let i = 0; i < count; i++) {
+            const token = tokens[i];
+            values.push(token === undefined
+                ? 1
+                : token.includes("%") ? X87Chop.mul(atoi(token), READ_DOUBLE_PERCENT) : atof(token));
+        }
+        return values;
     }
     public getEnum<T extends object>(key: string, enumObject: T, defaultValue: T[keyof T], caseInsensitive: boolean = false): T[keyof T] {
         let valueStr = this.getString(key).trim();

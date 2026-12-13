@@ -85,8 +85,9 @@ export class WarheadRules {
         this.rocker = this.rules.getBool("Rocker");
         this.sonic = this.rules.getBool("Sonic");
         this.temporal = this.rules.getBool("Temporal");
-        const verses = this.rules.getFixedArray("Verses");
-        verses.forEach((value: number, index: number) => this.verses.set(index, value));
+        // Retail WarheadTypeClass::LoadFromINI 0x75D3A0 stores eleven doubles at +0xA0, one per
+        // ArmorType in enum order; an absent key reads the default text, so all eleven are 1.0.
+        this.rules.getRetailVerses("Verses").forEach((value: number, index: number) => this.verses.set(index, value));
         this.wallAbsoluteDestroyer = this.rules.getBool("WallAbsoluteDestroyer");
         this.wall = this.rules.getBool("Wall");
         this.wood = this.rules.getBool("Wood");

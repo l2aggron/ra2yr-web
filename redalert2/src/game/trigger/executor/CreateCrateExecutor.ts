@@ -5,7 +5,7 @@ const powerupTypeMap = new Map<number, PowerupType | ((game: any) => any)>([
         0,
         (game) => {
             const powerup = game.rules.powerups.powerups.find((p: any) => p.type === PowerupType.Money);
-            return powerup ? { ...powerup, data: "5000" } : undefined;
+            return powerup ? { ...powerup, data: 5000 } : undefined;
         },
     ],
     [1, PowerupType.Unit],

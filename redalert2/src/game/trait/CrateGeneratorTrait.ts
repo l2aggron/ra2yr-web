@@ -338,10 +338,7 @@ export class CrateGeneratorTrait implements NotifyTick {
         }
     }
     private grantMoneyPowerup(powerup: any, player: any, gameState: any): boolean {
-        if (!powerup.data) {
-            throw new Error("Money powerup missing data field");
-        }
-        const amount = Math.floor(Number(powerup.data) * (0.55 + 2 * gameState.generateRandom() * 0.45));
+        const amount = Math.floor(powerup.data * (0.55 + 2 * gameState.generateRandom() * 0.45));
         player.credits = Math.max(0, player.credits + amount);
         return true;
     }
@@ -355,7 +352,7 @@ export class CrateGeneratorTrait implements NotifyTick {
     }
     private grantVeteranPowerup(unit: any, powerup: any, tile: any, gameState: any, player: any): boolean {
         if (unit.veteranTrait && !unit.veteranTrait.isMaxLevel()) {
-            const promotionLevel = Number(powerup.data);
+            const promotionLevel = powerup.data;
             for (const targetUnit of this.getUnitsInCrateRadius(gameState, tile, player)) {
                 targetUnit.veteranTrait?.promote(promotionLevel, gameState);
             }
@@ -365,7 +362,7 @@ export class CrateGeneratorTrait implements NotifyTick {
     }
     private grantArmorPowerup(unit: any, powerup: any, tile: any, gameState: any, player: any): boolean {
         if (unit.crateBonuses.armor === 1) {
-            const armorBonus = Number(powerup.data);
+            const armorBonus = powerup.data;
             for (const targetUnit of this.getUnitsInCrateRadius(gameState, tile, player)) {
                 if (targetUnit.crateBonuses.armor === 1) {
                     targetUnit.crateBonuses.armor = armorBonus;
@@ -377,7 +374,7 @@ export class CrateGeneratorTrait implements NotifyTick {
     }
     private grantFirepowerPowerup(unit: any, powerup: any, tile: any, gameState: any, player: any): boolean {
         if (unit.crateBonuses.firepower === 1) {
-            const firepowerBonus = Number(powerup.data);
+            const firepowerBonus = powerup.data;
             for (const targetUnit of this.getUnitsInCrateRadius(gameState, tile, player)) {
                 if (targetUnit.crateBonuses.firepower === 1) {
                     targetUnit.crateBonuses.firepower = firepowerBonus;
@@ -389,7 +386,7 @@ export class CrateGeneratorTrait implements NotifyTick {
     }
     private grantSpeedPowerup(unit: any, powerup: any, tile: any, gameState: any, player: any): boolean {
         if (unit.crateBonuses.speed === 1) {
-            const speedBonus = Number(powerup.data);
+            const speedBonus = powerup.data;
             for (const targetUnit of this.getUnitsInCrateRadius(gameState, tile, player)) {
                 if (targetUnit.crateBonuses.speed === 1) {
                     targetUnit.crateBonuses.speed = speedBonus;
@@ -430,7 +427,7 @@ export class CrateGeneratorTrait implements NotifyTick {
         return false;
     }
     private grantExplosionPowerup(unit: any, powerup: any, tile: any, gameState: any): boolean {
-        const damage = Number(powerup.data);
+        const damage = powerup.data;
         const warheadType = powerup.type === PowerupType.Napalm ?
             gameState.rules.combatDamage.flameDamage :
             gameState.rules.combatDamage.c4Warhead;

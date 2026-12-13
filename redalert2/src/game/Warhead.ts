@@ -339,8 +339,8 @@ export class Warhead {
         return true;
     }
     /**
-     * The warhead's Verses against a target's own armour, 1 when the armour is
-     * not listed. Retail TechnoClass::GetFireError 0x6FC0B0 @0x6FCB53 refuses a
+     * The warhead's Verses against a target's own armour. WarheadRules fills all
+     * eleven armours (an absent key reads 100%), so the `?? 1` never runs. Retail TechnoClass::GetFireError 0x6FC0B0 @0x6FCB53 refuses a
      * shot outright when this is zero, and CanAutoTargetObject 0x6F7CA0 refuses
      * acquisition below 0.02. Weapon selection already reads the same map
      * (AttackTrait.checkArmor), so this is for the paths that bypass selection:
