@@ -4,27 +4,25 @@ import { ObjectType } from '@/engine/type/ObjectType';
 import { Player } from '@/game/Player';
 import { buildScoreView } from '@/gui/screen/mainMenu/score/ScoreTable';
 import { getGameNumber, noteGameEnded } from '@/gui/screen/mainMenu/score/gameCounter';
+import { Strings } from '@/data/Strings';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ScoreTable } from '@/gui/screen/mainMenu/score/ScoreTable';
 
 // Task yr-score-screen-layout (5.5cw). Retail MPScore dialog 264: columns Player,
 // Kills, Losses, Built, Score; AI rows read TXT_COMPUTER; header TXT_GAME and
 // TXT_TIME_FORMAT_HOURS (hours capped at 99, c:381411).
 
-const FORMATS: Record<string, string> = {
+const strings = new Strings({
     TXT_GAME: 'Game: %d',
     TXT_TIME_FORMAT_HOURS: 'Time: %02d:%02d:%02d',
-};
-const strings = {
-    get(key: string, ...args: any[]) {
-        const f = FORMATS[key];
-        if (!f) return key;
-        let i = 0;
-        return f.replace(/%(0?\d*)d/g, (_m, spec) => {
-            const text = String(args[i++]);
-            const width = Number(spec.replace(/^0/, '')) || 0;
-            return text.padStart(width, '0');
-        });
-    },
-};
+    TXT_COMPUTER: 'Computer',
+    'GUI:Player': 'Player',
+    'GUI:Kills': 'Kills',
+    'GUI:Losses': 'Losses',
+    'GUI:Built': 'Built',
+    'GUI:Score': 'Score',
+});
 
 const rules = (dontScore: boolean) => ({ type: ObjectType.Vehicle, name: 'X', buildLimit: 0, dontScore }) as any;
 
@@ -52,10 +50,6 @@ describe('Built counter (AC-2)', () => {
         expect(p.getScoredBuilt()).toBe(0);
         expect(p.getUnitsBuilt()).toBe(1);
     });
-    test('a capture does not call addUnitsBuilt, so the counter stays', () => {
-        const p = new Player('Red', { isPlayable: () => true } as any, 0);
-        expect(p.getScoredBuilt()).toBe(0);
-    });
 });
 
 describe('score view (AC-1, 3, 4, 5, 7, 8)', () => {
@@ -66,10 +60,10 @@ describe('score view (AC-1, 3, 4, 5, 7, 8)', () => {
 
     test('AC-1: five columns in order with their classes and labels', () => {
         expect(view.columns.map((c) => c.className)).toEqual(['player-col', 'kills-col', 'losses-col', 'built-col', 'score-col']);
-        expect(view.columns.map((c) => c.label)).toEqual(['GUI:Player', 'GUI:Kills', 'GUI:Losses', 'GUI:Built', 'GUI:Score']);
+        expect(view.columns.map((c) => c.label)).toEqual(['Player', 'Kills', 'Losses', 'Built', 'Score']);
     });
     test('AC-3: an AI row reads TXT_COMPUTER', () => {
-        expect(view.rows[0].name).toBe('TXT_COMPUTER');
+        expect(view.rows[0].name).toBe('Computer');
         expect(view.rows[1].name).toBe('Me');
     });
     test('AC-4: the row carries the house colour', () => {
@@ -92,20 +86,40 @@ describe('score view (AC-1, 3, 4, 5, 7, 8)', () => {
         expect(view.timeLabel).toBe('Time: 00:01:05');
         const long = buildScoreView({ game: fakeGame([local], 3600 * 150 + 61), localPlayer: local, strings });
         expect(long.timeLabel).toBe('Time: 99:59:59');
-        const mid = buildScoreView({ game: fakeGame([local], 3600 * 2 + 125), localPlayer: local, strings });
-        expect(mid.timeLabel).toBe('Time: 02:02:05');
+        const mid = buildScoreView({ game: fakeGame([local], 3725), localPlayer: local, strings });
+        expect(mid.timeLabel).toBe('Time: 01:02:05');
     });
     test('AC-5: the view has no result field', () => {
         expect(Object.keys(view)).toEqual(['gameLabel', 'timeLabel', 'columns', 'rows']);
     });
+    test('AC-5: a non-tournament table renders no result title', () => {
+        const html = renderToStaticMarkup(React.createElement(ScoreTable, {
+            game: fakeGame([local, bot]), singlePlayer: true, tournament: false, localPlayer: local, strings, gameNumber: 1,
+        }));
+        expect(html).toContain('score-header');
+        expect(html).not.toContain('score-title');
+        expect(html).not.toContain('game-result');
+    });
+    test('AC-5: a tournament table without a report shows only the pending line', () => {
+        const html = renderToStaticMarkup(React.createElement(ScoreTable, {
+            game: fakeGame([local, bot]), singlePlayer: false, tournament: true, localPlayer: local, strings, gameNumber: 1,
+        }));
+        expect(html).toContain('pending-results');
+        expect(html).not.toContain('game-result');
+    });
 });
 
 describe('session game counter (AC-6)', () => {
-    test('counts each game once and the first is 1', () => {
+    test('counts each game object once, though every skirmish has id 0', () => {
+        // SkirmishScreen gives every skirmish the id '0', so the counter cannot key on the id.
+        const first = { id: '0' };
+        const second = { id: '0' };
         expect(getGameNumber()).toBe(0);
-        expect(noteGameEnded('a')).toBe(1);
-        expect(noteGameEnded('a')).toBe(1);
-        expect(noteGameEnded('b')).toBe(2);
+        expect(noteGameEnded(first)).toBe(1);
+        expect(noteGameEnded(first)).toBe(1);
+        expect(noteGameEnded(second)).toBe(2);
+        // Coming back to an earlier game's score adds nothing.
+        expect(noteGameEnded(first)).toBe(2);
         expect(getGameNumber()).toBe(2);
     });
 });

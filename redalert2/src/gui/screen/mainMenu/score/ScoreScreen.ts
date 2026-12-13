@@ -93,7 +93,7 @@ export class ScoreScreen extends MainMenuScreen {
                 singlePlayer: singlePlayer,
                 localPlayer: localPlayer,
                 tournament: tournament,
-                gameNumber: noteGameEnded(game.id),
+                gameNumber: noteGameEnded(game),
                 strings: this.strings,
             },
         })));

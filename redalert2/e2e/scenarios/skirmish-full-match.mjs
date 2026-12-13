@@ -192,10 +192,15 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     // game screen is left (5.5cw AC-1 compares the rendered header with them).
     const scoreLabels = await page.evaluate(() => {
         const strings = window.__ra2debug.gameScreen.strings;
-        return Object.fromEntries(['Player', 'Kills', 'Losses', 'Built', 'Score'].map((k) => [k, strings.get('GUI:' + k)]));
+        return {
+            ...Object.fromEntries(['Player', 'Kills', 'Losses', 'Built', 'Score'].map((k) => [k, strings.get('GUI:' + k)])),
+            TXT_GAME: strings.get('TXT_GAME'),
+            TXT_TIME_FORMAT_HOURS: strings.get('TXT_TIME_FORMAT_HOURS'),
+            TXT_COMPUTER: strings.get('TXT_COMPUTER'),
+        };
     });
     log(`  score labels ${JSON.stringify(scoreLabels)}`);
-    expect(Object.values(scoreLabels).every((v) => v && !v.startsWith('GUI:')),
+    expect(['Player', 'Kills', 'Losses', 'Built', 'Score'].every((k) => scoreLabels[k] && !scoreLabels[k].startsWith('GUI:')),
         'the game resolves the five score column labels', scoreLabels);
     const tap = await installMatchTap(page);
     log(`  tap installed at tick ${tap.tick} (${tap.baseline} bot objects at the baseline), bot ${tap.bot}`);
@@ -441,6 +446,14 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     const botRow = scoreRows.find((r) => !r.local);
     expect(Boolean(localRow) && Boolean(botRow), 'the table has one local row and one other row', scoreRows);
     if (!localRow || !botRow) return { endTick: end.endTick, forceLeft, outcome: p.outcome, side: side.key, playerCountry: seat.player.country, botCountry: seat.bot.country, forceLanded: force.landed ?? null };
+    expect(botRow.name === scoreLabels.TXT_COMPUTER && !String(botRow.name).startsWith('TXT_'),
+        '5.5cw AC-3: the bot row reads the resolved TXT_COMPUTER', { name: botRow.name, TXT_COMPUTER: scoreLabels.TXT_COMPUTER });
+    // The text before %d, e.g. "Game: " from "Game: %d".
+    const gamePrefix = String(scoreLabels.TXT_GAME ?? '').split('%d')[0].trim();
+    expect(Boolean(gamePrefix) && typeof score.header === 'string' && score.header.includes(gamePrefix) && !score.header.includes('TXT_GAME'),
+        '5.5cw AC-6: the score header carries the TXT_GAME text, not the bare key', { header: score.header, TXT_GAME: scoreLabels.TXT_GAME });
+    expect(typeof localRow.color === 'string' && localRow.color.length > 0,
+        '5.5cw AC-4: the local row carries its house colour', { color: localRow.color });
     if (win) {
         expect(localRow.kills > 0, 'AC-10: the local player shows Kills above 0', localRow);
         expect(botRow.defeated && !localRow.defeated, 'the bot row is marked defeated, the local row is not', score.rows);
