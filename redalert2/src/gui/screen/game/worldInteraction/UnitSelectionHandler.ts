@@ -31,7 +31,12 @@ export class UnitSelectionHandler {
         y: number;
     };
     private selectBox?: THREE.Line;
-    constructor(private readonly worldScene: any, private readonly uiScene: any, public readonly player: any, private readonly unitSelection: any, private readonly entityIntersectHelper: any, private readonly veteranCap: number) {
+    /**
+     * `controlsOwner` answers whether the local player controls a house:
+     * the player house, and in a campaign every `PlayerControl=yes` house
+     * (controlsHouse, retail 0x50B6F0; WorldInteractionFactory builds it).
+     */
+    constructor(private readonly worldScene: any, private readonly uiScene: any, public readonly player: any, private readonly unitSelection: any, private readonly entityIntersectHelper: any, private readonly veteranCap: number, private readonly controlsOwner: (house: any) => boolean = (house) => house === player) {
         this._onUserSelectionChange.subscribe(() => {
             this.shouldSelectByTypeOnMap = false;
             this.shouldSelectCombatantsOnMap = false;
@@ -52,8 +57,10 @@ export class UnitSelectionHandler {
             return;
         }
         const selected = this.unitSelection.getSelectedUnits();
+        // Retail 0x5F4520 (c:418088-418095) keeps the selection only when the
+        // new object and the selected ones all pass ControlledByPlayer.
         if (selected.length &&
-            ((unit.owner === this.player && !selected.find((selectedUnit: any) => selectedUnit.owner !== unit.owner)) ||
+            ((this.controlsOwner(unit.owner) && selected.every((selectedUnit: any) => this.controlsOwner(selectedUnit.owner))) ||
                 !this.player)) {
             this.unitSelection.addToSelection(unit);
             return;
@@ -174,7 +181,7 @@ export class UnitSelectionHandler {
         const units = this.entityIntersectHelper
             .getEntitiesAtScreenBox(box)
             ?.map((renderable: any) => renderable.gameObject)
-            .filter((gameObject: any) => gameObject.isTechno?.() && gameObject.rules.selectable && gameObject.owner === this.player);
+            .filter((gameObject: any) => gameObject.isTechno?.() && gameObject.rules.selectable && this.controlsOwner(gameObject.owner));
         if (!units?.length) {
             return false;
         }
@@ -191,7 +198,7 @@ export class UnitSelectionHandler {
     }
     createGroup(groupNumber: number): void {
         const selectedUnits = this.unitSelection.getSelectedUnits();
-        if (selectedUnits.length === 1 && selectedUnits[0].owner !== this.player) {
+        if (selectedUnits.length === 1 && !this.controlsOwner(selectedUnits[0].owner)) {
             return;
         }
         this.unitSelection.createGroup(groupNumber);

@@ -1036,9 +1036,11 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         // in creation order, and the first of equal int scores wins; so a tie
         // here can pick a different victim than retail, deterministically.
         // Upgrade path: iterate the technos in creation order.
+        // scanner->Owner->IsAlliedWith(object) (c:629690, 629695, 629719,
+        // 629730, 629811): directed, from the scanner's house.
         const candidates = game.map.technosByTile.queryRange(MAP_WIDE).filter((candidate: any) =>
             candidate !== e &&
-                (berserk || !game.areFriendly(e, candidate)) &&
+                (berserk || !game.isAlliedWithObject(e, candidate)) &&
                 this.canPassiveAcquire(candidate, game) &&
                 game.isValidTarget(candidate));
         const consider = (candidate: any, coordsGiven: boolean) => {

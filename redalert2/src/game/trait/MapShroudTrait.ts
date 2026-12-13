@@ -10,12 +10,15 @@ import { RadarEventType } from "@/game/rules/general/RadarRules";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { NotifyPower } from "@/game/trait/interface/NotifyPower";
 import { NotifyElevationChange } from "@/game/trait/interface/NotifyElevationChange";
+import { controlsHouse } from "@/game/playerControl";
 export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAllianceChange, NotifySpawn, NotifyUnspawn, NotifyPower, NotifyElevationChange {
     private map: any;
     private alliances: any;
     private shroudByPlayer: Map<any, any>;
     private revealedToAll: Set<any>;
     private gapGenerators: Set<any>;
+    private isCampaign: boolean = false;
+    private getCombatants: () => any[] = () => [];
     private handleTileOccupationUpdate: (params: {
         object: any;
         type: string;
@@ -28,8 +31,7 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
         this.gapGenerators = new Set();
         this.handleTileOccupationUpdate = ({ object: e, type: t }) => {
             if ("removed" !== t && e.isTechno()) {
-                const r = e.owner;
-                for (const i of [r, ...this.alliances.getAllies(r)]) {
+                for (const i of this.sightRecipients(e.owner)) {
                     this.shroudByPlayer.get(i)?.revealFrom(e);
                 }
             }
@@ -38,7 +40,29 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
     getPlayerShroud(player: any) {
         return this.shroudByPlayer.get(player);
     }
+    /**
+     * The houses a techno of `owner` reveals the map for. Retail TechnoClass
+     * sight reveal 0x6FB170 reveals for the player when the owner passes
+     * ControlledByPlayer 0x50B6F0 or `Owner->IsAlliedWith(HouseClass_Player)`
+     * (c:631127-631129, c:631149-631151): `this` is the unit's owner and the
+     * player is the argument, so a one-way edge reveals from its source to
+     * its target (getAlliesOf). In a campaign a `PlayerControl=yes` owner
+     * passes the first test for the human (controlsHouse).
+     */
+    private sightRecipients(owner: any): Set<any> {
+        const recipients = new Set<any>([owner, ...this.alliances.getAlliesOf(owner)]);
+        if (this.isCampaign && owner.isInPlayerControl) {
+            for (const combatant of this.getCombatants()) {
+                if (controlsHouse(combatant, owner, true)) {
+                    recipients.add(combatant);
+                }
+            }
+        }
+        return recipients;
+    }
     init(gameState: any) {
+        this.isCampaign = !!gameState.isCampaign;
+        this.getCombatants = () => gameState.getCombatants();
         gameState.map.tileOccupation.onChange.subscribe(this.handleTileOccupationUpdate);
         const baseShroud = new MapShroud().fromTiles(this.map.tiles);
         for (const combatant of gameState.getCombatants()) {
@@ -50,8 +74,7 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
     }
     [NotifyElevationChange.onElevationChange](object: any, gameState: any, previousElevation: number) {
         if (Math.floor(object.tileElevation) !== Math.floor(previousElevation)) {
-            const owner = object.owner;
-            for (const ally of [owner, ...this.alliances.getAllies(owner)]) {
+            for (const ally of this.sightRecipients(object.owner)) {
                 this.shroudByPlayer.get(ally)?.revealFrom(object);
             }
         }
@@ -75,7 +98,7 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
                     .find((e: any) => e.rules.spySat) || this.resetShroud(previousOwner, gameState))) {
         }
         if (object.isSpawned) {
-            for (const ally of [object.owner, ...gameState.alliances.getAllies(object.owner)]) {
+            for (const ally of this.sightRecipients(object.owner)) {
                 this.shroudByPlayer.get(ally)?.revealFrom(object);
             }
         }
@@ -155,14 +178,32 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
             this.revealObjects(shroud, player, gameState);
         }
     }
+    /**
+     * The reveal pass over existing objects for `player` (retail 0x4ADFF0 /
+     * 0x4ADCD0): the player's own objects, those of every house allied to
+     * the player (mutual, or a one-way edge to it), and in a campaign those
+     * of every house the player controls (`PlayerControl=yes`, controlsHouse).
+     *
+     * ceiling: the port reveals every object of every house allied to the
+     * player (now also one-way sources). Retail 0x4ADFF0 (c:146150-146157)
+     * reveals any object of a player-controlled house (House::IsHumanPlayer,
+     * plus a per-object byte at +1051), but of a house allied to the player
+     * only buildings (kind 6), and only when a RulesClass flag is set
+     * (HIBYTE of RulesClass+RadarEventDurations[2] in ReSource's layout;
+     * the ini key is not identified). Upgrade path: read c:146150-146157,
+     * identify the flag and the +1051 byte, and gate the allied sources on
+     * buildings and that flag.
+     */
     revealObjects(shroud: any, player: any, gameState: any) {
-        const objectsToReveal = [
-            ...player.getOwnedObjects(),
-            ...gameState.alliances
-                .getAllies(player)
-                .map((ally: any) => ally.getOwnedObjects())
-                .flat(),
-        ];
+        const sources = new Set<any>([player, ...gameState.alliances.getHousesAlliedTo(player)]);
+        if (gameState.isCampaign) {
+            for (const house of gameState.getAllPlayers()) {
+                if (controlsHouse(player, house, true)) {
+                    sources.add(house);
+                }
+            }
+        }
+        const objectsToReveal = [...sources].map((house: any) => house.getOwnedObjects()).flat();
         for (const object of objectsToReveal) {
             shroud.revealFrom(object);
         }

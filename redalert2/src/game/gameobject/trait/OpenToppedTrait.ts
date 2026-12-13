@@ -205,7 +205,12 @@ export class OpenToppedTrait implements NotifyTick {
     }
     protected canEngage(transport: any, gunner: Gunner, target: any, game: any): boolean {
         if (!target || target.isDestroyed || target.isDisposed || !target.isSpawned ||
-            !game.isValidTarget(target) || game.areFriendly(transport, target)) {
+            // ceiling: retail's open-topped passenger target scan was not
+            // read; the direction (the transport's house decides, directed)
+            // is taken by analogy with EvaluateObject 0x6F7CA0 (c:628980,
+            // map-houses-research Q2). Upgrade path: read retail's
+            // passenger scan and match its alliance query.
+            !game.isValidTarget(target) || game.isAlliedWithObject(transport, target)) {
             return false;
         }
         const weapon = gunner.weapon;

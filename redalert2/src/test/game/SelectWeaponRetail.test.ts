@@ -1150,6 +1150,7 @@ const RED: any = { name: 'red', country: { side: 1 } };
 const BLUE: any = { name: 'blue', country: { side: 0 } };
 const game: any = {
     areFriendly: (a: any, b: any) => a.owner === b.owner,
+    isAlliedWithObject: (a: any, b: any) => a.owner === b.owner,
     alliances: { haveSharedIntel: () => false, areAllied: () => false },
     // Rules.getWeapon / getProjectile over the excerpt: branch E reads the type's literal Weapon(1).
     rules: {
@@ -1673,7 +1674,8 @@ describe('AC-25: master\'s weapon for the stock regression pairs', () => {
     describe('[SHK] against an allied or enemy coil (yr-allied-overpower-charge)', () => {
         const ALLY: any = { name: 'ally', country: { side: 1 } };
         // RED and ALLY are friends; BLUE is the enemy.
-        const alliedGame: any = { ...game, areFriendly: (a: any, b: any) => a.owner === b.owner || [a.owner, b.owner].every((o: any) => o === RED || o === ALLY) };
+        const friendly = (a: any, b: any) => a.owner === b.owner || [a.owner, b.owner].every((o: any) => o === RED || o === ALLY);
+        const alliedGame: any = { ...game, areFriendly: friendly, isAlliedWithObject: friendly };
         const chooseAllied = (firer: any, target: any, o: { force?: boolean; passive?: boolean } = {}) =>
             attackTrait.selectWeaponVersus(firer, target, alliedGame, !!o.force, !!o.passive)?.rules.name;
         const canTarget = (target: any, force: boolean, passive: boolean) =>

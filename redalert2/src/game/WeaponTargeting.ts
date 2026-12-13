@@ -80,6 +80,8 @@ interface GameContext {
 }
 interface AllianceSystem {
     areFriendly(unit1: GameObject, unit2: GameObject): boolean;
+    /** Directed: does `source`'s house treat `target`'s house as an ally (Game.isAlliedWithObject). */
+    isAlliedWithObject(source: GameObject, target: GameObject): boolean;
     alliances: {
         haveSharedIntel(owner1: any, owner2: any): boolean;
     };
@@ -182,9 +184,11 @@ export class WeaponTargeting {
                     (target?.isTechno() && target.tntChargeTrait?.hasCharge())));
             }
             else {
+                // EvaluateObject 0x6F7CA0: attacker->Owner->IsAlliedWith(targetObject)
+                // (c:628980), directed from the attacker's house.
                 this.targetChecks.push((target, context, alliances, forcefire) => !((!forcefire || this.warheadRules.mindControl) &&
                     target?.isTechno() &&
-                    alliances?.areFriendly(target, this.gameObject)));
+                    alliances?.isAlliedWithObject(this.gameObject, target)));
             }
             this.targetChecks.push((target, context, alliances) => !(target?.isTechno() &&
                 target.cloakableTrait?.isCloaked() &&

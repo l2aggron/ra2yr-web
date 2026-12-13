@@ -16,6 +16,7 @@ import { MinimapHandler } from './MinimapHandler';
 import { UnitSelectionHandler } from './UnitSelectionHandler';
 import { WorldInteraction } from './WorldInteraction';
 import { KeyboardHandler } from './keyboard/KeyboardHandler';
+import { controlsHouse } from '@/game/playerControl';
 export class WorldInteractionFactory {
     constructor(private localPlayer: any, private game: any, private unitSelection: any, private renderableManager: any, private uiScene: any, private worldScene: any, private pointer: any, private renderer: any, private keyBinds: any, public readonly generalOptions: any, private freeCamera: any, private debugPaths: any, private devMode: boolean, private document: Document, private minimap: any, private strings: any, private textColor: string, private debugText: any, private battleControlApi: any, private ovlPalette: Palette) { }
     create(): any {
@@ -27,7 +28,7 @@ export class WorldInteractionFactory {
         const raycastHelper = new RaycastHelper(this.worldScene);
         const worldViewportHelper = new WorldViewportHelper(this.worldScene);
         const entityIntersectHelper = new EntityIntersectHelper(map, this.renderableManager, mapTileIntersectHelper, raycastHelper, this.worldScene, worldViewportHelper);
-        const unitSelectionHandler = new UnitSelectionHandler(this.worldScene, this.uiScene, this.localPlayer, this.unitSelection, entityIntersectHelper, this.game.rules.general.veteran.veteranCap);
+        const unitSelectionHandler = new UnitSelectionHandler(this.worldScene, this.uiScene, this.localPlayer, this.unitSelection, entityIntersectHelper, this.game.rules.general.veteran.veteranCap, (house: any) => controlsHouse(this.localPlayer, house, !!this.game.isCampaign));
         const defaultActionHandler = DefaultActionHandler.factory(this.renderableManager, this.unitSelection, unitSelectionHandler, this.localPlayer, map, this.game, this.game.rules.audioVisual);
         const shroud = this.localPlayer ? this.game.mapShroudTrait.getPlayerShroud(this.localPlayer) : undefined;
         const keyboardHandler = new KeyboardHandler(this.keyBinds, this.devMode);

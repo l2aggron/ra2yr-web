@@ -13,6 +13,7 @@ import { UnloadFireTask } from "@/game/gameobject/task/UnloadFireTask";
 import { SpeedType } from "@/game/type/SpeedType";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { OrderFeedbackType } from "./OrderFeedbackType";
+import { controlsHouse } from "@/game/playerControl";
 export class DeployOrder extends Order {
     private game: any;
     private targeted: boolean;
@@ -186,8 +187,8 @@ export class DeployOrder extends Order {
  * (DefaultActionHandler.execute); otherwise the key stays silent.
  */
 export function deployKeyFeedback(game: any, unit: any, player?: any): OrderFeedbackType {
-    // The mouse path only orders own units (DefaultActionHandler: sourceObject.owner !== currentPlayer).
-    if (!unit || (player && unit.owner !== player)) {
+    // The mouse path only orders units of the player's houses (DefaultActionHandler, controlsHouse).
+    if (!unit || (player && !controlsHouse(player, unit.owner, !!game.isCampaign))) {
         return OrderFeedbackType.None;
     }
     const order = new DeployOrder(game, false);

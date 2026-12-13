@@ -12,6 +12,7 @@ import { ScatterPositionHelper } from "@/game/gameobject/unit/ScatterPositionHel
 import { ActionType } from "@/game/action/ActionType";
 import { TargetBridgeMode } from "@/game/Target";
 import { canTakeOrders } from "@/game/gameobject/unit/isEnslaved";
+import { controlsHouse } from "@/game/playerControl";
 export const ORDER_UNIT_LIMIT = 128;
 export class OrderUnitsAction extends Action {
     private game: any;
@@ -258,7 +259,9 @@ export class OrderUnitsAction extends Action {
             // An enslaved slave stays selectable but takes no order at all —
             // retail [SLAV]: "the only thing the player can do to an enslaved
             // slave is select it". Undeploy or the miner's death frees it.
-            if (unit.owner !== player ||
+            // The order runs on the unit's own house; in a campaign the human
+            // orders `PlayerControl=yes` houses too (0x700600 c:634591).
+            if (!controlsHouse(player, unit.owner, !!this.game.isCampaign) ||
                 !canTakeOrders(unit) ||
                 unit.isDestroyed ||
                 unit.isCrashing ||

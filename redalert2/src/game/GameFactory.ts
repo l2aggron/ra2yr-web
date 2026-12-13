@@ -10,6 +10,7 @@ import { OBS_COUNTRY_ID, RANDOM_COUNTRY_ID, RANDOM_COLOR_ID, RANDOM_START_POS } 
 import { isNotNullOrUndefined } from '../util/typeGuard';
 import { Alliances } from './Alliances';
 import { PlayerList } from './PlayerList';
+import type { Player } from './Player';
 import { UnitSelection } from './gameobject/selection/UnitSelection';
 import { BoxedVar } from '../util/BoxedVar';
 import { PlayerFactory } from './player/PlayerFactory';
@@ -221,7 +222,7 @@ export class GameFactory {
      * ceiling: a player house whose HouseType has `Multiplay=no` becomes
      * neutral (Player.ts, `isNeutral = !country.isPlayable()`), and
      * GameLoader then throws "The campaign game has no human house". No stock
-     * mission does this; row 1.2b (the player flags) owns it.
+     * mission does this; a future queue row owns it.
      */
     private static createCampaignHouses(game: Game, mapFile: GameCreationOptions, playerFactory: PlayerFactory, rules: Rules): void {
         const mapHouseNames = mapFile.houseNames ?? [];
@@ -249,11 +250,38 @@ export class GameFactory {
             // PlayerFactory): it takes its section's `IQ=`.
             player.iq = fields.iq;
             player.edge = fields.edge;
-            player.isInPlayerControl = fields.playerControl;
+            // ScenarioClass::ReadMapINI sets IsInPlayerControl on the player
+            // house whatever its section says (c:539893-539894, SPEC-HSCN-10).
+            player.isInPlayerControl = fields.playerControl || index === playerHouseIndex;
             player.allyNames = fields.allyNames;
             player.credits = fields.credits;
             game.addPlayer(player);
         });
+        this.allyCampaignHouses(game);
+    }
+    /**
+     * Each house's `Allies=` (0x500B40 via ReSource
+     * HouseClass__ReadHouseNamesToBitmask, asm:198588-198632): the names in
+     * order, each looked up by exact name (0x50C170, SPEC-HSCN-5), then
+     * HouseClass::MakeAlly 0x4F9B70 from the reading house to the named one,
+     * one direction only (c:211316, SPEC-HSCN-7). All houses exist before any
+     * section is read (c:216873-216935), so a forward name works. An unknown
+     * name gives -1, used as a shift count with no check: x86 `shl` masks it
+     * to 31, so it names house 31 (asm:198613-198627).
+     * ceiling: the bitfield is 32 bits (c:211316), so house 32 and above
+     * alias houses 0..31 in retail; the port keys edges by house, which
+     * matches for the 32 houses retail can name. No stock mission has more.
+     */
+    private static allyCampaignHouses(game: Game): void {
+        const houses: Player[] = game.getAllPlayers();
+        for (const house of houses) {
+            for (const name of house.allyNames) {
+                const named = houses.find((candidate) => candidate.name === name) ?? houses[31];
+                if (named) {
+                    game.alliances.makeAlly(house, named);
+                }
+            }
+        }
     }
     /**
      * The HouseType of a map house: its section's `Country=` (0x5009B0 via

@@ -1,13 +1,16 @@
 import { GameObject } from '../GameObject';
+import { controlsHouse } from '../../playerControl';
 export class UnitSelectionLite {
     private player: any;
+    private isCampaign: boolean;
     private selectedUnits: Set<GameObject>;
-    constructor(player: any) {
+    constructor(player: any, isCampaign: boolean = false) {
         this.player = player;
+        this.isCampaign = isCampaign;
         this.selectedUnits = new Set();
     }
     update(units: GameObject[]): void {
-        const enemyUnit = [...units].reverse().find(unit => unit.owner !== this.player);
+        const enemyUnit = [...units].reverse().find(unit => !controlsHouse(this.player, unit.owner, this.isCampaign));
         if (enemyUnit) {
             units = [enemyUnit];
         }

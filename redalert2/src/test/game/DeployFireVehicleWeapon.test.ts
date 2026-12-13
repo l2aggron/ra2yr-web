@@ -189,7 +189,7 @@ function victim(armor: ArmorType, zone: ZoneType = ZoneType.Ground, aircraft = f
 }
 
 const attackTrait = new AttackTrait({} as any, { calculateTilesForGameObject: (tile: any) => [tile] } as any);
-const enemies: any = { areFriendly: () => false, alliances: { haveSharedIntel: () => false } };
+const enemies: any = { areFriendly: () => false, isAlliedWithObject: () => false, alliances: { haveSharedIntel: () => false } };
 const clear: any = { landType: LandType.Clear };
 const synth = (extra: Partial<FirerOpts> = {}) =>
     makeFirer({ source: SYNTH, primary: 'Pri', secondary: 'Sec', deployFireWeapon: 1, ...extra });

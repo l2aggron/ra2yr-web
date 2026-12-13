@@ -139,6 +139,7 @@ function fakeGame(overrides: {
         events: { dispatch: () => { } },
         // Never friendly, so VeteranTrait scores every kill.
         areFriendly: () => false,
+        isAlliedWithObject: () => false,
         addObjectTrait: (obj: any, trait: any) => obj.traits.add(trait),
         // Mirrors Game.destroyObject: the flag, the record, then the kill
         // credit to whoever the weaponInfo names.
@@ -718,6 +719,7 @@ function detonateBeamOn(target: any, opts: { friendly: boolean }) {
         ...fakeGame(),
         destroyObject: () => undefined,
         areFriendly: () => opts.friendly,
+        isAlliedWithObject: () => opts.friendly,
         rules: { ...fakeGame().rules, general: { prism: { type: 'GAPRIS' } } },
     };
     projectile.detonate(game);
@@ -784,7 +786,7 @@ describe('why the hold died on its own (rework round 1 root cause, revised round
             isBuilding: () => false,
             isTechno: () => true,
         };
-        const alliances: any = { areFriendly: () => false, alliances: { haveSharedIntel: () => true } };
+        const alliances: any = { areFriendly: () => false, isAlliedWithObject: () => false, alliances: { haveSharedIntel: () => true } };
         const context: any = { landType: LandType.Clear };
 
         // On the ground it is a legal target - that is how the beam lands at all.
@@ -1172,7 +1174,7 @@ describe('a lifted vehicle can be shot (round 5, item 2)', () => {
             isBuilding: () => false,
             isTechno: () => true,
         };
-        const alliances: any = { areFriendly: () => false, alliances: { haveSharedIntel: () => true } };
+        const alliances: any = { areFriendly: () => false, isAlliedWithObject: () => false, alliances: { haveSharedIntel: () => true } };
         const context: any = { landType: LandType.Clear };
 
         expect(aa.targeting.canTarget(victim, context, alliances, false, false)).toBe(true);
@@ -1962,7 +1964,7 @@ describe('a falling victim is illegal for a non-AA weapon, even for the Magnetro
             // regardless of any stale magnetronVictim link (AC-5).
             magnetizedTrait: { isHeldBy: () => false },
         };
-        const alliances: any = { areFriendly: () => false, alliances: { haveSharedIntel: () => true } };
+        const alliances: any = { areFriendly: () => false, isAlliedWithObject: () => false, alliances: { haveSharedIntel: () => true } };
         const context: any = { landType: LandType.Clear };
 
         // The link was supposed to be cleared at release (AC-5); this proves

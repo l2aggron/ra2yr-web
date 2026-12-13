@@ -4,11 +4,14 @@ import { DataStream } from '@/data/DataStream';
 import { OrderUnitsAction, ORDER_UNIT_LIMIT } from './OrderUnitsAction';
 import { OrderActionContext } from './OrderActionContext';
 import { GameObject } from '../gameobject/GameObject';
+import { controlsHouse } from '../playerControl';
 export class SelectUnitsAction extends Action {
     private _unitIds: number[] = [];
     private orderActionContext: OrderActionContext;
+    private game: any;
     constructor(game: any, orderActionContext: OrderActionContext) {
         super(ActionType.SelectUnits);
+        this.game = game;
         this.orderActionContext = orderActionContext;
     }
     get unitIds(): number[] {
@@ -38,10 +41,18 @@ export class SelectUnitsAction extends Action {
     process(): void {
         const player = this.player;
         const units: GameObject[] = [];
+        // The issuer's own houses: itself, and in a campaign every
+        // `PlayerControl=yes` house (0x5F4520 c:418088-418095, controlsHouse).
+        const houses = this.game.isCampaign
+            ? this.game.getAllPlayers().filter((house: any) => controlsHouse(player, house, true))
+            : [player];
         for (const id of this.unitIds) {
-            const unit = player.getOwnedObjectById(id);
-            if (unit) {
-                units.push(unit);
+            for (const house of houses) {
+                const unit = house.getOwnedObjectById(id);
+                if (unit) {
+                    units.push(unit);
+                    break;
+                }
             }
         }
         this.orderActionContext.getOrCreateSelection(player).update(units);

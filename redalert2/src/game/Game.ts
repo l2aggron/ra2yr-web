@@ -174,8 +174,22 @@ export class Game {
     getNonNeutralPlayers() {
         return this.playerList.getNonNeutral();
     }
+    // ceiling: mutual alliances only; a one-way map edge is not seen here
+    // (Alliances.areAllied). Retail's direction at these call sites is unread
+    // (map-houses-research "Not read"); upgrade path: move a site to
+    // isAlliedWithObject once its retail caller is read.
     areFriendly(obj1: any, obj2: any) {
         return obj1.owner === obj2.owner || this.alliances.areAllied(obj1.owner, obj2.owner);
+    }
+    /**
+     * Retail HouseClass::IsAlliedWith(ObjectClass*) 0x4F9A90 (c:211243-211260)
+     * called on `source`'s house: does `source`'s owner treat `target`'s owner
+     * as an ally? Directed, so a one-way map edge counts from its source only.
+     * The targeting sites call it on the attacker's house (EvaluateObject
+     * c:628980, GreatestThreat c:629690; map-houses-research Q2).
+     */
+    isAlliedWithObject(source: any, target: any) {
+        return source.owner === target.owner || this.alliances.isAlliedWith(source.owner, target.owner);
     }
     getWorld() {
         return this.world;

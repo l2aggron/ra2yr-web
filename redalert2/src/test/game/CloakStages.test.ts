@@ -136,6 +136,7 @@ describe('the half-cloaked window is targetable (AC-3, AC-4)', () => {
     }
     const enemies = {
         areFriendly: () => false,
+        isAlliedWithObject: () => false,
         alliances: { haveSharedIntel: () => false },
     };
 
@@ -314,6 +315,7 @@ describe('detectors (AC-16)', () => {
                 tileOccupation: { calculateTilesForGameObject: (tile: any) => [tile] },
             },
             areFriendly: () => false,
+            isAlliedWithObject: () => false,
             alliances: { getAllies: () => [] },
             traits: { get: (t: any) => (t === RadarTrait ? { addEventForPlayer: (...a: any[]) => radarEvents.push(a) } : undefined) },
         });

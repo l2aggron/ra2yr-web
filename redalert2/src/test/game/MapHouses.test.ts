@@ -9,7 +9,6 @@ import { describe, expect, test } from 'bun:test';
 import { IniFile } from '@/data/IniFile';
 import { MapFile } from '@/data/MapFile';
 import { Engine } from '@/engine/Engine';
-import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { readMapHouse } from '@/game/MapHouses';
 import { AiDifficulty, type GameOpts } from '@/game/gameopts/GameOpts';
 import { NO_TEAM_ID } from '@/game/gameopts/constants';
@@ -22,8 +21,8 @@ import {
     locateGameRes,
     type HeadlessEngine,
 } from '@/test/support/headlessGame';
+import { CAMPAIGN_BASE_MAP as MAP_NAME, campaignGame as campaignGameOn, campaignMap as campaignMapFrom } from '@/test/support/campaignMap';
 
-const MAP_NAME = 'xeb5.map';
 const TIMEOUT_MS = 120_000;
 const SEED_GAME_ID = 'map-houses';
 const SEED_TIMESTAMP = 1_765_670_400_000;
@@ -35,28 +34,9 @@ if (!gameRes.dir) {
 let engine: Promise<HeadlessEngine> | undefined;
 const getEngine = () => (engine ??= loadHeadlessEngine(gameRes.dir!));
 
-/** The house sections xeb5.map carries, dropped with its [Houses] so a fixture owns the whole house set. */
-const XEB5_HOUSE_SECTIONS = new Set([
-    'Houses', 'Countries', 'Americans', 'Alliance', 'French', 'Germans', 'British', 'Africans', 'Arabs',
-    'Confederation', 'Russians', 'GDI', 'Nod', 'Neutral', 'Special',
-]);
-
-/** xeb5.map with no house of its own, `basicKeys` in [Basic] and `extra` appended. */
+/** xeb5.map with no house of its own (test/support/campaignMap). */
 async function campaignMap(basicKeys: string, extra: string): Promise<MapFile> {
-    const { vfs } = await getEngine();
-    const kept: string[] = [];
-    let skip = false;
-    for (const line of vfs.openFile(MAP_NAME).readAsString().split(/\r?\n/)) {
-        const header = /^\[([^\]]+)\]/.exec(line);
-        if (header) {
-            skip = XEB5_HOUSE_SECTIONS.has(header[1]);
-        }
-        if (!skip) {
-            kept.push(line);
-        }
-    }
-    const text = kept.join('\n').replace(/^\[Basic\]\n/m, `[Basic]\n${basicKeys}\n`);
-    return new MapFile(text + '\n' + extra + '\n');
+    return campaignMapFrom(await getEngine(), basicKeys, extra);
 }
 
 /** Map countries of all01umd and sov05umd, plus a rules country listed again. */
@@ -87,13 +67,7 @@ const HOUSES = [
 
 async function campaignGame(mapFile: MapFile, localPlayerName: string) {
     await getEngine();
-    return createHeadlessGame({
-        mapFile,
-        gameOpts: createCampaignGameOpts(MAP_NAME, 6),
-        gameId: SEED_GAME_ID,
-        timestamp: SEED_TIMESTAMP,
-        localPlayerName,
-    });
+    return campaignGameOn(mapFile, localPlayerName, SEED_GAME_ID, SEED_TIMESTAMP);
 }
 
 const fullCampaign = async () => campaignGame(await campaignMap('Player=Russians', COUNTRIES + '\n' + HOUSES), 'Russians');

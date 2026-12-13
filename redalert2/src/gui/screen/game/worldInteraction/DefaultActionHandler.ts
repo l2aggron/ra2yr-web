@@ -11,10 +11,11 @@ import { Target, TargetBridgeMode } from '@/game/Target';
 import { AttackMoveOrder } from '@/game/order/AttackMoveOrder';
 import { OrderFeedbackType } from '@/game/order/OrderFeedbackType';
 import { GuardAreaOrder } from '@/game/order/GuardAreaOrder';
+import { controlsHouse } from '@/game/playerControl';
 class SelectAction {
     private force = false;
     private allowTypeSelect = false;
-    constructor(private readonly game: any, private readonly unitSelectionHandler: any, private readonly currentPlayer: any, private readonly toggleSelect: boolean = false) { }
+    constructor(private readonly game: any, private readonly unitSelectionHandler: any, private readonly currentPlayer: any, private readonly toggleSelect: boolean = false, private readonly controlsOwner: (house: any) => boolean = (house) => house === currentPlayer) { }
     setForce(force: boolean): this {
         this.force = force;
         return this;
@@ -51,7 +52,7 @@ class SelectAction {
             !this.currentPlayer.isObserver &&
             target.isTechno?.() &&
             !this.game.areFriendly(target, selected[0]) &&
-            selected[0].owner === this.currentPlayer) {
+            this.controlsOwner(selected[0].owner)) {
             return false;
         }
         return (target.rules.selectable &&
@@ -100,8 +101,12 @@ export class DefaultActionHandler {
         return this._onOrder.asEvent();
     }
     static factory(renderableManager: any, unitSelection: any, unitSelectionHandler: any, currentPlayer: any, map: any, game: any, audioVisualRules: any): DefaultActionHandler {
-        const handler = new DefaultActionHandler(renderableManager, currentPlayer, audioVisualRules, map);
-        const selectAction = new SelectAction(game, unitSelectionHandler, currentPlayer);
+        // The local player's houses: the player house, and in a campaign every
+        // `PlayerControl=yes` house (controlsHouse; retail cursor actions
+        // 0x700600 c:634591 and 0x6FFEC0 c:634247 test ControlledByPlayer).
+        const controlsOwner = (house: any) => controlsHouse(currentPlayer, house, !!game.isCampaign);
+        const handler = new DefaultActionHandler(renderableManager, currentPlayer, audioVisualRules, map, controlsOwner);
+        const selectAction = new SelectAction(game, unitSelectionHandler, currentPlayer, false, controlsOwner);
         handler.selectAction = selectAction;
         if (currentPlayer && !currentPlayer.isObserver) {
             handler.defaultActions = [
@@ -109,7 +114,7 @@ export class DefaultActionHandler {
                 selectAction,
                 new MoveOrder(game, map, unitSelection),
             ];
-            handler.selectToggleAction = new SelectAction(game, unitSelectionHandler, currentPlayer, true);
+            handler.selectToggleAction = new SelectAction(game, unitSelectionHandler, currentPlayer, true, controlsOwner);
             handler.forceMoveAction = new MoveOrder(game, map, unitSelection, true);
             handler.forceAttackAction = new AttackOrder(game, { forceAttack: true });
             handler.attackMoveAction = new AttackMoveOrder(game, map);
@@ -128,7 +133,7 @@ export class DefaultActionHandler {
         }
         return handler;
     }
-    constructor(private readonly renderableManager: any, private readonly currentPlayer: any, private readonly audioVisualRules: any, private readonly map: any) { }
+    constructor(private readonly renderableManager: any, private readonly currentPlayer: any, private readonly audioVisualRules: any, private readonly map: any, private readonly controlsOwner: (house: any) => boolean = (house) => house === currentPlayer) { }
     private createOrderTarget(hover: any): Target {
         return new Target(hover?.gameObject, hover?.tile, this.map.tileOccupation);
     }
@@ -160,7 +165,7 @@ export class DefaultActionHandler {
     private getDefaultAction(sourceObject: any, selected: any[], hover: any, filter: ActionFilter, force: boolean, allowTypeSelect: boolean, keyboardEvent: any, minimap: boolean): any {
         const hoveredObject = hover.gameObject;
         const selectAction = this.selectAction.setForce(force).setTypeSelect(false);
-        if (!sourceObject || sourceObject.owner !== this.currentPlayer || !canTakeOrders(sourceObject)) {
+        if (!sourceObject || !this.controlsOwner(sourceObject.owner) || !canTakeOrders(sourceObject)) {
             return !minimap && filter !== ActionFilter.NoSelect && selectAction.isValidTarget(hoveredObject)
                 ? selectAction
                 : undefined;

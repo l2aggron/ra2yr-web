@@ -103,6 +103,7 @@ function scanWorld(objects: any[]): any {
     const allied = (a: any, b: any) => a === b || (a === HOUSE && b === ALLY) || (a === ALLY && b === HOUSE);
     return {
         areFriendly: (a: any, b: any) => allied(a.owner, b.owner),
+        isAlliedWithObject: (a: any, b: any) => allied(a.owner, b.owner),
         isValidTarget: () => true,
         map: {
             technosByTile: {
@@ -505,6 +506,7 @@ function retaliatingUnit(scan: () => any = () => ({})) {
     const game: any = {
         currentTick: 0,
         areFriendly: () => false,
+        isAlliedWithObject: () => false,
         isValidTarget: () => true,
         rules: { general: { normalTargetingDelay: DELAY }, missionControl: (mission: Mission) => HUNT_MISSIONS[mission] },
     };

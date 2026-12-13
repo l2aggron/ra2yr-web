@@ -138,6 +138,7 @@ function shooterOf(owner: any, typeKeys = '', range = 5, general: any = generalR
 function world(candidates: any[], general: any = generalRules()): any {
     return {
         areFriendly: (a: any, b: any) => a.owner === b.owner,
+        isAlliedWithObject: (a: any, b: any) => a.owner === b.owner,
         isValidTarget: () => true,
         map: { technosByTile: { queryRange: () => candidates } },
         rules: { general, elevationModel: { getBonus: () => 0, bonusCap: 0 } },

@@ -16,7 +16,7 @@ import { ResignGameActionFactory } from './factories/ResignGameActionFactory';
 import { DebugActionFactory } from './factories/DebugActionFactory';
 export class ActionFactoryReg {
     register(actionRegistry: any, gameContext: any, playerContext: any): void {
-        const orderActionContext = new OrderActionContext();
+        const orderActionContext = new OrderActionContext(!!gameContext.isCampaign);
         actionRegistry.registerFactory(ActionType.NoAction, new NoActionFactory());
         actionRegistry.registerFactory(ActionType.PlaceBuilding, new PlaceBuildingActionFactory(gameContext));
         actionRegistry.registerFactory(ActionType.SellObject, new SellObjectActionFactory(gameContext));

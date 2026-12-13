@@ -85,6 +85,7 @@ function shooter(berserk: boolean): any {
 function world(objects: any[]): any {
     return {
         areFriendly: (a: any, b: any) => a.owner === b.owner,
+        isAlliedWithObject: (a: any, b: any) => a.owner === b.owner,
         isValidTarget: () => true,
         map: {
             technosByTile: {
