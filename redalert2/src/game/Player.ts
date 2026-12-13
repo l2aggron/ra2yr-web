@@ -42,7 +42,14 @@ export class Player {
     private objectsByType: Map<ObjectType, Set<PlayerOwnedObject>> = new Map();
     private objectsById: Map<string, PlayerOwnedObject> = new Map();
     public readonly traits: Traits = new Traits();
+    /** Retail PointTotal (house +0x54E8): kills, captures and ore, live during the game. */
     public score: number = 0;
+    /**
+     * The score screen's Score: `score` clamped at 0, plus the random bonus of a house that is
+     * not defeated (retail MPScore 0x5C98A0). Set once by `Game.finalizeScores()`, from `Game.end()` or the
+     * Quit path of the game screen; undefined before it.
+     */
+    public finalScore?: number;
     private limitedUnitsBuiltByName: Map<string, number> = new Map();
     private unitsBuiltByType: Map<ObjectType, number> = new Map();
     private scoredBuilt: number = 0;

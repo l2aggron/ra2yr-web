@@ -593,6 +593,8 @@ describe('a crushed transport and its passengers (AC-9, AC-10, AC-11)', () => {
         const game: any = Object.create(Game.prototype);
         Object.assign(game, {
             alliances: { areAllied: () => false },
+            // destroyObject scores the victim's purchase value for the killer (5.5cx).
+            sellTrait: { computePurchaseValue: (rules: any) => rules.cost ?? 0 },
             traits: { filter: () => [] },
             events: {
                 dispatch: (event: any) => {

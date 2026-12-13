@@ -43,7 +43,8 @@ export function buildScoreView({ game, localPlayer, strings, gameNumber = 0 }: {
     const rows = game
         .getNonNeutralPlayers()
         .filter((player: any) => !player.isObserver || player.defeated)
-        .sort((a: any, b: any) => b.score - a.score)
+        // Game.finalizeScores() (end and quit paths) sets finalScore, the score with retail's dialog bonus (MPScore 0x5C98A0).
+        .sort((a: any, b: any) => b.finalScore - a.finalScore)
         .map((player: any): ScoreRowView => ({
             key: player.name,
             name: player.isAi ? strings.get("TXT_COMPUTER") : player.name,
@@ -51,7 +52,7 @@ export function buildScoreView({ game, localPlayer, strings, gameNumber = 0 }: {
             kills: player.getUnitsKilled ? player.getUnitsKilled() : player.unitsKilled,
             losses: player.getUnitsLost ? player.getUnitsLost() : (player.unitsLost ?? player.buildingsKilled),
             built: player.getScoredBuilt ? player.getScoredBuilt() : 0,
-            score: player.score,
+            score: player.finalScore,
             local: player === localPlayer,
             defeated: !!player.defeated,
             player,

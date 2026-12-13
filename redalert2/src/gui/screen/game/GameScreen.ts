@@ -1276,6 +1276,12 @@ export class GameScreen extends RootScreen {
             console.log('[Quit] waiting before navigate');
             await sleep(2000);
             console.log('[Quit] navigating to Score');
+            // Retail opens the same score dialog from the quit path (MPScore 0x5C98A0).
+            // ceiling: retail's quit (abort) path defeats the quitting house before its
+            // dialog; that path is unread here, so the port takes the defeat state the
+            // game holds at the quit, and a quitter not yet defeated gets the bonus.
+            // Upgrade path: read the abort path in the decompile and defeat the quitter first.
+            game.finalizeScores();
             this.controller?.goToScreen(ScreenType.MainMenuRoot, {
                 route: new MainMenuRoute(MainMenuScreenType.Score, {
                     game,

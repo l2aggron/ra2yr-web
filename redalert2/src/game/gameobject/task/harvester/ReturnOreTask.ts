@@ -292,10 +292,13 @@ export class ReturnOreTask extends Task {
         const value = this.game.rules.getTiberium(type).value;
         const owner = this.target.owner;
         owner.credits += Math.trunc(value * amount);
+        // GiveTiberium also adds 5 score per bale, truncated per call (c:210976).
+        owner.score += Math.trunc(amount * 5);
         // The bonus is stored to a float before the second call (682749, 682770-682772).
         const bonus = Math.fround(this.purifierCount(owner) * this.game.rules.general.purifierBonus * amount);
         if (bonus > 0) {
             owner.credits += Math.trunc(value * bonus);
+            owner.score += Math.trunc(bonus * 5);
         }
         if (type === TiberiumType.Ore) {
             harvesterTrait.ore = 0;
@@ -312,6 +315,18 @@ export class ReturnOreTask extends Task {
             harvesterTrait.gems * this.game.rules.getTiberium(TiberiumType.Gems).value;
         owner.credits += oreValue;
         owner.credits += this.purifierCount(owner) * Math.floor(oreValue * this.game.rules.general.purifierBonus);
+        // Score: retail calls GiveTiberium per tiberium type aboard, the load and then the
+        // purifier bonus (a float), each adding trunc(amount x 5) (c:243782-243784, c:210976).
+        // ceiling: the credits above do not follow that per-type call; separate finding.
+        for (const amount of [harvesterTrait.ore, harvesterTrait.gems]) {
+            if (amount > 0) {
+                owner.score += Math.trunc(amount * 5);
+                const bonus = Math.fround(this.purifierCount(owner) * this.game.rules.general.purifierBonus * amount);
+                if (bonus > 0) {
+                    owner.score += Math.trunc(bonus * 5);
+                }
+            }
+        }
         harvesterTrait.ore = 0;
         harvesterTrait.gems = 0;
     }

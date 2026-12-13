@@ -78,6 +78,8 @@ function makeGame(opts: { savourDelay?: number; isNetworkGame?: boolean; killAt:
     game.events = { dispatch: () => undefined };
     game.stalemateDetectTrait = undefined;
     game.mapShroudTrait = { getPlayerShroud: () => undefined };
+    // end() draws the score-screen bonus of each house that is not defeated (5.5cx).
+    game.generateRandomInt = (min: number) => min;
 
     const flags: number[] = [];
     const ends: number[] = [];

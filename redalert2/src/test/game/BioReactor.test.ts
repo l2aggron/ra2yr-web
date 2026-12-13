@@ -546,6 +546,8 @@ function scenario() {
         world, map, { general: {} }, {}, undefined, 'test', 0,
         { gameSpeed: 3 }, undefined, playerList, unitSelection, alliances, 1, undefined, undefined,
     );
+    // changeObjectOwner scores the object's purchase value for the new owner (5.5cx); init() is not run.
+    (game as any).sellTrait = { computePurchaseValue: (rules: any) => rules.cost ?? 0 };
 
     let nextId = 1;
     const makeMan = (section: string, hitPoints: number, veteranLevel: VeteranLevel, manOwner: any = owner) => {

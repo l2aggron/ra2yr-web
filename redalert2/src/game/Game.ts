@@ -736,11 +736,22 @@ export class Game {
             throw new Error(`Object with ID "${obj.id}" is already destroyed`);
         }
         if (obj.isTechno()) {
-            const originalOwner = obj.mindControllableTrait?.getOriginalOwner() ?? obj.owner;
-            // The score line is task 5.5cx: its own gates stay as they were.
-            if (killer && (obj.isBuilding() || originalOwner.isCombatant())
-                && killer.player !== originalOwner && !this.alliances.areAllied(killer.player, originalOwner)) {
-                killer.player.score += obj.rules.points;
+            // Retail Record_The_Kill 0x702D40 (c:636133-636225): the killer's house gains the
+            // victim type's actual cost for the victim's owner, x2 veteran, x3 elite, and 0 for
+            // its own or an allied victim. A DontScore type gives nothing. Points= is not read,
+            // and there is no combatant or original-owner test.
+            if (!obj.rules.dontScore && killer?.player) {
+                let value = this.sellTrait.computePurchaseValue(obj.rules, obj.owner);
+                if (killer.player === obj.owner || this.alliances.areAllied(killer.player, obj.owner)) {
+                    value = 0;
+                }
+                else if (obj.veteranLevel === VeteranLevel.Veteran) {
+                    value *= 2;
+                }
+                else if (obj.veteranLevel === VeteranLevel.Elite) {
+                    value *= 3;
+                }
+                killer.player.score += value;
             }
             // Retail Record_The_Kill 0x702D40 (c:636170-636290): a DontScore type, and a
             // building of an Insignificant type, change neither counter.
@@ -800,11 +811,18 @@ export class Game {
     }
     changeObjectOwner(obj: any, newOwner: any) {
         const oldOwner = obj.owner;
+        // Retail SetOwningHouse 0x7014A0 (c:635191-635192): the new house gains the type's
+        // actual cost for the old house, read before RemoveTracking, so a factory plant
+        // being captured still discounts its own price. No DontScore or alliance test.
+        const captureValue = oldOwner && oldOwner !== newOwner && obj.isTechno()
+            ? this.sellTrait.computePurchaseValue(obj.rules, oldOwner)
+            : 0;
         if (oldOwner) {
             oldOwner.removeOwnedObject(obj);
         }
         newOwner.addOwnedObject(obj);
         if (oldOwner && oldOwner !== newOwner) {
+            newOwner.score += captureValue;
             // Retail SetOwningHouse 0x7014A0 (c:635198-635210): the new owner gains a Kill
             // for a techno whose type is not DontScore.
             if (obj.isTechno() && !obj.rules.dontScore) {
@@ -990,7 +1008,31 @@ export class Game {
     end() {
         if (this.status !== GameStatus.Ended) {
             this.status = GameStatus.Ended;
+            this.finalizeScores();
             this._onEnd.dispatch(this, undefined);
+        }
+    }
+    private scoresFinalized = false;
+    /**
+     * Retail MPScore 0x5C98A0 (c:381200-381249): for each house on the score screen, in
+     * house-array order, S = PointTotal when it is above 0, else 0. A house that is not
+     * defeated gets S + S/2 + Random::Range(S/2, S) on the scenario random (integer halves).
+     * Random_Range 0x65C7E0 (c:502919) returns its bound without a draw when both bounds
+     * are equal, so S = 0 spends no draw. Called by end() and by the quit path of the
+     * game screen; only the first call computes.
+     */
+    finalizeScores() {
+        if (this.scoresFinalized) {
+            return;
+        }
+        this.scoresFinalized = true;
+        for (const player of this.getNonNeutralPlayers().filter((p: any) => !p.isObserver || p.defeated)) {
+            let score = Math.max(player.score, 0);
+            if (!player.defeated) {
+                const half = Math.floor(score / 2);
+                score = score + half + (half !== score ? this.generateRandomInt(half, score) : half);
+            }
+            player.finalScore = score;
         }
     }
     updateDefeatedPlayers(players: any[]) {

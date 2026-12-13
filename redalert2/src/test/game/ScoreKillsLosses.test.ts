@@ -335,20 +335,21 @@ describe('Kills and Losses follow retail (SPEC-END-13)', () => {
         expect(red.getUnitsLost()).toBe(0);
     });
 
-    test('AC-7: the score of a kill of an enemy stays points of the victim', () => {
+    test('AC-7: a Kill and the score of a kill keep their own gates', () => {
+        // The score value is task 5.5cx (ScoreValue.test.ts): the victim's cost, not Points=.
         const { game, red, blue, civilian } = makeGame();
         kill(game, spawn(game, 'MTNK', blue), red);
-        expect(red.score).toBe(25);
+        expect(red.score).toBe(700);
         // An allied victim gives no score, though it counts as a Kill.
         const green = new Player('Green', PLAYABLE, 3);
         green.isAi = true;
         game.playerList.addPlayer(green);
         game.alliances.setAlliance(red, green, AllianceStatus.Formed);
         kill(game, spawn(game, 'MTNK', green), red);
-        expect(red.score).toBe(25);
-        // A civilian victim: the combatant gate of the old score line holds.
+        expect(red.score).toBe(700);
+        // A civilian victim scores and counts: retail has no combatant test.
         kill(game, spawn(game, 'E1', civilian), red);
-        expect(red.score).toBe(25);
+        expect(red.score).toBe(900);
         expect(red.getUnitsKilled()).toBe(3);
     });
 });

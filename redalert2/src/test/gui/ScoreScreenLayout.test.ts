@@ -28,7 +28,7 @@ const rules = (dontScore: boolean) => ({ type: ObjectType.Vehicle, name: 'X', bu
 
 function fakePlayer(name: string, over: any = {}): any {
     return {
-        name, isAi: false, isObserver: false, defeated: false, score: 0, color: '#112233',
+        name, isAi: false, isObserver: false, defeated: false, finalScore: 0, color: '#112233',
         getUnitsKilled: () => 0, getUnitsLost: () => 0, getScoredBuilt: () => 0,
         ...over,
     };
@@ -53,9 +53,9 @@ describe('Built counter (AC-2)', () => {
 });
 
 describe('score view (AC-1, 3, 4, 5, 7, 8)', () => {
-    const local = fakePlayer('Me', { score: 10, color: '#ff0000', getUnitsKilled: () => 3, getUnitsLost: () => 2, getScoredBuilt: () => 7 });
-    const bot = fakePlayer('Easy AI', { isAi: true, score: 50, defeated: true });
-    const obs = fakePlayer('Watcher', { isObserver: true, score: 99 });
+    const local = fakePlayer('Me', { finalScore: 10, color: '#ff0000', getUnitsKilled: () => 3, getUnitsLost: () => 2, getScoredBuilt: () => 7 });
+    const bot = fakePlayer('Easy AI', { isAi: true, finalScore: 50, defeated: true });
+    const obs = fakePlayer('Watcher', { isObserver: true, finalScore: 99 });
     const view = buildScoreView({ game: fakeGame([local, bot, obs]), localPlayer: local, strings, gameNumber: 4 });
 
     test('AC-1: five columns in order with their classes and labels', () => {

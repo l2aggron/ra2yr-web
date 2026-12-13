@@ -72,6 +72,8 @@ function makeGame(opts: { shortGame?: boolean } = {}) {
     game.events = { dispatch: () => undefined };
     game.stalemateDetectTrait = undefined;
     game.mapShroudTrait = { getPlayerShroud: () => undefined };
+    // end() draws the score-screen bonus of each house that is not defeated (5.5cx).
+    game.generateRandomInt = (min: number) => min;
     let ends = 0;
     let flags = 0;
     game.onEnd.subscribe(() => { ends++; });
