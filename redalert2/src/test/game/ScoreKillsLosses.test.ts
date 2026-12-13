@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 // Game sits in an import cycle (MoveTask <-> harvester tasks); loading
 // HarvesterTrait first gives the order the app's own entry point produces.
 import '@/game/gameobject/trait/HarvesterTrait';
@@ -9,31 +9,22 @@ import { Player } from '@/game/Player';
 import { PlayerList } from '@/game/PlayerList';
 import { Traits } from '@/game/Traits';
 import { SideType } from '@/game/SideType';
-import { Warhead } from '@/game/Warhead';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { EventDispatcher } from '@/util/event';
 import { IniFile } from '@/data/IniFile';
 import { IniSection } from '@/data/IniSection';
 import { TechnoRules } from '@/game/rules/TechnoRules';
-import { WarheadRules } from '@/game/rules/WarheadRules';
 import { AiRules } from '@/game/rules/AiRules';
-import { EventType } from '@/game/event/EventType';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { HealthTrait } from '@/game/gameobject/trait/HealthTrait';
 import { InvulnerableTrait } from '@/game/gameobject/trait/InvulnerableTrait';
 import { MindControllableTrait } from '@/game/gameobject/trait/MindControllableTrait';
 import { MindControllerTrait } from '@/game/gameobject/trait/MindControllerTrait';
-import { TransportTrait } from '@/game/gameobject/trait/TransportTrait';
-import { GarrisonTrait } from '@/game/gameobject/trait/GarrisonTrait';
 import { CrewedTrait } from '@/game/gameobject/trait/CrewedTrait';
-import { CrashableTrait } from '@/game/gameobject/trait/CrashableTrait';
 import { WallTrait } from '@/game/gameobject/trait/WallTrait';
-import { GarrisonBuildingTask } from '@/game/gameobject/task/GarrisonBuildingTask';
 import { SellTrait } from '@/game/trait/SellTrait';
 import { AllianceStatus } from '@/game/Alliances';
-import { AbsorbTrait } from '@/game/gameobject/trait/AbsorbTrait';
-import { Rules } from '@/game/rules/Rules';
 
 // Task yr-score-kills-losses-retail (yr-port 5.5cy), SPEC-END-13, interaction
 // rows 43 and 44. Retail Record_The_Kill 0x702D40 and SetOwningHouse 0x7014A0
@@ -73,27 +64,6 @@ Cost=700
 Points=25
 Size=3
 
-[BFRT]
-Name=Battle Fortress
-Strength=600
-Armor=heavy
-TechLevel=10
-Passengers=5
-SizeLimit=2;1 ;gs like half track and Blackhawk.  Terror Drones and Brutes are allowed in.
-Cost=2000
-Points=50
-Size=6
-
-[ORCA]
-Name=Intruder
-Strength=150
-Armor=light
-TechLevel=3
-Cost=1200
-Points=20
-Crewed=yes
-ImmuneToPsionics=yes
-
 [GAPOWR]
 Name=Allied Power Plant
 Strength=750
@@ -103,19 +73,6 @@ Cost=800
 Points=40
 Capturable=true
 Crewed=yes
-
-[YAPOWR]
-Name=Yuri Bio Reactor
-Strength=700
-Armor=wood
-TechLevel=1
-Cost=600
-Points=40
-Crewed=yes
-InfantryAbsorb=yes
-Passengers=5
-SizeLimit=15
-ExtraPower=100
 
 [V3ROCKET]
 Name=V3 Rocket Launcher
@@ -127,16 +84,6 @@ Points=30
 Cost=800
 Size=3
 
-[CAOILD]
-Name=Tech Oil Derrick
-TechLevel=-1
-Strength=1000
-Insignificant=yes
-Points=5
-Armor=steel
-Capturable=yes
-NeedsEngineer=yes
-
 [GAWALL]
 Name=Allied Wall
 Strength=300
@@ -147,38 +94,15 @@ Insignificant=yes
 Cost=100 ; part of TSHACK, feel free to change, I'm just taking out of code gs
 Points=5
 
-[CACHIG04]
-Name=Chicago Associates Center
-TechLevel=-1
-Strength=1000
-Insignificant=yes
-Points=5
-Armor=concrete
-CanBeOccupied=yes
-MaxNumberOccupants=10
-
-[Super] ; this is used when something in the code needs to do "absolute damage"
-Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%
-Tiberium=yes
-ProneDamage=100%
-Sparky=no
-InfDeath=2
-PenetratesBunker=yes;If shot at a bunkered tank, no means the bunker gets the damage, yes means the unit does
-AnimList=XGRYSML1,XGRYSML2,EXPLOSML,XGRYMED1,XGRYMED2,EXPLOMED,EXPLOLRG,TWLT070
 `;
 const INI = new IniFile(RULES_INI);
 
-// Stock rulesmd.ini has no [General] ReturnStructures key and no Returnable
-// key, so in stock play a tech building was never Returnable. The old branch
-// of removeAllPlayerAssets (Returnable and NeedsEngineer -> the civilian
-// house) ran only for rules that set one of them. This fixture sets the
-// [General] default, so the Oil Derrick takes that old branch.
-const GENERAL_RULES: any = { returnStructures: true };
+const GENERAL_RULES: any = {};
 
 const TYPES: Record<string, ObjectType> = {
     E1: ObjectType.Infantry, YURI: ObjectType.Infantry,
-    MTNK: ObjectType.Vehicle, V3ROCKET: ObjectType.Vehicle, BFRT: ObjectType.Vehicle, ORCA: ObjectType.Aircraft,
-    GAPOWR: ObjectType.Building, YAPOWR: ObjectType.Building, CAOILD: ObjectType.Building, GAWALL: ObjectType.Building, CACHIG04: ObjectType.Building,
+    MTNK: ObjectType.Vehicle, V3ROCKET: ObjectType.Vehicle,
+    GAPOWR: ObjectType.Building, GAWALL: ObjectType.Building,
 };
 
 function technoRules(name: string): TechnoRules {
@@ -224,8 +148,6 @@ function makeGame(options: { civilian?: boolean; shortGame?: boolean } = {}) {
     if (options.civilian ?? true) {
         playerList.addPlayer(civilian);
     }
-    const events: any[] = [];
-    const created: any[] = [];
     const game: any = Object.create(Game.prototype);
     game.playerList = playerList;
     game.alliances = alliances;
@@ -235,7 +157,7 @@ function makeGame(options: { civilian?: boolean; shortGame?: boolean } = {}) {
     game.gameOpts = { shortGame: options.shortGame ?? true, humanPlayers: [], aiPlayers: [{}, {}] };
     game.currentTick = 0;
     game.traits = new Traits();
-    game.events = { dispatch: (event: any) => events.push(event) };
+    game.events = { dispatch: () => undefined };
     game.stalemateDetectTrait = undefined;
     game.mapShroudTrait = { getPlayerShroud: () => undefined };
     game.unitSelection = {
@@ -266,9 +188,6 @@ function makeGame(options: { civilian?: boolean; shortGame?: boolean } = {}) {
             aiCaptureNormal: [0, 0, 0, 0, 100],
         },
         ai: new AiRules().readIni(new IniSection('AI').fromJson({ BuildRefinery: 'NAREFN,GAREFN,YAREFN' })),
-        // rulesmd.ini:818.
-        combatDamage: { c4Warhead: 'Super' },
-        getWarhead: (name: string) => new WarheadRules(INI.getSection(name) as any),
         getObject: (name: string) => technoRules(name),
         hasObject: () => false,
     };
@@ -282,14 +201,9 @@ function makeGame(options: { civilian?: boolean; shortGame?: boolean } = {}) {
         obj.onSpawn(game);
     };
     game.doUnspawnObject = (obj: any) => obj.onUnspawn(game);
-    // The object factory is stubbed. Game.createUnitForPlayer also gives the unit to the player.
-    game.createUnitForPlayer = (rules: any, player: Player) => {
-        const unit = build(game, rules.name);
-        game.changeObjectOwner(unit, player);
-        created.push(unit);
-        return unit;
-    };
-    return { game, red, blue, civilian, events, created };
+    // The object factory is stubbed: the real Game.createUnitForPlayer builds through it.
+    game.createObject = (_type: ObjectType, name: string) => build(game, name);
+    return { game, red, blue, civilian };
 }
 
 let nextId = 1;
@@ -316,21 +230,6 @@ function build(game: any, name: string): any {
     if (rules.crewed) {
         obj.addTrait(new CrewedTrait());
     }
-    // Building.ts gives an absorber no transport trait; Vehicle.ts gives a transport one.
-    if (rules.infantryAbsorb) {
-        obj.absorbTrait = new AbsorbTrait(obj);
-        obj.addTrait(obj.absorbTrait);
-    }
-    else if (rules.passengers) {
-        obj.transportTrait = new TransportTrait(obj);
-        obj.addTrait(obj.transportTrait);
-    }
-    if (rules.canBeOccupied) {
-        // [CombatDamage] occupy values are not read by these tests: nothing fires.
-        obj.garrisonTrait = new GarrisonTrait(obj, 0.25, rules.maxNumberOccupants,
-            { occupyDamageMultiplier: 1, occupyRofMultiplier: 1, occupyWeaponRange: 5 });
-        obj.addTrait(obj.garrisonTrait);
-    }
     if (rules.wall) {
         // Kept off the trait list: its spawn hook joins wall pieces on a real map.
         obj.wallTrait = new WallTrait();
@@ -346,18 +245,6 @@ function spawn(game: any, name: string, owner: Player): any {
     return obj;
 }
 
-/** Puts `unit` into `transport` as EnterTransportTask does (EnterTransportTask.ts:148-158). */
-function board(game: any, unit: any, transport: any): void {
-    game.limboObject(unit, { selected: false, controlGroup: undefined, inTransport: true });
-    transport.transportTrait.units.push(unit);
-}
-
-/** Puts `man` into the Bio Reactor `reactor` as AbsorbIntoBuildingTask.onEnter does (AbsorbIntoBuildingTask.ts:72-84). */
-function absorb(game: any, man: any, reactor: any): void {
-    game.limboObject(man, { selected: false, controlGroup: undefined, inTransport: true });
-    reactor.absorbTrait.store(man);
-}
-
 /** A Yuri Clone of `owner`: one capture node (MindControllerTrait, maxCapacity 1). */
 function yuri(game: any, owner: Player): any {
     const clone = spawn(game, 'YURI', owner);
@@ -365,8 +252,6 @@ function yuri(game: any, owner: Player): any {
     clone.addTrait(clone.mindControllerTrait);
     return clone;
 }
-
-const destroyed = (events: any[]) => events.filter(e => e.type === EventType.ObjectDestroy).map(e => e.target);
 
 const kill = (game: any, victim: any, killerPlayer?: Player) =>
     game.destroyObject(victim, killerPlayer ? { player: killerPlayer } : undefined);
@@ -441,7 +326,10 @@ describe('Kills and Losses follow retail (SPEC-END-13)', () => {
 
     test('AC-6: the first owner at creation leaves Kills at 0', () => {
         const { game, red } = makeGame();
-        game.createUnitForPlayer(technoRules('MTNK'), red);
+        // The real Game.createUnitForPlayer: createObject, then changeObjectOwner.
+        game.sellTrait.computePurchaseValue = (rules: any) => rules.cost;
+        const tank = game.createUnitForPlayer(technoRules('MTNK'), red);
+        expect(tank.owner).toBe(red);
         spawn(game, 'E1', red);
         expect(red.getUnitsKilled()).toBe(0);
         expect(red.getUnitsLost()).toBe(0);
