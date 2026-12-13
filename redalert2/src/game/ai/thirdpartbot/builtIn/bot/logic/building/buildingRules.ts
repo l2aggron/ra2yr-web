@@ -172,6 +172,12 @@ export function getDefaultPlacementLocation(
     // queue stood idle for the rest of the match. Retail's own AI placement
     // (HouseClass_AutoBuild 0x4FE3E0 -> FindBuildLocation) was not read, so its
     // gap is unknown. Upgrade path: decompile FindBuildLocation and keep its gap.
+    // ceiling: the engine refuses a cell in the bot's own shroud
+    // (ConstructionWorker.isTileBuildable), and with Adjacent=2 the 2-cell gap
+    // leaves only cells exactly 2 off a neighbour. On mojosprt start 1 at tick
+    // 366, 47 of the refinery's 54 candidates were shrouded and none fitted;
+    // this fallback found 15 (task bot-opening-stall-mojosprt). Whether
+    // retail's AI placement reads the shroud is unknown, for the same reason.
     return findPlacement(game, playerData, idealPoint, technoRules, onWater, 1, buildingPositions);
 }
 

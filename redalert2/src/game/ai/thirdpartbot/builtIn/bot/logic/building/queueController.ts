@@ -682,6 +682,21 @@ export class QueueController {
                 const currentRequest = unitTypeRequests.get(readyUnit.name);
                 if (!currentRequest) {
                     // No one is requesting this anymore, cancel
+                    // ceiling: this also cancels a structure that the adapter's
+                    // fail-safe queued past the bot (BuiltInBotAdapter
+                    // runFailSafeTick: a refinery for a bot with no income after
+                    // tick 900). This controller runs on every bot update (every
+                    // 3rd tick at Brutal) and the fail-safe on every 15th tick,
+                    // so the cancel comes before the fail-safe's own placement,
+                    // and the two loop on a full refund. Measured on mojosprt
+                    // start 1 with the placement
+                    // code from before task 5.6e: credits 9400, 7400, 9400 every
+                    // 1260 ticks until the bot's defeat (task
+                    // bot-opening-stall-mojosprt). The loop needs a mission that
+                    // finds no place for the refinery; the 1-cell fallback
+                    // (SPEC-BOT-24) gives it one there. Upgrade path: leave the
+                    // fail-safe's item to its Ready branch, or let the mission
+                    // adopt it.
                     logger(`Cancelling ready ${readyUnit.name} because no one is requesting anymore`);
                     actionsApi.unqueueFromProduction(queueType, readyUnit.name, readyUnit.type, 1);
                     this.placementFailures.delete(readyUnit.name);
