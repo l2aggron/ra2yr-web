@@ -34,6 +34,7 @@ import ctypes.wintypes as wt
 import os
 import re
 import socket
+import shutil
 import subprocess
 import sys
 import time
@@ -229,6 +230,24 @@ def child_env(base, port, out_dir, profiles_dir, slug, tree):
     return env
 
 
+# The string tables are gitignored outputs of scripts/prepare-gameres.ts and exist only
+# in the main tree. A worktree served without them loads an empty CSF, and every
+# CSF-keyed label (GUI:*, TXT_*) renders as its bare key (found 2026-12-14, 5.5cw).
+CSF_FILES = ("general.csf", "generalmd.csf")
+
+
+def provide_csf(app):
+    for name in CSF_FILES:
+        dst = os.path.join(app, "public", name)
+        src = os.path.join(MAIN_TREE, "redalert2", "public", name)
+        if os.path.isfile(dst):
+            continue
+        if not os.path.isfile(src):
+            sys.exit(f"e2e-run: {src} is missing; run scripts/prepare-gameres.ts in the main tree")
+        shutil.copyfile(src, dst)
+        log(f"copied {name} from the main tree into {app}/public")
+
+
 def main():
     ap = argparse.ArgumentParser(usage=__doc__.split("\n\n")[1])
     ap.add_argument("slug")
@@ -250,6 +269,7 @@ def main():
         ap.error(f"{app} has no vite.config.ts")
     if not os.path.isfile(os.path.join(GAMERES, "manifest.json")):
         ap.error(f"{GAMERES}/manifest.json is missing")
+    provide_csf(app)
 
     run_dir = os.path.join(WT_ROOT, "tmp", a.slug)
     out_dir, profiles_dir = os.path.join(run_dir, "out"), os.path.join(run_dir, "profiles")
