@@ -42,6 +42,7 @@ import { BotManager } from './BotManager';
 import { isHumanPlayerInfo } from './gameopts/GameOpts';
 import type { MapBasic } from '../data/map/MapBasic';
 import type { IniSection } from '../data/IniSection';
+import { mergeMapIni, readMapHouse } from './MapHouses';
 interface GameMode {
     type: string;
 }
@@ -61,7 +62,7 @@ interface AiPlayerInfo extends PlayerInfo {
     difficulty: string;
 }
 // The map file (MapFile) as GameLoader passes it: merged into the rules, and
-// read for the campaign player house.
+// read for the campaign houses.
 interface GameCreationOptions {
     artOverrides?: IniFile;
     specialFlags: string[];
@@ -81,7 +82,9 @@ export class GameFactory {
         for (const additionalRule of additionalRules) {
             mergedRules.mergeWith(additionalRule);
         }
-        mergedRules.mergeWith(gameOptions as any);
+        // The map INI: house types re-read key by key, `[Countries]` appended
+        // (SPEC-HSCN-2, MapHouses.mergeMapIni).
+        mergeMapIni(mergedRules, gameOptions as any);
         const mergedArt: IniFile = baseArt.clone().mergeWith(gameOptions.artOverrides ?? new IniFile());
         const rules: Rules = new Rules(mergedRules, logger);
         const art: Art = new Art(rules, mergedArt, gameOptions, logger);
@@ -109,8 +112,9 @@ export class GameFactory {
         const productionTrait: ProductionTrait = game.traits.get(ProductionTrait) as ProductionTrait;
         const playerFactory: PlayerFactory = new PlayerFactory(rules, gameOpts, productionTrait.getAvailableObjects());
         if (gameOpts.campaign) {
-            this.createCampaignPlayer(game, gameOptions, playerFactory, rules);
-            game.addPlayer(playerFactory.createNeutral(rules, "@@NEUTRAL@@"));
+            // No `@@NEUTRAL@@` house: the map's houses are all the houses
+            // (SPEC-HSCN-12); the civilian house is found by side (PlayerList).
+            this.createCampaignHouses(game, gameOptions, playerFactory, rules);
             return game;
         }
         const randomGen: GameOptRandomGen = GameOptRandomGen.factory(randomSeed1, randomSeed2);
@@ -201,43 +205,76 @@ export class GameFactory {
         });
     }
     /**
-     * The one human house of a campaign game (SPEC-HSCN-10..13). Retail
-     * ScenarioClass::ReadMapINI 0x689E90, where GameMode is 0, skips the
-     * session house assignment (c:539879-539882) and takes the house that
-     * `[Basic] Player=` names, or house 0 when no house has that name
-     * (c:539885-539889). HouseClass::FindByName compares the names with a
-     * case-sensitive byte loop (asm:474951-475000).
+     * The houses of a campaign game (SPEC-HSCN-3..6, SPEC-HSCN-10..12).
+     * Retail HouseClass::ReadINI 0x5009B0 makes one house per `[Houses]`
+     * value, in key order, named by the value (c:216873-216914); with no value
+     * it makes one house per HouseType (c:216938-216950). Each house then reads
+     * its section (0x500B40, MapHouses.readMapHouse). ScenarioClass::ReadMapINI
+     * 0x689E90, where GameMode is 0, skips the session house assignment
+     * (c:539879-539882) and takes the house that `[Basic] Player=` names, or
+     * house 0 when no house has that name (c:539885-539889).
+     * HouseClass::FindByName compares the names with a case-sensitive byte
+     * loop (asm:474951-475000).
      *
-     * ceiling: only the player house is made. The other `[Houses]` entries,
-     * their credits, tech level, IQ, allies and `Edge=` come with queue row 1.2;
-     * credits still come from gameOpts (Game.init).
+     * The other houses are computer houses (`isAi`) with no lobby difficulty;
+     * BotManager makes no bot for them in a campaign.
+     * ceiling: a player house whose HouseType has `Multiplay=no` becomes
+     * neutral (Player.ts, `isNeutral = !country.isPlayable()`), and
+     * GameLoader then throws "The campaign game has no human house". No stock
+     * mission does this; row 1.2b (the player flags) owns it.
      */
-    private static createCampaignPlayer(game: Game, mapFile: GameCreationOptions, playerFactory: PlayerFactory, rules: Rules): void {
-        const houseNames = mapFile.houseNames ?? [];
-        if (!houseNames.length) {
-            throw new Error("A campaign map needs a [Houses] section");
-        }
+    private static createCampaignHouses(game: Game, mapFile: GameCreationOptions, playerFactory: PlayerFactory, rules: Rules): void {
+        const mapHouseNames = mapFile.houseNames ?? [];
+        // No [Houses] value: one house per HouseType, the type its own.
+        const houses: { name: string; countryName: string | undefined }[] = mapHouseNames.length
+            ? mapHouseNames.map((name) => ({ name, countryName: this.findHouseCountry(name, mapFile.getSection?.(name), rules) }))
+            : rules.getCountryNames().map((name) => ({ name, countryName: name }));
         const wanted = mapFile.basic?.player ?? "";
-        const houseName = houseNames.includes(wanted) ? wanted : houseNames[0];
-        const houseSection = mapFile.getSection?.(houseName);
-        // The house section's Country= names its HouseType; an unknown name
-        // takes HouseType 0 (SPEC-HSCN-11: side 0 for a house not found).
-        const countryKey = houseSection?.getString("Country") ?? "";
-        const countryName = rules.hasCountry(countryKey) ? countryKey : rules.getCountryName(0);
-        if (countryName === undefined) {
-            throw new Error("Rules have no [Countries] entry 0");
+        // FindByName returns the first house with the name: only that one is
+        // the player house when two `[Houses]` values repeat a name.
+        const playerHouseIndex = Math.max(0, houses.findIndex((house) => house.name === wanted));
+        houses.forEach(({ name, countryName }, index) => {
+            if (countryName === undefined) {
+                throw new Error("Rules have no [Countries] entry 0");
+            }
+            const fields = readMapHouse(mapFile.getSection?.(name), rules.colors, rules.iq.maxIqLevels);
+            const country: Country = Country.factory(countryName, rules as any);
+            const isAi = index !== playerHouseIndex;
+            // ceiling: a house section with no `TechLevel=` keeps the house's
+            // scenario tech level (ScenarioClass+0x1254, c:217002-217005), whose
+            // source was not read; the port takes the mp dialog value.
+            // No start location: a campaign house starts from what the map places.
+            const player = playerFactory.createCombatant(name, country, undefined, fields.color, isAi, undefined, undefined, fields.techLevel);
+            // A campaign house has no session IQ (the skirmish MaxIQLevels of
+            // PlayerFactory): it takes its section's `IQ=`.
+            player.iq = fields.iq;
+            player.edge = fields.edge;
+            player.isInPlayerControl = fields.playerControl;
+            player.allyNames = fields.allyNames;
+            player.credits = fields.credits;
+            game.addPlayer(player);
+        });
+    }
+    /**
+     * The HouseType of a map house: its section's `Country=` (0x5009B0 via
+     * 0x475540, c:93601-93646), matched by `Name=` or ID case-insensitively
+     * (0x5117D0); HouseType 0 when the key is absent (c:216891-216892).
+     */
+    private static findHouseCountry(houseName: string, section: IniSection | undefined, rules: Rules): string | undefined {
+        const countryKey = section?.getString("Country") ?? "";
+        if (!countryKey) {
+            return rules.getCountryName(0);
         }
-        // ceiling: a player house whose HouseType has `Multiplay=no` becomes
-        // neutral (Player.ts, `isNeutral = !country.isPlayable()`), and
-        // GameLoader then throws "The campaign game has no human house". No
-        // stock mission does this; queue row 1.2 (houses from `[Houses]` with
-        // their own playability) lifts it.
-        const country: Country = Country.factory(countryName, rules as any);
-        const colorKey = houseSection?.getString("Color") ?? "";
-        const color = rules.colors.get(colorKey) ?? rules.colors.values().next().value;
-        // No start location: a campaign house starts from what the map places.
-        const player = playerFactory.createCombatant(houseName, country, undefined, color, false, undefined);
-        game.addPlayer(player);
+        const found = rules.findCountryByName(countryKey);
+        if (found === undefined) {
+            // ceiling: retail allocates a new HouseType with that string as
+            // its ID and constructor defaults (asm:198941-198975), and takes a
+            // `<Player @ A>`..`<Player @ H>` name as a spawn slot (0x510FB0);
+            // the port takes HouseType 0. No stock mission names an unknown country.
+            console.warn(`[GameFactory] House "${houseName}": Country=${countryKey} names no HouseType; HouseType 0 is used`);
+            return rules.getCountryName(0);
+        }
+        return found;
     }
     private static validateResolvedValues(countryId: string, colorId: string, startPos: number): void {
         if (countryId === (RANDOM_COUNTRY_ID as any)) {

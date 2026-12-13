@@ -79,7 +79,7 @@ export class GameLoader {
         let localPlayer: any;
         if (gameOptions.campaign) {
             // A campaign's local player is the house that [Basic] Player=
-            // picked (GameFactory.createCampaignPlayer), not a lobby name.
+            // picked (GameFactory.createCampaignHouses), not a lobby name.
             localPlayer = game.getCombatants().find((player: any) => !player.isAi);
             if (!localPlayer) {
                 throw new Error('The campaign game has no human house');

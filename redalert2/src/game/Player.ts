@@ -36,6 +36,20 @@ export class Player {
     // starts every house at 0 (HouseClass::Construct, gamemd.exe.asm:437721,
     // :437857, :437897-437899); PlayerFactory raises a computer house.
     public iq: number = 0;
+    /**
+     * Retail HouseClass+0x1E0, a map house's `Edge=` (North 0, East 1, South 2,
+     * West 3, Air 4; -1 = none). GameFactory sets it for a campaign house.
+     * ceiling: no reader yet; retail's readers (paradrop, spy plane, house
+     * anger) come with their rows.
+     */
+    public edge: number = -1;
+    /**
+     * Retail HouseClass+0x1ED IsInPlayerControl, a map house's `PlayerControl=`
+     * (0x500B40 c:217007-217008). Stored only; what it grants is row 1.2b.
+     */
+    public isInPlayerControl: boolean = false;
+    /** A map house's raw `Allies=` names, for the alliances of row 1.2b (SPEC-HSCN-7). */
+    public allyNames: string[] = [];
     public defeated: boolean = false;
     public resigned: boolean = false;
     public dropped: boolean = false;

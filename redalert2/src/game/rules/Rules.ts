@@ -259,6 +259,25 @@ export class Rules {
     getCountryName(index: number): string | undefined {
         return this.countryTypes.get(index);
     }
+    /** Every HouseType ID, in index order (rules countries, then map ones). */
+    getCountryNames(): string[] {
+        return [...this.countryTypes.values()];
+    }
+    /**
+     * Retail HouseTypeClass::FindIndexByName 0x5117D0 (c:231060-231083): the
+     * first type, in index order, whose `Name=` or ID equals `text`
+     * case-insensitively. Returns the ID, or undefined for no match.
+     */
+    findCountryByName(text: string): string | undefined {
+        const wanted = text.toLowerCase();
+        for (const id of this.countryTypes.values()) {
+            const country = this.countryRules.get(id);
+            if (id.toLowerCase() === wanted || country?.nameKey.toLowerCase() === wanted) {
+                return id;
+            }
+        }
+        return undefined;
+    }
     getMultiplayerCountries(): CountryRules[] {
         // Phase B: Yuri is selectable. Known gap until the slave miner
         // economy lands: no Yuri ore income yet — early game runs on
@@ -563,6 +582,9 @@ export class Rules {
         this.countryTypes.forEach((name, id) => {
             const section = this.ini.getSection(name);
             if (!section) {
+                // ceiling: retail keeps the constructor defaults of a type
+                // with no section (0x410A60 c:16463-16464); every stock
+                // country, rules or map, has one.
                 throw new Error("Missing ini section for country " + name);
             }
             const rules = new CountryRules(id as any);

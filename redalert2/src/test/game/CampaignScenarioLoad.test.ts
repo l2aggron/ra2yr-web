@@ -76,26 +76,29 @@ const translator = { get: (key: string) => key } as any;
 describe.skipIf(!gameRes.dir)('campaign scenario load (real rules, xeb5.map as a campaign)', () => {
     test('AC-2, AC-3: one human combatant, the house [Basic] Player= names, with its Country= and Color=', async () => {
         const game = await campaignGame(await campaignMap('Player=Russians', HOUSES), 'Russians');
-        const combatants = game.getCombatants();
-        expect(combatants.map((p: any) => p.name)).toEqual(['Russians']);
-        const player = combatants[0];
+        // xeb5.map's own houses stay beside the fixture's (task 1.2a): the
+        // other houses are computer houses, so the one human is checked.
+        const humans = game.getCombatants().filter((p: any) => !p.isAi);
+        expect(humans.map((p: any) => p.name)).toEqual(['Russians']);
+        const player = humans[0];
         expect(player.isAi).toBe(false);
         expect(player.country.name).toBe('Russians');
         expect(player.startLocation).toBeUndefined();
         expect(player.color).toBe(game.rules.colors.get('DarkRed'));
         expect(game.isCampaign).toBe(true);
-        expect(game.getAllPlayers().map((p: any) => p.name)).toContain('@@NEUTRAL@@');
+        // A campaign has no `@@NEUTRAL@@` house (task 1.2a, MapHouses.test.ts).
+        expect(game.getAllPlayers().map((p: any) => p.name)).not.toContain('@@NEUTRAL@@');
     }, TIMEOUT_MS);
 
     test('AC-2: no house with the Player= name takes house 0', async () => {
         const game = await campaignGame(await campaignMap('Player=Nobody', HOUSES), 'Americans');
-        expect(game.getCombatants().map((p: any) => p.name)).toEqual(['Americans']);
+        expect(game.getCombatants().filter((p: any) => !p.isAi).map((p: any) => p.name)).toEqual(['Americans']);
     }, TIMEOUT_MS);
 
     test('AC-3: a Country= that names no HouseType takes HouseType 0', async () => {
         const houses = ['[Houses]', '0=Rebels', '[Rebels]', 'Country=NoSuchCountry'].join('\n');
         const game = await campaignGame(await campaignMap('Player=Rebels', houses), 'Rebels');
-        expect(game.getCombatants()[0].country.name).toBe(game.rules.getCountryName(0));
+        expect(game.getPlayerByName('Rebels').country.name).toBe(game.rules.getCountryName(0));
     }, TIMEOUT_MS);
 
     test('AC-4: no MCV, no starting unit and no lobby alliance', async () => {

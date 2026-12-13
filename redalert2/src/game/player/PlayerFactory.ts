@@ -25,7 +25,8 @@ export class PlayerFactory {
         this.gameOpts = gameOpts;
         this.allAvailableObjects = allAvailableObjects;
     }
-    createCombatant(id: any, country: any, team: any, color: any, isAi: boolean, aiDifficulty: any, customBotId?: string): Player {
+    /** `techLevel`: a campaign house's own `TechLevel=`; absent, production takes the mp dialog value. */
+    createCombatant(id: any, country: any, team: any, color: any, isAi: boolean, aiDifficulty: any, customBotId?: string, techLevel?: number): Player {
         let player = new Player(id, country, team, color);
         player.isAi = isAi;
         // Retail AssignSessionHouses (gamemd.exe.asm:1115326-1115332): in a
@@ -41,7 +42,7 @@ export class PlayerFactory {
         player.traits.add(player.radarTrait);
         player.superWeaponsTrait = new SuperWeaponsTrait();
         player.traits.add(player.superWeaponsTrait);
-        player.production = Production.factory(player, this.rules, this.gameOpts, this.allAvailableObjects);
+        player.production = Production.factory(player, this.rules, this.gameOpts, this.allAvailableObjects, techLevel ?? this.rules.mpDialogSettings.techLevel);
         player.sharedDetectDisguiseTrait = new SharedDetectDisguiseTrait();
         return player;
     }
@@ -82,8 +83,10 @@ export class PlayerFactory {
      * x87 products under chop. The other seven fields are written there and
      * read by nothing but the sync checksum, so they are not copied
      * (SPEC-DIFF-8).
-     * ceiling: no campaign yet; the campaign branch copies FirePower[d] and
-     * ROF[d] without the country term and takes d from Difficulty1/2.
+     * ceiling: every campaign house, the player's included, takes this
+     * multiplayer branch too (d = Normal, with the country term). Retail's campaign branch copies
+     * FirePower[d] and ROF[d] without the country term and takes d from
+     * scenario+0x60C/+0x610 (SPEC-HSCN-38..41); queue row 1.10 owns it.
      */
     private assignHandicap(player: Player, d: DifficultyIndex): void {
         const section = this.rules.difficulty[d];
@@ -107,8 +110,9 @@ export class PlayerFactory {
         let country = new Country(neutralCountryRule);
         let player = new Player(id, country, undefined, rules.colors.get("LightGrey"));
         // ceiling: retail gives a map house its map-ini `IQ=` (HouseClass::
-        // ReadFromINI, gamemd.exe.asm:456783-456796); this engine reads no map
-        // house section, so the neutral house keeps the constructor's 0. That
+        // ReadFromINI, gamemd.exe.asm:456783-456796). A campaign house reads
+        // its section (GameFactory, MapHouses.readMapHouse); this skirmish
+        // neutral house reads none and keeps the constructor's 0. That
         // is the [Neutral] IQ= of 46 of the 53 stock multiplayer maps: read on
         // 2026-11-25 out of the retail archives as gameres-export holds them
         // (40 RA2 .mmx, 13 YR .yro, the .map inside each through MixFile).

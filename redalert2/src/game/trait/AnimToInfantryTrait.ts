@@ -123,6 +123,14 @@ export class AnimToInfantryTrait {
         // including each retry after `--Animation` (:537-539), so the owner
         // can change between a blocked attempt and the one that lands.
         const owner = entry.owner && !entry.owner.defeated ? entry.owner : game.getCivilianPlayer();
+        if (!owner) {
+            // ceiling: a campaign map may hold no house of side Civilian
+            // (map-houses 1.2a), so the fallback finds none. Retail's path for
+            // a null house here was not read; the port makes no unit and ends
+            // the entry, as for a MakeInfantry index with nothing to make.
+            this.releaseCell(entry, game);
+            return true;
+        }
         if (!entry.product || entry.productOwner !== owner) {
             // Retail AnimClass_Update_0x423AC0.c:513: `if (!Owner ||
             // Owner->+0x1F5) Owner = the Civilian house`. +0x1F5 is HouseClass::Defeated (YRpp

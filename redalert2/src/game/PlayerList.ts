@@ -1,4 +1,5 @@
 import { Player } from './Player';
+import { SideType } from './SideType';
 export class PlayerList {
     private players: Player[] = [];
     addPlayer(player: Player): void {
@@ -30,10 +31,16 @@ export class PlayerList {
     getNonNeutral(): Player[] {
         return this.players.filter(p => !p.isNeutral);
     }
+    /**
+     * The first house whose HouseType is on the Civilian side, as retail
+     * looks it up on demand (c:27466-27475, c:75040-75052, c:570841-570852;
+     * map-houses-research Q5). In a skirmish that is `@@NEUTRAL@@`
+     * (PlayerFactory.createNeutral picks a Civilian-side country); a campaign
+     * map may have none, and then the result is undefined.
+     */
     getCivilian(): Player | undefined {
-        // side is a numeric SideType enum; the old string comparison never
-        // matched, so garrison hand-backs crashed on an undefined new owner.
-        return this.players.find(p => p.isNeutral);
+        // Country.side is typed string but holds the SideType number of CountryRules.
+        return this.players.find(p => (p.country?.side as unknown) === SideType.Civilian);
     }
     getAll(): Player[] {
         return this.players;

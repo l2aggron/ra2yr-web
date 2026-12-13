@@ -10,12 +10,6 @@ export const MISSION_DEFAULT_SPEED = 6;
  */
 const CAMPAIGN_GAME_MODE_ID = 1;
 
-/**
- * The money a campaign house starts with until the houses come from [Houses].
- * ceiling: retail gives each house its own `Credits=` (queue row 1.2).
- */
-const CAMPAIGN_CREDITS = 10000;
-
 /** A scenario file name: letters, digits, `_` and `-`, ending in `.map`. */
 const SCENARIO_FILE_NAME = /^[A-Za-z0-9_-]+\.map$/i;
 
@@ -55,7 +49,9 @@ export function createCampaignGameOpts(scenario: string, speed: number = MISSION
     return {
         gameMode: CAMPAIGN_GAME_MODE_ID,
         gameSpeed: speed,
-        credits: CAMPAIGN_CREDITS,
+        // Unused in a campaign: each house takes its own `Credits=`
+        // (GameFactory.createCampaignHouses); the field is kept for the type.
+        credits: 0,
         unitCount: 0,
         shortGame: false,
         superWeapons: true,

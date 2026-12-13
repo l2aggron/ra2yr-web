@@ -1,0 +1,131 @@
+import { IniFile } from '@/data/IniFile';
+import { atoi, strtok, type IniSection } from '@/data/IniSection';
+import type { Color } from '@/util/Color';
+
+/**
+ * Map houses and map countries (SPEC-HSCN-2..6). Addresses and line numbers
+ * are gamemd.exe 1.001 as read in kflow/wiki/map-houses-research.md.
+ */
+
+const COUNTRIES_SECTION = 'Countries';
+
+/**
+ * Merges the map INI into the rules INI. Every section merges key by key, as
+ * retail re-reads every HouseType from the map over the values it already has
+ * (0x668BF0 -> 0x679A10 -> 0x511850, c:513056, c:525038-525041). The map's
+ * `[Countries]` does not: its find-or-allocate (0x512680, asm:488181-488248)
+ * skips `<none>` and `none`, keeps a name the list already holds (ID compare,
+ * case-insensitive) and appends any other name after the list
+ * (0x5113F0 c:230902-230944). `rules` is changed in place; `map` is not.
+ */
+export function mergeMapIni(rules: IniFile, map: IniFile): IniFile {
+    map.sections.forEach((mapSection, sectionName) => {
+        if (sectionName === COUNTRIES_SECTION) {
+            appendMapCountries(rules.getOrCreateSection(COUNTRIES_SECTION), mapSection);
+        }
+        else {
+            rules.getOrCreateSection(sectionName).mergeWith(mapSection);
+        }
+    });
+    return rules;
+}
+
+function appendMapCountries(rulesCountries: IniSection, mapCountries: IniSection): void {
+    const known = new Set<string>();
+    for (const value of rulesCountries.entries.values()) {
+        if (typeof value === 'string') {
+            known.add(value.toLowerCase());
+        }
+    }
+    let nextIndex = rulesCountries.getHighestNumericIndex() + 1;
+    for (const value of mapCountries.entries.values()) {
+        if (typeof value !== 'string') {
+            continue;
+        }
+        const id = value.trim();
+        const key = id.toLowerCase();
+        if (!id || key === '<none>' || key === 'none' || known.has(key)) {
+            continue;
+        }
+        known.add(key);
+        rulesCountries.set(String(nextIndex++), id);
+    }
+}
+
+/** The `Edge=` table at 0x7E1B60 (asm:1673679-1673685), index = the edge value. */
+const HOUSE_EDGES = ['north', 'east', 'south', 'west', 'air'];
+
+/** `Edge=` as HouseClass+0x1E0 holds it: North 0 ... Air 4, case-insensitive; else -1 (asm:199431-199452). */
+export function parseHouseEdge(text: string): number {
+    return HOUSE_EDGES.indexOf(text.trim().toLowerCase());
+}
+
+/**
+ * The colour scheme `name` names, case-insensitively (asm:197626-197680,
+ * near 0x474AA0).
+ * ceiling: retail keeps the house's current scheme for an unknown or absent
+ * name, and where the HouseClass constructor sets that first index was not
+ * read; the port takes the first [Colors] entry. Retail also skips a scheme
+ * whose field +0x310 is 1, a field the port does not model.
+ */
+export function findHouseColor(colors: Map<string, Color>, name: string): Color {
+    const wanted = name.trim().toLowerCase();
+    if (wanted) {
+        for (const [colorName, color] of colors) {
+            if (colorName.toLowerCase() === wanted) {
+                return color;
+            }
+        }
+    }
+    const first = colors.values().next();
+    if (first.done) {
+        throw new Error('Rules have no [Colors] entry');
+    }
+    return first.value;
+}
+
+/** The fields of a house section that HouseClass::ReadFromINI 0x500B40 reads and the port keeps. */
+export interface MapHouseFields {
+    /** `TechLevel` (house+0x1D4); undefined when the key is absent. */
+    techLevel?: number;
+    /** `Credits` x 100 as a 32-bit int multiply (house+0x1DC, c:217006), then floor 0 (c:217028-217030). */
+    credits: number;
+    /** `PlayerControl` (house+0x1ED, c:217007-217008). */
+    playerControl: boolean;
+    /** `IQ` (house+0x1D0, +0x24C); above `[IQ] MaxIQLevels` it becomes 1 (c:217066-217070). */
+    iq: number;
+    /** `Edge` (house+0x1E0, c:217071-217073). */
+    edge: number;
+    color: Color;
+    /** The raw `Allies=` names, split as strtok(",") does (asm:198588-198632); row 1.2b forms the alliances. */
+    allyNames: string[];
+}
+
+/** An INIClass::ReadInteger read: atoi of the text, the default for an absent or empty key. */
+function readInt(section: IniSection | undefined, key: string, defaultValue: number): number {
+    const text = section?.getString(key) ?? '';
+    return text.trim() === '' ? defaultValue : atoi(text);
+}
+
+/**
+ * The house section keys of 0x500B40 (c:216958-217165), in the port's shape.
+ * ceiling: `[General] CampaignMoneyDeltaEasy/Hard` are not added to the
+ * credits of a `PlayerControl=yes` house (c:217009-217028, SPEC-HSCN-8): the
+ * port has no difficulty slider until queue row 1.10; both are 0 in stock.
+ * ceiling: `UIName`, `RatioAITriggerTeam`, `RatioTeamAircraft`,
+ * `RatioTeamInfantry`, `RatioTeamUnits`, `PercentBuilt`, `NodeCount` and the
+ * base nodes are not read; their readers are the AI rows (queue 1.6, 3.x).
+ */
+export function readMapHouse(section: IniSection | undefined, colors: Map<string, Color>, maxIqLevels: number): MapHouseFields {
+    const techLevelText = section?.getString('TechLevel') ?? '';
+    const iq = readInt(section, 'IQ', 0);
+    return {
+        techLevel: techLevelText.trim() === '' ? undefined : atoi(techLevelText),
+        credits: Math.max(0, Math.imul(readInt(section, 'Credits', 0), 100)),
+        playerControl: section?.getBool('PlayerControl') ?? false,
+        iq: iq > maxIqLevels ? 1 : iq,
+        edge: parseHouseEdge(section?.getString('Edge') ?? ''),
+        color: findHouseColor(colors, section?.getString('Color') ?? ''),
+        allyNames: strtok(section?.getString('Allies') ?? '', ','),
+    };
+}

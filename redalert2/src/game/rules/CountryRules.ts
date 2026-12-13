@@ -19,6 +19,21 @@ const tooltipMap = new Map<string, string>([
 export class CountryRules {
     private id: string;
     public name!: string;
+    /**
+     * HouseTypeClass `Name=` (type+0x64), read by the AbstractTypeClass reader
+     * with the ID as default. `Country=` of a map house matches it or the ID,
+     * case-insensitively (0x5117D0, c:231060-231083).
+     */
+    public nameKey!: string;
+    /**
+     * HouseTypeClass `ParentCountry=` (type+0x98), default the type's own ID
+     * (0x511850 c:231178-231200). Retail reads it only to pick the `Owner=`
+     * bit of a type "owned" by the house (map-houses-research Q1); nothing
+     * is copied from the parent.
+     * ceiling: no reader yet; the `Owner=` checks through the parent come with
+     * the AI build-list rows.
+     */
+    public parentCountry!: string;
     public uiName!: string;
     private uiTooltip: string;
     public side!: SideType;
@@ -39,14 +54,18 @@ export class CountryRules {
     }
     readIni(ini: any): CountryRules {
         this.name = ini.name;
+        this.nameKey = ini.getString("Name") || ini.name;
+        this.parentCountry = ini.getString("ParentCountry") || ini.name;
         this.uiName = ini.getString("UIName");
         this.uiTooltip = ini.getString("UITooltip") || tooltipMap.get(this.name);
+        // No `Side=`: the type keeps the constructor's -1 (0x5113F0) and the
+        // house turns -1 into side 0 (0x500B40 c:217062-217065), so the port
+        // stores side 0 on the type.
         const sideStr = ini.getString("Side");
-        if (!sideStr) {
-            throw new Error(`Missing Side for country "${this.name}"`);
-        }
-        const side = sideMap.get(sideStr);
+        const side = sideStr ? sideMap.get(sideStr) : SideType.GDI;
         if (side === undefined) {
+            // ceiling: retail allocates a new SideClass for an unknown side
+            // name (0x4756F0, asm:199111-199190); no stock country needs it.
             throw new Error(`Unknown side "${sideStr}" for country "${this.name}"`);
         }
         this.side = side;

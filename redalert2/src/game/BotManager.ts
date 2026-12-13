@@ -33,7 +33,10 @@ export class BotManager {
     init(game: any): void {
         this.gameApi = new GameApi(game, true);
         const eventsApi = new EventsApi(game.events);
-        const aiCombatants = game.getCombatants().filter((c: any) => c.isAi);
+        // A campaign's computer houses are map houses, not skirmish seats: no
+        // Supalosa bot drives them (retail runs their triggers and teams,
+        // queue rows 1.4 and 1.6).
+        const aiCombatants = game.isCampaign ? [] : game.getCombatants().filter((c: any) => c.isAi);
         logger.info(`[BotManager] Initializing ${aiCombatants.length} AI player(s)`);
         for (const combatant of aiCombatants) {
             try {

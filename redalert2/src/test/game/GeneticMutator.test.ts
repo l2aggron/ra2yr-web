@@ -554,6 +554,29 @@ describe('AC-9 the Brute is veteran when its owner can produce veteran infantry 
         expect(spawned[0].obj.owner).toBe(civilian);
         expect(spawned[0].obj.veteranLevel).toBe(VeteranLevel.None);
     });
+
+    test('a defeated owner and no Civilian-side house: no Brute, the cell is released', () => {
+        // map-houses 1.2a: a campaign map may hold no house of side Civilian,
+        // so getCivilianPlayer answers undefined (MapHouses.test.ts AC-13).
+        const { game, tiles, place, spawned, created, tick } = world();
+        game.getCivilianPlayer = () => undefined;
+        const released: any[] = [];
+        game.map.terrain.releaseCell = (tile: any) => { released.push(tile); };
+        const epicentre = tiles.get('6,6');
+        const owner = house('yuri', true);
+        place(techno('infantry', epicentre, ArmorType.None, 100));
+
+        fire(game, owner, epicentre);
+        owner.defeated = true;
+        expect(() => tick(61)).not.toThrow();
+
+        expect(created).toHaveLength(0);
+        expect(spawned).toHaveLength(0);
+        expect(released).toEqual([epicentre]);
+        // The entry is finished with: later ticks neither retry nor release again.
+        tick(5);
+        expect(released).toHaveLength(1);
+    });
 });
 
 describe('AC-10 the MutateExplosion=no sweep ignores defences and takes the deck layer', () => {

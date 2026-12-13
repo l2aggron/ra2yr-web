@@ -27,11 +27,15 @@
 import { markAction, caption, revealCast, frameCast } from '../lib/game.mjs';
 
 export const description =
-    'the ?mission= entry starts sov06lmd.map as a campaign: one human Russians house, no MCV, 600 ticks with no result';
+    'the ?mission= entry starts sov06lmd.map as a campaign: its 14 houses of [Houses], the Russians human with 70000 credits, no MCV, 600 ticks with no result';
 export const boot = 'mission';
 export const mission = 'sov06lmd.map';
 
 const PLAYER = 'Russians';
+// sov06lmd.map [Houses], key order (read from retail mapsmd03.mix, 2026-12-14).
+const HOUSES = ['Americans', 'Alliance', 'French', 'Germans', 'British', 'Africans', 'Arabs', 'Confederation',
+    'Russians', 'YuriCountry', 'GDI', 'Nod', 'Neutral', 'Special'];
+const PLAYER_CREDITS = 70000;
 const TICKS = 600;
 const HOME_RADIUS = 5;
 
@@ -86,29 +90,34 @@ export async function run({ page, config, expect, table, section, log }) {
         caption: `scenario-load: ${mission} via ?mission=, campaign game, speed ${config.gameSpeed}\nmap loaded, opening view on HomeCell (shroud lifted by the scenario)  AC-10 AC-9`,
     });
 
-    section('B: the player house');
+    section('B: the houses of [Houses]');
     const players = await page.evaluate(() => {
         const debug = window.__ra2debug;
         const game = debug.game;
         return {
-            combatants: game.getCombatants().map((player) => ({
+            houses: game.getAllPlayers().map((player) => ({
                 name: player.name,
                 country: player.country?.name ?? null,
                 isAi: player.isAi,
                 isLocal: player === debug.localPlayer,
+                credits: player.credits,
+                playerControl: player.isInPlayerControl ?? null,
             })),
             local: debug.localPlayer?.name ?? null,
         };
     });
-    table('combatants', players.combatants);
-    await caption(page, `scenario-load: ${players.combatants.length} combatant, ${players.combatants[0]?.name}`
-        + ` (${players.combatants[0]?.country}), ${players.combatants[0]?.isAi ? 'AI' : 'human'}, local  AC-2 AC-3 AC-9`);
-    const [player] = players.combatants;
-    expect(players.combatants.length === 1, 'AC-2 exactly one combatant', `${players.combatants.length}`);
-    expect(player?.name === PLAYER, `AC-2 the combatant is ${PLAYER}`, `${player?.name}`);
-    expect(player?.country === PLAYER, `AC-3 its country is ${PLAYER}`, `${player?.country}`);
-    expect(player?.isAi === false, 'AC-3 it is human', `isAi ${player?.isAi}`);
+    table('houses', players.houses);
+    const player = players.houses.find((house) => house.name === PLAYER);
+    await caption(page, `scenario-load: ${players.houses.length} houses from [Houses], ${player?.name}`
+        + ` (${player?.country}), ${player?.isAi ? 'AI' : 'human'}, local, ${player?.credits} credits  1.2 AC-14`);
+    expect(players.houses.map((house) => house.name).join(',') === HOUSES.join(','),
+        `1.2 AC-14 the ${HOUSES.length} houses of [Houses], in key order`, players.houses.map((house) => house.name).join(','));
+    expect(player?.country === PLAYER, `AC-3 the ${PLAYER} house has country ${PLAYER}`, `${player?.country}`);
+    expect(player?.isAi === false && players.houses.filter((house) => !house.isAi).length === 1,
+        `AC-2 ${PLAYER} is the one human house`, players.houses.filter((house) => !house.isAi).map((house) => house.name).join(','));
     expect(player?.isLocal === true && players.local === PLAYER, 'AC-9 it is the local player', `local ${players.local}`);
+    expect(player?.credits === PLAYER_CREDITS, `1.2 AC-14 ${PLAYER} starts with Credits=700 x 100`, `${player?.credits}`);
+    expect(player?.playerControl === true, `1.2 AC-14 ${PLAYER} has PlayerControl=yes`, `${player?.playerControl}`);
 
     section('C: no starting objects');
     const { owned, tick: ownedTick } = await page.evaluate(() => ({

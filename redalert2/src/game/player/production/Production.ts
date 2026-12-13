@@ -13,7 +13,8 @@ const PREREQ_MAP = new Map()
     .set("PROC", PrereqCategory.Proc);
 export class Production {
     private player: any;
-    private maxTechLevel: number;
+    /** The highest TechLevel the house may build: a campaign house's own `TechLevel=` (house+0x1D4), else the mp dialog value. */
+    public readonly maxTechLevel: number;
     private gameOpts: any;
     private rules: any;
     private allAvailableObjects: any[];
@@ -24,8 +25,8 @@ export class Production {
     private factoryCounts: Map<any, number>;
     private veteranTypes: Set<any>;
     private stolenTech: Set<SideType>;
-    static factory(player: any, rules: any, gameOpts: any, availableObjects: any[]): Production {
-        const production = new Production(player, rules.mpDialogSettings.techLevel, gameOpts, rules, availableObjects);
+    static factory(player: any, rules: any, gameOpts: any, availableObjects: any[], techLevel: number = rules.mpDialogSettings.techLevel): Production {
+        const production = new Production(player, techLevel, gameOpts, rules, availableObjects);
         const maxQueueSize = rules.general.maximumQueuedObjects + 1;
         production.addQueue(QueueType.Structures, new ProductionQueue(QueueType.Structures, 1, 1));
         production.addQueue(QueueType.Armory, new ProductionQueue(QueueType.Armory, 1, 1));

@@ -207,9 +207,12 @@ export class Game {
         this.map.terrain.computeAllPassabilityGraphs();
         this.mapShroudTrait.init(this);
         this.crateGeneratorTrait.init(this);
-        // ceiling: a campaign house takes gameOpts.credits too; its own
-        // `Credits=` comes with queue row 1.2.
-        this.playerList.getAll().forEach((player: any) => (player.credits = this.gameOpts.credits));
+        // A campaign house keeps the `Credits=` x 100 of its map section
+        // (GameFactory.createCampaignHouses, 0x500B40 c:217006); only a
+        // session game takes the lobby money.
+        if (!this.isCampaign) {
+            this.playerList.getAll().forEach((player: any) => (player.credits = this.gameOpts.credits));
+        }
         if (!this.isCampaign && this.rules.mpDialogSettings.alliesAllowed) {
             this.createInitialTeams();
         }

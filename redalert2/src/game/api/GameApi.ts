@@ -118,8 +118,12 @@ export class GameApi {
             .map((obj: any) => obj.id);
     }
     getNeutralUnits(filter: (rules: any) => boolean = () => true): any[] {
-        return this.game
-            .getCivilianPlayer()
+        // A campaign map may hold no house of side Civilian (map-houses 1.2a).
+        const civilian = this.game.getCivilianPlayer();
+        if (!civilian) {
+            return [];
+        }
+        return civilian
             .getOwnedObjects()
             .filter((obj: any) => filter(obj.rules))
             .map((obj: any) => obj.id);
