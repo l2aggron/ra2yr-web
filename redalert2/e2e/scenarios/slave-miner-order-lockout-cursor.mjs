@@ -305,9 +305,9 @@ export async function run({ page, config, expect, table, section, log }) {
         [off(-4, -5), off(-5, -5), off(-4, -6), off(-3, -6), off(-5, -4), off(-4, -4)],
         clearLand), 'find a cell for the free control unit');
     // The house matters, not just the hostility: `Game.updateDefeatedPlayers`
-    // runs once a second, marks any player with no assets defeated and calls
-    // `removeAllPlayerAssets` on it EVERY time -- so a unit handed to an empty
-    // AI house is deleted within the second. The first run of this scenario
+    // runs on every tick (SPEC-END-1), marks any player with no assets defeated
+    // and calls `removeAllPlayerAssets` on it -- so a unit handed to an empty
+    // AI house is deleted by the end of that tick. The first run of this scenario
     // lost its enemy that way between the ground hover and the enemy hover
     // ("Object with id 968 doesn't exist"). So the enemy is given to the live
     // hostile house with the most assets.

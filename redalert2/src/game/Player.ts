@@ -150,6 +150,32 @@ export class Player {
         }
         return objects;
     }
+    /**
+     * True when an owned object passes `predicate`. Walks the owned sets in
+     * place, so a per-tick caller (the defeat check, SPEC-END-1) copies
+     * nothing. `type` restricts the walk to one object type. The answer of a
+     * `some` does not depend on the walk order.
+     */
+    hasOwnedObject(predicate: (obj: PlayerOwnedObject) => boolean, includeLimbo: boolean = false, type?: ObjectType): boolean {
+        if (type !== undefined) {
+            const objects = this.objectsByType.get(type);
+            return !!objects && Player.setHas(objects, predicate, includeLimbo);
+        }
+        for (const objects of this.objectsByType.values()) {
+            if (Player.setHas(objects, predicate, includeLimbo)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    private static setHas(objects: Set<PlayerOwnedObject>, predicate: (obj: PlayerOwnedObject) => boolean, includeLimbo: boolean): boolean {
+        for (const obj of objects) {
+            if ((includeLimbo || !obj.limboData) && predicate(obj)) {
+                return true;
+            }
+        }
+        return false;
+    }
     removeAllOwnedObjects(): void {
         this.objectsByType.forEach(set => set.clear());
         this.objectsById.clear();

@@ -150,6 +150,8 @@ function house(name: string, isNeutral: boolean = false) {
         removeOwnedObject: (obj: any) => { owned.delete(obj); },
         getOwnedObjects: (includeLimbo: boolean = false) =>
             [...owned].filter((obj: any) => includeLimbo || !obj.limboData),
+        hasOwnedObject: (predicate: (obj: any) => boolean, includeLimbo: boolean = false, type?: any) =>
+            [...owned].some((obj: any) => (type === undefined || obj.type === type) && (includeLimbo || !obj.limboData) && predicate(obj)),
         addUnitsLost: () => {},
         isCombatant: () => !isNeutral,
     };

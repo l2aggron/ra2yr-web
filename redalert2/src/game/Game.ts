@@ -85,7 +85,6 @@ export class Game {
     public crateGeneratorTrait: any;
     public diskLaserTrait: any;
     public status: GameStatus;
-    public lastGameEndCheck: number | undefined;
     public sellTrait: any;
     public stalemateDetectTrait: any;
     public animToInfantryTrait: any;
@@ -810,12 +809,6 @@ export class Game {
             return;
         }
         this.botManager.update(this);
-        if (this.status !== GameStatus.Ended) {
-            if (this.lastGameEndCheck === undefined || this.currentTime - this.lastGameEndCheck >= 1000) {
-                this.checkGameEndConditions();
-                this.lastGameEndCheck = this.currentTime;
-            }
-        }
         for (const obj of [...this.updatableObjects]) {
             if (obj.isSpawned) {
                 obj.update(this);
@@ -848,6 +841,14 @@ export class Game {
         this.afterTickCallbacks.length = 0;
         this.triggers.update(this);
         this.countdownTimer.update(this);
+        // Retail LogicClass::Update 0x55AFB0 updates every house at the end of
+        // the frame, after the object, locomotion and team loops
+        // (asm:614110-614129). HouseClass::Update 0x4F8440 runs the defeat
+        // check at 0x4F8E86 on every frame, with no timer, and skips frame 0
+        // (asm:443026-443100). SPEC-END-1.
+        if (this.status !== GameStatus.Ended && this.currentTick !== 0) {
+            this.checkGameEndConditions();
+        }
         this.currentTick++;
         this.currentTime += 1000 / GameSpeed.BASE_TICKS_PER_SECOND;
     }
@@ -879,12 +880,13 @@ export class Game {
             }
             else {
                 let hasAssets: boolean;
+                // hasOwnedObject walks the owned sets in place: this runs every tick.
                 if (shortGame) {
-                    const hasSignificantBuilding = [...player.getOwnedObjectsByType(ObjectType.Building, true)].some((obj: any) => !obj.rules.insignificant);
-                    hasAssets = hasSignificantBuilding || player.getOwnedObjects(true).some((obj: any) => this.rules.general.baseUnit.includes(obj.name));
+                    hasAssets = player.hasOwnedObject((obj: any) => !obj.rules.insignificant, true, ObjectType.Building) ||
+                        player.hasOwnedObject((obj: any) => this.rules.general.baseUnit.includes(obj.name), true);
                 }
                 else {
-                    hasAssets = player.getOwnedObjects(true).some((obj: any) => !obj.rules.insignificant && !obj.limboData?.inTransport);
+                    hasAssets = player.hasOwnedObject((obj: any) => !obj.rules.insignificant && !obj.limboData?.inTransport, true);
                 }
                 isDefeated = !hasAssets;
             }
