@@ -994,7 +994,7 @@ export class Game {
                 let hasAssets: boolean;
                 // hasOwnedObject walks the owned sets in place: this runs every tick.
                 if (shortGame) {
-                    hasAssets = player.hasOwnedObject((obj: any) => !obj.rules.insignificant, true, ObjectType.Building) ||
+                    hasAssets = player.hasOwnedObject((obj: any) => countsAsShortGameBuilding(obj, this.rules), true, ObjectType.Building) ||
                         player.hasOwnedObject((obj: any) => this.rules.general.baseUnit.includes(obj.name), true);
                 }
                 else {
@@ -1108,4 +1108,29 @@ export class Game {
         this.map.dispose();
         this.traits.dispose();
     }
+}
+/**
+ * Short Game building rule, retail HouseClass::AddTracking 0x4FF700: a building
+ * type with UndeploysInto counts as a unit, not a building, when the unit has
+ * ResourceGatherer=yes (YAREFN -> SMIN) or the foundation is 1x1
+ * (BuildingTypeClass::IsVehicle 0x465D40). Insignificant never counts.
+ * Runs every tick (SPEC-END-1). The foundation is read last, only for a
+ * building that undeploys into a non-gatherer (a Construction Yard).
+ * ceiling: ObjectArt.foundation parses its string on every read; cache it on
+ * the art if the per-tick check shows up in a profile.
+ */
+export function countsAsShortGameBuilding(building: any, rules: any): boolean {
+    if (building.rules.insignificant) {
+        return false;
+    }
+    const undeploysInto: string = building.rules.undeploysInto;
+    if (!undeploysInto) {
+        return true;
+    }
+    if (rules.hasObject(undeploysInto, ObjectType.Vehicle) &&
+        rules.getObject(undeploysInto, ObjectType.Vehicle).resourceGatherer) {
+        return false;
+    }
+    const foundation = building.art.foundation;
+    return !(foundation.width === 1 && foundation.height === 1);
 }
