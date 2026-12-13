@@ -1,6 +1,7 @@
 import { jsx } from "@/gui/jsx/jsx";
 import { HtmlView } from "@/gui/jsx/HtmlView";
 import { ScoreTable } from "@/gui/screen/mainMenu/score/ScoreTable";
+import { noteGameEnded } from "@/gui/screen/mainMenu/score/gameCounter";
 import { SideType } from "@/game/SideType";
 import { MusicType } from "@/engine/sound/Music";
 import { MainMenuScreen } from "@/gui/screen/mainMenu/MainMenuScreen";
@@ -92,6 +93,7 @@ export class ScoreScreen extends MainMenuScreen {
                 singlePlayer: singlePlayer,
                 localPlayer: localPlayer,
                 tournament: tournament,
+                gameNumber: noteGameEnded(game.id),
                 strings: this.strings,
             },
         })));

@@ -257,12 +257,16 @@ export const scoreScreenState = (page) => page.evaluate(() => {
         local: tr.classList.contains('local-player'),
         defeated: tr.classList.contains('defeated'),
         player: text(tr, 'td.player-col'),
+        name: text(tr, 'td.player-col'),
         score: Number(text(tr, 'td.score-col')),
-        kills: Number(text(tr, 'td.units-col')),
-        losses: Number(text(tr, 'td.buildings-col')),
+        kills: Number(text(tr, 'td.kills-col')),
+        losses: Number(text(tr, 'td.losses-col')),
+        built: Number(text(tr, 'td.built-col')),
+        color: tr.style.color || null,
     }));
     return {
         present: true, rows,
+        headers: [...table.querySelectorAll('thead th')].map((th) => th.textContent.trim()),
         result: document.querySelector('.game-result')?.textContent.trim() ?? null,
         header: document.querySelector('.score-header')?.textContent.trim() ?? null,
     };

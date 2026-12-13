@@ -188,15 +188,15 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     log(`  side ${side.key} (SideType ${sideType}): force ${JSON.stringify(forceSpec)}, home guard ${JSON.stringify(side.guard)}`
         + `${p.forceOverride ? ' (force from E2E_MATCH_FORCE)' : ''}`);
 
-    // The resolved result strings, read through the game's own `strings` before the
-    // game screen is left (AC-9 compares the rendered title with them).
-    const resultStrings = await page.evaluate(() => {
+    // The resolved column labels, read through the game's own `strings` before the
+    // game screen is left (5.5cw AC-1 compares the rendered header with them).
+    const scoreLabels = await page.evaluate(() => {
         const strings = window.__ra2debug.gameScreen.strings;
-        return { victory: strings.get('gui:gameresultvictory'), defeat: strings.get('gui:gameresultdefeat') };
+        return Object.fromEntries(['Player', 'Kills', 'Losses', 'Built', 'Score'].map((k) => [k, strings.get('GUI:' + k)]));
     });
-    log(`  result strings ${JSON.stringify(resultStrings)}`);
-    expect(Boolean(resultStrings.victory) && Boolean(resultStrings.defeat) && resultStrings.victory !== resultStrings.defeat,
-        'the game resolves distinct Victory and Defeat strings', resultStrings);
+    log(`  score labels ${JSON.stringify(scoreLabels)}`);
+    expect(Object.values(scoreLabels).every((v) => v && !v.startsWith('GUI:')),
+        'the game resolves the five score column labels', scoreLabels);
     const tap = await installMatchTap(page);
     log(`  tap installed at tick ${tap.tick} (${tap.baseline} bot objects at the baseline), bot ${tap.bot}`);
     const deployed = await deployLocalMcv(page);
@@ -426,14 +426,14 @@ export async function playMatch({ page, config, expect, table, section, log }, p
     expect(score.present && routeMs <= 3000,
         '5.5ck AC-9: the score screen is shown within 3000 ms of wall time after onEnd',
         { present: score.present, routeMs });
-    // AC-9 in both branches, against the game's own strings. A victory once rendered
-    // no `.game-result` at all: ScoreTable.tsx gated the title on
-    // `(resultType || !singlePlayer)` and WolGameReportResult.Win is 0 (found by
-    // this scenario, 2026-11-22).
-    const wantTitle = win ? resultStrings.victory : resultStrings.defeat;
-    expect(score.result === wantTitle,
-        `AC-9: .game-result reads the resolved ${win ? 'gui:gameresultvictory' : 'gui:gameresultdefeat'} string`,
-        { rendered: score.result, expected: wantTitle });
+    // 5.5cw AC-5: retail's score dialog has no result title, so a skirmish shows no
+    // `.game-result`. The match outcome is the in-match popup (`popupType`, checked above).
+    expect(score.result === null,
+        '5.5cw AC-5: the score screen shows no result title (.game-result)',
+        { rendered: score.result });
+    expect(JSON.stringify(score.headers) === JSON.stringify(['Player', 'Kills', 'Losses', 'Built', 'Score'].map((k) => scoreLabels[k])),
+        '5.5cw AC-1: the header row reads Player, Kills, Losses, Built, Score in that order',
+        { headers: score.headers });
     // A missing score screen has no `rows` (match.mjs scoreScreenState); a recording
     // expect (match-matrix) does not throw at AC-8, so the reads below must not crash.
     const scoreRows = score.rows ?? [];

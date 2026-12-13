@@ -10,6 +10,7 @@ interface PlayerOwnedObject {
     type: ObjectType;
     owner: Player;
     buildLimit: number;
+    dontScore?: boolean;
     limboData?: any;
 }
 /**
@@ -44,6 +45,7 @@ export class Player {
     public score: number = 0;
     private limitedUnitsBuiltByName: Map<string, number> = new Map();
     private unitsBuiltByType: Map<ObjectType, number> = new Map();
+    private scoredBuilt: number = 0;
     private unitsKilledByType: Map<ObjectType, number> = new Map();
     private unitsLostByType: Map<ObjectType, number> = new Map();
     public buildingsCaptured: number = 0;
@@ -185,6 +187,10 @@ export class Player {
     }
     addUnitsBuilt(object: PlayerOwnedObject, count: number): void {
         this.unitsBuiltByType.set(object.type, (this.unitsBuiltByType.get(object.type) ?? 0) + count);
+        // Score screen Built column (HouseClass::JustBuilt): DontScore types are not counted.
+        if (!object.dontScore) {
+            this.scoredBuilt += count;
+        }
         if (object.buildLimit < 0) {
             this.limitedUnitsBuiltByName.set(object.name, (this.limitedUnitsBuiltByName.get(object.name) ?? 0) + count);
         }
@@ -194,6 +200,10 @@ export class Player {
             return this.unitsBuiltByType.get(type) ?? 0;
         }
         return [...this.unitsBuiltByType.values()].reduce((sum, count) => sum + count, 0);
+    }
+    /** The score screen's Built value: objects completed by factories and placements, DontScore types excluded. */
+    getScoredBuilt(): number {
+        return this.scoredBuilt;
     }
     getLimitedUnitsBuilt(name: string): number {
         return this.limitedUnitsBuiltByName.get(name) ?? 0;
