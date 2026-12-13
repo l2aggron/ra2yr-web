@@ -6,6 +6,9 @@ import { Parser } from '@/network/gameopt/Parser';
 import { Serializer } from '@/network/gameopt/Serializer';
 import { LanMatchSession, LanResolvedTurn, LanTurnCheckpoint } from '@/network/lan/LanMatchSession';
 import { isValidTurnSchedule, LanTurnSchedule } from '@/network/lan/LanTurnSchedule';
+import type { GameHashParts } from '@/game/HashParts';
+import { buildDesyncReport, captureDesyncState, toHex, TurnRing, type DesyncReport } from '@/network/desync/DesyncReport';
+import { buildId } from '@/network/lan/NetIdentity';
 import { EventDispatcher } from '@/util/event';
 
 export interface LanDesyncInfo {
@@ -13,6 +16,8 @@ export interface LanDesyncInfo {
     peerId: string;
     localHash: number;
     remoteHash: number;
+    /** What this peer saves for the diff (SPEC-NET-DESYNC-2). */
+    report?: DesyncReport;
 }
 
 /**
@@ -45,6 +50,9 @@ export class LanLockstepTurnManager {
     private openingTurnsSent = false;
     private readonly localHashByTick = new Map<number, number>();
     private readonly pendingCheckpoints: LanTurnCheckpoint[] = [];
+    /** Hash parts of the checkpoints a remote hash can still name (SPEC-NET-DESYNC-4). */
+    private readonly checkpointParts = new Map<number, GameHashParts>();
+    private readonly turnRing = new TurnRing();
     /** What the last `submitLocalTurn` dequeued, read by the quit wait as the turn goes out. */
     private lastDequeuedActions: readonly any[] = [];
     private lastSubmittedTick = 0;
@@ -119,11 +127,13 @@ export class LanLockstepTurnManager {
             const desync = this.findDesync(resolvedTurn);
             if (desync) {
                 this.setErrorState();
+                desync.report = this.buildReport(desync);
                 this.lockstepLogger?.warn?.(`[lan] desync at tick ${desync.tick}: peer=${desync.peerId} local=${desync.localHash} remote=${desync.remoteHash}`);
                 this.onDesync.dispatch(this, desync);
                 return false;
             }
             const processedActions = this.processResolvedTurn(tick, resolvedTurn);
+            this.turnRing.push({ tick, batches: resolvedTurn.batches.map((batch) => ({ peer: batch.peerId, data: toHex(batch.actionData) })), drops: [...resolvedTurn.dropPeerIds] });
             if (processedActions.length) {
                 this.replayRecorder?.recordActions?.(tick, processedActions);
             }
@@ -140,6 +150,11 @@ export class LanLockstepTurnManager {
             this.recordCheckpoint(tick);
         }
         return true;
+    }
+
+    /** Checkpoints whose hash parts are held now; bounded by (turnTicks + k) / interval + 1. */
+    getRetainedCheckpointCount(): number {
+        return this.checkpointParts.size;
     }
 
     dispose(): void {
@@ -275,6 +290,7 @@ export class LanLockstepTurnManager {
         }
         const hash = this.game.getHash();
         this.localHashByTick.set(tick, hash);
+        this.retainCheckpointParts(tick);
         // At most one pending: after the local defeat (status Ended) update() still runs but no turn
         // is submitted, so an unbounded queue would grow; only the newest checkpoint is worth sending.
         this.pendingCheckpoints.splice(0, this.pendingCheckpoints.length, { tick, hash });
@@ -284,6 +300,39 @@ export class LanLockstepTurnManager {
                 this.localHashByTick.delete(keptTick);
             }
         }
+    }
+
+    /**
+     * The remote checkpoint of T is judged on the turn of at most T + turnTicks + k; a checkpoint
+     * whose turn has passed needs no parts any more.
+     */
+    private retainCheckpointParts(tick: number): void {
+        if (typeof this.game.getHashParts !== 'function') {
+            return;
+        }
+        this.checkpointParts.set(tick, this.game.getHashParts());
+        const window = this.schedule.turnTicks + this.schedule.inputDelayTicks;
+        for (const keptTick of this.checkpointParts.keys()) {
+            if (keptTick < tick + 1 - window) {
+                this.checkpointParts.delete(keptTick);
+            }
+        }
+    }
+
+    private buildReport(desync: LanDesyncInfo): DesyncReport {
+        return buildDesyncReport({
+            gameId: this.matchSession.getLaunchDescriptor().gameId,
+            buildId: buildId(),
+            localPlayer: this.localPlayer.name,
+            remotePeerId: desync.peerId,
+            tick: desync.tick,
+            stopTick: this.game.currentTick,
+            localHash: desync.localHash,
+            remoteHash: desync.remoteHash,
+            checkpointParts: this.checkpointParts.get(desync.tick) ?? null,
+            state: captureDesyncState(this.game),
+            turns: this.turnRing.toArray(),
+        });
     }
 
     /** The first batch whose checkpoint differs from the local hash of the same tick (SPEC-NET-HASH-3). */

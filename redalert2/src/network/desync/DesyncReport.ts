@@ -1,0 +1,295 @@
+import type { GameHashParts, ObjectHashParts, PlayerHashParts, TraitHashPart } from '@/game/HashParts';
+
+// The report one peer saves when its checkpoint hash differs from a remote one
+// (SPEC-NET-DESYNC-2..5). Each peer saves its own; `diffDesyncReports` compares two.
+
+export const DESYNC_REPORT_VERSION = 1;
+export const TURN_RING_MAX_TURNS = 256;
+export const TURN_RING_MAX_BYTES = 1024 * 1024;
+const MAX_STATE_DEPTH = 12;
+const MAX_ITEMS = 100_000;
+const MAX_STRING = 4096;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** One executed turn: what each peer sent for `tick`, and the peers dropped on it. Action bytes are hex. */
+export interface TurnRecord {
+    tick: number;
+    batches: Array<{ peer: string; data: string }>;
+    drops: string[];
+}
+
+export interface DesyncObjectState {
+    id: number;
+    traits: Record<string, unknown>;
+}
+
+/** `debugGetState` of the game at `stopTick`, cut to what the diff reads. */
+export interface DesyncState {
+    objects: DesyncObjectState[];
+    players: Array<{ name: string; credits: number; traits: Record<string, unknown> }>;
+    traits: Record<string, unknown>;
+}
+
+export interface DesyncReport {
+    version: typeof DESYNC_REPORT_VERSION;
+    gameId: string;
+    buildId: string;
+    localPlayer: string;
+    remotePeerId: string;
+    /** The checkpoint tick whose hashes differ. */
+    tick: number;
+    /** The tick the loop stopped on: the turn that carried the remote checkpoint. */
+    stopTick: number;
+    localHash: number;
+    remoteHash: number;
+    /** Hash parts of the local game after the update of `tick`; null where the game has none. */
+    checkpointParts: GameHashParts | null;
+    /** The game state at `stopTick`, where the game has `debugGetState`. */
+    state: DesyncState | null;
+    turns: TurnRecord[];
+}
+
+export type DesyncReportInput = Omit<DesyncReport, 'version' | 'state'> & { state: unknown };
+
+/** The last executed turns, newest last, bounded by count and by action bytes. */
+export class TurnRing {
+    private readonly turns: TurnRecord[] = [];
+    private bytes = 0;
+
+    constructor(private readonly maxTurns = TURN_RING_MAX_TURNS, private readonly maxBytes = TURN_RING_MAX_BYTES) {}
+
+    get byteSize(): number {
+        return this.bytes;
+    }
+
+    push(turn: TurnRecord): void {
+        this.turns.push(turn);
+        this.bytes += turnBytes(turn);
+        while (this.turns.length > this.maxTurns || this.bytes > this.maxBytes) {
+            this.bytes -= turnBytes(this.turns.shift()!);
+        }
+    }
+
+    toArray(): TurnRecord[] {
+        return [...this.turns];
+    }
+}
+
+const turnBytes = (turn: TurnRecord) => turn.batches.reduce((sum, batch) => sum + batch.data.length / 2, 0);
+
+export function toHex(bytes: Uint8Array): string {
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function buildDesyncReport(input: DesyncReportInput): DesyncReport {
+    return { version: DESYNC_REPORT_VERSION, ...input, state: input.state === null ? null : (toJsonValue(input.state, 0, []) as DesyncState) };
+}
+
+/**
+ * A JSON-stable copy of a state tree: functions and undefined fields are dropped, a class
+ * instance, a cycle or a tree deeper than `MAX_STATE_DEPTH` becomes a short marker string,
+ * a non-finite number its name. So `JSON.parse(JSON.stringify(x))` equals `x`.
+ * ceiling: no size cap; a game with many thousands of objects writes a report of megabytes.
+ */
+function toJsonValue(value: unknown, depth: number, ancestors: object[]): unknown {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+        return value;
+    }
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? value : String(value);
+    }
+    if (typeof value !== 'object') {
+        return undefined;
+    }
+    if (ancestors.includes(value) || depth > MAX_STATE_DEPTH) {
+        return '[circular or too deep]';
+    }
+    if (Array.isArray(value)) {
+        return value.map((item) => toJsonValue(item, depth + 1, [...ancestors, value]) ?? null);
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+        return `[${proto.constructor?.name ?? 'object'}]`;
+    }
+    const copy: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+        if (FORBIDDEN_KEYS.has(key)) {
+            continue; // the parser rejects these keys, so a report must never hold one
+        }
+        const converted = toJsonValue(item, depth + 1, [...ancestors, value]);
+        if (converted !== undefined) {
+            copy[key] = converted;
+        }
+    }
+    return copy;
+}
+
+/** The report's state section from a game; null for a game without `debugGetState`. */
+export function captureDesyncState(game: any): unknown {
+    if (typeof game.debugGetState !== 'function') {
+        return null;
+    }
+    const state = game.debugGetState();
+    return {
+        objects: state.objects.map((obj: any) => ({ id: obj.id, traits: obj.traits })),
+        players: state.players.map((player: any) => ({ name: player.name, credits: player.credits, traits: player.traits })),
+        traits: state.traits,
+    };
+}
+
+export function desyncReportFileName(report: Pick<DesyncReport, 'gameId' | 'localPlayer' | 'tick'>): string {
+    const safe = (text: string) => text.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40);
+    return `desync-${safe(report.gameId)}-t${report.tick}-${safe(report.localPlayer)}.json`;
+}
+
+export class DesyncReportError extends Error {}
+
+/** Validates a report read from a file: untrusted input, shape and size checked, no `eval`. */
+export function parseDesyncReport(input: unknown): DesyncReport {
+    const raw = typeof input === 'string' ? parseJson(input) : input;
+    const root = obj(raw, 'report');
+    forbidKeys(root, 'report', 0);
+    if (root.version !== DESYNC_REPORT_VERSION) {
+        throw new DesyncReportError(`version: expected ${DESYNC_REPORT_VERSION}`);
+    }
+    return {
+        version: DESYNC_REPORT_VERSION,
+        gameId: str(root.gameId, 'gameId'),
+        buildId: str(root.buildId, 'buildId'),
+        localPlayer: str(root.localPlayer, 'localPlayer'),
+        remotePeerId: str(root.remotePeerId, 'remotePeerId'),
+        tick: int(root.tick, 'tick'),
+        stopTick: int(root.stopTick, 'stopTick'),
+        localHash: num(root.localHash, 'localHash'),
+        remoteHash: num(root.remoteHash, 'remoteHash'),
+        checkpointParts: root.checkpointParts === null ? null : parseParts(root.checkpointParts),
+        state: root.state === null ? null : parseState(root.state),
+        turns: arr(root.turns, 'turns', TURN_RING_MAX_TURNS).map((turn, i) => parseTurn(turn, `turns[${i}]`)),
+    };
+}
+
+function parseJson(text: string): unknown {
+    try {
+        return JSON.parse(text);
+    } catch (error) {
+        throw new DesyncReportError(`not JSON: ${(error as Error).message}`);
+    }
+}
+
+function forbidKeys(value: unknown, where: string, depth: number): void {
+    if (depth > MAX_STATE_DEPTH + 4 || value === null || typeof value !== 'object') {
+        return;
+    }
+    for (const key of Object.keys(value)) {
+        if (FORBIDDEN_KEYS.has(key)) {
+            throw new DesyncReportError(`${where}: forbidden key ${key}`);
+        }
+        forbidKeys((value as any)[key], `${where}.${key}`, depth + 1);
+    }
+}
+
+function obj(value: unknown, where: string): Record<string, unknown> {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        throw new DesyncReportError(`${where}: expected an object`);
+    }
+    return value as Record<string, unknown>;
+}
+function arr(value: unknown, where: string, max = MAX_ITEMS): unknown[] {
+    if (!Array.isArray(value) || value.length > max) {
+        throw new DesyncReportError(`${where}: expected an array of at most ${max}`);
+    }
+    return value;
+}
+function str(value: unknown, where: string): string {
+    if (typeof value !== 'string' || value.length > MAX_STRING) {
+        throw new DesyncReportError(`${where}: expected a string of at most ${MAX_STRING} characters`);
+    }
+    return value;
+}
+function num(value: unknown, where: string): number {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw new DesyncReportError(`${where}: expected a finite number`);
+    }
+    return value;
+}
+function int(value: unknown, where: string): number {
+    if (!Number.isInteger(value) || (value as number) < 0) {
+        throw new DesyncReportError(`${where}: expected a non-negative integer`);
+    }
+    return value as number;
+}
+const nums = (value: unknown, where: string) => arr(value, where).map((item, i) => num(item, `${where}[${i}]`));
+
+function parseTraitParts(value: unknown, where: string): TraitHashPart[] {
+    return arr(value, where).map((item, i) => {
+        const part = obj(item, `${where}[${i}]`);
+        return { name: str(part.name, `${where}[${i}].name`), hash: num(part.hash, `${where}[${i}].hash`) };
+    });
+}
+
+function parseParts(value: unknown): GameHashParts {
+    const parts = obj(value, 'checkpointParts');
+    return {
+        lastRandom: num(parts.lastRandom, 'checkpointParts.lastRandom'),
+        nextObjectId: num(parts.nextObjectId, 'checkpointParts.nextObjectId'),
+        objects: arr(parts.objects, 'checkpointParts.objects').map((item, i): ObjectHashParts => {
+            const where = `checkpointParts.objects[${i}]`;
+            const o = obj(item, where);
+            return {
+                id: num(o.id, `${where}.id`),
+                type: str(o.type, `${where}.type`),
+                name: str(o.name, `${where}.name`),
+                owner: o.owner === null ? null : str(o.owner, `${where}.owner`),
+                position: nums(o.position, `${where}.position`),
+                traits: parseTraitParts(o.traits, `${where}.traits`),
+            };
+        }),
+        players: arr(parts.players, 'checkpointParts.players').map((item, i): PlayerHashParts => {
+            const where = `checkpointParts.players[${i}]`;
+            const p = obj(item, where);
+            return {
+                name: str(p.name, `${where}.name`),
+                credits: num(p.credits, `${where}.credits`),
+                enemyIndex: num(p.enemyIndex, `${where}.enemyIndex`),
+                anger: nums(p.anger, `${where}.anger`),
+                traits: parseTraitParts(p.traits, `${where}.traits`),
+            };
+        }),
+        alliances: num(parts.alliances, 'checkpointParts.alliances'),
+        traits: parseTraitParts(parts.traits, 'checkpointParts.traits'),
+    };
+}
+
+function parseState(value: unknown): DesyncState {
+    const state = obj(value, 'state');
+    return {
+        objects: arr(state.objects, 'state.objects').map((item, i) => {
+            const o = obj(item, `state.objects[${i}]`);
+            return { id: num(o.id, `state.objects[${i}].id`), traits: obj(o.traits, `state.objects[${i}].traits`) };
+        }),
+        players: arr(state.players, 'state.players').map((item, i) => {
+            const p = obj(item, `state.players[${i}]`);
+            return { name: str(p.name, `state.players[${i}].name`), credits: num(p.credits, `state.players[${i}].credits`), traits: obj(p.traits, `state.players[${i}].traits`) };
+        }),
+        traits: obj(state.traits, 'state.traits'),
+    };
+}
+
+function parseTurn(value: unknown, where: string): TurnRecord {
+    const turn = obj(value, where);
+    return {
+        tick: int(turn.tick, `${where}.tick`),
+        batches: arr(turn.batches, `${where}.batches`).map((item, i) => {
+            const batch = obj(item, `${where}.batches[${i}]`);
+            const data = batch.data;
+            if (typeof data !== 'string' || data.length > 2 * TURN_RING_MAX_BYTES) {
+                throw new DesyncReportError(`${where}.batches[${i}].data: expected a hex string within the ring's byte bound`);
+            }
+            if (!/^([0-9a-f]{2})*$/.test(data)) {
+                throw new DesyncReportError(`${where}.batches[${i}].data: expected hex`);
+            }
+            return { peer: str(batch.peer, `${where}.batches[${i}].peer`), data };
+        }),
+        drops: arr(turn.drops, `${where}.drops`).map((item, i) => str(item, `${where}.drops[${i}]`)),
+    };
+}

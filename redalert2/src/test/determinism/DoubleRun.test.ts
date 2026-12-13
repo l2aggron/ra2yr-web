@@ -34,6 +34,9 @@ import { OrderType } from '@/game/order/OrderType';
 import { QueueStatus, QueueType } from '@/game/player/production/ProductionQueue';
 import { Rules } from '@/game/rules/Rules';
 import { ObjectType } from '@/engine/type/ObjectType';
+import { foldGameParts, type GameHashParts } from '@/game/HashParts';
+import { diffDesyncReports } from '@/network/desync/DesyncDiff';
+import { buildDesyncReport, captureDesyncState, parseDesyncReport, type DesyncReport } from '@/network/desync/DesyncReport';
 import { SoloPlayTurnManager } from '@/network/gamestate/SoloPlayTurnManager';
 import {
     createHeadlessGame,
@@ -229,6 +232,10 @@ interface RunResult {
     botNames: string[];
     /** Scripted actions sent, by action class name. */
     scriptedActions: string[];
+    /** The desync report this run would save: parts after tick PERTURB_TICK, state at PERTURB_RUN_TICKS (task desync-report). */
+    report: DesyncReport;
+    /** `foldGameParts(getHashParts())` beside `getHash()` at checkpoints of the run (desync-report AC-1). */
+    foldChecks: Array<{ tick: number; fold: number; hash: number }>;
 }
 
 function census(game: any): Map<string, PlayerCensus> {
@@ -272,6 +279,10 @@ async function runGame(ticks: number, perturb?: (game: any, tick: number) => voi
         const hashes: number[] = [];
         const scriptedActions: string[] = [];
         let start: Map<string, PlayerCensus> | undefined;
+        let parts: GameHashParts | undefined;
+        let state: unknown = null;
+        let stopTick = -1;
+        const foldChecks: RunResult['foldChecks'] = [];
         for (let n = 0; n < ticks; n++) {
             const tick = game.currentTick;
             const actions = script(tick);
@@ -283,6 +294,15 @@ async function runGame(ticks: number, perturb?: (game: any, tick: number) => voi
                 throw new Error(`tick ${tick} did not advance the game (status ${game.status}, now ${game.currentTick})`);
             }
             hashes.push(game.getHash());
+            if (tick === PERTURB_TICK || tick % 400 === 0) {
+                const checked = game.getHashParts();
+                foldChecks.push({ tick, fold: foldGameParts(checked), hash: hashes[tick] });
+                if (tick === PERTURB_TICK) parts = checked;
+            }
+            if (tick === PERTURB_RUN_TICKS - 1) {
+                state = captureDesyncState(game);
+                stopTick = game.currentTick;
+            }
             if (n === 0) start = census(game);
         }
         const end = census(game);
@@ -295,6 +315,12 @@ async function runGame(ticks: number, perturb?: (game: any, tick: number) => voi
             end,
             botNames: game.getCombatants().filter((player: any) => player.isAi).map((player: any) => player.name),
             scriptedActions,
+            foldChecks,
+            report: buildDesyncReport({
+                gameId: SEED_GAME_ID, buildId: 'test', localPlayer: SCRIPTED_PLAYER, remotePeerId: 'other',
+                tick: PERTURB_TICK, stopTick, localHash: hashes[PERTURB_TICK], remoteHash: 0,
+                checkpointParts: parts!, state, turns: [],
+            }),
         };
     } finally {
         turnManager?.dispose();
@@ -330,6 +356,36 @@ function getRuns() {
         return { a, b };
     })();
     return runs;
+}
+
+/**
+ * The two perturbed runs, each played once per file and read by the hash tests (AC-2, AC-9) and
+ * the report tests (desync-report AC-3..6): the same game, the same single change.
+ */
+const perturbedState: { prngAt?: number; hp?: { tick: number; before: number; after: number; conYardId: number } } = {};
+let prngRun: Promise<RunResult> | undefined;
+let hpRun: Promise<RunResult> | undefined;
+function getPrngRun() {
+    prngRun ??= runGame(PERTURB_RUN_TICKS, (game, tick) => {
+        if (tick !== PERTURB_TICK) return;
+        game.generateRandom();
+        perturbedState.prngAt = tick;
+    });
+    return prngRun;
+}
+function getHpRun() {
+    hpRun ??= runGame(PERTURB_RUN_TICKS, (game, tick) => {
+        if (tick !== PERTURB_TICK) return;
+        const conYard = game.getPlayerByName(SCRIPTED_PLAYER).getOwnedObjects()
+            .find((obj: any) => obj.isBuilding() && obj.rules.constructionYard);
+        if (!conYard) return;
+        // HealthTrait.getHash folds hitPoints into the object hash; setHitPoints draws no random number.
+        const health = conYard.healthTrait;
+        const before = health.getHitPoints();
+        health.setHitPoints(before - 1);
+        perturbedState.hp = { tick, before, after: health.getHitPoints(), conYardId: conYard.id };
+    });
+    return hpRun;
 }
 
 describe.skipIf(!gameRes.dir)('determinism double run (real games, one seed)', () => {
@@ -368,13 +424,8 @@ describe.skipIf(!gameRes.dir)('determinism double run (real games, one seed)', (
 
     test('AC-2: one extra random draw before update() of tick k fails the comparison at exactly tick k', async () => {
         const { a } = await getRuns();
-        let perturbedAt: number | undefined;
-        const perturbed = await runGame(PERTURB_RUN_TICKS, (game, tick) => {
-            if (tick !== PERTURB_TICK) return;
-            game.generateRandom();
-            perturbedAt = tick;
-        });
-        expect(perturbedAt).toBe(PERTURB_TICK);
+        const perturbed = await getPrngRun();
+        expect(perturbedState.prngAt).toBe(PERTURB_TICK);
         const mismatch = firstMismatch(a.hashes, perturbed.hashes, PERTURB_RUN_TICKS);
         expect(mismatch).toEqual({ tick: PERTURB_TICK, hashA: a.hashes[PERTURB_TICK], hashB: perturbed.hashes[PERTURB_TICK] });
         expect(() => assertSameHashes(a.hashes, perturbed.hashes, PERTURB_RUN_TICKS))
@@ -383,21 +434,54 @@ describe.skipIf(!gameRes.dir)('determinism double run (real games, one seed)', (
 
     test('AC-9: one object field changed before update() of tick k, the generator untouched, fails the comparison at exactly tick k', async () => {
         const { a } = await getRuns();
-        let changed: { tick: number; before: number; after: number } | undefined;
-        const perturbed = await runGame(PERTURB_RUN_TICKS, (game, tick) => {
-            if (tick !== PERTURB_TICK) return;
-            const conYard = game.getPlayerByName(SCRIPTED_PLAYER).getOwnedObjects()
-                .find((obj: any) => obj.isBuilding() && obj.rules.constructionYard);
-            if (!conYard) return;
-            // HealthTrait.getHash folds hitPoints into the object hash; setHitPoints draws no random number.
-            const health = conYard.healthTrait;
-            const before = health.getHitPoints();
-            health.setHitPoints(before - 1);
-            changed = { tick, before, after: health.getHitPoints() };
-        });
+        const perturbed = await getHpRun();
+        const changed = perturbedState.hp;
         expect(changed?.tick).toBe(PERTURB_TICK);
         expect(changed!.after).toBe(changed!.before - 1);
         const mismatch = firstMismatch(a.hashes, perturbed.hashes, PERTURB_RUN_TICKS);
         expect(mismatch).toEqual({ tick: PERTURB_TICK, hashA: a.hashes[PERTURB_TICK], hashB: perturbed.hashes[PERTURB_TICK] });
+    }, RUN_TIMEOUT_MS);
+
+    // Task desync-report (yr-port 8.2b): the hash parts and the diff, on the same real games.
+
+    test('desync-report AC-1: hash parts fold to getHash on a real game, at every checked tick', async () => {
+        const { a } = await getRuns();
+        expect(a.foldChecks.length).toBeGreaterThan(5);
+        for (const check of a.foldChecks) {
+            expect({ tick: check.tick, fold: check.fold }).toEqual({ tick: check.tick, fold: check.hash });
+        }
+    }, RUN_TIMEOUT_MS);
+
+    test('desync-report AC-2: runs A and B diff empty', async () => {
+        const { a, b } = await getRuns();
+        expect(a.report.stopTick).toBe(PERTURB_RUN_TICKS);
+        expect(diffDesyncReports(a.report, b.report)).toEqual({ kind: 'none' });
+    }, RUN_TIMEOUT_MS);
+
+    test('desync-report AC-16: the report of a real game round-trips through JSON and parseDesyncReport', async () => {
+        const { a } = await getRuns();
+        expect(a.report.checkpointParts!.objects.length).toBeGreaterThan(10);
+        expect(a.report.state!.objects.length).toBeGreaterThan(10);
+        expect(parseDesyncReport(JSON.parse(JSON.stringify(a.report)))).toEqual(a.report);
+    }, RUN_TIMEOUT_MS);
+
+    test('desync-report AC-3/4/5: one hit point off the Construction Yard is named by object, trait and field', async () => {
+        const { a } = await getRuns();
+        const perturbed = await getHpRun();
+        const conYardId = perturbedState.hp?.conYardId;
+        const diff = diffDesyncReports(a.report, perturbed.report);
+        expect(diff.kind).toBe('state');
+        if (diff.kind !== 'state') return;
+        expect(diff.object).toMatchObject({ id: conYardId, name: 'GACNST', owner: SCRIPTED_PLAYER });
+        expect(diff.trait).toBe('HealthTrait');
+        expect(diff.field).toBe('hitPoints');
+        expect(diff.b).toBe((diff.a as number) - 1);
+    }, RUN_TIMEOUT_MS);
+
+    test('desync-report AC-6: one extra random draw is named as the lastRandom member', async () => {
+        const { a } = await getRuns();
+        const perturbed = await getPrngRun();
+        const diff = diffDesyncReports(a.report, perturbed.report);
+        expect(diff).toMatchObject({ kind: 'state', member: 'lastRandom' });
     }, RUN_TIMEOUT_MS);
 });

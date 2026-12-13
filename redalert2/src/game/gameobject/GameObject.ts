@@ -3,6 +3,7 @@ import { Traits } from '@/game/Traits';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { fnv32a } from '@/util/math';
+import { traitHashParts, type ObjectHashParts } from '@/game/HashParts';
 import { NotifyOwnerChange } from '@/game/gameobject/trait/interface/NotifyOwnerChange';
 import { NotifySpawn } from '@/game/gameobject/trait/interface/NotifySpawn';
 import { NotifyUnspawn } from '@/game/gameobject/trait/interface/NotifyUnspawn';
@@ -128,6 +129,17 @@ export class GameObject {
             ...new Uint8Array(new Float64Array([pos.x, pos.y, pos.z]).buffer),
             ...this.traits.getAll().map((trait) => trait.getHash?.() ?? 0),
         ]);
+    }
+    getHashParts(): ObjectHashParts {
+        const pos = this.position.worldPosition;
+        return {
+            id: this.id,
+            type: String(this.type),
+            name: this.name,
+            owner: this.owner?.name ?? null,
+            position: [pos.x, pos.y, pos.z],
+            traits: traitHashParts(this.traits.getAll()),
+        };
     }
     debugGetState() {
         return {

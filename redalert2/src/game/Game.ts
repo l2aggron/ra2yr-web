@@ -12,6 +12,7 @@ import { SpeedType } from "./type/SpeedType";
 import { Target, TargetBridgeMode } from "./Target";
 import { BridgeOverlayTypes } from "./map/BridgeOverlayTypes";
 import { fnv32a, isBetween } from "../util/math";
+import { traitHashParts, type GameHashParts } from "@/game/HashParts";
 import { GameEventBus } from "./GameEventBus";
 import { ObjectDestroyEvent } from "./event/ObjectDestroyEvent";
 import { PlayerDefeatedEvent } from "./event/PlayerDefeatedEvent";
@@ -1220,6 +1221,17 @@ export class Game {
             this.alliances.getHash(),
             ...this.traits.getAll().map((trait: any) => trait.getHash?.() ?? 0),
         ]);
+    }
+    /** The inputs of `getHash`, apart (SPEC-NET-DESYNC-1); `foldGameParts` of it equals `getHash()`. */
+    getHashParts(): GameHashParts {
+        return {
+            lastRandom: this.prng.getLastRandom(),
+            nextObjectId: this.nextObjectId.value,
+            objects: this.world.getAllObjects().map((obj: any) => obj.getHashParts()),
+            players: this.playerList.getAll().map((player: any) => player.getHashParts()),
+            alliances: this.alliances.getHash(),
+            traits: traitHashParts(this.traits.getAll()),
+        };
     }
     debugGetState() {
         return {

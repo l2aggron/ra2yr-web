@@ -2,6 +2,7 @@ import { Color } from '@/util/Color';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { Traits } from '@/game/Traits';
 import { fnv32a } from '@/util/math';
+import { traitHashParts, type PlayerHashParts } from '@/game/HashParts';
 import { Country } from '@/game/Country';
 import type { Production } from '@/game/player/production/Production';
 interface PlayerOwnedObject {
@@ -308,6 +309,15 @@ export class Player {
             ...this.angerNodes.map(node => node.anger),
             ...this.traits.getAll().map(trait => trait.getHash?.() ?? 0)
         ]);
+    }
+    getHashParts(): PlayerHashParts {
+        return {
+            name: this.name,
+            credits: this.credits,
+            enemyIndex: this.enemyHouse ? this.angerNodes.findIndex(node => node.house === this.enemyHouse) : -1,
+            anger: this.angerNodes.map(node => node.anger),
+            traits: traitHashParts(this.traits.getAll()),
+        };
     }
     debugGetState(): Record<string, any> {
         return {

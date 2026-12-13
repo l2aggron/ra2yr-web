@@ -56,6 +56,7 @@ export class Engine {
         tauntsDir: "Taunts",
         cacheDir: "cache",
         replayDir: "replays",
+        desyncDir: "desync",
     };
     public static supportedMapTypes = ["mpr", "map"];
     public static images = new LazyResourceCollection((file) => new ShpFile(file));
@@ -558,6 +559,18 @@ export class Engine {
             return await modSpecificDir?.getDirectoryHandle(this.rfsSettings.replayDir, { create: true });
         }
         return await this.getOrCreateDir(this.rfsSettings.replayDir);
+    }
+    /** Where this peer saves its desync reports (SPEC-NET-DESYNC-10); mod-specific like the replays. */
+    static async getDesyncDir(): Promise<FileSystemDirectoryHandle | undefined> {
+        const currentMod = this.getActiveMod();
+        if (currentMod) {
+            const modDirRoot = await this.getModDir();
+            const modSpecificDir = await modDirRoot?.getDirectoryHandle(currentMod, {
+                create: true,
+            });
+            return await modSpecificDir?.getDirectoryHandle(this.rfsSettings.desyncDir, { create: true });
+        }
+        return await this.getOrCreateDir(this.rfsSettings.desyncDir);
     }
     static async getModDir(): Promise<FileSystemDirectoryHandle | undefined> {
         return await this.getOrCreateDir(this.rfsSettings.modDir);
