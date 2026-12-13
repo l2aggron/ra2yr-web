@@ -83,7 +83,7 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(framed.visible, 'the opening view and its cast are on screen',
         `zoom ${framed.zoom.got}, box ${JSON.stringify(framed.box)}`);
     await markAction(page, {
-        caption: `scenario-load: ${mission} via ?mission=, campaign game, speed ${config.gameSpeed}\nmap loaded, opening view on HomeCell  AC-10 AC-9`,
+        caption: `scenario-load: ${mission} via ?mission=, campaign game, speed ${config.gameSpeed}\nmap loaded, opening view on HomeCell (shroud lifted by the scenario)  AC-10 AC-9`,
     });
 
     section('B: the player house');
@@ -102,12 +102,12 @@ export async function run({ page, config, expect, table, section, log }) {
     });
     table('combatants', players.combatants);
     await caption(page, `scenario-load: ${players.combatants.length} combatant, ${players.combatants[0]?.name}`
-        + ` (${players.combatants[0]?.country}), ${players.combatants[0]?.isAi ? 'AI' : 'human'}, local  AC-2 AC-9`);
+        + ` (${players.combatants[0]?.country}), ${players.combatants[0]?.isAi ? 'AI' : 'human'}, local  AC-2 AC-3 AC-9`);
     const [player] = players.combatants;
     expect(players.combatants.length === 1, 'AC-2 exactly one combatant', `${players.combatants.length}`);
     expect(player?.name === PLAYER, `AC-2 the combatant is ${PLAYER}`, `${player?.name}`);
-    expect(player?.country === PLAYER, `AC-2 its country is ${PLAYER}`, `${player?.country}`);
-    expect(player?.isAi === false, 'AC-2 it is human', `isAi ${player?.isAi}`);
+    expect(player?.country === PLAYER, `AC-3 its country is ${PLAYER}`, `${player?.country}`);
+    expect(player?.isAi === false, 'AC-3 it is human', `isAi ${player?.isAi}`);
     expect(player?.isLocal === true && players.local === PLAYER, 'AC-9 it is the local player', `local ${players.local}`);
 
     section('C: no starting objects');

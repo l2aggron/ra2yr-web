@@ -260,6 +260,11 @@ export class VirtualFileSystem {
      * the no-CD branch. Red Alert 2 has no md set and mounts every `MAPS*.MIX`.
      * A campaign map (sov06lmd.map in mapsmd03.mix) resolves by its file name
      * through them.
+     * Two port forks: YR retail fails the init when it mounts no MAPSMD archive
+     * (c:255480-255481); the port goes on, so a skirmish install without the
+     * campaign archives still boots. Retail mounts them before MULTIMD/MULTI
+     * (c:255482 follows the loops); the port ranks them last, so a scenario
+     * archive can never shadow a core or multiplayer file.
      */
     async loadScenarioMixFiles(engineType: EngineType): Promise<void> {
         const rfsEntries = new Set<string>();

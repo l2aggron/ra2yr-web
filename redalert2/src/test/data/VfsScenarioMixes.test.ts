@@ -43,7 +43,7 @@ describe('scenario archives (AC-10)', () => {
             .toEqual(['mapsmd01.mix', 'mapsmd03.mix']);
     });
 
-    test('Yuri\'s Revenge with no mapsmdNN.mix mounts every mapsNN.mix', async () => {
+    test('Yuri\'s Revenge with no mapsmdNN.mix mounts every mapsNN.mix (port leniency: retail YR aborts)', async () => {
         expect(scenarioArchives(await mountedArchives(mapsOnly, EngineType.YurisRevenge)))
             .toEqual(['maps01.mix', 'maps02.mix']);
     });
