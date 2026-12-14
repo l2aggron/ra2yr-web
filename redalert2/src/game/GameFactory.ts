@@ -219,10 +219,9 @@ export class GameFactory {
      *
      * The other houses are computer houses (`isAi`) with no lobby difficulty;
      * BotManager makes no bot for them in a campaign.
-     * ceiling: a player house whose HouseType has `Multiplay=no` becomes
-     * neutral (Player.ts, `isNeutral = !country.isPlayable()`), and
-     * GameLoader then throws "The campaign game has no human house". No stock
-     * mission does this; a future queue row owns it.
+     * A house is neutral by its HouseType's `MultiplayPassive=` (Country.isPassive),
+     * never by `Multiplay=`: sov03umd's player house has a map country with
+     * `Multiplay=no` and stays the human house.
      */
     private static createCampaignHouses(game: Game, mapFile: GameCreationOptions, playerFactory: PlayerFactory, rules: Rules, slider: CampaignDifficulty): void {
         const mapHouseNames = mapFile.houseNames ?? [];

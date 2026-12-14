@@ -39,13 +39,13 @@ function fakeGame(players: any[], seconds = 65): any {
 
 describe('Built counter (AC-2)', () => {
     test('a produced unit and a placed building add 1 each', () => {
-        const p = new Player('Red', { isPlayable: () => true } as any, 0);
+        const p = new Player('Red', { isPassive: () => false } as any, 0);
         p.addUnitsBuilt(rules(false), 1);
         p.addUnitsBuilt({ ...rules(false), type: ObjectType.Building }, 1);
         expect(p.getScoredBuilt()).toBe(2);
     });
     test('a DontScore type adds 0 but still counts for build limits', () => {
-        const p = new Player('Red', { isPlayable: () => true } as any, 0);
+        const p = new Player('Red', { isPassive: () => false } as any, 0);
         p.addUnitsBuilt(rules(true), 1);
         expect(p.getScoredBuilt()).toBe(0);
         expect(p.getUnitsBuilt()).toBe(1);

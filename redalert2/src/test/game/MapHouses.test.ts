@@ -10,6 +10,7 @@ import { IniFile } from '@/data/IniFile';
 import { MapFile } from '@/data/MapFile';
 import { Engine } from '@/engine/Engine';
 import { readMapHouse } from '@/game/MapHouses';
+import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { AiDifficulty, type GameOpts } from '@/game/gameopts/GameOpts';
 import { NO_TEAM_ID } from '@/game/gameopts/constants';
 import { Rules } from '@/game/rules/Rules';
@@ -322,4 +323,64 @@ describe('map house Credits (no game resources)', () => {
         // c:217009-217027), which the PlayerControl floor turns into 0.
         expect(house('21474836', true, 0, 100)).toBe(0);
     });
+});
+
+// Task 1.2c: neutrality follows HouseType `MultiplayPassive=` (HouseTypeClass+0x1A6,
+// read at 0x511A7E), never `Multiplay=`, which only gates the lobby and the
+// MP house lists (+0x1A5; ModEnc Multiplay: "Will this country appear in the country
+// selection list"; ModEnc MultiplayPassive: such countries are the passive ones).
+describe.skipIf(!gameRes.dir)('house neutrality follows MultiplayPassive, not Multiplay (task 1.2c)', () => {
+    const SOVIET_COUNTRIES = [
+        '[Countries]', '0=SovietsCountry', '1=PassiveCountry',
+        '[SovietsCountry]', 'Name=SovietsCountry', 'Side=Nod', 'Multiplay=no', 'Color=Red',
+        '[PassiveCountry]', 'Name=PassiveCountry', 'Side=Civilian', 'Multiplay=yes', 'MultiplayPassive=yes', 'Color=Grey',
+    ].join('\n');
+    const SOVIET_HOUSES = [
+        '[Houses]', '0=Soviets', '1=Rivals', '2=Bystanders', '3=Neutral',
+        '[Soviets]', 'Country=SovietsCountry', 'Color=Red',
+        '[Rivals]', 'Country=SovietsCountry', 'Color=Red',
+        '[Bystanders]', 'Country=PassiveCountry', 'Color=Grey',
+        '[Neutral]', 'Country=Neutral', 'Color=Grey',
+    ].join('\n');
+    const sovietCampaign = async () =>
+        campaignGame(await campaignMap('Player=Soviets', SOVIET_COUNTRIES + '\n' + SOVIET_HOUSES), 'Soviets');
+
+    test('AC-1: a player house whose map country has Multiplay=no is the human house', async () => {
+        const game = await sovietCampaign();
+        const soviets = game.getPlayerByName('Soviets');
+        expect(game.rules.getCountry('SovietsCountry').multiplay).toBe(false);
+        expect(soviets.isAi).toBe(false);
+        expect(soviets.isNeutral).toBe(false);
+        expect(game.getCombatants().filter((p: any) => !p.isAi).map((p: any) => p.name)).toEqual(['Soviets']);
+    }, TIMEOUT_MS);
+
+    test('AC-2: a computer house with Multiplay=no is not neutral', async () => {
+        const rivals = (await sovietCampaign()).getPlayerByName('Rivals');
+        expect(rivals.isAi).toBe(true);
+        expect(rivals.isNeutral).toBe(false);
+    }, TIMEOUT_MS);
+
+    test('AC-2: a house with MultiplayPassive=yes is neutral, with Multiplay=yes or not', async () => {
+        const game = await sovietCampaign();
+        expect(game.getPlayerByName('Bystanders').isNeutral).toBe(true);
+        expect(game.getPlayerByName('Neutral').isNeutral).toBe(true);
+    }, TIMEOUT_MS);
+
+    test('AC-3: the real sov03umd.map loads with one human house', async () => {
+        const engine = await getEngine();
+        // gameres is present (the describe skips otherwise), so a missing map is a broken setup.
+        expect(engine.vfs.fileExists('sov03umd.map')).toBe(true);
+        const mapFile = loadMapFile(engine, 'sov03umd.map');
+        const playerName = mapFile.basic.player;
+        const game = await createHeadlessGame({
+            mapFile,
+            gameOpts: createCampaignGameOpts('sov03umd.map', 6),
+            gameId: SEED_GAME_ID,
+            timestamp: SEED_TIMESTAMP,
+            localPlayerName: playerName,
+        });
+        const humans = game.getCombatants().filter((p: any) => !p.isAi);
+        expect(humans.map((p: any) => p.name)).toEqual([playerName]);
+        expect(humans[0].isNeutral).toBe(false);
+    }, TIMEOUT_MS);
 });

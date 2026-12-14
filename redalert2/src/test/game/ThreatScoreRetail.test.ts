@@ -189,7 +189,7 @@ describe('the rules carry the keys ThreatCoefficients @0x70CD10 reads', () => {
     });
 
     test('a house built from a country carries the threat-node flag; one without a country does not', () => {
-        const country: any = { isPlayable: () => true };
+        const country: any = { isPassive: () => false };
         expect(new Player('Human', country).hasThreatNode).toBe(true);
         expect(new Player('Observer').hasThreatNode).toBe(false);
     });

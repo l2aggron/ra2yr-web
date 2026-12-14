@@ -37,8 +37,13 @@ export class Country {
     get rofMult(): number {
         return this.rules.rofMult;
     }
-    isPlayable(): boolean {
-        return this.rules.multiplay && !this.rules.multiplayPassive;
+    /**
+     * HouseTypeClass `MultiplayPassive=` (+0x1A6, read at 0x511A7E): a passive
+     * house is a neutral one. `Multiplay=` (+0x1A5) only gates the lobby
+     * and the MP house lists (taunts, chat recipients, diplomacy), so it does not enter here (ModEnc Multiplay, MultiplayPassive).
+     */
+    isPassive(): boolean {
+        return this.rules.multiplayPassive;
     }
     hasVeteranUnit(type: ObjectType, name: string): boolean {
         let veteranUnits: string[];

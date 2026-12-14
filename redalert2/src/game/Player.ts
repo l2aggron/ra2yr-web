@@ -129,7 +129,7 @@ export class Player {
         this.startLocation = startLocation;
         this.color = color;
         this.isObserver = !country;
-        this.isNeutral = !!country && !country.isPlayable();
+        this.isNeutral = !!country && country.isPassive();
         this.hasThreatNode = !!country;
     }
     getOrCreateObjectsForType(type: ObjectType): Set<PlayerOwnedObject> {

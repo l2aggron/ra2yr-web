@@ -91,7 +91,7 @@ describe('house IQ at the start of a skirmish (5.3o AC-2, AC-3)', () => {
             firepowerMult: 1, rofMult: 1,
             getCountry: () => countryRules,
         };
-        const civilian = { ...countryRules, id: 'Neutral', name: 'Neutral', side: SideType.Civilian, multiplay: false };
+        const civilian = { ...countryRules, id: 'Neutral', name: 'Neutral', side: SideType.Civilian, multiplay: false, multiplayPassive: true };
         return {
             iq: new IqRules().readIni(new IniFile(iqIni).getSection('IQ') as any),
             // Stock [AI] CompEasyBonus=no and the reader defaults for the three
