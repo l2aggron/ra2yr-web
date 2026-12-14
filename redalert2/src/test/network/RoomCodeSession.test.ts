@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { encodeLanQrPacket } from '@/network/lan/LanQrPayload';
 import type { PairingChannel } from '@/network/signalling/PairingChannel';
 import type { PairingMember, PairingMesh } from '@/network/signalling/RoomCodePairing';
 import { RoomCodeSession, type RoomCodeClock, type RoomCodeSnapshot } from '@/network/signalling/RoomCodeSession';
@@ -16,7 +17,12 @@ class FakeChannel implements PairingChannel {
     onPacket(listener: (text: string) => void) { this.packet.push(listener); }
     onPeerJoined(listener: () => void) { this.joined.push(listener); }
     onClosed(listener: (code: number) => void) { this.closed.push(listener); }
-    close(code = 1000) { this.closedWith.push(code); }
+    /** `echo`: a close is heard back as the socket's close event, as a real WebSocket does. */
+    echo = false;
+    close(code = 1000) {
+        this.closedWith.push(code);
+        if (this.echo) this.emitClosed(code);
+    }
     emitPacket(text: string) { this.packet.forEach((l) => l(text)); }
     emitPeerJoined() { this.joined.forEach((l) => l()); }
     emitClosed(code: number) { this.closed.forEach((l) => l(code)); }
@@ -29,14 +35,23 @@ class FakeMesh implements PairingMesh {
         subscribe: (l: (snapshot: any) => void) => { this.listeners.add(l); },
         unsubscribe: (l: (snapshot: any) => void) => { this.listeners.delete(l); },
     };
-    async createRoomInvite() {}
+    text = '';
+    async createRoomInvite() { this.text = await invitePacket; }
     async importPayload() {}
-    getSnapshot() { return { activeQrPayloadText: 'text', members: this.members }; }
-    connect() {
-        this.members = [this.members[0], { id: 'peer', isSelf: false, status: 'connected' }];
+    getSnapshot() { return { activeQrPayloadText: this.text, members: this.members }; }
+    /** `id` connects over some link and the mesh announces it. */
+    connect(id = 'guest') {
+        this.members = [...this.members.filter((m) => m.id !== id), { id, isSelf: false, status: 'connected' }];
         this.listeners.forEach((l) => l(this.getSnapshot()));
     }
 }
+
+const invitePacket = encodeLanQrPacket({
+    version: 1, kind: 'invite', roomId: 'R1', inviteId: 'inv-1', inviter: { id: 'me', name: 'me' }, description: { type: 'offer', sdp: '' },
+});
+const responseFrom = (joinerId: string) => encodeLanQrPacket({
+    version: 1, kind: 'join-response', roomId: 'R1', inviteId: 'inv-1', inviterPeerId: 'me', joiner: { id: joinerId, name: joinerId }, description: { type: 'answer', sdp: '' },
+});
 
 /** A clock the test advances by hand. */
 class FakeClock implements RoomCodeClock {
@@ -64,12 +79,14 @@ function setup(url: string | null = 'ws://sig') {
     const clock = new FakeClock();
     const opened: string[] = [];
     let pending: { resolve(value: any): void; reject(error: Error): void } | undefined;
+    const signals: Array<AbortSignal | undefined> = [];
     const session = new RoomCodeSession({
         url: url ?? undefined,
         mesh,
         clock,
-        open: (target) => {
+        open: (target, signal) => {
             opened.push(target);
+            signals.push(signal);
             return new Promise((resolve, reject) => { pending = { resolve, reject }; });
         },
     });
@@ -77,7 +94,7 @@ function setup(url: string | null = 'ws://sig') {
     session.onChange.subscribe((snapshot) => history.push(snapshot.state));
     const grant = async (role: 'host' | 'guest') => { pending!.resolve({ channel, room: room(role) }); await tick(); };
     const refuse = async (code: number) => { pending!.reject(new SignallingClosedError(code)); await tick(); };
-    return { session, channel, mesh, clock, opened, history, grant, refuse };
+    return { session, channel, mesh, clock, opened, signals, history, grant, refuse };
 }
 
 describe('RoomCodeSession', () => {
@@ -161,16 +178,83 @@ describe('RoomCodeSession', () => {
         expect(channel.closedWith).toContain(4000);
     });
 
-    test('a mesh link inside the 30 s ends paired, and the timeout is gone', async () => {
+    test('the code guest\'s mesh link closes the channel with 1000 and the session ends paired, the timeout gone', async () => {
         const { session, channel, mesh, clock, grant } = setup();
+        channel.echo = true;
         void session.host();
         await grant('host');
         channel.emitPeerJoined();
-        mesh.connect();
-        channel.emitClosed(1000);
+        await tick();
+        channel.emitPacket(await responseFrom('guest'));
+        await tick();
+        expect(session.getSnapshot().state).toBe('pairing');
+        mesh.connect('guest');
+        expect(channel.closedWith).toEqual([1000]);
         expect(session.getSnapshot().state).toBe('paired');
         clock.advance(60_000);
         expect(session.getSnapshot().state).toBe('paired');
+    });
+
+    test('a peer paired another way while the code waits neither closes the channel nor ends the code', async () => {
+        const { session, channel, mesh, grant } = setup();
+        channel.echo = true;
+        void session.host();
+        await grant('host');
+        mesh.connect('qr-peer');
+        expect(channel.closedWith).toEqual([]);
+        expect(session.getSnapshot()).toMatchObject({ state: 'waiting', code: 'ABC234' });
+    });
+
+    test('a peer paired another way during pairing does not report paired', async () => {
+        const { session, channel, mesh, grant } = setup();
+        channel.echo = true;
+        void session.host();
+        await grant('host');
+        channel.emitPeerJoined();
+        await tick();
+        channel.emitPacket(await responseFrom('guest'));
+        await tick();
+        mesh.connect('paste-peer');
+        expect(channel.closedWith).toEqual([]);
+        expect(session.getSnapshot().state).toBe('pairing');
+    });
+
+    test('a 1000 close while the host code waits ends the code with New Code', async () => {
+        const { session, channel, grant } = setup();
+        void session.host();
+        await grant('host');
+        channel.emitClosed(1000);
+        expect(session.getSnapshot()).toMatchObject({ state: 'error', role: 'host', reason: 'failed', canRenew: true });
+    });
+
+    test('the open timeout also closes the socket that is still opening', async () => {
+        const { session, clock, signals } = setup();
+        void session.host();
+        expect(signals[0]?.aborted).toBe(false);
+        clock.advance(10_000);
+        expect(signals[0]?.aborted).toBe(true);
+        expect(session.getSnapshot()).toMatchObject({ state: 'error', reason: 'unreachable' });
+    });
+
+    test('a host code that arrived keeps waiting past the 10 s open timeout', async () => {
+        const { session, clock, grant } = setup();
+        void session.host();
+        await grant('host');
+        clock.advance(10_001);
+        expect(session.getSnapshot()).toMatchObject({ state: 'waiting', code: 'ABC234' });
+    });
+
+    test('a mesh error ends the attempt: one error, the channel closed with 4000, no timeout after it', async () => {
+        const { session, channel, mesh, clock, grant, history } = setup();
+        mesh.createRoomInvite = async () => { throw new Error('no invite'); };
+        void session.host();
+        await grant('host');
+        channel.emitPeerJoined();
+        await tick();
+        expect(session.getSnapshot()).toMatchObject({ state: 'error', reason: 'failed' });
+        expect(channel.closedWith).toContain(4000);
+        clock.advance(60_000);
+        expect(history.filter((state) => state === 'error')).toHaveLength(1);
     });
 
     test('AC-7: dispose closes the channel with 1000 and leaves the session idle', async () => {

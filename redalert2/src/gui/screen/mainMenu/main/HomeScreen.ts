@@ -94,9 +94,9 @@ export class HomeScreen implements Screen {
                 ]
                 : []),
             {
-                // Retail's main menu calls this button Multiplayer (GUI:Network); the CSF is not readable offline, so the label is literal.
-                label: 'Multiplayer',
-                tooltip: 'Play with a friend: create a room and share its room code, or join one',
+                // Retail's label: GUI:Network is "Network" in ra2md.csf (langmd.mix) and ra2.csf (language.mix).
+                label: this.strings.get('GUI:Network') || 'Network',
+                tooltip: this.strings.get('STT:MainButtonNetwork') || 'Play a Local Area Network game with your friends.',
                 onClick: () => {
                     console.log('[HomeScreen] LAN Setup clicked');
                     if (this.controller) {

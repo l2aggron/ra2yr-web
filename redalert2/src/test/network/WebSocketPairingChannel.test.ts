@@ -43,6 +43,24 @@ describe('WebSocketPairingChannel', () => {
         expect(error.code).toBe(4409);
     });
 
+    test('an abort while the room has not arrived closes the socket with 1000', async () => {
+        const opening = new AbortController();
+        void WebSocketPairingChannel.open('ws://x/v1/host', Socket, opening.signal).catch(() => undefined);
+        const socket = FakeSocket.last;
+        opening.abort();
+        expect(socket.closedWith).toEqual([1000]);
+    });
+
+    test('an abort after the room arrived leaves the socket open', async () => {
+        const opening = new AbortController();
+        const pending = WebSocketPairingChannel.open('ws://x/v1/host', Socket, opening.signal);
+        const socket = FakeSocket.last;
+        socket.serverSays(room);
+        await pending;
+        opening.abort();
+        expect(socket.closedWith).toEqual([]);
+    });
+
     test('AC-4: a socket that never opens rejects with 1006', async () => {
         const opening = WebSocketPairingChannel.open('ws://x/v1/host', Socket);
         FakeSocket.last.serverCloses(1006);

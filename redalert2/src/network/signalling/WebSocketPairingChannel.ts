@@ -33,11 +33,19 @@ export class WebSocketPairingChannel implements PairingChannel {
         };
     }
 
-    /** Open the socket and wait for the server's `room` message. Rejects when the server closes first. */
-    static open(url: string, Socket: SocketCtor = WebSocket): Promise<{ channel: WebSocketPairingChannel; room: RoomInfo }> {
+    /**
+     * Open the socket and wait for the server's `room` message. Rejects when the server closes first.
+     * An abort of `signal` before the room arrives closes the socket with 1000.
+     */
+    static open(url: string, Socket: SocketCtor = WebSocket, signal?: AbortSignal): Promise<{ channel: WebSocketPairingChannel; room: RoomInfo }> {
         return new Promise((resolve, reject) => {
             const channel = new WebSocketPairingChannel(new Socket(url));
             channel.ready = { resolve: (room) => resolve({ channel, room }), reject };
+            signal?.addEventListener('abort', () => {
+                if (channel.ready) {
+                    channel.close(1000);
+                }
+            }, { once: true });
         });
     }
 

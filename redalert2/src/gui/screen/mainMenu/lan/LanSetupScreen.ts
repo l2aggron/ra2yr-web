@@ -9,6 +9,7 @@ import { createNetIdentity } from '@/network/lan/NetIdentity';
 import { Engine } from '@/engine/Engine';
 import type { IceServerEntry } from '@/network/lan/IceServersConfig';
 import { RoomCodeSession } from '@/network/signalling/RoomCodeSession';
+import { HostRoomCode } from '@/gui/screen/mainMenu/lan/HostRoomCode';
 import { ChatHistory } from '@/gui/chat/ChatHistory';
 import { LanRoomSession } from '@/network/lan/LanRoomSession';
 import { PregameController, PregameMapSelectionResult } from '@/gui/screen/mainMenu/lobby/PregameController';
@@ -92,8 +93,7 @@ export class LanSetupScreen extends MainMenuScreen {
     private readonly chatHistory = new ChatHistory();
     private readonly roomSession: LanRoomSession;
     private readonly roomCode: RoomCodeSession;
-    /** The host's code opens once per room; a later `New Code` is the host's click (SPEC-NET-SIG-30). */
-    private codeRequested = false;
+    private readonly hostCode: HostRoomCode;
     private pregameController: PregameController;
     private activeMatchSession?: LanMatchSession;
 
@@ -122,6 +122,7 @@ export class LanSetupScreen extends MainMenuScreen {
         this.pregameController = this.createPregameController();
         this.roomSession = new LanRoomSession(this.meshSession, this.gameModes, this.mapFileLoader, this.mapDir, this.mapList);
         this.roomCode = new RoomCodeSession({ url: signallingUrl, mesh: this.meshSession });
+        this.hostCode = new HostRoomCode(this.roomCode);
     }
 
     onEnter(): void {
@@ -140,6 +141,7 @@ export class LanSetupScreen extends MainMenuScreen {
         this.previewRequestId += 1;
         this.roomSession.onSnapshotChange.unsubscribe(this.handleRoomSnapshot);
         this.meshSession.onSnapshotChange.unsubscribe(this.handleMeshSnapshot);
+        this.roomCode.onChange.unsubscribe(this.handleRoomCodeChange);
         this.roomSession.onLaunch.unsubscribe(this.handleLaunch);
         await this.controller.hideSidebarButtons();
         this.form = undefined;
@@ -167,29 +169,26 @@ export class LanSetupScreen extends MainMenuScreen {
         this.refreshSidebarButtons();
     };
 
+    /** The Invite Player button follows the code state (disabled while a code guest pairs). */
+    private handleRoomCodeChange = () => {
+        this.refreshSidebarButtons();
+    };
+
     private handleRoomSnapshot = () => {
-        this.openHostCode();
+        this.hostCode.sync(this.roomSession.getSnapshot());
         this.refreshSidebarButtons();
         this.refreshSidebarMpText();
         void this.refreshSidebarPreview();
     };
 
     private closeRoomCode(): void {
-        this.roomCode.dispose();
-        this.codeRequested = false;
+        this.hostCode.close();
     }
 
-    /** F1: the code opens by itself when the host room has a free slot, with no extra click. */
-    private openHostCode(): void {
-        const room = this.roomSession.getSnapshot();
-        if (this.codeRequested || !room.isHost || !room.isRoomActive || !room.canInvite) {
-            return;
-        }
-        if (this.roomCode.getSnapshot().state === 'idle') {
-            this.codeRequested = true;
-            this.roomCode.host();
-        }
-    }
+    /** One pending invite at a time: the QR Invite dialog closes the room code, and its close reopens it (SPEC-NET-SIG-38). */
+    private handleInviteDialogChange = (open: boolean) => {
+        this.hostCode.setInviteDialogOpen(open, this.roomSession.getSnapshot());
+    };
 
     private handleLaunch = (descriptor: any) => {
         this.closeRoomCode();
@@ -210,9 +209,11 @@ export class LanSetupScreen extends MainMenuScreen {
         this.roomSession.onSnapshotChange.unsubscribe(this.handleRoomSnapshot);
         this.meshSession.onSnapshotChange.unsubscribe(this.handleMeshSnapshot);
         this.roomSession.onLaunch.unsubscribe(this.handleLaunch);
+        this.roomCode.onChange.unsubscribe(this.handleRoomCodeChange);
         this.roomSession.onSnapshotChange.subscribe(this.handleRoomSnapshot);
         this.meshSession.onSnapshotChange.subscribe(this.handleMeshSnapshot);
         this.roomSession.onLaunch.subscribe(this.handleLaunch);
+        this.roomCode.onChange.subscribe(this.handleRoomCodeChange);
     }
 
     private createPregameController(): PregameController {
@@ -252,6 +253,7 @@ export class LanSetupScreen extends MainMenuScreen {
             meshSession: this.meshSession,
             roomSession: this.roomSession,
             roomCode: this.roomCode,
+            onInviteDialogChange: this.handleInviteDialogChange,
             chatHistory: this.chatHistory,
             pregameController: this.pregameController,
             resetNonce: this.resetNonce,
@@ -286,6 +288,8 @@ export class LanSetupScreen extends MainMenuScreen {
     }
 
     private async handleCreateRoom(): Promise<void> {
+        // A guest attempt left in the session (an error, a pairing) would keep the host code from opening (SPEC-NET-SIG-39).
+        this.closeRoomCode();
         if (!this.pregameController.isInitialized()) {
             await this.pregameController.initialize();
         }
@@ -345,6 +349,9 @@ export class LanSetupScreen extends MainMenuScreen {
         const roomSnapshot = this.roomSession.getSnapshot();
         if (!roomSnapshot.canInvite) {
             this.messageBoxApi.show('There are no open player slots. Open a slot before inviting.');
+            return;
+        }
+        if (this.hostCode.blocksInvite()) {
             return;
         }
         this.inviteNonce += 1;
@@ -413,10 +420,12 @@ export class LanSetupScreen extends MainMenuScreen {
         if (meshSnapshot.isInRoom) {
             buttons.push({
                 label: 'Invite Player',
-                tooltip: roomSnapshot.canInvite
-                    ? 'Open the QR code invite dialog'
-                    : 'No open player slots available',
-                disabled: !roomSnapshot.canInvite,
+                tooltip: !roomSnapshot.canInvite
+                    ? 'No open player slots available'
+                    : this.hostCode.blocksInvite()
+                        ? 'A player is joining by the room code'
+                        : 'Open the QR code invite dialog',
+                disabled: !roomSnapshot.canInvite || this.hostCode.blocksInvite(),
                 onClick: () => this.openInviteDialog(),
             });
         }

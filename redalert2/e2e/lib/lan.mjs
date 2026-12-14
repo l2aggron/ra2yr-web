@@ -180,7 +180,7 @@ export async function clickLabel(page, label, timeout = 10_000) {
 
 /** From the main menu into the LAN screen (the label HomeScreen.ts gives the entry). Exported for the room-code UI scenario. */
 export async function toLanSetup(page) {
-    await clickLabel(page, 'Multiplayer');
+    await clickLabel(page, 'Network');
     await waitFor(page, () => !!document.querySelector('[data-lan-view]') && !!window.__ra2debug?.lan,
         null, 30_000, 'the LAN screen did not open');
 }

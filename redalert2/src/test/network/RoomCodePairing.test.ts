@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { encodeLanQrPacket } from '@/network/lan/LanQrPayload';
 import type { PairingChannel } from '@/network/signalling/PairingChannel';
 import { hostPairing, joinPairing, type PairingMember, type PairingMesh } from '@/network/signalling/RoomCodePairing';
 
@@ -18,6 +19,14 @@ class FakeChannel implements PairingChannel {
     emitClosed(code: number) { this.closed.forEach((l) => l(code)); }
 }
 
+/** Real LAN packets: the pairing reads the peer id out of them. */
+const invite = (inviteId = 'inv-1', inviterId = 'host') => encodeLanQrPacket({
+    version: 1, kind: 'invite', roomId: 'R1', inviteId, inviter: { id: inviterId, name: inviterId }, description: { type: 'offer', sdp: '' },
+});
+const response = (joinerId = 'guest', inviteId = 'inv-1') => encodeLanQrPacket({
+    version: 1, kind: 'join-response', roomId: 'R1', inviteId, inviterPeerId: 'me', joiner: { id: joinerId, name: joinerId }, description: { type: 'answer', sdp: '' },
+});
+
 class FakeMesh implements PairingMesh {
     text = '';
     imported: string[] = [];
@@ -28,76 +37,125 @@ class FakeMesh implements PairingMesh {
         subscribe: (l: (snapshot: any) => void) => { this.listeners.add(l); },
         unsubscribe: (l: (snapshot: any) => void) => { this.listeners.delete(l); },
     };
+    /** `outText`: what the mesh shows after createRoomInvite (host) or after an imported invite (guest). */
     constructor(private readonly outText: string) {}
     async createRoomInvite() { this.text = this.outText; }
     async importPayload(text: string) {
         if (this.failImport) throw new Error('bad payload');
         this.imported.push(text);
-        if (text.includes('invite')) this.text = this.outText;
+        if (text.includes('"kind":"invite"')) this.text = this.outText;
     }
     getSnapshot() { return { activeQrPayloadText: this.text, members: this.members }; }
-    connect() {
-        this.members = [{ id: 'me', isSelf: true, status: 'self' }, { id: 'peer', isSelf: false, status: 'connected' }];
+    /** Put `id` in the member list with `status` and announce the snapshot. */
+    set(id: string, status = 'connected') {
+        this.members = [...this.members.filter((m) => m.id !== id), { id, isSelf: false, status }];
         this.listeners.forEach((l) => l(this.getSnapshot()));
     }
-    emit() { this.listeners.forEach((l) => l(this.getSnapshot())); }
     listenerCount() { return this.listeners.size; }
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** A host channel that sent its invite and imported the guest's response from `joinerId`. */
+async function pairedHost(joinerId = 'guest') {
+    const mesh = new FakeMesh(await invite());
+    const channel = new FakeChannel();
+    const errors: string[] = [];
+    hostPairing(mesh, channel, { onError: (error) => errors.push(error.message) });
+    channel.emitPeerJoined();
+    await tick();
+    channel.emitPacket(await response(joinerId));
+    await tick();
+    return { mesh, channel, errors };
+}
+
 describe('RoomCodePairing', () => {
     test('AC-16: peer-joined makes the host send the mesh invite text', async () => {
-        const mesh = new FakeMesh('ra2lan:json:{"kind":"invite"}');
+        const text = await invite();
+        const mesh = new FakeMesh(text);
         const channel = new FakeChannel();
         hostPairing(mesh, channel);
         expect(channel.sent).toEqual([]);
         channel.emitPeerJoined();
         await tick();
-        expect(channel.sent).toEqual(['ra2lan:json:{"kind":"invite"}']);
+        expect(channel.sent).toEqual([text]);
     });
 
-    test('the host imports the guest packet into the mesh', async () => {
-        const mesh = new FakeMesh('x');
+    test('the host imports the guest response to its invite into the mesh', async () => {
+        const { mesh, errors } = await pairedHost();
+        expect(mesh.imported).toEqual([await response()]);
+        expect(errors).toEqual([]);
+    });
+
+    test('the host refuses a response to an invite it did not send over this channel', async () => {
+        const mesh = new FakeMesh(await invite('inv-1'));
         const channel = new FakeChannel();
-        hostPairing(mesh, channel);
-        channel.emitPacket('ra2lan:json:{"kind":"join-response"}');
+        const errors: string[] = [];
+        hostPairing(mesh, channel, { onError: (error) => errors.push(error.message) });
+        channel.emitPeerJoined();
         await tick();
-        expect(mesh.imported).toEqual(['ra2lan:json:{"kind":"join-response"}']);
+        channel.emitPacket(await response('guest', 'inv-qr'));
+        await tick();
+        expect(mesh.imported).toEqual([]);
+        expect(errors).toHaveLength(1);
+        expect(channel.closedWith).toEqual([4000]);
     });
 
     test('AC-17: an invite from the channel makes the guest send the join-response text', async () => {
-        const mesh = new FakeMesh('ra2lan:json:{"kind":"join-response"}');
+        const out = await response();
+        const mesh = new FakeMesh(out);
         const channel = new FakeChannel();
         joinPairing(mesh, channel);
-        channel.emitPacket('ra2lan:json:{"kind":"invite"}');
+        channel.emitPacket(await invite());
         await tick();
-        expect(mesh.imported).toEqual(['ra2lan:json:{"kind":"invite"}']);
-        expect(channel.sent).toEqual(['ra2lan:json:{"kind":"join-response"}']);
+        expect(mesh.imported).toEqual([await invite()]);
+        expect(channel.sent).toEqual([out]);
     });
 
-    test('AC-18: when the peer is connected the channel closes with 1000 and the mesh listener is gone', async () => {
-        const mesh = new FakeMesh('x');
-        const channel = new FakeChannel();
-        hostPairing(mesh, channel);
-        expect(mesh.listenerCount()).toBe(1);
+    test('host: the channel closes with 1000 when the joiner of its invite connects, and the mesh listener goes', async () => {
+        const { mesh, channel } = await pairedHost('guest');
+        mesh.set('guest', 'connecting');
         expect(channel.closedWith).toEqual([]);
-        mesh.connect();
+        mesh.set('guest');
         expect(channel.closedWith).toEqual([1000]);
         expect(mesh.listenerCount()).toBe(0);
-        mesh.connect();
+        mesh.set('guest');
         expect(channel.closedWith).toEqual([1000]);
     });
 
-    test('AC-18: the guest closes too, and a snapshot with a peer still connecting does not close', () => {
-        const mesh = new FakeMesh('x');
+    test('host: a peer paired some other way (QR, paste) does not close the code channel, before or during pairing', async () => {
+        const mesh = new FakeMesh(await invite());
+        const channel = new FakeChannel();
+        hostPairing(mesh, channel);
+        // `waiting`: no guest on the channel yet.
+        mesh.set('qr-peer');
+        expect(channel.closedWith).toEqual([]);
+        // `pairing`: the code guest answered, then an unrelated peer connects first.
+        channel.emitPeerJoined();
+        await tick();
+        channel.emitPacket(await response('guest'));
+        await tick();
+        mesh.set('paste-peer');
+        expect(channel.closedWith).toEqual([]);
+        mesh.set('guest');
+        expect(channel.closedWith).toEqual([1000]);
+    });
+
+    test('guest: only the inviter of the received invite closes the channel', async () => {
+        const mesh = new FakeMesh(await response());
         const channel = new FakeChannel();
         joinPairing(mesh, channel);
-        mesh.members = [{ id: 'me', isSelf: true, status: 'self' }, { id: 'peer', isSelf: false, status: 'connecting' }];
-        (mesh as any).listeners.forEach((l: any) => l(mesh.getSnapshot()));
+        mesh.set('qr-peer');
         expect(channel.closedWith).toEqual([]);
-        mesh.connect();
+        channel.emitPacket(await invite('inv-1', 'host'));
+        await tick();
+        mesh.set('other-member');
+        expect(channel.closedWith).toEqual([]);
+        mesh.set('host', 'connecting');
+        expect(channel.closedWith).toEqual([]);
+        mesh.set('host');
         expect(channel.closedWith).toEqual([1000]);
+        expect(mesh.listenerCount()).toBe(0);
     });
 
     test('a mesh error is reported to onError and does not send', async () => {
@@ -106,7 +164,7 @@ describe('RoomCodePairing', () => {
         const channel = new FakeChannel();
         const errors: string[] = [];
         joinPairing(mesh, channel, { onError: (error) => errors.push(error.message) });
-        channel.emitPacket('ra2lan:json:{"kind":"invite"}');
+        channel.emitPacket(await invite());
         await tick();
         expect(errors).toEqual(['bad payload']);
         expect(channel.sent).toEqual([]);
@@ -114,7 +172,7 @@ describe('RoomCodePairing', () => {
         expect(mesh.listenerCount()).toBe(0);
     });
 
-    test('a failed invite on the host closes the channel with 4000 and drops the mesh listener', async () => {
+    test('a failed invite on the host closes the channel with 4000 and leaves no mesh listener', async () => {
         const mesh = new FakeMesh('x');
         mesh.createRoomInvite = async () => { throw new Error('no invite'); };
         const channel = new FakeChannel();
@@ -127,27 +185,14 @@ describe('RoomCodePairing', () => {
         expect(mesh.listenerCount()).toBe(0);
     });
 
-    test('AC-18: a member already connected before pairing does not close the channel, a new one does', () => {
-        const mesh = new FakeMesh('x');
-        mesh.members = [{ id: 'me', isSelf: true, status: 'self' }, { id: 'old', isSelf: false, status: 'connected' }];
-        const channel = new FakeChannel();
-        hostPairing(mesh, channel);
-        mesh.emit();
-        expect(channel.closedWith).toEqual([]);
-        expect(mesh.listenerCount()).toBe(1);
-        mesh.members = [...mesh.members, { id: 'new', isSelf: false, status: 'connected' }];
-        mesh.emit();
-        expect(channel.closedWith).toEqual([1000]);
-        expect(mesh.listenerCount()).toBe(0);
-    });
-
-    test('when the channel closes before pairing the mesh listener is removed and onClosed hears the code', () => {
-        const mesh = new FakeMesh('x');
-        const channel = new FakeChannel();
+    test('when the channel closes the mesh listener is removed and onClosed hears the code', async () => {
+        const { mesh, channel } = await pairedHost();
         const codes: number[] = [];
-        hostPairing(mesh, channel, { onClosed: (code) => codes.push(code) });
-        channel.emitClosed(4408);
+        const before = new FakeChannel();
+        hostPairing(mesh, before, { onClosed: (code) => codes.push(code) });
+        before.emitClosed(4408);
         expect(codes).toEqual([4408]);
+        channel.emitClosed(4410);
         expect(mesh.listenerCount()).toBe(0);
     });
 });

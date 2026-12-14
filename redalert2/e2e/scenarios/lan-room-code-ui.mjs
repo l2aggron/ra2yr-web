@@ -27,6 +27,13 @@ export const profiles = LAN_PROFILES;
 const NAME = 'lan-room-code-ui';
 const WIDTHS = [400, 1280, 1920];
 const CODE = /^[2-9A-HJKMNP-Z]{3} [2-9A-HJKMNP-Z]{3}$/;
+/**
+ * The captured states where the Room Code row adds a nested scroll (AC-18 ceiling in the expectations): the join dialog at
+ * 400 px, measured on the run of 2026-12-14 (probes.json of lan-room-code-ui-2026-12-14T04-01-41).
+ */
+const KNOWN_NESTED_FILES = [
+    'guest-dialog-idle-w400.png', 'guest-dialog-no-room-w400.png', 'guest-dialog-unreachable-w400.png', 'guest-dialog-unconfigured-w400.png',
+];
 
 /** The probe of the ui-designer skill (rules 4, 5, 7), run in the page. */
 const probe = () => {
@@ -62,17 +69,19 @@ export async function run({ launch, config, expect, table, section, log }) {
     const capture = async (page, label, { wide = false, restore } = {}) => {
         const original = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
         const shoot = async (width) => {
-            const result = await page.evaluate(probe);
-            const file = `${label}${width ? `-w${width}` : ''}.png`;
-            await page.screenshot({ path: path.join(outDir, file) });
-            // The same page with this task's controls (every [data-lan-state] element) hidden: a flag that stays is not ours.
-            const without = await page.evaluate((source) => {
+            // The probe and its twin (the same page with this task's controls, every [data-lan-state] element, hidden) run
+            // in one synchronous evaluate, so a state that moves on (the joining dialog closes once paired) cannot split them.
+            const { result, without } = await page.evaluate((source) => {
+                const run = new Function(`return (${source})()`);
+                const result = run();
                 const hidden = [...document.querySelectorAll('[data-lan-state]')].map((e) => [e, e.style.display]);
                 hidden.forEach(([e]) => { e.style.display = 'none'; });
-                const result = new Function(`return (${source})()`)();
+                const without = run();
                 hidden.forEach(([e, display]) => { e.style.display = display; });
-                return result;
+                return { result, without };
             }, probe.toString());
+            const file = `${label}${width ? `-w${width}` : ''}.png`;
+            await page.screenshot({ path: path.join(outDir, file) });
             probes.push({ file, width: width ?? 'e2e', ...result, without });
         };
         await page.waitForTimeout(400);
@@ -161,7 +170,25 @@ export async function run({ launch, config, expect, table, section, log }) {
             results.serverRooms = server.roomCount();
             await capture(host.page, 'host-chip-waiting', { wide: true, restore: () => host.page.waitForSelector('[data-lan-output="room-code"]', { timeout: 10_000 }) });
 
+            await caption(pair, 'SPEC-NET-SIG-38: the QR Invite dialog closes the room code; closing the dialog opens a new one');
+            await clickLabel(host.page, 'Invite Player');
+            await waitFor(host.page, () => window.__ra2debug?.lan?.roomCode?.state === 'idle'
+                && window.__ra2debug?.lan?.meshSnapshot?.activeQrPayloadKind === 'invite', null, 30_000, 'the Invite dialog did not close the code');
+            {
+                const until = Date.now() + 10_000;
+                while (server.roomCount() > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+            }
+            results.roomsDuringInvite = server.roomCount();
+            await host.page.locator('.lan-dialog-close').first().click();
+            await waitState(host.page, ['waiting'], 'closing the Invite dialog did not reopen the code');
+            results.codeAfterInvite = (await attr(host.page, '[data-lan-output="room-code"]')).trim();
+            results.roomsAfterInvite = server.roomCount();
+
             await caption(pair, 'AC-12, AC-13: the Join button waits for 6 symbols; a code with no room says so');
+            // AC-17: the home entry carries retail's GUI:Network label; the frame shows it before the click.
+            results.homeEntry = await guest.page.evaluate(() => [...document.querySelectorAll('*')]
+                .some((node) => !node.children.length && (node.textContent ?? '').trim() === 'Network'));
+            await capture(guest.page, 'home-entry');
             await toLanSetup(guest.page);
             await baseline(guest.page, 'baseline-lan-entry');
             await clickLabel(guest.page, 'Join Room');
@@ -302,18 +329,32 @@ export async function run({ launch, config, expect, table, section, log }) {
         'AC-14: the guest dialog says unreachable with a Retry button', results.guestUnreachable);
     expect(results.unconfiguredInputDisabled === true && results.unconfiguredJoinDisabled === true && /Show Advanced Options/.test(results.unconfiguredTip ?? ''),
         'AC-15: with no URL the input and Join are disabled and the tooltip names the paste path', results);
+    expect(results.homeEntry === true, 'AC-17: the home screen shows the entry with retail\'s GUI:Network label "Network"', { homeEntry: results.homeEntry });
+    expect(results.roomsDuringInvite === 0 && CODE.test(results.codeAfterInvite ?? '') && results.codeAfterInvite !== results.hostCode && results.roomsAfterInvite === 1,
+        'SPEC-NET-SIG-38: the Invite dialog closes the code (the server drops the room) and closing it opens a new code', results);
     expect(results.unconfiguredChip === 0 && results.unconfiguredHost?.state === 'off', 'AC-15: with no URL the host room shows no code', results);
-    // The menu itself scrolls sideways below its design width; a state counts as broken only where the empty LAN screen does not.
-    const baseScroll = new Map(baselines.map((b) => [b.width, b.hScroll]));
-    const sideways = probes.filter((p) => p.hScroll && !baseScroll.get(p.width) && !p.without.hScroll);
-    expect(sideways.length === 0, 'AC-18: no horizontal scroll that hiding this task\'s controls would remove', sideways.map((p) => p.file));
-    // ceiling: below the menu's design width (the empty LAN screen scrolls sideways there) the join dialog is 20-100 px
-    // taller than the window and scrolls inside itself, with or without the Room Code row; the 'joining' frame also holds the
-    // join response card and its textarea, which the mesh adds once the exchange has run. Both are left out of the check.
-    const nested = probes.filter((p) => p.nestedScroll.length > p.without.nestedScroll.length
-        && !baseScroll.get(p.width) && !p.file.startsWith('guest-dialog-joining'));
-    log(`  nested scroll left out of the check: ${JSON.stringify(probes.filter((p) => p.nestedScroll.length > p.without.nestedScroll.length && !nested.includes(p)).map((p) => p.file))}`);
-    expect(nested.length === 0, 'AC-18: no nested scroll area that hiding this task\'s controls would remove', nested.map((p) => [p.file, p.nestedScroll]));
-    log(`  raw flags the page already has without this task's controls: ${JSON.stringify(probes.filter((p) => p.without.hScroll || p.without.nestedScroll.length).map((p) => p.file))}`);
-    expect(probes.every((p) => p.truncated.length === 0), 'AC-18: no truncated text on any captured state', probes.filter((p) => p.truncated.length).map((p) => [p.file, p.truncated]));
+    // AC-18: every captured state against its twin, the same page at the same width with this task's controls
+    // (every [data-lan-state] element) hidden. A flag counts only where the twin lacks it: the panel added it.
+    const added = (p) => ({
+        file: p.file,
+        hScroll: p.hScroll && !p.without.hScroll,
+        nested: p.nestedScroll.filter((e) => !p.without.nestedScroll.includes(e)),
+        truncated: p.truncated.filter((t) => !p.without.truncated.includes(t)),
+    });
+    const deltas = probes.map(added);
+    table('  AC-18: what the room-code controls add (state x width)', deltas.map((d) => ({
+        file: d.file, hScroll: d.hScroll, nested: d.nested.join(' ') || '-', truncated: d.truncated.length,
+    })), ['file', 'hScroll', 'nested', 'truncated']);
+    log(`  flags the page has without this task's controls: ${JSON.stringify(probes.filter((p) => p.without.hScroll || p.without.nestedScroll.length).map((p) => p.file))}`);
+    expect(deltas.every((d) => !d.hScroll), 'AC-18: the room-code controls add no horizontal scroll on any captured state', deltas.filter((d) => d.hScroll).map((d) => d.file));
+    // ceiling: at 400 px the join dialog is taller than the window; the Room Code row adds the height that tips it into a
+    // nested scroll the bare dialog lacks. The known set is asserted exactly, so a new state with a nested scroll fails.
+    // Upgrade path: a compact dialog layout below the menu's design width (owner's call, task online-lobby-ui AC-18).
+    const KNOWN_NESTED = new Set(KNOWN_NESTED_FILES);
+    const nested = deltas.filter((d) => d.nested.length);
+    log(`  nested scroll the room-code controls add: ${JSON.stringify(nested.map((d) => [d.file, d.nested]))}`);
+    expect(nested.every((d) => KNOWN_NESTED.has(d.file)), 'AC-18: no nested scroll added outside the known 400 px join-dialog states',
+        nested.filter((d) => !KNOWN_NESTED.has(d.file)).map((d) => [d.file, d.nested]));
+    expect(deltas.every((d) => d.truncated.length === 0), 'AC-18: the room-code controls add no truncated text on any captured state',
+        deltas.filter((d) => d.truncated.length).map((d) => [d.file, d.truncated]));
 }

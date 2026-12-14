@@ -32,6 +32,8 @@ interface LanSetupProps {
     meshSession: LanMeshSession;
     roomSession: LanRoomSession;
     roomCode: RoomCodeSession;
+    /** The QR Invite dialog opened or closed; the screen closes and reopens the room code around it. */
+    onInviteDialogChange?: (open: boolean) => void;
     chatHistory: ChatHistory;
     pregameController: PregameController;
     resetNonce?: number;
@@ -167,6 +169,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
     meshSession,
     roomSession,
     roomCode,
+    onInviteDialogChange,
     chatHistory,
     pregameController,
     resetNonce = 0,
@@ -312,6 +315,12 @@ export const LanSetup: React.FC<LanSetupProps> = ({
         setJoinDialogOpen(true);
     }, [joinNonce]);
 
+    // Before the invite below: the room code's channel closes first, so the mesh never holds two pending invites.
+    // It also runs on mount, so a remount that dropped an open dialog reopens the code.
+    useEffect(() => {
+        onInviteDialogChange?.(inviteDialogOpen);
+    }, [inviteDialogOpen]);
+
     useEffect(() => {
         if (inviteDialogOpen && meshSnapshot.isInRoom) {
             void handleCreateInvite();
@@ -358,6 +367,8 @@ export const LanSetup: React.FC<LanSetupProps> = ({
             },
         };
     }, [meshSnapshot, roomSnapshot, roomCodeSnapshot]);
+
+    useEffect(() => () => debugCodeSessionRef.current?.dispose(), []);
 
     const newDebugCodeSession = (url: string): RoomCodeSession => {
         debugCodeSessionRef.current?.dispose();

@@ -27,7 +27,8 @@ export interface RoomCodeClock {
     clearTimeout(handle: unknown): void;
 }
 
-export type RoomCodeOpen = (url: string) => Promise<{ channel: PairingChannel; room: RoomInfo }>;
+/** Open `url` and wait for the room. An abort of `signal` closes a socket that is still waiting. */
+export type RoomCodeOpen = (url: string, signal?: AbortSignal) => Promise<{ channel: PairingChannel; room: RoomInfo }>;
 
 export interface RoomCodeSessionOptions {
     /** Signalling server (ws:// or wss://); absent = state `off`. */
@@ -80,7 +81,7 @@ export class RoomCodeSession {
     constructor(options: RoomCodeSessionOptions) {
         this.url = options.url;
         this.mesh = options.mesh;
-        this.open = options.open ?? ((url) => WebSocketPairingChannel.open(url));
+        this.open = options.open ?? ((url, signal) => WebSocketPairingChannel.open(url, WebSocket, signal));
         this.clock = options.clock ?? realClock;
         this.snapshot = { state: this.url ? 'idle' : 'off' };
     }
@@ -119,11 +120,13 @@ export class RoomCodeSession {
         const attempt = this.attempt;
         const role = next.role!;
         this.set(next);
+        const opening = new AbortController();
         this.timer = this.clock.setTimeout(() => {
+            opening.abort();
             this.endAttempt(1000);
             this.fail(role, 'unreachable');
         }, OPEN_TIMEOUT_MS);
-        this.open(target).then(({ channel, room }) => {
+        this.open(target, opening.signal).then(({ channel, room }) => {
             if (attempt !== this.attempt) {
                 channel.close(1000);
                 return;
@@ -153,6 +156,7 @@ export class RoomCodeSession {
         return {
             onError: () => {
                 if (attempt === this.attempt) {
+                    this.endAttempt(PAIRING_FAILED);
                     this.fail(role, 'failed');
                 }
             },
@@ -179,15 +183,16 @@ export class RoomCodeSession {
         if (attempt !== this.attempt) {
             return;
         }
+        // The socket is closed already: nothing to close again.
+        this.channel = undefined;
         this.endAttempt(code);
-        if (code === 1000) {
-            // The mesh closes the channel with 1000 once the peer is connected; a 1000 before that is not a pairing.
-            if (this.snapshot.state === 'pairing') {
-                this.set({ ...this.snapshot, state: 'paired' });
-            }
+        if (code === 1000 && this.snapshot.state === 'pairing') {
+            // The pairing closes the channel with 1000 once the peer paired over it is connected (SPEC-NET-SIG-18).
+            this.set({ ...this.snapshot, state: 'paired' });
             return;
         }
-        this.fail(role, REASON_BY_CODE[code] ?? 'failed');
+        // A 1000 with no pairing in progress still ends the code: the host gets New Code (SPEC-NET-SIG-37).
+        this.fail(role, REASON_BY_CODE[code] ?? 'failed', role === 'host');
     }
 
     /** Stop the attempt: its timer, its late events, and the channel (closed with `code`; a code the server already sent is not repeated). */
@@ -204,8 +209,8 @@ export class RoomCodeSession {
         }
     }
 
-    private fail(role: 'host' | 'guest', reason: RoomCodeReason): void {
-        this.set({ state: 'error', role, reason, canRenew: role === 'host' && reason === 'expired', code: role === 'guest' ? this.snapshot.code : undefined });
+    private fail(role: 'host' | 'guest', reason: RoomCodeReason, canRenew = role === 'host' && reason === 'expired'): void {
+        this.set({ state: 'error', role, reason, canRenew, code: role === 'guest' ? this.snapshot.code : undefined });
     }
 
     private clearTimer(): void {
