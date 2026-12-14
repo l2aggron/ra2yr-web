@@ -1,5 +1,14 @@
 import { ObjectType } from "@/engine/type/ObjectType";
+import { Coords } from "@/game/Coords";
+import type { Game } from "@/game/Game";
+import { EvacuateTransportTask } from "@/game/gameobject/task/EvacuateTransportTask";
+import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
+import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { DockableTrait } from "@/game/gameobject/trait/DockableTrait";
+import { ADJACENT_CELL } from "@/game/gameobject/trait/ParasiteableTrait";
+import { fleeFacing8 } from "@/game/gameobject/unit/crush";
+import { ZoneType } from "@/game/gameobject/unit/ZoneType";
+import type { Tile } from "@/game/map/Tile";
 import type { TeamType } from "@/game/team/TeamTypes";
 import { actionHouse, houseOfType, type TriggerHouse } from "@/game/trigger/triggerHouse";
 import type { SpeedType } from "@/game/type/SpeedType";
@@ -12,9 +21,11 @@ import { pushHashString } from "@/util/math";
  * recruitment (0x6EAA90), the team centre (CalcCenter 0x6EAEE0) and the threat sum, the parts of
  * TeamClass::Update 0x6E9140 that are not the script stepper, the pointer expiry 0x6EAE60 and the
  * destructor 0x6E8DE0. Since 1.6b-2b part 1 also four of the five join tests that were open, SetTarget(0)
- * on the recruit and the idle order a live member gets on leaving. The stepper and its gates are
- * row 1.6c; the mission test 0x5B36E0 is row 1.6b-2b part 2; the regroup cell is row 1.6b-2c.
- * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-10..21, -44..-66. `c:N` and `asm:N` are lines of
+ * on the recruit and the idle order a live member gets on leaving. Since 1.6b-2c the regroup cell
+ * (Focus +0x40) of the stop 0x6EA0D0 with Safety_Point 0x4CBC40 and FetchALeader 0x6EC3D0, and
+ * UpdateMembers 0x6EBAD0. The stepper and its gates are row 1.6c; the mission test 0x5B36E0 is row
+ * 1.6b-2b part 2.
+ * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-10..21, -44..-66, -80..-88. `c:N` and `asm:N` are lines of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c and .asm.
  */
 
@@ -51,6 +62,10 @@ export interface TeamMember {
         speedType?: SpeedType;
         /** TechnoType+0xE0D `AirportBound` (asm:52533-52545): the radio test spares such an aircraft. */
         airportBound?: boolean;
+        /** TechnoType+0x5FC `LeadershipRating`: FetchALeader takes the highest (SPEC-TEAM-82). */
+        leadershipRating: number;
+        /** TechnoType+0xD6A `BalloonHover`: UpdateMembers re-sends such a member (SPEC-TEAM-85). */
+        balloonHover?: boolean;
     };
     /** The map tag the object carries (ObjectClass+0x34). */
     tag?: unknown;
@@ -64,7 +79,17 @@ export interface TeamMember {
     recruitableB: boolean;
     /** +0x689: the member has reached the team (SPEC-TEAM-45). */
     teamInitiated: boolean;
-    position: { getMapPosition(): { x: number; y: number } | undefined };
+    position: {
+        getMapPosition(): { x: number; y: number } | undefined;
+        /** `y` is the height: Location.Z of retail (ObjectClass+0xA4), here 104.5 per level. */
+        readonly worldPosition?: { y: number };
+        /** The height above the tile in levels; GetHeight (vtable +0x1C8 = 0x5F5F40) is its sign. */
+        readonly tileElevation?: number;
+    };
+    /** ZoneType.Air is IsInAir (vtable +0x54) of the port. */
+    zone?: ZoneType;
+    /** The locomotor's Is_Moving (+0x674, its vtable +0x10). */
+    moveTrait?: { isMoving(): boolean };
     transportTrait?: { units: readonly any[] };
     /** +0x425 IsCrashing. */
     isCrashing?: boolean;
@@ -86,14 +111,45 @@ export interface TeamMember {
         currentTarget?: { obj?: unknown };
         dropTarget(obj: TeamMember, target: unknown): void;
     };
-    /** The order queue: clearOrders + cancelAllTasks is the port's Stop, its EnterIdleMode. */
-    unitOrderTrait?: { clearOrders(): void; cancelAllTasks(): void };
+    /**
+     * The order queue: clearOrders + cancelAllTasks is the port's Stop, its EnterIdleMode. The
+     * tasks stand for the mission and the NavCom (+0x5A4) of retail (`currentTask`).
+     */
+    unitOrderTrait?: {
+        clearOrders(): void;
+        cancelAllTasks(): void;
+        getTasks(): readonly TeamTask[];
+        addTask(task: MoveTask): void;
+    };
+}
+
+/** A task of a member's order queue, as UpdateMembers reads it (Task satisfies it). */
+export interface TeamTask {
+    status: TaskStatus;
+}
+
+/** A building of the owner, as the stop's search reads it (Building satisfies it). */
+export interface TeamBuilding {
+    readonly id: number;
+    isSpawned: boolean;
+    limboData?: unknown;
+    /** The WeaponType of GetWeapon(0) (vtable +0x3F8 = 0x4526F0 for a building). */
+    primaryWeapon?: unknown;
+    /** BuildingType+0x16A9 `UnitRepair`. */
+    rules: { unitRepair: boolean; wall?: boolean };
+    /**
+     * getMapPosition is BuildingClass::GetCoords 0x447AC0, the foundation centre: ObjectFactory
+     * gives a building the centre offset of Building.getFoundationCenterSpot.
+     */
+    position: { getMapPosition(): { x: number; y: number } | undefined; readonly worldPosition?: { y: number } };
 }
 
 /** A map tile as the team holds it (CellClass). */
 export interface TeamTile {
     rx: number;
     ry: number;
+    /** The tile height in levels (Tile.z); a waypoint tile of the test fakes has none. */
+    z?: number;
 }
 
 /** An object on a tile, as the centre's occupancy test reads it (GameObject satisfies it). */
@@ -110,7 +166,15 @@ export interface TeamGame {
     currentTick: number;
     teamData?: { readonly teamTypes: readonly TeamType[] };
     rules: {
-        general: { dissolveUnfilledTeamDelay: number };
+        general: {
+            dissolveUnfilledTeamDelay: number;
+            /** `Stray`, Rules+0x171C, leptons (SPEC-TEAM-84). */
+            stray: number;
+            /** `RelaxedStray`, Rules+0x1720, leptons (SPEC-TEAM-84). */
+            relaxedStray: number;
+            /** `CloseEnough`, Rules+0x1718, leptons (SPEC-TEAM-86). */
+            closeEnoughLeptons: number;
+        };
         findCountryByName(text: string): string | undefined;
         getCountryNames(): string[];
     };
@@ -137,6 +201,12 @@ const OTHER_GROUP_PENALTY = 12800;
 const UNLOAD_ACTION = 8;
 /** Action house values 4475..4482: the house on start location 0..7 (triggerHouse.ts). */
 const START_LOCATION_HOUSE_FIRST = 4475;
+/** Script actions 53 and 54 (the two gathers): UpdateMembers reads RelaxedStray (c:619549-619553, c:619580-619584). */
+const GATHER_ACTIONS = [53, 54];
+/** Script action 3: a next line of this action lets a member count as arrived (c:619589-619602). */
+const NEXT_ACTION_ARRIVES = 3;
+/** The best cost the building search starts from (c:618326). */
+const NO_COST = 0x7fffffff;
 
 /**
  * HouseClass::IsHumanControlled 0x50B730 (c:225012-225021): the human flag (+0x1EC); in a
@@ -210,7 +280,7 @@ function distSq(obj: TeamMember, x: number, y: number): number {
 }
 
 /** InLimbo (ObjectClass+0x81), with IsInPlayfield (+0x3D5) folded in: the port has one state for both. */
-function isInLimbo(obj: TeamMember): boolean {
+function isInLimbo(obj: { isSpawned: boolean; limboData?: unknown }): boolean {
     return !obj.isSpawned || (obj.limboData !== undefined && obj.limboData !== null);
 }
 
@@ -264,15 +334,125 @@ function blocksCentre(game: TeamGame, obj: TeamMember, tile: TeamTile): boolean 
         .some((other) => other !== (obj as unknown) && (other.isTechno() || other.isTerrain()));
 }
 
+/** A coordinate in leptons, as vtable +0x48 (GetCoords) gives it. */
+interface Coord3 {
+    x: number;
+    y: number;
+    z: number;
+}
+
 /**
- * The distance 0x5F6500 from a member to the team's Focus (+0x40): 2D int32, and 0 while the
- * focus is empty (asm:874483-874534).
- * ceiling: the port has no Focus field: nothing writes it before 1.6b-2c (the regroup cell) or
- * 1.6c (the script actions), so the distance is 0 and the closest search keeps the last
- * candidate (SPEC-TEAM-52). Upgrade path: the field and its writer, row 1.6b-2c.
+ * GetCoords (vtable +0x48) of a cell or an object. A cell: CellClass 0x486840 (c:107336-107354),
+ * the centre (x * 256 + 128, y * 256 + 128) at the floor height. An object: its map position and
+ * world height; a building's map position is BuildingClass::GetCoords 0x447AC0, the foundation
+ * centre (c:61751-61770).
+ * ceiling: the height is the port's world height, 104.5 leptons per level (Coords.tileHeightToWorld)
+ * where retail's LevelHeight is 104, and a cell's floor is its tile level with no ramp height at
+ * the centre. Exact on flat ground. Upgrade path: the engine on 104 (crush.ts, HoverBobTrait.ts).
  */
-function focusDistance(_obj: TeamMember): number {
-    return 0;
+function coordsOf(target: TeamTile | TeamMember | TeamBuilding): Coord3 {
+    if (!("position" in target)) {
+        return { x: (target.rx << 8) + 128, y: (target.ry << 8) + 128, z: Coords.tileHeightToWorld(target.z ?? 0) | 0 };
+    }
+    const position = target.position.getMapPosition();
+    return { x: (position?.x ?? 0) | 0, y: (position?.y ?? 0) | 0, z: (target.position.worldPosition?.y ?? 0) | 0 };
+}
+
+/** The cell of a coordinate (Coord::To_Cell: a signed `/ 256`). */
+function cellCoords(coord: Coord3): TeamTile {
+    return { rx: Math.trunc(coord.x / 256), ry: Math.trunc(coord.y / 256) };
+}
+
+/** The 3D distance of two coordinates, `Math::Sqrt` then RoundToInt (0x7C5F00, which chops). */
+function distance3(a: Coord3, b: Coord3): number {
+    const dx = a.x - b.x;
+    const dy = a.y - b.y;
+    const dz = a.z - b.z;
+    return Math.trunc(Math.sqrt(dx * dx + dz * dz + dy * dy));
+}
+
+/**
+ * ObjectClass::DistanceTo 0x5F6360 (c:419624-419650) for a target that is not a building: the 3D
+ * distance in leptons. No target gives 0 (c:419638-419639).
+ */
+function distanceTo(from: TeamMember, to: TeamTile | TeamMember | undefined): number {
+    return to ? distance3(coordsOf(from), coordsOf(to)) : 0;
+}
+
+/**
+ * Safety_Point 0x4CBC40 (c:170467-170615; ReSource names it WalkPathfindingLine), called on the
+ * leader with (src, dst, start, end): the first cell near `dst` on the side away from `src` that
+ * the leader may stand on, or none. The facing `dir` is `(octant + 3) & 7` of the bearing from
+ * `src` to `dst`, which is `fleeFacing8(dst, src, 5)`. For each distance d from `start` up to
+ * `end` (excluded) the walk starts at `dst + d * AdjacentCell[dir]`, a cell it does not test: an
+ * odd `dir` takes 2d steps along `(dir + 3) & 7`, an even one d steps along `(dir + 2) & 7`, then
+ * d along `(dir + 4) & 7`. The first stepped cell whose IsCellOccupied (vtable +0x1AC, called with
+ * (cell, facing, -1, 0, 1)) gives 0 is the result.
+ * ceiling: IsCellOccupied is `blocksCentre`, the approximation of SPEC-TEAM-53; the facing is not
+ * read. A cell off the map counts as blocked: retail's MapClass gives a cell for any coordinate.
+ * Upgrade path: the three IsCellOccupied overrides (see `blocksCentre`).
+ */
+function safetyPoint(game: TeamGame, leader: TeamMember, src: TeamTile, dst: TeamTile, start: number, end: number): TeamTile | undefined {
+    const dir = fleeFacing8({ x: dst.rx, y: dst.ry }, { x: src.rx, y: src.ry }, 5);
+    for (let distance = start; distance < end; distance++) {
+        let rx = dst.rx + distance * ADJACENT_CELL[dir][0];
+        let ry = dst.ry + distance * ADJACENT_CELL[dir][1];
+        const legs: [number, number][] = dir & 1
+            ? [[(dir + 3) & 7, 2 * distance]]
+            : [[(dir + 2) & 7, distance], [(dir + 4) & 7, distance]];
+        for (const [facing, steps] of legs) {
+            for (let step = 0; step < steps; step++) {
+                rx += ADJACENT_CELL[facing][0];
+                ry += ADJACENT_CELL[facing][1];
+                const tile = game.map.tiles.getByMapCoords(rx, ry);
+                if (tile && !blocksCentre(game, leader, tile)) {
+                    return tile;
+                }
+            }
+        }
+    }
+    return undefined;
+}
+
+/**
+ * The member's current order, which stands for its mission and NavCom (+0x5A4): the first task of
+ * the queue that is not being cancelled or done, the one that runs once the cancels settle.
+ * ceiling: one closed seam for the mission model of row 1.6b-2b part 2: Move (2) = a MoveTask of
+ * that exact class, NavCom = the target tile of the first live MoveTask of the queue (`navCom`)
+ * and no NavCom without one, Unload (16) = an
+ * EvacuateTransportTask. The queued mission (+0xB4) is not read. Upgrade path: the missions of
+ * row 1.6b-2b part 2.
+ */
+function currentTask(obj: TeamMember): TeamTask | undefined {
+    return obj.unitOrderTrait?.getTasks().find((task) => task.status === TaskStatus.NotStarted || task.status === TaskStatus.Running);
+}
+
+/**
+ * The NavCom (+0x5A4) by the seam of `currentTask`: the target tile of the first MoveTask of the
+ * queue that has not started or runs. Not only the current task: a running task that cannot be
+ * cancelled (ExitFactoryTask, CheerTask) stays ahead of the MoveTask a send queued, and retail's
+ * NavCom is set once (c:619560-619564, c:619616-619617), so the member must not read as having none.
+ */
+function navCom(obj: TeamMember): TeamTile | undefined {
+    const task = obj.unitOrderTrait?.getTasks()
+        .find((task) => (task.status === TaskStatus.NotStarted || task.status === TaskStatus.Running) && task.constructor === MoveTask);
+    // `targetTile` is a TS-protected field of MoveTask; the team reads it through this structural type.
+    return task ? (task as unknown as { targetTile: TeamTile }).targetTile : undefined;
+}
+
+/** GetCurrentMission (vtable +0x184) is Unload (16), by the seam of `currentTask`. */
+function isUnloading(obj: TeamMember): boolean {
+    return currentTask(obj) instanceof EvacuateTransportTask;
+}
+
+/** TarCom (+0x2B4) is set. */
+function hasTarget(obj: TeamMember): boolean {
+    return !!obj.attackTrait?.currentTarget;
+}
+
+/** Two cells are the same cell. */
+function sameCell(a: TeamTile, b: TeamTile): boolean {
+    return a.rx === b.rx && a.ry === b.ry;
 }
 
 export class Team {
@@ -288,6 +468,15 @@ export class Team {
     zone: TeamTile | TeamMember | undefined;
     /** +0x38: the member CalcCenter found closest to the focus (SPEC-TEAM-52). */
     closestMember: TeamMember | undefined;
+    /**
+     * +0x40 Focus: the regroup cell (SPEC-TEAM-83). The constructor gives none; the stop 0x6EA0D0
+     * writes the cell its building search picks (c:618389). CalcCenter (0x5F6500) and UpdateMembers
+     * read it. Retail's field is an AbstractClass pointer; its other writers (0x6E9050, the running
+     * update c:617710-617722, the script handler c:620971, the pointer expiry c:618923) belong to
+     * row 1.6c, which widens the type to an object. A cell is never destroyed, so the port's
+     * pointer expiry (`forgetTeamObject`) leaves the focus.
+     */
+    focus: TeamTile | undefined;
     /** +0x4C: the sum of the members' threat values (SPEC-TEAM-55). */
     threat = 0;
     /** +0x70: the tag its members carry. */
@@ -561,11 +750,25 @@ export class Team {
     }
 
     /**
-     * The stop of 0x6EA0D0 (c:618307-618324): the script stops with the cursor at -1. A team with
+     * The stop of 0x6EA0D0 (c:618307-618390): the script stops with the cursor at -1. A team with
      * no member loses its zone; a team with members runs CalcCenter, and an empty zone then takes
      * the closest member, or the stop ends there when there is none.
-     * ceiling: the building search and UpdateMembers after that (c:618325-618390): the regroup
-     * cell +0x40 and the members sent there; row 1.6b-2c.
+     * Then the regroup cell (SPEC-TEAM-80, -81, -83). The anchor is the zone's cell, the best cost
+     * 0x7FFFFFFF (c:618318-618330). Each building of the owner (+0x6C, the count +0x78 read once)
+     * that is not in limbo (+0x81) and whose GetWeapon(0) (vtable +0x3F8) has no WeaponType costs
+     * the chopped 3D distance from its coordinates to the zone's, times the threat of its cell + 1;
+     * `UnitRepair` (+0x16A9) halves the cost by a signed `/ 2` (c:618338-618354,
+     * asm:1288895-1288906). WHEN a cost is below the best (strict, asm:1288909-1288910), Safety_Point
+     * of the leader (FetchALeader, inlined at c:618356-618371) runs from the anchor to the
+     * building's cell with (2, 4); a result other than (0,0) becomes the best cost and the cell.
+     * Focus = that cell (c:618389), then UpdateMembers (c:618390).
+     * ceiling: the threat of the cell (0x56BCD0, c:302797-302810: the house's ThreatPosedEstimates,
+     * 130 x 130 entries of 4 x 4 cells at house + 0x59F0 by c:302809, written by 0x509400 and
+     * 0x4FA2E0) is 0: the port keeps no threat map. Upgrade path: the house threat map, a new row.
+     * ceiling: the buildings are walked in id order (creation order); retail walks the house's
+     * building vector, whose order removals change. Upgrade path: a building vector on the house.
+     * ceiling: GetWeapon(0) is `primaryWeapon`; BuildingClass 0x4526F0 first tries the weapon of an
+     * upgrade (+0x5EC). Upgrade path: upgrade weapons on the building.
      */
     private stop(): void {
         this.isRunning = false;
@@ -580,6 +783,201 @@ export class Team {
                 return;
             }
             this.zone = this.closestMember;
+        }
+        const anchor = coordsOf(this.zone);
+        const anchorCell = cellCoords(anchor);
+        let best = NO_COST;
+        let focusCell = anchorCell;
+        const buildings = ([...this.owner.getOwnedObjectsByType(ObjectType.Building, true)] as TeamBuilding[]).sort((a, b) => a.id - b.id);
+        for (const building of buildings) {
+            // A wall is no candidate: retail places a wall building as its overlay (BuildingTypeClass
+            // ToOverlay, building_type.hpp:97; GAWALL is [OverlayTypes] 3 of rulesmd.ini), so it is
+            // never in the house's building vector. The port spawns it as a Building.
+            if (isInLimbo(building) || building.primaryWeapon || building.rules.wall) {
+                continue;
+            }
+            const at = coordsOf(building);
+            const threat = 0;
+            let cost = Math.imul(distance3(at, anchor), threat + 1);
+            if (building.rules.unitRepair) {
+                cost = Math.trunc(cost / 2);
+            }
+            if (cost < best) {
+                const leader = this.fetchLeader();
+                const point = leader && safetyPoint(this.game, leader, anchorCell, cellCoords(at), 2, 4);
+                if (point && (point.rx !== 0 || point.ry !== 0)) {
+                    best = cost;
+                    focusCell = point;
+                }
+            }
+        }
+        this.focus = this.game.map.tiles.getByMapCoords(focusCell.rx, focusCell.ry) ?? undefined;
+        this.updateMembers();
+    }
+
+    /**
+     * FetchALeader 0x6EC3D0 (c:619901-619929), which the stop inlines: from the list head, the
+     * member that is alive (+0x90), has hit points (+0x6C), is not in limbo (+0x81) and is
+     * initiated (+0x689) or an aircraft (WhatAmI 2), of the highest `LeadershipRating` (TechnoType
+     * +0x5FC), by a strict `>` from -1, so a tie keeps the first. None such gives the list head.
+     */
+    fetchLeader(): TeamMember | undefined {
+        let leader = this.members[0];
+        let best = -1;
+        for (const member of this.members) {
+            const rating = member.rules.leadershipRating;
+            if (!member.isDestroyed
+                && (member.healthTrait?.getHitPoints() ?? 0) !== 0
+                && !isInLimbo(member)
+                && (member.teamInitiated || member.type === ObjectType.Aircraft)
+                && rating > best) {
+                leader = member;
+                best = rating;
+            }
+        }
+        return leader;
+    }
+
+    /** The distance 0x5F6500 (asm:874483-874534) from a member to the Focus: 2D int32 squared, 0 with no focus. */
+    private focusDistance(obj: TeamMember): number {
+        return this.focus ? distSq(obj, (this.focus.rx << 8) + 128, (this.focus.ry << 8) + 128) : 0;
+    }
+
+    /** The action of the current script line (0x691500): -1 at the cursor -1. */
+    private currentAction(): number {
+        return this.cursor === -1 ? -1 : this.type.script?.lines[this.cursor]?.action ?? -1;
+    }
+
+    /** ScriptClass::GetNextAction 0x691540: the action of the line after the cursor, -1 past the end. */
+    private nextAction(): number {
+        const lines = this.type.script?.lines ?? [];
+        return this.cursor + 1 < lines.length ? lines[this.cursor + 1].action : -1;
+    }
+
+    /** The cell of the zone: the zone itself, or the cell a member zone stands on. */
+    private zoneTile(): TeamTile | undefined {
+        const zone = this.zone;
+        if (!zone) {
+            return undefined;
+        }
+        if (!isMemberZone(zone)) {
+            return zone;
+        }
+        const cell = cellCoords(coordsOf(zone));
+        return this.game.map.tiles.getByMapCoords(cell.rx, cell.ry) ?? undefined;
+    }
+
+    /**
+     * QueueMission(Move) and SetDestination(tile) of retail, by the seam of `currentTask`: the
+     * Stop, then a MoveTask to the tile. `dropTarget` is the SetTarget(0) that the gather of an
+     * uninitiated member adds (c:619563).
+     */
+    private sendTo(obj: TeamMember, tile: TeamTile, dropTarget: boolean): void {
+        const attack = obj.attackTrait;
+        if (dropTarget && attack?.currentTarget) {
+            attack.dropTarget(obj, attack.currentTarget.obj);
+        }
+        obj.unitOrderTrait?.clearOrders();
+        obj.unitOrderTrait?.cancelAllTasks();
+        obj.unitOrderTrait?.addTask(new MoveTask(this.game as unknown as Game, tile as Tile, false));
+    }
+
+    /**
+     * UpdateMembers 0x6EBAD0 (c:619511-619672). It returns with no member or with no Focus; the
+     * gate 0x6EBF50 (+0x7C) always lets it on. For each member, head first (SPEC-TEAM-84..87):
+     * 1. Alive, with hit points, not in limbo and not initiated: the stray is `RelaxedStray` while
+     *    the current action is 53 or 54, else `Stray`. Within the stray of the zone (0x5F6360) the
+     *    member gets the initiated mark; else, with no NavCom, it gets Move, SetTarget(0) and the
+     *    zone as its destination, and "all arrived" goes off (c:619544-619568).
+     * 2. Unload as the mission turns "all arrived" off. A dead, limbo, unloading or uninitiated
+     *    non-aircraft member is not checked further (c:619569-619579).
+     * 3. The stray again, doubled while the member is in the air. The member has arrived WHEN it
+     *    is within the stray of the Focus, its height is 0 or more or the next action is 3, and it is
+     *    not an aircraft, or its Z is 0 or less, or its cell is the Focus, or the next action is 3
+     *    (c:619580-619602). An arrived member on Move whose NavCom is within `CloseEnough` and whose
+     *    locomotor stands gets SetDestination(0) and EnterIdleMode(0,1), unless it has a target
+     *    (c:619649-619668).
+     * 4. A member that has not arrived and has a target under `Aggressive` (TeamType +0xAD) fights:
+     *    it is not touched and not counted. Any other gets Move, and with no NavCom the Focus as
+     *    its destination; a NavCom other than the Focus is replaced only for `BalloonHover` or an
+     *    aircraft whose NavCom is its own cell (c:619604-619627). "All arrived" goes off.
+     * 5. A NavCom left turns "all arrived" off, unless an aircraft's NavCom is its own cell or a
+     *    `BalloonHover` member is inside the stray (c:619628-619635; +0x14 bit 1 is the Techno flag).
+     * WHEN at least one member was checked and all arrived, a running team (+0x7F) sets +0x80
+     * (c:619641-619645).
+     * ceiling: +0x3C copies into an empty Focus first (c:619538); the port has no +0x3C (row 1.6c).
+     * ceiling: a member zone is a destination by its cell; retail's NavCom then follows the
+     * object. Upgrade path: a MoveTask that follows an object.
+     * ceiling: +0x68E, which makes a fighting member drop its target (c:619606-619608), has no
+     * writer in the port, so such a member always fights. Upgrade path: its writer, row 1.6c.
+     * ceiling: EnterIdleMode(0,1) is the port's Stop, which also cancels the MoveTask that stands
+     * for the NavCom, as in LiberateMember (SPEC-TEAM-66).
+     */
+    updateMembers(): void {
+        if (this.members.length === 0 || !this.focus) {
+            return;
+        }
+        const focus = this.focus;
+        const general = this.game.rules.general;
+        const stray = GATHER_ACTIONS.includes(this.currentAction()) ? general.relaxedStray : general.stray;
+        const nextArrives = this.nextAction() === NEXT_ACTION_ARRIVES;
+        let allArrived = true;
+        let checked = false;
+        for (const member of [...this.members]) {
+            const live = !member.isDestroyed && (member.healthTrait?.getHitPoints() ?? 0) !== 0 && !isInLimbo(member);
+            if (live && !member.teamInitiated) {
+                if (distanceTo(member, this.zone) <= stray) {
+                    member.teamInitiated = true;
+                }
+                else {
+                    const zoneTile = this.zoneTile();
+                    if (!navCom(member) && zoneTile) {
+                        this.sendTo(member, zoneTile, true);
+                    }
+                    allArrived = false;
+                }
+            }
+            const unloading = isUnloading(member);
+            if (unloading) {
+                allArrived = false;
+            }
+            const aircraft = member.type === ObjectType.Aircraft;
+            if (!live || (!member.teamInitiated && !aircraft) || unloading) {
+                continue;
+            }
+            const reach = member.zone === ZoneType.Air ? stray * 2 : stray;
+            checked = true;
+            const distance = distanceTo(member, focus);
+            const here = coordsOf(member);
+            const arrived = distance <= reach
+                && ((member.position.tileElevation ?? 0) >= 0 || nextArrives)
+                && (!aircraft || here.z <= 0 || sameCell(cellCoords(here), focus) || nextArrives);
+            if (arrived) {
+                const nav = navCom(member);
+                if (nav && distanceTo(member, nav) <= general.closeEnoughLeptons && !member.moveTrait?.isMoving() && !hasTarget(member)) {
+                    member.unitOrderTrait?.clearOrders();
+                    member.unitOrderTrait?.cancelAllTasks();
+                }
+            }
+            else {
+                if (this.type.aggressive && hasTarget(member)) {
+                    continue;
+                }
+                const nav = navCom(member);
+                if (!nav || (!sameCell(nav, focus) && (member.rules.balloonHover || (aircraft && sameCell(nav, cellCoords(here)))))) {
+                    this.sendTo(member, focus, false);
+                }
+                allArrived = false;
+            }
+            const nav = navCom(member);
+            const parked = aircraft && !!nav && sameCell(nav, cellCoords(here));
+            const hovering = !!member.rules.balloonHover && distance < reach;
+            if (nav && !parked && !hovering) {
+                allArrived = false;
+            }
+        }
+        if (checked && allArrived && this.isRunning) {
+            this.stepCompleted = true;
         }
     }
 
@@ -630,7 +1028,7 @@ export class Team {
                 count++;
             }
             if ((member.rules.passengers ?? 0) <= 0 || !member.rules.naval) {
-                const distance = focusDistance(member);
+                const distance = this.focusDistance(member);
                 if (!closestDistance || distance < closestDistance) {
                     closestDistance = distance;
                     closest = member;
@@ -752,13 +1150,15 @@ export class Team {
     }
 
     /**
-     * TeamClass::Update 0x6E9140, the parts of 1.6b-1 and 1.6b-2a: the count when the list
+     * TeamClass::Update 0x6E9140, the parts of 1.6b-1, 1.6b-2a and 1.6b-2c: the count when the list
      * changed (c:617595-617596), the stop (c:617597-617600), the start (c:617601-617617),
      * CalcCenter while the team reforms (+0x7B) or runs (+0x7F) or has no zone or no closest
-     * member (c:617618-617619), the recruit (c:617620-617638) and the dissolve (c:617639-617662).
+     * member (c:617618-617619), the recruit (c:617620-617638), the dissolve (c:617639-617662), and
+     * UpdateMembers while the team does not run (+0x7F off, c:617673-617677, SPEC-TEAM-88).
      * ceiling: not ported here: the suspend timer (c:617576-617593, +0x83 is never set yet) and
-     * everything after the dissolve (c:617665-617728, the stepper gates and the stepper, row 1.6c). The trigger walk for event
-     * 23 on the dissolve (c:617644-617655) needs +0x82, which only the stepper sets.
+     * the branch of a running team (c:617678-617728, the stepper gates and the stepper, row 1.6c).
+     * The trigger walk for event 23 on the dissolve (c:617644-617655) needs +0x82, which only the
+     * stepper sets.
      */
     update(): void {
         if (this.needsCount && !this.countStrength()) {
@@ -787,7 +1187,11 @@ export class Team {
             const age = (this.game.currentTick - this.creationTick) | 0;
             if (this.isHasBeen || (!this.game.isCampaign && age > this.game.rules.general.dissolveUnfilledTeamDelay)) {
                 this.destroy();
+                return;
             }
+        }
+        if (!this.isRunning) {
+            this.updateMembers();
         }
     }
 
@@ -854,8 +1258,8 @@ export function forgetTeamObject(game: TeamGame, obj: unknown): void {
  * with no team is unchanged. Else the team count, then per team in vector order: the TeamType
  * index, the owner's house index, the creation tick, the flag mask, the six counts, the total,
  * the cursor, the tag id (-1 for none), the zone (a tile: rx and ry; a member: -2 and its id;
- * none: -1), the threat sum, the closest member's id (-1 for none), then per member, head first:
- * its id, group, mark B and initiated mark.
+ * none: -1), the threat sum, the closest member's id (-1 for none), the focus (rx and ry; none:
+ * -1), then per member, head first: its id, group, mark B and initiated mark.
  */
 export function pushTeamsHash(out: number[], game: TeamGame): void {
     if (game.teams.length === 0) {
@@ -877,6 +1281,12 @@ export function pushTeamsHash(out: number[], game: TeamGame): void {
             out.push(team.zone.rx, team.zone.ry);
         }
         out.push(team.threat, team.closestMember?.id ?? -1);
+        if (team.focus) {
+            out.push(team.focus.rx, team.focus.ry);
+        }
+        else {
+            out.push(-1);
+        }
         for (const member of team.members) {
             out.push(member.id, member.teamGroup, member.recruitableB ? 1 : 0, member.teamInitiated ? 1 : 0);
         }
@@ -898,6 +1308,7 @@ export function debugTeams(game: TeamGame): unknown[] {
         zone: !team.zone ? null : isMemberZone(team.zone) ? { member: team.zone.id } : [team.zone.rx, team.zone.ry],
         threat: team.threat,
         closest: team.closestMember?.id ?? null,
+        focus: team.focus ? [team.focus.rx, team.focus.ry] : null,
         members: team.members.map((member) => [member.id, member.teamGroup, member.recruitableB, member.teamInitiated]),
     }));
 }

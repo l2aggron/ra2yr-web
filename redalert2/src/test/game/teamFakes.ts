@@ -1,10 +1,12 @@
 // Fakes of the narrow interfaces of Team.ts (yr-port 1.6b-1 team-object, 1.6b-2a team-zone,
-// 1.6b-2b team-member-orders). Shared by TeamObject.test.ts, TeamZone.test.ts and
-// TeamMemberOrders.test.ts.
+// 1.6b-2b team-member-orders, 1.6b-2c team-regroup). Shared by TeamObject.test.ts,
+// TeamZone.test.ts, TeamMemberOrders.test.ts and TeamRegroup.test.ts.
 import { ObjectType } from '@/engine/type/ObjectType';
 import { DockableTrait } from '@/game/gameobject/trait/DockableTrait';
 import { createTeam, type Team, type TeamGame, type TeamHouse, type TeamMember } from '@/game/team/Team';
 import { ScriptType, TaskForce, TeamType, type TaskForceEntry } from '@/game/team/TeamTypes';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { SpeedType } from '@/game/type/SpeedType';
 
 export interface FakeHouse extends TeamHouse {
@@ -22,13 +24,32 @@ export interface FakeRules {
     speedByte: number;
     naval: boolean;
     airportBound?: boolean;
+    /** TechnoType+0x5FC `LeadershipRating` (default 5). */
+    leadershipRating: number;
+    /** BuildingType+0x16A9 `UnitRepair`. */
+    unitRepair?: boolean;
+    /** TechnoType+0xD6A `BalloonHover`. */
+    balloonHover?: boolean;
 }
 
-/** The calls a member's order trait received, in order ('clear' = clearOrders, 'cancel' = cancelAllTasks). */
+/** A task in a fake order queue: a real Task (MoveTask), or anything with a status. */
+export interface FakeTask {
+    status: TaskStatus;
+    cancel(): void;
+}
+
+/**
+ * The calls a member's order trait received, in order ('clear' = clearOrders, 'cancel' =
+ * cancelAllTasks), and its task queue. cancelAllTasks treats the queue as UnitOrderTrait does: a
+ * task that has not started leaves, a running one is cancelled and stays.
+ */
 export interface FakeOrders {
     calls: string[];
+    tasks: FakeTask[];
     clearOrders(): void;
     cancelAllTasks(): void;
+    getTasks(): FakeTask[];
+    addTask(task: FakeTask): void;
 }
 
 /** A member's attack trait: the current target and every dropTarget call, with the team the member held then. */
@@ -44,6 +65,13 @@ export interface FakeObject extends TeamMember {
     hitPoints: number;
     x: number;
     y: number;
+    /** The world height (ObjectPosition.worldPosition.y). */
+    z: number;
+    /** The height above the tile in levels (ObjectPosition.tileElevation). */
+    height: number;
+    /** MoveTrait.isMoving. */
+    moving: boolean;
+    zone: ZoneType;
     isCrashing: boolean;
     ammo: number | undefined;
     primaryWeapon: unknown;
@@ -65,8 +93,8 @@ export function house(name: string, f: { isAi?: boolean; isNeutral?: boolean; co
         country: f.countryId === undefined ? undefined : { id: f.countryId },
         startLocation: f.startLocation,
         objects: [],
-        getOwnedObjectsByType(type: ObjectType) {
-            return h.objects.filter((o) => o.type === type && !o.limboData);
+        getOwnedObjectsByType(type: ObjectType, includeLimbo = false) {
+            return h.objects.filter((o) => o.type === type && (includeLimbo || !o.limboData));
         },
     };
     return h;
@@ -82,7 +110,7 @@ export function unit(
     owner: FakeHouse,
     type: ObjectType,
     name: string,
-    f: { x?: number; y?: number; passengers?: number; group?: number; rules?: Partial<FakeRules> } = {},
+    f: { x?: number; y?: number; z?: number; passengers?: number; group?: number; rules?: Partial<FakeRules> } = {},
 ): FakeObject {
     const obj: FakeObject = {
         id: nextId++,
@@ -103,6 +131,7 @@ export function unit(
             // Speed=6 and above give a byte above 13 (TechnoRules.iniSpeedToByte).
             speedByte: 100,
             naval: false,
+            leadershipRating: 5,
             ...f.rules,
         },
         tag: undefined,
@@ -113,7 +142,16 @@ export function unit(
         teamInitiated: false,
         x: f.x ?? 0,
         y: f.y ?? 0,
-        position: { getMapPosition: () => ({ x: obj.x, y: obj.y }) },
+        z: f.z ?? 0,
+        height: 0,
+        moving: false,
+        zone: ZoneType.Ground,
+        position: {
+            getMapPosition: () => ({ x: obj.x, y: obj.y }),
+            get worldPosition() { return { y: obj.z }; },
+            get tileElevation() { return obj.height; },
+        },
+        moveTrait: { isMoving: () => obj.moving },
         isCrashing: false,
         ammo: undefined,
         primaryWeapon: undefined,
@@ -121,8 +159,15 @@ export function unit(
         traits: { find: (traitType: unknown) => (traitType === DockableTrait ? obj.dockable : undefined) },
         unitOrderTrait: {
             calls: [],
+            tasks: [],
             clearOrders() { this.calls.push('clear'); },
-            cancelAllTasks() { this.calls.push('cancel'); },
+            cancelAllTasks() {
+                this.calls.push('cancel');
+                this.tasks = this.tasks.filter((task) => task.status !== TaskStatus.NotStarted);
+                this.tasks.forEach((task) => task.cancel());
+            },
+            getTasks() { return [...this.tasks]; },
+            addTask(task: FakeTask) { this.tasks.push(task); },
         },
         attackTrait: {
             currentTarget: undefined,
@@ -143,12 +188,27 @@ export const inf = (owner: FakeHouse, f: { x?: number; y?: number; group?: numbe
 export const tank = (owner: FakeHouse, f: { x?: number; y?: number; passengers?: number; rules?: Partial<FakeRules> } = {}) => unit(owner, ObjectType.Vehicle, 'MTNK', f);
 export const jet = (owner: FakeHouse, f: { x?: number; y?: number; rules?: Partial<FakeRules> } = {}) => unit(owner, ObjectType.Aircraft, 'ORCA', f);
 
+/** The lepton coordinate of the centre of cell `n` (Cell2Coord: n * 256 + 128). */
+export const centre = (n: number) => n * 256 + 128;
+
+/**
+ * A 1x1 building of `owner` on cell (rx, ry): its coordinate is the cell centre, as
+ * BuildingClass::GetCoords 0x447AC0 gives for a foundation of 1x1. `z` is its world height.
+ */
+export function building(owner: FakeHouse, rx: number, ry: number, f: { z?: number; unitRepair?: boolean; weapon?: unknown } = {}): FakeObject {
+    const obj = unit(owner, ObjectType.Building, 'NAPOWR', { x: centre(rx), y: centre(ry), z: f.z, rules: { unitRepair: f.unitRepair ?? false } });
+    obj.primaryWeapon = f.weapon;
+    return obj;
+}
+
 export const TAGS = [{ id: '01000001' }, { id: '01000002' }];
 
 /** A map tile of the fake: one object per cell, so identity compares hold. */
 export interface FakeTile {
     rx: number;
     ry: number;
+    /** The tile height in levels (Tile.z). */
+    z: number;
 }
 
 /** Something else on a tile: a tree, a building of another house. */
@@ -180,7 +240,7 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
         const key = `${rx},${ry}`;
         let tile = tiles.get(key);
         if (!tile) {
-            tile = { rx, ry };
+            tile = { rx, ry, z: 0 };
             tiles.set(key, tile);
         }
         return tile;
@@ -195,7 +255,8 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
         currentTick: 0,
         teamData: { teamTypes: f.teamTypes ?? [] },
         rules: {
-            general: { dissolveUnfilledTeamDelay: 5000 },
+            // Stock rulesmd.ini [General]: Stray=2.0, RelaxedStray=3.0, CloseEnough=2.25 (ReadCoord leptons).
+            general: { dissolveUnfilledTeamDelay: 5000, stray: 512, relaxedStray: 768, closeEnoughLeptons: 576 },
             findCountryByName: (text: string) => countries.find((c) => c.toLowerCase() === text.toLowerCase()),
             getCountryNames: () => countries,
         },

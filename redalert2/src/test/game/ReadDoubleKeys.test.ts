@@ -350,8 +350,8 @@ const ROWS: Row[] = [
     ["SlaveMinerLongScan", "General", "coord", 197069, "game/rules/GeneralRules.ts"],
     ["SlaveMinerScanCorrection", "General", "coord", 197069, "game/rules/GeneralRules.ts"],
     ["AISuperDefenseDistance", "General", "coord", 197069, null],
-    ["Stray", "General", "coord", 197069, null],
-    ["RelaxedStray", "General", "coord", 197069, null],
+    ["Stray", "General", "coord", 197069, "game/rules/GeneralRules.ts"],
+    ["RelaxedStray", "General", "coord", 197069, "game/rules/GeneralRules.ts"],
     ["GuardModeStray", "General", "coord", 197069, null],
     ["CloseEnough", "General", "coord", 197069, "game/rules/GeneralRules.ts"],
     ["GuardRange", "TechnoType", "coord", 197069, "game/rules/TechnoRules.ts"],
@@ -383,8 +383,8 @@ describe('retail ReadDouble key fixture', () => {
             ROWS.filter((row) => row[2] === store && (row[4] !== null) === isRead).length;
         expect(ROWS.length).toBe(319);
         expect(new Set(ROWS.map(([key, section]) => `${section}:${key}`)).size).toBe(319);
-        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 92, 14, 28]);
-        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 77, 8, 14]);
+        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 92, 16, 28]);
+        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 77, 6, 14]);
     });
 
     test('AC-5: no listed key is read by getNumber or getFixed', () => {

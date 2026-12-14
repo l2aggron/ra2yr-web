@@ -96,6 +96,14 @@ export class GeneralRules {
     public bridgeVoxelMax!: number;
     public cliffBackImpassability!: number;
     public closeEnough!: number;
+    // [General] CloseEnough, Stray, RelaxedStray as retail holds them: INIClass::ReadCoord
+    // (asm:197056-197080: ReadDouble, x 256, RoundToInt, which chops) into Rules+0x1718 / +0x171C /
+    // +0x1720 (asm:1075368-1075400), over the ctor's 0x280 / 0x200 / 0x200 (asm:1062884-1062886).
+    // Leptons. UpdateMembers 0x6EBAD0 reads them (SPEC-TEAM-84..86); `closeEnough` above keeps
+    // the cell value for its other readers.
+    public closeEnoughLeptons: number = 0x280;
+    public stray: number = 0x200;
+    public relaxedStray: number = 0x200;
     public maxWaypointPathLength!: number;
     // Retail [General] TrackedUphill / TrackedDownhill / WheeledUphill /
     // WheeledDownhill (Rules+0x768 / +0x770 / +0x778 / +0x780, ReadDouble,
@@ -257,6 +265,9 @@ export class GeneralRules {
         // Retail [General] CloakingStages=9.
         this.cloakingStages = ini.getNumber('CloakingStages', 9);
         this.closeEnough = ini.getDouble('CloseEnough');
+        this.closeEnoughLeptons = Math.trunc(ini.getDouble('CloseEnough', 2.5) * 256);
+        this.stray = Math.trunc(ini.getDouble('Stray', 2) * 256);
+        this.relaxedStray = Math.trunc(ini.getDouble('RelaxedStray', 2) * 256);
         this.cMisl = new MissileRules('CMisl').readIni(ini);
         this.crew = new CrewRules().readIni(ini);
         this.defaultMirageDisguises = ini.getArray('DefaultMirageDisguises');

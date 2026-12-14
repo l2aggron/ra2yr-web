@@ -36,9 +36,11 @@ export class Techno extends GameObject {
      * (MapFile readers). They are not in `getHashFields`: the game's team term
      * (`pushTeamsHash`, SPEC-TEAM-50) folds team, group, mark B and initiated of every member.
      * During the game only AddMember writes them, on a tick when that term folds the object as a
-     * member; LiberateMember leaves group and mark B as they were (c:618672-618677), so a former
-     * member keeps the values the hash folded while it was a member. Mark A and the group of an
-     * object that never joined come only from the map reader, before tick 0.
+     * member; UpdateMembers (0x6EBAD0, c:619556) and LiberateMember (the new head) also set
+     * the initiated mark of a member. LiberateMember leaves group and mark B as they were
+     * (c:618672-618677), so a former member keeps the values the hash folded while it was a
+     * member. Mark A and the group of an object that never joined come only from the map reader,
+     * before tick 0.
      */
     /** FootClass+0x5D4: the team the object is a member of. */
     team?: Team;

@@ -32,7 +32,7 @@ const MAX_EXIT_RINGS = 32;
 // bytes (zero on disk); the static initializer 0x49F2F0 fills it:
 //   0 N (0,-1)  1 NE (1,-1)  2 E (1,0)  3 SE (1,1)
 //   4 S (0,1)   5 SW (-1,1)  6 W (-1,0) 7 NW (-1,-1)
-const ADJACENT_CELL: ReadonlyArray<readonly [number, number]> = [
+export const ADJACENT_CELL: ReadonlyArray<readonly [number, number]> = [
     [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1],
 ];
 // Retail's DirStruct octant: ((raw >> 12) + 1 >> 1) & 7, the raw 16-bit facing
