@@ -448,6 +448,18 @@ describe('the panic tick of 0x5200B0', () => {
         }
     });
 
+    test('1.6b-2b-2 review 1: a Fraidycat on a standing Sleep, Harmless or Sticky mission still runs (0x5200B0 reads no mission; Scatter ends in QueueMission(Move), c:239893)', async () => {
+        const { StandingMissionTask } = await import('@/game/gameobject/task/StandingMissionTask');
+        const { Mission } = await import('@/game/type/Mission');
+        for (const mission of [Mission.Sleep, Mission.Harmless, Mission.Sticky] as const) {
+            const { game, unit } = idleCivilian();
+            unit.unitOrderTrait.addTask(new StandingMissionTask(mission));
+            const trait = await panicTrait(52);
+            trait[NotifyTick.onTick](unit, game);
+            expect([mission, scatterTasks(unit).length]).toEqual([mission, 1]);
+        }
+    });
+
     test('AC-19: at 50 or less the tick queues no ScatterTask', async () => {
         for (const start of [51, 50, 0]) {
             const { game, unit } = idleCivilian();

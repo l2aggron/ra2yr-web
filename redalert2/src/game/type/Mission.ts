@@ -1,3 +1,5 @@
+import { asciiLower } from "@/game/team/TeamTypes";
+
 /**
  * Retail Mission (YRpp GeneralDefinitions.h `Mission`), in the order of the
  * mission name table off_816CAC (gamemd.exe.asm:1764169-1764202), which
@@ -75,3 +77,21 @@ export const MISSION_INI_NAMES: readonly string[] = [
     "Spyplane Approach",
     "Spyplane Overfly",
 ];
+
+/**
+ * Retail MissionClass::FindIndex 0x5B3910 (c:362455-362473; ReSource names it
+ * `LookupWaypointName`): the index of the name that `_strcmpi` finds equal to
+ * `text` in off_816CAC, or -1. The walk ends at the address of the string
+ * "Spyplane Overfly", which lies directly after the table's 32nd entry
+ * (asm:1764169-1764203), so all 32 names are compared. `_strcmpi` lowers
+ * ASCII letters only and compares whole strings: a padded name is no match.
+ * No text at all (a line that ends before the field: `strtok` gives null)
+ * is -1 as well (c:362460-362461).
+ */
+export function findMission(text: string | undefined): Mission | -1 {
+    if (text === undefined) {
+        return -1;
+    }
+    const wanted = asciiLower(text);
+    return MISSION_INI_NAMES.findIndex((name) => asciiLower(name) === wanted);
+}

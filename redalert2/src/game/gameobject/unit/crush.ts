@@ -161,8 +161,11 @@ interface ScatterCandidate {
     veteranTrait?: { hasVeteranAbility(ability: VeteranAbility): boolean };
 }
 
-interface MissionCarrier {
+/** What `currentMission` reads of a unit (Techno satisfies it). */
+export interface MissionCarrier {
     unitOrderTrait: { getTasks(): readonly { getMission(): Mission }[] };
+    /** Techno.guardMode: the port's Area Guard of a unit with no task. */
+    guardMode?: boolean;
 }
 
 interface CrushWarnCandidate extends ScatterCandidate, MissionCarrier {}
@@ -176,7 +179,10 @@ export interface MissionControlTable {
  * Retail CurrentMission (MissionClass+0xAC), the index GetMissionControl
  * 0x5B3A00 reads (the record 0xA8E3A8 + CurrentMission x 0x20). This engine
  * has no mission layer: the current mission is the one the unit's first task
- * reports (Task.getMission), and a unit with no task is on Guard.
+ * reports (Task.getMission), whatever the task's status, and a unit with no
+ * task is on Area Guard while its `guardMode` is on, else on Guard
+ * (SPEC-TEAM-71). A mission the map line gave and that stands with no order
+ * (Sleep, Harmless, Sticky) is a StandingMissionTask in the queue.
  * ceiling: a building reports the mission of its own tasks, so Construction
  * and Selling (stock `Retaliate=no`, `Scatter=no`) are never current here -
  * a building builds up under WaitForBuildUpTask (Guard) and is sold with no
@@ -184,7 +190,10 @@ export interface MissionControlTable {
  */
 export function currentMission(unit: MissionCarrier): Mission {
     const task = unit.unitOrderTrait.getTasks()[0];
-    return task ? task.getMission() : Mission.Guard;
+    if (task) {
+        return task.getMission();
+    }
+    return unit.guardMode ? Mission.AreaGuard : Mission.Guard;
 }
 
 /**

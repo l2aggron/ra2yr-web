@@ -1,12 +1,16 @@
 // Fakes of the narrow interfaces of Team.ts (yr-port 1.6b-1 team-object, 1.6b-2a team-zone,
-// 1.6b-2b team-member-orders, 1.6b-2c team-regroup). Shared by TeamObject.test.ts,
-// TeamZone.test.ts, TeamMemberOrders.test.ts and TeamRegroup.test.ts.
+// 1.6b-2b team-member-orders, 1.6b-2c team-regroup, 1.6b-2b-2 team-member-missions). Shared by
+// TeamObject.test.ts, TeamZone.test.ts, TeamMemberOrders.test.ts, TeamRegroup.test.ts and
+// TeamMemberMissions.test.ts.
+import { IniFile } from '@/data/IniFile';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { DockableTrait } from '@/game/gameobject/trait/DockableTrait';
 import { createTeam, type Team, type TeamGame, type TeamHouse, type TeamMember } from '@/game/team/Team';
 import { ScriptType, TaskForce, TeamType, type TaskForceEntry } from '@/game/team/TeamTypes';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { readMissionControls } from '@/game/rules/MissionControlRules';
+import { Mission } from '@/game/type/Mission';
 import { SpeedType } from '@/game/type/SpeedType';
 
 export interface FakeHouse extends TeamHouse {
@@ -32,11 +36,65 @@ export interface FakeRules {
     balloonHover?: boolean;
 }
 
-/** A task in a fake order queue: a real Task (MoveTask), or anything with a status. */
+/** A task in a fake order queue: a real Task (MoveTask), or a `fakeTask`. */
 export interface FakeTask {
     status: TaskStatus;
     cancel(): void;
+    getMission(): Mission;
 }
+
+/** A task of `status` that reports `mission` (Task.getMission gives Guard by default) and ignores cancel. */
+export function fakeTask(status: TaskStatus, mission: Mission = Mission.Guard): FakeTask {
+    return { status, cancel() {}, getMission: () => mission };
+}
+
+/**
+ * The `Recruitable` lines of the stock mission sections, verbatim from
+ * kflow/sources/gamemd-decompile/cache/rulesmd.ini:30446-30581 (the other keys left out). A
+ * section with no `Recruitable` key keeps the constructor's yes.
+ */
+export const STOCK_RECRUITABLE_INI = `
+[Sleep]
+Recruitable=no
+[Harmless]
+Recruitable=no
+[Sticky]
+Recruitable=no
+[Attack]
+[Move]
+[Patrol]
+[QMove]
+[Retreat]
+Recruitable=no
+[Guard]
+[Enter]
+Recruitable=no
+[Eaten]
+Recruitable=no
+[Capture]
+Recruitable=no
+[Harvest]
+Recruitable=no
+[Area Guard]
+Recruitable=yes
+[Return]
+[Stop]
+[Ambush]
+[Hunt]
+Recruitable=no
+[Unload]
+Recruitable=no
+[Sabotage]
+Recruitable=no
+[Construction]
+Recruitable=no
+[Selling]
+Recruitable=no
+[Repair]
+[Rescue]
+[Missile]
+[Open]
+`;
 
 /**
  * The calls a member's order trait received, in order ('clear' = clearOrders, 'cancel' =
@@ -245,6 +303,7 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
         }
         return tile;
     };
+    const missionControls = readMissionControls(new IniFile(STOCK_RECRUITABLE_INI));
     const game: FakeGame = {
         teams: [],
         players,
@@ -259,6 +318,7 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
             general: { dissolveUnfilledTeamDelay: 5000, stray: 512, relaxedStray: 768, closeEnoughLeptons: 576 },
             findCountryByName: (text: string) => countries.find((c) => c.toLowerCase() === text.toLowerCase()),
             getCountryNames: () => countries,
+            missionControl: (mission: Mission) => missionControls[mission],
         },
         map: {
             getTags: () => TAGS,

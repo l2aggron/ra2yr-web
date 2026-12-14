@@ -1,16 +1,16 @@
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Coords } from "@/game/Coords";
 import type { Game } from "@/game/Game";
-import { EvacuateTransportTask } from "@/game/gameobject/task/EvacuateTransportTask";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { DockableTrait } from "@/game/gameobject/trait/DockableTrait";
 import { ADJACENT_CELL } from "@/game/gameobject/trait/ParasiteableTrait";
-import { fleeFacing8 } from "@/game/gameobject/unit/crush";
+import { currentMission, fleeFacing8 } from "@/game/gameobject/unit/crush";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import type { Tile } from "@/game/map/Tile";
 import type { TeamType } from "@/game/team/TeamTypes";
 import { actionHouse, houseOfType, type TriggerHouse } from "@/game/trigger/triggerHouse";
+import { Mission } from "@/game/type/Mission";
 import type { SpeedType } from "@/game/type/SpeedType";
 import { pushHashString } from "@/util/math";
 
@@ -23,9 +23,10 @@ import { pushHashString } from "@/util/math";
  * destructor 0x6E8DE0. Since 1.6b-2b part 1 also four of the five join tests that were open, SetTarget(0)
  * on the recruit and the idle order a live member gets on leaving. Since 1.6b-2c the regroup cell
  * (Focus +0x40) of the stop 0x6EA0D0 with Safety_Point 0x4CBC40 and FetchALeader 0x6EC3D0, and
- * UpdateMembers 0x6EBAD0. The stepper and its gates are row 1.6c; the mission test 0x5B36E0 is row
- * 1.6b-2b part 2.
- * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-10..21, -44..-66, -80..-88. `c:N` and `asm:N` are lines of
+ * UpdateMembers 0x6EBAD0. Since 1.6b-2b-2 the mission test 0x5B36E0 of the join test, on the
+ * mission model of crush.ts `currentMission`. The stepper and its gates are row 1.6c; the mission
+ * EnterIdleMode picks is row 1.6b-2b-3.
+ * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-10..21, -44..-72, -80..-88. `c:N` and `asm:N` are lines of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c and .asm.
  */
 
@@ -111,9 +112,11 @@ export interface TeamMember {
         currentTarget?: { obj?: unknown };
         dropTarget(obj: TeamMember, target: unknown): void;
     };
+    /** Techno.guardMode: with no task, the port's Area Guard (crush.ts `currentMission`). */
+    guardMode?: boolean;
     /**
      * The order queue: clearOrders + cancelAllTasks is the port's Stop, its EnterIdleMode. The
-     * tasks stand for the mission and the NavCom (+0x5A4) of retail (`currentTask`).
+     * tasks stand for the mission (`missionOf`) and the NavCom (+0x5A4) of retail (`navCom`).
      */
     unitOrderTrait?: {
         clearOrders(): void;
@@ -123,9 +126,11 @@ export interface TeamMember {
     };
 }
 
-/** A task of a member's order queue, as UpdateMembers reads it (Task satisfies it). */
+/** A task of a member's order queue, as the join test and UpdateMembers read it (Task satisfies it). */
 export interface TeamTask {
     status: TaskStatus;
+    /** The retail mission the task stands for (Task.getMission). */
+    getMission(): Mission;
 }
 
 /** A building of the owner, as the stop's search reads it (Building satisfies it). */
@@ -177,6 +182,8 @@ export interface TeamGame {
         };
         findCountryByName(text: string): string | undefined;
         getCountryNames(): string[];
+        /** GetMissionControl 0x5B3A00: the [MissionControl] record of a mission (SPEC-TEAM-67). */
+        missionControl(mission: Mission): { recruitable: boolean };
     };
     map: {
         getTags(): readonly { id: string }[];
@@ -415,34 +422,54 @@ function safetyPoint(game: TeamGame, leader: TeamMember, src: TeamTile, dst: Tea
 }
 
 /**
- * The member's current order, which stands for its mission and NavCom (+0x5A4): the first task of
- * the queue that is not being cancelled or done, the one that runs once the cancels settle.
- * ceiling: one closed seam for the mission model of row 1.6b-2b part 2: Move (2) = a MoveTask of
- * that exact class, NavCom = the target tile of the first live MoveTask of the queue (`navCom`)
- * and no NavCom without one, Unload (16) = an
- * EvacuateTransportTask. The queued mission (+0xB4) is not read. Upgrade path: the missions of
- * row 1.6b-2b part 2.
+ * GetCurrentMission (vtable +0x184 = 0x5B3040 for Infantry, Unit, Aircraft and Building,
+ * c:362006-362014): CurrentMission (+0xAC), or QueuedMission (+0xB4) when that is -1. The port has
+ * one mission model, crush.ts `currentMission` (SPEC-TEAM-71): the mission the first task of the
+ * order queue reports, whatever its status, and with no task Area Guard under `guardMode`, else
+ * Guard. A member never reads as -1.
+ * ceiling: SuspendedMission (+0xB0) has no field. Retail writes it in Override_Mission 0x5B3650
+ * (c:362286-362307; the answer to a hit, c:636004) and reads it in Mission_Revert 0x5B36B0;
+ * GetCurrentMission and the team code never read it, and LiberateMember sets it to -1
+ * (c:618675). The port's suspended order is the task AttackTrait re-queues behind its override
+ * attack (`overrideResumedTask`), which the Stop of a leaving member cancels with the rest of
+ * the queue (SPEC-TEAM-72). Upgrade path: a mission field on the unit.
  */
-function currentTask(obj: TeamMember): TeamTask | undefined {
-    return obj.unitOrderTrait?.getTasks().find((task) => task.status === TaskStatus.NotStarted || task.status === TaskStatus.Running);
+function missionOf(obj: TeamMember): Mission {
+    const orders = obj.unitOrderTrait;
+    return orders ? currentMission({ unitOrderTrait: orders, guardMode: obj.guardMode }) : Mission.Guard;
+}
+
+/** A task that has not started or runs: it is, or will be, the member's order. */
+function isLive(task: TeamTask): boolean {
+    return task.status === TaskStatus.NotStarted || task.status === TaskStatus.Running;
 }
 
 /**
- * The NavCom (+0x5A4) by the seam of `currentTask`: the target tile of the first MoveTask of the
- * queue that has not started or runs. Not only the current task: a running task that cannot be
+ * The NavCom (+0x5A4): the target tile of the first MoveTask of the queue that has not started or
+ * runs, and no NavCom without one. Not only the first task: a running task that cannot be
  * cancelled (ExitFactoryTask, CheerTask) stays ahead of the MoveTask a send queued, and retail's
  * NavCom is set once (c:619560-619564, c:619616-619617), so the member must not read as having none.
+ * ceiling: a MoveTask of that exact class only; the destination of another moving order (an
+ * attack-move, a move into weapon range) is no NavCom here. Upgrade path: a destination on the unit.
  */
 function navCom(obj: TeamMember): TeamTile | undefined {
-    const task = obj.unitOrderTrait?.getTasks()
-        .find((task) => (task.status === TaskStatus.NotStarted || task.status === TaskStatus.Running) && task.constructor === MoveTask);
+    const task = obj.unitOrderTrait?.getTasks().find((task) => isLive(task) && task.constructor === MoveTask);
     // `targetTile` is a TS-protected field of MoveTask; the team reads it through this structural type.
     return task ? (task as unknown as { targetTile: TeamTile }).targetTile : undefined;
 }
 
-/** GetCurrentMission (vtable +0x184) is Unload (16), by the seam of `currentTask`. */
+/**
+ * GetCurrentMission (vtable +0x184) is Unload (16) (c:619569): the member's mission (`missionOf`)
+ * is Unload, or a later live task of its queue reports Unload. The later task stands for retail's
+ * QueuedMission (+0xB4): an unload the port queued behind the task that still runs is the mission
+ * the member turns to, and Mission_Unload of retail covers the whole of it. An unload, a deploy,
+ * an undeploy and a deploy-fire all report Unload (Task.getMission).
+ */
 function isUnloading(obj: TeamMember): boolean {
-    return currentTask(obj) instanceof EvacuateTransportTask;
+    if (missionOf(obj) === Mission.Unload) {
+        return true;
+    }
+    return !!obj.unitOrderTrait?.getTasks().some((task, index) => index > 0 && isLive(task) && task.getMission() === Mission.Unload);
 }
 
 /** TarCom (+0x2B4) is set. */
@@ -569,9 +596,11 @@ export class Team {
      * SPEC-TEAM-61), +0x2E4 (c:618573), the old team's priority, the aircraft ammo
      * (c:618575-618577, SPEC-TEAM-64), the count, +0x2E4 again (c:618579) and the Magnetron hold
      * +0x2B0 (c:618580, SPEC-TEAM-63).
-     * ceiling: the mission test 0x5B36E0 on vtable +0x184 (c:618556-618561; Recruitable of the
-     * object's mission in [MissionControl]) passes every object here: the port has no missions.
-     * Upgrade path: row 1.6b-2b part 2 (team-member-missions).
+     * The mission term (c:618556-618561, SPEC-TEAM-68) stands after the entry refusal
+     * (c:618554-618555) and before mark A (c:618562): GetCurrentMission (vtable +0x184), and
+     * unless it is -1 the `Recruitable` byte of that mission's [MissionControl] record (0x5B36E0,
+     * c:362324-362331). `force` does not pass it, and the refusal has written the entry index.
+     * The port's mission is `missionOf`.
      * ceiling: 0x4E0080 (c:185588-185591) reads Foot +0x68F..+0x691, the "looks for a building"
      * flags that only the searches 0x4DFB70, 0x4DFCB0, 0x4DFE00 set; the port has none of those
      * writers, so the test always passes. Upgrade path: row 1.6c (script actions 62-64).
@@ -592,6 +621,9 @@ export class Team {
         if (entry === entries.length && !force) {
             return { ok: false, entry };
         }
+        if (!this.game.rules.missionControl(missionOf(obj)).recruitable) {
+            return { ok: false, entry };
+        }
         if (!obj.recruitableA && !this.type.autocreate) {
             return { ok: false, entry };
         }
@@ -608,7 +640,7 @@ export class Team {
         return { ok, entry };
     }
 
-    /** The join test 0x6EA610 (SPEC-TEAM-15, -59..-64). */
+    /** The join test 0x6EA610 (SPEC-TEAM-15, -59..-64, -68). */
     canJoin(obj: TeamMember, force = false): boolean {
         return this.validate(obj, force).ok;
     }
@@ -669,12 +701,16 @@ export class Team {
      * UnitClass::EnterIdleMode 0x738970 (c:679273-679396) picks a mission instead: Harvest for a
      * harvester, the current Guard or Area Guard kept for an armed unit, else Guard or Area Guard
      * by house, voice and bunker, and an unarmed unit also loses its target and destination;
-     * infantry and aircraft override the slot. The port's Stop also cancels an auto-attack that
-     * retail keeps. Upgrade path: the mission model, row 1.6b-2b part 2.
+     * infantry (0x51CBA0) and aircraft (0x4176F0) override the slot, and the unit and infantry
+     * functions return at once on a mission with `Zombie` or `Paralyzed` (asm:1419916-1419924,
+     * asm:505706-505714). The port's Stop also cancels an auto-attack that retail keeps, and it
+     * ends a standing Sleep or Sticky that retail leaves. Upgrade path: row 1.6b-2b-3
+     * (team-idle-mission).
      * ceiling: the port has no fields for +0x6B8 (set on entry, before the member test,
      * c:618609; only the Weeder reads it, c:684445-684451), +0xB0 SuspendedMission = -1,
-     * +0x5A8 LastDestination = 0 and +0x2B8 LastTarget = 0 (c:618675-618677). +0xB0 comes with
-     * the missions of row 1.6b-2b part 2.
+     * +0x5A8 LastDestination = 0 and +0x2B8 LastTarget = 0 (c:618675-618677). The port's
+     * suspended order is the task AttackTrait holds behind its override attack
+     * (`overrideResumedTask`); the Stop cancels it with the queue (`missionOf`, SPEC-TEAM-72).
      */
     liberateMember(obj: TeamMember, quiet = false): void {
         if (obj.team !== this) {
@@ -868,7 +904,7 @@ export class Team {
     }
 
     /**
-     * QueueMission(Move) and SetDestination(tile) of retail, by the seam of `currentTask`: the
+     * QueueMission(Move) and SetDestination(tile) of retail, by the seam of `navCom`: the
      * Stop, then a MoveTask to the tile. `dropTarget` is the SetTarget(0) that the gather of an
      * uninitiated member adds (c:619563).
      */

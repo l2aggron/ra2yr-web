@@ -14,7 +14,7 @@ import { GeneralRules } from '@/game/rules/GeneralRules';
 import { createTeam, debugTeams, pushTeamsHash, type Team } from '@/game/team/Team';
 import type { TeamType } from '@/game/team/TeamTypes';
 import {
-    building, centre, E1, house, inf, setup, tank, teamType,
+    building, centre, E1, fakeTask, house, inf, setup, tank, teamType,
     type FakeGame, type FakeHouse, type FakeObject,
 } from '@/test/game/teamFakes';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
@@ -545,7 +545,7 @@ describe('1.6b-2c review 1', () => {
         const leader = member(team, owner, 10, 10);
         building(owner, 20, 10);
         // A running task with cancellable = false (ExitFactoryTask, CheerTask): cancel leaves it running.
-        leader.unitOrderTrait.addTask({ status: TaskStatus.Running, cancel() {} });
+        leader.unitOrderTrait.addTask(fakeTask(TaskStatus.Running));
         stop(team);
         team.updateMembers();
         team.updateMembers();

@@ -47,6 +47,12 @@ export class TechnoObject extends NamedMapObject {
     veterancy = 0;
     onBridge = false;
     /**
+     * The mission field of a unit, infantry or aircraft line, as written (SPEC-TEAM-69): the token
+     * after the facing. The game resolves it (findMission, applyMapMission). A structure line has
+     * no such field and keeps the empty text, which names no mission.
+     */
+    mission = "";
+    /**
      * The team fields of a unit, infantry or aircraft line (SPEC-TEAM-47): Group (+0x214) and the
      * Recruitable marks A (+0x421) and B (+0x422). A missing field keeps the Techno constructor's
      * value: -1, on, on (c:625433, c:625541-625542).

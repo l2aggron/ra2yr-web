@@ -9,6 +9,7 @@ import {
     isHumanHouse,
 } from '@/game/gameobject/unit/crush';
 import { queueScatter } from '@/game/gameobject/unit/scatterContent';
+import { StandingMissionTask } from '@/game/gameobject/task/StandingMissionTask';
 import { fnv32a } from '@/util/math';
 
 /**
@@ -52,7 +53,11 @@ export class PanicTrait {
      *   coordinate, 1, 0) WHEN its sequence is not Deploy..DeployedIdle (27..30),
      *   it is not falling (+0x8D, isFallingDown), its locomotor is not moving,
      *   and it has no Destination (+0x5A4). This engine has no mission layer:
-     *   an infantryman with no task stands for one with no Destination.
+     *   an infantryman with no task stands for one with no Destination, and so
+     *   does one whose only task is a standing map mission (Sleep, Harmless,
+     *   Sticky: StandingMissionTask), which has none. The run wakes it: Scatter
+     *   ends in QueueMission(Move) (c:239893), and the standing task ends when
+     *   the unit leaves its cell.
      *   The call passes ignoreMission=1 to a standing infantryman, so
      *   InfantryClass::Scatter's own filter lets it go for every house, and
      *   the deployed test above already covers its staysDeployed test.
@@ -87,7 +92,7 @@ export class PanicTrait {
             infantry.stance !== StanceType.Deployed &&
             !isFallingDown(infantry) &&
             !infantry.moveTrait.isMoving() &&
-            !infantry.unitOrderTrait.hasTasks()) {
+            infantry.unitOrderTrait.getTasks().every((task: unknown) => task instanceof StandingMissionTask)) {
             queueScatter(game, infantry);
         }
     }

@@ -1,5 +1,7 @@
 import { ConstructionWorker } from "./ConstructionWorker";
 import { preplacedHitPoints, sessionHouseFor } from "./PreplacedObjects";
+import { applyMapMission } from "./gameobject/task/StandingMissionTask";
+import { findMission } from "./type/Mission";
 import { GameOpts, isHumanPlayerInfo } from "./gameopts/GameOpts";
 import { ObjectType } from "../engine/type/ObjectType";
 import { EventDispatcher } from "../util/event";
@@ -506,6 +508,10 @@ export class Game {
             }
             this.changeObjectOwner(obj, owner);
             this.spawnObject(obj, tile);
+            // The mission of the line (SPEC-TEAM-69, -70), as retail gives it after Unlimbo. It
+            // comes after the owner change, which drops the orders of an object that had an owner
+            // (UnitOrderTrait). A structure line has no mission field: its empty text finds none.
+            applyMapMission(obj, findMission(techno.mission), this);
             if (shouldDestroy) {
                 this.destroyObject(obj, undefined, true);
             }

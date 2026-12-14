@@ -289,6 +289,7 @@ export class MapFile extends IniFile {
             vehicle.rx = atoi(values[3]);
             vehicle.ry = atoi(values[4]);
             vehicle.direction = atoi(values[5]);
+            vehicle.mission = values[6];
             vehicle.tag = this.readTagId(values[7]);
             vehicle.veterancy = atoi(values[8]);
             vehicle.onBridge = values[10] === "1";
@@ -315,6 +316,7 @@ export class MapFile extends IniFile {
             infantry.rx = atoi(values[3]);
             infantry.ry = atoi(values[4]);
             infantry.subCell = atoi(values[5]);
+            infantry.mission = values[6];
             infantry.direction = atoi(values[7]);
             infantry.tag = this.readTagId(values[8]);
             infantry.veterancy = atoi(values[9]);
@@ -338,6 +340,8 @@ export class MapFile extends IniFile {
             aircraft.rx = atoi(values[3]);
             aircraft.ry = atoi(values[4]);
             aircraft.direction = atoi(values[5]);
+            // A short line has no field 6; the empty text names no mission, as retail's null token.
+            aircraft.mission = values[6] ?? "";
             aircraft.tag = this.readTagId(values[7]);
             aircraft.veterancy = atoi(values[8]);
             // The line has no OnBridge field (SPEC-HSCN-19): an aircraft is never on a bridge.
