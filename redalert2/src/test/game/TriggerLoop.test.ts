@@ -39,7 +39,9 @@ describe('AC-2 a false event does not stop the walk', () => {
         const h = harness([trigger({ id: 'T', events: events([E.AnyEvent, 0], [E.GlobalIsSet, 5], [E.ElapsedTime, 5]) })]);
         const calls = spyChecks(h, 'T');
         h.step();
-        expect(calls.map(([index, , result]) => [index, result])).toEqual([[2, false], [1, false], [0, true]]);
+        // Event 8 gives the tag 0x10 (0x71F680), so the logic loop walks it in its raises 13 and 51 (0x55AFB0
+        // c:291288-291341, SPEC-TRIG-9); no kind of the three is raised-kind-only, and each walk checks all three.
+        expect(calls.map(([index, , result]) => [index, result])).toEqual([[2, false], [1, false], [0, true], [2, false], [1, false], [0, true]]);
     });
 });
 
@@ -145,7 +147,9 @@ describe('AC-9..AC-11 the re-arm after a holding walk', () => {
         expect(h.instance('T').house).toBeUndefined();
         const calls = spyChecks(h, 'T');
         h.runTo(61);
-        expect(calls.filter(([index, tick]) => index === 1 && tick === 30).map(([, , result]) => result)).toEqual([true]);
+        // With no house the tag is on no house list (c:535543); the logic loop walks it in its raises 13 and 51
+        // (c:291288-291341), and 32 holds in both.
+        expect(calls.filter(([index, tick]) => index === 1 && tick === 30).map(([, , result]) => result)).toEqual([true, true]);
         expect(fireTicks(h, 'T')).toEqual([]);
         expect(h.instance('T').timer).toEqual({ start: 0, duration: 30 });
     });
@@ -250,19 +254,23 @@ describe('AC-14..AC-17 a variable change re-arms the triggers that read it', () 
 });
 
 describe('AC-18 the event house is the owner from the event first in the INI line, and entry kind 1 does not latch', () => {
-    test('1.4b-2b-1 R1-3 AC-18 on a tag of the per-tick walk, two entry events that hold in one tick: the house of INI event 0 wins', () => {
+    test('1.4b-2b-1 R1-3 AC-18 two entry events that hold in one walk, one of them by its mask bit: the house of INI event 0 wins', () => {
         // SPEC-TRIG-89: the walk is the INI line reversed and the last holding event that carries a house sets
-        // Trigger+0x2C (c:657568, c:664630-664631). BuildingExists (32) gives the house flag, so the tag is not
-        // raise-driven and keeps the one walk per tick with every event of the tick (SPEC-TRIG-90).
-        const houseA: any = { name: 'A', country: { id: 0 }, buildings: [{ rules: { index: 0 } }] };
+        // Trigger+0x2C (c:657568, c:664630-664631), an event held by its mask bit too. Every walk is inside a raise of
+        // one kind (SPEC-TRIG-121), so two entry events hold in one walk only when one of them is latched: the raise 25
+        // holds INI event 0 for house A and latches it (25 is a latch kind, the flag starts set for a Persistent tag,
+        // c:614539, c:664632-664633); the raise 26 then holds INI event 1 for house B.
+        const houseA: any = { name: 'A', country: { id: 0 } };
         const houseB: any = { name: 'B', country: { id: 1 } };
-        const target = { tag: { id: 'T-tag' } };
-        const h = harness([trigger({ id: 'T', events: events([E.EnteredBy, 0], [E.EnteredBy, 1], [E.BuildingExists, 0]), repeat: TagRepeatType.Repeat })], {
+        const target = { tag: { id: 'T-tag' }, rx: 5, ry: 5 };
+        const h = harness([trigger({ id: 'T', events: events([E.CrossesHorizontalLine, 0], [E.CrossesVerticalLine, 1]), repeat: TagRepeatType.Repeat })], {
             players: [houseA, houseB], objects: [target],
         });
-        h.emit({ type: EventType.EnterObject, target, source: { owner: houseA, zone: ZoneType.Ground } });
-        h.emit({ type: EventType.EnterObject, target, source: { owner: houseB, zone: ZoneType.Ground } });
-        h.step();
+        const tagT = h.manager.tags[0];
+        const entry = (owner: any, rx: number, ry: number) => [{ type: EventType.EnterTile, target: { rx, ry }, source: { owner, zone: ZoneType.Ground } }];
+        expect(h.manager.raiseEvent(tagT, E.CrossesHorizontalLine, entry(houseA, 1, 5), h.context)).toBe(false);
+        expect(h.instance('T').mask).toBe(0b10);
+        expect(h.manager.raiseEvent(tagT, E.CrossesVerticalLine, entry(houseB, 5, 1), h.context)).toBe(true);
         expect(fireTicks(h, 'T')).toEqual([0]);
         expect(h.instance('T').eventHouse).toBe(houseA);
     });

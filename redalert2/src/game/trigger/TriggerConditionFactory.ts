@@ -2,7 +2,6 @@ import { TriggerEventType } from "@/data/map/trigger/TriggerEventType";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { AmbientLightCondition } from "@/game/trigger/condition/AmbientLightCondition";
 import { AnyEventCondition } from "@/game/trigger/condition/AnyEventCondition";
-import { AttackedByAnyCondition } from "@/game/trigger/condition/AttackedByAnyCondition";
 import { AttackedByHouseCondition } from "@/game/trigger/condition/AttackedByHouseCondition";
 import { BuildingExistsCondition } from "@/game/trigger/condition/BuildingExistsCondition";
 import { BuildObjectTypeCondition } from "@/game/trigger/condition/BuildObjectTypeCondition";
@@ -16,24 +15,18 @@ import { DestroyedAllCondition } from "@/game/trigger/condition/DestroyedAllCond
 import { DestroyedAllUnitsCondition } from "@/game/trigger/condition/DestroyedAllUnitsCondition";
 import { DestroyedAllUnitsLandCondition } from "@/game/trigger/condition/DestroyedAllUnitsLandCondition";
 import { DestroyedAllUnitsNavalCondition } from "@/game/trigger/condition/DestroyedAllUnitsNavalCondition";
-import { DestroyedBridgeCondition } from "@/game/trigger/condition/DestroyedBridgeCondition";
 import { DestroyedBuildingsCondition } from "@/game/trigger/condition/DestroyedBuildingsCondition";
-import { DestroyedByAnyCondition } from "@/game/trigger/condition/DestroyedByAnyCondition";
-import { DestroyedOrCapturedCondition } from "@/game/trigger/condition/DestroyedOrCapturedCondition";
-import { DestroyedOrCapturedOrInfiltratedCondition } from "@/game/trigger/condition/DestroyedOrCapturedOrInfiltratedCondition";
 import { DestroyedUnitsCondition } from "@/game/trigger/condition/DestroyedUnitsCondition";
 import { ElapsedScenarioTimeCondition } from "@/game/trigger/condition/ElapsedScenarioTimeCondition";
 import { ElapsedTimeCondition } from "@/game/trigger/condition/ElapsedTimeCondition";
 import { EnteredByCondition } from "@/game/trigger/condition/EnteredByCondition";
 import { GlobalVariableCondition } from "@/game/trigger/condition/GlobalVariableCondition";
-import { HealthBelowAnyCondition } from "@/game/trigger/condition/HealthBelowAnyCondition";
-import { HealthBelowCombatCondition } from "@/game/trigger/condition/HealthBelowCombatCondition";
 import { LocalVariableCondition } from "@/game/trigger/condition/LocalVariableCondition";
 import { LowPowerCondition } from "@/game/trigger/condition/LowPowerCondition";
 import { NoEventCondition } from "@/game/trigger/condition/NoEventCondition";
 import { NoFactoriesLeftCondition } from "@/game/trigger/condition/NoFactoriesLeftCondition";
+import { PlainKindCondition } from "@/game/trigger/condition/PlainKindCondition";
 import { PickupCrateAnyCondition } from "@/game/trigger/condition/PickupCrateAnyCondition";
-import { PickupCrateCondition } from "@/game/trigger/condition/PickupCrateCondition";
 import { RandomDelayCondition } from "@/game/trigger/condition/RandomDelayCondition";
 import { SpiedByCondition } from "@/game/trigger/condition/SpiedByCondition";
 import { SpyEnteringAsHouseCondition } from "@/game/trigger/condition/SpyEnteringAsHouseCondition";
@@ -50,10 +43,20 @@ export class TriggerConditionFactory {
                 return new EnteredByCondition(e, t);
             case TriggerEventType.SpiedBy:
                 return new SpiedByCondition(e, t);
+            // SPEC-TRIG-94, -108: the walk decides these kinds with no check (PlainKindCondition.ts).
             case TriggerEventType.AttackedByAny:
-                return new AttackedByAnyCondition(e, t);
             case TriggerEventType.DestroyedByAny:
-                return new DestroyedByAnyCondition(e, t);
+            case TriggerEventType.DestroyedOrCaptured:
+            case TriggerEventType.DestroyedBridge:
+            case TriggerEventType.FirstDamagedCombat:
+            case TriggerEventType.HalfHealthCombat:
+            case TriggerEventType.QuarterHealthCombat:
+            case TriggerEventType.FirstDamagedAny:
+            case TriggerEventType.HalfHealthAny:
+            case TriggerEventType.QuarterHealthAny:
+            case TriggerEventType.DestroyedOrCapturedOrInfiltrated:
+            case TriggerEventType.PickupCrate:
+                return new PlainKindCondition(e, t);
             case TriggerEventType.AnyEvent:
                 return new AnyEventCondition(e, t);
             case TriggerEventType.DestroyedAllUnits:
@@ -92,12 +95,8 @@ export class TriggerConditionFactory {
                 return new GlobalVariableCondition(e, t, true);
             case TriggerEventType.GlobalIsCleared:
                 return new GlobalVariableCondition(e, t, false);
-            case TriggerEventType.DestroyedOrCaptured:
-                return new DestroyedOrCapturedCondition(e, t);
             case TriggerEventType.LowPower:
                 return new LowPowerCondition(e, t);
-            case TriggerEventType.DestroyedBridge:
-                return new DestroyedBridgeCondition(e, t);
             case TriggerEventType.BuildingExists:
                 return new BuildingExistsCondition(e, t);
             case TriggerEventType.ComesNearWaypoint:
@@ -106,18 +105,6 @@ export class TriggerConditionFactory {
                 return new LocalVariableCondition(e, t, true);
             case TriggerEventType.LocalIsCleared:
                 return new LocalVariableCondition(e, t, false);
-            case TriggerEventType.FirstDamagedCombat:
-                return new HealthBelowCombatCondition(e, t, 100);
-            case TriggerEventType.HalfHealthCombat:
-                return new HealthBelowCombatCondition(e, t, 50);
-            case TriggerEventType.QuarterHealthCombat:
-                return new HealthBelowCombatCondition(e, t, 25);
-            case TriggerEventType.FirstDamagedAny:
-                return new HealthBelowAnyCondition(e, t, 100);
-            case TriggerEventType.HalfHealthAny:
-                return new HealthBelowAnyCondition(e, t, 50);
-            case TriggerEventType.QuarterHealthAny:
-                return new HealthBelowAnyCondition(e, t, 25);
             case TriggerEventType.AttackedByHouse:
                 return new AttackedByHouseCondition(e, t);
             case TriggerEventType.AmbientLightBelow:
@@ -126,10 +113,6 @@ export class TriggerConditionFactory {
                 return new AmbientLightCondition(e, t, "above");
             case TriggerEventType.ElapsedScenarioTime:
                 return new ElapsedScenarioTimeCondition(e, t);
-            case TriggerEventType.DestroyedOrCapturedOrInfiltrated:
-                return new DestroyedOrCapturedOrInfiltratedCondition(e, t);
-            case TriggerEventType.PickupCrate:
-                return new PickupCrateCondition(e, t);
             case TriggerEventType.PickupCrateAny:
                 return new PickupCrateAnyCondition(e, t);
             case TriggerEventType.RandomDelay:

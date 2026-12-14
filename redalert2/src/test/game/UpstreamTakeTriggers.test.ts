@@ -12,6 +12,8 @@ import { GameObject } from '@/game/gameobject/GameObject';
 import { EventType } from '@/game/event/EventType';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { PLAIN_KINDS, objectRaises } from '@/game/trigger/triggerRaise';
+import { events as eventLine, fireTicks, harness, trigger as harnessTrigger } from './triggerHarness';
 
 // Task upstream-take, S lane, G1 (AC-1..AC-4). Conditions and executors take
 // the whole map event / action as their first constructor argument and read the
@@ -134,33 +136,45 @@ describe('AC-2 conditions read the game events from the second argument of check
         return c;
     }
 
-    test('AC-2 DestroyedOrCaptured: a destroy or owner-change event on a watched target is returned', () => {
-        const c = withTargets('DestroyedOrCaptured');
-        expect(c.check(context, [])).toEqual([]);
-        expect(c.check(context, [{ type: EventType.ObjectDestroy, target: techno }])).toEqual([techno]);
-        expect(c.check(context, [{ type: EventType.ObjectOwnerChange, target: techno }])).toEqual([techno]);
+    // Row 1.4b-2c-2: events 29, 48, 39-43 hold only in a raise of their own kind and then with no test (0x71E940
+    // c:657504-657543, c:657637-657639, SPEC-TRIG-94, -108). Every walk is inside a raise (SPEC-TRIG-121), so their
+    // condition has no check (PlainKindCondition): the game event reaches them as the raise of its kind on the tag of
+    // the watched target (triggerRaise.ts `objectRaises`).
+    /** The kinds `objectRaises` gives `event` on `holder`, in raise order. */
+    const raisedOn = (event: any, holder: any) => objectRaises(event, 0.25).filter((r) => r.holder === holder).map((r) => r.kind);
+    const watched = { isTechno: () => true, isVehicle: () => false, healthTrait: { hitPoints: 40, maxHitPoints: 100 } };
+    const killer = { obj: { isTechno: () => true }, player: {} };
+
+    test('AC-2 DestroyedOrCaptured: a destroy or owner-change event on a watched target raises 29 on it', () => {
+        expect(PLAIN_KINDS.has(TriggerEventType.DestroyedOrCaptured)).toBe(true);
+        expect(withTargets('DestroyedOrCaptured').check).toBeUndefined();
+        // Record_The_Kill 0x702D40 (c:636136-636166) and the capture 0x7014A0 (c:635190).
+        expect(raisedOn({ type: EventType.ObjectDestroy, target: watched, attackerInfo: killer }, watched)).toContain(TriggerEventType.DestroyedOrCaptured);
+        expect(raisedOn({ type: EventType.ObjectOwnerChange, target: watched }, watched)).toContain(TriggerEventType.DestroyedOrCaptured);
     });
 
-    test('AC-2 DestroyedOrCapturedOrInfiltrated: an infiltration of a watched target is returned', () => {
-        const c = withTargets('DestroyedOrCapturedOrInfiltrated');
-        expect(c.check(context, [])).toEqual([]);
-        expect(c.check(context, [{ type: EventType.BuildingInfiltration, target: techno }])).toEqual([techno]);
+    test('AC-2 DestroyedOrCapturedOrInfiltrated: a destroy or owner-change event on a watched target raises 48 on it', () => {
+        expect(PLAIN_KINDS.has(TriggerEventType.DestroyedOrCapturedOrInfiltrated)).toBe(true);
+        expect(withTargets('DestroyedOrCapturedOrInfiltrated').check).toBeUndefined();
+        // c:636136-636166, c:635190. The infiltration site of retail is not read (triggerRaise.ts `objectRaises`).
+        expect(raisedOn({ type: EventType.ObjectDestroy, target: watched, attackerInfo: killer }, watched)).toContain(TriggerEventType.DestroyedOrCapturedOrInfiltrated);
+        expect(raisedOn({ type: EventType.ObjectOwnerChange, target: watched }, watched)).toContain(TriggerEventType.DestroyedOrCapturedOrInfiltrated);
     });
 
-    test('AC-2 HealthBelowAny: a health change crossing the threshold is returned', () => {
-        const c = withTargets('HalfHealthAny');
-        expect(c.check(context, [])).toEqual([]);
-        const crossing = { type: EventType.HealthChange, target: techno, currentHealth: 40, prevHealth: 60 };
-        expect(c.check(context, [crossing])).toEqual([techno]);
-        expect(c.check(context, [{ ...crossing, currentHealth: 55 }])).toEqual([]);
+    test('AC-2 HealthBelowAny: damage crossing the threshold raises its kind on the watched target', () => {
+        expect(withTargets('HalfHealthAny').check).toBeUndefined();
+        // ReceiveDamage, the yellow stage (c:418936-418948): 42 with or without a shooter.
+        const hit = { type: EventType.InflictDamage, target: watched, attacker: undefined, prevHitPoints: 60, hitPoints: 40, maxHitPoints: 100 };
+        expect(raisedOn(hit, watched)).toEqual([TriggerEventType.HalfHealthAny]);
+        expect(raisedOn({ ...hit, prevHitPoints: 55, hitPoints: 52 }, watched)).toEqual([]);
     });
 
-    test('AC-2 HealthBelowCombat: damage crossing the threshold is returned', () => {
-        const c = withTargets('HalfHealthCombat');
-        expect(c.check(context, [])).toEqual([]);
-        const crossing = { type: EventType.InflictDamage, target: techno, currentHealth: 40, prevHealth: 60 };
-        expect(c.check(context, [crossing])).toEqual([techno]);
-        expect(c.check(context, [{ ...crossing, type: EventType.HealthChange }])).toEqual([]);
+    test('AC-2 HealthBelowCombat: damage crossing the threshold raises its kind on the watched target', () => {
+        expect(withTargets('HalfHealthCombat').check).toBeUndefined();
+        // ReceiveDamage, the yellow stage (c:418936-418948): 39 only with a shooter, before 42.
+        const hit = { type: EventType.InflictDamage, target: watched, attacker: killer, prevHitPoints: 60, hitPoints: 40, maxHitPoints: 100 };
+        expect(raisedOn(hit, watched)).toEqual([TriggerEventType.HalfHealthCombat, TriggerEventType.HalfHealthAny]);
+        expect(raisedOn({ ...hit, attacker: undefined }, watched)).toEqual([TriggerEventType.HalfHealthAny]);
     });
 
     test('AC-2 SpyEnteringAsHouse: infiltration by a spy disguised as the named house', () => {
@@ -189,21 +203,16 @@ describe('AC-2 conditions read the game events from the second argument of check
     // 1.4b-2c-1 review 1: event 9 no longer reads the event list (a level, SPEC-TRIG-119), so the hand-off is pinned on
     // PickupCrateAny (50), whose check reads the tick's CratePickup events.
     test('AC-2 TriggerManager.update hands (context, events) to check: PickupCrateAny fires the trigger', () => {
-        const manager: any = new TriggerManager();
-        const condition: any = conditions.create(mapEvent(TriggerEventType.PickupCrateAny, 0), trigger);
-        manager.triggerInstances.set('TRIG', {
-            trigger: { id: 'TRIG', actions: [], tag: { repeatType: 0 } },
-            conditions: [condition],
-            targets: [],
-            attached: new Set(),
-            disabled: false,
-            finished: false,
-        });
-        manager.update({ countdownTimer: { stopIfExpired: () => undefined } });
-        expect(manager.triggerInstances.get('TRIG').finished).toBe(false);
-        manager.pendingGameEvents.push({ type: EventType.CratePickup, target: {} });
-        manager.update({ countdownTimer: { stopIfExpired: () => undefined } });
-        expect(manager.triggerInstances.get('TRIG').finished).toBe(true);
+        // Row 1.4b-2c-2: a trigger is walked only inside a raise (SPEC-TRIG-121). Event 50 puts its tag on the logic list
+        // (0x71F680), and the logic loop raises 50 when a crate was picked up in the tick (c:103908, c:291289-291341),
+        // with the game events of the tick.
+        const h = harness([harnessTrigger({ id: 'TRIG', events: eventLine([TriggerEventType.PickupCrateAny, 0]) })]);
+        h.step();
+        expect(fireTicks(h, 'TRIG')).toEqual([]);
+        h.emit({ type: EventType.CratePickup, target: {} });
+        h.step();
+        expect(fireTicks(h, 'TRIG')).toEqual([1]);
+        expect(h.instance('TRIG').finished).toBe(true);
     });
 });
 

@@ -8,8 +8,8 @@ const NEAR_RADIUS = 1280;
  * Event 34 "Comes near waypoint", P2 = a waypoint number. Retail 0x71E940 c:657615-657634: the distance between the
  * world coordinates of the waypoint and those of the raise object, rounded (Math::RoundToInt), is at most 1280
  * leptons (5 cells). No house is tested and the persistent flag is not set (SPEC-TRIG-115). The raise of 34 comes
- * from the object's own tag at each cell entry (triggerRaise.ts `cellRaises`, 0x6F5090 c:626965-626967); on the one
- * walk per tick the entry of an object of the tag stands for that raise.
+ * from the object's own tag at each cell entry (triggerRaise.ts `cellRaises`, 0x6F5090 c:626965-626967); the check
+ * reads the entry of that raise, its one game event.
  * ceiling: the port measures from the centre of the waypoint's cell at its height (`Coords.tile3dToWorld`) to the
  * object's `worldPosition`; that Cell::GetWorldCoords gives the centre and that the port's height unit equals the
  * retail lepton were not checked. Upgrade path: read Cell::GetWorldCoords and compare the height scales.

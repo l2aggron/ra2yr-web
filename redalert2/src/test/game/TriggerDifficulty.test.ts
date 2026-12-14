@@ -2,11 +2,17 @@
 // Easy/Normal/Hard flag for the slider is 1 (TriggerClass ctor 0x725FA0
 // c:664483-664491; action 53 Enable Trigger 0x6E2AF0 c:612397-612403).
 // Spec: kflow/specs/triggers.md SPEC-TRIG-40, -41.
+import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, test } from 'bun:test';
 import { TriggerManager } from '@/game/trigger/TriggerManager';
 
-/** A trigger with no conditions: it fires on the first update when it is enabled. */
+/**
+ * A trigger whose one event is 13 "Elapsed time" with value 0: it fires on the first update when it is enabled. A
+ * trigger is walked only inside a raise (SPEC-TRIG-121); event 13 puts its tag on the logic list (0x71F680), and the
+ * logic loop raises 13 on it in every update (0x55AFB0 c:291288-291341), where the timer of 0 seconds has run out.
+ */
 function setup(flags: [boolean, boolean, boolean], opts: { campaign: boolean; slider: 0 | 1 | 2; disabled?: boolean }) {
+    const tag = { id: 'tag', repeatType: 0, triggerId: 'T' };
     const manager: any = new TriggerManager();
     const fired: string[] = [];
     manager.executorFactory = { create: () => ({ execute: () => fired.push('T') }) };
@@ -17,11 +23,11 @@ function setup(flags: [boolean, boolean, boolean], opts: { campaign: boolean; sl
             getInitialMapObjects: () => ({ technos: [] }),
             getCellTags: () => [],
             getVariables: () => [],
-            getTags: () => [],
+            getTags: () => [tag],
             getTriggers: () => [{
                 id: 'T', houseName: '<none>', disabled: opts.disabled ?? false,
                 difficulties: { easy: flags[0], medium: flags[1], hard: flags[2] },
-                events: [], actions: [{}], tag: { id: 'tag', repeatType: 0 },
+                events: [{ triggerId: 'T', eventIndex: 0, type: 13, params: [0, '0'] }], actions: [{}], tag,
             }],
         },
         world: { getAllObjects: () => [] },
@@ -29,7 +35,8 @@ function setup(flags: [boolean, boolean, boolean], opts: { campaign: boolean; sl
         // The trigger house and the global names (trigger-houses, row 1.4): no house, no names.
         rules: { globalVariableNames: [] },
         getAllPlayers: () => [],
-        countdownTimer: { stopIfExpired: () => undefined },
+        currentTick: 0,
+        countdownTimer: { stopIfExpired: () => undefined, isExpired: () => false },
     };
     manager.init(context);
     return { manager, context, fired };

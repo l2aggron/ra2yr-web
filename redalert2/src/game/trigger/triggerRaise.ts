@@ -6,7 +6,7 @@ import { crushesAllWalls } from "@/game/gameobject/unit/crush";
  * The parts of retail's event raise that do not belong to one trigger walk (triggerWalk.ts): where a
  * tag attaches (its list), which event kinds answer only the raise of their own kind, which kinds the
  * fired mask latches, the order in which the logic loop raises the logic tags (SPEC-TRIG-8..13, -91..97),
- * and the raises that the game events of objects make (SPEC-TRIG-98, -107..-111, -113, -114, -116..-118). Addresses are
+ * the frames of the house pass (SPEC-TRIG-99), and the raises that the game events of objects make (SPEC-TRIG-98, -107..-111, -113, -114, -116..-118). Addresses are
  * gamemd.exe 1.001; `c:` and `asm:` are lines of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c and gamemd.exe.asm.
  */
@@ -116,20 +116,6 @@ export function runLogicLoop<T>(tags: readonly T[], gates: LogicGates, raise: (t
  * The site that raises them is the test.
  */
 export const PLAIN_KINDS: ReadonlySet<number> = new Set([6, 7, 29, 31, 38, 39, 40, 41, 42, 43, 48, 49]);
-
-/**
- * True when the tags of a tag with flags `attach` take their events from the raises (SPEC-TRIG-93, -98): flags set
- * and no house flag (the house lists are row 1.4b-2c). No kind keeps a tag off the raises any more; the last one, the
- * bridge 31, has its raise site since row 1.4b-2b-2c (`bridgeRaises`, SPEC-TRIG-118). Two retail sites are still not
- * in the port: kind 4 at detection (c:626657) and kind 33 at selection (c:631638), SPEC-TRIG-107; a raise-driven tag
- * with one of them gets no raise of that kind. Kind 2 has no
- * site in 1.001 and its event never holds (`SpiedByCondition`), so a tag with it is raised like any other
- * (SPEC-TRIG-115). The map flag does not block: its one reader is the zone raise of a cell entry (`cellRaises`,
- * SPEC-TRIG-116), and of its two kinds, 8 and 24 (0x71F680), 8 carries the house flag as well.
- */
-export function isRaiseDriven(attach: number): boolean {
-    return attach !== 0 && (attach & ATTACH_HOUSE) === 0;
-}
 
 /** The bridge spec of the port (Bridges.ts `BridgeSpec`) as the bridge raise reads it: the head cells and the height. */
 export interface BridgeStripSpec {
@@ -627,8 +613,8 @@ export function lineFlags<T>(holders: Iterable<readonly [unknown, T]>, view: Pic
 }
 
 /**
- * The game event record of an overflight on the walk per tick: `target` the cell under the object, `source` the object.
- * Only event 59 answers it (EnteredByCondition.ts); every other condition filters by its own event types.
+ * The game event record of an overflight raise: `target` the cell under the object, `source` the object. It is the one
+ * event of its raise 59, which event 59 reads in that raise (EnteredByCondition.ts).
  */
 export const OVERFLIGHT = "TriggerOverflight";
 
@@ -638,6 +624,14 @@ export const OVERFLIGHT_PERIOD = 16;
 /** True on a tick whose objects in the air raise the overflight 59 (0x4DA530 c:181812, the global frame). */
 export function isOverflightTick(tick: number): boolean {
     return tick % OVERFLIGHT_PERIOD === 0;
+}
+
+/** The frame period of the house pass: `CurrentFrame % 8 == 0` (0x4F8440 c:210614, SPEC-TRIG-99). */
+export const HOUSE_PASS_PERIOD = 8;
+
+/** True on a tick whose houses raise kind 8 on their house lists (0x4F8440 c:210614, the global frame). */
+export function isHousePassTick(tick: number): boolean {
+    return tick % HOUSE_PASS_PERIOD === 0;
 }
 
 /**

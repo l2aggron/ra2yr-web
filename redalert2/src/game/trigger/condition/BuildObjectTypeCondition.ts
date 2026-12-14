@@ -10,8 +10,9 @@ import { TriggerCondition } from "@/game/trigger/TriggerCondition";
  * ceiling: the callers of 0x4FB6B0 (0x4FB0E0, 0x4500F0; game-end interaction row 45) are not read for which completions they
  * cover; the port writes the index in Player.addUnitsBuilt (a factory completion, a building placement), so a
  * Cloning Vats clone and an MCV deploy write nothing. Upgrade path: read both callers and write the index there.
- * ceiling: the walk runs once per tick (SPEC-TRIG-90); row 1.4b-2c-2 moves the event onto retail's pass of the house
- * list every 8th frame.
+ * Its tag has the house flag (0x71F680), so the house pass raises it every 8th frame (SPEC-TRIG-99); 19-22 are latch
+ * kinds, and on a trigger with a house the event sets the persistent flag, so a holding walk latches it
+ * (c:664632-664633, SPEC-TRIG-16).
  */
 export class BuildObjectTypeCondition extends TriggerCondition {
     private objectType: any;

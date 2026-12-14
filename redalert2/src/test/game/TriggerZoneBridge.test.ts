@@ -251,7 +251,7 @@ describe('AC-3..AC-11 the zone raise of a cell entry (SPEC-TRIG-116)', () => {
     });
 });
 
-describe('AC-12..AC-17 HasOccured 24 and the walk per tick (SPEC-TRIG-116, -90, -93)', () => {
+describe('AC-12..AC-17 HasOccured 24 and its raises (SPEC-TRIG-116, -93, -121)', () => {
     test('1.4b-2b-2b AC-12 event 24 applies the house test of event 1', () => {
         const fires = (owner: any) => {
             const { h } = make([persistent('F', ZONE, 1)], { cellTags: [on('F-tag', 8, 8)] });
@@ -281,33 +281,45 @@ describe('AC-12..AC-17 HasOccured 24 and the walk per tick (SPEC-TRIG-116, -90, 
         expect(pairs(seen)).toEqual([['Z-tag', ZONE]]);
     });
 
-    test('1.4b-2b-2b AC-15 a tag with an event 24 and no house flag is raise-driven: a trigger whose only event is 24 does not fire at tick 0', () => {
-        expect(raising.isRaiseDriven(raising.eventAttach(ZONE))).toBe(true);
+    test('1.4b-2b-2b AC-15 a tag with an event 24 and no house flag is raised only by an entry: a trigger whose only event is 24 does not fire at tick 0', () => {
+        // Event 24 gives the cell and the map flags (0x71F680): no logic and no house list, so no pass raises the tag
+        // and, with no entry, nothing walks its trigger (SPEC-TRIG-121).
+        expect(raising.eventAttach(ZONE)).toBe(raising.ATTACH_CELL | raising.ATTACH_MAP);
         const { h } = make([trigger({ id: 'Z', events: events([ZONE, -1]) })], { cellTags: [on('Z-tag', 8, 8)] });
-        expect(tagOf(h, 'Z-tag').raiseDriven).toBe(true);
+        expect(h.manager.logicTags).toEqual([]);
+        expect([...h.manager.houseTags.values()].flat()).toEqual([]);
         h.runTo(5);
         expect(fireTicks(h, 'Z')).toEqual([]);
     });
 
-    test('1.4b-2b-2b AC-16 a tag with an event 24 and an event 8 keeps its walk per tick, and its 24 holds only for an entry in the zone of its cell', () => {
+    test('1.4b-2b-2b AC-16 a tag with an event 24 and an event 8 is on every list, and its 24 holds only for an entry in the zone of its cell', () => {
+        // Row 1.4b-2c-2: event 8 gives the tag every flag (0x71F680), so it sits on the map, logic and house lists
+        // (c:535505-535558). The logic and house raises leave 24 false (raised-kind-only, c:657504-657543); only the
+        // zone raise of an entry in the zone of its cell holds it.
         const t = trigger({ id: 'T', events: events([ZONE, -1], [E.AnyEvent, 0]), repeat: TagRepeatType.Repeat });
         const { h } = make([t], { zones: westEast, cellTags: [on('T-tag', 8, 8)] });
-        expect(tagOf(h, 'T-tag').raiseDriven).toBe(false);
+        const tagT = tagOf(h, 'T-tag');
+        expect([h.manager.mapTags.includes(tagT), h.manager.logicTags.includes(tagT), h.manager.houseTags.get(houseA)?.includes(tagT)]).toEqual([true, true, true]);
         enter(h, unit(houseB), 3, 9);
         h.step();
         h.step();
         enter(h, unit(houseB), 9, 9);
         h.step();
-        expect(fireTicks(h, 'T')).toEqual([2]);
+        // The entry out of the zone at tick 0 holds nothing. The zone raise of tick 2 holds 24 and latches it (a latch
+        // kind, and the flag starts set for a Persistent tag: c:614539, c:664632-664633), so the logic raise 13 that
+        // follows in tick 2 fires the trigger again by the mask bit.
+        expect(fireTicks(h, 'T')).toEqual([2, 2]);
+        expect(h.instance('T').mask).toBe(0b10);
     });
 
-    test('1.4b-2b-2b AC-17 a tag with an event 31 is raise-driven since row 1.4b-2b-2c, and no kind is deferred', () => {
+    test('1.4b-2b-2b AC-17 a tag with an event 31 is raised by the bridge strip since row 1.4b-2b-2c, and no kind is deferred', () => {
         // Row 1.4b-2b-2b left 31 as the one deferred kind; row 1.4b-2b-2c gave it its raise site, the strip of 0x575EE0
-        // (c:311258-311408, TriggerBridgeRaise.test.ts AC-14), and removed the deferred list.
-        expect(raising.isRaiseDriven(raising.eventAttach(E.DestroyedBridge))).toBe(true);
-        expect(Object.keys(raising).filter((name) => name.startsWith('DEFERRED'))).toEqual([]);
+        // (c:311258-311408, TriggerBridgeRaise.test.ts AC-14), and removed the deferred list. Row 1.4b-2c-2 removed the
+        // last gate on the raises (`isRaiseDriven`): every tag is raised (SPEC-TRIG-121).
+        expect(raising.eventAttach(E.DestroyedBridge)).toBe(raising.ATTACH_CELL);
+        expect(Object.keys(raising).filter((name) => name.startsWith('DEFERRED') || name === 'isRaiseDriven')).toEqual([]);
         const { h } = make([persistent('BR', E.DestroyedBridge, 0)], { cellTags: [on('BR-tag', 4, 2)] });
-        expect(tagOf(h, 'BR-tag').raiseDriven).toBe(true);
+        expect(h.manager.raiseEvent(tagOf(h, 'BR-tag'), E.DestroyedBridge, [], h.context)).toBe(true);
     });
 });
 
@@ -374,8 +386,10 @@ describe('AC-18..AC-24 the overflight 59 (SPEC-TRIG-117)', () => {
         expect([...tagOf(h, 'V-tag').attached]).toEqual([at(h, 6, 6)]);
     });
 
-    test('1.4b-2b-2b AC-24 an overflight holds an event 59 and never an event 1, in a raise and on the walk per tick', () => {
-        // Raised: the chain [1] of R1 and [59] of R59. Walked per tick (an event 8 gives the house flag): [1, 8] and [59, 8].
+    test('1.4b-2b-2b AC-24 an overflight holds an event 59 and never an event 1, on a tag with and without the house flag', () => {
+        // The chains [1] of R1 and [59] of R59 have no house flag; an event 8 gives [1, 8] and [59, 8] every flag. Since
+        // row 1.4b-2c-2 the overflight raise 59 reaches all four (SPEC-TRIG-117, -121), and the house pass and the logic
+        // loop of tick 0 leave 1 and 59 false (raised-kind-only, c:657504-657543).
         const r1 = persistent('R1', E.EnteredBy);
         const r59 = persistent('R59', OVERFLOWN);
         const w1 = trigger({ id: 'W1', events: events([E.EnteredBy, -1], [E.AnyEvent, 0]), repeat: TagRepeatType.Repeat });

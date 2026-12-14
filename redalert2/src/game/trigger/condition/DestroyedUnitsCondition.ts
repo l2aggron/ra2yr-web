@@ -10,8 +10,7 @@ import { TriggerCondition } from "@/game/trigger/TriggerCondition";
  * RegisterKill(House) 0x703230 raises it at c:636404 with no DontScore gate; the techno path
  * RegisterDestruction(Techno) 0x702D40 raises it at c:636259 only inside `if (!type+3231)`, the
  * DontScore flag (block c:636172-636301). A loss from before the trigger is enabled counts.
- * ceiling: the walk runs once per tick (SPEC-TRIG-90); row 1.4b-2c-2 moves the event onto retail's
- * pass of the house list every 8th frame.
+ * Its tag has the house flag (0x71F680), so the house pass raises it every 8th frame (SPEC-TRIG-99).
  */
 export class DestroyedUnitsCondition extends TriggerCondition {
     private threshold: number;

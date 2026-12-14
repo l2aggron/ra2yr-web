@@ -13,7 +13,7 @@ import { TagRepeatType } from '@/data/map/tag/TagRepeatType';
 import { ObjectDestroyEvent } from '@/game/event/ObjectDestroyEvent';
 import { InflictDamageEvent } from '@/game/event/InflictDamageEvent';
 import { ObjectAttackedEvent } from '@/game/event/ObjectAttackedEvent';
-import { bridgeStrip, eventAttach, isRaiseDriven } from '@/game/trigger/triggerRaise';
+import { ATTACH_CELL, bridgeStrip, eventAttach } from '@/game/trigger/triggerRaise';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { getLandType } from '@/game/type/LandType';
 import { ZoneType, getZoneType } from '@/game/gameobject/unit/ZoneType';
@@ -50,7 +50,7 @@ const watcher = (id: string) => trigger({ id, events: events([E.NoEvent, 0]), re
 /** A trigger whose one event is 31, on a tag `<id>-tag` of `repeat`. */
 const onBridge = (id: string, repeat: TagRepeatType) => trigger({ id, events: events([BRIDGE, 0]), repeat });
 
-/** A Persistent trigger with an event 31 and an event 8: the 8 gives its tag the house flag, so it keeps the walk per tick. */
+/** A Persistent trigger with an event 31 and an event 8: the 8 gives its tag every flag, so it sits on the logic and house lists too. */
 const walked = (id: string) => trigger({ id, events: events([BRIDGE, 0], [E.AnyEvent, 0]), repeat: TagRepeatType.Repeat });
 
 /** Records [tag id, kind, object, cell, tick] for every raise, logic ones included, and lets each one run. */
@@ -223,20 +223,29 @@ describe('AC-7..AC-13 what a raise of 31 does to a tag (SPEC-TRIG-118, -10..-13,
         expect(fireTicks(h, 'P')).toEqual([0, 0, 0]);
     });
 
-    test('1.4b-2b-2c AC-13 the strip raises of a destroyed piece run before the walk per tick of that tick', () => {
-        const { h } = make([walked('W'), onBridge('R', TagRepeatType.Repeat)], { cellTags: [on('W-tag', 3, 4), on('R-tag', 4, 4)] });
+    test('1.4b-2b-2c AC-13 the strip raises of a destroyed piece run before the house pass and the logic loop of that tick', () => {
+        // Row 1.4b-2c-2: the walk per tick gave way to the house pass of tick 0 and the logic loop (SPEC-TRIG-99, -121).
+        // W, a Persistent [8] on the cell (3, 6), off the strip, holds in both the house raise 8 and the logic raise 13
+        // (c:291541-291577, then c:291288-291341); R fires in the strip raise of the same tick, before them.
+        const anyEvent = trigger({ id: 'W', events: events([E.AnyEvent, 0]), repeat: TagRepeatType.Repeat });
+        const { h } = make([anyEvent, onBridge('R', TagRepeatType.Repeat)], { cellTags: [on('W-tag', 3, 6), on('R-tag', 4, 4)] });
         destroy(h, bridgePiece(LOW_X));
         h.step();
-        expect(h.fired.map(([id]) => id)).toEqual(['R', 'W']);
+        expect(h.fired.map(([id]) => id)).toEqual(['R', 'W', 'W']);
     });
 });
 
 describe('AC-14..AC-19 which tags 31 reaches and when its event holds (SPEC-TRIG-118, -90, -93)', () => {
-    test('1.4b-2b-2c AC-14 a tag with an event 31 and no house flag is raise-driven', () => {
-        expect(isRaiseDriven(eventAttach(BRIDGE))).toBe(true);
+    test('1.4b-2b-2c AC-14 a tag with an event 31 and no house flag is raised by the strip alone', () => {
+        // Event 31 gives the cell flag only (0x71F680): no pass list holds the tag, and since row 1.4b-2c-2 nothing walks
+        // a trigger outside a raise (SPEC-TRIG-121), so the strip raise is its one way in.
+        expect(eventAttach(BRIDGE)).toBe(ATTACH_CELL);
         const { h } = make([onBridge('P', TagRepeatType.Repeat)], { cellTags: [on('P-tag', 3, 4)] });
-        expect(tagOf(h, 'P-tag').raiseDriven).toBe(true);
-        expect(h.manager.raiseInstances.has(h.instance('P'))).toBe(true);
+        const tagP = tagOf(h, 'P-tag');
+        expect([h.manager.logicTags.includes(tagP), [...h.manager.houseTags.values()].flat().includes(tagP)]).toEqual([false, false]);
+        destroy(h, bridgePiece(LOW_X));
+        h.step();
+        expect(fireTicks(h, 'P')).toEqual([0]);
     });
 
     test('1.4b-2b-2c AC-15 while no bridge piece is destroyed, a trigger whose only event is 31 does not fire and its check never runs', () => {
@@ -247,10 +256,12 @@ describe('AC-14..AC-19 which tags 31 reaches and when its event holds (SPEC-TRIG
         expect(checks).toEqual([]);
     });
 
-    test('1.4b-2b-2c AC-16 the walk per tick holds the event 31 of a tag with the house flag only in a tick whose destroyed piece strip covers one of its cells', () => {
-        // (3, 2) lies in the strip row r - 2 of LOW_X and in none of its piece rows; (3, 6) lies in neither.
+    test('1.4b-2b-2c AC-16 the event 31 of a tag with the house flag holds only in a tick whose destroyed piece strip covers one of its cells', () => {
+        // (3, 2) lies in the strip row r - 2 of LOW_X and in none of its piece rows; (3, 6) lies in neither. Since row
+        // 1.4b-2c-2 the strip raise reaches a tag with the house flag too (SPEC-TRIG-121); its house raise 8 and its logic
+        // raises leave 31 false (raised-kind-only, c:657504-657543).
         const { h } = make([walked('IN'), walked('OUT')], { cellTags: [on('IN-tag', 3, 2), on('OUT-tag', 3, 6)] });
-        expect(tagOf(h, 'IN-tag').raiseDriven).toBe(false);
+        expect(h.manager.houseTags.get(houseA).map((t: any) => t.tag.id)).toEqual(['IN-tag', 'OUT-tag']);
         h.step();
         destroy(h, bridgePiece(LOW_X));
         h.step();

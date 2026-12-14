@@ -17,9 +17,9 @@ import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { Vector3 } from '@/game/math/Vector3';
 import { GameMap } from '@/game/GameMap';
-import { eventAttach, isRaiseDriven } from '@/game/trigger/triggerRaise';
+import { ATTACH_HOUSE, eventAttach } from '@/game/trigger/triggerRaise';
 import { TriggerConditionFactory } from '@/game/trigger/TriggerConditionFactory';
-import { cell, events, fireTicks, grid, harness, tag, trigger, type Harness, type HarnessOptions } from './triggerHarness';
+import { cell, events, fireTicks, grid, harness, spyChecks, tag, trigger, type Harness, type HarnessOptions } from './triggerHarness';
 
 let warn: ReturnType<typeof spyOn>;
 beforeEach(() => {
@@ -359,20 +359,25 @@ describe('AC-20..AC-23 the stored house, event 2, and the deferred kinds', () =>
         expect(fireTicks(h, 'SPIED')).toEqual([]);
     });
 
-    test('1.4b-2b-2a AC-22 a tag with an event 2 and no house or map flag is raise-driven', () => {
+    test('1.4b-2b-2a AC-22 a tag with an event 2 and no house or map flag is raised like any other', () => {
+        // Row 1.4b-2c-2 removed the gate on the raises (`isRaiseDriven`): every tag is raised (SPEC-TRIG-121). A raise of
+        // 2 reaches the tag, and its event never holds (SPEC-TRIG-115).
         const target = unit(houseA, 'SPIED-tag');
         const { h } = make([persistent('SPIED', E.SpiedBy)], { objects: [target] });
-        expect(tagOf(h, 'SPIED-tag').raiseDriven).toBe(true);
+        const calls = spyChecks(h, 'SPIED');
+        expect(h.manager.raiseEvent(tagOf(h, 'SPIED-tag'), E.SpiedBy, [], h.context, target)).toBe(false);
+        expect(calls.map(([index, , result]) => [index, result])).toEqual([[0, []]]);
     });
 
-    test('1.4b-2b-2a AC-23 every cell kind is raise-driven, the bridge 31 too since row 1.4b-2b-2c', () => {
+    test('1.4b-2b-2a AC-23 every cell kind is raised by its site, the bridge 31 too since row 1.4b-2b-2c', () => {
         // Until row 1.4b-2b-2c a tag with an event 31 kept its one walk per tick; its raise site is now the strip of
         // 0x575EE0 (c:311258-311408, TriggerBridgeRaise.test.ts AC-14), and the zone entry 24 is raised since row
-        // 1.4b-2b-2b (0x4D85D0 c:180483-180512, TriggerZoneBridge.test.ts AC-15).
+        // 1.4b-2b-2b (0x4D85D0 c:180483-180512, TriggerZoneBridge.test.ts AC-15). Since row 1.4b-2c-2 the house flag
+        // keeps no tag off a raise either (SPEC-TRIG-121); no cell kind carries it (0x71F680).
         const { h } = make([persistent('BR', E.DestroyedBridge, 0)], { cellTags: [on('BR-tag', 4, 2)] });
-        expect(tagOf(h, 'BR-tag').raiseDriven).toBe(true);
+        expect(h.manager.raiseEvent(tagOf(h, 'BR-tag'), E.DestroyedBridge, [], h.context)).toBe(true);
         for (const kind of [1, 2, 24, 25, 26, 31, 34, 53, 54, 59]) {
-            expect({ kind, driven: isRaiseDriven(eventAttach(kind)) }).toEqual({ kind, driven: true });
+            expect({ kind, house: eventAttach(kind) & ATTACH_HOUSE }).toEqual({ kind, house: 0 });
         }
     });
 });

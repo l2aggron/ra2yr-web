@@ -14,7 +14,7 @@ import { houseOfType, ownerHouseType, type TriggerHouses } from "@/game/trigger/
 import type { Player } from "@/game/Player";
 import { TriggerEventType } from "@/data/map/trigger/TriggerEventType";
 import { FLAG_KINDS_ALWAYS, FLAG_KINDS_WITH_HOUSE, isTimerKind, type TriggerTimer } from "@/game/trigger/triggerWalk";
-import { ATTACH_LOGIC, ATTACH_MAP, LATCH_KINDS, OVERFLIGHT, PLAIN_KINDS, RAISED_KIND_ONLY, actionAttach, bridgeRaises, cellRaises, destroyedBridgeSpec, eventAttach, isOverflightTick, isRaiseDriven, lastCell, lineFlags, mapZoneView, objectRaises, overflightRaises, runLogicLoop, type CellRaiseView, type ZoneCell } from "@/game/trigger/triggerRaise";
+import { ATTACH_HOUSE, ATTACH_LOGIC, ATTACH_MAP, LATCH_KINDS, OVERFLIGHT, PLAIN_KINDS, RAISED_KIND_ONLY, actionAttach, bridgeRaises, cellRaises, destroyedBridgeSpec, eventAttach, isHousePassTick, isOverflightTick, lastCell, lineFlags, mapZoneView, objectRaises, overflightRaises, runLogicLoop, type CellRaiseView, type ZoneCell } from "@/game/trigger/triggerRaise";
 import { EventType } from "@/game/event/EventType";
 /** What holds a tag: an object (retail Object+0x34) or a cell of the map (Cell+0x3C, a tile with `rx`, `ry`). */
 type TagHolder = MapObject | { rx: number; ry: number };
@@ -73,11 +73,6 @@ interface TagInstance {
     /** The event kinds of every trigger of the chain, which the line flags and scans test (SPEC-TRIG-114). */
     kinds: ReadonlySet<number>;
     /**
-     * The game events of the objects reach the tag as raises, kind by kind (triggerRaise.ts `isRaiseDriven`,
-     * SPEC-TRIG-93, -98); a tag that is not raise-driven keeps the one walk per tick (SPEC-TRIG-90).
-     */
-    raiseDriven: boolean;
-    /**
      * The objects that hold the tag (retail Object+0x34 == tag), in the order of the world's objects at init, then
      * the cells that hold it (Cell+0x3C), in `[CellTags]` order (SPEC-TRIG-112). A raise that detaches its object
      * takes it out (RaiseEvent c:614571-614580, SetReference(0) asm:873347-873353, SPEC-TRIG-109); a death does not
@@ -117,10 +112,7 @@ export class TriggerManager {
     private tags: TagInstance[];
     /**
      * The logic list (retail 0x8B40CC, filled at scenario start in tag order, c:535506-535537; SPEC-TRIG-93):
-     * the raise-driven tags with the logic flag, those on the map list too.
-     * ceiling: a tag with the logic flag and a house flag is left out; retail lists it, and it also
-     * sits on its house list. The port keeps such a tag on the one walk per tick, so it does not
-     * fire from two paths in one tick. Upgrade path: row 1.4b-2c.
+     * every tag with the logic flag, those on the map list or on a house list too.
      */
     private logicTags: TagInstance[];
     /**
@@ -135,10 +127,17 @@ export class TriggerManager {
     private hasZoneTags: boolean;
     /** The zone cell of each tag that a cell holds at init (Tag+0x30, triggerRaise.ts `lastCell`). Outside the hash: fixed at init. */
     private zoneCells: Map<TagInstance, ZoneCell>;
-    /** The trigger instances of the raise-driven tags: `update` leaves them to the raises and the logic loop. */
-    private raiseInstances: Set<TriggerInstance>;
-    /** The tag whose chain holds each trigger instance; an instance that no tag lists has none. */
-    private instanceTag: Map<TriggerInstance, TagInstance>;
+    /**
+     * The house lists (retail House+0x38: items +0x3C, count +0x48), filled at scenario start in tag order
+     * (c:535539-535558; SPEC-TRIG-99): each tag with the house flag, under the house of its root trigger. A tag whose
+     * root trigger has no house is on no list (c:535543). The house pass raises kind 8 on them (`update`).
+     * ceiling: the lists are fixed at init and list the tags in `[Tags]` order, as `mapTags` does; a destroyed tag stays
+     * on its list with its triggers finished, where retail's AnnounceExpiredPointer (c:614216) may take it out (not
+     * read), and retail lists the tags in the order of the TagType array, as for `mapTags`. The two differ only when a
+     * raise of the pass destroys a tag at a lower index than the one being raised. Upgrade path: take a destroyed tag
+     * off its list, number the tags in TagType array order, and read the other writers of House+0x38.
+     */
+    private houseTags: Map<Player, TagInstance[]>;
     /**
      * The tag each object (retail Object+0x34) and each cell (Cell+0x3C) holds, the inverse of the tags' `attached`
      * sets: a holder is a key exactly while it is in the `attached` set of its tag. Outside the hash for that reason.
@@ -175,8 +174,7 @@ export class TriggerManager {
         this.mapTags = [];
         this.hasZoneTags = false;
         this.zoneCells = new Map();
-        this.raiseInstances = new Set();
-        this.instanceTag = new Map();
+        this.houseTags = new Map();
         this.holderTag = new Map();
         this.lineFlags = new Map();
         this.offMapLineFlags = 0;
@@ -248,7 +246,7 @@ export class TriggerManager {
     }
     /**
      * One TagInstance per map tag, in `[Tags]` order, the logic list (SPEC-TRIG-91..93), the map list and the zone cell
-     * of each tag (SPEC-TRIG-116). The chain starts at the trigger the tag line names and follows each trigger's link.
+     * of each tag (SPEC-TRIG-116), and the house lists (SPEC-TRIG-99). The chain starts at the trigger the tag line names and follows each trigger's link.
      * ceiling: the reader gives a trigger one tag (TriggerReader.ts, the first tag that names its root),
      * so a second tag that names the same trigger gets an empty chain here; retail builds each tag
      * its own trigger instances (the tag constructor, asm:1278649-1278676). Upgrade path: one trigger
@@ -276,7 +274,7 @@ export class TriggerManager {
             }
             const attached = new Set<TagHolder>();
             const tagInstance: TagInstance = {
-                tag, instances, attach, kinds: new Set(kinds), raiseDriven: isRaiseDriven(attach), attached,
+                tag, instances, attach, kinds: new Set(kinds), attached,
                 get instanceCount() { return attached.size; },
             };
             this.tags.push(tagInstance);
@@ -290,15 +288,20 @@ export class TriggerManager {
             }
             for (const member of instances) {
                 member.attached = attached;
-                this.instanceTag.set(member, tagInstance);
             }
-            if (tagInstance.raiseDriven) {
-                if (attach & ATTACH_LOGIC) {
-                    this.logicTags.push(tagInstance);
+            if (attach & ATTACH_LOGIC) {
+                this.logicTags.push(tagInstance);
+            }
+            // The owner is the house of the root trigger, Tag→TagType+0xA0 (c:535542), the last of the chain; with no
+            // owner the tag goes on no house list (c:535543).
+            const owner = instances.at(-1)?.house;
+            if (attach & ATTACH_HOUSE && owner !== undefined) {
+                let list = this.houseTags.get(owner);
+                if (list === undefined) {
+                    list = [];
+                    this.houseTags.set(owner, list);
                 }
-                for (const member of instances) {
-                    this.raiseInstances.add(member);
-                }
+                list.push(tagInstance);
             }
         }
         // Each object takes the tag of its map line (SPEC-TRIG-44), then each cell the tag of its `[CellTags]` line;
@@ -407,7 +410,8 @@ export class TriggerManager {
         return houseOfType(type, this.players);
     }
     /**
-     * The trigger pass of one tick, in three parts (SPEC-TRIG-9, -90, -98, -113, -118).
+     * The trigger pass of one tick, in four parts (SPEC-TRIG-9, -98, -99, -113, -117, -118, -121). A trigger is walked
+     * only inside a raise of a kind (RaiseEvent 0x6E53A0); no part walks a trigger without one.
      *
      * First, the object, cell and bridge raises: the game events of the tick in the order they were sent. A cell entry
      * (EnterTile) gives the raises of triggerRaise.ts `cellRaises`, which reads each tag after the raise before it,
@@ -415,25 +419,21 @@ export class TriggerManager {
      * of 31 of triggerRaise.ts `bridgeRaises`, one strip per piece, each cell's tag read after the raise before it; a
      * bridge overlay holds no tag, so it has no other raise. Any other event gives the raises `objectRaises` gives it,
      * in that order; each raise reads the tag of its holder again, so a detach by one raise takes the later raises of
-     * the same event off that tag. Each raise walks the chain with that one event (RaiseEvent 0x6E53A0). Only a
-     * raise-driven tag is raised.
+     * the same event off that tag. Each raise walks the chain with that one event. Every tag is raised, a tag with the
+     * house flag too.
      *
-     * Then, on a tick that is a multiple of 16, the overflight raises 59 (triggerRaise.ts `overflightRaises`,
-     * SPEC-TRIG-117), in world object order. Each one also joins the events of the tick as an `OVERFLIGHT` record, which
-     * the walks below read.
+     * Second, on a tick that is a multiple of 16, the overflight raises 59 (triggerRaise.ts `overflightRaises`,
+     * SPEC-TRIG-117), in world object order, each with its `OVERFLIGHT` record as its one event.
      *
-     * Second, one walk per enabled, unfinished trigger of every tag that is not raise-driven, with every
-     * game event of the tick at once. A Volatile or SemiPersistent fire destroys its tag as RaiseEvent does
-     * (c:614581-614595): after the walks, every trigger of that tag's chain is finished, so the other triggers
-     * of the chain still get their walk of this tick, as the chain is walked to its end in a raise.
-     * ceiling: retail raises such a tag per event kind and per game event, from the house sites and from the cell,
-     * zone and bridge sites for a tag with the house flag too, with the raised-kind test and the mask latch; this walk
-     * has neither. Upgrade path: row 1.4b-2c (house lists).
+     * Third, on a tick that is a multiple of 8, the house pass (0x4F8440 c:210614-210618, SPEC-TRIG-99): each house,
+     * in house order (`players`, defeated houses too, c:291572-291577), raises kind 8 on its house list from the last
+     * tag to the first, with no object, no cell (the empty cell of c:207483) and no game event. A retail frame runs its
+     * houses after its objects (c:291541-291577), so the house pass of frame F follows F's object raises.
      *
-     * Third, the logic loop 0x55AFB0 over the logic list (triggerRaise.ts `runLogicLoop`), then its
+     * Fourth, the logic loop 0x55AFB0 over the logic list (triggerRaise.ts `runLogicLoop`), then its
      * end: an expired mission timer stops (c:291343-291364) and the variable flag clears (c:291366).
-     * A retail frame runs this loop before its objects, so the raises of frame F's objects come before
-     * the loop of frame F + 1; here the first two parts play the objects of the tick and the loop follows.
+     * A retail frame runs this loop before its objects and houses, so the raises of frame F come before
+     * the loop of frame F + 1; here the first three parts play frame F and the loop follows.
      * The gates:
      * - crate (Scenario+0x34BE, set at a pickup, c:103908): the tick holds a CratePickup event;
      * - variable (Scenario+0x34AA): `variableChanged`;
@@ -452,9 +452,7 @@ export class TriggerManager {
                     continue;
                 }
                 for (const raise of cellRaises(event, this.cellView)) {
-                    if (raise.tag.raiseDriven) {
-                        this.raiseEvent(raise.tag, raise.kind, [event], context, raise.object as MapObject, raise.cell as TagHolder | undefined);
-                    }
+                    this.raiseEvent(raise.tag, raise.kind, [event], context, raise.object as MapObject, raise.cell as TagHolder | undefined);
                 }
                 continue;
             }
@@ -463,9 +461,7 @@ export class TriggerManager {
                 // ceiling: retail raises the strip inside the damage call of the piece (0x57C2B0 and its kin, c:316340);
                 // the port raises it here, at the piece's destroy event, in the order of the tick's events.
                 for (const raise of bridgeRaises(bridge, this.cellView)) {
-                    if (raise.tag.raiseDriven) {
-                        this.raiseEvent(raise.tag, raise.kind, [event], context);
-                    }
+                    this.raiseEvent(raise.tag, raise.kind, [event], context);
                 }
                 continue;
             }
@@ -475,7 +471,7 @@ export class TriggerManager {
             }
             for (const raise of objectRaises(event, context.rules.audioVisual.conditionRed)) {
                 const tag = this.holderTag.get(raise.holder as MapObject);
-                if (tag !== undefined && tag.raiseDriven) {
+                if (tag !== undefined) {
                     this.raiseEvent(tag, raise.kind, [event], context, raise.object as MapObject);
                 }
             }
@@ -483,34 +479,19 @@ export class TriggerManager {
         if (isOverflightTick(context.currentTick)) {
             for (const raise of overflightRaises(context.world.getAllObjects(), this.cellView.tagOf)) {
                 const record = { type: OVERFLIGHT, target: raise.cell, source: raise.object };
-                events.push(record);
-                if (raise.tag.raiseDriven) {
-                    this.raiseEvent(raise.tag, raise.kind, [record], context, raise.object as MapObject, raise.cell as TagHolder);
-                }
+                this.raiseEvent(raise.tag, raise.kind, [record], context, raise.object as MapObject, raise.cell as TagHolder);
             }
         }
-        const destroyed: TriggerInstance[] = [];
-        for (const instance of this.triggerInstances.values()) {
-            if (instance.finished || instance.disabled || this.raiseInstances.has(instance)) {
-                continue;
-            }
-            const triggeredTargets = this.walk(instance, undefined, events, context, false);
-            if (triggeredTargets === undefined) {
-                continue;
-            }
-            if (instance.trigger.tag.repeatType === TagRepeatType.OnceAll) {
-                if (this.fireSemiPersistentWalk(instance, triggeredTargets, context)) {
-                    destroyed.push(instance);
+        if (isHousePassTick(context.currentTick)) {
+            for (const house of this.players) {
+                const list = this.houseTags.get(house);
+                if (list === undefined) {
+                    continue;
                 }
-                continue;
+                for (let k = list.length - 1; k >= 0; k--) {
+                    this.raiseEvent(list[k], TriggerEventType.AnyEvent, [], context);
+                }
             }
-            this.executeActions(instance, instance.targets, context);
-            if (instance.trigger.tag.repeatType !== TagRepeatType.Repeat) {
-                destroyed.push(instance);
-            }
-        }
-        for (const instance of destroyed) {
-            this.finishTag(instance);
         }
         const cratePicked = events.some(event => event.type === EventType.CratePickup);
         runLogicLoop(this.logicTags, {
@@ -521,42 +502,6 @@ export class TriggerManager {
         }, (tag, kind) => this.raiseEvent(tag, kind, events, context));
         context.countdownTimer.stopIfExpired();
         this.variableChanged = false;
-    }
-    /**
-     * A SemiPersistent trigger whose walk per tick held (SPEC-TRIG-110): each target its checks reported
-     * stands for one raise with that target as the raise object (c:614562-614567). While InstanceCount
-     * is not 1 the target is detached, if it holds the tag (c:614571-614580); at 1 the trigger fires on
-     * that target. A walk that reported no target fires only at InstanceCount 1. Returns true when it
-     * fired; the caller then destroys the tag (`finishTag`).
-     */
-    private fireSemiPersistentWalk(instance: TriggerInstance, triggeredTargets: TagHolder[], context: GameContext): boolean {
-        if (triggeredTargets.length === 0) {
-            if (instance.attached.size === 1) {
-                this.executeActions(instance, [], context);
-                return true;
-            }
-            return false;
-        }
-        for (const target of triggeredTargets) {
-            if (instance.attached.size !== 1) {
-                this.detach(target, instance.attached);
-                continue;
-            }
-            this.executeActions(instance, [target], context);
-            return true;
-        }
-        return false;
-    }
-    /**
-     * The tag destruction of RaiseEvent (c:614581-614595) for a fire on the per-tick walk: every trigger of
-     * the chain of `instance`'s tag is finished, since a destroyed tag is raised no more; an instance that
-     * no tag lists finishes alone.
-     */
-    private finishTag(instance: TriggerInstance): void {
-        const tag = this.instanceTag.get(instance);
-        for (const member of tag === undefined ? [instance] : tag.instances) {
-            member.finished = true;
-        }
     }
     /**
      * SetReference(0) 0x5F5B50 (asm:873347-873353) as RaiseEvent calls it: `object` drops the tag whose
@@ -581,25 +526,26 @@ export class TriggerManager {
     }
     /**
      * One walk of one trigger, RegisterEvent 0x7264C0 (c:664612-664650): every event in walk order,
-     * with no break at a false one (SPEC-TRIG-15). `kind` is the raised kind, undefined on the one walk
-     * per tick of a tag off the logic list. For each event:
+     * with no break at a false one (SPEC-TRIG-15). `kind` is the raised kind: every walk is inside a raise
+     * (SPEC-TRIG-121). For each event:
      * 1. a set mask bit holds it with no test (c:664625);
-     * 2. else, in a raise, an event of RAISED_KIND_ONLY whose kind is not the raised kind is false with
-     *    no check (0x71E940 c:657504-657543);
+     * 2. else an event of RAISED_KIND_ONLY whose kind is not the raised kind is false with no check
+     *    (0x71E940 c:657504-657543);
      * 3. else, in a raise of its own kind, an event of PLAIN_KINDS holds with no check (c:657637-657639);
+     *    PLAIN_KINDS is a subset of RAISED_KIND_ONLY, so steps 2 and 3 decide every event of PLAIN_KINDS and
+     *    its condition has no check (PlainKindCondition.ts);
      * 4. else its check decides, and a holding event of a flag kind sets the persistent flag
      *    (triggerWalk.ts, SPEC-TRIG-17);
      * 5. a holding event, by any of the steps above, gives the house its condition stored (TEvent+0x54) when that
-     *    is set (c:664630-664631, SPEC-TRIG-89) and, when `latch` and the persistent flag is set, an event of
+     *    is set (c:664630-664631, SPEC-TRIG-89) and, when the persistent flag is set, an event of
      *    LATCH_KINDS sets its mask bit (c:664632-664633).
      * A walk where every event holds re-arms the timer when the flag is set (c:664643-664647,
-     * SPEC-TRIG-18). Returns the targets the checks reported, or undefined when an event is false.
+     * SPEC-TRIG-18). Returns true when every event holds.
      */
-    private walk(instance: TriggerInstance, kind: number | undefined, events: any[], context: GameContext, latch: boolean): TagHolder[] | undefined {
+    private walk(instance: TriggerInstance, kind: number, events: any[], context: GameContext): boolean {
         let allHold = true;
         // The flag starts as "the tag is Persistent" (0x6E53A0 c:614539).
         let persistent = instance.trigger.tag.repeatType === TagRepeatType.Repeat;
-        const triggeredTargets: TagHolder[] = [];
         for (let index = 0; index < instance.conditions.length; index++) {
             const condition = instance.conditions[index];
             const eventKind = condition.event.type;
@@ -608,19 +554,16 @@ export class TriggerManager {
             if (instance.mask & bit) {
                 holds = true;
             }
-            else if (kind !== undefined && eventKind !== kind && RAISED_KIND_ONLY.has(eventKind)) {
+            else if (eventKind !== kind && RAISED_KIND_ONLY.has(eventKind)) {
                 holds = false;
             }
-            else if (kind !== undefined && eventKind === kind && PLAIN_KINDS.has(kind)) {
+            else if (eventKind === kind && PLAIN_KINDS.has(kind)) {
                 // The site that raised the kind is its test (c:657637-657639, SPEC-TRIG-108).
                 holds = true;
             }
             else {
                 const result = condition.check(context, events, instance.timer);
                 holds = typeof result === "boolean" ? result : result.length > 0;
-                if (typeof result !== "boolean") {
-                    triggeredTargets.push(...result);
-                }
                 // HasOccured writes the flag itself (asm:1388575), so an event held by its mask bit does
                 // not set it: FLAG_KINDS_ALWAYS whatever the house, FLAG_KINDS_WITH_HOUSE only when the
                 // trigger has one (c:657639).
@@ -639,17 +582,17 @@ export class TriggerManager {
             if (eventHouse !== undefined) {
                 instance.eventHouse = eventHouse;
             }
-            if (latch && persistent && LATCH_KINDS.has(eventKind)) {
+            if (persistent && LATCH_KINDS.has(eventKind)) {
                 instance.mask |= bit;
             }
         }
         if (!allHold) {
-            return undefined;
+            return false;
         }
         if (persistent) {
             this.resetTimers(instance, context);
         }
-        return triggeredTargets;
+        return true;
     }
     /**
      * RaiseEvent 0x6E53A0 (c:614530-614600): walks every enabled, unfinished trigger of the chain with the
@@ -680,7 +623,7 @@ export class TriggerManager {
         let detach = false;
         const persistence = tag.tag.repeatType;
         for (const instance of tag.instances) {
-            if (instance.finished || instance.disabled || this.walk(instance, kind, events, context, true) === undefined) {
+            if (instance.finished || instance.disabled || !this.walk(instance, kind, events, context)) {
                 continue;
             }
             if (persistence === TagRepeatType.OnceAll && tag.instanceCount !== 1) {
@@ -835,8 +778,8 @@ export class TriggerManager {
      * Skipped: difficultyAllowed and the trigger's own house (fixed when the instance is built), the
      * targets (the map's tag lines and the objects they created, fixed at init), the tags (their chains and
      * flags are fixed at init; their `attached` sets are folded per instance above, and `holderTag` is
-     * their inverse), the line flags of the cells (fixed by the map at init), the map list and the zone cells of the tags (fixed at
-     * init), the names of the global variables (the rules) and the variable flag (false whenever a hash is taken, see
+     * their inverse), the line flags of the cells (fixed by the map at init), the map list, the house lists and the zone cells of
+     * the tags (fixed at init), the names of the global variables (the rules) and the variable flag (false whenever a hash is taken, see
      * `variableChanged`). The overflight records (`OVERFLIGHT`) live only inside `update` and never reach the pending events.
      */
     getHash(): number {

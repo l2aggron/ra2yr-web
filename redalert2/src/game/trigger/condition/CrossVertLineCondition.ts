@@ -8,8 +8,8 @@ import { entryHouseHolds, houseOfType } from "@/game/trigger/triggerHouse";
  * (TEvent+0x54, c:657568), which every later hold of the event, by its mask bit too, gives the trigger as its event
  * house, read by action value 8997 (SPEC-TRIG-65, -89).
  * The raise of 26 comes from the column scan of a cell entry (triggerRaise.ts `cellRaises`, SPEC-TRIG-114), which
- * finds the tagged cell; the test here, a cell of the tag in the column of the entered cell, stands for that scan
- * on the one walk per tick.
+ * finds the tagged cell; the test here, a cell of the tag in the column of the entered cell, reads the entry of that
+ * raise, its one game event.
  */
 export class CrossVertLineCondition extends TriggerCondition {
     private houseId: number;

@@ -8,7 +8,7 @@ import { isAgent } from "@/game/trigger/triggerRaise";
  * be -1, its first house must exist (c:657581-657583), and the house the entering object shows, vtbl+208(a4, 1),
  * must be that house (by house index, c:657585). So -1 and a HouseType with no house are false (SPEC-TRIG-27,
  * SPEC-TRIG-63, -115). The raise of 53 comes from the cell entry of an agent (triggerRaise.ts `cellRaises`,
- * c:180438-180445); on the one walk per tick an agent's entry into a cell of the tag stands for that raise.
+ * c:180438-180445); the check reads the agent's entry into a cell of the tag, the one game event of that raise.
  * An entry into a building raises no 53 (fork 8 of `trigger-cell-raise`).
  * ceiling: the body of vtbl+208 with the argument 1 was not read; the port takes the house of the disguise, and
  * the object's own house when it has none (`disguiseTrait.getDisguise`). Upgrade path: read the slot at +208.

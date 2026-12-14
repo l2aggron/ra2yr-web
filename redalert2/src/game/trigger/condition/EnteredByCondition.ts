@@ -11,8 +11,8 @@ import { OVERFLIGHT } from "@/game/trigger/triggerRaise";
  * c:657568), which every later hold of the event, by its mask bit too, gives the trigger as its event house, read by
  * action value 8997 (SPEC-TRIG-65, -89).
  * The raise of 1 comes from an entry into an object (EnterObject) or a cell (EnterTile), the raise of 59 from a
- * cell entry (0x4D85D0 c:180435-180437) or an overflight (0x4DA530 c:181812-181818, triggerRaise.ts `OVERFLIGHT`); on the
- * one walk per tick the events of the tick stand for those raises.
+ * cell entry (0x4D85D0 c:180435-180437) or an overflight (0x4DA530 c:181812-181818, triggerRaise.ts `OVERFLIGHT`); the
+ * check reads the one game event of that raise.
  */
 export class EnteredByCondition extends TriggerCondition {
     private houseId: number;

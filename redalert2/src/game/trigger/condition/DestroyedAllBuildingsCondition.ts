@@ -5,8 +5,7 @@ import { houseOfType, ownedBuildingCount } from "@/game/trigger/triggerHouse";
  * value house and holds while it is 0 or less, a level read at every walk (SPEC-TRIG-119, SPEC-TRIG-51). The count
  * skips Insignificant and DontScore types and the buildings that count as units: a gatherer undeploy (YAREFN -> SMIN)
  * and a 1x1 undeploy (`ownedBuildingCount`). It keeps no latch: a house that gets a building back makes it false.
- * ceiling: the walk runs once per tick (SPEC-TRIG-90), so the event can hold up to 7 ticks before retail's pass of the
- * house list every 8th frame; row 1.4b-2c-2 moves it onto that pass.
+ * Its tag has the house flag (0x71F680), so the house pass raises it every 8th frame (SPEC-TRIG-99).
  */
 export class DestroyedAllBuildingsCondition extends TriggerCondition {
     private houseId: number;

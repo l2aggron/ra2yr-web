@@ -16,7 +16,7 @@ import { EnterObjectEvent } from '@/game/event/EnterObjectEvent';
 import { CratePickupEvent } from '@/game/event/CratePickupEvent';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { EventType } from '@/game/event/EventType';
-import { events, fireTicks, harness, houseOwningBuilding0, spyChecks, tag, trigger, type Harness } from './triggerHarness';
+import { events, fireTicks, harness, houseOwningBuilding0, tag, trigger, type Harness } from './triggerHarness';
 
 let warn: ReturnType<typeof spyOn>;
 beforeEach(() => {
@@ -231,7 +231,12 @@ describe('AC-13, AC-14 the event in a raise of its own kind', () => {
         for (const kind of [6, 7, 29, 38, 39, 40, 41, 42, 43, 48, 49]) {
             const obj = techno('obj', 'K-tag');
             const h = harness([trigger({ id: 'K', events: events([kind, 0]), repeat: TagRepeatType.Repeat })], { objects: [obj], players: [houseA, houseB] });
-            const calls = spyChecks(h, 'K');
+            // Row 1.4b-2c-2: the condition of these kinds has no check of its own (PlainKindCondition.ts); a check put
+            // on it that answers false shows that the raise does not reach it (c:657637-657639, SPEC-TRIG-108).
+            const calls: number[] = [];
+            for (const condition of h.instance('K').conditions) {
+                condition.check = () => { calls.push(kind); return false; };
+            }
             expect(h.manager.raiseEvent(tagOf(h, 'K-tag'), kind, [], h.context, obj)).toBe(true);
             expect(calls).toEqual([]);
             expect(fireTicks(h, 'K')).toEqual([0]);
@@ -352,18 +357,20 @@ describe('AC-21, AC-22 the raises beside the walk and the logic loop', () => {
         expect(fireTicks(h, 'T')).toEqual([30]);
     });
 
-    test('1.4b-2b-1 AC-22 an object raise, a per-tick walk and a logic raise that fire in one tick fire in that order', () => {
+    test('1.4b-2b-1 AC-22 an object raise, a house raise and a logic raise that fire in one tick fire in that order', () => {
+        // Row 1.4b-2c-2: the walk per tick gave way to the house pass of tick 0, a multiple of 8. A retail frame runs its
+        // objects, then its houses (c:291541-291577), and the logic loop of the next frame (c:291288-291341).
         const a = techno('a', 'OBJ-tag');
         const triggers = [
             trigger({ id: 'LOGIC', events: events([E.ElapsedTime, 0]) }),
-            trigger({ id: 'WALK', events: events([E.ElapsedTime, 0], [E.BuildingExists, 0]) }),
+            trigger({ id: 'HOUSE', events: events([E.BuildingExists, 0]) }),
             trigger({ id: 'OBJ', events: events([E.AttackedByAny, 0]) }),
         ];
         const h = harness(triggers, { objects: [a], players: [houseOwningBuilding0(), houseB] });
         a.healthTrait.hitPoints = 60;
         hit(h, a, by(enemy), 60, 40);
         h.step();
-        expect(h.fired).toEqual([['OBJ', 0], ['WALK', 0], ['LOGIC', 0]]);
+        expect(h.fired).toEqual([['OBJ', 0], ['HOUSE', 0], ['LOGIC', 0]]);
     });
 });
 
@@ -392,24 +399,31 @@ describe('review round 1 of row 1.4b-2b-1', () => {
         expect(fireTicks(h, 'H')).toEqual([0]);
     });
 
-    test('1.4b-2b-1 R1-2 a Volatile tag of two linked triggers on the per-tick walk: the fire of one finishes both (c:614581)', () => {
-        const chain = tag('T-tag', TagRepeatType.OnceAny, 'A');
-        // BuildingExists (32) gives the house flag, so the tag stays on the one walk per tick (SPEC-TRIG-90).
-        const b = trigger({ id: 'B', events: events([E.ElapsedTime, 2], [E.BuildingExists, 0]), tag: chain });
-        const a = trigger({ id: 'A', events: events([E.ElapsedTime, 0], [E.BuildingExists, 0]), tag: chain, attached: b });
-        const h = harness([a, b], { players: [houseOwningBuilding0()], tags: [chain] });
+    /**
+     * A house-only chain of two linked triggers on the list of its house (SPEC-TRIG-99): A, the root, holds from tick 0;
+     * B holds from tick 20, when the house gets a building of type index 1, so a later house pass would fire it.
+     */
+    function houseChain(repeat: TagRepeatType, objects: any[] = []): Harness {
+        const chain = tag('T-tag', repeat, 'A');
+        // BuildingExists (32) gives the house flag only (0x71F680): the house pass of every 8th tick raises the tag.
+        const b = trigger({ id: 'B', events: events([E.BuildingExists, 1]), tag: chain });
+        const a = trigger({ id: 'A', events: events([E.BuildingExists, 0]), tag: chain, attached: b });
+        const owner = houseOwningBuilding0();
+        const h = harness([a, b], { players: [owner], tags: [chain], objects });
+        h.runTo(19);
+        owner.buildings.push({ rules: { index: 1 } });
         h.runTo(40);
+        return h;
+    }
+
+    test('1.4b-2b-1 R1-2 a Volatile tag of two linked triggers on a house list: the fire of one finishes both (c:614581)', () => {
+        const h = houseChain(TagRepeatType.OnceAny);
         expect(h.fired).toEqual([['A', 0]]);
         expect([h.instance('A').finished, h.instance('B').finished]).toEqual([true, true]);
     });
 
-    test('1.4b-2b-1 R1-2 a SemiPersistent tag of two linked triggers on the per-tick walk: the fire of one finishes both (c:614581)', () => {
-        const chain = tag('T-tag', TagRepeatType.OnceAll, 'A');
-        const b = trigger({ id: 'B', events: events([E.ElapsedTime, 2], [E.BuildingExists, 0]), tag: chain });
-        const a = trigger({ id: 'A', events: events([E.ElapsedTime, 0], [E.BuildingExists, 0]), tag: chain, attached: b });
-        const holder = { tag: { id: 'T-tag' } };
-        const h = harness([a, b], { players: [houseOwningBuilding0()], tags: [chain], objects: [holder] });
-        h.runTo(40);
+    test('1.4b-2b-1 R1-2 a SemiPersistent tag of two linked triggers on a house list: the fire of one finishes both (c:614581)', () => {
+        const h = houseChain(TagRepeatType.OnceAll, [{ tag: { id: 'T-tag' } }]);
         expect(h.fired).toEqual([['A', 0]]);
         expect([h.instance('A').finished, h.instance('B').finished]).toEqual([true, true]);
     });

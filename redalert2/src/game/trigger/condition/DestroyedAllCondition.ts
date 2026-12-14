@@ -5,8 +5,7 @@ import { activeUnitInfantryCount, houseOfType, ownedBuildingCount } from "@/game
  * Active unit total (+21860) and Active infantry total (+21880) are all 0 or less, a level read at every walk
  * (SPEC-TRIG-119): the building count of event 10 and the unit count of event 9. Aircraft are not read. It keeps no
  * latch.
- * ceiling: the walk runs once per tick (SPEC-TRIG-90), so the event can hold up to 7 ticks before retail's pass of the
- * house list every 8th frame; row 1.4b-2c-2 moves it onto that pass.
+ * Its tag has the house flag (0x71F680), so the house pass raises it every 8th frame (SPEC-TRIG-99).
  */
 export class DestroyedAllCondition extends TriggerCondition {
     private houseId: number;

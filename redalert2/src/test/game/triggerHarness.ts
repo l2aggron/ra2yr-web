@@ -1,6 +1,6 @@
 // The TriggerManager harness that TriggerLoop.test.ts (row 1.4b-1), TriggerRaise.test.ts (row 1.4b-2a),
 // TriggerObjectRaise.test.ts (row 1.4b-2b-1), TriggerCellRaise.test.ts (row 1.4b-2b-2a), TriggerZoneBridge.test.ts
-// (row 1.4b-2b-2b) and TriggerBridgeRaise.test.ts (row 1.4b-2b-2c) share: a manager over a stub
+// (row 1.4b-2b-2b), TriggerBridgeRaise.test.ts (row 1.4b-2b-2c) and TriggerHousePass.test.ts (row 1.4b-2c-2) share: a manager over a stub
 // game, with the real trigger reader for `[Events]` lines, the real mission timer, and executors that record each fire
 // instead of running it.
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
@@ -35,6 +35,8 @@ export interface TriggerSpec {
     actionType?: number;
     /** A global slot the recorded fire sets to true, as action 28 would. */
     setsGlobal?: number;
+    /** The trigger's `House=` (a name of `HarnessOptions.countries`); default `<none>`, HouseType 0. */
+    house?: string;
 }
 
 /** A map tag as TagsReader makes it: `triggerId` names the root trigger of its chain. */
@@ -45,7 +47,7 @@ export function tag(id: string, repeat: TagRepeatType, rootTriggerId: string): a
 export function trigger(spec: TriggerSpec): any {
     const [easy, medium, hard] = spec.flags ?? [true, true, true];
     return {
-        id: spec.id, name: spec.id, houseName: '<none>', disabled: spec.disabled ?? false,
+        id: spec.id, name: spec.id, houseName: spec.house ?? '<none>', disabled: spec.disabled ?? false,
         difficulties: { easy, medium, hard },
         events: spec.events, actions: [{ type: spec.actionType ?? 0, setsGlobal: spec.setsGlobal }],
         tag: spec.tag ?? tag(`${spec.id}-tag`, spec.repeat ?? TagRepeatType.OnceAny, spec.id),
@@ -95,6 +97,8 @@ export interface HarnessOptions {
      * `cell` at bridge level when `onBridge`, for the graph of `key`; undefined for a cell in no zone. Default: every cell is zone 1.
      */
     zones?: (cell: any, onBridge: boolean, key: { speedType: unknown; isInfantry: boolean; crushesAllWalls: boolean }) => number | undefined;
+    /** The HouseType names in index order, which a trigger's `house` names (rules `[Countries]`); default none. */
+    countries?: string[];
 }
 
 /** A cell of the map at retail cell X `rx`, Y `ry`, height 0, with no bridge. */
@@ -130,7 +134,11 @@ export function harness(triggers: any[], opts: HarnessOptions = {}): Harness {
         isCampaign: true,
         gameOpts: { campaign: { scenario: 'test.map', difficulty: 1 } },
         // [AudioVisual] ConditionRed as rulesmd.ini sets it, read by the damage raises (SPEC-TRIG-107).
-        rules: { globalVariableNames: [], audioVisual: { conditionRed: 0.25 } },
+        rules: {
+            globalVariableNames: [], audioVisual: { conditionRed: 0.25 },
+            findCountryByName: (name: string) => opts.countries?.find((id) => id.toLowerCase() === name.toLowerCase()),
+            getCountryNames: () => opts.countries ?? [],
+        },
         map: {
             getCellTags: () => opts.cellTags ?? [],
             getVariables: () => opts.locals ?? new Map(),
@@ -214,11 +222,15 @@ export const houseOwningBuilding0 = () => ({ country: { id: 0 }, buildings: [{ r
 /** The ticks at which trigger `id` fired. */
 export const fireTicks = (h: Harness, id: string) => h.fired.filter(([fid]) => fid === id).map(([, tick]) => tick);
 
-/** Wraps every condition's check of trigger `id`: records [eventIndex, tick, result] per call. */
+/**
+ * Wraps every condition's check of trigger `id`: records [eventIndex, tick, result] per call. A condition with no check
+ * of its own (PlainKindCondition, which the walk decides before any check, SPEC-TRIG-108) gets one that answers false,
+ * so a call that must not happen shows in the record.
+ */
 export function spyChecks(h: Harness, id: string): Array<[number, number, unknown]> {
     const calls: Array<[number, number, unknown]> = [];
     for (const condition of h.instance(id).conditions) {
-        const check = condition.check.bind(condition);
+        const check = condition.check?.bind(condition) ?? (() => false);
         condition.check = (...args: any[]) => {
             const result = check(...args);
             calls.push([condition.event.eventIndex, h.context.currentTick, result]);

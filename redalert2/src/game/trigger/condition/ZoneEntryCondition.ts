@@ -10,8 +10,7 @@ import { lastCell, mapZoneView, zoneEntryHolds } from "@/game/trigger/triggerRai
  * house, read by action value 8997 (SPEC-TRIG-65, -89).
  * The raise of 24 comes from the zone raise of a cell entry (triggerRaise.ts `cellRaises`, SPEC-TRIG-116), which has
  * run the zone test already; the same test here, `zoneEntryHolds` against the zone cell of the tag (`lastCell` of the
- * targets), stands for that raise on the one walk per tick of a tag with the house flag, and repeats the raise site's
- * answer in a raise.
+ * targets), repeats the raise site's answer in that raise.
  * ceiling: retail HasOccured 24 is the house test of event 1 only; the zone test belongs to the raise site. The repeat
  * here gives the site's answer only while passability stays as it was: when one trigger of the chain fires an action
  * that changes it (a building on the zone cell, a destroyed bridge), a later event 24 of the same raise reads a new

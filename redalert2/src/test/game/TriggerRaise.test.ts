@@ -108,7 +108,7 @@ describe('AC-6 the logic list', () => {
         expect([0, 11, 13, 15, 28, 59, 63, 90, 92, 110, 112].map(actionAttach)).toEqual(Array(11).fill(0));
     });
 
-    test('AC-6 the list holds the tags with 0x10 in [Tags] order, an object tag with action 14 too; event 1 and a house-mixed tag are left out', () => {
+    test('AC-6 the list holds the tags with 0x10 in [Tags] order, an object tag with action 14 and a house-mixed tag too; event 1 is left out', () => {
         const triggers = [
             trigger({ id: 'L1', events: events([E.ElapsedTime, 0]) }),
             trigger({ id: 'OBJ', events: events([E.EnteredBy, 0]) }),
@@ -119,10 +119,9 @@ describe('AC-6 the logic list', () => {
         const byId = new Map(triggers.map((t) => [t.id, t.tag]));
         const tags = ['L2', 'OBJ', 'ACT', 'MIX', 'L1'].map((id) => byId.get(id));
         const h = harness(triggers, { tags });
-        // Retail lists every tag with 0x10 (c:535506-535558). Since row 1.4b-2b-1 the port does so for the
-        // raise-driven tags, so ACT (logic | object) joins; MIX (logic | house) stays on the per-tick walk
-        // until row 1.4b-2c (SPEC-TRIG-93).
-        expect(h.manager.logicTags.map((t: any) => t.tag.id)).toEqual(['L2-tag', 'ACT-tag', 'L1-tag']);
+        // Retail lists every tag with 0x10 (c:535506-535558, SPEC-TRIG-93): ACT (logic | object) and, since row
+        // 1.4b-2c-2, MIX (logic | house), which also sits on its house list (c:535539-535558, SPEC-TRIG-99).
+        expect(h.manager.logicTags.map((t: any) => t.tag.id)).toEqual(['L2-tag', 'ACT-tag', 'MIX-tag', 'L1-tag']);
         expect(h.manager.tags.map((t: any) => [t.tag.id, t.attach])).toEqual([
             ['L2-tag', ATTACH_LOGIC],
             ['OBJ-tag', ATTACH_CELL | ATTACH_OBJECT],
@@ -310,7 +309,7 @@ describe('AC-16..AC-18 the mission timer and event 14', () => {
     });
 
     test('AC-18 event 14 on a tag that is not logic-only fires in the same tick', () => {
-        // Action 14 attaches to an object (0x6E3EE0), so this tag stays on the one walk per tick.
+        // Action 14 attaches to an object (0x6E3EE0): the tag has the logic and the object flags, so it is on the logic list.
         const h = harness([trigger({ id: 'T', events: events([E.MissionTimerExpired, 0]), actionType: 14 })]);
         h.runTo(6);
         h.timer.setSeconds(2);
@@ -321,20 +320,24 @@ describe('AC-16..AC-18 the mission timer and event 14', () => {
 });
 
 describe('AC-19, AC-20 the variable-changed flag (Scenario+0x34AA)', () => {
-    /** L, a logic tag that reads global 3, comes first; SET, on an every-list tag (event 8), sets global 3. */
+    /**
+     * L, a logic tag that reads global 3, comes first; SET, a house-only tag (event 32, which its house holds), sets
+     * global 3. Since row 1.4b-2c-2 a tag with event 8 has 0x10 too and sits on the logic list (c:535506-535537), so the
+     * setter is a tag of the house pass, which runs every 8th tick before the logic loop (c:210614, SPEC-TRIG-99).
+     */
     function setterAfterReader(readerEvents: any[]): Harness {
         return harness([
             trigger({ id: 'L', events: readerEvents }),
-            trigger({ id: 'SET', events: events([E.AnyEvent, 0]), setsGlobal: 3, disabled: true }),
-        ]);
+            trigger({ id: 'SET', events: events([E.BuildingExists, 0]), setsGlobal: 3, disabled: true }),
+        ], { players: [houseOwningBuilding0()] });
     }
 
-    test('AC-19 a global that an action of a non-logic tag sets in tick 4 fires the logic tag [27] in tick 4', () => {
+    test('AC-19 a global that an action of a non-logic tag sets in tick 8 fires the logic tag [27] in tick 8', () => {
         const h = setterAfterReader(events([E.GlobalIsSet, 3]));
         h.runTo(3);
         h.manager.setTriggerEnabled('SET', true);
-        h.runTo(8);
-        expect(h.fired).toEqual([['SET', 4], ['L', 4]]);
+        h.runTo(16);
+        expect(h.fired).toEqual([['SET', 8], ['L', 8]]);
     });
 
     test('AC-20 the flag opens the variable raises in the tick of the change and is false when update returns', () => {
@@ -344,13 +347,14 @@ describe('AC-19, AC-20 the variable-changed flag (Scenario+0x34AA)', () => {
         h.runTo(3);
         expect(h.manager.variableChanged).toBe(false);
         h.manager.setTriggerEnabled('SET', true);
-        h.step();
-        expect(h.fired).toEqual([['SET', 4]]);
-        // Raises 27, 28, 36, 37, 13, 51 in tick 4; raises 13, 51 in tick 5.
-        expect(checksAt(calls, 0, 4)).toBe(6);
+        h.runTo(8);
+        expect(h.fired).toEqual([['SET', 8]]);
+        // Raises 27, 28, 36, 37, 13, 51 in tick 8, the tick of the house pass that fires SET; raises 13, 51 in tick 9.
+        expect(checksAt(calls, 0, 7)).toBe(2);
+        expect(checksAt(calls, 0, 8)).toBe(6);
         expect(h.manager.variableChanged).toBe(false);
         h.step();
-        expect(checksAt(calls, 0, 5)).toBe(2);
+        expect(checksAt(calls, 0, 9)).toBe(2);
         expect(h.manager.variableChanged).toBe(false);
     });
 
@@ -366,13 +370,17 @@ describe('AC-19, AC-20 the variable-changed flag (Scenario+0x34AA)', () => {
     });
 });
 
-describe('AC-22 a tag that is not logic-only keeps one walk per tick', () => {
-    test('AC-22 a mixed tag [13, 32] is walked once per tick and sets no mask bit', () => {
+describe('AC-22 a tag that is not logic-only is walked by its raises', () => {
+    test('AC-22 a mixed tag [13, 32] is walked by the logic raises 13 and 51 every tick and by the house raise 8 every 8th tick, and sets no mask bit', () => {
+        // Row 1.4b-2c-2: the walk per tick is gone (SPEC-TRIG-121). The tag is on the logic list (0x10, c:535506-535537)
+        // and on its house's list (8, c:535539-535558); neither 13 nor 32 is a latch kind (c:664632-664633).
         const h = harness([trigger({ id: 'T', events: events([E.ElapsedTime, 2], [E.BuildingExists, 0]), repeat: TagRepeatType.Repeat })], { players: [houseOwningBuilding0()] });
         const calls = spyChecks(h, 'T');
         h.runTo(31);
-        expect(checksAt(calls, 0, 3)).toBe(1);
-        expect(checksAt(calls, 1, 3)).toBe(1);
+        expect(checksAt(calls, 0, 3)).toBe(2);
+        expect(checksAt(calls, 1, 3)).toBe(2);
+        expect(checksAt(calls, 0, 8)).toBe(3);
+        expect(checksAt(calls, 1, 8)).toBe(3);
         expect(fireTicks(h, 'T')).toEqual([30]);
         expect(h.instance('T').mask).toBe(0);
     });

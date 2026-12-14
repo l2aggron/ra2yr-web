@@ -12,8 +12,7 @@ import { TriggerCondition } from "@/game/trigger/TriggerCondition";
  * the trigger is enabled counts.
  * ceiling: retail also requires the building field +0x53C (OwnerCountryIndex) != -1
  * (c:636277-636280); the counter counts every building (Game.ts carries the ceiling, SPEC-END-13).
- * ceiling: the walk runs once per tick (SPEC-TRIG-90); row 1.4b-2c-2 moves the event onto retail's
- * pass of the house list every 8th frame.
+ * Its tag has the house flag (0x71F680), so the house pass raises it every 8th frame (SPEC-TRIG-99).
  */
 export class DestroyedBuildingsCondition extends TriggerCondition {
     private threshold: number;

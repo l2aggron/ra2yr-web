@@ -234,8 +234,10 @@ describe('1.4b-2c-1 events 15 and 16 read the trigger house loss counters of the
         h.emit(destroyed(vehicle(), own0));
         h.step();
         h.manager.setTriggerEnabled('T', true);
-        h.step();
-        expect(h.fired).toEqual([['T', 2]]);
+        // Event 16 has only the house flag (0x71F680): the house pass of tick 8 is the first raise after the enable
+        // (0x4F8440 c:210614, SPEC-TRIG-99).
+        h.runTo(8);
+        expect(h.fired).toEqual([['T', 8]]);
     });
 
     test('1.4b-2c-1 AC-12 a building lost while the trigger is disabled counts for event 15 after it is enabled', () => {
@@ -246,8 +248,9 @@ describe('1.4b-2c-1 events 15 and 16 read the trigger house loss counters of the
         h.emit(destroyed(building(), own0));
         h.step();
         h.manager.setTriggerEnabled('T', true);
-        h.step();
-        expect(h.fired).toEqual([['T', 2]]);
+        // Event 15 has only the house flag: the house pass of tick 8 is the first raise after the enable (c:210614).
+        h.runTo(8);
+        expect(h.fired).toEqual([['T', 8]]);
     });
 
     test('1.4b-2c-1 event 16 sums the vehicle, infantry and aircraft losses, and event 15 ignores them', () => {
@@ -271,6 +274,8 @@ describe('1.4b-2c-1 events 19-22 read the last-built type of the trigger house (
     });
 
     test('1.4b-2c-1 AC-14 a vehicle of index V completed by a factory holds event 20 with value V on a walk 100 ticks later', () => {
+        // Event 20 has only the house flag (0x71F680), so the walk is the house pass of tick 104, the first multiple of 8
+        // after the enable at tick 100 (0x4F8440 c:210614, SPEC-TRIG-99).
         const own0 = ownHouse();
         const h = harness([trigger({ id: 'T', events: events([E.BuildUnit, 7]), disabled: true })], { players: [own0] });
         // FactoryTrait: addUnitsBuilt at completion, then the unit spawns.
@@ -278,11 +283,13 @@ describe('1.4b-2c-1 events 19-22 read the last-built type of the trigger house (
         h.emit(new ObjectSpawnEvent(vehicle({ index: 7 })));
         h.runTo(99);
         h.manager.setTriggerEnabled('T', true);
-        h.step();
-        expect(h.fired).toEqual([['T', 100]]);
+        h.runTo(104);
+        expect(h.fired).toEqual([['T', 104]]);
     });
 
     test('1.4b-2c-1 AC-15 a later vehicle of another index makes event 20 with value V false', () => {
+        // The level of the event, read by its check. A trigger whose walk already held event 20 with the persistent flag
+        // set keeps it held by its mask bit (0x7264C0 c:664625, c:664632-664633; TriggerHousePass.test.ts AC-12).
         const own0 = ownHouse();
         const e = made(E.BuildUnit, 7, [own0], own0);
         own0.addUnitsBuilt(builtType(ObjectType.Vehicle, 7) as any, 1);
@@ -336,6 +343,23 @@ if (!gameRes.dir) {
 let engine: Promise<HeadlessEngine> | undefined;
 const getEngine = () => (engine ??= loadHeadlessEngine(gameRes.dir!));
 const MAP_TIMEOUT_MS = 300_000;
+
+/**
+ * Updates the game up to and including the first tick at or after the current one that is a multiple of 8, the tick of a
+ * house pass (0x4F8440 c:210614, SPEC-TRIG-99), and returns that tick. `game.update` runs the tick `game.currentTick`.
+ */
+function runThroughHousePass(game: any): number {
+    const pass = Math.ceil(game.currentTick / 8) * 8;
+    while (game.currentTick <= pass) game.update();
+    return pass;
+}
+
+/** True when the tag whose chain holds `instance` is on a house list and not on the logic list. */
+function onHouseListOnly(game: any, instance: any): boolean {
+    const manager = game.triggers as any;
+    const owns = (t: any) => t.instances.includes(instance);
+    return [...manager.houseTags.values()].flat().some(owns) && !manager.logicTags.some(owns);
+}
 
 /** A started campaign game on a retail map, with each trigger fire recorded as [trigger name, tick]. */
 async function mapGame(mapName: string): Promise<{ game: any; fires: Array<[string, number]> }> {
@@ -394,13 +418,15 @@ describe.skipIf(!gameRes.dir)('1.4b-2c-1 the levels on the retail maps', () => {
     }, MAP_TIMEOUT_MS);
 
     for (const mapName of ['sov06lmd.map', 'all02umd.map', 'all04dmd.map']) {
-        test(`1.4b-2c-1 AC-20 AC-21 ${mapName}: the scanned event 10 or 11 does not fire while its house owns counted objects, then fires in the update after they leave with no destroy event`, async () => {
+        test(`1.4b-2c-1 AC-20 AC-21 ${mapName}: the scanned event 10 or 11 does not fire while its house owns counted objects, then fires in the first house pass after they leave with no destroy event`, async () => {
             const { game, fires } = await mapGame(mapName);
             const { instance, houses } = scannedTrigger(game);
             const name = instance.trigger.name;
+            // Row 1.4b-2c-2: the trigger is raised only by its house pass, every 8th frame (c:210614); before that row
+            // the walk per tick tested it in the next update.
+            expect({ name, houseOnly: onHouseListOnly(game, instance) }).toEqual({ name, houseOnly: true });
             (game.triggers as any).setTriggerEnabled(instance.trigger.id, true);
-            game.update();
-            game.update();
+            runThroughHousePass(game);
             expect({ name, fired: fires.filter(([n]) => n === name) }).toEqual({ name, fired: [] });
             for (const { kind, owner } of houses) {
                 for (const o of countedBy(kind, owner, game)) {
@@ -408,8 +434,7 @@ describe.skipIf(!gameRes.dir)('1.4b-2c-1 the levels on the retail maps', () => {
                     else owner.removeOwnedObject(o);
                 }
             }
-            const tick = game.currentTick;
-            game.update();
+            const tick = runThroughHousePass(game);
             expect({ name, fired: fires.filter(([n]) => n === name) }).toEqual({ name, fired: [[name, tick]] });
         }, MAP_TIMEOUT_MS);
     }

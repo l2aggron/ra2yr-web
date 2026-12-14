@@ -98,9 +98,10 @@ interface Harness {
 }
 
 /**
- * A TriggerManager over a stub game: `players` in house order, the country rules above, the
+ * A TriggerManager over a stub game at tick 0: `players` in house order, the country rules above, the
  * map's `triggers`, and `objects` that the world holds (tagged ones become targets). The
- * executors are real unless `recordOnly`, which records each fire instead.
+ * executors are real unless `recordOnly`, which records each fire instead. Tick 0 is a frame of the
+ * house pass (0x4F8440 c:210614, SPEC-TRIG-99), so one `update` raises kind 8 on every house list.
  */
 function harness(triggers: any[], players: any[], opts: { objects?: any[]; recordOnly?: boolean; game?: Record<string, unknown> } = {}): Harness {
     const manager: any = new TriggerManager();
@@ -117,6 +118,7 @@ function harness(triggers: any[], players: any[], opts: { objects?: any[]; recor
         rules: countryRules(),
         map: { getCellTags: () => [], getVariables: () => [], getTriggers: () => triggers, getTags: () => triggers.map((t) => t.tag), startingLocations: [] },
         countdownTimer: { isExpired: () => false, stopIfExpired: () => undefined },
+        currentTick: 0,
         world: { getAllObjects: () => opts.objects ?? [] },
         events: { subscribe: (fn: (event: any) => void) => { listener = fn; return { dispose: () => undefined }; } },
         getAllPlayers: () => players,
@@ -338,7 +340,11 @@ describe('AC-7 with no trigger house the own-house kinds 12, 15, 16 and 52 are t
     ];
     for (const [name, type, value] of kinds) {
         test(`AC-7 ${name}: a trigger whose House= names no HouseType fires on the first update`, () => {
+            // A trigger with no house is on no house list (c:535543, SPEC-TRIG-99), so the event is tested in a raise of
+            // another kind: event 13 with value 0 puts the tag on the logic list, whose raise 13 tests every kind outside
+            // the raised-kind-only switch (0x71E940 c:657504-657543), and the event holds by the last step (c:657740-657776).
             const t = trigger('T1', 'Atlantis', mapEvent(type, value), mapAction(TriggerActionType.NoAction, 0));
+            t.events.push({ ...mapEvent(TriggerEventType.ElapsedTime, 0), eventIndex: 1 });
             const h = harness([t], [house('Am', 0, 'Americans')], { recordOnly: true });
             h.manager.update(h.context);
             expect(h.fired.map((f) => f.triggerId)).toEqual(['T1']);

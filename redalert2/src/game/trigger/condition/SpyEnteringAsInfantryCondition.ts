@@ -8,8 +8,8 @@ import { isAgent } from "@/game/trigger/triggerRaise";
  * Event 54 "Spy entering as infantry", P2 = an InfantryType index. Retail 0x71E940 c:657599-657614: the type the
  * entering object shows, vtbl+204(a4, 1), must be an InfantryType (WhatAmI 16), the value must not be -1, and the
  * type's index must be the value (SPEC-TRIG-115). The raise of 54 comes from the cell entry of an agent
- * (triggerRaise.ts `cellRaises`, c:180438-180445); on the one walk per tick an agent's entry into a cell of the tag
- * stands for that raise. An entry into a building raises no 54 (fork 8 of `trigger-cell-raise`).
+ * (triggerRaise.ts `cellRaises`, c:180438-180445); the check reads the agent's entry into a cell of the tag, the one
+ * game event of that raise. An entry into a building raises no 54 (fork 8 of `trigger-cell-raise`).
  * ceiling: the body of vtbl+204 with the argument 1 was not read; the port takes the type of the disguise, and the
  * object's own type when it has none (`disguiseTrait.getDisguise`). Upgrade path: read the slot at +204.
  */
