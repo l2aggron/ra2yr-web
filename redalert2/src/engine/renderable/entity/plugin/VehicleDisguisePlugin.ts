@@ -4,135 +4,147 @@ import { ShpRenderable } from "@/engine/renderable/ShpRenderable";
 import { ObjectType } from "@/engine/type/ObjectType";
 import * as THREE from "three";
 
-// Fade out/in duration in milliseconds
-const FADE_OUT_MS = 200;
-const FADE_IN_MS = 200;
-// Allied blink: show tree then show tank, repeating
-const BLINK_TREE_MS = 3000;
-const BLINK_TANK_MS = 1500;
+/** (frame - DisguiseCreationFrame + 64) mod 256, with C's sign, as retail's `and 800000FFh` fix-up. */
+export function mirageDisguisePhase(tick: number, disguisedAtTick: number): number {
+    return (tick - disguisedAtTick + 64) % 256;
+}
+
+/**
+ * Retail TechnoClass::IsClearlyVisibleTo 0x70EE30 (gamemd.exe.asm:1348890-1348980), true = the
+ * draw code keeps the unit's own type (the tank), false = it draws the disguise (the draw site
+ * asm:1426183-1426194). The owner test is "owner is the local player" (0x50B6F0), a local,
+ * unsynced read. SPEC-DIS-27.
+ *   (a) the fake-blink runs and the viewer does not own the unit -> tank;
+ *   (b) the viewer owns the disguised unit -> the disguise only in phases [72,119];
+ *   (c) otherwise the disguise, unless the viewer's sensors cover the unit. No alliance test.
+ */
+export function mirageShowsTank(view: {
+    disguised: boolean;
+    fakeBlinking: boolean;
+    ownedByViewer: boolean;
+    sensedByViewer: boolean;
+    phase: number;
+}): boolean {
+    if (view.fakeBlinking && !view.ownedByViewer) {
+        return true;
+    }
+    if (view.ownedByViewer && view.disguised) {
+        return !(view.phase >= 72 && view.phase <= 119);
+    }
+    if (!view.disguised) {
+        return true;
+    }
+    return view.sensedByViewer;
+}
+
+/**
+ * Retail TechnoClass::GetDisguiseFlags 0x70ED80 (asm:1348795-1348882), called only for the
+ * viewer's own disguised unit: TransLucent25 (flag 2) in [64,68), [76,80), [112,116), [124,128)
+ * and TransLucent50 (flag 4) in [68,76), [116,124); as opacity 0.75 and 0.5. SPEC-DIS-28.
+ */
+export function mirageDisguiseOpacity(phase: number): number {
+    if (phase < 64 || phase >= 128 || (phase >= 80 && phase < 112)) {
+        return 1;
+    }
+    if ((phase >= 68 && phase < 76) || (phase >= 116 && phase < 124)) {
+        return 0.5;
+    }
+    return 0.75;
+}
 
 export class VehicleDisguisePlugin {
     private gameObject: any;
     private disguiseTrait: any;
     private localPlayer: any;
-    private alliances: any;
     private renderable: any;
     private art: any;
     private imageFinder: any;
     private theater: any;
     private camera: any;
     private lighting: any;
-    private gameSpeed: any;
     private useSpriteBatching: boolean;
+    /** `game.currentTick`, the frame the draw reads (see `update`). Absent in most tester tools. */
+    private currentTick?: () => number;
 
+    /** The viewer knows the unit is a tank: hover name, highlight and the position object follow it. */
     private canSeeThroughDisguise: boolean = false;
-    private lastDisguised?: boolean;
-    private disguisedAt?: number;
     private disguiseObj?: THREE.Object3D;
+    private disguiseObjName?: string;
     private disguiseRenderable?: ShpRenderable;
-
-    // Sequential fade state:
-    // showingTree = which form is currently rendered
-    // wantTree    = which form we want to show
-    // opacity     = current opacity of the displayed form (0..1)
-    // When showingTree !== wantTree, we fade out; at 0 we swap; then fade in.
-    private showingTree: boolean = false;
-    private wantTree: boolean = false;
+    /** The last decision, for `debugGetState` (the e2e probe). */
+    private drawn: "tank" | "terrain" = "tank";
     private opacity: number = 1;
-    private lastTime: number = 0;
+    private phase?: number;
+    private fakeBlinking: boolean = false;
+    private lastTick?: number;
 
-    constructor(gameObject: any, disguiseTrait: any, localPlayer: any, alliances: any, renderable: any, art: any, imageFinder: any, theater: any, camera: any, lighting: any, gameSpeed: any, useSpriteBatching: boolean) {
+    constructor(gameObject: any, disguiseTrait: any, localPlayer: any, renderable: any, art: any, imageFinder: any, theater: any, camera: any, lighting: any, useSpriteBatching: boolean, currentTick?: () => number) {
         this.gameObject = gameObject;
         this.disguiseTrait = disguiseTrait;
         this.localPlayer = localPlayer;
-        this.alliances = alliances;
         this.renderable = renderable;
         this.art = art;
         this.imageFinder = imageFinder;
         this.theater = theater;
         this.camera = camera;
         this.lighting = lighting;
-        this.gameSpeed = gameSpeed;
         this.useSpriteBatching = useSpriteBatching;
+        this.currentTick = currentTick;
     }
 
     onCreate(): void { }
 
-    update(time: number): void {
+    /**
+     * The tick is `game.currentTick`, one past the last completed tick. Retail's GameFrameLoop
+     * draws (TacticalMap::Redraw, asm:617922) before the frame's logic and increments
+     * CurrentFrame at the end of the loop (asm:618413-618415), so its draw reads the frame about
+     * to run, the same value.
+     * ceiling: with no tick source (the tester tools other than UnitMovementTester) the phase and
+     * the fake-blink are unknown; the viewer's own Mirage then draws as the tank, opaque.
+     */
+    update(_time: number): void {
         if (this.gameObject.isDestroyed ||
             this.gameObject.warpedOutTrait.isActive()) {
             return;
         }
 
-        const dt = this.lastTime > 0 ? time - this.lastTime : 16;
-        this.lastTime = time;
-
-        const isTraitDisguised = this.disguiseTrait.isDisguised();
-
-        // Track trait state transitions
-        if (isTraitDisguised !== this.lastDisguised) {
-            this.lastDisguised = isTraitDisguised;
-            this.disguisedAt = isTraitDisguised ? time : undefined;
-        }
-
+        const disguised = this.disguiseTrait.isDisguised();
         const localPlayer = unbox<any>(this.localPlayer);
+        const tick = this.currentTick?.();
+        this.lastTick = tick;
+        // No local player (a replay) or an observer sees every unit as it is.
+        const seesAll = !localPlayer || !!localPlayer.isObserver;
+        const ownedByViewer = !!localPlayer && localPlayer === this.gameObject.owner;
+        const sensedByViewer = !!localPlayer?.sharedDetectDisguiseTrait?.has(this.gameObject);
+        this.fakeBlinking = tick !== undefined && this.disguiseTrait.isFakeBlinking(tick);
+        this.phase = tick !== undefined ? mirageDisguisePhase(tick, this.disguiseTrait.getDisguisedAtTick()) : undefined;
 
-        // Update detection status
-        if (isTraitDisguised) {
-            this.canSeeThroughDisguise =
-                !localPlayer ||
-                this.alliances.haveSharedIntel(localPlayer, this.gameObject.owner) ||
-                !!localPlayer.sharedDetectDisguiseTrait?.has(this.gameObject);
+        let showTank: boolean;
+        this.opacity = 1;
+        if (seesAll) {
+            showTank = true;
         }
-
-        // --- Decide desired form ---
-        if (!isTraitDisguised) {
-            // Moving / firing / cooldown → tank
-            this.wantTree = false;
-        } else if (!this.canSeeThroughDisguise) {
-            // Enemy view → always tree
-            this.wantTree = true;
-        } else if (localPlayer?.sharedDetectDisguiseTrait?.has(this.gameObject)) {
-            // Detected by detector → always tank
-            this.wantTree = false;
-        } else {
-            // Allied / own view → blink
-            const elapsed = time - (this.disguisedAt ?? time);
-            const phase = elapsed % (BLINK_TREE_MS + BLINK_TANK_MS);
-            this.wantTree = phase < BLINK_TREE_MS;
+        else if (ownedByViewer && this.phase === undefined) {
+            showTank = true;
         }
-
-        // --- Animate sequential fade ---
-        if (this.showingTree !== this.wantTree) {
-            if (this.showingTree) {
-                // Tree → Tank: fade out tree, then instantly show tank
-                this.opacity -= dt / FADE_OUT_MS;
-                if (this.opacity <= 0) {
-                    this.opacity = 1; // tank appears instantly
-                    this.showingTree = false;
-                }
-            } else {
-                // Tank → Tree: fade out tank, then fade in tree
-                this.opacity -= dt / FADE_OUT_MS;
-                if (this.opacity <= 0) {
-                    this.opacity = 0;
-                    this.showingTree = true;
-                }
+        else {
+            showTank = mirageShowsTank({
+                disguised,
+                fakeBlinking: this.fakeBlinking,
+                ownedByViewer,
+                sensedByViewer,
+                phase: this.phase ?? 0,
+            });
+            if (ownedByViewer && disguised && this.phase !== undefined) {
+                this.opacity = mirageDisguiseOpacity(this.phase);
             }
-        } else if (this.opacity < 1) {
-            // Fading in (only for tree appearing)
-            this.opacity += dt / FADE_IN_MS;
-            if (this.opacity > 1) this.opacity = 1;
         }
+        this.canSeeThroughDisguise = seesAll || ownedByViewer || showTank;
+        const showTree = disguised && !showTank;
+        this.drawn = showTree ? "terrain" : "tank";
 
-        // --- Apply visuals ---
-        // Ensure disguise 3D object exists when needed
-        if (this.showingTree && isTraitDisguised) {
+        if (showTree) {
             this.ensureDisguiseObj();
-        }
-
-        if (this.showingTree) {
-            // Tree form active
             if (this.renderable.mainObj) {
                 this.renderable.mainObj.visible = false;
             }
@@ -141,10 +153,9 @@ export class VehicleDisguisePlugin {
                 this.disguiseObj.visible = true;
                 this.disguiseRenderable?.setOpacity(this.opacity);
             }
-            // Restore vehicle opacity in case it was faded
             this.setMainVehicleOpacity(1);
-        } else {
-            // Tank form active
+        }
+        else {
             if (this.renderable.mainObj) {
                 this.renderable.mainObj.visible = true;
             }
@@ -156,7 +167,7 @@ export class VehicleDisguisePlugin {
         }
 
         // Update disguise lighting
-        if (this.disguiseObj?.visible && this.disguiseRenderable && isTraitDisguised) {
+        if (this.disguiseObj?.visible && this.disguiseRenderable && disguised) {
             const disguise = this.disguiseTrait.getDisguise();
             if (disguise?.rules.type === ObjectType.Terrain) {
                 const terrainArt = this.art.getObject(disguise.rules.name, ObjectType.Terrain);
@@ -168,13 +179,37 @@ export class VehicleDisguisePlugin {
         }
     }
 
+    /** The e2e probe: what the local view draws of this unit on the last update. */
+    debugGetState(): { drawn: "tank" | "terrain"; opacity: number; phase: number | null; fakeBlinking: boolean; tick: number | null } {
+        return {
+            drawn: this.drawn,
+            opacity: this.opacity,
+            phase: this.phase ?? null,
+            fakeBlinking: this.fakeBlinking,
+            tick: this.lastTick ?? null,
+        };
+    }
+
+    /** Builds the terrain sprite, again when a new disguise picked another tree. */
     private ensureDisguiseObj(): void {
-        if (this.disguiseObj) return;
         const disguise = this.disguiseTrait.getDisguise();
         if (!disguise || disguise.rules.type !== ObjectType.Terrain) return;
+        if (this.disguiseObj && this.disguiseObjName === disguise.rules.name) return;
+        this.removeDisguiseObj();
         const terrainArt = this.art.getObject(disguise.rules.name, ObjectType.Terrain);
         this.disguiseObj = this.createDisguiseObj(terrainArt);
+        this.disguiseObjName = disguise.rules.name;
         this.renderable.get3DObject().add(this.disguiseObj);
+    }
+
+    private removeDisguiseObj(): void {
+        if (this.disguiseObj) {
+            this.renderable.get3DObject().remove(this.disguiseObj);
+            this.disguiseObj = undefined;
+            this.disguiseObjName = undefined;
+        }
+        this.disguiseRenderable?.dispose();
+        this.disguiseRenderable = undefined;
     }
 
     private setMainVehicleOpacity(opacity: number): void {
@@ -235,6 +270,7 @@ export class VehicleDisguisePlugin {
         if (this.disguiseObj) {
             this.renderable.get3DObject().remove(this.disguiseObj);
             this.disguiseObj = undefined;
+            this.disguiseObjName = undefined;
         }
     }
 

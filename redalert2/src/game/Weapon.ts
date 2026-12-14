@@ -119,6 +119,9 @@ interface GameObject {
         uncloak(engine: GameEngine): void;
     };
     drainTrait?: any;
+    disguiseTrait?: {
+        startFakeBlink(time: number, tick: number): void;
+    };
     parasiteableTrait?: {
         beingBoarded: boolean;
     };
@@ -151,6 +154,7 @@ interface WeaponRules {
     diskLaser?: boolean;
     revealOnFire?: boolean;
     decloakToFire?: boolean;
+    disguiseFakeBlinkTime: number;
     isSonic?: boolean;
 }
 interface ProjectileRules {
@@ -584,6 +588,13 @@ export class Weapon {
         // (gamemd.exe.asm:1323781-1323782); the DiskLaser, drain, failed-spawn
         // and off-map returns above leave it alone.
         gameObject.lastFireTick = engine.currentTick;
+        // Retail UnitClass::Fire 0x741340 (asm:1432622-1432637), after the bullet: a type with
+        // DisguiseWhenStill (+0xD32) starts DisguiseBlinkTimer for this weapon's
+        // DisguiseFakeBlinkTime and keeps its disguise (SPEC-DIS-26). UnitClass only, so a
+        // vehicle; the DiskLaser and the early returns above launch no bullet and start nothing.
+        if (gameObject.isVehicle() && gameObject.rules.disguiseWhenStill) {
+            gameObject.disguiseTrait?.startFakeBlink(this.rules.disguiseFakeBlinkTime, engine.currentTick);
+        }
         this.afterShot(target, engine);
     }
     /** What every shot does once it is out, whether a bullet carries it or not. */

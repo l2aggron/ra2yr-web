@@ -284,7 +284,7 @@ export class RenderableFactory {
                     plugins.push(new HarvesterPlugin(entity, entity.harvesterTrait));
                 }
                 if (entity.disguiseTrait) {
-                    plugins.push(new VehicleDisguisePlugin(entity, entity.disguiseTrait, this.localPlayer, this.alliances, renderable, this.art, this.imageFinder, this.theater, this.camera, this.lighting, this.gameSpeed, this.useSpriteBatching));
+                    plugins.push(new VehicleDisguisePlugin(entity, entity.disguiseTrait, this.localPlayer, renderable, this.art, this.imageFinder, this.theater, this.camera, this.lighting, this.useSpriteBatching, this.currentTick));
                 }
             }
             else if (entity.isInfantry()) {

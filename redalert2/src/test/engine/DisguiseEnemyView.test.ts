@@ -72,9 +72,13 @@ function vehicle(viewer: any) {
         owner: makePlayer(),
         disguiseTrait: { hasTerrainDisguise: () => true },
     };
-    const disguiseTrait = { isDisguised: () => true, getDisguise: () => undefined, hasTerrainDisguise: () => true };
+    // Still and not fake-blinking; the disguise started at tick 0 (yr-port 5.5n API).
+    const disguiseTrait = {
+        isDisguised: () => true, getDisguise: () => undefined, hasTerrainDisguise: () => true,
+        isFakeBlinking: () => false, getDisguisedAtTick: () => 0,
+    };
     const renderable = { posObj: { visible: true }, mainObj: { visible: true } };
-    return new VehicleDisguisePlugin(gameObject, disguiseTrait, viewer, alliances, renderable, {}, {}, {}, {}, {}, gameSpeed, false);
+    return new VehicleDisguisePlugin(gameObject, disguiseTrait, viewer, renderable, {}, {}, {}, {}, {}, false, () => 0);
 }
 
 describe('VehicleDisguisePlugin viewer shapes', () => {

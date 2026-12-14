@@ -8,6 +8,11 @@ export class WeaponRules {
     public cellRangefinding!: boolean;
     public damage!: number;
     public decloakToFire!: boolean;
+    // Retail DisguiseFakeBlinkTime (WeaponTypeClass+0x13C, an int; absent = 0):
+    // UnitClass::Fire 0x741340 starts the firer's DisguiseBlinkTimer (+0x1EC)
+    // for this many frames (gamemd.exe.asm:1432622-1432637). Stock [MirageGun]
+    // 15, [MirageGunE] 5. SPEC-DIS-26.
+    public disguiseFakeBlinkTime!: number;
     public fireOnce!: boolean;
     public isAlternateColor!: boolean;
     public isElectricBolt!: boolean;
@@ -75,6 +80,7 @@ export class WeaponRules {
         this.cellRangefinding = this.rules.getBool("CellRangefinding");
         this.damage = this.rules.getNumber("Damage");
         this.decloakToFire = this.rules.getBool("DecloakToFire", true);
+        this.disguiseFakeBlinkTime = Math.trunc(this.rules.getNumber("DisguiseFakeBlinkTime", 0));
         this.fireOnce = this.rules.getBool("FireOnce");
         this.isAlternateColor = this.rules.getBool("IsAlternateColor");
         this.isElectricBolt = this.rules.getBool("IsElectricBolt");

@@ -149,6 +149,12 @@ export class GeneralRules {
     // stock 4,2,0: the purifiers a computer house counts on top of its own,
     // indexed by its difficulty index (SPEC-DIFF-7).
     public aiVirtualPurifiers!: number[];
+    // [General] DisabledDisguiseDetectionPercent, Rules+0xE10 (ReadIntList,
+    // asm:1074478-1074490), stock 15,5,2: a scanner that is not human-controlled
+    // accepts a fake-blinking Mirage when Random::Range(0,99) is at most the
+    // entry at its house's difficulty index (EvaluateTarget,
+    // asm:1312616-1312656). SPEC-DIS-7.
+    public disabledDisguiseDetectionPercent!: number[];
     public maximumCheerRate!: number;
     public spyMoneyStealPercent!: number;
     public spyPowerBlackout!: number;
@@ -301,6 +307,7 @@ export class GeneralRules {
         this.prism = new PrismRules().readIni(ini);
         this.purifierBonus = X87Chop.toFloat32(ini.getDouble('PurifierBonus'));
         this.aiVirtualPurifiers = ini.getNumberArray('AIVirtualPurifiers');
+        this.disabledDisguiseDetectionPercent = ini.getNumberArray('DisabledDisguiseDetectionPercent').map(Math.trunc);
         this.radar = new RadarRules().readIni(ini);
         this.refundPercent = clamp(ini.getDouble('RefundPercent'), 0, 1);
         this.repair = new RepairRules().readIni(ini);

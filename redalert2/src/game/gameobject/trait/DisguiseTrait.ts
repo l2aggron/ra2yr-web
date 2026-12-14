@@ -1,22 +1,37 @@
 import { ObjectType } from "@/engine/type/ObjectType";
 import { ObjectDisguiseChangeEvent } from "@/game/event/ObjectDisguiseChangeEvent";
 import { SideType } from "@/game/SideType";
-import { AttackTrait, AttackState } from "@/game/gameobject/trait/AttackTrait";
 import { NotifyDamage } from "@/game/gameobject/trait/interface/NotifyDamage";
 import { NotifySpawn } from "@/game/gameobject/trait/interface/NotifySpawn";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { MoveTrait, MoveState } from "@/game/gameobject/trait/MoveTrait";
 import { fnv32a, pushHashString } from '@/util/math';
+/**
+ * Retail TechnoClass disguise state (gamemd.exe 1.001, constructor asm:1304101-1304108):
+ * `Disguised` +0x1D8, `DisguiseCreationFrame` +0x1DC, `InfantryBlinkTimer` +0x1E0 (here
+ * `holdOffStartTick` and `holdOffTime`) and `DisguiseBlinkTimer` +0x1EC (here
+ * `fakeBlinkStartTick` and `fakeBlinkTime`). Both are kept as retail's CDTimer, a start frame and
+ * a length: the timer runs while `tick - start < time`.
+ * Spec: kflow/specs/disguise-and-infiltration.md SPEC-DIS-3..7, -26.
+ */
 export class DisguiseTrait {
     private isActive: boolean;
-    private cooldownTicks: number;
+    /** InfantryBlinkTimer start frame (+0x1E0); -1 = never started, as the CDTimer constructor. */
+    private holdOffStartTick: number = -1;
+    /** InfantryBlinkTimer length (+0x1E8): 2 x damage, or InfantryBlinkDisguiseTime (Spy). */
+    private holdOffTime: number = 0;
     private disguisedAs?: {
         rules: any;
         owner: any;
     };
+    /** DisguiseBlinkTimer start frame (+0x1EC); -1 = never started, as the CDTimer constructor. */
+    private fakeBlinkStartTick: number = -1;
+    /** DisguiseBlinkTimer length (+0x1F4), the firing weapon's DisguiseFakeBlinkTime. */
+    private fakeBlinkTime: number = 0;
+    /** DisguiseCreationFrame (+0x1DC): the owner's blink phase counts from it (SPEC-DIS-27, -28). */
+    private disguisedAtTick: number = 0;
     constructor() {
         this.isActive = false;
-        this.cooldownTicks = 0;
     }
     isDisguised(): boolean {
         return this.isActive;
@@ -30,15 +45,47 @@ export class DisguiseTrait {
     hasTerrainDisguise(): boolean {
         return this.getDisguise()?.rules.type === ObjectType.Terrain;
     }
+    getDisguisedAtTick(): number {
+        return this.disguisedAtTick;
+    }
+    /**
+     * Retail UnitClass::Fire 0x741340 (gamemd.exe.asm:1432622-1432637): once the bullet is out, a
+     * DisguiseWhenStill type starts DisguiseBlinkTimer for the weapon's DisguiseFakeBlinkTime. The
+     * disguise stays on. SPEC-DIS-26.
+     */
+    startFakeBlink(time: number, tick: number): void {
+        this.fakeBlinkStartTick = tick;
+        this.fakeBlinkTime = time;
+    }
+    /** CDTimer "running" as retail tests it at asm:1312636-1312650: started and `tick - start < time`. */
+    isFakeBlinking(tick: number): boolean {
+        return this.fakeBlinkStartTick !== -1 && tick - this.fakeBlinkStartTick < this.fakeBlinkTime;
+    }
+    /** InfantryBlinkTimer running, as Disguise_AI tests it at asm:1441340-1441351. */
+    private isHoldingOff(tick: number): boolean {
+        return this.holdOffStartTick !== -1 && tick - this.holdOffStartTick < this.holdOffTime;
+    }
+    private startHoldOff(time: number, tick: number): void {
+        this.holdOffStartTick = tick;
+        this.holdOffTime = time;
+    }
     disguiseAs(target: any, gameObject: any, context: any): void {
         this.disguisedAs = { rules: target.rules, owner: target.owner };
         this.isActive = true;
+        this.disguisedAtTick = context.currentTick;
         context.events.dispatch(new ObjectDisguiseChangeEvent(gameObject));
     }
+    /** The PermaDisguise (Spy) damage path, unchanged by 5.5n: see Known gaps of the spec. */
     revealDisguise(gameObject: any, context: any): void {
-        this.cooldownTicks = context.rules.general.infantryBlinkDisguiseTime;
+        this.startHoldOff(context.rules.general.infantryBlinkDisguiseTime, context.currentTick);
         this.isActive = false;
         context.events.dispatch(new ObjectDisguiseChangeEvent(gameObject));
+    }
+    private clearDisguise(gameObject: any, context: any): void {
+        if (this.isActive) {
+            this.isActive = false;
+            context.events.dispatch(new ObjectDisguiseChangeEvent(gameObject));
+        }
     }
     [NotifySpawn.onSpawn](gameObject: any, context: any): void {
         if (!this.disguisedAs &&
@@ -50,6 +97,7 @@ export class DisguiseTrait {
                 const infantryRules = context.rules.getObject(defaultDisguise, ObjectType.Infantry);
                 this.disguisedAs = { rules: infantryRules, owner: gameObject.owner };
                 this.isActive = true;
+                this.disguisedAtTick = context.currentTick;
             }
         }
     }
@@ -66,27 +114,51 @@ export class DisguiseTrait {
                 return undefined;
         }
     }
+    /**
+     * Firing does not drop the disguise (UnitClass::Fire starts the fake-blink instead, in
+     * Weapon.fire). Movement only clears it: UnitClass 0x746720 calls ClearDisguise and leaves
+     * InfantryBlinkTimer alone (asm:1441028-1441038). The hold-off is a frame timer: it ends on
+     * the first tick with `tick - start >= time` (asm:1441340-1441351), so the unit re-disguises
+     * at hit + 2 x damage whichever side of its own tick the hit landed on. SPEC-DIS-5.
+     * ceiling: Disguise_AI 0x7468C0 also clears the disguise and starts InfantryBlinkTimer for
+     * InfantryBlinkDisguiseTime when an enemy stands in one of the 8 cells around
+     * (asm:1441408-1441416); not ported (Known gaps of the spec).
+     */
     [NotifyTick.onTick](gameObject: any, context: any): void {
         if (!gameObject.rules.permaDisguise) {
-            if (gameObject.attackTrait?.attackState === AttackState.JustFired ||
-                gameObject.moveTrait.moveState !== MoveState.Idle) {
-                this.revealDisguise(gameObject, context);
+            const moving = gameObject.moveTrait.moveState !== MoveState.Idle;
+            if (moving) {
+                this.clearDisguise(gameObject, context);
             }
-            else if (this.cooldownTicks > 0) {
-                this.cooldownTicks--;
-            }
-            else if (!this.isActive && gameObject.rules.disguiseWhenStill) {
+            if (!moving &&
+                !this.isActive &&
+                gameObject.rules.disguiseWhenStill &&
+                !this.isHoldingOff(context.currentTick)) {
                 this.isActive = true;
                 this.disguisedAs = {
                     rules: this.selectRandomMirageDisguise(context),
                     owner: undefined
                 };
+                this.disguisedAtTick = context.currentTick;
                 context.events.dispatch(new ObjectDisguiseChangeEvent(gameObject));
             }
         }
     }
-    [NotifyDamage.onDamage](gameObject: any, context: any): void {
-        this.revealDisguise(gameObject, context);
+    /**
+     * Retail TechnoClass::ReceiveDamage (asm:1328117-1328148): for a CanDisguise type that is not
+     * PermaDisguise, a hit that leaves the unit alive clears the disguise and starts
+     * InfantryBlinkTimer for twice the damage. SPEC-DIS-5.
+     */
+    [NotifyDamage.onDamage](gameObject: any, context: any, amount: number): void {
+        if (gameObject.rules.permaDisguise) {
+            this.revealDisguise(gameObject, context);
+            return;
+        }
+        if (gameObject.isDestroyed || gameObject.healthTrait.getHitPoints() <= 0) {
+            return;
+        }
+        this.clearDisguise(gameObject, context);
+        this.startHoldOff(2 * amount, context.currentTick);
     }
     selectRandomMirageDisguise(context: any): any {
         const disguises = context.rules.general.defaultMirageDisguises;
@@ -101,17 +173,31 @@ export class DisguiseTrait {
      * its rules and its house: the type and the house have no numeric id.
      */
     getHash(): number {
-        const out = [this.isActive ? 1 : 0, this.cooldownTicks];
+        const out = [this.isActive ? 1 : 0, this.holdOffStartTick, this.holdOffTime];
         pushHashString(out, this.disguisedAs?.rules?.name);
         pushHashString(out, this.disguisedAs?.owner?.name);
+        out.push(this.fakeBlinkStartTick, this.fakeBlinkTime, this.disguisedAtTick);
         return fnv32a(out);
     }
-    debugGetState(): { isActive: boolean; cooldownTicks: number; disguisedAs: string | null; disguisedAsOwner: string | null } {
+    debugGetState(): {
+        isActive: boolean;
+        holdOffStartTick: number;
+        holdOffTime: number;
+        disguisedAs: string | null;
+        disguisedAsOwner: string | null;
+        fakeBlinkStartTick: number;
+        fakeBlinkTime: number;
+        disguisedAtTick: number;
+    } {
         return {
             isActive: this.isActive,
-            cooldownTicks: this.cooldownTicks,
+            holdOffStartTick: this.holdOffStartTick,
+            holdOffTime: this.holdOffTime,
             disguisedAs: this.disguisedAs?.rules?.name ?? null,
             disguisedAsOwner: this.disguisedAs?.owner?.name ?? null,
+            fakeBlinkStartTick: this.fakeBlinkStartTick,
+            fakeBlinkTime: this.fakeBlinkTime,
+            disguisedAtTick: this.disguisedAtTick,
         };
     }
 }

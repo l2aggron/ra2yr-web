@@ -23,6 +23,7 @@ import { LosHelper } from "@/game/gameobject/unit/LosHelper";
 import { Vector2 } from "@/game/math/Vector2";
 import { Box2 } from "@/game/math/Box2";
 import { isCrossDeckShot } from "@/game/map/bridgeLevel";
+import { isHumanControlled } from "@/game/team/Team";
 import { isInAir, isOnNavalCell, selectNavalTargeting } from "@/game/WeaponTargeting";
 import { LandTargeting } from "@/game/type/LandTargeting";
 import { LandType } from "@/game/type/LandType";
@@ -402,12 +403,23 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         }
         return r.filter((e) => e && !e.rules.neverUse);
     }
+    /**
+     * `n` is set on the auto-scan only (the two `selectWeaponFromList(..., true)` calls), the one
+     * caller that stands for retail's EvaluateTarget.
+     */
     canAttackThroughDisguise(e: any, t: any, i: any, r: any, s: boolean, a: boolean, n: boolean): boolean {
         if (!s &&
             i.hasTerrainDisguise() &&
             !r.areFriendly(e, t) &&
             !e.owner.sharedDetectDisguiseTrait?.has(t)) {
-            return false;
+            // An order or a cursor (`n` false) is refused as before (SPEC-DIS-8). On the scan the
+            // fake-blink roll decides, and an accepted roll returns here, past the second arm
+            // below: that arm refuses any idle target with a disguise trait on the scan, and
+            // retail's EvaluateTarget has no further disguise test for a Mirage once the roll
+            // passes (asm:1312650-1312656 jumps on to loc_6F8551). A scanner whose type has
+            // DetectDisguise (+0xD31) skips the whole block, timer and roll, and accepts
+            // (asm:1312623-1312628).
+            return n && (!!e.rules.detectDisguise || this.detectsFakeBlink(e, i, r));
         }
         if (a) {
             if (n &&
@@ -427,6 +439,28 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             }
         }
         return true;
+    }
+    /**
+     * Retail TechnoClass::EvaluateTarget (gamemd.exe.asm:1312616-1312656): a target disguised to
+     * the scanner, with no DisguiseBlinkTimer running, is refused. While the timer runs, a
+     * human-controlled scanner house (HouseClass::IsHumanControlled 0x50B730) is refused with no
+     * roll; any other house draws Random::Range(0,99) on the scenario RNG and accepts the target
+     * when the roll is at most DisabledDisguiseDetectionPercent[house+0x184]. SPEC-DIS-7.
+     * Human-controlled mirrors house flag +0x1EC (`isHumanControlled`, Team.ts): a neutral house
+     * is not human, so it rolls.
+     */
+    private detectsFakeBlink(attacker: any, disguiseTrait: any, game: any): boolean {
+        if (!disguiseTrait.isFakeBlinking(game.currentTick)) {
+            return false;
+        }
+        if (isHumanControlled(attacker.owner, game.isCampaign)) {
+            return false;
+        }
+        const roll = game.generateRandomInt(0, 99);
+        // ceiling: retail indexes the list with no bound check; an index past the parsed list
+        // (no stock house has one) refuses here instead of reading past the vector.
+        const percent = game.rules.general.disabledDisguiseDetectionPercent[attacker.owner.difficultyIndex];
+        return percent !== undefined && roll <= percent;
     }
     checkArmor(e: any, t: ArmorType, i: boolean): boolean {
         const r = e.ivanBomb || e.bombDisarm || e.nukeMaker

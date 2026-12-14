@@ -788,13 +788,27 @@ const TABLE_REST: TraitCase[] = [
     {
         ac: 'AC-2',
         name: 'DisguiseTrait',
-        make: () => set(new DisguiseTrait(), { isActive: true, cooldownTicks: 4, disguisedAs: { rules: { name: 'E1' }, owner: house('Americans') } }),
+        make: () => set(new DisguiseTrait(), { isActive: true, holdOffStartTick: 200, holdOffTime: 80, disguisedAs: { rules: { name: 'E1' }, owner: house('Americans') } }),
         fields: [
             { field: 'isActive', stateKey: 'isActive', mutate: (t) => flip(t, 'isActive') },
-            { field: 'cooldownTicks', stateKey: 'cooldownTicks', mutate: (t) => bump(t, 'cooldownTicks') },
+            // 5.5n R1-1: InfantryBlinkTimer (+0x1E0) as a CDTimer, start frame and length.
+            { field: 'holdOffStartTick', stateKey: 'holdOffStartTick', mutate: (t) => bump(t, 'holdOffStartTick') },
+            { field: 'holdOffTime', stateKey: 'holdOffTime', mutate: (t) => bump(t, 'holdOffTime') },
             { field: 'disguisedAs.rules.name', stateKey: 'disguisedAs', mutate: (t) => (t.disguisedAs = { rules: { name: 'E2' }, owner: house('Americans') }) },
             { field: 'disguisedAs (absent)', stateKey: 'disguisedAs', mutate: (t) => (t.disguisedAs = undefined) },
             { field: 'disguisedAs.owner.name', stateKey: 'disguisedAsOwner', mutate: (t) => (t.disguisedAs = { rules: { name: 'E1' }, owner: undefined }) },
+        ],
+    },
+    {
+        // yr-port 5.5n: the Mirage fake-blink timer (retail DisguiseBlinkTimer +0x1EC) and
+        // DisguiseCreationFrame (+0x1DC) are synced state: the scan's roll reads the timer.
+        ac: '5.5n AC-9',
+        name: 'DisguiseTrait',
+        make: () => set(new DisguiseTrait(), { isActive: true, fakeBlinkStartTick: 300, fakeBlinkTime: 15, disguisedAtTick: 120, disguisedAs: { rules: { name: 'TREE01' }, owner: undefined } }),
+        fields: [
+            { field: 'fakeBlinkStartTick', stateKey: 'fakeBlinkStartTick', mutate: (t) => bump(t, 'fakeBlinkStartTick') },
+            { field: 'fakeBlinkTime', stateKey: 'fakeBlinkTime', mutate: (t) => bump(t, 'fakeBlinkTime') },
+            { field: 'disguisedAtTick', stateKey: 'disguisedAtTick', mutate: (t) => bump(t, 'disguisedAtTick') },
         ],
     },
     {
