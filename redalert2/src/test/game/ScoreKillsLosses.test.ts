@@ -278,7 +278,9 @@ describe('Kills and Losses follow retail (SPEC-END-13)', () => {
         const { game, red, blue } = makeGame();
         const rocket = spawn(game, 'V3ROCKET', blue);
         expect(rocket.rules.dontScore).toBe(true);
-        kill(game, rocket, red);
+        // A red killer techno takes the techno path (RegisterDestruction 0x702D40); a bare `{ player }`
+        // is the house path, which counts the Loss of a DontScore type (house-path-score, 1.9j).
+        game.destroyObject(rocket, { player: red, obj: spawn(game, 'MTNK', red) });
         expect(red.getUnitsKilled()).toBe(0);
         expect(blue.getUnitsLost()).toBe(0);
     });

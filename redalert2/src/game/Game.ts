@@ -42,6 +42,7 @@ import { getZoneType } from "./gameobject/unit/ZoneType";
 import { Prng } from "./Prng";
 import { drawSecretLabProduction, getSecretLabCandidates } from "./SecretLab";
 import { TriggerManager } from "./trigger/TriggerManager";
+import { isHousePath } from "./trigger/condition/DestroyCounterPath";
 import { CountdownTimer } from "./CountdownTimer";
 import { WeaponType } from "./WeaponType";
 import { Warhead } from "./Warhead";
@@ -819,12 +820,17 @@ export class Game {
         // fires the death weapon below (onDestroy), so the walk runs first and that shot keeps
         // its Owner.
         this.expireBulletOwners(obj);
+        // Retail ReceiveDamage 0x5F5390 (c:418993-419000) picks RegisterKill(House) 0x703230 over
+        // RegisterDestruction(Techno) 0x702D40 for this pair; DestroyCounterPath reads the fork.
+        const housePath = isHousePath(killer);
         if (obj.isTechno()) {
             // Retail Record_The_Kill 0x702D40 (c:636133-636225): the killer's house gains the
             // victim type's actual cost for the victim's owner, x2 veteran, x3 elite, and 0 for
-            // its own or an allied victim. A DontScore type gives nothing. Points= is not read,
-            // and there is no combatant or original-owner test.
-            if (!obj.rules.dontScore && killer?.player) {
+            // its own or an allied victim. Points= is not read, and there is no combatant or
+            // original-owner test. A DontScore type gives nothing on the techno path (the whole
+            // body sits in `if (!DontScore)`), but RegisterKill(House) 0x703230 adds the same
+            // value under `if (house)` alone (c:636361-636376).
+            if ((housePath || !obj.rules.dontScore) && killer?.player) {
                 let value = this.sellTrait.computePurchaseValue(obj.rules, obj.owner);
                 if (killer.player === obj.owner || this.alliances.areAllied(killer.player, obj.owner)) {
                     value = 0;
@@ -839,13 +845,20 @@ export class Game {
             }
             // Retail Record_The_Kill 0x702D40 (c:636170-636290): a DontScore type, and a
             // building of an Insignificant type, change neither counter.
-            if (!obj.rules.dontScore && !(obj.isBuilding() && obj.rules.insignificant)) {
-                // The kill counter has no alliance or combatant test (c:636262-636268). A
-                // bullet whose Owner expired has no house and counts no kill (c:636264).
+            const countable = !(obj.isBuilding() && obj.rules.insignificant);
+            // The kill counter has no alliance or combatant test (c:636262-636268). A
+            // bullet whose Owner expired has no house and counts no kill (c:636264).
+            // RegisterKill(House) 0x703230 keeps the `!DontScore` test on both kill counters
+            // (c:636405-636411, c:636423-636428).
+            if (!obj.rules.dontScore && countable) {
                 killer?.player?.addUnitsKilled(obj.type, 1);
-                // The loss goes to the present owner (c:636262, c:636277-636280).
-                // ceiling: retail counts a building loss only WHEN OwnerCountryIndex
-                // (building+0x53C) is not -1; which buildings keep -1 is unread, so the port counts every one.
+            }
+            // The loss goes to the present owner (c:636262, c:636277-636280). On the house path
+            // TotalKilledUnits grows with no DontScore gate (c:636404) and TotalKilledBuildings
+            // only by Insignificant and OwnerCountryIndex (c:636419-636422).
+            // ceiling: retail counts a building loss only WHEN OwnerCountryIndex
+            // (building+0x53C) is not -1; which buildings keep -1 is unread, so the port counts every one.
+            if ((housePath || !obj.rules.dontScore) && countable) {
                 obj.owner.addUnitsLost(obj.type, 1);
             }
         }
@@ -863,8 +876,9 @@ export class Game {
         // airburst sub-bullet's source is the parent's Owner (c:84823-84830): the port names it
         // as `destroyer` and leaves `obj` empty, so the scorer falls back to it. A spawned
         // missile whose launcher died names itself: Trainable=no on stock missiles, no XP.
+        // RegisterKill(House) 0x703230 has no AccumulateScore call, so the house path gives none.
         const scorer = killer?.obj ?? killer?.destroyer;
-        if (scorer) {
+        if (scorer && !housePath) {
             registerKillCredit(scorer, obj, killer.weapon, this);
         }
         this.events.dispatch(new ObjectDestroyEvent(obj, killer, skipEvents));

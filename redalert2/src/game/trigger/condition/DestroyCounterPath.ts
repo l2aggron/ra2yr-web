@@ -5,6 +5,13 @@
  * The port reads the source house as `attackerInfo.player` and the destroyer techno as
  * `attackerInfo.destroyer`, else `attackerInfo.obj` (built in Game.destroyObject). The house path
  * has no DontScore gate; the techno path counts only inside `if (!DontScore)`.
+ * Game.destroyObject reads the same fork for the score, the Loss counter and experience (task
+ * house-path-score, 1.9j): the house path scores a DontScore victim (0x703230 c:636361-636376),
+ * counts its Loss (c:636404), counts no Kill for it and runs no experience chain (no
+ * AccumulateScore call in 0x703230), so a shooter that changed owner after firing gains none.
+ * ceiling: the house of a parasite, temporal or sonic shot is read at fire time, so a shooter
+ * that changed owner after firing gives the house path here; whether retail reads its house at
+ * the kill instead is unread. Upgrade path: read the retail house of those producers.
  * The producers give retail's pair (task destroyer-info-producers, 1.9f):
  * - a shrapnel or airburst sub-bullet names the parent's shooter as `destroyer` (retail child
  *   +0xB0 = parent +0xB0, 0x46A310 c:84823-84830) and blasts for that shooter's current house;
@@ -21,14 +28,21 @@
  * ceiling: house path by construction, retail side not read: HospitalTrait.ts:81,
  * GarrisonTrait.ts:313, TransportTrait.ts:123, EvacuateTransportTask.ts:161
  * (`{ player: unit.owner }`), DockTrait.ts:179 (`{ player: building.owner }`), CabHutTrait.ts:71
- * (`{ player }`). Each differs from retail only for a DontScore victim; reading those retail
- * kill sites is the upgrade path.
+ * (`{ player }`), and the superweapon and crate sites LightningStormEffect.ts:84,
+ * PsychicDominatorEffect.ts:117, GeneticConverterEffect.ts:54/79, IronCurtainEffect.ts:10,
+ * CrateGeneratorTrait.ts:436 (GasParticle.ts:118 matches retail, attacker NULL). Since 1.9j each
+ * differs from retail only for a DontScore victim's score and Loss; reading those retail kill
+ * sites is the upgrade path. ChronoSphereEffect.ts:147 passes `obj` = the moved unit: when that
+ * unit is another house's, the kill takes the house path and the unit gains no XP (retail unread).
  * ceiling: still on fire-time or house-only info: the Ivan bomb (TntChargeTrait.ts:64 detonates
  * with the `{ player }` stored at plant time, Projectile.ts:962, no obj), and the parasite
  * infantry kill (Projectile.ts:922), the temporal hit (Projectile.ts:1125) and the sonic wave
  * (Projectile.ts:703), which pass the fire-time `fromPlayer` beside the live-owner `obj`. Each
  * differs from retail only when the shooter changed owner between the shot (or the plant) and
- * the kill, or died or went into limbo in flight (1.9h, `Projectile.ownerExpired`); reading the
+ * the kill, or died or went into limbo in flight (1.9h, `Projectile.ownerExpired`); since 1.9j
+ * such a shooter also gains no XP. For a plain bullet retail reads the house at detonation
+ * (c:84305-84308), so `this.detonationHouse()` at Projectile.ts:929 and :710 is the likely fix once
+ * the parasite and sonic branches of retail are read; reading the
  * house at the kill, as `Projectile.detonationHouse` does, is the upgrade path.
  * Matches retail: the ChronoSphere sites (ChronoSphereEffect.ts:61/73/133) pass the superweapon
  * owner's house with no obj; retail c:596191-596199 passes that house with a null attacker.

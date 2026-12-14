@@ -283,7 +283,9 @@ describe('a kill scores the victim cost (SPEC-END-13, row 46)', () => {
         expect(red.score).toBe(0);
         const rocket = spawn(game, 'V3ROCKET', blue);
         expect(rocket.rules.dontScore).toBe(true);
-        kill(game, rocket, red);
+        // A red killer techno takes the techno path RegisterDestruction 0x702D40 (house-path-score, 1.9j);
+        // a bare `{ player }` is the house path, which scores a DontScore victim.
+        game.destroyObject(rocket, { player: red, obj: spawn(game, 'MTNK', red) });
         expect(red.score).toBe(0);
         // No killer: nobody scores.
         kill(game, spawn(game, 'MTNK', blue));
