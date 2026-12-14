@@ -49,6 +49,12 @@ export function hostPairing(mesh: PairingMesh, channel: PairingChannel, hooks: P
     let sentInviteId: string | undefined;
     channel.onPeerJoined(() => {
         // A new guest in the room: the joiner of the last invite (a guest who left) no longer ends the pairing.
+        // ceiling: no per-guest generation. If guest A's answer step is still awaiting decode/import when A
+        // leaves and B joins, A's step can arm the watch after this reset (B's arm then returns early). The
+        // window is milliseconds (the server admits B only after A's socket closed). Upgrade: bump a `gen` here,
+        // clear `sentInviteId`, and have the packet step skip `arm` and its error when `gen` changed.
+        // ceiling: `stop()` only removes the mesh listener; a dispose during `createRoomInvite` below still
+        // leaves a pending invite in the mesh. Upgrade: a `stopped` flag checked after the await, before `send`.
         watch.reset();
         run(hooks, channel, watch.stop, async () => {
             await mesh.createRoomInvite();
