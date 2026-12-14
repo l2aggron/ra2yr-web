@@ -9,6 +9,9 @@ import { SoundKey } from '@/engine/sound/SoundKey';
 import { TriggerTextEvent } from '@/game/event/TriggerTextEvent';
 import { TriggerEvaEvent } from '@/game/event/TriggerEvaEvent';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
+import { EventType } from '@/game/event/EventType';
+import { Strings } from '@/data/Strings';
+import { SuperWeaponType } from '@/game/type/SuperWeaponType';
 
 // Task mission-text-speech (yr-port 1.8): actions 11 and 21 of a map trigger.
 // Sections copied from retail evamd.ini (ra2md.mix > localmd.mix): the sov06lmd line has the same wav
@@ -30,17 +33,25 @@ Priority=LOW
 `;
 const STRINGS: Record<string, string> = {
     'MISSION:BuildBase': 'Objective: Find a location to set up base',
+    'TXT_LIGHTNING_STORM': 'Lightning Storm created.',
 };
-const player = { color: { asHexString: () => '#ff0000' } };
+// Retail [Colors] DarkBlue/DarkRed/DarkSky stand in as tagged fakes; the handler reads them by name.
+const colorOf = (name: string) => ({ asHexString: () => `#${name}` });
+const COLORS = new Map(['DarkBlue', 'DarkRed', 'DarkSky', 'LightGrey'].map((n) => [n, colorOf(n)]));
+const sidePlayer = (side: SideType) => ({ color: { asHexString: () => '#ff0000' }, country: { side } });
+const player = sidePlayer(SideType.Nod);
 
-function make(eva: any = { play: () => undefined }, options?: any) {
+function make(eva: any = { play: () => undefined }, options?: any, localPlayer: any = player, stringTable?: Strings) {
     const added: any[][] = [];
     const played: any[][] = [];
+    const effects: any[][] = [];
     const messageList = { addSystemMessage: (...a: any[]) => added.push(a) };
     const sound = { play: (...a: any[]) => played.push(a) };
-    const strings = { get: (k: string) => STRINGS[k] ?? k };
-    const handler: any = new SoundHandler({}, {}, eva, sound, undefined, messageList, strings, player, options);
-    return { handler, added, played };
+    const strings = stringTable ?? { get: (k: string) => STRINGS[k] ?? k, has: (k: string) => k in STRINGS, hasLabel: (k: string) => k in STRINGS };
+    const game = { rules: { colors: COLORS } };
+    const worldSound = { playEffect: (...a: any[]) => effects.push(a) };
+    const handler: any = new SoundHandler(game, worldSound, eva, sound, undefined, messageList, strings, localPlayer, options);
+    return { handler, added, played, effects };
 }
 
 describe('action 11 text trigger (AC-1..AC-3)', () => {
@@ -49,7 +60,7 @@ describe('action 11 text trigger (AC-1..AC-3)', () => {
         handler.handleGameEvent(new TriggerTextEvent('MISSION:BuildBase'));
         expect(added.length).toBe(1);
         expect(added[0][0]).toBe('Objective: Find a location to set up base');
-        expect(added[0][1]).toBe(player);
+        expect(added[0][1]).toBe('#DarkRed');
     });
     test('AC-2 an empty or 0 label adds no message and no sound', () => {
         const { handler, added, played } = make();
@@ -126,5 +137,98 @@ describe('action 21 play speech (AC-4, AC-5)', () => {
         } finally {
             warn.mockRestore();
         }
+    });
+});
+
+// Task message-lifetime (yr-port 1.8b). Action 11 colours its text by the
+// scenario side (asm:1266591-1266614 through 0x69A310 c:551837-551846):
+// side 0 -> DarkBlue, side 1 -> DarkRed, any other -> DarkSky. The port takes
+// the local player's country side (decision F1); no local player -> DarkSky.
+describe('action 11 colour and missing label (AC-10..AC-13)', () => {
+    test('AC-10 a Nod-side local player gets DarkRed', () => {
+        const { handler, added } = make(undefined, undefined, sidePlayer(SideType.Nod));
+        handler.handleGameEvent(new TriggerTextEvent('MISSION:BuildBase'));
+        expect(added[0][1]).toBe('#DarkRed');
+    });
+    test('AC-11 a GDI-side local player gets DarkBlue', () => {
+        const { handler, added } = make(undefined, undefined, sidePlayer(SideType.GDI));
+        handler.handleGameEvent(new TriggerTextEvent('MISSION:BuildBase'));
+        expect(added[0][1]).toBe('#DarkBlue');
+    });
+    test.each([
+        ['Yuri', sidePlayer(SideType.Yuri)],
+        // null, not undefined: undefined would pick make()'s default player.
+        ['no local player', null],
+    ])('AC-12 %s gets DarkSky', (_name, localPlayer) => {
+        const { handler, added } = make(undefined, undefined, localPlayer);
+        handler.handleGameEvent(new TriggerTextEvent('MISSION:BuildBase'));
+        expect(added[0][1]).toBe('#DarkSky');
+    });
+    test('AC-13 a label missing from the string table shows MISSING:\'<label>\'', () => {
+        const { handler, added } = make();
+        handler.handleGameEvent(new TriggerTextEvent('MISSION:NoSuchLabel'));
+        expect(added.length).toBe(1);
+        expect(added[0][0]).toBe("MISSING:'MISSION:NoSuchLabel'");
+    });
+});
+
+// Retail Ion.cpp AddMessage calls pass a fixed 150-tick timeout for the
+// lightning storm messages (c:263156, c:263634, c:263866).
+describe('lightning storm message lifetime (AC-6)', () => {
+    test('AC-6 the storm message is added with timeoutTicks 150', () => {
+        const { handler, added } = make();
+        handler.handleGameEvent({ type: EventType.LightningStormManifest, target: { rx: 1, ry: 1, z: 0 } });
+        expect(added.length).toBe(1);
+        expect(added[0][0]).toBe('Lightning Storm created.');
+        expect(added[0][2]).toBe(150);
+    });
+});
+
+// Retail CSF_GetString 0x734E60 (c:676770-676786, asm GetStringCSF): a label
+// found by bsearch returns its stored string as it is, empty included; a label
+// not found returns MISSING:'<label>'. Nothing strips a NOSTR: prefix (the only
+// "nostr" in the binary is the -nostr command-line switch, asm:1777472).
+describe('action 11 label lookup against a real string table (CSF_GetString 0x734E60)', () => {
+    const table = () => new Strings({ 'MISSION:Empty': '', 'MISSION:BuildBase': 'Objective: Find a location to set up base' });
+    test('a label present with an empty string shows the empty string, not MISSING', () => {
+        const { handler, added } = make(undefined, undefined, player, table());
+        handler.handleGameEvent(new TriggerTextEvent('MISSION:Empty'));
+        expect(added.length).toBe(1);
+        expect(added[0][0]).toBe('');
+    });
+    test("a NOSTR: label absent from the table shows MISSING:'NOSTR:...' (no prefix strip)", () => {
+        const { handler, added } = make(undefined, undefined, player, table());
+        handler.handleGameEvent(new TriggerTextEvent('NOSTR:Hello there'));
+        expect(added.length).toBe(1);
+        expect(added[0][0]).toBe("MISSING:'NOSTR:Hello there'");
+    });
+    test('the lookup ignores case, as bsearch with _strcmpi', () => {
+        const { handler, added } = make(undefined, undefined, player, table());
+        handler.handleGameEvent(new TriggerTextEvent('mission:buildbase'));
+        expect(added[0][0]).toBe('Objective: Find a location to set up base');
+    });
+    test('Strings.get keeps its NOSTR: strip for other callers', () => {
+        expect(table().get('NOSTR:Hello')).toBe('Hello');
+    });
+});
+
+// Retail lists TXT_LIGHTNING_STORM_APPROACHING at launch with the fixed
+// 150-tick timeout too (Ion.cpp, c:263156); other super weapons are untouched.
+describe('lightning storm launch message (AC-6, launch path)', () => {
+    const launch = (target: SuperWeaponType) => ({
+        type: EventType.SuperWeaponActivate, target, noSfxWarning: true,
+        atTile: { rx: 1, ry: 1, z: 0 }, owner: player,
+    });
+    test('AC-6 the launch message of a lightning storm is added with timeoutTicks 150', () => {
+        const { handler, added } = make();
+        handler.handleGameEvent(launch(SuperWeaponType.LightningStorm));
+        expect(added.length).toBe(1);
+        expect(added[0][0]).toBe('TXT_LIGHTNING_STORM_APPROACHING');
+        expect(added[0][2]).toBe(150);
+    });
+    test('a nuclear missile launch lists no message', () => {
+        const { handler, added } = make();
+        handler.handleGameEvent(launch(SuperWeaponType.MultiMissile));
+        expect(added.length).toBe(0);
     });
 });

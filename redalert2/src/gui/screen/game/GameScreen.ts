@@ -32,7 +32,7 @@ import { writeDesyncReport } from '@/network/desync/DesyncStorage';
 import { LanMatchSession } from '@/network/lan/LanMatchSession';
 import { CombatantSidebarModel } from '@/gui/screen/game/component/hud/viewmodel/CombatantSidebarModel';
 import { ActionFactoryReg } from '@/game/action/ActionFactoryReg';
-import { MessageList } from '@/gui/screen/game/component/hud/viewmodel/MessageList';
+import { MessageList, retailMessageTimeoutTicks } from '@/gui/screen/game/component/hud/viewmodel/MessageList';
 import { ChannelType } from '@/engine/sound/ChannelType';
 import { ChatNetHandler } from '@/gui/screen/game/ChatNetHandler';
 import { ChatTypingHandler } from '@/gui/screen/game/ChatTypingHandler';
@@ -649,7 +649,7 @@ export class GameScreen extends RootScreen {
         const sidebarModel = localPlayer.isObserver
             ? new SidebarModel(game, this.replay)
             : new CombatantSidebarModel(localPlayer, game);
-        const messageList = new MessageList(game.rules.audioVisual.messageDuration, 6, undefined);
+        const messageList = new MessageList(retailMessageTimeoutTicks(game.rules.audioVisual.messageDelay), 6, undefined);
         const chatHistory = new ChatHistory();
         this.sidebarModel = sidebarModel;
         this.disposables.add(() => this.sidebarModel = undefined);
@@ -749,12 +749,13 @@ export class GameScreen extends RootScreen {
         debugRoot.worldInteraction = worldInteraction;
         debugRoot.localPlayer = localPlayer;
         debugRoot.messageList = uiInitResult.messageList;
-        // Read-only probe: every message the list received, with the tick it came at.
+        // Read-only probe: every message the list received, with the game tick it came at, and
+        // the wall-clock ms it was added (wallMs) and leaves the list (expiresAt).
         // ceiling: grows by one entry per message for the life of the game (bounded by the message
         // count per game); cap it or use a ring buffer if a long session ever matters.
         debugRoot.messageLog = [];
         uiInitResult.messageList.onNewMessage.subscribe((message: any) => {
-            debugRoot.messageLog.push({ text: message.text, color: message.color, tick: game.currentTick });
+            debugRoot.messageLog.push({ text: message.text, color: message.color, tick: game.currentTick, wallMs: message.time, expiresAt: message.expiresAt });
         });
         debugRoot.eva = eva;
         debugRoot.game = game;

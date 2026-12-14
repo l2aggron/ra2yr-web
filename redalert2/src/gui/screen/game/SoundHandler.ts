@@ -8,6 +8,7 @@ import { aiUiNames } from '@/game/gameopts/constants';
 import { Coords } from '@/game/Coords';
 import { PowerupType } from '@/game/type/PowerupType';
 import { SuperWeaponType } from '@/game/type/SuperWeaponType';
+import { SideType } from '@/game/SideType';
 import { deckElevationOnTile } from '@/game/map/bridgeLevel';
 import { RadarEventType } from '@/game/rules/general/RadarRules';
 import { OrderFeedbackType } from '@/game/order/OrderFeedbackType';
@@ -75,6 +76,10 @@ const superWeaponActivateMessageByType = new Map([
     [SuperWeaponType.LightningStorm, 'TXT_LIGHTNING_STORM_APPROACHING'],
 ]);
 
+// Retail Ion.cpp lists the lightning storm messages with a fixed timeout of
+// 150 ticks of 16 ms (c:263156, c:263634, c:263866), not MessageDelay.
+const LIGHTNING_STORM_MESSAGE_TIMEOUT_TICKS = 150;
+
 const crateSoundByType = new Map([
     [PowerupType.Veteran, SoundKey.CratePromoteSound],
     [PowerupType.Money, SoundKey.CrateMoneySound],
@@ -134,18 +139,40 @@ export class SoundHandler {
     /**
      * Map action 11 (TActionClass::Execute 0x6DD8B0 case 11): an empty label
      * shows nothing; otherwise the CSF text is listed and IncomingMessage
-     * plays once. Lifetime and colour stay those of other system messages
-     * (retail: MessageDelay x 900 frames, side colour; see SPEC-TRIG-31, -32).
+     * plays once. A label missing from the string table shows
+     * MISSING:'<label>' (0x734E60 c:676782-676787); a label present with an
+     * empty string shows it empty, and a NOSTR: label is looked up as written. The timeout is the default
+     * RoundToInt(MessageDelay x 900) ticks, and the colour is that of the
+     * scenario side (see sideMessageColor).
      */
     private handleTriggerText(event: any): void {
         const label = event.label;
         if (!label || label === '0') {
             return;
         }
-        this.messageList.addSystemMessage(this.strings.get(label), this.player ?? 'grey');
+        // Retail 0x734E60 returns a found label's string as stored (empty
+        // included) and strips no NOSTR: prefix (c:676770-676786).
+        const text = this.strings.hasLabel(label) ? this.strings.get(label) : `MISSING:'${label}'`;
+        this.messageList.addSystemMessage(text, this.sideMessageColor());
         if (this.playsIncomingMessage) {
             this.sound.play(SoundKey.IncomingMessage, ChannelType.Ui);
         }
+    }
+    /**
+     * Action 11 colours its text by the scenario side (asm:1266591-1266614,
+     * Scenario+0x34B8 through 0x69A310 c:551837-551846): side 0 -> DarkBlue,
+     * side 1 -> DarkRed, any other -> DarkSky. The port reads the local
+     * player's country side; with no local player (a replay) the "any other"
+     * branch applies.
+     */
+    private sideMessageColor(): string {
+        const side = this.player?.country?.side;
+        const name = side === SideType.GDI ? 'DarkBlue' : side === SideType.Nod ? 'DarkRed' : 'DarkSky';
+        const color = this.game.rules.colors.get(name);
+        if (!color) {
+            throw new Error(`[SoundHandler] rules [Colors] has no ${name} for a trigger text message`);
+        }
+        return color.asHexString();
     }
     private handleGameEvent(event: any): void {
         switch (event.type) {
@@ -445,7 +472,12 @@ export class SoundHandler {
         this.playTargetCellLaunchSound(event);
         const message = superWeaponActivateMessageByType.get(event.target);
         if (message) {
-            this.messageList.addSystemMessage(this.strings.get(message), this.player ?? 'grey');
+            // Only the lightning storm has the fixed Ion.cpp timeout; any other
+            // launch message would keep the default MessageDelay timeout.
+            const timeoutTicks = event.target === SuperWeaponType.LightningStorm
+                ? LIGHTNING_STORM_MESSAGE_TIMEOUT_TICKS
+                : undefined;
+            this.messageList.addSystemMessage(this.strings.get(message), this.player ?? 'grey', timeoutTicks);
         }
     }
     /**
@@ -513,7 +545,7 @@ export class SoundHandler {
         }
     }
     private handleLightningStormManifestSound(event: any): void {
-        this.messageList.addSystemMessage(this.strings.get('TXT_LIGHTNING_STORM'), this.player ?? 'grey');
+        this.messageList.addSystemMessage(this.strings.get('TXT_LIGHTNING_STORM'), this.player ?? 'grey', LIGHTNING_STORM_MESSAGE_TIMEOUT_TICKS);
         this.worldSound.playEffect(SoundKey.StormSound, Coords.tile3dToWorld(event.target.rx, event.target.ry, event.target.z));
     }
     private handleWarheadDetonateSound(event: any): void {

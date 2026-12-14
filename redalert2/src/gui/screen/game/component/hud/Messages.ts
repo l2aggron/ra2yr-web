@@ -9,6 +9,7 @@ import { HtmlView } from "@/gui/jsx/HtmlView";
 import { HudChat } from "./HudChat";
 import { ChatRecipientType } from "@/network/chat/ChatMessage";
 import { RECIPIENT_ALL } from "@/network/gservConfig";
+import { isTyping, typedCharCount } from "./viewmodel/MessageList";
 type Message = {
     color: string;
     text: string;
@@ -42,6 +43,7 @@ export class Messages extends UiComponent<MessagesProps> {
     declare lastMessageTime?: number;
     declare lastMessageCount?: number;
     declare lastComposing?: boolean;
+    declare lastTyping?: boolean;
     createUiObject(): UiObject {
         const obj = new UiObject(new THREE.Object3D(), new HtmlContainer());
         obj.setPosition(this.props.x || 0, this.props.y || 0);
@@ -90,6 +92,10 @@ export class Messages extends UiComponent<MessagesProps> {
         })), jsx("mesh", { zIndex: this.props.zIndex }, this.mesh));
     }
     onFrame(now: number) {
+        // ceiling: the port redraws the list at most at 30 Hz, so the typed text
+        // and MessageCharTyped advance in 33 ms steps. Whether retail redraws
+        // it on every game frame is not read (decision F2). Upgrade path: read
+        // the caller of Draw 0x72A4A0 and match its cadence.
         if (!this.lastUpdate || now - this.lastUpdate >= 1000 / 30) {
             this.lastUpdate = now;
             this.props.messages.prune();
@@ -98,13 +104,18 @@ export class Messages extends UiComponent<MessagesProps> {
             const lastMsgTime = messages[messages.length - 1]?.time;
             const msgCount = messages.length;
             const isComposing = this.props.messages.isComposing;
+            const typing = messages.some((msg) => isTyping(msg, nowTime));
+            // A redraw after the last typing one shows the full text: the
+            // typed count can step past the length between two redraws.
             if (this.lastComposing !== isComposing ||
                 this.lastMessageTime !== lastMsgTime ||
                 msgCount !== this.lastMessageCount ||
-                (lastMsgTime && nowTime - lastMsgTime <= 2000)) {
+                typing ||
+                this.lastTyping) {
                 this.lastMessageTime = lastMsgTime;
                 this.lastMessageCount = msgCount;
                 this.lastComposing = isComposing;
+                this.lastTyping = typing;
                 this.drawMessages(isComposing, messages, nowTime);
                 this.inputContainer.setVisible(isComposing);
                 this.inputComponent.refresh();
@@ -136,10 +147,8 @@ export class Messages extends UiComponent<MessagesProps> {
             }
         }
         for (const msg of msgList) {
-            const animDuration = Math.min(1000, 10 * msg.text.length);
-            const animProgress = msg.animate ? Math.min(1, (now - msg.time) / animDuration) : 1;
-            let charsToShow = Math.round(animProgress * msg.text.length);
-            if (animProgress < 1)
+            let charsToShow = typedCharCount(msg, now);
+            if (isTyping(msg, now))
                 needsTick = true;
             for (let line of this.wrapText(msg.text, maxLineLength)) {
                 if (line.length > charsToShow) {
@@ -153,6 +162,7 @@ export class Messages extends UiComponent<MessagesProps> {
             }
         }
         this.texture.needsUpdate = true;
+        // One MessageCharTyped per redraw while any message types (AC-9).
         if (needsTick)
             this.props.onMessageTick?.();
     }

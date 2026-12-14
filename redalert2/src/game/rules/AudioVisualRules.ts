@@ -64,7 +64,13 @@ export class AudioVisualRules {
     private ironCurtainInvokeAnim: string = '';
     /** SuperClass::Launch case 10 (0x6CC390): plays at the target cell centre. rulesmd [AudioVisual] ForceShieldInvokeAnim=FORCSHLD. */
     public forceShieldInvokeAnim: string = '';
-    private messageDuration: number = 10;
+    // [AudioVisual] MessageDelay, in minutes (rulesmd.ini:758 MessageDelay=.6;
+    // RulesClass+0x14C0, asm:1068082-1068086). Each AddMessage call site sets
+    // a timeout of RoundToInt(MessageDelay x 900) ticks of 16 ms wall time
+    // (asm:1266618-1266622): 540 ticks = 8640 ms. See MessageList.ts.
+    // ceiling: the exe's own default for a missing key was not read; 0.6 is the
+    // stock rulesmd.ini value. Upgrade path: read RulesClass ctor +0x14C0.
+    public messageDelay: number = 0.6;
     // [AudioVisual] SavourDelay, in minutes (asm:1068113, rulesmd.ini:761
     // SavourDelay=.1). Flag_To_Win 0x4FC9E0 sets the end timer to
     // RoundToInt(SavourDelay x 900) frames (c:213655-213661). SPEC-END-22.
@@ -134,7 +140,7 @@ export class AudioVisualRules {
         this.enterBioReactorSound = str("EnterBioReactorSound");
         this.ironCurtainInvokeAnim = str("IronCurtainInvokeAnim", "IRONBLST");
         this.forceShieldInvokeAnim = str("ForceShieldInvokeAnim", "FORCSHLD");
-        this.messageDuration = ini.getNumber("MessageDuration", 10);
+        this.messageDelay = ini.getDouble("MessageDelay", 0.6);
         this.savourDelay = ini.getDouble("SavourDelay", 0.1);
         this.metallicDebris = arr("MetallicDebris", ["DBRIS1LG", "DBRIS2LG", "DBRIS3LG", "DBRIS4LG", "DBRIS5LG", "DBRIS6LG", "DBRIS7LG", "DBRIS8LG", "DBRIS9LG", "DBRS10LG", "DBRIS1SM", "DBRIS2SM", "DBRIS3SM", "DBRIS4SM", "DBRIS5SM", "DBRIS6SM", "DBRIS7SM", "DBRIS8SM", "DBRIS9SM", "DBRS10SM"]);
         this.nukeTakeOff = str("NukeTakeOff", "NUKETO");

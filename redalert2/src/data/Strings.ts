@@ -37,6 +37,13 @@ export class Strings {
     public has(key: string): boolean {
         return !!this.data[key.toLowerCase()];
     }
+    /**
+     * Whether the table lists `key` (case-insensitive), whatever its value,
+     * an empty string included. `has` stays false for an empty value.
+     */
+    public hasLabel(key: string): boolean {
+        return Object.prototype.hasOwnProperty.call(this.data, key.toLowerCase());
+    }
     public get(key: string, ...args: any[]): string {
         const name = String(key);
         let value = this.data[name.toLowerCase()];

@@ -18,7 +18,7 @@ import { SideType } from '@/game/SideType';
 import { ReplayTurnManager } from '@/network/gamestate/ReplayTurnManager';
 import { ActionFactory } from '@/game/action/ActionFactory';
 import { ActionFactoryReg } from '@/game/action/ActionFactoryReg';
-import { MessageList } from '@/gui/screen/game/component/hud/viewmodel/MessageList';
+import { MessageList, retailMessageTimeoutTicks } from '@/gui/screen/game/component/hud/viewmodel/MessageList';
 import { Music, MusicType } from '@/engine/sound/Music';
 import { ChatMessageReplayEvent } from '@/network/gamestate/replay/ChatMessageReplayEvent';
 import { SoundKey } from '@/engine/sound/SoundKey';
@@ -138,7 +138,7 @@ interface Game {
     };
     rules: {
         audioVisual: {
-            messageDuration: number;
+            messageDelay: number;
         };
         general: {
             radar: any;
@@ -294,7 +294,7 @@ export class ReplayScreen extends RootScreen {
         });
         this.disposables.add(game as any);
         const sidebarModel = new SidebarModel(game, params.replay);
-        const messageList = new MessageList(game.rules.audioVisual.messageDuration, 6, undefined);
+        const messageList = new MessageList(retailMessageTimeoutTicks(game.rules.audioVisual.messageDelay), 6, undefined);
         const chatHistory = new ChatHistory();
         this.sidebarModel = sidebarModel;
         this.disposables.add(() => (this.sidebarModel = undefined));

@@ -103,7 +103,7 @@ const ROWS: Row[] = [
     ["ConditionRed", "AudioVisual", "f64", 1068031, "game/rules/AudioVisualRules.ts"],
     ["ConditionYellow", "AudioVisual", "f64", 1068041, "game/rules/AudioVisualRules.ts"],
     ["IdleActionFrequency", "AudioVisual", "f64", 1068075, "game/rules/AudioVisualRules.ts"],
-    ["MessageDelay", "AudioVisual", "f64", 1068085, null],
+    ["MessageDelay", "AudioVisual", "f64", 1068085, "game/rules/AudioVisualRules.ts"],
     ["MovieTime", "AudioVisual", "f64", 1068095, null],
     ["SavourDelay", "AudioVisual", "f64", 1068113, "game/rules/AudioVisualRules.ts"],
     ["ShroudRate", "AudioVisual", "f64", 1068123, null],
@@ -383,8 +383,8 @@ describe('retail ReadDouble key fixture', () => {
             ROWS.filter((row) => row[2] === store && (row[4] !== null) === isRead).length;
         expect(ROWS.length).toBe(319);
         expect(new Set(ROWS.map(([key, section]) => `${section}:${key}`)).size).toBe(319);
-        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 91, 14, 28]);
-        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 78, 8, 14]);
+        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 92, 14, 28]);
+        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 77, 8, 14]);
     });
 
     test('AC-5: no listed key is read by getNumber or getFixed', () => {

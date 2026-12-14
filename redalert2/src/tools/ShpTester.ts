@@ -29,7 +29,7 @@ import { RadarTrait } from "@/game/player/trait/RadarTrait";
 import { Minimap } from "@/gui/screen/game/component/Minimap";
 import { Production } from "@/game/player/production/Production";
 import { CombatantSidebarModel } from "@/gui/screen/game/component/hud/viewmodel/CombatantSidebarModel";
-import { MessageList } from "@/gui/screen/game/component/hud/viewmodel/MessageList";
+import { MessageList, retailMessageTimeoutTicks } from "@/gui/screen/game/component/hud/viewmodel/MessageList";
 import { MapShroudTrait } from "@/game/trait/MapShroudTrait";
 import { SellTrait } from "@/game/trait/SellTrait";
 import { MapBounds } from "@/game/map/MapBounds";
@@ -190,7 +190,7 @@ export class ShpTester {
         this.disposables.add(pointer);
         uiScene.add(pointer.getSprite());
         const jsxRenderer = new JsxRenderer(Engine.getImages(), Engine.getPalettes(), uiScene.getCamera(), pointer.pointerEvents);
-        const messageList = new MessageList(game.rules.audioVisual.messageDuration, 6, player);
+        const messageList = new MessageList(retailMessageTimeoutTicks(game.rules.audioVisual.messageDelay), 6, player);
         const systemMessages = [
             "txt_low_power",
             "txt_space_cant_save",
