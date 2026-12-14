@@ -1,3 +1,4 @@
+import { fnv32a } from '@/util/math';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { NotifyOwnerChange } from './interface/NotifyOwnerChange';
@@ -84,8 +85,16 @@ export class DrainableTrait {
             }
         }
     }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. Skipped: building (the owner of the trait). */
     getHash(): number {
-        return this.drainer ? this.drainer.id : 0;
+        return fnv32a([this.drainer?.id ?? -1, this.attackDisabledByDrain ? 1 : 0, this.powerDrained ? 1 : 0]);
+    }
+    debugGetState(): { drainer: number; attackDisabledByDrain: boolean; powerDrained: boolean } {
+        return {
+            drainer: this.drainer?.id ?? -1,
+            attackDisabledByDrain: this.attackDisabledByDrain,
+            powerDrained: this.powerDrained,
+        };
     }
     dispose(): void {
         this.building = undefined;

@@ -230,15 +230,37 @@ export class PowerTrait {
             }
         }
     }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. Both the masked `power` and `rawPower`
+     * go in: a house with a drained producer reads 0 for `power` on every client alike, so
+     * `rawPower` keeps a desync in the producer contributions visible until the drain ends.
+     * Skipped: player (the owner of the trait).
+     */
     getHash(): number {
-        // rawPower, not the masked `power`: a house with a drained producer
-        // hashes 0 for `power` on every client alike, so hashing that value
-        // would hide a desync in the accumulated producer contributions
-        // until the drain is released.
-        return fnv32a([this.rawPower, this.drain, this.drainedBuildings.size]);
+        const out = [this.power, this.rawPower, this.drain, this.level, this.blackoutFrames, this.drainedBuildings.size];
+        for (const building of this.drainedBuildings) {
+            out.push(building.id);
+        }
+        out.push(this.contributionByObject.size);
+        for (const [object, contribution] of this.contributionByObject) {
+            out.push(object.id, contribution.output, contribution.drain);
+        }
+        return fnv32a(out);
     }
     debugGetState() {
-        return { power: this.power, rawPower: this.rawPower, drain: this.drain };
+        return {
+            power: this.power,
+            rawPower: this.rawPower,
+            drain: this.drain,
+            level: this.level,
+            blackoutFrames: this.blackoutFrames,
+            drainedBuildings: [...this.drainedBuildings].map((building) => building.id),
+            contributions: [...this.contributionByObject].map(([object, contribution]) => ({
+                obj: object.id,
+                output: contribution.output,
+                drain: contribution.drain,
+            })),
+        };
     }
     dispose() {
         this.player = undefined;

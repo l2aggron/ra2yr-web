@@ -295,11 +295,39 @@ export class PrismTrait {
         weapon.setCooldownTicks(game.rules.general.prism.supportDelay);
     }
 
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. The bound shot goes in as present (1/0).
+     * Skipped: chargeOwner (set and cleared together with onCharged); recruitsSupport (construction).
+     */
     getHash(): number {
-        return fnv32a([this.stage, this.countdown, this.supportingCount, this.armedSlot ?? -1]);
+        return fnv32a([
+            this.stage,
+            this.countdown,
+            this.supportingCount,
+            this.armedSlot ?? -1,
+            this.master?.id ?? -1,
+            this.lastTick,
+            this.onCharged ? 1 : 0,
+        ]);
     }
 
-    debugGetState(): any {
-        return { stage: this.stage, countdown: this.countdown, supportingCount: this.supportingCount, masterId: this.master?.id };
+    debugGetState(): {
+        stage: PrismStage;
+        countdown: number;
+        supportingCount: number;
+        armedSlot: number;
+        master: number;
+        lastTick: number;
+        chargeBound: boolean;
+    } {
+        return {
+            stage: this.stage,
+            countdown: this.countdown,
+            supportingCount: this.supportingCount,
+            armedSlot: this.armedSlot ?? -1,
+            master: this.master?.id ?? -1,
+            lastTick: this.lastTick,
+            chargeBound: !!this.onCharged,
+        };
     }
 }

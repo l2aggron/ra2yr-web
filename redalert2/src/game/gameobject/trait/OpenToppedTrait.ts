@@ -5,6 +5,7 @@ import { RangeHelper } from '@/game/gameobject/unit/RangeHelper';
 import { LosHelper } from '@/game/gameobject/unit/LosHelper';
 import { Coords } from '@/game/Coords';
 import { FlhCoords } from '@/game/art/FlhCoords';
+import { fnv32a } from '@/util/math';
 
 // TechnoClass::GetFLH 0x6F3AD0 reads five AlternateFLH keys; a passenger past slot 5 gets (0,0,0).
 const ALTERNATE_FLH_SLOTS = 5;
@@ -252,11 +253,27 @@ export class OpenToppedTrait implements NotifyTick {
         }
         return best;
     }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. A gunner's weapon is owned by this trait,
+     * not a world object, so its own getHash goes in (timers, burst state, rules name).
+     * Skipped: rangeHelper, losHelper (lazy query helpers); weapon.flh (set from the passenger's
+     * list place on every tick).
+     */
     getHash(): number {
-        return this.gunners.reduce((hash, gunner) => hash * 31 + gunner.weapon.getCooldownTicks() + 1, this.gunners.length) | 0;
+        const out = [this.gunners.length];
+        for (const gunner of this.gunners) {
+            out.push(gunner.passenger.id, gunner.weapon.getHash(), gunner.target?.id ?? -1);
+        }
+        return fnv32a(out);
     }
-    debugGetState() {
-        return { gunners: this.gunners.map((gunner) => ({ passenger: gunner.passenger.id, weapon: gunner.weapon.rules.name, target: gunner.target?.id })) };
+    debugGetState(): { gunners: Array<{ passenger: number; weapon: unknown; target: number }> } {
+        return {
+            gunners: this.gunners.map((gunner) => ({
+                passenger: gunner.passenger.id,
+                weapon: gunner.weapon.debugGetState(),
+                target: gunner.target?.id ?? -1,
+            })),
+        };
     }
     dispose(): void {
         this.gunners = [];

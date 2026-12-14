@@ -6,7 +6,7 @@ import { Vector2 } from '@/game/math/Vector2';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
 import { SpeedType } from '@/game/type/SpeedType';
 import { Warhead } from '@/game/Warhead';
-import { fnv32a } from '@/util/math';
+import { fnv32a, pushHashDouble, pushHashString } from '@/util/math';
 
 // JumpjetLocomotionClass::Process, Cruising state (0x54BFF0): a victim dragged
 // to within 20 leptons of its DESTINATION is released on the spot - arrival is
@@ -575,8 +575,54 @@ export class MagnetizedTrait {
         gameObject.crashableTrait.crash(source);
     }
 
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. The beam weapon goes in as its name, the
+     * destination as present, then dbl x, y. Skipped: game (a reference to the world).
+     */
     getHash(): number {
-        return fnv32a([this.active ? 1 : 0, this.falling ? 1 : 0, this.lifter?.id ?? 0]);
+        const out = [
+            this.active ? 1 : 0,
+            this.falling ? 1 : 0,
+            this.lifter?.id ?? -1,
+            this.disabledMove ? 1 : 0,
+            this.disabledAttack ? 1 : 0,
+        ];
+        pushHashDouble(out, this.crashRate);
+        pushHashString(out, this.beamWeapon?.name);
+        out.push(this.destination ? 1 : 0);
+        if (this.destination) {
+            pushHashDouble(out, this.destination.x);
+            pushHashDouble(out, this.destination.y);
+        }
+        out.push(this.victim?.id ?? -1);
+        return fnv32a(out);
+    }
+    debugGetState(): {
+        active: boolean;
+        falling: boolean;
+        lifter: number;
+        disabledMove: boolean;
+        disabledAttack: boolean;
+        crashRate: number;
+        beamWeapon: string | null;
+        destination: boolean;
+        destinationX: number | null;
+        destinationY: number | null;
+        victim: number;
+    } {
+        return {
+            active: this.active,
+            falling: this.falling,
+            lifter: this.lifter?.id ?? -1,
+            disabledMove: this.disabledMove,
+            disabledAttack: this.disabledAttack,
+            crashRate: this.crashRate,
+            beamWeapon: this.beamWeapon?.name ?? null,
+            destination: !!this.destination,
+            destinationX: this.destination?.x ?? null,
+            destinationY: this.destination?.y ?? null,
+            victim: this.victim?.id ?? -1,
+        };
     }
 
     dispose(): void {

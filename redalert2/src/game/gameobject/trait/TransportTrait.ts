@@ -126,11 +126,28 @@ export class TransportTrait {
             world.events.dispatch(new LeaveTransportEvent(transport));
         }
     }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. A passenger is in limbo, out of the
+     * world's object list, so the transport folds its whole getHash (the passengers-in-limbo
+     * exception of SPEC-NET-HASHCOV-1). The load queue holds units in the world: ids only.
+     * Skipped: obj (the owner of the trait).
+     */
     getHash(): number {
-        return fnv32a(this.units.map((unit) => unit.getHash()));
+        const out = [this.units.length];
+        for (const unit of this.units) {
+            out.push(unit.getHash());
+        }
+        out.push(this.loadQueue.length);
+        for (const unit of this.loadQueue) {
+            out.push(unit.id);
+        }
+        return fnv32a(out);
     }
-    debugGetState(): any[] {
-        return this.units.map((unit) => unit.debugGetState());
+    debugGetState(): { units: any[]; loadQueue: number[] } {
+        return {
+            units: this.units.map((unit) => unit.debugGetState()),
+            loadQueue: this.loadQueue.map((unit) => unit.id),
+        };
     }
     dispose(): void {
         this.obj = undefined;

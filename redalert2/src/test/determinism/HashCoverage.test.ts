@@ -32,6 +32,7 @@ import { SuperWeaponsTrait } from '@/game/player/trait/SuperWeaponsTrait';
 import { HoverMotion } from '@/game/gameobject/locomotor/HoverLocomotor';
 import { Weapon } from '@/game/Weapon';
 import { WeaponType } from '@/game/WeaponType';
+import { Vector2 } from '@/game/math/Vector2';
 import { FlhCoords } from '@/game/art/FlhCoords';
 import { Vector3 } from '@/game/math/Vector3';
 import { OrderType } from '@/game/order/OrderType';
@@ -92,6 +93,13 @@ import { MapShroudTrait } from '@/game/trait/MapShroudTrait';
 import { ProductionTrait } from '@/game/trait/ProductionTrait';
 import { MapShroud } from '@/game/map/MapShroud';
 import { GasParticle } from '@/game/gas/GasParticle';
+import { DeployerTrait } from '@/game/gameobject/trait/DeployerTrait';
+import { MagnetizedTrait } from '@/game/gameobject/trait/MagnetizedTrait';
+import { DrainableTrait } from '@/game/gameobject/trait/DrainableTrait';
+import { PrismTrait, PrismStage } from '@/game/gameobject/trait/PrismTrait';
+import { TransportTrait } from '@/game/gameobject/trait/TransportTrait';
+import { OpenToppedTrait } from '@/game/gameobject/trait/OpenToppedTrait';
+import { PowerTrait as PlayerPowerTrait, PowerLevel } from '@/game/player/trait/PowerTrait';
 
 // ---------------------------------------------------------------------------
 // AC-1, AC-2: the double encoding
@@ -667,6 +675,12 @@ function makeShroud(): MapShroud {
 function makeGasParticle(id: number): GasParticle {
     return new GasParticle(id, { image: 'GASPART', maxDC: 3, startStateAI: 1 } as any, tile(5, 6), { x: 10.5, y: 20 }, { x: 0.5, y: -1 }, 1.5, 40);
 }
+
+/**
+ * A passenger in limbo as TransportTrait folds it: by its own getHash (the passengers-in-limbo
+ * exception of SPEC-NET-HASHCOV-1), and by its debugGetState.
+ */
+const passenger = (id: number, hash: number) => ({ id, getHash: () => hash, debugGetState: () => ({ id, hash }) });
 
 const TABLE_REST: TraitCase[] = [
     {
@@ -1315,6 +1329,160 @@ const TABLE_REST: TraitCase[] = [
         name: 'ProductionTrait',
         make: () => new ProductionTrait({ buildingRules: new Map(), infantryRules: new Map(), vehicleRules: new Map(), aircraftRules: new Map() }, { value: false }),
         fields: [{ field: 'speedCheat.value', stateKey: 'speedCheat', mutate: (t) => (t.speedCheat.value = true) }],
+    },
+    // Row 8.2c-2, the seven traits of 8.2c-1's "extend" list: every field read again.
+    {
+        ac: 'AC-2',
+        name: 'DeployerTrait',
+        make: () => set(new DeployerTrait({} as any), {
+            deployed: true,
+            pendingLanding: false,
+            deploying: false,
+            undeploying: false,
+            transitionTicksRemaining: 4,
+            deployedUncrushable: true,
+            uncrushableTicksRemaining: 3,
+            undeployDelay: 30,
+            undeployDelayArmed: false,
+            transitionDispatched: false,
+            deployFireState: 1,
+            deployFireDelay: 15,
+            fireUpDelay: 2,
+            deployFireCount: 1,
+            deployWeapon: makeWeapon(),
+        }),
+        fields: [
+            { field: 'deployed', stateKey: 'deployed', mutate: (t) => flip(t, 'deployed') },
+            { field: 'pendingLanding', stateKey: 'pendingLanding', mutate: (t) => flip(t, 'pendingLanding') },
+            { field: 'deploying', stateKey: 'deploying', mutate: (t) => flip(t, 'deploying') },
+            { field: 'undeploying', stateKey: 'undeploying', mutate: (t) => flip(t, 'undeploying') },
+            { field: 'transitionTicksRemaining', stateKey: 'transitionTicksRemaining', mutate: (t) => bump(t, 'transitionTicksRemaining') },
+            { field: 'deployedUncrushable', stateKey: 'deployedUncrushable', mutate: (t) => flip(t, 'deployedUncrushable') },
+            { field: 'uncrushableTicksRemaining', stateKey: 'uncrushableTicksRemaining', mutate: (t) => bump(t, 'uncrushableTicksRemaining') },
+            { field: 'undeployDelay', stateKey: 'undeployDelay', mutate: (t) => (t.undeployDelay = undefined) },
+            { field: 'undeployDelayArmed', stateKey: 'undeployDelayArmed', mutate: (t) => flip(t, 'undeployDelayArmed') },
+            { field: 'transitionDispatched', stateKey: 'transitionDispatched', mutate: (t) => flip(t, 'transitionDispatched') },
+            { field: 'deployFireState', stateKey: 'deployFireState', mutate: (t) => bump(t, 'deployFireState') },
+            { field: 'deployFireDelay', stateKey: 'deployFireDelay', mutate: (t) => bump(t, 'deployFireDelay') },
+            { field: 'fireUpDelay', stateKey: 'fireUpDelay', mutate: (t) => bump(t, 'fireUpDelay') },
+            { field: 'deployFireCount', stateKey: 'deployFireCount', mutate: (t) => bump(t, 'deployFireCount') },
+            { field: 'deployWeapon name', stateKey: 'deployWeapon', mutate: (t) => (t.deployWeapon.rules = { ...t.deployWeapon.rules, name: 'HashTestGunStage2' }) },
+            { field: 'deployWeapon (absent)', stateKey: 'deployWeapon', mutate: (t) => (t.deployWeapon = undefined) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'MagnetizedTrait',
+        make: () => set(new MagnetizedTrait(), {
+            active: true,
+            falling: false,
+            lifter: ref(5),
+            disabledMove: true,
+            disabledAttack: false,
+            crashRate: 5,
+            beamWeapon: makeWeapon(),
+            destination: new Vector2(1024.5, 2048),
+            victim: ref(6),
+        }),
+        fields: [
+            { field: 'active', stateKey: 'active', mutate: (t) => flip(t, 'active') },
+            { field: 'falling', stateKey: 'falling', mutate: (t) => flip(t, 'falling') },
+            { field: 'lifter', stateKey: 'lifter', mutate: (t) => (t.lifter = ref(7)) },
+            { field: 'disabledMove', stateKey: 'disabledMove', mutate: (t) => flip(t, 'disabledMove') },
+            { field: 'disabledAttack', stateKey: 'disabledAttack', mutate: (t) => flip(t, 'disabledAttack') },
+            { field: 'crashRate', stateKey: 'crashRate', mutate: (t) => bump(t, 'crashRate', DBL) },
+            { field: 'beamWeapon name', stateKey: 'beamWeapon', mutate: (t) => (t.beamWeapon.rules = { ...t.beamWeapon.rules, name: 'HashTestGunStage2' }) },
+            { field: 'destination x', stateKey: 'destinationX', mutate: (t) => (t.destination.x += DBL) },
+            { field: 'destination y', stateKey: 'destinationY', mutate: (t) => (t.destination.y += DBL) },
+            { field: 'destination (absent)', stateKey: 'destination', mutate: (t) => (t.destination = undefined) },
+            { field: 'victim', stateKey: 'victim', mutate: (t) => (t.victim = ref(8)) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'DrainableTrait',
+        make: () => set(new DrainableTrait({} as any), { drainer: ref(5), attackDisabledByDrain: true, powerDrained: false }),
+        fields: [
+            { field: 'drainer', stateKey: 'drainer', mutate: (t) => (t.drainer = undefined) },
+            { field: 'attackDisabledByDrain', stateKey: 'attackDisabledByDrain', mutate: (t) => flip(t, 'attackDisabledByDrain') },
+            { field: 'powerDrained', stateKey: 'powerDrained', mutate: (t) => flip(t, 'powerDrained') },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'PrismTrait',
+        make: () => set(new PrismTrait(), {
+            stage: PrismStage.Master,
+            countdown: 12,
+            supportingCount: 2,
+            armedSlot: WeaponType.Primary,
+            master: ref(5),
+            lastTick: 40,
+            onCharged: () => undefined,
+            chargeOwner: {},
+        }),
+        fields: [
+            { field: 'stage', stateKey: 'stage', mutate: (t) => (t.stage = PrismStage.Slave) },
+            { field: 'countdown', stateKey: 'countdown', mutate: (t) => bump(t, 'countdown') },
+            { field: 'supportingCount', stateKey: 'supportingCount', mutate: (t) => bump(t, 'supportingCount') },
+            { field: 'armedSlot', stateKey: 'armedSlot', mutate: (t) => (t.armedSlot = WeaponType.Secondary) },
+            { field: 'master', stateKey: 'master', mutate: (t) => (t.master = ref(6)) },
+            { field: 'lastTick', stateKey: 'lastTick', mutate: (t) => bump(t, 'lastTick') },
+            { field: 'onCharged (bound)', stateKey: 'chargeBound', mutate: (t) => (t.onCharged = undefined) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'TransportTrait',
+        make: () => set(new TransportTrait({} as any), { units: [passenger(5, 50), passenger(6, 60)], loadQueue: [ref(7), ref(8)] }),
+        fields: [
+            { field: 'units length', stateKey: 'units', mutate: (t) => t.units.pop() },
+            { field: 'units entry (the passenger hash, limbo)', stateKey: 'units', mutate: (t) => (t.units[1] = passenger(6, 61)) },
+            { field: 'loadQueue length', stateKey: 'loadQueue', mutate: (t) => t.loadQueue.pop() },
+            { field: 'loadQueue id', stateKey: 'loadQueue', mutate: (t) => (t.loadQueue[0] = ref(9)) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'OpenToppedTrait',
+        make: () => set(new OpenToppedTrait(), {
+            gunners: [
+                { passenger: ref(5), weapon: makeWeapon(), target: ref(9) },
+                { passenger: ref(6), weapon: makeWeapon(), target: undefined },
+            ],
+        }),
+        fields: [
+            { field: 'gunners length', stateKey: 'gunners', mutate: (t) => t.gunners.pop() },
+            { field: 'gunner passenger', stateKey: 'gunners', mutate: (t) => (t.gunners[0].passenger = ref(7)) },
+            { field: 'gunner weapon name', stateKey: 'gunners', mutate: (t) => (t.gunners[1].weapon.rules = { ...t.gunners[1].weapon.rules, name: 'HashTestGunStage2' }) },
+            { field: 'gunner weapon cooldownTicks', stateKey: 'gunners', mutate: (t) => bump(t.gunners[1].weapon, 'cooldownTicks') },
+            { field: 'gunner weapon burstsLeft', stateKey: 'gunners', mutate: (t) => bump(t.gunners[0].weapon, 'burstsLeft') },
+            { field: 'gunner target', stateKey: 'gunners', mutate: (t) => (t.gunners[1].target = ref(10)) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'PowerTrait (player)',
+        make: () => {
+            const trait = new PlayerPowerTrait({} as any) as any;
+            set(trait, { power: 100, rawPower: 150, drain: 80, level: PowerLevel.Normal, blackoutFrames: 0 });
+            trait.drainedBuildings.add(ref(5));
+            trait.contributionByObject.set(ref(5), { output: 50, drain: 0 });
+            trait.contributionByObject.set(ref(6), { output: 100, drain: 80 });
+            return trait;
+        },
+        fields: [
+            { field: 'power', stateKey: 'power', mutate: (t) => bump(t, 'power') },
+            { field: 'rawPower', stateKey: 'rawPower', mutate: (t) => bump(t, 'rawPower') },
+            { field: 'drain', stateKey: 'drain', mutate: (t) => bump(t, 'drain') },
+            { field: 'level', stateKey: 'level', mutate: (t) => (t.level = PowerLevel.Low) },
+            { field: 'blackoutFrames', stateKey: 'blackoutFrames', mutate: (t) => bump(t, 'blackoutFrames') },
+            { field: 'drainedBuildings id', stateKey: 'drainedBuildings', mutate: (t) => (t.drainedBuildings = new Set([ref(6)])) },
+            { field: 'contributionByObject size', stateKey: 'contributions', mutate: (t) => t.contributionByObject.set(ref(7), { output: 0, drain: 10 }) },
+            { field: 'contribution object', stateKey: 'contributions', mutate: (t) => (t.contributionByObject = new Map([[ref(5), { output: 50, drain: 0 }], [ref(8), { output: 100, drain: 80 }]])) },
+            { field: 'contribution output', stateKey: 'contributions', mutate: (t) => (t.contributionByObject.get([...t.contributionByObject.keys()][1]).output += 1) },
+            { field: 'contribution drain', stateKey: 'contributions', mutate: (t) => (t.contributionByObject.get([...t.contributionByObject.keys()][0]).drain += 1) },
+        ],
     },
 ];
 

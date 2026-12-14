@@ -3,7 +3,7 @@ import { NotifyTick } from "./interface/NotifyTick";
 import { ZoneType } from "../unit/ZoneType";
 import { UnitDeployUndeployEvent } from "@/game/event/UnitDeployUndeployEvent";
 import { getDeployTransitionTicks, DeployAnimArt } from "@/game/art/animDuration";
-import { fnv32a } from "@/util/math";
+import { fnv32a, pushHashString } from "@/util/math";
 import { SequenceType } from "@/game/art/SequenceType";
 enum DeployFireState {
     None = 0,
@@ -38,6 +38,7 @@ interface GameObject {
     };
 }
 interface Weapon {
+    readonly name: string;
     rules: {
         areaFire?: boolean;
         fireOnce?: boolean;
@@ -336,12 +337,16 @@ export class DeployerTrait implements NotifyTick {
         }
         return weapon.getCooldownTicks();
     }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. The deploy-fire weapon goes in as its
+     * name. Skipped: gameObject (the owner of the trait).
+     */
     getHash(): number {
         // The state flags and the transition counter are separate terms: added
         // together they collide (deployed with 0 ticks left summed to the same
         // number as undeployed with 1 tick left), and a collision is a desync
         // the check cannot see.
-        return fnv32a([
+        const out = [
             this.deployed ? 1 : 0,
             this.pendingLanding ? 1 : 0,
             this.deploying ? 1 : 0,
@@ -351,7 +356,14 @@ export class DeployerTrait implements NotifyTick {
             this.uncrushableTicksRemaining,
             this.undeployDelay ?? -1,
             this.undeployDelayArmed ? 1 : 0,
-        ]);
+            this.transitionDispatched ? 1 : 0,
+            this.deployFireState,
+            this.deployFireDelay,
+            this.fireUpDelay,
+            this.deployFireCount,
+        ];
+        pushHashString(out, this.deployWeapon?.name);
+        return fnv32a(out);
     }
     debugGetState(): {
         deployed: boolean;
@@ -359,6 +371,16 @@ export class DeployerTrait implements NotifyTick {
         deploying: boolean;
         undeploying: boolean;
         transitionTicksRemaining: number;
+        deployedUncrushable: boolean;
+        uncrushableTicksRemaining: number;
+        undeployDelay: number;
+        undeployDelayArmed: boolean;
+        transitionDispatched: boolean;
+        deployFireState: number;
+        deployFireDelay: number;
+        fireUpDelay: number;
+        deployFireCount: number;
+        deployWeapon: string | null;
     } {
         return {
             deployed: this.deployed,
@@ -366,6 +388,16 @@ export class DeployerTrait implements NotifyTick {
             deploying: this.deploying,
             undeploying: this.undeploying,
             transitionTicksRemaining: this.transitionTicksRemaining,
+            deployedUncrushable: this.deployedUncrushable,
+            uncrushableTicksRemaining: this.uncrushableTicksRemaining,
+            undeployDelay: this.undeployDelay ?? -1,
+            undeployDelayArmed: this.undeployDelayArmed,
+            transitionDispatched: this.transitionDispatched,
+            deployFireState: this.deployFireState,
+            deployFireDelay: this.deployFireDelay,
+            fireUpDelay: this.fireUpDelay,
+            deployFireCount: this.deployFireCount,
+            deployWeapon: this.deployWeapon?.name ?? null,
         };
     }
     dispose(): void {
