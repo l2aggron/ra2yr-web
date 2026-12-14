@@ -80,6 +80,13 @@ describe('destroyed-buildings-house', () => {
         expect(build(1).check({}, [kill(soviet, true, false, true, { player: allied, obj: { owner: soviet } })])).toBe(true);
     });
 
+    // Task destroyer-info-producers (1.9f): the destroyer techno decides the path where it is named.
+    test('1.9f AC-12 a DontScore building whose destroyer is owned by the attacker player is not counted', () => {
+        const c = build(1);
+        expect(c.check({}, [kill(soviet, true, false, true, { player: allied, destroyer: { owner: allied } })])).toBe(false);
+        expect(c.count).toBe(0);
+    });
+
     test('1.9e AC-5 an Insignificant building is not counted on the house path either', () => {
         const c = build(1);
         expect(c.check({}, [kill(soviet, true, true, true, { player: allied })])).toBe(false);

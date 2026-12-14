@@ -100,6 +100,20 @@ describe('destroyed-units-house', () => {
         expect(build(1).check({}, [kill(soviet, true, false, true, { obj: { owner: allied } })])).toBe(false);
     });
 
+    // Task destroyer-info-producers (1.9f): the attacker info may name retail's destroyer techno
+    // apart from the scorer `obj` (a sub-bullet's parent shooter, a spawned missile).
+    test('1.9f AC-11 a DontScore vehicle whose destroyer is owned by the attacker player is not counted', () => {
+        const c = build(1);
+        expect(c.check({}, [kill(soviet, true, false, true, { player: allied, destroyer: { owner: allied } })])).toBe(false);
+        expect(c.count).toBe(0);
+    });
+
+    test('1.9f AC-11 the destroyer wins over obj: a destroyer of the attacker house is the techno path', () => {
+        const c = build(1);
+        expect(c.check({}, [kill(soviet, true, true, true, { player: allied, obj: { owner: soviet }, destroyer: { owner: allied } })])).toBe(false);
+        expect(c.count).toBe(0);
+    });
+
     test('a non-DontScore unit counts on the techno path', () => {
         expect(build(1).check({}, [kill(soviet, true, true, false, { player: soviet, obj: { owner: soviet } })])).toBe(true);
     });

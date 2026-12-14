@@ -220,3 +220,44 @@ describe('AC-5 the launcher died while its missile flies', () => {
         expect(launcher.veteranLevel).toBe(VeteranLevel.None);
     });
 });
+
+// Task destroyer-info-producers (1.9f). Retail rocket explode 0x663030 (c:509047) hands
+// DamageArea the missile itself as the source techno and a null house: the loss counters take
+// the techno path. The attacker info names the missile as `destroyer`; `obj` stays the scorer.
+describe('1.9f the missile is the destroyer of its own blast', () => {
+    test('1.9f AC-8 arrival path: a live launcher, the destroyer is the flying missile', () => {
+        const launcher = trainable('V3', 400);
+        const flying = missile();
+        const killer = arrive(launcher, flying);
+        expect(killer.destroyer).toBe(flying);
+        expect(killer.obj).toBe(launcher);
+        expect(killer.player).toBe(flying.owner);
+    });
+
+    test('1.9f AC-8 arrival path: a dead launcher, the destroyer is still the flying missile', () => {
+        const launcher = trainable('V3', 400);
+        launcher.isDestroyed = true;
+        const flying = missile();
+        const killer = arrive(launcher, flying);
+        expect(killer.destroyer).toBe(flying);
+        expect(killer.obj).toBeUndefined();
+    });
+
+    test('1.9f AC-9 destroyed in flight: a live launcher, the destroyer is the missile', () => {
+        const launcher = trainable('V3', 400);
+        const flying = missile();
+        const killer = detonate(launcher, flying);
+        expect(killer.destroyer).toBe(flying);
+        expect(killer.obj).toBe(launcher);
+    });
+
+    test('1.9f AC-9 destroyed in flight: a dead launcher, the destroyer is the missile', () => {
+        const launcher = trainable('V3', 400);
+        launcher.isDestroyed = true;
+        const flying = missile();
+        const killer = detonate(launcher, flying);
+        expect(killer.destroyer).toBe(flying);
+        expect(killer.obj).toBeUndefined();
+        expect(killer.player).toBe(flying.owner);
+    });
+});

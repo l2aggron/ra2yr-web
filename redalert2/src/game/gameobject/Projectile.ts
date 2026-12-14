@@ -74,6 +74,13 @@ export class Projectile extends GameObject {
     private target: any;
     private fromWeapon: any;
     private fromPlayer: any;
+    /**
+     * A sub-bullet's parent shooter: retail 0x46A310 (c:84823-84830) and the airburst in
+     * 0x4690B0 (c:84491-84581) build the child with the parent bullet's Owner (+0xB0). Set
+     * only on shrapnel and airburst sub-bullets; `_fromObject` stays empty there, so the
+     * flight code and the veterancy scorer of a sub-bullet are unchanged.
+     */
+    private inheritedOwner?: any;
     private maxSpeed?: number;
     private initialTileDistToTarget?: number;
     private homingMoveDir?: Vector3;
@@ -84,6 +91,18 @@ export class Projectile extends GameObject {
     private impactAnim?: string;
     get fromObject() {
         return this._fromObject;
+    }
+    /** Retail bullet +0xB0 (Owner): the shooter, or for a sub-bullet the parent's shooter. */
+    get bulletOwner(): any {
+        return this._fromObject ?? this.inheritedOwner;
+    }
+    /**
+     * The house a blast is made for: retail DamageArea takes Owner->Owner (+0x21C), read at
+     * detonation (0x4690B0 c:84305-84308), so a shooter that changed owner in flight blasts
+     * for its new house. A bullet with no Owner keeps the house it was launched for.
+     */
+    detonationHouse(): any {
+        return this.bulletOwner?.owner ?? this.fromPlayer;
     }
     /** The object whose traits carry the warhead's effect: a gunner's passenger, else the shooter. */
     get effectSource(): any {
@@ -173,7 +192,7 @@ export class Projectile extends GameObject {
         pushHashVector(out, this.initialSelfPosition);
         out.push(this.target?.obj?.id ?? -1, this.target?.tile?.rx ?? -1, this.target?.tile?.ry ?? -1);
         pushHashString(out, this.fromWeapon?.rules?.name);
-        out.push(this._fromObject?.id ?? -1);
+        out.push(this._fromObject?.id ?? -1, this.inheritedOwner?.id ?? -1);
         pushHashString(out, this.fromPlayer?.name);
         pushHashDouble(out, this.maxSpeed);
         pushHashDouble(out, this.initialTileDistToTarget);
@@ -209,6 +228,7 @@ export class Projectile extends GameObject {
             targetRy: this.target?.tile?.ry ?? -1,
             fromWeapon: this.fromWeapon?.rules?.name ?? null,
             fromObject: this._fromObject?.id ?? -1,
+            inheritedOwner: this.inheritedOwner?.id ?? -1,
             fromPlayer: this.fromPlayer?.name ?? null,
             maxSpeed: this.maxSpeed ?? null,
             initialTileDistToTarget: this.initialTileDistToTarget ?? null,
@@ -1009,6 +1029,7 @@ export class Projectile extends GameObject {
             const cellSpread = Math.max(warhead.rules.cellSpread, 0.5);
             const rangeHelper = new RangeHelper(game.map.tileOccupation);
             const affected = new Set<any>();
+            const gasHouse = this.detonationHouse();
             const tileFinder = new RadialTileFinder(game.map.tiles, game.map.mapBounds, detonationTile, { width: 1, height: 1 }, 0, Math.ceil(cellSpread), () => true);
             let gasTile: any;
             while ((gasTile = tileFinder.getNextTile())) {
@@ -1026,8 +1047,10 @@ export class Projectile extends GameObject {
                     // (Warhead.canDamage's psychedelic clause), and the single
                     // class exclusion, Building - which is why an aircraft in
                     // the cloud DOES go berserk.
-                    if (obj.owner === this.fromPlayer ||
-                        game.alliances.areAllied(obj.owner, this.fromPlayer))
+                    // The house is DamageArea's: the shooter's owner read at
+                    // detonation (SPEC-PROJ-19).
+                    if (obj.owner === gasHouse ||
+                        game.alliances.areAllied(obj.owner, gasHouse))
                         continue;
                     if (obj.isBuilding())
                         continue;
@@ -1122,10 +1145,14 @@ export class Projectile extends GameObject {
                     }
                     blastTile = hopTile;
                 }
+                // Retail DamageArea gets Owner and Owner's current house (c:84305-84315). A
+                // sub-bullet's Owner is the parent's shooter: the loss counters read it as
+                // `destroyer`, while `obj` (the veterancy scorer) stays empty on a sub-bullet.
                 warhead.detonate(game, damage, blastTile, this.tileElevation, blastPos, detonationZone, collisionType, this.target, {
-                    player: this.fromPlayer,
+                    player: this.detonationHouse(),
                     weapon: weapon,
                     obj: this.fromObject,
+                    destroyer: this.inheritedOwner,
                 }, this.isShrapnel, this.impactAnim, undefined);
             }
         }
@@ -1270,6 +1297,8 @@ export class Projectile extends GameObject {
         speed?: number;
     } = {}): any {
         const sub = game.createLooseProjectile(weaponName, this.fromPlayer, target);
+        // Retail child +0xB0 = parent +0xB0 (0x46A310 c:84823-84830).
+        sub.inheritedOwner = this.bulletOwner;
         sub.isShrapnel = !!options.isShrapnel;
         if (options.speed !== undefined) {
             sub.fromWeapon.speed = options.speed;

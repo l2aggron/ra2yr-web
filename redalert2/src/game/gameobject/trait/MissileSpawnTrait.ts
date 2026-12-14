@@ -44,8 +44,9 @@ export class MissileSpawnTrait {
     [NotifyDestroy.onDestroy](gameObject: GameObject, world: World): void {
         if (this.warhead && this.damage && this.launcher) {
             // The scorer is the missile's SpawnOwner (see missileBlastScorer); the player stays set.
+            // The destroyer is the missile itself (retail 0x663030 c:509047), read by the loss counters.
             const scorer = missileBlastScorer(this.launcher);
-            this.warhead.detonate(world, this.damage, gameObject.tile, gameObject.tileElevation, gameObject.position.worldPosition, gameObject.zone, CollisionType.None, world.createTarget(undefined, gameObject.tile), { player: gameObject.owner, obj: scorer, weapon: undefined } as any, false, undefined, undefined);
+            this.warhead.detonate(world, this.damage, gameObject.tile, gameObject.tileElevation, gameObject.position.worldPosition, gameObject.zone, CollisionType.None, world.createTarget(undefined, gameObject.tile), { player: gameObject.owner, obj: scorer, destroyer: gameObject, weapon: undefined } as any, false, undefined, undefined);
         }
     }
     dispose(): void {

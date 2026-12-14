@@ -1660,6 +1660,8 @@ function makeProjectile(): any {
         fromWeapon: { rules: { name: 'HashTestGun' } },
         // The backing field: the `fromObject` setter writes veteranDamageMult.
         _fromObject: ref(43),
+        // 1.9f: a sub-bullet's parent shooter (retail +0xB0 on a child bullet).
+        inheritedOwner: ref(48),
         fromPlayer: house('Americans'),
         maxSpeed: 40,
         initialTileDistToTarget: 6.5,
@@ -1746,6 +1748,8 @@ const TABLE_OBJECTS: TraitCase[] = [
             projectileField('target.tile.ry', (t) => (t.target = { obj: ref(42), tile: tile(3, 5) }), 'targetRy'),
             projectileField('fromWeapon.rules.name', (t) => (t.fromWeapon = { rules: { name: 'HashTestGun2' } }), 'fromWeapon'),
             projectileField('fromObject id', (t) => (t._fromObject = ref(47)), 'fromObject'),
+            projectileField('inheritedOwner id (1.9f AC-14)', (t) => (t.inheritedOwner = ref(49)), 'inheritedOwner'),
+            projectileField('inheritedOwner (absent) (1.9f AC-14)', (t) => (t.inheritedOwner = undefined), 'inheritedOwner'),
             projectileField('fromPlayer name', (t) => (t.fromPlayer = house('Russians')), 'fromPlayer'),
             projectileField('maxSpeed', (t) => bump(t, 'maxSpeed', DBL)),
             projectileField('maxSpeed (absent)', (t) => (t.maxSpeed = undefined), 'maxSpeed'),
@@ -1862,6 +1866,30 @@ const TABLE_OBJECTS: TraitCase[] = [
             { field: 'attackerInfo.weapon name', stateKey: 'attackerWeapon', mutate: (t) => (t.attackerInfo = { ...t.attackerInfo, weapon: { rules: { name: 'HashTestBomb2' } } }) },
         ],
     })),
+    // 1.9f destroyer-info-producers AC-14: the attacker info's destroyer techno, read by the
+    // loss-counter path when the held kill goes off.
+    {
+        ac: '1.9f AC-14',
+        name: 'CrashableTrait',
+        make: () => set(new CrashableTrait({} as any), { crashingEvtSent: true, crashState: { rollDelta: 3, pitchDelta: 4 }, attackerInfo: { obj: ref(5), destroyer: ref(6) } }),
+        fields: [
+            { field: 'attackerInfo.destroyer id', stateKey: 'attackerDestroyer', mutate: (t) => (t.attackerInfo = { ...t.attackerInfo, destroyer: ref(9) }) },
+            { field: 'attackerInfo.destroyer (absent)', stateKey: 'attackerDestroyer', mutate: (t) => (t.attackerInfo = { ...t.attackerInfo, destroyer: undefined }) },
+        ],
+    },
+    {
+        ac: '1.9f AC-14',
+        name: 'DelayedKillTrait',
+        make: () => {
+            const trait: any = new DelayedKillTrait();
+            trait.timer.setActiveFor(30, 10);
+            return set(trait, { attackerInfo: { obj: ref(7), player: house('Russians'), destroyer: ref(6) } });
+        },
+        fields: [
+            { field: 'attackerInfo.destroyer id', stateKey: 'attackerDestroyer', mutate: (t) => (t.attackerInfo = { ...t.attackerInfo, destroyer: ref(9) }) },
+            { field: 'attackerInfo.destroyer (absent)', stateKey: 'attackerDestroyer', mutate: (t) => (t.attackerInfo = { ...t.attackerInfo, destroyer: undefined }) },
+        ],
+    },
 ];
 
 describe('hash coverage: the state outside traits (8.2c-3), field by field', () => {

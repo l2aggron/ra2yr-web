@@ -3,31 +3,33 @@
  * calls RegisterKill(HouseClass*) 0x703230 when a source house exists and there is no destroyer
  * techno or it is not that house's; otherwise RegisterDestruction(TechnoClass*) 0x702D40.
  * The port reads the source house as `attackerInfo.player` and the destroyer techno as
- * `attackerInfo.obj` (built in Game.destroyObject). The house path has no DontScore gate;
- * the techno path counts only inside `if (!DontScore)`.
- * ceiling: the predicate matches retail, but several producers build attacker info that differs
- * from retail's source house / destroyer techno. Each divergence changes a count only for a
- * DontScore victim (any other victim is counted on both paths). Upgrade path: queue row 1.9f
- * `destroyer-info-producers` reroutes the producers so `obj`/`player` carry retail's destroyer
- * and source house.
- * - House path by construction, retail side not read: HospitalTrait.ts:81, GarrisonTrait.ts:313,
- *   TransportTrait.ts:123, EvacuateTransportTask.ts:161 (`{ player: unit.owner }`),
- *   DockTrait.ts:179 (`{ player: building.owner }`), CabHutTrait.ts:71 (`{ player }`).
- * - House path in the port, techno path in retail:
- *   (a) shrapnel/airburst sub-bullets: Game.createLooseProjectile sets `fromObject = undefined`
- *       (Game.ts:670) and the detonation passes `{ player: fromPlayer, obj: undefined }`
- *       (Projectile.ts:1126-1128); retail builds the child with the parent bullet's Owner
- *       (c:84823-84830) and the detonation passes Owner and Owner's house (c:84305-84315).
- *   (b) spawned missiles: MissileSpawnTrait.ts:47-48 and AirSpawnTrait.ts:217 pass
- *       `obj = missileBlastScorer(launcher)`, undefined once the launcher is dead; retail's
- *       destroyer is the missile itself (c:636206).
- *   (c) a shooter that changed owner while its shot flew: Game.createProjectile freezes
- *       `fromPlayer` at fire time (Game.ts:647-648) while `fromObject` follows the live unit;
- *       retail reads the current Owner->Owner at detonation (c:84305-84308).
- * - Matches retail: the ChronoSphere sites (ChronoSphereEffect.ts:61/73/133) pass the
- *   superweapon owner's house with no obj; retail c:596191-596199 passes that house with a
- *   null attacker.
+ * `attackerInfo.destroyer`, else `attackerInfo.obj` (built in Game.destroyObject). The house path
+ * has no DontScore gate; the techno path counts only inside `if (!DontScore)`.
+ * The producers give retail's pair (task destroyer-info-producers, 1.9f):
+ * - a shrapnel or airburst sub-bullet names the parent's shooter as `destroyer` (retail child
+ *   +0xB0 = parent +0xB0, 0x46A310 c:84823-84830) and blasts for that shooter's current house;
+ * - a bullet blasts for its shooter's current house, read at detonation (c:84305-84315);
+ * - a spawned missile names itself as `destroyer` (0x663030 c:509047), so its blast takes the
+ *   techno path although retail passes a null house there and the port passes the missile's own.
+ * Same path in both, by another route: a bullet with no Owner (a loose projectile, or a shooter
+ * expired in flight, PointerExpired 0x4684E0 c:83357 / DamageArea c:84306) has no destroyer
+ * techno in retail; the port keeps the expired shooter as `obj`, of the same house as `player`.
+ * ceiling: house path by construction, retail side not read: HospitalTrait.ts:81,
+ * GarrisonTrait.ts:313, TransportTrait.ts:123, EvacuateTransportTask.ts:161
+ * (`{ player: unit.owner }`), DockTrait.ts:179 (`{ player: building.owner }`), CabHutTrait.ts:71
+ * (`{ player }`). Each differs from retail only for a DontScore victim; reading those retail
+ * kill sites is the upgrade path.
+ * ceiling: still on fire-time or house-only info: the Ivan bomb (TntChargeTrait.ts:64 detonates
+ * with the `{ player }` stored at plant time, Projectile.ts:932, no obj), and the parasite
+ * infantry kill (Projectile.ts:892), the temporal hit (Projectile.ts:1095) and the sonic wave
+ * (Projectile.ts:673), which pass the fire-time `fromPlayer` beside the live-owner `obj`. Each
+ * differs from retail only when the shooter changed owner between the shot (or the plant) and
+ * the kill; reading the house at the kill, as `Projectile.detonationHouse` does, is the upgrade
+ * path.
+ * Matches retail: the ChronoSphere sites (ChronoSphereEffect.ts:61/73/133) pass the superweapon
+ * owner's house with no obj; retail c:596191-596199 passes that house with a null attacker.
  */
 export function isHousePath(attackerInfo: any): boolean {
-    return !!attackerInfo?.player && (!attackerInfo.obj || attackerInfo.obj.owner !== attackerInfo.player);
+    const destroyer = attackerInfo?.destroyer ?? attackerInfo?.obj;
+    return !!attackerInfo?.player && (!destroyer || destroyer.owner !== attackerInfo.player);
 }

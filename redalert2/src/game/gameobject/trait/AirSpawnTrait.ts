@@ -214,7 +214,9 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
                     const offset = Coords.vecGroundToWorld(FacingUtil.toMapCoords(missile.direction).multiplyScalar(1));
                     const detonationPos = launch.targetWorldPos.clone().add(offset);
                     const targetZone = world.map.getTileZone(launch.targetTile);
-                    launch.warhead.detonate(world, launch.damage, launch.targetTile, launch.targetBridge?.tileElevation ?? 0, detonationPos, targetZone, launch.targetBridge ? CollisionType.OnBridge : CollisionType.None, launch.target, { player: missile.owner, obj: missileBlastScorer(gameObject), weapon: undefined } as any, false, undefined, undefined);
+                    // The scorer is the launcher (missileBlastScorer); the destroyer is the missile
+                    // itself (retail 0x663030 c:509047), read by the loss counters.
+                    launch.warhead.detonate(world, launch.damage, launch.targetTile, launch.targetBridge?.tileElevation ?? 0, detonationPos, targetZone, launch.targetBridge ? CollisionType.OnBridge : CollisionType.None, launch.target, { player: missile.owner, obj: missileBlastScorer(gameObject), destroyer: missile, weapon: undefined } as any, false, undefined, undefined);
                 }
             })).setCancellable(false));
             const missileIndex = this.spawns.indexOf(missile);

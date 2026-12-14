@@ -85,21 +85,23 @@ export class CrashableTrait {
     /**
      * SPEC-NET-HASHCOV-6, in debugGetState key order. The crash roll and pitch deltas are
      * random rolls made on the first crash tick: undefined until then, so they go in as
-     * doubles (undefined writes the canonical NaN).
+     * doubles (undefined writes the canonical NaN). The attacker info goes in as its scorer id
+     * and its destroyer id (1.9f destroyer-info-producers; -1 for none).
      */
     getHash(): number {
         const out = [this.crashingEvtSent ? 1 : 0];
         pushHashDouble(out, this.crashState.rollDelta);
         pushHashDouble(out, this.crashState.pitchDelta);
-        out.push(this.attackerInfo?.obj?.id ?? -1);
+        out.push(this.attackerInfo?.obj?.id ?? -1, this.attackerInfo?.destroyer?.id ?? -1);
         return fnv32a(out);
     }
-    debugGetState(): { crashingEvtSent: boolean; rollDelta: number | null; pitchDelta: number | null; attacker: number } {
+    debugGetState(): { crashingEvtSent: boolean; rollDelta: number | null; pitchDelta: number | null; attacker: number; attackerDestroyer: number } {
         return {
             crashingEvtSent: this.crashingEvtSent,
             rollDelta: this.crashState.rollDelta ?? null,
             pitchDelta: this.crashState.pitchDelta ?? null,
             attacker: this.attackerInfo?.obj?.id ?? -1,
+            attackerDestroyer: this.attackerInfo?.destroyer?.id ?? -1,
         };
     }
 }
