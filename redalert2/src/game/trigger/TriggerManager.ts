@@ -14,7 +14,7 @@ import { houseOfType, ownerHouseType, type TriggerHouses } from "@/game/trigger/
 import type { Player } from "@/game/Player";
 import { TriggerEventType } from "@/data/map/trigger/TriggerEventType";
 import { FLAG_KINDS_ALWAYS, FLAG_KINDS_WITH_HOUSE, isTimerKind, type TriggerTimer } from "@/game/trigger/triggerWalk";
-import { ATTACH_LOGIC, LATCH_KINDS, PLAIN_KINDS, RAISED_KIND_ONLY, actionAttach, cellRaises, eventAttach, isRaiseDriven, lineFlags, objectRaises, runLogicLoop, type CellRaiseView } from "@/game/trigger/triggerRaise";
+import { ATTACH_LOGIC, ATTACH_MAP, LATCH_KINDS, OVERFLIGHT, PLAIN_KINDS, RAISED_KIND_ONLY, actionAttach, cellRaises, eventAttach, isOverflightTick, isRaiseDriven, lastCell, lineFlags, mapZoneView, objectRaises, overflightRaises, runLogicLoop, type CellRaiseView, type ZoneCell } from "@/game/trigger/triggerRaise";
 import { EventType } from "@/game/event/EventType";
 /** What holds a tag: an object (retail Object+0x34) or a cell of the map (Cell+0x3C, a tile with `rx`, `ry`). */
 type TagHolder = MapObject | { rx: number; ry: number };
@@ -117,12 +117,24 @@ export class TriggerManager {
     private tags: TagInstance[];
     /**
      * The logic list (retail 0x8B40CC, filled at scenario start in tag order, c:535506-535537; SPEC-TRIG-93):
-     * the raise-driven tags with the logic flag.
-     * ceiling: a tag with the logic flag and a house or map flag is left out; retail lists it, and it also
-     * sits on its house or map list. The port keeps such a tag on the one walk per tick, so it does not
+     * the raise-driven tags with the logic flag, those on the map list too.
+     * ceiling: a tag with the logic flag and a house flag is left out; retail lists it, and it also
+     * sits on its house list. The port keeps such a tag on the one walk per tick, so it does not
      * fire from two paths in one tick. Upgrade path: row 1.4b-2c.
      */
     private logicTags: TagInstance[];
+    /**
+     * The map list (retail 0x8B41AC, filled at scenario start in tag order, c:535505-535522; SPEC-TRIG-116): every tag with
+     * the map flag (events 8 and 24), in `[Tags]` order. Its one reader is the zone raise of a cell entry.
+     * ceiling: the port lists the tags in `[Tags]` order; retail lists them in the order of the TagType array, where a tag
+     * that a line read before `[Tags]` names (a `[CellTags]` or object line) takes an earlier index. Upgrade path: number
+     * the tags in the order the reader first names them.
+     */
+    private mapTags: TagInstance[];
+    /** True when a tag of the map list has an event 24: only then can a cell entry raise a tag it does not hold. */
+    private hasZoneTags: boolean;
+    /** The zone cell of each tag that a cell holds at init (Tag+0x30, triggerRaise.ts `lastCell`). Outside the hash: fixed at init. */
+    private zoneCells: Map<TagInstance, ZoneCell>;
     /** The trigger instances of the raise-driven tags: `update` leaves them to the raises and the logic loop. */
     private raiseInstances: Set<TriggerInstance>;
     /** The tag whose chain holds each trigger instance; an instance that no tag lists has none. */
@@ -160,6 +172,9 @@ export class TriggerManager {
         this.globalVariableNames = [];
         this.tags = [];
         this.logicTags = [];
+        this.mapTags = [];
+        this.hasZoneTags = false;
+        this.zoneCells = new Map();
         this.raiseInstances = new Set();
         this.instanceTag = new Map();
         this.holderTag = new Map();
@@ -215,19 +230,25 @@ export class TriggerManager {
         for (const trigger of context.map.getTriggers()) {
             this.triggerInstances.set(trigger.id, this.createTriggerInstance(trigger, context));
         }
+        const zoneView = mapZoneView(context.map);
         this.cellView = {
             tagOf: holder => this.holderTag.get(holder as TagHolder),
             chainHas: (tag, kind) => tag.kinds.has(kind),
             lineFlags: cell => cell === undefined ? this.offMapLineFlags : (this.lineFlags.get(cell) ?? 0),
             cellAt: (x, y) => context.map.tiles.getByMapCoords(x, y),
             scanRect: () => context.map.getLineScanRect(),
+            zoneTags: () => this.mapTags,
+            zoneCell: tag => this.zoneCells.get(tag),
+            zoneOf: zoneView.zoneOf,
+            mapSize: zoneView.mapSize,
+            localSize: zoneView.localSize,
         };
         this.buildTags(context, cellHolders);
         this.disposables.add(context.events.subscribe(event => this.pendingGameEvents.push(event)));
     }
     /**
-     * One TagInstance per map tag, in `[Tags]` order, and the logic list (SPEC-TRIG-91..93). The chain
-     * starts at the trigger the tag line names and follows each trigger's link.
+     * One TagInstance per map tag, in `[Tags]` order, the logic list (SPEC-TRIG-91..93), the map list and the zone cell
+     * of each tag (SPEC-TRIG-116). The chain starts at the trigger the tag line names and follows each trigger's link.
      * ceiling: the reader gives a trigger one tag (TriggerReader.ts, the first tag that names its root),
      * so a second tag that names the same trigger gets an empty chain here; retail builds each tag
      * its own trigger instances (the tag constructor, asm:1278649-1278676). Upgrade path: one trigger
@@ -259,6 +280,14 @@ export class TriggerManager {
                 get instanceCount() { return attached.size; },
             };
             this.tags.push(tagInstance);
+            if (attach & ATTACH_MAP) {
+                this.mapTags.push(tagInstance);
+                this.hasZoneTags ||= tagInstance.kinds.has(TriggerEventType.ZoneEntryBy);
+            }
+            const zoneCell = lastCell(this.targetsByTag.get(tag.id) ?? []);
+            if (zoneCell !== undefined) {
+                this.zoneCells.set(tagInstance, zoneCell);
+            }
             for (const member of instances) {
                 member.attached = attached;
                 this.instanceTag.set(member, tagInstance);
@@ -387,13 +416,17 @@ export class TriggerManager {
      * the same event off that tag. Each raise walks the chain with that one event (RaiseEvent 0x6E53A0). Only a
      * raise-driven tag is raised.
      *
+     * Then, on a tick that is a multiple of 16, the overflight raises 59 (triggerRaise.ts `overflightRaises`,
+     * SPEC-TRIG-117), in world object order. Each one also joins the events of the tick as an `OVERFLIGHT` record, which
+     * the walks below read.
+     *
      * Second, one walk per enabled, unfinished trigger of every tag that is not raise-driven, with every
      * game event of the tick at once. A Volatile or SemiPersistent fire destroys its tag as RaiseEvent does
      * (c:614581-614595): after the walks, every trigger of that tag's chain is finished, so the other triggers
      * of the chain still get their walk of this tick, as the chain is walked to its end in a raise.
-     * ceiling: retail raises such a tag per event kind and per game event, from the zone, bridge, map and
-     * house sites, with the raised-kind test and the mask latch; this walk has neither. Upgrade path: rows
-     * 1.4b-2b-2b (zone and bridge raises) and 1.4b-2c (house and map lists).
+     * ceiling: retail raises such a tag per event kind and per game event, from the bridge and house sites (and the
+     * zone site for a tag with the house flag too), with the raised-kind test and the mask latch; this walk has
+     * neither. Upgrade path: rows 1.4b-2b-2c (bridge raise) and 1.4b-2c (house lists).
      *
      * Third, the logic loop 0x55AFB0 over the logic list (triggerRaise.ts `runLogicLoop`), then its
      * end: an expired mission timer stops (c:291343-291364) and the variable flag clears (c:291366).
@@ -412,8 +445,8 @@ export class TriggerManager {
         const events = this.pendingGameEvents.splice(0, this.pendingGameEvents.length);
         for (const event of events) {
             if (event.type === EventType.EnterTile) {
-                // With no line flag on the map, only a tag of the cell or of the object can be raised.
-                if (this.lineFlags.size === 0 && !this.holderTag.has(event.target) && !this.holderTag.has(event.source)) {
+                // With no line flag and no zone tag on the map, only a tag of the cell or of the object can be raised.
+                if (this.lineFlags.size === 0 && !this.hasZoneTags && !this.holderTag.has(event.target) && !this.holderTag.has(event.source)) {
                     continue;
                 }
                 for (const raise of cellRaises(event, this.cellView)) {
@@ -431,6 +464,15 @@ export class TriggerManager {
                 const tag = this.holderTag.get(raise.holder as MapObject);
                 if (tag !== undefined && tag.raiseDriven) {
                     this.raiseEvent(tag, raise.kind, [event], context, raise.object as MapObject);
+                }
+            }
+        }
+        if (isOverflightTick(context.currentTick)) {
+            for (const raise of overflightRaises(context.world.getAllObjects(), this.cellView.tagOf)) {
+                const record = { type: OVERFLIGHT, target: raise.cell, source: raise.object };
+                events.push(record);
+                if (raise.tag.raiseDriven) {
+                    this.raiseEvent(raise.tag, raise.kind, [record], context, raise.object as MapObject, raise.cell as TagHolder);
                 }
             }
         }
@@ -780,8 +822,9 @@ export class TriggerManager {
      * Skipped: difficultyAllowed and the trigger's own house (fixed when the instance is built), the
      * targets (the map's tag lines and the objects they created, fixed at init), the tags (their chains and
      * flags are fixed at init; their `attached` sets are folded per instance above, and `holderTag` is
-     * their inverse), the line flags of the cells (fixed by the map at init), the names of the global variables (the rules) and the
-     * variable flag (false whenever a hash is taken, see `variableChanged`).
+     * their inverse), the line flags of the cells (fixed by the map at init), the map list and the zone cells of the tags (fixed at
+     * init), the names of the global variables (the rules) and the variable flag (false whenever a hash is taken, see
+     * `variableChanged`). The overflight records (`OVERFLIGHT`) live only inside `update` and never reach the pending events.
      */
     getHash(): number {
         const out: number[] = [this.triggerInstances.size];

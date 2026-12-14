@@ -365,13 +365,13 @@ describe('AC-20..AC-23 the stored house, event 2, and the deferred kinds', () =>
         expect(tagOf(h, 'SPIED-tag').raiseDriven).toBe(true);
     });
 
-    test('1.4b-2b-2a AC-23 a tag with an event 24 or 31 keeps its one walk per tick', () => {
-        expect(isRaiseDriven(eventAttach(24), [24])).toBe(false);
+    test('1.4b-2b-2a AC-23 a tag with an event 31 keeps its one walk per tick', () => {
         expect(isRaiseDriven(eventAttach(31), [31])).toBe(false);
         const { h } = make([persistent('BR', E.DestroyedBridge, 0)], { cellTags: [on('BR-tag', 4, 2)] });
         expect(tagOf(h, 'BR-tag').raiseDriven).toBe(false);
-        // Every other kind of rows 1.4b-2b-1 and 1.4b-2b-2a is raised.
-        for (const kind of [1, 2, 25, 26, 34, 53, 54, 59]) {
+        // Every other kind of rows 1.4b-2b-1 and 1.4b-2b-2a is raised, and since row 1.4b-2b-2b the zone entry 24 too
+        // (its raise site 0x4D85D0 c:180483-180512, TriggerZoneBridge.test.ts AC-15).
+        for (const kind of [1, 2, 24, 25, 26, 34, 53, 54, 59]) {
             expect({ kind, driven: isRaiseDriven(eventAttach(kind), [kind]) }).toEqual({ kind, driven: true });
         }
     });

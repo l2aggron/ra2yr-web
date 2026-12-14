@@ -137,6 +137,7 @@ import { AmbientLightCondition } from '@/game/trigger/condition/AmbientLightCond
 import { EnteredByCondition } from '@/game/trigger/condition/EnteredByCondition';
 import { CrossHorizLineCondition } from '@/game/trigger/condition/CrossHorizLineCondition';
 import { CrossVertLineCondition } from '@/game/trigger/condition/CrossVertLineCondition';
+import { ZoneEntryCondition } from '@/game/trigger/condition/ZoneEntryCondition';
 
 // ---------------------------------------------------------------------------
 // AC-1, AC-2: the double encoding
@@ -2014,7 +2015,7 @@ const hashTrigger = { id: '01000000', name: 'Hash test trigger', houseName: 'Ame
 /**
  * One instance of each of the ten condition classes that held state before 1.4b-1, in this order (indices below); ElapsedTime
  * and RandomDelay now read the trigger timer and fold nothing. Then the three entry conditions (events 1/59, 25, 26), which
- * store the house of their last hold since 1.4b-2b-2a (retail TEvent+0x54, c:657568).
+ * store the house of their last hold since 1.4b-2b-2a (retail TEvent+0x54, c:657568), and the zone entry 24 (1.4b-2b-2b).
  */
 function makeConditions(): any[] {
     return [
@@ -2031,6 +2032,7 @@ function makeConditions(): any[] {
         new EnteredByCondition(triggerEvent(10, -1), hashTrigger),
         new CrossHorizLineCondition(triggerEvent(11, -1), hashTrigger),
         new CrossVertLineCondition(triggerEvent(12, -1), hashTrigger),
+        new ZoneEntryCondition(triggerEvent(13, -1), hashTrigger),
     ];
 }
 
@@ -2147,8 +2149,9 @@ const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
         conditionCase(8, 'DestroyedAllUnitsNavalCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
         conditionCase(9, 'AmbientLightCondition', 'previousAmbient', (c) => bump(c, 'previousAmbient', DBL)),
         conditionCase(9, 'AmbientLightCondition', 'previousAmbient', (c) => (c.previousAmbient = undefined)),
-        // 1.4b-2b-2a trigger-cell-raise AC-24: the condition entry house (TEvent+0x54), given to the trigger at every hold.
-        ...([[10, 'EnteredBy'], [11, 'CrossHorizLine'], [12, 'CrossVertLine']] as const).map(([index, name]) => ({
+        // 1.4b-2b-2a trigger-cell-raise AC-24, 1.4b-2b-2b trigger-zone-bridge AC-25: the condition entry house (TEvent+0x54),
+        // given to the trigger at every hold.
+        ...([[10, 'EnteredBy'], [11, 'CrossHorizLine'], [12, 'CrossVertLine'], [13, 'ZoneEntry']] as const).map(([index, name]) => ({
             ...conditionCase(index, `${name}Condition`, 'storedHouse', (c) => (c.storedHouse = { name: 'entering house' })),
             field: `condition entry house (${name}Condition.storedHouse)`,
         })),

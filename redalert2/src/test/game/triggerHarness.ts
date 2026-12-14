@@ -1,5 +1,6 @@
 // The TriggerManager harness that TriggerLoop.test.ts (row 1.4b-1), TriggerRaise.test.ts (row 1.4b-2a),
-// TriggerObjectRaise.test.ts (row 1.4b-2b-1) and TriggerCellRaise.test.ts (row 1.4b-2b-2a) share: a manager over a stub
+// TriggerObjectRaise.test.ts (row 1.4b-2b-1), TriggerCellRaise.test.ts (row 1.4b-2b-2a) and TriggerZoneBridge.test.ts
+// (row 1.4b-2b-2b) share: a manager over a stub
 // game, with the real trigger reader for `[Events]` lines, the real mission timer, and executors that record each fire
 // instead of running it.
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
@@ -87,6 +88,13 @@ export interface HarnessOptions {
     mapSize?: { width: number; height: number };
     /** The cell of each waypoint number, for event 34. */
     waypoints?: Record<number, any>;
+    /** `[Map] LocalSize` in cells (default: x = y = 0 and the width and height of `mapSize`), read by the usable-area test of event 24. */
+    localSize?: { x: number; y: number; width: number; height: number };
+    /**
+     * The zone fake behind `map.terrain.getIslandIdMap(speedType, isInfantry, crushesAllWalls).get(cell, onBridge)`: the zone id of
+     * `cell` at bridge level when `onBridge`, for the graph of `key`; undefined for a cell in no zone. Default: every cell is zone 1.
+     */
+    zones?: (cell: any, onBridge: boolean, key: { speedType: unknown; isInfantry: boolean; crushesAllWalls: boolean }) => number | undefined;
 }
 
 /** A cell of the map at retail cell X `rx`, Y `ry`, height 0, with no bridge. */
@@ -116,6 +124,8 @@ export function harness(triggers: any[], opts: HarnessOptions = {}): Harness {
     const timer = new CountdownTimer();
     let listener: (event: any) => void = () => {};
     const tags = opts.tags ?? [...new Set(triggers.map((t) => t.tag))];
+    const size = opts.mapSize ?? { width: 10, height: 10 };
+    const zones = opts.zones ?? (() => 1);
     const context: any = {
         isCampaign: true,
         gameOpts: { campaign: { scenario: 'test.map', difficulty: 1 } },
@@ -127,8 +137,18 @@ export function harness(triggers: any[], opts: HarnessOptions = {}): Harness {
             getTriggers: () => triggers,
             getTags: () => tags,
             tiles: { getByMapCoords: (x: number, y: number) => opts.cells?.find((c) => c.rx === x && c.ry === y) },
-            getLineScanRect: () => (GameMap.prototype as any).getLineScanRect.call({ mapFile: { fullSize: opts.mapSize ?? { width: 10, height: 10 } } }),
+            getLineScanRect: () => (GameMap.prototype as any).getLineScanRect.call({ mapFile: { fullSize: size } }),
             getTileAtWaypoint: (n: number) => opts.waypoints?.[n],
+            // MapBounds keeps the full size in half cells (MapBounds.fromMapFile) and the raw local size in cells.
+            mapBounds: {
+                getFullSize: () => ({ width: 2 * size.width, height: 2 * size.height }),
+                getRawLocalSize: () => opts.localSize ?? { x: 0, y: 0, width: size.width, height: size.height },
+            },
+            terrain: {
+                getIslandIdMap: (speedType: unknown, isInfantry: boolean, crushesAllWalls: boolean) => ({
+                    get: (tile: any, onBridge: boolean) => zones(tile, onBridge, { speedType, isInfantry, crushesAllWalls }),
+                }),
+            },
         },
         world: { getAllObjects: () => opts.objects ?? [] },
         events: {

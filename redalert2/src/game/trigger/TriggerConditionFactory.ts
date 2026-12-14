@@ -39,6 +39,7 @@ import { SpiedByCondition } from "@/game/trigger/condition/SpiedByCondition";
 import { SpyEnteringAsHouseCondition } from "@/game/trigger/condition/SpyEnteringAsHouseCondition";
 import { SpyEnteringAsInfantryCondition } from "@/game/trigger/condition/SpyEnteringAsInfantryCondition";
 import { TimerExpiredCondition } from "@/game/trigger/condition/TimerExpiredCondition";
+import { ZoneEntryCondition } from "@/game/trigger/condition/ZoneEntryCondition";
 export class TriggerConditionFactory {
     create(e: any, t: any) {
         switch (e.type) {
@@ -81,6 +82,8 @@ export class TriggerConditionFactory {
                 return new BuildObjectTypeCondition(e, t, ObjectType.Infantry);
             case TriggerEventType.BuildAircraft:
                 return new BuildObjectTypeCondition(e, t, ObjectType.Aircraft);
+            case TriggerEventType.ZoneEntryBy:
+                return new ZoneEntryCondition(e, t);
             case TriggerEventType.CrossesHorizontalLine:
                 return new CrossHorizLineCondition(e, t);
             case TriggerEventType.CrossesVerticalLine:

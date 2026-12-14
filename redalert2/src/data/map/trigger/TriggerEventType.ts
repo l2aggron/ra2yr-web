@@ -18,6 +18,11 @@ export enum TriggerEventType {
     BuildUnit = 20,
     BuildInfantry = 21,
     BuildAircraft = 22,
+    /**
+     * Zone entry by: a ground object's cell entry raises it on each tag of the map list whose cell is in the zone of the
+     * mover (0x4D85D0 c:180483-180512, test 0x56D100); HasOccured is the case of 1 (0x71E940 c:657550-657573).
+     */
+    ZoneEntryBy = 24,
     CrossesHorizontalLine = 25,
     CrossesVerticalLine = 26,
     GlobalIsSet = 27,

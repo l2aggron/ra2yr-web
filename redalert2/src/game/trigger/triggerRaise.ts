@@ -1,11 +1,12 @@
 import { EventType } from "@/game/event/EventType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
+import { crushesAllWalls } from "@/game/gameobject/unit/crush";
 
 /**
  * The parts of retail's event raise that do not belong to one trigger walk (triggerWalk.ts): where a
  * tag attaches (its list), which event kinds answer only the raise of their own kind, which kinds the
  * fired mask latches, the order in which the logic loop raises the logic tags (SPEC-TRIG-8..13, -91..97),
- * and the raises that the game events of objects make (SPEC-TRIG-98, -107..-111). Addresses are
+ * and the raises that the game events of objects make (SPEC-TRIG-98, -107..-111, -113, -114, -116, -117). Addresses are
  * gamemd.exe 1.001; `c:` and `asm:` are lines of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c and gamemd.exe.asm.
  */
@@ -116,19 +117,20 @@ export function runLogicLoop<T>(tags: readonly T[], gates: LogicGates, raise: (t
 export const PLAIN_KINDS: ReadonlySet<number> = new Set([6, 7, 29, 38, 39, 40, 41, 42, 43, 48, 49]);
 
 /**
- * The kinds whose raise sites the port does not have yet: the zone entry 24 and the bridge 31 (row 1.4b-2b-2b). A tag
- * with one of them stays on the one walk per tick (SPEC-TRIG-90). Kind 2 is not here: no site of 1.001 raises it and
- * its event never holds (`SpiedByCondition`), so a tag with it is raised like any other (SPEC-TRIG-115).
+ * The kinds whose raise sites the port does not have yet: the bridge 31 (row 1.4b-2b-2c). A tag with one of them stays
+ * on the one walk per tick (SPEC-TRIG-90). Kind 2 is not here: no site of 1.001 raises it and its event never holds
+ * (`SpiedByCondition`), so a tag with it is raised like any other (SPEC-TRIG-115).
  */
-export const DEFERRED_KINDS: ReadonlySet<number> = new Set([24, 31]);
+export const DEFERRED_KINDS: ReadonlySet<number> = new Set([31]);
 
 /**
  * True when the tags of a tag with flags `attach` and event kinds `kinds` take their events from the
- * raises (SPEC-TRIG-93, -98): flags set, no house flag and no map flag (their lists are row 1.4b-2c), and no
- * event of DEFERRED_KINDS.
+ * raises (SPEC-TRIG-93, -98): flags set, no house flag (the house lists are row 1.4b-2c), and no event of
+ * DEFERRED_KINDS. The map flag does not block: its one reader is the zone raise of a cell entry (`cellRaises`,
+ * SPEC-TRIG-116), and of its two kinds, 8 and 24 (0x71F680), 8 carries the house flag as well.
  */
 export function isRaiseDriven(attach: number, kinds: Iterable<number>): boolean {
-    if (attach === 0 || (attach & (ATTACH_HOUSE | ATTACH_MAP)) !== 0) {
+    if (attach === 0 || (attach & ATTACH_HOUSE) !== 0) {
         return false;
     }
     for (const kind of kinds) {
@@ -300,8 +302,120 @@ export interface CellRaise<T> {
     cell: unknown;
 }
 
+/** A cell as the zone test reads it: retail cell X, Y, the level (CellClass+283), and the land type on a bridge, if any. */
+export interface ZoneCell {
+    rx: number;
+    ry: number;
+    z: number;
+    onBridgeLandType?: unknown;
+}
+
+/** What the zone test 0x56D100 reads of the map. */
+export interface ZoneView {
+    /**
+     * The zone of `cell` (at bridge level when `onBridge`) for the movement of `mover`; undefined for a cell in no zone.
+     * Retail 0x56D230 (c:304132-304210) reads the zone map of the mover's MovementZone.
+     */
+    zoneOf(cell: ZoneCell, onBridge: boolean, mover: any): number | undefined;
+    /** `[Map] Size` width and height (MapClass+0xF4, +0xF8). */
+    mapSize(): { width: number; height: number };
+    /** The local size in cells, `[Map] LocalSize` (MapClass+0xFC..+0x108). */
+    localSize(): { x: number; y: number; width: number; height: number };
+}
+
+/**
+ * The zone view of a game map (GameMap): the zone of a cell is its island in the passability graph of the mover
+ * (Terrain.ts `getIslandIdMap`, keyed by speed type, infantry or not, and `crushesAllWalls`, as HoverLocomotor.ts passes
+ * them), the size `[Map] Size` (MapBounds keeps it in half cells) and the local size the raw `[Map] LocalSize`.
+ * Reading a zone brings the graph of that key up to date, as a path search would: the zone raise calls it only while
+ * the map list holds a tag with an event 24 (SPEC-TRIG-116).
+ * ceiling: the islands of the port are not the zones of 0x56D230: retail reads a zone map per MovementZone, the port the
+ * graph per speed type with its blockers (buildings, walls, reserved cells), so a zone can differ around buildings and
+ * walls, and retail's branch for MovementZone -1 (always holds) has no port value. Upgrade path: a zone map per
+ * MovementZone built as 0x56D230 reads it.
+ * ceiling: MapBounds raises the local X to 2 and caps the local width (MapBounds.fromMapFile); whether retail clamps
+ * MapClass+0xFC the same way was not read.
+ */
+export function mapZoneView(map: any): ZoneView {
+    // Terrain.getIslandIdMap is private; MapApi.ts reads it the same way.
+    const terrain = map.terrain as any;
+    return {
+        zoneOf: (cell, onBridge, mover) => terrain
+            .getIslandIdMap(mover.rules.speedType, mover.isInfantry(), crushesAllWalls(mover.rules.movementZone))
+            .get(cell, onBridge),
+        mapSize: () => {
+            const full = map.mapBounds.getFullSize();
+            return { width: full.width / 2, height: full.height / 2 };
+        },
+        localSize: () => map.mapBounds.getRawLocalSize(),
+    };
+}
+
+/**
+ * LayerClass::IsWithinUsableArea 0x578460 with a3 = 1 (c:313188-313211), for the cell at retail X `rx`, Y `ry` and
+ * level `level` (CellClass+283): x + y lies in (level + W + 2 * L.y, level + W + 2 * (L.y + L.h) + 2], x - y is below
+ * 2 * (L.x + L.w) - W and y - x below W - 2 * L.x, where W is `[Map] Size` width and L the local size.
+ * ceiling: retail adds 1 to the level when the byte CellClass+284 is set and x + y is below level + W + 2 * L.y + 4
+ * (c:313198-313199); the byte was not read and counts as 0. Upgrade path: read the writers of CellClass+284.
+ */
+export function isWithinUsableArea(rx: number, ry: number, level: number, size: { width: number }, local: { x: number; y: number; width: number; height: number }): boolean {
+    const sum = rx + ry;
+    const width = size.width;
+    return sum > level + width + 2 * local.y
+        && sum <= level + width + 2 * (local.y + local.height) + 2
+        && rx - ry < 2 * (local.x + local.width) - width
+        && ry - rx < width - 2 * local.x;
+}
+
+/** The map diamond of 0x56D100 (c:304106-304109): x + y in (W, W + 2H], |x - y| below W, with W, H the `[Map] Size`. */
+export function inMapDiamond(rx: number, ry: number, size: { width: number; height: number }): boolean {
+    const sum = rx + ry;
+    return sum > size.width && rx - ry < size.width && ry - rx < size.width && sum <= size.width + 2 * size.height;
+}
+
+/**
+ * The zone test of a zone raise, 0x56D100 (c:304089-304127, `retn 18h` asm:639747) as 0x4D85D0 calls it (asm:377155-377259):
+ * a2 the zone cell of the tag, a3 the mover's cell, a4 its MovementZone (TechnoType+0x5B4), a5 bit 0x100 of the tag cell's
+ * flags, a6 IsOnBridge of the mover (vtbl+0xBC), a7 = 0. A tag cell outside the usable area of 0x578460 and inside the
+ * map diamond holds for every mover; otherwise both cells must have a zone, and the same one, the tag cell's read at
+ * bridge level when it has a bridge, the mover's at its own level. With a7 = 0 the mover-side shortcut (c:304120) never
+ * runs.
+ * ceiling: the port's mover cell is the cell it entered; retail reads the cell of the locomotor's destination
+ * (GetDestination, vtbl+0x4C). Upgrade path: hand the raise the locomotor's destination cell.
+ */
+export function zoneEntryHolds(view: ZoneView, zoneCell: ZoneCell, mover: any, moverCell: ZoneCell): boolean {
+    const size = view.mapSize();
+    if (!isWithinUsableArea(zoneCell.rx, zoneCell.ry, zoneCell.z, size, view.localSize()) && inMapDiamond(zoneCell.rx, zoneCell.ry, size)) {
+        return true;
+    }
+    const moverZone = view.zoneOf(moverCell, !!mover.onBridge, mover);
+    const tagZone = view.zoneOf(zoneCell, zoneCell.onBridgeLandType !== undefined, mover);
+    return tagZone !== undefined && tagZone === moverZone;
+}
+
+/**
+ * The zone cell of a tag (Tag+0x30): its last target when that is a cell. The targets of a tag are its objects, then its
+ * cells in `[CellTags]` order with a skipped line left out (TriggerManager.ts `init`), and the `[CellTags]` reader writes
+ * Tag+0x30 at each line it does not skip (asm:1279435-1279443, call c:145603), so the last one wins. A detach does not
+ * clear it. Undefined when no cell holds the tag.
+ * ceiling: retail keeps {0, 0} (the constructor, c:614112) for a tag that no cell holds and tests that cell; the port
+ * gives such a tag no zone raise. Upgrade path: a zone cell {0, 0} and a cell lookup off the map.
+ */
+export function lastCell(targets: readonly unknown[]): ZoneCell | undefined {
+    const last = targets[targets.length - 1] as ZoneCell | undefined;
+    return last !== undefined && typeof last === "object" && "rx" in last ? last : undefined;
+}
+
 /** What `cellRaises` reads of the game, each read made when the raise before it has run. */
-export interface CellRaiseView<T> {
+export interface CellRaiseView<T> extends ZoneView {
+    /**
+     * The map list (retail 0x8B41AC, filled at scenario start in tag order, c:535505-535522): every tag with the map flag,
+     * in `[Tags]` order. A destroyed tag stays on it; its triggers are finished, so its raise walks none. Retail takes it
+     * off and steps the loop index back (c:614257-614286), which visits the same tags.
+     */
+    zoneTags(): readonly T[];
+    /** The zone cell of `tag` (`lastCell`), or undefined. */
+    zoneCell(tag: T): ZoneCell | undefined;
     /** The tag `holder` holds now: Object+0x34 for an object, Cell+0x3C for a cell; undefined for none. */
     tagOf(holder: unknown): T | undefined;
     /** True when the chain of `tag` has an event of `kind` (TagClass::HasCrossesHorizontalLineEvent, ...Vertical...). */
@@ -328,15 +442,17 @@ export interface CellRaiseView<T> {
  * 4. The column flag is read at the last cell the row scan read, or at the entered cell when no row scan ran
  *    (asm:377074, asm:377103-377106). When it is set, each cell of the entered cell's column in the scan rect, in
  *    rising y, whose tag has an event 26 gets 26 (c:180467-180482).
- * 5. While the object is alive (+144, c:180544-180546), its own tag gets 34 with no cell.
- * The raise cell of 1, 59, 53, 54, 25 and 26 is the entered cell (vtbl+0x1B8 of the object), not the cell of the
- * raised tag.
+ * 5. Each tag of the map list (`zoneTags`, read before each tag), with or without a tag on the entered cell and with no
+ *    bridge gate, whose chain has an event 24 (asm:1281148) and that has a zone cell gets 24 when `zoneEntryHolds`
+ *    holds for that cell and the object (c:180483-180512, SPEC-TRIG-116).
+ * 6. While the object is alive (+144, c:180544-180546), its own tag gets 34 with no cell.
+ * The raise cell of 1, 59, 53, 54, 25, 26 and 24 is the entered cell (vtbl+0x1B8 of the object), not the cell of the
+ * raised tag. For 24 retail passes the cell of GetDestination (asm:377224-377250); see the ceiling of `zoneEntryHolds`.
  * ceiling: retail raises on arrival in the cell (a4 == 2); the port raises at each change of cell (MoveTrait.ts
- * EnterTileEvent). Whether a flying object passes 0x4D85D0(2), and the overflight 59 of 0x4D85D0 (c:181812-181818),
- * were not read. Upgrade path: row 1.4b-2b-2b.
+ * EnterTileEvent). Whether a flying object passes 0x4D85D0(2) was not read; the port raises nothing for it, and its 59
+ * comes from the overflight (`overflightRaises`). Upgrade path: read the callers of 0x4D85D0 for an aircraft.
  * ceiling: of the gate bits 0x500 only 0x100 is read as "the cell has a bridge" (`onBridgeLandType`); bit 0x400 was
  * not read. Upgrade path: read the writers of CellClass+0x140 bit 0x400.
- * ceiling: the zone raise 24 (c:180483-180512) is not here. Upgrade path: row 1.4b-2b-2b.
  */
 export function* cellRaises<T>(event: { target: any; source: any }, view: CellRaiseView<T>): Generator<CellRaise<T>> {
     const object = event.source;
@@ -373,6 +489,16 @@ export function* cellRaises<T>(event: { target: any; source: any }, view: CellRa
             if (lineTag !== undefined && view.chainHas(lineTag, 26)) {
                 yield { tag: lineTag, kind: 26, object, cell: entered };
             }
+        }
+    }
+    for (let index = 0; index < view.zoneTags().length; index++) {
+        const zoneTag = view.zoneTags()[index];
+        if (!view.chainHas(zoneTag, 24)) {
+            continue;
+        }
+        const zoneCell = view.zoneCell(zoneTag);
+        if (zoneCell !== undefined && zoneEntryHolds(view, zoneCell, object, entered)) {
+            yield { tag: zoneTag, kind: 24, object, cell: entered };
         }
     }
     if (!object.isDestroyed) {
@@ -417,4 +543,41 @@ export function lineFlags<T>(holders: Iterable<readonly [unknown, T]>, view: Pic
         }
     }
     return { flags, offMap };
+}
+
+/**
+ * The game event record of an overflight on the walk per tick: `target` the cell under the object, `source` the object.
+ * Only event 59 answers it (EnteredByCondition.ts); every other condition filters by its own event types.
+ */
+export const OVERFLIGHT = "TriggerOverflight";
+
+/** The frame period of the overflight raise: `CurrentFrame % 16 == 0` (0x4DA530 c:181812). */
+export const OVERFLIGHT_PERIOD = 16;
+
+/** True on a tick whose objects in the air raise the overflight 59 (0x4DA530 c:181812, the global frame). */
+export function isOverflightTick(tick: number): boolean {
+    return tick % OVERFLIGHT_PERIOD === 0;
+}
+
+/**
+ * The overflight raises of one tick, FootClass AI 0x4DA530 (c:181812-181818), for the caller to run on a frame that is a
+ * multiple of OVERFLIGHT_PERIOD (`isOverflightTick`): each infantryman, vehicle or aircraft (not a building) that is spawned, alive and in the air (IsInAir, vtbl+0x54) raises 59
+ * on the tag that the cell under it holds (GetCell vtbl+0x1BC, Cell+0x3C), with itself as the raise object and that cell
+ * as the raise cell (vtbl+0x1B8). No house gate and no bridge gate. A generator, so each cell's tag is read after the
+ * raises before it (SPEC-TRIG-117).
+ * ceiling: retail raises inside each object's own AI, between that object's moves and the moves of the others; the port
+ * raises after the event raises of the tick, in world object order. The gate is the global frame, as in retail.
+ * Upgrade path: raise from the object's update.
+ */
+export function* overflightRaises<T>(objects: Iterable<any>, tagOf: (holder: unknown) => T | undefined): Generator<CellRaise<T>> {
+    for (const object of objects) {
+        if (object.zone !== ZoneType.Air || !object.isSpawned || object.isDestroyed || !object.isTechno() || object.isBuilding()) {
+            continue;
+        }
+        const cell = object.tile;
+        const tag = cell === undefined ? undefined : tagOf(cell);
+        if (tag !== undefined) {
+            yield { tag, kind: 59, object, cell };
+        }
+    }
 }

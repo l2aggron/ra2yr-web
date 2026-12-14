@@ -3,6 +3,7 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { TriggerEventType } from "@/data/map/trigger/TriggerEventType";
 import { TriggerCondition } from "@/game/trigger/TriggerCondition";
 import { entryHouseHolds, houseOfType } from "@/game/trigger/triggerHouse";
+import { OVERFLIGHT } from "@/game/trigger/triggerRaise";
 /**
  * Event 1 "Entered by" and event 59 "Entered or overflown by", P2 = a HouseType index or -1. Retail 0x71E940
  * c:657550-657573, one case for both: -1 takes any house; otherwise the first house of that type must exist and own
@@ -10,12 +11,13 @@ import { entryHouseHolds, houseOfType } from "@/game/trigger/triggerHouse";
  * c:657568), which every later hold of the event, by its mask bit too, gives the trigger as its event house, read by
  * action value 8997 (SPEC-TRIG-65, -89).
  * The raise of 1 comes from an entry into an object (EnterObject) or a cell (EnterTile), the raise of 59 from a
- * cell only (0x4D85D0 c:180435-180437); on the one walk per tick the events of the tick stand for those raises.
+ * cell entry (0x4D85D0 c:180435-180437) or an overflight (0x4DA530 c:181812-181818, triggerRaise.ts `OVERFLIGHT`); on the
+ * one walk per tick the events of the tick stand for those raises.
  */
 export class EnteredByCondition extends TriggerCondition {
     private houseId: number;
     private valueHouse?: any;
-    /** Kind 1 answers an entry into an object as well as a cell; kind 59 a cell only. */
+    /** Kind 1 answers an entry into an object as well as a cell; kind 59 a cell entry and an overflight. */
     private objectEntry: boolean;
     /** Retail TEvent+0x54: the owner of the object of the last hold of the check; undefined before any. */
     private storedHouse?: any;
@@ -50,6 +52,7 @@ export class EnteredByCondition extends TriggerCondition {
     }
     private matching(events: any[]): any[] {
         return events.filter((event) => ((this.objectEntry && event.type === EventType.EnterObject) ||
+            (!this.objectEntry && event.type === OVERFLIGHT) ||
             event.type === EventType.EnterTile) &&
             this.targets.includes(event.target) &&
             (event.type !== EventType.EnterTile ||
