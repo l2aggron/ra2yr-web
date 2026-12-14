@@ -301,8 +301,16 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
      * getHash per task class.
      */
     getHash(): number {
-        const state = this.debugGetState();
-        return fnv32a([state.orders.length, ...state.orders, state.queuedOrders, state.tasks.length, ...state.tasks, state.waypoints]);
+        const out: number[] = [this.orders.length];
+        for (const order of this.orders) {
+            out.push(Number(order.orderType));
+        }
+        out.push(this.queuedOrders.size, this.tasks.length);
+        for (const task of this.tasks) {
+            out.push(task.status);
+        }
+        out.push(this.waypointPath ? this.waypointPath.waypoints.length : -1);
+        return fnv32a(out);
     }
     debugGetState(): { orders: number[]; queuedOrders: number; tasks: number[]; waypoints: number } {
         return {

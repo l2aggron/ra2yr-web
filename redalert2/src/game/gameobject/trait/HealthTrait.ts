@@ -1,4 +1,4 @@
-import { clamp, fnv32a } from '@/util/math';
+import { clamp, fnv32a, pushHashDouble } from '@/util/math';
 import { NotifyDamage } from './interface/NotifyDamage';
 import { NotifyHealthChange } from './interface/NotifyHealthChange';
 // The world-trait family carries its own symbols (see FactoryTrait's
@@ -135,11 +135,15 @@ export class HealthTrait {
         }
     }
     /**
-     * SPEC-NET-HASHCOV-2. Skipped: _computedHealth (derived from the hit points);
-     * conditionYellow and conditionRed (rules).
+     * SPEC-NET-HASHCOV-2. hitPoints and maxHitPoints are integers (setHitPoints throws on a
+     * fraction, and the factory floors Strength). projectedHitPoints is a double: projectDamage
+     * subtracts the raw computeDamage result. Skipped: _computedHealth (derived from the hit
+     * points); conditionYellow and conditionRed (rules).
      */
     getHash(): number {
-        return fnv32a([this.hitPoints, this.maxHitPoints, this.projectedHitPoints]);
+        const out = [this.hitPoints, this.maxHitPoints];
+        pushHashDouble(out, this.projectedHitPoints);
+        return fnv32a(out);
     }
     debugGetState(): {
         hitPoints: number;

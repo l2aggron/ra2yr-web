@@ -1274,17 +1274,16 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * the task statuses. Upgrade path: a getHash per task class.
      */
     getHash(): number {
-        const state = this.debugGetState();
         const out = [
-            state.disabled ? 1 : 0,
-            state.attackState,
-            state.currentTargetObj,
-            state.currentTargetRx,
-            state.currentTargetRy,
-            state.passiveScanCooldownTicks,
-            state.retaliateTarget,
-            state.crushOverrideTarget,
-            state.overrideAttacker,
+            this.disabled ? 1 : 0,
+            this.attackState,
+            this.currentTarget?.obj?.id ?? -1,
+            this.currentTarget?.tile?.rx ?? -1,
+            this.currentTarget?.tile?.ry ?? -1,
+            this.passiveScanCooldownTicks,
+            this.retaliateTarget?.id ?? -1,
+            this.crushOverrideTarget?.id ?? -1,
+            this.overrideAttacker?.id ?? -1,
             this.distributedFireHistory.size,
         ];
         for (const [target, ticks] of this.distributedFireHistory) {

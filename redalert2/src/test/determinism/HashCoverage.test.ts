@@ -105,13 +105,13 @@ const EXEMPT: Record<string, string> = {
     'gameobject/trait/SelfHealingTrait': 'no instance state',
     'gameobject/trait/SensorsTrait': 'no instance state',
     'gameobject/trait/SpawnDebrisTrait': 'no instance state',
-    'gameobject/trait/TilterTrait': 'no instance state',
     'trait/HouseSelfHealTrait': 'no instance state',
     'trait/PowerTrait': 'no instance state',
-    'trait/SharedDetectCloakTrait': 'no instance state',
+    // Derived state: recomputed from the map on every write, never accumulated.
+    'gameobject/trait/TilterTrait': 'derived from the tile ramp: tilt is recomputed from tile.rampType on spawn and on every tile change',
     // Rules or references only, nothing the simulation writes.
     'gameobject/trait/AirportBoundTrait': 'rules only: the airport names',
-    'gameobject/trait/AutoCrushTrait': 'a range helper only, no state of its own',
+    'gameobject/trait/AutoCrushTrait': 'a lazily built RangeHelper only, which holds the tile occupation reference and no state of its own',
     'gameobject/trait/SuperWeaponTrait': 'rules only: the super weapon name',
     'trait/SellTrait': 'references to the game and the rules only',
     // The rest of the stateful traits: row 8.2c-2 (task doc hash-coverage, the 8.2c-2 list).
@@ -159,6 +159,7 @@ const EXEMPT: Record<string, string> = {
     'trait/AnimToInfantryTrait': 'pending 8.2c-2',
     'trait/StalemateDetectTrait': 'pending 8.2c-2',
     'trait/RadarTrait': 'pending 8.2c-2',
+    'trait/SharedDetectCloakTrait': 'pending 8.2c-2, not on the planner list: the detectors set',
     // Stateful, and missing from the planner's 8.2c-2 list: held for the same row.
     'gameobject/trait/BridgeTrait': 'pending 8.2c-2, not on the planner list: dominoHandled (needsImageUpdate is render)',
     'gameobject/trait/GapGeneratorTrait': 'pending 8.2c-2, not on the planner list: refreshTicks',
@@ -216,15 +217,36 @@ function scanCoverage(classes: ScannedClass[], exempt: Record<string, string>): 
     return findings;
 }
 
-/** Every exported class of every module directly under the three trait directories. */
+/** Subdirectories the scan skips by name: `interface/` holds the Notify* symbols, not traits. */
+const SKIPPED_SUBDIRS = new Set(['interface']);
+
+/** Every `.ts` module under `dir` (relative to `src/game`), recursively, minus `SKIPPED_SUBDIRS`; sorted. */
+function traitModules(dir: string): string[] {
+    const modules: string[] = [];
+    const entries = readdirSync(path.join(GAME_DIR, dir), { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+        if (entry.isDirectory()) {
+            if (!SKIPPED_SUBDIRS.has(entry.name)) modules.push(...traitModules(`${dir}/${entry.name}`));
+        } else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
+            modules.push(`${dir}/${entry.name}`);
+        }
+    }
+    return modules;
+}
+
+/**
+ * Every exported class of every module under the three trait directories, recursively.
+ * The scan sees exported classes only: a class a module keeps private is not checked.
+ */
 async function collectTraitClasses(): Promise<ScannedClass[]> {
     const classes: ScannedClass[] = [];
     for (const dir of TRAIT_DIRS) {
-        const files = readdirSync(path.join(GAME_DIR, dir)).filter((file) => file.endsWith('.ts')).sort();
-        for (const file of files) {
-            const module = await import(path.join(GAME_DIR, dir, file));
+        for (const file of traitModules(dir)) {
+            const module = await import(path.join(GAME_DIR, file));
+            const moduleDir = path.posix.dirname(file);
             for (const value of Object.values(module)) {
-                if (isClass(value)) classes.push({ key: `${dir}/${value.name}`, cls: value });
+                if (isClass(value)) classes.push({ key: `${moduleDir}/${value.name}`, cls: value });
             }
         }
     }
@@ -396,7 +418,8 @@ const TABLE: TraitCase[] = [
             { field: 'velocity.z', stateKey: 'velocityZ', mutate: (t) => bump(t.velocity, 'z', DBL) },
             { field: 'gameObject.direction', stateKey: 'direction', mutate: (t) => bump(t.gameObject, 'direction', DBL) },
             { field: 'reservedPathNodes length', stateKey: 'reservedPathNodes', mutate: (t) => t.reservedPathNodes.push({ tile: { rx: 3, ry: 2 } }) },
-            { field: 'reservedPathNodes tile rx', stateKey: 'reservedPathNodes', mutate: (t) => (t.reservedPathNodes[1] = { tile: { rx: 2, ry: 3 } }) },
+            { field: 'reservedPathNodes tile rx', stateKey: 'reservedPathNodes', mutate: (t) => (t.reservedPathNodes[1] = { tile: { rx: 3, ry: 2 } }) },
+            { field: 'reservedPathNodes tile ry', stateKey: 'reservedPathNodes', mutate: (t) => (t.reservedPathNodes[1] = { tile: { rx: 2, ry: 3 } }) },
             { field: 'jumpjetWobblePhase', stateKey: 'jumpjetWobblePhase', mutate: (t) => bump(t, 'jumpjetWobblePhase', DBL) },
             { field: 'hoverMotion (absent)', stateKey: 'hoverMotion', mutate: (t) => (t.hoverMotion = undefined) },
             { field: 'hoverMotion.speedFraction', stateKey: 'hoverSpeedFraction', mutate: (t) => bump(t.hoverMotion, 'speedFraction', DBL) },
@@ -466,6 +489,8 @@ const TABLE: TraitCase[] = [
             { field: 'hitPoints', stateKey: 'hitPoints', mutate: (t) => t.setHitPoints(149) },
             { field: 'maxHitPoints', stateKey: 'maxHitPoints', mutate: (t) => bump(t, 'maxHitPoints') },
             { field: 'projectedHitPoints', stateKey: 'projectedHitPoints', mutate: (t) => bump(t, 'projectedHitPoints', -1) },
+            // projectDamage subtracts the raw computeDamage result, so the projection can hold a fraction.
+            { field: 'projectedHitPoints (fraction)', stateKey: 'projectedHitPoints', mutate: (t) => bump(t, 'projectedHitPoints', DBL) },
         ],
     },
     {

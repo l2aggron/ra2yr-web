@@ -173,18 +173,17 @@ export class HarvesterTrait {
      * and 100 gems the same hash. Skipped: storage (rules).
      */
     getHash(): number {
-        const state = this.debugGetState();
         return fnv32a([
-            state.ore,
-            state.gems,
-            state.status,
-            state.lastGatherExplicit ? 1 : 0,
-            state.autoGatherOnNextIdle ? 1 : 0,
-            state.ticksSinceLastRefineryCheck,
-            state.ticksSinceLastOreCheck,
-            state.lookingForOreSiteSince,
-            state.lastOreSiteRx,
-            state.lastOreSiteRy,
+            this.ore,
+            this.gems,
+            this.status,
+            this.lastGatherExplicit ? 1 : 0,
+            this.autoGatherOnNextIdle ? 1 : 0,
+            this.ticksSinceLastRefineryCheck,
+            this.ticksSinceLastOreCheck,
+            this.lookingForOreSiteSince ?? -1,
+            this.lastOreSite?.rx ?? -1,
+            this.lastOreSite?.ry ?? -1,
         ]);
     }
     debugGetState(): {

@@ -237,7 +237,7 @@ interface RunResult {
     report: DesyncReport;
     /** `foldGameParts(getHashParts())` beside `getHash()` at checkpoints of the run (desync-report AC-1). */
     foldChecks: Array<{ tick: number; fold: number; hash: number }>;
-    /** Two `getHash()` calls in a row after tick PERTURB_TICK, and the generator's last value around them (hash-coverage AC-19, AC-20). */
+    /** Two `getHash()` calls in a row after tick PERTURB_TICK, before the third that fills `hashes[PERTURB_TICK]`, and the generator's last value around the two (hash-coverage AC-19, AC-20). */
     hashTwice: { first: number; second: number; lastRandomBefore: number; lastRandomAfter: number };
 }
 
@@ -303,7 +303,8 @@ async function runGame(ticks: number, perturb?: (game: any, tick: number) => voi
                 const first = game.getHash();
                 const second = game.getHash();
                 hashTwice = { first, second, lastRandomBefore, lastRandomAfter: prng.getLastRandom() };
-                hashes.push(first);
+                // A third call of its own, so AC-19 compares the pair with a value neither of them supplied.
+                hashes.push(game.getHash());
             } else {
                 hashes.push(game.getHash());
             }
@@ -522,8 +523,9 @@ describe.skipIf(!gameRes.dir)('determinism double run (real games, one seed)', (
     test('hash-coverage AC-19: game.getHash() twice in a row returns one value', async () => {
         const { a, b } = await getRuns();
         for (const run of [a, b]) {
+            // Three separate calls on one tick: first, second, and the one recorded in hashes.
             expect(run.hashTwice.second).toBe(run.hashTwice.first);
-            expect(run.hashTwice.first).toBe(run.hashes[PERTURB_TICK]);
+            expect(run.hashes[PERTURB_TICK]).toBe(run.hashTwice.second);
         }
     }, RUN_TIMEOUT_MS);
 
