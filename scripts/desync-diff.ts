@@ -9,8 +9,8 @@ import { parseDesyncReport } from '../redalert2/src/network/desync/DesyncReport'
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 
 // Everything printed can carry text from another player's file: C0/C1 controls, line and
-// paragraph separators and bidi overrides are shown as \uXXXX so the terminal never acts on them.
-const TERMINAL_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+// paragraph separators, direction marks and bidi overrides are shown as \uXXXX so the terminal never acts on them.
+const TERMINAL_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 const forTerminal = (text: string) =>
     text.replace(TERMINAL_UNSAFE, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
 

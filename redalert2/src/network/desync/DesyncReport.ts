@@ -11,6 +11,12 @@ const MAX_ITEMS = 100_000;
 const MAX_STRING = 4096;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+const CONTROL_CHARS_ALL = /[\u0000-\u001f\u007f-\u009f]/g;
+
+/** The writer's side of the parser's control-character rule: such a character becomes `\uXXXX` text. */
+function escapeControls(text: string): string {
+    return text.replace(CONTROL_CHARS_ALL, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
 
 /** An untrusted key or name made safe to print: quoted, cut, and with every control character escaped. */
 export function showUntrusted(text: string): string {
@@ -118,7 +124,10 @@ export function buildDesyncReport(input: DesyncReportInput): DesyncReport {
  * ceiling: no size cap; a game with many thousands of objects writes a report of megabytes.
  */
 function toJsonValue(value: unknown, depth: number, ancestors: object[]): unknown {
-    if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    if (typeof value === 'string') {
+        return escapeControls(value);
+    }
+    if (value === null || typeof value === 'boolean') {
         return value;
     }
     if (typeof value === 'number') {
@@ -144,7 +153,7 @@ function toJsonValue(value: unknown, depth: number, ancestors: object[]): unknow
         }
         const converted = toJsonValue(item, depth + 1, [...ancestors, value]);
         if (converted !== undefined) {
-            copy[key] = converted;
+            copy[escapeControls(key)] = converted;
         }
     }
     return copy;
@@ -208,8 +217,10 @@ function parseJson(text: string): unknown {
 function forbidKeys(value: unknown, where: string, depth: number): void {
     if (typeof value === 'string') {
         // Every string leaf of the tree may reach the diff's printed output (a field value).
-        if (value.length > MAX_STRING || CONTROL_CHARS.test(value)) {
-            throw new DesyncReportError(`${where}: a string longer than ${MAX_STRING} characters or with a control character`);
+        // Lengths are bounded per field (`str`, the turn hex) and by the 64 MiB file cap, not here:
+        // turn data is up to 2 MiB of hex and a state string may be long.
+        if (CONTROL_CHARS.test(value)) {
+            throw new DesyncReportError(`${where}: a string with a control character`);
         }
         return;
     }

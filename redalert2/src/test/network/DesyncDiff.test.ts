@@ -174,11 +174,23 @@ describe('parseDesyncReport', () => {
     });
 
     test('review 2: rejects a control character in a string value of the state tree', () => {
-    for (const bad of ['\u009b2J', '\u001b[31m', 'x'.repeat(5000)]) {
+    for (const bad of ['\u009b2J', '\u001b[31m']) {
         const report = makeReport() as any;
         report.state.objects[0].traits.HealthTrait.hitPoints = bad;
         expect(() => parseDesyncReport(JSON.parse(JSON.stringify(report)))).toThrow(/control character/);
     }
+});
+
+test('review 3: a report the game writes always parses: long strings, control characters, big turns', () => {
+    const report = makeReport({
+        state: { objects: [{ id: 1, traits: { NoteTrait: { text: 'line1\nline2\u009b', long: 'x'.repeat(10_000) } } }], players: [], traits: { 'k\u0001': 1 } } as any,
+        turns: [{ tick: 5, batches: [{ peer: 'alice', data: 'ab'.repeat(5000) }], drops: [] }],
+    });
+    const parsed = parseDesyncReport(JSON.stringify(report));
+    expect((parsed.state as any).objects[0].traits.NoteTrait.text).toBe('line1\\u000aline2\\u009b');
+    expect((parsed.state as any).objects[0].traits.NoteTrait.long.length).toBe(10_000);
+    expect(parsed.turns[0].batches[0].data.length).toBe(10_000);
+    expect(Object.keys((parsed.state as any).traits)).toEqual(['k\\u0001']);
 });
 
 test('rejects an oversized object list', () => {
