@@ -1,0 +1,89 @@
+import type { PairingChannel } from './PairingChannel';
+
+export interface RoomInfo {
+    code: string;
+    role: 'host' | 'guest';
+    expiresAt: number;
+}
+
+type SocketCtor = new (url: string) => WebSocket;
+
+/** A PairingChannel over the signalling server's WebSocket (see kflow/specs/netplay-signalling.md). */
+export class WebSocketPairingChannel implements PairingChannel {
+    private readonly packetListeners: Array<(text: string) => void> = [];
+    private readonly joinedListeners: Array<() => void> = [];
+    private readonly closedListeners: Array<(code: number) => void> = [];
+    private readonly backlog: string[] = [];
+    private ready?: { resolve(info: RoomInfo): void; reject(error: Error): void };
+
+    private constructor(private readonly socket: WebSocket) {
+        socket.onmessage = (event) => this.handle(event.data);
+        socket.onclose = (event) => {
+            this.ready?.reject(new Error(`The signalling room closed with code ${event.code}.`));
+            this.ready = undefined;
+            this.closedListeners.forEach((listener) => listener(event.code));
+        };
+    }
+
+    /** Open the socket and wait for the server's `room` message. Rejects when the server closes first. */
+    static open(url: string, Socket: SocketCtor = WebSocket): Promise<{ channel: WebSocketPairingChannel; room: RoomInfo }> {
+        return new Promise((resolve, reject) => {
+            const channel = new WebSocketPairingChannel(new Socket(url));
+            channel.ready = { resolve: (room) => resolve({ channel, room }), reject };
+        });
+    }
+
+    send(text: string): void {
+        this.socket.send(JSON.stringify({ t: 'signal', data: text }));
+    }
+
+    onPacket(listener: (text: string) => void): void {
+        this.packetListeners.push(listener);
+        for (const text of this.backlog.splice(0)) {
+            listener(text);
+        }
+    }
+
+    onPeerJoined(listener: () => void): void {
+        this.joinedListeners.push(listener);
+    }
+
+    onClosed(listener: (code: number) => void): void {
+        this.closedListeners.push(listener);
+    }
+
+    close(code = 1000): void {
+        this.socket.close(code);
+    }
+
+    private handle(raw: unknown): void {
+        let message: any;
+        try {
+            message = JSON.parse(String(raw));
+        } catch (error) {
+            console.warn('[pairing] the server sent text that is not JSON', error);
+            return;
+        }
+        switch (message?.t) {
+            case 'room':
+                this.ready?.resolve({ code: message.code, role: message.role, expiresAt: message.expiresAt });
+                this.ready = undefined;
+                break;
+            case 'peer-joined':
+                this.joinedListeners.forEach((listener) => listener());
+                break;
+            case 'signal':
+                if (typeof message.data !== 'string') {
+                    return;
+                }
+                if (this.packetListeners.length === 0) {
+                    this.backlog.push(message.data);
+                }
+                this.packetListeners.forEach((listener) => listener(message.data));
+                break;
+            default:
+                // peer-left and unknown types: nothing to do in the pairing flow.
+                break;
+        }
+    }
+}

@@ -1,0 +1,17 @@
+# Not deployed yet: a deploy and a Cloudflare account are the owner's call (task signalling-room).
+# Before the first deploy run `bunx wrangler dev` once, see the ceiling in worker.ts.
+name = "ra2yr-signalling"
+main = "worker.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Comma-separated exact Origin values of the pages that may open a room.
+ALLOWED_ORIGINS = "https://l2aggron.github.io"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "SignallingRoomDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SignallingRoomDO"]

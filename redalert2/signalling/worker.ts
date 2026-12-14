@@ -1,0 +1,133 @@
+// Cloudflare adapter: a Worker that routes, and a Durable Object that holds one room on
+// the WebSocket Hibernation API. The rules live in room.ts and router.ts. This file only
+// maps the runtime onto the room port. The runtime types are declared here by hand on
+// purpose: no @cloudflare/workers-types and no wrangler dependency.
+//
+// ceiling: no per-IP rate limit. A client can open many rooms. Upgrade path: the Cloudflare
+//   rate-limiting binding in front of /v1/host.
+// ceiling: this adapter was never run inside workerd, only against a fake DurableObjectState.
+//   Upgrade path: `bunx wrangler dev` once before the first deploy.
+import type { Role } from './protocol';
+import { SignallingRoom, type Attachment, type RoomPort, type RoomSocket } from './room';
+import { generateRoomCode } from './roomCode';
+import { createHostRoom, routeRequest } from './router';
+
+export interface HibernatableSocket extends RoomSocket {
+    serializeAttachment(value: unknown): void;
+    deserializeAttachment(): unknown;
+}
+
+export interface DurableObjectStateLike {
+    acceptWebSocket(ws: HibernatableSocket): void;
+    getWebSockets(): HibernatableSocket[];
+    storage: {
+        get<T>(key: string): Promise<T | undefined>;
+        put(key: string, value: unknown): Promise<void>;
+        deleteAll(): Promise<void>;
+        setAlarm(at: number): Promise<void>;
+    };
+}
+
+interface DurableObjectStubLike {
+    fetch(request: Request): Promise<Response>;
+}
+
+export interface Env {
+    ROOMS: {
+        idFromName(name: string): unknown;
+        get(id: unknown): DurableObjectStubLike;
+    };
+    /** Comma-separated list of exact Origin values. */
+    ALLOWED_ORIGINS: string;
+}
+
+type SocketPair = { 0: HibernatableSocket; 1: HibernatableSocket };
+
+declare const WebSocketPair: new () => SocketPair;
+
+const INTERNAL_ORIGIN = 'https://room.internal';
+
+export function allowedOrigins(env: Pick<Env, 'ALLOWED_ORIGINS'>): string[] {
+    return env.ALLOWED_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean);
+}
+
+export default {
+    async fetch(request: Request, env: Env): Promise<Response> {
+        const url = new URL(request.url);
+        const route = routeRequest({
+            method: request.method,
+            path: url.pathname,
+            upgrade: request.headers.get('Upgrade'),
+            origin: request.headers.get('Origin'),
+        }, allowedOrigins(env));
+        if (route.kind === 'error') {
+            return new Response(route.body, { status: route.status });
+        }
+        const forward = (role: Role, code: string): Promise<Response> =>
+            env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(new Request(`${INTERNAL_ORIGIN}/${role}/${code}`, request));
+        if (route.kind === 'join') {
+            return forward('guest', route.code);
+        }
+        let upgraded: Response | undefined;
+        const result = await createHostRoom(generateRoomCode, async (code) => {
+            const response = await forward('host', code);
+            upgraded = response;
+            return response;
+        });
+        return result.ok && upgraded ? upgraded : new Response('could not open a room', { status: result.status });
+    },
+};
+
+export class SignallingRoomDO {
+    private readonly room: SignallingRoom<HibernatableSocket>;
+
+    constructor(
+        private readonly state: DurableObjectStateLike,
+        _env?: unknown,
+        private readonly createPair: () => SocketPair = () => new WebSocketPair(),
+    ) {
+        const port: RoomPort<HibernatableSocket> = {
+            sockets: (role) => this.state.getWebSockets().filter((ws) => this.attachmentOf(ws)?.role === role),
+            attachment: (ws) => this.attachmentOf(ws),
+            setAttachment: (ws, attachment) => ws.serializeAttachment(attachment),
+            storage: this.state.storage,
+            setAlarm: (at) => this.state.storage.setAlarm(at),
+            now: () => Date.now(),
+        };
+        this.room = new SignallingRoom(port);
+    }
+
+    async fetch(request: Request): Promise<Response> {
+        const [, role, code] = new URL(request.url).pathname.split('/');
+        if ((role !== 'host' && role !== 'guest') || !code || request.headers.get('Upgrade') !== 'websocket') {
+            return new Response('bad internal request', { status: 400 });
+        }
+        if (role === 'host' && !(await this.room.hostAvailable())) {
+            return new Response('code taken', { status: 409 });
+        }
+        const pair = this.createPair();
+        this.state.acceptWebSocket(pair[1]);
+        await this.room.accept(pair[1], role, code);
+        return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
+    }
+
+    webSocketMessage(ws: HibernatableSocket, message: unknown): Promise<void> {
+        return this.room.onMessage(ws, message);
+    }
+
+    webSocketClose(ws: HibernatableSocket): Promise<void> {
+        return this.room.onClose(ws);
+    }
+
+    webSocketError(ws: HibernatableSocket): Promise<void> {
+        return this.room.onClose(ws);
+    }
+
+    alarm(): Promise<void> {
+        return this.room.onAlarm();
+    }
+
+    private attachmentOf(ws: HibernatableSocket): Attachment | null {
+        return (ws.deserializeAttachment() as Attachment | null) ?? null;
+    }
+}

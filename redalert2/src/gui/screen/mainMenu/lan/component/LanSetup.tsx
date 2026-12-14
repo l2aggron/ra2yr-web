@@ -6,6 +6,8 @@ import { LobbyType, PlayerStatus } from '@/gui/screen/mainMenu/lobby/component/v
 import { LanRecentPlayRecord } from '@/gui/screen/mainMenu/lan/LanRecentPlay';
 import { RECIPIENT_ALL } from '@/network/gservConfig';
 import { LanMeshSession, LanMeshSnapshot } from '@/network/lan/LanMeshSession';
+import { hostPairing, joinPairing } from '@/network/signalling/RoomCodePairing';
+import { WebSocketPairingChannel } from '@/network/signalling/WebSocketPairingChannel';
 import { LanRoomSession, LanRoomSnapshot } from '@/network/lan/LanRoomSession';
 import { PregameController } from '@/gui/screen/mainMenu/lobby/PregameController';
 import { QrCodeCard } from '@/gui/screen/mainMenu/lan/component/QrCodeCard';
@@ -330,6 +332,16 @@ export const LanSetup: React.FC<LanSetupProps> = ({
         debugRoot.lanApi = {
             sendAppMessage: (payload: unknown) => meshSession.broadcastAppMessage(payload),
             getAppMessages: () => appMessageLogRef.current.slice(),
+            // Debug hooks of the room-code pairing (task signalling-room). The UI for it is queue row 8.3e.
+            hostByCode: async (url: string) => {
+                const { channel, room } = await WebSocketPairingChannel.open(`${url}/v1/host`);
+                hostPairing(meshSession, channel);
+                return room.code;
+            },
+            joinByCode: async (url: string, code: string) => {
+                const { channel } = await WebSocketPairingChannel.open(`${url}/v1/join/${code}`);
+                joinPairing(meshSession, channel);
+            },
         };
     }, [meshSnapshot, roomSnapshot]);
 

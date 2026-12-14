@@ -1,0 +1,57 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { startSignallingServer } from '../dev-server';
+
+const ORIGIN = 'http://localhost:5173';
+const server = startSignallingServer({ port: 0, allowedOrigins: [ORIGIN] });
+afterAll(() => server.stop());
+
+const invite = 'ra2lan:json:' + JSON.stringify({ version: 1, kind: 'invite' });
+const response = 'ra2lan:json:' + JSON.stringify({ version: 1, kind: 'join-response' });
+
+function open(path: string, origin = ORIGIN) {
+    const ws = new WebSocket(`${server.url}${path}`, { headers: { Origin: origin } } as any);
+    const messages: any[] = [];
+    const waiters: Array<() => void> = [];
+    ws.onmessage = (event) => { messages.push(JSON.parse(String(event.data))); waiters.splice(0).forEach((w) => w()); };
+    const closed = new Promise<number>((resolve) => { ws.onclose = (event) => resolve(event.code); ws.onerror = () => resolve(-1); });
+    const next = async (type: string) => {
+        for (;;) {
+            const hit = messages.find((m) => m.t === type);
+            if (hit) { messages.splice(messages.indexOf(hit), 1); return hit; }
+            await new Promise<void>((resolve) => waiters.push(resolve));
+        }
+    };
+    return { ws, closed, next };
+}
+
+describe('dev server', () => {
+    test('AC-15 (server half): host and guest exchange invite and response over real sockets', async () => {
+        const host = open('/v1/host');
+        const room = await host.next('room');
+        expect(room.code).toMatch(/^[2-9A-HJKMNP-Z]{6}$/);
+        const guest = open(`/v1/join/${room.code.toLowerCase()}`);
+        await guest.next('room');
+        await host.next('peer-joined');
+        host.ws.send(JSON.stringify({ t: 'signal', data: invite }));
+        expect((await guest.next('signal')).data).toBe(invite);
+        guest.ws.send(JSON.stringify({ t: 'signal', data: response }));
+        expect((await host.next('signal')).data).toBe(response);
+        host.ws.close();
+        expect(await guest.closed).toBe(4410);
+    });
+
+    test('AC-5: a join for an unknown code closes with 4404', async () => {
+        expect(await open('/v1/join/ABCDEF').closed).toBe(4404);
+    });
+
+    test('AC-12: a foreign Origin never gets a socket', async () => {
+        expect(await open('/v1/host', 'http://evil.example').closed).toBe(-1);
+    });
+
+    test('AC-7: an oversize frame closes the sender with 1009', async () => {
+        const host = open('/v1/host');
+        await host.next('room');
+        host.ws.send('x'.repeat(20000));
+        expect(await host.closed).toBe(1009);
+    });
+});

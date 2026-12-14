@@ -292,6 +292,52 @@ export async function pairPages(host, guest, log) {
 }
 
 /**
+ * Pair the guest into the host's open room by a room code on the signalling server at
+ * `url` (ws://...), with no pasted text (task signalling-room). Both pages record the
+ * size of each signal frame they send, so the packets that crossed the server can be
+ * checked after the mesh has dropped its own copies. Returns the code, the packet
+ * sizes, the times (ms) and both pages' member lists. The guest is on the main menu
+ * when this starts.
+ */
+export async function pairByCode(host, guest, url, log) {
+    const started = now();
+    const tap = (page) => page.evaluate(() => {
+        window.__e2eSignalSizes = [];
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function (frame) {
+            try {
+                const message = JSON.parse(frame);
+                if (message?.t === 'signal') window.__e2eSignalSizes.push(message.data.length);
+            } catch { /* not a signal frame: vite's own socket */ }
+            return send.call(this, frame);
+        };
+    });
+    await Promise.all([tap(host.page), tap(guest.page)]);
+    await toLanSetup(guest.page);
+    const code = await host.page.evaluate((target) => window.__ra2debug.lanApi.hostByCode(target), url);
+    log(`  room code ${code}`);
+    const joinStarted = now();
+    await guest.page.evaluate(([target, room]) => window.__ra2debug.lanApi.joinByCode(target, room), [url, code]);
+    const connected = () => {
+        const members = window.__ra2debug?.lan?.meshSnapshot?.members ?? [];
+        return members.length === 2 && members.every((member) => member.isSelf || member.status === 'connected');
+    };
+    await waitFor(host.page, () => window.__ra2debug?.lan?.roomSnapshot?.canStart === true,
+        null, 30_000, 'the host room never allowed the start');
+    await Promise.all([host, guest].map((side) => waitFor(side.page, connected, null, 30_000,
+        `the ${side.role} mesh did not list two connected members`)));
+    const connectMs = now() - joinStarted;
+    const sizes = async (page) => page.evaluate(() => window.__e2eSignalSizes);
+    const hostPackets = await sizes(host.page);
+    const guestPackets = await sizes(guest.page);
+    log(`  invite ${hostPackets} chars, join response ${guestPackets} chars, paired in ${connectMs} ms`);
+    return {
+        code, hostPackets, guestPackets, connectMs, totalMs: now() - started,
+        host: await lanSnapshot(host.page), guest: await lanSnapshot(guest.page),
+    };
+}
+
+/**
  * Arm the hash tap and the match tap on a page that is not in a game yet. The
  * installer runs synchronously when GameScreen.onGameStart publishes
  * `__ra2debug.game` (after the turn manager exists and before tick 0 runs), so no

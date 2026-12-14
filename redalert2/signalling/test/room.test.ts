@@ -1,0 +1,180 @@
+import { describe, expect, test } from 'bun:test';
+import { CLOSE, MAX_FRAME_BYTES, MAX_SIGNALS_PER_SOCKET, ROOM_TTL_MS } from '../protocol';
+import { SignallingRoom } from '../room';
+import { FakePort, FakeSocket } from './fakePort';
+
+const invite = 'ra2lan:json:' + JSON.stringify({ version: 1, kind: 'invite', roomId: 'r' });
+const response = 'ra2lan:json:' + JSON.stringify({ version: 1, kind: 'join-response' });
+const signal = (data: string) => JSON.stringify({ t: 'signal', data });
+
+async function open() {
+    const port = new FakePort();
+    const room = new SignallingRoom(port);
+    const host = port.connect('host');
+    await room.accept(host, 'host', 'AB23CD');
+    return { port, room, host };
+}
+async function join(port: FakePort, room: SignallingRoom, label = 'guest') {
+    const guest = port.connect(label);
+    await room.accept(guest, 'guest', 'AB23CD');
+    return guest;
+}
+
+describe('SignallingRoom', () => {
+    test('AC-1: the host gets a room message with its code and an expiry', async () => {
+        const { port, host } = await open();
+        expect(host.sent).toEqual([{ t: 'room', code: 'AB23CD', role: 'host', expiresAt: port.clock + ROOM_TTL_MS }]);
+        expect(port.alarmAt).toBe(port.clock + ROOM_TTL_MS);
+        expect(host.closed).toBeUndefined();
+    });
+
+    test('AC-3: a joining guest gets its room message and the host gets peer-joined', async () => {
+        const { port, room, host } = await open();
+        const guest = await join(port, room);
+        expect(guest.sent[0]).toMatchObject({ t: 'room', code: 'AB23CD', role: 'guest' });
+        expect(host.of('peer-joined')).toHaveLength(1);
+    });
+
+    test('AC-4: a signal reaches the other role only, unchanged, and no other room', async () => {
+        const { port, room, host } = await open();
+        const guest = await join(port, room);
+        const other = await open();
+        await room.onMessage(host, signal(invite));
+        expect(guest.of('signal')).toEqual([{ t: 'signal', data: invite }]);
+        expect(host.of('signal')).toHaveLength(0);
+        expect(other.host.of('signal')).toHaveLength(0);
+        await room.onMessage(guest, signal(response));
+        expect(host.of('signal')).toEqual([{ t: 'signal', data: response }]);
+        expect(guest.of('signal')).toHaveLength(1);
+    });
+
+    test('AC-5: a guest for a code with no host is closed with 4404 and nothing is stored', async () => {
+        const port = new FakePort();
+        const room = new SignallingRoom(port);
+        const guest = port.connect('guest');
+        await room.accept(guest, 'guest', 'AB23CD');
+        expect(guest.closed?.code).toBe(CLOSE.NO_ROOM);
+        expect(port.data.size).toBe(0);
+        expect(port.alarmAt).toBeUndefined();
+    });
+
+    test('AC-6: a second guest is closed with 4409 and the first keeps working', async () => {
+        const { port, room, host } = await open();
+        const guest = await join(port, room);
+        const third = await join(port, room, 'third');
+        expect(third.closed?.code).toBe(CLOSE.FULL);
+        expect(guest.closed).toBeUndefined();
+        expect(host.of('peer-joined')).toHaveLength(1);
+        await room.onMessage(host, signal(invite));
+        expect(third.of('signal')).toHaveLength(0);
+    });
+
+    test('a second host on a live room is refused with 4409 and the room is untouched', async () => {
+        const { port, room, host } = await open();
+        expect(await room.hostAvailable()).toBe(false);
+        const second = port.connect('host2');
+        await room.accept(second, 'host', 'ZZ23CD');
+        expect(second.closed?.code).toBe(CLOSE.FULL);
+        expect(host.closed).toBeUndefined();
+        expect(await port.storage.get<any>('room')).toMatchObject({ code: 'AB23CD' });
+    });
+
+    test('hostAvailable is true for an empty room', async () => {
+        expect(await new SignallingRoom(new FakePort()).hostAvailable()).toBe(true);
+    });
+
+    test('AC-7: an oversize frame closes the sender with 1009 and forwards nothing', async () => {
+        const { port, room, host } = await open();
+        const guest = await join(port, room);
+        await room.onMessage(host, 'x'.repeat(MAX_FRAME_BYTES + 1));
+        expect(host.closed?.code).toBe(CLOSE.TOO_LARGE);
+        expect(guest.of('signal')).toHaveLength(0);
+    });
+
+    const table: Array<[string, unknown, number]> = [
+        ['binary', new Uint8Array([1]).buffer, CLOSE.UNSUPPORTED],
+        ['not JSON', 'nope', CLOSE.POLICY],
+        ['not a signal', JSON.stringify({ t: 'room' }), CLOSE.POLICY],
+        ['gzip', signal('ra2lan:gzip:AAAA'), CLOSE.POLICY],
+        ['wrong kind for the host', signal(response), CLOSE.POLICY],
+    ];
+    for (const [name, raw, code] of table) {
+        test(`AC-8: ${name} closes the sender with ${code} and forwards nothing`, async () => {
+            const { port, room, host } = await open();
+            const guest = await join(port, room);
+            await room.onMessage(host, raw as any);
+            expect(host.closed?.code).toBe(code);
+            expect(guest.of('signal')).toHaveLength(0);
+        });
+    }
+
+    test('AC-9: the 9th signal of a socket closes it with 1008 and is not forwarded', async () => {
+        const { port, room, host } = await open();
+        const guest = await join(port, room);
+        for (let i = 0; i < MAX_SIGNALS_PER_SOCKET; i += 1) {
+            await room.onMessage(host, signal(invite));
+        }
+        expect(host.closed).toBeUndefined();
+        expect(guest.of('signal')).toHaveLength(MAX_SIGNALS_PER_SOCKET);
+        await room.onMessage(host, signal(invite));
+        expect(host.closed?.code).toBe(CLOSE.POLICY);
+        expect(guest.of('signal')).toHaveLength(MAX_SIGNALS_PER_SOCKET);
+    });
+
+    test('AC-10 and AC-10a: the alarm closes every socket with 4408 and empties storage', async () => {
+        const { port, room, host } = await open();
+        const guest = await join(port, room);
+        await room.onAlarm();
+        expect(host.closed?.code).toBe(CLOSE.EXPIRED);
+        expect(guest.closed?.code).toBe(CLOSE.EXPIRED);
+        expect(port.data.size).toBe(0);
+    });
+
+    test('a guest who arrives after the expiry time is closed with 4408', async () => {
+        const { port, room } = await open();
+        port.clock += ROOM_TTL_MS + 1;
+        const guest = await join(port, room);
+        expect(guest.closed?.code).toBe(CLOSE.EXPIRED);
+    });
+
+    test('AC-11: when the host closes, the guest gets 4410 and the room is gone', async () => {
+        const { port, room, host } = await open();
+        const guest = await join(port, room);
+        host.closed = { code: 1001 };
+        await room.onClose(host);
+        expect(guest.closed?.code).toBe(CLOSE.HOST_GONE);
+        expect(port.data.size).toBe(0);
+        await room.onClose(guest);
+        expect(host.of('peer-left')).toHaveLength(0);
+        const late = await join(port, room, 'late');
+        expect(late.closed?.code).toBe(CLOSE.NO_ROOM);
+    });
+
+    test('when the guest closes, the host gets peer-left, and a new guest may join', async () => {
+        const { port, room, host } = await open();
+        const guest = await join(port, room);
+        guest.closed = { code: 1001 };
+        await room.onClose(guest);
+        expect(host.of('peer-left')).toHaveLength(1);
+        expect(host.closed).toBeUndefined();
+        const again = await join(port, room, 'again');
+        expect(again.closed).toBeUndefined();
+        expect(host.of('peer-joined')).toHaveLength(2);
+    });
+
+    test('a message on a room that expired is refused and not forwarded', async () => {
+        const { port, room, host } = await open();
+        const guest = await join(port, room);
+        await port.storage.deleteAll();
+        await room.onMessage(host, signal(invite));
+        expect(host.closed?.code).toBe(CLOSE.NO_ROOM);
+        expect(guest.of('signal')).toHaveLength(0);
+    });
+
+    test('a message from a socket the room never accepted is refused', async () => {
+        const { port, room } = await open();
+        const stray: FakeSocket = port.connect('stray');
+        await room.onMessage(stray, signal(invite));
+        expect(stray.closed?.code).toBe(CLOSE.POLICY);
+    });
+});
