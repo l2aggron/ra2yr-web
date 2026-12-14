@@ -124,10 +124,10 @@ export class RadarTrait {
             this.addEventForPlayer(RadarEventType.SuperweaponActivated, combatant, tile, game, true);
         }
     }
-    addEventForPlayer(eventType: RadarEventType, player: any, tile: any, game: any, announce: boolean): void {
+    addEventForPlayer(eventType: RadarEventType, player: any, tile: any, game: any, announce: boolean): boolean {
         const radarTrait = player.radarTrait;
         if (!radarTrait)
-            return;
+            return false;
         const radarRules = game.rules.general.radar;
         radarTrait.activeEvents = radarTrait.activeEvents.filter((event: any) => game.currentTick - event.startTick < radarRules.getEventDuration(event.type));
         // Retail skips the suppression loop for non-suppressible types (0x65FA8A). ceiling: applied to
@@ -145,6 +145,8 @@ export class RadarTrait {
             });
             game.events.dispatch(new RadarEvent(player, eventType, tile, announce));
         }
+        // The retail return value of RadarEventClass::Create: 1 when an event was made.
+        return !hasExistingEvent;
     }
     /** SPEC-NET-HASHCOV-6, in debugGetState key order. A house goes in as its name. */
     getHash(): number {

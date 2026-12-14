@@ -11,7 +11,7 @@ export class InfiltrateBuildingTask extends EnterBuildingTask {
     }
     onEnter(e: any): void {
         this.game.unspawnObject(e);
-        e.agentTrait?.infiltrate(e, this.target, this.game);
-        this.game.events.dispatch(new BuildingInfiltrationEvent(this.target, e));
+        const outcome = e.agentTrait?.infiltrate(e, this.target, this.game);
+        this.game.events.dispatch(new BuildingInfiltrationEvent(this.target, e, outcome));
     }
 }

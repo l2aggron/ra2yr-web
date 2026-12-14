@@ -18,6 +18,7 @@ import { isGattlingSpinningUp } from '@/game/gameobject/trait/GattlingTrait';
 import { WeaponType } from '@/game/WeaponType';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { isEnslaved, canTakeOrders } from '@/game/gameobject/unit/isEnslaved';
+import { InfiltrationBranch } from '@/game/gameobject/trait/AgentTrait';
 
 /**
  * Port of TechnoClass::VoiceAttack 0x7090A0: the line for an explicit attack order follows the
@@ -104,6 +105,16 @@ const CREATED_EVENT_EVA_LINES: Partial<Record<RadarEventType, string>> = {
     [RadarEventType.BeaconPlaced]: 'EVA_BeaconDetected',
     [RadarEventType.BridgeRepaired]: 'EVA_BridgeRepaired',
     [RadarEventType.GarrisonAbandoned]: 'EVA_StructureAbandoned',
+};
+
+// EVA lines of BuildingClass::Infiltrate 0x4571E0 by branch: [victim, spy] (c:74185-74292, asm:151077-151341).
+const INFILTRATION_EVA_LINES: Record<number, [string[], string[]]> = {
+    [InfiltrationBranch.Radar]: [['EVA_RadarSabotaged'], ['EVA_BuildingInfRadarSabotaged']],
+    [InfiltrationBranch.Power]: [['EVA_PowerSabotaged'], ['EVA_BuildingInfiltrated', 'EVA_EnemyBasePoweredDown']],
+    [InfiltrationBranch.TechSteal]: [['EVA_TechnologyStolen'], ['EVA_BuildingInfiltrated', 'EVA_NewTechnologyAcquired']],
+    [InfiltrationBranch.SuperWeapon]: [['EVA_BuildingInfiltrated'], ['EVA_BuildingInfiltrated']],
+    [InfiltrationBranch.Cash]: [['EVA_CashStolen'], ['EVA_BuildingInfCashStolen']],
+    [InfiltrationBranch.Veteran]: [['EVA_TechnologyStolen'], ['EVA_BuildingInfiltrated', 'EVA_NewTechnologyAcquired']],
 };
 
 export class SoundHandler {
@@ -208,6 +219,9 @@ export class SoundHandler {
                 break;
             case EventType.RadarEvent:
                 this.handleRadarEventSound(event);
+                break;
+            case EventType.BuildingInfiltration:
+                this.handleInfiltrationEva(event);
                 break;
             case EventType.SuperWeaponReady:
                 this.handleSuperWeaponReadySound(event);
@@ -415,6 +429,30 @@ export class SoundHandler {
             if ((health <= yellowThreshold && yellowThreshold < health + damagePercent) ||
                 (health <= redThreshold && redThreshold < health + damagePercent)) {
                 this.worldSound.playEffect(SoundKey.BuildingDamageSound, event.target, event.target.owner);
+            }
+        }
+    }
+    private handleInfiltrationEva(event: any): void {
+        const outcome = event.outcome;
+        const lines = outcome && INFILTRATION_EVA_LINES[outcome.branch as InfiltrationBranch];
+        if (!lines || !this.player) {
+            return;
+        }
+        // Retail voices the line only when RadarEventClass::Create made the local event (v14); the victim's super weapon
+        // line is the one exception (asm:151163-151166). A victim with a SpySat building hears no Radar line (+22394).
+        const radarMuted = outcome.branch === InfiltrationBranch.Radar && outcome.victimSpySat;
+        let played: string[] | undefined;
+        if (event.target.owner === this.player) {
+            if (outcome.victimEvent || outcome.branch === InfiltrationBranch.SuperWeapon) {
+                played = lines[0];
+            }
+        }
+        else if (event.source.owner === this.player && outcome.spyEvent) {
+            played = lines[1];
+        }
+        if (played && !radarMuted) {
+            for (const line of played) {
+                this.eva.play(line);
             }
         }
     }
