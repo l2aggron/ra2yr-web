@@ -1104,6 +1104,38 @@ export class Game {
         this.savourEndTick = endTick;
         this._onResultFlagged.dispatch(this, undefined);
     }
+    // Retail Flag_To_Win 0x4FC9E0 for the local house, as trigger actions 1 and 2 call it
+    // (0x6DD8B0, WinnerLoserExecutor). It acts only while IsWinner, IsGameOver and IsLoser
+    // (house+503/+502/+504) are clear (c:213651), so a flagged result of either kind stays.
+    // A lobby observer is flagged with no result, as in acceptDefeat. SPEC-HSCN-33, SPEC-HSCN-66.
+    // ceiling: in a campaign retail ends a win only once house+0x27C > 0 (c:210218,
+    // SPEC-HSCN-35 unknown); the port ends it when the savour runs out, so a mission where
+    // that field is above 0 ends too early. Upgrade path: read the writer of house+0x27C and
+    // gate end() on it in update.
+    // The triggers keep running during the savour; whether IsGameOver stops them is row 1.4b.
+    flagToWin() {
+        if (this.status === GameStatus.Ended || this.resultFlagTick !== undefined) {
+            return;
+        }
+        this.flagResult(this.localPlayer?.country ? 'win' : undefined);
+    }
+    // Retail Flag_To_Lose 0x4FCBD0 for the local house: it clears IsWinner (c:213762) and acts
+    // while IsGameOver and IsLoser are clear, restarting the savour timer (c:213769-213812).
+    // So a lose flag replaces a win flag and leaves a lose flag (or an observer's flag) as it
+    // is. SPEC-HSCN-34, SPEC-HSCN-66.
+    // ceiling: a lobby observer's flag has no result, so a Winner flag and then a Loser flag do
+    // not restart its savour, where retail clears IsWinner and restarts the timer (c:213762,
+    // c:213769). The flag is client-local and not hashed (SPEC-HSCN-67). Upgrade path: keep the
+    // flag kind apart from localResult and let a lose flag replace an observer's win flag.
+    flagToLose() {
+        if (this.status === GameStatus.Ended) {
+            return;
+        }
+        if (this.resultFlagTick !== undefined && this.localResult !== 'win') {
+            return;
+        }
+        this.flagResult(this.localPlayer?.country ? 'lose' : undefined);
+    }
     end() {
         if (this.status !== GameStatus.Ended) {
             this.status = GameStatus.Ended;

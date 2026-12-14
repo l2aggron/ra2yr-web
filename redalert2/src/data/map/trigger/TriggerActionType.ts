@@ -1,5 +1,7 @@
 export enum TriggerActionType {
     NoAction = 0,
+    Winner = 1,
+    Loser = 2,
     FireSale = 9,
     TextTrigger = 11,
     DestroyTrigger = 12,

@@ -10,7 +10,8 @@ import { ActionFactory } from '@/game/action/ActionFactory';
 import { ActionQueue } from '@/game/action/ActionQueue';
 import { DevToolsApi } from '@/tools/DevToolsApi';
 import { GameAnimationLoop } from '@/engine/GameAnimationLoop';
-import { GameResultPopup, GameResultType } from '@/gui/screen/game/component/GameResultPopup';
+import { GameResultPopup } from '@/gui/screen/game/component/GameResultPopup';
+import { gameResultPresentation } from '@/gui/screen/game/gameResultPresentation';
 import { jsx } from '@/gui/jsx/jsx';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 import { StorageKey } from '@/LocalPrefs';
@@ -1389,8 +1390,9 @@ export class GameScreen extends RootScreen {
         this.toastApi?.push?.('Game saved');
     }
     // Retail Flag_To_Win 0x4FC9E0 prints TXT_VICTORIOUS and plays
-    // EVA_YouAreVictorious when it flags the result (c:213709-213714). The
-    // match goes on (SPEC-END-22). A second flag is retail Flag_To_Lose
+    // EVA_YouAreVictorious when it flags the result (c:213709-213714); in a
+    // campaign TXT_SCENARIO_WON and EVA_MissionAccomplished (c:213719-213724,
+    // gameResultPresentation). The match goes on (SPEC-END-22). A second flag is retail Flag_To_Lose
     // 0x4FCBD0 for a winner defeated during the savour (c:213761-213812): the
     // old popup goes and the Defeat popup with EVA_YouHaveLost comes.
     private onResultFlagged(game: any, localPlayer: any, eva: any): void {
@@ -1420,11 +1422,11 @@ export class GameScreen extends RootScreen {
         const result: { isVictory: boolean; isObserver: boolean; popup?: any } = { isVictory, isObserver };
         this.gameResult = result;
         const popupVictory = isVictory && !isObserver;
+        // A campaign shows the Sp frames and the mission lines, else the Mp ones (SPEC-HSCN-66).
+        const presentation = gameResultPresentation({ isCampaign: Boolean(game?.isCampaign), isVictory, isObserver });
         if (this.jsxRenderer && this.viewport) {
             [result.popup] = this.jsxRenderer.render(jsx(GameResultPopup, {
-                type: popupVictory
-                    ? GameResultType.MpVictory
-                    : GameResultType.MpDefeat,
+                type: presentation.frame,
                 viewport: this.viewport.value
             }));
         }
@@ -1437,8 +1439,8 @@ export class GameScreen extends RootScreen {
                 debugRoot.resultPopupType = popupVictory ? 'victory' : 'defeat';
             }
         }
-        if (!isObserver) {
-            eva?.play?.(isVictory ? 'EVA_YouAreVictorious' : 'EVA_YouHaveLost');
+        if (presentation.eva) {
+            eva?.play?.(presentation.eva);
         }
     }
     private hideGameResult(): void {
