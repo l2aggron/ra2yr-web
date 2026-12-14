@@ -132,7 +132,7 @@ export class MessageList {
     defaultTimeoutTicks: number;
     maxMessages: number;
     localPlayer: any;
-    isComposing: boolean;
+    private editLineOpen = false;
     messages: Message[];
     private now: () => number;
     private playIncomingMessage: () => void;
@@ -148,9 +148,29 @@ export class MessageList {
         this.localPlayer = localPlayer;
         this.now = now;
         this.playIncomingMessage = playIncomingMessage;
-        this.isComposing = false;
         this.messages = [];
         this._onNewMessage = new EventDispatcher();
+    }
+    /** True while the chat edit line is open; retail MessageListClass+0x19. */
+    get isComposing(): boolean {
+        return this.editLineOpen;
+    }
+    /**
+     * Retail 0x5D4210 (c:391380-391412): an open line only redraws; otherwise the
+     * line takes a slot, so the oldest message goes once when the list is full.
+     */
+    openEditLine() {
+        if (this.editLineOpen) {
+            return;
+        }
+        if (this.messages.length + 1 > this.maxMessages) {
+            this.messages.shift();
+        }
+        this.editLineOpen = true;
+    }
+    /** Retail 0x5D4390 (c:391485-391515): the slot returns and nothing is dropped. */
+    closeEditLine() {
+        this.editLineOpen = false;
     }
     get onNewMessage() {
         return this._onNewMessage.asEvent();
@@ -206,10 +226,14 @@ export class MessageList {
                 animate: !silent && i === 0,
                 expiresAt: time + timeoutTicks * RETAIL_MESSAGE_TICK_MS,
             };
+            // Retail AddMessage drops the oldest message once, before it lists a new
+            // one past the cap (c:391132-391158). An open edit line counts as a listed
+            // message and takes one slot off the cap (max 6 -> 5, c:391468).
+            const e = this.editLineOpen ? 1 : 0;
+            if (this.messages.length + e + 1 > this.maxMessages - e) {
+                this.messages.shift();
+            }
             this.messages.push(msg);
-            // Retail removes the oldest message before it lists a new one past the
-            // cap (c:391139-391157).
-            this.messages.splice(0, this.messages.length - this.maxMessages);
             this._onNewMessage.dispatch(this as any, msg);
             if (i === 0 && !silent) {
                 this.playIncomingMessage();

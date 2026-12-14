@@ -7,7 +7,7 @@ export class ChatTypingHandler {
         if (!this.isTyping) {
             this.keyboardHandler.pause();
             this.arrowScrollHandler.pause();
-            this.messageList.isComposing = true;
+            this.messageList.openEditLine();
             this.isTyping = true;
         }
     }
@@ -15,7 +15,7 @@ export class ChatTypingHandler {
         if (this.isTyping) {
             this.keyboardHandler.unpause();
             this.arrowScrollHandler.unpause();
-            this.messageList.isComposing = false;
+            this.messageList.closeEditLine();
             this.isTyping = false;
         }
     }
@@ -39,6 +39,6 @@ export class ChatTypingHandler {
     dispose(): void {
         this.keyboardHandler.unpause();
         this.arrowScrollHandler.unpause();
-        this.messageList.isComposing = false;
+        this.messageList.closeEditLine();
     }
 }
