@@ -146,7 +146,8 @@ export class GameObject {
     /**
      * Appends the hash terms of the class's own simulation fields (outside traits), in the key
      * order of `debugGetFields`. A subclass calls `super.getHashFields(out)` first. The base
-     * object has none.
+     * object folds none. Skipped: isCrashing (set by CrashableTrait once the hit points reach 0,
+     * which HealthTrait folds) and deathType (set on the death that removes the object).
      */
     getHashFields(_out: number[]): void {}
     /** The fields `getHashFields` folds, as JSON values, in the same key order. */

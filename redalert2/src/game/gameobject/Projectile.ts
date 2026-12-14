@@ -145,7 +145,10 @@ export class Projectile extends GameObject {
      */
     getHashFields(out: number[]): void {
         super.getHashFields(out);
-        out.push(this.state, this.detonationTimer, this.collisionType);
+        out.push(this.state);
+        // A double: `2.5 * 15` sets it to 37.5, and the countdown keeps the fraction.
+        pushHashDouble(out, this.detonationTimer);
+        out.push(this.collisionType);
         pushHashDouble(out, this.direction);
         out.push(this.zone, this.isShrapnel ? 1 : 0, this.isNuke ? 1 : 0);
         pushHashDouble(out, this.baseDamageMultiplier);

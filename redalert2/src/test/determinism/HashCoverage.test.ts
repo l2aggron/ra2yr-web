@@ -1695,7 +1695,7 @@ const TABLE_OBJECTS: TraitCase[] = [
         make: makeProjectile,
         fields: [
             projectileField('state', (t) => (t.state = ProjectileState.Impact)),
-            projectileField('detonationTimer', (t) => bump(t, 'detonationTimer')),
+            projectileField('detonationTimer', (t) => bump(t, 'detonationTimer', 0.25)),
             projectileField('collisionType', (t) => bump(t, 'collisionType')),
             projectileField('direction', (t) => bump(t, 'direction', DBL)),
             projectileField('zone', (t) => (t.zone = ZoneType.Ground)),
