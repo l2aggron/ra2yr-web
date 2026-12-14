@@ -181,3 +181,118 @@ Y=x,1,0,0,0,0,0,0,A
         expect(parseModEncNames('scriptActions', script).get(3)).toBe('Attack Quarry Type');
     });
 });
+
+// Layouts below are copied from retail maps (all01umd.map from mapsmd03.mix): a base node is
+// `000=YAPPPT,46,69` under a house section, a team type is a section named in [TeamTypes] with
+// `Droppod=yes`, a placed structure starts with its owner.
+const MECHANICS = `
+[Basic]
+CivEvac=yes
+
+[Houses]
+0=Americans
+1=Alliance
+
+[Americans]
+NodeCount=0
+
+[Alliance]
+NodeCount=2
+000=YAPPPT,46,69
+001=GAGATE_A,47,70
+
+[BuildingTypes]
+0=CAPOWR01
+1=MYGATE
+
+[CAPOWR01]
+TechLevel=-1
+Strength=800
+
+[MYGATE]
+Image=GAGATE_A
+Gate=yes
+
+[GAGATE_A]
+Gate=no
+
+[TeamTypes]
+0=T_YES
+1=T_TRUE
+2=T_ONE
+3=T_NO
+4=T_NONE
+
+[T_YES]
+Droppod=yes
+[T_TRUE]
+Droppod=true
+[T_ONE]
+Droppod=1
+[T_NO]
+Droppod=no
+[T_NONE]
+Name=none
+
+[Structures]
+1=Americans,GAGATE_A,256,83,105,0
+2=Americans,GAGATE_A,256,84,105,0
+3=Alliance,GAGATE_A,256,85,105,0
+4=Americans,GAPOWR,256,86,105,0
+`;
+
+describe('parseMission mechanics (3.5a)', () => {
+    const m = parseMission(MECHANICS, { map: 'm', source: 'm', typeNames: new Set(['GAGATE_A', 'GAPOWR']) } as any).mechanics;
+
+    test('3.5a AC-1: lists the team types whose Droppod is true, read like the port reader (yes, true, 1)', () => {
+        expect(m.droppodTeams).toEqual(['T_YES', 'T_TRUE', 'T_ONE']);
+    });
+
+    test('3.5a AC-2: counts each placed structure type by owner house', () => {
+        expect(m.structureOwners).toEqual({ GAGATE_A: { Americans: 2, Alliance: 1 }, GAPOWR: { Americans: 1 } });
+    });
+
+    test('3.5a AC-3: counts the types named by the base nodes of the houses in [Houses]', () => {
+        expect(m.baseNodes).toEqual({ YAPPPT: { Alliance: 1 }, GAGATE_A: { Alliance: 1 } });
+    });
+
+    test('3.5a AC-4: records keys of sections named in typeNames or in the map own type lists', () => {
+        expect(m.overrides).toEqual({
+            GAGATE_A: { Gate: 'no' },
+            CAPOWR01: { TechLevel: '-1', Strength: '800' },
+            MYGATE: { Image: 'GAGATE_A', Gate: 'yes' },
+        });
+    });
+
+    test('3.5a AC-5: reports [Basic] CivEvac, null when absent', () => {
+        expect(m.civEvac).toBe('yes');
+        expect(parseMission('[Basic]\nName=x\n', { map: 'n', source: 'n' }).mechanics.civEvac).toBeNull();
+    });
+
+    test('3.5a AC-6: a map without such data gives empty mechanics', () => {
+        expect(parseMission('', { map: 'e', source: 'e' }).mechanics).toEqual({
+            structureOwners: {},
+            baseNodes: {},
+            droppodTeams: [],
+            overrides: {},
+            civEvac: null,
+            createdBuildings: {},
+        });
+    });
+
+    test('3.5a AC-2b: action 125 (Create Building At) counts its building name by the trigger house, one per use', () => {
+        const text = [
+            '[Triggers]',
+            '0A=Soviet2 Country,<none>,Setup,1,1,1,1,0',
+            '0B=YuriCountry,<none>,Gun,1,1,1,1,0',
+            '[Actions]',
+            // 125 twice (NAPOWR), a media action between, then another house's 125; P1=10, P2=name, P7=waypoint
+            '0A=3,125,10,NAPOWR,0,0,0,0,DC,19,0,Sound,0,0,0,0,A,125,10,NAPOWR,0,0,0,0,DF',
+            '0B=1,125,10,YAGGUN,0,0,0,0,BW',
+            '0C=1,125,10,NAPOWR,0,0,0,0,BW',
+        ].join('\n');
+        const c = parseMission(text, { map: 'x', source: 'x' });
+        expect(c.mechanics.createdBuildings).toEqual({ NAPOWR: { 'Soviet2 Country': 2 }, YAGGUN: { YuriCountry: 1 } });
+        expect(c.problems.some(p => p.includes('0C'))).toBe(true);
+    });
+});

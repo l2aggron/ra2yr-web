@@ -20,11 +20,13 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MixFile } from "../redalert2/src/data/MixFile";
 import { IniFile } from "../redalert2/src/data/IniFile";
+import { iniReadBool } from "../redalert2/src/data/IniSection";
 import { VirtualFile } from "../redalert2/src/data/vfs/VirtualFile";
 import { TriggerEventType } from "../redalert2/src/data/map/trigger/TriggerEventType";
 import { TriggerActionType } from "../redalert2/src/data/map/trigger/TriggerActionType";
+import { locomotorTypesByClsId } from "../redalert2/src/game/type/LocomotorType";
 import { detectRetailDir } from "./detect-retail";
-import { parseMission, parseModEncNames, type MediaResolver, type MissionCensus } from "./lib/mission-census";
+import { parseMission, parseModEncNames, type MediaResolver, type MissionCensus, type MissionMechanics } from "./lib/mission-census";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -141,7 +143,10 @@ interface MissionEntry extends MissionCensus {
     /** True when battle(md).ini names this map as the scenario of a battle (the campaign list). */
     inBattleIni: boolean;
     /** Other archives that hold a map of the same name, and whether their bytes match. */
-    alsoIn: { archive: string; identical: boolean }[];
+    alsoIn: { archive: string; identical: boolean; mechanics?: MissionMechanics }[];
+    /** Override sections the map has that rules(md).ini lacks, and keys it sets that rules never does (`Section.Key`). */
+    unsetKeys: string[];
+    newTypes: string[];
 }
 
 /** What rules(md).ini says of an object type a mission places or asks for. */
@@ -149,6 +154,11 @@ interface TypeFact {
     kind: "infantry" | "unit" | "aircraft" | "structure" | "unlisted";
     techLevel: number | null;
     prerequisite: string | null;
+    /** `Gate=` (BuildingType +0x16B7), read like retail ReadBool. */
+    gate: boolean;
+    hasSpotlight: boolean;
+    /** `Locomotor=` CLSID as written, null when the type sets none. */
+    locomotor: string | null;
 }
 const typeFacts: Record<string, Record<string, TypeFact>> = {};
 const RULE_LISTS = { InfantryTypes: "infantry", VehicleTypes: "unit", AircraftTypes: "aircraft", BuildingTypes: "structure" } as const;
@@ -179,10 +189,30 @@ for (const campaign of CAMPAIGNS) {
                 kind,
                 techLevel: section?.has("TechLevel") ? section.getNumber("TechLevel") : null,
                 prerequisite: section?.has("Prerequisite") ? section.getString("Prerequisite") : null,
+                gate: iniReadBool(section, "Gate", false),
+                hasSpotlight: iniReadBool(section, "HasSpotlight", false),
+                locomotor: section?.has("Locomotor") ? section.getString("Locomotor") : null,
             };
         }
     }
     typeFacts[campaign.name] = facts;
+    const typeNames = new Set(Object.keys(facts));
+    // Keys of the rules sections, to tell which override keys rules(md).ini never sets.
+    const ruleKeys = (name: string) => rules?.getSection(name)?.entries.keys();
+    const diffOverrides = (mechanics: MissionMechanics) => {
+        const unsetKeys: string[] = [];
+        const newTypes: string[] = [];
+        for (const [section, keys] of Object.entries(mechanics.overrides)) {
+            const known = ruleKeys(section);
+            if (!known) {
+                newTypes.push(section);
+                continue;
+            }
+            const set = new Set(known);
+            for (const key of Object.keys(keys)) if (!set.has(key)) unsetKeys.push(`${section}.${key}`);
+        }
+        return { unsetKeys, newTypes };
+    };
     // ceiling: a battle(md).ini scenario missing from campaign.maps is not reported in `absent`;
     // all 14 + 28 stock scenarios are listed (review 2026-11-25). Report the reverse difference if the list grows.
     const battle = ini(`battle${campaign.iniSuffix}.ini`);
@@ -207,12 +237,18 @@ for (const campaign of CAMPAIGNS) {
             continue;
         }
         const texts = holders.map(h => h.mix.openFile(map).readAsString());
-        const census = parseMission(texts[0], { map, source: holders[0].name, resolve });
+        const census = parseMission(texts[0], { map, source: holders[0].name, resolve, typeNames });
         missions.push({
             ...census,
+            ...diffOverrides(census.mechanics),
             campaign: campaign.name,
             inBattleIni: scenarios.has(map),
-            alsoIn: holders.slice(1).map((h, i) => ({ archive: h.name, identical: texts[i + 1] === texts[0] })),
+            alsoIn: holders.slice(1).map((h, i) => {
+                const identical = texts[i + 1] === texts[0];
+                // A copy with other text can carry other mechanics; the game loads the first archive's copy.
+                const mechanics = identical ? undefined : parseMission(texts[i + 1], { map, source: h.name, resolve, typeNames }).mechanics;
+                return { archive: h.name, identical, mechanics };
+            }),
         });
     }
 }
@@ -234,3 +270,66 @@ const per = (c: string) => missions.filter(m => m.campaign === c).length;
 console.log(`yr: ${per("yr")} maps, ra2: ${per("ra2")} maps, absent: ${absent.length}`);
 for (const m of missions) console.log(`  ${m.campaign} ${m.map.padEnd(14)} ${m.source.padEnd(14)} events ${m.events.total} actions ${m.actions.total} script steps ${m.scripts.actionsTotal} teams ${m.teams.count}${m.problems.length ? ` problems ${m.problems.length}` : ""}`);
 console.log(`wrote ${outFile}`);
+
+// Mechanics summary (3.5a): what each YR map sets that a skirmish never does.
+const yrFacts = typeFacts.yr ?? {};
+const total = (r: Record<string, Record<string, number>>, pick: (type: string) => boolean) =>
+    Object.entries(r)
+        .filter(([t]) => pick(t))
+        .map(([t, by]) => `${t}[${Object.entries(by).map(([h, n]) => `${h}:${n}`).join(",")}]`)
+        .join(" ");
+// A CLSID the port's locomotorTypesByClsId lacks is a DropPod, Tunnel or Mech locomotor (or a typo).
+const clsKnown = (v: string) => [...locomotorTypesByClsId.keys()].some(k => k.toUpperCase() === v.trim().toUpperCase());
+/** Every object type a mission places or asks for, from any list. */
+function placedTypes(m: MissionCensus): Set<string> {
+    return new Set([
+        ...Object.keys(m.mechanics.structureOwners),
+        ...Object.keys(m.mechanics.baseNodes),
+        ...Object.keys(m.mechanics.overrides),
+        ...Object.keys(m.mechanics.createdBuildings),
+        ...Object.keys(m.types.infantry),
+        ...Object.keys(m.types.units),
+        ...Object.keys(m.types.aircraft),
+        ...Object.keys(m.types.structures),
+        ...Object.keys(m.types.taskForce),
+    ]);
+}
+function summary(label: string, m: MissionCensus | MissionMechanics, typeSet: Set<string>) {
+    const mech = "mechanics" in m ? m.mechanics : m;
+    // A map value wins over rules(md).ini, read like the port reader; an empty or unreadable map value keeps
+    // the rules value, as retail ReadBool falls back to the current value.
+    const mapBool = (t: string, key: string, rules: boolean | undefined): boolean => {
+        const o = mech.overrides[t];
+        return o?.[key] !== undefined ? iniReadBool({ get: () => o[key] } as any, key, rules === true) : rules === true;
+    };
+    const isGate = (t: string) => mapBool(t, "Gate", yrFacts[t]?.gate);
+    const gateTotals = (r: Record<string, Record<string, number>>) => total(r, isGate) || "-";
+    const spot = [...typeSet].filter(t => mapBool(t, "HasSpotlight", yrFacts[t]?.hasSpotlight));
+    // Locomotor of a type: the map value when it has one, else the rules value.
+    const loco = [...typeSet]
+        .map(t => [t, mech.overrides[t]?.Locomotor ?? yrFacts[t]?.locomotor] as const)
+        .filter((e): e is readonly [string, string] => !!e[1] && !clsKnown(e[1]))
+        .map(([t, v]) => `${t}=${v} (NOT IN PORT${mech.overrides[t]?.Locomotor !== undefined ? ", map" : ", rules"})`);
+    console.log(`  ${label}`);
+    console.log(`    gate placed: ${gateTotals(mech.structureOwners)}`);
+    console.log(`    gate base nodes: ${gateTotals(mech.baseNodes)}`);
+    console.log(`    gate created (action 125): ${gateTotals(mech.createdBuildings)}`);
+    console.log(`    gate overrides: ${Object.entries(mech.overrides).filter(([, k]) => k.Gate !== undefined).map(([t, k]) => `${t}.Gate=${k.Gate}`).join(" ") || "-"}`);
+    console.log(`    droppod teams: ${mech.droppodTeams.length ? mech.droppodTeams.join(" ") : "-"}`);
+    console.log(`    HasSpotlight: ${spot.join(" ") || "-"}  Locomotor not in port: ${loco.join(" ") || "-"}  CivEvac: ${mech.civEvac ?? "-"}`);
+}
+console.log("mechanics (yr):");
+for (const m of missions.filter(x => x.campaign === "yr")) {
+    summary(`${m.map} (${m.source})`, m, placedTypes(m));
+    console.log(`    new types: ${m.newTypes.length ? m.newTypes.join(" ") : "-"}`);
+    const keys = new Map<string, number>();
+    for (const k of m.unsetKeys) keys.set(k.split(".").pop()!, (keys.get(k.split(".").pop()!) ?? 0) + 1);
+    console.log(`    keys rules never sets: ${m.unsetKeys.length}${keys.size ? ` (${[...keys].map(([k, n]) => `${k}x${n}`).join(" ")})` : ""}`);
+    for (const c of m.alsoIn.filter(a => a.mechanics)) {
+        // ceiling: a differing copy is checked over its mechanics types only, not its placed units, infantry,
+        // aircraft and task forces; the one such copy (all02umd) differs in ids and names only. Upgrade path: run
+        // placedTypes over a full parseMission result of the copy.
+        const copyTypes = new Set([...Object.keys(c.mechanics!.structureOwners), ...Object.keys(c.mechanics!.baseNodes), ...Object.keys(c.mechanics!.overrides), ...Object.keys(c.mechanics!.createdBuildings)]);
+        summary(`${m.map} copy in ${c.archive} (text differs)`, c.mechanics!, copyTypes);
+    }
+}

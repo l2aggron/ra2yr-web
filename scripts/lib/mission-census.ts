@@ -12,7 +12,7 @@
  *   [TeamTypes], [TaskForces] list sections; a task force holds N=count,Type
  */
 import { IniFile } from "../../redalert2/src/data/IniFile";
-import type { IniSection } from "../../redalert2/src/data/IniSection";
+import { iniReadBool, type IniSection } from "../../redalert2/src/data/IniSection";
 
 /** Counts keyed by the numeric id, as a string key so the JSON stays plain. */
 export type IdCounts = Record<string, number>;
@@ -25,6 +25,30 @@ export interface MediaRef {
     name?: string;
     /** The list index an action carries, when the reference is by index. */
     index?: number;
+}
+
+/**
+ * Campaign-only facts (queue row 3.5a): what the map sets that a skirmish never does.
+ * Layouts measured on all01umd.map: a base node is `000=YAPPPT,46,69` under the house section,
+ * a placed structure is `<id>=<owner>,<type>,...`, a team type is a section listed in [TeamTypes].
+ */
+export interface MissionMechanics {
+    /** Placed structures: type -> owner house -> count. */
+    structureOwners: Record<string, Record<string, number>>;
+    /** Base nodes of the houses listed in [Houses]: type -> house -> count. */
+    baseNodes: Record<string, Record<string, number>>;
+    /** Team type sections whose Droppod is true by the port's ReadBool. */
+    droppodTeams: string[];
+    /** Section name -> key -> value, for the rules types the map redefines. */
+    overrides: Record<string, Record<string, string>>;
+    /** `[Basic] CivEvac` as written, null when absent. */
+    civEvac: string | null;
+    /**
+     * Action 125 (Create Building At): building name -> house of the trigger that owns the action -> uses.
+     * Layout measured on all01umd, sov01umd, sov07tmd: `125,10,<rules building name>,0,0,0,0,<waypoint>`;
+     * ModEnc: the building is created at waypoint P7 and granted to the trigger's HOUSE.
+     */
+    createdBuildings: Record<string, Record<string, number>>;
 }
 
 export interface MissionCensus {
@@ -46,6 +70,7 @@ export interface MissionCensus {
         taskForce: Record<string, number>;
     };
     basicKeys: string[];
+    mechanics: MissionMechanics;
     /** Entries the parser could not read; empty on a clean map. */
     problems: string[];
 }
@@ -82,6 +107,8 @@ export interface ParseOptions {
     map: string;
     source: string;
     resolve?: MediaResolver;
+    /** Rules type names; a map section of such a name is an override and is recorded. */
+    typeNames?: Set<string>;
 }
 
 function bump(counts: Record<string, number>, key: string, by = 1): void {
@@ -119,6 +146,7 @@ export function parseMission(text: string, options: ParseOptions): MissionCensus
         media: { movies: [], speech: [], sounds: [], themes: [] },
         types: { infantry: {}, units: {}, aircraft: {}, structures: {}, taskForce: {} },
         basicKeys: [],
+        mechanics: { structureOwners: {}, baseNodes: {}, droppodTeams: [], overrides: {}, civEvac: null, createdBuildings: {} },
         problems,
     };
 
@@ -172,6 +200,11 @@ export function parseMission(text: string, options: ParseOptions): MissionCensus
             const params = f.splice(0, 7);
             bump(census.actions.byId, String(type));
             census.actions.total++;
+            if (type === CREATE_BUILDING_AT) {
+                const house = ini.getSection("Triggers")?.getString(id, "").split(",")[0].trim();
+                if (house) bump((census.mechanics.createdBuildings[params[1]] ??= {}), house);
+                else problems.push(`Actions ${id}: action 125 has no trigger line, so no house`);
+            }
             const kind = MEDIA_ACTIONS[type];
             if (kind) {
                 const p2 = params[1];
@@ -231,7 +264,46 @@ export function parseMission(text: string, options: ParseOptions): MissionCensus
     countPlaced(ini.getSection("Units"), census.types.units);
     countPlaced(ini.getSection("Aircraft"), census.types.aircraft);
     countPlaced(ini.getSection("Structures"), census.types.structures);
+    readMechanics(ini, options, census.mechanics);
     return census;
+}
+
+/** Action id of Create Building At (YR). */
+const CREATE_BUILDING_AT = 125;
+
+const MAP_TYPE_LISTS = ["BuildingTypes", "InfantryTypes", "VehicleTypes", "AircraftTypes"];
+
+function readMechanics(ini: IniFile, options: ParseOptions, out: MissionMechanics): void {
+    out.civEvac = ini.getSection("Basic")?.getString("CivEvac", "") || null;
+
+    for (const raw of ini.getSection("Structures")?.entries.values() ?? []) {
+        if (typeof raw !== "string") continue;
+        const [owner, type] = raw.split(",").map(s => s.trim());
+        if (owner && type) bump((out.structureOwners[type] ??= {}), owner);
+    }
+
+    for (const house of listedSections(ini, "Houses")) {
+        const section = ini.getSection(house);
+        // A listed house without a section is legal (it has no base nodes), so it is no problem.
+        if (!section) continue;
+        for (const [key, raw] of section.entries) {
+            if (!/^\d+$/.test(key) || typeof raw !== "string") continue;
+            const type = raw.split(",")[0].trim();
+            if (type) bump((out.baseNodes[type] ??= {}), house);
+        }
+    }
+
+    for (const name of listedSections(ini, "TeamTypes")) {
+        if (iniReadBool(ini.getSection(name), "Droppod", false)) out.droppodTeams.push(name);
+    }
+
+    const names = new Set(options.typeNames ?? []);
+    for (const list of MAP_TYPE_LISTS) for (const name of listedSections(ini, list)) names.add(name);
+    for (const name of names) {
+        const section = ini.getSection(name);
+        if (!section) continue;
+        out.overrides[name] = Object.fromEntries([...section.entries].map(([k, v]) => [k, Array.isArray(v) ? v.join(",") : String(v)]));
+    }
 }
 
 /**
