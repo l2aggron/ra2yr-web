@@ -316,4 +316,10 @@ describe('map house Credits (no game resources)', () => {
         expect(house('1', true, 0, -1000)).toBe(0);
         expect(house('0', true, 0, 0)).toBe(0);
     });
+
+    test('AC-5: the delta sum wraps at 32 bits before the floor on the PlayerControl branch', () => {
+        // 21474836 x 100 = 2147483600; + 100 = 2147483700 wraps to -2147483596 (32-bit add,
+        // c:217009-217027), which the PlayerControl floor turns into 0.
+        expect(house('21474836', true, 0, 100)).toBe(0);
+    });
 });

@@ -1,5 +1,5 @@
 // yr-port 1.10b campaign-money-delta, AC-1 and AC-7: [General] CampaignMoneyDeltaEasy/Hard
-// are read as integers (default 0) and reach the start credits of a campaign house
+// are read as integers (defaults 5000 / -5000, the RulesClass ctor values) and reach the start credits of a campaign house
 // (0x500B40, c:217006-217030; spec kflow/specs/houses-scenario.md SPEC-HSCN-8).
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, test } from 'bun:test';
@@ -25,9 +25,11 @@ function general(text: string): GeneralRules {
 }
 
 describe('GeneralRules campaign money deltas', () => {
-    test('AC-1: both keys are integers, default 0', () => {
-        expect(general('').campaignMoneyDeltaEasy).toBe(0);
-        expect(general('').campaignMoneyDeltaHard).toBe(0);
+    test('AC-1: both keys are integers, defaults 5000 / -5000 (RulesClass ctor)', () => {
+        // ReadInt defaults to the field's current value; the ctor sets +0xDFC = 5000 and
+        // +0xE00 = -5000 (gamemd.exe.asm:1062361-1062362).
+        expect(general('').campaignMoneyDeltaEasy).toBe(5000);
+        expect(general('').campaignMoneyDeltaHard).toBe(-5000);
         const rules = general('CampaignMoneyDeltaEasy=2500\nCampaignMoneyDeltaHard=-1000');
         expect(rules.campaignMoneyDeltaEasy).toBe(2500);
         expect(rules.campaignMoneyDeltaHard).toBe(-1000);
@@ -39,8 +41,10 @@ const run = gameRes.dir ? describe : describe.skip;
 
 const HOUSES = [
     '[Houses]', '0=Americans', '1=Russians',
-    '[Americans]', 'Country=Americans', 'Credits=100', 'PlayerControl=no',
-    '[Russians]', 'Country=Russians', 'Credits=100', 'PlayerControl=yes',
+    // The PlayerControl key sits on Americans, NOT on the Player= house (Russians), so the
+    // delta follows the section key (house+0x1ED, c:217007-217008), not the local player.
+    '[Americans]', 'Country=Americans', 'Credits=100', 'PlayerControl=yes',
+    '[Russians]', 'Country=Russians', 'Credits=100', 'PlayerControl=no',
 ].join('\n');
 const DELTAS = '[General]\nCampaignMoneyDeltaEasy=4000\nCampaignMoneyDeltaHard=-20000\n';
 
@@ -52,8 +56,8 @@ run('campaign start credits through Game.init', () => {
         return [game.getPlayerByName('Russians').credits, game.getPlayerByName('Americans').credits];
     }
 
-    test('AC-7: slider 0 adds the Easy delta to the PlayerControl house only', async () => {
-        expect(await credits(0)).toEqual([10000 + 4000, 10000]);
+    test('AC-7: slider 0 adds the Easy delta to the PlayerControl house, not the Player= house', async () => {
+        expect(await credits(0)).toEqual([10000, 10000 + 4000]);
     }, TIMEOUT_MS);
 
     test('AC-7: slider 1 adds no delta', async () => {
@@ -61,6 +65,6 @@ run('campaign start credits through Game.init', () => {
     }, TIMEOUT_MS);
 
     test('AC-7: slider 2 adds the Hard delta and floors at 0', async () => {
-        expect(await credits(2)).toEqual([0, 10000]);
+        expect(await credits(2)).toEqual([10000, 0]);
     }, TIMEOUT_MS);
 });
