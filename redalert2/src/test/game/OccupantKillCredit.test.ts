@@ -10,6 +10,8 @@ import { TankBunkerTrait } from '@/game/gameobject/trait/TankBunkerTrait';
 import { VeteranTrait } from '@/game/gameobject/trait/VeteranTrait';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { registerKillCredit } from '@/game/gameobject/KillCredit';
+import { Game } from '@/game/Game';
+import { ObjectType } from '@/engine/type/ObjectType';
 
 // Task yr-occupant-kill-credit: retail RegisterDestruction @0x702D40 gives a
 // building's kill to Occupants[FiringOccupantIndex]; the index itself is
@@ -188,5 +190,60 @@ describe('the plain cases are unchanged', () => {
         const tank = trainable('HTNK');
         registerKillCredit(tank, victim(), undefined, world);
         expect(tank.veteranLevel).toBe(VeteranLevel.Elite);
+    });
+});
+
+describe('1.9g a sub-bullet from an occupied building credits the firing occupant', () => {
+    // Retail: a shrapnel or airburst child carries the parent's Owner, here the building
+    // (0x46A310 c:84823-84830), and RegisterDestruction 0x702D40 hands a building's kill to
+    // Occupants[FiringOccupantIndex] (c:636215-636223). The port's sub-bullet blast names the
+    // building as `destroyer` and leaves `obj` empty (Projectile.detonate); the real
+    // Game.destroyObject runs here on that attacker info.
+    test('AC-8 / AC-9 the occupant that fired gains the XP, the building gains none', () => {
+        const [first, second] = [trainable('GI-1'), trainable('GI-2')];
+        const americans: any = { name: 'Americans', score: 0, killed: 0, addUnitsKilled() { this.killed++; } };
+        const russians: any = { name: 'Russians', lost: 0, addUnitsLost() { this.lost++; } };
+        first.owner = second.owner = americans;
+        const b = garrison([first, second]);
+        b.owner = americans;
+        b.garrisonTrait.advanceFiringOccupant();
+        expect(b.garrisonTrait.getFiringOccupant()).toBe(second);
+        // Cost 50 against an occupant of cost 100 at VeteranRatio 1: half a rank, no promotion.
+        const target: any = {
+            ...victim(),
+            id: 7,
+            type: ObjectType.Infantry,
+            rules: { cost: 50, dontScore: false, insignificant: false },
+            owner: russians,
+            isDestroyed: false,
+            isSpawned: true,
+            healthTrait: { health: 100 },
+            isBuilding: () => false,
+            onDestroy: () => undefined,
+            dispose: () => undefined,
+        };
+        const game: any = Object.create(Game.prototype);
+        Object.assign(game, {
+            updatableObjects: new Set(),
+            sellTrait: { computePurchaseValue: (rules: any) => rules.cost },
+            alliances: { areAllied: () => false },
+            traits: { filter: () => [] },
+            events: { dispatch: () => undefined },
+            rules: world.rules,
+            addObjectTrait: world.addObjectTrait,
+            unspawnObject: (obj: any) => { obj.isSpawned = false; },
+        });
+        const weapon: any = { warhead: { rules: {} } };
+        game.destroyObject(target, { player: americans, weapon, obj: undefined, destroyer: b });
+
+        expect(target.isDestroyed).toBe(true);
+        expect(second.veteranTrait.debugGetState()).toEqual({ veteranLevel: VeteranLevel.None, xp: 50, poisoned: false });
+        expect(first.veteranTrait.debugGetState().xp).toBe(0);
+        // AC-9 is a guard (green before the change): the building itself never gains XP.
+        expect(b.veteranTrait).toBeUndefined();
+        expect(b.veteranLevel).toBe(VeteranLevel.None);
+        expect(americans.score).toBe(50);
+        expect(americans.killed).toBe(1);
+        expect(russians.lost).toBe(1);
     });
 });

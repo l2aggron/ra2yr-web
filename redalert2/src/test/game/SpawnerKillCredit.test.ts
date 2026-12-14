@@ -12,6 +12,8 @@ import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { SpawnLinkTrait } from '@/game/gameobject/trait/SpawnLinkTrait';
 import { CallbackTask } from '@/game/gameobject/task/system/CallbackTask';
 import { Vector3 } from '@/game/math/Vector3';
+import { Game } from '@/game/Game';
+import { ObjectType } from '@/engine/type/ObjectType';
 
 // Task yr-spawner-kill-credit. Retail TechnoClass::RegisterDestruction @0x702D40:
 // a Trainable killer keeps the kill, else a Spawned one (TechnoType+0xD68)
@@ -260,4 +262,102 @@ describe('1.9f the missile is the destroyer of its own blast', () => {
         expect(killer.obj).toBeUndefined();
         expect(killer.player).toBe(flying.owner);
     });
+});
+
+// Task sub-bullet-kill-credit (1.9g). Game.destroyObject falls back to `destroyer` when the
+// attacker info has no `obj`, so a dead launcher's missile is now the scorer passed to
+// registerKillCredit. The real Game.prototype.destroyObject runs here on the attacker info of
+// both producers. Retail RegisterDestruction 0x702D40: a Trainable source keeps the kill
+// (c:636197-636203); stock missiles are Trainable=no and carry no VeteranTrait, so nobody gains XP.
+describe('1.9g AC-11 a dead launcher\'s missile blast through the real Game.destroyObject', () => {
+    function house(): any {
+        return { name: 'Americans', score: 0, killed: 0, addUnitsKilled() { this.killed++; } };
+    }
+
+    /** Runs Game.prototype.destroyObject on a cost-50 enemy infantry; returns the victim's house. */
+    function destroyThroughGame(killer: any): any {
+        const russians: any = { name: 'Russians', lost: 0, addUnitsLost() { this.lost++; } };
+        const target: any = {
+            ...victim(),
+            id: 7,
+            type: ObjectType.Infantry,
+            rules: { cost: 50, dontScore: false, insignificant: false },
+            owner: russians,
+            isDestroyed: false,
+            isSpawned: true,
+            healthTrait: { health: 100 },
+            isBuilding: () => false,
+            onDestroy: () => undefined,
+            dispose: () => undefined,
+        };
+        const game: any = Object.create(Game.prototype);
+        Object.assign(game, {
+            updatableObjects: new Set(),
+            sellTrait: { computePurchaseValue: (rules: any) => rules.cost },
+            alliances: { areAllied: () => false },
+            traits: { filter: () => [] },
+            events: { dispatch: () => undefined },
+            rules: world.rules,
+            addObjectTrait: world.addObjectTrait,
+            unspawnObject: (obj: any) => { obj.isSpawned = false; },
+        });
+        game.destroyObject(target, killer);
+        expect(target.isDestroyed).toBe(true);
+        return russians;
+    }
+
+    /** A missile given a VeteranTrait, as a Trainable=yes missile type would get one. */
+    function trainableMissile(owner: any): any {
+        const flying = missile();
+        const shape = trainable('V3ROCKET', 100);
+        Object.assign(flying, {
+            owner,
+            rules: shape.rules,
+            unitOrderTrait: shape.unitOrderTrait,
+            isTechno: shape.isTechno,
+            isInfantry: shape.isInfantry,
+            isUnit: shape.isUnit,
+            resetGuardModeToIdle: shape.resetGuardModeToIdle,
+        });
+        Object.defineProperty(flying, 'veteranLevel', { get() { return this.veteranTrait.veteranLevel; } });
+        flying.veteranTrait = new VeteranTrait(flying, veteranRules);
+        flying.traits.add(flying.veteranTrait);
+        return flying;
+    }
+
+    for (const [path, produce] of [['detonate (destroyed in flight)', detonate], ['arrive (AirSpawnTrait CallbackTask)', arrive]] as const) {
+        test(`${path}: a stock missile scores nobody, the house score goes to the missile owner`, () => {
+            const launcher = trainable('V3', 100);
+            launcher.isDestroyed = true;
+            const flying = missile();
+            const americans = house();
+            flying.owner = americans;
+
+            const killer = produce(launcher, flying);
+            expect(killer.obj).toBeUndefined();
+            expect(killer.destroyer).toBe(flying);
+            const russians = destroyThroughGame(killer);
+
+            expect(launcher.veteranTrait.debugGetState().xp).toBe(0);
+            expect(flying.veteranTrait).toBeUndefined();
+            expect(americans.score).toBe(50);
+            expect(americans.killed).toBe(1);
+            expect(russians.lost).toBe(1);
+        });
+
+        test(`${path}: the missile is the scorer, so a Trainable missile keeps the kill (c:636197-636203)`, () => {
+            const launcher = trainable('V3', 100);
+            launcher.isDestroyed = true;
+            const americans = house();
+            const flying = trainableMissile(americans);
+
+            const killer = produce(launcher, flying);
+            destroyThroughGame(killer);
+
+            // Cost 50 against a scorer of cost 100 at VeteranRatio 1: half a rank, no promotion.
+            expect(flying.veteranTrait.debugGetState()).toEqual({ veteranLevel: VeteranLevel.None, xp: 50, poisoned: false });
+            expect(launcher.veteranTrait.debugGetState().xp).toBe(0);
+            expect(americans.score).toBe(50);
+        });
+    }
 });

@@ -159,8 +159,10 @@ interface WeaponInfo {
     /**
      * Retail's destroyer techno (the TechnoClass* that 0x5F5390 receives) where it differs
      * from `obj`, the veterancy scorer: a sub-bullet's parent shooter (bullet +0xB0, 0x46A310
-     * c:84823-84830) and a spawned missile itself (0x663030 c:509047). Read only by
-     * DestroyCounterPath.isHousePath; kill credit, retaliation and the rest read `obj`.
+     * c:84823-84830) and a spawned missile itself (0x663030 c:509047). Read by
+     * DestroyCounterPath.isHousePath, and by Game.destroyObject as the kill-credit scorer
+     * when `obj` is empty (0x702D40 c:636174-636223, task 1.9g); retaliation and the rest
+     * read `obj` only.
      */
     destroyer?: GameObject;
 }

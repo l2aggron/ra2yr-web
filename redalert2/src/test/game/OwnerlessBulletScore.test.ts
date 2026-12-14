@@ -46,6 +46,8 @@ import { LandType } from '@/game/type/LandType';
 /**
  * Test data, not retail: one plain gun, one AffectsAllies=no gun, one heal gun, one
  * LimboLaunch gun and one shrapnel gun whose fragments carry no shrapnel of their own.
+ * Task 1.9g adds a shrapnel gun whose one fragment (TestShrapFrag, damage 1) throws two
+ * fragments of its own, and an airburst gun whose nine sub-bullets are TestFrag (damage 5).
  * The Verses list has the eleven armour slots at 100% so every hit lands in full.
  */
 const RULESMD = `[TestGun]
@@ -91,7 +93,38 @@ Speed=20
 Projectile=TestP
 Warhead=TestHE
 
+[TestShrapShrapGun]
+Damage=10
+Range=5
+Speed=20
+Projectile=TestShrap2P
+Warhead=TestHE
+
+[TestShrapFrag]
+Damage=1
+Range=3
+Speed=20
+Projectile=TestShrapP
+Warhead=TestHE
+
+[TestAirburstGun]
+Damage=10
+Range=5
+Speed=20
+Projectile=TestAirburstP
+Warhead=TestHE
+
 [TestP]
+Image=none
+
+[TestShrap2P]
+ShrapnelWeapon=TestShrapFrag
+ShrapnelCount=1
+Image=none
+
+[TestAirburstP]
+Airburst=yes
+AirburstWeapon=TestFrag
 Image=none
 
 [TestShrapP]
@@ -609,5 +642,146 @@ describe('ownerless-bullet-score: shots that keep their owner (1.9h)', () => {
         world.game.destroyObject(world.shooter);
         expect(() => blast(world, bullet)).not.toThrow();
         expect(world.victim.heals).toEqual([{ amount: 50, source: undefined }]);
+    });
+});
+
+// Task sub-bullet-kill-credit (1.9g, AC-1..AC-7, AC-12). A shrapnel or airburst child takes
+// the parent's Owner (+0xB0, 0x46A310 c:84823-84830; airburst c:84502-84514, c:84547-84553),
+// and its Detonate passes that Owner to DamageArea (c:84305-84315). RegisterDestruction
+// 0x702D40 credits the experience from the same pointer as a direct kill (c:636174,
+// c:636197-636203): there is no bullet test. The port's sub-bullet blast keeps `obj` empty
+// and names the Owner as `destroyer`, and Game.destroyObject scores `obj ?? destroyer`.
+// Victim of 12 hit points, cost 500; shooter cost 1000, VeteranRatio 3: one kill adds 500
+// points, 500 / (1000 x 3) = 1/6 of a rank.
+// AC-5, AC-6, AC-7 and AC-12 are guards: they were green before the change and pin what it must not break.
+
+/**
+ * Blasts `projectiles` one at a time, then the children each blast spawned, until none is
+ * left, and returns the attacker info of every Warhead.detonate call in that order.
+ */
+function blastAll(world: World, projectiles: any[]): any[] {
+    const infos: any[] = [];
+    const queue = [...projectiles];
+    while (queue.length) {
+        const next = blast(world, queue.shift());
+        infos.push(...next.infos);
+        queue.push(...next.children);
+    }
+    return infos;
+}
+
+describe('1.9g sub-bullet kill credit', () => {
+    test('1.9g AC-1 a shrapnel fragment that kills gives the parent\'s shooter the direct-kill XP', () => {
+        const world = makeWorld(12);
+        const main = blast(world, fire(world, 'TestShrapGun'));
+        expect(world.victim.hits).toEqual([10]);
+        expect(world.victim.isDestroyed).toBe(false);
+        expect(main.children).toHaveLength(2);
+        const first = blast(world, main.children[0]);
+        expect(world.victim.hits).toEqual([10, 5]);
+        expect(world.victim.isDestroyed).toBe(true);
+        // The fragment's blast: no veterancy scorer of its own, the parent's shooter as destroyer.
+        expect(first.infos[0].obj).toBeUndefined();
+        expect(first.infos[0].destroyer).toBe(world.shooter);
+        expect(xpOf(world.shooter)).toBe(500);
+        expect(xpOf(world.shooter) / (world.shooter.rules.cost * veteranRules.veteranRatio)).toBe(1 / 6);
+        expect(world.shooter.veteranTrait.debugGetState().veteranLevel).toBe(VeteranLevel.None);
+    });
+
+    test('1.9g AC-2 an airburst sub-bullet that kills gives the parent\'s shooter the direct-kill XP', () => {
+        const world = makeWorld(12);
+        const main = blast(world, fire(world, 'TestAirburstGun'));
+        expect(world.victim.hits).toEqual([10]);
+        expect(main.children).toHaveLength(9);
+        const first = blast(world, main.children[0]);
+        expect(world.victim.hits).toEqual([10, 5]);
+        expect(world.victim.isDestroyed).toBe(true);
+        expect(first.infos[0].obj).toBeUndefined();
+        expect(first.infos[0].destroyer).toBe(world.shooter);
+        expect(xpOf(world.shooter)).toBe(500);
+    });
+
+    test('1.9g AC-3 a fragment of a fragment that kills gives the original shooter the direct-kill XP', () => {
+        const world = makeWorld(12);
+        const main = blast(world, fire(world, 'TestShrapShrapGun'));
+        expect(main.children).toHaveLength(1);
+        const child = blast(world, main.children[0]);
+        expect(world.victim.hits).toEqual([10, 1]);
+        expect(world.victim.isDestroyed).toBe(false);
+        expect(child.children).toHaveLength(2);
+        const grandchild = blast(world, child.children[0]);
+        expect(world.victim.hits).toEqual([10, 1, 5]);
+        expect(world.victim.isDestroyed).toBe(true);
+        expect(grandchild.infos[0].obj).toBeUndefined();
+        expect(grandchild.infos[0].destroyer).toBe(world.shooter);
+        expect(xpOf(world.shooter)).toBe(500);
+    });
+
+    test('1.9g AC-4 a fragment that kills a veteran victim gives the same XP as a direct kill of it', () => {
+        const direct = makeWorld(5);
+        direct.victim.veteranLevel = VeteranLevel.Veteran;
+        blast(direct, fire(direct, 'TestGun'));
+        expect(direct.victim.isDestroyed).toBe(true);
+        // 500 x 2 for a veteran victim (c:636178-636202).
+        expect(xpOf(direct.shooter)).toBe(1000);
+
+        const world = makeWorld(12);
+        world.victim.veteranLevel = VeteranLevel.Veteran;
+        blastAll(world, [fire(world, 'TestShrapGun')]);
+        expect(world.victim.hits).toEqual([10, 5]);
+        expect(world.victim.isDestroyed).toBe(true);
+        expect(xpOf(world.shooter)).toBe(1000);
+    });
+
+    test('1.9g AC-5 (guard: green before the change) a fragment made after the shooter went into limbo gives the unloaded shooter no XP', () => {
+        const world = makeWorld(12);
+        const bullet = fire(world, 'TestShrapGun');
+        board(world);
+        unload(world);
+        expect(world.shooter.isSpawned).toBe(true);
+        const main = blast(world, bullet);
+        expect(main.children).toHaveLength(2);
+        const infos = blastAll(world, main.children);
+        expect(world.victim.hits).toEqual([10, 5]);
+        expect(world.victim.isDestroyed).toBe(true);
+        expect(infos[0].obj).toBeUndefined();
+        expect(infos[0].destroyer).toBeUndefined();
+        expect(xpOf(world.shooter)).toBe(0);
+    });
+
+    test('1.9g AC-6 (guard: green before the change) a fragment in flight when the shooter went into limbo gives the unloaded shooter no XP', () => {
+        const world = makeWorld(12);
+        const main = blast(world, fire(world, 'TestShrapGun'));
+        expect(main.children).toHaveLength(2);
+        expect(main.children[0].bulletOwner).toBe(world.shooter);
+        board(world);
+        unload(world);
+        expect(world.shooter.isSpawned).toBe(true);
+        const infos = blastAll(world, main.children);
+        expect(world.victim.hits).toEqual([10, 5]);
+        expect(world.victim.isDestroyed).toBe(true);
+        expect(infos[0].destroyer).toBeUndefined();
+        expect(xpOf(world.shooter)).toBe(0);
+    });
+
+    test('1.9g AC-7 (guard: green before the change) a fragment that kills a unit allied to the shooter leaves the shooter\'s XP unchanged', () => {
+        const world = makeWorld(12);
+        world.victim.owner = world.alliance;
+        const infos = blastAll(world, [fire(world, 'TestShrapGun')]);
+        expect(world.victim.hits).toEqual([10, 5]);
+        expect(world.victim.isDestroyed).toBe(true);
+        expect(infos[1].destroyer).toBe(world.shooter);
+        expect(xpOf(world.shooter)).toBe(0);
+        expect(world.americans.score).toBe(0);
+    });
+
+    test('1.9g AC-12 (guard: green before the change) a fragment that kills raises the shooter\'s house score by the victim\'s value once', () => {
+        const world = makeWorld(12);
+        blastAll(world, [fire(world, 'TestShrapGun')]);
+        expect(world.victim.hits).toEqual([10, 5]);
+        expect(world.victim.isDestroyed).toBe(true);
+        expect(world.americans.score).toBe(500);
+        expect(world.americans.getUnitsKilled(ObjectType.Vehicle)).toBe(1);
+        expect(world.russians.getUnitsLost(ObjectType.Vehicle)).toBe(1);
     });
 });

@@ -78,7 +78,14 @@ export class Projectile extends GameObject {
      * A sub-bullet's parent shooter: retail 0x46A310 (c:84823-84830) and the airburst in
      * 0x4690B0 (c:84491-84581) build the child with the parent bullet's Owner (+0xB0). Set
      * only on shrapnel and airburst sub-bullets; `_fromObject` stays empty there, so the
-     * flight code and the veterancy scorer of a sub-bullet are unchanged.
+     * flight code of a sub-bullet is unchanged. The blast names this Owner as `destroyer`,
+     * and Game.destroyObject scores a kill for it when `obj` is empty (0x702D40
+     * c:636174-636223, task 1.9g), so a fragment's kill gives the same XP as a direct one.
+     * ceiling: the blast's `obj` stays empty, so every other reader of the source techno
+     * (retaliation, NotifyAttack, the crush and the guard responses) sees no attacker for a
+     * sub-bullet, where retail passes the Owner to all of them through DamageArea
+     * (c:84305-84315). Upgrade path: set `obj` to the Owner once those readers' retail
+     * behaviour is read.
      */
     private inheritedOwner?: any;
     /**
@@ -1176,8 +1183,9 @@ export class Projectile extends GameObject {
                     blastTile = hopTile;
                 }
                 // Retail DamageArea gets Owner and Owner's current house (c:84305-84315). A
-                // sub-bullet's Owner is the parent's shooter: the loss counters read it as
-                // `destroyer`, while `obj` (the veterancy scorer) stays empty on a sub-bullet.
+                // sub-bullet's Owner is the parent's shooter, named as `destroyer`: the loss
+                // counters read it, and Game.destroyObject scores the kill for it when `obj` is
+                // empty, as on a sub-bullet (c:636174-636223; see `inheritedOwner`).
                 // An expired Owner gives a null source and a null house (c:84305-84308):
                 // RegisterDestruction(null) scores nobody (c:418997, c:636174-636225).
                 warhead.detonate(game, damage, blastTile, this.tileElevation, blastPos, detonationZone, collisionType, this.target, {

@@ -857,8 +857,15 @@ export class Game {
         this.traits.filter(NotifyDestroy).forEach((trait: NotifyDestroy) => {
             trait[NotifyDestroy.onDestroy](obj, this, killer);
         });
-        if (killer?.obj) {
-            registerKillCredit(killer.obj, obj, killer.weapon, this);
+        // Retail Record_The_Kill 0x702D40 credits experience from its source techno under
+        // `if (v28)` (c:636174), down the else-if chain of c:636188-636223 (open transport,
+        // Trainable, SpawnOwner, firing occupant), with no test for a bullet. A shrapnel or
+        // airburst sub-bullet's source is the parent's Owner (c:84823-84830): the port names it
+        // as `destroyer` and leaves `obj` empty, so the scorer falls back to it. A spawned
+        // missile whose launcher died names itself: Trainable=no on stock missiles, no XP.
+        const scorer = killer?.obj ?? killer?.destroyer;
+        if (scorer) {
+            registerKillCredit(scorer, obj, killer.weapon, this);
         }
         this.events.dispatch(new ObjectDestroyEvent(obj, killer, skipEvents));
         if (obj.isBuilding() && obj.rules.leaveRubble && obj.deathType !== DeathType.Temporal) {
