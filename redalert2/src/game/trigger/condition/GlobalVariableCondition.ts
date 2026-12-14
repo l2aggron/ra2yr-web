@@ -5,7 +5,6 @@ export class GlobalVariableCondition extends TriggerCondition {
     constructor(trigger: any, type: any, value: any) {
         super(trigger, type);
         this.value = value;
-        this.blocking = true;
         this.variableIdx = Number(trigger.params[1]);
     }
     check(context: any): boolean {

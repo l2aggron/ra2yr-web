@@ -2,13 +2,11 @@ export class TriggerCondition {
     [key: string]: any;
     public event: any;
     public trigger: any;
-    public blocking: boolean;
     public targets: any[];
     public player?: any;
     constructor(event: any, trigger: any) {
         this.event = event;
         this.trigger = trigger;
-        this.blocking = false;
         this.targets = [];
     }
     /**
@@ -22,7 +20,6 @@ export class TriggerCondition {
     setTargets(targets: any[]): void {
         this.targets = targets;
     }
-    reset(): void { }
     /**
      * Appends the hash terms of the fields the condition writes while the game runs (outside the
      * constructor and `init`), in the key order of `debugGetFields` (SPEC-NET-HASHCOV-8). A

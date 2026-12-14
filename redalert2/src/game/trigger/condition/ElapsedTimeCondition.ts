@@ -1,24 +1,12 @@
-import { GameSpeed } from "@/game/GameSpeed";
 import { TriggerCondition } from "@/game/trigger/TriggerCondition";
+import { timerExpired, type TriggerTimer } from "@/game/trigger/triggerWalk";
+/**
+ * Event 13 "Elapsed time": true once the trigger's one timer has run out, `tick - start >= duration`
+ * (0x71E940 c:657384-657397, SPEC-TRIG-88). The duration `Value * 15` is armed by the trigger's
+ * ResetTimers (`TriggerManager.resetTimers`, 0x726400 c:664580-664588), not by the event.
+ */
 export class ElapsedTimeCondition extends TriggerCondition {
-    private elapsedTicks: number;
-    private timerTicks: number;
-    constructor(event: any, trigger: any) {
-        super(event, trigger);
-        this.elapsedTicks = 0;
-        this.timerTicks = Number(this.event.params[1]) * GameSpeed.BASE_TICKS_PER_SECOND;
-    }
-    check(context: any): boolean {
-        return this.elapsedTicks++ > this.timerTicks;
-    }
-    reset(): void {
-        this.elapsedTicks = 0;
-    }
-    /** SPEC-NET-HASHCOV-8: the ticks counted so far, an integer. */
-    getHashFields(out: number[]): void {
-        out.push(this.elapsedTicks);
-    }
-    debugGetFields(): Record<string, unknown> {
-        return { elapsedTicks: this.elapsedTicks };
+    check(context: any, _events: any[], timer: TriggerTimer): boolean {
+        return timerExpired(timer, context.currentTick);
     }
 }

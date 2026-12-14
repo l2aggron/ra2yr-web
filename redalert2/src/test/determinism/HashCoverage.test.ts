@@ -1984,13 +1984,15 @@ describe('hash coverage: the state outside traits (8.2c-3), field by field', () 
 // Row 8.2c-4 (task hash-coverage-game): the state of the game outside objects and players, and the
 // objects in limbo. AC-1/AC-2 one case per folded field, AC-3 the debug state at that field's key,
 // AC-4 a limbo object, AC-5 the per-peer fields stay out, AC-6 the parts fold to getHash, AC-7 fresh
-// equal games, AC-8 the hash never draws a RandomDelay, AC-14 the scan over the trigger conditions.
+// equal games, AC-8 the hash draws no random number, AC-14 the scan over the trigger conditions.
+// Row 1.4b-1 (task trigger-walk) AC-19, AC-20: the one timer of each instance (start, duration)
+// replaces the per-condition counters of ElapsedTime and RandomDelay.
 
 /** A map event as a condition reads it: `params[1]` holds the value. */
 const triggerEvent = (eventIndex: number, value: number | string = 10) => ({ triggerId: '01000000', eventIndex, params: [0, String(value)] });
 const hashTrigger = { id: '01000000', name: 'Hash test trigger', houseName: 'Americans' };
 
-/** One instance of each of the ten condition classes with state, in this order (indices below). */
+/** One instance of each of the ten condition classes that held state before 1.4b-1, in this order (indices below); ElapsedTime and RandomDelay now read the trigger timer and fold nothing. */
 function makeConditions(): any[] {
     return [
         new ElapsedTimeCondition(triggerEvent(0), hashTrigger),
@@ -2014,18 +2016,19 @@ function makeConditions(): any[] {
 function addTriggers(manager: any): void {
     const targets = [ref(40), tile(6, 7)];
     const conditions = makeConditions();
-    conditions[1].elapsedTicks = 2;
     conditions[9].previousAmbient = 0.5;
     manager.triggerInstances.set('01000000', {
         trigger: { id: '01000000', actions: [], tag: { id: '01000002', repeatType: 1 } },
         conditions, targets, remainingTargets: new Set(targets), disabled: false, difficultyAllowed: true, finished: false,
+        timer: { start: 12, duration: 150 },
     });
     manager.triggerInstances.set('01000001', {
         trigger: { id: '01000001', actions: [], tag: { id: '01000003', repeatType: 0 } },
         conditions: [new ElapsedTimeCondition(triggerEvent(0), hashTrigger)], targets: [], remainingTargets: new Set(), disabled: true, difficultyAllowed: true, finished: false,
+        timer: { start: 0, duration: 150 },
     });
     manager.toggleGlobalVariable('3', true);
-    manager.toggleLocalVariable('1', false);
+    manager.toggleLocalVariable('1', true);
     manager.pendingGameEvents.push({ type: EventType.ObjectDestroy });
 }
 
@@ -2099,10 +2102,11 @@ const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
         { field: 'instance remainingTargets', stateKey: 'triggers.instances.0.remainingTargets', mutate: (g) => instanceOf(g).remainingTargets.delete(instanceOf(g).targets[0]) },
         // 1.4 trigger-houses AC-17: the house of the last entry event (retail Trigger+0x2C), read by action house 8997.
         { field: 'instance eventHouse', stateKey: 'triggers.instances.0.eventHouse', mutate: (g) => (instanceOf(g).eventHouse = g.getAllPlayers()[0]) },
+        // 1.4b-1 trigger-walk AC-19, AC-20: the trigger's one timer (retail Trigger+0x34, +0x3C), read by events 13 and 51.
+        { field: 'instance timer start', stateKey: 'triggers.instances.0.timer.start', mutate: (g) => (instanceOf(g).timer = { ...instanceOf(g).timer, start: 13 }) },
+        { field: 'instance timer duration', stateKey: 'triggers.instances.0.timer.duration', mutate: (g) => (instanceOf(g).timer = { ...instanceOf(g).timer, duration: 165 }) },
+        { field: 'second instance timer start', stateKey: 'triggers.instances.1.timer.start', mutate: (g) => (instanceOf(g, '01000001').timer = { start: 1, duration: 150 }) },
         { field: 'second instance disabled', stateKey: 'triggers.instances.1.disabled', mutate: (g) => flip(instanceOf(g, '01000001'), 'disabled') },
-        conditionCase(0, 'ElapsedTimeCondition', 'elapsedTicks', (c) => bump(c, 'elapsedTicks')),
-        conditionCase(1, 'RandomDelayCondition', 'elapsedTicks', (c) => bump(c, 'elapsedTicks')),
-        conditionCase(1, 'RandomDelayCondition', 'timerTicks', (c) => (c.timerTicks = 30)),
         conditionCase(2, 'DestroyedBuildingsCondition', 'count', (c) => bump(c, 'count')),
         conditionCase(3, 'DestroyedUnitsCondition', 'count', (c) => bump(c, 'count')),
         conditionCase(4, 'DestroyedAllCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
@@ -2113,8 +2117,9 @@ const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
         conditionCase(9, 'AmbientLightCondition', 'previousAmbient', (c) => bump(c, 'previousAmbient', DBL)),
         conditionCase(9, 'AmbientLightCondition', 'previousAmbient', (c) => (c.previousAmbient = undefined)),
         { field: 'global variable value', stateKey: 'triggers.globalVariables', mutate: (g) => g.triggers.toggleGlobalVariable('3', false) },
-        { field: 'global variable added', stateKey: 'triggers.globalVariables', mutate: (g) => g.triggers.toggleGlobalVariable('4', false) },
-        { field: 'local variable value', stateKey: 'triggers.localVariables', mutate: (g) => g.triggers.toggleLocalVariable('1', true) },
+        // A set to false on an unset slot stores nothing (SPEC-TRIG-24), so the added global is set true.
+        { field: 'global variable added', stateKey: 'triggers.globalVariables', mutate: (g) => g.triggers.toggleGlobalVariable('4', true) },
+        { field: 'local variable value', stateKey: 'triggers.localVariables', mutate: (g) => g.triggers.toggleLocalVariable('1', false) },
         { field: 'pending event type', stateKey: 'triggers.pendingEvents', mutate: (g) => (g.triggers.pendingGameEvents[0] = { type: EventType.TimerExpire }) },
         { field: 'pending event added', stateKey: 'triggers.pendingEvents', mutate: (g) => g.triggers.pendingGameEvents.push({ type: EventType.ObjectDestroy }) },
     ],
@@ -2202,15 +2207,15 @@ describe('hash coverage: the game state outside objects and players (8.2c-4), fi
         expect(b.debugGetState()).toEqual(a.debugGetState());
     });
 
-    test('8.2c-4 AC-8: getHash leaves an undrawn RandomDelay undrawn and the generator untouched', () => {
+    test('8.2c-4 AC-8: getHash, getHashParts and debugGetState leave the generator and the timers untouched', () => {
         const game = makeGame();
-        const randomDelay = conditionOf(game, 1);
         const lastRandom = game.prng.getLastRandom();
+        const timer = { ...instanceOf(game).timer };
         game.getHash();
         game.getHashParts();
         game.debugGetState();
-        expect(randomDelay.timerTicks).toBeUndefined();
         expect(game.prng.getLastRandom()).toBe(lastRandom);
+        expect(instanceOf(game).timer).toEqual(timer);
     });
 
     test('8.2c-4 step 4: GarrisonTrait.debugGetState shows the firing occupant index', () => {
@@ -2392,8 +2397,11 @@ describe('hash coverage scan: the trigger conditions (8.2c-4)', () => {
     test('8.2c-4 AC-14: the scan sees the writes of the real conditions, setup excluded', async () => {
         const classes = await collectConditionClasses();
         const written = (name: string) => fieldsWrittenOutsideSetup(classes.find((c) => c.key === `${CONDITION_DIR}/${name}`)!.cls);
-        expect(written('ElapsedTimeCondition')).toEqual(['elapsedTicks']);
-        expect(written('RandomDelayCondition')).toEqual(['elapsedTicks', 'timerTicks']);
+        expect(written('DestroyedBuildingsCondition')).toEqual(['count']);
+        expect(written('AmbientLightCondition')).toEqual(['previousAmbient']);
+        // 1.4b-1 trigger-walk: events 13 and 51 read the trigger's one timer and keep no state of their own.
+        expect(written('ElapsedTimeCondition')).toEqual([]);
+        expect(written('RandomDelayCondition')).toEqual([]);
         expect(written('LowPowerCondition')).toEqual([]);
         expect(written('ComesNearWaypointCondition')).toEqual([]);
     }, 30_000);

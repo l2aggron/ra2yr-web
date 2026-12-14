@@ -9,8 +9,11 @@ import { TriggerExecutor } from "@/game/trigger/TriggerExecutor";
 import { MapObject } from "@/data/map/MapObjects";
 import type { CampaignDifficulty } from "@/game/gameopts/GameOpts";
 import { fnv32a, pushHashString } from "@/util/math";
+import { GameSpeed } from "@/game/GameSpeed";
 import { houseOfType, ownerHouseType, type TriggerHouses } from "@/game/trigger/triggerHouse";
 import type { Player } from "@/game/Player";
+import { TriggerEventType } from "@/data/map/trigger/TriggerEventType";
+import { FLAG_KINDS_ALWAYS, FLAG_KINDS_WITH_HOUSE, isTimerKind, type TriggerTimer } from "@/game/trigger/triggerWalk";
 /** Retail SetGlobalToByID 0x689670 (c:538952) and GetGlobalStateByID 0x689760 (c:538994): 50 slots. */
 const GLOBAL_VARIABLE_COUNT = 50;
 /** Retail SetLocalToByID 0x689910 (c:539071): 100 slots. */
@@ -29,7 +32,12 @@ interface TriggerInstance extends TriggerHouses<Player> {
     /** False when the trigger's flag for the campaign slider is 0: it can never be enabled (SPEC-TRIG-40). */
     difficultyAllowed: boolean;
     finished: boolean;
+    /** The trigger's one timer, read by events 13 and 51 (retail Trigger+0x34/+0x3C, SPEC-TRIG-19, -88). */
+    timer: TriggerTimer;
 }
+/** The global variable events (0x7263A0 c:664546-664549) and the local ones (0x7263D0 c:664558-664561). */
+const GLOBAL_VARIABLE_KINDS: ReadonlySet<number> = new Set([TriggerEventType.GlobalIsSet, TriggerEventType.GlobalIsCleared]);
+const LOCAL_VARIABLE_KINDS: ReadonlySet<number> = new Set([TriggerEventType.LocalIsSet, TriggerEventType.LocalIsCleared]);
 export class TriggerManager {
     private disposables: CompositeDisposable;
     private triggerInstances: Map<string, TriggerInstance>;
@@ -44,6 +52,8 @@ export class TriggerManager {
     private players: readonly Player[];
     /** The names of the global variables, rules `[VariableNames]` (SPEC-HSCN-63); outside the hash. */
     private globalVariableNames: readonly string[];
+    /** The game, set by `init`, for the timer re-arms that Enable and a variable change start outside `update`. */
+    private context!: GameContext;
     constructor() {
         this.disposables = new CompositeDisposable();
         this.triggerInstances = new Map();
@@ -57,6 +67,7 @@ export class TriggerManager {
         this.globalVariableNames = [];
     }
     init(context: GameContext): void {
+        this.context = context;
         this.campaignDifficulty = context.isCampaign ? context.gameOpts.campaign?.difficulty : undefined;
         this.players = context.getAllPlayers();
         // The values start at 0 (the planner did not read the constructor; SPEC-HSCN-64): an unset
@@ -107,16 +118,18 @@ export class TriggerManager {
         const slider = this.campaignDifficulty;
         const difficultyAllowed = slider === undefined
             || Boolean([trigger.difficulties?.easy, trigger.difficulties?.medium, trigger.difficulties?.hard][slider]);
-        return {
+        // The reader 0x727240 prepends each event (c:665588-665589), so the list in memory, and the walk,
+        // is the INI line reversed (SPEC-TRIG-6). `trigger.events` keeps the INI order: eventIndex and the
+        // debug names still count from the line.
+        const conditions = [...trigger.events].reverse().map(event => {
+            const condition = this.conditionFactory.create(event, trigger);
+            condition.setTargets(targets);
+            condition.init(context, house);
+            return condition;
+        });
+        const instance: TriggerInstance = {
             trigger,
-            conditions: trigger.events
-                .map(event => {
-                const condition = this.conditionFactory.create(event, trigger);
-                condition.setTargets(targets);
-                condition.init(context, house);
-                return condition;
-            })
-                .sort((a, b) => Number(b.blocking) - Number(a.blocking)),
+            conditions,
             targets,
             remainingTargets: new Set(trigger.tag.repeatType === TagRepeatType.OnceAll ? targets : []),
             disabled: trigger.disabled || !difficultyAllowed,
@@ -124,7 +137,34 @@ export class TriggerManager {
             finished: false,
             house,
             eventHouse: undefined,
+            // 0x725FA0 c:664441-664443: start = Frame, duration 0.
+            timer: { start: context.currentTick, duration: 0 },
         };
+        // 0x725FA0 c:664485 runs ResetTimers before the difficulty check (c:664486-664490), so a
+        // trigger made disabled still has its timer armed (SPEC-TRIG-86).
+        this.resetTimers(instance, context);
+        return instance;
+    }
+    /**
+     * ResetTimers 0x726400 (c:664576-664600): for each event in walk order, kind 13 sets the timer to
+     * {tick, Value * 15} and kind 51 to {tick, (Random(0, Value) + Value / 2) * 15}; the last one walked
+     * (the first of the INI line) wins, and every kind 51 draws (SPEC-TRIG-19).
+     * ceiling: kind 51 draws from the game's one Prng; retail draws from the Scenario RNG
+     * (ScenarioClass+0x218, c:664590), a separate stream, so the draws of other game code interleave
+     * differently. Upgrade path: a Scenario Prng owned by the game, seeded as retail seeds it.
+     */
+    private resetTimers(instance: TriggerInstance, context: GameContext): void {
+        for (const condition of instance.conditions) {
+            const kind = condition.event.type;
+            if (!isTimerKind(kind)) {
+                continue;
+            }
+            const value = Number(condition.event.params[1]);
+            const seconds = kind === TriggerEventType.ElapsedTime
+                ? value
+                : context.generateRandomInt(0, value) + Math.trunc(value / 2);
+            instance.timer = { start: context.currentTick, duration: seconds * GameSpeed.BASE_TICKS_PER_SECOND };
+        }
     }
     /**
      * The trigger's own house (SPEC-TRIG-62): the first house of the HouseType that `House=` names,
@@ -143,41 +183,53 @@ export class TriggerManager {
         }
         return houseOfType(type, this.players);
     }
+    /**
+     * One walk per enabled, unfinished trigger, as RegisterEvent 0x7264C0 (c:664612-664650): every event
+     * is checked in walk order, with no break at a false one (SPEC-TRIG-15).
+     * ceiling: the port walks each trigger once per tick and each event sees every game event of the
+     * tick at once; retail raises per event kind and per game event, from several sites (SPEC-TRIG-9,
+     * SPEC-TRIG-90). Upgrade path: row 1.4b-2 trigger-raise.
+     */
     update(context: GameContext): void {
         const events = this.pendingGameEvents.splice(0, this.pendingGameEvents.length);
         for (const instance of this.triggerInstances.values()) {
             if (!instance.finished && !instance.disabled) {
                 let allConditionsMet = true;
+                // The persistent flag starts as "the tag is Persistent" (0x6E53A0 c:614539) and an event
+                // of FLAG_KINDS_ALWAYS that holds sets it for the rest of the walk, and one of
+                // FLAG_KINDS_WITH_HOUSE does so only when the trigger has a house (c:657639, SPEC-TRIG-17).
+                let persistent = instance.trigger.tag.repeatType === TagRepeatType.Repeat;
                 const triggeredTargets: MapObject[] = [];
                 for (const condition of instance.conditions) {
-                    const result = condition.check(context, events);
+                    const result = condition.check(context, events, instance.timer);
                     const holds = typeof result === "boolean" ? result : result.length > 0;
                     if (typeof result !== "boolean") {
                         triggeredTargets.push(...result);
                     }
                     if (!holds) {
                         allConditionsMet = false;
+                        continue;
                     }
-                    else {
-                        // 0x7264C0 c:664630-664631: an event that holds and carries a house
-                        // (TEvent+0x54, written by the entry kinds, c:657568) sets Trigger+0x2C,
-                        // which action house value 8997 reads (SPEC-TRIG-65).
-                        // ceiling: the port takes the house of the last holding condition in condition
-                        // order (blocking first) and records none past a failed blocking condition; retail
-                        // runs RegisterEvent once per game event with no break (c:664623-664642), so the
-                        // newest event wins. No YR campaign map uses 8997. Upgrade path: row 1.4b trigger-loop.
-                        const eventHouse = condition.getEventHouse?.(events);
-                        if (eventHouse !== undefined) {
-                            instance.eventHouse = eventHouse;
-                        }
+                    const kind = condition.event.type;
+                    if (FLAG_KINDS_ALWAYS.has(kind) || (instance.house !== undefined && FLAG_KINDS_WITH_HOUSE.has(kind))) {
+                        persistent = true;
                     }
-                    if (condition.blocking && !allConditionsMet) {
-                        break;
+                    // 0x7264C0 c:664630-664631: an event that holds and carries a house (TEvent+0x54,
+                    // written by the entry kinds, c:657568) sets Trigger+0x2C, which action house value
+                    // 8997 reads (SPEC-TRIG-65). The last one in walk order wins: the first of the INI
+                    // line (SPEC-TRIG-89).
+                    const eventHouse = condition.getEventHouse?.(events);
+                    if (eventHouse !== undefined) {
+                        instance.eventHouse = eventHouse;
                     }
                 }
                 if (allConditionsMet) {
+                    // 0x7264C0 c:664643-664647: a holding walk with the flag set re-arms the timer,
+                    // before the tag decides whether to fire (SPEC-TRIG-18).
+                    if (persistent) {
+                        this.resetTimers(instance, context);
+                    }
                     const trigger = instance.trigger;
-                    instance.conditions.forEach(condition => condition.reset?.());
                     let targets: MapObject[] = [];
                     if (trigger.tag.repeatType === TagRepeatType.OnceAll) {
                         for (const target of triggeredTargets) {
@@ -212,6 +264,11 @@ export class TriggerManager {
             // 0x6E2AF0 (action 53, c:612397-612403) enables an instance only
             // when its flag for the slider is 1.
             instance.disabled = !enabled || !instance.difficultyAllowed;
+            // Enable sets the byte and jumps to ResetTimers (asm:1389115-1389118); Disable only clears
+            // the byte (asm:1389128-1389132). SPEC-TRIG-87.
+            if (enabled && instance.difficultyAllowed) {
+                this.resetTimers(instance, this.context);
+            }
         }
     }
     forceTrigger(triggerId: string, context: GameContext): void {
@@ -242,9 +299,13 @@ export class TriggerManager {
     getGlobalVariable(id: string): boolean {
         return inSlots(id, GLOBAL_VARIABLE_COUNT) && !!this.globalVariables.get(id)?.value;
     }
-    /** An index past the 50 slots changes nothing (0x689670 c:538952). */
+    /**
+     * An index past the 50 slots changes nothing (0x689670 c:538952). A set to the value held (an unset
+     * slot holds false) changes nothing either; a new value is stored and re-arms the triggers that
+     * read the slot (c:538954-538960, SPEC-TRIG-23, -24).
+     */
     toggleGlobalVariable(id: string, value: boolean): void {
-        if (!inSlots(id, GLOBAL_VARIABLE_COUNT)) {
+        if (!inSlots(id, GLOBAL_VARIABLE_COUNT) || this.getGlobalVariable(id) === value) {
             return;
         }
         const variable = this.globalVariables.get(id);
@@ -254,13 +315,17 @@ export class TriggerManager {
         else {
             variable.value = value;
         }
+        this.resetTimersOnVariable(id, GLOBAL_VARIABLE_KINDS);
     }
     getLocalVariable(id: string): boolean {
         return inSlots(id, LOCAL_VARIABLE_COUNT) && !!this.localVariables.get(id)?.value;
     }
-    /** An index past the 100 slots changes nothing (0x689910 c:539071). */
+    /**
+     * An index past the 100 slots changes nothing (0x689910 c:539071). A set to the value held changes
+     * nothing; a new value is stored and re-arms the triggers that read the slot (c:539073-539079).
+     */
     toggleLocalVariable(id: string, value: boolean): void {
-        if (!inSlots(id, LOCAL_VARIABLE_COUNT)) {
+        if (!inSlots(id, LOCAL_VARIABLE_COUNT) || this.getLocalVariable(id) === value) {
             return;
         }
         const variable = this.localVariables.get(id);
@@ -270,12 +335,30 @@ export class TriggerManager {
         else {
             variable.value = value;
         }
+        this.resetTimersOnVariable(id, LOCAL_VARIABLE_KINDS);
+    }
+    /**
+     * 0x7263A0 / 0x7263D0 (c:664546-664549, c:664558-664561): ResetTimers on every trigger with an event
+     * of `kinds` on variable `id`, enabled or not (SPEC-TRIG-23). Retail destroys a fired Volatile
+     * trigger, so the port skips a finished instance.
+     */
+    private resetTimersOnVariable(id: string, kinds: ReadonlySet<number>): void {
+        const index = Number(id);
+        for (const instance of this.triggerInstances.values()) {
+            if (instance.finished) {
+                continue;
+            }
+            const reads = instance.conditions.some(condition => kinds.has(condition.event.type) && Number(condition.event.params[1]) === index);
+            if (reads) {
+                this.resetTimers(instance, this.context);
+            }
+        }
     }
     /**
      * SPEC-NET-HASHCOV-8, in debugGetState key order: the instances in Map order (the order of the
      * map's trigger list, never sorted), each with its id, disabled, finished, the remaining
      * targets as indices into its target list, the event house (present, then its index in house
-     * order), and each condition's fields; then the global and
+     * order), the timer (start, then duration), and each condition's fields; then the global and
      * the local variables in Map order, each as id and truth; then the type of each pending event.
      * Skipped: difficultyAllowed and the trigger's own house (fixed when the instance is built), the
      * targets (the map's tag lines and the objects they created, fixed at init) and the names of the
@@ -290,6 +373,7 @@ export class TriggerManager {
                 out.push(instance.targets.indexOf(target));
             }
             out.push(instance.eventHouse === undefined ? 0 : 1, this.eventHouseIndex(instance));
+            out.push(instance.timer.start, instance.timer.duration);
             out.push(instance.conditions.length);
             for (const condition of instance.conditions) {
                 const fields: number[] = [];
@@ -327,6 +411,7 @@ export class TriggerManager {
                 finished: instance.finished,
                 remainingTargets: [...instance.remainingTargets].map(target => instance.targets.indexOf(target)),
                 eventHouse: instance.eventHouse === undefined ? null : this.eventHouseIndex(instance),
+                timer: { start: instance.timer.start, duration: instance.timer.duration },
                 conditions: instance.conditions.map(condition => ({ condition: condition.constructor.name, ...condition.debugGetFields() })),
             })),
             globalVariables: variables(this.globalVariables),
