@@ -340,6 +340,46 @@ export async function pairByCode(host, guest, url, log) {
 }
 
 /**
+ * Before the start, each page puts its own player on start location `index`
+ * (0-based; the lobby's Start column shows `index + 1`) through the lobby's own
+ * Start select. The host's click calls `PregameController.handleStartPosSelect`;
+ * the guest's click calls `LanRoomSession.requestSlotConfig`, which the host applies
+ * and broadcasts. Both pages must then read the same `startPos` for both players
+ * from the room state. Returns `{ [playerName]: startPos }` as read on the host.
+ */
+export async function pinStartLocations(host, guest, wanted) {
+    const slotOf = (page) => page.evaluate(() => {
+        const room = window.__ra2debug.lan.roomSnapshot.roomState;
+        const self = window.__ra2debug.lan.meshSnapshot.self;
+        const mine = room.humanAssignments.find((a) => a.peerId === self.id);
+        return mine ? { slot: mine.slotIndex, name: mine.name } : null;
+    });
+    const names = {};
+    for (const side of [host, guest]) {
+        const own = await slotOf(side.page);
+        if (!own) throw new Error(`the ${side.role} page has no slot assignment before the start`);
+        names[side.role] = own.name;
+        const index = wanted[side.role];
+        await side.page.locator('.player-start-pos-select .select-value').nth(own.slot).click();
+        const option = side.page.locator('.player-start-pos-select .select-layer .option', { hasText: new RegExp(`^${index + 1}$`) });
+        if (await option.count() === 0) throw new Error(`the ${side.role} lobby offers no start location ${index + 1}`);
+        await option.first().click();
+    }
+    const reads = {};
+    for (const side of [host, guest]) {
+        await waitFor(side.page, ([a, b]) => {
+            const players = window.__ra2debug?.lan?.roomSnapshot?.roomState?.gameOpts?.humanPlayers ?? [];
+            const pos = (name) => players.find((p) => p?.name === name)?.startPos;
+            return pos(a[0]) === a[1] && pos(b[0]) === b[1];
+        }, [[names.host, wanted.host], [names.guest, wanted.guest]], 10_000,
+        `the ${side.role} room state did not take the start locations ${JSON.stringify(wanted)}`);
+        reads[side.role] = await side.page.evaluate(() => Object.fromEntries(
+            window.__ra2debug.lan.roomSnapshot.roomState.gameOpts.humanPlayers.map((p) => [p.name, p.startPos])));
+    }
+    return reads;
+}
+
+/**
  * Arm the hash tap and the match tap on a page that is not in a game yet. The
  * installer runs synchronously when GameScreen.onGameStart publishes
  * `__ra2debug.game` (after the turn manager exists and before tick 0 runs), so no

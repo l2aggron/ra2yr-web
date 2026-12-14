@@ -35,7 +35,7 @@
 // like botMatch.mjs `botsOnScreen`.
 import {
     LAN_NAMES, LAN_PROFILES, captionBoth, closeLanPair, expectedMultiplier, hashVerdict, lanGuard, lanLive, lanLiveBoth,
-    lanMatchFacts, lanTap, pairedRoom, startLanGame, waitBothTick,
+    lanMatchFacts, lanTap, pairedRoom, pinStartLocations, startLanGame, waitBothTick,
 } from '../lib/lan.mjs';
 import { frameCast, OrderType, orderUnits, orderUnitsAtTile } from '../lib/game.mjs';
 import { deployLocalMcv, scoreScreenState } from '../lib/match.mjs';
@@ -46,6 +46,13 @@ export const profiles = LAN_PROFILES;
 
 const NAME = 'lan-two-browser-match';
 const REVEAL_AT = 60;
+/**
+ * Start locations (0-based waypoint index; the lobby shows index + 1), pinned in the lobby
+ * before the start (task lan-match-fixed-starts, AC-1). River Rampage waypoints: 0 = (56,90),
+ * 1 = (86,54), 36 cells apart on the diagonal. Random starts let the host land where its
+ * staged units cut the guest's way to the rally tile (8.2c-3 live run: 9 of 10 lost).
+ */
+const START_LOCATIONS = { host: 0, guest: 1 };
 const CHECKPOINT_INTERVAL = 30; // SPEC-NET-HASH-1, LAN_CHECKPOINT_INTERVAL
 /** Ticks the guest's units get to reach the rally tile before the attack. */
 const RALLY_BUDGET_TICKS = 3600;
@@ -161,12 +168,15 @@ export async function run({ launch, config, expect, table, section, log }) {
         });
         markAt = opened.markAt;
         const { pair, pairing, room } = opened;
+        const pinned = await pinStartLocations(pair.host, pair.guest, START_LOCATIONS);
+        log(`  start locations pinned in the lobby: ${JSON.stringify(START_LOCATIONS)}; room state on the host ${JSON.stringify(pinned.host)}, on the guest ${JSON.stringify(pinned.guest)}`);
         log(`  paired in ${pairing.totalMs} ms (invite ${pairing.inviteMs}, join response ${pairing.joinMs}, connect ${pairing.connectMs})`);
 
         await startLanGame(pair.host, pair.guest);
         await captionBoth(pair, NAME, 'AC-2: match started at speed 6, no bot');
         const facts = { host: await lanMatchFacts(pair.host.page), guest: await lanMatchFacts(pair.guest.page) };
-        log(`  players ${JSON.stringify(facts.host.players)}`);
+        log(`  players on the host page ${JSON.stringify(facts.host.players)}`);
+        log(`  players on the guest page ${JSON.stringify(facts.guest.players)}`);
         await waitBothTick(pair.host, pair.guest, REVEAL_AT + CHECKPOINT_INTERVAL);
 
         // The cast and the rally tile.
@@ -353,6 +363,11 @@ export async function run({ launch, config, expect, table, section, log }) {
         expect(facts.host.aiPlayers === 0 && facts.host.players.length === 2 && room.gameOpts.aiPlayers === 0,
             'AC-2: two humans, no bot', facts.host.players);
         for (const role of ['host', 'guest']) {
+            const startOf = Object.fromEntries(facts[role].players.map((p) => [p.name, p.startLocation]));
+            const placed = (byName) => byName[LAN_NAMES.host] === START_LOCATIONS.host && byName[LAN_NAMES.guest] === START_LOCATIONS.guest;
+            expect(placed(startOf) && placed(pinned[role]),
+            `AC-1: on the ${role} page the room state and player.startLocation put ${LAN_NAMES.host} on ${START_LOCATIONS.host} and ${LAN_NAMES.guest} on ${START_LOCATIONS.guest}`,
+            { pinned: pinned[role], players: facts[role].players });
             expect(facts[role].gameSpeed === config.gameSpeed && facts[role].speed === expectedMultiplier(),
                 `AC-9: the ${role} game runs at speed ${config.gameSpeed}`, facts[role]);
             expect(framed[role].visible && framed[role].shrouded.length === 0,
