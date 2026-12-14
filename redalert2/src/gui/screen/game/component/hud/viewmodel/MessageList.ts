@@ -202,6 +202,7 @@ export class MessageList {
                 text: prefixPart + piece,
                 color,
                 time,
+                // Retail AddMessage 0x5D3BA0 c:391170-391192 types only when [MultiPlayer] LANScrollText/WOLScrollText is set (LAN/internet); both default to 1 (Session ctor 0x6970A0 c:549972-549973), so typed = !silent in every mode.
                 animate: !silent && i === 0,
                 expiresAt: time + timeoutTicks * RETAIL_MESSAGE_TICK_MS,
             };

@@ -47,6 +47,26 @@ describe('sound (AC-1, AC-2, AC-3)', () => {
     });
 });
 
+// Task message-typed-flag-net (yr-port 1.8g). Retail types a message only when [MultiPlayer]
+// LANScrollText / WOLScrollText is set; both default to 1, so typed = not silent in every mode.
+describe('1.8g the typed flag (AC-1..AC-3)', () => {
+    test('1.8g AC-1 a chat message that fits one slot is animated', () => {
+        const { list } = make();
+        list.addChatMessage('Bob:', 'hi', 'red');
+        expect(list.getAll().map((m) => m.animate)).toEqual([true]);
+    });
+    test('1.8g AC-2 a system message that fits one slot is animated', () => {
+        const { list } = make();
+        list.addSystemMessage('hello', 'grey');
+        expect(list.getAll().map((m) => m.animate)).toEqual([true]);
+    });
+    test('1.8g AC-3 a UI feedback message is not animated', () => {
+        const { list } = make();
+        list.addUiFeedbackMessage('Planning');
+        expect(list.getAll().map((m) => m.animate)).toEqual([false]);
+    });
+});
+
 describe('the cut 0x433F50 (AC-9..AC-12)', () => {
     const w = () => GLYPH;
     test('1.8f AC-9 an overflowing character above 0x20 cuts after the last space that fits', () => {
