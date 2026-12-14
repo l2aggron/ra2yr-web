@@ -347,14 +347,20 @@ export const armLanTap = (page, { revealAt = null, perturbAt = null, watchEvery 
                     rec.lastTick = game.currentTick;
                     if (rec.firstTickAtMs === null) rec.firstTickAtMs = Date.now();
                     if (opts.revealAt !== null && tick === opts.revealAt && !rec.revealed) {
+                        // Every player in the simulation's own player order, the whole map: both
+                        // pages run the same writes. The shroud is in `game.getHash()`
+                        // (SPEC-NET-HASHCOV-6), so each player's shroud hash after the lift is kept
+                        // for the cross-page check.
                         const players = [];
+                        const hashes = [];
                         for (const player of game.playerList.getAll()) {
                             const shroud = game.mapShroudTrait.getPlayerShroud(player);
                             if (!shroud) continue;
                             shroud.revealAll();
                             players.push(player.name);
+                            hashes.push(shroud.getHash());
                         }
-                        rec.revealed = { tick, players };
+                        rec.revealed = { tick, players, hashes };
                     }
                     if (opts.perturbAt !== null && tick === opts.perturbAt && !rec.perturbed) {
                         const before = me.credits;
