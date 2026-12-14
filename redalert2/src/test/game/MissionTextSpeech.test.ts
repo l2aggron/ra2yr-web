@@ -4,8 +4,6 @@ import { IniFile } from '@/data/IniFile';
 import { SideType } from '@/game/SideType';
 import { EvaSpecs } from '@/engine/sound/EvaSpecs';
 import { Eva } from '@/engine/sound/Eva';
-import { ChannelType } from '@/engine/sound/ChannelType';
-import { SoundKey } from '@/engine/sound/SoundKey';
 import { TriggerTextEvent } from '@/game/event/TriggerTextEvent';
 import { TriggerEvaEvent } from '@/game/event/TriggerEvaEvent';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
@@ -41,7 +39,7 @@ const COLORS = new Map(['DarkBlue', 'DarkRed', 'DarkSky', 'LightGrey'].map((n) =
 const sidePlayer = (side: SideType) => ({ color: { asHexString: () => '#ff0000' }, country: { side } });
 const player = sidePlayer(SideType.Nod);
 
-function make(eva: any = { play: () => undefined }, options?: any, localPlayer: any = player, stringTable?: Strings) {
+function make(eva: any = { play: () => undefined }, localPlayer: any = player, stringTable?: Strings) {
     const added: any[][] = [];
     const played: any[][] = [];
     const effects: any[][] = [];
@@ -50,11 +48,11 @@ function make(eva: any = { play: () => undefined }, options?: any, localPlayer: 
     const strings = stringTable ?? { get: (k: string) => STRINGS[k] ?? k, has: (k: string) => k in STRINGS, hasLabel: (k: string) => k in STRINGS };
     const game = { rules: { colors: COLORS } };
     const worldSound = { playEffect: (...a: any[]) => effects.push(a) };
-    const handler: any = new SoundHandler(game, worldSound, eva, sound, undefined, messageList, strings, localPlayer, options);
+    const handler: any = new SoundHandler(game, worldSound, eva, sound, undefined, messageList, strings, localPlayer);
     return { handler, added, played, effects };
 }
 
-describe('action 11 text trigger (AC-1..AC-3)', () => {
+describe('action 11 text trigger (AC-1, AC-2; the sound is 1.8f AC-4)', () => {
     test('AC-1 the string-table text is added once', () => {
         const { handler, added } = make();
         handler.handleGameEvent(new TriggerTextEvent('MISSION:BuildBase'));
@@ -70,14 +68,15 @@ describe('action 11 text trigger (AC-1..AC-3)', () => {
         expect(added.length).toBe(0);
         expect(played.length).toBe(0);
     });
-    test('AC-3 IncomingMessage plays once on the UI channel', () => {
-        const { handler, played } = make();
+    test('1.8f AC-4 the SoundHandler plays IncomingMessage zero times itself (the list plays it)', () => {
+        const { handler, added, played } = make();
         handler.handleGameEvent(new TriggerTextEvent('MISSION:BuildBase'));
-        expect(played).toEqual([[SoundKey.IncomingMessage, ChannelType.Ui]]);
+        expect(added.length).toBe(1);
+        expect(played).toEqual([]);
     });
-    test('AC-3 the replay host plays IncomingMessage zero times (its own message listener plays it)', () => {
-        const { handler, added, played } = make(undefined, { playsIncomingMessage: false });
-        handler.handleGameEvent(new TriggerTextEvent('MISSION:BuildBase'));
+    test('1.8f AC-4 a label that is missing from the table plays nothing either', () => {
+        const { handler, added, played } = make();
+        handler.handleGameEvent(new TriggerTextEvent('NO:SuchLabel'));
         expect(added.length).toBe(1);
         expect(played).toEqual([]);
     });
@@ -146,12 +145,12 @@ describe('action 21 play speech (AC-4, AC-5)', () => {
 // the local player's country side (decision F1); no local player -> DarkSky.
 describe('action 11 colour and missing label (AC-10..AC-13)', () => {
     test('AC-10 a Nod-side local player gets DarkRed', () => {
-        const { handler, added } = make(undefined, undefined, sidePlayer(SideType.Nod));
+        const { handler, added } = make(undefined, sidePlayer(SideType.Nod));
         handler.handleGameEvent(new TriggerTextEvent('MISSION:BuildBase'));
         expect(added[0][1]).toBe('#DarkRed');
     });
     test('AC-11 a GDI-side local player gets DarkBlue', () => {
-        const { handler, added } = make(undefined, undefined, sidePlayer(SideType.GDI));
+        const { handler, added } = make(undefined, sidePlayer(SideType.GDI));
         handler.handleGameEvent(new TriggerTextEvent('MISSION:BuildBase'));
         expect(added[0][1]).toBe('#DarkBlue');
     });
@@ -160,7 +159,7 @@ describe('action 11 colour and missing label (AC-10..AC-13)', () => {
         // null, not undefined: undefined would pick make()'s default player.
         ['no local player', null],
     ])('AC-12 %s gets DarkSky', (_name, localPlayer) => {
-        const { handler, added } = make(undefined, undefined, localPlayer);
+        const { handler, added } = make(undefined, localPlayer);
         handler.handleGameEvent(new TriggerTextEvent('MISSION:BuildBase'));
         expect(added[0][1]).toBe('#DarkSky');
     });
@@ -191,19 +190,19 @@ describe('lightning storm message lifetime (AC-6)', () => {
 describe('action 11 label lookup against a real string table (CSF_GetString 0x734E60)', () => {
     const table = () => new Strings({ 'MISSION:Empty': '', 'MISSION:BuildBase': 'Objective: Find a location to set up base' });
     test('a label present with an empty string shows the empty string, not MISSING', () => {
-        const { handler, added } = make(undefined, undefined, player, table());
+        const { handler, added } = make(undefined, player, table());
         handler.handleGameEvent(new TriggerTextEvent('MISSION:Empty'));
         expect(added.length).toBe(1);
         expect(added[0][0]).toBe('');
     });
     test("a NOSTR: label absent from the table shows MISSING:'NOSTR:...' (no prefix strip)", () => {
-        const { handler, added } = make(undefined, undefined, player, table());
+        const { handler, added } = make(undefined, player, table());
         handler.handleGameEvent(new TriggerTextEvent('NOSTR:Hello there'));
         expect(added.length).toBe(1);
         expect(added[0][0]).toBe("MISSING:'NOSTR:Hello there'");
     });
     test('the lookup ignores case, as bsearch with _strcmpi', () => {
-        const { handler, added } = make(undefined, undefined, player, table());
+        const { handler, added } = make(undefined, player, table());
         handler.handleGameEvent(new TriggerTextEvent('mission:buildbase'));
         expect(added[0][0]).toBe('Objective: Find a location to set up base');
     });

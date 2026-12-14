@@ -65,7 +65,7 @@ describe('lifetime on the wall clock (AC-3, AC-4, AC-5)', () => {
     test('AC-4 a chat message has the same default lifetime', () => {
         const c = clock();
         const list = listWith(c);
-        list.addChatMessage('hi', 'mediumpurple');
+        list.addChatMessage('Bob:', 'hi', 'mediumpurple');
         c.t += 8639;
         list.prune();
         expect(list.getAll().length).toBe(1);
@@ -140,6 +140,30 @@ describe('six slots (AC-14)', () => {
             list.addSystemMessage(`m${i}`, 'grey');
         }
         expect(list.getAll().map((m) => m.text)).toEqual(['m2', 'm3', 'm4', 'm5', 'm6', 'm7']);
+    });
+});
+
+describe('one drawLine per message (1.8f AC-18)', () => {
+    test('1.8f AC-18 a 300-char message is drawn with one drawLine call', () => {
+        const lines: string[] = [];
+        const view: any = Object.create(Messages.prototype);
+        view.props = {
+            width: 600,
+            height: 120,
+            messages: {
+                getAll: () => [{ text: 'x'.repeat(300), color: 'grey', animate: false, time: 0 }],
+                prune: () => undefined,
+                isComposing: false,
+            },
+        };
+        view.ctx = { clearRect: () => undefined };
+        view.texture = { needsUpdate: false };
+        view.drawLine = (text: string) => {
+            lines.push(text);
+            return 20;
+        };
+        view.drawMessages(false, view.props.messages.getAll(), 0);
+        expect(lines).toEqual(['x'.repeat(300)]);
     });
 });
 

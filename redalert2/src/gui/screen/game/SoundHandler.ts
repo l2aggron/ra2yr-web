@@ -113,12 +113,7 @@ export class SoundHandler {
     // ~6 loops is hard-muted by WorldSound yet still schedules audio forever.
     private static readonly MAX_WEAPON_LOOPS = 6;
     private weaponLoopTimer?: ReturnType<typeof setInterval>;
-    // The replay screen plays IncomingMessage for every animated message it lists, so its handler
-    // passes playsIncomingMessage: false; a text trigger would otherwise play the sound twice.
-    private playsIncomingMessage: boolean;
-    constructor(private game: any, private worldSound: any, private eva: any, private sound: any, private gameEvents: any, private messageList: any, private strings: any, private player: any, options: { playsIncomingMessage?: boolean } = {}) {
-        this.playsIncomingMessage = options.playsIncomingMessage ?? true;
-    }
+    constructor(private game: any, private worldSound: any, private eva: any, private sound: any, private gameEvents: any, private messageList: any, private strings: any, private player: any) { }
     init(): void {
         this.disposables.add(this.gameEvents.subscribe((event: any) => this.handleGameEvent(event)));
         // Looping weapon reports (gattling) have no cease-fire event; poll the
@@ -138,8 +133,8 @@ export class SoundHandler {
     }
     /**
      * Map action 11 (TActionClass::Execute 0x6DD8B0 case 11): an empty label
-     * shows nothing; otherwise the CSF text is listed and IncomingMessage
-     * plays once. A label missing from the string table shows
+     * shows nothing; otherwise the CSF text is listed (the list plays
+     * IncomingMessage itself). A label missing from the string table shows
      * MISSING:'<label>' (0x734E60 c:676782-676787); a label present with an
      * empty string shows it empty, and a NOSTR: label is looked up as written. The timeout is the default
      * RoundToInt(MessageDelay x 900) ticks, and the colour is that of the
@@ -154,9 +149,6 @@ export class SoundHandler {
         // included) and strips no NOSTR: prefix (c:676770-676786).
         const text = this.strings.hasLabel(label) ? this.strings.get(label) : `MISSING:'${label}'`;
         this.messageList.addSystemMessage(text, this.sideMessageColor());
-        if (this.playsIncomingMessage) {
-            this.sound.play(SoundKey.IncomingMessage, ChannelType.Ui);
-        }
     }
     /**
      * Action 11 colours its text by the scenario side (asm:1266591-1266614,

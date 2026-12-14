@@ -34,6 +34,7 @@ import { CombatantSidebarModel } from '@/gui/screen/game/component/hud/viewmodel
 import { ActionFactoryReg } from '@/game/action/ActionFactoryReg';
 import { MessageList, retailMessageTimeoutTicks } from '@/gui/screen/game/component/hud/viewmodel/MessageList';
 import { ChannelType } from '@/engine/sound/ChannelType';
+import { SoundKey } from '@/engine/sound/SoundKey';
 import { ChatNetHandler } from '@/gui/screen/game/ChatNetHandler';
 import { ChatTypingHandler } from '@/gui/screen/game/ChatTypingHandler';
 import { IrcConnection } from '@/network/IrcConnection';
@@ -649,7 +650,7 @@ export class GameScreen extends RootScreen {
         const sidebarModel = localPlayer.isObserver
             ? new SidebarModel(game, this.replay)
             : new CombatantSidebarModel(localPlayer, game);
-        const messageList = new MessageList(retailMessageTimeoutTicks(game.rules.audioVisual.messageDelay), 6, undefined);
+        const messageList = new MessageList(retailMessageTimeoutTicks(game.rules.audioVisual.messageDelay), 6, undefined, undefined, () => this.sound.play(SoundKey.IncomingMessage, ChannelType.Ui));
         const chatHistory = new ChatHistory();
         this.sidebarModel = sidebarModel;
         this.disposables.add(() => this.sidebarModel = undefined);

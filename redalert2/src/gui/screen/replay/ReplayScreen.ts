@@ -294,7 +294,7 @@ export class ReplayScreen extends RootScreen {
         });
         this.disposables.add(game as any);
         const sidebarModel = new SidebarModel(game, params.replay);
-        const messageList = new MessageList(retailMessageTimeoutTicks(game.rules.audioVisual.messageDelay), 6, undefined);
+        const messageList = new MessageList(retailMessageTimeoutTicks(game.rules.audioVisual.messageDelay), 6, undefined, undefined, () => this.sound.play(SoundKey.IncomingMessage, ChannelType.Ui));
         const chatHistory = new ChatHistory();
         this.sidebarModel = sidebarModel;
         this.disposables.add(() => (this.sidebarModel = undefined));
@@ -329,9 +329,9 @@ export class ReplayScreen extends RootScreen {
             if (event instanceof ChatMessageReplayEvent) {
                 const payload = event.payload;
                 const player = game.getPlayer(payload.playerId);
-                const message = this.strings.get("TS:ReplayChatFrom", player.name) + " " + payload.message;
+                const prefix = this.strings.get("TS:ReplayChatFrom", player.name);
                 const color = player.color.asHexString();
-                messageList.addChatMessage(message, color);
+                messageList.addChatMessage(prefix, payload.message, color);
             }
             else if (event instanceof TauntReplayEvent) {
                 const payload = event.payload;
@@ -414,17 +414,9 @@ export class ReplayScreen extends RootScreen {
         this.disposables.add(() => this.gameTurnMgr?.onFinished.unsubscribe(handleReplayFinished));
     }
     private initUi(game: Game, worldScene: any, worldSound: any, eva: Eva, renderableManager: any, minimap: Minimap, messageList: MessageList, ovlPalette: Palette): void {
-        // The onNewMessage listener below already plays IncomingMessage for every animated message,
-        // so the handler must not play it again for a text trigger (SPEC-TRIG-30).
-        // ceiling: no test builds the replay screen; MissionTextSpeech.test.ts covers only the flag.
-        const soundHandler = new SoundHandler(game, worldSound, eva, this.sound, game.events, messageList, this.strings, undefined, { playsIncomingMessage: false });
+        const soundHandler = new SoundHandler(game, worldSound, eva, this.sound, game.events, messageList, this.strings, undefined);
         soundHandler.init();
         this.disposables.add(soundHandler);
-        messageList.onNewMessage.subscribe((message: any) => {
-            if (message.animate) {
-                this.sound.play(SoundKey.IncomingMessage, ChannelType.Ui);
-            }
-        });
         if (isIpad()) {
             const handleFullScreenChange = (value: boolean) => {
                 this.sidebarModel!.topTextLeftAlign = value;

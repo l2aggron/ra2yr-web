@@ -10,6 +10,10 @@ import { HudChat } from "./HudChat";
 import { ChatRecipientType } from "@/network/chat/ChatMessage";
 import { RECIPIENT_ALL } from "@/network/gservConfig";
 import { isTyping, typedCharCount } from "./viewmodel/MessageList";
+const FONT_FAMILY = "'Fira Sans Condensed', Arial, sans-serif";
+const FONT_SIZE = 13;
+const FONT_WEIGHT = "500";
+const FONT = `${FONT_WEIGHT} ${FONT_SIZE}px ${FONT_FAMILY}`;
 type Message = {
     color: string;
     text: string;
@@ -26,6 +30,7 @@ type MessagesProps = UiComponentProps & {
     messages: {
         getAll: () => Message[];
         prune: () => void;
+        setLineWidth: (widthPx: number, charWidth: (ch: string) => number) => void;
         isComposing: boolean;
     };
     chatHistory: any;
@@ -52,7 +57,14 @@ export class Messages extends UiComponent<MessagesProps> {
         const canvas = document.createElement("canvas");
         canvas.width = width;
         canvas.height = height;
-        this.ctx = canvas.getContext("2d", { alpha: true });
+        const ctx = this.ctx = canvas.getContext("2d", { alpha: true });
+        // ceiling: per-char measureText ignores kerning and may measure a fallback font
+        // before the web font has loaded; the overflow is clipped. Upgrade path: measure
+        // after document.fonts.ready.
+        this.props.messages.setLineWidth(width, (ch) => {
+            ctx!.font = FONT;
+            return ctx!.measureText(ch).width;
+        });
         this.texture = this.createTexture(canvas);
         this.mesh = this.createMesh(width, height);
         return obj;
@@ -126,7 +138,6 @@ export class Messages extends UiComponent<MessagesProps> {
         if (!this.ctx)
             return;
         this.ctx.clearRect(0, 0, this.props.width, this.props.height);
-        const maxLineLength = Math.floor((110 * this.props.width) / 600);
         let needsTick = false;
         let y = 0;
         let msgList = messages;
@@ -147,19 +158,9 @@ export class Messages extends UiComponent<MessagesProps> {
             }
         }
         for (const msg of msgList) {
-            let charsToShow = typedCharCount(msg, now);
             if (isTyping(msg, now))
                 needsTick = true;
-            for (let line of this.wrapText(msg.text, maxLineLength)) {
-                if (line.length > charsToShow) {
-                    line = line.slice(0, charsToShow);
-                    charsToShow = 0;
-                }
-                else {
-                    charsToShow -= line.length;
-                }
-                y += this.drawLine(line, msg.color, y);
-            }
+            y += this.drawLine(msg.text.slice(0, typedCharCount(msg, now)), msg.color, y);
         }
         this.texture.needsUpdate = true;
         // One MessageCharTyped per redraw while any message types (AC-9).
@@ -169,28 +170,15 @@ export class Messages extends UiComponent<MessagesProps> {
     drawLine(text: string, color: string, y: number): number {
         return CanvasUtils.drawText(this.ctx, text, 0, y, {
             color,
-            fontFamily: "'Fira Sans Condensed', Arial, sans-serif",
-            fontSize: 13,
-            fontWeight: "500",
+            fontFamily: FONT_FAMILY,
+            fontSize: FONT_SIZE,
+            fontWeight: FONT_WEIGHT,
             paddingTop: 5,
             height: 20,
             backgroundColor: "rgba(0, 0, 0, .75)",
             paddingLeft: 4,
             paddingRight: 4,
         }).height;
-    }
-    wrapText(text: string, maxLen: number): string[] {
-        const lines: string[] = [];
-        while (text.length > maxLen) {
-            let idx = text.slice(0, maxLen).search(/\s[^\s]*$/);
-            if (idx === -1 || idx === 0)
-                idx = Math.min(text.length, maxLen);
-            lines.push(text.substr(0, idx));
-            text = text.slice(idx);
-        }
-        if (text.length)
-            lines.push(text);
-        return lines;
     }
     onDispose() {
         this.mesh.geometry.dispose();

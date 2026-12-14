@@ -13,7 +13,7 @@ export class ChatNetHandler {
     private handleMessage = (message: any): void => {
         if (message.from === this.localPlayer.name &&
             message.to.type === ChatRecipientType.Whisper) {
-            this.messageList.addChatMessage(this.chatMessageFormat.formatPrefixPlain(message) + ' ' + message.text, 'mediumpurple');
+            this.messageList.addChatMessage(this.chatMessageFormat.formatPrefixPlain(message), message.text, 'mediumpurple');
             this.chatHistory.addChatMessage(message);
             return;
         }
@@ -43,7 +43,7 @@ export class ChatNetHandler {
             message.to.name === RECIPIENT_ALL) {
             this.replayRecorder.recordChatMessage(this.game.currentTick, message.from, message.text);
         }
-        this.messageList.addChatMessage(prefix + ' ' + message.text, color);
+        this.messageList.addChatMessage(prefix, message.text, color);
         this.chatHistory.addChatMessage(message);
         if (message.to.type === ChatRecipientType.Whisper &&
             message.to.name !== this.wolCon.getServerName() &&
