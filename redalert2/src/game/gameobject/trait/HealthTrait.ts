@@ -28,6 +28,11 @@ export class HealthTrait {
         this.setHitPoints(value > 0 ? Math.max(1, Math.floor((value * this.maxHitPoints) / 100)) : 0);
         this.projectedHitPoints = this.hitPoints;
     }
+    /** Sets exact hit points before the object spawns (a map line); no event, no percent rounding. */
+    setInitialHitPoints(value: number): void {
+        this.setHitPoints(value);
+        this.projectedHitPoints = this.hitPoints;
+    }
     get level(): HealthLevel {
         return this.health > 100 * this.conditionYellow
             ? HealthLevel.Green

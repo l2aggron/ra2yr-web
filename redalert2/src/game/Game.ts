@@ -1,4 +1,5 @@
 import { ConstructionWorker } from "./ConstructionWorker";
+import { preplacedHitPoints } from "./PreplacedObjects";
 import { GameOpts, isHumanPlayerInfo } from "./gameopts/GameOpts";
 import { ObjectType } from "../engine/type/ObjectType";
 import { EventDispatcher } from "../util/event";
@@ -407,10 +408,19 @@ export class Game {
         }
     }
     createInitialMapTechnos(technos: any[]) {
+        // ceiling: a skirmish keeps the neutral-only reader and the country lookup
+        // (SPEC-HSCN-21, -5 diverge there); retail-shaped skirmish parity is row 1.3b.
         const playersByCountry = new Map(this.playerList
             .getAll()
             .filter((player: any) => !!player.country)
             .map((player: any) => [player.country.name, player]));
+        // A campaign resolves OWNER by exact, case-sensitive house name: the first house of that name.
+        const playersByName = new Map<string, any>();
+        for (const player of this.playerList.getAll()) {
+            if (!playersByName.has(player.name)) {
+                playersByName.set(player.name, player);
+            }
+        }
         const tags = this.map.getTags();
         for (const techno of technos) {
             const name = techno.name;
@@ -422,19 +432,24 @@ export class Game {
                 console.warn(`Invalid map object location (${techno.rx},${techno.ry})`, techno);
                 continue;
             }
-            const owner = playersByCountry.get(techno.owner);
+            const owner = (this.isCampaign ? playersByName : playersByCountry).get(techno.owner);
             if (!owner) {
                 console.warn(`Invalid owner "${techno.owner}" for map object`, techno);
                 continue;
             }
-            if (!(owner as any).isNeutral) {
+            if (!this.isCampaign && !(owner as any).isNeutral) {
                 continue;
             }
             const obj = this.createObject(techno.type, name);
             if (techno.tag) {
                 obj.tag = tags.find((tag: any) => tag.id === techno.tag);
             }
-            obj.healthTrait.health = (techno.health / 256) * 100;
+            if (this.isCampaign) {
+                obj.healthTrait.setInitialHitPoints(preplacedHitPoints(obj.healthTrait.getMaxHitPoints(), techno.health, obj.isBuilding()));
+            }
+            else {
+                obj.healthTrait.health = (techno.health / 256) * 100;
+            }
             let shouldDestroy = false;
             if (!obj.healthTrait.health) {
                 if (!obj.isBuilding() || !obj.rules.leaveRubble) {
@@ -465,7 +480,8 @@ export class Game {
                     obj.position.tileElevation += this.map.tileOccupation.getBridgeOnTile(tile)?.tileElevation ?? 0;
                 }
                 if (techno.veterancy) {
-                    obj.veteranTrait?.setRelativeXP(techno.veterancy);
+                    // Retail stores the field x 0.01 (SPEC-HSCN-25): 100 is veteran, 200 elite.
+                    obj.veteranTrait?.setRelativeXP(this.isCampaign ? techno.veterancy * 0.01 : techno.veterancy);
                 }
             }
             else {
@@ -1155,7 +1171,7 @@ export class Game {
                 // Retail ObjectClass::ReceiveDamage 0x5F5390 returns on
                 // Health 0 (c:418867): an aircraft that this walk already
                 // sent down keeps falling.
-                if (!obj.healthTrait.getHitPoints()) {
+                if (!obj.healthTrait.health) {
                     continue;
                 }
                 hits++;

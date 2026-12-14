@@ -13,14 +13,18 @@ const XEB5_HOUSE_SECTIONS = new Set([
     'Confederation', 'Russians', 'GDI', 'Nod', 'Neutral', 'Special',
 ]);
 
-/** xeb5.map with no house of its own, `basicKeys` in [Basic] and `extra` appended. */
-export function campaignMap(engine: HeadlessEngine, basicKeys: string, extra: string): MapFile {
+/**
+ * xeb5.map with no house of its own, `basicKeys` in [Basic] and `extra` appended.
+ * `alsoDrop` names more sections to cut (a fixture that appends its own [Units]).
+ */
+export function campaignMap(engine: HeadlessEngine, basicKeys: string, extra: string, alsoDrop: string[] = []): MapFile {
+    const dropped = new Set([...XEB5_HOUSE_SECTIONS, ...alsoDrop]);
     const kept: string[] = [];
     let skip = false;
     for (const line of engine.vfs.openFile(CAMPAIGN_BASE_MAP).readAsString().split(/\r?\n/)) {
         const header = /^\[([^\]]+)\]/.exec(line);
         if (header) {
-            skip = XEB5_HOUSE_SECTIONS.has(header[1]);
+            skip = dropped.has(header[1]);
         }
         if (!skip) {
             kept.push(line);

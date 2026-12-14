@@ -1,0 +1,254 @@
+// preplaced-objects 1.3: a campaign creates every `[Units]`, `[Infantry]`,
+// `[Structures]` and `[Aircraft]` line for the house of that name, with retail's
+// health and veterancy rules (SPEC-HSCN-5, -21, -23, -24, -25). A skirmish keeps
+// its neutral-only reader, pinned byte for byte (AC-13..AC-15; row 1.3b owns the
+// parity). The fixture is xeb5.map with its houses replaced and its object
+// sections cut, so every placed object is one of the lines written below.
+import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
+import { describe, expect, test } from 'bun:test';
+import type { MapFile } from '@/data/MapFile';
+import { Engine } from '@/engine/Engine';
+import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
+import { AiDifficulty, type GameOpts } from '@/game/gameopts/GameOpts';
+import { NO_TEAM_ID } from '@/game/gameopts/constants';
+import { preplacedHitPoints } from '@/game/PreplacedObjects';
+import { Rules } from '@/game/rules/Rules';
+import {
+    createHeadlessGame,
+    loadHeadlessEngine,
+    loadMapFile,
+    locateGameRes,
+    type HeadlessEngine,
+} from '@/test/support/headlessGame';
+import { CAMPAIGN_BASE_MAP as MAP_NAME, campaignGame as campaignGameOn, campaignMap as campaignMapFrom } from '@/test/support/campaignMap';
+
+const TIMEOUT_MS = 120_000;
+const SEED_GAME_ID = 'preplaced-objects';
+const SEED_TIMESTAMP = 1_765_670_400_000;
+
+const gameRes = locateGameRes();
+if (!gameRes.dir) {
+    console.warn(`[PreplacedObjects] gameres-export not found; tests skipped. Searched: ${gameRes.searched.join(', ')}`);
+}
+let engine: Promise<HeadlessEngine> | undefined;
+const getEngine = () => (engine ??= loadHeadlessEngine(gameRes.dir!));
+
+describe('preplacedHitPoints (SPEC-HSCN-23, -24)', () => {
+    test('AC-4 hit points table: round(Strength x HEALTH / 256) for a non-structure', () => {
+        expect(preplacedHitPoints(300, 128, false)).toBe(150);
+        expect(preplacedHitPoints(125, 64, false)).toBe(31); // 31.25
+        expect(preplacedHitPoints(200, 100, false)).toBe(78); // 78.125
+        expect(preplacedHitPoints(300, 130, false)).toBe(152); // 152.34
+        expect(preplacedHitPoints(125, 200, false)).toBe(98); // 97.66
+    });
+
+    test('AC-5 snap to full: a result above Strength - 3 becomes Strength', () => {
+        expect(preplacedHitPoints(300, 254, false)).toBe(300); // 297.66 -> 298 > 297
+        expect(preplacedHitPoints(300, 253, false)).toBe(296); // 296.48 -> 296 is not above 297
+        expect(preplacedHitPoints(300, 252, false)).toBe(295);
+    });
+
+    test('AC-6 HEALTH 0 non-structure has 1 hit point', () => {
+        expect(preplacedHitPoints(125, 0, false)).toBe(1);
+        expect(preplacedHitPoints(300, 1, false)).toBe(1); // 1.17 -> 1
+    });
+
+    test('AC-7 structure HEALTH 300 gives Strength: HEALTH is capped at 256 first', () => {
+        expect(preplacedHitPoints(750, 300, true)).toBe(750);
+    });
+
+    test('AC-8 structure has no floor: HEALTH 0 gives 0', () => {
+        expect(preplacedHitPoints(750, 0, true)).toBe(0);
+        expect(preplacedHitPoints(750, 1, true)).toBe(3); // 2.93 -> 3, no snap
+    });
+});
+
+// ---- the campaign fixture ------------------------------------------------------
+
+const COUNTRIES = [
+    '[Countries]', '0=Americans', '1=Russians',
+].join('\n');
+
+/** `Usurpers` is a house whose country, Russians, is also the player house's country. */
+const HOUSES = [
+    '[Houses]', '0=Americans', '1=Russians', '2=Usurpers', '3=Neutral',
+    '[Americans]', 'Country=Americans', 'Color=Gold',
+    '[Russians]', 'Country=Russians', 'Color=DarkRed',
+    '[Usurpers]', 'Country=Russians', 'Color=Purple',
+    '[Neutral]', 'Country=Neutral', 'Color=Grey',
+].join('\n');
+
+const OBJECT_SECTIONS = ['Units', 'Infantry', 'Structures', 'Aircraft'];
+
+interface Row { section: 'Units' | 'Infantry' | 'Structures' | 'Aircraft'; line: (x: number, y: number) => string }
+
+/** Retail field layouts: Units 15 fields, Infantry 15, Aircraft 14, Structures 17 (see MissionCensus.test.ts). */
+const unit = (owner: string, type: string, health: number, veterancy = 0, facing = 64): Row => ({
+    section: 'Units', line: (x, y) => `${owner},${type},${health},${x},${y},${facing},Guard,None,${veterancy},-1,0,-1,0,1,1`,
+});
+const infantry = (owner: string, type: string, health: number, veterancy = 0, facing = 64): Row => ({
+    section: 'Infantry', line: (x, y) => `${owner},${type},${health},${x},${y},2,Guard,${facing},None,${veterancy},-1,0,0,1,1`,
+});
+const aircraft = (owner: string, type: string, health: number, veterancy = 0, facing = 64): Row => ({
+    section: 'Aircraft', line: (x, y) => `${owner},${type},${health},${x},${y},${facing},Guard,None,${veterancy},-1,0,-1,1,1`,
+});
+const structure = (owner: string, type: string, health: number): Row => ({
+    section: 'Structures', line: (x, y) => `${owner},${type},${health},${x},${y},0,None,1,0,1,0,0,None,None,None,1,0`,
+});
+
+/** Row i sits at (x0 + 4i, y0): far enough apart that no object blocks the next. */
+const CELL_STEP = 4;
+const cellOf = (mapFile: MapFile, index: number) => {
+    const wp = mapFile.waypoints[0];
+    return { x: wp.rx + CELL_STEP * index, y: wp.ry };
+};
+
+function objectSections(mapFile: MapFile, rows: Row[]): string {
+    const bySection = new Map<string, string[]>();
+    rows.forEach((row, i) => {
+        const { x, y } = cellOf(mapFile, i);
+        const lines = bySection.get(row.section) ?? [];
+        lines.push(`${lines.length}=${row.line(x, y)}`);
+        bySection.set(row.section, lines);
+    });
+    return [...bySection].map(([name, lines]) => `[${name}]\n${lines.join('\n')}`).join('\n');
+}
+
+/** A campaign game whose placed objects are exactly `rows`; the player house is Russians. */
+async function campaignWith(rows: Row[]) {
+    const loaded = await getEngine();
+    const base = campaignMapFrom(loaded, 'Player=Russians', COUNTRIES + '\n' + HOUSES, OBJECT_SECTIONS);
+    // The cells depend on the map's first waypoint, so the sections are added in a second pass.
+    const mapFile = campaignMapFrom(loaded, 'Player=Russians', COUNTRIES + '\n' + HOUSES + '\n' + objectSections(base, rows), OBJECT_SECTIONS);
+    const game = await campaignGameOn(mapFile, 'Russians', SEED_GAME_ID, SEED_TIMESTAMP);
+    const placed = (index: number) => {
+        const { x, y } = cellOf(mapFile, index);
+        return game.world.getAllObjects().filter((o: any) => o.tile?.rx === x && o.tile?.ry === y && !o.isSmudge?.());
+    };
+    return { game, placed, mapFile };
+}
+
+describe.skipIf(!gameRes.dir)('campaign: the map objects of every house (real rules, xeb5.map as a campaign)', () => {
+    test('AC-1 a non-neutral house\'s unit spawns with its owner', async () => {
+        const { game, placed } = await campaignWith([unit('Americans', 'HTNK', 256), unit('Usurpers', 'HTNK', 256)]);
+        expect(placed(0).map((o: any) => o.owner.name)).toEqual(['Americans']);
+        expect(placed(1).map((o: any) => o.owner.name)).toEqual(['Usurpers']);
+        expect(game.getPlayerByName('Americans').getOwnedObjects(true).length).toBe(1);
+    }, TIMEOUT_MS);
+
+    test('AC-2 owner by house name, not country: Usurpers shares Russians\' country and gets its own object', async () => {
+        const { game, placed } = await campaignWith([unit('Usurpers', 'HTNK', 256), unit('usurpers', 'HTNK', 256)]);
+        expect(placed(0).map((o: any) => o.owner.name)).toEqual(['Usurpers']);
+        expect(game.getPlayerByName('Russians').getOwnedObjects(true).length).toBe(0);
+        // The compare is case-sensitive: no house is named `usurpers`, so the line places nothing.
+        expect(placed(1)).toEqual([]);
+    }, TIMEOUT_MS);
+
+    test('AC-3 player structure placed in a campaign', async () => {
+        const { placed } = await campaignWith([structure('Russians', 'GAPOWR', 256)]);
+        const objects = placed(0).filter((o: any) => o.name === 'GAPOWR');
+        expect(objects.length).toBe(1);
+        expect(objects[0].owner.name).toBe('Russians');
+    }, TIMEOUT_MS);
+
+    test('AC-4 hit points table, AC-5 snap to full, AC-6 floor of 1: unit, infantryman and aircraft', async () => {
+        const { placed } = await campaignWith([
+            unit('Americans', 'HTNK', 128), infantry('Americans', 'E1', 64), aircraft('Americans', 'ORCA', 100),
+            unit('Americans', 'HTNK', 255), infantry('Americans', 'E1', 0),
+        ]);
+        const hp = (i: number) => {
+            const o = placed(i)[0];
+            return { max: o.healthTrait.getMaxHitPoints(), hp: o.healthTrait.getHitPoints() };
+        };
+        expect(hp(0)).toEqual({ max: 400, hp: 200 });
+        expect(hp(1)).toEqual({ max: 125, hp: 31 });
+        expect(hp(2)).toEqual({ max: 150, hp: 59 }); // 58.59
+        expect(hp(3)).toEqual({ max: 400, hp: 400 }); // 398.4 -> 398 is above 397
+        expect(hp(4)).toEqual({ max: 125, hp: 1 });
+    }, TIMEOUT_MS);
+
+    test('AC-7 structure HEALTH 300 gives Strength, and AC-8 a structure at HEALTH 0 gets no floor', async () => {
+        const { placed } = await campaignWith([structure('Americans', 'GAPOWR', 300), structure('Americans', 'GAPOWR', 128), structure('Americans', 'GAPOWR', 0)]);
+        const power = (i: number) => placed(i).filter((o: any) => o.name === 'GAPOWR');
+        expect(power(0).map((o: any) => o.healthTrait.getHitPoints())).toEqual([power(0)[0].healthTrait.getMaxHitPoints()]);
+        const max = power(0)[0].healthTrait.getMaxHitPoints();
+        expect(power(1).map((o: any) => o.healthTrait.getHitPoints())).toEqual([Math.round(max * 128 / 256)]);
+        // Zero hit points is not lifted to 1: no living building stands on that cell.
+        expect(power(2).filter((o: any) => o.healthTrait.getHitPoints() > 0)).toEqual([]);
+    }, TIMEOUT_MS);
+
+    test('AC-9 veterancy x 0.01: 100 is veteran; AC-10: 200 is elite', async () => {
+        const { placed } = await campaignWith([
+            unit('Americans', 'HTNK', 256, 0), unit('Americans', 'HTNK', 256, 100), unit('Americans', 'HTNK', 256, 200),
+            infantry('Americans', 'E1', 256, 100), aircraft('Americans', 'ORCA', 256, 200),
+        ]);
+        const rank = (i: number) => placed(i)[0].veteranLevel;
+        expect(rank(0)).toBe(VeteranLevel.None);
+        expect(rank(1)).toBe(VeteranLevel.Veteran);
+        expect(rank(2)).toBe(VeteranLevel.Elite);
+        expect(rank(3)).toBe(VeteranLevel.Veteran);
+        expect(rank(4)).toBe(VeteranLevel.Elite);
+    }, TIMEOUT_MS);
+});
+
+// ---- skirmish: neutral only, pinned ---------------------------------------------
+
+function skirmishOpts(): GameOpts {
+    const rules = new Rules(Engine.rules!);
+    const countries = rules.getMultiplayerCountries().map((country) => country.name);
+    return {
+        gameMode: 1, gameSpeed: 6, credits: 10000, unitCount: 0, shortGame: true, superWeapons: false,
+        buildOffAlly: false, mcvRepacks: true, cratesAppear: false, destroyableBridges: true,
+        multiEngineer: false, noDogEngiKills: false, mapName: MAP_NAME, mapTitle: MAP_NAME, mapDigest: '',
+        mapSizeBytes: 0, maxSlots: 4, mapOfficial: true,
+        humanPlayers: [{ name: 'Human', countryId: countries.indexOf('Americans'), colorId: 0, startPos: 0, teamId: NO_TEAM_ID }],
+        aiPlayers: [{ difficulty: AiDifficulty.Brutal, countryId: countries.indexOf('Russians'), colorId: 1, startPos: 1, teamId: NO_TEAM_ID }, undefined, undefined],
+    };
+}
+
+async function skirmishGame(mapFile: MapFile) {
+    return createHeadlessGame({
+        mapFile, gameOpts: skirmishOpts(), gameId: SEED_GAME_ID, timestamp: SEED_TIMESTAMP, localPlayerName: 'Human',
+    });
+}
+
+/** `Game.getHash()` after `Game.init` of xeb5.map as a skirmish, measured on master before this task. */
+const SKIRMISH_XEB5_HASH = 3018863858;
+const SKIRMISH_XEB5_MAP_OBJECTS = 32;
+
+describe.skipIf(!gameRes.dir)('skirmish: neutral objects only, byte for byte (SPEC-HSCN-21 diverges here until row 1.3b)', () => {
+    test('AC-14 skirmish pin: the state hash after Game.init on xeb5', async () => {
+        const loaded = await getEngine();
+        const game = await skirmishGame(loadMapFile(loaded, MAP_NAME));
+        const mapObjects = game.world.getAllObjects().filter((o: any) => o.owner?.isNeutral && !o.isSmudge?.() && !o.isOverlay?.() && !o.isTerrain?.());
+        expect({ hash: game.getHash(), mapObjects: mapObjects.length }).toEqual({ hash: SKIRMISH_XEB5_HASH, mapObjects: SKIRMISH_XEB5_MAP_OBJECTS });
+    }, TIMEOUT_MS);
+
+    /** xeb5.map as a skirmish, with `lines` added to a `section` appended at the end. */
+    async function skirmishWithSection(section: 'Units' | 'Infantry', lines: string[]) {
+        const loaded = await getEngine();
+        const { MapFile: MapFileClass } = await import('@/data/MapFile');
+        const text = loaded.vfs.openFile(MAP_NAME).readAsString();
+        expect(text).not.toMatch(new RegExp(`^\\[${section}\\]`, 'm')); // the appended section is the only one
+        return skirmishGame(new MapFileClass(text + `\n[${section}]\n${lines.map((l, n) => `${9000 + n}=${l}`).join('\n')}\n`));
+    }
+    const wp = (loaded: HeadlessEngine) => loadMapFile(loaded, MAP_NAME).waypoints[0];
+    const at = (game: any, name: string, x: number, y: number) =>
+        game.world.getAllObjects().filter((o: any) => o.name === name && o.tile?.rx === x && o.tile?.ry === y);
+    const UNIT_TAIL = '64,Guard,None,0,-1,0,-1,0,1,1';
+
+    test('AC-13 skirmish stays neutral-only: a line of a combatant\'s country places nothing', async () => {
+        const { rx, ry } = wp(await getEngine());
+        const game = await skirmishWithSection('Units', [`Russians,HTNK,256,${rx + 2},${ry + 2},${UNIT_TAIL}`, `Americans,HTNK,256,${rx + 3},${ry + 2},${UNIT_TAIL}`]);
+        expect(at(game, 'HTNK', rx + 2, ry + 2)).toEqual([]);
+        expect(at(game, 'HTNK', rx + 3, ry + 2)).toEqual([]);
+    }, TIMEOUT_MS);
+
+    test('AC-15 skirmish HEALTH 128 unchanged: the percent path floors 62.5 to 62, where retail rounds to 63', async () => {
+        const { rx, ry } = wp(await getEngine());
+        const game = await skirmishWithSection('Infantry', [`Neutral,E1,128,${rx + 2},${ry + 2},2,Guard,64,None,0,-1,0,0,1,1`]);
+        const [e1] = at(game, 'E1', rx + 2, ry + 2);
+        expect(e1.healthTrait.getMaxHitPoints()).toBe(125);
+        expect(e1.healthTrait.getHitPoints()).toBe(62);
+    }, TIMEOUT_MS);
+});

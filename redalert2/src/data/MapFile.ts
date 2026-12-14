@@ -326,7 +326,8 @@ export class MapFile extends IniFile {
             aircraft.direction = Number(values[5]);
             aircraft.tag = this.readTagId(values[7]);
             aircraft.veterancy = Number(values[8]);
-            aircraft.onBridge = values[values.length - 4] === "1";
+            // The line has no OnBridge field (SPEC-HSCN-19): an aircraft is never on a bridge.
+            aircraft.onBridge = false;
             this.aircrafts.push(aircraft);
         }
     }
