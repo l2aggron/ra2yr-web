@@ -414,6 +414,9 @@ export class ReplayScreen extends RootScreen {
         this.disposables.add(() => this.gameTurnMgr?.onFinished.unsubscribe(handleReplayFinished));
     }
     private initUi(game: Game, worldScene: any, worldSound: any, eva: Eva, renderableManager: any, minimap: Minimap, messageList: MessageList, ovlPalette: Palette): void {
+        // The onNewMessage listener below already plays IncomingMessage for every animated message,
+        // so the handler must not play it again for a text trigger (SPEC-TRIG-30).
+        // ceiling: no test builds the replay screen; MissionTextSpeech.test.ts covers only the flag.
         const soundHandler = new SoundHandler(game, worldSound, eva, this.sound, game.events, messageList, this.strings, undefined, { playsIncomingMessage: false });
         soundHandler.init();
         this.disposables.add(soundHandler);
