@@ -187,6 +187,17 @@ export class SoundHandler {
         }
         return color.asHexString();
     }
+    /**
+     * PlacePlayerBeacon: the placer hears EVA_BeaconPlaced (c:43249) when the house is the local
+     * player (c:43241) in a network game (GameMode != 0 and != 5, c:43239). No radar event is involved.
+     * ceiling: retail's three-beacon limit (c:43176-43186) is not ported, the line plays for every processed
+     * ping; the port's beacons live 7 s and a repeat ping of one tile is allowed. Upgrade path: count live beacons.
+     */
+    private handleBeaconPlacedEva(event: any): void {
+        if (this.player && event.player === this.player && this.game.isNetworkGame) {
+            this.eva.play('EVA_BeaconPlaced');
+        }
+    }
     private handleGameEvent(event: any): void {
         switch (event.type) {
             case EventType.TriggerText:
@@ -222,6 +233,9 @@ export class SoundHandler {
                 break;
             case EventType.BuildingInfiltration:
                 this.handleInfiltrationEva(event);
+                break;
+            case EventType.PingLocation:
+                this.handleBeaconPlacedEva(event);
                 break;
             case EventType.SuperWeaponReady:
                 this.handleSuperWeaponReadySound(event);
