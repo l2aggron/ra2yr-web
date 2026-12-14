@@ -6,7 +6,7 @@ import { crushesAllWalls } from "@/game/gameobject/unit/crush";
  * The parts of retail's event raise that do not belong to one trigger walk (triggerWalk.ts): where a
  * tag attaches (its list), which event kinds answer only the raise of their own kind, which kinds the
  * fired mask latches, the order in which the logic loop raises the logic tags (SPEC-TRIG-8..13, -91..97),
- * and the raises that the game events of objects make (SPEC-TRIG-98, -107..-111, -113, -114, -116, -117). Addresses are
+ * and the raises that the game events of objects make (SPEC-TRIG-98, -107..-111, -113, -114, -116..-118). Addresses are
  * gamemd.exe 1.001; `c:` and `asm:` are lines of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c and gamemd.exe.asm.
  */
@@ -112,33 +112,114 @@ export function runLogicLoop<T>(tags: readonly T[], gates: LogicGates, raise: (t
 /**
  * The kinds that hold with no test in a raise of their own kind: HasOccured 0x71E940 has no case of
  * its own for them after the raised-kind test (c:657506-657543), so they reach the last step and return
- * true (c:657637-657639, SPEC-TRIG-25, -108). The site that raises them is the test.
+ * true (c:657637-657639, SPEC-TRIG-25, -108; for 31 the `default: return 1` at c:657772-657776, SPEC-TRIG-118).
+ * The site that raises them is the test.
  */
-export const PLAIN_KINDS: ReadonlySet<number> = new Set([6, 7, 29, 38, 39, 40, 41, 42, 43, 48, 49]);
+export const PLAIN_KINDS: ReadonlySet<number> = new Set([6, 7, 29, 31, 38, 39, 40, 41, 42, 43, 48, 49]);
 
 /**
- * The kinds whose raise sites the port does not have yet: the bridge 31 (row 1.4b-2b-2c). A tag with one of them stays
- * on the one walk per tick (SPEC-TRIG-90). Kind 2 is not here: no site of 1.001 raises it and its event never holds
- * (`SpiedByCondition`), so a tag with it is raised like any other (SPEC-TRIG-115).
- */
-export const DEFERRED_KINDS: ReadonlySet<number> = new Set([31]);
-
-/**
- * True when the tags of a tag with flags `attach` and event kinds `kinds` take their events from the
- * raises (SPEC-TRIG-93, -98): flags set, no house flag (the house lists are row 1.4b-2c), and no event of
- * DEFERRED_KINDS. The map flag does not block: its one reader is the zone raise of a cell entry (`cellRaises`,
+ * True when the tags of a tag with flags `attach` take their events from the raises (SPEC-TRIG-93, -98): flags set
+ * and no house flag (the house lists are row 1.4b-2c). No kind keeps a tag off the raises any more; the last one, the
+ * bridge 31, has its raise site since row 1.4b-2b-2c (`bridgeRaises`, SPEC-TRIG-118). Two retail sites are still not
+ * in the port: kind 4 at detection (c:626657) and kind 33 at selection (c:631638), SPEC-TRIG-107; a raise-driven tag
+ * with one of them gets no raise of that kind. Kind 2 has no
+ * site in 1.001 and its event never holds (`SpiedByCondition`), so a tag with it is raised like any other
+ * (SPEC-TRIG-115). The map flag does not block: its one reader is the zone raise of a cell entry (`cellRaises`,
  * SPEC-TRIG-116), and of its two kinds, 8 and 24 (0x71F680), 8 carries the house flag as well.
  */
-export function isRaiseDriven(attach: number, kinds: Iterable<number>): boolean {
-    if (attach === 0 || (attach & ATTACH_HOUSE) !== 0) {
-        return false;
+export function isRaiseDriven(attach: number): boolean {
+    return attach !== 0 && (attach & ATTACH_HOUSE) === 0;
+}
+
+/** The bridge spec of the port (Bridges.ts `BridgeSpec`) as the bridge raise reads it: the head cells and the height. */
+export interface BridgeStripSpec {
+    start: { rx: number; ry: number };
+    end: { rx: number; ry: number };
+    isHigh: boolean;
+}
+
+/** The reach of the far-head search of a high bridge: 0x570AE0 gives up at step 30 (c:307009-307039, `v53 == 30`). */
+export const HIGH_BRIDGE_REACH = 30;
+
+/**
+ * The bridge spec of a destroyed bridge piece: the spec of the target of an ObjectDestroy event when the target is a
+ * bridge overlay (BridgeTrait `bridgeSpec`, set by Game.ts at init and by CabHutTrait.ts at a repair). Undefined for
+ * any other event, and for a bridge piece that has no spec.
+ */
+export function destroyedBridgeSpec(event: any): BridgeStripSpec | undefined {
+    if (event.type !== EventType.ObjectDestroy) {
+        return undefined;
     }
-    for (const kind of kinds) {
-        if (DEFERRED_KINDS.has(kind)) {
-            return false;
+    const target = event.target;
+    if (!target?.isOverlay?.() || !target.isBridge()) {
+        return undefined;
+    }
+    return target.bridgeTrait?.bridgeSpec ?? undefined;
+}
+
+/**
+ * The cells of the strip raise 0x575EE0 (c:311258-311408) for one bridge, as retail cell X, Y in raise order
+ * (SPEC-TRIG-118). The overlay cell of retail is the port's piece cell one step across the bridge (Game.ts places a
+ * piece one cell before its overlay), so the strip runs on the middle line of the three piece lines: the row
+ * r = start.ry + 1 for a bridge along x (`start.rx !== end.rx`), the column c = start.rx + 1 for a bridge along y.
+ * - Along x, at each x in rising order: (x, r), (x, r + 1), (x, r - 1), (x, r - 2) (c:311331-311367).
+ * - Along y, at each y in rising order: (c, y), (c + 1, y), (c - 1, y), (c - 2, y) (c:311368-311403).
+ * - A low bridge runs from the start head's step to the end head's step, the end left out (c:311298-311323, the
+ *   callers 0x57C870, 0x57C990, 0x57DAF0, 0x57DC20 hand it the two ends of the overlay run).
+ * - A high bridge runs from one step past the start head to the end head, the end left out (0x570AE0 c:307129-307144
+ *   calls it with head + dir and the far head); when the heads are HIGH_BRIDGE_REACH or more cells apart, the far
+ *   head search fails and there is no strip (c:307009-307039).
+ * ceiling: the ends come from the spec, not from a live walk over the overlays (the port removes a destroyed overlay):
+ * two low bridges in one line with no gap would make one walk in retail and two strips here.
+ * ceiling: the head of a high bridge is read as the line of `spec.start` (planner's reading of Bridges.ts
+ * `findHighBridgeBoundary`); if retail's head sits one cell off, the strip shifts by one step.
+ * ceiling: the fourth cell is the third plus one step in plain arithmetic; retail adds the step to the cell it got,
+ * which is the shared off-map cell (g_CellClassArray) when the third lies off the map (c:311361, c:311399). The two
+ * differ only at the map edge, where the port's off-map cell holds no tag. Upgrade path: model the off-map cell.
+ */
+export function* bridgeStrip(spec: BridgeStripSpec): Generator<{ x: number; y: number }> {
+    const alongX = spec.start.rx !== spec.end.rx;
+    const from = alongX ? spec.start.rx : spec.start.ry;
+    const to = alongX ? spec.end.rx : spec.end.ry;
+    if (spec.isHigh && to - from >= HIGH_BRIDGE_REACH) {
+        return;
+    }
+    const line = alongX ? spec.start.ry + 1 : spec.start.rx + 1;
+    for (let step = spec.isHigh ? from + 1 : from; step < to; step++) {
+        for (const across of [line, line + 1, line - 1, line - 2]) {
+            yield alongX ? { x: step, y: across } : { x: across, y: step };
         }
     }
-    return true;
+}
+
+/** What `bridgeRaises` reads of the game, each read made when the raise before it has run. */
+export interface BridgeRaiseView<T> {
+    /** The cell at retail cell X, Y (the tiles' `rx`, `ry`), undefined off the map. */
+    cellAt(x: number, y: number): unknown;
+    /** The tag `holder` holds now (Cell+0x3C); undefined for none. */
+    tagOf(holder: unknown): T | undefined;
+}
+
+/**
+ * The raises of one destroyed bridge piece with spec `spec`: each cell of `bridgeStrip` that holds a tag raises 31 on
+ * it, with no object and no cell (`RaiseEvent(tag, 31, 0, 0, ...)`, c:311309-311403), so no raise detaches anything
+ * (c:614571-614580). A generator: the tag of each cell is read after the raises before it (SPEC-TRIG-118).
+ * ceiling: the port raises one strip per destroyed piece, the main piece and each domino piece (BridgeTrait.ts
+ * `onDestroy`). Retail raises from the six destroy paths (c:316340, c:316017, c:317366, c:317048, c:307142,
+ * c:311655): whether 0x571490 calls 0x571050 twice for one cell was not read, so a whole bridge may take n + 1 strips
+ * in retail where the port makes n, and the domino of a low bridge here can make strips retail does not.
+ * Upgrade path: raise from the bridge's own destroy paths once they are read.
+ * ceiling: a hit on a whole head of a low bridge turns it into a stub in retail with no raise (c:315974-315995,
+ * c:316304-316321); the port destroys the head piece, so it raises. Upgrade path: the stub stage of a low bridge.
+ */
+export function* bridgeRaises<T>(spec: BridgeStripSpec, view: BridgeRaiseView<T>): Generator<CellRaise<T>> {
+    for (const { x, y } of bridgeStrip(spec)) {
+        const cell = view.cellAt(x, y);
+        const tag = cell === undefined ? undefined : view.tagOf(cell);
+        if (tag !== undefined) {
+            yield { tag, kind: 31, object: undefined, cell: undefined };
+        }
+    }
 }
 
 /**

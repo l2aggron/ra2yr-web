@@ -1,6 +1,6 @@
 // The TriggerManager harness that TriggerLoop.test.ts (row 1.4b-1), TriggerRaise.test.ts (row 1.4b-2a),
-// TriggerObjectRaise.test.ts (row 1.4b-2b-1), TriggerCellRaise.test.ts (row 1.4b-2b-2a) and TriggerZoneBridge.test.ts
-// (row 1.4b-2b-2b) share: a manager over a stub
+// TriggerObjectRaise.test.ts (row 1.4b-2b-1), TriggerCellRaise.test.ts (row 1.4b-2b-2a), TriggerZoneBridge.test.ts
+// (row 1.4b-2b-2b) and TriggerBridgeRaise.test.ts (row 1.4b-2b-2c) share: a manager over a stub
 // game, with the real trigger reader for `[Events]` lines, the real mission timer, and executors that record each fire
 // instead of running it.
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
@@ -191,6 +191,20 @@ export function harness(triggers: any[], opts: HarnessOptions = {}): Harness {
             while (context.currentTick <= tick) step();
         },
         instance: (id) => manager.triggerInstances.get(id),
+    };
+}
+
+/**
+ * A bridge piece as the trigger code reads it (row 1.4b-2b-2c): a bridge overlay whose BridgeTrait carries `spec`
+ * (Bridges.ts `BridgeSpec`: the head cells `start`, `end` with `rx`, `ry`, and `isHigh`); `spec` undefined gives a
+ * piece with no spec. Not alive once `isDestroyed` is set.
+ */
+export function bridgePiece(spec: { start: { rx: number; ry: number }; end: { rx: number; ry: number }; isHigh: boolean } | undefined, extra: Record<string, unknown> = {}): any {
+    return {
+        name: 'bridge', isDestroyed: false,
+        isOverlay: () => true, isBridge: () => true, isVehicle: () => false, isTechno: () => false,
+        bridgeTrait: { bridgeSpec: spec },
+        ...extra,
     };
 }
 

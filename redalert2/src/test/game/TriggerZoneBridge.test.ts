@@ -282,7 +282,7 @@ describe('AC-12..AC-17 HasOccured 24 and the walk per tick (SPEC-TRIG-116, -90, 
     });
 
     test('1.4b-2b-2b AC-15 a tag with an event 24 and no house flag is raise-driven: a trigger whose only event is 24 does not fire at tick 0', () => {
-        expect(raising.isRaiseDriven(raising.eventAttach(ZONE), [ZONE])).toBe(true);
+        expect(raising.isRaiseDriven(raising.eventAttach(ZONE))).toBe(true);
         const { h } = make([trigger({ id: 'Z', events: events([ZONE, -1]) })], { cellTags: [on('Z-tag', 8, 8)] });
         expect(tagOf(h, 'Z-tag').raiseDriven).toBe(true);
         h.runTo(5);
@@ -301,11 +301,13 @@ describe('AC-12..AC-17 HasOccured 24 and the walk per tick (SPEC-TRIG-116, -90, 
         expect(fireTicks(h, 'T')).toEqual([2]);
     });
 
-    test('1.4b-2b-2b AC-17 a tag with an event 31 keeps its walk per tick', () => {
-        expect(raising.isRaiseDriven(raising.eventAttach(E.DestroyedBridge), [E.DestroyedBridge])).toBe(false);
-        expect([...raising.DEFERRED_KINDS]).toEqual([E.DestroyedBridge]);
+    test('1.4b-2b-2b AC-17 a tag with an event 31 is raise-driven since row 1.4b-2b-2c, and no kind is deferred', () => {
+        // Row 1.4b-2b-2b left 31 as the one deferred kind; row 1.4b-2b-2c gave it its raise site, the strip of 0x575EE0
+        // (c:311258-311408, TriggerBridgeRaise.test.ts AC-14), and removed the deferred list.
+        expect(raising.isRaiseDriven(raising.eventAttach(E.DestroyedBridge))).toBe(true);
+        expect(Object.keys(raising).filter((name) => name.startsWith('DEFERRED'))).toEqual([]);
         const { h } = make([persistent('BR', E.DestroyedBridge, 0)], { cellTags: [on('BR-tag', 4, 2)] });
-        expect(tagOf(h, 'BR-tag').raiseDriven).toBe(false);
+        expect(tagOf(h, 'BR-tag').raiseDriven).toBe(true);
     });
 });
 

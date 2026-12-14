@@ -14,7 +14,7 @@ import { houseOfType, ownerHouseType, type TriggerHouses } from "@/game/trigger/
 import type { Player } from "@/game/Player";
 import { TriggerEventType } from "@/data/map/trigger/TriggerEventType";
 import { FLAG_KINDS_ALWAYS, FLAG_KINDS_WITH_HOUSE, isTimerKind, type TriggerTimer } from "@/game/trigger/triggerWalk";
-import { ATTACH_LOGIC, ATTACH_MAP, LATCH_KINDS, OVERFLIGHT, PLAIN_KINDS, RAISED_KIND_ONLY, actionAttach, cellRaises, eventAttach, isOverflightTick, isRaiseDriven, lastCell, lineFlags, mapZoneView, objectRaises, overflightRaises, runLogicLoop, type CellRaiseView, type ZoneCell } from "@/game/trigger/triggerRaise";
+import { ATTACH_LOGIC, ATTACH_MAP, LATCH_KINDS, OVERFLIGHT, PLAIN_KINDS, RAISED_KIND_ONLY, actionAttach, bridgeRaises, cellRaises, destroyedBridgeSpec, eventAttach, isOverflightTick, isRaiseDriven, lastCell, lineFlags, mapZoneView, objectRaises, overflightRaises, runLogicLoop, type CellRaiseView, type ZoneCell } from "@/game/trigger/triggerRaise";
 import { EventType } from "@/game/event/EventType";
 /** What holds a tag: an object (retail Object+0x34) or a cell of the map (Cell+0x3C, a tile with `rx`, `ry`). */
 type TagHolder = MapObject | { rx: number; ry: number };
@@ -276,7 +276,7 @@ export class TriggerManager {
             }
             const attached = new Set<TagHolder>();
             const tagInstance: TagInstance = {
-                tag, instances, attach, kinds: new Set(kinds), raiseDriven: isRaiseDriven(attach, kinds), attached,
+                tag, instances, attach, kinds: new Set(kinds), raiseDriven: isRaiseDriven(attach), attached,
                 get instanceCount() { return attached.size; },
             };
             this.tags.push(tagInstance);
@@ -407,11 +407,13 @@ export class TriggerManager {
         return houseOfType(type, this.players);
     }
     /**
-     * The trigger pass of one tick, in three parts (SPEC-TRIG-9, -90, -98, -113).
+     * The trigger pass of one tick, in three parts (SPEC-TRIG-9, -90, -98, -113, -118).
      *
-     * First, the object and cell raises: the game events of the tick in the order they were sent. A cell entry
+     * First, the object, cell and bridge raises: the game events of the tick in the order they were sent. A cell entry
      * (EnterTile) gives the raises of triggerRaise.ts `cellRaises`, which reads each tag after the raise before it,
-     * the tag of the entered cell once for 1, 59, 53, 54. Any other event gives the raises `objectRaises` gives it,
+     * the tag of the entered cell once for 1, 59, 53, 54. The destroy of a bridge piece with a spec gives the raises
+     * of 31 of triggerRaise.ts `bridgeRaises`, one strip per piece, each cell's tag read after the raise before it; a
+     * bridge overlay holds no tag, so it has no other raise. Any other event gives the raises `objectRaises` gives it,
      * in that order; each raise reads the tag of its holder again, so a detach by one raise takes the later raises of
      * the same event off that tag. Each raise walks the chain with that one event (RaiseEvent 0x6E53A0). Only a
      * raise-driven tag is raised.
@@ -424,9 +426,9 @@ export class TriggerManager {
      * game event of the tick at once. A Volatile or SemiPersistent fire destroys its tag as RaiseEvent does
      * (c:614581-614595): after the walks, every trigger of that tag's chain is finished, so the other triggers
      * of the chain still get their walk of this tick, as the chain is walked to its end in a raise.
-     * ceiling: retail raises such a tag per event kind and per game event, from the bridge and house sites (and the
-     * zone site for a tag with the house flag too), with the raised-kind test and the mask latch; this walk has
-     * neither. Upgrade path: rows 1.4b-2b-2c (bridge raise) and 1.4b-2c (house lists).
+     * ceiling: retail raises such a tag per event kind and per game event, from the house sites and from the cell,
+     * zone and bridge sites for a tag with the house flag too, with the raised-kind test and the mask latch; this walk
+     * has neither. Upgrade path: row 1.4b-2c (house lists).
      *
      * Third, the logic loop 0x55AFB0 over the logic list (triggerRaise.ts `runLogicLoop`), then its
      * end: an expired mission timer stops (c:291343-291364) and the variable flag clears (c:291366).
@@ -452,6 +454,17 @@ export class TriggerManager {
                 for (const raise of cellRaises(event, this.cellView)) {
                     if (raise.tag.raiseDriven) {
                         this.raiseEvent(raise.tag, raise.kind, [event], context, raise.object as MapObject, raise.cell as TagHolder | undefined);
+                    }
+                }
+                continue;
+            }
+            const bridge = destroyedBridgeSpec(event);
+            if (bridge !== undefined) {
+                // ceiling: retail raises the strip inside the damage call of the piece (0x57C2B0 and its kin, c:316340);
+                // the port raises it here, at the piece's destroy event, in the order of the tick's events.
+                for (const raise of bridgeRaises(bridge, this.cellView)) {
+                    if (raise.tag.raiseDriven) {
+                        this.raiseEvent(raise.tag, raise.kind, [event], context);
                     }
                 }
                 continue;
