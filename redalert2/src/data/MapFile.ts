@@ -1,5 +1,6 @@
 import * as mapObjects from "@/data/MapObjects";
 import { IniFile } from "@/data/IniFile";
+import { atoi } from "@/data/IniSection";
 import { TheaterType } from "@/engine/TheaterType";
 import * as stringUtil from "@/util/string";
 import { Format5 } from "@/data/encoding/Format5";
@@ -238,6 +239,9 @@ export class MapFile extends IniFile {
             this.waypoints.push({ number, rx, ry });
         }
     }
+    // Retail reads every numeric field of the four object sections with CRT atoi (SPEC-HSCN-60):
+    // structures c:67745-67785, units c:686284-686337, infantry c:241523-241576, aircraft
+    // c:24182-24222. Garbage gives 0 and leading digits are kept, so no field is ever NaN.
     readStructures(e: any) {
         this.structures = [];
         for (const [, rawValue] of e.entries) {
@@ -246,11 +250,11 @@ export class MapFile extends IniFile {
                 const structure = new mapObjects.Structure();
                 structure.owner = values[0];
                 structure.name = values[1];
-                structure.health = Number(values[2]);
-                structure.rx = Number(values[3]);
-                structure.ry = Number(values[4]);
+                structure.health = atoi(values[2]);
+                structure.rx = atoi(values[3]);
+                structure.ry = atoi(values[4]);
                 structure.tag = this.readTagId(values[6]);
-                structure.poweredOn = Boolean(Number(values[9]));
+                structure.poweredOn = atoi(values[9]) !== 0;
                 this.structures.push(structure);
             }
         }
@@ -273,12 +277,12 @@ export class MapFile extends IniFile {
             const vehicle = new mapObjects.Vehicle();
             vehicle.owner = values[0];
             vehicle.name = values[1];
-            vehicle.health = Number(values[2]);
-            vehicle.rx = Number(values[3]);
-            vehicle.ry = Number(values[4]);
-            vehicle.direction = Number(values[5]);
+            vehicle.health = atoi(values[2]);
+            vehicle.rx = atoi(values[3]);
+            vehicle.ry = atoi(values[4]);
+            vehicle.direction = atoi(values[5]);
             vehicle.tag = this.readTagId(values[7]);
-            vehicle.veterancy = Number(values[8]);
+            vehicle.veterancy = atoi(values[8]);
             vehicle.onBridge = values[10] === "1";
             this.vehicles.push(vehicle);
         }
@@ -298,13 +302,13 @@ export class MapFile extends IniFile {
             const infantry = new mapObjects.Infantry();
             infantry.owner = values[0];
             infantry.name = values[1];
-            infantry.health = Number(values[2]);
-            infantry.rx = Number(values[3]);
-            infantry.ry = Number(values[4]);
-            infantry.subCell = Number(values[5]);
-            infantry.direction = Number(values[7]);
+            infantry.health = atoi(values[2]);
+            infantry.rx = atoi(values[3]);
+            infantry.ry = atoi(values[4]);
+            infantry.subCell = atoi(values[5]);
+            infantry.direction = atoi(values[7]);
             infantry.tag = this.readTagId(values[8]);
-            infantry.veterancy = Number(values[9]);
+            infantry.veterancy = atoi(values[9]);
             infantry.onBridge = values[11] === "1";
             this.infantries.push(infantry);
         }
@@ -320,12 +324,12 @@ export class MapFile extends IniFile {
             const aircraft = new mapObjects.Aircraft();
             aircraft.owner = values[0];
             aircraft.name = values[1];
-            aircraft.health = Number(values[2]);
-            aircraft.rx = Number(values[3]);
-            aircraft.ry = Number(values[4]);
-            aircraft.direction = Number(values[5]);
+            aircraft.health = atoi(values[2]);
+            aircraft.rx = atoi(values[3]);
+            aircraft.ry = atoi(values[4]);
+            aircraft.direction = atoi(values[5]);
             aircraft.tag = this.readTagId(values[7]);
-            aircraft.veterancy = Number(values[8]);
+            aircraft.veterancy = atoi(values[8]);
             // The line has no OnBridge field (SPEC-HSCN-19): an aircraft is never on a bridge.
             aircraft.onBridge = false;
             this.aircrafts.push(aircraft);

@@ -436,16 +436,13 @@ export class Game {
             }
             // Retail skips the structures of the local player's house (c:67738, SPEC-HSCN-21); the port
             // takes the first human so every client skips the same lines (deterministic).
-            if (!this.isCampaign && techno.owner === '<human player>' && techno.type === ObjectType.Building) {
+            if (!this.isCampaign && techno.owner === '<human player>' && techno.isStructure()) {
                 continue;
             }
             const obj = this.createObject(techno.type, name);
             if (techno.tag) {
                 obj.tag = tags.find((tag: any) => tag.id === techno.tag);
             }
-            // ceiling: a HEALTH field that is not a number (any of the four sections) gives NaN, and
-            // setHitPoints throws, which aborts Game.init. Retail map sets are closed and no real line has
-            // one; upgrade path: skip the line with a warning.
             obj.healthTrait.setInitialHitPoints(preplacedHitPoints(obj.healthTrait.getMaxHitPoints(), techno.health, obj.isBuilding()));
             let shouldDestroy = false;
             if (!obj.healthTrait.health) {

@@ -38,8 +38,11 @@ export interface SessionHouseCandidate {
  * `players` is in player-list order.
  * ceiling: no `Special` house in the port (adding one shifts the player list and every
  * hash), so its lines place nothing; humans are taken in seat order where retail sorts
- * them by colour (PlayerInfo+83); the internet-name mode (mode 4) is not modelled, the
- * port has no WOL.
+ * them by colour (PlayerInfo+83); an observer is never a `<human player>` here, where retail
+ * makes a house of that name for every PlayerInfo, observers included (c:537805-537821,
+ * HouseClass_Observer c:537835-537836), so one that sorts first by colour takes the lines;
+ * the internet-name mode (mode 4) is not modelled, the port has no WOL. Upgrade path: one
+ * colour-ordered list of every PlayerInfo, observers included.
  */
 export function sessionHouseFor<T extends SessionHouseCandidate>(ownerName: string, players: readonly T[]): T | undefined {
     switch (ownerName) {

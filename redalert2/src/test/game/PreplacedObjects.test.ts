@@ -74,7 +74,7 @@ describe('preplacedHitPoints (SPEC-HSCN-23, -24)', () => {
 describe('sessionHouseFor (SPEC-HSCN-59)', () => {
     const house = (id: string, f: { isNeutral?: boolean; isObserver?: boolean; isAi?: boolean }) => ({ id, isNeutral: false, isObserver: false, isAi: false, ...f });
     const players = [house('obs', { isObserver: true }), house('ai1', { isAi: true }), house('h1', {}), house('ai2', { isAi: true }), house('h2', {}), house('n', { isNeutral: true })];
-    test('AC-1 session house names: Neutral, Computer and <human player> find their house, any other name none', () => {
+    test('1.3b AC-1 session house names: Neutral, Computer and <human player> find their house, any other name none', () => {
         expect(sessionHouseFor('Neutral', players)?.id).toBe('n');
         expect(sessionHouseFor('Computer', players)?.id).toBe('ai1');
         expect(sessionHouseFor('<human player>', players)?.id).toBe('h1');
@@ -105,7 +105,7 @@ const OBJECT_SECTIONS = ['Units', 'Infantry', 'Structures', 'Aircraft'];
 interface Row { section: 'Units' | 'Infantry' | 'Structures' | 'Aircraft'; line: (x: number, y: number) => string }
 
 /** Field layouts of the test lines: Units 15, Infantry 15, Aircraft 14 (retail writes 12; the reader ignores the extra two), Structures 17. */
-const unit = (owner: string, type: string, health: number, veterancy = 0, facing = 64): Row => ({
+const unit = (owner: string, type: string, health: number | string, veterancy = 0, facing = 64): Row => ({
     section: 'Units', line: (x, y) => `${owner},${type},${health},${x},${y},${facing},Guard,None,${veterancy},-1,0,-1,0,1,1`,
 });
 const infantry = (owner: string, type: string, health: number, veterancy = 0, facing = 64): Row => ({
@@ -114,7 +114,7 @@ const infantry = (owner: string, type: string, health: number, veterancy = 0, fa
 const aircraft = (owner: string, type: string, health: number, veterancy = 0, facing = 64): Row => ({
     section: 'Aircraft', line: (x, y) => `${owner},${type},${health},${x},${y},${facing},Guard,None,${veterancy},-1,0,-1,1,1`,
 });
-const structure = (owner: string, type: string, health: number): Row => ({
+const structure = (owner: string, type: string, health: number | string): Row => ({
     section: 'Structures', line: (x, y) => `${owner},${type},${health},${x},${y},0,None,1,0,1,0,0,None,None,None,1,0`,
 });
 
@@ -198,6 +198,13 @@ describe.skipIf(!gameRes.dir)('campaign: the map objects of every house (real ru
         expect(power(2).filter((o: any) => o.healthTrait.getHitPoints() > 0)).toEqual([]);
     }, TIMEOUT_MS);
 
+    test('1.3b AC-14 campaign: a non-numeric HEALTH reads as 0 (atoi), so the unit has 1 hit point and the structure falls', async () => {
+        const { placed } = await campaignWith([unit('Americans', 'HTNK', 'abc'), structure('Americans', 'GAPOWR', 'abc'), unit('Americans', 'HTNK', '128x')]);
+        expect(placed(0).map((o: any) => o.healthTrait.getHitPoints())).toEqual([1]);
+        expect(placed(1).filter((o: any) => o.name === 'GAPOWR' && o.healthTrait.getHitPoints() > 0)).toEqual([]);
+        expect(placed(2).map((o: any) => o.healthTrait.getHitPoints())).toEqual([200]); // HTNK Strength 400 x 128 / 256
+    }, TIMEOUT_MS);
+
     test('AC-9 veterancy x 0.01: 100 is veteran; AC-10: 200 is elite', async () => {
         const { placed } = await campaignWith([
             unit('Americans', 'HTNK', 256, 0), unit('Americans', 'HTNK', 256, 100), unit('Americans', 'HTNK', 256, 200),
@@ -254,7 +261,7 @@ const SKIRMISH_XEB5_MAP_OBJECTS = 32;
 const XEB5_NEUTRAL_ROWS = 'CAMSC06@66,46:10|CAMSC07@45,57:600|CAMSC07@59,107:600|CAMSC07@63,43:600|CAMSC07@90,81:600|CAMSC08@34,79:200|CAMSC08@36,76:200|CAMSC08@51,103:200|CAMSC08@64,46:200|CAMSC08@89,79:200|CAMSC09@37,80:200|CAMSC09@44,55:200|CAMSC09@59,110:200|CAMSC09@66,44:200|CAOILD@49,96:1000|CAOILD@57,71:1000|CAOILD@65,62:1000|CAOILD@77,63:1000|CAOILD@90,38:1000|INYELWLAMP@45,43:6000|INYELWLAMP@50,98:6000|INYELWLAMP@59,70:6000|INYELWLAMP@64,64:6000|INYELWLAMP@79,63:6000|INYELWLAMP@91,37:6000|INYELWLAMP@94,93:6000|NANRCT@41,40:1000|NANRCT@90,90:1000|NEGLAMP@100,53:1000|NEGLAMP@32,82:1000|NEGLAMP@61,109:1000|NEGLAMP@76,29:1000';
 
 describe.skipIf(!gameRes.dir)('skirmish: map objects by the session house names (SPEC-HSCN-5, -21, -23..-26)', () => {
-    test('AC-14 skirmish pin: the state hash after Game.init on xeb5', async () => {
+    test('1.3b AC-10 skirmish pin: the state hash after Game.init on xeb5', async () => {
         const loaded = await getEngine();
         const game = await skirmishGame(loadMapFile(loaded, MAP_NAME));
         const mapObjects = game.world.getAllObjects().filter((o: any) => o.owner?.isNeutral && !o.isSmudge?.() && !o.isOverlay?.() && !o.isTerrain?.());
@@ -289,7 +296,7 @@ describe.skipIf(!gameRes.dir)('skirmish: map objects by the session house names 
         `${owner},E1,${health},${x},${y},2,Guard,64,None,${veterancy},-1,0,0,1,1`;
     const structureLine = (owner: string, x: number, y: number) => `${owner},GAPOWR,256,${x},${y},0,None,1,0,1,0,0,None,None,None,1,0`;
 
-    test('AC-2 a Units line of Computer goes to the first AI', async () => {
+    test('1.3b AC-2 a Units line of Computer goes to the first AI', async () => {
         const { rx, ry } = wp(await getEngine());
         const game = await skirmishWithSection('Units', [`Computer,HTNK,256,${rx + 2},${ry + 2},${UNIT_TAIL}`]);
         const [tank] = at(game, 'HTNK', rx + 2, ry + 2);
@@ -297,28 +304,28 @@ describe.skipIf(!gameRes.dir)('skirmish: map objects by the session house names 
         expect(tank.owner).toBe(game.playerList.getAll().find((p: any) => p.isAi));
     }, TIMEOUT_MS);
 
-    test('AC-3 a Structures line of Computer is placed for the first AI', async () => {
+    test('1.3b AC-3 a Structures line of Computer is placed for the first AI', async () => {
         const { rx, ry } = wp(await getEngine());
         const game = await skirmishWithSection('Structures', [structureLine('Computer', rx + 2, ry + 2)]);
         const [power] = at(game, 'GAPOWR', rx + 2, ry + 2);
         expect(power.owner.isAi).toBe(true);
     }, TIMEOUT_MS);
 
-    test('AC-4 an Infantry line of <human player> goes to the human', async () => {
+    test('1.3b AC-4 an Infantry line of <human player> goes to the human', async () => {
         const { rx, ry } = wp(await getEngine());
         const game = await skirmishWithSection('Infantry', [infantryLine('<human player>', 256, 0, rx + 2, ry + 2)]);
         const [e1] = at(game, 'E1', rx + 2, ry + 2);
         expect(e1.owner.name).toBe('Human');
     }, TIMEOUT_MS);
 
-    test('AC-5 a Structures line of <human player> is skipped (c:67738)', async () => {
+    test('1.3b AC-5 a Structures line of <human player> is skipped (c:67738)', async () => {
         const { rx, ry } = wp(await getEngine());
         const game = await skirmishWithSection('Structures', [structureLine('<human player>', rx + 2, ry + 2), structureLine('Computer', rx + 6, ry + 2)]);
         expect(at(game, 'GAPOWR', rx + 2, ry + 2)).toEqual([]);
         expect(at(game, 'GAPOWR', rx + 6, ry + 2).length).toBe(1);
     }, TIMEOUT_MS);
 
-    test('AC-6 a country name or <Player @ A> finds no house and places nothing', async () => {
+    test('1.3b AC-6 a country name or <Player @ A> finds no house and places nothing', async () => {
         const { rx, ry } = wp(await getEngine());
         const game = await skirmishWithSection('Units', [
             `Russians,HTNK,256,${rx + 2},${ry + 2},${UNIT_TAIL}`, `Americans,HTNK,256,${rx + 3},${ry + 2},${UNIT_TAIL}`,
@@ -329,20 +336,33 @@ describe.skipIf(!gameRes.dir)('skirmish: map objects by the session house names 
         }
     }, TIMEOUT_MS);
 
-    test('AC-7 neutral E1 with HEALTH 128 has 62 and with HEALTH 255 has 125 (snap to full)', async () => {
+    test('1.3b AC-7 neutral E1 with HEALTH 128 has 62 and with HEALTH 255 has 125 (snap to full)', async () => {
         const { rx, ry } = wp(await getEngine());
         const game = await skirmishWithSection('Infantry', [infantryLine('Neutral', 128, 0, rx + 2, ry + 2), infantryLine('Neutral', 255, 0, rx + 3, ry + 2)]);
         expect(at(game, 'E1', rx + 2, ry + 2)[0].healthTrait.getHitPoints()).toBe(62);
         expect(at(game, 'E1', rx + 3, ry + 2)[0].healthTrait.getHitPoints()).toBe(125);
     }, TIMEOUT_MS);
 
-    test('AC-8 neutral E1 with HEALTH 0 has 1 hit point', async () => {
+    test('1.3b AC-8 neutral E1 with HEALTH 0 has 1 hit point', async () => {
         const { rx, ry } = wp(await getEngine());
         const game = await skirmishWithSection('Infantry', [infantryLine('Neutral', 0, 0, rx + 2, ry + 2)]);
         expect(at(game, 'E1', rx + 2, ry + 2)[0].healthTrait.getHitPoints()).toBe(1);
     }, TIMEOUT_MS);
 
-    test('AC-9 Veterancy=100 gives Veteran, 200 gives Elite', async () => {
+    test('1.3b AC-14 skirmish: a non-numeric HEALTH does not abort Game.init; it reads as 0 (atoi)', async () => {
+        const { rx, ry } = wp(await getEngine());
+        const game = await skirmishWithSection('Infantry', [`Neutral,E1,abc,${rx + 2},${ry + 2},2,Guard,64,None,0,-1,0,0,1,1`, `Neutral,E1,128x,${rx + 3},${ry + 2},2,Guard,64,None,0,-1,0,0,1,1`]);
+        expect(at(game, 'E1', rx + 2, ry + 2)[0].healthTrait.getHitPoints()).toBe(1);
+        expect(at(game, 'E1', rx + 3, ry + 2)[0].healthTrait.getHitPoints()).toBe(62);
+    }, TIMEOUT_MS);
+
+    test('1.3b AC-14 skirmish: a Structures line with a non-numeric HEALTH has 0 hit points and stands nowhere', async () => {
+        const { rx, ry } = wp(await getEngine());
+        const game = await skirmishWithSection('Structures', [`Computer,GAPOWR,abc,${rx + 2},${ry + 2},0,None,1,0,1,0,0,None,None,None,1,0`]);
+        expect(at(game, 'GAPOWR', rx + 2, ry + 2).filter((o: any) => o.healthTrait.getHitPoints() > 0)).toEqual([]);
+    }, TIMEOUT_MS);
+
+    test('1.3b AC-9 Veterancy=100 gives Veteran, 200 gives Elite', async () => {
         const { rx, ry } = wp(await getEngine());
         const game = await skirmishWithSection('Infantry', [infantryLine('Neutral', 256, 100, rx + 2, ry + 2), infantryLine('Neutral', 256, 200, rx + 3, ry + 2), infantryLine('Neutral', 256, 0, rx + 4, ry + 2)]);
         expect(at(game, 'E1', rx + 2, ry + 2)[0].veteranLevel).toBe(VeteranLevel.Veteran);

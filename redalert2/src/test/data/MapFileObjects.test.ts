@@ -38,3 +38,44 @@ describe('[Aircraft] reader (SPEC-HSCN-19)', () => {
         }).toEqual({ owner: 'Russians', name: 'HORNET', health: 200, rx: 10, ry: 20, direction: 64, tag: 'TAG1', veterancy: 2 });
     });
 });
+
+/** The four object readers over one map text, run by the real MapFile methods. */
+function readObjects(sections: string) {
+    const ini = new IniFile(sections);
+    const reader: any = Object.create(MapFile.prototype);
+    reader.getSection = (name: string) => ini.getSection(name);
+    MapFile.prototype.readStructures.call(reader, ini.getSection('Structures') ?? new IniFile('[Structures]\n').getSection('Structures'));
+    MapFile.prototype.readVehicles.call(reader);
+    MapFile.prototype.readInfantries.call(reader);
+    MapFile.prototype.readAircrafts.call(reader);
+    return reader;
+}
+
+describe('object readers take their numbers with atoi (SPEC-HSCN-60)', () => {
+    // Retail reads every numeric field with CRT atoi: structures c:67745-67785, units c:686284-686337,
+    // infantry c:241523-241576, aircraft c:24182-24222. Garbage gives 0, leading digits are kept.
+    const sections = [
+        '[Structures]', '0=Neutral,GAPOWR,abc,10x,20,64y,None,1,0,q1,0,0,None,None,None,1,0',
+        '1=Neutral,GAPOWR,128x,10,20,0,None,1,0,0,0,0,None,None,None,1,0',
+        '[Units]', '0=Neutral,HTNK,abc,1e1,0x14,9z,Guard,None,1e2,-1,0,-1,0,1,1',
+        '[Infantry]', '0=Neutral,E1,128x, 7,8,2q,Guard,32.5,None,veteran,-1,0,0,1,1',
+        '[Aircraft]', '0=Neutral,ORCA,,5,6,,Guard,None,200x,-1,0,1',
+        '',
+    ].join('\n');
+
+    test('1.3b AC-12 a non-numeric field reads as 0, never NaN', () => {
+        const r = readObjects(sections);
+        expect([r.structures[0].health, r.vehicles[0].health, r.aircrafts[0].health]).toEqual([0, 0, 0]);
+        expect([r.structures[0].poweredOn, r.infantries[0].veterancy, r.aircrafts[0].direction]).toEqual([false, 0, 0]);
+    });
+
+    test('1.3b AC-13 leading digits are kept: HEALTH 128x reads as 128, and every numeric field the same way', () => {
+        const r = readObjects(sections);
+        expect(r.structures[1].health).toBe(128);
+        expect(r.infantries[0].health).toBe(128);
+        expect({ rx: r.structures[0].rx, dir: r.vehicles[0].direction, x: r.vehicles[0].rx, y: r.vehicles[0].ry, vet: r.vehicles[0].veterancy })
+            .toEqual({ rx: 10, dir: 9, x: 1, y: 0, vet: 1 });
+        expect({ rx: r.infantries[0].rx, sub: r.infantries[0].subCell, dir: r.infantries[0].direction }).toEqual({ rx: 7, sub: 2, dir: 32 });
+        expect(r.aircrafts[0].veterancy).toBe(200);
+    });
+});
