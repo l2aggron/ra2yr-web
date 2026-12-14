@@ -443,6 +443,7 @@ export class GameScreen extends RootScreen {
             'worldView',
             'worldScene',
             'triggerSounds',
+            'runTriggerAction',
             'mapRenderable',
             'renderableManager',
             'worldInteraction',

@@ -109,6 +109,10 @@ describe('action 116 resolves the same target as action 99', () => {
                 expect(stopped.worldPos).toBeDefined();
                 expect(stopped.worldPos).toEqual(played.at.worldPos);
                 expect(stopped.object).toBe(played.at.object);
+                if (name === 'a building' || name === 'a terrain object') {
+                    // Without this, `toBe` above passes on two undefined objects.
+                    expect(stopped.object).toBeDefined();
+                }
             });
         }
     }

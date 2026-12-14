@@ -32,6 +32,7 @@ interface SoundSpec {
 interface AudioSystem {
     initialize(): void;
     dispose(): void;
+    getState(): string;
     playWavFile(file: any, channel: ChannelType, volume?: number, pan?: number, delay?: number, rate?: number, loop?: boolean): any;
     playWavSequence(files: any[], channel: ChannelType, volume?: number, pan?: number, delay?: number, rate?: number): any;
     playWavLoop(files: any[], channel: ChannelType, volume?: number, pan?: number, delayMs?: {
@@ -78,6 +79,10 @@ export class Sound {
     initialize(): void {
         this.audioSystem.initialize();
         this.document.addEventListener("click", this.handleClick);
+    }
+    /** Debug probe: the AudioContext state (see AudioSystem.getState). */
+    getAudioState(): string {
+        return this.audioSystem.getState();
     }
     dispose(): void {
         this.audioSystem.dispose();

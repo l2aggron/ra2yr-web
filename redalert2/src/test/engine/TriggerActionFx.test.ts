@@ -6,6 +6,7 @@ import { TriggerStopSoundFxEvent } from '@/game/event/TriggerStopSoundFxEvent';
 import { TriggerActionFxHandler } from '@/engine/renderable/fx/handler/TriggerActionFxHandler';
 import { Coords } from '@/game/Coords';
 import { ChannelType } from '@/engine/sound/ChannelType';
+import { EventDispatcher } from '@/util/event';
 
 // Task yr-boris-airstrike-retail, fix 4. The airstrike's launch voice and
 // abort sound are dispatched as TriggerSoundFxEvent; the handler used to
@@ -54,14 +55,22 @@ function makeHandler() {
             playedGlobal.push({ key, channel });
         },
     };
-    const handler = new TriggerActionFxHandler({ events: bus } as any, {
+    const world = { onObjectRemoved: new EventDispatcher<any, any>() };
+    const renderer = { onFrame: new EventDispatcher<string, number>() };
+    const game = { events: bus, currentTick: 0, getWorld: () => world };
+    /** One game frame: the tick advances, then the renderer draws a frame. */
+    const tick = () => {
+        game.currentTick++;
+        renderer.onFrame.dispatch('frame', 16);
+    };
+    const handler = new TriggerActionFxHandler(game as any, {
         createTransientAnim: (name: string, init?: (anim: any) => void) => {
             anims.push(name);
             init?.({ setPosition: (position: any) => placed.push(position) });
         },
-    } as any, worldSound as any, sound as any, localPlayer as any);
+    } as any, worldSound as any, sound as any, localPlayer as any, renderer as any);
     handler.init();
-    return { bus, anims, placed, played, playedGlobal, localPlayer, handler };
+    return { bus, anims, placed, played, playedGlobal, localPlayer, handler, game, world, renderer, tick };
 }
 
 describe('TriggerActionFxHandler', () => {
@@ -201,5 +210,99 @@ describe('TriggerActionFxHandler: action 116 stops the sounds of action 99', () 
         handler.dispose();
         expect(played.map((p) => p.handle.stopCalls)).toEqual([1, 1, 0]);
         expect(handler.getPlayingCounts()).toEqual({ atPoint: 0, onObject: 0 });
+    });
+});
+
+// Fix pass 1 of stop-sounds-at. Retail keeps the custom sound in ObjectClass::CustomSound (+0x64), and the
+// per-frame object update 0x5F3E70 calls VocClass::PlayAt (0x7509E0) with it every frame while it is not -1.
+// PlayAt reuses the running event when it is the same sound (research section 2c). So a one-shot attached
+// by action 99 replays until action 116 clears it or the object leaves the world. Point sounds do not replay.
+describe('TriggerActionFxHandler: the custom sound of an object replays every frame (0x5F3E70)', () => {
+    const tile = { rx: 30, ry: 41, z: 4 };
+    const worldPos = Coords.tile3dToWorld(30.5, 41.5, 4);
+    const building = () => ({ position: { worldPosition: worldPos }, name: 'CALOND03' });
+
+    test('SPEC-TRIGSND-6: a one-shot on an object plays again on the next game frame after it ends', () => {
+        const { bus, played, tick } = makeHandler();
+        const obj = building();
+        bus.dispatch(new TriggerSoundFxEvent('EVA_Beep', tile, { worldPos, object: obj }));
+        tick();
+        expect(played.length).toBe(1);
+        played[0].handle.finish();
+        tick();
+        expect(played.length).toBe(2);
+        expect(played[1].key).toBe('EVA_Beep');
+        expect(played[1].position).toBe(obj);
+        tick();
+        expect(played.length).toBe(2);
+    });
+
+    test('SPEC-TRIGSND-6: a frame without a new game tick (a paused game) does not replay', () => {
+        const { bus, played, renderer, tick } = makeHandler();
+        const obj = building();
+        bus.dispatch(new TriggerSoundFxEvent('EVA_Beep', tile, { worldPos, object: obj }));
+        tick();
+        played[0].handle.finish();
+        renderer.onFrame.dispatch('frame', 16);
+        expect(played.length).toBe(1);
+    });
+
+    test('SPEC-TRIGSND-2: after action 116 the custom sound does not replay', () => {
+        const { bus, played, handler, tick } = makeHandler();
+        const obj = building();
+        bus.dispatch(new TriggerSoundFxEvent('EVA_Beep', tile, { worldPos, object: obj }));
+        bus.dispatch(new TriggerStopSoundFxEvent(tile, worldPos, obj));
+        tick();
+        tick();
+        expect(played.length).toBe(1);
+        expect(handler.getPlayingCounts()).toEqual({ atPoint: 0, onObject: 0 });
+    });
+
+    test('SPEC-TRIGSND-8: an object removed from the world ends its sound, is dropped and does not replay', () => {
+        const { bus, played, handler, world, tick } = makeHandler();
+        const obj = building();
+        bus.dispatch(new TriggerSoundFxEvent('_Amb_LondonCivilians', tile, { worldPos, object: obj }));
+        expect(handler.getPlayingCounts()).toEqual({ atPoint: 0, onObject: 1 });
+        world.onObjectRemoved.dispatch(world, obj);
+        expect(played[0].handle.stopCalls).toBe(1);
+        expect(handler.getPlayingCounts()).toEqual({ atPoint: 0, onObject: 0 });
+        tick();
+        expect(played.length).toBe(1);
+    });
+
+    test('dispose unsubscribes from the world and the renderer', () => {
+        const { handler, world, renderer } = makeHandler();
+        handler.dispose();
+        expect((world.onObjectRemoved as any).listeners.size).toBe(0);
+        expect((renderer.onFrame as any).listeners.size).toBe(0);
+    });
+
+    test('SPEC-TRIGSND-7: a free-standing point sound does not replay after it ends', () => {
+        const { bus, played, tick } = makeHandler();
+        bus.dispatch(new TriggerSoundFxEvent('EVA_Beep', tile, { worldPos }));
+        played[0].handle.finish();
+        tick();
+        tick();
+        expect(played.length).toBe(1);
+    });
+
+    test('SPEC-TRIGSND-12: a second 99 with the same sound on the same object keeps the running sound', () => {
+        const { bus, played, handler } = makeHandler();
+        const obj = building();
+        bus.dispatch(new TriggerSoundFxEvent('_Amb_LondonCivilians', tile, { worldPos, object: obj }));
+        bus.dispatch(new TriggerSoundFxEvent('_Amb_LondonCivilians', tile, { worldPos, object: obj }));
+        expect(played.length).toBe(1);
+        expect(played[0].handle.stopCalls).toBe(0);
+        expect(handler.getPlayingCounts()).toEqual({ atPoint: 0, onObject: 1 });
+    });
+
+    test('SPEC-TRIGSND-12: a second 99 with another sound on the same object replaces the running sound', () => {
+        const { bus, played } = makeHandler();
+        const obj = building();
+        bus.dispatch(new TriggerSoundFxEvent('_Amb_LondonCivilians', tile, { worldPos, object: obj }));
+        bus.dispatch(new TriggerSoundFxEvent('_Amb_UrbanMurmur1', tile, { worldPos, object: obj }));
+        expect(played.length).toBe(2);
+        expect(played[0].handle.stopCalls).toBe(1);
+        expect(played[1].key).toBe('_Amb_UrbanMurmur1');
     });
 });

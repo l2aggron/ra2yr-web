@@ -3,6 +3,13 @@ import { Coords } from '@/game/Coords';
 import { EventType } from '@/game/event/EventType';
 import { ChannelType } from '@/engine/sound/ChannelType';
 interface Game {
+    currentTick: number;
+    getWorld(): {
+        onObjectRemoved: {
+            subscribe(handler: (obj: any) => void): void;
+            unsubscribe(handler: (obj: any) => void): void;
+        };
+    };
     events: {
         subscribe: (handler: (event: any) => void) => (() => void) | {
             dispose: () => void;
@@ -18,6 +25,17 @@ interface PlaybackHandle {
 }
 interface WorldSound {
     playEffect: (key: string, position: any, player: any) => PlaybackHandle | undefined;
+}
+interface Renderer {
+    onFrame: {
+        subscribe(handler: (time: number) => void): void;
+        unsubscribe(handler: (time: number) => void): void;
+    };
+}
+/** Retail ObjectClass::CustomSound (+0x64) with its CustomSoundController (+0x50). */
+interface CustomSound {
+    soundId: string;
+    handle?: PlaybackHandle;
 }
 interface Sound {
     play: (key: string, channel: ChannelType) => void;
@@ -67,6 +85,10 @@ interface WorldPos {
  * terrain object is kept per object, one per object; a free-standing one is kept
  * per exact coordinate. These maps are view state: the simulation and its hash
  * never read them. Sounds without `at` are never stored and never stopped here.
+ *
+ * An object's sound is its custom sound: on every game frame it is played again
+ * when it no longer plays, until action 116 clears it or the object leaves the
+ * world (retail 0x5F3E70, SPEC-TRIGSND-6). A free-standing sound plays once.
  */
 export class TriggerActionFxHandler {
     private game: Game;
@@ -74,17 +96,21 @@ export class TriggerActionFxHandler {
     private worldSound: WorldSound;
     private sound: Sound;
     private localPlayer: any;
+    private renderer: Renderer;
     private disposables: CompositeDisposable;
     /** Action-99 sounds on an object (retail ObjectClass::CustomSound, +0x64). */
-    private objectSounds = new Map<any, PlaybackHandle>();
+    private objectSounds = new Map<any, CustomSound>();
+    /** The game tick of the last custom-sound replay pass. */
+    private lastReplayTick?: number;
     /** Free-standing action-99 sounds by exact coordinate (retail trigger-sound list, flag 1). */
     private pointSounds = new Map<string, PlaybackHandle[]>();
-    constructor(game: Game, renderableManager: RenderableManager, worldSound: WorldSound, sound: Sound, localPlayer: any) {
+    constructor(game: Game, renderableManager: RenderableManager, worldSound: WorldSound, sound: Sound, localPlayer: any, renderer: Renderer) {
         this.game = game;
         this.renderableManager = renderableManager;
         this.worldSound = worldSound;
         this.sound = sound;
         this.localPlayer = localPlayer;
+        this.renderer = renderer;
         this.disposables = new CompositeDisposable();
         this.handleEvent = (event: TriggerAnimEvent | TriggerSoundFxEvent | TriggerStopSoundFxEvent | { type: EventType }) => {
             switch (event.type) {
@@ -120,14 +146,16 @@ export class TriggerActionFxHandler {
     private playAt(soundId: string, at: NonNullable<TriggerSoundFxEvent['at']>): void {
         this.pruneFinished();
         if (at.object) {
-            // A new custom sound replaces the object's previous one (SPEC-TRIGSND-6). Played
-            // on the object, it follows it and ends when WorldSound sees it removed.
-            this.objectSounds.get(at.object)?.stop();
-            this.objectSounds.delete(at.object);
-            const handle = this.worldSound.playEffect(soundId, at.object, this.localPlayer);
-            if (handle) {
-                this.objectSounds.set(at.object, handle);
+            const current = this.objectSounds.get(at.object);
+            // Retail VocClass::PlayAt (0x7509E0) reuses the running event when it is the
+            // same sound (SPEC-TRIGSND-12); another sound replaces it (SPEC-TRIGSND-6).
+            if (current?.soundId === soundId && current.handle?.isPlaying()) {
+                return;
             }
+            current?.handle?.stop();
+            const customSound: CustomSound = { soundId };
+            this.objectSounds.set(at.object, customSound);
+            this.playCustomSound(at.object, customSound);
             return;
         }
         const handle = this.worldSound.playEffect(soundId, at.worldPos, this.localPlayer);
@@ -153,21 +181,51 @@ export class TriggerActionFxHandler {
         // lets the sound fade out; PlaybackHandle has no fade. Add a fade to AudioSystem if a
         // retail capture shows one.
         if (event.object) {
-            this.objectSounds.get(event.object)?.stop();
-            this.objectSounds.delete(event.object);
+            this.clearCustomSound(event.object);
             return;
         }
         const key = this.pointKey(event.worldPos);
         this.pointSounds.get(key)?.forEach((handle) => handle.stop());
         this.pointSounds.delete(key);
     }
-    /** Drops the handles of sounds that ended by themselves (one-shots, removed objects). */
-    private pruneFinished(): void {
-        for (const [object, handle] of this.objectSounds) {
-            if (!handle.isPlaying()) {
-                this.objectSounds.delete(object);
-            }
+    /**
+     * Plays the custom sound on the object, so that it follows the object. WorldSound
+     * returns no handle for an unknown sound or a muted one-shot; the next game frame
+     * tries again, as retail calls PlayAt every frame.
+     */
+    private playCustomSound(object: any, customSound: CustomSound): void {
+        customSound.handle = this.worldSound.playEffect(customSound.soundId, object, this.localPlayer);
+    }
+    /** Retail 0x5F6CB0(obj, -1): CustomSound = -1, then End on its controller. */
+    private clearCustomSound(object: any): void {
+        this.objectSounds.get(object)?.handle?.stop();
+        this.objectSounds.delete(object);
+    }
+    /** Retail 0x5F4D30 (into limbo) ends the custom sound; the port sees the removal (SPEC-TRIGSND-8). */
+    private handleObjectRemoved = (object: any): void => {
+        this.clearCustomSound(object);
+    };
+    /**
+     * Retail 0x5F3E70 runs once per game frame: while CustomSound != -1 it calls
+     * PlayAt, which restarts a sound that ended. A render frame without a new game
+     * tick (a paused game) replays nothing.
+     */
+    private handleFrame = (): void => {
+        const tick = this.game.currentTick;
+        if (tick === this.lastReplayTick) {
+            return;
         }
+        this.lastReplayTick = tick;
+        // ceiling: an object in limbo that stays in the world keeps replaying; retail stops
+        // at 0x5F4D30 and resumes on leaving limbo. Gate on a limbo flag once the port has one.
+        this.objectSounds.forEach((customSound, object) => {
+            if (!customSound.handle?.isPlaying()) {
+                this.playCustomSound(object, customSound);
+            }
+        });
+    };
+    /** Drops the handles of point sounds that ended by themselves (one-shots). */
+    private pruneFinished(): void {
         for (const [key, handles] of this.pointSounds) {
             const playing = handles.filter((handle) => handle.isPlaying());
             if (playing.length) {
@@ -182,7 +240,11 @@ export class TriggerActionFxHandler {
     private pointKey(worldPos: WorldPos): string {
         return `${worldPos.x},${worldPos.y},${worldPos.z}`;
     }
-    /** Debug probe (`__ra2debug.triggerSounds()`): the action-99 sounds still playing. */
+    /**
+     * Debug probe (`__ra2debug.triggerSounds()`): the action-99 point sounds still
+     * playing, and the objects that carry a custom sound (set, whether or not its
+     * one-shot is between two plays).
+     */
     getPlayingCounts(): {
         atPoint: number;
         onObject: number;
@@ -207,10 +269,17 @@ export class TriggerActionFxHandler {
     }
     init(): void {
         this.disposables.add(this.game.events.subscribe(this.handleEvent));
+        const world = this.game.getWorld();
+        world.onObjectRemoved.subscribe(this.handleObjectRemoved);
+        this.renderer.onFrame.subscribe(this.handleFrame);
+        this.disposables.add(() => {
+            world.onObjectRemoved.unsubscribe(this.handleObjectRemoved);
+            this.renderer.onFrame.unsubscribe(this.handleFrame);
+        });
     }
     dispose(): void {
         this.disposables.dispose();
-        this.objectSounds.forEach((handle) => handle.stop());
+        this.objectSounds.forEach((customSound) => customSound.handle?.stop());
         this.objectSounds.clear();
         this.pointSounds.forEach((handles) => handles.forEach((handle) => handle.stop()));
         this.pointSounds.clear();

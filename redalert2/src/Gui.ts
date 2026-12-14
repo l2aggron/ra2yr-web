@@ -551,6 +551,7 @@ export class Gui {
                 const soundAudioSystemAdapter = {
                     initialize: () => this.audioSystem!.initialize(),
                     dispose: () => this.audioSystem!.dispose(),
+                    getState: () => this.audioSystem!.getState(),
                     playWavFile: (file: any, channel: ChannelType, volume?: number, pan?: number, delay?: number, rate?: number, loop?: boolean) => {
                         return this.audioSystem!.playWavFile(file, channel, volume, pan, delay, rate, loop);
                     },

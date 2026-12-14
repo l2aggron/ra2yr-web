@@ -21,6 +21,7 @@ import { CrateFxHandler } from '@/engine/renderable/fx/handler/CrateFxHandler';
 import { BeaconFxHandler } from '@/engine/renderable/fx/handler/BeaconFxHandler';
 import { ParasiteSparkFxHandler } from '@/engine/renderable/fx/handler/ParasiteSparkFxHandler';
 import { TriggerActionFxHandler } from '@/engine/renderable/fx/handler/TriggerActionFxHandler';
+import { TriggerExecutorFactory } from '@/game/trigger/TriggerExecutorFactory';
 import { MindControlOverloadSparkFxHandler } from '@/engine/renderable/fx/handler/MindControlOverloadSparkFxHandler';
 import { VxlBuilderFactory } from '@/engine/renderable/builder/VxlBuilderFactory';
 export class WorldView {
@@ -204,14 +205,25 @@ export class WorldView {
         const parasiteSparkFxHandler = new ParasiteSparkFxHandler(this.game, renderableManager as any);
         parasiteSparkFxHandler.init();
         this.disposables.add(parasiteSparkFxHandler);
-        const triggerActionFxHandler = new TriggerActionFxHandler(this.game, renderableManager as any, worldSound, this.sound, localPlayer);
+        const triggerActionFxHandler = new TriggerActionFxHandler(this.game, renderableManager as any, worldSound, this.sound, localPlayer, this.renderer);
         triggerActionFxHandler.init();
         this.disposables.add(triggerActionFxHandler);
-        // Read-only probe for the e2e scenario stop-sounds-at: the action-99 sounds still playing.
+        // Read-only probe for the e2e scenario stop-sounds-at: the action-99 sounds still playing,
+        // and the AudioContext state (a suspended context plays nothing, whatever the counts say).
         debugRoot.triggerSounds = () => ({
+            audioState: this.sound.getAudioState(),
             ...triggerActionFxHandler.getPlayingCounts(),
             points: triggerActionFxHandler.getPointSounds(),
         });
+        // Debug hook for the e2e scenario stop-sounds-at: runs one map trigger action through its
+        // real executor, with P7 = the waypoint, outside any trigger. The hash stays unchanged only
+        // for an action that writes no game state; 116 dispatches a view event and nothing else.
+        debugRoot.runTriggerAction = (type: number, waypoint: number) => {
+            const trigger = { id: 'e2e-debug', name: 'e2e-debug' };
+            new TriggerExecutorFactory()
+                .create({ type, triggerId: trigger.id, index: 0, params: [type, 0, 0, 0, 0, 0, waypoint] }, trigger)
+                .execute(this.game, []);
+        };
         const mindControlOverloadSparkFxHandler = new MindControlOverloadSparkFxHandler(this.game, renderableManager as any);
         mindControlOverloadSparkFxHandler.init();
         this.disposables.add(mindControlOverloadSparkFxHandler);

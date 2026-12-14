@@ -41,6 +41,10 @@ export class AudioSystem {
     isInitialized(): boolean {
         return !!this.audioContext;
     }
+    /** The AudioContext state, or "uninitialized" before the first `initialize()`. */
+    getState(): AudioContextState | 'uninitialized' {
+        return this.audioContext?.state ?? 'uninitialized';
+    }
     isSuspended(): boolean {
         return this.audioContext?.state !== "running";
     }
