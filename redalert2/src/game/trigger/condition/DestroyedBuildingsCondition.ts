@@ -1,18 +1,19 @@
 import { EventType } from "@/game/event/EventType";
 import { TriggerCondition } from "@/game/trigger/TriggerCondition";
+import { isHousePath } from "@/game/trigger/condition/DestroyCounterPath";
 /**
  * Event 15 "Destroyed, Buildings, #". Retail TEventClass::Execute 0x71E940 (c:657648) tests the
  * house that owns the trigger (a3), not a parameter: its lost-building counter (house+21640) >= P2.
- * RegisterDestruction(TechnoClass*) 0x702D40 (decompile label TechnoClass::RegisterKill) raises it in its building case (c:636272-636281) only for a
- * type that is not Insignificant (type+562), and that case sits inside the
- * `if (!type+3231)` DontScore block (c:636172-636301), so a DontScore building is not counted.
+ * The path is chosen per event by 0x5F5390 (c:418993-419000, see DestroyCounterPath).
+ * The techno path RegisterDestruction(TechnoClass*) 0x702D40 (decompile label
+ * TechnoClass::RegisterKill) raises it in its building case (c:636272-636281) only for a type
+ * that is not Insignificant (type+562), and that case sits inside the `if (!type+3231)` DontScore
+ * block (c:636172-636301). The house path RegisterKill(HouseClass*) 0x703230 (c:636417-636422)
+ * has no DontScore gate but keeps the Insignificant test.
  * The flags are read as `rules.insignificant` and `rules.dontScore`, as in Game.ts.
+ * ceiling: producers whose attacker info differs from retail are listed in DestroyCounterPath.
  * ceiling: retail also requires the building field +0x53C (OwnerCountryIndex) != -1
- * (c:636277-636280); the port counts every building (SPEC-END-13 carries the same ceiling). The
- * RegisterKill(HouseClass*) 0x703230 (c:636417-636422, slot +0xE4) has no DontScore gate around
- * that increment. Retail picks it at 0x5F5390 (c:418993-419000) when a source house exists and
- * there is no destroyer techno or the techno is not that house's; otherwise 0x702D40. The port
- * reads the 0x702D40 path for every destroy (row 1.9e: choose per event from attackerInfo).
+ * (c:636277-636280); the port counts every building (SPEC-END-13 carries the same ceiling).
  * ceiling: TriggerManager.update skips `check` while the trigger is disabled or finished, so a
  * loss from before the trigger is enabled is never counted; retail reads the house counter
  * whenever it polls. Upgrade path: a per-house whole-game counter matching retail +21640.
@@ -42,7 +43,7 @@ export class DestroyedBuildingsCondition extends TriggerCondition {
                 if (target.isBuilding()
                     && target.owner?.country?.id === this.houseId
                     && !target.rules.insignificant
-                    && !target.rules.dontScore) {
+                    && (isHousePath(event.attackerInfo) || !target.rules.dontScore)) {
                     this.count++;
                 }
             }

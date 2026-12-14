@@ -26,30 +26,31 @@ function build(threshold: number): any {
     c.init(game);
     return c;
 }
-const kill = (owner: any, building = true, insignificant = false, dontScore = false) => ({
+const kill = (owner: any, building = true, insignificant = false, dontScore = false, attackerInfo?: any) => ({
     type: EventType.ObjectDestroy,
     target: { isBuilding: () => building, rules: { insignificant, dontScore }, owner },
+    attackerInfo,
 });
 
 describe('destroyed-buildings-house', () => {
-    test('AC-1 the condition takes the trigger house, not a parameter', () => {
+    test('1.9d AC-1 the condition takes the trigger house, not a parameter', () => {
         const c = build(2);
         expect(c.houseId).toBe(3);
         expect(c.threshold).toBe(2);
     });
 
-    test('AC-2 false below the threshold, true at it', () => {
+    test('1.9d AC-2 false below the threshold, true at it', () => {
         const c = build(2);
         expect(c.check({}, [kill(soviet)])).toBe(false);
         expect(c.check({}, [kill(soviet)])).toBe(true);
         expect(c.check({}, [])).toBe(true);
     });
 
-    test('AC-2 two losses in one event batch count both', () => {
+    test('1.9d AC-2 two losses in one event batch count both', () => {
         expect(build(2).check({}, [kill(soviet), kill(soviet)])).toBe(true);
     });
 
-    test('AC-3 another house, a unit and an ownerless object are ignored', () => {
+    test('1.9d AC-3 another house, a unit and an ownerless object are ignored', () => {
         const c = build(1);
         expect(c.check({}, [kill(allied)])).toBe(false);
         expect(c.check({}, [kill(soviet, false)])).toBe(false);
@@ -63,13 +64,30 @@ describe('destroyed-buildings-house', () => {
         expect(c.count).toBe(0);
     });
 
-    test('a DontScore building is not counted (type+3231 block)', () => {
+    // Task destroy-counter-path (1.9e): 0x5F5390 (c:418993-419000) picks the counter path per event.
+    test('1.9e AC-4 a DontScore building on the techno path is not counted (type+3231 block)', () => {
         const c = build(1);
         expect(c.check({}, [kill(soviet, true, false, true)])).toBe(false);
+        expect(c.check({}, [kill(soviet, true, false, true, { player: soviet, obj: { owner: soviet } })])).toBe(false);
         expect(c.count).toBe(0);
     });
 
-    test('AC-4 the house is among the hash fields', () => {
+    test('1.9e AC-3 a DontScore building on the house path is counted (RegisterKill 0x703230, c:636417-636422)', () => {
+        expect(build(1).check({}, [kill(soviet, true, false, true, { player: allied })])).toBe(true);
+    });
+
+    test('1.9e AC-3 an attacker object of another house than the attacker player is the house path', () => {
+        expect(build(1).check({}, [kill(soviet, true, false, true, { player: allied, obj: { owner: soviet } })])).toBe(true);
+    });
+
+    test('1.9e AC-5 an Insignificant building is not counted on the house path either', () => {
+        const c = build(1);
+        expect(c.check({}, [kill(soviet, true, true, true, { player: allied })])).toBe(false);
+        expect(c.check({}, [kill(soviet, true, true, false, { player: allied })])).toBe(false);
+        expect(c.count).toBe(0);
+    });
+
+    test('1.9d AC-4 the house is among the hash fields', () => {
         const c = build(1);
         const out: number[] = [];
         c.getHashFields(out);

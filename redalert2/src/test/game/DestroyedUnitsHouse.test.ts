@@ -26,30 +26,31 @@ function build(threshold: number): any {
     c.init(game);
     return c;
 }
-const kill = (owner: any, unit = true, infantry = false, dontScore = false) => ({
+const kill = (owner: any, unit = true, infantry = false, dontScore = false, attackerInfo?: any) => ({
     type: EventType.ObjectDestroy,
     target: { isUnit: () => unit, isInfantry: () => infantry, rules: { dontScore }, owner },
+    attackerInfo,
 });
 
 describe('destroyed-units-house', () => {
-    test('AC-1 the condition takes the trigger house, not a parameter', () => {
+    test('1.9c AC-1 the condition takes the trigger house, not a parameter', () => {
         const c = build(2);
         expect(c.houseId).toBe(3);
         expect(c.threshold).toBe(2);
     });
 
-    test('AC-2 false while one unit remains of the count, true at the last', () => {
+    test('1.9c AC-2 false while one unit remains of the count, true at the last', () => {
         const c = build(2);
         expect(c.check({}, [kill(soviet)])).toBe(false);
         expect(c.check({}, [kill(soviet)])).toBe(true);
         expect(c.check({}, [])).toBe(true);
     });
 
-    test('AC-2 two losses in one event batch count both', () => {
+    test('1.9c AC-2 two losses in one event batch count both', () => {
         expect(build(2).check({}, [kill(soviet), kill(soviet)])).toBe(true);
     });
 
-    test('AC-3 another house, a building and an ownerless object are ignored', () => {
+    test('1.9c AC-3 another house, a building and an ownerless object are ignored', () => {
         const c = build(1);
         expect(c.check({}, [kill(allied)])).toBe(false);
         expect(c.check({}, [kill(soviet, false)])).toBe(false);
@@ -57,19 +58,53 @@ describe('destroyed-units-house', () => {
         expect(c.check({}, [kill(soviet)])).toBe(true);
     });
 
-    // RegisterKill 0x702D40 raises +21556 only inside `if (!type+3231)` (DontScore,
-    // c:636172-636301); the infantry copy 0x703230 (c:636404) has no such gate.
-    test('a DontScore vehicle or aircraft (V3ROCKET, DMISL, CMISL) is not counted', () => {
+    // Task destroy-counter-path (1.9e). Retail 0x5F5390 (c:418993-419000) picks RegisterKill(House)
+    // 0x703230 (no DontScore gate) when a source house exists and there is no destroyer techno or it
+    // is not that house's; otherwise RegisterDestruction(Techno) 0x702D40 (DontScore block).
+    test('1.9e AC-2 a DontScore vehicle with no attacker info is not counted (techno path)', () => {
         const c = build(1);
         expect(c.check({}, [kill(soviet, true, false, true)])).toBe(false);
         expect(c.count).toBe(0);
     });
 
-    test('a DontScore infantry is counted', () => {
-        expect(build(1).check({}, [kill(soviet, true, true, true)])).toBe(true);
+    test('1.9e AC-1 a DontScore vehicle killed on the house path (player, no object) is counted', () => {
+        expect(build(1).check({}, [kill(soviet, true, false, true, { player: allied })])).toBe(true);
     });
 
-    test('AC-4 the house is among the hash fields', () => {
+    test('1.9e AC-1 an attacker object of another house than the attacker player is the house path', () => {
+        const attacker = { owner: soviet };
+        expect(build(1).check({}, [kill(soviet, true, false, true, { player: allied, obj: attacker })])).toBe(true);
+    });
+
+    test('1.9e AC-2 an attacker object owned by the attacker player is the techno path: DontScore vehicle not counted', () => {
+        const c = build(1);
+        expect(c.check({}, [kill(soviet, true, false, true, { player: soviet, obj: { owner: soviet } })])).toBe(false);
+        expect(c.count).toBe(0);
+    });
+
+    test('1.9e AC-2 a DontScore infantry killed by its own house techno is not counted', () => {
+        const c = build(1);
+        expect(c.check({}, [kill(soviet, true, true, true, { player: allied, obj: { owner: allied } })])).toBe(false);
+        expect(c.count).toBe(0);
+    });
+
+    test('1.9e AC-2 a DontScore infantry with no attacker info is not counted', () => {
+        expect(build(1).check({}, [kill(soviet, true, true, true)])).toBe(false);
+    });
+
+    test('1.9e AC-1 a DontScore infantry on the house path is counted', () => {
+        expect(build(1).check({}, [kill(soviet, true, true, true, { player: allied })])).toBe(true);
+    });
+
+    test('1.9e AC-2 an attacker info with no player is the techno path', () => {
+        expect(build(1).check({}, [kill(soviet, true, false, true, { obj: { owner: allied } })])).toBe(false);
+    });
+
+    test('a non-DontScore unit counts on the techno path', () => {
+        expect(build(1).check({}, [kill(soviet, true, true, false, { player: soviet, obj: { owner: soviet } })])).toBe(true);
+    });
+
+    test('1.9c AC-4 the house is among the hash fields', () => {
         const c = build(1);
         const out: number[] = [];
         c.getHashFields(out);
