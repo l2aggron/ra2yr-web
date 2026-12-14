@@ -126,8 +126,29 @@ export class SoundHandler {
         }
         this.weaponLoopHandles.clear();
     }
+    /**
+     * Map action 11 (TActionClass::Execute 0x6DD8B0 case 11): an empty label
+     * shows nothing; otherwise the CSF text is listed and IncomingMessage
+     * plays once. Lifetime and colour stay those of other system messages
+     * (retail: MessageDelay x 900 frames, side colour; see SPEC-TRIG-31, -32).
+     */
+    private handleTriggerText(event: any): void {
+        const label = event.label;
+        if (!label || label === '0') {
+            return;
+        }
+        this.messageList.addSystemMessage(this.strings.get(label), this.player ?? 'grey');
+        this.sound.play(SoundKey.IncomingMessage, ChannelType.Ui);
+    }
     private handleGameEvent(event: any): void {
         switch (event.type) {
+            case EventType.TriggerText:
+                this.handleTriggerText(event);
+                break;
+            case EventType.TriggerEva:
+                // An unknown name is warned about by Eva.play; nothing plays.
+                this.eva.play(event.soundId);
+                break;
             case EventType.Cheer:
                 this.sound.play(SoundKey.CheerSound, ChannelType.Effect);
                 break;

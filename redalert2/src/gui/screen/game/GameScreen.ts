@@ -746,6 +746,13 @@ export class GameScreen extends RootScreen {
         debugRoot.renderableManager = renderableManager;
         debugRoot.worldInteraction = worldInteraction;
         debugRoot.localPlayer = localPlayer;
+        debugRoot.messageList = uiInitResult.messageList;
+        // Read-only probe: every message the list received, with the tick it came at.
+        debugRoot.messageLog = [];
+        uiInitResult.messageList.onNewMessage.subscribe((message: any) => {
+            debugRoot.messageLog.push({ text: message.text, color: message.color, tick: game.currentTick });
+        });
+        debugRoot.eva = eva;
         debugRoot.game = game;
         // The tick the result popup was shown; kept after the screen leaves so a scenario can read it.
         debugRoot.resultPopupTick = undefined;
