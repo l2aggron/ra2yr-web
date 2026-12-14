@@ -43,7 +43,7 @@ import { Prng } from "./Prng";
 import { drawSecretLabProduction, getSecretLabCandidates } from "./SecretLab";
 import { TriggerManager } from "./trigger/TriggerManager";
 import type { TeamData } from "./team/TeamData";
-import { debugTeams, pushTeamsHash, updateTeams, type Team } from "./team/Team";
+import { debugTeams, forgetTeamObject, isHumanControlled, pushTeamsHash, updateTeams, type Team } from "./team/Team";
 import { isHousePath } from "./trigger/condition/DestroyCounterPath";
 import { CountdownTimer } from "./CountdownTimer";
 import { WeaponType } from "./WeaponType";
@@ -926,6 +926,12 @@ export class Game {
         // A member that dies in limbo (a passenger) leaves its team here; a spawned one left it in
         // unspawnObject. After the destroy events, so a tag the member carries still fires.
         obj.team?.liberateMember(obj);
+        // The pointer expiry of the teams (0x6EAE60): no team keeps the object as its zone or
+        // its closest member (SPEC-TEAM-58). `?.`: the test doubles that borrow destroyObject
+        // (GameEnd, kill-credit and crush tests) carry no team vector.
+        if (this.teams?.length) {
+            forgetTeamObject(this, obj);
+        }
         obj.dispose();
     }
     getObjectById(id: number) {
@@ -958,6 +964,14 @@ export class Game {
             if (oldOwner === this.localPlayer && obj.owner !== this.localPlayer) {
                 this.unitSelection.removeFromSelection([obj]);
                 this.unitSelection.removeUnitsFromGroup([obj]);
+            }
+            // FootClass::SetOwningHouse 0x4DBED0 (c:182883-182886): after the base, a member
+            // goes to LiberateMember when the new house has the human flag (+0x1EC); a computer
+            // or the neutral house keeps it in its team (SPEC-TEAM-57). Retail reads +0x1EC
+            // itself, not IsHumanControlled 0x50B730, so `isCampaign` is false here: that drops
+            // the campaign's PlayerControl term and leaves `!isAi && !isNeutral`.
+            if (obj.team && isHumanControlled(newOwner, false)) {
+                obj.team.liberateMember(obj);
             }
         }
     }

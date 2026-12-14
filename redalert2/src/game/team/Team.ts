@@ -1,16 +1,18 @@
 import { ObjectType } from "@/engine/type/ObjectType";
 import type { TeamType } from "@/game/team/TeamTypes";
 import { actionHouse, houseOfType, type TriggerHouse } from "@/game/trigger/triggerHouse";
+import type { SpeedType } from "@/game/type/SpeedType";
 import { pushHashString } from "@/util/math";
 
 /**
- * TeamClass of retail gamemd.exe 1.001: a live team made from a TeamType (yr-port 1.6b-1).
+ * TeamClass of retail gamemd.exe 1.001: a live team made from a TeamType (yr-port 1.6b-1, 1.6b-2a).
  * This file holds creation (CreateTeam 0x6F09C0 and the constructor 0x6E8A90), the member list
  * (AddMember 0x6EA500, the join test 0x6EA610, LiberateMember 0x6EA870), the count (0x6EA3E0),
- * recruitment (0x6EAA90), the parts of TeamClass::Update 0x6E9140 that are not the script
- * stepper, and the destructor 0x6E8DE0. The stepper and its gates are row 1.6c; the team centre,
- * the regroup cell and the orders a member gets on leaving are row 1.6b-2.
- * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-10..21, -44..-50. `c:N` and `asm:N` are lines of
+ * recruitment (0x6EAA90), the team centre (CalcCenter 0x6EAEE0) and the threat sum, the parts of
+ * TeamClass::Update 0x6E9140 that are not the script stepper, the pointer expiry 0x6EAE60 and the
+ * destructor 0x6E8DE0. The stepper and its gates are row 1.6c; the regroup cell and the orders a
+ * member gets on leaving are rows 1.6b-2b and 1.6b-2c.
+ * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-10..21, -44..-58. `c:N` and `asm:N` are lines of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c and .asm.
  */
 
@@ -32,7 +34,20 @@ export interface TeamMember {
     isSpawned: boolean;
     limboData?: unknown;
     healthTrait?: { getHitPoints(): number };
-    rules: { passengers?: number };
+    rules: {
+        passengers?: number;
+        /** TechnoType+0x670 `ThreatPosed`: what GetThreatValue (vtable +0x2C0) of a Foot returns. */
+        threatPosed: number;
+        /** TechnoType+0x634 `TechLevel`. */
+        techLevel: number;
+        /** TechnoType+0x404 `DeploysInto` (a BuildingType there; the name here, empty for none). */
+        deploysInto: string;
+        /** TechnoType+0x678: the `Speed` byte (TechnoRules.iniSpeedToByte). */
+        speedByte: number;
+        /** TechnoType+0xCCE `Naval`. */
+        naval: boolean;
+        speedType?: SpeedType;
+    };
     /** The map tag the object carries (ObjectClass+0x34). */
     tag?: unknown;
     /** FootClass+0x5D4: the team the object is a member of. */
@@ -55,6 +70,12 @@ export interface TeamTile {
     ry: number;
 }
 
+/** An object on a tile, as the centre's occupancy test reads it (GameObject satisfies it). */
+export interface TeamTileObject {
+    isTechno(): boolean;
+    isTerrain(): boolean;
+}
+
 /** What a team reads of the game (Game satisfies it). */
 export interface TeamGame {
     /** The retail TeamClass vector, in creation order. */
@@ -71,6 +92,11 @@ export interface TeamGame {
         getTags(): readonly { id: string }[];
         getWaypoint(n: number): { rx: number; ry: number } | undefined;
         getTileAtWaypoint(n: number): TeamTile | undefined;
+        tiles: { getByMapCoords(rx: number, ry: number): TeamTile | undefined | null };
+        terrain: {
+            getPassableSpeed(tile: TeamTile, speedType: SpeedType, isInfantry: boolean, bridgeLevel: boolean, ignoredBlockers?: any[], skipBlockerCheck?: boolean): number;
+        };
+        tileOccupation: { getGroundObjectsOnTile(tile: TeamTile): readonly TeamTileObject[] };
     };
     getAllPlayers(): readonly any[];
 }
@@ -157,14 +183,74 @@ function distSq(obj: TeamMember, x: number, y: number): number {
     return (Math.imul(dx, dx) + Math.imul(dy, dy)) | 0;
 }
 
+/** InLimbo (ObjectClass+0x81), with IsInPlayfield (+0x3D5) folded in: the port has one state for both. */
+function isInLimbo(obj: TeamMember): boolean {
+    return !obj.isSpawned || (obj.limboData !== undefined && obj.limboData !== null);
+}
+
+/** The zone (+0x34) is an AbstractClass pointer: a cell, or since 1.6b-2a an object (SPEC-TEAM-53). */
+export function isMemberZone(zone: TeamTile | TeamMember): zone is TeamMember {
+    return "position" in zone;
+}
+
+/**
+ * FootClass vtable +0x4E0 = 0x4DBFD0 (c:182912-182921; the slot of Unit, Infantry and Aircraft,
+ * asm:1713292, asm:1693443, and the AircraftClass vtable 0x7E22A4 holds 0x4DBFD0 there too): true
+ * when the type's TechLevel (+0x634) is -1, it has DeploysInto (+0x404), or its Speed byte (+0x678)
+ * is 13 or less (ini Speed 5 or less). CalcCenter counts such a member twice under GuardSlower.
+ * The function tests GetWeapon(0) (vtable +0x3F8) first, but TechnoClass::GetWeapon 0x70E140
+ * (asm:1347380-1347425) returns 0 only for index -1 and none of the three classes overrides it,
+ * so that test never holds and a member with no primary weapon is not counted twice for it.
+ */
+function weighsDouble(obj: TeamMember): boolean {
+    const rules = obj.rules;
+    return rules.techLevel === -1 || !!rules.deploysInto || rules.speedByte <= 13;
+}
+
+/**
+ * The closest member's IsCellOccupied (vtable +0x1AC) on the centre cell, called with
+ * (cell, -1, -1, 0, 1) (c:619149-619158): a non-zero Move makes that member the zone.
+ * ceiling: an approximation of the three overrides (UnitClass 0x73F0A0, InfantryClass 0x51BF90,
+ * AircraftClass 0x4196B0, the last a landing test): blocked when the member's speed type has
+ * speed 0 on the tile, or a techno or terrain object other than the member stands on it. Not
+ * ported: the infantry sub-cells, the Move codes, the bridge level, the aircraft landing rules.
+ * Upgrade path: port the three functions when a script action reads the Move code.
+ */
+function blocksCentre(game: TeamGame, obj: TeamMember, tile: TeamTile): boolean {
+    const speedType = obj.rules.speedType;
+    if (speedType !== undefined && game.map.terrain.getPassableSpeed(tile, speedType, obj.type === ObjectType.Infantry, false, [], true) <= 0) {
+        return true;
+    }
+    return game.map.tileOccupation.getGroundObjectsOnTile(tile)
+        .some((other) => other !== (obj as unknown) && (other.isTechno() || other.isTerrain()));
+}
+
+/**
+ * The distance 0x5F6500 from a member to the team's Focus (+0x40): 2D int32, and 0 while the
+ * focus is empty (asm:874483-874534).
+ * ceiling: the port has no Focus field: nothing writes it before 1.6b-2c (the regroup cell) or
+ * 1.6c (the script actions), so the distance is 0 and the closest search keeps the last
+ * candidate (SPEC-TEAM-52). Upgrade path: the field and its writer, row 1.6b-2c.
+ */
+function focusDistance(_obj: TeamMember): number {
+    return 0;
+}
+
 export class Team {
     readonly type: TeamType;
     /** +0x2C. */
     readonly owner: TeamHouse;
     /** +0x50: the frame of the constructor. */
     readonly creationTick: number;
-    /** +0x34: the team's zone cell; the waypoint tile from the constructor. */
-    zone: TeamTile | undefined;
+    /**
+     * +0x34: the team's zone: the waypoint tile from the constructor, then the centre cell or the
+     * closest member (CalcCenter, SPEC-TEAM-51..53).
+     */
+    zone: TeamTile | TeamMember | undefined;
+    /** +0x38: the member CalcCenter found closest to the focus (SPEC-TEAM-52). */
+    closestMember: TeamMember | undefined;
+    /** +0x4C: the sum of the members' threat values (SPEC-TEAM-55). */
+    threat = 0;
     /** +0x70: the tag its members carry. */
     tag: { id: string } | undefined;
     /** +0x88: members per TaskForce entry. */
@@ -257,8 +343,7 @@ export class Team {
     private validate(obj: TeamMember, force: boolean): { ok: boolean; entry?: number } {
         // IKnowWhatImDoing is 0 outside trigger action 4's call of CreateTeam, which adds no
         // member, so a limbo object is always refused (c:618537).
-        const inLimbo = !obj.isSpawned || obj.limboData !== undefined && obj.limboData !== null;
-        if (obj.team === this || obj.isDestroyed || !((obj.healthTrait?.getHitPoints() ?? 0) > 0) || inLimbo || obj.owner !== this.owner) {
+        if (obj.team === this || obj.isDestroyed || !((obj.healthTrait?.getHitPoints() ?? 0) > 0) || isInLimbo(obj) || obj.owner !== this.owner) {
             return { ok: false };
         }
         const entries = this.type.taskForce?.entries ?? [];
@@ -286,8 +371,8 @@ export class Team {
     /**
      * TeamClass::AddMember 0x6EA500 (c:618480-618512). `force` is the third argument; 0x6EA4F0
      * passes 1, which skips the count and lets a type outside the TaskForce in.
-     * ceiling: the threat sum +0x4C (vtable +0x2C0, c:618500-618501) is not kept, and an empty
-     * zone is not filled by the centre search 0x6EAEE0 (c:618502-618503). Upgrade path: row 1.6b-2.
+     * After the total rises, the threat sum +0x4C gains the member's threat value (vtable +0x2C0,
+     * c:618500-618501) and an empty zone is filled by CalcCenter (c:618502-618503).
      */
     addMember(obj: TeamMember, force = false): boolean {
         const result = this.validate(obj, force);
@@ -307,6 +392,10 @@ export class Team {
             obj.tag = this.tag;
         }
         this.total++;
+        this.threat = (this.threat + obj.rules.threatPosed) | 0;
+        if (!this.zone) {
+            this.calcCenter();
+        }
         this.justAltered = true;
         this.needsCount = true;
         obj.recruitableB = this.type.areTeamMembersRecruitable;
@@ -317,10 +406,11 @@ export class Team {
      * TeamClass::LiberateMember 0x6EA870 (c:618608-718), with the entry argument -1 and a4 = 0:
      * the tag comes off when it is the team's and the owner is not human-controlled; the entry
      * count and the total drop; the object leaves the list. IF no member left is initiated, THEN
-     * the head gets the mark and the zone empties. The two change flags go on.
-     * ceiling: not ported (row 1.6b-2): the order through vtable +0x484 a live member gets
+     * the head gets the mark and the zone empties. The two change flags go on. The threat sum
+     * +0x4C loses the member's threat value with the total (c:618679-618682).
+     * ceiling: not ported (row 1.6b-2b): the order through vtable +0x484 a live member gets
      * (c:618694-618698), the fields +0xB0, +0x5A8 and +0x2B8 cleared on the object
-     * (c:618665-618667), its +0x6B8 set (c:618630) and the threat sum +0x4C.
+     * (c:618665-618667) and its +0x6B8 set (c:618630).
      */
     liberateMember(obj: TeamMember): void {
         if (obj.team !== this) {
@@ -337,6 +427,7 @@ export class Team {
         if (index !== -1) {
             this.members.splice(index, 1);
             this.total--;
+            this.threat = (this.threat - obj.rules.threatPosed) | 0;
         }
         obj.team = undefined;
         if (!this.members.some((member) => member.teamInitiated) && this.members.length > 0) {
@@ -390,17 +481,90 @@ export class Team {
     }
 
     /**
-     * The stop of 0x6EA0D0 (c:618307-618314): the script stops with the cursor at -1, and a
-     * team with no member loses its zone.
-     * ceiling: a team with members picks a regroup cell (+0x40) and sends its members there
-     * (c:618315-618388); row 1.6b-2.
+     * The stop of 0x6EA0D0 (c:618307-618324): the script stops with the cursor at -1. A team with
+     * no member loses its zone; a team with members runs CalcCenter, and an empty zone then takes
+     * the closest member, or the stop ends there when there is none.
+     * ceiling: the building search and UpdateMembers after that (c:618325-618390): the regroup
+     * cell +0x40 and the members sent there; row 1.6b-2c.
      */
     private stop(): void {
         this.isRunning = false;
         this.cursor = -1;
         if (this.total <= 0) {
             this.zone = undefined;
+            return;
         }
+        this.calcCenter();
+        if (!this.zone) {
+            if (!this.closestMember) {
+                return;
+            }
+            this.zone = this.closestMember;
+        }
+    }
+
+    /**
+     * CalcCenter 0x6EAEE0 (c:618941-619171; ReSource names it `FindClosestEnemy`, RA1 `Calc_Center`):
+     * the zone (+0x34) and the closest member (+0x38) go empty, then the members, head first, that
+     * are alive (+0x90), have hit points (+0x6C), are not in limbo (+0x81), are initiated (+0x689)
+     * or are aircraft (WhatAmI 2), and are in the playfield (+0x3D5) sum their Location x and y
+     * (int32). Under GuardSlower (TeamType +0xA7) a member that 0x4DBFD0 accepts counts twice.
+     * A member whose type has no Passengers or is not Naval (+0xCCE) is a closest candidate;
+     * the test is `!best || d < best` on the distance to the focus (c:619129), so a candidate at
+     * distance 0 never holds the place and the last such candidate wins. With at least one
+     * member counted, the centre is the signed quotient x/n, y/n, its cell (Coord::To_Cell) is the
+     * zone, the closest member defaults to the list head, and IsCellOccupied of the closest member
+     * on that cell, when non-zero, makes the member the zone instead (c:619140-619161).
+     * IKnowWhatImDoing is 0 outside trigger action 4's call of CreateTeam, so a limbo member
+     * never counts (c:619094).
+     * ceiling: the branch for script action 10, Follow friendlies (c:618991-619080), is not ported:
+     * GetCurrentAction 0x691500 gives -1 for the cursor -1 (c:545161-545165), and nothing moves
+     * the cursor before the stepper, row 1.6c.
+     */
+    calcCenter(): void {
+        this.zone = undefined;
+        this.closestMember = undefined;
+        if (this.members.length === 0) {
+            return;
+        }
+        let sumX = 0;
+        let sumY = 0;
+        let count = 0;
+        let closest: TeamMember | undefined;
+        let closestDistance = 0;
+        for (const member of this.members) {
+            const counts = !member.isDestroyed
+                && (member.healthTrait?.getHitPoints() ?? 0) !== 0
+                && !isInLimbo(member)
+                && (member.teamInitiated || member.type === ObjectType.Aircraft);
+            if (!counts) {
+                continue;
+            }
+            const position = member.position.getMapPosition();
+            const x = (position?.x ?? 0) | 0;
+            const y = (position?.y ?? 0) | 0;
+            const weight = this.type.guardSlower && weighsDouble(member) ? 2 : 1;
+            for (let i = 0; i < weight; i++) {
+                sumX = (sumX + x) | 0;
+                sumY = (sumY + y) | 0;
+                count++;
+            }
+            if ((member.rules.passengers ?? 0) <= 0 || !member.rules.naval) {
+                const distance = focusDistance(member);
+                if (!closestDistance || distance < closestDistance) {
+                    closestDistance = distance;
+                    closest = member;
+                }
+            }
+        }
+        if (count > 0) {
+            const tile = this.game.map.tiles.getByMapCoords(Math.trunc(Math.trunc(sumX / count) / 256), Math.trunc(Math.trunc(sumY / count) / 256));
+            closest ??= this.members[0];
+            // ceiling: a centre off the map has no tile here; retail's MapClass gives a cell for
+            // any coordinate. The port counts it occupied, so the zone is the closest member.
+            this.zone = tile && !blocksCentre(this.game, closest, tile) ? tile : closest;
+        }
+        this.closestMember = closest;
     }
 
     /** The start of 0x6E9140 c:617601-617617 (the same body as 0x6EA080, c:618246-618263). */
@@ -420,16 +584,16 @@ export class Team {
     /**
      * Recruit 0x6EAA90 (c:618761-618899) for TaskForce entry `entry`: the candidate of least
      * squared distance to the origin, +12800 for another group; a strict `<`, so a tie keeps the
-     * first of the pool. The origin is the waypoint cell centre, else the zone cell centre, else
-     * (0,0). A vehicle candidate must have the team's owner and the entry's type before the join
+     * first of the pool. The origin is the waypoint cell centre, else the zone's coordinates (a
+     * cell's centre, or the position of a member that is the zone, c:618763-618765), else
+     * dword_B0E968: a static coordinate that 0x6E8A30 zeroes (asm:1286116-1286121) and nothing
+     * else writes, so (0,0). A vehicle candidate must have the team's owner and the entry's type before the join
      * test (c:618805-618806); infantry and aircraft go to the join test directly. A recruited
      * vehicle offers its passengers to the team (c:618823-618832). Returns true on a recruit.
      * The pool is the owner's objects of the entry's kind in id order, which is creation order,
      * as in retail's object vectors; the join test refuses every other house's object.
-     * ceiling: dword_B0E968, the origin with no waypoint and no zone, was not read; the port takes
-     * (0,0). Upgrade path: row 1.6b-2, with the centre search 0x6EAEE0.
      * ceiling: the call through vtable +0x3C8 on the recruit (c:618821, c:618898) is not ported;
-     * row 1.6b-2.
+     * row 1.6b-2b.
      */
     recruit(entry: number): boolean {
         const type = this.type;
@@ -439,9 +603,17 @@ export class Team {
         }
         let originX = 0;
         let originY = 0;
-        if (this.zone) {
-            originX = (this.zone.rx << 8) + 128;
-            originY = (this.zone.ry << 8) + 128;
+        const zone = this.zone;
+        if (zone) {
+            if (isMemberZone(zone)) {
+                const position = zone.position.getMapPosition();
+                originX = (position?.x ?? 0) | 0;
+                originY = (position?.y ?? 0) | 0;
+            }
+            else {
+                originX = (zone.rx << 8) + 128;
+                originY = (zone.ry << 8) + 128;
+            }
         }
         const waypoint = type.waypoint !== -1 ? this.game.map.getWaypoint(type.waypoint) : undefined;
         if (waypoint) {
@@ -493,12 +665,12 @@ export class Team {
     }
 
     /**
-     * TeamClass::Update 0x6E9140, the parts of 1.6b-1: the count when the list changed
-     * (c:617595-617596), the stop (c:617597-617600), the start (c:617601-617617), the recruit
-     * (c:617620-617638) and the dissolve (c:617639-617662).
-     * ceiling: not ported here: the suspend timer (c:617576-617593, +0x83 is never set yet), the
-     * centre search (c:617618-617619, row 1.6b-2) and everything after the dissolve
-     * (c:617665-617728, the stepper gates and the stepper, row 1.6c). The trigger walk for event
+     * TeamClass::Update 0x6E9140, the parts of 1.6b-1 and 1.6b-2a: the count when the list
+     * changed (c:617595-617596), the stop (c:617597-617600), the start (c:617601-617617),
+     * CalcCenter while the team reforms (+0x7B) or runs (+0x7F) or has no zone or no closest
+     * member (c:617618-617619), the recruit (c:617620-617638) and the dissolve (c:617639-617662).
+     * ceiling: not ported here: the suspend timer (c:617576-617593, +0x83 is never set yet) and
+     * everything after the dissolve (c:617665-617728, the stepper gates and the stepper, row 1.6c). The trigger walk for event
      * 23 on the dissolve (c:617644-617655) needs +0x82, which only the stepper sets.
      */
     update(): void {
@@ -510,6 +682,9 @@ export class Team {
         }
         if (!this.isRunning && (this.isFullStrength || this.isForcedActive)) {
             this.start();
+        }
+        if (this.isReforming || this.isRunning || !this.zone || !this.closestMember) {
+            this.calcCenter();
         }
         const mayRecruit = (!this.isRunning || (!this.isFullStrength && this.type.reinforce))
             && (!isHumanControlled(this.owner, this.game.isCampaign) || !this.isHasBeen);
@@ -572,11 +747,28 @@ export function updateTeams(game: TeamGame): void {
 }
 
 /**
+ * The part of the pointer expiry TeamClass vtable +0x10 = 0x6EAE60 (c:618908-618938) that 1.6b-2a
+ * holds: every team whose zone (+0x34) or closest member (+0x38) is `obj` drops it. Game calls it
+ * when an object is destroyed; limbo keeps the object alive, so it keeps both fields.
+ */
+export function forgetTeamObject(game: TeamGame, obj: unknown): void {
+    for (const team of game.teams) {
+        if (team.zone === obj) {
+            team.zone = undefined;
+        }
+        if (team.closestMember === obj) {
+            team.closestMember = undefined;
+        }
+    }
+}
+
+/**
  * The team term of the game hash (SPEC-TEAM-50): nothing with no team, so the hash of a game
  * with no team is unchanged. Else the team count, then per team in vector order: the TeamType
  * index, the owner's house index, the creation tick, the flag mask, the six counts, the total,
- * the cursor, the tag id (-1 for none), the zone rx and ry (-1 for none), then per member, head
- * first: its id, group, mark B and initiated mark.
+ * the cursor, the tag id (-1 for none), the zone (a tile: rx and ry; a member: -2 and its id;
+ * none: -1), the threat sum, the closest member's id (-1 for none), then per member, head first:
+ * its id, group, mark B and initiated mark.
  */
 export function pushTeamsHash(out: number[], game: TeamGame): void {
     if (game.teams.length === 0) {
@@ -588,12 +780,16 @@ export function pushTeamsHash(out: number[], game: TeamGame): void {
     for (const team of game.teams) {
         out.push(teamTypes.indexOf(team.type), players.indexOf(team.owner), team.creationTick, team.flagMask(), ...team.counts, team.total, team.cursor);
         pushHashString(out, team.tag?.id);
-        if (team.zone) {
-            out.push(team.zone.rx, team.zone.ry);
-        }
-        else {
+        if (!team.zone) {
             out.push(-1);
         }
+        else if (isMemberZone(team.zone)) {
+            out.push(-2, team.zone.id);
+        }
+        else {
+            out.push(team.zone.rx, team.zone.ry);
+        }
+        out.push(team.threat, team.closestMember?.id ?? -1);
         for (const member of team.members) {
             out.push(member.id, member.teamGroup, member.recruitableB ? 1 : 0, member.teamInitiated ? 1 : 0);
         }
@@ -612,7 +808,9 @@ export function debugTeams(game: TeamGame): unknown[] {
         total: team.total,
         cursor: team.cursor,
         tag: team.tag?.id ?? null,
-        zone: team.zone ? [team.zone.rx, team.zone.ry] : null,
+        zone: !team.zone ? null : isMemberZone(team.zone) ? { member: team.zone.id } : [team.zone.rx, team.zone.ry],
+        threat: team.threat,
+        closest: team.closestMember?.id ?? null,
         members: team.members.map((member) => [member.id, member.teamGroup, member.recruitableB, member.teamInitiated]),
     }));
 }

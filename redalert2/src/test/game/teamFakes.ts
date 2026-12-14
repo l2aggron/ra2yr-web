@@ -1,0 +1,208 @@
+// Fakes of the narrow interfaces of Team.ts (yr-port 1.6b-1 team-object, 1.6b-2a team-zone).
+// Shared by TeamObject.test.ts and TeamZone.test.ts.
+import { ObjectType } from '@/engine/type/ObjectType';
+import { createTeam, type Team, type TeamGame, type TeamHouse, type TeamMember } from '@/game/team/Team';
+import { ScriptType, TaskForce, TeamType, type TaskForceEntry } from '@/game/team/TeamTypes';
+import { SpeedType } from '@/game/type/SpeedType';
+
+export interface FakeHouse extends TeamHouse {
+    name: string;
+    objects: FakeObject[];
+}
+
+/** The TechnoType fields a team reads (TechnoRules satisfies them). */
+export interface FakeRules {
+    passengers: number;
+    threatPosed: number;
+    techLevel: number;
+    deploysInto: string;
+    speedType?: SpeedType;
+    speedByte: number;
+    naval: boolean;
+}
+
+export interface FakeObject extends TeamMember {
+    owner: FakeHouse | undefined;
+    rules: FakeRules;
+    hitPoints: number;
+    x: number;
+    y: number;
+}
+
+let nextId = 1;
+
+export function house(name: string, f: { isAi?: boolean; isNeutral?: boolean; countryId?: number; startLocation?: number; isInPlayerControl?: boolean } = {}): FakeHouse {
+    const h: FakeHouse = {
+        name,
+        isAi: f.isAi ?? true,
+        isInPlayerControl: f.isInPlayerControl ?? false,
+        isNeutral: f.isNeutral ?? false,
+        country: f.countryId === undefined ? undefined : { id: f.countryId },
+        startLocation: f.startLocation,
+        objects: [],
+        getOwnedObjectsByType(type: ObjectType) {
+            return h.objects.filter((o) => o.type === type && !o.limboData);
+        },
+    };
+    return h;
+}
+
+const DEFAULT_SPEED_TYPE: Partial<Record<ObjectType, SpeedType>> = {
+    [ObjectType.Infantry]: SpeedType.Foot,
+    [ObjectType.Vehicle]: SpeedType.Track,
+    [ObjectType.Aircraft]: SpeedType.Winged,
+};
+
+export function unit(
+    owner: FakeHouse,
+    type: ObjectType,
+    name: string,
+    f: { x?: number; y?: number; passengers?: number; group?: number; rules?: Partial<FakeRules> } = {},
+): FakeObject {
+    const obj: FakeObject = {
+        id: nextId++,
+        name,
+        type,
+        owner,
+        isDestroyed: false,
+        isSpawned: true,
+        limboData: undefined,
+        hitPoints: 100,
+        healthTrait: { getHitPoints: () => obj.hitPoints },
+        rules: {
+            passengers: f.passengers ?? 0,
+            threatPosed: 0,
+            techLevel: 1,
+            deploysInto: '',
+            speedType: DEFAULT_SPEED_TYPE[type],
+            // Speed=6 and above give a byte above 13 (TechnoRules.iniSpeedToByte).
+            speedByte: 100,
+            naval: false,
+            ...f.rules,
+        },
+        tag: undefined,
+        team: undefined,
+        teamGroup: f.group ?? -1,
+        recruitableA: true,
+        recruitableB: true,
+        teamInitiated: false,
+        x: f.x ?? 0,
+        y: f.y ?? 0,
+        position: { getMapPosition: () => ({ x: obj.x, y: obj.y }) },
+    };
+    owner.objects.push(obj);
+    return obj;
+}
+
+export const inf = (owner: FakeHouse, f: { x?: number; y?: number; group?: number; rules?: Partial<FakeRules> } = {}) => unit(owner, ObjectType.Infantry, 'E1', f);
+export const tank = (owner: FakeHouse, f: { x?: number; y?: number; passengers?: number; rules?: Partial<FakeRules> } = {}) => unit(owner, ObjectType.Vehicle, 'MTNK', f);
+export const jet = (owner: FakeHouse, f: { x?: number; y?: number; rules?: Partial<FakeRules> } = {}) => unit(owner, ObjectType.Aircraft, 'ORCA', f);
+
+export const TAGS = [{ id: '01000001' }, { id: '01000002' }];
+
+/** A map tile of the fake: one object per cell, so identity compares hold. */
+export interface FakeTile {
+    rx: number;
+    ry: number;
+}
+
+/** Something else on a tile: a tree, a building of another house. */
+export interface FakeOccupant {
+    rx: number;
+    ry: number;
+    isTechno(): boolean;
+    isTerrain(): boolean;
+}
+
+export interface FakeGame extends TeamGame {
+    teams: Team[];
+    players: FakeHouse[];
+    /** Tiles of speed 0 for every speed type, as "rx,ry". */
+    impassable: Set<string>;
+    /** Ground objects on tiles beside the houses' objects. */
+    occupants: FakeOccupant[];
+    tileAt(rx: number, ry: number): FakeTile;
+}
+
+/** The cell of a lepton coordinate, as Coord::To_Cell (`/ 256`). */
+const cellOf = (lepton: number) => Math.trunc(lepton / 256);
+
+export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTypes?: TeamType[]; waypoints?: Record<number, { rx: number; ry: number }> } = {}): FakeGame {
+    const waypoints = f.waypoints ?? {};
+    const countries = ['Americans', 'Russians', 'YuriCountry'];
+    const tiles = new Map<string, FakeTile>();
+    const tileAt = (rx: number, ry: number) => {
+        const key = `${rx},${ry}`;
+        let tile = tiles.get(key);
+        if (!tile) {
+            tile = { rx, ry };
+            tiles.set(key, tile);
+        }
+        return tile;
+    };
+    const game: FakeGame = {
+        teams: [],
+        players,
+        impassable: new Set(),
+        occupants: [],
+        tileAt,
+        isCampaign: f.isCampaign ?? false,
+        currentTick: 0,
+        teamData: { teamTypes: f.teamTypes ?? [] },
+        rules: {
+            general: { dissolveUnfilledTeamDelay: 5000 },
+            findCountryByName: (text: string) => countries.find((c) => c.toLowerCase() === text.toLowerCase()),
+            getCountryNames: () => countries,
+        },
+        map: {
+            getTags: () => TAGS,
+            getWaypoint: (n: number) => (waypoints[n] ? { number: n, ...waypoints[n] } : undefined),
+            getTileAtWaypoint: (n: number) => waypoints[n],
+            tiles: { getByMapCoords: tileAt },
+            terrain: {
+                getPassableSpeed: (tile: FakeTile) => (game.impassable.has(`${tile.rx},${tile.ry}`) ? 0 : 1),
+            },
+            tileOccupation: {
+                // The houses' spawned ground objects on the tile (an aircraft counts as airborne), then
+                // the extra occupants.
+                getGroundObjectsOnTile: (tile: FakeTile) => [
+                    ...players.flatMap((p) => p.objects)
+                        .filter((o) => o.isSpawned && !o.limboData && !o.isDestroyed && o.type !== ObjectType.Aircraft
+                            && cellOf(o.x) === tile.rx && cellOf(o.y) === tile.ry)
+                        .map((o) => Object.assign(o, { isTechno: () => true, isTerrain: () => false })),
+                    ...game.occupants.filter((o) => o.rx === tile.rx && o.ry === tile.ry),
+                ],
+            },
+        },
+        getAllPlayers: () => players,
+    };
+    return game;
+}
+
+export function entry(count: number, type: TaskForceEntry['type'], typeName: string): TaskForceEntry {
+    return { count, type, typeName };
+}
+
+export function teamType(entries: TaskForceEntry[], f: Partial<TeamType> = {}): TeamType {
+    const type = new TeamType('TEST-TEAM');
+    const force = new TaskForce('TEST-TF');
+    force.entries = entries;
+    type.taskForce = force;
+    type.script = new ScriptType('TEST-SCRIPT');
+    Object.assign(type, f);
+    return type;
+}
+
+export const E1 = (count: number) => entry(count, ObjectType.Infantry, 'E1');
+export const MTNK = (count: number) => entry(count, ObjectType.Vehicle, 'MTNK');
+export const ORCA = (count: number) => entry(count, ObjectType.Aircraft, 'ORCA');
+
+/** A team of `type` for `owner` in a fresh skirmish fake. */
+export function setup(type: TeamType, owner = house('ai')) {
+    const game = fakeGame([owner], { teamTypes: [type] });
+    const team = createTeam(game, type, owner)!;
+    return { game, team, owner };
+}
+
+/** Flag offsets of TeamClass, bit = offset - 0x74 (Team.flagMask). */
+export const BIT = (offset: number) => 1 << (offset - 0x74);
