@@ -170,7 +170,11 @@ export class TriggerManager {
     }
     forceTrigger(triggerId: string, context: GameContext): void {
         const instance = this.triggerInstances.get(triggerId);
-        if (instance) {
+        // 0x7265C0 (action 22, c:664659) returns at once when the byte at +0x44
+        // is clear; the difficulty check in the ctor clears it (c:664490).
+        // ceiling: retail also blocks a plainly disabled trigger here; the port
+        // still forces it (SPEC-TRIG-43, diverges).
+        if (instance && instance.difficultyAllowed) {
             this.executeActions(instance.trigger, instance.targets, context);
         }
     }

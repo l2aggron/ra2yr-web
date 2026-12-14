@@ -64,6 +64,15 @@ describe('trigger difficulty flags', () => {
         expect(on.fired).toEqual(['T']);
     });
 
+    test('Force Trigger runs no action of a trigger with a zero flag for the slider (0x7265C0 c:664659)', () => {
+        const off = setup([false, true, true], { campaign: true, slider: 0 });
+        off.manager.forceTrigger('T', off.context);
+        expect(off.fired).toEqual([]);
+        const on = setup([true, false, false], { campaign: true, slider: 0 });
+        on.manager.forceTrigger('T', on.context);
+        expect(on.fired).toEqual(['T']);
+    });
+
     test('AC-13: outside a campaign the three flags are ignored', () => {
         const { manager, context, fired } = setup([false, false, false], { campaign: false, slider: 0 });
         manager.update(context);
