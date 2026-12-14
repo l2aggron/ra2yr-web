@@ -216,12 +216,12 @@ export class WorldView {
             points: triggerActionFxHandler.getPointSounds(),
         });
         // Debug hook for the e2e scenario stop-sounds-at: runs one map trigger action through its
-        // real executor, with P7 = the waypoint, outside any trigger. The hash stays unchanged only
-        // for an action that writes no game state; 116 dispatches a view event and nothing else.
-        debugRoot.runTriggerAction = (type: number, waypoint: number) => {
+        // real executor, with P2 and P7 = the waypoint, outside any trigger. The hash stays unchanged
+        // only for an action that writes no game state; 99 and 116 dispatch view events and nothing else.
+        debugRoot.runTriggerAction = (type: number, waypoint: number, p2: number | string = 0) => {
             const trigger = { id: 'e2e-debug', name: 'e2e-debug' };
             new TriggerExecutorFactory()
-                .create({ type, triggerId: trigger.id, index: 0, params: [type, 0, 0, 0, 0, 0, waypoint] }, trigger)
+                .create({ type, triggerId: trigger.id, index: 0, params: [type, p2, 0, 0, 0, 0, waypoint] }, trigger)
                 .execute(this.game, []);
         };
         const mindControlOverloadSparkFxHandler = new MindControlOverloadSparkFxHandler(this.game, renderableManager as any);

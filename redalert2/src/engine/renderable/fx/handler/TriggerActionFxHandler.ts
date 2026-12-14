@@ -192,6 +192,9 @@ export class TriggerActionFxHandler {
      * Plays the custom sound on the object, so that it follows the object. WorldSound
      * returns no handle for an unknown sound or a muted one-shot; the next game frame
      * tries again, as retail calls PlayAt every frame.
+     * ceiling: a sound id with no soundmd.ini spec or a missing wav is retried every game tick
+     * and logs each time (no stock mission does this); drop the custom sound when
+     * getSoundSpec finds no spec, if a mod hits it.
      */
     private playCustomSound(object: any, customSound: CustomSound): void {
         customSound.handle = this.worldSound.playEffect(customSound.soundId, object, this.localPlayer);
