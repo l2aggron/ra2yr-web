@@ -37,6 +37,54 @@ export function strtok(text: string, delimiter: string): string[] {
     return text.split(delimiter).filter((token) => token !== "");
 }
 
+/**
+ * Retail `INIClass::ReadBool` 0x5295F0 (c:249817-249831): only the first character of the value
+ * decides. `1`, `T`, `Y` (either case) give true, `0`, `F`, `N` give false, anything else gives
+ * the default, so `on` and `off` keep it. An absent key or an empty value gives the default.
+ * IniSection.getBool compares whole words instead; the rules readers keep that one.
+ */
+export function iniReadBool(section: IniSection | undefined, key: string, defaultValue: boolean): boolean {
+    const value = section?.get(key);
+    if (typeof value !== "string" || value === "") {
+        return defaultValue;
+    }
+    switch (value[0].toUpperCase()) {
+        case "1": case "T": case "Y":
+            return true;
+        case "0": case "F": case "N":
+            return false;
+        default:
+            return defaultValue;
+    }
+}
+
+/**
+ * Retail `INIClass::ReadInt` 0x5276D0 (c:247957-247967): a value starting with `$` is read with
+ * `sscanf("$%x")`, a value ending in `h` or `H` with `sscanf("%xh")` (the two formats at 0x825BB8
+ * and 0x825BB4), any other with `atoi`. A hex scan that matches no digit keeps the default. An
+ * absent key or an empty value gives the default.
+ */
+export function iniReadInt(section: IniSection | undefined, key: string, defaultValue: number): number {
+    const value = section?.get(key);
+    if (typeof value !== "string" || value === "") {
+        return defaultValue;
+    }
+    const hexText = value[0] === "$" ? value.slice(1) : value[value.length - 1].toLowerCase() === "h" ? value : undefined;
+    if (hexText === undefined) {
+        return atoi(value);
+    }
+    // `%x`: leading whitespace, an optional sign and `0x`, then hex digits, wrapped to 32 bits.
+    const match = /^[ \t\n\v\f\r]*([+-]?)(?:0[xX])?([0-9a-fA-F]+)/.exec(hexText);
+    if (!match) {
+        return defaultValue;
+    }
+    let total = 0;
+    for (const digit of match[2]) {
+        total = (Math.imul(total, 16) + parseInt(digit, 16)) | 0;
+    }
+    return match[1] === "-" ? -total | 0 : total;
+}
+
 export class IniSection {
     public entries: Map<string, string | string[]>;
     public sections: Map<string, IniSection>;

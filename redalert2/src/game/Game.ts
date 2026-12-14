@@ -42,6 +42,7 @@ import { getZoneType } from "./gameobject/unit/ZoneType";
 import { Prng } from "./Prng";
 import { drawSecretLabProduction, getSecretLabCandidates } from "./SecretLab";
 import { TriggerManager } from "./trigger/TriggerManager";
+import type { TeamData } from "./team/TeamData";
 import { isHousePath } from "./trigger/condition/DestroyCounterPath";
 import { CountdownTimer } from "./CountdownTimer";
 import { WeaponType } from "./WeaponType";
@@ -111,6 +112,8 @@ export class Game {
     public objectFactory: any;
     public botManager: any;
     public triggers = new TriggerManager();
+    // TeamTypes, ScriptTypes and TaskForces of aimd.ini and the map (GameFactory.create, SPEC-TEAM-1).
+    public teamData?: TeamData;
     public localPlayer: any;
     public mapShroudTrait: any;
     public crateGeneratorTrait: any;

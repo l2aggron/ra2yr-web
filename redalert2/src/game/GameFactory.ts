@@ -44,6 +44,7 @@ import { isHumanPlayerInfo } from './gameopts/GameOpts';
 import type { MapBasic } from '../data/map/MapBasic';
 import type { IniSection } from '../data/IniSection';
 import { mergeMapIni, readMapHouse } from './MapHouses';
+import { TeamData } from './team/TeamData';
 interface GameMode {
     type: string;
 }
@@ -108,6 +109,8 @@ export class GameFactory {
         const botFactory: BotFactory = new BotFactory(botConfig);
         const botManager: BotManager = BotManager.factory(actionFactory, botFactory, debugBotIndex, actionLogger);
         const game: Game = new Game(world, gameMap, rules, art, ai, randomSeed1, randomSeed2, gameOpts, gameMode.type, playerList, unitSelection, alliances, tickCounter, objectFactory, botManager);
+        // aimd.ini, then the map, in every game mode (scenario loader 0x686B20 c:537384-537389).
+        game.teamData = TeamData.read(aiConfig, gameOptions, rules);
         new ActionFactoryReg().register(actionFactory, game, undefined);
         this.setupGameTraits(game, rules, gameMap, alliances, gameOpts, skipStalemate, speedCheat);
         const productionTrait: ProductionTrait = game.traits.get(ProductionTrait) as ProductionTrait;
