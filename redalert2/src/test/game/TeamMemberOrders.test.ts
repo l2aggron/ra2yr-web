@@ -1,0 +1,447 @@
+// yr-port 1.6b-2b part 1 team-member-orders: four of the five join tests of 0x6EA610 (the radio
+// link, the drain, the Magnetron hold, the aircraft ammo), SetTarget(0) on the recruit (0x6EAA90)
+// and the idle order a live member gets on leaving (LiberateMember 0x6EA870)
+// (kflow/tasks/ACTIVE/team-member-orders, AC-1..AC-25; spec kflow/specs/teams-scripts.md
+// SPEC-TEAM-15, -16, -59..-66). Addresses are gamemd.exe 1.001.
+import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
+import { describe, expect, test } from 'bun:test';
+import { ObjectType } from '@/engine/type/ObjectType';
+import { DrainTrait } from '@/game/gameobject/trait/DrainTrait';
+import { MagnetizedTrait } from '@/game/gameobject/trait/MagnetizedTrait';
+import { createTeam } from '@/game/team/Team';
+import { entry, house, jet, MTNK, ORCA, setup, tank, teamType, E1, inf } from '@/test/game/teamFakes';
+import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
+
+/** The order calls of one idle order (EnterIdleMode(0,1) = Stop: clearOrders, then cancelAllTasks). */
+const IDLE = ['clear', 'cancel'];
+
+// ---------------------------------------------------------------------------------------------
+// The join test 0x6EA610: the radio link (SPEC-TEAM-59)
+// ---------------------------------------------------------------------------------------------
+
+describe('the join test 0x6EA610: the radio link (SPEC-TEAM-59)', () => {
+    test('1.6b-2b AC-1 a vehicle docked at a building is refused, before the entry search', () => {
+        const { team, owner } = setup(teamType([MTNK(2)]));
+        const t = tank(owner);
+        expect(team.canJoin(t)).toBe(true);
+        t.dockable.dock = { id: 900 };
+        expect(team.canJoin(t)).toBe(false);
+        // The refusal is in the first group (c:618531-618538), so no entry index is written back.
+        expect((team as any).validate(t, false).entry).toBeUndefined();
+    });
+
+    test('1.6b-2b AC-2 a vehicle that holds a dock reservation is refused', () => {
+        const { team, owner } = setup(teamType([MTNK(2)]));
+        const t = tank(owner);
+        t.dockable.reservedDock = { id: 901 };
+        expect(team.canJoin(t)).toBe(false);
+    });
+
+    test('1.6b-2b AC-3 an AirportBound aircraft is accepted while it is docked', () => {
+        const { team, owner } = setup(teamType([ORCA(2)]));
+        const j = jet(owner, { rules: { airportBound: true } });
+        j.dockable.dock = { id: 902 };
+        expect(team.canJoin(j)).toBe(true);
+    });
+
+    test('1.6b-2b AC-4 a docked aircraft whose type is not AirportBound is refused', () => {
+        const { team, owner } = setup(teamType([ORCA(2)]));
+        const j = jet(owner, { rules: { airportBound: false } });
+        j.dockable.dock = { id: 903 };
+        expect(team.canJoin(j)).toBe(false);
+    });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The join test 0x6EA610: drain, Magnetron, aircraft ammo (SPEC-TEAM-61, -63, -64)
+// ---------------------------------------------------------------------------------------------
+
+describe('the join test 0x6EA610: drain, Magnetron hold, aircraft ammo', () => {
+    test('1.6b-2b AC-5 a candidate that drains a building is refused (0x70FEB0)', () => {
+        const { team, owner } = setup(teamType([MTNK(2)]));
+        const t = tank(owner) as any;
+        t.drainTrait = new DrainTrait(t);
+        expect(team.canJoin(t)).toBe(true);
+        (t.drainTrait as any).target = { id: 904 };
+        expect(t.drainTrait.isActive()).toBe(true);
+        expect(team.canJoin(t)).toBe(false);
+    });
+
+    test('1.6b-2b AC-6 a candidate a Magnetron lifts is refused (+0x2B0)', () => {
+        const { team, owner } = setup(teamType([MTNK(2)]));
+        const t = tank(owner) as any;
+        t.magnetizedTrait = new MagnetizedTrait();
+        expect(team.canJoin(t)).toBe(true);
+        (t.magnetizedTrait as any).active = true;
+        (t.magnetizedTrait as any).falling = false;
+        expect(team.canJoin(t)).toBe(false);
+    });
+
+    test('1.6b-2b AC-7 a released Magnetron victim is accepted while it falls', () => {
+        const { team, owner } = setup(teamType([MTNK(2)]));
+        const t = tank(owner) as any;
+        t.magnetizedTrait = new MagnetizedTrait();
+        (t.magnetizedTrait as any).active = true;
+        (t.magnetizedTrait as any).falling = true;
+        expect(t.magnetizedTrait.isLifted()).toBe(false);
+        expect(team.canJoin(t)).toBe(true);
+    });
+
+    test('1.6b-2b AC-8 an aircraft with a primary weapon and 0 ammo is refused', () => {
+        const { team, owner } = setup(teamType([ORCA(2)]));
+        const j = jet(owner);
+        j.primaryWeapon = { name: 'Maverick' };
+        j.ammo = 1;
+        expect(team.canJoin(j)).toBe(true);
+        j.ammo = 0;
+        expect(team.canJoin(j)).toBe(false);
+    });
+
+    test('1.6b-2b AC-9 an aircraft with no primary weapon is accepted at 0 ammo', () => {
+        const { team, owner } = setup(teamType([ORCA(2)]));
+        const j = jet(owner);
+        j.primaryWeapon = undefined;
+        j.ammo = 0;
+        expect(team.canJoin(j)).toBe(true);
+    });
+
+    test('1.6b-2b AC-10 a vehicle at 0 ammo is accepted', () => {
+        const { team, owner } = setup(teamType([MTNK(2)]));
+        const t = tank(owner);
+        t.primaryWeapon = { name: '120mm' };
+        t.ammo = 0;
+        expect(team.canJoin(t)).toBe(true);
+    });
+
+    test('an aircraft at Ammo -1 (unlimited) with a weapon is accepted', () => {
+        const { team, owner } = setup(teamType([ORCA(2)]));
+        const j = jet(owner);
+        j.primaryWeapon = { name: 'Maverick' };
+        j.ammo = -1;
+        expect(team.canJoin(j)).toBe(true);
+    });
+});
+
+// ---------------------------------------------------------------------------------------------
+// SetTarget(0) on the recruit (SPEC-TEAM-65)
+// ---------------------------------------------------------------------------------------------
+
+describe('recruit 0x6EAA90: SetTarget(0) on the recruit (SPEC-TEAM-65)', () => {
+    test('1.6b-2b AC-11 the recruit drops the candidate\'s target before the candidate joins', () => {
+        const { team, owner } = setup(teamType([E1(1)]));
+        const soldier = inf(owner);
+        const enemy = { id: 905 };
+        soldier.attackTrait.currentTarget = { obj: enemy };
+        expect(team.recruit(0)).toBe(true);
+        expect(soldier.team === team).toBe(true);
+        expect(soldier.attackTrait.dropped.length).toBe(1);
+        expect(soldier.attackTrait.dropped[0].target === enemy).toBe(true);
+        expect(soldier.attackTrait.dropped[0].team).toBeUndefined();
+    });
+
+    test('a recruit with no target gets no dropTarget call', () => {
+        const { team, owner } = setup(teamType([E1(1)]));
+        const soldier = inf(owner);
+        expect(team.recruit(0)).toBe(true);
+        expect(soldier.attackTrait.dropped.length).toBe(0);
+    });
+
+    test('a recruited vehicle\'s passengers keep their targets (c:618828)', () => {
+        const { team, owner } = setup(teamType([MTNK(1), E1(1)]));
+        const t = tank(owner, { passengers: 5 });
+        const passenger = inf(owner);
+        passenger.limboData = undefined;
+        passenger.attackTrait.currentTarget = { obj: { id: 906 } };
+        t.transportTrait = { units: [passenger] };
+        expect(team.recruit(0)).toBe(true);
+        expect(passenger.team === team).toBe(true);
+        expect(passenger.attackTrait.dropped.length).toBe(0);
+    });
+
+    test('1.6b-2b AC-12 addMember outside the recruit keeps the member\'s target', () => {
+        const { team, owner } = setup(teamType([E1(1)]));
+        const soldier = inf(owner);
+        soldier.attackTrait.currentTarget = { obj: { id: 907 } };
+        expect(team.addMember(soldier)).toBe(true);
+        expect(soldier.attackTrait.dropped.length).toBe(0);
+        expect(soldier.attackTrait.currentTarget !== undefined).toBe(true);
+    });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The idle order on leaving (SPEC-TEAM-66, SPEC-TEAM-62)
+// ---------------------------------------------------------------------------------------------
+
+describe('LiberateMember 0x6EA870: the idle order (SPEC-TEAM-66)', () => {
+    function member() {
+        const { team, owner, game } = setup(teamType([E1(2)]));
+        const soldier = inf(owner);
+        expect(team.addMember(soldier)).toBe(true);
+        return { team, soldier, owner, game };
+    }
+
+    test('1.6b-2b AC-13 a live member that leaves gets one idle order', () => {
+        const { team, soldier } = member();
+        team.liberateMember(soldier);
+        expect(soldier.team).toBeUndefined();
+        expect(soldier.unitOrderTrait.calls).toEqual(IDLE);
+    });
+
+    test('1.6b-2b AC-14 a destroyed member gets no idle order', () => {
+        const { team, soldier } = member();
+        soldier.isDestroyed = true;
+        team.liberateMember(soldier);
+        expect(soldier.team).toBeUndefined();
+        expect(soldier.unitOrderTrait.calls).toEqual([]);
+    });
+
+    test('1.6b-2b AC-15 a member in limbo gets no idle order', () => {
+        const { team, soldier } = member();
+        soldier.limboData = { inTransport: true };
+        team.liberateMember(soldier);
+        expect(soldier.team).toBeUndefined();
+        expect(soldier.unitOrderTrait.calls).toEqual([]);
+    });
+
+    test('1.6b-2b AC-16 a crashing member gets no idle order', () => {
+        const { team, soldier } = member();
+        soldier.isCrashing = true;
+        team.liberateMember(soldier);
+        expect(soldier.team).toBeUndefined();
+        expect(soldier.unitOrderTrait.calls).toEqual([]);
+    });
+
+    test('1.6b-2b AC-17 liberateMember with quiet gives no idle order', () => {
+        const { team, soldier } = member();
+        team.liberateMember(soldier, true);
+        expect(soldier.team).toBeUndefined();
+        expect(soldier.unitOrderTrait.calls).toEqual([]);
+    });
+
+    test('an object that is not a member gets no idle order', () => {
+        const { team, owner } = member();
+        const stranger = inf(owner);
+        team.liberateMember(stranger);
+        expect(stranger.unitOrderTrait.calls).toEqual([]);
+    });
+
+    test('1.6b-2b AC-18 the destroyed team gives every live member one idle order', () => {
+        const { team, soldier, owner } = member();
+        const second = inf(owner);
+        expect(team.addMember(second)).toBe(true);
+        team.destroy();
+        expect([soldier.unitOrderTrait.calls, second.unitOrderTrait.calls]).toEqual([IDLE, IDLE]);
+    });
+
+    test('1.6b-2b AC-19 a member that joins a team of higher priority gets one idle order from its old team', () => {
+        const owner = house('ai');
+        const low = teamType([E1(1)], { priority: 1 });
+        const high = teamType([E1(1)], { priority: 5 });
+        const game = setup(low, owner).game;
+        const lowTeam = game.teams[0];
+        const highTeam = createTeam(game, high, owner)!;
+        const soldier = inf(owner);
+        expect(lowTeam.addMember(soldier)).toBe(true);
+        expect(highTeam.addMember(soldier)).toBe(true);
+        expect(soldier.team === highTeam).toBe(true);
+        expect(soldier.unitOrderTrait.calls).toEqual(IDLE);
+    });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The real game (AC-20..AC-25)
+// ---------------------------------------------------------------------------------------------
+
+const TIMEOUT_MS = 120_000;
+const gameRes = locateGameRes();
+if (!gameRes.dir) {
+    console.warn(`[TeamMemberOrders] gameres-export not found; AC-20..AC-25 skipped. Searched: ${gameRes.searched.join(', ')}`);
+}
+
+describe.skipIf(!gameRes.dir)('team-member-orders in a real game (xeb5 skirmish)', () => {
+    // The assertions compare ids and booleans: a failing match on a game object makes bun print
+    // the object graph of the whole game (TeamZone.test.ts).
+
+    /** One game for the block: a human and one computer house. */
+    let shared: Promise<any> | undefined;
+    function xeb5Game(): Promise<any> {
+        shared ??= (async () => {
+            const { Engine } = await import('@/engine/Engine');
+            const { Rules } = await import('@/game/rules/Rules');
+            const { NO_TEAM_ID } = await import('@/game/gameopts/constants');
+            const { AiDifficulty } = await import('@/game/gameopts/GameOpts');
+            const engine = await loadHeadlessEngine(gameRes.dir!);
+            const mapFile = loadMapFile(engine, 'xeb5.map');
+            const countries = new Rules(Engine.rules!).getMultiplayerCountries().map((country: any) => country.name);
+            const game = await createHeadlessGame({
+                mapFile,
+                gameOpts: {
+                    gameMode: 1, gameSpeed: 6, credits: 10000, unitCount: 0, shortGame: true, superWeapons: false,
+                    buildOffAlly: false, mcvRepacks: true, cratesAppear: false, destroyableBridges: true,
+                    multiEngineer: false, noDogEngiKills: false, mapName: 'xeb5.map', mapTitle: 'xeb5.map', mapDigest: '',
+                    mapSizeBytes: 0, maxSlots: 4, mapOfficial: true,
+                    humanPlayers: [{ name: 'Human', countryId: countries.indexOf('Americans'), colorId: 0, startPos: 0, teamId: NO_TEAM_ID }],
+                    aiPlayers: [{ difficulty: AiDifficulty.Brutal, countryId: countries.indexOf('Russians'), colorId: 1, startPos: 1, teamId: NO_TEAM_ID }, undefined, undefined],
+                } as any,
+                gameId: 'team-member-orders', timestamp: 1_765_670_400_000, localPlayerName: 'Human',
+            });
+            game.start();
+            return game;
+        })();
+        return shared;
+    }
+
+    const ai = (game: any) => game.getCombatants().find((p: any) => p.isAi);
+    const human = (game: any) => game.getCombatants().find((p: any) => !p.isAi);
+    /**
+     * The tile `dx`, `dy` from the start location of `player`, with both offsets turned toward the
+     * mean of the start locations, so the tile is inside the map.
+     */
+    const near = (game: any, player: any, dx: number, dy: number) => {
+        const starts: { x: number; y: number }[] = game.map.startingLocations;
+        const start = starts[player.startLocation];
+        const mx = starts.reduce((sum, s) => sum + s.x, 0) / starts.length;
+        const my = starts.reduce((sum, s) => sum + s.y, 0) / starts.length;
+        const tile = game.map.tiles.getByMapCoords(start.x + (mx >= start.x ? dx : -dx), start.y + (my >= start.y ? dy : -dy));
+        if (!tile) {
+            throw new Error(`no tile at ${dx},${dy} from start location ${player.startLocation}`);
+        }
+        return tile;
+    };
+    function spawnUnit(game: any, player: any, name: string, type: ObjectType, tile: any) {
+        const obj = game.createUnitForPlayer(game.rules.getObject(name, type), player);
+        game.spawnObject(obj, tile);
+        return obj;
+    }
+    function spawnBuilding(game: any, player: any, name: string, tile: any) {
+        const obj = game.createObject(ObjectType.Building, name);
+        game.changeObjectOwner(obj, player);
+        game.spawnObject(obj, tile);
+        return obj;
+    }
+
+    test('1.6b-2b AC-20 a destroyed team stops its moving vehicle at the next tick, and the vehicle goes idle', async () => {
+        const game = await xeb5Game();
+        const { MoveTask } = await import('@/game/gameobject/task/move/MoveTask');
+        const owner = ai(game);
+        const vehicle = spawnUnit(game, owner, 'HTNK', ObjectType.Vehicle, near(game, owner, 4, 4));
+        const team = createTeam(game, teamType([entry(1, ObjectType.Vehicle, 'HTNK')]), owner)!;
+        expect(team.addMember(vehicle)).toBe(true);
+        vehicle.unitOrderTrait.addTask(new MoveTask(game, near(game, owner, 12, 12), false));
+        game.update();
+        expect(vehicle.unitOrderTrait.isIdle()).toBe(false);
+        team.destroy();
+        game.update();
+        // After one tick the Stop has taken: every task is cancelling. A
+        // vehicle between two cells finishes its cell before MoveTask ends (measured 2026-12-14:
+        // idle 8 ticks after the destroy), so `isIdle` is read after that move, at most 30 ticks.
+        const tasks = vehicle.unitOrderTrait.getTasks();
+        const stopped = tasks.every((task: any) => task.isCancelling());
+        let ticks = 1;
+        while (!vehicle.unitOrderTrait.isIdle() && ticks < 30) {
+            game.update();
+            ticks++;
+        }
+        expect({ team: vehicle.team === undefined, stopped, idle: vehicle.unitOrderTrait.isIdle() }).toEqual({ team: true, stopped: true, idle: true });
+    }, TIMEOUT_MS);
+
+    test('1.6b-2b AC-21 a real ORCA at 0 ammo cannot join', async () => {
+        const game = await xeb5Game();
+        const owner = ai(game);
+        const orca = spawnUnit(game, owner, 'ORCA', ObjectType.Aircraft, near(game, owner, 5, -4));
+        const team = createTeam(game, teamType([ORCA(1)]), owner)!;
+        expect({ weapon: orca.primaryWeapon !== undefined, ammo: orca.ammo > 0 }).toEqual({ weapon: true, ammo: true });
+        expect(team.canJoin(orca)).toBe(true);
+        orca.ammoTrait.ammo = 0;
+        expect(team.canJoin(orca)).toBe(false);
+    }, TIMEOUT_MS);
+
+    test('1.6b-2b AC-22 a real vehicle that holds a reservation at a real dock cannot join', async () => {
+        const game = await xeb5Game();
+        const owner = ai(game);
+        const refinery = spawnBuilding(game, owner, 'NAREFN', near(game, owner, -8, 4));
+        const vehicle = spawnUnit(game, owner, 'HTNK', ObjectType.Vehicle, near(game, owner, -4, 9));
+        const team = createTeam(game, teamType([entry(1, ObjectType.Vehicle, 'HTNK')]), owner)!;
+        expect(team.canJoin(vehicle)).toBe(true);
+        refinery.dockTrait.reserveDockAt(vehicle, 0);
+        expect(team.canJoin(vehicle)).toBe(false);
+    }, TIMEOUT_MS);
+
+    test('1.6b-2b AC-23 Game.unspawnObject removes a member with no idle order', async () => {
+        const game = await xeb5Game();
+        const owner = ai(game);
+        const soldier = spawnUnit(game, owner, 'E1', ObjectType.Infantry, near(game, owner, 3, -6));
+        const team = createTeam(game, teamType([E1(1)]), owner)!;
+        expect(team.addMember(soldier)).toBe(true);
+        let cancels = 0;
+        const cancelAllTasks = soldier.unitOrderTrait.cancelAllTasks.bind(soldier.unitOrderTrait);
+        soldier.unitOrderTrait.cancelAllTasks = () => {
+            cancels++;
+            cancelAllTasks();
+        };
+        game.unspawnObject(soldier);
+        expect({ team: soldier.team === undefined, cancels }).toEqual({ team: true, cancels: 0 });
+    }, TIMEOUT_MS);
+
+    test('1.6b-2b AC-13 a member that Game.changeObjectOwner gives to a human house gets one idle order', async () => {
+        const game = await xeb5Game();
+        const owner = ai(game);
+        const soldier = spawnUnit(game, owner, 'E1', ObjectType.Infantry, near(game, owner, 3, -6));
+        const loner = spawnUnit(game, owner, 'E1', ObjectType.Infantry, near(game, owner, 4, -6));
+        const team = createTeam(game, teamType([E1(1)]), owner)!;
+        expect(team.addMember(soldier)).toBe(true);
+        const count = (unit: any) => {
+            const box = { n: 0 };
+            const cancelAllTasks = unit.unitOrderTrait.cancelAllTasks.bind(unit.unitOrderTrait);
+            unit.unitOrderTrait.cancelAllTasks = () => {
+                box.n++;
+                cancelAllTasks();
+            };
+            return box;
+        };
+        const member = count(soldier);
+        const baseline = count(loner);
+        // 0x4DBED0 c:182885-182886: LiberateMember(-1, 0) after ProcessCapture, for a human house.
+        // The port's owner change cancels tasks by itself, so a unit with no team is the baseline.
+        game.changeObjectOwner(loner, human(game));
+        game.changeObjectOwner(soldier, human(game));
+        expect({ team: soldier.team === undefined, extra: member.n - baseline.n }).toEqual({ team: true, extra: 1 });
+    }, TIMEOUT_MS);
+
+    /** A Floating Disc member of the computer house over a drainable building of the human. */
+    async function discOverBuilding(dx: number, dy: number) {
+        const game = await xeb5Game();
+        const owner = ai(game);
+        const victim = human(game);
+        const name = ['NAPOWR', 'GAPOWR', 'NAREFN', 'GAREFN'].find((n) => game.rules.getBuilding(n).drainable)!;
+        const building = spawnBuilding(game, victim, name, near(game, victim, dx, dy));
+        const disc = spawnUnit(game, owner, 'DISK', ObjectType.Vehicle, building.tile);
+        const weapon = [disc.primaryWeapon, disc.secondaryWeapon].find((w: any) => w?.rules.drainWeapon);
+        const team = createTeam(game, teamType([entry(1, ObjectType.Vehicle, 'DISK')]), owner)!;
+        expect(team.addMember(disc)).toBe(true);
+        expect({ name: name !== undefined, weapon: weapon !== undefined }).toEqual({ name: true, weapon: true });
+        return { game, disc, building, weapon, team };
+    }
+
+    test('1.6b-2b AC-24 a Floating Disc member that starts a drain holds no team', async () => {
+        const { game, disc, building, weapon, team } = await discOverBuilding(-9, -9);
+        // 0x70FD70 liberates with a4 = 1 (c:645964): the drainer gets no idle order, so its own
+        // AttackTask, which starts the drain from Weapon.fire, is not cancelled (SPEC-TEAM-62).
+        let cancels = 0;
+        const cancelAllTasks = disc.unitOrderTrait.cancelAllTasks.bind(disc.unitOrderTrait);
+        disc.unitOrderTrait.cancelAllTasks = () => {
+            cancels++;
+            cancelAllTasks();
+        };
+        disc.drainTrait.startDrain(building, weapon, game);
+        expect({ draining: disc.drainTrait.isActive(), team: disc.team === undefined, total: team.total, cancels })
+            .toEqual({ draining: true, team: true, total: 0, cancels: 0 });
+    }, TIMEOUT_MS);
+
+    test('1.6b-2b AC-25 the drain of a Floating Disc member holds after one tick', async () => {
+        const { game, disc, building, weapon } = await discOverBuilding(-9, 6);
+        disc.drainTrait.startDrain(building, weapon, game);
+        game.update();
+        expect(disc.drainTrait.isActive()).toBe(true);
+    }, TIMEOUT_MS);
+});

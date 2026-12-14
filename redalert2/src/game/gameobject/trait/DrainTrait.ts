@@ -52,6 +52,9 @@ export class DrainTrait {
         this.target = target;
         this.weapon = weapon;
         target.drainableTrait.startDrain(this.gameObject, game);
+        // 0x70FD70 then takes a Foot drainer out of its team quietly: LiberateMember(-1, a4 = 1),
+        // c:645960-645965, so the drainer gets no idle order (SPEC-TEAM-62).
+        this.gameObject.team?.liberateMember(this.gameObject, true);
     }
     release(game: any): void {
         if (!this.target) {

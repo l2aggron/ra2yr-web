@@ -1,4 +1,5 @@
 import { ObjectType } from "@/engine/type/ObjectType";
+import { DockableTrait } from "@/game/gameobject/trait/DockableTrait";
 import type { TeamType } from "@/game/team/TeamTypes";
 import { actionHouse, houseOfType, type TriggerHouse } from "@/game/trigger/triggerHouse";
 import type { SpeedType } from "@/game/type/SpeedType";
@@ -10,9 +11,10 @@ import { pushHashString } from "@/util/math";
  * (AddMember 0x6EA500, the join test 0x6EA610, LiberateMember 0x6EA870), the count (0x6EA3E0),
  * recruitment (0x6EAA90), the team centre (CalcCenter 0x6EAEE0) and the threat sum, the parts of
  * TeamClass::Update 0x6E9140 that are not the script stepper, the pointer expiry 0x6EAE60 and the
- * destructor 0x6E8DE0. The stepper and its gates are row 1.6c; the regroup cell and the orders a
- * member gets on leaving are rows 1.6b-2b and 1.6b-2c.
- * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-10..21, -44..-58. `c:N` and `asm:N` are lines of
+ * destructor 0x6E8DE0. Since 1.6b-2b part 1 also four of the five join tests that were open, SetTarget(0)
+ * on the recruit and the idle order a live member gets on leaving. The stepper and its gates are
+ * row 1.6c; the mission test 0x5B36E0 is row 1.6b-2b part 2; the regroup cell is row 1.6b-2c.
+ * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-10..21, -44..-66. `c:N` and `asm:N` are lines of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c and .asm.
  */
 
@@ -47,6 +49,8 @@ export interface TeamMember {
         /** TechnoType+0xCCE `Naval`. */
         naval: boolean;
         speedType?: SpeedType;
+        /** TechnoType+0xE0D `AirportBound` (asm:52533-52545): the radio test spares such an aircraft. */
+        airportBound?: boolean;
     };
     /** The map tag the object carries (ObjectClass+0x34). */
     tag?: unknown;
@@ -62,6 +66,28 @@ export interface TeamMember {
     teamInitiated: boolean;
     position: { getMapPosition(): { x: number; y: number } | undefined };
     transportTrait?: { units: readonly any[] };
+    /** +0x425 IsCrashing. */
+    isCrashing?: boolean;
+    /** +0x2FC Ammo: -1 is unlimited; the port's `undefined` (no AmmoTrait) is the same. */
+    ammo?: number;
+    /** The WeaponType of GetWeapon(0) (vtable +0x3F8 = 0x70E140), elite included. */
+    primaryWeapon?: unknown;
+    /** The trait list; the join test finds DockableTrait in it (the radio links). */
+    traits?: { find(type: unknown): unknown };
+    /** +0x1CC DrainTarget is set (0x70FEB0). */
+    drainTrait?: { isActive(): boolean };
+    /** +0x2B0 LocomotorSource is set: a Magnetron holds the object in its beam. */
+    magnetizedTrait?: { isLifted(): boolean };
+    /**
+     * SetTarget (vtable +0x3C8) of the port. `currentTarget` is a TS-private field of AttackTrait;
+     * the team reads it through this structural type, as AttackTrait's own scan does on another unit.
+     */
+    attackTrait?: {
+        currentTarget?: { obj?: unknown };
+        dropTarget(obj: TeamMember, target: unknown): void;
+    };
+    /** The order queue: clearOrders + cancelAllTasks is the port's Stop, its EnterIdleMode. */
+    unitOrderTrait?: { clearOrders(): void; cancelAllTasks(): void };
 }
 
 /** A map tile as the team holds it (CellClass). */
@@ -186,6 +212,19 @@ function distSq(obj: TeamMember, x: number, y: number): number {
 /** InLimbo (ObjectClass+0x81), with IsInPlayfield (+0x3D5) folded in: the port has one state for both. */
 function isInLimbo(obj: TeamMember): boolean {
     return !obj.isSpawned || (obj.limboData !== undefined && obj.limboData !== null);
+}
+
+/**
+ * RadioClass "has at least one contact" (0x65AE30, which ReSource names `Team::AllMembersValid`):
+ * the walk of the contact list +0xE4 up to its capacity +0xE8 (asm:1041827-1041851).
+ * The port's radio contacts are the dock link and the dock reservation of DockableTrait.
+ * ceiling: the port keeps no radio contact for the other links retail opens: a unit leaving its
+ * factory (ExitFactoryTask), a unit boarding a transport, a tank entering a Tank Bunker. Upgrade
+ * path: a contact list on the object, written where those links start and end.
+ */
+function hasRadioContact(obj: TeamMember): boolean {
+    const radio = obj.traits?.find(DockableTrait) as DockableTrait | undefined;
+    return !!(radio?.dock || radio?.reservedDock);
 }
 
 /** The zone (+0x34) is an AbstractClass pointer: a cell, or since 1.6b-2a an object (SPEC-TEAM-53). */
@@ -331,19 +370,32 @@ export class Team {
     }
 
     /**
-     * The join test 0x6EA610 (c:618531-618580), its identified tests in retail order. `entry` is
-     * the entry index the test writes back through its pointer argument (c:618544-618556), or
-     * undefined when it returns before the search. `force` is AddMember's third argument.
-     * ceiling: five tests are not identified and pass here: Team::AllMembersValid with the
-     * aircraft-type +0xE0D exception (c:618541-618542), the mission test 0x5B36E0 on vtable
-     * +0x184 (c:618557-618562), 0x4E0080 and 0x70FEB0 (c:618571-618572), the fields +0x2E4
-     * (c:618573, c:618579), +0x2B0 (c:618580) and the aircraft dock test (c:618575-618577).
-     * Upgrade path: row 1.6b-2.
+     * The join test 0x6EA610 (c:618531-618580), in retail order. `entry` is the entry index the
+     * test writes back through its pointer argument (c:618542-618553), or undefined when it
+     * returns before the search. `force` is AddMember's third argument.
+     * The first group (c:618531-618541) returns before the search: the same team, dead, no hit
+     * points, limbo, another house, and a radio contact unless the object is an aircraft (WhatAmI
+     * 2) whose type has AirportBound (+0xE0D) (c:618537-618538, SPEC-TEAM-59). The final AND
+     * (c:618570-618580) adds, after mark B: 0x4E0080 (c:618571), the drain 0x70FEB0 (c:618572,
+     * SPEC-TEAM-61), +0x2E4 (c:618573), the old team's priority, the aircraft ammo
+     * (c:618575-618577, SPEC-TEAM-64), the count, +0x2E4 again (c:618579) and the Magnetron hold
+     * +0x2B0 (c:618580, SPEC-TEAM-63).
+     * ceiling: the mission test 0x5B36E0 on vtable +0x184 (c:618556-618561; Recruitable of the
+     * object's mission in [MissionControl]) passes every object here: the port has no missions.
+     * Upgrade path: row 1.6b-2b part 2 (team-member-missions).
+     * ceiling: 0x4E0080 (c:185588-185591) reads Foot +0x68F..+0x691, the "looks for a building"
+     * flags that only the searches 0x4DFB70, 0x4DFCB0, 0x4DFE00 set; the port has none of those
+     * writers, so the test always passes. Upgrade path: row 1.6c (script actions 62-64).
+     * BunkerLinkedItem +0x2E4 has no code here: a tank in a Tank Bunker is in limbo in the port
+     * (EnterBunkerTask), and the limbo test refuses it (SPEC-TEAM-15).
      */
     private validate(obj: TeamMember, force: boolean): { ok: boolean; entry?: number } {
         // IKnowWhatImDoing is 0 outside trigger action 4's call of CreateTeam, which adds no
-        // member, so a limbo object is always refused (c:618537).
+        // member, so a limbo object is always refused (c:618535).
         if (obj.team === this || obj.isDestroyed || !((obj.healthTrait?.getHitPoints() ?? 0) > 0) || isInLimbo(obj) || obj.owner !== this.owner) {
+            return { ok: false };
+        }
+        if (hasRadioContact(obj) && (obj.type !== ObjectType.Aircraft || !obj.rules.airportBound)) {
             return { ok: false };
         }
         const entries = this.type.taskForce?.entries ?? [];
@@ -358,12 +410,16 @@ export class Team {
         const exempt = unloading || obj.type === ObjectType.Aircraft;
         const oldTeam = obj.team;
         const ok = (obj.recruitableB || !this.type.autocreate || exempt)
+            && !obj.drainTrait?.isActive()
             && (!oldTeam || oldTeam.type.priority < this.type.priority)
-            && (force || this.counts[entry] < entries[entry].count);
+            // GetWeapon(0)->WeaponType of an aircraft with Ammo 0; -1 (unlimited) passes.
+            && (obj.type !== ObjectType.Aircraft || !obj.primaryWeapon || obj.ammo !== 0)
+            && (force || this.counts[entry] < entries[entry].count)
+            && !obj.magnetizedTrait?.isLifted();
         return { ok, entry };
     }
 
-    /** The identified tests of 0x6EA610 (SPEC-TEAM-15). */
+    /** The join test 0x6EA610 (SPEC-TEAM-15, -59..-64). */
     canJoin(obj: TeamMember, force = false): boolean {
         return this.validate(obj, force).ok;
     }
@@ -403,16 +459,35 @@ export class Team {
     }
 
     /**
-     * TeamClass::LiberateMember 0x6EA870 (c:618608-718), with the entry argument -1 and a4 = 0:
-     * the tag comes off when it is the team's and the owner is not human-controlled; the entry
-     * count and the total drop; the object leaves the list. IF no member left is initiated, THEN
-     * the head gets the mark and the zone empties. The two change flags go on. The threat sum
-     * +0x4C loses the member's threat value with the total (c:618679-618682).
-     * ceiling: not ported (row 1.6b-2b): the order through vtable +0x484 a live member gets
-     * (c:618694-618698), the fields +0xB0, +0x5A8 and +0x2B8 cleared on the object
-     * (c:618665-618667) and its +0x6B8 set (c:618630).
+     * TeamClass::LiberateMember 0x6EA870 (c:618608-618718), with the entry argument -1. `quiet` is
+     * the fourth argument a4. The tag comes off when it is the team's and the owner is not
+     * human-controlled; the entry count and the total drop; the object leaves the list. The
+     * threat sum +0x4C loses the member's threat value with the total (c:618679-618682).
+     * WHEN `quiet` is off and the object is alive (+0x90), not crashing (+0x425) and not in limbo
+     * (+0x81), it gets EnterIdleMode(0,1) through vtable +0x484 (c:618702-618705, SPEC-TEAM-66).
+     * IF no member left is initiated, THEN the head gets the mark and the zone empties. The two
+     * change flags go on.
+     * Callers with a4 = 0: the destructor (c:617353), AddMember for the old team (c:618488),
+     * SetOwningHouse 0x4DBED0 (c:182886); with a4 = 1: the drain start 0x70FD70 (c:645964) and
+     * the stepper. The port passes `quiet` also from Game.unspawnObject: the object leaves the
+     * world. Unverified reading (no decompile citation): retail's object is already in limbo
+     * there, so the order would not be given.
+     * ceiling: the port reads +0x425 as `isCrashing` only. ReleaseLocomotor 0x70FEE0 also sets
+     * +0x425 on an airborne Magnetron victim at its release (c:646031-646033), so retail gives a
+     * falling victim that leaves a team no idle order, and the port gives it the Stop. Upgrade
+     * path: also test `magnetizedTrait.isActive()` once a falling victim can be a team member.
+     * ceiling: EnterIdleMode(0,1) is the port's Stop (clearOrders + cancelAllTasks).
+     * UnitClass::EnterIdleMode 0x738970 (c:679273-679396) picks a mission instead: Harvest for a
+     * harvester, the current Guard or Area Guard kept for an armed unit, else Guard or Area Guard
+     * by house, voice and bunker, and an unarmed unit also loses its target and destination;
+     * infantry and aircraft override the slot. The port's Stop also cancels an auto-attack that
+     * retail keeps. Upgrade path: the mission model, row 1.6b-2b part 2.
+     * ceiling: the port has no fields for +0x6B8 (set on entry, before the member test,
+     * c:618609; only the Weeder reads it, c:684445-684451), +0xB0 SuspendedMission = -1,
+     * +0x5A8 LastDestination = 0 and +0x2B8 LastTarget = 0 (c:618675-618677). +0xB0 comes with
+     * the missions of row 1.6b-2b part 2.
      */
-    liberateMember(obj: TeamMember): void {
+    liberateMember(obj: TeamMember, quiet = false): void {
         if (obj.team !== this) {
             return;
         }
@@ -430,6 +505,11 @@ export class Team {
             this.threat = (this.threat - obj.rules.threatPosed) | 0;
         }
         obj.team = undefined;
+        // IKnowWhatImDoing is 0 here: trigger action 4 adds no member (c:618702).
+        if (!quiet && !obj.isDestroyed && !obj.isCrashing && !isInLimbo(obj)) {
+            obj.unitOrderTrait?.clearOrders();
+            obj.unitOrderTrait?.cancelAllTasks();
+        }
         if (!this.members.some((member) => member.teamInitiated) && this.members.length > 0) {
             this.members[0].teamInitiated = true;
             this.zone = undefined;
@@ -592,8 +672,11 @@ export class Team {
      * vehicle offers its passengers to the team (c:618823-618832). Returns true on a recruit.
      * The pool is the owner's objects of the entry's kind in id order, which is creation order,
      * as in retail's object vectors; the join test refuses every other house's object.
-     * ceiling: the call through vtable +0x3C8 on the recruit (c:618821, c:618898) is not ported;
-     * row 1.6b-2b.
+     * Before AddMember the recruit gets SetTarget(0) through vtable +0x3C8 (c:618820, c:618897,
+     * SPEC-TEAM-65); its passengers get AddMember only (c:618828).
+     * ceiling: SetTarget(0) is AttackTrait.dropTarget of the current target. An attack that has
+     * not yet written `currentTarget` (an attack order whose task has not run) is not dropped.
+     * Upgrade path: a SetTarget on AttackTrait that also clears a pending attack.
      */
     recruit(entry: number): boolean {
         const type = this.type;
@@ -654,6 +737,10 @@ export class Team {
         }
         if (!best) {
             return false;
+        }
+        const attack = best.attackTrait;
+        if (attack?.currentTarget) {
+            attack.dropTarget(best, attack.currentTarget.obj);
         }
         this.addMember(best);
         if (kind === ObjectType.Vehicle) {

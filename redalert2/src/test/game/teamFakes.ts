@@ -1,6 +1,8 @@
-// Fakes of the narrow interfaces of Team.ts (yr-port 1.6b-1 team-object, 1.6b-2a team-zone).
-// Shared by TeamObject.test.ts and TeamZone.test.ts.
+// Fakes of the narrow interfaces of Team.ts (yr-port 1.6b-1 team-object, 1.6b-2a team-zone,
+// 1.6b-2b team-member-orders). Shared by TeamObject.test.ts, TeamZone.test.ts and
+// TeamMemberOrders.test.ts.
 import { ObjectType } from '@/engine/type/ObjectType';
+import { DockableTrait } from '@/game/gameobject/trait/DockableTrait';
 import { createTeam, type Team, type TeamGame, type TeamHouse, type TeamMember } from '@/game/team/Team';
 import { ScriptType, TaskForce, TeamType, type TaskForceEntry } from '@/game/team/TeamTypes';
 import { SpeedType } from '@/game/type/SpeedType';
@@ -19,6 +21,21 @@ export interface FakeRules {
     speedType?: SpeedType;
     speedByte: number;
     naval: boolean;
+    airportBound?: boolean;
+}
+
+/** The calls a member's order trait received, in order ('clear' = clearOrders, 'cancel' = cancelAllTasks). */
+export interface FakeOrders {
+    calls: string[];
+    clearOrders(): void;
+    cancelAllTasks(): void;
+}
+
+/** A member's attack trait: the current target and every dropTarget call, with the team the member held then. */
+export interface FakeAttack {
+    currentTarget: { obj?: unknown } | undefined;
+    dropped: { target: unknown; team: unknown }[];
+    dropTarget(obj: TeamMember, target: unknown): void;
 }
 
 export interface FakeObject extends TeamMember {
@@ -27,6 +44,14 @@ export interface FakeObject extends TeamMember {
     hitPoints: number;
     x: number;
     y: number;
+    isCrashing: boolean;
+    ammo: number | undefined;
+    primaryWeapon: unknown;
+    /** The radio links of the port (SPEC-TEAM-59): `dock` and `reservedDock`. */
+    dockable: DockableTrait;
+    traits: { find(type: unknown): unknown };
+    unitOrderTrait: FakeOrders;
+    attackTrait: FakeAttack;
 }
 
 let nextId = 1;
@@ -89,6 +114,26 @@ export function unit(
         x: f.x ?? 0,
         y: f.y ?? 0,
         position: { getMapPosition: () => ({ x: obj.x, y: obj.y }) },
+        isCrashing: false,
+        ammo: undefined,
+        primaryWeapon: undefined,
+        dockable: new DockableTrait(),
+        traits: { find: (traitType: unknown) => (traitType === DockableTrait ? obj.dockable : undefined) },
+        unitOrderTrait: {
+            calls: [],
+            clearOrders() { this.calls.push('clear'); },
+            cancelAllTasks() { this.calls.push('cancel'); },
+        },
+        attackTrait: {
+            currentTarget: undefined,
+            dropped: [],
+            dropTarget(member: TeamMember, target: unknown) {
+                this.dropped.push({ target, team: member.team });
+                if (this.currentTarget?.obj === target) {
+                    this.currentTarget = undefined;
+                }
+            },
+        },
     };
     owner.objects.push(obj);
     return obj;

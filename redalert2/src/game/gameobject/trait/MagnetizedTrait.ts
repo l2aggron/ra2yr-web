@@ -187,6 +187,15 @@ export class MagnetizedTrait {
     }
 
     /**
+     * The victim's LocomotorSource (+0x2B0) is set: a Magnetron holds it in its beam.
+     * ReleaseLocomotor 0x70FEE0 clears the field at the release, while the victim still falls,
+     * so a falling victim is not lifted. The team join test 0x6EA610 reads it (SPEC-TEAM-63).
+     */
+    isLifted(): boolean {
+        return this.active && !this.falling;
+    }
+
+    /**
      * The Magnetron whose beam is drawn, or undefined once the beam has stopped.
      * Retail draws the beam off the weapon's IsMagBeam flag (TechnoClass::Fire
      * 0x6FF647 -> WaveClass WaveType::Magnetron), not off the lift, so a

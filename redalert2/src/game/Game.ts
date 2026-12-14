@@ -712,8 +712,9 @@ export class Game {
     }
     unspawnObject(obj: any) {
         // An object that leaves the world leaves its team (LiberateMember 0x6EA870). Limbo goes
-        // through limboObject, not here.
-        obj.team?.liberateMember(obj);
+        // through limboObject, not here. Quiet (a4 = 1): retail's object is in limbo by then, so
+        // it gets no idle order either (SPEC-TEAM-66; an unverified reading, no decompile citation).
+        obj.team?.liberateMember(obj, true);
         if (obj.isTechno() && obj.owner) {
             obj.owner.removeOwnedObject(obj);
         }
