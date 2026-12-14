@@ -136,6 +136,7 @@ export class GameScreen extends RootScreen {
     }
     async onEnter(params: any): Promise<void> {
         this.gameEndHandled = false;
+        this.evaPaused = false;
         this.gameResult = undefined;
         inGameViewportActive.value = true;
         this.pointer.lock();
@@ -1228,6 +1229,7 @@ export class GameScreen extends RootScreen {
             this.initHudChatTypingEvents(chatTypingHandler, chatNetHandler, hud);
         }
     }
+    private evaPaused = false;
     private initGameMenuEvents(menu: any, eva: any, game: any, localPlayer: any, actionQueue: any, actionFactory: any): void {
         menu.onOpen.subscribe(() => {
             this.pointer.unlock();
@@ -1237,6 +1239,11 @@ export class GameScreen extends RootScreen {
                 game.desiredSpeed.value = Number.EPSILON;
                 this.mixer.setMuted(ChannelType.Effect, true);
                 this.mixer.setMuted(ChannelType.Ambient, true);
+                // One pause per open: a second open before a close must not leave the count at 2.
+                if (!this.evaPaused) {
+                    eva.pause();
+                    this.evaPaused = true;
+                }
             }
         });
         menu.onQuit.subscribe(async () => {
@@ -1252,6 +1259,11 @@ export class GameScreen extends RootScreen {
             if (this.isSinglePlayer && this.pausedAtSpeed) {
                 this.mixer.setMuted(ChannelType.Effect, false);
                 this.mixer.setMuted(ChannelType.Ambient, false);
+            }
+            // Retail resets the pause count before the EVA_BattleControlTerminated line (asm:617345-617346).
+            if (this.evaPaused) {
+                eva.resume();
+                this.evaPaused = false;
             }
             if (!localPlayer.isObserver) {
                 console.log('[Quit] play EVA_BattleControlTerminated');
@@ -1324,12 +1336,20 @@ export class GameScreen extends RootScreen {
             });
         });
         menu.onObserve.subscribe(() => {
+            if (this.evaPaused) {
+                eva.resume();
+                this.evaPaused = false;
+            }
             this.pointer.lock();
             this.playerUi.worldInteraction.setEnabled(true);
             actionQueue.push(actionFactory.create(ActionType.ObserveGame));
             this.logGame(game, false);
         });
         menu.onCancel.subscribe(() => {
+            if (this.evaPaused) {
+                eva.resume();
+                this.evaPaused = false;
+            }
             this.pointer.lock();
             this.playerUi.worldInteraction.setEnabled(true);
             if (this.isSinglePlayer && this.pausedAtSpeed) {

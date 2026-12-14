@@ -39,7 +39,7 @@ const COLORS = new Map(['DarkBlue', 'DarkRed', 'DarkSky', 'LightGrey'].map((n) =
 const sidePlayer = (side: SideType) => ({ color: { asHexString: () => '#ff0000' }, country: { side } });
 const player = sidePlayer(SideType.Nod);
 
-function make(eva: any = { play: () => undefined }, localPlayer: any = player, stringTable?: Strings) {
+function make(eva: any = { play: () => undefined, silence: () => undefined }, localPlayer: any = player, stringTable?: Strings) {
     const added: any[][] = [];
     const played: any[][] = [];
     const effects: any[][] = [];
@@ -238,7 +238,7 @@ describe('lightning storm launch message (AC-6, launch path)', () => {
 describe('EVA caller arguments (1.8c AC-21..AC-23)', () => {
     const spyEva = () => {
         const calls: any[][] = [];
-        return { calls, play: (...a: any[]) => { calls.push(a); } };
+        return { calls, play: (...a: any[]) => { calls.push(a); }, silence: () => undefined };
     };
     test('1.8c AC-21 a TriggerEva event plays its line as an Interrupt', () => {
         const eva = spyEva();
@@ -260,5 +260,74 @@ describe('EVA caller arguments (1.8c AC-21..AC-23)', () => {
         const { handler } = make(eva);
         handler.handleGameEvent({ type: EventType.UnitPromote, target: { owner: player, veteranLevel: 'Veteran' } });
         expect(eva.calls).toEqual([['EVA_UnitPromoted']]);
+    });
+});
+
+// Task eva-mute-silence (yr-port 1.8k): retail SuperClass::Launch calls Silence(<Ready line>) when the
+// launching house is the local player (HouseClass::FireSuperWeapon passes `this == HouseClass::Player`
+// as isPlayer to ClickFire, which passes it to Launch; 0x4FAE50).
+describe('super weapon launch silences its Ready line (1.8k AC-10, AC-11)', () => {
+    const silenceEva = () => {
+        const silenced: string[] = [];
+        return { silenced, play: () => undefined, silence: (n: string) => { silenced.push(n); } };
+    };
+    const launch = (owner: any, noSfxWarning = false) => ({
+        type: EventType.SuperWeaponActivate, target: SuperWeaponType.IronCurtain, noSfxWarning,
+        atTile: { rx: 1, ry: 1, z: 0 }, owner,
+    });
+    test('1.8k AC-10 a launch by the local player silences that type\'s Ready line', () => {
+        const eva = silenceEva();
+        const { handler } = make(eva);
+        handler.handleGameEvent(launch(player));
+        expect(eva.silenced).toEqual(['EVA_IronCurtainReady']);
+    });
+    // Retail Silence lives only in SuperClass::Launch, reached through ClickFire <- FireSuperWeapon; the
+    // crate path and the trigger NukeStrike/LightningStrike/IronCurtain executors (noSfxWarning) never
+    // reach Launch (trigger nuke builds its bullet directly, asm:1275290-1275313).
+    test('1.8k AC-10 a crate or trigger effect (noSfxWarning) silences nothing', () => {
+        const eva = silenceEva();
+        const { handler } = make(eva);
+        handler.handleGameEvent(launch(player, true));
+        expect(eva.silenced).toEqual([]);
+    });
+    // Retail plays the Activated line first, then Silence (Chrono asm:1238260-1238271; nuke 0x6CDC93
+    // then 0x6CDCBE). With Ready waiting in the pending slot at a priority >= Activated, PlayIndex
+    // drops Activated (slot taken), then Silence removes Ready: neither line ever starts.
+    test('1.8k AC-10 the Activated line is played before the silence, so a waiting Ready line blocks it', () => {
+        const ini = '[DialogList]\n0=Other\n1=EVA_IronCurtainReady\n2=EVA_IronCurtainActivated\n\n' +
+            '[Other]\nRussian=other\n\n[EVA_IronCurtainReady]\nRussian=ready\n\n' +
+            '[EVA_IronCurtainActivated]\nRussian=activated\n';
+        let clock = 0;
+        const handles: { playing: boolean; isPlaying(): boolean; stop(): void }[] = [];
+        const sound = {
+            getWavFile: (n: string) => ({ n }),
+            audioSystem: {
+                playWavFile: () => {
+                    const h = { playing: true, isPlaying() { return this.playing; }, stop() { this.playing = false; } };
+                    handles.push(h);
+                    return h;
+                },
+            },
+        };
+        let frame: (t: number) => void = () => undefined;
+        const renderer = { onFrame: { subscribe: (h: any) => { frame = h; }, unsubscribe: () => undefined } };
+        const eva = new Eva(new EvaSpecs(SideType.Nod).readIni(new IniFile(ini)) as any, sound as any, renderer as any, () => clock);
+        eva.init();
+        const { handler } = make(eva);
+        eva.play('Other');
+        eva.play('EVA_IronCurtainReady');
+        handler.handleGameEvent(launch(player));
+        for (let i = 0; i < 10; i++) {
+            handles.forEach((h) => { h.playing = false; });
+            clock += 501;
+            frame(clock);
+        }
+        expect(eva.playedSounds).toEqual(['other']);
+    });
+    test('1.8k AC-11 a launch by another player silences nothing', () => {
+        const eva = silenceEva();
+        const { handler } = make(eva);
+        handler.handleGameEvent(launch(sidePlayer(SideType.GDI)));
+        expect(eva.silenced).toEqual([]);
     });
 });

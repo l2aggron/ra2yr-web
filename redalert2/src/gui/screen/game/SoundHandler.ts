@@ -455,6 +455,16 @@ export class SoundHandler {
             if (eva) {
                 this.eva.play(eva);
             }
+            // Retail SuperClass::Launch 0x6CC390 calls VoxClass::Silence on the type's Ready line when
+            // isPlayer is set; HouseClass::FireSuperWeapon 0x4FAE50 passes `this == HouseClass::Player`.
+            // It runs after the Activated line is played (Chrono asm:1238260-1238271; nuke 0x6CDC93
+            // then 0x6CDCBE). A crate or trigger effect (noSfxWarning) never reaches Launch.
+            if (this.player && event.owner === this.player) {
+                const ready = superWeaponReadyEvaByType.get(event.target);
+                if (ready) {
+                    this.eva.silence(ready);
+                }
+            }
             const sound = superWeaponActivateSoundByType.get(event.target);
             if (sound) {
                 this.worldSound.playEffect(sound, Coords.tile3dToWorld(event.atTile.rx, event.atTile.ry, event.atTile.z), event.owner);

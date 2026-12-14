@@ -59,6 +59,8 @@ export class Eva {
     private pending?: VoxNode;
     /** QUEUE lists indexed by priority 0..3; unbounded FIFOs (0x752590 c:699149). */
     private queues: VoxNode[][] = [[], [], [], []];
+    /** Retail pause count 0xB1D428: ++ 0x7535B0, -- clamped at 0 0x753620; the service does nothing while above 0. */
+    private pauseCount = 0;
     /** Read-only probe for e2e scenarios: the wav name of every line started, in order. */
     // ceiling: grows by one entry per EVA line started for the life of the game (bounded by the voice
     // count per game); cap it or use a ring buffer if a long session ever matters.
@@ -143,6 +145,32 @@ export class Eva {
         // R10: PlayIndex ends with a service call (c:699115).
         this.service();
     }
+    /**
+     * Retail 0x7535B0: raise the pause count. While it is above 0 no waiting line starts; `play`
+     * still queues and `isPlaying` still counts a waiting line (c:699282).
+     * ceiling: a line that already sounds finishes over the menu; retail also pauses the stream
+     * (c:699949-699955). Upgrade path: pause/resume on the playback handle.
+     */
+    pause(): void {
+        this.pauseCount++;
+    }
+    /** Retail 0x753620: lower the pause count, clamped at 0 so an extra resume is harmless. */
+    resume(): void {
+        this.pauseCount = Math.max(0, this.pauseCount - 1);
+    }
+    /**
+     * Retail `Silence` 0x752A40 (c:699427-699446): remove every waiting node of this line from
+     * every list and the pending slot. The line that is current is not touched.
+     */
+    silence(name: string): void {
+        const keep = (node: VoxNode) => node.name !== name;
+        if (this.pending?.name === name) {
+            this.pending = undefined;
+        }
+        this.critical = this.critical.filter(keep);
+        this.queuedInterrupts = this.queuedInterrupts.filter(keep);
+        this.queues = this.queues.map((queue) => queue.filter(keep));
+    }
     /** Retail enqueue 0x752590 (c:699133-699163), R7. A line that fits nowhere is dropped. */
     private enqueue(node: VoxNode): void {
         if (node.type === VoxType.QueuedInterrupt) {
@@ -197,6 +225,9 @@ export class Eva {
             // late; retail's stream callback records it at once and polls every 33 ms.
             this.handle = undefined;
             this.endedAt = now;
+        }
+        if (this.pauseCount > 0) {
+            return;
         }
         if (now <= this.endedAt + this.gapMs) {
             return;
