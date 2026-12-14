@@ -275,16 +275,45 @@ describe.skipIf(!gameRes.dir)('map houses (real rules, xeb5.map with synthetic c
 
 describe('map house Credits (no game resources)', () => {
     const colors = new Map([['Grey', {} as any]]);
-    const credits = (value: string) =>
-        readMapHouse(new IniFile(`[House]\nCredits=${value}\n`).getSection('House'), colors, 5).credits;
+    const EASY = 7000;
+    const HARD = -300;
+    const house = (credits: string, playerControl: boolean, slider: 0 | 1 | 2, easy = EASY, hard = HARD) =>
+        readMapHouse(new IniFile(`[House]\nCredits=${credits}\nPlayerControl=${playerControl ? 'yes' : 'no'}\n`).getSection('House'),
+            colors, 5, slider, easy, hard).credits;
 
-    test('Credits x 100 wraps at 32 bits, then the floor of 0', () => {
-        // AC-6: house+0x1DC = atoi x 100 as a 32-bit int multiply (c:217006), floor 0 (c:217028-217030).
-        expect(credits('21474836')).toBe(2147483600);
-        // 2147483700 wraps to -2147483596, which the floor makes 0.
-        expect(credits('21474837')).toBe(0);
+    test('Credits x 100 wraps at 32 bits; no floor without PlayerControl', () => {
+        // AC-6: house+0x1DC = atoi x 100 as a 32-bit int multiply (c:217006); a house without
+        // PlayerControl copies it to the balance with no floor (c:217029-217030 else branch).
+        expect(house('21474836', false, 1)).toBe(2147483600);
+        // 2147483700 wraps to -2147483596, which stays negative.
+        expect(house('21474837', false, 1)).toBe(-2147483596);
         // 4294967300 wraps to 4.
-        expect(credits('42949673')).toBe(4);
-        expect(credits('-5')).toBe(0);
+        expect(house('42949673', false, 1)).toBe(4);
+        expect(house('-5', false, 1)).toBe(-500);
+    });
+
+    test('AC-6: a house without PlayerControl takes no delta at any slider', () => {
+        for (const slider of [0, 1, 2] as const) {
+            expect(house('500', false, slider)).toBe(50000);
+        }
+    });
+
+    test('AC-2: PlayerControl, slider 0 adds CampaignMoneyDeltaEasy', () => {
+        expect(house('500', true, 0)).toBe(50000 + EASY);
+    });
+
+    test('AC-3: PlayerControl, slider 2 adds CampaignMoneyDeltaHard', () => {
+        expect(house('500', true, 2)).toBe(50000 + HARD);
+    });
+
+    test('AC-4: PlayerControl, slider 1 adds no delta and floors at 0', () => {
+        expect(house('500', true, 1)).toBe(50000);
+        expect(house('-5', true, 1)).toBe(0);
+    });
+
+    test('AC-5: a negative delta below 0 gives 0 on the PlayerControl branch', () => {
+        expect(house('1', true, 2)).toBe(0);
+        expect(house('1', true, 0, -1000)).toBe(0);
+        expect(house('0', true, 0, 0)).toBe(0);
     });
 });

@@ -1,6 +1,7 @@
 import { IniFile } from '@/data/IniFile';
 import { atoi, strtok, type IniSection } from '@/data/IniSection';
 import type { Color } from '@/util/Color';
+import type { CampaignDifficulty } from '@/game/gameopts/GameOpts';
 
 /**
  * Map houses and map countries (SPEC-HSCN-2..6). Addresses and line numbers
@@ -88,7 +89,11 @@ export function findHouseColor(colors: Map<string, Color>, name: string): Color 
 export interface MapHouseFields {
     /** `TechLevel` (house+0x1D4); undefined when the key is absent. */
     techLevel?: number;
-    /** `Credits` x 100 as a 32-bit int multiply (house+0x1DC, c:217006), then floor 0 (c:217028-217030). */
+    /**
+     * The start balance (house+0x1DC): `Credits` x 100 as a 32-bit int multiply (c:217006). A
+     * `PlayerControl=yes` campaign house adds the slider's [General] delta and floors at 0
+     * (c:217009-217029); any other house keeps the product, negative included (c:217030).
+     */
     credits: number;
     /** `PlayerControl` (house+0x1ED, c:217007-217008). */
     playerControl: boolean;
@@ -108,21 +113,35 @@ function readInt(section: IniSection | undefined, key: string, defaultValue: num
 }
 
 /**
+ * The slider's money delta (c:217009-217027): Rules+0xDFC `CampaignMoneyDeltaEasy` at slider 0,
+ * Rules+0xE00 `CampaignMoneyDeltaHard` at 2 (the keys are read at asm:1074442-1074457), none at 1.
+ */
+function campaignDelta(slider: CampaignDifficulty, easy: number, hard: number): number {
+    return slider === 0 ? easy : slider === 2 ? hard : 0;
+}
+
+/**
  * The house section keys of 0x500B40 (c:216958-217165), in the port's shape.
- * ceiling: `[General] CampaignMoneyDeltaEasy/Hard` are not added to the
- * credits of a `PlayerControl=yes` house (c:217009-217028, SPEC-HSCN-8): the
- * port has no difficulty slider until queue row 1.10; both are 0 in stock.
  * ceiling: `UIName`, `RatioAITriggerTeam`, `RatioTeamAircraft`,
  * `RatioTeamInfantry`, `RatioTeamUnits`, `PercentBuilt`, `NodeCount` and the
  * base nodes are not read; their readers are the AI rows (queue 1.6, 3.x).
  */
-export function readMapHouse(section: IniSection | undefined, colors: Map<string, Color>, maxIqLevels: number): MapHouseFields {
+export function readMapHouse(
+    section: IniSection | undefined,
+    colors: Map<string, Color>,
+    maxIqLevels: number,
+    slider: CampaignDifficulty,
+    campaignMoneyDeltaEasy: number,
+    campaignMoneyDeltaHard: number,
+): MapHouseFields {
     const techLevelText = section?.getString('TechLevel') ?? '';
     const iq = readInt(section, 'IQ', 0);
+    const playerControl = section?.getBool('PlayerControl') ?? false;
+    const credits = Math.imul(readInt(section, 'Credits', 0), 100);
     return {
         techLevel: techLevelText.trim() === '' ? undefined : atoi(techLevelText),
-        credits: Math.max(0, Math.imul(readInt(section, 'Credits', 0), 100)),
-        playerControl: section?.getBool('PlayerControl') ?? false,
+        credits: playerControl ? Math.max(0, (credits + campaignDelta(slider, campaignMoneyDeltaEasy, campaignMoneyDeltaHard)) | 0) : credits,
+        playerControl,
         iq: iq > maxIqLevels ? 1 : iq,
         edge: parseHouseEdge(section?.getString('Edge') ?? ''),
         color: findHouseColor(colors, section?.getString('Color') ?? ''),

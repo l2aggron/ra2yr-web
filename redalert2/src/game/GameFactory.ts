@@ -238,7 +238,8 @@ export class GameFactory {
             if (countryName === undefined) {
                 throw new Error("Rules have no [Countries] entry 0");
             }
-            const fields = readMapHouse(mapFile.getSection?.(name), rules.colors, rules.iq.maxIqLevels);
+            const fields = readMapHouse(mapFile.getSection?.(name), rules.colors, rules.iq.maxIqLevels, slider,
+                rules.general.campaignMoneyDeltaEasy, rules.general.campaignMoneyDeltaHard);
             const country: Country = Country.factory(countryName, rules as any);
             const isAi = index !== playerHouseIndex;
             // ceiling: a house section with no `TechLevel=` keeps the house's

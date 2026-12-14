@@ -58,6 +58,12 @@ export class GeneralRules {
     public aiCaptureLowMoney: number[] = [];
     public aiCaptureLowMoneyMark: number = 0;
     public aiCaptureWoundedMark: number = 0;
+    // [General] CampaignMoneyDeltaEasy / CampaignMoneyDeltaHard: added to the start credits of a
+    // PlayerControl campaign house at slider 0 / 2 (MapHouses.readMapHouse). Read by ReadInt into
+    // Rules+0xDFC / +0xE00, gamemd.exe.asm:1074442-1074457; the ctor value for a missing key is 0
+    // (stock rulesmd.ini:302-303).
+    public campaignMoneyDeltaEasy: number = 0;
+    public campaignMoneyDeltaHard: number = 0;
     public aircraftFogReveal!: number;
     public flightLevel!: number;
     public alliedDisguise!: string;
@@ -215,6 +221,8 @@ export class GeneralRules {
         // (asm 161687-161688), which is the default for a missing key.
         this.aiCaptureLowMoneyMark = Math.trunc(ini.getNumber('AICaptureLowMoneyMark', 0));
         this.aiCaptureWoundedMark = X87Chop.toFloat32(ini.getDouble('AICaptureWoundedMark', Math.fround(0)));
+        this.campaignMoneyDeltaEasy = Math.trunc(ini.getNumber('CampaignMoneyDeltaEasy', 0));
+        this.campaignMoneyDeltaHard = Math.trunc(ini.getNumber('CampaignMoneyDeltaHard', 0));
         this.aircraftFogReveal = ini.getNumber('AircraftFogReveal');
         this.alliedDisguise = ini.getString('AlliedDisguise');
         this.thirdDisguise = ini.getString('ThirdDisguise');
