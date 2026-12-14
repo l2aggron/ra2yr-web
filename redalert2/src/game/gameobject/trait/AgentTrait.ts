@@ -1,3 +1,4 @@
+import { X87Chop } from "@/game/math/X87Chop";
 import { FactoryType } from "@/game/rules/TechnoRules";
 import { RadarEventType } from "@/game/rules/general/RadarRules";
 import { RadarTrait } from "@/game/trait/RadarTrait";
@@ -51,8 +52,11 @@ export class AgentTrait {
             return outcome(InfiltrationBranch.SuperWeapon);
         }
         if (target.rules.storage > 0) {
+            // Retail n = Math::RoundToInt(AvailableMoney x float32 SpyMoneyStealPercent) (c:74226-74229, asm:151224-151226,
+            // asm:1659697): the fmul and the fistp both run under control word 0x0E7F, so the exact product is cut toward zero.
+            // ceiling: retail has no clamp on p; the clamp keeps credits non-negative (Player.credits throws). Upgrade: model TakeMoney for p > 1.
             const stealPercent = clamp(game.rules.general.spyMoneyStealPercent, 0, 1);
-            const stolenAmount = Math.floor(target.owner.credits * stealPercent);
+            const stolenAmount = Math.trunc(X87Chop.mul(target.owner.credits, stealPercent));
             target.owner.credits -= stolenAmount;
             agent.owner.credits += stolenAmount;
             return outcome(InfiltrationBranch.Cash);
