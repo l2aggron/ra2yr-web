@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { WebSocketPairingChannel } from '@/network/signalling/WebSocketPairingChannel';
+import { SignallingClosedError, WebSocketPairingChannel } from '@/network/signalling/WebSocketPairingChannel';
 
 /** Stands in for the browser WebSocket: the test drives server frames and the close by hand. */
 class FakeSocket {
@@ -33,6 +33,20 @@ describe('WebSocketPairingChannel', () => {
         const opening = WebSocketPairingChannel.open('ws://x/v1/join/ABCDEF', Socket);
         FakeSocket.last.serverCloses(4404);
         await expect(opening).rejects.toThrow('The signalling room closed with code 4404.');
+    });
+
+    test('AC-4: the rejection carries the close code', async () => {
+        const opening = WebSocketPairingChannel.open('ws://x/v1/join/ABCDEF', Socket);
+        FakeSocket.last.serverCloses(4409);
+        const error = await opening.catch((caught) => caught);
+        expect(error).toBeInstanceOf(SignallingClosedError);
+        expect(error.code).toBe(4409);
+    });
+
+    test('AC-4: a socket that never opens rejects with 1006', async () => {
+        const opening = WebSocketPairingChannel.open('ws://x/v1/host', Socket);
+        FakeSocket.last.serverCloses(1006);
+        expect((await opening.catch((caught) => caught)).code).toBe(1006);
     });
 
     test('a signal that arrives before any packet listener is delivered when the listener subscribes', async () => {

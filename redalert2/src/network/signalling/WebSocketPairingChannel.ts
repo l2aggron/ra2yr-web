@@ -6,6 +6,14 @@ export interface RoomInfo {
     expiresAt: number;
 }
 
+/** The server (or the network) closed the socket; `code` is the WebSocket close code, 1006 when it never opened. */
+export class SignallingClosedError extends Error {
+    constructor(readonly code: number) {
+        super(`The signalling room closed with code ${code}.`);
+        this.name = 'SignallingClosedError';
+    }
+}
+
 type SocketCtor = new (url: string) => WebSocket;
 
 /** A PairingChannel over the signalling server's WebSocket (see kflow/specs/netplay-signalling.md). */
@@ -19,7 +27,7 @@ export class WebSocketPairingChannel implements PairingChannel {
     private constructor(private readonly socket: WebSocket) {
         socket.onmessage = (event) => this.handle(event.data);
         socket.onclose = (event) => {
-            this.ready?.reject(new Error(`The signalling room closed with code ${event.code}.`));
+            this.ready?.reject(new SignallingClosedError(event.code));
             this.ready = undefined;
             this.closedListeners.forEach((listener) => listener(event.code));
         };

@@ -1,5 +1,6 @@
 import { IniFile } from './data/IniFile';
 import { IniSection } from './data/IniSection';
+import { parseSignallingUrl, SIGNALLING_CONFIG_SECTION } from './network/signalling/SignallingConfig';
 import { defaultIceServers, IceServerEntry, ICE_CONFIG_SECTION, parseIceServers } from './network/lan/IceServersConfig';
 interface ViewportConfig {
     width: number;
@@ -21,6 +22,8 @@ export class Config {
     ][] = [];
     /** ICE servers for the WebRTC mesh, from [WebRTC] (SPEC-NETPLAY-ICE-1..8). */
     public iceServers: IceServerEntry[] = defaultIceServers();
+    /** Room-code signalling server, from [Signalling] (SPEC-NET-SIG-23); undefined = room codes off. */
+    public signallingUrl?: string;
     constructor() {
         this.corsProxies = [];
     }
@@ -44,6 +47,7 @@ export class Config {
             };
         }
         this.iceServers = parseIceServers(iniFile.getSection(ICE_CONFIG_SECTION));
+        this.signallingUrl = parseSignallingUrl(iniFile.getSection(SIGNALLING_CONFIG_SECTION), !!(import.meta as any).env?.DEV);
         const corsProxySection = iniFile.getSection("CorsProxy");
         if (corsProxySection) {
             this.corsProxies = [];

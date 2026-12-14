@@ -6,8 +6,8 @@ import { LobbyType, PlayerStatus } from '@/gui/screen/mainMenu/lobby/component/v
 import { LanRecentPlayRecord } from '@/gui/screen/mainMenu/lan/LanRecentPlay';
 import { RECIPIENT_ALL } from '@/network/gservConfig';
 import { LanMeshSession, LanMeshSnapshot } from '@/network/lan/LanMeshSession';
-import { hostPairing, joinPairing } from '@/network/signalling/RoomCodePairing';
-import { WebSocketPairingChannel } from '@/network/signalling/WebSocketPairingChannel';
+import { RoomCodeSession, untilRoomCodeState, type RoomCodeSnapshot } from '@/network/signalling/RoomCodeSession';
+import { RoomCodeChip, RoomCodeJoinPanel } from '@/gui/screen/mainMenu/lan/component/RoomCodePanels';
 import { LanRoomSession, LanRoomSnapshot } from '@/network/lan/LanRoomSession';
 import { PregameController } from '@/gui/screen/mainMenu/lobby/PregameController';
 import { QrCodeCard } from '@/gui/screen/mainMenu/lan/component/QrCodeCard';
@@ -31,6 +31,7 @@ interface LanSetupProps {
     strings: Strings;
     meshSession: LanMeshSession;
     roomSession: LanRoomSession;
+    roomCode: RoomCodeSession;
     chatHistory: ChatHistory;
     pregameController: PregameController;
     resetNonce?: number;
@@ -165,6 +166,7 @@ function formatMemberSummary(record: LanRecentPlayRecord): string {
 export const LanSetup: React.FC<LanSetupProps> = ({
     meshSession,
     roomSession,
+    roomCode,
     chatHistory,
     pregameController,
     resetNonce = 0,
@@ -185,6 +187,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
         initialMessages.forEach((message) => chatHistory.addChatMessage(message));
         return initialMessages;
     });
+    const [roomCodeSnapshot, setRoomCodeSnapshot] = useState<RoomCodeSnapshot>(roomCode.getSnapshot());
     const [nameInput, setNameInput] = useState(meshSession.getSnapshot().self.name);
     const [manualPayloadText, setManualPayloadText] = useState('');
     const [manualResponsePayloadText, setManualResponsePayloadText] = useState('');
@@ -198,6 +201,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
     const lastInviteNonceRef = useRef(inviteNonce);
     const lastJoinNonceRef = useRef(joinNonce);
     const appMessageLogRef = useRef<any[]>([]);
+    const debugCodeSessionRef = useRef<RoomCodeSession | undefined>(undefined);
 
     const supported = typeof RTCPeerConnection !== 'undefined';
 
@@ -267,6 +271,13 @@ export const LanSetup: React.FC<LanSetupProps> = ({
     }, [chatHistory, meshSession, roomSession, meshSnapshot.self.name]);
 
     useEffect(() => {
+        const handleRoomCode = (next: RoomCodeSnapshot) => setRoomCodeSnapshot(next);
+        setRoomCodeSnapshot(roomCode.getSnapshot());
+        roomCode.onChange.subscribe(handleRoomCode);
+        return () => roomCode.onChange.unsubscribe(handleRoomCode);
+    }, [roomCode]);
+
+    useEffect(() => {
         if (lastResetNonceRef.current === resetNonce) {
             return;
         }
@@ -328,22 +339,31 @@ export const LanSetup: React.FC<LanSetupProps> = ({
         debugRoot.lan = {
             meshSnapshot,
             roomSnapshot,
+            roomCode: roomCodeSnapshot,
         };
         debugRoot.lanApi = {
             sendAppMessage: (payload: unknown) => meshSession.broadcastAppMessage(payload),
             getAppMessages: () => appMessageLogRef.current.slice(),
-            // Debug hooks of the room-code pairing (task signalling-room). The UI for it is queue row 8.3e.
+            // Debug hooks of the room-code pairing (task signalling-room). They take their own url and session,
+            // apart from the one the screen shows.
             hostByCode: async (url: string) => {
-                const { channel, room } = await WebSocketPairingChannel.open(`${url}/v1/host`);
-                hostPairing(meshSession, channel);
-                return room.code;
+                const session = newDebugCodeSession(url);
+                session.host();
+                return (await untilRoomCodeState(session, ['waiting'])).code;
             },
             joinByCode: async (url: string, code: string) => {
-                const { channel } = await WebSocketPairingChannel.open(`${url}/v1/join/${code}`);
-                joinPairing(meshSession, channel);
+                const session = newDebugCodeSession(url);
+                session.join(code);
+                await untilRoomCodeState(session, ['pairing', 'paired']);
             },
         };
-    }, [meshSnapshot, roomSnapshot]);
+    }, [meshSnapshot, roomSnapshot, roomCodeSnapshot]);
+
+    const newDebugCodeSession = (url: string): RoomCodeSession => {
+        debugCodeSessionRef.current?.dispose();
+        debugCodeSessionRef.current = new RoomCodeSession({ url, mesh: meshSession });
+        return debugCodeSessionRef.current;
+    };
 
     const commitName = () => {
         meshSession.updateSelfName(nameInput);
@@ -470,6 +490,9 @@ export const LanSetup: React.FC<LanSetupProps> = ({
             <div className={`lan-status-chip tone-${describeRoomTone(roomSnapshot)}`}>
                 {describeCompactRoomState(roomSnapshot)}
             </div>
+            {roomSnapshot.isHost ? (
+                <RoomCodeChip session={roomCode} snapshot={roomCodeSnapshot} canInvite={roomSnapshot.canInvite} />
+            ) : null}
             {selfMember ? (
                 <div className={`lan-status-chip tone-${describeMemberRoleTone(selfMember)}`}>
                     {selfMember.isHost ? 'You are the host' : selfMember.ready ? 'Ready' : 'Not ready'}
@@ -811,6 +834,7 @@ export const LanSetup: React.FC<LanSetupProps> = ({
                             </button>
                         </div>
                         <div className="lan-dialog-body">
+                            <RoomCodeJoinPanel session={roomCode} snapshot={roomCodeSnapshot} />
                             {meshSnapshot.activeQrPayloadKind === 'join-response' ? (
                                 <div className="lan-panel">
                                     <div className="lan-panel-header">

@@ -1577,6 +1577,20 @@ input[type="range"]:focus {
     box-sizing: border-box;
 }
 
+#ra2web-root .lan-setup-form .lan-room-code {
+    font-family: monospace;
+    font-size: 20px;
+    letter-spacing: 2px;
+}
+
+#ra2web-root .lan-setup-form .lan-room-code-row {
+    margin-top: 0;
+}
+
+#ra2web-root .lan-setup-form input.lan-room-code {
+    width: 9em;
+}
+
 #ra2web-root .lan-setup-form .lan-join-hint {
     line-height: 1.45;
 }

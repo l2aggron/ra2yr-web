@@ -8,6 +8,7 @@ import { LanMeshSession } from '@/network/lan/LanMeshSession';
 import { createNetIdentity } from '@/network/lan/NetIdentity';
 import { Engine } from '@/engine/Engine';
 import type { IceServerEntry } from '@/network/lan/IceServersConfig';
+import { RoomCodeSession } from '@/network/signalling/RoomCodeSession';
 import { ChatHistory } from '@/gui/chat/ChatHistory';
 import { LanRoomSession } from '@/network/lan/LanRoomSession';
 import { PregameController, PregameMapSelectionResult } from '@/gui/screen/mainMenu/lobby/PregameController';
@@ -90,6 +91,9 @@ export class LanSetupScreen extends MainMenuScreen {
     private readonly meshSession: LanMeshSession;
     private readonly chatHistory = new ChatHistory();
     private readonly roomSession: LanRoomSession;
+    private readonly roomCode: RoomCodeSession;
+    /** The host's code opens once per room; a later `New Code` is the host's click (SPEC-NET-SIG-30). */
+    private codeRequested = false;
     private pregameController: PregameController;
     private activeMatchSession?: LanMatchSession;
 
@@ -104,7 +108,8 @@ export class LanSetupScreen extends MainMenuScreen {
         private readonly localPrefs: LocalPrefs,
         private readonly messageBoxApi: MessageBoxApi,
         private readonly mapDir?: MapDirectory,
-        iceServers?: IceServerEntry[]
+        iceServers?: IceServerEntry[],
+        signallingUrl?: string
     ) {
         super();
         this.meshSession = new LanMeshSession(iceServers, createNetIdentity(Engine.getModHash()));
@@ -116,6 +121,7 @@ export class LanSetupScreen extends MainMenuScreen {
         }
         this.pregameController = this.createPregameController();
         this.roomSession = new LanRoomSession(this.meshSession, this.gameModes, this.mapFileLoader, this.mapDir, this.mapList);
+        this.roomCode = new RoomCodeSession({ url: signallingUrl, mesh: this.meshSession });
     }
 
     onEnter(): void {
@@ -129,6 +135,8 @@ export class LanSetupScreen extends MainMenuScreen {
     }
 
     async onLeave(): Promise<void> {
+        // A rerender (window resize) and a pushed screen both call onLeave, so the room code lives on.
+        // It ends at Leave Room, Back and the game launch (`closeRoomCode`).
         this.previewRequestId += 1;
         this.roomSession.onSnapshotChange.unsubscribe(this.handleRoomSnapshot);
         this.meshSession.onSnapshotChange.unsubscribe(this.handleMeshSnapshot);
@@ -160,12 +168,31 @@ export class LanSetupScreen extends MainMenuScreen {
     };
 
     private handleRoomSnapshot = () => {
+        this.openHostCode();
         this.refreshSidebarButtons();
         this.refreshSidebarMpText();
         void this.refreshSidebarPreview();
     };
 
+    private closeRoomCode(): void {
+        this.roomCode.dispose();
+        this.codeRequested = false;
+    }
+
+    /** F1: the code opens by itself when the host room has a free slot, with no extra click. */
+    private openHostCode(): void {
+        const room = this.roomSession.getSnapshot();
+        if (this.codeRequested || !room.isHost || !room.isRoomActive || !room.canInvite) {
+            return;
+        }
+        if (this.roomCode.getSnapshot().state === 'idle') {
+            this.codeRequested = true;
+            this.roomCode.host();
+        }
+    }
+
     private handleLaunch = (descriptor: any) => {
+        this.closeRoomCode();
         this.activeMatchSession?.dispose();
         this.activeMatchSession = new LanMatchSession(this.meshSession, descriptor);
         this.recordRecentPlay(descriptor);
@@ -224,6 +251,7 @@ export class LanSetupScreen extends MainMenuScreen {
             strings: this.strings,
             meshSession: this.meshSession,
             roomSession: this.roomSession,
+            roomCode: this.roomCode,
             chatHistory: this.chatHistory,
             pregameController: this.pregameController,
             resetNonce: this.resetNonce,
@@ -281,6 +309,7 @@ export class LanSetupScreen extends MainMenuScreen {
     }
 
     private async handleLeaveRoom(): Promise<void> {
+        this.closeRoomCode();
         this.roomSession.leaveRoom();
         if (this.meshSession.getSnapshot().isInRoom) {
             this.meshSession.leaveRoom();
@@ -369,7 +398,10 @@ export class LanSetupScreen extends MainMenuScreen {
                     label: 'Back',
                     tooltip: 'Return to the main menu',
                     isBottom: true,
-                    onClick: () => this.controller.popScreen(),
+                    onClick: () => {
+                        this.closeRoomCode();
+                        this.controller.popScreen();
+                    },
                 },
             ]);
             return;

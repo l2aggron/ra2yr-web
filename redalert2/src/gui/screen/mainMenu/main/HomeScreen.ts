@@ -94,8 +94,9 @@ export class HomeScreen implements Screen {
                 ]
                 : []),
             {
-                label: 'LAN Multiplayer',
-                tooltip: 'Exchange SDP manually to establish a LAN P2P data channel',
+                // Retail's main menu calls this button Multiplayer (GUI:Network); the CSF is not readable offline, so the label is literal.
+                label: 'Multiplayer',
+                tooltip: 'Play with a friend: create a room and share its room code, or join one',
                 onClick: () => {
                     console.log('[HomeScreen] LAN Setup clicked');
                     if (this.controller) {

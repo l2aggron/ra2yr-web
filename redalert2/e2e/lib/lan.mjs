@@ -41,7 +41,7 @@ const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * (`KEEP_RUNNING_ARGS`). Both reach the main menu in parallel. `holder.pair` is set
  * before the first launch and filled side by side as each browser opens.
  */
-export async function openLanPair(launch, log, holder = {}) {
+export async function openLanPair(launch, log, holder = {}, { prepare } = {}) {
     const area = screenArea(config.windowPos, log);
     const [envWidth, envHeight] = config.window.split(',').map(Number);
     const width = area ? Math.floor(area.width / 2) : envWidth;
@@ -65,6 +65,8 @@ export async function openLanPair(launch, log, holder = {}) {
         // Before the app loads: the LAN screen reads the saved name when the menu builds it.
         // `launch` left the page on a same-origin page with a fresh localStorage.
         await side.page.evaluate(([key, name]) => localStorage.setItem(key, name), [StorageKey.LanPlayerName, side.name]);
+        // `prepare(page, role)`: a hook for what must be in place before the app loads, e.g. a `page.route` on config.ini.
+        await prepare?.(side.page, side.role);
         await toMenu(side.page);
     }));
     return pair;
@@ -154,7 +156,7 @@ const lanSnapshot = (page) => page.evaluate(() => {
 });
 export { lanSnapshot };
 
-async function waitFor(page, fn, arg, timeout, what) {
+export async function waitFor(page, fn, arg, timeout, what) {
     try {
         await page.waitForFunction(fn, arg, { timeout, polling: 100 });
     } catch (error) {
@@ -166,7 +168,7 @@ async function waitFor(page, fn, arg, timeout, what) {
 }
 
 /** The menu sidebar slides its buttons in after the screen opens, so a label is retried for a while. */
-async function clickLabel(page, label, timeout = 10_000) {
+export async function clickLabel(page, label, timeout = 10_000) {
     const until = now() + timeout;
     while (!(await click(page, label))) {
         if (now() > until) {
@@ -176,9 +178,9 @@ async function clickLabel(page, label, timeout = 10_000) {
     }
 }
 
-/** From the main menu into the LAN screen (the label HomeScreen.ts gives the entry). */
-async function toLanSetup(page) {
-    await clickLabel(page, 'LAN Multiplayer');
+/** From the main menu into the LAN screen (the label HomeScreen.ts gives the entry). Exported for the room-code UI scenario. */
+export async function toLanSetup(page) {
+    await clickLabel(page, 'Multiplayer');
     await waitFor(page, () => !!document.querySelector('[data-lan-view]') && !!window.__ra2debug?.lan,
         null, 30_000, 'the LAN screen did not open');
 }
@@ -189,7 +191,7 @@ async function toLanSetup(page) {
  * plain `.value =`), then read the room state back: the LAN room has no
  * `__ra2debug.skirmishLobby`, its read-back is `roomSnapshot.roomState.gameOpts`.
  */
-async function setRoomOption(page, name, value) {
+export async function setRoomOption(page, name, value) {
     const result = await page.evaluate(([field, wanted]) => {
         const input = document.querySelector(`input[name=${field}]`);
         if (!input) return { error: `no ${field} control in the LAN lobby form` };
