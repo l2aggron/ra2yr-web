@@ -320,8 +320,6 @@ export class MapFile extends IniFile {
             const aircraft = new mapObjects.Aircraft();
             aircraft.owner = values[0];
             aircraft.name = values[1];
-            // ceiling: a short or malformed line gives health = NaN, and setHitPoints throws, which aborts a campaign
-            // Game.init. Retail campaign maps are a closed set and no real line triggers it; upgrade path: skip the line with a warning.
             aircraft.health = Number(values[2]);
             aircraft.rx = Number(values[3]);
             aircraft.ry = Number(values[4]);

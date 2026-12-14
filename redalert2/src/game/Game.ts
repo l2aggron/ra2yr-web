@@ -445,6 +445,9 @@ export class Game {
                 obj.tag = tags.find((tag: any) => tag.id === techno.tag);
             }
             if (this.isCampaign) {
+                // ceiling: a HEALTH field that is not a number (any of the four sections) gives NaN, and
+                // setHitPoints throws, which aborts a campaign Game.init. Retail campaign maps are a closed set
+                // and no real line has one; upgrade path: skip the line with a warning.
                 obj.healthTrait.setInitialHitPoints(preplacedHitPoints(obj.healthTrait.getMaxHitPoints(), techno.health, obj.isBuilding()));
             }
             else {

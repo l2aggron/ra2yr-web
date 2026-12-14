@@ -20,7 +20,7 @@
 // The mission has run about 550 ticks when the scenario starts, and a unit
 // heals in that time (the MIND went from 375 to 451 hit points), so the
 // loaded object's hit points no longer show the load. Phase C therefore also
-// feeds copies of the MIND line, with HEALTH 100, 192, 255 and 0, through the
+// feeds copies of the MIND line, with HEALTH 100, 192, 255, 0 and 51, through the
 // real `Game.createInitialMapTechnos` on free cells beside it and reads their
 // hit points in the same synchronous call, before a tick passes.
 //
@@ -187,7 +187,7 @@ export async function run({ page, config, expect, table, section, log }) {
         'AC-18 hit points of each copy equal the retail formula, truncated (HEALTH 100 / 192 / 255 / 0 / 51)',
         copyRows.map((c) => `HEALTH ${c.field}: ${c.hp} vs ${c.expectedHp}`).join('; '));
     expect(new Set(copyRows.map((c) => c.hp)).size === COPY_HEALTH.length && copyRows.some((c) => c.hp === 1) && copyRows.some((c) => c.hp === c.strength),
-        'the copies show a spread, a floor of 1 and a snap to Strength (not one value four times)', copyRows.map((c) => c.hp).join(','));
+        'the copies show a spread, a floor of 1 and a snap to Strength (not one value five times)', copyRows.map((c) => c.hp).join(','));
     await caption(page, `preplaced-objects: direction = Facing field  AC-19`);
     const directed = cast.filter((c) => c.expectedDirection !== null);
     expect(directed.length > 0 && directed.every((c) => Math.abs(c.direction - c.expectedDirection) < 1e-6),

@@ -90,7 +90,7 @@ const OBJECT_SECTIONS = ['Units', 'Infantry', 'Structures', 'Aircraft'];
 
 interface Row { section: 'Units' | 'Infantry' | 'Structures' | 'Aircraft'; line: (x: number, y: number) => string }
 
-/** Retail field layouts: Units 15 fields, Infantry 15, Aircraft 14, Structures 17 (see MissionCensus.test.ts). */
+/** Field layouts of the test lines: Units 15, Infantry 15, Aircraft 14 (retail writes 12; the reader ignores the extra two), Structures 17. */
 const unit = (owner: string, type: string, health: number, veterancy = 0, facing = 64): Row => ({
     section: 'Units', line: (x, y) => `${owner},${type},${health},${x},${y},${facing},Guard,None,${veterancy},-1,0,-1,0,1,1`,
 });
@@ -179,7 +179,6 @@ describe.skipIf(!gameRes.dir)('campaign: the map objects of every house (real ru
         const { placed } = await campaignWith([structure('Americans', 'GAPOWR', 300), structure('Americans', 'GAPOWR', 128), structure('Americans', 'GAPOWR', 0)]);
         const power = (i: number) => placed(i).filter((o: any) => o.name === 'GAPOWR');
         expect(power(0).map((o: any) => o.healthTrait.getHitPoints())).toEqual([power(0)[0].healthTrait.getMaxHitPoints()]);
-        const max = power(0)[0].healthTrait.getMaxHitPoints();
         expect(power(1).map((o: any) => o.healthTrait.getHitPoints())).toEqual([375]); // GAPOWR Strength 750 x 128 / 256
         // Zero hit points is not lifted to 1: no living building stands on that cell.
         expect(power(2).filter((o: any) => o.healthTrait.getHitPoints() > 0)).toEqual([]);
@@ -258,5 +257,13 @@ describe.skipIf(!gameRes.dir)('skirmish: neutral objects only, byte for byte (SP
         const [e1] = at(game, 'E1', rx + 2, ry + 2);
         expect(e1.healthTrait.getMaxHitPoints()).toBe(125);
         expect(e1.healthTrait.getHitPoints()).toBe(62);
+    }, TIMEOUT_MS);
+
+    test('AC-15 skirmish HEALTH 255 keeps the percent path: 124 hit points, where the campaign formula snaps to 125', async () => {
+        const { rx, ry } = wp(await getEngine());
+        const game = await skirmishWithSection('Infantry', [`Neutral,E1,255,${rx + 2},${ry + 2},2,Guard,64,None,0,-1,0,0,1,1`]);
+        const [e1] = at(game, 'E1', rx + 2, ry + 2);
+        expect(e1.healthTrait.getMaxHitPoints()).toBe(125);
+        expect(e1.healthTrait.getHitPoints()).toBe(124);
     }, TIMEOUT_MS);
 });
