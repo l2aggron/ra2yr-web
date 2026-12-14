@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { LAN_CHECKPOINT_INTERVAL } from '@/network/lan/LanLockstepTurnManager';
 import { LAN_TURN_TICKS, LanTurnSchedule } from '@/network/lan/LanTurnSchedule';
 import { makeLoopbackPeers, runLoopback } from '@/test/support/lanLoopback';
@@ -63,5 +63,27 @@ describe('desync report of the turn manager', () => {
             });
         }
         expect(seen).toBe(bound);
+    });
+    test('review 2: a report that cannot be built still ends the match with the desync notice', () => {
+        const { hub, peers } = makeLoopbackPeers(NAMES, SCHEDULE);
+        peers.forEach((peer) => {
+            (peer.game as any).debugGetState = () => { throw new Error('boom'); };
+        });
+        peers[1].game.driftFromTick = 2 * LAN_CHECKPOINT_INTERVAL + 5;
+        const error = spyOn(console, 'error').mockImplementation(() => {});
+        let logged: string[];
+        try {
+            runLoopback(peers, hub, 10 * LAN_CHECKPOINT_INTERVAL);
+            logged = error.mock.calls.map((call) => String(call[0]));
+        } finally {
+            error.mockRestore();
+        }
+        peers.forEach((peer) => {
+            expect(peer.desyncs.length).toBe(1);
+            expect(peer.desyncs[0].tick).toBe(90);
+            expect(peer.desyncs[0].report).toBeUndefined();
+        });
+        expect(logged.length).toBe(2);
+        logged.forEach((line) => expect(line).toMatch(/^\[lan\] could not build the desync report/));
     });
 });

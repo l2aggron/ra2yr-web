@@ -25,6 +25,17 @@ describe('saveDesyncReport', () => {
         expect(message).toBe(`Desync at tick 90. Report: mods/ra2/desync/${file}`);
     });
 
+    test('review 2: a report whose file name cannot be made still resolves with the message', async () => {
+        const error = spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const odd = { ...desync, report: { ...report, tick: 1.5 } };
+            const message = await saveDesyncReport(odd, async (name) => name);
+            expect(message).toBe('Desync at tick 90. Report not saved');
+        } finally {
+            error.mockRestore();
+        }
+    });
+
     test('AC-23/24: a failing write is logged with context and the message says the report was not saved', async () => {
         const error = spyOn(console, 'error').mockImplementation(() => {});
         try {

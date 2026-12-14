@@ -8,6 +8,12 @@ import { parseDesyncReport } from '../redalert2/src/network/desync/DesyncReport'
 
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 
+// Everything printed can carry text from another player's file: C0/C1 controls, line and
+// paragraph separators and bidi overrides are shown as \uXXXX so the terminal never acts on them.
+const TERMINAL_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+const forTerminal = (text: string) =>
+    text.replace(TERMINAL_UNSAFE, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 function load(file: string) {
     try {
         if (statSync(file).size > MAX_FILE_BYTES) {
@@ -15,7 +21,7 @@ function load(file: string) {
         }
         return parseDesyncReport(readFileSync(file, 'utf8'));
     } catch (error) {
-        console.error(`${file}: ${(error as Error).message}`);
+        console.error(forTerminal(`${file}: ${(error as Error).message}`));
         process.exit(2);
     }
 }
@@ -26,5 +32,5 @@ if (files.length !== 2) {
     process.exit(2);
 }
 const diff = diffDesyncReports(load(files[0]), load(files[1]));
-console.log(describeDesyncDiff(diff));
+console.log(forTerminal(describeDesyncDiff(diff)));
 process.exit(diff.kind === 'incomparable' ? 1 : 0);

@@ -22,10 +22,10 @@ export async function saveDesyncReport(
     if (!desync.report) {
         return base;
     }
-    const fileName = desyncReportFileName(desync.report);
     const timedOut = Symbol('timeout');
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+        const fileName = desyncReportFileName(desync.report);
         const writing = write(fileName, JSON.stringify(desync.report));
         const timeout = new Promise<typeof timedOut>((resolve) => {
             timer = setTimeout(() => resolve(timedOut), timeoutMs);

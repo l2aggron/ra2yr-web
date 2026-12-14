@@ -127,7 +127,12 @@ export class LanLockstepTurnManager {
             const desync = this.findDesync(resolvedTurn);
             if (desync) {
                 this.setErrorState();
-                desync.report = this.buildReport(desync);
+                try {
+                    desync.report = this.buildReport(desync);
+                } catch (error) {
+                    // The match still ends with the desync message; it only goes without a report.
+                    console.error(`[lan] could not build the desync report at tick ${desync.tick}`, error);
+                }
                 this.lockstepLogger?.warn?.(`[lan] desync at tick ${desync.tick}: peer=${desync.peerId} local=${desync.localHash} remote=${desync.remoteHash}`);
                 this.onDesync.dispatch(this, desync);
                 return false;

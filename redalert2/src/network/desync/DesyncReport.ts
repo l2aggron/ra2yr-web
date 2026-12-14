@@ -201,11 +201,18 @@ function parseJson(text: string): unknown {
     try {
         return JSON.parse(text);
     } catch (error) {
-        throw new DesyncReportError(`not JSON: ${(error as Error).message}`);
+        throw new DesyncReportError(`not JSON: ${showUntrusted((error as Error).message)}`);
     }
 }
 
 function forbidKeys(value: unknown, where: string, depth: number): void {
+    if (typeof value === 'string') {
+        // Every string leaf of the tree may reach the diff's printed output (a field value).
+        if (value.length > MAX_STRING || CONTROL_CHARS.test(value)) {
+            throw new DesyncReportError(`${where}: a string longer than ${MAX_STRING} characters or with a control character`);
+        }
+        return;
+    }
     if (value === null || typeof value !== 'object') {
         return;
     }

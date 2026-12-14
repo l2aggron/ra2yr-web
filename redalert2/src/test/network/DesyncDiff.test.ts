@@ -173,7 +173,15 @@ describe('parseDesyncReport', () => {
         expect(({} as any).polluted).toBeUndefined();
     });
 
-    test('rejects an oversized object list', () => {
+    test('review 2: rejects a control character in a string value of the state tree', () => {
+    for (const bad of ['\u009b2J', '\u001b[31m', 'x'.repeat(5000)]) {
+        const report = makeReport() as any;
+        report.state.objects[0].traits.HealthTrait.hitPoints = bad;
+        expect(() => parseDesyncReport(JSON.parse(JSON.stringify(report)))).toThrow(/control character/);
+    }
+});
+
+test('rejects an oversized object list', () => {
         const report: any = JSON.parse(JSON.stringify(makeReport()));
         report.turns = Array.from({ length: 5000 }, (_, i) => makeTurn(i));
         expect(() => parseDesyncReport(report)).toThrow('turns');
@@ -344,6 +352,21 @@ describe('review 1: scripts/desync-diff.ts size limit', () => {
             expect(result.exitCode).toBe(2);
             expect(result.stderr.toString()).toContain('huge-report.json');
             expect(result.stderr.toString()).toContain('64 MiB');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    }, 30_000);
+    test('review 2: a file that is not JSON prints no raw control character', () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'desync-diff-test-'));
+        try {
+            const a = path.join(dir, 'a.json');
+            writeFileSync(a, '{"x": \u001b[2J\u009b31m}');
+            const repoRoot = path.resolve(import.meta.dir, '../../../..');
+            const result = Bun.spawnSync(['bun', 'scripts/desync-diff.ts', a, a], { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe' });
+            const err = result.stderr.toString();
+            expect(result.exitCode).toBe(2);
+            expect(err).toContain('not JSON');
+            expect(err).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
