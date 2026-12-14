@@ -1,13 +1,33 @@
 import { EventType } from "@/game/event/EventType";
 import { TriggerCondition } from "@/game/trigger/TriggerCondition";
+/**
+ * Event 15 "Destroyed, Buildings, #". Retail TEventClass::Execute 0x71E940 (c:657648) tests the
+ * house that owns the trigger (a3), not a parameter: its lost-building counter (house+21640) >= P2.
+ * RegisterDestruction(TechnoClass*) 0x702D40 (decompile label TechnoClass::RegisterKill) raises it in its building case (c:636272-636281) only for a
+ * type that is not Insignificant (type+562), and that case sits inside the
+ * `if (!type+3231)` DontScore block (c:636172-636301), so a DontScore building is not counted.
+ * The flags are read as `rules.insignificant` and `rules.dontScore`, as in Game.ts.
+ * ceiling: retail also requires the building field +0x53C (OwnerCountryIndex) != -1
+ * (c:636277-636280); the port counts every building (SPEC-END-13 carries the same ceiling). The
+ * RegisterKill(HouseClass*) 0x703230 (c:636417-636422, slot +0xE4) has no DontScore gate around
+ * that increment. Retail picks it at 0x5F5390 (c:418993-419000) when a source house exists and
+ * there is no destroyer techno or the techno is not that house's; otherwise 0x702D40. The port
+ * reads the 0x702D40 path for every destroy (row 1.9e: choose per event from attackerInfo).
+ * ceiling: TriggerManager.update skips `check` while the trigger is disabled or finished, so a
+ * loss from before the trigger is enabled is never counted; retail reads the house counter
+ * whenever it polls. Upgrade path: a per-house whole-game counter matching retail +21640.
+ */
 export class DestroyedBuildingsCondition extends TriggerCondition {
-    private count: number;
+    private count: number = 0;
     private threshold: number;
-    private houseId: number;
+    private houseId: number = -1;
     constructor(event: any, trigger: any) {
         super(event, trigger);
-        this.count = 0;
         this.threshold = Number(event.params[1]);
+    }
+    init(game: any): void {
+        super.init(game);
+        this.houseId = this.player?.country?.id ?? -1;
     }
     check(context: any, events: any[]): boolean {
         if (!this.player) {
@@ -19,18 +39,21 @@ export class DestroyedBuildingsCondition extends TriggerCondition {
         for (const event of events) {
             if (event.type === EventType.ObjectDestroy) {
                 const target = event.target;
-                if (target.isBuilding() && target.owner.country?.id === this.houseId) {
+                if (target.isBuilding()
+                    && target.owner?.country?.id === this.houseId
+                    && !target.rules.insignificant
+                    && !target.rules.dontScore) {
                     this.count++;
                 }
             }
         }
         return this.count >= this.threshold;
     }
-    /** SPEC-NET-HASHCOV-8: the destroyed buildings counted so far. */
+    /** SPEC-NET-HASHCOV-8: the trigger's house and the destroyed buildings counted so far. */
     getHashFields(out: number[]): void {
-        out.push(this.count);
+        out.push(this.houseId, this.count);
     }
     debugGetFields(): Record<string, unknown> {
-        return { count: this.count };
+        return { houseId: this.houseId, count: this.count };
     }
 }
