@@ -27,6 +27,8 @@ export class Eva {
     private lastEvaEventBySpec = new Map<EvaSpec, number>();
     private currentEvaPlaying?: any;
     /** Read-only probe for e2e scenarios: the wav name of every line started, in order. */
+    // ceiling: grows by one entry per EVA line started for the life of the game (bounded by the voice
+    // count per game); cap it or use a ring buffer if a long session ever matters.
     readonly playedSounds: string[] = [];
     constructor(evaSpecs: EvaSpecs, sound: Sound, renderer: Renderer) {
         this.evaSpecs = evaSpecs;
@@ -46,7 +48,7 @@ export class Eva {
                 const wavFile = this.sound.getWavFile(nextEva.sound);
                 if (wavFile) {
                     this.currentEvaPlaying = this.sound.audioSystem.playWavFile(wavFile, ChannelType.Voice);
-                    this.playedSounds.push(nextEva.sound);
+                    this.playedSounds.push(nextEva.sound); // ceiling: unbounded, see the field
                     this.lastEvaEventBySpec.set(nextEva, time);
                     this.evaWaitingList.splice(1);
                 }

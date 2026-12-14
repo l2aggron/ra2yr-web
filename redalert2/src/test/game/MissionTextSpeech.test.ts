@@ -11,26 +11,35 @@ import { TriggerEvaEvent } from '@/game/event/TriggerEvaEvent';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 
 // Task mission-text-speech (yr-port 1.8): actions 11 and 21 of a map trigger.
+// Sections copied from retail evamd.ini (ra2md.mix > localmd.mix): the sov06lmd line has the same wav
+// in both columns and no Yuri column; EVA_ConstructionComplete has three distinct columns.
 const EVA_INI = `[DialogList]
 0=Mis_xS6_ZofiaGoToTheEast
+1=EVA_ConstructionComplete
 
 [Mis_xS6_ZofiaGoToTheEast]
-Allied=xs6al02
 Russian=xs6so02
-Yuri=xs6yu02
+Allied=xs6so02
+
+[EVA_ConstructionComplete]
+Text=Construction Complete.
+Russian=csof048
+Allied=ceva048
+Yuri=cyur048
+Priority=LOW
 `;
 const STRINGS: Record<string, string> = {
     'MISSION:BuildBase': 'Objective: Find a location to set up base',
 };
 const player = { color: { asHexString: () => '#ff0000' } };
 
-function make(eva: any = { play: () => undefined }) {
+function make(eva: any = { play: () => undefined }, options?: any) {
     const added: any[][] = [];
     const played: any[][] = [];
     const messageList = { addSystemMessage: (...a: any[]) => added.push(a) };
     const sound = { play: (...a: any[]) => played.push(a) };
     const strings = { get: (k: string) => STRINGS[k] ?? k };
-    const handler: any = new SoundHandler({}, {}, eva, sound, undefined, messageList, strings, player);
+    const handler: any = new SoundHandler({}, {}, eva, sound, undefined, messageList, strings, player, options);
     return { handler, added, played };
 }
 
@@ -55,6 +64,12 @@ describe('action 11 text trigger (AC-1..AC-3)', () => {
         handler.handleGameEvent(new TriggerTextEvent('MISSION:BuildBase'));
         expect(played).toEqual([[SoundKey.IncomingMessage, ChannelType.Ui]]);
     });
+    test('AC-3 the replay host plays IncomingMessage zero times (its own message listener plays it)', () => {
+        const { handler, added, played } = make(undefined, { playsIncomingMessage: false });
+        handler.handleGameEvent(new TriggerTextEvent('MISSION:BuildBase'));
+        expect(added.length).toBe(1);
+        expect(played).toEqual([]);
+    });
 });
 
 describe('action 21 play speech (AC-4, AC-5)', () => {
@@ -77,6 +92,26 @@ describe('action 21 play speech (AC-4, AC-5)', () => {
         handler.handleGameEvent(new TriggerEvaEvent('Mis_xS6_ZofiaGoToTheEast'));
         frame(10000);
         expect(wavs).toEqual(['xs6so02']);
+    });
+    test('AC-4 the Allied side (GDI) plays the Allied column of the sov06lmd line', () => {
+        const wavs: string[] = [];
+        const { eva, frame } = evaFor(SideType.GDI, wavs);
+        const { handler } = make(eva);
+        handler.handleGameEvent(new TriggerEvaEvent('Mis_xS6_ZofiaGoToTheEast'));
+        frame(10000);
+        expect(wavs).toEqual(['xs6so02']);
+    });
+    test.each([
+        [SideType.GDI, 'ceva048'],
+        [SideType.Nod, 'csof048'],
+        [SideType.Yuri, 'cyur048'],
+    ])('AC-4 side %p picks its own column of a three-column section (%s)', (side, wav) => {
+        const wavs: string[] = [];
+        const { eva, frame } = evaFor(side as SideType, wavs);
+        const { handler } = make(eva);
+        handler.handleGameEvent(new TriggerEvaEvent('EVA_ConstructionComplete'));
+        frame(10000);
+        expect(wavs).toEqual([wav]);
     });
     test('AC-5 an unknown name warns once and plays nothing', () => {
         const wavs: string[] = [];

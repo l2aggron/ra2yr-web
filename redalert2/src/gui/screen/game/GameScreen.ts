@@ -748,6 +748,8 @@ export class GameScreen extends RootScreen {
         debugRoot.localPlayer = localPlayer;
         debugRoot.messageList = uiInitResult.messageList;
         // Read-only probe: every message the list received, with the tick it came at.
+        // ceiling: grows by one entry per message for the life of the game (bounded by the message
+        // count per game); cap it or use a ring buffer if a long session ever matters.
         debugRoot.messageLog = [];
         uiInitResult.messageList.onNewMessage.subscribe((message: any) => {
             debugRoot.messageLog.push({ text: message.text, color: message.color, tick: game.currentTick });

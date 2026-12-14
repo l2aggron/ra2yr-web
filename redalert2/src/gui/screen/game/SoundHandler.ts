@@ -108,7 +108,12 @@ export class SoundHandler {
     // ~6 loops is hard-muted by WorldSound yet still schedules audio forever.
     private static readonly MAX_WEAPON_LOOPS = 6;
     private weaponLoopTimer?: ReturnType<typeof setInterval>;
-    constructor(private game: any, private worldSound: any, private eva: any, private sound: any, private gameEvents: any, private messageList: any, private strings: any, private player: any) { }
+    // The replay screen plays IncomingMessage for every animated message it lists, so its handler
+    // passes playsIncomingMessage: false; a text trigger would otherwise play the sound twice.
+    private playsIncomingMessage: boolean;
+    constructor(private game: any, private worldSound: any, private eva: any, private sound: any, private gameEvents: any, private messageList: any, private strings: any, private player: any, options: { playsIncomingMessage?: boolean } = {}) {
+        this.playsIncomingMessage = options.playsIncomingMessage ?? true;
+    }
     init(): void {
         this.disposables.add(this.gameEvents.subscribe((event: any) => this.handleGameEvent(event)));
         // Looping weapon reports (gattling) have no cease-fire event; poll the
@@ -138,7 +143,9 @@ export class SoundHandler {
             return;
         }
         this.messageList.addSystemMessage(this.strings.get(label), this.player ?? 'grey');
-        this.sound.play(SoundKey.IncomingMessage, ChannelType.Ui);
+        if (this.playsIncomingMessage) {
+            this.sound.play(SoundKey.IncomingMessage, ChannelType.Ui);
+        }
     }
     private handleGameEvent(event: any): void {
         switch (event.type) {

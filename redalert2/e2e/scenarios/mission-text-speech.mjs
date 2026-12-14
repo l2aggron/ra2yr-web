@@ -15,6 +15,10 @@
 // Red: take the two `case` arms of TriggerText and TriggerEva out of
 // SoundHandler.handleGameEvent; AC-6 and AC-7 fail in one run with E2E_KEEP_GOING=1.
 //
+// Open retail question: AC-6 relies on `Objective 2` (action 11, MISSION:DestroyLunarCommand) firing by
+// itself at tick 3002 and every 3000 ticks while `Objective 1` waits. Whether retail fires it the same
+// way is unverified -- that is trigger-engine work (yr-port rows 1.4, 1.9), see SPEC-TRIG-36.
+//
 // Env: E2E_MTS_MAX_TICKS (default 4500) caps the wait.
 import { markAction, caption, revealCast, frameCast } from '../lib/game.mjs';
 
@@ -55,6 +59,8 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(start.speed === 4, 'AC-8 the game runs at the multiplier of speed 6 (x4, 60 ticks/s)', `game.speed ${start.speed}`);
 
     section(`B: wait up to ${MAX_TICKS} ticks`);
+    await caption(page, `mission-text-speech: waiting (up to tick ${MAX_TICKS}) for the objective text trigger`
+        + ` and a speech action line  AC-6 AC-7`);
     const wall0 = Date.now();
     let lastReport = 0;
     let seen;

@@ -414,7 +414,7 @@ export class ReplayScreen extends RootScreen {
         this.disposables.add(() => this.gameTurnMgr?.onFinished.unsubscribe(handleReplayFinished));
     }
     private initUi(game: Game, worldScene: any, worldSound: any, eva: Eva, renderableManager: any, minimap: Minimap, messageList: MessageList, ovlPalette: Palette): void {
-        const soundHandler = new SoundHandler(game, worldSound, eva, this.sound, game.events, messageList, this.strings, undefined);
+        const soundHandler = new SoundHandler(game, worldSound, eva, this.sound, game.events, messageList, this.strings, undefined, { playsIncomingMessage: false });
         soundHandler.init();
         this.disposables.add(soundHandler);
         messageList.onNewMessage.subscribe((message: any) => {
