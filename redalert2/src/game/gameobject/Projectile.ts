@@ -1197,14 +1197,18 @@ export class Projectile extends GameObject {
             let shrapnelCount = this.rules.shrapnelCount;
             const rangeHelper = new RangeHelper(game.map.tileOccupation);
             const tileFinder = new RadialTileFinder(game.map.tiles, game.map.mapBounds, detonationTile, { width: 1, height: 1 }, 1, shrapnelWeapon.range, (tile: any) => rangeHelper.isInTileRange(detonationTile, tile, shrapnelWeapon.minimumRange, shrapnelWeapon.range));
-            // Retail 0x46A310 (gamemd.exe.asm:179225-179237) skips the bullet's own target,
-            // whatever its kind, and every occupier that Target->Owner (+0x21C) counts as allied
-            // (IsAlliedWithObjectHouse 0x4F9A90, this = the target's house). The firer's side is
-            // not consulted. A techno target spares its house's side.
-            // ceiling: retail admits no occupier when Target is null, and for a cell or terrain
-            // target it reads a raw +0x21C field whose meaning is undecidable from the decompile.
-            // Here a target with no house spares only itself - a guess, not retail.
-            const targetHouse = targetObj?.isTechno() ? targetObj.owner : undefined;
+            // Retail 0x46A310 (gamemd.exe.asm:179225-179237) admits a ring-cell occupier O only
+            // when O != Owner, Owner != null and !IsAlliedWithObjectHouse(Owner->House, O)
+            // (0x4F9A90, asm 444366-444416: asked from the Owner's house only; false for an O
+            // with no house, so terrain is admitted while there is an Owner). Owner is bullet
+            // +0xB0, the shooter (ctor 0x4664C0 c:82083-82110); a fragment and the random
+            // remainder carry the same Owner (c:84823-84830, c:84948-84961). The bullet's target
+            // gets no exemption: the ring walk starts at ring 1, so only the target's own cell is
+            // out of reach. With no Owner no occupier is picked and every fragment goes to a
+            // random cell (c:84937-84961). Owner is read now, so its current house counts.
+            // ceiling: a shooter that died keeps its last owner in bulletOwner until row 1.9h
+            // (ownerless-bullet-score) nulls it, as retail PointerExpired does (c:83357-83359).
+            const owner = this.bulletOwner;
             const shrapnelTargets = new Set<any>();
             while (Math.floor(shrapnelCount) > 0) {
                 const tile = tileFinder.getNextTile();
@@ -1212,12 +1216,12 @@ export class Projectile extends GameObject {
                     break;
                 const objects = game.map.tileOccupation
                     .getObjectsOnTileByLayer(tile, shrapnelProjectile.isAntiAir ? LayerType.Air : LayerType.Ground)
-                    .filter((obj: any) => game.isValidTarget(obj) &&
-                    obj !== targetObj &&
+                    .filter((obj: any) => owner &&
+                    obj !== owner &&
+                    game.isValidTarget(obj) &&
                     (obj.isTerrain() ||
                         (obj.isTechno() &&
-                            !(targetHouse &&
-                                (obj.owner === targetHouse || game.alliances.areAllied(obj.owner, targetHouse))) &&
+                            !game.isAlliedWithObject(owner, obj) &&
                             !(obj.isInfantry() && obj.stance === StanceType.Paradrop))));
                 for (const obj of objects) {
                     if (!shrapnelTargets.has(obj)) {
