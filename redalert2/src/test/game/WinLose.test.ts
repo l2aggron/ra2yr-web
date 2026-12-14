@@ -130,7 +130,7 @@ function makeGame(spec: GameSpec) {
         difficulties: { easy: true, medium: true, hard: true },
         events: [mapEvent(TriggerEventType.GlobalIsSet, i)],
         actions: [mapAction(fire.type, fire.value)],
-        tag: { id: `T${i}-tag`, repeatType: 0 },
+        tag: { id: `T${i}-tag`, repeatType: 0, triggerId: `T${i}` },
     }));
 
     const game: any = Object.create(Game.prototype);
@@ -143,7 +143,7 @@ function makeGame(spec: GameSpec) {
     game.localPlayer = local;
     game.unitSelection = { getSelectedUnits: () => [] };
     game.afterTickCallbacks = [];
-    game.countdownTimer = { update: () => undefined };
+    game.countdownTimer = { update: () => undefined, isExpired: () => false, stopIfExpired: () => undefined };
     game.currentTick = 0;
     game.currentTime = 0;
     game._onEnd = new EventDispatcher();
@@ -160,7 +160,7 @@ function makeGame(spec: GameSpec) {
         getCountryNames: () => COUNTRY_NAMES,
         findCountryByName: (text: string) => COUNTRY_NAMES.find((n) => n.toLowerCase() === text.toLowerCase()),
     };
-    game.map = { getCellTags: () => [], getVariables: () => [], getTriggers: () => triggers };
+    game.map = { getCellTags: () => [], getVariables: () => [], getTriggers: () => triggers, getTags: () => triggers.map((t) => t.tag) };
     game.world = { getAllObjects: () => [] };
     game.events = { dispatch: () => undefined, subscribe: () => ({ dispose: () => undefined }) };
     game.stalemateDetectTrait = undefined;

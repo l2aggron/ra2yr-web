@@ -17,6 +17,7 @@ function setup(flags: [boolean, boolean, boolean], opts: { campaign: boolean; sl
             getInitialMapObjects: () => ({ technos: [] }),
             getCellTags: () => [],
             getVariables: () => [],
+            getTags: () => [],
             getTriggers: () => [{
                 id: 'T', houseName: '<none>', disabled: opts.disabled ?? false,
                 difficulties: { easy: flags[0], medium: flags[1], hard: flags[2] },
@@ -28,6 +29,7 @@ function setup(flags: [boolean, boolean, boolean], opts: { campaign: boolean; sl
         // The trigger house and the global names (trigger-houses, row 1.4): no house, no names.
         rules: { globalVariableNames: [] },
         getAllPlayers: () => [],
+        countdownTimer: { stopIfExpired: () => undefined },
     };
     manager.init(context);
     return { manager, context, fired };

@@ -43,7 +43,7 @@ function managerWith(locals: Map<number, any>, globalNames: string[]): any {
         isCampaign: true,
         gameOpts: { campaign: { scenario: 'test.map', difficulty: 1 } },
         rules: { globalVariableNames: globalNames },
-        map: { getCellTags: () => [], getVariables: () => locals, getTriggers: () => [] },
+        map: { getCellTags: () => [], getVariables: () => locals, getTriggers: () => [], getTags: () => [] },
         world: { getAllObjects: () => [] },
         events: { subscribe: () => ({ dispose: () => undefined }) },
         getAllPlayers: () => [],

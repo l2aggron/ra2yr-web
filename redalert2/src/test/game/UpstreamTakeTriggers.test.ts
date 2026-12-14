@@ -183,10 +183,10 @@ describe('AC-2 conditions read the game events from the second argument of check
             disabled: false,
             finished: false,
         });
-        manager.update({});
+        manager.update({ countdownTimer: { stopIfExpired: () => undefined } });
         expect(manager.triggerInstances.get('TRIG').finished).toBe(false);
         manager.pendingGameEvents.push(destroyEvent(unitTarget(house5)));
-        manager.update({});
+        manager.update({ countdownTimer: { stopIfExpired: () => undefined } });
         expect(manager.triggerInstances.get('TRIG').finished).toBe(true);
     });
 });

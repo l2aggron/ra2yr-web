@@ -85,7 +85,7 @@ function trigger(id: string, houseName: string, event: any, action: any): any {
         id, houseName, name: id, disabled: false,
         difficulties: { easy: true, medium: true, hard: true },
         events: event ? [event] : [], actions: action ? [action] : [],
-        tag: { id: `${id}-tag`, repeatType: 0 },
+        tag: { id: `${id}-tag`, repeatType: 0, triggerId: id },
     };
 }
 
@@ -114,7 +114,8 @@ function harness(triggers: any[], players: any[], opts: { objects?: any[]; recor
         isCampaign: true,
         gameOpts: { campaign: { scenario: 'test.map', difficulty: 1 } },
         rules: countryRules(),
-        map: { getCellTags: () => [], getVariables: () => [], getTriggers: () => triggers, startingLocations: [] },
+        map: { getCellTags: () => [], getVariables: () => [], getTriggers: () => triggers, getTags: () => triggers.map((t) => t.tag), startingLocations: [] },
+        countdownTimer: { isExpired: () => false, stopIfExpired: () => undefined },
         world: { getAllObjects: () => opts.objects ?? [] },
         events: { subscribe: (fn: (event: any) => void) => { listener = fn; return { dispose: () => undefined }; } },
         getAllPlayers: () => players,
@@ -215,7 +216,7 @@ describe('AC-3 an unknown House= leaves the trigger with no house and logs one w
         const t = trigger('T1', 'Atlantis', mapEvent(TriggerEventType.ElapsedTime, 0), mapAction(TriggerActionType.IronCurtainAt, 0));
         const h = harness([t], [house('Atlantis', 0, 'Atlantis')], {
             game: {
-                map: { getCellTags: () => [], getVariables: () => [], getTriggers: () => [t], startingLocations: [], getTileAtWaypoint: () => ({}) },
+                map: { getCellTags: () => [], getVariables: () => [], getTriggers: () => [t], getTags: () => [t.tag], startingLocations: [], getTileAtWaypoint: () => ({}) },
                 rules: Object.assign(countryRules(), { superWeaponRules: new Map([['IC', { type: SuperWeaponType.IronCurtain }]]) }),
                 traits: { get: () => ({ activateEffect: (...args: any[]) => activated.push(args) }) },
             },
@@ -435,7 +436,7 @@ describe('AC-10 an action house of a HouseType index is the first house of that 
         const h = harness([t], [house('Am', 0, 'Americans', { startLocation: 1 }), onStart0], {
             objects: [target],
             game: {
-                map: { getCellTags: () => [], getVariables: () => [], getTriggers: () => [t], startingLocations: [{}, {}] },
+                map: { getCellTags: () => [], getVariables: () => [], getTriggers: () => [t], getTags: () => [t.tag], startingLocations: [{}, {}] },
                 changeObjectOwner: (obj: any, to: any) => changed.push([obj.n, to.name]),
             },
         });

@@ -7,123 +7,12 @@
 // walk whose persistent flag is set (c:664643-664647) and when a variable on one of its events
 // changes (0x689670 c:538954-538960, 0x689910 c:539073-539079, 0x7263A0/0x7263D0).
 // Spec: kflow/specs/triggers.md SPEC-TRIG-6, -15, -17..-19, -23, -24, -86..-90.
-import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { beforeEach, afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { IniFile } from '@/data/IniFile';
-import { TriggerReader } from '@/data/map/trigger/TriggerReader';
 import { TriggerEventType as E } from '@/data/map/trigger/TriggerEventType';
 import { TagRepeatType } from '@/data/map/tag/TagRepeatType';
 import { EventType } from '@/game/event/EventType';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
-import { TriggerManager } from '@/game/trigger/TriggerManager';
-
-const reader = new TriggerReader();
-
-/** The events of one `[Events]` line through the real reader, in INI order: pairs of [kind, value]. */
-function events(...pairs: Array<[number, number]>): any[] {
-    const line = [pairs.length, ...pairs.flatMap(([kind, value]) => [kind, 0, value])].join(',');
-    const section = new IniFile(`[Events]\nTRIG=${line}\n`).getSection('Events') as any;
-    return (reader as any).readEvents(section).events.get('TRIG');
-}
-
-interface TriggerSpec {
-    id: string;
-    events: any[];
-    repeat?: TagRepeatType;
-    disabled?: boolean;
-    /** The campaign slider flags; the harness runs at slider 1 (Normal). */
-    flags?: [boolean, boolean, boolean];
-}
-
-function trigger(spec: TriggerSpec): any {
-    const [easy, medium, hard] = spec.flags ?? [true, true, true];
-    return {
-        id: spec.id, name: spec.id, houseName: '<none>', disabled: spec.disabled ?? false,
-        difficulties: { easy, medium, hard },
-        events: spec.events, actions: [{ type: 0 }],
-        tag: { id: `${spec.id}-tag`, repeatType: spec.repeat ?? TagRepeatType.OnceAny },
-    };
-}
-
-interface Harness {
-    manager: any;
-    context: any;
-    /** [trigger id, tick] per fire, in fire order. */
-    fired: Array<[string, number]>;
-    /** The [min, max] of every generateRandomInt call. */
-    draws: Array<[number, number]>;
-    emit(event: any): void;
-    /** Runs one update at the current tick, then advances the tick. */
-    step(): void;
-    /** Steps until (and including) `tick`. */
-    runTo(tick: number): void;
-    instance(id: string): any;
-}
-
-/**
- * A TriggerManager over a stub game at tick `startTick`: a campaign at slider 1 with `players`, the
- * map's `triggers` and the tagged `objects`. Each fire is recorded, not executed. `random` answers
- * generateRandomInt (default: the minimum).
- */
-function harness(triggers: any[], opts: { startTick?: number; players?: any[]; objects?: any[]; random?: (min: number, max: number) => number; locals?: Map<number, any> } = {}): Harness {
-    const manager: any = new TriggerManager();
-    const fired: Harness['fired'] = [];
-    const draws: Harness['draws'] = [];
-    let listener: (event: any) => void = () => {};
-    const context: any = {
-        isCampaign: true,
-        gameOpts: { campaign: { scenario: 'test.map', difficulty: 1 } },
-        rules: { globalVariableNames: [] },
-        map: { getCellTags: () => [], getVariables: () => opts.locals ?? new Map(), getTriggers: () => triggers },
-        world: { getAllObjects: () => opts.objects ?? [] },
-        events: { subscribe: (fn: (event: any) => void) => { listener = fn; return { dispose: () => undefined }; } },
-        getAllPlayers: () => opts.players ?? [],
-        currentTick: opts.startTick ?? 0,
-        generateRandomInt: (min: number, max: number) => {
-            draws.push([min, max]);
-            return (opts.random ?? ((lo: number) => lo))(min, max);
-        },
-    };
-    // The variable events read the store through the game's `triggers` (GlobalVariableCondition.ts).
-    context.triggers = manager;
-    manager.executorFactory = {
-        create: (_action: any, trig: any) => ({ execute: () => fired.push([trig.id, context.currentTick]) }),
-    };
-    manager.init(context);
-    const step = () => {
-        manager.update(context);
-        context.currentTick++;
-    };
-    return {
-        manager, context, fired, draws,
-        emit: (event) => listener(event),
-        step,
-        runTo: (tick) => {
-            while (context.currentTick <= tick) step();
-        },
-        instance: (id) => manager.triggerInstances.get(id),
-    };
-}
-
-/** A house of HouseType 0 (the one `House=<none>` names) that owns a building of type index 0. */
-const houseOwningBuilding0 = () => ({ country: { id: 0 }, buildings: [{ rules: { index: 0 } }] });
-
-/** The ticks at which trigger `id` fired. */
-const fireTicks = (h: Harness, id: string) => h.fired.filter(([fid]) => fid === id).map(([, tick]) => tick);
-
-/** Wraps every condition's check of trigger `id`: records [eventIndex, tick, result] per call. */
-function spyChecks(h: Harness, id: string): Array<[number, number, unknown]> {
-    const calls: Array<[number, number, unknown]> = [];
-    for (const condition of h.instance(id).conditions) {
-        const check = condition.check.bind(condition);
-        condition.check = (...args: any[]) => {
-            const result = check(...args);
-            calls.push([condition.event.eventIndex, h.context.currentTick, result]);
-            return result;
-        };
-    }
-    return calls;
-}
+import { events, fireTicks, harness, houseOwningBuilding0, spyChecks, trigger, type Harness } from './triggerHarness';
 
 let warn: ReturnType<typeof spyOn>;
 beforeEach(() => {
@@ -204,7 +93,9 @@ describe('AC-7, AC-8 the expiry test is tick - start >= duration', () => {
         h.runTo(160);
         expect(fireTicks(h, 'T')).toEqual([150]);
         const at = (tick: number) => calls.filter(([, t]) => t === tick).map(([index, , result]) => [index, result]);
-        expect(at(149)).toEqual([[1, false], [0, false]]);
+        // A logic tag gets the raises 13 and 51 each tick (0x55AFB0 c:291313-291314, row 1.4b-2a): two
+        // walks while nothing fires; the fire in the 13 raise of tick 150 ends the tag's kinds.
+        expect(at(149)).toEqual([[1, false], [0, false], [1, false], [0, false]]);
         expect(at(150)).toEqual([[1, true], [0, true]]);
     });
 });

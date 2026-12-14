@@ -2020,12 +2020,12 @@ function addTriggers(manager: any): void {
     manager.triggerInstances.set('01000000', {
         trigger: { id: '01000000', actions: [], tag: { id: '01000002', repeatType: 1 } },
         conditions, targets, remainingTargets: new Set(targets), disabled: false, difficultyAllowed: true, finished: false,
-        timer: { start: 12, duration: 150 },
+        timer: { start: 12, duration: 150 }, mask: 0,
     });
     manager.triggerInstances.set('01000001', {
         trigger: { id: '01000001', actions: [], tag: { id: '01000003', repeatType: 0 } },
         conditions: [new ElapsedTimeCondition(triggerEvent(0), hashTrigger)], targets: [], remainingTargets: new Set(), disabled: true, difficultyAllowed: true, finished: false,
-        timer: { start: 0, duration: 150 },
+        timer: { start: 0, duration: 150 }, mask: 0,
     });
     manager.toggleGlobalVariable('3', true);
     manager.toggleLocalVariable('1', true);
@@ -2105,6 +2105,8 @@ const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
         // 1.4b-1 trigger-walk AC-19, AC-20: the trigger's one timer (retail Trigger+0x34, +0x3C), read by events 13 and 51.
         { field: 'instance timer start', stateKey: 'triggers.instances.0.timer.start', mutate: (g) => (instanceOf(g).timer = { ...instanceOf(g).timer, start: 13 }) },
         { field: 'instance timer duration', stateKey: 'triggers.instances.0.timer.duration', mutate: (g) => (instanceOf(g).timer = { ...instanceOf(g).timer, duration: 165 }) },
+        // 1.4b-2a trigger-raise AC-21: the fired mask (retail Trigger+0x40), one bit per event in walk order.
+        { field: 'instance mask', stateKey: 'triggers.instances.0.mask', mutate: (g) => (instanceOf(g).mask = 0b10) },
         { field: 'second instance timer start', stateKey: 'triggers.instances.1.timer.start', mutate: (g) => (instanceOf(g, '01000001').timer = { start: 1, duration: 150 }) },
         { field: 'second instance disabled', stateKey: 'triggers.instances.1.disabled', mutate: (g) => flip(instanceOf(g, '01000001'), 'disabled') },
         conditionCase(2, 'DestroyedBuildingsCondition', 'count', (c) => bump(c, 'count')),
@@ -2120,7 +2122,7 @@ const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
         // A set to false on an unset slot stores nothing (SPEC-TRIG-24), so the added global is set true.
         { field: 'global variable added', stateKey: 'triggers.globalVariables', mutate: (g) => g.triggers.toggleGlobalVariable('4', true) },
         { field: 'local variable value', stateKey: 'triggers.localVariables', mutate: (g) => g.triggers.toggleLocalVariable('1', false) },
-        { field: 'pending event type', stateKey: 'triggers.pendingEvents', mutate: (g) => (g.triggers.pendingGameEvents[0] = { type: EventType.TimerExpire }) },
+        { field: 'pending event type', stateKey: 'triggers.pendingEvents', mutate: (g) => (g.triggers.pendingGameEvents[0] = { type: EventType.CratePickup }) },
         { field: 'pending event added', stateKey: 'triggers.pendingEvents', mutate: (g) => g.triggers.pendingGameEvents.push({ type: EventType.ObjectDestroy }) },
     ],
 };
