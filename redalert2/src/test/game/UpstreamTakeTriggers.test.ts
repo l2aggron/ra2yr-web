@@ -76,44 +76,55 @@ describe('AC-1 conditions read their parameter from event.params[1]', () => {
 });
 
 describe('AC-2 conditions read the game events from the second argument of check(context, events)', () => {
-    const context = { notAnEventList: true };
+    const context = { notAnEventList: true, rules: {} };
+    /** A house of HouseType `id` whose owned sets hold `left` (the objects carry their ObjectType). */
     const owner = (id: number, left: any[] = []) => ({
         country: { id },
-        getOwnedObjectsByType: () => left,
+        getOwnedObjectsByType: (type: ObjectType) => left.filter((o) => o.type === type),
     });
     const destroyEvent = (target: any) => ({ type: EventType.ObjectDestroy, target });
     const unitTarget = (o: any) => ({ isUnit: () => true, isVehicle: () => true, owner: o });
+    /** A vehicle on the map, counted by events 9 and 56 (and by 55 when `naval`). */
+    const tank = (naval = false) => ({ type: ObjectType.Vehicle, rules: { naval }, isBuilding: () => false });
     // The value 5 names the first house of HouseType 5, by identity (trigger-houses, row 1.4).
-    const house5 = owner(5);
     const house6 = owner(6);
-    const houses: any = { getAllPlayers: () => [house5, house6] };
-    const created = (type: number, value: number) => {
+    const created = (type: number, value: number, house5: any) => {
         const c: any = conditions.create(mapEvent(type, value), trigger);
-        c.init(houses);
+        c.init({ getAllPlayers: () => [house5, house6] });
         return c;
     };
+    // Row 1.4b-2c-1 (trigger-house-levels): events 9, 55 and 56 read the counters of the value house at the
+    // walk (0x71E940 c:657741-657773, SPEC-TRIG-119) and take the event list as the second argument without
+    // reading it, so a destroy event alone does not decide them; the house's last unit leaving does.
 
-    test('AC-2 DestroyedAllUnits: matching destroy event -> true, no events -> false', () => {
-        const c = created(TriggerEventType.DestroyedAllUnits, 5);
+    test('AC-2 DestroyedAllUnits: a destroy event while a unit is left -> false, no unit left -> true with no events', () => {
+        const left = [tank()];
+        const c = created(TriggerEventType.DestroyedAllUnits, 5, owner(5, left));
+        expect(c.check(context, [destroyEvent(unitTarget(house6))])).toBe(false);
         expect(c.check(context, [])).toBe(false);
-        expect(c.check(context, [destroyEvent(unitTarget(house5))])).toBe(true);
+        left.length = 0;
+        expect(c.check(context, [])).toBe(true);
     });
 
     test('AC-2 DestroyedAllUnits: an event of another house does not fire it', () => {
-        const c = created(TriggerEventType.DestroyedAllUnits, 5);
+        const c = created(TriggerEventType.DestroyedAllUnits, 5, owner(5, [tank()]));
         expect(c.check(context, [destroyEvent(unitTarget(house6))])).toBe(false);
     });
 
-    test('AC-2 DestroyedAllUnitsLand: matching destroy event -> true, no events -> false', () => {
-        const c = created(TriggerEventType.DestroyedAllUnitsLand, 5);
+    test('AC-2 DestroyedAllUnitsLand: a land unit left -> false, none left -> true with no events', () => {
+        const left = [tank()];
+        const c = created(TriggerEventType.DestroyedAllUnitsLand, 5, owner(5, left));
         expect(c.check(context, [])).toBe(false);
-        expect(c.check(context, [destroyEvent(unitTarget(house5))])).toBe(true);
+        left.length = 0;
+        expect(c.check(context, [])).toBe(true);
     });
 
-    test('AC-2 DestroyedAllUnitsNaval: matching destroy event -> true, no events -> false', () => {
-        const c = created(TriggerEventType.DestroyedAllUnitsNaval, 5);
+    test('AC-2 DestroyedAllUnitsNaval: a naval unit left -> false, none left -> true with no events', () => {
+        const left = [tank(true)];
+        const c = created(TriggerEventType.DestroyedAllUnitsNaval, 5, owner(5, left));
         expect(c.check(context, [])).toBe(false);
-        expect(c.check(context, [destroyEvent(unitTarget(house5))])).toBe(true);
+        left.length = 0;
+        expect(c.check(context, [])).toBe(true);
     });
 
     const techno = { isTechno: () => true };
@@ -175,9 +186,11 @@ describe('AC-2 conditions read the game events from the second argument of check
         expect(c.check(context, [{ type: EventType.EnterTile, target: techno, source: spy(3) }])).toEqual([]);
     });
 
-    test('AC-2 TriggerManager.update hands (context, events) to check: DestroyedAllUnits fires the trigger', () => {
+    // 1.4b-2c-1 review 1: event 9 no longer reads the event list (a level, SPEC-TRIG-119), so the hand-off is pinned on
+    // PickupCrateAny (50), whose check reads the tick's CratePickup events.
+    test('AC-2 TriggerManager.update hands (context, events) to check: PickupCrateAny fires the trigger', () => {
         const manager: any = new TriggerManager();
-        const condition = created(TriggerEventType.DestroyedAllUnits, 5);
+        const condition: any = conditions.create(mapEvent(TriggerEventType.PickupCrateAny, 0), trigger);
         manager.triggerInstances.set('TRIG', {
             trigger: { id: 'TRIG', actions: [], tag: { repeatType: 0 } },
             conditions: [condition],
@@ -188,7 +201,7 @@ describe('AC-2 conditions read the game events from the second argument of check
         });
         manager.update({ countdownTimer: { stopIfExpired: () => undefined } });
         expect(manager.triggerInstances.get('TRIG').finished).toBe(false);
-        manager.pendingGameEvents.push(destroyEvent(unitTarget(house5)));
+        manager.pendingGameEvents.push({ type: EventType.CratePickup, target: {} });
         manager.update({ countdownTimer: { stopIfExpired: () => undefined } });
         expect(manager.triggerInstances.get('TRIG').finished).toBe(true);
     });

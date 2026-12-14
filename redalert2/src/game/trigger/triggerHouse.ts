@@ -10,7 +10,11 @@
  *   c:657558-657565, c:657581-657583).
  * - The house in an action value: 0x6E45E0 (c:613572-613583), inlined in ChangeHouse 0x6E0AA0
  *   (c:611262-611290) and AllChangeHouse 0x6E0B60 (c:611325-611350).
+ * - The counters of the value house that events 9, 10, 11, 55 and 56 read (0x71E940 c:657741-657773,
+ *   SPEC-TRIG-119): the level reads at the end of this file.
  */
+import { ObjectType } from "@/engine/type/ObjectType";
+import { countsAsShortGameBuilding, countsAsShortGameOffAsset } from "@/game/houseTracking";
 
 /** The `House=` token that names no house type by name: HouseType 0 (0x727240, `_strcmpi`). */
 const NO_HOUSE_NAME = '<none>';
@@ -90,4 +94,75 @@ export function actionHouse<P extends TriggerHouse>(value: number, houses: Trigg
  */
 export function entryHouseHolds(value: number, valueHouse: unknown, owner: unknown): boolean {
     return value === NO_HOUSE_VALUE || (valueHouse !== undefined && owner === valueHouse);
+}
+
+/**
+ * The house counters of the value events 9, 10, 11, 55 and 56 (HasOccured 0x71E940 c:657741-657773, SPEC-TRIG-119),
+ * read from the house's owned objects at the time of the walk. `house` is a Player, `rules` the game rules.
+ * - Owned (AddTracking 0x4FF700 c:216210-216264): the house constructs or gains the object, limbo included; a type
+ *   with Insignificant (type+562) or DontScore (type+3231) is never counted.
+ * - Active (+21860 units, +21880 infantry): the object is on the map; RegisterGain 0x502A80 and RegisterLoss
+ *   0x5025F0 move them on Unlimbo and Limbo and test DontScore only (countsAsShortGameOffAsset, SPEC-END-16).
+ * ceiling: every read walks the house's objects, O(objects of the house) per event per walk; retail keeps the counts
+ * on the house. Upgrade path: per-house counters raised and lowered where Player.addOwnedObject,
+ * removeOwnedObject and the limbo calls run.
+ */
+function countOwned(house: any, type: ObjectType, includeLimbo: boolean, counts: (obj: any) => boolean): number {
+    let count = 0;
+    for (const obj of house.getOwnedObjectsByType(type, includeLimbo)) {
+        if (counts(obj)) {
+            count++;
+        }
+    }
+    return count;
+}
+
+/** True for a type AddTracking counts at all: neither Insignificant nor DontScore (c:216213-216216). */
+const tracked = (obj: any): boolean => !obj.rules.insignificant && !obj.rules.dontScore;
+
+/**
+ * OwnedBuildings, house+752 (AddTracking case 5 else-branch, c:216242-216250): the buildings that neither undeploy
+ * into a gatherer nor have a 1x1 undeploy foundation (BuildingTypeClass::IsVehicle 0x465D40), limbo included.
+ */
+export function ownedBuildingCount(house: any, rules: any): number {
+    return countOwned(house, ObjectType.Building, true, (obj) => countsAsShortGameBuilding(obj, rules));
+}
+
+/**
+ * The Active unit and infantry totals, house+21860 and +21880, which event 9 and the unit half of event 11 read
+ * (c:657751-657753, c:657758-657759): the vehicles and infantrymen on the map, and a vehicle dug into a Tank Bunker;
+ * DontScore is the only type test. Aircraft are not read (F3).
+ */
+export function activeUnitInfantryCount(house: any, rules: any): number {
+    return countOwned(house, ObjectType.Vehicle, true, (obj) => countsAsShortGameOffAsset(obj, rules)) +
+        countOwned(house, ObjectType.Infantry, true, (obj) => countsAsShortGameOffAsset(obj, rules));
+}
+
+/**
+ * OwnedUnits, house+744 (AddTracking case 0, c:216221-216222; case 5 first branch, c:216242-216246): every tracked vehicle,
+ * and the tracked buildings that undeploy into a gatherer (YAREFN -> SMIN) or whose type IsVehicle (1x1), limbo
+ * included.
+ */
+export function ownedUnitCount(house: any, rules: any): number {
+    return countOwned(house, ObjectType.Vehicle, true, tracked) +
+        countOwned(house, ObjectType.Building, true, (obj) => tracked(obj) && !countsAsShortGameBuilding(obj, rules));
+}
+
+/**
+ * OwnedNavy, house+748 (AddTracking case 0, c:216228-216232): the tracked vehicles with Naval=yes (type+3278), limbo
+ * included.
+ * ceiling: retail also needs the type field +1504 to be 0, which is unread; every tracked Naval vehicle counts here.
+ * Upgrade path: name type+1504 in the decompile and test it here.
+ */
+export function ownedNavyCount(house: any): number {
+    return countOwned(house, ObjectType.Vehicle, true, (obj) => tracked(obj) && !!obj.rules.naval);
+}
+
+/**
+ * OwnedInfantry, house+756 (AddTracking case 14, c:216257-216263): the tracked infantrymen, limbo included.
+ * ceiling: retail counts an infantryman only while its bytes +1080 and +1081 are 0, and sets +1080; +1081 is unread,
+ * so every tracked infantryman counts here. Upgrade path: name byte +1081 in the decompile and test it here.
+ */
+export function ownedInfantryCount(house: any): number {
+    return countOwned(house, ObjectType.Infantry, true, tracked);
 }

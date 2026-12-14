@@ -20,6 +20,7 @@ import { TriggerManager } from '@/game/trigger/TriggerManager';
 import { Rules } from '@/game/rules/Rules';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { EventType } from '@/game/event/EventType';
+import { ObjectType } from '@/engine/type/ObjectType';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { SuperWeaponType } from '@/game/type/SuperWeaponType';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
@@ -313,14 +314,18 @@ describe('AC-6 a destroyed-all or low-power value that names a HouseType with no
     }
 
     test('AC-6 DestroyedAll (11) with an existing house reads the first house of the type only', () => {
-        const ru1 = house('Ru1', 2, 'Russians', { getOwnedObjects: () => [] });
-        const ru2 = house('Ru2', 2, 'Russians', { getOwnedObjects: () => [] });
-        const g: any = { getAllPlayers: () => [ru1, ru2] };
-        const c: any = conditions.create(mapEvent(TriggerEventType.DestroyedAll, 2), { id: 'T', name: 'T', houseName: 'Americans' });
-        c.init(g, undefined);
-        const destroyOf = (owner: any) => ({ type: EventType.ObjectDestroy, target: { isTechno: () => true, owner } });
-        expect(c.check(g, [destroyOf(ru2)])).toBe(false);
-        expect(c.check(g, [destroyOf(ru1)])).toBe(true);
+        // Row 1.4b-2c-1: event 11 reads the value house's counters at the walk (0x71E940 c:657756-657759,
+        // SPEC-TRIG-119), so the house that owns an infantryman on the map decides it, not a destroy event.
+        const infantryman = { type: ObjectType.Infantry, rules: {}, isBuilding: () => false };
+        const owning = { getOwnedObjectsByType: (type: ObjectType) => (type === ObjectType.Infantry ? [infantryman] : []) };
+        const evaluate = (first: Record<string, unknown>, second: Record<string, unknown>) => {
+            const g: any = { getAllPlayers: () => [house('Ru1', 2, 'Russians', first), house('Ru2', 2, 'Russians', second)], rules: {} };
+            const c: any = conditions.create(mapEvent(TriggerEventType.DestroyedAll, 2), { id: 'T', name: 'T', houseName: 'Americans' });
+            c.init(g, undefined);
+            return c.check(g, []);
+        };
+        expect(evaluate({}, owning)).toBe(true);
+        expect(evaluate(owning, {})).toBe(false);
     });
 });
 

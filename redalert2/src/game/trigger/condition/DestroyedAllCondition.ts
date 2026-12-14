@@ -1,48 +1,32 @@
-import { EventType } from "@/game/event/EventType";
 import { TriggerCondition } from "@/game/trigger/TriggerCondition";
-import { houseOfType } from "@/game/trigger/triggerHouse";
+import { activeUnitInfantryCount, houseOfType, ownedBuildingCount } from "@/game/trigger/triggerHouse";
+/**
+ * Event 11 "Destroyed, All": HasOccured 0x71E940 (c:657756-657759) holds while the value house's OwnedBuildings (+752),
+ * Active unit total (+21860) and Active infantry total (+21880) are all 0 or less, a level read at every walk
+ * (SPEC-TRIG-119): the building count of event 10 and the unit count of event 9. Aircraft are not read. It keeps no
+ * latch.
+ * ceiling: the walk runs once per tick (SPEC-TRIG-90), so the event can hold up to 7 ticks before retail's pass of the
+ * house list every 8th frame; row 1.4b-2c-2 moves it onto that pass.
+ */
 export class DestroyedAllCondition extends TriggerCondition {
-    private allDestroyed: boolean;
     private houseId: number;
     /** The first house of HouseType `houseId` (0x502D30), fixed at init; undefined when no house has it. */
     private valueHouse?: any;
     constructor(event: any, trigger: any) {
         super(event, trigger);
-        this.allDestroyed = false;
         this.houseId = Number(event.params[1]);
     }
     init(game: any, house?: any): void {
         super.init(game, house);
         this.valueHouse = houseOfType(this.houseId, game.getAllPlayers());
     }
-    check(event: any, events: any[]): boolean {
-        if (this.allDestroyed) {
-            return true;
-        }
+    check(context: any, _events: any[]): boolean {
         // 0x71E940 c:657740-657776: no house of the value's HouseType sends the event to the last
         // step, which returns true (SPEC-TRIG-25).
         if (this.valueHouse === undefined) {
             return true;
         }
-        const hasDestroyedAll = events.some((event) => {
-            if (event.type !== EventType.ObjectDestroy) {
-                return false;
-            }
-            const target = event.target;
-            const isTargetTechno = target.isTechno();
-            const isTargetOwner = target.owner === this.valueHouse;
-            return isTargetTechno && isTargetOwner && !target.owner.getOwnedObjects(true).length;
-        });
-        if (hasDestroyedAll) {
-            this.allDestroyed = true;
-        }
-        return hasDestroyedAll;
-    }
-    /** SPEC-NET-HASHCOV-8: the latch that holds once the house lost everything the condition counts. */
-    getHashFields(out: number[]): void {
-        out.push(this.allDestroyed ? 1 : 0);
-    }
-    debugGetFields(): Record<string, unknown> {
-        return { allDestroyed: this.allDestroyed };
+        return ownedBuildingCount(this.valueHouse, context.rules) <= 0 &&
+            activeUnitInfantryCount(this.valueHouse, context.rules) <= 0;
     }
 }

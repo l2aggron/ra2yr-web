@@ -14,6 +14,16 @@ interface PlayerOwnedObject {
     dontScore?: boolean;
     limboData?: any;
 }
+/** What addUnitsBuilt reads of a completed object's type (TechnoRules): its ObjectType, its index in its type list. */
+interface BuiltType {
+    type: ObjectType;
+    name: string;
+    buildLimit: number;
+    dontScore?: boolean;
+    index: number;
+}
+/** The four categories of the last-built index, retail HouseClass +620 building, +628 unit, +624 infantry, +632 aircraft. */
+const JUST_BUILT_TYPES: readonly ObjectType[] = [ObjectType.Building, ObjectType.Vehicle, ObjectType.Infantry, ObjectType.Aircraft];
 /**
  * Retail AngerStruct, one element of HouseClass+0x5604 AngerNodes: the anger
  * this house holds toward `house`. The HouseClass constructor (gamemd.exe.asm:
@@ -70,6 +80,12 @@ export class Player {
     private scoredBuilt: number = 0;
     private unitsKilledByType: Map<ObjectType, number> = new Map();
     private unitsLostByType: Map<ObjectType, number> = new Map();
+    /**
+     * Retail HouseClass +620 / +628 / +624 / +632: the type index of the last building, vehicle, infantryman and
+     * aircraft the house completed, -1 from the constructor 0x4F54A0 (c:207880-207883). Events 19-22 read it
+     * (SPEC-TRIG-120); `addUnitsBuilt` and the building capture in Game.changeObjectOwner write it.
+     */
+    private justBuiltByType: Map<ObjectType, number> = new Map(JUST_BUILT_TYPES.map(type => [type, -1]));
     public buildingsCaptured: number = 0;
     public cratesPickedUp: number = 0;
     public cheerCooldownTicks: number = 0;
@@ -207,7 +223,10 @@ export class Player {
     get buildings(): Set<PlayerOwnedObject> {
         return this.getOrCreateObjectsForType(ObjectType.Building);
     }
-    addUnitsBuilt(object: PlayerOwnedObject, count: number): void {
+    addUnitsBuilt(object: BuiltType, count: number): void {
+        // Retail JustBuilt 0x4FB6B0 (c:212564-212611) writes the last-built index of the category before its
+        // DontScore test, so a DontScore type sets it too (SPEC-TRIG-120).
+        this.setJustBuilt(object.type, object.index);
         this.unitsBuiltByType.set(object.type, (this.unitsBuiltByType.get(object.type) ?? 0) + count);
         // Score screen Built column (HouseClass::JustBuilt): DontScore types are not counted.
         if (!object.dontScore) {
@@ -215,6 +234,16 @@ export class Player {
         }
         if (object.buildLimit < 0) {
             this.limitedUnitsBuiltByName.set(object.name, (this.limitedUnitsBuiltByName.get(object.name) ?? 0) + count);
+        }
+    }
+    /** The last-built type index of category `type` (building, vehicle, infantry, aircraft); -1 before any. */
+    getJustBuilt(type: ObjectType): number {
+        return this.justBuiltByType.get(type) ?? -1;
+    }
+    /** Writes the last-built index of `type`; another ObjectType has no such field and is ignored. */
+    setJustBuilt(type: ObjectType, index: number): void {
+        if (this.justBuiltByType.has(type)) {
+            this.justBuiltByType.set(type, index);
         }
     }
     getUnitsBuilt(type?: ObjectType): number {
@@ -330,7 +359,9 @@ export class Player {
      * the count (BuildLimit reads it).
      * Skipped: the score-screen counters (unitsBuiltByType, scoredBuilt, unitsKilledByType,
      * unitsLostByType, buildingsCaptured, cratesPickedUp, finalScore), which only the score
-     * screen and the diplomacy screen read; the owned-object sets (each object folds its owner);
+     * screen and the diplomacy screen read, apart from the losses that events 15 and 16 read, and the
+     * last-built indexes (justBuiltByType) that events 19-22 read: those conditions fold the value they
+     * read (SPEC-NET-HASHCOV-8, row 1.4b-2c-1 AC-19); the owned-object sets (each object folds its owner);
      * the constructor and setup fields (name, country, color, iq, edge, difficulty and
      * multipliers, isAi, allyNames, hasThreatNode).
      */

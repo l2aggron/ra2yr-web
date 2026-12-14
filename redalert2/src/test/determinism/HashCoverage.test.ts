@@ -133,6 +133,8 @@ import { DestroyedAllBuildingsCondition } from '@/game/trigger/condition/Destroy
 import { DestroyedAllUnitsCondition } from '@/game/trigger/condition/DestroyedAllUnitsCondition';
 import { DestroyedAllUnitsLandCondition } from '@/game/trigger/condition/DestroyedAllUnitsLandCondition';
 import { DestroyedAllUnitsNavalCondition } from '@/game/trigger/condition/DestroyedAllUnitsNavalCondition';
+import { BuildObjectTypeCondition } from '@/game/trigger/condition/BuildObjectTypeCondition';
+import { ObjectType } from '@/engine/type/ObjectType';
 import { AmbientLightCondition } from '@/game/trigger/condition/AmbientLightCondition';
 import { EnteredByCondition } from '@/game/trigger/condition/EnteredByCondition';
 import { CrossHorizLineCondition } from '@/game/trigger/condition/CrossHorizLineCondition';
@@ -2016,9 +2018,12 @@ const hashTrigger = { id: '01000000', name: 'Hash test trigger', houseName: 'Ame
  * One instance of each of the ten condition classes that held state before 1.4b-1, in this order (indices below); ElapsedTime
  * and RandomDelay now read the trigger timer and fold nothing. Then the three entry conditions (events 1/59, 25, 26), which
  * store the house of their last hold since 1.4b-2b-2a (retail TEvent+0x54, c:657568), and the zone entry 24 (1.4b-2b-2b).
+ * Row 1.4b-2c-1: the DestroyedAll* conditions (4-8) hold no state now (they read the value house's counters), events 15 and 16
+ * (2, 3) fold the loss count of `house` that they read, and the four BuildObjectType conditions (14-17, events 19-22) fold
+ * its last-built index; `house` is their trigger house.
  */
-function makeConditions(): any[] {
-    return [
+function makeConditions(house: Player): any[] {
+    const conditions = [
         new ElapsedTimeCondition(triggerEvent(0), hashTrigger),
         new RandomDelayCondition(triggerEvent(1), hashTrigger),
         new DestroyedBuildingsCondition(triggerEvent(2), hashTrigger),
@@ -2033,7 +2038,15 @@ function makeConditions(): any[] {
         new CrossHorizLineCondition(triggerEvent(11, -1), hashTrigger),
         new CrossVertLineCondition(triggerEvent(12, -1), hashTrigger),
         new ZoneEntryCondition(triggerEvent(13, -1), hashTrigger),
+        new BuildObjectTypeCondition(triggerEvent(14, 3), hashTrigger, ObjectType.Building),
+        new BuildObjectTypeCondition(triggerEvent(15, 3), hashTrigger, ObjectType.Vehicle),
+        new BuildObjectTypeCondition(triggerEvent(16, 3), hashTrigger, ObjectType.Infantry),
+        new BuildObjectTypeCondition(triggerEvent(17, 3), hashTrigger, ObjectType.Aircraft),
     ];
+    for (const index of [2, 3, 14, 15, 16, 17]) {
+        conditions[index].init({ getAllPlayers: () => [house] }, house);
+    }
+    return conditions;
 }
 
 /**
@@ -2041,9 +2054,9 @@ function makeConditions(): any[] {
  * them), one global and one local variable, and one pending event, inserted the way
  * UpstreamTakeTriggers.test.ts inserts an instance.
  */
-function addTriggers(manager: any): void {
+function addTriggers(manager: any, house: Player): void {
     const targets = [ref(40), tile(6, 7)];
-    const conditions = makeConditions();
+    const conditions = makeConditions(house);
     conditions[9].previousAmbient = 0.5;
     manager.triggerInstances.set('01000000', {
         trigger: { id: '01000000', actions: [], tag: { id: '01000002', repeatType: 1 } },
@@ -2093,7 +2106,7 @@ function makeGame(): any {
         { gameSpeed: 6, humanPlayers: [], aiPlayers: [] }, 1, { getAll: () => players }, {},
         { getHash: () => 7, debugGetState: () => [] }, { value: 9 }, {}, {},
     );
-    addTriggers(game.triggers);
+    addTriggers(game.triggers, player);
     game.afterTick(() => {}, 'hash-test-kind', ref(40));
     return game;
 }
@@ -2114,6 +2127,22 @@ const conditionCase = (index: number, name: string, field: string, mutate: (cond
     stateKey: `triggers.instances.0.conditions.${index}.${field}`,
     mutate: (game) => mutate(conditionOf(game, index)),
 });
+
+/**
+ * Row 1.4b-2c-1 AC-19: the house values that events 15, 16 and 19-22 read at the walk (the whole-game loss counts,
+ * retail house+21640 and +21556; the last-built indexes, +620/+628/+624/+632). Player.getHash leaves them out, so the
+ * conditions fold what they read (SPEC-NET-HASHCOV-8).
+ */
+const HOUSE_READ_CASES: GameFieldCase[] = [
+    conditionCase(2, 'DestroyedBuildingsCondition', 'count', (c) => c.player.addUnitsLost(ObjectType.Building, 1)),
+    conditionCase(3, 'DestroyedUnitsCondition', 'count', (c) => c.player.addUnitsLost(ObjectType.Aircraft, 1)),
+    ...([[14, ObjectType.Building, 'building'], [15, ObjectType.Vehicle, 'vehicle'], [16, ObjectType.Infantry, 'infantry'],
+        [17, ObjectType.Aircraft, 'aircraft']] as const).map(([index, type, label]) => ({
+        ...conditionCase(index, 'BuildObjectTypeCondition', 'justBuilt',
+            (c) => c.player.addUnitsBuilt({ type, index: 5, name: 'HashTestBuilt', buildLimit: 0 }, 1)),
+        field: `BuildObjectTypeCondition.justBuilt (${label})`,
+    })),
+];
 
 const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
     'AC-1': [
@@ -2140,13 +2169,9 @@ const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
         { field: 'instance mask', stateKey: 'triggers.instances.0.mask', mutate: (g) => (instanceOf(g).mask = 0b10) },
         { field: 'second instance timer start', stateKey: 'triggers.instances.1.timer.start', mutate: (g) => (instanceOf(g, '01000001').timer = { start: 1, duration: 150 }) },
         { field: 'second instance disabled', stateKey: 'triggers.instances.1.disabled', mutate: (g) => flip(instanceOf(g, '01000001'), 'disabled') },
-        conditionCase(2, 'DestroyedBuildingsCondition', 'count', (c) => bump(c, 'count')),
-        conditionCase(3, 'DestroyedUnitsCondition', 'count', (c) => bump(c, 'count')),
-        conditionCase(4, 'DestroyedAllCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
-        conditionCase(5, 'DestroyedAllBuildingsCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
-        conditionCase(6, 'DestroyedAllUnitsCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
-        conditionCase(7, 'DestroyedAllUnitsLandCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
-        conditionCase(8, 'DestroyedAllUnitsNavalCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
+        // 1.4b-2c-1: events 15, 16 and 19-22 read house values that Player.getHash leaves out (HOUSE_READ_CASES).
+        // The DestroyedAll* latches are gone: those conditions write no field (the AC-14 scan below).
+        ...HOUSE_READ_CASES,
         conditionCase(9, 'AmbientLightCondition', 'previousAmbient', (c) => bump(c, 'previousAmbient', DBL)),
         conditionCase(9, 'AmbientLightCondition', 'previousAmbient', (c) => (c.previousAmbient = undefined)),
         // 1.4b-2b-2a trigger-cell-raise AC-24, 1.4b-2b-2b trigger-zone-bridge AC-25: the condition entry house (TEvent+0x54),
@@ -2175,6 +2200,17 @@ describe('hash coverage: the game state outside objects and players (8.2c-4), fi
             });
         }
     }
+
+    test('1.4b-2c-1 AC-19: a loss count or a last-built index that a trigger event reads changes the hash; the player hash alone does not', () => {
+        for (const field of HOUSE_READ_CASES) {
+            const a = makeGame();
+            const b = makeGame();
+            field.mutate(b);
+            const player = (g: any) => g.playerList.getAll()[0].getHash();
+            expect({ field: field.field, game: b.getHash() !== a.getHash(), player: player(b) !== player(a) })
+                .toEqual({ field: field.field, game: true, player: false });
+        }
+    });
 
     test('8.2c-4 AC-3: a listed field change shows in debugGetState at that field\'s key', () => {
         for (const field of [...GAME_CASES['AC-1'], ...GAME_CASES['AC-2']]) {
@@ -2436,8 +2472,13 @@ describe('hash coverage scan: the trigger conditions (8.2c-4)', () => {
     test('8.2c-4 AC-14: the scan sees the writes of the real conditions, setup excluded', async () => {
         const classes = await collectConditionClasses();
         const written = (name: string) => fieldsWrittenOutsideSetup(classes.find((c) => c.key === `${CONDITION_DIR}/${name}`)!.cls);
-        expect(written('DestroyedBuildingsCondition')).toEqual(['count']);
         expect(written('AmbientLightCondition')).toEqual(['previousAmbient']);
+        // 1.4b-2c-1 trigger-house-levels: events 9, 10, 11, 55, 56 read the value house's counters and 15, 16, 19-22 the
+        // trigger house's values at the walk (SPEC-TRIG-119, -120, -54); none keeps a count or a latch of its own.
+        for (const name of ['DestroyedBuildingsCondition', 'DestroyedUnitsCondition', 'DestroyedAllCondition', 'DestroyedAllBuildingsCondition',
+            'DestroyedAllUnitsCondition', 'DestroyedAllUnitsLandCondition', 'DestroyedAllUnitsNavalCondition', 'BuildObjectTypeCondition']) {
+            expect({ name, written: written(name) }).toEqual({ name, written: [] });
+        }
         // 1.4b-1 trigger-walk: events 13 and 51 read the trigger's one timer and keep no state of their own.
         expect(written('ElapsedTimeCondition')).toEqual([]);
         expect(written('RandomDelayCondition')).toEqual([]);
