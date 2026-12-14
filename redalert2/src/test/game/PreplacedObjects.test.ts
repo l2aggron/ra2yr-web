@@ -1,8 +1,8 @@
 // preplaced-objects 1.3: a campaign creates every `[Units]`, `[Infantry]`,
 // `[Structures]` and `[Aircraft]` line for the house of that name, with retail's
-// health and veterancy rules (SPEC-HSCN-5, -21, -23, -24, -25). A skirmish keeps
-// its neutral-only reader, pinned byte for byte (AC-13..AC-15; row 1.3b owns the
-// parity). The fixture is xeb5.map with its houses replaced and its object
+// health and veterancy rules (SPEC-HSCN-5, -21, -23, -24, -25). A skirmish names its
+// houses `<human player>`, `Computer` and `Neutral` (SPEC-HSCN-59, task
+// skirmish-preplaced-parity). The fixture is xeb5.map with its houses replaced and its object
 // sections cut, so every placed object is one of the lines written below.
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, test } from 'bun:test';
@@ -11,7 +11,7 @@ import { Engine } from '@/engine/Engine';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { AiDifficulty, type GameOpts } from '@/game/gameopts/GameOpts';
 import { NO_TEAM_ID } from '@/game/gameopts/constants';
-import { preplacedHitPoints } from '@/game/PreplacedObjects';
+import { preplacedHitPoints, sessionHouseFor } from '@/game/PreplacedObjects';
 import { Rules } from '@/game/rules/Rules';
 import {
     createHeadlessGame,
@@ -68,6 +68,20 @@ describe('preplacedHitPoints (SPEC-HSCN-23, -24)', () => {
     test('AC-8 structure has no floor: HEALTH 0 gives 0', () => {
         expect(preplacedHitPoints(750, 0, true)).toBe(0);
         expect(preplacedHitPoints(750, 1, true)).toBe(2); // 2.93 -> 2, no snap
+    });
+});
+
+describe('sessionHouseFor (SPEC-HSCN-59)', () => {
+    const house = (id: string, f: { isNeutral?: boolean; isObserver?: boolean; isAi?: boolean }) => ({ id, isNeutral: false, isObserver: false, isAi: false, ...f });
+    const players = [house('obs', { isObserver: true }), house('ai1', { isAi: true }), house('h1', {}), house('ai2', { isAi: true }), house('h2', {}), house('n', { isNeutral: true })];
+    test('AC-1 session house names: Neutral, Computer and <human player> find their house, any other name none', () => {
+        expect(sessionHouseFor('Neutral', players)?.id).toBe('n');
+        expect(sessionHouseFor('Computer', players)?.id).toBe('ai1');
+        expect(sessionHouseFor('<human player>', players)?.id).toBe('h1');
+        for (const other of ['Special', 'Americans', '<Player @ A>', 'computer', '']) {
+            expect(sessionHouseFor(other, players)).toBeUndefined();
+        }
+        expect(sessionHouseFor('Computer', [players[2]])).toBeUndefined();
     });
 });
 
@@ -230,12 +244,16 @@ async function skirmishGame(mapFile: MapFile) {
  * 3856572519 before its review-1 fix pass (ProductionTrait's speedCheat out of the hash,
  * ParasiteableTrait's beingBoarded in). Re-measured under 8.2c-3 (task hash-coverage-objects:
  * the owner, the class fields, credits as a double and the production fold in); it was
- * 4229875630 before that task. The map-object count is unchanged.
+ * 4229875630 before that task. The map-object count is unchanged. Task
+ * skirmish-preplaced-parity left it at 2208053465: xeb5 carries only Neutral lines at full
+ * health, which the new reader places the same way.
  */
 const SKIRMISH_XEB5_HASH = 2208053465;
 const SKIRMISH_XEB5_MAP_OBJECTS = 32;
+/** Neutral objects of xeb5 as `name@cell:hit points`, sorted; measured on the pre-1.3b reader. */
+const XEB5_NEUTRAL_ROWS = 'CAMSC06@66,46:10|CAMSC07@45,57:600|CAMSC07@59,107:600|CAMSC07@63,43:600|CAMSC07@90,81:600|CAMSC08@34,79:200|CAMSC08@36,76:200|CAMSC08@51,103:200|CAMSC08@64,46:200|CAMSC08@89,79:200|CAMSC09@37,80:200|CAMSC09@44,55:200|CAMSC09@59,110:200|CAMSC09@66,44:200|CAOILD@49,96:1000|CAOILD@57,71:1000|CAOILD@65,62:1000|CAOILD@77,63:1000|CAOILD@90,38:1000|INYELWLAMP@45,43:6000|INYELWLAMP@50,98:6000|INYELWLAMP@59,70:6000|INYELWLAMP@64,64:6000|INYELWLAMP@79,63:6000|INYELWLAMP@91,37:6000|INYELWLAMP@94,93:6000|NANRCT@41,40:1000|NANRCT@90,90:1000|NEGLAMP@100,53:1000|NEGLAMP@32,82:1000|NEGLAMP@61,109:1000|NEGLAMP@76,29:1000';
 
-describe.skipIf(!gameRes.dir)('skirmish: neutral objects only, byte for byte (SPEC-HSCN-21 diverges here until row 1.3b)', () => {
+describe.skipIf(!gameRes.dir)('skirmish: map objects by the session house names (SPEC-HSCN-5, -21, -23..-26)', () => {
     test('AC-14 skirmish pin: the state hash after Game.init on xeb5', async () => {
         const loaded = await getEngine();
         const game = await skirmishGame(loadMapFile(loaded, MAP_NAME));
@@ -243,39 +261,92 @@ describe.skipIf(!gameRes.dir)('skirmish: neutral objects only, byte for byte (SP
         expect({ hash: game.getHash(), mapObjects: mapObjects.length }).toEqual({ hash: SKIRMISH_XEB5_HASH, mapObjects: SKIRMISH_XEB5_MAP_OBJECTS });
     }, TIMEOUT_MS);
 
-    /** xeb5.map as a skirmish, with `lines` added to a `section` appended at the end. */
-    async function skirmishWithSection(section: 'Units' | 'Infantry', lines: string[]) {
+    test('characterisation: the neutral objects of xeb5 (name, cell, hit points) before and after 1.3b', async () => {
+        const loaded = await getEngine();
+        const game = await skirmishGame(loadMapFile(loaded, MAP_NAME));
+        const rows = game.world.getAllObjects()
+            .filter((o: any) => o.owner?.isNeutral && !o.isSmudge?.() && !o.isOverlay?.() && !o.isTerrain?.())
+            .map((o: any) => `${o.name}@${o.tile.rx},${o.tile.ry}:${o.healthTrait.getHitPoints()}`)
+            .sort();
+        expect(rows.join('|')).toBe(XEB5_NEUTRAL_ROWS);
+    }, TIMEOUT_MS);
+
+    /** xeb5.map as a skirmish, with `lines` added to `section` (a new section, or after the header of an existing one). */
+    async function skirmishWithSection(section: 'Units' | 'Infantry' | 'Structures', lines: string[]) {
         const loaded = await getEngine();
         const { MapFile: MapFileClass } = await import('@/data/MapFile');
         const text = loaded.vfs.openFile(MAP_NAME).readAsString();
-        expect(text).not.toMatch(new RegExp(`^\\[${section}\\]`, 'm')); // the appended section is the only one
-        return skirmishGame(new MapFileClass(text + `\n[${section}]\n${lines.map((l, n) => `${9000 + n}=${l}`).join('\n')}\n`));
+        const added = lines.map((l, n) => `${9000 + n}=${l}`).join('\n');
+        const header = new RegExp(`^\\[${section}\\][ \\t]*\\r?\\n`, 'm');
+        const edited = header.test(text) ? text.replace(header, (h) => `${h}${added}\n`) : `${text}\n[${section}]\n${added}\n`;
+        return skirmishGame(new MapFileClass(edited));
     }
     const wp = (loaded: HeadlessEngine) => loadMapFile(loaded, MAP_NAME).waypoints[0];
     const at = (game: any, name: string, x: number, y: number) =>
         game.world.getAllObjects().filter((o: any) => o.name === name && o.tile?.rx === x && o.tile?.ry === y);
     const UNIT_TAIL = '64,Guard,None,0,-1,0,-1,0,1,1';
+    const infantryLine = (owner: string, health: number, veterancy: number, x: number, y: number) =>
+        `${owner},E1,${health},${x},${y},2,Guard,64,None,${veterancy},-1,0,0,1,1`;
+    const structureLine = (owner: string, x: number, y: number) => `${owner},GAPOWR,256,${x},${y},0,None,1,0,1,0,0,None,None,None,1,0`;
 
-    test('AC-13 skirmish stays neutral-only: a line of a combatant\'s country places nothing', async () => {
+    test('AC-2 a Units line of Computer goes to the first AI', async () => {
         const { rx, ry } = wp(await getEngine());
-        const game = await skirmishWithSection('Units', [`Russians,HTNK,256,${rx + 2},${ry + 2},${UNIT_TAIL}`, `Americans,HTNK,256,${rx + 3},${ry + 2},${UNIT_TAIL}`]);
-        expect(at(game, 'HTNK', rx + 2, ry + 2)).toEqual([]);
-        expect(at(game, 'HTNK', rx + 3, ry + 2)).toEqual([]);
+        const game = await skirmishWithSection('Units', [`Computer,HTNK,256,${rx + 2},${ry + 2},${UNIT_TAIL}`]);
+        const [tank] = at(game, 'HTNK', rx + 2, ry + 2);
+        expect(tank.owner.isAi).toBe(true);
+        expect(tank.owner).toBe(game.playerList.getAll().find((p: any) => p.isAi));
     }, TIMEOUT_MS);
 
-    test('AC-15 skirmish HEALTH 128 unchanged: the percent path floors 62.5 to 62, and retail truncates 62.5 to 62 too', async () => {
+    test('AC-3 a Structures line of Computer is placed for the first AI', async () => {
         const { rx, ry } = wp(await getEngine());
-        const game = await skirmishWithSection('Infantry', [`Neutral,E1,128,${rx + 2},${ry + 2},2,Guard,64,None,0,-1,0,0,1,1`]);
-        const [e1] = at(game, 'E1', rx + 2, ry + 2);
-        expect(e1.healthTrait.getMaxHitPoints()).toBe(125);
-        expect(e1.healthTrait.getHitPoints()).toBe(62);
+        const game = await skirmishWithSection('Structures', [structureLine('Computer', rx + 2, ry + 2)]);
+        const [power] = at(game, 'GAPOWR', rx + 2, ry + 2);
+        expect(power.owner.isAi).toBe(true);
     }, TIMEOUT_MS);
 
-    test('AC-15 skirmish HEALTH 255 keeps the percent path: 124 hit points, where the campaign formula snaps to 125', async () => {
+    test('AC-4 an Infantry line of <human player> goes to the human', async () => {
         const { rx, ry } = wp(await getEngine());
-        const game = await skirmishWithSection('Infantry', [`Neutral,E1,255,${rx + 2},${ry + 2},2,Guard,64,None,0,-1,0,0,1,1`]);
+        const game = await skirmishWithSection('Infantry', [infantryLine('<human player>', 256, 0, rx + 2, ry + 2)]);
         const [e1] = at(game, 'E1', rx + 2, ry + 2);
-        expect(e1.healthTrait.getMaxHitPoints()).toBe(125);
-        expect(e1.healthTrait.getHitPoints()).toBe(124);
+        expect(e1.owner.name).toBe('Human');
+    }, TIMEOUT_MS);
+
+    test('AC-5 a Structures line of <human player> is skipped (c:67738)', async () => {
+        const { rx, ry } = wp(await getEngine());
+        const game = await skirmishWithSection('Structures', [structureLine('<human player>', rx + 2, ry + 2), structureLine('Computer', rx + 6, ry + 2)]);
+        expect(at(game, 'GAPOWR', rx + 2, ry + 2)).toEqual([]);
+        expect(at(game, 'GAPOWR', rx + 6, ry + 2).length).toBe(1);
+    }, TIMEOUT_MS);
+
+    test('AC-6 a country name or <Player @ A> finds no house and places nothing', async () => {
+        const { rx, ry } = wp(await getEngine());
+        const game = await skirmishWithSection('Units', [
+            `Russians,HTNK,256,${rx + 2},${ry + 2},${UNIT_TAIL}`, `Americans,HTNK,256,${rx + 3},${ry + 2},${UNIT_TAIL}`,
+            `<Player @ A>,HTNK,256,${rx + 4},${ry + 2},${UNIT_TAIL}`, `Special,HTNK,256,${rx + 5},${ry + 2},${UNIT_TAIL}`,
+        ]);
+        for (const dx of [2, 3, 4, 5]) {
+            expect(at(game, 'HTNK', rx + dx, ry + 2)).toEqual([]);
+        }
+    }, TIMEOUT_MS);
+
+    test('AC-7 neutral E1 with HEALTH 128 has 62 and with HEALTH 255 has 125 (snap to full)', async () => {
+        const { rx, ry } = wp(await getEngine());
+        const game = await skirmishWithSection('Infantry', [infantryLine('Neutral', 128, 0, rx + 2, ry + 2), infantryLine('Neutral', 255, 0, rx + 3, ry + 2)]);
+        expect(at(game, 'E1', rx + 2, ry + 2)[0].healthTrait.getHitPoints()).toBe(62);
+        expect(at(game, 'E1', rx + 3, ry + 2)[0].healthTrait.getHitPoints()).toBe(125);
+    }, TIMEOUT_MS);
+
+    test('AC-8 neutral E1 with HEALTH 0 has 1 hit point', async () => {
+        const { rx, ry } = wp(await getEngine());
+        const game = await skirmishWithSection('Infantry', [infantryLine('Neutral', 0, 0, rx + 2, ry + 2)]);
+        expect(at(game, 'E1', rx + 2, ry + 2)[0].healthTrait.getHitPoints()).toBe(1);
+    }, TIMEOUT_MS);
+
+    test('AC-9 Veterancy=100 gives Veteran, 200 gives Elite', async () => {
+        const { rx, ry } = wp(await getEngine());
+        const game = await skirmishWithSection('Infantry', [infantryLine('Neutral', 256, 100, rx + 2, ry + 2), infantryLine('Neutral', 256, 200, rx + 3, ry + 2), infantryLine('Neutral', 256, 0, rx + 4, ry + 2)]);
+        expect(at(game, 'E1', rx + 2, ry + 2)[0].veteranLevel).toBe(VeteranLevel.Veteran);
+        expect(at(game, 'E1', rx + 3, ry + 2)[0].veteranLevel).toBe(VeteranLevel.Elite);
+        expect(at(game, 'E1', rx + 4, ry + 2)[0].veteranLevel).toBe(VeteranLevel.None);
     }, TIMEOUT_MS);
 });

@@ -19,7 +19,7 @@ const freshBuilding = () => {
     const b: any = Object.create(Building.prototype);
     b._buildStatus = BuildStatus.BuildUp;
     b.lastBuildStatus = BuildStatus.BuildUp;
-    b.healthTrait = { health: 100 };
+    b.healthTrait = { health: 100, getMaxHitPoints: () => 100, setInitialHitPoints: () => {} };
     b.rules = {};
     b.isBuilding = () => true;
     b.isInfantry = b.isVehicle = b.isAircraft = () => false;
@@ -31,8 +31,9 @@ const freshBuilding = () => {
 /** Runs the real Game.createInitialMapTechnos over one map-listed building. */
 const placeFromMap = () => {
     const building = freshBuilding();
-    const neutral = { country: { name: 'Neutral' }, isNeutral: true };
+    const neutral = { country: { name: 'Neutral' }, isNeutral: true, isObserver: false, isAi: false };
     const game: any = {
+        isCampaign: false,
         playerList: { getAll: () => [neutral] },
         map: { getTags: () => [], tiles: { getByMapCoords: () => ({}) } },
         validateMapObjectRulesAndArt: () => true,

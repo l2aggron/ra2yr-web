@@ -22,3 +22,34 @@ export function preplacedHitPoints(strength: number, field: number, isStructure:
     }
     return hitPoints;
 }
+
+/** The part of a house `sessionHouseFor` reads. */
+export interface SessionHouseCandidate {
+    isNeutral: boolean;
+    isObserver: boolean;
+    isAi: boolean;
+}
+
+/**
+ * The house a skirmish or network map line's OWNER names (SPEC-HSCN-59). Retail creates
+ * its houses in SessionClass_AssignHouses (0x687F10) under the names `<human player>`,
+ * `Computer` and `Neutral`, and every reader takes the first house of the name
+ * (FindByName, c:225443-225460). A country name, `<Player @ A>` or `Special` finds none.
+ * `players` is in player-list order.
+ * ceiling: no `Special` house in the port (adding one shifts the player list and every
+ * hash), so its lines place nothing; humans are taken in seat order where retail sorts
+ * them by colour (PlayerInfo+83); the internet-name mode (mode 4) is not modelled, the
+ * port has no WOL.
+ */
+export function sessionHouseFor<T extends SessionHouseCandidate>(ownerName: string, players: readonly T[]): T | undefined {
+    switch (ownerName) {
+        case 'Neutral':
+            return players.find((p) => p.isNeutral);
+        case 'Computer':
+            return players.find((p) => p.isAi && !p.isNeutral && !p.isObserver);
+        case '<human player>':
+            return players.find((p) => !p.isAi && !p.isNeutral && !p.isObserver);
+        default:
+            return undefined;
+    }
+}

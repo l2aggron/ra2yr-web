@@ -1,5 +1,5 @@
 import { ConstructionWorker } from "./ConstructionWorker";
-import { preplacedHitPoints } from "./PreplacedObjects";
+import { preplacedHitPoints, sessionHouseFor } from "./PreplacedObjects";
 import { GameOpts, isHumanPlayerInfo } from "./gameopts/GameOpts";
 import { ObjectType } from "../engine/type/ObjectType";
 import { EventDispatcher } from "../util/event";
@@ -408,15 +408,10 @@ export class Game {
         }
     }
     createInitialMapTechnos(technos: any[]) {
-        // ceiling: a skirmish keeps the neutral-only reader and the country lookup
-        // (SPEC-HSCN-21, -5 diverge there); retail-shaped skirmish parity is row 1.3b.
-        const playersByCountry = new Map(this.playerList
-            .getAll()
-            .filter((player: any) => !!player.country)
-            .map((player: any) => [player.country.name, player]));
+        const allPlayers = this.playerList.getAll();
         // A campaign resolves OWNER by exact, case-sensitive house name: the first house of that name.
         const playersByName = new Map<string, any>();
-        for (const player of this.playerList.getAll()) {
+        for (const player of allPlayers) {
             if (!playersByName.has(player.name)) {
                 playersByName.set(player.name, player);
             }
@@ -432,27 +427,26 @@ export class Game {
                 console.warn(`Invalid map object location (${techno.rx},${techno.ry})`, techno);
                 continue;
             }
-            const owner = (this.isCampaign ? playersByName : playersByCountry).get(techno.owner);
+            // A skirmish or network game names its houses `<human player>`, `Computer` and `Neutral`
+            // (SPEC-HSCN-59); a campaign resolves OWNER by the map's own house names.
+            const owner = this.isCampaign ? playersByName.get(techno.owner) : sessionHouseFor(techno.owner, allPlayers);
             if (!owner) {
                 console.warn(`Invalid owner "${techno.owner}" for map object`, techno);
                 continue;
             }
-            if (!this.isCampaign && !(owner as any).isNeutral) {
+            // Retail skips the structures of the local player's house (c:67738, SPEC-HSCN-21); the port
+            // takes the first human so every client skips the same lines (deterministic).
+            if (!this.isCampaign && techno.owner === '<human player>' && techno.type === ObjectType.Building) {
                 continue;
             }
             const obj = this.createObject(techno.type, name);
             if (techno.tag) {
                 obj.tag = tags.find((tag: any) => tag.id === techno.tag);
             }
-            if (this.isCampaign) {
-                // ceiling: a HEALTH field that is not a number (any of the four sections) gives NaN, and
-                // setHitPoints throws, which aborts a campaign Game.init. Retail campaign maps are a closed set
-                // and no real line has one; upgrade path: skip the line with a warning.
-                obj.healthTrait.setInitialHitPoints(preplacedHitPoints(obj.healthTrait.getMaxHitPoints(), techno.health, obj.isBuilding()));
-            }
-            else {
-                obj.healthTrait.health = (techno.health / 256) * 100;
-            }
+            // ceiling: a HEALTH field that is not a number (any of the four sections) gives NaN, and
+            // setHitPoints throws, which aborts Game.init. Retail map sets are closed and no real line has
+            // one; upgrade path: skip the line with a warning.
+            obj.healthTrait.setInitialHitPoints(preplacedHitPoints(obj.healthTrait.getMaxHitPoints(), techno.health, obj.isBuilding()));
             let shouldDestroy = false;
             if (!obj.healthTrait.health) {
                 if (!obj.isBuilding() || !obj.rules.leaveRubble) {
@@ -484,7 +478,7 @@ export class Game {
                 }
                 if (techno.veterancy) {
                     // Retail stores the field x 0.01 (SPEC-HSCN-25): 100 is veteran, 200 elite.
-                    obj.veteranTrait?.setRelativeXP(this.isCampaign ? techno.veterancy * 0.01 : techno.veterancy);
+                    obj.veteranTrait?.setRelativeXP(techno.veterancy * 0.01);
                 }
             }
             else {
