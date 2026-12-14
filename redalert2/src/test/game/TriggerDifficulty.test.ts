@@ -23,6 +23,7 @@ function setup(flags: [boolean, boolean, boolean], opts: { campaign: boolean; sl
                 events: [], actions: [{}], tag: { id: 'tag', repeatType: 0 },
             }],
         },
+        world: { getAllObjects: () => [] },
         events: { subscribe: () => ({ dispose: () => undefined }) },
     };
     manager.init(context);

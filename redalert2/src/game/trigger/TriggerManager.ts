@@ -40,22 +40,16 @@ export class TriggerManager {
     }
     init(context: GameContext): void {
         this.campaignDifficulty = context.isCampaign ? context.gameOpts.campaign?.difficulty : undefined;
-        const initialObjects = context.map.getInitialMapObjects()["technos"];
-        for (const obj of initialObjects) {
+        // Each object holds the tag its map line gave it (Game.createInitialMapTechnos), so a target is the
+        // object the line created, in creation order, never a lookup by name and cell (SPEC-TRIG-44).
+        for (const obj of context.world.getAllObjects()) {
             if (obj.tag) {
-                let targets = this.targetsByTag.get(obj.tag);
+                let targets = this.targetsByTag.get(obj.tag.id);
                 if (!targets) {
                     targets = [];
-                    this.targetsByTag.set(obj.tag, targets);
+                    this.targetsByTag.set(obj.tag.id, targets);
                 }
-                const tile = context.map.tiles.getByMapCoords(obj.rx, obj.ry);
-                if (tile) {
-                    const mapObj = context.map.getObjectsOnTile(tile)
-                        .find(e => e.name === obj.name && e.type === obj.type);
-                    if (mapObj) {
-                        targets.push(mapObj);
-                    }
-                }
+                targets.push(obj);
             }
         }
         for (const cellTag of context.map.getCellTags()) {
