@@ -12,7 +12,7 @@ import { RangeHelper } from './unit/RangeHelper';
 import { TargetUtil } from './unit/TargetUtil';
 import * as geometry from '@/game/math/geometry';
 import { RandomTileFinder } from '@/game/map/tileFinder/RandomTileFinder';
-import { clamp, lerp } from '@/util/math';
+import { clamp, lerp, pushHashDouble, pushHashString } from '@/util/math';
 import { TriggerAnimEvent } from '@/game/event/TriggerAnimEvent';
 import { MovementZone } from '@/game/type/MovementZone';
 import { StanceType } from './infantry/StanceType';
@@ -26,6 +26,16 @@ import { CollisionType } from './unit/CollisionType';
 import { Vector2 } from '@/game/math/Vector2';
 import { Vector3 } from '@/game/math/Vector3';
 import { BulletFuse, FuseVerdict } from './BulletFuse';
+/** A vector as hash terms: 1 and its three doubles, or 0 when absent (SPEC-NET-HASHCOV-7). */
+function pushHashVector(out: number[], vector: { x: number; y: number; z: number } | undefined): void {
+    out.push(vector ? 1 : 0);
+    if (vector) {
+        pushHashDouble(out, vector.x);
+        pushHashDouble(out, vector.y);
+        pushHashDouble(out, vector.z);
+    }
+}
+const vectorState = (vector: { x: number; y: number; z: number } | undefined) => (vector ? [vector.x, vector.y, vector.z] : null);
 export enum ProjectileState {
     Travel = 0,
     Impact = 1,
@@ -124,6 +134,87 @@ export class Projectile extends GameObject {
         this.velocity = new Vector3();
         this.sonicVisitedObjects = new Map();
         this.collisionHelper = new CollisionHelper(tileOccupation);
+    }
+    /**
+     * SPEC-NET-HASHCOV-7, in debugGetFields key order. A projectile has no traits, so these
+     * fields are its whole state in the hash. The shooter goes in as `_fromObject`, never
+     * through the `fromObject` setter, which writes veteranDamageMult.
+     * Skipped: tileOccupation and collisionHelper (references to the map, no state of their
+     * own); impactAnim (written once, right after the projectile is created, and read only on
+     * detonation); the getters rot, iniRot and effectSource (derived from the fields here).
+     */
+    getHashFields(out: number[]): void {
+        super.getHashFields(out);
+        out.push(this.state, this.detonationTimer, this.collisionType);
+        pushHashDouble(out, this.direction);
+        out.push(this.zone, this.isShrapnel ? 1 : 0, this.isNuke ? 1 : 0);
+        pushHashDouble(out, this.baseDamageMultiplier);
+        pushHashDouble(out, this.veteranDamageMult);
+        out.push(this.snapToTarget ? 1 : 0, this.targetLockLost ? 1 : 0, this.limboTravelTicks);
+        pushHashDouble(out, this.homingTravelDistance);
+        out.push(this.homingTravelTicks);
+        pushHashDouble(out, this.velocity.x);
+        pushHashDouble(out, this.velocity.y);
+        pushHashDouble(out, this.velocity.z);
+        out.push(this.fuse ? 1 : 0);
+        if (this.fuse) {
+            out.push(this.fuse.getHash());
+        }
+        out.push(this.sonicVisitedObjects.size);
+        for (const [obj, tiles] of this.sonicVisitedObjects) {
+            out.push(obj?.id ?? -1, tiles.size);
+            for (const tile of tiles) {
+                out.push(tile.rx, tile.ry);
+            }
+        }
+        pushHashVector(out, this.initialSelfPosition);
+        out.push(this.target?.obj?.id ?? -1, this.target?.tile?.rx ?? -1, this.target?.tile?.ry ?? -1);
+        pushHashString(out, this.fromWeapon?.rules?.name);
+        out.push(this._fromObject?.id ?? -1);
+        pushHashString(out, this.fromPlayer?.name);
+        pushHashDouble(out, this.maxSpeed);
+        pushHashDouble(out, this.initialTileDistToTarget);
+        pushHashVector(out, this.homingMoveDir);
+        pushHashVector(out, this.aimPoint);
+        pushHashVector(out, this.lastTargetLockPosition);
+        pushHashDouble(out, this.overshootTiles);
+        pushHashDouble(out, this.speed);
+    }
+    debugGetFields(): Record<string, unknown> {
+        return {
+            ...super.debugGetFields(),
+            state: this.state,
+            detonationTimer: this.detonationTimer,
+            collisionType: this.collisionType,
+            direction: this.direction,
+            zone: this.zone,
+            isShrapnel: this.isShrapnel,
+            isNuke: this.isNuke,
+            baseDamageMultiplier: this.baseDamageMultiplier,
+            veteranDamageMult: this.veteranDamageMult,
+            snapToTarget: this.snapToTarget,
+            targetLockLost: this.targetLockLost,
+            limboTravelTicks: this.limboTravelTicks,
+            homingTravelDistance: this.homingTravelDistance,
+            homingTravelTicks: this.homingTravelTicks,
+            velocity: vectorState(this.velocity),
+            fuse: this.fuse?.debugGetState() ?? null,
+            sonicVisitedObjects: [...this.sonicVisitedObjects].map(([obj, tiles]) => [obj?.id ?? -1, [...tiles].map((tile: any) => [tile.rx, tile.ry])]),
+            initialSelfPosition: vectorState(this.initialSelfPosition),
+            targetObj: this.target?.obj?.id ?? -1,
+            targetRx: this.target?.tile?.rx ?? -1,
+            targetRy: this.target?.tile?.ry ?? -1,
+            fromWeapon: this.fromWeapon?.rules?.name ?? null,
+            fromObject: this._fromObject?.id ?? -1,
+            fromPlayer: this.fromPlayer?.name ?? null,
+            maxSpeed: this.maxSpeed ?? null,
+            initialTileDistToTarget: this.initialTileDistToTarget ?? null,
+            homingMoveDir: vectorState(this.homingMoveDir),
+            aimPoint: vectorState(this.aimPoint),
+            lastTargetLockPosition: vectorState(this.lastTargetLockPosition),
+            overshootTiles: this.overshootTiles ?? null,
+            speed: this.speed ?? null,
+        };
     }
     onSpawn(game: any): void {
         super.onSpawn(game);

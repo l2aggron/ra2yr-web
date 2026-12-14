@@ -22,10 +22,10 @@ function makeParts(hitPoints = 1000): GameHashParts {
         lastRandom: 0.25,
         nextObjectId: 7,
         objects: [
-            { id: 1, type: 'Building', name: 'GACNST', owner: 'alice', position: [10, 20, 0], traits: [{ name: 'HealthTrait', hash: hitPoints }, { name: 'RadarTrait', hash: 0 }] },
-            { id: 2, type: 'Vehicle', name: 'MTNK', owner: 'bob', position: [30, 40, 0], traits: [{ name: 'HealthTrait', hash: 300 }] },
+            { id: 1, type: 'Building', name: 'GACNST', owner: 'alice', position: [10, 20, 0], fields: 11, traits: [{ name: 'HealthTrait', hash: hitPoints }, { name: 'RadarTrait', hash: 0 }] },
+            { id: 2, type: 'Vehicle', name: 'MTNK', owner: 'bob', position: [30, 40, 0], fields: 12, traits: [{ name: 'HealthTrait', hash: 300 }] },
         ],
-        players: [{ name: 'alice', credits: 100, enemyIndex: -1, anger: [0], traits: [] }],
+        players: [{ name: 'alice', credits: 100, enemyIndex: -1, anger: [0], fields: 13, production: 14, traits: [] }],
         alliances: 5,
         traits: [{ name: 'SomeGameTrait', hash: 3 }],
     };
@@ -34,10 +34,14 @@ function makeParts(hitPoints = 1000): GameHashParts {
 function makeState(hitPoints = 1000) {
     return {
         objects: [
-            { id: 1, traits: { HealthTrait: { hitPoints } } },
-            { id: 2, traits: { HealthTrait: { hitPoints: 300 } } },
+            { id: 1, owner: 'alice', fields: { buildStatus: 1 }, traits: { HealthTrait: { hitPoints } } },
+            { id: 2, owner: 'bob', fields: { speed: 30 }, traits: { HealthTrait: { hitPoints: 300 } } },
         ],
-        players: [{ name: 'alice', credits: 100, traits: {} }],
+        players: [{
+            name: 'alice', credits: 100, fields: { score: 5 },
+            production: { buildSpeedModifier: 1, queues: [{ type: 2, status: 1, maxSize: 5, currentSize: 1, items: [{ name: 'E1', progress: 0.5 }] }] },
+            traits: {},
+        }],
         traits: {},
     };
 }
@@ -113,6 +117,61 @@ describe('diffDesyncReports', () => {
         }
     });
 
+    test('8.2c-3 AC-12 shape: an owner differing names the object and the field owner', () => {
+        const partsB = makeParts();
+        partsB.objects[1].owner = 'carol';
+        const diff = diffDesyncReports(makeReport(), makeReport({ checkpointParts: partsB }));
+        expect(diff).toEqual({
+            kind: 'state', member: 'objects',
+            object: { id: 2, type: 'Vehicle', name: 'MTNK', owner: 'bob' },
+            player: null, trait: null, field: 'owner', a: 'bob', b: 'carol',
+        });
+    });
+
+    test('8.2c-3 AC-13: one production item progress differing names the player and the production path', () => {
+        const partsB = makeParts();
+        partsB.players[0].production = 15;
+        const stateB = makeState();
+        stateB.players[0].production.queues[0].items[0].progress = 0.75;
+        const diff = diffDesyncReports(makeReport(), makeReport({ checkpointParts: partsB, state: stateB }));
+        expect(diff).toEqual({
+            kind: 'state', member: 'players', object: null, player: 'alice', trait: null,
+            field: 'production.queues[0].items[0].progress', a: 0.5, b: 0.75,
+        });
+    });
+
+    test('8.2c-3: one player field differing names the player and fields.<key>', () => {
+        const partsB = makeParts();
+        partsB.players[0].fields = 16;
+        const stateB = makeState();
+        stateB.players[0].fields.score = 6;
+        const diff = diffDesyncReports(makeReport(), makeReport({ checkpointParts: partsB, state: stateB }));
+        expect(diff).toMatchObject({ kind: 'state', member: 'players', player: 'alice', field: 'fields.score', a: 5, b: 6 });
+    });
+
+    test('8.2c-3 AC-14: one projectile field differing names the object and fields.<key>', () => {
+        const partsB = makeParts();
+        partsB.objects[1] = { ...partsB.objects[1], type: 'Projectile', name: 'Cannon', owner: null, fields: 17 };
+        const partsA = makeParts();
+        partsA.objects[1] = { ...partsA.objects[1], type: 'Projectile', name: 'Cannon', owner: null };
+        const stateB = makeState();
+        stateB.objects[1].fields = { speed: 31 };
+        const diff = diffDesyncReports(makeReport({ checkpointParts: partsA }), makeReport({ checkpointParts: partsB, state: stateB }));
+        expect(diff).toEqual({
+            kind: 'state', member: 'objects',
+            object: { id: 2, type: 'Projectile', name: 'Cannon', owner: null },
+            player: null, trait: null, field: 'fields.speed', a: 30, b: 31,
+        });
+    });
+
+    test('8.2c-3: a fields hash differing without a state names the field fields', () => {
+        const partsB = makeParts();
+        partsB.objects[0].fields = 18;
+        const diff = diffDesyncReports(makeReport({ state: null }), makeReport({ checkpointParts: partsB, state: null }));
+        expect(diff).toMatchObject({ kind: 'state', member: 'objects', field: 'fields' });
+        expect((diff as any).object.id).toBe(1);
+    });
+
     test('a report without hash parts is incomparable', () => {
         expect(diffDesyncReports(makeReport({ checkpointParts: null }), makeReport()).kind).toBe('incomparable');
     });
@@ -183,7 +242,7 @@ describe('parseDesyncReport', () => {
 
 test('review 3: a report the game writes always parses: long strings, control characters, big turns', () => {
     const report = makeReport({
-        state: { objects: [{ id: 1, traits: { NoteTrait: { text: 'line1\nline2\u009b', long: 'x'.repeat(10_000) } } }], players: [], traits: { 'k\u0001': 1 } } as any,
+        state: { objects: [{ id: 1, owner: null, fields: {}, traits: { NoteTrait: { text: 'line1\nline2\u009b', long: 'x'.repeat(10_000) } } }], players: [], traits: { 'k\u0001': 1 } } as any,
         turns: [{ tick: 5, batches: [{ peer: 'alice', data: 'ab'.repeat(5000) }], drops: [] }],
     });
     const parsed = parseDesyncReport(JSON.stringify(report));

@@ -15,7 +15,7 @@ import { CrashableTrait } from "@/game/gameobject/trait/CrashableTrait";
 import { SubmergibleTrait } from "@/game/gameobject/trait/SubmergibleTrait";
 import { LocomotorType } from "@/game/type/LocomotorType";
 import { HoverBobTrait } from "@/game/gameobject/trait/HoverBobTrait";
-import { CrateBonuses } from "@/game/gameobject/unit/CrateBonuses";
+import { CrateBonuses, pushUnitHashFields, unitHashFieldsState } from "@/game/gameobject/unit/CrateBonuses";
 import { TilterTrait } from "@/game/gameobject/trait/TilterTrait";
 export const ROCKING_TICKS = 34;
 // Retail's rocker. TechnoClass::Rock (gamemd.exe 0x70B280) turns a rock source
@@ -159,6 +159,21 @@ export class Vehicle extends Techno {
     }
     isVehicle(): boolean {
         return true;
+    }
+    /**
+     * SPEC-NET-HASHCOV-7, after the Techno fields: the shared unit fields.
+     * Skipped: direction (MoveTrait folds `gameObject.direction`); isSinker (set by `factory`
+     * from the rules, never written after); turretNo (GunnerTrait writes it with the ArmedTrait
+     * special weapon, from the same passenger, and ArmedTrait folds that weapon); spinVelocity
+     * and isFiring (read only by the renderer); rocking and rockingSeq (the body tilt, whose
+     * only readers are the rock itself and the renderer).
+     */
+    getHashFields(out: number[]): void {
+        super.getHashFields(out);
+        pushUnitHashFields(out, this);
+    }
+    debugGetFields(): Record<string, unknown> {
+        return { ...super.debugGetFields(), ...unitHashFieldsState(this) };
     }
     getUiName(): string {
         if (this.gunnerTrait) {

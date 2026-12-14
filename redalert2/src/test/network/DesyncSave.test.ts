@@ -3,7 +3,7 @@ import { Engine } from '@/engine/Engine';
 import { writeDesyncReport } from '@/network/desync/DesyncStorage';
 import { foldGameParts } from '@/game/HashParts';
 import { saveDesyncReport } from '@/network/desync/DesyncSave';
-import { buildDesyncReport, desyncReportFileName } from '@/network/desync/DesyncReport';
+import { buildDesyncReport, DESYNC_REPORT_VERSION, desyncReportFileName, parseDesyncReport } from '@/network/desync/DesyncReport';
 
 // Task desync-report, AC-21..24: what the game screen does when onDesync fires.
 
@@ -132,5 +132,39 @@ describe('review 1: DesyncStorage', () => {
             spy.mockRestore();
             error.mockRestore();
         }
+    });
+});
+
+describe('8.2c-3 AC-19: the report format of row 8.2c-3', () => {
+    const fullParts = {
+        lastRandom: 0.5, nextObjectId: 3,
+        objects: [{ id: 1, type: 'Projectile', name: 'Cannon', owner: null, position: [1, 2, 3], fields: 77, traits: [] }],
+        players: [{ name: 'alice', credits: 10.25, enemyIndex: -1, anger: [], fields: 88, production: 99, traits: [] }],
+        alliances: 0, traits: [],
+    };
+    const fullState = {
+        objects: [{ id: 1, owner: null, fields: { speed: 30, fuse: null }, traits: {} }],
+        players: [{ name: 'alice', credits: 10.25, fields: { score: 5 }, production: { queues: [{ items: [{ progress: 0.5 }] }] }, traits: {} }],
+        traits: {},
+    };
+    const full = buildDesyncReport({
+        gameId: 'g', buildId: 'b', localPlayer: 'alice', remotePeerId: 'pb', tick: 90, stopTick: 110,
+        localHash: foldGameParts(fullParts as any), remoteHash: 1, checkpointParts: fullParts as any, state: fullState, turns: [],
+    });
+
+    test('a version-2 report with the owner, fields and production members round-trips through JSON', () => {
+        expect(DESYNC_REPORT_VERSION).toBe(2);
+        expect(full.version).toBe(2);
+        expect(parseDesyncReport(JSON.parse(JSON.stringify(full)))).toEqual(full);
+    });
+
+    test('a version-1 report is rejected by the version check', () => {
+        expect(() => parseDesyncReport({ ...JSON.parse(JSON.stringify(full)), version: 1 })).toThrow('version');
+    });
+
+    test('a report whose object parts lack fields is rejected', () => {
+        const raw = JSON.parse(JSON.stringify(full));
+        delete raw.checkpointParts.objects[0].fields;
+        expect(() => parseDesyncReport(raw)).toThrow('fields');
     });
 });

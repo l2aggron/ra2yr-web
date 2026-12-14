@@ -7,7 +7,7 @@ import { AnimTerrainEffect } from './common/AnimTerrainEffect';
 import { CollisionHelper } from './unit/CollisionHelper';
 import { CollisionType } from './unit/CollisionType';
 import { Vector3 } from '../math/Vector3';
-import { lerp } from '@/util/math';
+import { lerp, pushHashDouble } from '@/util/math';
 export class Debris extends GameObject {
     private age: number = 0;
     private direction: number = 0;
@@ -25,6 +25,23 @@ export class Debris extends GameObject {
     constructor(rules: any, position: any, tile: any, collisionRules: any) {
         super(ObjectType.Debris, rules, position, tile);
         this.collisionHelper = new CollisionHelper(collisionRules);
+    }
+    /**
+     * SPEC-NET-HASHCOV-7, in debugGetFields key order: age, direction, xySpeed and zSpeed as
+     * doubles, zone. Skipped: rotationAxis, angularVelocity, velocity and explodeAnim (onSpawn
+     * and update write them, and only the renderer reads them; their random draws show in
+     * the generator's last value).
+     */
+    getHashFields(out: number[]): void {
+        super.getHashFields(out);
+        out.push(this.age);
+        pushHashDouble(out, this.direction);
+        pushHashDouble(out, this.xySpeed);
+        pushHashDouble(out, this.zSpeed);
+        out.push(this.zone);
+    }
+    debugGetFields(): Record<string, unknown> {
+        return { ...super.debugGetFields(), age: this.age, direction: this.direction, xySpeed: this.xySpeed, zSpeed: this.zSpeed, zone: this.zone };
     }
     onSpawn(gameEngine: any): void {
         super.onSpawn(gameEngine);

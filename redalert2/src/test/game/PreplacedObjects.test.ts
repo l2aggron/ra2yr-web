@@ -228,9 +228,11 @@ async function skirmishGame(mapFile: MapFile) {
  * 3894382514 before that task, and 239352855 before its second pass folded every field of
  * the seven traits 8.2c-1 had listed to extend (the player's PowerTrait among them), and
  * 3856572519 before its review-1 fix pass (ProductionTrait's speedCheat out of the hash,
- * ParasiteableTrait's beingBoarded in). The map-object count is unchanged.
+ * ParasiteableTrait's beingBoarded in). Re-measured under 8.2c-3 (task hash-coverage-objects:
+ * the owner, the class fields, credits as a double and the production fold in); it was
+ * 4229875630 before that task. The map-object count is unchanged.
  */
-const SKIRMISH_XEB5_HASH = 4229875630;
+const SKIRMISH_XEB5_HASH = 2208053465;
 const SKIRMISH_XEB5_MAP_OBJECTS = 32;
 
 describe.skipIf(!gameRes.dir)('skirmish: neutral objects only, byte for byte (SPEC-HSCN-21 diverges here until row 1.3b)', () => {

@@ -8,7 +8,8 @@ import { CrashableTrait } from '@/game/gameobject/trait/CrashableTrait';
 import { AirportBoundTrait } from '@/game/gameobject/trait/AirportBoundTrait';
 import { SpawnLinkTrait } from '@/game/gameobject/trait/SpawnLinkTrait';
 import { MissileSpawnTrait } from '@/game/gameobject/trait/MissileSpawnTrait';
-import { CrateBonuses } from '@/game/gameobject/unit/CrateBonuses';
+import { CrateBonuses, pushUnitHashFields, unitHashFieldsState } from '@/game/gameobject/unit/CrateBonuses';
+import { pushHashDouble } from '@/util/math';
 import { UnlandableTrait } from '@/game/gameobject/trait/UnlandableTrait';
 export class Aircraft extends Techno {
     pitch: number;
@@ -74,6 +75,20 @@ export class Aircraft extends Techno {
         this.onBridge = false;
         this.zone = ZoneType.Ground;
         this.crateBonuses = new CrateBonuses();
+    }
+    /**
+     * SPEC-NET-HASHCOV-7, after the Techno fields: the shared unit fields, then pitch as a
+     * double (MissileLocomotor reads it to steer).
+     * Skipped: yaw (the `direction` that MoveTrait folds); roll (written by WingedLocomotor,
+     * read only by the renderer).
+     */
+    getHashFields(out: number[]): void {
+        super.getHashFields(out);
+        pushUnitHashFields(out, this);
+        pushHashDouble(out, this.pitch);
+    }
+    debugGetFields(): Record<string, unknown> {
+        return { ...super.debugGetFields(), ...unitHashFieldsState(this), pitch: this.pitch };
     }
     isUnit(): boolean {
         return true;

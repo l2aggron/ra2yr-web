@@ -2,7 +2,7 @@ import { ObjectType } from '@/engine/type/ObjectType';
 import { Traits } from '@/game/Traits';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
-import { fnv32a } from '@/util/math';
+import { fnv32a, pushHashDouble, pushHashString } from '@/util/math';
 import { traitHashParts, type ObjectHashParts } from '@/game/HashParts';
 import { NotifyOwnerChange } from '@/game/gameobject/trait/interface/NotifyOwnerChange';
 import { NotifySpawn } from '@/game/gameobject/trait/interface/NotifySpawn';
@@ -122,13 +122,41 @@ export class GameObject {
     getUiName() {
         return this.rules.uiName;
     }
+    /**
+     * SPEC-NET-HASHCOV-7, in the order `foldObjectParts` and `debugGetState` read: the id, the
+     * owner house by name (-1 for none), the position, the class fields (`getHashFields`), then
+     * each trait's hash.
+     * ceiling: `Game.getHash` walks `World.getAllObjects()`, so an object in limbo outside the
+     * world (a garrison occupant, a bunkered tank) is not hashed, except a passenger, which
+     * `TransportTrait` folds. Upgrade path: row 8.2c-4.
+     */
     getHash() {
         const pos = this.position.worldPosition;
-        return fnv32a([
-            this.id,
-            ...new Uint8Array(new Float64Array([pos.x, pos.y, pos.z]).buffer),
-            ...this.traits.getAll().map((trait) => trait.getHash?.() ?? 0),
-        ]);
+        const out: number[] = [this.id];
+        pushHashString(out, this.owner?.name);
+        pushHashDouble(out, pos.x);
+        pushHashDouble(out, pos.y);
+        pushHashDouble(out, pos.z);
+        out.push(this.getFieldsHash());
+        for (const trait of this.traits.getAll()) {
+            out.push(trait.getHash?.() ?? 0);
+        }
+        return fnv32a(out);
+    }
+    /**
+     * Appends the hash terms of the class's own simulation fields (outside traits), in the key
+     * order of `debugGetFields`. A subclass calls `super.getHashFields(out)` first. The base
+     * object has none.
+     */
+    getHashFields(_out: number[]): void {}
+    /** The fields `getHashFields` folds, as JSON values, in the same key order. */
+    debugGetFields(): Record<string, unknown> {
+        return {};
+    }
+    getFieldsHash(): number {
+        const out: number[] = [];
+        this.getHashFields(out);
+        return fnv32a(out);
     }
     getHashParts(): ObjectHashParts {
         const pos = this.position.worldPosition;
@@ -138,13 +166,16 @@ export class GameObject {
             name: this.name,
             owner: this.owner?.name ?? null,
             position: [pos.x, pos.y, pos.z],
+            fields: this.getFieldsHash(),
             traits: traitHashParts(this.traits.getAll()),
         };
     }
     debugGetState() {
         return {
             id: this.id,
+            owner: this.owner?.name ?? null,
             position: this.position.worldPosition.toArray(),
+            fields: this.debugGetFields(),
             traits: this.traits.getAll().reduce((acc, trait) => {
                 const state = trait.debugGetState?.();
                 if (state !== undefined) {

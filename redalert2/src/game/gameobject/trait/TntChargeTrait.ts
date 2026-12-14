@@ -7,7 +7,7 @@ import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyTick } from './interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
-import { fnv32a } from '@/util/math';
+import { fnv32a, pushHashString } from '@/util/math';
 export class TntChargeTrait {
     private timer: Timer;
     private attackerInfo?: any;
@@ -65,13 +65,21 @@ export class TntChargeTrait {
     }
     /**
      * SPEC-NET-HASHCOV-6, in debugGetState key order. The attacker goes in as its object id.
-     * ceiling: attackerInfo.player and .weapon (the kill credit, read once when the charge
-     * goes off) are not folded; the house is row 8.2c-3.
+     * SPEC-NET-HASHCOV-7 adds the kill credit that the charge hands on when it
+     * goes off: the attacker's house and weapon, each by name (-1 for none).
      */
     getHash(): number {
-        return fnv32a([this.timer.getHash(), this.attackerInfo?.obj?.id ?? -1]);
+        const out: number[] = [this.timer.getHash(), this.attackerInfo?.obj?.id ?? -1];
+        pushHashString(out, this.attackerInfo?.player?.name);
+        pushHashString(out, this.attackerInfo?.weapon?.rules?.name);
+        return fnv32a(out);
     }
-    debugGetState(): { timer: ReturnType<Timer['debugGetState']>; attacker: number } {
-        return { timer: this.timer.debugGetState(), attacker: this.attackerInfo?.obj?.id ?? -1 };
+    debugGetState(): { timer: ReturnType<Timer['debugGetState']>; attacker: number; attackerPlayer: string | null; attackerWeapon: string | null } {
+        return {
+            timer: this.timer.debugGetState(),
+            attacker: this.attackerInfo?.obj?.id ?? -1,
+            attackerPlayer: this.attackerInfo?.player?.name ?? null,
+            attackerWeapon: this.attackerInfo?.weapon?.rules?.name ?? null,
+        };
     }
 }

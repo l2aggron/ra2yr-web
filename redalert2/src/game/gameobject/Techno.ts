@@ -3,6 +3,7 @@ import { TechnoRules } from '@/game/rules/TechnoRules';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { AirstrikeTargetMark } from '@/game/gameobject/trait/AirstrikeTargetMark';
+import { pushHashDouble } from '@/util/math';
 export class Techno extends GameObject {
     explodes: boolean;
     radarInvisible: boolean;
@@ -14,8 +15,8 @@ export class Techno extends GameObject {
     /**
      * The tick the last bullet left this techno's weapon - retail
      * TechnoClass+0x120 LastFireBulletFrame, -100 from the constructor
-     * (gamemd.exe.asm:1304056). Weapon.fire writes it; off the state hash,
-     * like the weapon's own cooldown.
+     * (gamemd.exe.asm:1304056). Weapon.fire writes it; folded by
+     * `getHashFields` (SPEC-NET-HASHCOV-7).
      */
     lastFireTick: number;
     /**
@@ -73,5 +74,48 @@ export class Techno extends GameObject {
     }
     isTechno(): boolean {
         return true;
+    }
+    /**
+     * SPEC-NET-HASHCOV-7, in debugGetFields key order: guardMode; guardArea as 1, tile rx, ry and
+     * onBridge, or 0; purchaseValue; lastFireTick; suppressionTimer as 1, startTick and a double
+     * timeLeft (`2 * damage - threshold` can hold a fraction), or 0; airstrikeMark as 1, tintStage,
+     * tintTicks and timerTicks, or 0 (the tint pulse draws a synced random number on a stage).
+     * Skipped: explodes, radarInvisible, c4, crusher and defaultToGuardArea (the rules value,
+     * which VeteranTrait sets again on a promotion: derived from veteranLevel, which
+     * VeteranTrait folds); airstrikeMark.source (AirstrikeTrait owns it) and .color (rules).
+     */
+    getHashFields(out: number[]): void {
+        super.getHashFields(out);
+        out.push(this.guardMode ? 1 : 0);
+        const guardArea = this.guardArea;
+        out.push(guardArea ? 1 : 0);
+        if (guardArea) {
+            out.push(guardArea.tile?.rx ?? -1, guardArea.tile?.ry ?? -1, guardArea.onBridge ? 1 : 0);
+        }
+        out.push(this.purchaseValue, this.lastFireTick);
+        const suppression = this.suppressionTimer;
+        out.push(suppression ? 1 : 0);
+        if (suppression) {
+            out.push(suppression.startTick);
+            pushHashDouble(out, suppression.timeLeft);
+        }
+        const mark = this.airstrikeMark;
+        out.push(mark ? 1 : 0);
+        if (mark) {
+            out.push(mark.tintStage, mark.tintTicks, mark.timerTicks);
+        }
+    }
+    debugGetFields(): Record<string, unknown> {
+        const guardArea = this.guardArea;
+        const mark = this.airstrikeMark;
+        return {
+            ...super.debugGetFields(),
+            guardMode: this.guardMode,
+            guardArea: guardArea ? [guardArea.tile?.rx ?? -1, guardArea.tile?.ry ?? -1, !!guardArea.onBridge] : null,
+            purchaseValue: this.purchaseValue,
+            lastFireTick: this.lastFireTick,
+            suppressionTimer: this.suppressionTimer ? [this.suppressionTimer.startTick, this.suppressionTimer.timeLeft] : null,
+            airstrikeMark: mark ? [mark.tintStage, mark.tintTicks, mark.timerTicks] : null,
+        };
     }
 }

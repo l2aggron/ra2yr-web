@@ -1,4 +1,4 @@
-import { fnv32a } from '@/util/math';
+import { fnv32a, pushHashDouble, pushHashString } from '@/util/math';
 
 // The inputs of `Game.getHash` kept apart, so that two peers whose hashes differ can name the
 // first object, trait or member that differs (SPEC-NET-DESYNC-1). Each `fold*` repeats the byte
@@ -16,9 +16,12 @@ export interface ObjectHashParts {
     id: number;
     type: string;
     name: string;
+    /** The owner house's name; folded through `pushHashString`, null as -1 (SPEC-NET-HASHCOV-7). */
     owner: string | null;
     /** `position.worldPosition` x, y, z. */
     position: number[];
+    /** `fnv32a` of the terms `getHashFields` writes: the class's own fields outside traits (SPEC-NET-HASHCOV-7). */
+    fields: number;
     traits: TraitHashPart[];
 }
 
@@ -28,6 +31,10 @@ export interface PlayerHashParts {
     /** Index of the enemy house among the anger nodes, -1 for none. */
     enemyIndex: number;
     anger: number[];
+    /** `fnv32a` of the terms `Player.getHashFields` writes (SPEC-NET-HASHCOV-7). */
+    fields: number;
+    /** `Production.getHash()`, -1 for a house without production. */
+    production: number;
     traits: TraitHashPart[];
 }
 
@@ -44,11 +51,20 @@ export interface GameHashParts {
 const doubleBytes = (...values: number[]) => [...new Uint8Array(new Float64Array(values).buffer)];
 
 export function foldObjectParts(parts: ObjectHashParts): number {
-    return fnv32a([parts.id, ...doubleBytes(...parts.position), ...parts.traits.map((trait) => trait.hash)]);
+    const out: number[] = [parts.id];
+    pushHashString(out, parts.owner ?? undefined);
+    for (const value of parts.position) {
+        pushHashDouble(out, value);
+    }
+    out.push(parts.fields, ...parts.traits.map((trait) => trait.hash));
+    return fnv32a(out);
 }
 
 export function foldPlayerParts(parts: PlayerHashParts): number {
-    return fnv32a([parts.credits, parts.enemyIndex, ...parts.anger, ...parts.traits.map((trait) => trait.hash)]);
+    const out: number[] = [];
+    pushHashDouble(out, parts.credits);
+    out.push(parts.enemyIndex, ...parts.anger, parts.fields, parts.production, ...parts.traits.map((trait) => trait.hash));
+    return fnv32a(out);
 }
 
 export function foldGameParts(parts: GameHashParts): number {

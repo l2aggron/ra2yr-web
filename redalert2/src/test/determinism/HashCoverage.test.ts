@@ -12,6 +12,8 @@
 //     the hash and the `debugGetState` value at that field's key.
 //   - Row 8.2c-2 (task hash-coverage-rest, SPEC-NET-HASHCOV-6): the same table for the rest of
 //     the stateful traits ("8.2c-2 AC-2..AC-4"), and the weapon name in an ArmedTrait slot.
+//   - Row 8.2c-3 (task hash-coverage-objects, SPEC-NET-HASHCOV-7): the same table for the state
+//     outside traits (the owner, the object classes, the player and its production), "8.2c-3 AC-…".
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
@@ -99,6 +101,21 @@ import { PrismTrait, PrismStage } from '@/game/gameobject/trait/PrismTrait';
 import { TransportTrait } from '@/game/gameobject/trait/TransportTrait';
 import { OpenToppedTrait } from '@/game/gameobject/trait/OpenToppedTrait';
 import { PowerTrait as PlayerPowerTrait, PowerLevel } from '@/game/player/trait/PowerTrait';
+import { Projectile, ProjectileState } from '@/game/gameobject/Projectile';
+import { BulletFuse } from '@/game/gameobject/BulletFuse';
+import { Building } from '@/game/gameobject/Building';
+import { BuildStatus } from '@/game/gameobject/BuildStatus';
+import { Infantry } from '@/game/gameobject/Infantry';
+import { Vehicle } from '@/game/gameobject/Vehicle';
+import { Aircraft } from '@/game/gameobject/Aircraft';
+import { Debris } from '@/game/gameobject/Debris';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { StanceType } from '@/game/gameobject/infantry/StanceType';
+import { Player } from '@/game/Player';
+import { Production } from '@/game/player/production/Production';
+import { ProductionQueue, QueueStatus, QueueType } from '@/game/player/production/ProductionQueue';
+import { SideType } from '@/game/SideType';
+import { foldObjectParts, foldPlayerParts } from '@/game/HashParts';
 
 // ---------------------------------------------------------------------------
 // AC-1, AC-2: the double encoding
@@ -182,7 +199,7 @@ const EXEMPT: Record<string, string> = {
     'gameobject/trait/PsychicDetectorTrait': 'render only: detectionLines feed PsychicDetectPlugin; nextScan only schedules that scan, which draws no random number and writes nothing else',
     'gameobject/trait/WallTrait': 'derived and render only: wallType is recomputed from the adjacent walls on spawn and unspawn and read by the renderer; linkedDamageHandled is false outside one damage call',
     'gameobject/trait/CabHutTrait': 'a lazy cache only: closestBridge is found once from the map and the hut tile, neither of which changes',
-    'trait/ProductionTrait': 'speedCheat is a local UI toggle the simulation ignores in network games; availableObjectRules is built once from the rules in the constructor and never written; the queues are Player.production (row 8.2c-3)',
+    'trait/ProductionTrait': 'speedCheat is a local UI toggle the simulation ignores in network games; availableObjectRules is built once from the rules in the constructor and never written; the queues live on Player.production, which Player.getHash folds through Production.getHash (SPEC-NET-HASHCOV-7)',
 };
 
 /** The three trait directories, relative to `src/game`. */
@@ -1545,5 +1562,371 @@ describe('hash coverage: the rest of the stateful traits (8.2c-2), field by fiel
         pushHashString(out, '');
         pushHashString(out, undefined);
         expect(out).toEqual([7, 2, 65, 66, 0, -1]);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Row 8.2c-3 (task hash-coverage-objects, SPEC-NET-HASHCOV-7): the state outside traits.
+// AC-1..AC-5 one case per folded field (an object, a player or a trait), AC-6 the parts fold to
+// getHash, AC-7 fresh equal instances, AC-8 a UI-only field stays out, AC-9 the house of a trait.
+
+/** A world object as the hash sees it: an id, a position, an owner by name. */
+function placed<T extends object>(obj: T, owner?: string): T {
+    return set(obj, {
+        id: 5,
+        position: { worldPosition: new Vector3(100, 20.5, 300) },
+        ...(owner === undefined ? {} : { owner: house(owner) }),
+    }) as T;
+}
+
+/** The Techno fields every techno row starts from (Techno.ts), fresh per instance. */
+const technoFields = () => ({
+    guardMode: true,
+    guardArea: { tile: tile(3, 4), onBridge: false },
+    purchaseValue: 800,
+    lastFireTick: 90,
+    suppressionTimer: { startTick: 10, timeLeft: 20.5 },
+    airstrikeMark: { source: {}, color: [1, 2, 3], tintStage: 1, tintTicks: 4, timerTicks: 100 },
+});
+
+const technoCases: FieldCase[] = [
+    { field: 'owner name', stateKey: 'owner', mutate: (t) => (t.owner = house('Russians')) },
+    { field: 'owner (absent)', stateKey: 'owner', mutate: (t) => (t.owner = undefined) },
+    { field: 'guardMode', stateKey: 'fields.guardMode', mutate: (t) => flip(t, 'guardMode') },
+    { field: 'guardArea (absent)', stateKey: 'fields.guardArea', mutate: (t) => (t.guardArea = undefined) },
+    { field: 'guardArea tile rx', stateKey: 'fields.guardArea', mutate: (t) => (t.guardArea = { tile: tile(4, 4), onBridge: false }) },
+    { field: 'guardArea tile ry', stateKey: 'fields.guardArea', mutate: (t) => (t.guardArea = { tile: tile(3, 5), onBridge: false }) },
+    { field: 'guardArea onBridge', stateKey: 'fields.guardArea', mutate: (t) => (t.guardArea = { tile: tile(3, 4), onBridge: true }) },
+    { field: 'purchaseValue', stateKey: 'fields.purchaseValue', mutate: (t) => bump(t, 'purchaseValue') },
+    { field: 'lastFireTick', stateKey: 'fields.lastFireTick', mutate: (t) => bump(t, 'lastFireTick') },
+    { field: 'suppressionTimer (absent)', stateKey: 'fields.suppressionTimer', mutate: (t) => (t.suppressionTimer = undefined) },
+    { field: 'suppressionTimer.startTick', stateKey: 'fields.suppressionTimer', mutate: (t) => bump(t.suppressionTimer, 'startTick') },
+    { field: 'suppressionTimer.timeLeft', stateKey: 'fields.suppressionTimer', mutate: (t) => bump(t.suppressionTimer, 'timeLeft', DBL) },
+    { field: 'airstrikeMark (absent)', stateKey: 'fields.airstrikeMark', mutate: (t) => (t.airstrikeMark = undefined) },
+    { field: 'airstrikeMark.tintStage', stateKey: 'fields.airstrikeMark', mutate: (t) => bump(t.airstrikeMark, 'tintStage') },
+    { field: 'airstrikeMark.tintTicks', stateKey: 'fields.airstrikeMark', mutate: (t) => bump(t.airstrikeMark, 'tintTicks') },
+    { field: 'airstrikeMark.timerTicks', stateKey: 'fields.airstrikeMark', mutate: (t) => bump(t.airstrikeMark, 'timerTicks', -1) },
+];
+
+/** The fields that Infantry, Vehicle and Aircraft share: bridge, zone and the crate bonuses. */
+const unitCases: FieldCase[] = [
+    { field: 'onBridge', stateKey: 'fields.onBridge', mutate: (t) => flip(t, 'onBridge') },
+    { field: 'zone', stateKey: 'fields.zone', mutate: (t) => (t.zone = ZoneType.Water) },
+    { field: 'crateBonuses.firepower', stateKey: 'fields.crateFirepower', mutate: (t) => bump(t.crateBonuses, 'firepower', DBL) },
+    { field: 'crateBonuses.armor', stateKey: 'fields.crateArmor', mutate: (t) => bump(t.crateBonuses, 'armor', DBL) },
+    { field: 'crateBonuses.speed', stateKey: 'fields.crateSpeed', mutate: (t) => bump(t.crateBonuses, 'speed', DBL) },
+];
+
+function makeProjectile(): any {
+    const projectile: any = placed(new Projectile('HashTestBullet', {} as any, {} as any, {} as any));
+    return set(projectile, {
+        state: ProjectileState.Travel,
+        detonationTimer: 3,
+        collisionType: 0,
+        direction: 10.5,
+        zone: ZoneType.Air,
+        isShrapnel: false,
+        isNuke: false,
+        baseDamageMultiplier: 1,
+        veteranDamageMult: 1.5,
+        snapToTarget: false,
+        targetLockLost: false,
+        limboTravelTicks: 2,
+        homingTravelDistance: 100.5,
+        homingTravelTicks: 4,
+        velocity: new Vector3(1, 2, 3),
+        fuse: new BulletFuse(new Vector3(0, 0, 0), new Vector3(100, 0, 0), 2),
+        sonicVisitedObjects: new Map([[ref(41), new Set([tile(1, 2), tile(2, 2)])]]),
+        initialSelfPosition: new Vector3(5, 6, 7),
+        target: { obj: ref(42), tile: tile(3, 4) },
+        fromWeapon: { rules: { name: 'HashTestGun' } },
+        // The backing field: the `fromObject` setter writes veteranDamageMult.
+        _fromObject: ref(43),
+        fromPlayer: house('Americans'),
+        maxSpeed: 40,
+        initialTileDistToTarget: 6.5,
+        homingMoveDir: new Vector3(0, 0, 1),
+        aimPoint: new Vector3(9, 9, 9),
+        overshootTiles: 1.5,
+        lastTargetLockPosition: new Vector3(8, 8, 8),
+        speed: 30,
+    });
+}
+
+const projectileField = (field: string, mutate: (t: any) => void, stateKey = field): FieldCase => ({ field, stateKey: `fields.${stateKey}`, mutate });
+
+function makeBuilding(): any {
+    const building: any = placed(new Building('HashTestPower', { cost: 800 } as any, {} as any), 'Americans');
+    return set(building, { ...technoFields(), _buildStatus: BuildStatus.Ready, direction: 64, secretProduction: { name: 'HashTestTank' } });
+}
+
+function makeProduction(player: Player): Production {
+    const production = new Production(player, 10, {}, {}, []);
+    production.addQueue(QueueType.Structures, new ProductionQueue(QueueType.Structures, 1, 1));
+    const infantry = new ProductionQueue(QueueType.Infantry, 5, 5);
+    production.addQueue(QueueType.Infantry, infantry);
+    infantry.push({ name: 'E1' }, 2, 200);
+    set(infantry.getFirst()!, { creditsSpent: 100, creditsSpentLeftover: 0.5, progress: 0.5 });
+    (production as any).buildSpeedModifier = 1;
+    production.setPrimaryFactory({ id: 51, rules: { factory: FactoryType.InfantryType } });
+    production.incrementFactoryCount(FactoryType.InfantryType);
+    production.addVeteranType(FactoryType.UnitType);
+    production.addStolenTech(SideType.GDI);
+    return production;
+}
+
+function makePlayer(): any {
+    const player: any = new Player('Americans');
+    player.credits = 1000;
+    set(player, { defeated: false, resigned: false, dropped: false, score: 10, cheerCooldownTicks: 5 });
+    player.limitedUnitsBuiltByName.set('HashTestLimited', 1);
+    player.production = makeProduction(player);
+    return player;
+}
+
+const infantryQueue = (t: any) => t.production.getQueue(QueueType.Infantry);
+const infantryItem = (t: any) => infantryQueue(t).getFirst();
+const productionCase = (field: string, stateKey: string, mutate: (t: any) => void): FieldCase => ({ field: `production ${field}`, stateKey: `production.${stateKey}`, mutate });
+
+const TABLE_OBJECTS: TraitCase[] = [
+    {
+        ac: 'AC-4',
+        name: 'Projectile',
+        make: makeProjectile,
+        fields: [
+            projectileField('state', (t) => (t.state = ProjectileState.Impact)),
+            projectileField('detonationTimer', (t) => bump(t, 'detonationTimer')),
+            projectileField('collisionType', (t) => bump(t, 'collisionType')),
+            projectileField('direction', (t) => bump(t, 'direction', DBL)),
+            projectileField('zone', (t) => (t.zone = ZoneType.Ground)),
+            projectileField('isShrapnel', (t) => flip(t, 'isShrapnel')),
+            projectileField('isNuke', (t) => flip(t, 'isNuke')),
+            projectileField('baseDamageMultiplier', (t) => bump(t, 'baseDamageMultiplier', DBL)),
+            projectileField('veteranDamageMult', (t) => bump(t, 'veteranDamageMult', DBL)),
+            projectileField('snapToTarget', (t) => flip(t, 'snapToTarget')),
+            projectileField('targetLockLost', (t) => flip(t, 'targetLockLost')),
+            projectileField('limboTravelTicks', (t) => bump(t, 'limboTravelTicks')),
+            projectileField('homingTravelDistance', (t) => bump(t, 'homingTravelDistance', DBL)),
+            projectileField('homingTravelTicks', (t) => bump(t, 'homingTravelTicks')),
+            projectileField('velocity.x', (t) => bump(t.velocity, 'x', DBL), 'velocity'),
+            projectileField('velocity.y', (t) => bump(t.velocity, 'y', DBL), 'velocity'),
+            projectileField('velocity.z', (t) => bump(t.velocity, 'z', DBL), 'velocity'),
+            projectileField('fuse (absent)', (t) => (t.fuse = undefined), 'fuse'),
+            projectileField('fuse.ticks', (t) => bump(t.fuse, 'ticks'), 'fuse'),
+            projectileField('fuse.distance', (t) => bump(t.fuse, 'distance'), 'fuse'),
+            projectileField('fuse.location.x', (t) => bump(t.fuse.location, 'x', DBL), 'fuse'),
+            projectileField('fuse.location.z', (t) => bump(t.fuse.location, 'z', DBL), 'fuse'),
+            projectileField('sonicVisitedObjects size', (t) => t.sonicVisitedObjects.set(ref(44), new Set()), 'sonicVisitedObjects'),
+            projectileField('sonicVisitedObjects key id', (t) => (t.sonicVisitedObjects = new Map([[ref(45), new Set([tile(1, 2), tile(2, 2)])]])), 'sonicVisitedObjects'),
+            projectileField('sonicVisitedObjects tile', (t) => (t.sonicVisitedObjects = new Map([[ref(41), new Set([tile(1, 2), tile(2, 3)])]])), 'sonicVisitedObjects'),
+            projectileField('sonicVisitedObjects set size', (t) => [...t.sonicVisitedObjects.values()][0].add(tile(9, 9)), 'sonicVisitedObjects'),
+            projectileField('initialSelfPosition (absent)', (t) => (t.initialSelfPosition = undefined), 'initialSelfPosition'),
+            projectileField('initialSelfPosition.y', (t) => bump(t.initialSelfPosition, 'y', DBL), 'initialSelfPosition'),
+            projectileField('target.obj.id', (t) => (t.target = { obj: ref(46), tile: tile(3, 4) }), 'targetObj'),
+            projectileField('target (cell target)', (t) => (t.target = { obj: undefined, tile: tile(3, 4) }), 'targetObj'),
+            projectileField('target.tile.rx', (t) => (t.target = { obj: ref(42), tile: tile(2, 4) }), 'targetRx'),
+            projectileField('target.tile.ry', (t) => (t.target = { obj: ref(42), tile: tile(3, 5) }), 'targetRy'),
+            projectileField('fromWeapon.rules.name', (t) => (t.fromWeapon = { rules: { name: 'HashTestGun2' } }), 'fromWeapon'),
+            projectileField('fromObject id', (t) => (t._fromObject = ref(47)), 'fromObject'),
+            projectileField('fromPlayer name', (t) => (t.fromPlayer = house('Russians')), 'fromPlayer'),
+            projectileField('maxSpeed', (t) => bump(t, 'maxSpeed', DBL)),
+            projectileField('maxSpeed (absent)', (t) => (t.maxSpeed = undefined), 'maxSpeed'),
+            projectileField('initialTileDistToTarget', (t) => bump(t, 'initialTileDistToTarget', DBL)),
+            projectileField('homingMoveDir.x', (t) => bump(t.homingMoveDir, 'x', DBL), 'homingMoveDir'),
+            projectileField('homingMoveDir (absent)', (t) => (t.homingMoveDir = undefined), 'homingMoveDir'),
+            projectileField('aimPoint.z', (t) => bump(t.aimPoint, 'z', DBL), 'aimPoint'),
+            projectileField('overshootTiles', (t) => bump(t, 'overshootTiles', DBL)),
+            projectileField('lastTargetLockPosition.y', (t) => bump(t.lastTargetLockPosition, 'y', DBL), 'lastTargetLockPosition'),
+            projectileField('speed', (t) => bump(t, 'speed', DBL)),
+        ],
+    },
+    {
+        ac: 'AC-1/AC-4',
+        name: 'Building',
+        make: makeBuilding,
+        fields: [
+            ...technoCases,
+            { field: '_buildStatus', stateKey: 'fields.buildStatus', mutate: (t) => (t._buildStatus = BuildStatus.BuildDown) },
+            { field: 'direction', stateKey: 'fields.direction', mutate: (t) => bump(t, 'direction', DBL) },
+            { field: 'secretProduction name', stateKey: 'fields.secretProduction', mutate: (t) => (t.secretProduction = { name: 'HashTestTank2' }) },
+            { field: 'secretProduction (absent)', stateKey: 'fields.secretProduction', mutate: (t) => (t.secretProduction = undefined) },
+        ],
+    },
+    {
+        ac: 'AC-4',
+        name: 'Infantry',
+        make: () => set(placed(new Infantry('HashTestGI', { cost: 200 } as any, {} as any), 'Americans'), { ...technoFields(), _stance: StanceType.Guard, onBridge: false, zone: ZoneType.Ground }),
+        fields: [
+            { field: '_stance', stateKey: 'fields.stance', mutate: (t) => (t._stance = StanceType.Deployed) },
+            ...unitCases,
+            ...technoCases.filter((c) => c.field === 'guardMode'),
+        ],
+    },
+    {
+        ac: 'AC-4',
+        name: 'Vehicle',
+        make: () => set(placed(new Vehicle('HashTestTank', { cost: 900, naval: false } as any, {} as any), 'Americans'), { ...technoFields() }),
+        fields: [...unitCases, ...technoCases.filter((c) => c.field === 'lastFireTick')],
+    },
+    {
+        ac: 'AC-4',
+        name: 'Aircraft',
+        make: () => set(placed(new Aircraft('HashTestPlane', { cost: 1200 } as any, {} as any), 'Americans'), { ...technoFields(), pitch: 10 }),
+        fields: [
+            ...unitCases,
+            { field: 'pitch', stateKey: 'fields.pitch', mutate: (t) => bump(t, 'pitch', DBL) },
+        ],
+    },
+    {
+        ac: 'AC-4',
+        name: 'Debris',
+        make: () => set(placed(new Debris('HashTestDebris', {} as any, {} as any, {} as any)), { age: 3, direction: 90, xySpeed: 2.5, zSpeed: -1.5, zone: ZoneType.Air }),
+        fields: [
+            { field: 'age', stateKey: 'fields.age', mutate: (t) => bump(t, 'age') },
+            { field: 'direction', stateKey: 'fields.direction', mutate: (t) => bump(t, 'direction', DBL) },
+            { field: 'xySpeed', stateKey: 'fields.xySpeed', mutate: (t) => bump(t, 'xySpeed', DBL) },
+            { field: 'zSpeed', stateKey: 'fields.zSpeed', mutate: (t) => bump(t, 'zSpeed', DBL) },
+            { field: 'zone', stateKey: 'fields.zone', mutate: (t) => (t.zone = ZoneType.Water) },
+        ],
+    },
+    {
+        ac: 'AC-2/AC-3',
+        name: 'Player',
+        make: makePlayer,
+        fields: [
+            { field: 'credits (fraction)', stateKey: 'credits', mutate: (t) => (t.credits += DBL) },
+            { field: 'defeated', stateKey: 'fields.defeated', mutate: (t) => flip(t, 'defeated') },
+            { field: 'resigned', stateKey: 'fields.resigned', mutate: (t) => flip(t, 'resigned') },
+            { field: 'dropped', stateKey: 'fields.dropped', mutate: (t) => flip(t, 'dropped') },
+            { field: 'score', stateKey: 'fields.score', mutate: (t) => bump(t, 'score') },
+            { field: 'cheerCooldownTicks', stateKey: 'fields.cheerCooldownTicks', mutate: (t) => bump(t, 'cheerCooldownTicks', -1) },
+            { field: 'limitedUnitsBuiltByName size', stateKey: 'fields.limitedUnitsBuiltByName', mutate: (t) => t.limitedUnitsBuiltByName.set('HashTestLimited2', 1) },
+            { field: 'limitedUnitsBuiltByName count', stateKey: 'fields.limitedUnitsBuiltByName', mutate: (t) => t.limitedUnitsBuiltByName.set('HashTestLimited', 2) },
+            { field: 'limitedUnitsBuiltByName name', stateKey: 'fields.limitedUnitsBuiltByName', mutate: (t) => (t.limitedUnitsBuiltByName = new Map([['HashTestLimitex', 1]])) },
+            { field: 'production (absent)', stateKey: 'production', mutate: (t) => (t.production = undefined) },
+            productionCase('buildSpeedModifier', 'buildSpeedModifier', (t) => (t.production.buildSpeedModifier += DBL)),
+            productionCase('queues size', 'queues', (t) => t.production.addQueue(QueueType.Ships, new ProductionQueue(QueueType.Ships, 5, 5))),
+            productionCase('queue status', 'queues.1.status', (t) => (infantryQueue(t)._status = QueueStatus.OnHold)),
+            productionCase('queue maxSize', 'queues.1.maxSize', (t) => bump(infantryQueue(t), '_maxSize')),
+            productionCase('queue currentSize', 'queues.1.currentSize', (t) => bump(infantryQueue(t), 'size')),
+            productionCase('queue items length', 'queues.1.items', (t) => infantryQueue(t).push({ name: 'E2' }, 1, 300)),
+            productionCase('item rules.name', 'queues.1.items.0.name', (t) => (infantryItem(t).rules = { name: 'E3' })),
+            productionCase('item quantity', 'queues.1.items.0.quantity', (t) => bump(infantryItem(t), 'quantity')),
+            productionCase('item creditsEach', 'queues.1.items.0.creditsEach', (t) => bump(infantryItem(t), 'creditsEach', DBL)),
+            productionCase('item creditsSpent', 'queues.1.items.0.creditsSpent', (t) => bump(infantryItem(t), 'creditsSpent', DBL)),
+            productionCase('item creditsSpentLeftover', 'queues.1.items.0.creditsSpentLeftover', (t) => bump(infantryItem(t), 'creditsSpentLeftover', DBL)),
+            productionCase('item progress', 'queues.1.items.0.progress', (t) => bump(infantryItem(t), 'progress', DBL)),
+            productionCase('primaryFactories size', 'primaryFactories', (t) => t.production.setPrimaryFactory({ id: 52, rules: { factory: FactoryType.UnitType } })),
+            productionCase('primaryFactories building id', 'primaryFactories', (t) => t.production.setPrimaryFactory({ id: 53, rules: { factory: FactoryType.InfantryType } })),
+            productionCase('factoryCounts size', 'factoryCounts', (t) => t.production.incrementFactoryCount(FactoryType.UnitType)),
+            productionCase('factoryCounts count', 'factoryCounts', (t) => t.production.incrementFactoryCount(FactoryType.InfantryType)),
+            productionCase('veteranTypes', 'veteranTypes', (t) => t.production.addVeteranType(FactoryType.InfantryType)),
+            productionCase('stolenTech', 'stolenTech', (t) => t.production.addStolenTech(SideType.Nod)),
+        ],
+    },
+    {
+        ac: 'AC-9',
+        name: 'MindControllableTrait',
+        make: () => set(new MindControllableTrait({} as any), { controller: ref(21), permanent: false, prevOwner: house('Americans') }),
+        fields: [{ field: 'prevOwner house', stateKey: 'prevOwner', mutate: (t) => (t.prevOwner = house('Russians')) }],
+    },
+    ...(['C4ChargeTrait', 'TntChargeTrait', 'DelayedKillTrait'] as const).map((name): TraitCase => ({
+        ac: 'AC-9',
+        name,
+        make: () => {
+            const trait: any = name === 'C4ChargeTrait' ? new C4ChargeTrait() : name === 'TntChargeTrait' ? new TntChargeTrait() : new DelayedKillTrait();
+            trait.timer.setActiveFor(30, 10);
+            return set(trait, { attackerInfo: { obj: ref(7), player: house('Russians'), weapon: { rules: { name: 'HashTestBomb' } } } });
+        },
+        fields: [
+            { field: 'attackerInfo.player name', stateKey: 'attackerPlayer', mutate: (t) => (t.attackerInfo = { ...t.attackerInfo, player: house('Americans') }) },
+            { field: 'attackerInfo.player (absent)', stateKey: 'attackerPlayer', mutate: (t) => (t.attackerInfo = { ...t.attackerInfo, player: undefined }) },
+            { field: 'attackerInfo.weapon name', stateKey: 'attackerWeapon', mutate: (t) => (t.attackerInfo = { ...t.attackerInfo, weapon: { rules: { name: 'HashTestBomb2' } } }) },
+        ],
+    })),
+];
+
+describe('hash coverage: the state outside traits (8.2c-3), field by field', () => {
+    test('8.2c-3 AC-7: two freshly built equal instances hash equal, and getHash is repeatable', () => {
+        for (const row of TABLE_OBJECTS) {
+            const a = row.make();
+            const b = row.make();
+            expect({ row: row.name, equal: hashOf(row.name, a) === hashOf(row.name, b) }).toEqual({ row: row.name, equal: true });
+            expect({ row: row.name, again: hashOf(row.name, a) }).toEqual({ row: row.name, again: hashOf(row.name, b) });
+            expect({ row: row.name, state: stateOf(row.name, a) }).toEqual({ row: row.name, state: stateOf(row.name, b) });
+        }
+    });
+
+    for (const row of TABLE_OBJECTS) {
+        for (const field of row.fields) {
+            test(`8.2c-3 ${row.ac}: ${row.name}.${field.field} changes the hash`, () => {
+                const a = row.make();
+                const b = row.make();
+                field.mutate(b);
+                expect(hashOf(row.name, b)).not.toBe(hashOf(row.name, a));
+            });
+        }
+    }
+
+    test('8.2c-3 AC-5: a listed field change shows in debugGetState at that field\'s key', () => {
+        for (const row of TABLE_OBJECTS) {
+            for (const field of row.fields) {
+                const a = row.make();
+                const b = row.make();
+                field.mutate(b);
+                const before = stateAt(stateOf(row.name, a), field.stateKey);
+                const after = stateAt(stateOf(row.name, b), field.stateKey);
+                expect({ row: row.name, field: field.field, key: field.stateKey, differs: before !== after, present: before !== '"<absent>"' })
+                    .toEqual({ row: row.name, field: field.field, key: field.stateKey, differs: true, present: true });
+            }
+        }
+    });
+
+    test('8.2c-3 AC-5: debugGetState holds JSON values only', () => {
+        for (const row of TABLE_OBJECTS) {
+            const state = stateOf(row.name, row.make());
+            expect({ row: row.name, json: JSON.parse(JSON.stringify(state)) }).toEqual({ row: row.name, json: state });
+        }
+    });
+
+    test('8.2c-3 AC-1: an owner change to another house changes the object hash', () => {
+        const a = makeBuilding();
+        const b = makeBuilding();
+        b.owner = house('Russians');
+        expect(b.getHash()).not.toBe(a.getHash());
+        expect(b.getHashParts().owner).toBe('Russians');
+    });
+
+    test('8.2c-3 AC-6: the fold of getHashParts() equals getHash() for each class and for a player', () => {
+        for (const row of TABLE_OBJECTS) {
+            const value = row.make();
+            if (!(value instanceof Player) && typeof value.getHashParts !== 'function') continue; // a trait row
+            for (const mutate of [() => {}, ...row.fields.map((field) => field.mutate)]) {
+                const obj = row.make();
+                mutate(obj);
+                const fold = obj instanceof Player ? foldPlayerParts(obj.getHashParts()) : foldObjectParts(obj.getHashParts());
+                expect({ row: row.name, fold }).toEqual({ row: row.name, fold: obj.getHash() });
+            }
+        }
+        const observer = new Player('Observer');
+        expect(foldPlayerParts(observer.getHashParts())).toBe(observer.getHash());
+        expect(observer.getHashParts().production).toBe(-1);
+    });
+
+    test('8.2c-3 AC-8: Building.showWeaponRange (UI) leaves the hash and the state equal', () => {
+        const a = makeBuilding();
+        const b = makeBuilding();
+        b.showWeaponRange = !a.showWeaponRange;
+        expect(b.getHash()).toBe(a.getHash());
+        expect(b.debugGetState()).toEqual(a.debugGetState());
+    });
+
+    test('8.2c-3: the projectile hash reads _fromObject and leaves veteranDamageMult alone', () => {
+        const projectile = makeProjectile();
+        projectile._fromObject = { id: 43, isDestroyed: false, veteranTrait: { getVeteranDamageMultiplier: () => 9 } };
+        projectile.getHash();
+        projectile.getHashParts();
+        projectile.debugGetState();
+        expect(projectile.veteranDamageMult).toBe(1.5);
     });
 });

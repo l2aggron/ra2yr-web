@@ -1,10 +1,12 @@
 import { foldObjectParts, foldPlayerParts, type ObjectHashParts, type TraitHashPart } from '@/game/HashParts';
-import { tagNumber, type DesyncReport, type TurnRecord } from '@/network/desync/DesyncReport';
+import { tagNumber, type DesyncObjectState, type DesyncPlayerState, type DesyncReport, type TurnRecord } from '@/network/desync/DesyncReport';
 
 // The first difference between two peers' reports (SPEC-NET-DESYNC-6..9). "First" follows the
 // order `Game.getHash` reads its parts: the last random, the next object id, the objects, the
-// players, the alliances, the game traits. The checkpoint parts name the object and the trait;
-// the state at the stop tick names the field (it can be up to turnTicks + k ticks later).
+// players, the alliances, the game traits. Within an object: id, owner, position, fields, traits;
+// within a player: credits, enemy index, anger, fields, production, traits (SPEC-NET-HASHCOV-7).
+// The checkpoint parts name the object, the member and the trait; the state at the stop tick names
+// the field (it can be up to turnTicks + k ticks later).
 
 export interface DesyncObjectRef {
     id: number;
@@ -93,9 +95,15 @@ function firstPartsDiff(ra: DesyncReport, rb: DesyncReport): DesyncDiff | null {
         if (!same(objA.id, objB.id)) {
             return stateDiff({ member: 'objects', object: ref, field: 'id', a: objA.id, b: objB.id });
         }
+        if (!same(objA.owner, objB.owner)) {
+            return stateDiff({ member: 'objects', object: ref, field: 'owner', a: objA.owner, b: objB.owner });
+        }
         const position = firstIndexDiff(objA.position, objB.position);
         if (position !== null) {
             return stateDiff({ member: 'objects', object: ref, field: 'position', a: objA.position, b: objB.position });
+        }
+        if (!same(objA.fields, objB.fields)) {
+            return stateDiff({ member: 'objects', object: ref, ...memberFieldDiff('fields', stateObject(ra, objA)?.fields, stateObject(rb, objB)?.fields) });
         }
         const trait = firstTraitDiff(objA.traits, objB.traits);
         const field = trait ? firstFieldDiff(stateTrait(ra, objA, trait.name), stateTrait(rb, objB, trait.name)) : null;
@@ -119,6 +127,11 @@ function firstPartsDiff(ra: DesyncReport, rb: DesyncReport): DesyncDiff | null {
         }
         if (firstIndexDiff(playerA.anger, playerB.anger) !== null) {
             return stateDiff({ ...base, field: 'anger', a: playerA.anger, b: playerB.anger });
+        }
+        for (const key of ['fields', 'production'] as const) {
+            if (!same(playerA[key], playerB[key])) {
+                return stateDiff({ ...base, ...memberFieldDiff(key, statePlayer(ra, playerA.name)?.[key], statePlayer(rb, playerB.name)?.[key]) });
+            }
         }
         const trait = firstTraitDiff(playerA.traits, playerB.traits);
         return stateDiff({ ...base, trait: trait?.name ?? null });
@@ -153,10 +166,33 @@ function firstTraitDiff(xs: TraitHashPart[], ys: TraitHashPart[]): TraitHashPart
     return null;
 }
 
+/** The debug state of one object at the stop tick, or undefined. */
+function stateObject(report: DesyncReport, obj: ObjectHashParts): DesyncObjectState | undefined {
+    return report.state?.objects.find((candidate) => candidate.id === obj.id);
+}
+
+/** The debug state of one player at the stop tick, or undefined. */
+function statePlayer(report: DesyncReport, name: string): DesyncPlayerState | undefined {
+    return report.state?.players.find((candidate) => candidate.name === name);
+}
+
 /** The debug state of one trait of one object at the stop tick, or undefined. */
 function stateTrait(report: DesyncReport, obj: ObjectHashParts, traitName: string): unknown {
-    const traits = report.state?.objects.find((candidate) => candidate.id === obj.id)?.traits;
+    const traits = stateObject(report, obj)?.traits;
     return traits ? own(traits, traitName) : undefined;
+}
+
+/**
+ * The field of a member whose hash differs (`fields` or `production`): `<member>.<path>` of the
+ * first leaf that differs at the stop tick. The member alone where the state holds no difference
+ * under it, or where one side holds no tree (a house without production).
+ */
+function memberFieldDiff(member: string, a: unknown, b: unknown): { field: string; a?: unknown; b?: unknown } {
+    const diff = firstFieldDiff(a, b);
+    if (!diff) {
+        return { field: member };
+    }
+    return { field: diff.path === '(value)' ? member : `${member}.${diff.path}`, a: diff.a, b: diff.b };
 }
 
 interface FieldDiff {

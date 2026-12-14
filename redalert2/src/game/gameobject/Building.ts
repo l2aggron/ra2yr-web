@@ -34,6 +34,7 @@ import { Vector2 } from "@/game/math/Vector2";
 import { DelayedKillTrait } from "@/game/gameobject/trait/DelayedKillTrait";
 import { BuildStatusChangeEvent } from "@/game/event/BuildStatusChangeEvent";
 import { NotifyBuildStatus } from "@/game/gameobject/trait/interface/NotifyBuildStatus";
+import { pushHashDouble, pushHashString } from "@/util/math";
 export class Building extends Techno {
     public showWeaponRange: boolean = false;
     public direction: number = 0;
@@ -249,6 +250,26 @@ export class Building extends Techno {
         this.attackTrait?.setDisabled(this.buildStatus !== BuildStatus.Ready ||
             (!!this.poweredTrait && !this.poweredTrait.isPoweredOn()));
         super.update(context);
+    }
+    /**
+     * SPEC-NET-HASHCOV-7, after the Techno fields: the raw `_buildStatus`, the direction as a
+     * double, the secret lab's type by name (-1 for none).
+     * Skipped: showWeaponRange (the placement UI writes it); lastBuildStatus (equal to
+     * `_buildStatus` outside one setBuildStatus call).
+     */
+    getHashFields(out: number[]): void {
+        super.getHashFields(out);
+        out.push(this._buildStatus);
+        pushHashDouble(out, this.direction);
+        pushHashString(out, this.secretProduction?.name);
+    }
+    debugGetFields(): Record<string, unknown> {
+        return {
+            ...super.debugGetFields(),
+            buildStatus: this._buildStatus,
+            direction: this.direction,
+            secretProduction: this.secretProduction?.name ?? null,
+        };
     }
     setBuildStatus(status: BuildStatus, context: any): void {
         this._buildStatus = status;

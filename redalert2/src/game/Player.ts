@@ -1,7 +1,7 @@
 import { Color } from '@/util/Color';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { Traits } from '@/game/Traits';
-import { fnv32a } from '@/util/math';
+import { fnv32a, pushHashDouble, pushHashString } from '@/util/math';
 import { traitHashParts, type PlayerHashParts } from '@/game/HashParts';
 import { Country } from '@/game/Country';
 import type { Production } from '@/game/player/production/Production';
@@ -300,22 +300,71 @@ export class Player {
         return (this.production.hasVeteranType(factoryType) ||
             this.country.hasVeteranUnit(object.type, object.name));
     }
+    /**
+     * SPEC-NET-HASHCOV-7, in the order `foldPlayerParts` reads: credits as a double, the enemy
+     * index, the anger nodes, the fields (`getHashFields`), the production (`Production.getHash`,
+     * -1 for none), then each trait's hash.
+     */
     getHash(): number {
-        return fnv32a([
-            this.credits,
-            // Retail stores EnemyHouseIndex; the node position names the same
-            // house on every client because the nodes follow the player list.
-            this.enemyHouse ? this.angerNodes.findIndex(node => node.house === this.enemyHouse) : -1,
+        const out: number[] = [];
+        pushHashDouble(out, this.credits);
+        out.push(
+            this.enemyIndex(),
             ...this.angerNodes.map(node => node.anger),
+            this.getFieldsHash(),
+            this.production?.getHash() ?? -1,
             ...this.traits.getAll().map(trait => trait.getHash?.() ?? 0)
-        ]);
+        );
+        return fnv32a(out);
+    }
+    /**
+     * Retail stores EnemyHouseIndex; the node position names the same house on every client
+     * because the nodes follow the player list. -1 for no enemy.
+     */
+    private enemyIndex(): number {
+        return this.enemyHouse ? this.angerNodes.findIndex(node => node.house === this.enemyHouse) : -1;
+    }
+    /**
+     * SPEC-NET-HASHCOV-7, in debugGetFields key order: defeated, resigned, dropped, score,
+     * cheerCooldownTicks, then limitedUnitsBuiltByName as its size and per entry the name and
+     * the count (BuildLimit reads it).
+     * Skipped: the score-screen counters (unitsBuiltByType, scoredBuilt, unitsKilledByType,
+     * unitsLostByType, buildingsCaptured, cratesPickedUp, finalScore), which only the score
+     * screen and the diplomacy screen read; the owned-object sets (each object folds its owner);
+     * the constructor and setup fields (name, country, color, iq, edge, difficulty and
+     * multipliers, isAi, allyNames, hasThreatNode).
+     */
+    private getHashFields(out: number[]): void {
+        out.push(this.defeated ? 1 : 0, this.resigned ? 1 : 0, this.dropped ? 1 : 0, this.score, this.cheerCooldownTicks);
+        out.push(this.limitedUnitsBuiltByName.size);
+        for (const [name, count] of this.limitedUnitsBuiltByName) {
+            pushHashString(out, name);
+            out.push(count);
+        }
+    }
+    private getFieldsHash(): number {
+        const out: number[] = [];
+        this.getHashFields(out);
+        return fnv32a(out);
+    }
+    debugGetFields(): Record<string, unknown> {
+        return {
+            defeated: this.defeated,
+            resigned: this.resigned,
+            dropped: this.dropped,
+            score: this.score,
+            cheerCooldownTicks: this.cheerCooldownTicks,
+            limitedUnitsBuiltByName: [...this.limitedUnitsBuiltByName],
+        };
     }
     getHashParts(): PlayerHashParts {
         return {
             name: this.name,
             credits: this.credits,
-            enemyIndex: this.enemyHouse ? this.angerNodes.findIndex(node => node.house === this.enemyHouse) : -1,
+            enemyIndex: this.enemyIndex(),
             anger: this.angerNodes.map(node => node.anger),
+            fields: this.getFieldsHash(),
+            production: this.production?.getHash() ?? -1,
             traits: traitHashParts(this.traits.getAll()),
         };
     }
@@ -323,6 +372,8 @@ export class Player {
         return {
             name: this.name,
             credits: this.credits,
+            fields: this.debugGetFields(),
+            production: this.production?.debugGetState() ?? null,
             traits: this.traits.getAll().reduce((acc, trait) => {
                 const state = trait.debugGetState?.();
                 if (state !== undefined) {

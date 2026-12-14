@@ -1,4 +1,5 @@
 import { EventDispatcher } from '@/util/event';
+import { fnv32a, pushHashDouble, pushHashString } from '@/util/math';
 export enum QueueType {
     Structures = 0,
     Armory = 1,
@@ -201,5 +202,38 @@ export class ProductionQueue {
     }
     notifyUpdated() {
         this._onUpdate.dispatch(this);
+    }
+    /**
+     * SPEC-NET-HASHCOV-7, in debugGetState key order: type, status, maxSize, currentSize, the
+     * items length, then per item its rules name, quantity and four doubles (creditsEach,
+     * creditsSpent, creditsSpentLeftover, progress). Skipped: maxItemQuantity (constructor).
+     */
+    getHash(): number {
+        const out: number[] = [this.type, this._status, this._maxSize, this.size, this.items.length];
+        for (const item of this.items) {
+            pushHashString(out, item.rules?.name);
+            out.push(item.quantity);
+            pushHashDouble(out, item.creditsEach);
+            pushHashDouble(out, item.creditsSpent);
+            pushHashDouble(out, item.creditsSpentLeftover);
+            pushHashDouble(out, item.progress);
+        }
+        return fnv32a(out);
+    }
+    debugGetState() {
+        return {
+            type: this.type,
+            status: this._status,
+            maxSize: this._maxSize,
+            currentSize: this.size,
+            items: this.items.map((item) => ({
+                name: item.rules?.name ?? null,
+                quantity: item.quantity,
+                creditsEach: item.creditsEach,
+                creditsSpent: item.creditsSpent,
+                creditsSpentLeftover: item.creditsSpentLeftover,
+                progress: item.progress,
+            })),
+        };
     }
 }

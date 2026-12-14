@@ -14,8 +14,9 @@
 // the scripted player's own actions take effect, the hash keeps changing),
 // and the comparator is fired on purpose by a run that draws one extra
 // random number before update() of a known tick (AC-2), and by a run that
-// changes one object field without touching the generator (AC-9), and by a run
-// that adds a quarter of experience to one object (task hash-coverage AC-21). Acceptance
+// changes one object field without touching the generator (AC-9), by a run
+// that adds a quarter of experience to one object (task hash-coverage AC-21), and by a run
+// that swaps one building's owner (task hash-coverage-objects AC-11). Acceptance
 // criteria AC-1..AC-9 of kflow/tasks/ACTIVE/determinism-double-run; each test names the one it
 // decides (AC-6, B created only after A finished, is getRuns below; AC-8 is the
 // measured time of this file).
@@ -381,10 +382,12 @@ const perturbedState: {
     prngAt?: number;
     hp?: { tick: number; before: number; after: number; conYardId: number };
     xp?: { tick: number; before: number; after: number; objectId: number; name: string };
+    owner?: { tick: number; objectId: number; name: string; from: string; to: string };
 } = {};
 let prngRun: Promise<RunResult> | undefined;
 let hpRun: Promise<RunResult> | undefined;
 let xpRun: Promise<RunResult> | undefined;
+let ownerRun: Promise<RunResult> | undefined;
 function getPrngRun() {
     prngRun ??= runGame(PERTURB_RUN_TICKS, (game, tick) => {
         if (tick !== PERTURB_TICK) return;
@@ -423,6 +426,24 @@ function getXpRun() {
         perturbedState.xp = { tick, before, after: trait.xp, objectId: veteran.id, name: veteran.name };
     });
     return xpRun;
+}
+
+/**
+ * Task hash-coverage-objects AC-11/12: one weaponless building of the scripted player gets a bot
+ * house as its owner, by the field alone (no ownership bookkeeping, no random draw). Before
+ * 8.2c-3 no getHash read the owner, so the hash of that tick stayed equal.
+ */
+function getOwnerRun() {
+    ownerRun ??= runGame(PERTURB_RUN_TICKS, (game, tick) => {
+        if (tick !== PERTURB_TICK) return;
+        const from = game.getPlayerByName(SCRIPTED_PLAYER);
+        const building = from.getOwnedObjects().find((obj: any) => obj.isBuilding() && !obj.armedTrait);
+        const to = game.getCombatants().find((player: any) => player.isAi);
+        if (!building || !to) return;
+        building.owner = to;
+        perturbedState.owner = { tick, objectId: building.id, name: building.name, from: from.name, to: to.name };
+    });
+    return ownerRun;
 }
 
 describe.skipIf(!gameRes.dir)('determinism double run (real games, one seed)', () => {
@@ -555,6 +576,29 @@ describe.skipIf(!gameRes.dir)('determinism double run (real games, one seed)', (
         expect(diff.trait).toBe('VeteranTrait');
         expect(diff.field).toBe('xp');
         expect(diff.b).toBe((diff.a as number) + 0.25);
+    }, RUN_TIMEOUT_MS);
+
+    test('8.2c-3 AC-11: one building\'s owner swapped before update() of tick k fails the comparison at exactly tick k', async () => {
+        const { a } = await getRuns();
+        const perturbed = await getOwnerRun();
+        const changed = perturbedState.owner;
+        expect(changed?.tick).toBe(PERTURB_TICK);
+        expect(changed!.to).not.toBe(changed!.from);
+        const mismatch = firstMismatch(a.hashes, perturbed.hashes, PERTURB_RUN_TICKS);
+        expect(mismatch).toEqual({ tick: PERTURB_TICK, hashA: a.hashes[PERTURB_TICK], hashB: perturbed.hashes[PERTURB_TICK] });
+    }, RUN_TIMEOUT_MS);
+
+    test('8.2c-3 AC-12: the diff of that run names the building and the field owner', async () => {
+        const { a } = await getRuns();
+        const perturbed = await getOwnerRun();
+        const changed = perturbedState.owner!;
+        const diff = diffDesyncReports(a.report, perturbed.report);
+        expect(diff.kind).toBe('state');
+        if (diff.kind !== 'state') return;
+        expect(diff.member).toBe('objects');
+        expect(diff.object).toMatchObject({ id: changed.objectId, name: changed.name, owner: changed.from });
+        expect(diff.field).toBe('owner');
+        expect({ a: diff.a, b: diff.b }).toEqual({ a: changed.from, b: changed.to });
     }, RUN_TIMEOUT_MS);
 
     test('desync-report AC-6: one extra random draw is named as the lastRandom member', async () => {

@@ -1,4 +1,5 @@
 import { Vector3 } from '@/game/math/Vector3';
+import { fnv32a, pushHashDouble } from '@/util/math';
 
 export enum FuseVerdict {
     /** Keep flying. */
@@ -63,5 +64,21 @@ export class BulletFuse {
         }
         this.distance = distance;
         return FuseVerdict.Flying;
+    }
+
+    /**
+     * SPEC-NET-HASHCOV-7, in debugGetState key order: ticks, distance (an int, truncated), the
+     * aim point as three doubles. Skipped: armDelay (set in the constructor, never written).
+     */
+    getHash(): number {
+        const out: number[] = [this.ticks, this.distance];
+        pushHashDouble(out, this.location.x);
+        pushHashDouble(out, this.location.y);
+        pushHashDouble(out, this.location.z);
+        return fnv32a(out);
+    }
+
+    debugGetState(): { ticks: number; distance: number; location: number[] } {
+        return { ticks: this.ticks, distance: this.distance, location: [this.location.x, this.location.y, this.location.z] };
     }
 }

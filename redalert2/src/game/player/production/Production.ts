@@ -2,6 +2,7 @@ import { QueueType, ProductionQueue } from './ProductionQueue';
 import { BuildCat, FactoryType } from '../../rules/TechnoRules';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { EventDispatcher } from '@/util/event';
+import { fnv32a, pushHashDouble } from '@/util/math';
 import { PrereqCategory } from '@/game/rules/GeneralRules';
 import { SideType } from '@/game/SideType';
 const PREREQ_MAP = new Map()
@@ -289,6 +290,42 @@ export class Production {
     }
     addStolenTech(type: SideType) {
         this.stolenTech.add(type);
+    }
+    /**
+     * SPEC-NET-HASHCOV-7, in debugGetState key order: buildSpeedModifier as a double; the
+     * queues count, then each `ProductionQueue.getHash()` in insertion order; primaryFactories
+     * count, then per entry the factory type and the building id; factoryCounts count, then
+     * type and count; veteranTypes count, then each type; stolenTech count, then each side.
+     * Skipped: player, gameOpts, rules, allAvailableObjects, maxTechLevel (constructor).
+     */
+    getHash(): number {
+        const out: number[] = [];
+        pushHashDouble(out, this.buildSpeedModifier);
+        out.push(this.queues.size);
+        for (const queue of this.queues.values()) {
+            out.push(queue.getHash());
+        }
+        out.push(this.primaryFactories.size);
+        for (const [type, building] of this.primaryFactories) {
+            out.push(type, building?.id ?? -1);
+        }
+        out.push(this.factoryCounts.size);
+        for (const [type, count] of this.factoryCounts) {
+            out.push(type, count);
+        }
+        out.push(this.veteranTypes.size, ...this.veteranTypes);
+        out.push(this.stolenTech.size, ...this.stolenTech);
+        return fnv32a(out);
+    }
+    debugGetState() {
+        return {
+            buildSpeedModifier: this.buildSpeedModifier,
+            queues: [...this.queues.values()].map((queue) => queue.debugGetState()),
+            primaryFactories: [...this.primaryFactories].map(([type, building]) => [type, building?.id ?? -1]),
+            factoryCounts: [...this.factoryCounts],
+            veteranTypes: [...this.veteranTypes],
+            stolenTech: [...this.stolenTech],
+        };
     }
     dispose() {
         this.queues.clear();

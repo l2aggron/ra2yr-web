@@ -7,7 +7,7 @@ import { Techno } from '@/game/gameobject/Techno';
 import { IdleActionTrait } from '@/game/gameobject/trait/IdleActionTrait';
 import { CrashableTrait } from '@/game/gameobject/trait/CrashableTrait';
 import { AgentTrait } from '@/game/gameobject/trait/AgentTrait';
-import { CrateBonuses } from '@/game/gameobject/unit/CrateBonuses';
+import { CrateBonuses, pushUnitHashFields, unitHashFieldsState } from '@/game/gameobject/unit/CrateBonuses';
 import { HarvesterTrait } from '@/game/gameobject/trait/HarvesterTrait';
 import { DockableTrait } from '@/game/gameobject/trait/DockableTrait';
 import { PanicTrait } from '@/game/gameobject/trait/PanicTrait';
@@ -91,6 +91,20 @@ export class Infantry extends Techno {
         }
         this.moveTrait.setDisabled([StanceType.Deployed, StanceType.Cheer].includes(value));
         this.attackTrait?.setDisabled([StanceType.Paradrop, StanceType.Cheer].includes(value));
+    }
+    /**
+     * SPEC-NET-HASHCOV-7, after the Techno fields: the raw `_stance` (the getter folds in the
+     * panic prone flag, which PanicTrait hashes), then the shared unit fields.
+     * Skipped: direction (MoveTrait folds `gameObject.direction`); isFiring (picks the
+     * sequence the renderer draws); infDeathType and deathAnimRemapHouse (the death animation).
+     */
+    getHashFields(out: number[]): void {
+        super.getHashFields(out);
+        out.push(this._stance);
+        pushUnitHashFields(out, this);
+    }
+    debugGetFields(): Record<string, unknown> {
+        return { ...super.debugGetFields(), stance: this._stance, ...unitHashFieldsState(this) };
     }
     isUnit(): boolean {
         return true;

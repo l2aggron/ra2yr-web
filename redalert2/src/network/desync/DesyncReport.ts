@@ -3,7 +3,9 @@ import type { GameHashParts, ObjectHashParts, PlayerHashParts, TraitHashPart } f
 // The report one peer saves when its checkpoint hash differs from a remote one
 // (SPEC-NET-DESYNC-2..5). Each peer saves its own; `diffDesyncReports` compares two.
 
-export const DESYNC_REPORT_VERSION = 1;
+// Version 2 (SPEC-NET-HASHCOV-7): object parts carry `fields`, player parts `fields` and `production`,
+// and the state carries the owner, the fields and the production. A version-1 file is rejected.
+export const DESYNC_REPORT_VERSION = 2;
 export const TURN_RING_MAX_TURNS = 256;
 export const TURN_RING_MAX_BYTES = 1024 * 1024;
 const MAX_STATE_DEPTH = 12;
@@ -47,13 +49,24 @@ export interface TurnRecord {
 
 export interface DesyncObjectState {
     id: number;
+    owner: string | null;
+    fields: Record<string, unknown>;
+    traits: Record<string, unknown>;
+}
+
+export interface DesyncPlayerState {
+    name: string;
+    credits: number;
+    fields: Record<string, unknown>;
+    /** `Production.debugGetState()`, null for a house without production. */
+    production: Record<string, unknown> | null;
     traits: Record<string, unknown>;
 }
 
 /** `debugGetState` of the game at `stopTick`, cut to what the diff reads. */
 export interface DesyncState {
     objects: DesyncObjectState[];
-    players: Array<{ name: string; credits: number; traits: Record<string, unknown> }>;
+    players: DesyncPlayerState[];
     traits: Record<string, unknown>;
 }
 
@@ -166,8 +179,14 @@ export function captureDesyncState(game: any): unknown {
     }
     const state = game.debugGetState();
     return {
-        objects: state.objects.map((obj: any) => ({ id: obj.id, traits: obj.traits })),
-        players: state.players.map((player: any) => ({ name: player.name, credits: player.credits, traits: player.traits })),
+        objects: state.objects.map((obj: any) => ({ id: obj.id, owner: obj.owner, fields: obj.fields, traits: obj.traits })),
+        players: state.players.map((player: any) => ({
+            name: player.name,
+            credits: player.credits,
+            fields: player.fields,
+            production: player.production,
+            traits: player.traits,
+        })),
         traits: state.traits,
     };
 }
@@ -301,6 +320,7 @@ function parseParts(value: unknown): GameHashParts {
                 name: str(o.name, `${where}.name`),
                 owner: o.owner === null ? null : str(o.owner, `${where}.owner`),
                 position: nums(o.position, `${where}.position`),
+                fields: partNum(o.fields, `${where}.fields`),
                 traits: parseTraitParts(o.traits, `${where}.traits`),
             };
         }),
@@ -312,6 +332,8 @@ function parseParts(value: unknown): GameHashParts {
                 credits: partNum(p.credits, `${where}.credits`),
                 enemyIndex: partNum(p.enemyIndex, `${where}.enemyIndex`),
                 anger: nums(p.anger, `${where}.anger`),
+                fields: partNum(p.fields, `${where}.fields`),
+                production: partNum(p.production, `${where}.production`),
                 traits: parseTraitParts(p.traits, `${where}.traits`),
             };
         }),
@@ -323,13 +345,26 @@ function parseParts(value: unknown): GameHashParts {
 function parseState(value: unknown): DesyncState {
     const state = obj(value, 'state');
     return {
-        objects: arr(state.objects, 'state.objects').map((item, i) => {
-            const o = obj(item, `state.objects[${i}]`);
-            return { id: num(o.id, `state.objects[${i}].id`), traits: obj(o.traits, `state.objects[${i}].traits`) };
+        objects: arr(state.objects, 'state.objects').map((item, i): DesyncObjectState => {
+            const where = `state.objects[${i}]`;
+            const o = obj(item, where);
+            return {
+                id: num(o.id, `${where}.id`),
+                owner: o.owner === null ? null : str(o.owner, `${where}.owner`),
+                fields: obj(o.fields, `${where}.fields`),
+                traits: obj(o.traits, `${where}.traits`),
+            };
         }),
-        players: arr(state.players, 'state.players').map((item, i) => {
-            const p = obj(item, `state.players[${i}]`);
-            return { name: str(p.name, `state.players[${i}].name`), credits: num(p.credits, `state.players[${i}].credits`), traits: obj(p.traits, `state.players[${i}].traits`) };
+        players: arr(state.players, 'state.players').map((item, i): DesyncPlayerState => {
+            const where = `state.players[${i}]`;
+            const p = obj(item, where);
+            return {
+                name: str(p.name, `${where}.name`),
+                credits: num(p.credits, `${where}.credits`),
+                fields: obj(p.fields, `${where}.fields`),
+                production: p.production === null ? null : obj(p.production, `${where}.production`),
+                traits: obj(p.traits, `${where}.traits`),
+            };
         }),
         traits: obj(state.traits, 'state.traits'),
     };
