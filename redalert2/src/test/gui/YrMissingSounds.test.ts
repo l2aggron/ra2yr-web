@@ -116,6 +116,11 @@ describe('deploy voice and offline select voice', () => {
         handler.handleOrderPushed(unit({ voiceMove: 'Move', voiceSelect: 'Select' }), 1, OrderFeedbackType.Deploy);
         expect(ui).toEqual([]);
     });
+    test('an order pushed with nothing selected plays nothing and does not throw', () => {
+        const { handler, ui } = setup();
+        expect(() => handler.handleOrderPushed(undefined, 1, OrderFeedbackType.None)).not.toThrow();
+        expect(ui).toEqual([]);
+    });
     test('AC-11: DeployOrder carries the Deploy feedback type', () => {
         expect(new DeployOrder({}, true).feedbackType).toBe(OrderFeedbackType.Deploy);
         expect(new DeployOrder({}, false).feedbackType).toBe(OrderFeedbackType.Deploy);

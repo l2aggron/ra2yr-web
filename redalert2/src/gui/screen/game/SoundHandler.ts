@@ -651,7 +651,8 @@ export class SoundHandler {
         }
     }
     handleOrderPushed(unit: any, orderType: any, feedbackType: any, feedbackWeapon?: any): void {
-        if (!canTakeOrders(unit)) {
+        // A key order (deploy, stop) is pushed even with nothing selected: no unit, no voice.
+        if (!unit || !canTakeOrders(unit)) {
             return;
         }
         const now = Date.now();
