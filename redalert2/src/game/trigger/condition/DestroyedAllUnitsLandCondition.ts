@@ -18,7 +18,7 @@ export class DestroyedAllUnitsLandCondition extends TriggerCondition {
                 return false;
             }
             const target = event.target;
-            if (!target.isUnit() || target.owner.country?.id !== this.houseId) {
+            if (!target.isUnit() || target.owner?.country?.id !== this.houseId) {
                 return false;
             }
             return !this.hasLandUnitsLeft(target.owner);

@@ -18,7 +18,7 @@ export class DestroyedAllUnitsNavalCondition extends TriggerCondition {
                 return false;
             }
             const target = event.target;
-            if (!target.isVehicle() || target.owner.country?.id !== this.houseId) {
+            if (!target.isVehicle() || target.owner?.country?.id !== this.houseId) {
                 return false;
             }
             const remainingNavalUnits = target.owner

@@ -1,3 +1,4 @@
+import { ObjectType } from "@/engine/type/ObjectType";
 import { EventType } from "@/game/event/EventType";
 import { TriggerCondition } from "@/game/trigger/TriggerCondition";
 export class DestroyedAllBuildingsCondition extends TriggerCondition {
@@ -7,24 +8,49 @@ export class DestroyedAllBuildingsCondition extends TriggerCondition {
         super(event, trigger);
         this.houseId = Number(event.params[1]);
     }
-    check(event: any, events: any[]): boolean {
+    check(context: any, events: any[]): boolean {
         if (this.allDestroyed) {
             return true;
         }
+        // ceiling: fires only on a destroy event, so a house whose last counted building is sold or captured
+        // never meets it; retail reads the counter whenever it polls (0x71E940). Upgrade path: a per-house
+        // significant-building count updated on add/remove, read on every check.
         const hasDestroyedAll = events.some((event) => {
             if (event.type !== EventType.ObjectDestroy) {
                 return false;
             }
             const target = event.target;
             const isTargetBuilding = target.isBuilding();
-            const isTargetOwner = target.owner.country?.id === this.houseId;
-            const hasNoBuildings = !target.owner.buildings.size;
-            return isTargetBuilding && isTargetOwner && hasNoBuildings;
+            const isTargetOwner = target.owner?.country?.id === this.houseId;
+            return isTargetBuilding && isTargetOwner && !this.hasBuildingsLeft(target.owner, context.rules);
         });
         if (hasDestroyedAll) {
             this.allDestroyed = true;
         }
         return hasDestroyedAll;
+    }
+    /**
+     * Retail reads the house counter OwnedBuildings (HouseClass+0x2F0, event 10 at 0x71E940 c:657755), which
+     * skips a building whose type has Insignificant or DontScore (0x4FF700 c:216195-216260). A building whose
+     * UndeploysInto unit (type+1032) has ResourceGatherer=yes (type+1516, read at c:649582) goes to the unit
+     * counter +744 instead (0x4FF700 / 0x4FF550 c:216243-216250): YAREFN -> SMIN. A destroyed building is out
+     * of the count already.
+     * ceiling: the same branch also sends a building to the unit counter when its vtable slot +0x80 returns
+     * true; that slot is unidentified and unported. Upgrade path: name the slot in the decompile and test it here.
+     */
+    private hasBuildingsLeft(owner: any, rules: any): boolean {
+        for (const building of owner.buildings) {
+            if (!building.isDestroyed && !building.rules.insignificant && !building.rules.dontScore &&
+                !this.undeploysIntoGatherer(building, rules)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    private undeploysIntoGatherer(building: any, rules: any): boolean {
+        const undeploysInto: string = building.rules.undeploysInto;
+        return !!undeploysInto && rules.hasObject(undeploysInto, ObjectType.Vehicle) &&
+            rules.getObject(undeploysInto, ObjectType.Vehicle).resourceGatherer;
     }
     /** SPEC-NET-HASHCOV-8: the latch that holds once the house lost everything the condition counts. */
     getHashFields(out: number[]): void {
