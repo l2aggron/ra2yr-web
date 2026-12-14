@@ -14,7 +14,7 @@ export interface InfiltrationOutcome {
     victimEvent: boolean;
     /** Same for the spy owner. */
     spyEvent: boolean;
-    /** The victim owns a SpySat building; retail flag +22394 (ceiling: powered state is not checked, row 1.8n-5). */
+    /** The victim's SpySat flag, retail +22394 (MapShroudTrait.isSpySatActive, SPEC-DIS-20). */
     victimSpySat: boolean;
 }
 
@@ -26,13 +26,12 @@ export class AgentTrait {
         const radar = game.traits.get(RadarTrait);
         const victimEvent = radar.addEventForPlayer(RadarEventType.BuildingInfiltrated, target.owner, target.tile, game, true);
         const spyEvent = radar.addEventForPlayer(RadarEventType.BuildingInfiltrated, agent.owner, target.tile, game, true);
-        const victimSpySat = [...target.owner.buildings].some((b: any) => b.rules.spySat);
+        const victimSpySat = game.mapShroudTrait.isSpySatActive(target.owner);
         const outcome = (branch: InfiltrationBranch): InfiltrationOutcome => ({ branch, victimEvent, spyEvent, victimSpySat });
         // The branches are an if/else chain in retail (c:74185-74292): only the first matching one takes effect.
         if (target.rules.radar) {
-            if (!victimSpySat) {
-                game.mapShroudTrait.resetShroud(target.owner, game);
-            }
+            // Retail ReshroudMap 0x50BD10 tests the flag itself.
+            game.mapShroudTrait.reshroudMap(target.owner, game);
             return outcome(InfiltrationBranch.Radar);
         }
         if (target.rules.power > 0) {

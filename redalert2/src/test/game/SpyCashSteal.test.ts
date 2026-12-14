@@ -33,6 +33,7 @@ function steal(credits: number, p: number) {
         rules: { general: { radar: radarRules, spyMoneyStealPercent: p }, ai: { buildTech: [] } },
         events: { dispatch: () => undefined },
         traits: { get: () => radar },
+        mapShroudTrait: { isSpySatActive: () => false },
     };
     const outcome = new AgentTrait().infiltrate({ owner: spy }, target, game);
     return { victim, spy, outcome };

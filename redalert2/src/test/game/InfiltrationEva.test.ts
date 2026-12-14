@@ -38,7 +38,6 @@ function house(name: string, extra: any = {}): any {
 function setup(spec: { rules?: any; superWeapon?: boolean; factoryType?: any; buildTech?: boolean; victimSpySat?: boolean } = {}) {
     const victim = house('victim');
     const spy = house('spy');
-    if (spec.victimSpySat) victim.buildings.add({ rules: { spySat: true } });
     const timer = { resetTimer: () => { timer.resets++; }, resets: 0 };
     const target: any = {
         name: 'BLDG', owner: victim, tile: at(10, 10),
@@ -56,7 +55,7 @@ function setup(spec: { rules?: any; superWeapon?: boolean; factoryType?: any; bu
         },
         events: { dispatch: (e: any) => dispatched.push(e) },
         traits: { get: (c: any) => (c === RadarTrait ? radar : undefined) },
-        mapShroudTrait: { resetShroud: (h: any) => resets.push(h) },
+        mapShroudTrait: { isSpySatActive: () => !!spec.victimSpySat, reshroudMap: (h: any) => resets.push(h) },
     };
     const agent: any = { owner: spy };
     return { victim, spy, target, game, agent, dispatched, resets, timer };
@@ -119,12 +118,22 @@ describe('branch chain', () => {
         expect(run(s)?.branch).toBe(B.TechSteal);
         expect(s.timer.resets).toBe(0);
     });
-    test('1.8n-2 AC-9 a victim with a SpySat building still reports Radar for a radar building and resets no shroud', () => {
+    test('1.8n-2 AC-9 a victim with a SpySat building still reports Radar for a radar building and calls reshroudMap', () => {
         const s = setup({ rules: { radar: true }, victimSpySat: true });
         const outcome = run(s);
         expect(outcome?.branch).toBe(B.Radar);
         expect(outcome?.victimSpySat).toBe(true);
-        expect(s.resets.length).toBe(0);
+        expect(s.resets.length).toBe(1);
+    });
+    test('1.8n-5 AC-12 a radar building infiltrated calls reshroudMap for the victim', () => {
+        const s = setup({ rules: { radar: true } });
+        run(s);
+        expect(s.resets).toEqual([s.victim]);
+    });
+    test('1.8n-5 AC-13 a victim whose SpySat flag is off reports victimSpySat false', () => {
+        const s = setup({ rules: { radar: true } });
+        s.victim.buildings.add({ rules: { spySat: true } });
+        expect(run(s)?.victimSpySat).toBe(false);
     });
 });
 

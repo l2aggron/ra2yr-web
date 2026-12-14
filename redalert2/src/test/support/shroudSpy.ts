@@ -24,6 +24,7 @@ export function shroudTraitFor(alliances: any, combatants: any[], isCampaign = f
     const trait = new MapShroudTrait(map, alliances);
     return {
         trait,
+        gameState,
         init: () => trait.init(gameState),
         spawn: (object: any) => onOccupation!({ object, type: 'added' }),
     };

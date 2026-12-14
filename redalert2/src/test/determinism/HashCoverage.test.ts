@@ -1341,6 +1341,7 @@ const TABLE_REST: TraitCase[] = [
             isCampaign: false,
             revealedToAll: new Set([ref(1)]),
             gapGenerators: new Set([ref(2)]),
+            spySatActive: new Set([house('A')]),
             shroudByPlayer: new Map([[house('A'), makeShroud()], [house('B'), makeShroud()]]),
         }),
         fields: [
@@ -1349,6 +1350,7 @@ const TABLE_REST: TraitCase[] = [
             { field: 'revealedToAll id', stateKey: 'revealedToAll', mutate: (t) => (t.revealedToAll = new Set([ref(4)])) },
             { field: 'gapGenerators size', stateKey: 'gapGenerators', mutate: (t) => t.gapGenerators.clear() },
             { field: 'gapGenerators id', stateKey: 'gapGenerators', mutate: (t) => (t.gapGenerators = new Set([ref(5)])) },
+            { field: 'spySatActive', stateKey: 'spySatActive', mutate: (t) => t.spySatActive.add(house('B')) },
             { field: 'shroudByPlayer size', stateKey: 'shrouds', mutate: (t) => t.shroudByPlayer.set(house('C'), makeShroud()) },
             { field: 'shroudByPlayer player name', stateKey: 'shrouds', mutate: (t) => (t.shroudByPlayer = new Map([[house('A'), makeShroud()], [house('D'), makeShroud()]])) },
             { field: 'shroud tile', stateKey: 'shrouds', mutate: (t) => ([...t.shroudByPlayer.values()][1].tiles[4] = 1) },

@@ -7,17 +7,19 @@ import { NotifySpawn } from "@/game/trait/interface/NotifySpawn";
 import { NotifyUnspawn } from "@/game/trait/interface/NotifyUnspawn";
 import { RadarTrait } from "@/game/trait/RadarTrait";
 import { RadarEventType } from "@/game/rules/general/RadarRules";
-import { ObjectType } from "@/engine/type/ObjectType";
 import { NotifyPower } from "@/game/trait/interface/NotifyPower";
 import { NotifyElevationChange } from "@/game/trait/interface/NotifyElevationChange";
 import { controlsHouse } from "@/game/playerControl";
 import { fnv32a, pushHashString } from '@/util/math';
+import { BuildStatus } from '@/game/gameobject/BuildStatus';
 export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAllianceChange, NotifySpawn, NotifyUnspawn, NotifyPower, NotifyElevationChange {
     private map: any;
     private alliances: any;
     private shroudByPlayer: Map<any, any>;
     private revealedToAll: Set<any>;
     private gapGenerators: Set<any>;
+    /** Houses whose retail flag +0x577A (SpySat active) is set; see updateSpySat. */
+    private spySatActive: Set<any> = new Set();
     private isCampaign: boolean = false;
     private getCombatants: () => any[] = () => [];
     private handleTileOccupationUpdate: (params: {
@@ -72,6 +74,11 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
             this.revealObjects(playerShroud, combatant, gameState);
             playerShroud.update();
         }
+        // The shrouds exist now; a flag computed earlier would be set without the reveal.
+        this.spySatActive.clear();
+        for (const combatant of gameState.getCombatants()) {
+            this.updateSpySat(combatant, gameState);
+        }
     }
     [NotifyElevationChange.onElevationChange](object: any, gameState: any, previousElevation: number) {
         if (Math.floor(object.tileElevation) !== Math.floor(previousElevation)) {
@@ -86,17 +93,21 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
                 this.shroudByPlayer.delete(player);
             }
             else {
+                // ceiling: retail recomputes only on the RecheckRadar flag (HouseClass::AI c:210165-210175); the port
+                // walks every house's buildings each tick. Same result while the flag catches every change; upgrade
+                // path: a dirty flag set by the building events.
+                // ceiling: only houses with a shroud (combatants) are recomputed here; a non-combatant house that
+                // gains a SpySat (a ChangeHouse trigger) keeps its flag until an unspawn or owner change. Retail runs
+                // 0x508F60 for every house. Both clients agree, so no desync; upgrade path: walk the SpySat owners.
+                this.updateSpySat(player, gameState);
                 shroud.update();
             }
         }
     }
     [NotifyOwnerChange.onChange](object: any, previousOwner: any, gameState: any) {
-        if (object.isBuilding() &&
-            object.rules.spySat &&
-            (this.revealMap(object.owner, gameState),
-                previousOwner
-                    .getOwnedObjectsByType(ObjectType.Building)
-                    .find((e: any) => e.rules.spySat) || this.resetShroud(previousOwner, gameState))) {
+        if (object.isBuilding() && object.rules.spySat) {
+            this.updateSpySat(object.owner, gameState);
+            this.updateSpySat(previousOwner, gameState);
         }
         if (object.isSpawned) {
             for (const ally of this.sightRecipients(object.owner)) {
@@ -124,7 +135,7 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
     [NotifySpawn.onSpawn](object: any, gameState: any) {
         if (object.isBuilding()) {
             if (object.rules.spySat) {
-                this.revealMap(object.owner, gameState);
+                this.updateSpySat(object.owner, gameState);
             }
             if (object.rules.revealToAll) {
                 this.revealedToAll.add(object);
@@ -145,11 +156,8 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
     }
     [NotifyUnspawn.onUnspawn](object: any, gameState: any) {
         if (object.isBuilding()) {
-            if (object.rules.spySat &&
-                !object.owner
-                    .getOwnedObjectsByType(ObjectType.Building)
-                    .find((e: any) => e.rules.spySat)) {
-                this.resetShroud(object.owner, gameState);
+            if (object.rules.spySat) {
+                this.updateSpySat(object.owner, gameState);
             }
             if (object.rules.revealToAll) {
                 this.revealedToAll.delete(object);
@@ -166,6 +174,45 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
         this.updateGaps(gameState, player);
     }
     [NotifyPower.onPowerChange](player: any, gameState: any) { }
+    /** Retail house flag +0x577A for `player`. */
+    isSpySatActive(player: any): boolean {
+        return this.spySatActive.has(player);
+    }
+    /**
+     * Retail sub_508F60 (c:222915-222977, asm:469576-469690). The FIRST building of the house that has the SpySat
+     * type flag, is not in limbo, is on the map and is not being sold decides; the flag is on when that building's
+     * warped-out byte is clear (vtbl+0x1D4 = BuildingClass [ecx+270h], asm:1344261-1344264). A house with no such
+     * building has the flag off. Power is never read. The flag goes on BEFORE revealMap (its updateGaps reads it) and
+     * off BEFORE resetShroud.
+     * ceiling: the retail next-mission = Selling test and the campaign byte +0x41B test are not ported; selling is
+     * BuildStatus.BuildDown. Upgrade path: read the mission fields once buildings carry them.
+     * ceiling: SpySatActivationSound/SpySatDeactivationSound (Rules+0x220/0x224) are not played here.
+     */
+    updateSpySat(player: any, gameState: any): void {
+        let first: any;
+        for (const building of player.buildings) {
+            if (building.rules.spySat && !building.limboData && building.isSpawned && building.buildStatus !== BuildStatus.BuildDown) {
+                first = building;
+                break;
+            }
+        }
+        const want = !!first && !first.warpedOutTrait.isActive();
+        const has = this.spySatActive.has(player);
+        if (want && !has) {
+            this.spySatActive.add(player);
+            this.revealMap(player, gameState);
+        }
+        else if (!want && has) {
+            this.spySatActive.delete(player);
+            this.resetShroud(player, gameState);
+        }
+    }
+    /** Retail ReshroudMap 0x50BD10 (c:225264-225271): resets the shroud only while the flag is off. */
+    reshroudMap(player: any, gameState: any): void {
+        if (!this.spySatActive.has(player)) {
+            this.resetShroud(player, gameState);
+        }
+    }
     revealMap(player: any, gameState: any) {
         this.shroudByPlayer.get(player)?.revealAll();
         this.markOwnGapTiles(gameState, player);
@@ -246,14 +293,22 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
             pushHashString(out, player?.name);
             out.push(shroud.getHash());
         }
+        // Only when non-empty, so a game without a SpySat keeps its hash array (skirmish pin 597318738).
+        if (this.spySatActive.size > 0) {
+            out.push(this.spySatActive.size);
+            for (const player of this.spySatActive) {
+                pushHashString(out, player?.name);
+            }
+        }
         return fnv32a(out);
     }
-    debugGetState(): { isCampaign: boolean; revealedToAll: number[]; gapGenerators: number[]; shrouds: Array<[string | null, number]> } {
+    debugGetState(): { isCampaign: boolean; revealedToAll: number[]; gapGenerators: number[]; shrouds: Array<[string | null, number]>; spySatActive?: string[] } {
         return {
             isCampaign: this.isCampaign,
             revealedToAll: [...this.revealedToAll].map((object) => object.id),
             gapGenerators: [...this.gapGenerators].map((object) => object.id),
             shrouds: [...this.shroudByPlayer].map(([player, shroud]): [string | null, number] => [player?.name ?? null, shroud.getHash()]),
+            ...(this.spySatActive.size > 0 ? { spySatActive: [...this.spySatActive].map((player) => player?.name) } : {}),
         };
     }
 }

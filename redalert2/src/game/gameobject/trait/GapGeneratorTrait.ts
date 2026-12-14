@@ -92,7 +92,7 @@ export class GapGeneratorTrait {
                             }
                         }
                     }
-                    else if ([...combatant.buildings].some(b => b.rules.spySat)) {
+                    else if (context.mapShroudTrait.isSpySatActive(combatant)) {
                         shroud.revealAround(building.tile, this.radiusTiles);
                     }
                 }
