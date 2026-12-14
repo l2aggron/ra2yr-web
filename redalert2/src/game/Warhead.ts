@@ -95,7 +95,7 @@ interface HealthTrait {
     getHitPoints(): number;
     getMaxHitPoints(): number;
     inflictDamage(amount: number, weaponInfo?: WeaponInfo, gameWorld?: GameWorld): void;
-    healBy(amount: number, healer: GameObject, gameWorld: GameWorld): void;
+    healBy(amount: number, healer: GameObject | undefined, gameWorld: GameWorld): void;
 }
 interface GameObjectRules {
     armor: ArmorType;
@@ -862,8 +862,8 @@ export class Warhead {
                     continue;
                 const healthTrait = obj.healthTrait!;
                 if (finalDamage < 0) {
-                    if (!sourceObj)
-                        throw new Error("Expected healer object to be set");
+                    // A heal bullet whose Owner expired heals with a null source, as retail
+                    // ReceiveDamage takes negative damage from a null attacker (task 1.9h).
                     healthTrait.healBy(-finalDamage, sourceObj, gameWorld);
                     if (healthTrait.health === 100)
                         break;

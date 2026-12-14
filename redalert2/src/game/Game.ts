@@ -712,6 +712,14 @@ export class Game {
      * other limbo (transport, garrison, hospital) drops it from the world.
      */
     limboObject(obj: any, limboData: any) {
+        // Retail ObjectClass::Limbo 0x5F4D30 always calls Disappear(1) (c:418541), so every
+        // limbo (transport, garrison, hospital, dock, LimboLaunch) expires the bullets in flight.
+        // A LimboLaunch shot is created after this call (Weapon.fire), as retail Init writes
+        // Owner again after Limbo (c:633851-633867), so it keeps its shooter.
+        // ceiling: a Tank Bunker's dug-in tank (`keepRendered`) also lands here; retail's
+        // limbo of that tank is unread. Upgrade path: read the bunker entry and skip this call
+        // for `keepRendered` if retail keeps the tank's Owner on its bullets.
+        this.expireBulletOwners(obj);
         obj.limboData = limboData;
         this.doUnspawnObject(obj, !!limboData.keepRendered);
     }
@@ -781,10 +789,36 @@ export class Game {
         });
         this.events.dispatch(new ObjectUnspawnEvent(obj));
     }
+    /**
+     * Retail AnnounceExpiredPointer 0x7258D0 walks every object for the one that leaves
+     * (c:664103-664116), and BulletClass::PointerExpired 0x4684E0 nulls a bullet's Owner when
+     * it is the leaver (c:83357-83359). Only a techno owns bullets, and every spawned
+     * projectile is in `updatableObjects` (doSpawnObject); the flag set here only marks, so
+     * the walk order does not reach the hash.
+     * ceiling: walks every updatable object on each techno death and limbo; a projectile set
+     * kept beside `updatableObjects` is the upgrade path if this shows in a profile.
+     * ceiling: exits through `unspawnObject` (a sold building, a deploy morph, an aircraft leaving
+     * the map) do not walk, so their bullets in flight keep the owner; retail for those exits is unread.
+     */
+    expireBulletOwners(obj: any): void {
+        if (!obj.isTechno()) {
+            return;
+        }
+        for (const other of this.updatableObjects) {
+            if (other.isProjectile()) {
+                other.expireOwner(obj);
+            }
+        }
+    }
     destroyObject(obj: any, killer?: any, silent: boolean = false, skipEvents: boolean = false) {
         if (obj.isDestroyed) {
             throw new Error(`Object with ID "${obj.id}" is already destroyed`);
         }
+        // Retail ReceiveDamage 0x5F5390 calls Disappear at Health 0 (c:419003 -> c:418802), and
+        // the death weapon goes off after it with the dead techno as a fresh Owner. The port
+        // fires the death weapon below (onDestroy), so the walk runs first and that shot keeps
+        // its Owner.
+        this.expireBulletOwners(obj);
         if (obj.isTechno()) {
             // Retail Record_The_Kill 0x702D40 (c:636133-636225): the killer's house gains the
             // victim type's actual cost for the victim's owner, x2 veteran, x3 elite, and 0 for
@@ -806,8 +840,9 @@ export class Game {
             // Retail Record_The_Kill 0x702D40 (c:636170-636290): a DontScore type, and a
             // building of an Insignificant type, change neither counter.
             if (!obj.rules.dontScore && !(obj.isBuilding() && obj.rules.insignificant)) {
-                // The kill counter has no alliance or combatant test (c:636262-636268).
-                killer?.player.addUnitsKilled(obj.type, 1);
+                // The kill counter has no alliance or combatant test (c:636262-636268). A
+                // bullet whose Owner expired has no house and counts no kill (c:636264).
+                killer?.player?.addUnitsKilled(obj.type, 1);
                 // The loss goes to the present owner (c:636262, c:636277-636280).
                 // ceiling: retail counts a building loss only WHEN OwnerCountryIndex
                 // (building+0x53C) is not -1; which buildings keep -1 is unread, so the port counts every one.

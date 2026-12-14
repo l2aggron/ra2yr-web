@@ -77,7 +77,7 @@ export class HealthTrait {
             world.events.dispatch(new InflictDamageEvent(this.gameObject, source, amount, this.health, oldHealth));
         }
     }
-    healBy(amount: number, source: GameObject, world: World): void {
+    healBy(amount: number, source: GameObject | undefined, world: World): void {
         if (amount < 0) {
             throw new Error("Can't heal by negative value " + amount);
         }

@@ -22,6 +22,7 @@ function fragmentTargets(opts: {
     inherited?: any; // a sub-bullet's parent shooter (inheritedOwner)
     fromPlayer: string; // the house the bullet was launched for
     isShrapnel?: boolean;
+    firerExpired?: boolean; // the shooter died or went into limbo while the bullet flew
 }) {
     const tiles = [SPACE(10, 10), ...opts.occupants.map((_, i) => SPACE(11 + i, 10))];
     const byCoords = new Map(tiles.map(t => [`${t.rx},${t.ry}`, t]));
@@ -87,6 +88,9 @@ function fragmentTargets(opts: {
             getGroundObjectsOnTile: () => [],
         },
     };
+    if (opts.firerExpired) {
+        p.expireOwner(opts.firer);
+    }
     p.detonate(game);
     return {
         /** Objects picked as fragment targets (technos; terrain is aimed at its tile). */
@@ -180,6 +184,18 @@ describe('shrapnel target filter (SPEC-PROJ-17, retail 0x46A310)', () => {
         const hit = fragmentTargets({ target: techno('third'), occupants: [formerMate, captorMate], edges: [], firer: shooter, fromPlayer: 'me' });
         expect(hit.objs).toContain(formerMate);
         expect(hit.objs).not.toContain(captorMate);
+    });
+
+    test('1.9h AC-12: a bullet whose shooter died in flight picks no occupier', () => {
+        // Retail PointerExpired 0x4684E0 nulls +0xB0 when the shooter leaves (c:83357-83359),
+        // so the ring walk sees Owner == null and admits nobody (c:84937-84961).
+        const shooter = techno('me');
+        const enemy = techno('enemy');
+        const oak = tree();
+        const hit = fragmentTargets({ target: techno('enemy'), occupants: [enemy, oak], edges: [], firer: shooter, fromPlayer: 'me', firerExpired: true });
+        expect(hit.objs).toEqual([]);
+        expect(hit.tilePicked(enemy)).toBe(false);
+        expect(hit.tilePicked(oak)).toBe(false);
     });
 
     test('1.9i AC-9: with an owner, a terrain occupier can be picked, the targeted tree included', () => {

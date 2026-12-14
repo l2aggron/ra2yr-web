@@ -1662,6 +1662,8 @@ function makeProjectile(): any {
         _fromObject: ref(43),
         // 1.9f: a sub-bullet's parent shooter (retail +0xB0 on a child bullet).
         inheritedOwner: ref(48),
+        // 1.9h: the shooter left (died or went into limbo) while the bullet flew.
+        ownerExpired: false,
         fromPlayer: house('Americans'),
         maxSpeed: 40,
         initialTileDistToTarget: 6.5,
@@ -1750,6 +1752,7 @@ const TABLE_OBJECTS: TraitCase[] = [
             projectileField('fromObject id', (t) => (t._fromObject = ref(47)), 'fromObject'),
             projectileField('inheritedOwner id (1.9f AC-14)', (t) => (t.inheritedOwner = ref(49)), 'inheritedOwner'),
             projectileField('inheritedOwner (absent) (1.9f AC-14)', (t) => (t.inheritedOwner = undefined), 'inheritedOwner'),
+            projectileField('ownerExpired (1.9h AC-17)', (t) => flip(t, 'ownerExpired'), 'ownerExpired'),
             projectileField('fromPlayer name', (t) => (t.fromPlayer = house('Russians')), 'fromPlayer'),
             projectileField('maxSpeed', (t) => bump(t, 'maxSpeed', DBL)),
             projectileField('maxSpeed (absent)', (t) => (t.maxSpeed = undefined), 'maxSpeed'),

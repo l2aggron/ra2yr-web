@@ -6,7 +6,8 @@ export enum ApiEventType {
     ObjectDestroy = 3
 }
 interface AttackerInfo {
-    playerName: string;
+    /** Absent for a bullet whose shooter expired in flight (task 1.9h): retail passes no house. */
+    playerName?: string;
     objId?: string;
     weaponName?: string;
 }
@@ -82,7 +83,7 @@ export class EventsApi {
                     type: ApiEventType.ObjectDestroy,
                     target: event.target.id,
                     attackerInfo: event.attackerInfo ? {
-                        playerName: event.attackerInfo.player.name,
+                        playerName: event.attackerInfo.player?.name,
                         objId: event.attackerInfo.obj?.id,
                         weaponName: event.attackerInfo.weapon?.rules.name
                     } : undefined

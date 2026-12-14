@@ -221,6 +221,8 @@ function makeGame(options: { civilian?: boolean; shortGame?: boolean } = {}) {
     const events: any[] = [];
     const created: any[] = [];
     const game: any = Object.create(Game.prototype);
+    // Game.destroyObject and Game.limboObject walk it for bullets whose owner leaves (1.9h); none fly here.
+    game.updatableObjects = new Set();
     game.playerList = playerList;
     game.alliances = alliances;
     game.status = GameStatus.Started;

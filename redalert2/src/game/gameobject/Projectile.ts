@@ -81,6 +81,21 @@ export class Projectile extends GameObject {
      * flight code and the veterancy scorer of a sub-bullet are unchanged.
      */
     private inheritedOwner?: any;
+    /**
+     * Retail BulletClass::PointerExpired 0x4684E0 nulls Owner (+0xB0) when the object that
+     * leaves is that Owner (c:83357-83359). An object leaves on death and on Limbo
+     * (Disappear, c:419003 and c:418541; AnnounceExpiredPointer 0x7258D0 walks every object,
+     * c:664103-664116), and only the constructor and Init write +0xB0 (c:82093), so the flag
+     * never clears: an unloaded shooter does not get its bullet back. `_fromObject` is kept,
+     * because the flight code and the LimboLaunch return read it. Set by Game.expireBulletOwners.
+     * ceiling: still on the shooter after it expired, not on the null Owner: the sonic wave
+     * (`update`), the parasite infantry kill, the Ivan bomb plant and the temporal hit pass
+     * `fromPlayer` with `fromObject`; the NukeMaker payload, the mind-control, magnetron,
+     * airstrike, disguise and electric-assault branches and the death-weapon modifier read
+     * `fromObject` (most of them stop on `isDestroyed`, none on limbo). Upgrade path: read
+     * each branch's retail Owner test and move it onto `bulletOwner`.
+     */
+    private ownerExpired: boolean;
     private maxSpeed?: number;
     private initialTileDistToTarget?: number;
     private homingMoveDir?: Vector3;
@@ -92,17 +107,30 @@ export class Projectile extends GameObject {
     get fromObject() {
         return this._fromObject;
     }
-    /** Retail bullet +0xB0 (Owner): the shooter, or for a sub-bullet the parent's shooter. */
+    /**
+     * Retail bullet +0xB0 (Owner): the shooter, or for a sub-bullet the parent's shooter;
+     * empty once that shooter died or went into limbo in flight (`ownerExpired`).
+     */
     get bulletOwner(): any {
-        return this._fromObject ?? this.inheritedOwner;
+        return this.ownerExpired ? undefined : this._fromObject ?? this.inheritedOwner;
     }
     /**
      * The house a blast is made for: retail DamageArea takes Owner->Owner (+0x21C), read at
      * detonation (0x4690B0 c:84305-84308), so a shooter that changed owner in flight blasts
-     * for its new house. A bullet with no Owner keeps the house it was launched for.
+     * for its new house. A bullet whose Owner expired blasts for no house (house 0, c:84306).
+     * A loose bullet that never had an Owner keeps the house it was launched for.
      */
     detonationHouse(): any {
+        if (this.ownerExpired) {
+            return undefined;
+        }
         return this.bulletOwner?.owner ?? this.fromPlayer;
+    }
+    /** Retail PointerExpired 0x4684E0 (c:83357-83359): `obj` leaves, and if it is the Owner, Owner = null. */
+    expireOwner(obj: any): void {
+        if (obj && this.bulletOwner === obj) {
+            this.ownerExpired = true;
+        }
     }
     /** The object whose traits carry the warhead's effect: a gunner's passenger, else the shooter. */
     get effectSource(): any {
@@ -145,6 +173,7 @@ export class Projectile extends GameObject {
         this.isNuke = false;
         this.baseDamageMultiplier = 1;
         this.veteranDamageMult = 1;
+        this.ownerExpired = false;
         this.snapToTarget = false;
         this.targetLockLost = false;
         this.limboTravelTicks = 0;
@@ -192,7 +221,7 @@ export class Projectile extends GameObject {
         pushHashVector(out, this.initialSelfPosition);
         out.push(this.target?.obj?.id ?? -1, this.target?.tile?.rx ?? -1, this.target?.tile?.ry ?? -1);
         pushHashString(out, this.fromWeapon?.rules?.name);
-        out.push(this._fromObject?.id ?? -1, this.inheritedOwner?.id ?? -1);
+        out.push(this._fromObject?.id ?? -1, this.inheritedOwner?.id ?? -1, this.ownerExpired ? 1 : 0);
         pushHashString(out, this.fromPlayer?.name);
         pushHashDouble(out, this.maxSpeed);
         pushHashDouble(out, this.initialTileDistToTarget);
@@ -229,6 +258,7 @@ export class Projectile extends GameObject {
             fromWeapon: this.fromWeapon?.rules?.name ?? null,
             fromObject: this._fromObject?.id ?? -1,
             inheritedOwner: this.inheritedOwner?.id ?? -1,
+            ownerExpired: this.ownerExpired,
             fromPlayer: this.fromPlayer?.name ?? null,
             maxSpeed: this.maxSpeed ?? null,
             initialTileDistToTarget: this.initialTileDistToTarget ?? null,
@@ -1148,11 +1178,13 @@ export class Projectile extends GameObject {
                 // Retail DamageArea gets Owner and Owner's current house (c:84305-84315). A
                 // sub-bullet's Owner is the parent's shooter: the loss counters read it as
                 // `destroyer`, while `obj` (the veterancy scorer) stays empty on a sub-bullet.
+                // An expired Owner gives a null source and a null house (c:84305-84308):
+                // RegisterDestruction(null) scores nobody (c:418997, c:636174-636225).
                 warhead.detonate(game, damage, blastTile, this.tileElevation, blastPos, detonationZone, collisionType, this.target, {
                     player: this.detonationHouse(),
                     weapon: weapon,
-                    obj: this.fromObject,
-                    destroyer: this.inheritedOwner,
+                    obj: this.ownerExpired ? undefined : this.fromObject,
+                    destroyer: this.ownerExpired ? undefined : this.inheritedOwner,
                 }, this.isShrapnel, this.impactAnim, undefined);
             }
         }
@@ -1205,9 +1237,9 @@ export class Projectile extends GameObject {
             // remainder carry the same Owner (c:84823-84830, c:84948-84961). The bullet's target
             // gets no exemption: the ring walk starts at ring 1, so only the target's own cell is
             // out of reach. With no Owner no occupier is picked and every fragment goes to a
-            // random cell (c:84937-84961). Owner is read now, so its current house counts.
-            // ceiling: a shooter that died keeps its last owner in bulletOwner until row 1.9h
-            // (ownerless-bullet-score) nulls it, as retail PointerExpired does (c:83357-83359).
+            // random cell (c:84937-84961). Owner is read now, so its current house counts, and
+            // a shooter that died or went into limbo in flight is no Owner (PointerExpired
+            // c:83357-83359, `ownerExpired`).
             const owner = this.bulletOwner;
             const shrapnelTargets = new Set<any>();
             while (Math.floor(shrapnelCount) > 0) {
@@ -1301,8 +1333,10 @@ export class Projectile extends GameObject {
         speed?: number;
     } = {}): any {
         const sub = game.createLooseProjectile(weaponName, this.fromPlayer, target);
-        // Retail child +0xB0 = parent +0xB0 (0x46A310 c:84823-84830).
+        // Retail child +0xB0 = parent +0xB0 (0x46A310 c:84823-84830): null after the parent's
+        // Owner expired, so the child blasts for no house either.
         sub.inheritedOwner = this.bulletOwner;
+        sub.ownerExpired = this.ownerExpired;
         sub.isShrapnel = !!options.isShrapnel;
         if (options.speed !== undefined) {
             sub.fromWeapon.speed = options.speed;
