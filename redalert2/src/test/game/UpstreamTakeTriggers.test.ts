@@ -82,28 +82,37 @@ describe('AC-2 conditions read the game events from the second argument of check
     });
     const destroyEvent = (target: any) => ({ type: EventType.ObjectDestroy, target });
     const unitTarget = (o: any) => ({ isUnit: () => true, isVehicle: () => true, owner: o });
+    // The value 5 names the first house of HouseType 5, by identity (trigger-houses, row 1.4).
+    const house5 = owner(5);
+    const house6 = owner(6);
+    const houses: any = { getAllPlayers: () => [house5, house6] };
+    const created = (type: number, value: number) => {
+        const c: any = conditions.create(mapEvent(type, value), trigger);
+        c.init(houses);
+        return c;
+    };
 
     test('AC-2 DestroyedAllUnits: matching destroy event -> true, no events -> false', () => {
-        const c: any = conditions.create(mapEvent(TriggerEventType.DestroyedAllUnits, 5), trigger);
+        const c = created(TriggerEventType.DestroyedAllUnits, 5);
         expect(c.check(context, [])).toBe(false);
-        expect(c.check(context, [destroyEvent(unitTarget(owner(5)))])).toBe(true);
+        expect(c.check(context, [destroyEvent(unitTarget(house5))])).toBe(true);
     });
 
     test('AC-2 DestroyedAllUnits: an event of another house does not fire it', () => {
-        const c: any = conditions.create(mapEvent(TriggerEventType.DestroyedAllUnits, 5), trigger);
-        expect(c.check(context, [destroyEvent(unitTarget(owner(6)))])).toBe(false);
+        const c = created(TriggerEventType.DestroyedAllUnits, 5);
+        expect(c.check(context, [destroyEvent(unitTarget(house6))])).toBe(false);
     });
 
     test('AC-2 DestroyedAllUnitsLand: matching destroy event -> true, no events -> false', () => {
-        const c: any = conditions.create(mapEvent(TriggerEventType.DestroyedAllUnitsLand, 5), trigger);
+        const c = created(TriggerEventType.DestroyedAllUnitsLand, 5);
         expect(c.check(context, [])).toBe(false);
-        expect(c.check(context, [destroyEvent(unitTarget(owner(5)))])).toBe(true);
+        expect(c.check(context, [destroyEvent(unitTarget(house5))])).toBe(true);
     });
 
     test('AC-2 DestroyedAllUnitsNaval: matching destroy event -> true, no events -> false', () => {
-        const c: any = conditions.create(mapEvent(TriggerEventType.DestroyedAllUnitsNaval, 5), trigger);
+        const c = created(TriggerEventType.DestroyedAllUnitsNaval, 5);
         expect(c.check(context, [])).toBe(false);
-        expect(c.check(context, [destroyEvent(unitTarget(owner(5)))])).toBe(true);
+        expect(c.check(context, [destroyEvent(unitTarget(house5))])).toBe(true);
     });
 
     const techno = { isTechno: () => true };
@@ -143,12 +152,15 @@ describe('AC-2 conditions read the game events from the second argument of check
     });
 
     test('AC-2 SpyEnteringAsHouse: infiltration by a spy disguised as the named house', () => {
-        const c = withTargets('SpyEnteringAsHouse');
-        c.houseId = 4;
+        const house4 = { country: { id: 4 } };
+        const house5b = { country: { id: 5 } };
+        const c: any = conditions.create(mapEvent(TriggerEventType.SpyEnteringAsHouse, 4), trigger);
+        c.setTargets([techno]);
+        c.init({ getAllPlayers: () => [house4, house5b] });
         expect(c.check(context, [])).toEqual([]);
-        const spy = (id: number) => ({ disguiseTrait: { getDisguise: () => ({ owner: { country: { id } } }) } });
-        expect(c.check(context, [{ type: EventType.BuildingInfiltration, target: techno, source: spy(4) }])).toEqual([techno]);
-        expect(c.check(context, [{ type: EventType.BuildingInfiltration, target: techno, source: spy(5) }])).toEqual([]);
+        const spy = (owner: any) => ({ disguiseTrait: { getDisguise: () => ({ owner }) } });
+        expect(c.check(context, [{ type: EventType.BuildingInfiltration, target: techno, source: spy(house4) }])).toEqual([techno]);
+        expect(c.check(context, [{ type: EventType.BuildingInfiltration, target: techno, source: spy(house5b) }])).toEqual([]);
     });
 
     test('AC-2 SpyEnteringAsInfantry: infiltration by a spy disguised as the named infantry', () => {
@@ -162,7 +174,7 @@ describe('AC-2 conditions read the game events from the second argument of check
 
     test('AC-2 TriggerManager.update hands (context, events) to check: DestroyedAllUnits fires the trigger', () => {
         const manager: any = new TriggerManager();
-        const condition: any = conditions.create(mapEvent(TriggerEventType.DestroyedAllUnits, 5), trigger);
+        const condition = created(TriggerEventType.DestroyedAllUnits, 5);
         manager.triggerInstances.set('TRIG', {
             trigger: { id: 'TRIG', actions: [], tag: { repeatType: 0 } },
             conditions: [condition],
@@ -173,7 +185,7 @@ describe('AC-2 conditions read the game events from the second argument of check
         });
         manager.update({});
         expect(manager.triggerInstances.get('TRIG').finished).toBe(false);
-        manager.pendingGameEvents.push(destroyEvent(unitTarget(owner(5))));
+        manager.pendingGameEvents.push(destroyEvent(unitTarget(house5)));
         manager.update({});
         expect(manager.triggerInstances.get('TRIG').finished).toBe(true);
     });
@@ -183,7 +195,8 @@ describe('AC-3 CreditsBelow reports the credits of the event house against the t
     function build(credits: number) {
         const player: any = { country: { name: 'Soviet' }, credits };
         const c: any = conditions.create(mapEvent(TriggerEventType.CreditsBelow, 1000), trigger);
-        c.init({ getAllPlayers: () => [{ country: { name: 'Other' }, credits: 0 }, player] });
+        // TriggerManager hands the trigger's house to init (trigger-houses, row 1.4, SPEC-TRIG-62).
+        c.init({ getAllPlayers: () => [{ country: { name: 'Other' }, credits: 0 }, player] }, player);
         return { c, player };
     }
     test('AC-3 above the threshold -> false, below -> true, at the threshold -> false', () => {
@@ -266,11 +279,13 @@ describe('ChangeHouse / AllChangeHouse with a house without a start location (sc
         const source = { startLocation: undefined, country: { id: 3, name: trigger.houseName }, getOwnedObjects: () => owned };
         const campaign = { startLocation: undefined, country: { id: 6, name: 'Other' } };
         const changed: any[] = [];
+        // The trigger's house is the source (trigger-houses, row 1.4); TriggerManager passes the instance.
+        const houses = { house: source, eventHouse: undefined };
         const executor = executors.create(mapAction(TriggerActionType.AllChangeHouse, LOCATION_0), trigger) as any;
-        expect(() => executor.execute(gameWith([source, campaign], changed))).not.toThrow();
+        expect(() => executor.execute(gameWith([source, campaign], changed), [], houses)).not.toThrow();
         expect(changed).toEqual([]);
         const skirmish = { startLocation: 0, country: { id: 7, name: 'Third' } };
-        executor.execute(gameWith([source, campaign, skirmish], changed));
+        executor.execute(gameWith([source, campaign, skirmish], changed), [], houses);
         expect(changed).toEqual([[owned[0], skirmish]]);
     });
 });

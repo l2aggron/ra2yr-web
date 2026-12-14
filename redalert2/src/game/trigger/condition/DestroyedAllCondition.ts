@@ -1,15 +1,27 @@
 import { EventType } from "@/game/event/EventType";
 import { TriggerCondition } from "@/game/trigger/TriggerCondition";
+import { houseOfType } from "@/game/trigger/triggerHouse";
 export class DestroyedAllCondition extends TriggerCondition {
     private allDestroyed: boolean;
     private houseId: number;
+    /** The first house of HouseType `houseId` (0x502D30), fixed at init; undefined when no house has it. */
+    private valueHouse?: any;
     constructor(event: any, trigger: any) {
         super(event, trigger);
         this.allDestroyed = false;
         this.houseId = Number(event.params[1]);
     }
+    init(game: any, house?: any): void {
+        super.init(game, house);
+        this.valueHouse = houseOfType(this.houseId, game.getAllPlayers());
+    }
     check(event: any, events: any[]): boolean {
         if (this.allDestroyed) {
+            return true;
+        }
+        // 0x71E940 c:657740-657776: no house of the value's HouseType sends the event to the last
+        // step, which returns true (SPEC-TRIG-25).
+        if (this.valueHouse === undefined) {
             return true;
         }
         const hasDestroyedAll = events.some((event) => {
@@ -18,7 +30,7 @@ export class DestroyedAllCondition extends TriggerCondition {
             }
             const target = event.target;
             const isTargetTechno = target.isTechno();
-            const isTargetOwner = target.owner?.country?.id === this.houseId;
+            const isTargetOwner = target.owner === this.valueHouse;
             return isTargetTechno && isTargetOwner && !target.owner.getOwnedObjects(true).length;
         });
         if (hasDestroyedAll) {

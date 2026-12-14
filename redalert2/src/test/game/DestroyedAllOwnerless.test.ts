@@ -53,6 +53,9 @@ describe('AC-1 an object without an owner does not throw in the DestroyedAll* co
         for (const kind of ['building', 'unit', 'vehicle'] as const) {
             test(`${name}: ownerless ${kind}`, () => {
                 const condition = new Cls({ params }, trigger);
+                // The value names house type 7; that house exists, so the event is tested, not the
+                // null-house TRUE of SPEC-TRIG-25 (trigger-houses, row 1.4).
+                condition.init({ getAllPlayers: () => [house([])] });
                 expect(condition.check(null, destroy(ownerless(kind)))).toBe(false);
             });
         }
@@ -76,8 +79,13 @@ describe('AC-2 DestroyedAllBuildings counts what retail OwnedBuildings counts', 
     };
     const run = (left: any[], target?: any) => {
         const condition = new DestroyedAllBuildingsCondition({ params }, trigger);
-        const t = target ?? destroyed(house(left));
-        t.owner = t.owner ?? house(left);
+        const own = house(left);
+        const t = target ?? destroyed(own);
+        t.owner = t.owner ?? own;
+        // The value's house is the first house of type 7 (trigger-houses, row 1.4): the target's
+        // owner when it is of that type, else a separate house of type 7 listed first.
+        const players = t.owner.country.id === HOUSE ? [t.owner] : [own, t.owner];
+        condition.init({ getAllPlayers: () => players });
         return condition.check(context, destroy(t));
     };
 

@@ -6,8 +6,8 @@ export class ComesNearWaypointCondition extends TriggerCondition {
     constructor(event: any, player: any) {
         super(event, player);
     }
-    init(game: any): void {
-        super.init(game);
+    init(game: any, house?: any): void {
+        super.init(game, house);
         const waypointId = Number(this.event.params[1]);
         this.waypointTile = game.map.getTileAtWaypoint(waypointId);
         if (!this.waypointTile) {

@@ -30,6 +30,7 @@ import { PowerupsRules } from "@/game/rules/PowerupsRules";
 import { mpAllowedColors } from "@/game/rules/mpAllowedColors";
 import { isNotNullOrUndefined } from "@/util/typeGuard";
 import { Weapon } from "@/game/Weapon";
+import { atoi } from "@/data/IniSection";
 interface IniFile {
     getSection(name: string): IniSection | undefined;
     getOrCreateSection(name: string): IniSection;
@@ -55,6 +56,8 @@ interface ObjectRules {
 interface SpecialFlags {
     initialVeteran?: boolean;
 }
+/** Retail ScenarioClass keeps 50 global-variable slots and reads at most 50 rules keys (c:537298-537301). */
+const GLOBAL_VARIABLE_SLOTS = 50;
 export class Rules {
     private ini: IniFile;
     private logger?: Logger;
@@ -75,6 +78,12 @@ export class Rules {
     private particleSystemTypes = new Map<number, string>();
     private particleTypes = new Map<number, string>();
     private countryTypes = new Map<number, string>();
+    /**
+     * The names of the 50 global trigger variables, slot = atoi(key) of the first 50 keys of rules
+     * `[VariableNames]` (0x689880 c:539035-539064, read at the start of a game c:537296-537305;
+     * SPEC-HSCN-63). A slot no key names is undefined. The values live in TriggerManager.
+     */
+    public globalVariableNames: string[] = [];
     readonly weaponTypes = new Map<number, string>();
     private allObjectRules = new Map<ObjectType, Map<string, ObjectRules>>();
     readonly buildingRules = new Map<string, ObjectRules>();
@@ -351,6 +360,7 @@ export class Rules {
         this.readCrateRules();
         this.readElevationModel();
         this.readMpDialogSettings();
+        this.readGlobalVariableNames();
         this.readObjectTypes("BuildingTypes", this.buildingTypes);
         this.readObjectTypes("InfantryTypes", this.infantryTypes);
         this.readObjectTypes("VehicleTypes", this.vehicleTypes);
@@ -577,6 +587,22 @@ export class Rules {
         const rules = new ObjectRulesFactory().create(type, section, this.general, entry[0] as any);
         this.allObjectRules.get(type)?.set(name, rules as any);
         return true;
+    }
+    /**
+     * ceiling: retail writes a slot of 50 or above past its 50-slot array (no bound, undefined
+     * behaviour); the port drops such a key. Retail copies at most 40 bytes of a name (c:539058-539062);
+     * the port keeps the whole name.
+     */
+    private readGlobalVariableNames(): void {
+        const section = this.ini.getSection("VariableNames");
+        const names: string[] = [];
+        for (const [key, value] of [...(section?.entries ?? [])].slice(0, GLOBAL_VARIABLE_SLOTS)) {
+            const slot = atoi(key);
+            if (slot >= 0 && slot < GLOBAL_VARIABLE_SLOTS && typeof value === "string") {
+                names[slot] = value;
+            }
+        }
+        this.globalVariableNames = names;
     }
     private readCountries(): void {
         this.countryTypes.forEach((name, id) => {

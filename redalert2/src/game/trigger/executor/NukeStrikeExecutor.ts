@@ -1,8 +1,9 @@
 import { SuperWeaponsTrait } from '@/game/trait/SuperWeaponsTrait';
 import { SuperWeaponType } from '@/game/type/SuperWeaponType';
 import { TriggerExecutor } from '@/game/trigger/TriggerExecutor';
+import type { TriggerHouses } from '@/game/trigger/triggerHouse';
 export class NukeStrikeExecutor extends TriggerExecutor {
-    execute(game: Game): void {
+    execute(game: Game, _targets: any[], houses: TriggerHouses<any>): void {
         const waypoint = this.action.params[6];
         const targetTile = game.map.getTileAtWaypoint(waypoint);
         if (!targetTile) {
@@ -10,8 +11,10 @@ export class NukeStrikeExecutor extends TriggerExecutor {
                 `Skipping action ${this.getDebugName()}.`);
             return;
         }
-        const player = game.getAllPlayers().find((p) => !p.defeated && p.country?.name === this.trigger.houseName);
-        if (!player) {
+        // The trigger's own house (SPEC-TRIG-62); a defeated house launches nothing.
+        // ceiling: the defeated test is the port's; the retail case was not read.
+        const player = houses.house;
+        if (!player || player.defeated) {
             return;
         }
         const superWeapon = [...game.rules.superWeaponRules.values()].find((sw) => sw.type === SuperWeaponType.MultiMissile);

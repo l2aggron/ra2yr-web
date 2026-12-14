@@ -222,7 +222,7 @@ export class WorldView {
             const trigger = { id: 'e2e-debug', name: 'e2e-debug' };
             new TriggerExecutorFactory()
                 .create({ type, triggerId: trigger.id, index: 0, params: [type, p2, 0, 0, 0, 0, waypoint] }, trigger)
-                .execute(this.game, []);
+                .execute(this.game, [], { house: undefined, eventHouse: undefined }); // no trigger: no house, no event house
         };
         const mindControlOverloadSparkFxHandler = new MindControlOverloadSparkFxHandler(this.game, renderableManager as any);
         mindControlOverloadSparkFxHandler.init();

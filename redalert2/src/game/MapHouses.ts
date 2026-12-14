@@ -9,6 +9,12 @@ import type { CampaignDifficulty } from '@/game/gameopts/GameOpts';
  */
 
 const COUNTRIES_SECTION = 'Countries';
+/**
+ * The map's `[VariableNames]` holds its local trigger variables (MapFile.readVariableNames, 0x689B20);
+ * the global names come from the rules file alone (c:537296-537305 reads CCINIClass_INI_Rules), so the
+ * map section never merges into the rules one (SPEC-HSCN-63).
+ */
+const VARIABLE_NAMES_SECTION = 'VariableNames';
 
 /**
  * Merges the map INI into the rules INI. Every section merges key by key, as
@@ -17,12 +23,16 @@ const COUNTRIES_SECTION = 'Countries';
  * `[Countries]` does not: its find-or-allocate (0x512680, asm:488181-488248)
  * skips `<none>` and `none`, keeps a name the list already holds (ID compare,
  * case-insensitive) and appends any other name after the list
- * (0x5113F0 c:230902-230944). `rules` is changed in place; `map` is not.
+ * (0x5113F0 c:230902-230944). The map's `[VariableNames]` (its locals) is skipped. `rules` is changed
+ * in place; `map` is not.
  */
 export function mergeMapIni(rules: IniFile, map: IniFile): IniFile {
     map.sections.forEach((mapSection, sectionName) => {
         if (sectionName === COUNTRIES_SECTION) {
             appendMapCountries(rules.getOrCreateSection(COUNTRIES_SECTION), mapSection);
+        }
+        else if (sectionName === VARIABLE_NAMES_SECTION) {
+            return;
         }
         else {
             rules.getOrCreateSection(sectionName).mergeWith(mapSection);

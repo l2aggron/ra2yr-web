@@ -1,4 +1,5 @@
 import { TriggerExecutor } from '@/game/trigger/TriggerExecutor';
+import type { TriggerHouses } from '@/game/trigger/triggerHouse';
 export class AddSuperWeaponExecutor extends TriggerExecutor {
     private oneTimeOnly: boolean;
     private superWeaponIdx: number;
@@ -7,12 +8,11 @@ export class AddSuperWeaponExecutor extends TriggerExecutor {
         this.oneTimeOnly = oneTimeOnly;
         this.superWeaponIdx = Number(action.params[1]);
     }
-    execute(context: any): void {
+    execute(context: any, _targets: any[], houses: TriggerHouses<any>): void {
         const superWeaponRule = [...context.rules.superWeaponRules.values()].find((rule) => rule.index === this.superWeaponIdx);
         if (superWeaponRule) {
-            const player = context
-                .getAllPlayers()
-                .find((p) => p.country?.name === this.trigger.houseName);
+            // The trigger's own house (SPEC-TRIG-62).
+            const player = houses.house;
             if (player &&
                 player.superWeaponsTrait &&
                 !player.superWeaponsTrait.has(superWeaponRule.name)) {

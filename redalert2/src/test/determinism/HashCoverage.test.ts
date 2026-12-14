@@ -2097,6 +2097,8 @@ const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
         { field: 'instance disabled', stateKey: 'triggers.instances.0.disabled', mutate: (g) => flip(instanceOf(g), 'disabled') },
         { field: 'instance finished', stateKey: 'triggers.instances.0.finished', mutate: (g) => flip(instanceOf(g), 'finished') },
         { field: 'instance remainingTargets', stateKey: 'triggers.instances.0.remainingTargets', mutate: (g) => instanceOf(g).remainingTargets.delete(instanceOf(g).targets[0]) },
+        // 1.4 trigger-houses AC-17: the house of the last entry event (retail Trigger+0x2C), read by action house 8997.
+        { field: 'instance eventHouse', stateKey: 'triggers.instances.0.eventHouse', mutate: (g) => (instanceOf(g).eventHouse = g.getAllPlayers()[0]) },
         { field: 'second instance disabled', stateKey: 'triggers.instances.1.disabled', mutate: (g) => flip(instanceOf(g, '01000001'), 'disabled') },
         conditionCase(0, 'ElapsedTimeCondition', 'elapsedTicks', (c) => bump(c, 'elapsedTicks')),
         conditionCase(1, 'RandomDelayCondition', 'elapsedTicks', (c) => bump(c, 'elapsedTicks')),

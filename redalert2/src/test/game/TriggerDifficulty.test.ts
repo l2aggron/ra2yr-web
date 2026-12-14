@@ -18,13 +18,16 @@ function setup(flags: [boolean, boolean, boolean], opts: { campaign: boolean; sl
             getCellTags: () => [],
             getVariables: () => [],
             getTriggers: () => [{
-                id: 'T', disabled: opts.disabled ?? false,
+                id: 'T', houseName: '<none>', disabled: opts.disabled ?? false,
                 difficulties: { easy: flags[0], medium: flags[1], hard: flags[2] },
                 events: [], actions: [{}], tag: { id: 'tag', repeatType: 0 },
             }],
         },
         world: { getAllObjects: () => [] },
         events: { subscribe: () => ({ dispose: () => undefined }) },
+        // The trigger house and the global names (trigger-houses, row 1.4): no house, no names.
+        rules: { globalVariableNames: [] },
+        getAllPlayers: () => [],
     };
     manager.init(context);
     return { manager, context, fired };

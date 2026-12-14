@@ -23,7 +23,8 @@ const trigger = { id: 'TRIG', name: 'T', houseName: 'Soviet' };
 
 function build(threshold: number): any {
     const c: any = new TriggerConditionFactory().create(mapEvent(threshold), trigger);
-    c.init(game);
+    // TriggerManager hands the trigger's house to init (trigger-houses, row 1.4, SPEC-TRIG-62).
+    c.init(game, soviet);
     return c;
 }
 const kill = (owner: any, unit = true, infantry = false, dontScore = false, attackerInfo?: any) => ({

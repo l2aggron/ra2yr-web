@@ -1,6 +1,6 @@
 import * as mapObjects from "@/data/MapObjects";
 import { IniFile } from "@/data/IniFile";
-import { atoi } from "@/data/IniSection";
+import { atoi, strtok } from "@/data/IniSection";
 import { TheaterType } from "@/engine/TheaterType";
 import * as stringUtil from "@/util/string";
 import { Format5 } from "@/data/encoding/Format5";
@@ -27,6 +27,8 @@ type Waypoint = {
     rx: number;
     ry: number;
 };
+/** Retail ScenarioClass keeps 100 local-variable slots and reads at most 100 keys (0x689B20 c:539180-539183). */
+const MAX_LOCAL_VARIABLES = 100;
 export class MapFile extends IniFile {
     static artSectionPrefix = "ART";
     declare fullSize: {
@@ -156,18 +158,24 @@ export class MapFile extends IniFile {
     readCellTags(e: number) {
         this.cellTags = new CellTagsReader().read(this.getOrCreateSection("CellTags"), e);
     }
+    /**
+     * The local trigger variables (SPEC-HSCN-63). Retail ScenarioClass 0x689B20 (c:539167-539204)
+     * reads the first 100 keys of `[VariableNames]` in file order: slot = atoi(key), name = the first
+     * strtok token of the value, initial value = atoi(second token) != 0, and 0 with no second token.
+     * ceiling: retail writes a slot of 100 or above past its 100-slot array (no bound, undefined
+     * behaviour); the port drops such a key with a warning.
+     */
     readVariableNames() {
         const section = this.getOrCreateSection("VariableNames");
         const variables = new Map<number, Variable>();
-        for (const [key, rawValue] of section.entries) {
-            const index = Number(key);
-            if (Number.isNaN(index)) {
-                console.warn(`Map [VariableNames] contains non-numeric index "${key}". Skipping.`);
+        for (const [key, rawValue] of [...section.entries].slice(0, MAX_LOCAL_VARIABLES)) {
+            const index = atoi(key);
+            if (index < 0 || index >= MAX_LOCAL_VARIABLES) {
+                console.warn(`Map [VariableNames] key "${key}" names slot ${index}, outside 0..${MAX_LOCAL_VARIABLES - 1}. Skipping.`);
                 continue;
             }
-            const value = this.normalizeIniEntryValue(rawValue);
-            const [name = "", isGlobal = "0"] = value.split(",");
-            variables.set(index, new Variable(name, Boolean(Number(isGlobal))));
+            const [name = "", initialValue] = strtok(this.normalizeIniEntryValue(rawValue), ",");
+            variables.set(index, new Variable(name, initialValue !== undefined && atoi(initialValue) !== 0));
         }
         this.variables = variables;
     }

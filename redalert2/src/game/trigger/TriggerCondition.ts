@@ -11,13 +11,13 @@ export class TriggerCondition {
         this.blocking = false;
         this.targets = [];
     }
-    init(game: any): void {
-        const player = game
-            .getAllPlayers()
-            .find((p: any) => p.country?.name === this.trigger.houseName);
-        if (player) {
-            this.player = player;
-        }
+    /**
+     * Setup, once, when the trigger instance is made. `house` is the trigger's own house
+     * (triggerHouse.ts, SPEC-TRIG-62), undefined when `House=` names no HouseType or no house has it.
+     * A condition that reads a house from its value resolves it here from `game.getAllPlayers()`.
+     */
+    init(_game: any, house?: any): void {
+        this.player = house;
     }
     setTargets(targets: any[]): void {
         this.targets = targets;

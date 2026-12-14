@@ -9,7 +9,18 @@ import { TriggerExecutor } from "@/game/trigger/TriggerExecutor";
 import { MapObject } from "@/data/map/MapObjects";
 import type { CampaignDifficulty } from "@/game/gameopts/GameOpts";
 import { fnv32a, pushHashString } from "@/util/math";
-interface TriggerInstance {
+import { houseOfType, ownerHouseType, type TriggerHouses } from "@/game/trigger/triggerHouse";
+import type { Player } from "@/game/Player";
+/** Retail SetGlobalToByID 0x689670 (c:538952) and GetGlobalStateByID 0x689760 (c:538994): 50 slots. */
+const GLOBAL_VARIABLE_COUNT = 50;
+/** Retail SetLocalToByID 0x689910 (c:539071): 100 slots. */
+const LOCAL_VARIABLE_COUNT = 100;
+/** True for a slot index retail's unsigned bound accepts: an integer in [0, count). */
+function inSlots(id: unknown, count: number): boolean {
+    const index = Number(id);
+    return Number.isInteger(index) && index >= 0 && index < count;
+}
+interface TriggerInstance extends TriggerHouses<Player> {
     trigger: Trigger;
     conditions: TriggerCondition[];
     targets: MapObject[];
@@ -29,6 +40,10 @@ export class TriggerManager {
     private globalVariables: Map<string, Variable>;
     private localVariables: Map<string, Variable>;
     private campaignDifficulty: CampaignDifficulty | undefined;
+    /** The houses in house order (the live player list), for the event-house index in the hash. */
+    private players: readonly Player[];
+    /** The names of the global variables, rules `[VariableNames]` (SPEC-HSCN-63); outside the hash. */
+    private globalVariableNames: readonly string[];
     constructor() {
         this.disposables = new CompositeDisposable();
         this.triggerInstances = new Map();
@@ -38,9 +53,15 @@ export class TriggerManager {
         this.pendingGameEvents = [];
         this.globalVariables = new Map();
         this.localVariables = new Map();
+        this.players = [];
+        this.globalVariableNames = [];
     }
     init(context: GameContext): void {
         this.campaignDifficulty = context.isCampaign ? context.gameOpts.campaign?.difficulty : undefined;
+        this.players = context.getAllPlayers();
+        // The values start at 0 (the planner did not read the constructor; SPEC-HSCN-64): an unset
+        // global reads false, so the value store starts empty and the names stay outside the hash.
+        this.globalVariableNames = context.rules.globalVariableNames;
         // Each object holds the tag its map line gave it (Game.createInitialMapTechnos), so a target is the
         // object the line created, in creation order, never a lookup by name and cell (SPEC-TRIG-44).
         for (const obj of context.world.getAllObjects()) {
@@ -82,6 +103,7 @@ export class TriggerManager {
         // slider itself (+0x60C), not 2 - slider.
         // ceiling: outside a campaign the flags are ignored; the source of
         // +0x60C there (dword_A8B278) is not traced.
+        const house = this.resolveTriggerHouse(trigger, context);
         const slider = this.campaignDifficulty;
         const difficultyAllowed = slider === undefined
             || Boolean([trigger.difficulties?.easy, trigger.difficulties?.medium, trigger.difficulties?.hard][slider]);
@@ -91,7 +113,7 @@ export class TriggerManager {
                 .map(event => {
                 const condition = this.conditionFactory.create(event, trigger);
                 condition.setTargets(targets);
-                condition.init(context);
+                condition.init(context, house);
                 return condition;
             })
                 .sort((a, b) => Number(b.blocking) - Number(a.blocking)),
@@ -99,8 +121,27 @@ export class TriggerManager {
             remainingTargets: new Set(trigger.tag.repeatType === TagRepeatType.OnceAll ? targets : []),
             disabled: trigger.disabled || !difficultyAllowed,
             difficultyAllowed,
-            finished: false
+            finished: false,
+            house,
+            eventHouse: undefined,
         };
+    }
+    /**
+     * The trigger's own house (SPEC-TRIG-62): the first house of the HouseType that `House=` names,
+     * `<none>` HouseType 0 (0x727240 c:665507-665512, 0x502D30). Retail looks the house up at every
+     * RegisterEvent and FireActions call (c:664627, c:664664); the port looks it up once, here.
+     * ceiling: a house added while the game runs is not seen by a trigger made before it; no port
+     * path adds a house after Game.init. Upgrade path: resolve at each check and each fire.
+     * Retail indexes HouseType -1 for an unknown name (undefined behaviour); the port leaves the
+     * trigger with no house and warns once.
+     */
+    private resolveTriggerHouse(trigger: Trigger, context: GameContext): Player | undefined {
+        const type = ownerHouseType(trigger.houseName, context.rules);
+        if (type === undefined) {
+            console.warn(`[TriggerManager] Trigger ${trigger.id} (${trigger.name}): House=${trigger.houseName} names no HouseType; the trigger has no house.`);
+            return undefined;
+        }
+        return houseOfType(type, this.players);
     }
     update(context: GameContext): void {
         const events = this.pendingGameEvents.splice(0, this.pendingGameEvents.length);
@@ -110,16 +151,25 @@ export class TriggerManager {
                 const triggeredTargets: MapObject[] = [];
                 for (const condition of instance.conditions) {
                     const result = condition.check(context, events);
-                    if (typeof result === "boolean") {
-                        if (!result) {
-                            allConditionsMet = false;
-                        }
-                    }
-                    else if (result.length) {
+                    const holds = typeof result === "boolean" ? result : result.length > 0;
+                    if (typeof result !== "boolean") {
                         triggeredTargets.push(...result);
                     }
-                    else {
+                    if (!holds) {
                         allConditionsMet = false;
+                    }
+                    else {
+                        // 0x7264C0 c:664630-664631: an event that holds and carries a house
+                        // (TEvent+0x54, written by the entry kinds, c:657568) sets Trigger+0x2C,
+                        // which action house value 8997 reads (SPEC-TRIG-65).
+                        // ceiling: the port takes the house of the last holding condition in condition
+                        // order (blocking first) and records none past a failed blocking condition; retail
+                        // runs RegisterEvent once per game event with no break (c:664623-664642), so the
+                        // newest event wins. No YR campaign map uses 8997. Upgrade path: row 1.4b trigger-loop.
+                        const eventHouse = condition.getEventHouse?.(events);
+                        if (eventHouse !== undefined) {
+                            instance.eventHouse = eventHouse;
+                        }
                     }
                     if (condition.blocking && !allConditionsMet) {
                         break;
@@ -141,7 +191,7 @@ export class TriggerManager {
                     else {
                         targets = instance.targets;
                     }
-                    this.executeActions(trigger, targets, context);
+                    this.executeActions(instance, targets, context);
                     if (trigger.tag.repeatType !== TagRepeatType.Repeat) {
                         instance.finished = true;
                     }
@@ -149,10 +199,11 @@ export class TriggerManager {
             }
         }
     }
-    private executeActions(trigger: Trigger, targets: MapObject[], context: GameContext): void {
-        for (const action of trigger.actions) {
-            const executor = this.executorFactory.create(action, trigger);
-            executor.execute(context, targets as any);
+    /** Runs the actions in line order; each reads the instance's houses (triggerHouse.ts). */
+    private executeActions(instance: TriggerInstance, targets: MapObject[], context: GameContext): void {
+        for (const action of instance.trigger.actions) {
+            const executor = this.executorFactory.create(action, instance.trigger);
+            executor.execute(context, targets as any, instance);
         }
     }
     setTriggerEnabled(triggerId: string, enabled: boolean): void {
@@ -170,7 +221,7 @@ export class TriggerManager {
         // ceiling: retail also blocks a plainly disabled trigger here; the port
         // still forces it (SPEC-TRIG-43, diverges).
         if (instance && instance.difficultyAllowed) {
-            this.executeActions(instance.trigger, instance.targets, context);
+            this.executeActions(instance, instance.targets, context);
         }
     }
     destroyTrigger(triggerId: string): void {
@@ -187,22 +238,31 @@ export class TriggerManager {
             this.destroyTrigger(id);
         }
     }
+    /** An index past the 50 slots reads false (0x689760 c:538994). */
     getGlobalVariable(id: string): boolean {
-        return !!this.globalVariables.get(id)?.value;
+        return inSlots(id, GLOBAL_VARIABLE_COUNT) && !!this.globalVariables.get(id)?.value;
     }
+    /** An index past the 50 slots changes nothing (0x689670 c:538952). */
     toggleGlobalVariable(id: string, value: boolean): void {
+        if (!inSlots(id, GLOBAL_VARIABLE_COUNT)) {
+            return;
+        }
         const variable = this.globalVariables.get(id);
         if (variable === undefined) {
-            this.globalVariables.set(id, new Variable("No name", value));
+            this.globalVariables.set(id, new Variable(this.globalVariableNames[Number(id)] ?? "", value));
         }
         else {
             variable.value = value;
         }
     }
     getLocalVariable(id: string): boolean {
-        return !!this.localVariables.get(id)?.value;
+        return inSlots(id, LOCAL_VARIABLE_COUNT) && !!this.localVariables.get(id)?.value;
     }
+    /** An index past the 100 slots changes nothing (0x689910 c:539071). */
     toggleLocalVariable(id: string, value: boolean): void {
+        if (!inSlots(id, LOCAL_VARIABLE_COUNT)) {
+            return;
+        }
         const variable = this.localVariables.get(id);
         if (variable === undefined) {
             this.localVariables.set(id, new Variable("No name", value));
@@ -214,10 +274,12 @@ export class TriggerManager {
     /**
      * SPEC-NET-HASHCOV-8, in debugGetState key order: the instances in Map order (the order of the
      * map's trigger list, never sorted), each with its id, disabled, finished, the remaining
-     * targets as indices into its target list, and each condition's fields; then the global and
+     * targets as indices into its target list, the event house (present, then its index in house
+     * order), and each condition's fields; then the global and
      * the local variables in Map order, each as id and truth; then the type of each pending event.
-     * Skipped: difficultyAllowed (fixed when the instance is built) and the targets (the map's tag
-     * lines and the objects they created, fixed at init).
+     * Skipped: difficultyAllowed and the trigger's own house (fixed when the instance is built), the
+     * targets (the map's tag lines and the objects they created, fixed at init) and the names of the
+     * global variables (the rules).
      */
     getHash(): number {
         const out: number[] = [this.triggerInstances.size];
@@ -227,6 +289,7 @@ export class TriggerManager {
             for (const target of instance.remainingTargets) {
                 out.push(instance.targets.indexOf(target));
             }
+            out.push(instance.eventHouse === undefined ? 0 : 1, this.eventHouseIndex(instance));
             out.push(instance.conditions.length);
             for (const condition of instance.conditions) {
                 const fields: number[] = [];
@@ -237,7 +300,9 @@ export class TriggerManager {
         for (const variables of [this.globalVariables, this.localVariables]) {
             out.push(variables.size);
             for (const [id, variable] of variables) {
-                pushHashString(out, id);
+                // The game keys variables by number (MapFile atoi, executors Number(params[1])), so the id
+                // goes in as its decimal text: a bare number has no .length and folded as nothing.
+                pushHashString(out, String(id));
                 out.push(variable.value ? 1 : 0);
             }
         }
@@ -261,12 +326,17 @@ export class TriggerManager {
                 disabled: instance.disabled,
                 finished: instance.finished,
                 remainingTargets: [...instance.remainingTargets].map(target => instance.targets.indexOf(target)),
+                eventHouse: instance.eventHouse === undefined ? null : this.eventHouseIndex(instance),
                 conditions: instance.conditions.map(condition => ({ condition: condition.constructor.name, ...condition.debugGetFields() })),
             })),
             globalVariables: variables(this.globalVariables),
             localVariables: variables(this.localVariables),
             pendingEvents: this.pendingGameEvents.map(event => event.type),
         };
+    }
+    /** The event house's index in house order; -1 when there is none (or it is not listed). */
+    private eventHouseIndex(instance: TriggerInstance): number {
+        return instance.eventHouse === undefined ? -1 : this.players.indexOf(instance.eventHouse);
     }
     dispose(): void {
         this.disposables.dispose();
