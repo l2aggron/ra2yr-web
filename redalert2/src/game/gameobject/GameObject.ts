@@ -134,7 +134,7 @@ export class GameObject {
         const pos = this.position.worldPosition;
         return {
             id: this.id,
-            type: String(this.type),
+            type: ObjectType[this.type],
             name: this.name,
             owner: this.owner?.name ?? null,
             position: [pos.x, pos.y, pos.z],

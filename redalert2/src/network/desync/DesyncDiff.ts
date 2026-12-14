@@ -1,5 +1,5 @@
 import { foldObjectParts, foldPlayerParts, type ObjectHashParts, type TraitHashPart } from '@/game/HashParts';
-import type { DesyncReport, TurnRecord } from '@/network/desync/DesyncReport';
+import { tagNumber, type DesyncReport, type TurnRecord } from '@/network/desync/DesyncReport';
 
 // The first difference between two peers' reports (SPEC-NET-DESYNC-6..9). "First" follows the
 // order `Game.getHash` reads its parts: the last random, the next object id, the objects, the
@@ -64,6 +64,11 @@ function firstTurnDiff(turnsA: TurnRecord[], turnsB: TurnRecord[]): DesyncDiff |
     return null;
 }
 
+/** Equal as the report file keeps them: -0 differs from 0, NaN equals NaN. */
+const same = (x: unknown, y: unknown) => tagNumber(x) === tagNumber(y);
+
+const own = (value: object, key: string): unknown => (Object.hasOwn(value, key) ? (value as any)[key] : undefined);
+
 function stateDiff(partial: Partial<Extract<DesyncDiff, { kind: 'state' }>> & Pick<Extract<DesyncDiff, { kind: 'state' }>, 'member'>): DesyncDiff {
     return { kind: 'state', object: null, player: null, trait: null, field: null, a: undefined, b: undefined, ...partial };
 }
@@ -71,10 +76,10 @@ function stateDiff(partial: Partial<Extract<DesyncDiff, { kind: 'state' }>> & Pi
 function firstPartsDiff(ra: DesyncReport, rb: DesyncReport): DesyncDiff | null {
     const a = ra.checkpointParts!;
     const b = rb.checkpointParts!;
-    if (a.lastRandom !== b.lastRandom) {
+    if (!same(a.lastRandom, b.lastRandom)) {
         return stateDiff({ member: 'lastRandom', a: a.lastRandom, b: b.lastRandom });
     }
-    if (a.nextObjectId !== b.nextObjectId) {
+    if (!same(a.nextObjectId, b.nextObjectId)) {
         return stateDiff({ member: 'nextObjectId', a: a.nextObjectId, b: b.nextObjectId });
     }
     const objectCount = Math.min(a.objects.length, b.objects.length);
@@ -85,7 +90,7 @@ function firstPartsDiff(ra: DesyncReport, rb: DesyncReport): DesyncDiff | null {
             continue;
         }
         const ref = { id: objA.id, type: objA.type, name: objA.name, owner: objA.owner };
-        if (objA.id !== objB.id) {
+        if (!same(objA.id, objB.id)) {
             return stateDiff({ member: 'objects', object: ref, field: 'id', a: objA.id, b: objB.id });
         }
         const position = firstIndexDiff(objA.position, objB.position);
@@ -108,7 +113,7 @@ function firstPartsDiff(ra: DesyncReport, rb: DesyncReport): DesyncDiff | null {
         }
         const base = { member: 'players' as const, player: playerA.name };
         for (const key of ['credits', 'enemyIndex'] as const) {
-            if (playerA[key] !== playerB[key]) {
+            if (!same(playerA[key], playerB[key])) {
                 return stateDiff({ ...base, field: key, a: playerA[key], b: playerB[key] });
             }
         }
@@ -121,7 +126,7 @@ function firstPartsDiff(ra: DesyncReport, rb: DesyncReport): DesyncDiff | null {
     if (a.players.length !== b.players.length) {
         return stateDiff({ member: 'players', field: 'count', a: a.players.length, b: b.players.length });
     }
-    if (a.alliances !== b.alliances) {
+    if (!same(a.alliances, b.alliances)) {
         return stateDiff({ member: 'alliances', a: a.alliances, b: b.alliances });
     }
     const trait = firstTraitDiff(a.traits, b.traits);
@@ -131,7 +136,7 @@ function firstPartsDiff(ra: DesyncReport, rb: DesyncReport): DesyncDiff | null {
 const firstIndexDiff = (xs: number[], ys: number[]): number | null => {
     const length = Math.max(xs.length, ys.length);
     for (let i = 0; i < length; i++) {
-        if (xs[i] !== ys[i]) {
+        if (!same(xs[i], ys[i])) {
             return i;
         }
     }
@@ -150,7 +155,8 @@ function firstTraitDiff(xs: TraitHashPart[], ys: TraitHashPart[]): TraitHashPart
 
 /** The debug state of one trait of one object at the stop tick, or undefined. */
 function stateTrait(report: DesyncReport, obj: ObjectHashParts, traitName: string): unknown {
-    return report.state?.objects.find((candidate) => candidate.id === obj.id)?.traits[traitName];
+    const traits = report.state?.objects.find((candidate) => candidate.id === obj.id)?.traits;
+    return traits ? own(traits, traitName) : undefined;
 }
 
 interface FieldDiff {
@@ -166,12 +172,12 @@ function firstFieldDiff(a: unknown, b: unknown, path = ''): FieldDiff | null {
     }
     const isTree = (value: unknown): value is object => value !== null && typeof value === 'object';
     if (!isTree(a) || !isTree(b) || Array.isArray(a) !== Array.isArray(b)) {
-        return a === b ? null : { path: path || '(value)', a, b };
+        return same(a, b) ? null : { path: path || '(value)', a, b };
     }
     const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])];
     for (const key of keys) {
         const child = Array.isArray(a) ? `${path}[${key}]` : path ? `${path}.${key}` : key;
-        const diff = firstFieldDiff((a as any)[key], (b as any)[key], child);
+        const diff = firstFieldDiff(own(a, key), own(b, key), child);
         if (diff) {
             return diff;
         }
@@ -194,7 +200,7 @@ export function describeDesyncDiff(diff: DesyncDiff): string {
                 diff.trait ? `trait ${diff.trait}` : null,
                 diff.field ? `field ${diff.field}` : null,
             ].filter(Boolean).join(', ');
-            const values = diff.field !== null || diff.object === null ? `: ${JSON.stringify(diff.a)} vs ${JSON.stringify(diff.b)}` : '';
+            const values = diff.field !== null || diff.a !== undefined || diff.b !== undefined ? `: ${JSON.stringify(diff.a)} vs ${JSON.stringify(diff.b)}` : '';
             return `first difference in ${diff.member}${where ? `: ${where}` : ''}${values}`;
         }
     }

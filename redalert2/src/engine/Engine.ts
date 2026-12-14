@@ -560,17 +560,23 @@ export class Engine {
         }
         return await this.getOrCreateDir(this.rfsSettings.replayDir);
     }
-    /** Where this peer saves its desync reports (SPEC-NET-DESYNC-10); mod-specific like the replays. */
-    static async getDesyncDir(): Promise<FileSystemDirectoryHandle | undefined> {
+    /** Where this peer saves its desync reports (SPEC-NET-DESYNC-10), with its path in the app storage; mod-specific like the replays. */
+    static async getDesyncDir(): Promise<{ handle: FileSystemDirectoryHandle; path: string } | undefined> {
         const currentMod = this.getActiveMod();
+        let handle: FileSystemDirectoryHandle | undefined;
+        let path: string;
         if (currentMod) {
             const modDirRoot = await this.getModDir();
             const modSpecificDir = await modDirRoot?.getDirectoryHandle(currentMod, {
                 create: true,
             });
-            return await modSpecificDir?.getDirectoryHandle(this.rfsSettings.desyncDir, { create: true });
+            handle = await modSpecificDir?.getDirectoryHandle(this.rfsSettings.desyncDir, { create: true });
+            path = `${this.rfsSettings.modDir}/${currentMod}/${this.rfsSettings.desyncDir}`;
+        } else {
+            handle = await this.getOrCreateDir(this.rfsSettings.desyncDir);
+            path = this.rfsSettings.desyncDir;
         }
-        return await this.getOrCreateDir(this.rfsSettings.desyncDir);
+        return handle ? { handle, path } : undefined;
     }
     static async getModDir(): Promise<FileSystemDirectoryHandle | undefined> {
         return await this.getOrCreateDir(this.rfsSettings.modDir);

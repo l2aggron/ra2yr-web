@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { GameHashParts } from '@/game/HashParts';
 import { foldGameParts } from '@/game/HashParts';
-import { diffDesyncReports } from '@/network/desync/DesyncDiff';
+import { describeDesyncDiff, diffDesyncReports } from '@/network/desync/DesyncDiff';
 import {
     buildDesyncReport,
     desyncReportFileName,
@@ -216,6 +216,134 @@ describe('scripts/desync-diff.ts', () => {
             const result = run([a, bad]);
             expect(result.exitCode).toBe(2);
             expect(result.stderr.toString()).toContain('bad-report.json');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    }, 30_000);
+});
+
+// Review 1 fix pass: untrusted report strings, keys and names.
+
+describe('review 1: untrusted input', () => {
+    const withText = (text: string, from: string, to: string) => {
+        expect(text).toContain(from);
+        return text.replace(from, to);
+    };
+
+    test('a string with a control character is rejected, ESC and C1 included', () => {
+        for (const bad of ['\u001b[2J', '\u009b31m', 'a\u0000b', '\u007f']) {
+            const report: any = JSON.parse(JSON.stringify(makeReport()));
+            report.localPlayer = bad;
+            expect(() => parseDesyncReport(report)).toThrow('localPlayer');
+        }
+    });
+
+    test('a key with a control character is rejected and the message holds no raw control character', () => {
+        const text = withText(JSON.stringify(makeReport()), '"hitPoints"', '"hit\\u001b[2JPoints"');
+        let message = '';
+        try {
+            parseDesyncReport(text);
+        } catch (error) {
+            message = (error as Error).message;
+        }
+        expect(message).not.toBe('');
+        expect(message).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+    });
+
+    test('a forbidden key is quoted in the message', () => {
+        const text = withText(JSON.stringify(makeReport()), '"hitPoints"', '"__proto__"');
+        expect(() => parseDesyncReport(text)).toThrow('"__proto__"');
+    });
+
+    test('a tree deeper than the validator reads is rejected, not skipped', () => {
+        let deep: any = { leaf: 1 };
+        for (let i = 0; i < 40; i++) deep = { n: deep };
+        const report: any = JSON.parse(JSON.stringify(makeReport()));
+        report.state.traits = { deep };
+        expect(() => parseDesyncReport(report)).toThrow(/deep/);
+    });
+
+    test('a trait named like an Object.prototype member does not read the prototype', () => {
+        const partsA = makeParts();
+        const partsB = makeParts();
+        partsA.objects[0].traits = [{ name: 'toString', hash: 1 }];
+        partsB.objects[0].traits = [{ name: 'toString', hash: 2 }];
+        const stateA = makeState();
+        stateA.objects[0].traits = { toString: { x: 1 } } as any;
+        const stateB = makeState();
+        stateB.objects[0].traits = {} as any;
+        const diff = diffDesyncReports(makeReport({ checkpointParts: partsA, state: stateA }), makeReport({ checkpointParts: partsB, state: stateB }));
+        expect(diff).toMatchObject({ kind: 'state', trait: 'toString', field: '(value)' });
+        expect((diff as any).b).toBeUndefined();
+    });
+
+    test('a report file name needs a safe integer tick', () => {
+        for (const tick of [Number.NaN, 1e21, 1.5, Infinity]) {
+            expect(() => desyncReportFileName(makeReport({ tick }))).toThrow('tick');
+        }
+        expect(desyncReportFileName(makeReport({ tick: 90 }))).toContain('-t90-');
+    });
+});
+
+describe('review 1: tagged numbers', () => {
+    test('NaN, Infinity and -0 of the hash parts survive JSON as tags and come back as numbers', () => {
+        const parts = makeParts();
+        parts.lastRandom = Number.NaN;
+        parts.objects[0].position = [-0, Infinity, -Infinity];
+        const report = makeReport({ checkpointParts: parts });
+        const text = JSON.stringify(report);
+        expect(text).not.toContain('null');
+        const back = parseDesyncReport(text).checkpointParts!;
+        expect(back.lastRandom).toBeNaN();
+        expect(Object.is(back.objects[0].position[0], -0)).toBe(true);
+        expect(back.objects[0].position[1]).toBe(Infinity);
+        expect(back.objects[0].position[2]).toBe(-Infinity);
+    });
+
+    test('a -0 against a +0 position is a difference the diff shows', () => {
+        const partsA = makeParts();
+        const partsB = makeParts();
+        partsA.objects[0].position = [-0, 20, 0];
+        partsB.objects[0].position = [0, 20, 0];
+        const diff = diffDesyncReports(makeReport({ checkpointParts: partsA }), makeReport({ checkpointParts: partsB }));
+        expect(diff).toMatchObject({ kind: 'state', member: 'objects', field: 'position' });
+    });
+
+    test('a NaN against a number in lastRandom is a difference; NaN against NaN is none', () => {
+        const partsA = makeParts();
+        const partsB = makeParts();
+        partsA.lastRandom = Number.NaN;
+        partsB.lastRandom = Number.NaN;
+        expect(diffDesyncReports(makeReport({ checkpointParts: partsA }), makeReport({ checkpointParts: partsB }))).toEqual({ kind: 'none' });
+        partsB.lastRandom = 0.5;
+        expect(diffDesyncReports(makeReport({ checkpointParts: partsA }), makeReport({ checkpointParts: partsB }))).toMatchObject({ kind: 'state', member: 'lastRandom' });
+    });
+});
+
+describe('review 1: describeDesyncDiff', () => {
+    test('a trait difference without a field prints no undefined values', () => {
+        const partsB = makeParts();
+        partsB.traits = [{ name: 'SomeGameTrait', hash: 4 }];
+        const text = describeDesyncDiff(diffDesyncReports(makeReport(), makeReport({ checkpointParts: partsB })));
+        expect(text).toContain('trait SomeGameTrait');
+        expect(text).not.toContain('undefined');
+    });
+});
+
+describe('review 1: scripts/desync-diff.ts size limit', () => {
+    test('a file above 64 MiB exits 2 with a message naming the file, before it is read', () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'desync-diff-test-'));
+        try {
+            const good = path.join(dir, 'good.json');
+            const big = path.join(dir, 'huge-report.json');
+            writeFileSync(good, JSON.stringify(makeReport()));
+            writeFileSync(big, '');
+            truncateSync(big, 64 * 1024 * 1024 + 1);
+            const repoRoot = path.resolve(import.meta.dir, '../../../..');
+            const result = Bun.spawnSync(['bun', 'scripts/desync-diff.ts', good, big], { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe' });
+            expect(result.exitCode).toBe(2);
+            expect(result.stderr.toString()).toContain('huge-report.json');
+            expect(result.stderr.toString()).toContain('64 MiB');
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }

@@ -2,12 +2,17 @@
 // Names the first differing turn, or the first differing object, trait and field.
 // Exit 0: compared (a difference or none was printed). 1: the reports cannot be compared.
 // 2: bad usage, or a file that is not a valid report (the message names the file).
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { describeDesyncDiff, diffDesyncReports } from '../redalert2/src/network/desync/DesyncDiff';
 import { parseDesyncReport } from '../redalert2/src/network/desync/DesyncReport';
 
+const MAX_FILE_BYTES = 64 * 1024 * 1024;
+
 function load(file: string) {
     try {
+        if (statSync(file).size > MAX_FILE_BYTES) {
+            throw new Error('the file is larger than 64 MiB, not a desync report');
+        }
         return parseDesyncReport(readFileSync(file, 'utf8'));
     } catch (error) {
         console.error(`${file}: ${(error as Error).message}`);

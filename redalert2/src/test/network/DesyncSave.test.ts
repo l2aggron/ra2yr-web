@@ -1,4 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
+import { Engine } from '@/engine/Engine';
+import { writeDesyncReport } from '@/network/desync/DesyncStorage';
 import { foldGameParts } from '@/game/HashParts';
 import { saveDesyncReport } from '@/network/desync/DesyncSave';
 import { buildDesyncReport, desyncReportFileName } from '@/network/desync/DesyncReport';
@@ -15,12 +17,12 @@ const desync = { tick: 90, peerId: 'pb', localHash: 1, remoteHash: 2, report };
 describe('saveDesyncReport', () => {
     test('AC-21/22: writes the report file and returns the message with its path', async () => {
         const writes: Array<{ name: string; text: string }> = [];
-        const message = await saveDesyncReport(desync, async (name, text) => { writes.push({ name, text }); });
+        const message = await saveDesyncReport(desync, async (name, text) => { writes.push({ name, text }); return `mods/ra2/desync/${name}`; });
         const file = desyncReportFileName(report);
         expect(writes.length).toBe(1);
         expect(writes[0].name).toBe(file);
         expect(JSON.parse(writes[0].text).tick).toBe(90);
-        expect(message).toBe(`Desync at tick 90. Report: desync/${file}`);
+        expect(message).toBe(`Desync at tick 90. Report: mods/ra2/desync/${file}`);
     });
 
     test('AC-23/24: a failing write is logged with context and the message says the report was not saved', async () => {
@@ -39,5 +41,85 @@ describe('saveDesyncReport', () => {
     test('a desync without a report ends with the plain message', async () => {
         const message = await saveDesyncReport({ ...desync, report: undefined }, async () => { throw new Error('must not write'); });
         expect(message).toBe('Desync at tick 90');
+    });
+});
+
+describe('review 1: the write times out', () => {
+    test('a writer that never settles ends in Report not saved and logs [GameScreen.desync]', async () => {
+        const error = spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const started = performance.now();
+            const message = await saveDesyncReport(desync, () => new Promise<string>(() => {}), 30);
+            expect(message).toBe('Desync at tick 90. Report not saved');
+            expect(performance.now() - started).toBeLessThan(2000);
+            expect(error).toHaveBeenCalledTimes(1);
+            expect(String(error.mock.calls[0][0])).toMatch(/^\[GameScreen\.desync\]/);
+        } finally {
+            error.mockRestore();
+        }
+    });
+
+    test('a write that fails after the timeout is logged and does not reject unhandled', async () => {
+        const error = spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            let fail!: (reason: Error) => void;
+            const message = await saveDesyncReport(desync, () => new Promise<string>((_, reject) => { fail = reject; }), 10);
+            expect(message).toBe('Desync at tick 90. Report not saved');
+            fail(new Error('late'));
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            expect(error.mock.calls.length).toBe(2);
+        } finally {
+            error.mockRestore();
+        }
+    });
+});
+
+describe('review 1: DesyncStorage', () => {
+    function fakeDir(failWrite: boolean) {
+        const calls: string[] = [];
+        const writable = {
+            write: async () => { calls.push('write'); if (failWrite) throw new Error('quota'); },
+            close: async () => { calls.push('close'); },
+            abort: async () => { calls.push('abort'); },
+        };
+        const handle = { createWritable: async () => writable };
+        const dir = { getFileHandle: async () => handle };
+        return { calls, dir };
+    }
+
+    test('a failed write aborts the stream, never closes it, and rethrows the original error', async () => {
+        const { calls, dir } = fakeDir(true);
+        const spy = spyOn(Engine, 'getDesyncDir').mockResolvedValue({ handle: dir, path: 'mods/ra2/desync' } as any);
+        try {
+            await expect(writeDesyncReport('r.json', 'x')).rejects.toThrow('quota');
+            expect(calls).toEqual(['write', 'abort']);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    test('a good write closes the stream and returns the relative path with the mod prefix', async () => {
+        const { calls, dir } = fakeDir(false);
+        const spy = spyOn(Engine, 'getDesyncDir').mockResolvedValue({ handle: dir, path: 'mods/ra2/desync' } as any);
+        try {
+            expect(await writeDesyncReport('r.json', 'x')).toBe('mods/ra2/desync/r.json');
+            expect(calls).toEqual(['write', 'close']);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    test('an abort error is logged with context and the write error still comes out', async () => {
+        const error = spyOn(console, 'error').mockImplementation(() => {});
+        const { dir } = fakeDir(true);
+        (dir as any).getFileHandle = async () => ({ createWritable: async () => ({ write: async () => { throw new Error('quota'); }, abort: async () => { throw new Error('abort failed'); } }) });
+        const spy = spyOn(Engine, 'getDesyncDir').mockResolvedValue({ handle: dir, path: 'desync' } as any);
+        try {
+            await expect(writeDesyncReport('r.json', 'x')).rejects.toThrow('quota');
+            expect(String(error.mock.calls[0][0])).toMatch(/^\[desync\]/);
+        } finally {
+            spy.mockRestore();
+            error.mockRestore();
+        }
     });
 });

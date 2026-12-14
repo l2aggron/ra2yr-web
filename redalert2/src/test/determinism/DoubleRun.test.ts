@@ -447,6 +447,9 @@ describe.skipIf(!gameRes.dir)('determinism double run (real games, one seed)', (
     test('desync-report AC-1: hash parts fold to getHash on a real game, at every checked tick', async () => {
         const { a } = await getRuns();
         expect(a.foldChecks.length).toBeGreaterThan(5);
+        // The object type is the name ("Building"), not the enum number.
+        const types = new Set(a.report.checkpointParts!.objects.map((obj) => obj.type));
+        expect([...types].every((type) => Object.hasOwn(ObjectType, type) && Number.isNaN(Number(type)))).toBe(true);
         for (const check of a.foldChecks) {
             expect({ tick: check.tick, fold: check.fold }).toEqual({ tick: check.tick, fold: check.hash });
         }

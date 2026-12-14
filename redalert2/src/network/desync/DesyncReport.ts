@@ -10,6 +10,27 @@ const MAX_STATE_DEPTH = 12;
 const MAX_ITEMS = 100_000;
 const MAX_STRING = 4096;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** An untrusted key or name made safe to print: quoted, cut, and with every control character escaped. */
+export function showUntrusted(text: string): string {
+    return JSON.stringify(text.slice(0, 80)).replace(/[\u007f-\u009f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/**
+ * The JSON form of a number: finite numbers stay, NaN, +-Infinity and -0 become the string a
+ * `JSON.stringify` of the report keeps (so a -0/+0 or NaN difference survives a file).
+ */
+export function tagNumber<T>(value: T): T | string {
+    if (typeof value !== 'number') {
+        return value;
+    }
+    if (Object.is(value, -0)) {
+        return '-0';
+    }
+    return Number.isFinite(value) ? value : String(value);
+}
+const NUMBER_TAGS = new Set(['NaN', 'Infinity', '-Infinity', '-0']);
 
 /** One executed turn: what each peer sent for `tick`, and the peers dropped on it. Action bytes are hex. */
 export interface TurnRecord {
@@ -82,13 +103,18 @@ export function toHex(bytes: Uint8Array): string {
 }
 
 export function buildDesyncReport(input: DesyncReportInput): DesyncReport {
-    return { version: DESYNC_REPORT_VERSION, ...input, state: input.state === null ? null : (toJsonValue(input.state, 0, []) as DesyncState) };
+    return {
+        version: DESYNC_REPORT_VERSION,
+        ...input,
+        checkpointParts: input.checkpointParts === null ? null : (toJsonValue(input.checkpointParts, 0, []) as GameHashParts),
+        state: input.state === null ? null : (toJsonValue(input.state, 0, []) as DesyncState),
+    };
 }
 
 /**
  * A JSON-stable copy of a state tree: functions and undefined fields are dropped, a class
  * instance, a cycle or a tree deeper than `MAX_STATE_DEPTH` becomes a short marker string,
- * a non-finite number its name. So `JSON.parse(JSON.stringify(x))` equals `x`.
+ * a non-finite number or a -0 its tag (`tagNumber`). So `JSON.parse(JSON.stringify(x))` equals `x`.
  * ceiling: no size cap; a game with many thousands of objects writes a report of megabytes.
  */
 function toJsonValue(value: unknown, depth: number, ancestors: object[]): unknown {
@@ -96,7 +122,7 @@ function toJsonValue(value: unknown, depth: number, ancestors: object[]): unknow
         return value;
     }
     if (typeof value === 'number') {
-        return Number.isFinite(value) ? value : String(value);
+        return tagNumber(value);
     }
     if (typeof value !== 'object') {
         return undefined;
@@ -138,6 +164,9 @@ export function captureDesyncState(game: any): unknown {
 }
 
 export function desyncReportFileName(report: Pick<DesyncReport, 'gameId' | 'localPlayer' | 'tick'>): string {
+    if (!Number.isSafeInteger(report.tick)) {
+        throw new DesyncReportError(`tick: expected a safe integer, got ${String(report.tick)}`);
+    }
     const safe = (text: string) => text.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40);
     return `desync-${safe(report.gameId)}-t${report.tick}-${safe(report.localPlayer)}.json`;
 }
@@ -177,14 +206,20 @@ function parseJson(text: string): unknown {
 }
 
 function forbidKeys(value: unknown, where: string, depth: number): void {
-    if (depth > MAX_STATE_DEPTH + 4 || value === null || typeof value !== 'object') {
+    if (value === null || typeof value !== 'object') {
         return;
+    }
+    if (depth > MAX_STATE_DEPTH + 4) {
+        throw new DesyncReportError(`${where}: nested deeper than ${MAX_STATE_DEPTH + 4} levels`);
     }
     for (const key of Object.keys(value)) {
         if (FORBIDDEN_KEYS.has(key)) {
-            throw new DesyncReportError(`${where}: forbidden key ${key}`);
+            throw new DesyncReportError(`${where}: forbidden key ${showUntrusted(key)}`);
         }
-        forbidKeys((value as any)[key], `${where}.${key}`, depth + 1);
+        if (CONTROL_CHARS.test(key)) {
+            throw new DesyncReportError(`${where}: key ${showUntrusted(key)} holds a control character`);
+        }
+        forbidKeys((value as any)[key], `${where}[${showUntrusted(key)}]`, depth + 1);
     }
 }
 
@@ -201,8 +236,8 @@ function arr(value: unknown, where: string, max = MAX_ITEMS): unknown[] {
     return value;
 }
 function str(value: unknown, where: string): string {
-    if (typeof value !== 'string' || value.length > MAX_STRING) {
-        throw new DesyncReportError(`${where}: expected a string of at most ${MAX_STRING} characters`);
+    if (typeof value !== 'string' || value.length > MAX_STRING || CONTROL_CHARS.test(value)) {
+        throw new DesyncReportError(`${where}: expected a string of at most ${MAX_STRING} characters with no control character`);
     }
     return value;
 }
@@ -218,25 +253,32 @@ function int(value: unknown, where: string): number {
     }
     return value as number;
 }
-const nums = (value: unknown, where: string) => arr(value, where).map((item, i) => num(item, `${where}[${i}]`));
+/** A hash-part number: finite, or one of the tags `tagNumber` writes (read back as the number). */
+function partNum(value: unknown, where: string): number {
+    if (typeof value === 'string' && NUMBER_TAGS.has(value)) {
+        return Number(value);
+    }
+    return num(value, where);
+}
+const nums = (value: unknown, where: string) => arr(value, where).map((item, i) => partNum(item, `${where}[${i}]`));
 
 function parseTraitParts(value: unknown, where: string): TraitHashPart[] {
     return arr(value, where).map((item, i) => {
         const part = obj(item, `${where}[${i}]`);
-        return { name: str(part.name, `${where}[${i}].name`), hash: num(part.hash, `${where}[${i}].hash`) };
+        return { name: str(part.name, `${where}[${i}].name`), hash: partNum(part.hash, `${where}[${i}].hash`) };
     });
 }
 
 function parseParts(value: unknown): GameHashParts {
     const parts = obj(value, 'checkpointParts');
     return {
-        lastRandom: num(parts.lastRandom, 'checkpointParts.lastRandom'),
-        nextObjectId: num(parts.nextObjectId, 'checkpointParts.nextObjectId'),
+        lastRandom: partNum(parts.lastRandom, 'checkpointParts.lastRandom'),
+        nextObjectId: partNum(parts.nextObjectId, 'checkpointParts.nextObjectId'),
         objects: arr(parts.objects, 'checkpointParts.objects').map((item, i): ObjectHashParts => {
             const where = `checkpointParts.objects[${i}]`;
             const o = obj(item, where);
             return {
-                id: num(o.id, `${where}.id`),
+                id: partNum(o.id, `${where}.id`),
                 type: str(o.type, `${where}.type`),
                 name: str(o.name, `${where}.name`),
                 owner: o.owner === null ? null : str(o.owner, `${where}.owner`),
@@ -249,13 +291,13 @@ function parseParts(value: unknown): GameHashParts {
             const p = obj(item, where);
             return {
                 name: str(p.name, `${where}.name`),
-                credits: num(p.credits, `${where}.credits`),
-                enemyIndex: num(p.enemyIndex, `${where}.enemyIndex`),
+                credits: partNum(p.credits, `${where}.credits`),
+                enemyIndex: partNum(p.enemyIndex, `${where}.enemyIndex`),
                 anger: nums(p.anger, `${where}.anger`),
                 traits: parseTraitParts(p.traits, `${where}.traits`),
             };
         }),
-        alliances: num(parts.alliances, 'checkpointParts.alliances'),
+        alliances: partNum(parts.alliances, 'checkpointParts.alliances'),
         traits: parseTraitParts(parts.traits, 'checkpointParts.traits'),
     };
 }
