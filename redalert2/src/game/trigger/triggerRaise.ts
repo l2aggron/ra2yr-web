@@ -1,8 +1,11 @@
+import { EventType } from "@/game/event/EventType";
+
 /**
  * The parts of retail's event raise that do not belong to one trigger walk (triggerWalk.ts): where a
  * tag attaches (its list), which event kinds answer only the raise of their own kind, which kinds the
- * fired mask latches, and the order in which the logic loop raises the logic tags
- * (SPEC-TRIG-8..13, -91..97). Addresses are gamemd.exe 1.001; `c:` and `asm:` are lines of
+ * fired mask latches, the order in which the logic loop raises the logic tags (SPEC-TRIG-8..13, -91..97),
+ * and the raises that the game events of objects make (SPEC-TRIG-98, -107..-111). Addresses are
+ * gamemd.exe 1.001; `c:` and `asm:` are lines of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c and gamemd.exe.asm.
  */
 
@@ -102,4 +105,176 @@ export function runLogicLoop<T>(tags: readonly T[], gates: LogicGates, raise: (t
             raise(tag, 14);
         }
     }
+}
+
+/**
+ * The kinds that hold with no test in a raise of their own kind: HasOccured 0x71E940 has no case of
+ * its own for them after the raised-kind test (c:657506-657543), so they reach the last step and return
+ * true (c:657637-657639, SPEC-TRIG-25, -108). The site that raises them is the test.
+ */
+export const PLAIN_KINDS: ReadonlySet<number> = new Set([6, 7, 29, 38, 39, 40, 41, 42, 43, 48, 49]);
+
+/**
+ * The kinds whose raise sites the port does not have yet: 2 (no site raises it in 1.001), and the cell,
+ * line, zone and bridge kinds of row 1.4b-2b-2 (24, 25, 26, 31, 34, 53, 54, 59). A tag with one of them
+ * stays on the one walk per tick (SPEC-TRIG-90).
+ */
+export const DEFERRED_KINDS: ReadonlySet<number> = new Set([2, 24, 25, 26, 31, 34, 53, 54, 59]);
+
+/**
+ * True when the tags of a tag with flags `attach` and event kinds `kinds` take their events from the
+ * raises (SPEC-TRIG-93, -98): flags set, no house flag and no map flag (their lists are row 1.4b-2c), and no
+ * event of DEFERRED_KINDS.
+ */
+export function isRaiseDriven(attach: number, kinds: Iterable<number>): boolean {
+    if (attach === 0 || (attach & (ATTACH_HOUSE | ATTACH_MAP)) !== 0) {
+        return false;
+    }
+    for (const kind of kinds) {
+        if (DEFERRED_KINDS.has(kind)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * One raise that a game event makes: the tag that `holder` holds is raised with `kind`, and `object` is
+ * the object retail hands RaiseEvent (its a3), the one a fire detaches (c:614571-614580).
+ */
+export interface ObjectRaise {
+    holder: unknown;
+    kind: number;
+    object: unknown;
+}
+
+/** The attacker info of the port (Warhead.ts WeaponInfo): the shooter, the destroyer techno, the house. */
+interface AttackerInfo {
+    obj?: unknown;
+    destroyer?: unknown;
+    player?: unknown;
+}
+
+/**
+ * The shooting techno of ReceiveDamage (`v30`) is there when the attacker info names a shooter or a
+ * destroyer. A house alone (the Lightning Storm sends `{ player }`) is no shooter: the damage raises that
+ * need one (38, 39, 40, the second 41, 6, 44: c:418938, c:418954, c:418972, c:418986, c:419007, c:419018)
+ * stay out, as event 44 does in its check (`!a7`, c:657637).
+ */
+export function hasShooter(info: AttackerInfo | undefined): boolean {
+    return !!info && (!!info.obj || !!info.destroyer);
+}
+
+/**
+ * A killer is there when the attacker info names a shooter, a destroyer or a house: ReceiveDamage calls
+ * Record_The_Kill with the shooter (vtbl+224) or, when only a house killed, the house path (vtbl+228,
+ * c:418997-419000), and either raises the killer kinds (c:636331-636346).
+ */
+function hasKiller(info: AttackerInfo | undefined): boolean {
+    return !!info && (!!info.obj || !!info.destroyer || !!info.player);
+}
+
+/**
+ * The raises of one game event of the port, in retail order (SPEC-TRIG-98, -107). `conditionRed` is rules
+ * [AudioVisual] ConditionRed. Events of other types raise nothing.
+ * - InflictDamage, ObjectClass::ReceiveDamage (c:418891-418987): the yellow stage when the hit takes the
+ *   object from at least half its strength to below half and leaves it alive (c:418897, an `else if` after
+ *   the cap of a killing hit); the red stage, which replaces it, when the hit takes it from above
+ *   Strength * ConditionRed to below that, a killing hit too (c:418901-418903). Yellow raises 39 (shooter
+ *   present) then 42 (c:418936-418948), red 40 (shooter present) then 43 (c:418952-418964); a hit from
+ *   full strength then raises 38 (shooter present), 41, and 41 again when a shooter is present
+ *   (c:418968-418987). A shooter is `hasShooter`; a house alone is none.
+ * - ObjectAttacked: 6 then 44 when the damage is above 0 (c:418888), a shooter is present and the hit did
+ *   not kill (`v13 != 4`, c:419005-419024); the port sends this event after the damage, so they follow the
+ *   kinds above.
+ * - ObjectDestroy, Record_The_Kill (vtbl+224, called at c:418998): for an object that is not a vehicle,
+ *   TechnoClass 0x702D40 raises 6, 4 and 7 when a killer (`hasKiller`: a shooter or a house) is present, then 48 and 29 (c:636136-636166); for a
+ *   vehicle, UnitClass 0x744720 raises 7 when a killer is present, 48 and 29, then calls the base, which
+ *   raises 6 and 4 when a killer is present and leaves out 7, 48, 29 for a Unit (c:687177-687189, c:636151).
+ * - ObjectOwnerChange: 48 then 29, as the capture 0x7014A0 calls the same slot with no killer (c:635190).
+ * - EnterObject: 1 on the tag of the target, with the entering object as the raise object (c:237392-237969,
+ *   c:241970, c:680260).
+ * - CratePickup: 49 on the tag of the unit that picked the crate up, itself the raise object (c:103904).
+ * ceiling: the gate `+0x338`/HasAnyMission of 0x744720 (c:687180) was not read; every vehicle death raises.
+ * ceiling: the 48 that an entry raises on the entering object's own tag (c:237447, c:237657, c:680324) and
+ * the 6/44 of a bullet by its warhead byte +341 (c:84046-84047) were not read; neither is raised.
+ * ceiling: retail stops the kinds of one site once the object is no longer alive (`+144`, e.g. c:418942);
+ * the port plays the events of a tick at its end, so every raise of an event runs.
+ */
+export function objectRaises(event: any, conditionRed: number): ObjectRaise[] {
+    const raises: ObjectRaise[] = [];
+    const on = (holder: unknown, object: unknown, ...kinds: number[]) => {
+        for (const kind of kinds) {
+            raises.push({ holder, kind, object });
+        }
+    };
+    switch (event.type) {
+        case EventType.InflictDamage: {
+            const target = event.target;
+            const attacker = hasShooter(event.attacker);
+            const before: number = event.prevHitPoints;
+            const after: number = event.hitPoints;
+            const strength: number = event.maxHitPoints;
+            const red = strength * conditionRed;
+            let stage = 1;
+            if (after > 0 && before >= strength >> 1 && after < strength >> 1) {
+                stage = 2;
+            }
+            if (before > red && after < red) {
+                stage = 3;
+            }
+            if (stage === 2) {
+                if (attacker) on(target, target, 39);
+                on(target, target, 42);
+            }
+            else if (stage === 3) {
+                if (attacker) on(target, target, 40);
+                on(target, target, 43);
+            }
+            if (after !== before && before === strength) {
+                if (attacker) on(target, target, 38);
+                on(target, target, 41);
+                if (attacker) on(target, target, 41);
+            }
+            break;
+        }
+        case EventType.ObjectAttacked:
+            // ReceiveDamage returns before any raise when the damage is 0 (c:418888) and takes the heal
+            // branch, which raises nothing, when it is below 0 (c:419037-419043).
+            if (event.damage > 0 && !event.targetDies && hasShooter(event.attacker)) {
+                on(event.target, event.target, 6, 44);
+            }
+            break;
+        case EventType.ObjectDestroy: {
+            const target = event.target;
+            const killer = hasKiller(event.attackerInfo);
+            if (target.isVehicle() && killer && !hasShooter(event.attackerInfo)) {
+                // A house alone killed it: ReceiveDamage calls vtbl+228 = 0x703230 (c:418997-419000), which
+                // raises 6 and 4 and leaves 7, 48, 29 out for a Unit (WhatAmI 1, c:636326-636356).
+                // ceiling: retail also takes this path when a shooter exists but the killing house is not its
+                // house (c:418997); the port does not model that case.
+                on(target, target, 6, 4);
+            }
+            else if (target.isVehicle()) {
+                if (killer) on(target, target, 7);
+                on(target, target, 48, 29);
+                if (killer) on(target, target, 6, 4);
+            }
+            else {
+                if (killer) on(target, target, 6, 4, 7);
+                on(target, target, 48, 29);
+            }
+            break;
+        }
+        case EventType.ObjectOwnerChange:
+            on(event.target, event.target, 48, 29);
+            break;
+        case EventType.EnterObject:
+            on(event.target, event.source, 1);
+            break;
+        case EventType.CratePickup:
+            on(event.source, event.source, 49);
+            break;
+    }
+    return raises;
 }

@@ -1,5 +1,5 @@
-// The TriggerManager harness that TriggerLoop.test.ts (row 1.4b-1) and TriggerRaise.test.ts (row 1.4b-2a)
-// share: a manager over a stub game, with the real trigger reader for `[Events]` lines, the real mission
+// The TriggerManager harness that TriggerLoop.test.ts (row 1.4b-1), TriggerRaise.test.ts (row 1.4b-2a) and
+// TriggerObjectRaise.test.ts (row 1.4b-2b-1) share: a manager over a stub game, with the real trigger reader for `[Events]` lines, the real mission
 // timer, and executors that record each fire instead of running it.
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { IniFile } from '@/data/IniFile';
@@ -57,6 +57,8 @@ export interface Harness {
     timer: CountdownTimer;
     /** [trigger id, tick] per fire, in fire order. */
     fired: Array<[string, number]>;
+    /** [trigger id, the targets the actions got] per fire, in fire order. */
+    firedTargets: Array<[string, any[]]>;
     /** The [min, max] of every generateRandomInt call. */
     draws: Array<[number, number]>;
     emit(event: any): void;
@@ -85,6 +87,7 @@ export interface HarnessOptions {
 export function harness(triggers: any[], opts: HarnessOptions = {}): Harness {
     const manager: any = new TriggerManager();
     const fired: Harness['fired'] = [];
+    const firedTargets: Harness['firedTargets'] = [];
     const draws: Harness['draws'] = [];
     const timer = new CountdownTimer();
     let listener: (event: any) => void = () => {};
@@ -92,7 +95,8 @@ export function harness(triggers: any[], opts: HarnessOptions = {}): Harness {
     const context: any = {
         isCampaign: true,
         gameOpts: { campaign: { scenario: 'test.map', difficulty: 1 } },
-        rules: { globalVariableNames: [] },
+        // [AudioVisual] ConditionRed as rulesmd.ini sets it, read by the damage raises (SPEC-TRIG-107).
+        rules: { globalVariableNames: [], audioVisual: { conditionRed: 0.25 } },
         map: { getCellTags: () => [], getVariables: () => opts.locals ?? new Map(), getTriggers: () => triggers, getTags: () => tags },
         world: { getAllObjects: () => opts.objects ?? [] },
         events: {
@@ -111,8 +115,9 @@ export function harness(triggers: any[], opts: HarnessOptions = {}): Harness {
     context.triggers = manager;
     manager.executorFactory = {
         create: (action: any, trig: any) => ({
-            execute: () => {
+            execute: (_context: any, targets: any[]) => {
                 fired.push([trig.id, context.currentTick]);
+                firedTargets.push([trig.id, [...targets]]);
                 if (action.setsGlobal !== undefined) {
                     manager.toggleGlobalVariable(action.setsGlobal, true);
                 }
@@ -127,7 +132,7 @@ export function harness(triggers: any[], opts: HarnessOptions = {}): Harness {
         context.currentTick++;
     };
     return {
-        manager, context, timer, fired, draws,
+        manager, context, timer, fired, firedTargets, draws,
         emit: (event) => listener(event),
         step,
         runTo: (tick) => {

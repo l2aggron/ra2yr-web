@@ -179,7 +179,7 @@ describe('AC-2 conditions read the game events from the second argument of check
             trigger: { id: 'TRIG', actions: [], tag: { repeatType: 0 } },
             conditions: [condition],
             targets: [],
-            remainingTargets: new Set(),
+            attached: new Set(),
             disabled: false,
             finished: false,
         });

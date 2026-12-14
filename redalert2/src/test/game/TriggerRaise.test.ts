@@ -108,7 +108,7 @@ describe('AC-6 the logic list', () => {
         expect([0, 11, 13, 15, 28, 59, 63, 90, 92, 110, 112].map(actionAttach)).toEqual(Array(11).fill(0));
     });
 
-    test('AC-6 the list holds the logic-only tags in [Tags] order; event 1, action 14 and a mixed tag are left out', () => {
+    test('AC-6 the list holds the tags with 0x10 in [Tags] order, an object tag with action 14 too; event 1 and a house-mixed tag are left out', () => {
         const triggers = [
             trigger({ id: 'L1', events: events([E.ElapsedTime, 0]) }),
             trigger({ id: 'OBJ', events: events([E.EnteredBy, 0]) }),
@@ -119,7 +119,10 @@ describe('AC-6 the logic list', () => {
         const byId = new Map(triggers.map((t) => [t.id, t.tag]));
         const tags = ['L2', 'OBJ', 'ACT', 'MIX', 'L1'].map((id) => byId.get(id));
         const h = harness(triggers, { tags });
-        expect(h.manager.logicTags.map((t: any) => t.tag.id)).toEqual(['L2-tag', 'L1-tag']);
+        // Retail lists every tag with 0x10 (c:535506-535558). Since row 1.4b-2b-1 the port does so for the
+        // raise-driven tags, so ACT (logic | object) joins; MIX (logic | house) stays on the per-tick walk
+        // until row 1.4b-2c (SPEC-TRIG-93).
+        expect(h.manager.logicTags.map((t: any) => t.tag.id)).toEqual(['L2-tag', 'ACT-tag', 'L1-tag']);
         expect(h.manager.tags.map((t: any) => [t.tag.id, t.attach])).toEqual([
             ['L2-tag', ATTACH_LOGIC],
             ['OBJ-tag', ATTACH_CELL | ATTACH_OBJECT],

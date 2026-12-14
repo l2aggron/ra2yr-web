@@ -2021,12 +2021,12 @@ function addTriggers(manager: any): void {
     conditions[9].previousAmbient = 0.5;
     manager.triggerInstances.set('01000000', {
         trigger: { id: '01000000', actions: [], tag: { id: '01000002', repeatType: 1 } },
-        conditions, targets, remainingTargets: new Set(targets), disabled: false, difficultyAllowed: true, finished: false,
+        conditions, targets, attached: new Set(targets), disabled: false, difficultyAllowed: true, finished: false,
         timer: { start: 12, duration: 150 }, mask: 0,
     });
     manager.triggerInstances.set('01000001', {
         trigger: { id: '01000001', actions: [], tag: { id: '01000003', repeatType: 0 } },
-        conditions: [new ElapsedTimeCondition(triggerEvent(0), hashTrigger)], targets: [], remainingTargets: new Set(), disabled: true, difficultyAllowed: true, finished: false,
+        conditions: [new ElapsedTimeCondition(triggerEvent(0), hashTrigger)], targets: [], attached: new Set(), disabled: true, difficultyAllowed: true, finished: false,
         timer: { start: 0, duration: 150 }, mask: 0,
     });
     manager.toggleGlobalVariable('3', true);
@@ -2101,7 +2101,8 @@ const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
     'AC-2': [
         { field: 'instance disabled', stateKey: 'triggers.instances.0.disabled', mutate: (g) => flip(instanceOf(g), 'disabled') },
         { field: 'instance finished', stateKey: 'triggers.instances.0.finished', mutate: (g) => flip(instanceOf(g), 'finished') },
-        { field: 'instance remainingTargets', stateKey: 'triggers.instances.0.remainingTargets', mutate: (g) => instanceOf(g).remainingTargets.delete(instanceOf(g).targets[0]) },
+        // 1.4b-2b-1 trigger-object-raise AC-25: the objects that still hold the tag (retail Tag+0x2C and Object+0x34), which a raise detaches.
+        { field: 'instance attached', stateKey: 'triggers.instances.0.attached', mutate: (g) => instanceOf(g).attached.delete(instanceOf(g).targets[0]) },
         // 1.4 trigger-houses AC-17: the house of the last entry event (retail Trigger+0x2C), read by action house 8997.
         { field: 'instance eventHouse', stateKey: 'triggers.instances.0.eventHouse', mutate: (g) => (instanceOf(g).eventHouse = g.getAllPlayers()[0]) },
         // 1.4b-1 trigger-walk AC-19, AC-20: the trigger's one timer (retail Trigger+0x34, +0x3C), read by events 13 and 51.

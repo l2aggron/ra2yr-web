@@ -14,7 +14,7 @@ import { houseOfType, ownerHouseType, type TriggerHouses } from "@/game/trigger/
 import type { Player } from "@/game/Player";
 import { TriggerEventType } from "@/data/map/trigger/TriggerEventType";
 import { FLAG_KINDS_ALWAYS, FLAG_KINDS_WITH_HOUSE, isTimerKind, type TriggerTimer } from "@/game/trigger/triggerWalk";
-import { ATTACH_LOGIC, LATCH_KINDS, RAISED_KIND_ONLY, actionAttach, eventAttach, runLogicLoop } from "@/game/trigger/triggerRaise";
+import { ATTACH_LOGIC, LATCH_KINDS, PLAIN_KINDS, RAISED_KIND_ONLY, actionAttach, eventAttach, isRaiseDriven, objectRaises, runLogicLoop } from "@/game/trigger/triggerRaise";
 import { EventType } from "@/game/event/EventType";
 /** Retail SetGlobalToByID 0x689670 (c:538952) and GetGlobalStateByID 0x689760 (c:538994): 50 slots. */
 const GLOBAL_VARIABLE_COUNT = 50;
@@ -29,7 +29,11 @@ interface TriggerInstance extends TriggerHouses<Player> {
     trigger: Trigger;
     conditions: TriggerCondition[];
     targets: MapObject[];
-    remainingTargets: Set<MapObject>;
+    /**
+     * The objects that hold the trigger's tag: the `attached` set of its TagInstance, the same Set object
+     * for every trigger of the chain; an empty set of its own for an instance that no tag lists.
+     */
+    attached: Set<MapObject>;
     disabled: boolean;
     /** False when the trigger's flag for the campaign slider is 0: it can never be enabled (SPEC-TRIG-40). */
     difficultyAllowed: boolean;
@@ -64,18 +68,28 @@ interface TagInstance {
     /** The attach flags (triggerRaise.ts): the OR over the events and actions of every trigger of the chain. */
     attach: number;
     /**
+     * The game events of the objects reach the tag as raises, kind by kind (triggerRaise.ts `isRaiseDriven`,
+     * SPEC-TRIG-93, -98); a tag that is not raise-driven keeps the one walk per tick (SPEC-TRIG-90).
+     */
+    raiseDriven: boolean;
+    /**
+     * The objects that hold the tag (retail Object+0x34 == tag), in the order of the world's objects at
+     * init. A raise that detaches its object takes it out (RaiseEvent c:614571-614580, SetReference(0)
+     * asm:873347-873353, SPEC-TRIG-109); a death does not (no other call of 0x5F5B50 with 0 but c:618618).
+     * ceiling: cells are not in it: `CellTagsReader` keys a cell tag by a number ("01000123" -> 1000123)
+     * while the tags are looked up by the string `tag.id`, so a SemiPersistent tag held by one cell never
+     * fires and one held by a cell and an object fires (retail: once, and never). No stock map with that shape
+     * was found (review 1 of 1.4b-2a). Upgrade path: row 1.4b-2b-2 adds the cells and the cell detach 0x485250.
+     * ceiling: filled once, at init, from the map's tagged objects; a team that hands out its tag
+     * (retail 0x5F5B50 with a tag, c:618618) adds nothing. Upgrade path: attach where the team does.
+     */
+    attached: Set<MapObject>;
+    /**
      * Retail Tag+0x2C, the number of objects and cells that hold the tag: 0 at the constructor
      * (asm:1278545), +1 and -1 where an object (0x5F5B50 asm:873342-873370) or a cell (0x485250
-     * c:106238-106264) takes or drops it.
-     * ceiling: cells are not counted: `CellTagsReader` keys a cell tag by a number ("01000123" -> 1000123)
-     * while this count looks tags up by the string `tag.id`, so a SemiPersistent logic tag held by one cell
-     * never fires and one held by a cell and an object fires (retail: once, and never). No stock map with
-     * that shape was found (review 1 of 1.4b-2a). Upgrade path: add the cell tags with `tagId === Number(tag.id)`.
-     * ceiling: counted once, at init, from the map's tagged objects; an object that dies
-     * or a team that hands out its tag does not change it. A logic raise detaches nothing (c:614573-614579),
-     * so the logic path itself never changes it. Upgrade path: rows 1.4b-2b/2c attach and detach at run time.
+     * c:106238-106264) takes or drops it (SPEC-TRIG-92). Here the size of `attached`.
      */
-    instanceCount: number;
+    readonly instanceCount: number;
 }
 /** The global variable events (0x7263A0 c:664546-664549) and the local ones (0x7263D0 c:664558-664561). */
 const GLOBAL_VARIABLE_KINDS: ReadonlySet<number> = new Set([TriggerEventType.GlobalIsSet, TriggerEventType.GlobalIsCleared]);
@@ -99,14 +113,22 @@ export class TriggerManager {
     /** Every map tag in `[Tags]` order. */
     private tags: TagInstance[];
     /**
-     * The logic list (retail 0x8B40CC, filled at scenario start in tag order, c:535506-535537; SPEC-TRIG-93).
-     * ceiling: only the tags whose flags are the logic flag alone; retail lists every tag with that flag,
-     * and such a mixed tag also sits on its house or map list. The port keeps a mixed tag on the one
-     * walk per tick, so it does not fire from two paths in one tick. Upgrade path: rows 1.4b-2b/2c.
+     * The logic list (retail 0x8B40CC, filled at scenario start in tag order, c:535506-535537; SPEC-TRIG-93):
+     * the raise-driven tags with the logic flag.
+     * ceiling: a tag with the logic flag and a house or map flag is left out; retail lists it, and it also
+     * sits on its house or map list. The port keeps such a tag on the one walk per tick, so it does not
+     * fire from two paths in one tick. Upgrade path: row 1.4b-2c.
      */
     private logicTags: TagInstance[];
-    /** The trigger instances of `logicTags`: `update` leaves them to the logic loop. */
-    private logicInstances: Set<TriggerInstance>;
+    /** The trigger instances of the raise-driven tags: `update` leaves them to the raises and the logic loop. */
+    private raiseInstances: Set<TriggerInstance>;
+    /** The tag whose chain holds each trigger instance; an instance that no tag lists has none. */
+    private instanceTag: Map<TriggerInstance, TagInstance>;
+    /**
+     * The tag each object holds (retail Object+0x34), the inverse of the tags' `attached` sets: an object is
+     * a key exactly while it is in the `attached` set of its tag. Outside the hash for that reason.
+     */
+    private holderTag: Map<MapObject, TagInstance>;
     /**
      * Retail Scenario+0x34AA: a global or a local took a new value (0x689670 c:538958, 0x689910 c:539077).
      * It gates the raises 27, 28, 36, 37 of the logic loop, which clears it (0x55AFB0 c:291300, c:291366).
@@ -127,7 +149,9 @@ export class TriggerManager {
         this.globalVariableNames = [];
         this.tags = [];
         this.logicTags = [];
-        this.logicInstances = new Set();
+        this.raiseInstances = new Set();
+        this.instanceTag = new Map();
+        this.holderTag = new Map();
         this.variableChanged = false;
     }
     init(context: GameContext): void {
@@ -190,21 +214,42 @@ export class TriggerManager {
                 instance = linked === undefined ? undefined : this.triggerInstances.get(linked.id);
             }
             let attach = 0;
+            const kinds: number[] = [];
             for (const { trigger } of instances) {
                 for (const event of trigger.events) {
                     attach |= eventAttach(event.type);
+                    kinds.push(event.type);
                 }
                 for (const action of trigger.actions) {
                     attach |= actionAttach(action.type);
                 }
             }
-            const tagInstance: TagInstance = { tag, instances, attach, instanceCount: this.targetsByTag.get(tag.id)?.length ?? 0 };
+            const attached = new Set<MapObject>();
+            const tagInstance: TagInstance = {
+                tag, instances, attach, raiseDriven: isRaiseDriven(attach, kinds), attached,
+                get instanceCount() { return attached.size; },
+            };
             this.tags.push(tagInstance);
-            if (attach === ATTACH_LOGIC) {
-                this.logicTags.push(tagInstance);
-                for (const member of instances) {
-                    this.logicInstances.add(member);
+            for (const member of instances) {
+                member.attached = attached;
+                this.instanceTag.set(member, tagInstance);
+            }
+            if (tagInstance.raiseDriven) {
+                if (attach & ATTACH_LOGIC) {
+                    this.logicTags.push(tagInstance);
                 }
+                for (const member of instances) {
+                    this.raiseInstances.add(member);
+                }
+            }
+        }
+        // Each object takes the tag of its map line (SPEC-TRIG-44); InstanceCount counts it (SPEC-TRIG-92).
+        const byId = new Map(this.tags.map(tagInstance => [tagInstance.tag.id, tagInstance]));
+        for (const obj of context.world.getAllObjects()) {
+            const tagInstance = obj.tag ? byId.get(obj.tag.id) : undefined;
+            if (tagInstance !== undefined) {
+                tagInstance.attached.add(obj);
+                this.holderTag.set(obj, tagInstance);
             }
         }
     }
@@ -232,7 +277,8 @@ export class TriggerManager {
             trigger,
             conditions,
             targets,
-            remainingTargets: new Set(trigger.tag.repeatType === TagRepeatType.OnceAll ? targets : []),
+            // buildTags hands every trigger of a tag's chain that tag's set.
+            attached: new Set(),
             disabled: trigger.disabled || !difficultyAllowed,
             difficultyAllowed,
             finished: false,
@@ -289,19 +335,25 @@ export class TriggerManager {
         return houseOfType(type, this.players);
     }
     /**
-     * The trigger pass of one tick, in two parts (SPEC-TRIG-9, -90).
+     * The trigger pass of one tick, in three parts (SPEC-TRIG-9, -90, -98).
      *
-     * First, one walk per enabled, unfinished trigger of every tag that is not on the logic list, with
-     * every game event of the tick at once.
-     * ceiling: retail raises such a tag per event kind and per game event, from the object, the cell,
-     * the map and the house sites, with the raised-kind test and the mask latch of the second part;
-     * this walk has neither. Upgrade path: rows 1.4b-2b (house and map lists) and 1.4b-2c (object and
-     * cell raises).
+     * First, the object raises: the game events of the tick in the order they were sent, each with the
+     * raises triggerRaise.ts `objectRaises` gives it, in that order. Each raise reads the tag of its holder
+     * again, so a detach by one raise takes the later raises of the same event off that tag, and walks the
+     * chain with that one event (RaiseEvent 0x6E53A0). Only a raise-driven tag is raised.
      *
-     * Second, the logic loop 0x55AFB0 over the logic list (triggerRaise.ts `runLogicLoop`), then its
+     * Second, one walk per enabled, unfinished trigger of every tag that is not raise-driven, with every
+     * game event of the tick at once. A Volatile or SemiPersistent fire destroys its tag as RaiseEvent does
+     * (c:614581-614595): after the walks, every trigger of that tag's chain is finished, so the other triggers
+     * of the chain still get their walk of this tick, as the chain is walked to its end in a raise.
+     * ceiling: retail raises such a tag per event kind and per game event, from the cell, the map and the
+     * house sites, with the raised-kind test and the mask latch; this walk has neither. Upgrade path: rows
+     * 1.4b-2b-2 (cell, line and zone raises) and 1.4b-2c (house and map lists).
+     *
+     * Third, the logic loop 0x55AFB0 over the logic list (triggerRaise.ts `runLogicLoop`), then its
      * end: an expired mission timer stops (c:291343-291364) and the variable flag clears (c:291366).
      * A retail frame runs this loop before its objects, so the raises of frame F's objects come before
-     * the loop of frame F + 1; here the first part plays the objects of the tick and the loop follows it.
+     * the loop of frame F + 1; here the first two parts play the objects of the tick and the loop follows.
      * The gates:
      * - crate (Scenario+0x34BE, set at a pickup, c:103908): the tick holds a CratePickup event;
      * - variable (Scenario+0x34AA): `variableChanged`;
@@ -313,32 +365,40 @@ export class TriggerManager {
      */
     update(context: GameContext): void {
         const events = this.pendingGameEvents.splice(0, this.pendingGameEvents.length);
+        for (const event of events) {
+            // Only an event whose target or source holds a tag can raise one; the rest are not classified.
+            if (!this.holderTag.has(event.target) && !this.holderTag.has(event.source)) {
+                continue;
+            }
+            for (const raise of objectRaises(event, context.rules.audioVisual.conditionRed)) {
+                const tag = this.holderTag.get(raise.holder as MapObject);
+                if (tag !== undefined && tag.raiseDriven) {
+                    this.raiseEvent(tag, raise.kind, [event], context, raise.object as MapObject);
+                }
+            }
+        }
+        const destroyed: TriggerInstance[] = [];
         for (const instance of this.triggerInstances.values()) {
-            if (instance.finished || instance.disabled || this.logicInstances.has(instance)) {
+            if (instance.finished || instance.disabled || this.raiseInstances.has(instance)) {
                 continue;
             }
             const triggeredTargets = this.walk(instance, undefined, events, context, false);
             if (triggeredTargets === undefined) {
                 continue;
             }
-            const trigger = instance.trigger;
-            let targets: MapObject[] = [];
-            if (trigger.tag.repeatType === TagRepeatType.OnceAll) {
-                for (const target of triggeredTargets) {
-                    instance.remainingTargets.delete(target);
+            if (instance.trigger.tag.repeatType === TagRepeatType.OnceAll) {
+                if (this.fireSemiPersistentWalk(instance, triggeredTargets, context)) {
+                    destroyed.push(instance);
                 }
-                if (instance.remainingTargets.size) {
-                    continue;
-                }
-                targets = triggeredTargets.length ? [triggeredTargets[triggeredTargets.length - 1]] : [];
+                continue;
             }
-            else {
-                targets = instance.targets;
+            this.executeActions(instance, instance.targets, context);
+            if (instance.trigger.tag.repeatType !== TagRepeatType.Repeat) {
+                destroyed.push(instance);
             }
-            this.executeActions(instance, targets, context);
-            if (trigger.tag.repeatType !== TagRepeatType.Repeat) {
-                instance.finished = true;
-            }
+        }
+        for (const instance of destroyed) {
+            this.finishTag(instance);
         }
         const cratePicked = events.some(event => event.type === EventType.CratePickup);
         runLogicLoop(this.logicTags, {
@@ -351,15 +411,61 @@ export class TriggerManager {
         this.variableChanged = false;
     }
     /**
+     * A SemiPersistent trigger whose walk per tick held (SPEC-TRIG-110): each target its checks reported
+     * stands for one raise with that target as the raise object (c:614562-614567). While InstanceCount
+     * is not 1 the target is detached, if it holds the tag (c:614571-614580); at 1 the trigger fires on
+     * that target. A walk that reported no target fires only at InstanceCount 1. Returns true when it
+     * fired; the caller then destroys the tag (`finishTag`).
+     */
+    private fireSemiPersistentWalk(instance: TriggerInstance, triggeredTargets: MapObject[], context: GameContext): boolean {
+        if (triggeredTargets.length === 0) {
+            if (instance.attached.size === 1) {
+                this.executeActions(instance, [], context);
+                return true;
+            }
+            return false;
+        }
+        for (const target of triggeredTargets) {
+            if (instance.attached.size !== 1) {
+                this.detach(target, instance.attached);
+                continue;
+            }
+            this.executeActions(instance, [target], context);
+            return true;
+        }
+        return false;
+    }
+    /**
+     * The tag destruction of RaiseEvent (c:614581-614595) for a fire on the per-tick walk: every trigger of
+     * the chain of `instance`'s tag is finished, since a destroyed tag is raised no more; an instance that
+     * no tag lists finishes alone.
+     */
+    private finishTag(instance: TriggerInstance): void {
+        const tag = this.instanceTag.get(instance);
+        for (const member of tag === undefined ? [instance] : tag.instances) {
+            member.finished = true;
+        }
+    }
+    /**
+     * SetReference(0) 0x5F5B50 (asm:873347-873353) as RaiseEvent calls it: `object` drops the tag whose
+     * `attached` set this is, if it holds that tag (c:614573), and InstanceCount falls by one.
+     */
+    private detach(object: MapObject, attached: Set<MapObject>): void {
+        if (attached.delete(object)) {
+            this.holderTag.delete(object);
+        }
+    }
+    /**
      * One walk of one trigger, RegisterEvent 0x7264C0 (c:664612-664650): every event in walk order,
      * with no break at a false one (SPEC-TRIG-15). `kind` is the raised kind, undefined on the one walk
      * per tick of a tag off the logic list. For each event:
      * 1. a set mask bit holds it with no test (c:664625);
      * 2. else, in a raise, an event of RAISED_KIND_ONLY whose kind is not the raised kind is false with
      *    no check (0x71E940 c:657504-657543);
-     * 3. else its check decides, and a holding event of a flag kind sets the persistent flag
+     * 3. else, in a raise of its own kind, an event of PLAIN_KINDS holds with no check (c:657637-657639);
+     * 4. else its check decides, and a holding event of a flag kind sets the persistent flag
      *    (triggerWalk.ts, SPEC-TRIG-17);
-     * 4. a holding event gives its house (c:664630-664631) and, when `latch` and the persistent flag is
+     * 5. a holding event gives its house (c:664630-664631) and, when `latch` and the persistent flag is
      *    set, an event of LATCH_KINDS sets its mask bit (c:664632-664633).
      * A walk where every event holds re-arms the timer when the flag is set (c:664643-664647,
      * SPEC-TRIG-18). Returns the targets the checks reported, or undefined when an event is false.
@@ -379,6 +485,10 @@ export class TriggerManager {
             }
             else if (kind !== undefined && eventKind !== kind && RAISED_KIND_ONLY.has(eventKind)) {
                 holds = false;
+            }
+            else if (kind !== undefined && eventKind === kind && PLAIN_KINDS.has(kind)) {
+                // The site that raised the kind is its test (c:657637-657639, SPEC-TRIG-108).
+                holds = true;
             }
             else {
                 const result = condition.check(context, events, instance.timer);
@@ -417,39 +527,50 @@ export class TriggerManager {
         return triggeredTargets;
     }
     /**
-     * RaiseEvent 0x6E53A0 (c:614530-614600) for a logic tag: walks every enabled, unfinished trigger of
-     * the chain with the raised kind (RegisterEvent returns 0 for a disabled or destroyed trigger,
-     * c:664614-664615) and, for each one that holds, acts by the tag's persistence (SPEC-TRIG-10..13, -95):
-     * - Volatile: fire, destroy the trigger, mark the tag for destruction (c:614541-614550);
-     * - SemiPersistent: nothing unless InstanceCount is 1, then as Volatile (c:614562-614567);
+     * RaiseEvent 0x6E53A0 (c:614530-614600): walks every enabled, unfinished trigger of the chain with the
+     * raised kind (RegisterEvent returns 0 for a disabled or destroyed trigger, c:664614-664615) and, for
+     * each one that holds, acts by the tag's persistence (SPEC-TRIG-10..13, -95, -109):
+     * - Volatile: fire, destroy the trigger, mark the tag for destruction, mark the detach (c:614541-614550);
+     * - SemiPersistent: while InstanceCount is not 1, only mark the detach; at 1, fire, destroy the
+     *   trigger and mark the tag, with no detach (c:614562-614567);
      * - Persistent: fire (c:614552-614559).
-     * The chain is walked to its end whatever fired, and a marked tag is destroyed after it
-     * (c:614581-614595): the port finishes every trigger of the tag, since a destroyed tag is raised
-     * no more. Returns true when a trigger fired, which ends the kinds of this tag in the loop.
+     * The chain is walked to its end whatever fired. After it a marked detach takes `object` off the tag if
+     * it holds this tag (c:614571-614580), and a marked tag is destroyed (c:614581-614595): the port finishes
+     * every trigger of the tag, since a destroyed tag is raised no more. InstanceCount is read per trigger,
+     * and no detach comes before the end of the chain. Returns true when a trigger fired, which ends the
+     * kinds of this tag in the logic loop.
+     * The actions of a SemiPersistent fire get `[object]`; of the others, the trigger's targets.
      * Not modelled: ArmageddonMode and the tag's executing byte (+0x35, c:614534-614537), which guard
-     * a raise that starts inside a raise; no port action raises a tag. The detach of the raising object
-     * or cell (c:614571-614580) has no subject in a logic raise.
-     * ceiling: the actions get the trigger's targets; retail passes the logic raise no object and no
-     * cell (0x55AFB0 passes 0 and the empty cell 0xABCCD8), and what each action does without one was
-     * not read. Upgrade path: rows 1.4b-2b/2c pass the raise's own object and cell.
+     * a raise that starts inside a raise; no port action raises a tag.
+     * ceiling: retail hands the actions the raise object and cell (FireActions c:614542), and the logic loop
+     * passes no object and the empty cell 0xABCCD8; what each action reads of them was not read, so the port
+     * keeps the targets the actions had before (the trigger's targets, or the one object of a SemiPersistent
+     * fire). Upgrade path: hand each executor the raise object and cell.
      */
-    private raiseEvent(tag: TagInstance, kind: number, events: any[], context: GameContext): boolean {
+    private raiseEvent(tag: TagInstance, kind: number, events: any[], context: GameContext, object?: MapObject): boolean {
         let fired = false;
         let destroyTag = false;
+        let detach = false;
         const persistence = tag.tag.repeatType;
         for (const instance of tag.instances) {
             if (instance.finished || instance.disabled || this.walk(instance, kind, events, context, true) === undefined) {
                 continue;
             }
             if (persistence === TagRepeatType.OnceAll && tag.instanceCount !== 1) {
+                detach = true;
                 continue;
             }
-            this.executeActions(instance, instance.targets, context);
+            const semiPersistent = persistence === TagRepeatType.OnceAll;
+            this.executeActions(instance, semiPersistent && object !== undefined ? [object] : instance.targets, context);
             fired = true;
             if (persistence !== TagRepeatType.Repeat) {
                 instance.finished = true;
                 destroyTag = true;
+                detach ||= !semiPersistent;
             }
+        }
+        if (detach && object !== undefined) {
+            this.detach(object, tag.attached);
         }
         if (destroyTag) {
             for (const instance of tag.instances) {
@@ -571,22 +692,23 @@ export class TriggerManager {
     }
     /**
      * SPEC-NET-HASHCOV-8, in debugGetState key order: the instances in Map order (the order of the
-     * map's trigger list, never sorted), each with its id, disabled, finished, the remaining
-     * targets as indices into its target list, the event house (present, then its index in house
+     * map's trigger list, never sorted), each with its id, disabled, finished, the objects that still
+     * hold its tag (InstanceCount, then each as its index into the target list, in attach order), the event house (present, then its index in house
      * order), the timer (start, then duration), the fired mask, and each condition's fields; then the
      * global and the local variables in Map order, each as id and truth; then the type of each pending
      * event.
      * Skipped: difficultyAllowed and the trigger's own house (fixed when the instance is built), the
-     * targets (the map's tag lines and the objects they created, fixed at init), the tags (their chains,
-     * flags and counts are fixed at init), the names of the global variables (the rules) and the
+     * targets (the map's tag lines and the objects they created, fixed at init), the tags (their chains and
+     * flags are fixed at init; their `attached` sets are folded per instance above, and `holderTag` is
+     * their inverse), the names of the global variables (the rules) and the
      * variable flag (false whenever a hash is taken, see `variableChanged`).
      */
     getHash(): number {
         const out: number[] = [this.triggerInstances.size];
         for (const [id, instance] of this.triggerInstances) {
             pushHashString(out, id);
-            out.push(instance.disabled ? 1 : 0, instance.finished ? 1 : 0, instance.remainingTargets.size);
-            for (const target of instance.remainingTargets) {
+            out.push(instance.disabled ? 1 : 0, instance.finished ? 1 : 0, instance.attached.size);
+            for (const target of instance.attached) {
                 out.push(instance.targets.indexOf(target));
             }
             out.push(instance.eventHouse === undefined ? 0 : 1, this.eventHouseIndex(instance));
@@ -627,7 +749,7 @@ export class TriggerManager {
                 id,
                 disabled: instance.disabled,
                 finished: instance.finished,
-                remainingTargets: [...instance.remainingTargets].map(target => instance.targets.indexOf(target)),
+                attached: [...instance.attached].map(target => instance.targets.indexOf(target)),
                 eventHouse: instance.eventHouse === undefined ? null : this.eventHouseIndex(instance),
                 timer: { start: instance.timer.start, duration: instance.timer.duration },
                 mask: instance.mask,

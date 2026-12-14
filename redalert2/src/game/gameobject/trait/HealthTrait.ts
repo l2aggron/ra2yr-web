@@ -74,7 +74,7 @@ export class HealthTrait {
                 .forEach((trait) => {
                 trait[NotifyDamage.onDamage](this.gameObject, world, amount, source);
             });
-            world.events.dispatch(new InflictDamageEvent(this.gameObject, source, amount, this.health, oldHealth));
+            world.events.dispatch(new InflictDamageEvent(this.gameObject, source, amount, this.health, oldHealth, oldHitPoints, this.hitPoints, this.maxHitPoints));
         }
     }
     healBy(amount: number, source: GameObject | undefined, world: World): void {

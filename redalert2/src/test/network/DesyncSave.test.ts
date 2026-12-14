@@ -180,7 +180,7 @@ describe('8.2c-4 AC-13: the report format of row 8.2c-4', () => {
     const gameState = {
         game: { countdownTimer: { ticks: 75, running: false }, afterTick: [{ kind: 'projectile-aim', subject: 9 }] },
         triggers: {
-            instances: [{ id: '01000000', disabled: false, finished: false, remainingTargets: [0, 1], conditions: [{ condition: 'RandomDelayCondition', elapsedTicks: 3, timerTicks: -1 }] }],
+            instances: [{ id: '01000000', disabled: false, finished: false, attached: [0, 1], eventHouse: null, timer: { start: 0, duration: 0 }, mask: 0, conditions: [{ condition: 'RandomDelayCondition', elapsedTicks: 3, timerTicks: -1 }] }],
             globalVariables: [{ id: '3', value: true }], localVariables: [], pendingEvents: [64],
         },
         objects: [],

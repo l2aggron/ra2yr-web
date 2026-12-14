@@ -41,7 +41,7 @@ function makeState(hitPoints = 1000) {
         game: { countdownTimer: { ticks: 0, running: false }, afterTick: [{ kind: 'projectile-aim', subject: 2 }] },
         triggers: {
             instances: [{
-                id: '01000000', disabled: false, finished: false, remainingTargets: [0],
+                id: '01000000', disabled: false, finished: false, attached: [0], eventHouse: 0, timer: { start: 0, duration: 0 }, mask: 0,
                 conditions: [{ condition: 'ElapsedTimeCondition', elapsedTicks: 4 }],
             }],
             globalVariables: [{ id: '3', value: true }],

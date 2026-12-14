@@ -28,7 +28,9 @@ describe('AC-1 the walk order is the INI line reversed', () => {
         expect(h.instance('T').conditions.map((c: any) => c.event.eventIndex)).toEqual([2, 1, 0]);
         const calls = spyChecks(h, 'T');
         h.step();
-        expect(calls.map(([index]) => index)).toEqual([2, 1, 0]);
+        // Kinds 13 and 27 give 0x10 and kind 0 the cell and object flags, so since row 1.4b-2b-1 the tag is on the
+        // logic list (SPEC-TRIG-93) and the logic loop walks it once per raised kind (SPEC-TRIG-94): each walk is 2, 1, 0.
+        expect(calls.map(([index]) => index)).toEqual([2, 1, 0, 2, 1, 0]);
     });
 });
 
@@ -247,8 +249,28 @@ describe('AC-14..AC-17 a variable change re-arms the triggers that read it', () 
     });
 });
 
-describe('AC-18 the event house is the owner from the event first in the INI line', () => {
-    test('AC-18 two entry events that hold in one tick: the house of INI event 0 wins', () => {
+describe('AC-18 the event house is the owner from the event first in the INI line, and entry kind 1 does not latch', () => {
+    test('1.4b-2b-1 R1-3 AC-18 on a tag of the per-tick walk, two entry events that hold in one tick: the house of INI event 0 wins', () => {
+        // SPEC-TRIG-89: the walk is the INI line reversed and the last holding event that carries a house sets
+        // Trigger+0x2C (c:657568, c:664630-664631). BuildingExists (32) gives the house flag, so the tag is not
+        // raise-driven and keeps the one walk per tick with every event of the tick (SPEC-TRIG-90).
+        const houseA: any = { name: 'A', country: { id: 0 }, buildings: [{ rules: { index: 0 } }] };
+        const houseB: any = { name: 'B', country: { id: 1 } };
+        const target = { tag: { id: 'T-tag' } };
+        const h = harness([trigger({ id: 'T', events: events([E.EnteredBy, 0], [E.EnteredBy, 1], [E.BuildingExists, 0]), repeat: TagRepeatType.Repeat })], {
+            players: [houseA, houseB], objects: [target],
+        });
+        h.emit({ type: EventType.EnterObject, target, source: { owner: houseA, zone: ZoneType.Ground } });
+        h.emit({ type: EventType.EnterObject, target, source: { owner: houseB, zone: ZoneType.Ground } });
+        h.step();
+        expect(fireTicks(h, 'T')).toEqual([0]);
+        expect(h.instance('T').eventHouse).toBe(houseA);
+    });
+
+    // Since row 1.4b-2b-1 each EnterObject is its own raise of kind 1, and kind 1 never latches (StateB false,
+    // SPEC-TRIG-16, 0x71F9C0 c:658193-658212): two entry events of different houses never hold in one walk, as in
+    // retail. The latched entry house per event slot is row 1.4b-2b-2.
+    test('AC-18 two entry events of two houses, one raise each: kind 1 does not latch, so the trigger does not fire', () => {
         const houseA: any = { name: 'A', country: { id: 0 } };
         const houseB: any = { name: 'B', country: { id: 1 } };
         const target = { tag: { id: 'T-tag' } };
@@ -258,7 +280,6 @@ describe('AC-18 the event house is the owner from the event first in the INI lin
         h.emit({ type: EventType.EnterObject, target, source: { owner: houseA, zone: ZoneType.Ground } });
         h.emit({ type: EventType.EnterObject, target, source: { owner: houseB, zone: ZoneType.Ground } });
         h.step();
-        expect(fireTicks(h, 'T')).toEqual([0]);
-        expect(h.instance('T').eventHouse).toBe(houseA);
+        expect(fireTicks(h, 'T')).toEqual([]);
     });
 });

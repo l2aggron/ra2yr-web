@@ -462,7 +462,7 @@ export class Warhead {
             trait[NotifyAttack.onAttack](target, weaponInfo?.obj, gameWorld);
         });
         target.onAttack(gameWorld as any, weaponInfo);
-        gameWorld.events.dispatch(new ObjectAttackedEvent(target, weaponInfo, isDirectHit));
+        gameWorld.events.dispatch(new ObjectAttackedEvent(target, weaponInfo, isDirectHit, damage));
         if (!healthTrait.health) {
             this.killTarget(target, weaponInfo, gameWorld, isDirectHit);
             return true;
