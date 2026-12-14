@@ -28,8 +28,12 @@
 //   within 250 ticks. This hit goes through Warhead.inflictDamage (the
 //   Grizzly's own warhead), the path a landed shot takes; phases 1-2 call
 //   healthTrait.inflictDamage, which skips the warhead's scatter block.
-//   Red without the fix: the pre-5.3zz engine gives the CIV1 one random
-//   ScatterTask and nothing after it.
+//   Red without the fix, only some of the time: the pre-5.3zz engine gives
+//   the CIV1 one random ScatterTask, and after it only the idle action's
+//   1-in-11 roll can add a second one (not a reliable red since 5.5cd). Since task 5.5cd the idle action
+//   (InfantryClass::ProcessIdleAction 0x51CDB0) runs the same neutral CIV1
+//   with the same empty-coordinate ScatterTask (counter above 50, or a roll
+//   of 8 on Range(0, 10)), so AC-25 counts every ScatterTask together.
 //
 // Phase 4 `prone` (task 5.5cc yr-prone-from-panic-counter, AC-13, AC-14) --
 //   three E1 (Fraidycat=no) in turn at corridor +8, each hit once through the
@@ -279,7 +283,6 @@ const fraidycatRow = (page, corridor, windowTicks) =>
             hp: victim.healthTrait.health, owner: victim.owner.name, ownerIsNeutral: !!victim.owner.isNeutral,
             scatterCount: scatters.filter((entry) => entry.tick - t0 <= limit).length,
             scatterTicks: scatters.map((entry) => entry.tick - t0).join(','),
-            idleScatters: scatters.filter((entry) => entry.tick - t0 <= limit && entry.task.options?.noSlopes).length,
             firstAwayFrom: first?.options?.awayFrom ?? null,
             attackerAt: { x: attacker.position.worldPosition.x, y: attacker.position.worldPosition.z }, victimAt,
             firstTargetDrx: target ? target.rx - start.rx : null,
@@ -448,13 +451,12 @@ export async function run({ page, expect, table, section, log }) {
     await caption(page, 'ai-unit-returns-fire / fraidycat: neutral CIV1 hit once by a Grizzly 4 tiles east\n'
         + 'AC-24: first run tile is not east of the start; AC-25: two or more runs within 250 ticks; speed 6');
     const fraidycat = await fraidycatRow(page, corridor, FRAIDYCAT_WINDOW_TICKS);
-    fraidycat.directedScatters = fraidycat.scatterCount - fraidycat.idleScatters;
     fraidycat.allowedFirst = fleeStartCells(fraidycat.victimAt, fraidycat.attackerAt).join(' ');
     fraidycat.firstTarget = fraidycat.firstTargetDrx === null ? null : `${fraidycat.firstTargetDrx},${fraidycat.firstTargetDry}`;
     table('  fraidycat run', [{
         ...fraidycat, firstMove: JSON.stringify(fraidycat.firstMove), firstAwayFrom: JSON.stringify(fraidycat.firstAwayFrom),
         attackerAt: JSON.stringify(fraidycat.attackerAt), victimAt: JSON.stringify(fraidycat.victimAt), elapsedS: seconds(fraidycat.elapsed), firstMoveS: seconds(fraidycat.firstMoveTick),
-    }], ['ownerIsNeutral', 'panicAtHit', 'panickedAtHit', 'panicAtEnd', 'scatterCount', 'idleScatters', 'directedScatters',
+    }], ['ownerIsNeutral', 'panicAtHit', 'panickedAtHit', 'panicAtEnd', 'scatterCount',
         'scatterTicks', 'firstTargetDrx', 'firstTargetDry', 'firstTarget', 'allowedFirst', 'firstMove', 'firstMoveTick',
         'firstMoveS', 'firstAwayFrom', 'attackerAt', 'victimAt',
         'minDrx', 'maxDrx', 'minDry', 'maxDry', 'elapsed', 'elapsedS']);
@@ -539,9 +541,9 @@ export async function run({ page, expect, table, section, log }) {
         "AC-24: the CIV1's first scatter tile is one retail's sweep can start on (fleeFacing8 for a roll of 0..4)",
         { firstTarget: fraidycat.firstTarget, allowedFirst: fraidycat.allowedFirst,
             victimAt: fraidycat.victimAt, attackerAt: fraidycat.attackerAt });
-    expect(fraidycat.directedScatters >= 2,
-        `AC-25: the CIV1 takes at least two panic ScatterTasks (not idle-action ones) within ${FRAIDYCAT_WINDOW_TICKS} ticks`,
-        { scatterCount: fraidycat.scatterCount, idleScatters: fraidycat.idleScatters, directedScatters: fraidycat.directedScatters,
+    expect(fraidycat.scatterCount >= 2,
+        `AC-25: the CIV1 takes at least two ScatterTasks within ${FRAIDYCAT_WINDOW_TICKS} ticks`,
+        { scatterCount: fraidycat.scatterCount,
             scatterTicks: fraidycat.scatterTicks, panicAtHit: fraidycat.panicAtHit, panicAtEnd: fraidycat.panicAtEnd });
     expect(fraidycat.minDrx >= -FRAIDYCAT_AT && fraidycat.maxDrx <= CORRIDOR - FRAIDYCAT_AT
         && fraidycat.minDry >= -FRAIDYCAT_ROWS && fraidycat.maxDry <= FRAIDYCAT_ROWS,

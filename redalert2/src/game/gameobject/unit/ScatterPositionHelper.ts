@@ -39,7 +39,6 @@ interface MovePosition {
 interface FindFreeMovePositionOptions {
     ignoredBlockers?: any[];
     excludedTiles?: any[];
-    noSlopes?: boolean;
 }
 export class ScatterPositionHelper {
     private game: Game;
@@ -60,16 +59,16 @@ export class ScatterPositionHelper {
         }
         return positions;
     }
-    findFreeMovePosition(unit: Unit, occupiedTiles: Set<any>, { ignoredBlockers, excludedTiles, noSlopes }: FindFreeMovePositionOptions = {}): MovePosition | undefined {
+    findFreeMovePosition(unit: Unit, occupiedTiles: Set<any>, { ignoredBlockers, excludedTiles }: FindFreeMovePositionOptions = {}): MovePosition | undefined {
         const map = this.game.map;
         const unitBridge = unit.onBridge ? map.tileOccupation.getBridgeOnTile(unit.tile) : undefined;
-        const tileFinder = new RandomTileFinder(map.tiles, map.mapBounds, unit.tile, 1, this.game as any, (tile) => !!this.eligiblePosition(unit, unitBridge, tile, { excludedTiles, noSlopes }));
+        const tileFinder = new RandomTileFinder(map.tiles, map.mapBounds, unit.tile, 1, this.game as any, (tile) => !!this.eligiblePosition(unit, unitBridge, tile, { excludedTiles }));
         let found: MovePosition | undefined;
         while (true) {
             const tile = tileFinder.getNextTile();
             if (!tile)
                 break;
-            found = this.eligiblePosition(unit, unitBridge, tile, { excludedTiles, noSlopes });
+            found = this.eligiblePosition(unit, unitBridge, tile, { excludedTiles });
             if (found && this.isFree(unit, found, occupiedTiles, ignoredBlockers))
                 break;
         }
@@ -115,8 +114,8 @@ export class ScatterPositionHelper {
      * the ground when that is within one height level. Returns the position
      * with the level it chose.
      */
-    private eligiblePosition(unit: Unit, unitBridge: any, tile: any, { excludedTiles, noSlopes }: FindFreeMovePositionOptions): MovePosition | undefined {
-        if (excludedTiles?.includes(tile) || (noSlopes && tile.rampType !== 0))
+    private eligiblePosition(unit: Unit, unitBridge: any, tile: any, { excludedTiles }: FindFreeMovePositionOptions): MovePosition | undefined {
+        if (excludedTiles?.includes(tile))
             return undefined;
         const bridge = this.game.map.tileOccupation.getBridgeOnTile(tile);
         if (bridge && this.movePositionHelper.isEligibleTile(tile as any, bridge, unitBridge, unit.tile))

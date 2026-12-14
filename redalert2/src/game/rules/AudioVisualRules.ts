@@ -45,6 +45,7 @@ export class AudioVisualRules {
     private fireNames: string[] = [];
     private flyerHelper: string = '';
     private gravity: number = 0;
+    /** [AudioVisual] IdleActionFrequency, the raw double at Rules+0x1710 (asm:1068072-1068076); IdleActionTrait scales it. */
     private idleActionFrequency: number = 0;
     private impactLandSound?: string;
     private impactWaterSound?: string;
@@ -128,7 +129,7 @@ export class AudioVisualRules {
         this.fireNames = damageFireTypes.split(/\.|,/).filter((e) => e !== "");
         this.flyerHelper = ini.getString("FlyerHelper");
         this.gravity = ini.getNumber("Gravity");
-        this.idleActionFrequency = 60 * ini.getDouble("IdleActionFrequency");
+        this.idleActionFrequency = ini.getDouble("IdleActionFrequency");
         this.impactLandSound = ini.getString("ImpactLandSound") || undefined;
         this.impactWaterSound = ini.getString("ImpactWaterSound") || undefined;
         this.masterMindOverloadDeathSound = str("MasterMindOverloadDeathSound");
