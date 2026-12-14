@@ -34,8 +34,8 @@
 // out of the box later is not caught. Upgrade path: a periodic on-screen re-check
 // like botMatch.mjs `botsOnScreen`.
 import {
-    LAN_NAMES, LAN_PROFILES, captionBoth, closeLanPair, expectedMultiplier, hashVerdict, lanLive, lanMatchFacts, lanTap,
-    pairedRoom, startLanGame, waitBothTick,
+    LAN_NAMES, LAN_PROFILES, captionBoth, closeLanPair, expectedMultiplier, hashVerdict, lanGuard, lanLive, lanLiveBoth,
+    lanMatchFacts, lanTap, pairedRoom, startLanGame, waitBothTick,
 } from '../lib/lan.mjs';
 import { frameCast, OrderType, orderUnits, orderUnitsAtTile } from '../lib/game.mjs';
 import { deployLocalMcv, scoreScreenState } from '../lib/match.mjs';
@@ -216,7 +216,9 @@ export async function run({ launch, config, expect, table, section, log }) {
         const guestIds = forces.guest.army.map((u) => u.id);
         const placeOf = (row) => JSON.stringify((row?.objects ?? []).filter((o) => guestIds.includes(o.id)));
         let arrival = null;
+        const rallyGuard = lanGuard('waiting for the guest units to stop at the rally tile');
         for (;;) {
+            rallyGuard(await lanLiveBoth(pair.host, pair.guest));
             const tap = await lanTap(pair.host.page);
             const last = tap.watchLog.at(-1);
             const before = last ? [...tap.watchLog].reverse().find((row) => row.tick <= last.tick - SETTLED_TICKS) : null;
@@ -247,14 +249,11 @@ export async function run({ launch, config, expect, table, section, log }) {
         await orderUnits(pair.host.page, hostIds, OrderType.Attack, yard.id);
         let lastOrder = attackTick;
         let orders = 1;
-        let movedAt = Date.now();
-        let lastTicks = null;
+        const endGuard = lanGuard('waiting for the end of the match');
         for (;;) {
-            const live = { host: await lanLive(pair.host.page), guest: await lanLive(pair.guest.page) };
+            const live = await lanLiveBoth(pair.host, pair.guest);
             if (live.host.ended && live.guest.ended) break;
-            const key = `${live.host.tick}/${live.guest.tick}`;
-            if (key !== lastTicks) { lastTicks = key; movedAt = Date.now(); }
-            if (Date.now() - movedAt > 15_000) throw new Error(`the match stalled at ticks ${key}: ${JSON.stringify(live)}`);
+            endGuard(live);
             if (live.host.tick - attackTick > END_BUDGET_TICKS) {
                 throw new Error(`no end within ${END_BUDGET_TICKS} ticks of the attack order (tick ${live.host.tick})`);
             }

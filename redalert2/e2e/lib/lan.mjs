@@ -38,9 +38,10 @@ const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * Open the host's and the guest's browsers side by side on the run's screen, each
  * in its own persistent profile, with the flags that keep a covered window running
- * (`KEEP_RUNNING_ARGS`). Both reach the main menu in parallel.
+ * (`KEEP_RUNNING_ARGS`). Both reach the main menu in parallel. `holder.pair` is set
+ * before the first launch and filled side by side as each browser opens.
  */
-export async function openLanPair(launch, log) {
+export async function openLanPair(launch, log, holder = {}) {
     const area = screenArea(config.windowPos, log);
     const [envWidth, envHeight] = config.window.split(',').map(Number);
     const width = area ? Math.floor(area.width / 2) : envWidth;
@@ -53,16 +54,20 @@ export async function openLanPair(launch, log) {
         });
         return { role, profile, name: LAN_NAMES[role], ...opened };
     };
-    const host = await open('host', LAN_PROFILES[0], [0, 0]);
-    const guest = await open('guest', LAN_PROFILES[1], [width, 0]);
+    // Each side goes into `holder` the moment it launches, so the caller's `finally`
+    // (`closeLanPair(holder.pair)`) closes it and frees its profile lock even when the
+    // other launch or a `toMenu` throws.
+    const pair = (holder.pair = {});
+    pair.host = await open('host', LAN_PROFILES[0], [0, 0]);
+    pair.guest = await open('guest', LAN_PROFILES[1], [width, 0]);
     log(`  windows ${window} side by side${area ? ` on ${area.width}x${area.height} at ${area.x},${area.y}` : ''}`);
-    await Promise.all([host, guest].map(async (side) => {
+    await Promise.all([pair.host, pair.guest].map(async (side) => {
         // Before the app loads: the LAN screen reads the saved name when the menu builds it.
         // `launch` left the page on a same-origin page with a fresh localStorage.
         await side.page.evaluate(([key, name]) => localStorage.setItem(key, name), [StorageKey.LanPlayerName, side.name]);
         await toMenu(side.page);
     }));
-    return { host, guest };
+    return pair;
 }
 
 /**
@@ -244,8 +249,13 @@ export async function pairPages(host, guest, log) {
     }, null, 30_000, 'the host invite was not generated');
     const inviteMs = now() - started;
     const invite = await host.page.evaluate(() => window.__ra2debug.lan.meshSnapshot.activeQrPayloadText);
-    const shown = await host.page.inputValue('textarea[data-lan-output="active-payload"]').catch(() => null);
-    log(`  invite: ${invite.length} chars in ${inviteMs} ms (dialog textarea ${shown === invite ? 'shows the same text' : 'differs'})`);
+    // AC-1 is about the UI path: the text pasted into the guest must be the text the host's dialog shows.
+    const shown = await host.page.inputValue('textarea[data-lan-output="active-payload"]', { timeout: 5000 });
+    if (shown !== invite) {
+        throw new Error(`the host's invite dialog shows ${shown.length} chars that differ from the invite payload`
+            + ` (${invite.length} chars): dialog "${shown.slice(0, 80)}", payload "${invite.slice(0, 80)}"`);
+    }
+    log(`  invite: ${invite.length} chars in ${inviteMs} ms (the dialog textarea shows the same text)`);
 
     const joinStarted = now();
     await toLanSetup(guest.page);
@@ -507,23 +517,47 @@ export const lanMatchFacts = (page) => page.evaluate(() => {
 /** `GameSpeed.computeGameSpeed` of the speed the run asks for: the tick multiplier both pages must run at. */
 export const expectedMultiplier = (speed = config.gameSpeed) => GameSpeed.computeGameSpeed(speed);
 
-/** Wait until both pages have run at least `tick`; returns their ticks. Fails on a stall of `stallMs`. */
-export async function waitBothTick(host, guest, tick, { stallMs = 15_000, timeoutMs = 600_000 } = {}) {
+/** Both pages' `lanLive`, read at once. */
+export async function lanLiveBoth(host, guest) {
+    const [a, b] = await Promise.all([lanLive(host.page), lanLive(guest.page)]);
+    return { host: a, guest: b };
+}
+
+/**
+ * A guard for a poll over a running LAN match, called with each `lanLiveBoth`
+ * reading. It throws, with both pages' state, when either page's turn manager is in
+ * its error state (a desync or a lost peer stops the match for good), when neither
+ * page's tick moved for `stallMs` (a frozen or starved match), or when `timeoutMs`
+ * of wall time ran out. `what` names the wait in the error. A page whose game ended
+ * has no turn manager (`errorState` null), so the end of a match does not trip it.
+ */
+export function lanGuard(what, { stallMs = 15_000, timeoutMs = 600_000 } = {}) {
     const started = now();
     let last = null;
     let movedAt = now();
-    for (;;) {
-        const [a, b] = await Promise.all([lanLive(host.page), lanLive(guest.page)]);
-        if ((a.tick ?? 0) >= tick && (b.tick ?? 0) >= tick) return { host: a, guest: b };
-        const key = `${a.tick}/${b.tick}`;
+    return (live) => {
+        const state = () => `host ${JSON.stringify(live.host)} guest ${JSON.stringify(live.guest)}`;
+        for (const role of ['host', 'guest']) {
+            if (live[role].errorState) throw new Error(`${what}: the ${role} turn manager is in its error state: ${state()}`);
+        }
+        const key = `${live.host.tick}/${live.guest.tick}`;
         if (key !== last) {
             last = key;
             movedAt = now();
         } else if (now() - movedAt > stallMs) {
-            throw new Error(`the LAN game stalled at ticks ${key} for ${stallMs} ms (waiting for ${tick}):`
-                + ` host ${JSON.stringify(a)} guest ${JSON.stringify(b)}`);
+            throw new Error(`${what}: the LAN game stalled at ticks ${key} for ${stallMs} ms: ${state()}`);
         }
-        if (now() - started > timeoutMs) throw new Error(`tick ${tick} not reached within ${timeoutMs} ms (${key})`);
+        if (now() - started > timeoutMs) throw new Error(`${what}: not done within ${timeoutMs} ms (ticks ${key}): ${state()}`);
+    };
+}
+
+/** Wait until both pages have run at least `tick`; returns their ticks. Fails by `lanGuard`. */
+export async function waitBothTick(host, guest, tick, { stallMs = 15_000, timeoutMs = 600_000 } = {}) {
+    const guard = lanGuard(`waiting for tick ${tick}`, { stallMs, timeoutMs });
+    for (;;) {
+        const live = await lanLiveBoth(host, guest);
+        if ((live.host.tick ?? 0) >= tick && (live.guest.tick ?? 0) >= tick) return live;
+        guard(live);
         await settle(250);
     }
 }
@@ -577,12 +611,11 @@ export function runOutDir(name) {
  * on `room` options, both taps armed (`taps.host` / `taps.guest` are `armLanTap`
  * options), the recording's action mark, and the pairing. Captions (DOM, no game
  * yet) say `<name> [host|guest]: <AC in play>`. Returns `{ pair, room, pairing, markAt }`;
- * `pair` is set on `holder` as soon as the browsers exist, so the caller's
- * `finally` can close them whatever fails after.
+ * `holder.pair` gets each browser as soon as it launches, so the caller's
+ * `finally` closes whatever opened, whatever fails after.
  */
 export async function pairedRoom({ launch, log }, name, holder, { room = {}, taps = {} } = {}) {
-    const pair = await openLanPair(launch, log);
-    holder.pair = pair;
+    const pair = await openLanPair(launch, log, holder);
     const roomState = await hostRoom(pair.host.page, room);
     log(`  room: ${JSON.stringify(roomState.gameOpts)}`);
     await armLanTap(pair.host.page, taps.host ?? {});
