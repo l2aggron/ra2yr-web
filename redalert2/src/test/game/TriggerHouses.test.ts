@@ -226,6 +226,11 @@ describe('AC-3 an unknown House= leaves the trigger with no house and logs one w
     });
 });
 
+/** An infantryman with Agent=yes on the ground, disguised as a unit of `owner` (row 1.4b-2b-2a, SPEC-TRIG-115). */
+const agentDisguisedAs = (owner: any) => ({
+    zone: ZoneType.Ground, isInfantry: () => true, rules: { agent: true }, disguiseTrait: { getDisguise: () => ({ owner }) },
+});
+
 describe('AC-4 an entry or spy event with value V holds only for the first house of HouseType V', () => {
     const ru1 = house('Ru1', 2, 'Russians');
     const ru2 = house('Ru2', 2, 'Russians');
@@ -250,7 +255,8 @@ describe('AC-4 an entry or spy event with value V holds only for the first house
         const c: any = conditions.create(mapEvent(TriggerEventType.SpyEnteringAsHouse, 2), { id: 'T', name: 'T', houseName: 'Americans' });
         c.setTargets([target]);
         c.init(game, undefined);
-        const spy = (owner: any) => ({ type: EventType.BuildingInfiltration, target, source: { disguiseTrait: { getDisguise: () => ({ owner }) } } });
+        // 1.4b-2b-2a: the raise of 53 is an agent's entry into a cell of the tag (c:180438-180445), not an infiltration.
+        const spy = (owner: any) => ({ type: EventType.EnterTile, target, source: agentDisguisedAs(owner) });
         expect(c.check(game, [spy(ru2)])).toEqual([]);
         expect(c.check(game, [spy(ru1)])).toEqual([target]);
     });
@@ -277,7 +283,7 @@ describe('AC-5 an entry or kind-53 value that names a HouseType with no house is
     });
 
     test('AC-5 SpyEnteringAsHouse (53) with value 1: false; with value -1: false too (0x71E940 c:657581)', () => {
-        const spy = { type: EventType.BuildingInfiltration, target, source: { disguiseTrait: { getDisguise: () => ({ owner: stray }) } } };
+        const spy = { type: EventType.EnterTile, target, source: agentDisguisedAs(stray) };
         for (const value of [1, -1]) {
             const c: any = conditions.create(mapEvent(TriggerEventType.SpyEnteringAsHouse, value), { id: 'T', name: 'T', houseName: 'Americans' });
             c.setTargets([target]);

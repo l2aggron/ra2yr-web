@@ -1,4 +1,5 @@
 import { EventType } from "@/game/event/EventType";
+import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 
 /**
  * The parts of retail's event raise that do not belong to one trigger walk (triggerWalk.ts): where a
@@ -115,11 +116,11 @@ export function runLogicLoop<T>(tags: readonly T[], gates: LogicGates, raise: (t
 export const PLAIN_KINDS: ReadonlySet<number> = new Set([6, 7, 29, 38, 39, 40, 41, 42, 43, 48, 49]);
 
 /**
- * The kinds whose raise sites the port does not have yet: 2 (no site raises it in 1.001), and the cell,
- * line, zone and bridge kinds of row 1.4b-2b-2 (24, 25, 26, 31, 34, 53, 54, 59). A tag with one of them
- * stays on the one walk per tick (SPEC-TRIG-90).
+ * The kinds whose raise sites the port does not have yet: the zone entry 24 and the bridge 31 (row 1.4b-2b-2b). A tag
+ * with one of them stays on the one walk per tick (SPEC-TRIG-90). Kind 2 is not here: no site of 1.001 raises it and
+ * its event never holds (`SpiedByCondition`), so a tag with it is raised like any other (SPEC-TRIG-115).
  */
-export const DEFERRED_KINDS: ReadonlySet<number> = new Set([2, 24, 25, 26, 31, 34, 53, 54, 59]);
+export const DEFERRED_KINDS: ReadonlySet<number> = new Set([24, 31]);
 
 /**
  * True when the tags of a tag with flags `attach` and event kinds `kinds` take their events from the
@@ -277,4 +278,143 @@ export function objectRaises(event: any, conditionRed: number): ObjectRaise[] {
             break;
     }
     return raises;
+}
+
+/**
+ * True for an infantryman whose type has `Agent=yes`: WhatAmI 15 and InfantryType+0xEC4 (c:180438-180440, the
+ * reader c:244940-244944). The cell entry raises 53 and 54 only for such an object.
+ */
+export function isAgent(object: any): boolean {
+    return !!object?.isInfantry?.() && !!object.rules?.agent;
+}
+
+/** The line flags of a cell (CellClass+0x140), set at scenario start by PostProcessReveal (c:300584-300628). */
+export const ROW_FLAG = 0x100000;
+export const COLUMN_FLAG = 0x200000;
+
+/** One raise of a cell entry: `tag` is raised with `kind`; `object` is the entering object, `cell` the raise cell (a4). */
+export interface CellRaise<T> {
+    tag: T;
+    kind: number;
+    object: unknown;
+    cell: unknown;
+}
+
+/** What `cellRaises` reads of the game, each read made when the raise before it has run. */
+export interface CellRaiseView<T> {
+    /** The tag `holder` holds now: Object+0x34 for an object, Cell+0x3C for a cell; undefined for none. */
+    tagOf(holder: unknown): T | undefined;
+    /** True when the chain of `tag` has an event of `kind` (TagClass::HasCrossesHorizontalLineEvent, ...Vertical...). */
+    chainHas(tag: T, kind: number): boolean;
+    /** The line flags of `cell`; for undefined, those of the one cell retail returns for every coordinate off the map. */
+    lineFlags(cell: unknown): number;
+    /** The cell at retail cell X, Y (the tiles' `rx`, `ry`), undefined off the map. */
+    cellAt(x: number, y: number): unknown;
+    /** The line scan rect, MapClass+0x124 (GameMap.ts `getLineScanRect`). */
+    scanRect(): { x: number; y: number; width: number; height: number };
+}
+
+/**
+ * The raises of one cell entry (an EnterTile game event: `target` the cell, `source` the object), in the order of
+ * FootClass::UpdatePosition 0x4D85D0, branch a4 == 2 (c:180429-180482), then the object's own tag (0x6F5090,
+ * c:626965-626967). A generator: the caller runs each raise before it asks for the next, so every tag below is read
+ * after the raises before it, as retail reads it (SPEC-TRIG-113, -114).
+ * 1. An object in the air raises nothing.
+ * 2. The tag of the entered cell is read once (v43, c:180429). Unless the cell has a bridge and the object is not on
+ *    it (`(flags & 0x500) == 0 || OnBridge`, c:180430), that tag gets 1, 59 and, for an agent (`isAgent`), 53, 54
+ *    (c:180435-180445). A detach by the raise of 1 does not take the later kinds off that tag.
+ * 3. When the entered cell has the row flag, each cell of its row in the scan rect, in rising x, whose tag has an
+ *    event 25 gets 25 (c:180450-180466).
+ * 4. The column flag is read at the last cell the row scan read, or at the entered cell when no row scan ran
+ *    (asm:377074, asm:377103-377106). When it is set, each cell of the entered cell's column in the scan rect, in
+ *    rising y, whose tag has an event 26 gets 26 (c:180467-180482).
+ * 5. While the object is alive (+144, c:180544-180546), its own tag gets 34 with no cell.
+ * The raise cell of 1, 59, 53, 54, 25 and 26 is the entered cell (vtbl+0x1B8 of the object), not the cell of the
+ * raised tag.
+ * ceiling: retail raises on arrival in the cell (a4 == 2); the port raises at each change of cell (MoveTrait.ts
+ * EnterTileEvent). Whether a flying object passes 0x4D85D0(2), and the overflight 59 of 0x4D85D0 (c:181812-181818),
+ * were not read. Upgrade path: row 1.4b-2b-2b.
+ * ceiling: of the gate bits 0x500 only 0x100 is read as "the cell has a bridge" (`onBridgeLandType`); bit 0x400 was
+ * not read. Upgrade path: read the writers of CellClass+0x140 bit 0x400.
+ * ceiling: the zone raise 24 (c:180483-180512) is not here. Upgrade path: row 1.4b-2b-2b.
+ */
+export function* cellRaises<T>(event: { target: any; source: any }, view: CellRaiseView<T>): Generator<CellRaise<T>> {
+    const object = event.source;
+    const entered = event.target;
+    if (object.zone === ZoneType.Air) {
+        return;
+    }
+    const cellTag = view.tagOf(entered);
+    const underBridge = entered.onBridgeLandType !== undefined && !object.onBridge;
+    if (cellTag !== undefined && !underBridge) {
+        yield { tag: cellTag, kind: 1, object, cell: entered };
+        yield { tag: cellTag, kind: 59, object, cell: entered };
+        if (isAgent(object)) {
+            yield { tag: cellTag, kind: 53, object, cell: entered };
+            yield { tag: cellTag, kind: 54, object, cell: entered };
+        }
+    }
+    let flagCell: unknown = entered;
+    if (view.lineFlags(entered) & ROW_FLAG) {
+        const rect = view.scanRect();
+        for (let i = 0; i < rect.width; i++) {
+            flagCell = view.cellAt(rect.x + i, entered.ry);
+            const lineTag = flagCell === undefined ? undefined : view.tagOf(flagCell);
+            if (lineTag !== undefined && view.chainHas(lineTag, 25)) {
+                yield { tag: lineTag, kind: 25, object, cell: entered };
+            }
+        }
+    }
+    if (view.lineFlags(flagCell) & COLUMN_FLAG) {
+        const rect = view.scanRect();
+        for (let k = 0; k < rect.height; k++) {
+            const lineCell = view.cellAt(entered.rx, rect.y + k);
+            const lineTag = lineCell === undefined ? undefined : view.tagOf(lineCell);
+            if (lineTag !== undefined && view.chainHas(lineTag, 26)) {
+                yield { tag: lineTag, kind: 26, object, cell: entered };
+            }
+        }
+    }
+    if (!object.isDestroyed) {
+        const ownTag = view.tagOf(object);
+        if (ownTag !== undefined) {
+            yield { tag: ownTag, kind: 34, object, cell: undefined };
+        }
+    }
+}
+
+/**
+ * The line flags of every cell, as PostProcessReveal sets them at scenario start (c:300584-300628): for each cell
+ * that holds a tag, a chain with an event 25 gives the row flag to each cell of its row in the scan rect; else a
+ * chain with an event 26 gives the column flag to each cell of its column in the scan rect. A coordinate off the
+ * map writes the one shared cell (CellCoord_To_CellObj 0x5657A0, `g_CellClassArray`), whose flags the entry code
+ * reads back for every coordinate off the map; `offMap` holds them.
+ */
+export function lineFlags<T>(holders: Iterable<readonly [unknown, T]>, view: Pick<CellRaiseView<T>, "chainHas" | "cellAt" | "scanRect">): { flags: Map<unknown, number>; offMap: number } {
+    const flags = new Map<unknown, number>();
+    let offMap = 0;
+    const mark = (cell: unknown, flag: number) => {
+        if (cell === undefined) {
+            offMap |= flag;
+        }
+        else {
+            flags.set(cell, (flags.get(cell) ?? 0) | flag);
+        }
+    };
+    for (const [holder, tag] of holders) {
+        const at = holder as { rx: number; ry: number };
+        if (view.chainHas(tag, 25)) {
+            const rect = view.scanRect();
+            for (let i = 0; i < rect.width; i++) {
+                mark(view.cellAt(rect.x + i, at.ry), ROW_FLAG);
+            }
+        }
+        else if (view.chainHas(tag, 26)) {
+            const rect = view.scanRect();
+            for (let k = 0; k < rect.height; k++) {
+                mark(view.cellAt(at.rx, rect.y + k), COLUMN_FLAG);
+            }
+        }
+    }
+    return { flags, offMap };
 }

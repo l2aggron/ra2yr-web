@@ -134,6 +134,9 @@ import { DestroyedAllUnitsCondition } from '@/game/trigger/condition/DestroyedAl
 import { DestroyedAllUnitsLandCondition } from '@/game/trigger/condition/DestroyedAllUnitsLandCondition';
 import { DestroyedAllUnitsNavalCondition } from '@/game/trigger/condition/DestroyedAllUnitsNavalCondition';
 import { AmbientLightCondition } from '@/game/trigger/condition/AmbientLightCondition';
+import { EnteredByCondition } from '@/game/trigger/condition/EnteredByCondition';
+import { CrossHorizLineCondition } from '@/game/trigger/condition/CrossHorizLineCondition';
+import { CrossVertLineCondition } from '@/game/trigger/condition/CrossVertLineCondition';
 
 // ---------------------------------------------------------------------------
 // AC-1, AC-2: the double encoding
@@ -2008,7 +2011,11 @@ describe('hash coverage: the state outside traits (8.2c-3), field by field', () 
 const triggerEvent = (eventIndex: number, value: number | string = 10) => ({ triggerId: '01000000', eventIndex, params: [0, String(value)] });
 const hashTrigger = { id: '01000000', name: 'Hash test trigger', houseName: 'Americans' };
 
-/** One instance of each of the ten condition classes that held state before 1.4b-1, in this order (indices below); ElapsedTime and RandomDelay now read the trigger timer and fold nothing. */
+/**
+ * One instance of each of the ten condition classes that held state before 1.4b-1, in this order (indices below); ElapsedTime
+ * and RandomDelay now read the trigger timer and fold nothing. Then the three entry conditions (events 1/59, 25, 26), which
+ * store the house of their last hold since 1.4b-2b-2a (retail TEvent+0x54, c:657568).
+ */
 function makeConditions(): any[] {
     return [
         new ElapsedTimeCondition(triggerEvent(0), hashTrigger),
@@ -2021,6 +2028,9 @@ function makeConditions(): any[] {
         new DestroyedAllUnitsLandCondition(triggerEvent(7), hashTrigger),
         new DestroyedAllUnitsNavalCondition(triggerEvent(8), hashTrigger),
         new AmbientLightCondition(triggerEvent(9, 50), hashTrigger, 'below'),
+        new EnteredByCondition(triggerEvent(10, -1), hashTrigger),
+        new CrossHorizLineCondition(triggerEvent(11, -1), hashTrigger),
+        new CrossVertLineCondition(triggerEvent(12, -1), hashTrigger),
     ];
 }
 
@@ -2117,6 +2127,8 @@ const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
         { field: 'instance finished', stateKey: 'triggers.instances.0.finished', mutate: (g) => flip(instanceOf(g), 'finished') },
         // 1.4b-2b-1 trigger-object-raise AC-25: the objects that still hold the tag (retail Tag+0x2C and Object+0x34), which a raise detaches.
         { field: 'instance attached', stateKey: 'triggers.instances.0.attached', mutate: (g) => instanceOf(g).attached.delete(instanceOf(g).targets[0]) },
+        // 1.4b-2b-2a trigger-cell-raise AC-25: a cell that holds the tag (retail Cell+0x3C), which the cell detach 0x485250(0) drops.
+        { field: 'instance attached (cell)', stateKey: 'triggers.instances.0.attached', mutate: (g) => instanceOf(g).attached.delete(instanceOf(g).targets[1]) },
         // 1.4 trigger-houses AC-17: the house of the last entry event (retail Trigger+0x2C), read by action house 8997.
         { field: 'instance eventHouse', stateKey: 'triggers.instances.0.eventHouse', mutate: (g) => (instanceOf(g).eventHouse = g.getAllPlayers()[0]) },
         // 1.4b-1 trigger-walk AC-19, AC-20: the trigger's one timer (retail Trigger+0x34, +0x3C), read by events 13 and 51.
@@ -2135,6 +2147,11 @@ const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
         conditionCase(8, 'DestroyedAllUnitsNavalCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
         conditionCase(9, 'AmbientLightCondition', 'previousAmbient', (c) => bump(c, 'previousAmbient', DBL)),
         conditionCase(9, 'AmbientLightCondition', 'previousAmbient', (c) => (c.previousAmbient = undefined)),
+        // 1.4b-2b-2a trigger-cell-raise AC-24: the condition entry house (TEvent+0x54), given to the trigger at every hold.
+        ...([[10, 'EnteredBy'], [11, 'CrossHorizLine'], [12, 'CrossVertLine']] as const).map(([index, name]) => ({
+            ...conditionCase(index, `${name}Condition`, 'storedHouse', (c) => (c.storedHouse = { name: 'entering house' })),
+            field: `condition entry house (${name}Condition.storedHouse)`,
+        })),
         { field: 'global variable value', stateKey: 'triggers.globalVariables', mutate: (g) => g.triggers.toggleGlobalVariable('3', false) },
         // A set to false on an unset slot stores nothing (SPEC-TRIG-24), so the added global is set true.
         { field: 'global variable added', stateKey: 'triggers.globalVariables', mutate: (g) => g.triggers.toggleGlobalVariable('4', true) },

@@ -19,7 +19,7 @@ export interface TriggerTimer {
  * The event kinds whose test sets the persistent flag when it holds, whatever the trigger's house
  * (HasOccured 0x71E940 writes the flag through the pointer RegisterEvent passes, asm:1388575): the
  * entry kinds 1, 24, 25, 26, 59 (c:657567), 53 (c:657590), 54 (c:657609). These cases run before the
- * own-house branch `if (a3)` (c:657639). Kinds the port does not implement (24, 59) are listed by number.
+ * own-house branch `if (a3)` (c:657639). Kind 24, which the port does not implement, is listed by number.
  */
 export const FLAG_KINDS_ALWAYS: ReadonlySet<number> = new Set([
     TriggerEventType.EnteredBy,
@@ -28,7 +28,7 @@ export const FLAG_KINDS_ALWAYS: ReadonlySet<number> = new Set([
     TriggerEventType.CrossesVerticalLine,
     TriggerEventType.SpyEnteringAsHouse,
     TriggerEventType.SpyEnteringAsInfantry,
-    59,
+    TriggerEventType.EnteredOrOverflownBy,
 ]);
 
 /**

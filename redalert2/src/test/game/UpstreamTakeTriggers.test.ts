@@ -11,6 +11,7 @@ import { TriggerManager } from '@/game/trigger/TriggerManager';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { EventType } from '@/game/event/EventType';
 import { ObjectType } from '@/engine/type/ObjectType';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 
 // Task upstream-take, S lane, G1 (AC-1..AC-4). Conditions and executors take
 // the whole map event / action as their first constructor argument and read the
@@ -158,18 +159,20 @@ describe('AC-2 conditions read the game events from the second argument of check
         c.setTargets([techno]);
         c.init({ getAllPlayers: () => [house4, house5b] });
         expect(c.check(context, [])).toEqual([]);
-        const spy = (owner: any) => ({ disguiseTrait: { getDisguise: () => ({ owner }) } });
-        expect(c.check(context, [{ type: EventType.BuildingInfiltration, target: techno, source: spy(house4) }])).toEqual([techno]);
-        expect(c.check(context, [{ type: EventType.BuildingInfiltration, target: techno, source: spy(house5b) }])).toEqual([]);
+        // 1.4b-2b-2a: the raise of 53 is an agent's entry into a cell of the tag (c:180438-180445), not an infiltration.
+        const spy = (owner: any) => ({ zone: ZoneType.Ground, isInfantry: () => true, rules: { agent: true }, disguiseTrait: { getDisguise: () => ({ owner }) } });
+        expect(c.check(context, [{ type: EventType.EnterTile, target: techno, source: spy(house4) }])).toEqual([techno]);
+        expect(c.check(context, [{ type: EventType.EnterTile, target: techno, source: spy(house5b) }])).toEqual([]);
     });
 
     test('AC-2 SpyEnteringAsInfantry: infiltration by a spy disguised as the named infantry', () => {
         const c = withTargets('SpyEnteringAsInfantry');
         c.infantryIdx = 4;
         expect(c.check(context, [])).toEqual([]);
-        const spy = (idx: number) => ({ disguiseTrait: { getDisguise: () => ({ rules: { index: idx } }) } });
-        expect(c.check(context, [{ type: EventType.BuildingInfiltration, target: techno, source: spy(4) }])).toEqual([techno]);
-        expect(c.check(context, [{ type: EventType.BuildingInfiltration, target: techno, source: spy(3) }])).toEqual([]);
+        // 1.4b-2b-2a: an agent's cell entry, and the shown type must be an InfantryType (WhatAmI 16, c:657599-657614).
+        const spy = (idx: number) => ({ zone: ZoneType.Ground, isInfantry: () => true, rules: { agent: true }, disguiseTrait: { getDisguise: () => ({ rules: { type: ObjectType.Infantry, index: idx } }) } });
+        expect(c.check(context, [{ type: EventType.EnterTile, target: techno, source: spy(4) }])).toEqual([techno]);
+        expect(c.check(context, [{ type: EventType.EnterTile, target: techno, source: spy(3) }])).toEqual([]);
     });
 
     test('AC-2 TriggerManager.update hands (context, events) to check: DestroyedAllUnits fires the trigger', () => {

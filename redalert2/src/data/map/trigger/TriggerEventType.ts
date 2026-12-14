@@ -48,5 +48,7 @@ export enum TriggerEventType {
     SpyEnteringAsInfantry = 54,
     DestroyedAllUnitsNaval = 55,
     DestroyedAllUnitsLand = 56,
-    BuildingNotExists = 57
+    BuildingNotExists = 57,
+    /** Entered or overflown by: the cell entry raises it after 1 (c:180436-180437); HasOccured is the case of 1 (0x71E940 c:657550-657573). */
+    EnteredOrOverflownBy = 59
 }

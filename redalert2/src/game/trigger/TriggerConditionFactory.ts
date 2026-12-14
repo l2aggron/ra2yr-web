@@ -45,6 +45,7 @@ export class TriggerConditionFactory {
             case TriggerEventType.NoEvent:
                 return new NoEventCondition(e, t);
             case TriggerEventType.EnteredBy:
+            case TriggerEventType.EnteredOrOverflownBy:
                 return new EnteredByCondition(e, t);
             case TriggerEventType.SpiedBy:
                 return new SpiedByCondition(e, t);

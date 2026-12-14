@@ -1,12 +1,14 @@
-// The TriggerManager harness that TriggerLoop.test.ts (row 1.4b-1), TriggerRaise.test.ts (row 1.4b-2a) and
-// TriggerObjectRaise.test.ts (row 1.4b-2b-1) share: a manager over a stub game, with the real trigger reader for `[Events]` lines, the real mission
-// timer, and executors that record each fire instead of running it.
+// The TriggerManager harness that TriggerLoop.test.ts (row 1.4b-1), TriggerRaise.test.ts (row 1.4b-2a),
+// TriggerObjectRaise.test.ts (row 1.4b-2b-1) and TriggerCellRaise.test.ts (row 1.4b-2b-2a) share: a manager over a stub
+// game, with the real trigger reader for `[Events]` lines, the real mission timer, and executors that record each fire
+// instead of running it.
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { IniFile } from '@/data/IniFile';
 import { TriggerReader } from '@/data/map/trigger/TriggerReader';
 import { TagRepeatType } from '@/data/map/tag/TagRepeatType';
 import { CountdownTimer } from '@/game/CountdownTimer';
 import { TriggerManager } from '@/game/trigger/TriggerManager';
+import { GameMap } from '@/game/GameMap';
 
 const reader = new TriggerReader();
 
@@ -77,6 +79,28 @@ export interface HarnessOptions {
     locals?: Map<number, any>;
     /** The map's `[Tags]` list in section order; default: the triggers' tags in trigger order. */
     tags?: any[];
+    /** The map's cells (objects with `rx`, `ry`, and `onBridgeLandType` where a bridge is); `tiles.getByMapCoords` finds them. */
+    cells?: any[];
+    /** The map's `[CellTags]` lines as CellTagsReader makes them, in section order. */
+    cellTags?: Array<{ tagId: string; coords: { x: number; y: number } }>;
+    /** `[Map] Size` width and height (default 10 x 10); the real `GameMap.getLineScanRect` reads them. */
+    mapSize?: { width: number; height: number };
+    /** The cell of each waypoint number, for event 34. */
+    waypoints?: Record<number, any>;
+}
+
+/** A cell of the map at retail cell X `rx`, Y `ry`, height 0, with no bridge. */
+export function cell(rx: number, ry: number, extra: Record<string, unknown> = {}): any {
+    return { rx, ry, z: 0, onBridgeLandType: undefined, ...extra };
+}
+
+/** Every cell with 0 <= rx, ry < size. */
+export function grid(size: number): any[] {
+    const cells: any[] = [];
+    for (let ry = 0; ry < size; ry++) {
+        for (let rx = 0; rx < size; rx++) cells.push(cell(rx, ry));
+    }
+    return cells;
 }
 
 /**
@@ -97,7 +121,15 @@ export function harness(triggers: any[], opts: HarnessOptions = {}): Harness {
         gameOpts: { campaign: { scenario: 'test.map', difficulty: 1 } },
         // [AudioVisual] ConditionRed as rulesmd.ini sets it, read by the damage raises (SPEC-TRIG-107).
         rules: { globalVariableNames: [], audioVisual: { conditionRed: 0.25 } },
-        map: { getCellTags: () => [], getVariables: () => opts.locals ?? new Map(), getTriggers: () => triggers, getTags: () => tags },
+        map: {
+            getCellTags: () => opts.cellTags ?? [],
+            getVariables: () => opts.locals ?? new Map(),
+            getTriggers: () => triggers,
+            getTags: () => tags,
+            tiles: { getByMapCoords: (x: number, y: number) => opts.cells?.find((c) => c.rx === x && c.ry === y) },
+            getLineScanRect: () => (GameMap.prototype as any).getLineScanRect.call({ mapFile: { fullSize: opts.mapSize ?? { width: 10, height: 10 } } }),
+            getTileAtWaypoint: (n: number) => opts.waypoints?.[n],
+        },
         world: { getAllObjects: () => opts.objects ?? [] },
         events: {
             subscribe: (fn: (event: any) => void) => { listener = fn; return { dispose: () => undefined }; },

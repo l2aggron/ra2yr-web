@@ -28,6 +28,8 @@ interface MapFile {
     vehicles: any[];
     aircrafts: any[];
     basic?: { homeCell: number };
+    /** `[Map] Size=` (MapFile.ts). */
+    fullSize: { width: number; height: number };
 }
 interface Tag {
     id: string;
@@ -90,9 +92,13 @@ export class GameMap {
         this.terrain = new Terrain(this.tiles, this.mapFile.theaterType, this.mapBounds, this.tileOccupation, i);
         this.bridges = new Bridges(t, this.tiles, this.tileOccupation, this.mapBounds, i);
         const tags = this.mapFile.tags;
+        // The first `[CellTags]` line of a cell wins: retail skips a line for a cell that already holds a tag
+        // (c:145597), as TriggerManager.init does (SPEC-TRIG-112).
+        const tagged = new Set<unknown>();
         for (const cellTag of this.mapFile.cellTags) {
             const tile = this.tiles.getByMapCoords(cellTag.coords.x, cellTag.coords.y);
-            if (tile) {
+            if (tile && !tagged.has(tile)) {
+                tagged.add(tile);
                 (tile as any).tag = tags.find((tag) => tag.id === cellTag.tagId);
             }
         }
@@ -135,6 +141,17 @@ export class GameMap {
     }
     getTriggers(): any[] {
         return this.mapFile.triggers;
+    }
+    /**
+     * The rect the line scans of the trigger code walk (retail MapClass+0x124, `0x87F90C..0x87F918`), in retail
+     * cell coordinates, which are the tiles' `rx`/`ry` (IsoMapPack5, MapFile.ts `readTiles`): X = Y = 1 and
+     * W = H = Size.W + Size.H - 1 of `[Map] Size=`. Written by `0x565C10` (asm:628735-628741, c:298687-298691);
+     * read by the line flags of PostProcessReveal (c:300614-300628) and the row and column raises of a cell
+     * entry (c:180450-180482). SPEC-TRIG-114.
+     */
+    getLineScanRect(): { x: number; y: number; width: number; height: number } {
+        const span = this.mapFile.fullSize.width + this.mapFile.fullSize.height - 1;
+        return { x: 1, y: 1, width: span, height: span };
     }
     getCellTags(): CellTag[] {
         return this.mapFile.cellTags;
