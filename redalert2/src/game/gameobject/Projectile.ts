@@ -246,7 +246,7 @@ export class Projectile extends GameObject {
             const tileDistance = rangeHelper.distance2(this.target.getWorldCoords(), this as any) / Coords.LEPTONS_PER_TILE;
             this.initialTileDistToTarget = tileDistance;
             this.maxSpeed = this.computeMaxSpeed(this.fromWeapon.speed, tileDistance, this.getGravity(game));
-        });
+        }, 'projectile-launch-speed', this);
         if (this.isHoming()) {
             if (this.iniRot === 1) {
                 this.homingMoveDir = this.target
@@ -300,7 +300,7 @@ export class Projectile extends GameObject {
                 if (toTarget.length() < this.fromWeapon.speed) {
                     this.update(game);
                 }
-            });
+            }, 'projectile-aim', this);
         }
     }
     private adjustAimForBallisticScatter(game: any, aimPoint: Vector3): void {

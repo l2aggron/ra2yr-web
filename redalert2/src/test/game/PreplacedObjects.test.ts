@@ -253,9 +253,11 @@ async function skirmishGame(mapFile: MapFile) {
  * the owner, the class fields, credits as a double and the production fold in); it was
  * 4229875630 before that task. The map-object count is unchanged. Task
  * skirmish-preplaced-parity left it at 2208053465: xeb5 carries only Neutral lines at full
- * health, which the new reader places the same way.
+ * health, which the new reader places the same way. Re-measured under 8.2c-4 (task
+ * hash-coverage-game: the countdown, the afterTick queue, the triggers and the objects in limbo
+ * fold in); it was 2208053465 before that task.
  */
-const SKIRMISH_XEB5_HASH = 2208053465;
+const SKIRMISH_XEB5_HASH = 597318738;
 const SKIRMISH_XEB5_MAP_OBJECTS = 32;
 /** Neutral objects of xeb5 as `name@cell:hit points`, sorted; measured on the pre-1.3b reader. */
 const XEB5_NEUTRAL_ROWS = 'CAMSC06@66,46:10|CAMSC07@45,57:600|CAMSC07@59,107:600|CAMSC07@63,43:600|CAMSC07@90,81:600|CAMSC08@34,79:200|CAMSC08@36,76:200|CAMSC08@51,103:200|CAMSC08@64,46:200|CAMSC08@89,79:200|CAMSC09@37,80:200|CAMSC09@44,55:200|CAMSC09@59,110:200|CAMSC09@66,44:200|CAOILD@49,96:1000|CAOILD@57,71:1000|CAOILD@65,62:1000|CAOILD@77,63:1000|CAOILD@90,38:1000|INYELWLAMP@45,43:6000|INYELWLAMP@50,98:6000|INYELWLAMP@59,70:6000|INYELWLAMP@64,64:6000|INYELWLAMP@79,63:6000|INYELWLAMP@91,37:6000|INYELWLAMP@94,93:6000|NANRCT@41,40:1000|NANRCT@90,90:1000|NEGLAMP@100,53:1000|NEGLAMP@32,82:1000|NEGLAMP@61,109:1000|NEGLAMP@76,29:1000';

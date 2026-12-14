@@ -106,7 +106,7 @@ export class MoveToDockTask extends Task {
                         this.cancel();
                     }
                 }));
-                this.game.afterTick(() => unit.unitOrderTrait[NotifyTick.onTick](unit, this.game));
+                this.game.afterTick(() => unit.unitOrderTrait[NotifyTick.onTick](unit, this.game), 'dock-order-tick', unit);
                 return false;
             }
             this.dockingStatus = DockingStatus.Docking;

@@ -21,9 +21,14 @@ function makeParts(hitPoints = 1000): GameHashParts {
     return {
         lastRandom: 0.25,
         nextObjectId: 7,
+        game: 21,
+        triggers: 22,
         objects: [
             { id: 1, type: 'Building', name: 'GACNST', owner: 'alice', position: [10, 20, 0], fields: 11, traits: [{ name: 'HealthTrait', hash: hitPoints }, { name: 'RadarTrait', hash: 0 }] },
             { id: 2, type: 'Vehicle', name: 'MTNK', owner: 'bob', position: [30, 40, 0], fields: 12, traits: [{ name: 'HealthTrait', hash: 300 }] },
+        ],
+        limbo: [
+            { id: 3, type: 'Infantry', name: 'E1', owner: 'alice', position: [10, 20, 0], fields: 15, traits: [{ name: 'HealthTrait', hash: 50 }] },
         ],
         players: [{ name: 'alice', credits: 100, enemyIndex: -1, anger: [0], fields: 13, production: 14, traits: [] }],
         alliances: 5,
@@ -33,10 +38,21 @@ function makeParts(hitPoints = 1000): GameHashParts {
 
 function makeState(hitPoints = 1000) {
     return {
+        game: { countdownTimer: { ticks: 0, running: false }, afterTick: [{ kind: 'projectile-aim', subject: 2 }] },
+        triggers: {
+            instances: [{
+                id: '01000000', disabled: false, finished: false, remainingTargets: [0],
+                conditions: [{ condition: 'ElapsedTimeCondition', elapsedTicks: 4 }],
+            }],
+            globalVariables: [{ id: '3', value: true }],
+            localVariables: [],
+            pendingEvents: [3],
+        },
         objects: [
             { id: 1, owner: 'alice', fields: { buildStatus: 1 }, traits: { HealthTrait: { hitPoints } } },
             { id: 2, owner: 'bob', fields: { speed: 30 }, traits: { HealthTrait: { hitPoints: 300 } } },
         ],
+        limbo: [{ id: 3, owner: 'alice', fields: { stance: 0 }, traits: { HealthTrait: { hitPoints: 50 } } }],
         players: [{
             name: 'alice', credits: 100, fields: { score: 5 },
             production: { buildSpeedModifier: 1, queues: [{ type: 2, status: 1, maxSize: 5, currentSize: 1, items: [{ name: 'E1', progress: 0.5 }] }] },
@@ -172,6 +188,57 @@ describe('diffDesyncReports', () => {
         expect((diff as any).object.id).toBe(1);
     });
 
+    test('8.2c-4 AC-11: one condition elapsedTicks differing names the member triggers and a path ending in elapsedTicks', () => {
+        const partsB = makeParts();
+        partsB.triggers = 23;
+        const stateB = makeState();
+        stateB.triggers.instances[0].conditions[0].elapsedTicks = 5;
+        const diff = diffDesyncReports(makeReport(), makeReport({ checkpointParts: partsB, state: stateB }));
+        expect(diff).toEqual({
+            kind: 'state', member: 'triggers', object: null, player: null, trait: null,
+            field: 'triggers.instances[0].conditions[0].elapsedTicks', a: 4, b: 5,
+        });
+    });
+
+    test('8.2c-4 AC-12: one limbo object\'s hit points differing names the member limbo, the object, HealthTrait and hitPoints', () => {
+        const partsB = makeParts();
+        partsB.limbo[0].traits[0].hash = 49;
+        const stateB = makeState();
+        stateB.limbo[0].traits.HealthTrait.hitPoints = 49;
+        const diff = diffDesyncReports(makeReport(), makeReport({ checkpointParts: partsB, state: stateB }));
+        expect(diff).toEqual({
+            kind: 'state', member: 'limbo',
+            object: { id: 3, type: 'Infantry', name: 'E1', owner: 'alice' },
+            player: null, trait: 'HealthTrait', field: 'hitPoints', a: 50, b: 49,
+        });
+    });
+
+    test('8.2c-4: one game field differing names the member game and the field path, before an object difference', () => {
+        const partsB = makeParts(999);
+        partsB.game = 24;
+        const stateB = makeState(999);
+        stateB.game.countdownTimer.ticks = 75;
+        const diff = diffDesyncReports(makeReport(), makeReport({ checkpointParts: partsB, state: stateB }));
+        expect(diff).toEqual({
+            kind: 'state', member: 'game', object: null, player: null, trait: null,
+            field: 'game.countdownTimer.ticks', a: 0, b: 75,
+        });
+    });
+
+    test('8.2c-4: the triggers member comes before the objects, and without a state it names the member alone', () => {
+        const partsB = makeParts(999);
+        partsB.triggers = 25;
+        const diff = diffDesyncReports(makeReport({ state: null }), makeReport({ checkpointParts: partsB, state: null }));
+        expect(diff).toMatchObject({ kind: 'state', member: 'triggers', field: 'triggers' });
+    });
+
+    test('8.2c-4: a limbo count differing names the member limbo and the field count', () => {
+        const partsB = makeParts();
+        partsB.limbo = [];
+        const diff = diffDesyncReports(makeReport(), makeReport({ checkpointParts: partsB }));
+        expect(diff).toMatchObject({ kind: 'state', member: 'limbo', field: 'count', a: 1, b: 0 });
+    });
+
     test('a report without hash parts is incomparable', () => {
         expect(diffDesyncReports(makeReport({ checkpointParts: null }), makeReport()).kind).toBe('incomparable');
     });
@@ -242,7 +309,7 @@ describe('parseDesyncReport', () => {
 
 test('review 3: a report the game writes always parses: long strings, control characters, big turns', () => {
     const report = makeReport({
-        state: { objects: [{ id: 1, owner: null, fields: {}, traits: { NoteTrait: { text: 'line1\nline2\u009b', long: 'x'.repeat(10_000) } } }], players: [], traits: { 'k\u0001': 1 } } as any,
+        state: { game: {}, triggers: {}, objects: [{ id: 1, owner: null, fields: {}, traits: { NoteTrait: { text: 'line1\nline2\u009b', long: 'x'.repeat(10_000) } } }], limbo: [], players: [], traits: { 'k\u0001': 1 } } as any,
         turns: [{ tick: 5, batches: [{ peer: 'alice', data: 'ab'.repeat(5000) }], drops: [] }],
     });
     const parsed = parseDesyncReport(JSON.stringify(report));

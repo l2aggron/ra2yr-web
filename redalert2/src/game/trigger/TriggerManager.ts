@@ -8,6 +8,7 @@ import { TriggerCondition } from "@/game/trigger/TriggerCondition";
 import { TriggerExecutor } from "@/game/trigger/TriggerExecutor";
 import { MapObject } from "@/data/map/MapObjects";
 import type { CampaignDifficulty } from "@/game/gameopts/GameOpts";
+import { fnv32a, pushHashString } from "@/util/math";
 interface TriggerInstance {
     trigger: Trigger;
     conditions: TriggerCondition[];
@@ -209,6 +210,63 @@ export class TriggerManager {
         else {
             variable.value = value;
         }
+    }
+    /**
+     * SPEC-NET-HASHCOV-8, in debugGetState key order: the instances in Map order (the order of the
+     * map's trigger list, never sorted), each with its id, disabled, finished, the remaining
+     * targets as indices into its target list, and each condition's fields; then the global and
+     * the local variables in Map order, each as id and truth; then the type of each pending event.
+     * Skipped: difficultyAllowed (fixed when the instance is built) and the targets (the map's tag
+     * lines and the objects they created, fixed at init).
+     */
+    getHash(): number {
+        const out: number[] = [this.triggerInstances.size];
+        for (const [id, instance] of this.triggerInstances) {
+            pushHashString(out, id);
+            out.push(instance.disabled ? 1 : 0, instance.finished ? 1 : 0, instance.remainingTargets.size);
+            for (const target of instance.remainingTargets) {
+                out.push(instance.targets.indexOf(target));
+            }
+            out.push(instance.conditions.length);
+            for (const condition of instance.conditions) {
+                const fields: number[] = [];
+                condition.getHashFields(fields);
+                out.push(fnv32a(fields));
+            }
+        }
+        for (const variables of [this.globalVariables, this.localVariables]) {
+            out.push(variables.size);
+            for (const [id, variable] of variables) {
+                pushHashString(out, id);
+                out.push(variable.value ? 1 : 0);
+            }
+        }
+        out.push(this.pendingGameEvents.length, ...this.pendingGameEvents.map(event => event.type));
+        return fnv32a(out);
+    }
+    /**
+     * The state `getHash` folds, as JSON values. Instances and variables are arrays: a trigger id
+     * reads as a number, and an object keyed by it would reorder the keys.
+     */
+    debugGetState(): {
+        instances: Array<Record<string, unknown>>;
+        globalVariables: Array<{ id: string; value: boolean }>;
+        localVariables: Array<{ id: string; value: boolean }>;
+        pendingEvents: number[];
+    } {
+        const variables = (map: Map<string, Variable>) => [...map].map(([id, variable]) => ({ id, value: !!variable.value }));
+        return {
+            instances: [...this.triggerInstances].map(([id, instance]) => ({
+                id,
+                disabled: instance.disabled,
+                finished: instance.finished,
+                remainingTargets: [...instance.remainingTargets].map(target => instance.targets.indexOf(target)),
+                conditions: instance.conditions.map(condition => ({ condition: condition.constructor.name, ...condition.debugGetFields() })),
+            })),
+            globalVariables: variables(this.globalVariables),
+            localVariables: variables(this.localVariables),
+            pendingEvents: this.pendingGameEvents.map(event => event.type),
+        };
     }
     dispose(): void {
         this.disposables.dispose();

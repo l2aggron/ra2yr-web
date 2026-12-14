@@ -212,10 +212,12 @@ export class GarrisonTrait {
         // of the simulation state, not a rendering detail.
         return fnv32a([...this.units.map(unit => unit.getHash()), this.firingOccupantIndex]);
     }
+    /** The state `getHash` folds, in its order. */
     debugGetState(): {
         units: any[];
+        firingOccupantIndex: number;
     } {
-        return { units: this.units.map(unit => unit.debugGetState()) };
+        return { units: this.units.map(unit => unit.debugGetState()), firingOccupantIndex: this.firingOccupantIndex };
     }
     dispose(): void {
         this.building = undefined;

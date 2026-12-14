@@ -16,7 +16,8 @@
 // random number before update() of a known tick (AC-2), and by a run that
 // changes one object field without touching the generator (AC-9), by a run
 // that adds a quarter of experience to one object (task hash-coverage AC-21), and by a run
-// that swaps one building's owner (task hash-coverage-objects AC-11). Acceptance
+// that swaps one building's owner (task hash-coverage-objects AC-11), and by a run that sets the
+// countdown with no other change (task hash-coverage-game AC-9). Acceptance
 // criteria AC-1..AC-9 of kflow/tasks/ACTIVE/determinism-double-run; each test names the one it
 // decides (AC-6, B created only after A finished, is getRuns below; AC-8 is the
 // measured time of this file).
@@ -383,11 +384,13 @@ const perturbedState: {
     hp?: { tick: number; before: number; after: number; conYardId: number };
     xp?: { tick: number; before: number; after: number; objectId: number; name: string };
     owner?: { tick: number; objectId: number; name: string; from: string; to: string };
+    countdown?: { tick: number; before: number; after: number };
 } = {};
 let prngRun: Promise<RunResult> | undefined;
 let hpRun: Promise<RunResult> | undefined;
 let xpRun: Promise<RunResult> | undefined;
 let ownerRun: Promise<RunResult> | undefined;
+let countdownRun: Promise<RunResult> | undefined;
 function getPrngRun() {
     prngRun ??= runGame(PERTURB_RUN_TICKS, (game, tick) => {
         if (tick !== PERTURB_TICK) return;
@@ -444,6 +447,21 @@ function getOwnerRun() {
         perturbedState.owner = { tick, objectId: building.id, name: building.name, from: from.name, to: to.name };
     });
     return ownerRun;
+}
+
+/**
+ * Task hash-coverage-game AC-9/10: the countdown set to 5 s, not started, so nothing in the game
+ * reads it. Before 8.2c-4 no getHash read the countdown, so the hash of that tick stayed equal.
+ */
+function getCountdownRun() {
+    countdownRun ??= runGame(PERTURB_RUN_TICKS, (game, tick) => {
+        if (tick !== PERTURB_TICK) return;
+        const timer = game.countdownTimer;
+        const before = timer.ticks;
+        timer.setSeconds(5);
+        perturbedState.countdown = { tick, before, after: timer.ticks };
+    });
+    return countdownRun;
 }
 
 describe.skipIf(!gameRes.dir)('determinism double run (real games, one seed)', () => {
@@ -599,6 +617,24 @@ describe.skipIf(!gameRes.dir)('determinism double run (real games, one seed)', (
         expect(diff.object).toMatchObject({ id: changed.objectId, name: changed.name, owner: changed.from });
         expect(diff.field).toBe('owner');
         expect({ a: diff.a, b: diff.b }).toEqual({ a: changed.from, b: changed.to });
+    }, RUN_TIMEOUT_MS);
+
+    test('8.2c-4 AC-9: the countdown set to 5 s before update() of tick k fails the comparison at exactly tick k', async () => {
+        const { a } = await getRuns();
+        const perturbed = await getCountdownRun();
+        const changed = perturbedState.countdown;
+        expect(changed?.tick).toBe(PERTURB_TICK);
+        expect(changed!.after).not.toBe(changed!.before);
+        const mismatch = firstMismatch(a.hashes, perturbed.hashes, PERTURB_RUN_TICKS);
+        expect(mismatch).toEqual({ tick: PERTURB_TICK, hashA: a.hashes[PERTURB_TICK], hashB: perturbed.hashes[PERTURB_TICK] });
+    }, RUN_TIMEOUT_MS);
+
+    test('8.2c-4 AC-10: the diff of that run names the member game and the field game.countdownTimer.ticks', async () => {
+        const { a } = await getRuns();
+        const perturbed = await getCountdownRun();
+        const changed = perturbedState.countdown!;
+        const diff = diffDesyncReports(a.report, perturbed.report);
+        expect(diff).toMatchObject({ kind: 'state', member: 'game', field: 'game.countdownTimer.ticks', a: changed.before, b: changed.after });
     }, RUN_TIMEOUT_MS);
 
     test('desync-report AC-6: one extra random draw is named as the lastRandom member', async () => {

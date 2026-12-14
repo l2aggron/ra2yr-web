@@ -209,7 +209,7 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
                 .length;
             const aircraftQueue = player.production.getQueueForFactory(FactoryType.AircraftType);
             aircraftQueue.maxSize = Math.max(0, helipadCapacity - currentAircraft);
-        });
+        }, 'aircraft-queue-size');
     }
     private tickQueue(queue: ProductionQueue, player: any, gameState: any): void {
         if (queue.status !== QueueStatus.Active)

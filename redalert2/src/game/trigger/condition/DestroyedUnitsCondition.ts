@@ -23,4 +23,11 @@ export class DestroyedUnitsCondition extends TriggerCondition {
         }
         return this.count >= this.threshold;
     }
+    /** SPEC-NET-HASHCOV-8: the destroyed units counted so far. */
+    getHashFields(out: number[]): void {
+        out.push(this.count);
+    }
+    debugGetFields(): Record<string, unknown> {
+        return { count: this.count };
+    }
 }

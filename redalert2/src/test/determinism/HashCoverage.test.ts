@@ -14,6 +14,10 @@
 //     the stateful traits ("8.2c-2 AC-2..AC-4"), and the weapon name in an ArmedTrait slot.
 //   - Row 8.2c-3 (task hash-coverage-objects, SPEC-NET-HASHCOV-7): the same table for the state
 //     outside traits (the owner, the object classes, the player and its production), "8.2c-3 AC-…".
+//   - Row 8.2c-4 (task hash-coverage-game, SPEC-NET-HASHCOV-8, -9): the state of the game outside
+//     objects and players (the countdown, the afterTick queue, the triggers with their conditions
+//     and variables), the objects in limbo, and the coverage scan over the trigger conditions,
+//     "8.2c-4 AC-…".
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
@@ -115,7 +119,21 @@ import { Player } from '@/game/Player';
 import { Production } from '@/game/player/production/Production';
 import { ProductionQueue, QueueStatus, QueueType } from '@/game/player/production/ProductionQueue';
 import { SideType } from '@/game/SideType';
-import { foldObjectParts, foldPlayerParts } from '@/game/HashParts';
+import { foldGameParts, foldObjectParts, foldPlayerParts } from '@/game/HashParts';
+import { Game } from '@/game/Game';
+import { EventType } from '@/game/event/EventType';
+import { GarrisonTrait } from '@/game/gameobject/trait/GarrisonTrait';
+import { TankBunkerTrait } from '@/game/gameobject/trait/TankBunkerTrait';
+import { ElapsedTimeCondition } from '@/game/trigger/condition/ElapsedTimeCondition';
+import { RandomDelayCondition } from '@/game/trigger/condition/RandomDelayCondition';
+import { DestroyedBuildingsCondition } from '@/game/trigger/condition/DestroyedBuildingsCondition';
+import { DestroyedUnitsCondition } from '@/game/trigger/condition/DestroyedUnitsCondition';
+import { DestroyedAllCondition } from '@/game/trigger/condition/DestroyedAllCondition';
+import { DestroyedAllBuildingsCondition } from '@/game/trigger/condition/DestroyedAllBuildingsCondition';
+import { DestroyedAllUnitsCondition } from '@/game/trigger/condition/DestroyedAllUnitsCondition';
+import { DestroyedAllUnitsLandCondition } from '@/game/trigger/condition/DestroyedAllUnitsLandCondition';
+import { DestroyedAllUnitsNavalCondition } from '@/game/trigger/condition/DestroyedAllUnitsNavalCondition';
+import { AmbientLightCondition } from '@/game/trigger/condition/AmbientLightCondition';
 
 // ---------------------------------------------------------------------------
 // AC-1, AC-2: the double encoding
@@ -1929,4 +1947,427 @@ describe('hash coverage: the state outside traits (8.2c-3), field by field', () 
         projectile.debugGetState();
         expect(projectile.veteranDamageMult).toBe(1.5);
     });
+});
+
+// ---------------------------------------------------------------------------
+// Row 8.2c-4 (task hash-coverage-game): the state of the game outside objects and players, and the
+// objects in limbo. AC-1/AC-2 one case per folded field, AC-3 the debug state at that field's key,
+// AC-4 a limbo object, AC-5 the per-peer fields stay out, AC-6 the parts fold to getHash, AC-7 fresh
+// equal games, AC-8 the hash never draws a RandomDelay, AC-14 the scan over the trigger conditions.
+
+/** A map event as a condition reads it: `params[1]` holds the value. */
+const triggerEvent = (eventIndex: number, value: number | string = 10) => ({ triggerId: '01000000', eventIndex, params: [0, String(value)] });
+const hashTrigger = { id: '01000000', name: 'Hash test trigger', houseName: 'Americans' };
+
+/** One instance of each of the ten condition classes with state, in this order (indices below). */
+function makeConditions(): any[] {
+    return [
+        new ElapsedTimeCondition(triggerEvent(0), hashTrigger),
+        new RandomDelayCondition(triggerEvent(1), hashTrigger),
+        new DestroyedBuildingsCondition(triggerEvent(2), hashTrigger),
+        new DestroyedUnitsCondition(triggerEvent(3), hashTrigger),
+        new DestroyedAllCondition(triggerEvent(4), hashTrigger),
+        new DestroyedAllBuildingsCondition(triggerEvent(5), hashTrigger),
+        new DestroyedAllUnitsCondition(triggerEvent(6), hashTrigger),
+        new DestroyedAllUnitsLandCondition(triggerEvent(7), hashTrigger),
+        new DestroyedAllUnitsNavalCondition(triggerEvent(8), hashTrigger),
+        new AmbientLightCondition(triggerEvent(9, 50), hashTrigger, 'below'),
+    ];
+}
+
+/**
+ * Two trigger instances (ids that read as numbers, so a debug object keyed by id would reorder
+ * them), one global and one local variable, and one pending event, inserted the way
+ * UpstreamTakeTriggers.test.ts inserts an instance.
+ */
+function addTriggers(manager: any): void {
+    const targets = [ref(40), tile(6, 7)];
+    const conditions = makeConditions();
+    conditions[1].elapsedTicks = 2;
+    conditions[9].previousAmbient = 0.5;
+    manager.triggerInstances.set('01000000', {
+        trigger: { id: '01000000', actions: [], tag: { id: '01000002', repeatType: 1 } },
+        conditions, targets, remainingTargets: new Set(targets), disabled: false, difficultyAllowed: true, finished: false,
+    });
+    manager.triggerInstances.set('01000001', {
+        trigger: { id: '01000001', actions: [], tag: { id: '01000003', repeatType: 0 } },
+        conditions: [new ElapsedTimeCondition(triggerEvent(0), hashTrigger)], targets: [], remainingTargets: new Set(), disabled: true, difficultyAllowed: true, finished: false,
+    });
+    manager.toggleGlobalVariable('3', true);
+    manager.toggleLocalVariable('1', false);
+    manager.pendingGameEvents.push({ type: EventType.ObjectDestroy });
+}
+
+/** A hospital patient: an infantryman in limbo, out of the world, with its HealthTrait. */
+function makePatient(): any {
+    const patient: any = set(placed(new Infantry('HashTestGI', { cost: 200 } as any, {} as any)), { ...technoFields(), _stance: StanceType.Guard, onBridge: false, zone: ZoneType.Ground });
+    patient.id = 61;
+    patient.addTrait(new HealthTrait(125, patient, 0.5, 0.25));
+    patient.limboData = { selected: false };
+    return patient;
+}
+
+/** A dug-in tank: in limbo with keepRendered, so it stays in the world and is hashed there only. */
+function makeBunkeredTank(): any {
+    const tank: any = set(placed(new Vehicle('HashTestTank', { cost: 900, naval: false } as any, {} as any)), { ...technoFields() });
+    tank.id = 62;
+    tank.limboData = { selected: false, keepRendered: true, inTankBunker: true };
+    return tank;
+}
+
+/**
+ * A Game with stub collaborators: one player owning a patient in limbo and a bunkered tank,
+ * a world holding the tank, two trigger instances, and one queued afterTick entry.
+ */
+function makeGame(): any {
+    const player: any = new Player('Americans');
+    const patient = makePatient();
+    const tank = makeBunkeredTank();
+    player.addOwnedObject(patient);
+    player.addOwnedObject(tank);
+    const players = [player];
+    const game: any = new Game(
+        { getAllObjects: () => [tank] }, {}, {}, {}, {}, 'hash-coverage-game', 1_765_670_400_000,
+        { gameSpeed: 6, humanPlayers: [], aiPlayers: [] }, 1, { getAll: () => players }, {},
+        { getHash: () => 7, debugGetState: () => [] }, { value: 9 }, {}, {},
+    );
+    addTriggers(game.triggers);
+    game.afterTick(() => {}, 'hash-test-kind', ref(40));
+    return game;
+}
+
+const patientOf = (game: any) => game.playerList.getAll()[0].getOwnedObjects(true).find((obj: any) => obj.id === 61);
+const instanceOf = (game: any, id = '01000000') => game.triggers.triggerInstances.get(id);
+const conditionOf = (game: any, index: number) => instanceOf(game).conditions[index];
+const afterTickEntry = (game: any) => game.afterTickCallbacks[0];
+
+interface GameFieldCase {
+    field: string;
+    stateKey: string;
+    mutate(game: any): void;
+}
+
+const conditionCase = (index: number, name: string, field: string, mutate: (condition: any) => void): GameFieldCase => ({
+    field: `${name}.${field}`,
+    stateKey: `triggers.instances.0.conditions.${index}.${field}`,
+    mutate: (game) => mutate(conditionOf(game, index)),
+});
+
+const GAME_CASES: Record<'AC-1' | 'AC-2', GameFieldCase[]> = {
+    'AC-1': [
+        { field: 'countdown ticks', stateKey: 'game.countdownTimer.ticks', mutate: (g) => g.countdownTimer.setSeconds(5) },
+        { field: 'countdown running', stateKey: 'game.countdownTimer.running', mutate: (g) => g.countdownTimer.start() },
+        { field: 'afterTick queue length', stateKey: 'game.afterTick', mutate: (g) => g.afterTick(() => {}, 'hash-test-kind', ref(40)) },
+        { field: 'afterTick entry kind', stateKey: 'game.afterTick.0.kind', mutate: (g) => (afterTickEntry(g).kind = 'hash-test-other') },
+        { field: 'afterTick entry subject', stateKey: 'game.afterTick.0.subject', mutate: (g) => (afterTickEntry(g).subjectId = 41) },
+        { field: 'afterTick entry subject (absent)', stateKey: 'game.afterTick.0.subject', mutate: (g) => (afterTickEntry(g).subjectId = -1) },
+    ],
+    'AC-2': [
+        { field: 'instance disabled', stateKey: 'triggers.instances.0.disabled', mutate: (g) => flip(instanceOf(g), 'disabled') },
+        { field: 'instance finished', stateKey: 'triggers.instances.0.finished', mutate: (g) => flip(instanceOf(g), 'finished') },
+        { field: 'instance remainingTargets', stateKey: 'triggers.instances.0.remainingTargets', mutate: (g) => instanceOf(g).remainingTargets.delete(instanceOf(g).targets[0]) },
+        { field: 'second instance disabled', stateKey: 'triggers.instances.1.disabled', mutate: (g) => flip(instanceOf(g, '01000001'), 'disabled') },
+        conditionCase(0, 'ElapsedTimeCondition', 'elapsedTicks', (c) => bump(c, 'elapsedTicks')),
+        conditionCase(1, 'RandomDelayCondition', 'elapsedTicks', (c) => bump(c, 'elapsedTicks')),
+        conditionCase(1, 'RandomDelayCondition', 'timerTicks', (c) => (c.timerTicks = 30)),
+        conditionCase(2, 'DestroyedBuildingsCondition', 'count', (c) => bump(c, 'count')),
+        conditionCase(3, 'DestroyedUnitsCondition', 'count', (c) => bump(c, 'count')),
+        conditionCase(4, 'DestroyedAllCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
+        conditionCase(5, 'DestroyedAllBuildingsCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
+        conditionCase(6, 'DestroyedAllUnitsCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
+        conditionCase(7, 'DestroyedAllUnitsLandCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
+        conditionCase(8, 'DestroyedAllUnitsNavalCondition', 'allDestroyed', (c) => flip(c, 'allDestroyed')),
+        conditionCase(9, 'AmbientLightCondition', 'previousAmbient', (c) => bump(c, 'previousAmbient', DBL)),
+        conditionCase(9, 'AmbientLightCondition', 'previousAmbient', (c) => (c.previousAmbient = undefined)),
+        { field: 'global variable value', stateKey: 'triggers.globalVariables', mutate: (g) => g.triggers.toggleGlobalVariable('3', false) },
+        { field: 'global variable added', stateKey: 'triggers.globalVariables', mutate: (g) => g.triggers.toggleGlobalVariable('4', false) },
+        { field: 'local variable value', stateKey: 'triggers.localVariables', mutate: (g) => g.triggers.toggleLocalVariable('1', true) },
+        { field: 'pending event type', stateKey: 'triggers.pendingEvents', mutate: (g) => (g.triggers.pendingGameEvents[0] = { type: EventType.TimerExpire }) },
+        { field: 'pending event added', stateKey: 'triggers.pendingEvents', mutate: (g) => g.triggers.pendingGameEvents.push({ type: EventType.ObjectDestroy }) },
+    ],
+};
+
+describe('hash coverage: the game state outside objects and players (8.2c-4), field by field', () => {
+    for (const [ac, cases] of Object.entries(GAME_CASES)) {
+        for (const field of cases) {
+            test(`8.2c-4 ${ac}: Game ${field.field} changes the hash`, () => {
+                const a = makeGame();
+                const b = makeGame();
+                field.mutate(b);
+                expect(b.getHash()).not.toBe(a.getHash());
+            });
+        }
+    }
+
+    test('8.2c-4 AC-3: a listed field change shows in debugGetState at that field\'s key', () => {
+        for (const field of [...GAME_CASES['AC-1'], ...GAME_CASES['AC-2']]) {
+            const a = makeGame();
+            const b = makeGame();
+            field.mutate(b);
+            const before = stateAt(a.debugGetState(), field.stateKey);
+            const after = stateAt(b.debugGetState(), field.stateKey);
+            expect({ field: field.field, key: field.stateKey, differs: before !== after, present: before !== '"<absent>"' })
+                .toEqual({ field: field.field, key: field.stateKey, differs: true, present: true });
+        }
+    });
+
+    test('8.2c-4 AC-3: the game debugGetState holds JSON values only, triggers as arrays in Map order', () => {
+        const state = makeGame().debugGetState();
+        expect(JSON.parse(JSON.stringify(state))).toEqual(state);
+        expect(Array.isArray(state.triggers?.instances)).toBe(true);
+        expect(state.triggers.instances.map((instance: any) => instance.id)).toEqual(['01000000', '01000001']);
+    });
+
+    test('8.2c-4 AC-4: the hit points of a hospital patient in limbo change the hash', () => {
+        const a = makeGame();
+        const b = makeGame();
+        const health = patientOf(b).traits.get(HealthTrait);
+        health.setHitPoints(health.getHitPoints() - 25);
+        expect(b.getHash()).not.toBe(a.getHash());
+        expect(stateAt(b.debugGetState(), 'limbo.0.traits.HealthTrait.hitPoints')).toBe('100');
+    });
+
+    test('8.2c-4 AC-4: the limbo member holds the patient once and leaves out the kept-rendered tank, which the world holds', () => {
+        const game = makeGame();
+        const parts = game.getHashParts();
+        expect(parts.limbo?.map((obj: any) => obj.id)).toEqual([61]);
+        expect(parts.objects.map((obj: any) => obj.id)).toEqual([62]);
+        expect(game.debugGetState().limbo?.map((obj: any) => obj.id)).toEqual([61]);
+    });
+
+    test('8.2c-4 AC-5: localResult, savourEndTick, resultFlagTick and countdownTimer.text leave the hash equal', () => {
+        const a = makeGame();
+        for (const mutate of [
+            (g: any) => (g.localResult = 'win'),
+            (g: any) => (g.savourEndTick = 300),
+            (g: any) => (g.resultFlagTick = 200),
+            (g: any) => (g.countdownTimer.text = 'HashTestLabel'),
+        ]) {
+            const b = makeGame();
+            mutate(b);
+            expect(b.getHash()).toBe(a.getHash());
+        }
+    });
+
+    test('8.2c-4 AC-6: the fold of getHashParts() equals getHash() with triggers, a limbo object and afterTick entries', () => {
+        const cases = [() => {}, ...GAME_CASES['AC-1'].map((c) => c.mutate), ...GAME_CASES['AC-2'].map((c) => c.mutate)];
+        for (const mutate of cases) {
+            const game = makeGame();
+            mutate(game);
+            const parts = game.getHashParts();
+            expect({ game: typeof parts.game, triggers: typeof parts.triggers, limbo: parts.limbo?.length })
+                .toEqual({ game: 'number', triggers: 'number', limbo: 1 });
+            expect(foldGameParts(parts)).toBe(game.getHash());
+        }
+    });
+
+    test('8.2c-4 AC-7: two freshly built equal games with triggers hash equal, and getHash is repeatable', () => {
+        const a = makeGame();
+        const b = makeGame();
+        expect(b.getHash()).toBe(a.getHash());
+        expect(a.getHash()).toBe(a.getHash());
+        expect(b.debugGetState()).toEqual(a.debugGetState());
+    });
+
+    test('8.2c-4 AC-8: getHash leaves an undrawn RandomDelay undrawn and the generator untouched', () => {
+        const game = makeGame();
+        const randomDelay = conditionOf(game, 1);
+        const lastRandom = game.prng.getLastRandom();
+        game.getHash();
+        game.getHashParts();
+        game.debugGetState();
+        expect(randomDelay.timerTicks).toBeUndefined();
+        expect(game.prng.getLastRandom()).toBe(lastRandom);
+    });
+
+    test('8.2c-4 step 4: GarrisonTrait.debugGetState shows the firing occupant index', () => {
+        const a: any = new GarrisonTrait({} as any, 0.5, 5, {} as any);
+        const b: any = new GarrisonTrait({} as any, 0.5, 5, {} as any);
+        b.firingOccupantIndex = 2;
+        expect(b.getHash()).not.toBe(a.getHash());
+        expect(stateAt(b.debugGetState(), 'firingOccupantIndex')).not.toBe(stateAt(a.debugGetState(), 'firingOccupantIndex'));
+        expect(stateAt(a.debugGetState(), 'firingOccupantIndex')).toBe('0');
+    });
+
+    test('8.2c-4 step 4: TankBunkerTrait.debugGetState shows the state of the dug-in unit', () => {
+        const a: any = new TankBunkerTrait({} as any);
+        const b: any = new TankBunkerTrait({} as any);
+        a.unit = makeBunkeredTank();
+        b.unit = makeBunkeredTank();
+        b.unit.guardMode = !b.unit.guardMode;
+        expect(b.getHash()).not.toBe(a.getHash());
+        expect(stateAt(b.debugGetState(), 'unit.fields.guardMode')).not.toBe(stateAt(a.debugGetState(), 'unit.fields.guardMode'));
+        expect(stateAt(a.debugGetState(), 'unit.id')).toBe('62');
+    });
+});
+
+// The coverage scan over the trigger conditions (AC-14): a condition class that writes a field
+// outside its constructor and `init` is state the triggers hash must read, so it needs its own
+// `getHashFields`, or a CONDITION_EXEMPT entry that says why not.
+
+const CONDITION_DIR = 'trigger/condition';
+/** Condition classes that write a field outside setup and still need no `getHashFields`, with the reason. */
+const CONDITION_EXEMPT: Record<string, string> = {};
+
+/** Setup members: what they write is fixed by the map and the game at the start, never by play. */
+const SETUP_MEMBER = /^(constructor|init)\s*\(/;
+/** `this.x =`, `this.x op=`, `this.x++`, `this.x--`, `++this.x`, `--this.x`; not `==`, `===`, `<=`, `>=`. */
+const FIELD_WRITE = /\bthis\.([A-Za-z_$][\w$]*)\s*(?:(?:\*\*|<<|>>>|>>|&&|\|\||\?\?|[-+*/%&|^])?=(?!=)|\+\+|--)|(?:\+\+|--)\s*this\.([A-Za-z_$][\w$]*)/g;
+
+/**
+ * The fields a class writes in its members other than `constructor` and `init`, sorted. Reads the
+ * class source (`Function.prototype.toString`) and splits the body into members by brace depth.
+ * ceiling: a brace inside a string literal miscounts the depth; no condition holds one. State kept
+ * in a collection (`this.seen.add(…)`, `this.list.push(…)`) or a nested field (`this.x.y = …`) is
+ * not a FIELD_WRITE and passes the scan; no condition writes one outside its constructor. Upgrade
+ * path: the TypeScript parser over the module file.
+ */
+function fieldsWrittenOutsideSetup(cls: Function): string[] {
+    const source = Function.prototype.toString.call(cls);
+    const bodyStart = source.indexOf('{');
+    const written = new Set<string>();
+    let depth = 0;
+    let headerStart = bodyStart + 1;
+    let header = '';
+    let memberBodyStart = -1;
+    for (let i = bodyStart; i < source.length; i++) {
+        const char = source[i];
+        if (char === '{') {
+            depth++;
+            if (depth === 2) {
+                header = source.slice(headerStart, i).trim();
+                memberBodyStart = i;
+            }
+        } else if (char === '}') {
+            depth--;
+            if (depth === 1) {
+                if (!SETUP_MEMBER.test(header)) {
+                    for (const match of source.slice(memberBodyStart, i).matchAll(FIELD_WRITE)) {
+                        written.add(match[1] ?? match[2]);
+                    }
+                }
+                headerStart = i + 1;
+            }
+        } else if (char === ';' && depth === 1) {
+            headerStart = i + 1;
+        }
+    }
+    return [...written].sort();
+}
+
+/** The condition rule (SPEC-NET-HASHCOV-4 over the trigger conditions); pure, so AC-14 can feed it synthetic classes. */
+function scanConditionCoverage(classes: ScannedClass[], exempt: Record<string, string>): CoverageFindings {
+    const findings: CoverageFindings = { missing: [], unreasoned: [], stale: [] };
+    const seen = new Set<string>();
+    for (const { key, cls } of classes) {
+        seen.add(key);
+        const written = fieldsWrittenOutsideSetup(cls);
+        const needsHash = written.length > 0 && !Object.hasOwn(cls.prototype, 'getHashFields');
+        const reason = exempt[key];
+        if (!needsHash) {
+            if (reason !== undefined) findings.stale.push(key);
+        } else if (reason === undefined) {
+            findings.missing.push(`${key} writes ${written.join(', ')}`);
+        } else if (!reason.trim()) {
+            findings.unreasoned.push(key);
+        }
+    }
+    for (const key of Object.keys(exempt)) {
+        if (!seen.has(key)) findings.stale.push(key);
+    }
+    return findings;
+}
+
+async function collectConditionClasses(): Promise<ScannedClass[]> {
+    const classes: ScannedClass[] = [];
+    for (const file of traitModules(CONDITION_DIR)) {
+        const module = await import(path.join(GAME_DIR, file));
+        for (const value of Object.values(module)) {
+            if (isClass(value)) classes.push({ key: `${CONDITION_DIR}/${value.name}`, cls: value });
+        }
+    }
+    return classes;
+}
+
+describe('hash coverage scan: the trigger conditions (8.2c-4)', () => {
+    test('8.2c-4 AC-14: a condition that writes a field outside its constructor and init with no getHashFields fails the scan, by name', () => {
+        class SyntheticCountCondition {
+            count = 0;
+            threshold: number;
+            player: unknown;
+            constructor() {
+                this.threshold = 3;
+            }
+            init(game: unknown) {
+                this.player = game;
+            }
+            check() {
+                if (this.count >= this.threshold) return true;
+                this.count++;
+                return false;
+            }
+        }
+        class SyntheticResetCondition {
+            ticks = 0;
+            check() {
+                return this.ticks === 0;
+            }
+            reset() {
+                this.ticks = 0;
+            }
+        }
+        class SyntheticHashedCondition {
+            count = 0;
+            check() {
+                this.count += 1;
+                return this.count > 2;
+            }
+            getHashFields(out: number[]) {
+                out.push(this.count);
+            }
+        }
+        class SyntheticSetupOnlyCondition {
+            threshold = 0;
+            target: unknown;
+            constructor() {
+                this.threshold = 5;
+            }
+            init(game: unknown) {
+                this.target = game;
+            }
+            check() {
+                return this.threshold <= 5 && this.threshold !== 0;
+            }
+        }
+        const classes = [
+            { key: 'synthetic/SyntheticCountCondition', cls: SyntheticCountCondition },
+            { key: 'synthetic/SyntheticResetCondition', cls: SyntheticResetCondition },
+            { key: 'synthetic/SyntheticHashedCondition', cls: SyntheticHashedCondition },
+            { key: 'synthetic/SyntheticSetupOnlyCondition', cls: SyntheticSetupOnlyCondition },
+        ];
+        expect(scanConditionCoverage(classes, {})).toEqual({
+            missing: ['synthetic/SyntheticCountCondition writes count', 'synthetic/SyntheticResetCondition writes ticks'],
+            unreasoned: [],
+            stale: [],
+        });
+        expect(scanConditionCoverage(classes, { 'synthetic/SyntheticResetCondition': 'reason' }).missing)
+            .toEqual(['synthetic/SyntheticCountCondition writes count']);
+        expect(scanConditionCoverage(classes, { 'synthetic/SyntheticSetupOnlyCondition': 'stale' }).stale)
+            .toEqual(['synthetic/SyntheticSetupOnlyCondition']);
+    });
+
+    test('8.2c-4 AC-14: the scan sees the writes of the real conditions, setup excluded', async () => {
+        const classes = await collectConditionClasses();
+        const written = (name: string) => fieldsWrittenOutsideSetup(classes.find((c) => c.key === `${CONDITION_DIR}/${name}`)!.cls);
+        expect(written('ElapsedTimeCondition')).toEqual(['elapsedTicks']);
+        expect(written('RandomDelayCondition')).toEqual(['elapsedTicks', 'timerTicks']);
+        expect(written('LowPowerCondition')).toEqual([]);
+        expect(written('ComesNearWaypointCondition')).toEqual([]);
+    }, 30_000);
+
+    test('8.2c-4 AC-14: every condition class that writes a field outside setup has its own getHashFields or a reasoned entry', async () => {
+        const classes = await collectConditionClasses();
+        expect(classes.length).toBeGreaterThan(30);
+        expect(scanConditionCoverage(classes, CONDITION_EXEMPT)).toEqual({ missing: [], unreasoned: [], stale: [] });
+    }, 30_000);
 });

@@ -41,4 +41,11 @@ export class DestroyedAllUnitsCondition extends TriggerCondition {
         }
         return false;
     }
+    /** SPEC-NET-HASHCOV-8: the latch that holds once the house lost everything the condition counts. */
+    getHashFields(out: number[]): void {
+        out.push(this.allDestroyed ? 1 : 0);
+    }
+    debugGetFields(): Record<string, unknown> {
+        return { allDestroyed: this.allDestroyed };
+    }
 }

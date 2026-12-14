@@ -14,4 +14,11 @@ export class ElapsedTimeCondition extends TriggerCondition {
     reset(): void {
         this.elapsedTicks = 0;
     }
+    /** SPEC-NET-HASHCOV-8: the ticks counted so far, an integer. */
+    getHashFields(out: number[]): void {
+        out.push(this.elapsedTicks);
+    }
+    debugGetFields(): Record<string, unknown> {
+        return { elapsedTicks: this.elapsedTicks };
+    }
 }

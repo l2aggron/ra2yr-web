@@ -12,7 +12,7 @@ import { CardinalTileFinder } from "./map/tileFinder/CardinalTileFinder";
 import { SpeedType } from "./type/SpeedType";
 import { Target, TargetBridgeMode } from "./Target";
 import { BridgeOverlayTypes } from "./map/BridgeOverlayTypes";
-import { fnv32a, isBetween } from "../util/math";
+import { fnv32a, isBetween, pushHashString } from "../util/math";
 import { traitHashParts, type GameHashParts } from "@/game/HashParts";
 import { GameEventBus } from "./GameEventBus";
 import { ObjectDestroyEvent } from "./event/ObjectDestroyEvent";
@@ -47,6 +47,17 @@ import { WeaponType } from "./WeaponType";
 import { Warhead } from "./Warhead";
 import { NotifyObjectTraitAdd } from "./trait/interface/NotifyObjectTraitAdd";
 import { RadarOnOffEvent } from "./event/RadarOnOffEvent";
+/**
+ * One deferred call of `Game.afterTick`. The hash reads `kind` and `subjectId`, never the closure:
+ * what a closure captured shows at a later checkpoint, through the fields it writes.
+ */
+export interface AfterTickEntry {
+    /** What the call does, a fixed name per call site. */
+    kind: string;
+    /** The id of the object the call acts on, -1 for none. */
+    subjectId: number;
+    run: () => void;
+}
 export enum GameStatus {
     NotStarted = 0,
     Started = 1,
@@ -76,7 +87,7 @@ export class Game {
     // Undefined until the flag, and for a local player that is an observer
     // from the lobby.
     public localResult?: 'win' | 'lose';
-    public afterTickCallbacks: Array<() => void> = [];
+    public afterTickCallbacks: AfterTickEntry[] = [];
     public events = new GameEventBus();
     public traits = new Traits();
     public debugText = new BoxedVar("");
@@ -921,8 +932,8 @@ export class Game {
                 }
             }
         }
-        for (const callback of this.afterTickCallbacks) {
-            callback();
+        for (const entry of this.afterTickCallbacks) {
+            entry.run();
         }
         this.afterTickCallbacks.length = 0;
         this.triggers.update(this);
@@ -947,8 +958,13 @@ export class Game {
         this.currentTick++;
         this.currentTime += 1000 / GameSpeed.BASE_TICKS_PER_SECOND;
     }
-    afterTick(callback: () => void) {
-        this.afterTickCallbacks.push(callback);
+    /**
+     * Runs `callback` after the objects and the game traits of this tick, before the triggers.
+     * `kind` names the call site and `subject` the object it acts on; both go into the hash while
+     * the entry waits (SPEC-NET-HASHCOV-8).
+     */
+    afterTick(callback: () => void, kind: string, subject?: { id: number }) {
+        this.afterTickCallbacks.push({ kind, subjectId: subject?.id ?? -1, run: callback });
     }
     checkGameEndConditions() {
         const combatants = this.playerList.getCombatants();
@@ -1222,11 +1238,69 @@ export class Game {
     generateRandom(): number {
         return this.prng.generateRandom();
     }
+    /**
+     * SPEC-NET-HASHCOV-8, in debugGetFields key order: the countdown (`CountdownTimer.getHash`),
+     * then the afterTick queue as its length and, per entry, the kind and the subject id. The
+     * queue is empty after `update` drains it, unless something queues an entry later in the tick.
+     * Skipped, SPEC-NET-HASHCOV-9: status, localResult, resultFlagTick and savourEndTick. They
+     * follow the local player: the result is the local player's, and the repeated flag of
+     * `checkGameEndConditions` (a winner flagged again as the loser) runs on one peer only, so
+     * folding them would report a desync where the simulation agrees. Skipped as well:
+     * countdownTimer.text (the HUD label).
+     */
+    getHashFields(out: number[]): void {
+        out.push(this.countdownTimer.getHash(), this.afterTickCallbacks.length);
+        for (const entry of this.afterTickCallbacks) {
+            pushHashString(out, entry.kind);
+            out.push(entry.subjectId);
+        }
+    }
+    /** The fields `getHashFields` folds, as JSON values, in the same key order. */
+    debugGetFields(): Record<string, unknown> {
+        return {
+            countdownTimer: this.countdownTimer.debugGetState(),
+            afterTick: this.afterTickCallbacks.map((entry) => ({ kind: entry.kind, subject: entry.subjectId })),
+        };
+    }
+    getFieldsHash(): number {
+        const out: number[] = [];
+        this.getHashFields(out);
+        return fnv32a(out);
+    }
+    /**
+     * The objects of the houses that are in limbo and out of the world, in the order of the
+     * player list and each house's owned sets, which every peer shares. An object with
+     * `limboData.keepRendered` stays in the world (`limboObject`), so `World.getAllObjects`
+     * already holds it and it is left out here. A container trait that folds its contents
+     * (a transport, a garrison) folds them a second time; the cost is a few terms per occupant.
+     */
+    getLimboObjects(): any[] {
+        const inLimbo: any[] = [];
+        for (const player of this.playerList.getAll()) {
+            for (const obj of player.getOwnedObjects(true)) {
+                if (obj.limboData && !obj.limboData.keepRendered) {
+                    inLimbo.push(obj);
+                }
+            }
+        }
+        return inLimbo;
+    }
+    /**
+     * SPEC-NET-HASHCOV-8, in the order `foldGameParts` and `debugGetState` read: the last random
+     * number, the next object id, the game fields, the triggers, the objects in the world, the
+     * objects in limbo, the players, the alliances, the game traits.
+     * ceiling: outside the hash stay the bot manager's own state, the update order of
+     * `updatableObjects` (a Set every peer fills in one order) and the generator's state beyond
+     * its last value. Upgrade path: a getHash on BotManager and on Prng.
+     */
     getHash(): number {
         return fnv32a([
             ...new Uint8Array(new Float64Array([this.prng.getLastRandom()]).buffer),
             this.nextObjectId.value,
+            this.getFieldsHash(),
+            this.triggers.getHash(),
             ...this.world.getAllObjects().map((obj: any) => obj.getHash()),
+            ...this.getLimboObjects().map((obj: any) => obj.getHash()),
             ...this.playerList.getAll().map((player: any) => player.getHash()),
             this.alliances.getHash(),
             ...this.traits.getAll().map((trait: any) => trait.getHash?.() ?? 0),
@@ -1237,7 +1311,10 @@ export class Game {
         return {
             lastRandom: this.prng.getLastRandom(),
             nextObjectId: this.nextObjectId.value,
+            game: this.getFieldsHash(),
+            triggers: this.triggers.getHash(),
             objects: this.world.getAllObjects().map((obj: any) => obj.getHashParts()),
+            limbo: this.getLimboObjects().map((obj: any) => obj.getHashParts()),
             players: this.playerList.getAll().map((player: any) => player.getHashParts()),
             alliances: this.alliances.getHash(),
             traits: traitHashParts(this.traits.getAll()),
@@ -1248,7 +1325,10 @@ export class Game {
             currentTick: this.currentTick,
             lastRandom: this.prng.getLastRandom(),
             nextObjectId: this.nextObjectId.value,
+            game: this.debugGetFields(),
+            triggers: this.triggers.debugGetState(),
             objects: this.world.getAllObjects().map((obj: any) => obj.debugGetState()),
+            limbo: this.getLimboObjects().map((obj: any) => obj.debugGetState()),
             players: this.playerList.getAll().map((player: any) => player.debugGetState()),
             alliances: this.alliances.debugGetState(),
             traits: this.traits.getAll().reduce((acc: any, trait: any) => {

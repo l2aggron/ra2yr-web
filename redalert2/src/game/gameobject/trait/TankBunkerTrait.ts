@@ -165,8 +165,9 @@ export class TankBunkerTrait {
         return fnv32a([this.unit ? this.unit.getHash() : 0]);
     }
 
+    /** The state `getHash` folds: the whole dug-in unit, as its own debugGetState. */
     debugGetState() {
-        return { unit: this.unit ? this.unit.name + '#' + this.unit.id : null };
+        return { unit: this.unit ? this.unit.debugGetState() : null };
     }
 
     dispose(): void {

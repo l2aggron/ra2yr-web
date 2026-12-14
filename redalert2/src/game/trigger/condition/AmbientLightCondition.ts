@@ -1,4 +1,5 @@
 import { TriggerCondition } from '../TriggerCondition';
+import { pushHashDouble } from '@/util/math';
 export class AmbientLightCondition extends TriggerCondition {
     private type: string;
     private threshold: number;
@@ -17,5 +18,12 @@ export class AmbientLightCondition extends TriggerCondition {
             (this.type === 'above'
                 ? currentAmbient >= this.threshold && previousAmbient < this.threshold
                 : currentAmbient <= this.threshold && previousAmbient > this.threshold));
+    }
+    /** SPEC-NET-HASHCOV-8: the ambient light of the last check, a double; before the first check it folds as NaN. */
+    getHashFields(out: number[]): void {
+        pushHashDouble(out, this.previousAmbient);
+    }
+    debugGetFields(): Record<string, unknown> {
+        return { previousAmbient: this.previousAmbient ?? null };
     }
 }

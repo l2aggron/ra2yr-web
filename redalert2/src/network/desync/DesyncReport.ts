@@ -4,8 +4,10 @@ import type { GameHashParts, ObjectHashParts, PlayerHashParts, TraitHashPart } f
 // (SPEC-NET-DESYNC-2..5). Each peer saves its own; `diffDesyncReports` compares two.
 
 // Version 2 (SPEC-NET-HASHCOV-7): object parts carry `fields`, player parts `fields` and `production`,
-// and the state carries the owner, the fields and the production. A version-1 file is rejected.
-export const DESYNC_REPORT_VERSION = 2;
+// and the state carries the owner, the fields and the production.
+// Version 3 (SPEC-NET-HASHCOV-8): the parts carry `game`, `triggers` and `limbo`, and so does the
+// state. A file of an earlier version is rejected.
+export const DESYNC_REPORT_VERSION = 3;
 export const TURN_RING_MAX_TURNS = 256;
 export const TURN_RING_MAX_BYTES = 1024 * 1024;
 const MAX_STATE_DEPTH = 12;
@@ -65,7 +67,13 @@ export interface DesyncPlayerState {
 
 /** `debugGetState` of the game at `stopTick`, cut to what the diff reads. */
 export interface DesyncState {
+    /** `Game.debugGetFields()`: the countdown and the afterTick queue. */
+    game: Record<string, unknown>;
+    /** `TriggerManager.debugGetState()`. */
+    triggers: Record<string, unknown>;
     objects: DesyncObjectState[];
+    /** The objects in limbo, in the order of `Game.getLimboObjects`. */
+    limbo: DesyncObjectState[];
     players: DesyncPlayerState[];
     traits: Record<string, unknown>;
 }
@@ -178,8 +186,12 @@ export function captureDesyncState(game: any): unknown {
         return null;
     }
     const state = game.debugGetState();
+    const objectState = (obj: any) => ({ id: obj.id, owner: obj.owner, fields: obj.fields, traits: obj.traits });
     return {
-        objects: state.objects.map((obj: any) => ({ id: obj.id, owner: obj.owner, fields: obj.fields, traits: obj.traits })),
+        game: state.game,
+        triggers: state.triggers,
+        objects: state.objects.map(objectState),
+        limbo: state.limbo.map(objectState),
         players: state.players.map((player: any) => ({
             name: player.name,
             credits: player.credits,
@@ -306,24 +318,28 @@ function parseTraitParts(value: unknown, where: string): TraitHashPart[] {
     });
 }
 
+function parseObjectParts(item: unknown, where: string): ObjectHashParts {
+    const o = obj(item, where);
+    return {
+        id: partNum(o.id, `${where}.id`),
+        type: str(o.type, `${where}.type`),
+        name: str(o.name, `${where}.name`),
+        owner: o.owner === null ? null : str(o.owner, `${where}.owner`),
+        position: nums(o.position, `${where}.position`),
+        fields: partNum(o.fields, `${where}.fields`),
+        traits: parseTraitParts(o.traits, `${where}.traits`),
+    };
+}
+
 function parseParts(value: unknown): GameHashParts {
     const parts = obj(value, 'checkpointParts');
     return {
         lastRandom: partNum(parts.lastRandom, 'checkpointParts.lastRandom'),
         nextObjectId: partNum(parts.nextObjectId, 'checkpointParts.nextObjectId'),
-        objects: arr(parts.objects, 'checkpointParts.objects').map((item, i): ObjectHashParts => {
-            const where = `checkpointParts.objects[${i}]`;
-            const o = obj(item, where);
-            return {
-                id: partNum(o.id, `${where}.id`),
-                type: str(o.type, `${where}.type`),
-                name: str(o.name, `${where}.name`),
-                owner: o.owner === null ? null : str(o.owner, `${where}.owner`),
-                position: nums(o.position, `${where}.position`),
-                fields: partNum(o.fields, `${where}.fields`),
-                traits: parseTraitParts(o.traits, `${where}.traits`),
-            };
-        }),
+        game: partNum(parts.game, 'checkpointParts.game'),
+        triggers: partNum(parts.triggers, 'checkpointParts.triggers'),
+        objects: arr(parts.objects, 'checkpointParts.objects').map((item, i) => parseObjectParts(item, `checkpointParts.objects[${i}]`)),
+        limbo: arr(parts.limbo, 'checkpointParts.limbo').map((item, i) => parseObjectParts(item, `checkpointParts.limbo[${i}]`)),
         players: arr(parts.players, 'checkpointParts.players').map((item, i): PlayerHashParts => {
             const where = `checkpointParts.players[${i}]`;
             const p = obj(item, where);
@@ -342,19 +358,23 @@ function parseParts(value: unknown): GameHashParts {
     };
 }
 
+function parseObjectState(item: unknown, where: string): DesyncObjectState {
+    const o = obj(item, where);
+    return {
+        id: num(o.id, `${where}.id`),
+        owner: o.owner === null ? null : str(o.owner, `${where}.owner`),
+        fields: obj(o.fields, `${where}.fields`),
+        traits: obj(o.traits, `${where}.traits`),
+    };
+}
+
 function parseState(value: unknown): DesyncState {
     const state = obj(value, 'state');
     return {
-        objects: arr(state.objects, 'state.objects').map((item, i): DesyncObjectState => {
-            const where = `state.objects[${i}]`;
-            const o = obj(item, where);
-            return {
-                id: num(o.id, `${where}.id`),
-                owner: o.owner === null ? null : str(o.owner, `${where}.owner`),
-                fields: obj(o.fields, `${where}.fields`),
-                traits: obj(o.traits, `${where}.traits`),
-            };
-        }),
+        game: obj(state.game, 'state.game'),
+        triggers: obj(state.triggers, 'state.triggers'),
+        objects: arr(state.objects, 'state.objects').map((item, i) => parseObjectState(item, `state.objects[${i}]`)),
+        limbo: arr(state.limbo, 'state.limbo').map((item, i) => parseObjectState(item, `state.limbo[${i}]`)),
         players: arr(state.players, 'state.players').map((item, i): DesyncPlayerState => {
             const where = `state.players[${i}]`;
             const p = obj(item, where);

@@ -125,10 +125,8 @@ export class GameObject {
     /**
      * SPEC-NET-HASHCOV-7, in the order `foldObjectParts` and `debugGetState` read: the id, the
      * owner house by name (-1 for none), the position, the class fields (`getHashFields`), then
-     * each trait's hash.
-     * ceiling: `Game.getHash` walks `World.getAllObjects()`, so an object in limbo outside the
-     * world (a garrison occupant, a bunkered tank) is not hashed, except a passenger, which
-     * `TransportTrait` folds. Upgrade path: row 8.2c-4.
+     * each trait's hash. `Game.getHash` reads an object in the world through `World.getAllObjects`
+     * and an object in limbo out of the world through `Game.getLimboObjects` (SPEC-NET-HASHCOV-8).
      */
     getHash() {
         const pos = this.position.worldPosition;

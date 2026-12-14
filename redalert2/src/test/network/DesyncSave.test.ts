@@ -7,7 +7,7 @@ import { buildDesyncReport, DESYNC_REPORT_VERSION, desyncReportFileName, parseDe
 
 // Task desync-report, AC-21..24: what the game screen does when onDesync fires.
 
-const parts = { lastRandom: 0, nextObjectId: 1, objects: [], players: [], alliances: 0, traits: [] };
+const parts = { lastRandom: 0, nextObjectId: 1, game: 0, triggers: 0, objects: [], limbo: [], players: [], alliances: 0, traits: [] };
 const report = buildDesyncReport({
     gameId: 'g', buildId: 'b', localPlayer: 'alice', remotePeerId: 'pb', tick: 90, stopTick: 110,
     localHash: foldGameParts(parts), remoteHash: 1, checkpointParts: parts, state: null, turns: [],
@@ -137,13 +137,16 @@ describe('review 1: DesyncStorage', () => {
 
 describe('8.2c-3 AC-19: the report format of row 8.2c-3', () => {
     const fullParts = {
-        lastRandom: 0.5, nextObjectId: 3,
+        lastRandom: 0.5, nextObjectId: 3, game: 0, triggers: 0,
         objects: [{ id: 1, type: 'Projectile', name: 'Cannon', owner: null, position: [1, 2, 3], fields: 77, traits: [] }],
+        limbo: [],
         players: [{ name: 'alice', credits: 10.25, enemyIndex: -1, anger: [], fields: 88, production: 99, traits: [] }],
         alliances: 0, traits: [],
     };
     const fullState = {
+        game: {}, triggers: {},
         objects: [{ id: 1, owner: null, fields: { speed: 30, fuse: null }, traits: {} }],
+        limbo: [],
         players: [{ name: 'alice', credits: 10.25, fields: { score: 5 }, production: { queues: [{ items: [{ progress: 0.5 }] }] }, traits: {} }],
         traits: {},
     };
@@ -152,9 +155,7 @@ describe('8.2c-3 AC-19: the report format of row 8.2c-3', () => {
         localHash: foldGameParts(fullParts as any), remoteHash: 1, checkpointParts: fullParts as any, state: fullState, turns: [],
     });
 
-    test('a version-2 report with the owner, fields and production members round-trips through JSON', () => {
-        expect(DESYNC_REPORT_VERSION).toBe(2);
-        expect(full.version).toBe(2);
+    test('a report with the owner, fields and production members round-trips through JSON', () => {
         expect(parseDesyncReport(JSON.parse(JSON.stringify(full)))).toEqual(full);
     });
 
@@ -166,5 +167,52 @@ describe('8.2c-3 AC-19: the report format of row 8.2c-3', () => {
         const raw = JSON.parse(JSON.stringify(full));
         delete raw.checkpointParts.objects[0].fields;
         expect(() => parseDesyncReport(raw)).toThrow('fields');
+    });
+});
+
+describe('8.2c-4 AC-13: the report format of row 8.2c-4', () => {
+    const gameParts = {
+        lastRandom: 0.5, nextObjectId: 3, game: 101, triggers: 102,
+        objects: [],
+        limbo: [{ id: 4, type: 'Infantry', name: 'E1', owner: 'alice', position: [1, 2, 3], fields: 77, traits: [{ name: 'HealthTrait', hash: 125 }] }],
+        players: [], alliances: 0, traits: [],
+    };
+    const gameState = {
+        game: { countdownTimer: { ticks: 75, running: false }, afterTick: [{ kind: 'projectile-aim', subject: 9 }] },
+        triggers: {
+            instances: [{ id: '01000000', disabled: false, finished: false, remainingTargets: [0, 1], conditions: [{ condition: 'RandomDelayCondition', elapsedTicks: 3, timerTicks: -1 }] }],
+            globalVariables: [{ id: '3', value: true }], localVariables: [], pendingEvents: [64],
+        },
+        objects: [],
+        limbo: [{ id: 4, owner: 'alice', fields: { stance: 0 }, traits: { HealthTrait: { hitPoints: 125 } } }],
+        players: [], traits: {},
+    };
+    const v3 = buildDesyncReport({
+        gameId: 'g', buildId: 'b', localPlayer: 'alice', remotePeerId: 'pb', tick: 90, stopTick: 110,
+        localHash: foldGameParts(gameParts as any), remoteHash: 1, checkpointParts: gameParts as any, state: gameState, turns: [],
+    });
+
+    test('a version-3 report with the game, triggers and limbo members round-trips through JSON', () => {
+        expect(DESYNC_REPORT_VERSION).toBe(3);
+        expect(v3.version).toBe(3);
+        const parsed = parseDesyncReport(JSON.parse(JSON.stringify(v3)));
+        expect(parsed).toEqual(v3);
+        expect(parsed.checkpointParts!.limbo[0].traits[0]).toEqual({ name: 'HealthTrait', hash: 125 });
+        expect((parsed.state as any).triggers.instances[0].conditions[0].timerTicks).toBe(-1);
+    });
+
+    test('a version-2 report is rejected by the version check', () => {
+        expect(() => parseDesyncReport({ ...JSON.parse(JSON.stringify(v3)), version: 2 })).toThrow('version');
+    });
+
+    test('a report whose parts lack the game, triggers or limbo member is rejected, naming it', () => {
+        for (const member of ['game', 'triggers', 'limbo']) {
+            const raw = JSON.parse(JSON.stringify(v3));
+            delete raw.checkpointParts[member];
+            expect(() => parseDesyncReport(raw)).toThrow(member);
+        }
+        const raw = JSON.parse(JSON.stringify(v3));
+        delete raw.state.limbo;
+        expect(() => parseDesyncReport(raw)).toThrow('limbo');
     });
 });

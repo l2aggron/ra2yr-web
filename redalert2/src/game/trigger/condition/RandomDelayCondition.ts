@@ -13,4 +13,12 @@ export class RandomDelayCondition extends TriggerCondition {
         this.timerTicks = undefined;
         this.elapsedTicks = 0;
     }
+    /** SPEC-NET-HASHCOV-8: the ticks counted so far, then the drawn delay as it is, -1 before the draw. The
+     * delay is read raw: `check` draws it on first use, and the hash must never draw a number. */
+    getHashFields(out: number[]): void {
+        out.push(this.elapsedTicks, this.timerTicks ?? -1);
+    }
+    debugGetFields(): Record<string, unknown> {
+        return { elapsedTicks: this.elapsedTicks, timerTicks: this.timerTicks ?? -1 };
+    }
 }

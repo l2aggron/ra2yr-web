@@ -41,7 +41,13 @@ export interface PlayerHashParts {
 export interface GameHashParts {
     lastRandom: number;
     nextObjectId: number;
+    /** `fnv32a` of the terms `Game.getHashFields` writes: the countdown and the afterTick queue (SPEC-NET-HASHCOV-8). */
+    game: number;
+    /** `TriggerManager.getHash()`: the instances, their conditions, the variables, the pending events (SPEC-NET-HASHCOV-8). */
+    triggers: number;
     objects: ObjectHashParts[];
+    /** The objects of the houses in limbo and out of the world, which `objects` does not hold (SPEC-NET-HASHCOV-8). */
+    limbo: ObjectHashParts[];
     players: PlayerHashParts[];
     /** `alliances.getHash()` */
     alliances: number;
@@ -71,7 +77,10 @@ export function foldGameParts(parts: GameHashParts): number {
     return fnv32a([
         ...doubleBytes(parts.lastRandom),
         parts.nextObjectId,
+        parts.game,
+        parts.triggers,
         ...parts.objects.map(foldObjectParts),
+        ...parts.limbo.map(foldObjectParts),
         ...parts.players.map(foldPlayerParts),
         parts.alliances,
         ...parts.traits.map((trait) => trait.hash),

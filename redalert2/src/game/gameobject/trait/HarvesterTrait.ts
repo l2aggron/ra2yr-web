@@ -49,7 +49,7 @@ export class HarvesterTrait {
         if (unit.owner.isCombatant()) {
             world.afterTick(() => {
                 unit.unitOrderTrait.addTask(new GatherOreTask(world, undefined));
-            });
+            }, 'harvester-gather-on-spawn', unit);
             unit.attackTrait?.increasePassiveScanCooldown(1);
         }
     }
@@ -58,7 +58,7 @@ export class HarvesterTrait {
             world.alliances.areAllied(unit.owner, oldOwner)) {
             world.afterTick(() => {
                 unit.unitOrderTrait.addTask(new GatherOreTask(world, undefined));
-            });
+            }, 'harvester-gather-on-owner-change', unit);
         }
     }
     /** Called by the long scan that found no ore, on the tick it failed. */
@@ -144,7 +144,7 @@ export class HarvesterTrait {
             if (tile && unit.rules.teleporter) {
                 world.afterTick(() => {
                     unit.unitOrderTrait.addTask(new (this.isFull() ? ReturnOreTask : GatherOreTask)(world, undefined));
-                });
+                }, 'harvester-resume-after-teleport', unit);
             }
         }
     }
