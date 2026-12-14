@@ -51,5 +51,6 @@ export enum TriggerActionType {
     IronCurtainAt = 109,
     EvictOccupiers = 111,
     Cheer = 113,
-    StopSoundsAt = 116
+    StopSoundsAt = 116,
+    ChronoScreenEffect = 127
 }

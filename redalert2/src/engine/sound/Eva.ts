@@ -61,6 +61,8 @@ export class Eva {
     private queues: VoxNode[][] = [[], [], [], []];
     /** Retail pause count 0xB1D428: ++ 0x7535B0, -- clamped at 0 0x753620; the service does nothing while above 0. */
     private pauseCount = 0;
+    /** Retail mute count: `mute++` 0x753570, `mute--` 0x753580 clamped at 0; PlayIndex drops every line while it is above 0 (c:699085). */
+    private muteCount = 0;
     /** Read-only probe for e2e scenarios: the wav name of every line started, in order. */
     // ceiling: grows by one entry per EVA line started for the life of the game (bounded by the voice
     // count per game); cap it or use a ring buffer if a long session ever matters.
@@ -114,6 +116,10 @@ export class Eva {
             console.warn(`No EVA with name ${name} was found. Skipping.`);
             return;
         }
+        // Retail PlayIndex drops the line while the mute count is above 0 (c:699085), after the name lookup.
+        if (this.muteCount > 0) {
+            return;
+        }
         // R4 (c:699087-699088): the line that is current is ignored whatever the type, and
         // the service does not run.
         if (name === this.currentName) {
@@ -153,6 +159,30 @@ export class Eva {
      */
     pause(): void {
         this.pauseCount++;
+    }
+    /** Retail `mute++` 0x753570 (chrono screen start, trigger action 127). */
+    mute(): void {
+        this.muteCount++;
+    }
+    /** Retail `mute--` 0x753580, clamped at 0 so an extra call is harmless (the radar drain relies on that). */
+    unmute(): void {
+        this.muteCount = Math.max(0, this.muteCount - 1);
+    }
+    /**
+     * Retail VoxStop 0x7529A0: stop the stream and forget the current line; with `clearQueues`
+     * also drop every waiting line. A stream that still plays records its end time now, as the
+     * stop callback does (R9).
+     */
+    stop(clearQueues: boolean): void {
+        if (this.handle) {
+            this.handle.stop();
+            this.handle = undefined;
+            this.endedAt = this.now();
+        }
+        this.currentName = undefined;
+        if (clearQueues) {
+            this.clearQueues();
+        }
     }
     /** Retail 0x753620: lower the pause count, clamped at 0 so an extra resume is harmless. */
     resume(): void {

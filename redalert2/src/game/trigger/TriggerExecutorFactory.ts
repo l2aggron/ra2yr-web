@@ -43,6 +43,7 @@ import { TimerTextExecutor } from "@/game/trigger/executor/TimerTextExecutor";
 import { ToggleTriggerExecutor } from "@/game/trigger/executor/ToggleTriggerExecutor";
 import { TurnOnOffBuildingExecutor } from "@/game/trigger/executor/TurnOnOffBuildingExecutor";
 import { UnrevealAroundWaypointExecutor } from "@/game/trigger/executor/UnrevealAroundWaypointExecutor";
+import { ChronoScreenEffectExecutor } from "@/game/trigger/executor/ChronoScreenEffectExecutor";
 import { AnnounceWinLoseExecutor } from "@/game/trigger/executor/AnnounceWinLoseExecutor";
 import { WinnerLoserExecutor } from "@/game/trigger/executor/WinnerLoserExecutor";
 export class TriggerExecutorFactory {
@@ -110,6 +111,8 @@ export class TriggerExecutorFactory {
                 return new ToggleTriggerExecutor(e, t, true);
             case TriggerActionType.DisableTrigger:
                 return new ToggleTriggerExecutor(e, t, false);
+            case TriggerActionType.ChronoScreenEffect:
+                return new ChronoScreenEffectExecutor(e, t);
             case TriggerActionType.CreateRadarEvent:
                 return new CreateRadarEventExecutor(e, t);
             case TriggerActionType.LocalSet:

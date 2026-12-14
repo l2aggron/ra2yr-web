@@ -67,5 +67,6 @@ export enum EventType {
     MindControlOverload = 65,
     MindControlOverloadDamage = 66,
     DiskLaserStep = 67,
-    GattlingStageUp = 68
+    GattlingStageUp = 68,
+    ChronoScreenEffect = 69
 }

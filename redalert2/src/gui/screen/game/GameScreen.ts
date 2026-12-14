@@ -20,6 +20,7 @@ import { ObserverUi } from '@/gui/screen/game/ObserverUi';
 import { GameMenu } from '@/gui/screen/game/GameMenu';
 import { WorldView } from '@/gui/screen/game/WorldView';
 import { Eva } from '@/engine/sound/Eva';
+import { ChronoScreenEffect, chronoGamePause } from '@/gui/screen/game/ChronoScreenEffect';
 import { EvaSpecs, VoxType } from '@/engine/sound/EvaSpecs';
 import { SideType } from '@/game/SideType';
 import { HudFactory } from '@/gui/screen/game/HudFactory';
@@ -43,6 +44,7 @@ import { CancellationTokenSource, OperationCanceledError } from '@puzzl/core/lib
 import { MusicType } from '@/engine/sound/Music';
 import { ActionType } from '@/game/action/ActionType';
 import { EventType } from '@/game/event/EventType';
+import { GameSpeed } from '@/game/GameSpeed';
 import { CommandBarButtonList } from '@/gui/screen/game/component/hud/commandBar/CommandBarButtonList';
 import { CommandBarButtonType } from '@/gui/screen/game/component/hud/commandBar/CommandBarButtonType';
 import { LoadingScreenType } from '@/gui/screen/game/loadingScreen/LoadingScreenApiFactory';
@@ -1195,6 +1197,7 @@ export class GameScreen extends RootScreen {
         const soundHandler = new SoundHandler(game, uiInitResult.worldViewInitResult.worldSound, eva, this.sound, game.events, messageList, this.strings, localPlayer);
         soundHandler.init?.();
         this.disposables.add(soundHandler);
+        this.initChronoScreenEffect(game, eva);
         this.uiScene.add(hud);
         const menu = this.menu = new GameMenu(this.gameMenuSubScreens, game, localPlayer, chatHistory, this.gservCon, this.isSinglePlayer, this.isTournament);
         menu.init(hud);
@@ -1231,12 +1234,47 @@ export class GameScreen extends RootScreen {
         }
     }
     private evaPaused = false;
+    private chronoEffect?: ChronoScreenEffect;
+    /** Trigger action 127 (SPEC-TRIG-100..104): the effect logic runs here; its picture is row 1.8l-2. */
+    private initChronoScreenEffect(game: any, eva: any): void {
+        // The kick mirrors the menu cancel path: without a forced turn the restored speed is never applied.
+        const pause = chronoGamePause(this.isSinglePlayer, game, eva, () => this.gameTurnMgr.doGameTurn(performance.now()));
+        const effect = new ChronoScreenEffect({
+            eva,
+            sound: this.sound,
+            mixer: this.mixer,
+            pauseGame: pause.pause,
+            resumeGame: pause.resume,
+        });
+        this.chronoEffect = effect;
+        const onFrame = (timeMs: number) => effect.update(timeMs);
+        this.renderer.onFrame.subscribe(onFrame);
+        this.disposables.add(
+            game.events.subscribe(EventType.ChronoScreenEffect, (event: any) => {
+                // EPSILON is the pause sentinel and only one of speed/desiredSpeed carries it at a time (a menu
+                // cancel or the resume kick can fire this on the tick that still runs at EPSILON), so the larger
+                // one is the real speed.
+                const speed = Math.max(game.speed.value, game.desiredSpeed.value);
+                effect.start(event.frames, 1000 / (GameSpeed.BASE_TICKS_PER_SECOND * speed));
+            }),
+            () => this.renderer.onFrame.unsubscribe(onFrame),
+            effect,
+            () => this.chronoEffect = undefined,
+        );
+    }
     private initGameMenuEvents(menu: any, eva: any, game: any, localPlayer: any, actionQueue: any, actionFactory: any): void {
         menu.onOpen.subscribe(() => {
             this.pointer.unlock();
             this.playerUi.worldInteraction.setEnabled(false);
             if (this.isSinglePlayer) {
-                this.pausedAtSpeed = game.speed.value;
+                // Hold the chrono screen clock while the menu is open (SPEC-TRIG-103).
+                this.chronoEffect?.setHeld(true);
+                // desiredSpeed, not speed: outside the one tick after a pause request the two are equal, so the
+                // plain menu pause saves the same value; inside it (the chrono pause has set desiredSpeed to
+                // EPSILON, no turn has applied it yet) speed still reads the old speed and the cancel would
+                // unpause the chrono hold. A saved EPSILON is truthy, so the cancel writes EPSILON back and the
+                // chrono resume later restores the real speed.
+                this.pausedAtSpeed = game.desiredSpeed.value;
                 game.desiredSpeed.value = Number.EPSILON;
                 this.mixer.setMuted(ChannelType.Effect, true);
                 this.mixer.setMuted(ChannelType.Ambient, true);
@@ -1337,6 +1375,7 @@ export class GameScreen extends RootScreen {
             });
         });
         menu.onObserve.subscribe(() => {
+            this.chronoEffect?.setHeld(false);
             if (this.evaPaused) {
                 eva.resume();
                 this.evaPaused = false;
@@ -1347,6 +1386,7 @@ export class GameScreen extends RootScreen {
             this.logGame(game, false);
         });
         menu.onCancel.subscribe(() => {
+            this.chronoEffect?.setHeld(false);
             if (this.evaPaused) {
                 eva.resume();
                 this.evaPaused = false;
