@@ -3,7 +3,7 @@ import { ChatRecipientType } from '@/network/chat/ChatMessage';
 import { RECIPIENT_ALL, RECIPIENT_TEAM } from '@/network/gservConfig';
 export class ChatNetHandler {
     private disposables = new CompositeDisposable();
-    constructor(private gservCon: any, private wolCon: any, private messageList: any, private chatHistory: any, private chatMessageFormat: any, private localPlayer: any, private game: any, private replayRecorder: any, private mutedPlayers: Set<string>) { }
+    constructor(private gservCon: any, private wolCon: any, private messageList: any, private chatHistory: any, private chatMessageFormat: any, private localPlayer: any, private game: any, private replayRecorder: any, private mutedPlayers: Set<string>, private playIncomingMessage: () => void = () => { }) { }
     init(): void {
         this.wolCon.onChatMessage.subscribe(this.handleMessage);
         this.disposables.add(() => this.wolCon.onChatMessage.unsubscribe(this.handleMessage));
@@ -44,6 +44,11 @@ export class ChatNetHandler {
             this.replayRecorder.recordChatMessage(this.game.currentTick, message.from, message.text);
         }
         this.messageList.addChatMessage(prefix, message.text, color);
+        // Retail Network_ProcessMessage 0x64A630 (c:487317) plays IncomingMessage after
+        // AddMessage, whatever AddMessage did; the sender's own message plays once (c:294899).
+        if (message.from !== this.localPlayer.name) {
+            this.playIncomingMessage();
+        }
         this.chatHistory.addChatMessage(message);
         if (message.to.type === ChatRecipientType.Whisper &&
             message.to.name !== this.wolCon.getServerName() &&
