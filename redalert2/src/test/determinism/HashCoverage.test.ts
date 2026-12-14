@@ -182,7 +182,7 @@ const EXEMPT: Record<string, string> = {
     'gameobject/trait/PsychicDetectorTrait': 'render only: detectionLines feed PsychicDetectPlugin; nextScan only schedules that scan, which draws no random number and writes nothing else',
     'gameobject/trait/WallTrait': 'derived and render only: wallType is recomputed from the adjacent walls on spawn and unspawn and read by the renderer; linkedDamageHandled is false outside one damage call',
     'gameobject/trait/CabHutTrait': 'a lazy cache only: closestBridge is found once from the map and the hut tile, neither of which changes',
-    'trait/ProductionTrait': 'speedCheat is a local UI toggle the simulation ignores in network games; the queues are Player.production (row 8.2c-3)',
+    'trait/ProductionTrait': 'speedCheat is a local UI toggle the simulation ignores in network games; availableObjectRules is built once from the rules in the constructor and never written; the queues are Player.production (row 8.2c-3)',
 };
 
 /** The three trait directories, relative to `src/game`. */
@@ -347,6 +347,9 @@ const weaponField = (slot: 'primary' | 'secondary', field: string, mutate: (weap
     mutate: (trait) => mutate(slot === 'primary' ? trait.primaryWeapon : trait.secondaryWeapon),
 });
 
+// ceiling: a length or size case adds or removes an entry, so it changes the hash with or without
+// the length term; no case pins a length term alone ([5] + [6,7] and [5,6] + [7] would fold alike
+// without it). Upgrade path: a case whose entry terms match and whose length term differs.
 const TABLE: TraitCase[] = [
     {
         ac: 'AC-4',
