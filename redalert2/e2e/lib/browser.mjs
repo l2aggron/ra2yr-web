@@ -20,54 +20,93 @@ import {
 } from './audio.mjs';
 
 /**
- * The first non-primary screen's working area, as `{ x, y, width, height }`
- * in logical pixels, or null when there is none (or this is not Windows).
+ * The working areas of the screens, as `{ primary, secondary }`, each
+ * `{ x, y, width, height }` in logical pixels or null (no such screen, or this
+ * is not Windows). `secondary` is the first non-primary screen.
  * Asked of the OS once per process: the answer costs a PowerShell start.
  */
-let secondaryScreen;
-function findSecondaryScreen(log) {
-    if (secondaryScreen !== undefined) return secondaryScreen;
-    secondaryScreen = null;
+let screens;
+function findScreens(log) {
+    if (screens !== undefined) return screens;
+    screens = { primary: null, secondary: null };
     if (process.platform !== 'win32') {
         log('  (E2E_WINDOW_POS=secondary is only resolved on Windows; using the primary screen)');
-        return secondaryScreen;
+        return screens;
     }
     const script = 'Add-Type -AssemblyName System.Windows.Forms; '
-        + '[System.Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | ForEach-Object { '
-        + '"$($_.WorkingArea.X),$($_.WorkingArea.Y),$($_.WorkingArea.Width),$($_.WorkingArea.Height)" }';
+        + '[System.Windows.Forms.Screen]::AllScreens | ForEach-Object { '
+        + '"$($_.Primary),$($_.WorkingArea.X),$($_.WorkingArea.Y),$($_.WorkingArea.Width),$($_.WorkingArea.Height)" }';
     const result = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' });
-    const line = (result.stdout ?? '').trim().split(/\r?\n/)[0];
-    const match = /^(-?\d+),(-?\d+),(\d+),(\d+)$/.exec(line ?? '');
-    if (result.error || result.status !== 0 || !match) {
+    for (const line of (result.stdout ?? '').trim().split(/\r?\n/)) {
+        const match = /^(True|False),(-?\d+),(-?\d+),(\d+),(\d+)$/.exec(line.trim());
+        if (!match) continue;
+        const area = { x: +match[2], y: +match[3], width: +match[4], height: +match[5] };
+        if (match[1] === 'True') screens.primary = screens.primary ?? area;
+        else screens.secondary = screens.secondary ?? area;
+    }
+    if (result.error || result.status !== 0 || !screens.secondary) {
         const why = result.error?.message
             || (result.stderr ?? '').trim().slice(0, 120)
             || 'no non-primary screen';
         log(`  (could not place the window on a secondary screen: ${why}; using the primary)`);
-        return secondaryScreen;
     }
-    secondaryScreen = { x: +match[1], y: +match[2], width: +match[3], height: +match[4] };
-    return secondaryScreen;
+    return screens;
+}
+
+/**
+ * The working area a window placed by `windowPos` (an E2E_WINDOW_POS value)
+ * lands in: the secondary screen's for `secondary` (the primary's when there is
+ * no second screen), the primary's for `primary`, null for an explicit `x,y`
+ * or when the OS could not be asked. A scenario that opens several windows
+ * reads it to lay them out side by side.
+ */
+export function screenArea(windowPos = config.windowPos, log = console.log) {
+    if (/^-?\d+,-?\d+$/.test(windowPos)) return null;
+    const found = findScreens(log);
+    if (windowPos === 'primary') return found.primary;
+    if (windowPos !== 'secondary') throw new Error(`E2E_WINDOW_POS must be secondary, primary or x,y; got ${windowPos}`);
+    return found.secondary ?? found.primary;
 }
 
 /**
  * Where the window goes and how big it is: `position` for `--window-position`
  * and the `window` size that fits there. On the secondary screen a window
  * larger than the working area is shrunk to it (Chromium would otherwise let
- * it hang past the screen's edge), and the run says so.
+ * it hang past the screen's edge), and the run says so. `offset` (`[dx, dy]`)
+ * moves the window from the place `windowPos` resolves to, so two windows of
+ * one run can stand side by side instead of on top of each other.
  */
-function placeWindow(windowPos, window, log) {
-    if (/^-?\d+,-?\d+$/.test(windowPos)) return { position: windowPos, window };
-    if (windowPos === 'primary') return { position: '0,0', window };
+function placeWindow(windowPos, window, log, offset = [0, 0]) {
+    const [dx, dy] = offset;
+    const at = (x, y) => `${x + dx},${y + dy}`;
+    if (/^-?\d+,-?\d+$/.test(windowPos)) {
+        const [x, y] = windowPos.split(',').map(Number);
+        return { position: at(x, y), window };
+    }
+    if (windowPos === 'primary') return { position: at(0, 0), window };
     if (windowPos !== 'secondary') throw new Error(`E2E_WINDOW_POS must be secondary, primary or x,y; got ${windowPos}`);
-    const screen = findSecondaryScreen(log);
-    if (!screen) return { position: '0,0', window };
+    const screen = findScreens(log).secondary;
+    if (!screen) return { position: at(0, 0), window };
     const [width, height] = window.split(',').map(Number);
     const fitted = `${Math.min(width, screen.width)},${Math.min(height, screen.height)}`;
     if (fitted !== window) {
         log(`  (window ${window} shrunk to ${fitted}, the secondary screen's working area)`);
     }
-    return { position: `${screen.x},${screen.y}`, window: fitted };
+    return { position: at(screen.x, screen.y), window: fitted };
 }
+
+/**
+ * Chromium flags that keep a page's timers and frames running while its window
+ * is covered or not focused. Two game windows of one run (a LAN match) would
+ * otherwise throttle each other: Chromium's occlusion tracking marks a covered
+ * window hidden, and `GameAnimationLoop` drops a hidden page to one background
+ * frame per second, which stalls the lockstep peer waiting on it.
+ */
+export const KEEP_RUNNING_ARGS = [
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+];
 
 /**
  * Launch a persistent-profile Chromium. The profile keeps the OPFS copy of
@@ -80,15 +119,21 @@ function placeWindow(windowPos, window, log) {
  * A recorded launch also returns `audio`, the `AudioCapture` of the page's
  * audio tap (lib/audio.mjs); an unrecorded one returns `audio: null` and
  * installs no tap.
+ *
+ * `windowPos` (an E2E_WINDOW_POS value, default the environment's) and
+ * `windowOffset` (`[dx, dy]` from that place) position this one window;
+ * `extraArgs` are added to the Chromium command line (`KEEP_RUNNING_ARGS` for
+ * several game windows at once).
  */
 export async function launch({
     profile = 'default', log = null, window = config.window, dsf = config.dsf,
     record = true, attempts = 3, resetState = true,
+    windowPos = config.windowPos, windowOffset = [0, 0], extraArgs = [],
 } = {}) {
     // `<name>-<port>`: one profile holds the OPFS copy of one origin (AC-9).
     const userDataDir = profileDir(profile);
     fs.mkdirSync(userDataDir, { recursive: true });
-    const placed = placeWindow(config.windowPos, window, console.log);
+    const placed = placeWindow(windowPos, window, console.log, windowOffset);
     const args = [
         `--window-size=${placed.window}`,
         `--window-position=${placed.position}`,
@@ -107,6 +152,7 @@ export async function launch({
         '--disk-cache-size=1',
     ];
     if (dsf) args.push(`--force-device-scale-factor=${dsf}`);
+    args.push(...extraArgs);
     const [videoWidth, videoHeight] = placed.window.split(',').map(Number);
     const recordVideo = config.video && record
         ? { dir: path.join(config.outDir, profile), size: { width: videoWidth, height: videoHeight } }

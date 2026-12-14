@@ -427,6 +427,34 @@ ticks the run re-checks every object of every bot against the frame
 (`botsOnScreen`), zooming out when one has left it (`recheckFrame`). AC-14
 expects that no re-check left an object off the frame.
 
+## Two browsers, one LAN match: `lan-*`
+
+Task `two-browser-e2e` (yr-port 8.4a; spec `kflow/specs/netplay-lockstep.md`). Two
+persistent profiles, `lan-host` and `lan-guest`, in two windows side by side on the
+run's screen (`screenArea`, `launch({ windowOffset, extraArgs })`), with
+`KEEP_RUNNING_ARGS` so a covered window keeps its timers and frames. The helpers are in
+`lib/lan.mjs`: the host opens a room (map, speed 6, start units and short game read
+back from `roomSnapshot.roomState.gameOpts`), the pages pair by the pasted invite and
+join response (`data-lan-*` controls), and `armLanTap`, armed in the lobby, wraps the
+page's `LanLockstepTurnManager` (`findDesync`, `recordCheckpoint`) and `game.update`
+before tick 0 to log every hash comparison, every local checkpoint hash and the
+end-of-match facts into `window.__e2eLan`. Captions are a DOM box with a wall clock and
+the game tick: the HUD line stops with the renderer (a desync, the score screen), and
+the clock keeps the page repainting, which an idle page's recording needs for its cut.
+
+| scenario | grain | ACs |
+|---|---|---|
+| `lan-pairing` | atomic: pairing only, leg times | AC-1, AC-9 |
+| `lan-hash-exchange` | atomic: 600 idle ticks, every checkpoint compared | AC-2..AC-4, AC-9 |
+| `lan-forced-desync` | atomic: the guest's tap adds 1 credit at tick 300; both stop, both write `desync/…json`, `scripts/desync-diff.ts` names the credits | AC-7..AC-8a, AC-9 |
+| `lan-two-browser-match` | grouped: River Rampage, 10 start units, short game; the guest moves its units, both deploy, the host's units destroy the guest's yard, score screen | AC-1..AC-6, AC-9..AC-9b |
+
+```
+python ../scripts/e2e/e2e-run.py two-browser-e2e -- bun run e2e lan-two-browser-match
+```
+
+Each scenario saves two recordings, `<name>-host-…webm` and `<name>-guest-…webm`.
+
 ## Adding a scenario
 
 Create `scenarios/<name>.mjs` exporting:

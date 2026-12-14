@@ -203,6 +203,9 @@ export class LanMatchSession {
             return;
         }
         this.roomLeft = true;
+        // Stop listening first: the mesh's own leave publishes a snapshot without the other peers,
+        // which would read as their drop and rewrite turns into the room just left (throws).
+        this.dispose();
         this.transport.leaveRoom?.();
     }
 
