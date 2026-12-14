@@ -91,7 +91,7 @@ export const RoomCodeChip: React.FC<{ session: RoomCodeSession; snapshot: RoomCo
             return (
                 <div className="lan-status-chip tone-bad" data-lan-state="error">
                     <span data-lan-output="room-code-error">{describeRoomCodeError(snapshot.reason ?? 'failed', 'host')}</span>
-                    {newCode}
+                    {snapshot.canRenew && canInvite ? newCode : null}
                 </div>
             );
     }

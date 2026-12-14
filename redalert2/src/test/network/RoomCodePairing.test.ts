@@ -195,4 +195,29 @@ describe('RoomCodePairing', () => {
         channel.emitClosed(4410);
         expect(mesh.listenerCount()).toBe(0);
     });
+    test('the host refuses an answer whose joiner is already a mesh member, before importing it', async () => {
+        const mesh = new FakeMesh(await invite());
+        mesh.set('guest');
+        const channel = new FakeChannel();
+        const errors: string[] = [];
+        hostPairing(mesh, channel, { onError: (error) => errors.push(error.message) });
+        channel.emitPeerJoined();
+        await tick();
+        channel.emitPacket(await response('guest'));
+        await tick();
+        expect(mesh.imported).toEqual([]);
+        expect(errors).toHaveLength(1);
+        expect(channel.closedWith).toEqual([4000]);
+        expect(mesh.listenerCount()).toBe(0);
+    });
+
+    test('a new peer-joined on the host forgets the joiner of the last invite: the next guest ends the pairing', async () => {
+        const { mesh, channel } = await pairedHost('guest-a');
+        channel.emitPeerJoined();
+        await tick();
+        channel.emitPacket(await response('guest-b'));
+        await tick();
+        mesh.set('guest-b');
+        expect(channel.closedWith).toEqual([1000]);
+    });
 });

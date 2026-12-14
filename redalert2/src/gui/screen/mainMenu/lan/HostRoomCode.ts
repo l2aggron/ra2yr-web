@@ -19,8 +19,17 @@ export class HostRoomCode {
 
     constructor(private readonly session: RoomCodeSession) {}
 
-    /** F1: open the code when the host room has a free slot, with no extra click. */
+    /**
+     * F1: open the code when the host room has a free slot, with no extra click. A room with no
+     * free slot closes a code that is opening, waiting or in a host error, so no guest pairs into
+     * a full room by code; the code opens again when a slot frees (SPEC-NET-SIG-41). A code whose
+     * guest is pairing stays: that guest is the one taking the slot.
+     */
     sync(room: HostRoomState): void {
+        if (room.isHost && room.isRoomActive && !room.canInvite && this.requested && this.closesWhenFull()) {
+            this.close();
+            return;
+        }
         if (this.requested || this.inviteDialogOpen || !room.isHost || !room.isRoomActive || !room.canInvite) {
             return;
         }
@@ -48,6 +57,11 @@ export class HostRoomCode {
         else {
             this.sync(room);
         }
+    }
+
+    private closesWhenFull(): boolean {
+        const { state, role } = this.session.getSnapshot();
+        return role === 'host' && (state === 'opening' || state === 'waiting' || state === 'error');
     }
 
     /** A guest is pairing over the code: the Invite dialog would replace the invite it is answering. */

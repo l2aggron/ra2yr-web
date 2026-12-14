@@ -23,21 +23,33 @@ export interface PairingMesh {
 
 export interface PairingHooks {
     onError?: (error: Error) => void;
-    onClosed?: (code: number) => void;
+    /** `watching`: the channel is gone but the peer paired over it is known, so `onLinked` may still follow. */
+    onClosed?: (code: number, watching: boolean) => void;
+    /** The peer paired over the channel connected after the channel had closed (SPEC-NET-SIG-42). */
+    onLinked?: () => void;
+}
+
+/** What the caller holds of a running pairing: `stop` drops its mesh listener. */
+export interface PairingHandle {
+    stop(): void;
 }
 
 /** Close code for a pairing step that failed. Browsers accept only 1000 and 3000-4999 from script. */
 const PAIRING_FAILED = 4000;
+/** The server closes the guest with this code when the host socket closes (SPEC-NET-SIG-11). */
+const HOST_GONE = 4410;
 
 /**
  * Host side. A guest joining the room makes the mesh build an invite and the channel
  * carry it. The guest's answer goes into the mesh as if it had been pasted. Only an
  * answer to the invite this channel sent is taken, and only its joiner ends the pairing.
  */
-export function hostPairing(mesh: PairingMesh, channel: PairingChannel, hooks: PairingHooks = {}): void {
+export function hostPairing(mesh: PairingMesh, channel: PairingChannel, hooks: PairingHooks = {}): PairingHandle {
     const watch = watchConnection(mesh, channel, hooks);
     let sentInviteId: string | undefined;
     channel.onPeerJoined(() => {
+        // A new guest in the room: the joiner of the last invite (a guest who left) no longer ends the pairing.
+        watch.reset();
         run(hooks, channel, watch.stop, async () => {
             await mesh.createRoomInvite();
             const text = mesh.getSnapshot().activeQrPayloadText;
@@ -54,14 +66,18 @@ export function hostPairing(mesh: PairingMesh, channel: PairingChannel, hooks: P
         if (packet.kind !== 'join-response' || !sentInviteId || packet.inviteId !== sentInviteId) {
             throw new Error('The room-code guest did not answer the invite this room sent.');
         }
+        if (mesh.getSnapshot().members.some((member) => member.id === packet.joiner.id)) {
+            throw new Error(`The room-code guest ${packet.joiner.id} is a mesh member already.`);
+        }
         await mesh.importPayload(text);
         watch.arm(packet.joiner.id);
     }));
+    return { stop: watch.stop };
 }
 
 /** Guest side. The host's invite goes into the mesh and the join response goes back. Only the inviter ends the pairing. */
-export function joinPairing(mesh: PairingMesh, channel: PairingChannel, hooks: PairingHooks = {}): void {
-    const watch = watchConnection(mesh, channel, hooks);
+export function joinPairing(mesh: PairingMesh, channel: PairingChannel, hooks: PairingHooks = {}): PairingHandle {
+    const watch = watchConnection(mesh, channel, hooks, true);
     channel.onPacket((text) => {
         run(hooks, channel, watch.stop, async () => {
             const packet = await decodeLanQrPacket(text);
@@ -73,6 +89,7 @@ export function joinPairing(mesh: PairingMesh, channel: PairingChannel, hooks: P
             channel.send(mesh.getSnapshot().activeQrPayloadText);
         });
     });
+    return { stop: watch.stop };
 }
 
 /**
@@ -81,24 +98,43 @@ export function joinPairing(mesh: PairingMesh, channel: PairingChannel, hooks: P
  * dialog, a paste, a mesh link to another member) does not count. `arm` runs once the peer
  * id is known: on the host after the guest's answer to this channel's invite, on the guest
  * after the host's invite.
+ *
+ * Guest side (`outlivesHostGone`): a 4410 (the host left the room) that arrives once the peer
+ * is known does not stop the watch: the host closes its socket as soon as its own side links, which can be before the
+ * guest's side does. The watch then reports the link through `onLinked` (SPEC-NET-SIG-42).
  */
-function watchConnection(mesh: PairingMesh, channel: PairingChannel, hooks: PairingHooks): { stop(): void; arm(peerId: string): void } {
+function watchConnection(mesh: PairingMesh, channel: PairingChannel, hooks: PairingHooks, outlivesHostGone = false): { stop(): void; arm(peerId: string): void; reset(): void } {
     let peerId: string | undefined;
     let closed = false;
     const onSnapshot: PairingSnapshotListener = (snapshot) => {
         if (snapshot.members.some((member) => member.id === peerId && !member.isSelf && member.status === 'connected')) {
             stop();
-            channel.close(1000);
+            if (closed) {
+                hooks.onLinked?.();
+            }
+            else {
+                channel.close(1000);
+            }
         }
     };
     const stop = () => mesh.onSnapshotChange.unsubscribe(onSnapshot);
     channel.onClosed((code) => {
         closed = true;
-        stop();
-        hooks.onClosed?.(code);
+        const watching = outlivesHostGone && code === HOST_GONE && peerId !== undefined;
+        if (!watching) {
+            stop();
+        }
+        hooks.onClosed?.(code, watching);
+        if (watching) {
+            onSnapshot(mesh.getSnapshot());
+        }
     });
     return {
         stop,
+        reset: () => {
+            stop();
+            peerId = undefined;
+        },
         arm: (id) => {
             if (closed || peerId !== undefined) {
                 return;

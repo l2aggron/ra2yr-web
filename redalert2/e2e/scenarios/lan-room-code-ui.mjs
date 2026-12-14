@@ -184,11 +184,12 @@ export async function run({ launch, config, expect, table, section, log }) {
             results.codeAfterInvite = (await attr(host.page, '[data-lan-output="room-code"]')).trim();
             results.roomsAfterInvite = server.roomCount();
 
-            await caption(pair, 'AC-12, AC-13: the Join button waits for 6 symbols; a code with no room says so');
+            await caption(pair, 'AC-17: the home entry carries retail\'s GUI:Network label');
             // AC-17: the home entry carries retail's GUI:Network label; the frame shows it before the click.
             results.homeEntry = await guest.page.evaluate(() => [...document.querySelectorAll('*')]
                 .some((node) => !node.children.length && (node.textContent ?? '').trim() === 'Network'));
             await capture(guest.page, 'home-entry');
+            await caption(pair, 'AC-12, AC-13: the Join button waits for 6 symbols; a code with no room says so');
             await toLanSetup(guest.page);
             await baseline(guest.page, 'baseline-lan-entry');
             await clickLabel(guest.page, 'Join Room');

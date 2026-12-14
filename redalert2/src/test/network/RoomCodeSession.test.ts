@@ -316,4 +316,103 @@ describe('RoomCodeSession', () => {
         await grant('host');
         expect(history).toEqual(['opening', 'waiting']);
     });
+    test('every host error offers New Code, no guest error does', async () => {
+        const host = setup();
+        void host.session.host();
+        host.clock.advance(10_000);
+        expect(host.session.getSnapshot()).toMatchObject({ state: 'error', reason: 'unreachable', canRenew: true });
+        const refused = setup();
+        void refused.session.host();
+        await refused.refuse(1006);
+        expect(refused.session.getSnapshot()).toMatchObject({ state: 'error', canRenew: true });
+        const meshError = setup();
+        meshError.mesh.createRoomInvite = async () => { throw new Error('no invite'); };
+        void meshError.session.host();
+        await meshError.grant('host');
+        meshError.channel.emitPeerJoined();
+        await tick();
+        expect(meshError.session.getSnapshot()).toMatchObject({ state: 'error', reason: 'failed', canRenew: true });
+        const timedOut = setup();
+        void timedOut.session.host();
+        await timedOut.grant('host');
+        timedOut.channel.emitPeerJoined();
+        timedOut.clock.advance(30_000);
+        expect(timedOut.session.getSnapshot()).toMatchObject({ state: 'error', reason: 'failed', canRenew: true });
+        const guest = setup();
+        void guest.session.join('ABC234');
+        await guest.grant('guest');
+        guest.clock.advance(30_000);
+        expect(guest.session.getSnapshot()).toMatchObject({ state: 'error', role: 'guest', canRenew: false });
+    });
+
+    test('dispose during opening aborts the socket that is still opening', () => {
+        const { session, signals } = setup();
+        void session.host();
+        expect(signals[0]?.aborted).toBe(false);
+        session.dispose();
+        expect(signals[0]?.aborted).toBe(true);
+    });
+
+    test('New Code during opening aborts the first socket', () => {
+        const { session, signals } = setup();
+        void session.host();
+        void session.host();
+        expect(signals[0]?.aborted).toBe(true);
+        expect(signals[1]?.aborted).toBe(false);
+    });
+
+    test('a guest that gets 4410 after the invite reports paired once the inviter connects', async () => {
+        const { session, channel, mesh, clock, grant } = setup();
+        void session.join('ABC234');
+        await grant('guest');
+        channel.emitPacket(await invitePacket);
+        await tick();
+        expect(session.getSnapshot().state).toBe('pairing');
+        channel.emitClosed(4410);
+        expect(session.getSnapshot().state).toBe('pairing');
+        clock.advance(5_000);
+        mesh.connect('me');
+        expect(session.getSnapshot().state).toBe('paired');
+        clock.advance(60_000);
+        expect(session.getSnapshot().state).toBe('paired');
+    });
+
+    test('a guest that gets 4410 after the invite reports paired at once when the inviter is connected already', async () => {
+        const { session, channel, mesh, grant } = setup();
+        void session.join('ABC234');
+        await grant('guest');
+        channel.emitPacket(await invitePacket);
+        await tick();
+        // The mesh lists the inviter as connected only in the snapshot, with no announcement before the 4410.
+        mesh.members = [...mesh.members, { id: 'me', isSelf: false, status: 'connected' }];
+        channel.emitClosed(4410);
+        expect(session.getSnapshot().state).toBe('paired');
+    });
+
+    test('a guest that gets 4410 after the invite and never links fails at the 30 s pairing timeout', async () => {
+        const { session, channel, clock, grant } = setup();
+        void session.join('ABC234');
+        await grant('guest');
+        channel.emitPacket(await invitePacket);
+        await tick();
+        channel.emitClosed(4410);
+        clock.advance(29_999);
+        expect(session.getSnapshot().state).toBe('pairing');
+        clock.advance(1);
+        expect(session.getSnapshot()).toMatchObject({ state: 'error', role: 'guest', reason: 'failed' });
+    });
+
+    test('a second peer-joined while pairing restarts the 30 s pairing timer', async () => {
+        const { session, channel, clock, grant, history } = setup();
+        void session.host();
+        await grant('host');
+        channel.emitPeerJoined();
+        clock.advance(20_000);
+        channel.emitPeerJoined();
+        clock.advance(20_000);
+        expect(session.getSnapshot().state).toBe('pairing');
+        clock.advance(10_000);
+        expect(session.getSnapshot()).toMatchObject({ state: 'error', reason: 'failed' });
+        expect(history).toEqual(['opening', 'waiting', 'pairing', 'error']);
+    });
 });

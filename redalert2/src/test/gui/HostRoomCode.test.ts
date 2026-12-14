@@ -103,4 +103,45 @@ describe('HostRoomCode', () => {
         code.sync(hostRoom);
         expect(opened).toEqual(['ws://sig/v1/join/ZZZ234', 'ws://sig/v1/host']);
     });
+    test('a room with no free slot closes the waiting code; a freed slot opens a new one (F1)', async () => {
+        const { session, code, opened, grant } = setup();
+        const channel = new FakeChannel();
+        code.sync(hostRoom);
+        await grant(channel, 'host');
+        expect(session.getSnapshot().state).toBe('waiting');
+        code.sync({ ...hostRoom, canInvite: false });
+        expect(channel.closedWith).toEqual([1000]);
+        expect(session.getSnapshot().state).toBe('idle');
+        code.sync({ ...hostRoom, canInvite: false });
+        expect(opened).toHaveLength(1);
+        code.sync(hostRoom);
+        expect(opened).toEqual(['ws://sig/v1/host', 'ws://sig/v1/host']);
+        expect(session.getSnapshot().state).toBe('opening');
+    });
+
+    test('a full room closes a code that is still opening or ended in a host error', async () => {
+        const { session, code, opened, pending } = setup();
+        code.sync(hostRoom);
+        code.sync({ ...hostRoom, canInvite: false });
+        expect(session.getSnapshot().state).toBe('idle');
+        code.sync(hostRoom);
+        pending[1].reject(new SignallingClosedError(4408));
+        await tick();
+        expect(session.getSnapshot()).toMatchObject({ state: 'error', role: 'host' });
+        code.sync({ ...hostRoom, canInvite: false });
+        expect(session.getSnapshot().state).toBe('idle');
+        code.sync(hostRoom);
+        expect(opened).toHaveLength(3);
+    });
+
+    test('a full room does not close a code whose guest is pairing', async () => {
+        const { session, code, grant } = setup();
+        const channel = new FakeChannel();
+        code.sync(hostRoom);
+        await grant(channel, 'host');
+        channel.emitPeerJoined();
+        code.sync({ ...hostRoom, canInvite: false });
+        expect(session.getSnapshot().state).toBe('pairing');
+        expect(channel.closedWith).toEqual([]);
+    });
 });
