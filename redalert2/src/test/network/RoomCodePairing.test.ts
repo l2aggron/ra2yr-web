@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PairingChannel } from '@/network/signalling/PairingChannel';
-import { hostPairing, joinPairing, type PairingMesh } from '@/network/signalling/RoomCodePairing';
+import { hostPairing, joinPairing, type PairingMember, type PairingMesh } from '@/network/signalling/RoomCodePairing';
 
 class FakeChannel implements PairingChannel {
     sent: string[] = [];
@@ -21,7 +21,7 @@ class FakeChannel implements PairingChannel {
 class FakeMesh implements PairingMesh {
     text = '';
     imported: string[] = [];
-    members: Array<{ isSelf: boolean; status: string }> = [{ isSelf: true, status: 'self' }];
+    members: PairingMember[] = [{ id: 'me', isSelf: true, status: 'self' }];
     private listeners = new Set<(snapshot: any) => void>();
     failImport = false;
     onSnapshotChange = {
@@ -37,9 +37,10 @@ class FakeMesh implements PairingMesh {
     }
     getSnapshot() { return { activeQrPayloadText: this.text, members: this.members }; }
     connect() {
-        this.members = [{ isSelf: true, status: 'self' }, { isSelf: false, status: 'connected' }];
+        this.members = [{ id: 'me', isSelf: true, status: 'self' }, { id: 'peer', isSelf: false, status: 'connected' }];
         this.listeners.forEach((l) => l(this.getSnapshot()));
     }
+    emit() { this.listeners.forEach((l) => l(this.getSnapshot())); }
     listenerCount() { return this.listeners.size; }
 }
 
@@ -92,7 +93,7 @@ describe('RoomCodePairing', () => {
         const mesh = new FakeMesh('x');
         const channel = new FakeChannel();
         joinPairing(mesh, channel);
-        mesh.members = [{ isSelf: true, status: 'self' }, { isSelf: false, status: 'connecting' }];
+        mesh.members = [{ id: 'me', isSelf: true, status: 'self' }, { id: 'peer', isSelf: false, status: 'connecting' }];
         (mesh as any).listeners.forEach((l: any) => l(mesh.getSnapshot()));
         expect(channel.closedWith).toEqual([]);
         mesh.connect();
@@ -109,6 +110,35 @@ describe('RoomCodePairing', () => {
         await tick();
         expect(errors).toEqual(['bad payload']);
         expect(channel.sent).toEqual([]);
+        expect(channel.closedWith).toEqual([4000]);
+        expect(mesh.listenerCount()).toBe(0);
+    });
+
+    test('a failed invite on the host closes the channel with 4000 and drops the mesh listener', async () => {
+        const mesh = new FakeMesh('x');
+        mesh.createRoomInvite = async () => { throw new Error('no invite'); };
+        const channel = new FakeChannel();
+        const errors: string[] = [];
+        hostPairing(mesh, channel, { onError: (error) => errors.push(error.message) });
+        channel.emitPeerJoined();
+        await tick();
+        expect(errors).toEqual(['no invite']);
+        expect(channel.closedWith).toEqual([4000]);
+        expect(mesh.listenerCount()).toBe(0);
+    });
+
+    test('AC-18: a member already connected before pairing does not close the channel, a new one does', () => {
+        const mesh = new FakeMesh('x');
+        mesh.members = [{ id: 'me', isSelf: true, status: 'self' }, { id: 'old', isSelf: false, status: 'connected' }];
+        const channel = new FakeChannel();
+        hostPairing(mesh, channel);
+        mesh.emit();
+        expect(channel.closedWith).toEqual([]);
+        expect(mesh.listenerCount()).toBe(1);
+        mesh.members = [...mesh.members, { id: 'new', isSelf: false, status: 'connected' }];
+        mesh.emit();
+        expect(channel.closedWith).toEqual([1000]);
+        expect(mesh.listenerCount()).toBe(0);
     });
 
     test('when the channel closes before pairing the mesh listener is removed and onClosed hears the code', () => {

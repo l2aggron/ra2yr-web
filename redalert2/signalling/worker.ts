@@ -6,7 +6,9 @@
 // ceiling: no per-IP rate limit. A client can open many rooms. Upgrade path: the Cloudflare
 //   rate-limiting binding in front of /v1/host.
 // ceiling: this adapter was never run inside workerd, only against a fake DurableObjectState.
-//   Upgrade path: `bunx wrangler dev` once before the first deploy.
+//   Upgrade path: `bunx wrangler dev` once before the first deploy. Check there: the 101
+//   carries the client socket, the alarm fires and is deleted on host close, and
+//   webSocketClose's close reply completes the client's close handshake.
 import type { Role } from './protocol';
 import { SignallingRoom, type Attachment, type RoomPort, type RoomSocket } from './room';
 import { generateRoomCode } from './roomCode';
@@ -25,6 +27,7 @@ export interface DurableObjectStateLike {
         put(key: string, value: unknown): Promise<void>;
         deleteAll(): Promise<void>;
         setAlarm(at: number): Promise<void>;
+        deleteAlarm(): Promise<void>;
     };
 }
 
@@ -42,6 +45,12 @@ export interface Env {
 }
 
 type SocketPair = { 0: HibernatableSocket; 1: HibernatableSocket };
+
+/** Builds the 101 answer that hands the client end to the runtime. Bun cannot build it, so tests inject one. */
+type UpgradeResponse = (client: HibernatableSocket) => Response;
+
+const upgradeResponse: UpgradeResponse = (client) =>
+    new Response(null, { status: 101, webSocket: client } as ResponseInit);
 
 declare const WebSocketPair: new () => SocketPair;
 
@@ -85,6 +94,7 @@ export class SignallingRoomDO {
         private readonly state: DurableObjectStateLike,
         _env?: unknown,
         private readonly createPair: () => SocketPair = () => new WebSocketPair(),
+        private readonly respond: UpgradeResponse = upgradeResponse,
     ) {
         const port: RoomPort<HibernatableSocket> = {
             sockets: (role) => this.state.getWebSockets().filter((ws) => this.attachmentOf(ws)?.role === role),
@@ -99,7 +109,7 @@ export class SignallingRoomDO {
 
     async fetch(request: Request): Promise<Response> {
         const [, role, code] = new URL(request.url).pathname.split('/');
-        if ((role !== 'host' && role !== 'guest') || !code || request.headers.get('Upgrade') !== 'websocket') {
+        if ((role !== 'host' && role !== 'guest') || !code || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
             return new Response('bad internal request', { status: 400 });
         }
         if (role === 'host' && !(await this.room.hostAvailable())) {
@@ -108,14 +118,21 @@ export class SignallingRoomDO {
         const pair = this.createPair();
         this.state.acceptWebSocket(pair[1]);
         await this.room.accept(pair[1], role, code);
-        return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
+        return this.respond(pair[0]);
     }
 
     webSocketMessage(ws: HibernatableSocket, message: unknown): Promise<void> {
         return this.room.onMessage(ws, message);
     }
 
-    webSocketClose(ws: HibernatableSocket): Promise<void> {
+    webSocketClose(ws: HibernatableSocket, code: number, reason: string): Promise<void> {
+        try {
+            ws.close(code, reason);
+        } catch (error) {
+            // Expected when the socket is already closed, or when the client sent a code that may not
+            // be sent back (1005, 1006). The room still has to forget the socket, so go on.
+            console.warn('[signalling] close reply refused', error);
+        }
         return this.room.onClose(ws);
     }
 

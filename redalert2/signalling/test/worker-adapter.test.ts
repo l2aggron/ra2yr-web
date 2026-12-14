@@ -9,9 +9,10 @@ const signal = (data: string) => JSON.stringify({ t: 'signal', data });
 class FakeWs implements HibernatableSocket {
     sent: any[] = [];
     closed?: number;
+    closeReason?: string;
     private attachment: unknown = null;
     send(text: string) { this.sent.push(JSON.parse(text)); }
-    close(code: number) { this.closed = code; }
+    close(code: number, reason?: string) { this.closed = code; this.closeReason = reason; }
     serializeAttachment(value: unknown) { this.attachment = JSON.parse(JSON.stringify(value)); }
     deserializeAttachment() { return this.attachment; }
 }
@@ -28,6 +29,7 @@ function fakeState() {
             put: async (key, value) => { data.set(key, value); },
             deleteAll: async () => { data.clear(); },
             setAlarm: async (at) => { alarm = at; },
+            deleteAlarm: async () => { alarm = undefined; },
         },
     };
     return { state, sockets, data, alarm: () => alarm };
@@ -55,9 +57,47 @@ describe('SignallingRoomDO', () => {
         expect(host.sent.filter((m) => m.t === 'signal')).toEqual([{ t: 'signal', data: response }]);
         await object.webSocketMessage(host, 'not json');
         expect(host.closed).toBe(CLOSE.POLICY);
-        await object.webSocketClose(host);
+        await object.webSocketClose(host, 1000, 'bye');
         expect(guest.closed).toBe(CLOSE.HOST_GONE);
         expect(state.data.size).toBe(0);
+        expect(state.alarm()).toBeUndefined();
+    });
+
+    test('webSocketClose answers the client close with the same code and reason', async () => {
+        const state = fakeState();
+        const object = new SignallingRoomDO(state.state);
+        const host = await connect(object, state, 'host');
+        const guest = await connect(object, state, 'guest');
+        await object.webSocketClose(guest, 1001, 'going away');
+        expect([guest.closed, guest.closeReason]).toEqual([1001, 'going away']);
+        expect(host.sent.map((m) => m.t)).toEqual(['room', 'peer-joined', 'peer-left']);
+    });
+
+    test('webSocketClose survives a socket that refuses the close reply', async () => {
+        const state = fakeState();
+        const object = new SignallingRoomDO(state.state);
+        const host = await connect(object, state, 'host');
+        host.close = () => { throw new TypeError('already closed'); };
+        await object.webSocketClose(host, 1005, '');
+        expect(state.data.size).toBe(0);
+    });
+
+    test('fetch accepts the server socket, the room message reaches it, and the client socket goes into the 101', async () => {
+        const state = fakeState();
+        const client = new FakeWs();
+        const server = new FakeWs();
+        const upgraded: unknown[] = [];
+        const object = new SignallingRoomDO(state.state, undefined, () => ({ 0: client, 1: server }), (ws) => {
+            upgraded.push(ws);
+            return new Response('upgraded', { status: 200 });
+        });
+        // A mixed-case Upgrade header is still a websocket upgrade (RFC 6455 compares it case-insensitively).
+        const answer = await object.fetch(new Request('https://room.internal/host/AB23CD', { headers: { Upgrade: 'WebSocket' } }));
+        expect(await answer.text()).toBe('upgraded');
+        expect(upgraded).toEqual([client]);
+        expect(state.sockets).toEqual([server]);
+        expect(server.sent.map((m) => m.t)).toEqual(['room']);
+        expect(client.sent).toEqual([]);
     });
 
     test('AC-14: alarm closes both sockets with 4408 and empties storage', async () => {

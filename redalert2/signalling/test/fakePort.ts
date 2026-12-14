@@ -1,4 +1,5 @@
-import type { Attachment, Role, RoomPort, RoomSocket } from '../room';
+import type { Role } from '../protocol';
+import type { Attachment, RoomPort, RoomSocket } from '../room';
 
 export class FakeSocket implements RoomSocket {
     readonly sent: any[] = [];
@@ -27,6 +28,7 @@ export class FakePort implements RoomPort<FakeSocket> {
         get: async <T>(key: string) => this.data.get(key) as T | undefined,
         put: async (key: string, value: unknown) => { this.data.set(key, value); },
         deleteAll: async () => { this.data.clear(); },
+        deleteAlarm: async () => { this.alarmAt = undefined; },
     };
     sockets(role: Role): FakeSocket[] {
         return this.all.filter((socket) => socket.attachment?.role === role && !socket.closed);

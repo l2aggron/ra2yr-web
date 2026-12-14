@@ -31,6 +31,10 @@ class DevRoom {
                 get: async <T>(key: string) => this.store.get(key) as T | undefined,
                 put: async (key, value) => { this.store.set(key, value); },
                 deleteAll: async () => { this.store.clear(); },
+                deleteAlarm: async () => {
+                    clearTimeout(this.timer);
+                    this.timer = undefined;
+                },
             },
             setAlarm: async (at) => {
                 clearTimeout(this.timer);
@@ -57,6 +61,8 @@ function logError(error: unknown): void {
 export interface SignallingServer {
     port: number;
     url: string;
+    /** Rooms held in memory: the tests read it to see that nothing leaks. */
+    roomCount(): number;
     stop(): void;
 }
 
@@ -94,7 +100,14 @@ export function startSignallingServer(options: { port: number; allowedOrigins: s
                 if (!(await room.core.hostAvailable())) {
                     return { status: 409 };
                 }
-                return { status: srv.upgrade(request, { data: { role: 'host', code, attachment: null } }) ? 101 : 400 };
+                if (srv.upgrade(request, { data: { role: 'host', code, attachment: null } })) {
+                    return { status: 101 };
+                }
+                // No socket will ever open on this room, so nothing else would release it.
+                if (room.sockets.size === 0 && room.store.size === 0) {
+                    rooms.delete(code);
+                }
+                return { status: 400 };
             });
             return result.ok ? undefined : new Response('could not open a room', { status: result.status });
         },
@@ -119,12 +132,20 @@ export function startSignallingServer(options: { port: number; allowedOrigins: s
             },
         },
     });
-    return { port: server.port, url: `ws://127.0.0.1:${server.port}`, stop: () => { server.stop(true); } };
+    return {
+        port: server.port,
+        url: `ws://127.0.0.1:${server.port}`,
+        roomCount: () => rooms.size,
+        stop: () => { server.stop(true); },
+    };
 }
 
 if (import.meta.main) {
     const port = Number(process.env.SIGNALLING_PORT ?? 8787);
-    const allowedOrigins = (process.env.SIGNALLING_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173').split(',');
+    const allowedOrigins = (process.env.SIGNALLING_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173')
+        .split(',')
+        .map((origin) => origin.trim())
+        .filter(Boolean);
     const running = startSignallingServer({ port, allowedOrigins });
     console.log(`[signalling] listening on ${running.url}, origins ${allowedOrigins.join(' ')}`);
 }

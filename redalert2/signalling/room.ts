@@ -25,6 +25,7 @@ export interface RoomPort<S extends RoomSocket> {
         get<T>(key: string): Promise<T | undefined>;
         put(key: string, value: unknown): Promise<void>;
         deleteAll(): Promise<void>;
+        deleteAlarm(): Promise<void>;
     };
     setAlarm(at: number): Promise<void>;
     now(): number;
@@ -135,6 +136,7 @@ export class SignallingRoom<S extends RoomSocket> {
         const role = this.port.attachment(ws)?.role;
         if (role === 'host') {
             await this.port.storage.deleteAll();
+            await this.port.storage.deleteAlarm();
             for (const guest of this.others('guest', ws)) {
                 closeWith(guest, CLOSE.HOST_GONE);
             }

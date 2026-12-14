@@ -14,7 +14,7 @@ async function open() {
     await room.accept(host, 'host', 'AB23CD');
     return { port, room, host };
 }
-async function join(port: FakePort, room: SignallingRoom, label = 'guest') {
+async function join(port: FakePort, room: SignallingRoom<FakeSocket>, label = 'guest') {
     const guest = port.connect(label);
     await room.accept(guest, 'guest', 'AB23CD');
     return guest;
@@ -144,6 +144,7 @@ describe('SignallingRoom', () => {
         await room.onClose(host);
         expect(guest.closed?.code).toBe(CLOSE.HOST_GONE);
         expect(port.data.size).toBe(0);
+        expect(port.alarmAt).toBeUndefined();
         await room.onClose(guest);
         expect(host.of('peer-left')).toHaveLength(0);
         const late = await join(port, room, 'late');

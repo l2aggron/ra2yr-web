@@ -48,6 +48,14 @@ describe('dev server', () => {
         expect(await open('/v1/host', 'http://evil.example').closed).toBe(-1);
     });
 
+    test('a host request that cannot upgrade leaves no empty room behind', async () => {
+        const before = server.roomCount();
+        // The Upgrade header passes the router, but a plain fetch carries no Sec-WebSocket-Key, so Bun refuses the upgrade.
+        const answer = await fetch(`${server.url.replace('ws:', 'http:')}/v1/host`, { headers: { Upgrade: 'websocket', Origin: ORIGIN } });
+        expect(answer.status).toBe(400);
+        expect(server.roomCount()).toBe(before);
+    });
+
     test('AC-7: an oversize frame closes the sender with 1009', async () => {
         const host = open('/v1/host');
         await host.next('room');

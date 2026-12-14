@@ -15,7 +15,6 @@ describe('generateRoomCode', () => {
             return out;
         };
         const code = generateRoomCode(source);
-        expect(code).toBe('234567'.replace(/./g, (c, i) => CODE_ALPHABET[i]));
         expect(code).toBe(CODE_ALPHABET.slice(0, 6));
     });
 
