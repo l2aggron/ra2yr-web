@@ -44,10 +44,10 @@ const sideAssets = new Map<SideType, {
 export class ScoreScreen extends MainMenuScreen {
     private strings: any;
     private jsxRenderer: any;
-    private wolService: WolService;
+    private wolService?: WolService;
     private scoreTable?: any;
     private reportUpdateTask?: Task<void>;
-    constructor(strings: any, jsxRenderer: any, wolService: WolService) {
+    constructor(strings: any, jsxRenderer: any, wolService?: WolService) {
         super();
         this.strings = strings;
         this.jsxRenderer = jsxRenderer;
@@ -60,7 +60,7 @@ export class ScoreScreen extends MainMenuScreen {
             : this.strings.get("GUI:MultiplayerScore");
         this.controller.toggleMainVideo(false);
         this.initView(params);
-        if (!params.singlePlayer) {
+        if (!params.singlePlayer && this.wolService) {
             this.loadGameReport(params.game);
         }
     }
@@ -105,7 +105,7 @@ export class ScoreScreen extends MainMenuScreen {
             while (true) {
                 if (cancellationToken.isCancelled())
                     return;
-                const report = this.wolService.getLastGameReport();
+                const report = this.wolService?.getLastGameReport();
                 if (report?.gameId === game.id) {
                     this.scoreTable.applyOptions((options: any) => {
                         options.gameReport = report;
