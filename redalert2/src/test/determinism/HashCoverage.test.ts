@@ -90,7 +90,6 @@ import { SharedDetectCloakTrait } from '@/game/trait/SharedDetectCloakTrait';
 import { SharedDetectDisguiseTrait as GameSharedDetectDisguiseTrait } from '@/game/trait/SharedDetectDisguiseTrait';
 import { MapLightingTrait } from '@/game/trait/MapLightingTrait';
 import { MapShroudTrait } from '@/game/trait/MapShroudTrait';
-import { ProductionTrait } from '@/game/trait/ProductionTrait';
 import { MapShroud } from '@/game/map/MapShroud';
 import { GasParticle } from '@/game/gas/GasParticle';
 import { DeployerTrait } from '@/game/gameobject/trait/DeployerTrait';
@@ -183,6 +182,7 @@ const EXEMPT: Record<string, string> = {
     'gameobject/trait/PsychicDetectorTrait': 'render only: detectionLines feed PsychicDetectPlugin; nextScan only schedules that scan, which draws no random number and writes nothing else',
     'gameobject/trait/WallTrait': 'derived and render only: wallType is recomputed from the adjacent walls on spawn and unspawn and read by the renderer; linkedDamageHandled is false outside one damage call',
     'gameobject/trait/CabHutTrait': 'a lazy cache only: closestBridge is found once from the map and the hut tile, neither of which changes',
+    'trait/ProductionTrait': 'speedCheat is a local UI toggle the simulation ignores in network games; the queues are Player.production (row 8.2c-3)',
 };
 
 /** The three trait directories, relative to `src/game`. */
@@ -673,7 +673,7 @@ function makeShroud(): MapShroud {
 }
 
 function makeGasParticle(id: number): GasParticle {
-    return new GasParticle(id, { image: 'GASPART', maxDC: 3, startStateAI: 1 } as any, tile(5, 6), { x: 10.5, y: 20 }, { x: 0.5, y: -1 }, 1.5, 40);
+    return new GasParticle(id, { name: 'GASPART', image: 'GASPART', maxDC: 3, startStateAI: 1 } as any, tile(5, 6), { x: 10.5, y: 20 }, { x: 0.5, y: -1 }, 1.5, 40);
 }
 
 /**
@@ -840,6 +840,7 @@ const TABLE_REST: TraitCase[] = [
             { field: 'parasite.id', stateKey: 'parasite', mutate: (t) => (t.parasite = ref(8)) },
             { field: 'parasiteWeapon.name', stateKey: 'parasiteWeapon', mutate: (t) => (t.parasiteWeapon = { name: 'TerrorBite' }) },
             { field: 'damageTickCooldown', stateKey: 'damageTickCooldown', mutate: (t) => bump(t, 'damageTickCooldown', -1) },
+            { field: 'beingBoarded', stateKey: 'beingBoarded', mutate: (t) => flip(t, 'beingBoarded') },
         ],
     },
     ...(['C4ChargeTrait', 'TntChargeTrait', 'DelayedKillTrait'] as const).map((name): TraitCase => ({
@@ -1118,7 +1119,7 @@ const TABLE_REST: TraitCase[] = [
             { field: 'radSites size', stateKey: 'radSites', mutate: (t) => t.radSites.set(tile(7, 7), { radLevel: 1, radius: 1 }) },
             { field: 'radSites tile', stateKey: 'radSites', mutate: (t) => (t.radSites = new Map([[tile(1, 3), { radLevel: 100, radius: 3 }]])) },
             { field: 'radSites radLevel', stateKey: 'radSites', mutate: (t) => bump([...t.radSites.values()][0], 'radLevel', -1) },
-            { field: 'radSites radius', stateKey: 'radSites', mutate: (t) => bump([...t.radSites.values()][0], 'radius') },
+            { field: 'radSites radius', stateKey: 'radSites', mutate: (t) => bump([...t.radSites.values()][0], 'radius', DBL) },
             { field: 'radLevelByTile size', stateKey: 'radLevelByTile', mutate: (t) => t.radLevelByTile.set(tile(3, 3), 1) },
             { field: 'radLevelByTile tile', stateKey: 'radLevelByTile', mutate: (t) => (t.radLevelByTile = new Map([[tile(1, 2), 50], [tile(2, 3), 30]])) },
             { field: 'radLevelByTile level', stateKey: 'radLevelByTile', mutate: (t) => t.radLevelByTile.set([...t.radLevelByTile.keys()][1], 29) },
@@ -1158,14 +1159,14 @@ const TABLE_REST: TraitCase[] = [
             const trait = new GasCloudTrait(house('Neutral'));
             set(trait.system, { particles: [makeGasParticle(0), makeGasParticle(1)], nextId: 2 });
             return set(trait, {
-                tracked: [{ anim: { spawnsParticle: { image: 'GASPART' }, numParticles: 2, durationTicks: 20, tile: tile(5, 6), location: { x: 0, y: 0 } }, middleTick: 30, emitted: false }],
+                tracked: [{ anim: { spawnsParticle: { name: 'GASPART', image: 'GASPART' }, numParticles: 2, durationTicks: 20, tile: tile(5, 6), location: { x: 0, y: 0 } }, middleTick: 30, emitted: false }],
             });
         },
         fields: [
             { field: 'system.nextId', stateKey: 'nextId', mutate: (t) => bump(t.system, 'nextId') },
             { field: 'system.particles length', stateKey: 'particles', mutate: (t) => t.system.particles.pop() },
             { field: 'particle id', stateKey: 'particles.1.id', mutate: (t) => (t.system.particles[1] = makeGasParticle(5)) },
-            { field: 'particle type.image', stateKey: 'particles.0.type', mutate: (t) => set(t.system.particles[0], { type: { image: 'OTHER', maxDC: 3, startStateAI: 1 } }) },
+            { field: 'particle type.name', stateKey: 'particles.0.type', mutate: (t) => set(t.system.particles[0], { type: { name: 'OTHER', image: 'GASPART', maxDC: 3, startStateAI: 1 } }) },
             { field: 'particle tile.rx', stateKey: 'particles.0.tileRx', mutate: (t) => set(t.system.particles[0], { tile: tile(4, 6) }) },
             { field: 'particle tile.ry', stateKey: 'particles.0.tileRy', mutate: (t) => set(t.system.particles[0], { tile: tile(5, 4) }) },
             { field: 'particle location.x', stateKey: 'particles.0.x', mutate: (t) => bump(t.system.particles[0].location, 'x', DBL) },
@@ -1178,7 +1179,7 @@ const TABLE_REST: TraitCase[] = [
             { field: 'particle expired', stateKey: 'particles.0.expired', mutate: (t) => flip(t.system.particles[0], 'expired') },
             { field: 'particle remainingDC', stateKey: 'particles.0.remainingDC', mutate: (t) => bump(t.system.particles[0], 'remainingDC', -1) },
             { field: 'tracked length', stateKey: 'tracked', mutate: (t) => t.tracked.pop() },
-            { field: 'tracked spawnsParticle.image', stateKey: 'tracked.0.particleType', mutate: (t) => (t.tracked[0].anim = { ...t.tracked[0].anim, spawnsParticle: { image: 'OTHER' } }) },
+            { field: 'tracked spawnsParticle.name', stateKey: 'tracked.0.particleType', mutate: (t) => (t.tracked[0].anim = { ...t.tracked[0].anim, spawnsParticle: { name: 'OTHER', image: 'GASPART' } }) },
             { field: 'tracked numParticles', stateKey: 'tracked.0.numParticles', mutate: (t) => bump(t.tracked[0].anim, 'numParticles') },
             { field: 'tracked durationTicks', stateKey: 'tracked.0.durationTicks', mutate: (t) => bump(t.tracked[0].anim, 'durationTicks') },
             { field: 'tracked tile.rx', stateKey: 'tracked.0.tileRx', mutate: (t) => (t.tracked[0].anim.tile = tile(4, 6)) },
@@ -1323,12 +1324,6 @@ const TABLE_REST: TraitCase[] = [
             },
             { field: 'shroud temporaryReveals coords', stateKey: 'shrouds', mutate: (t) => ([...t.shroudByPlayer.values()][1].temporaryReveals = new Map([[{ sx: 1, sy: 3 }, 70]])) },
         ],
-    },
-    {
-        ac: 'AC-2',
-        name: 'ProductionTrait',
-        make: () => new ProductionTrait({ buildingRules: new Map(), infantryRules: new Map(), vehicleRules: new Map(), aircraftRules: new Map() }, { value: false }),
-        fields: [{ field: 'speedCheat.value', stateKey: 'speedCheat', mutate: (t) => (t.speedCheat.value = true) }],
     },
     // Row 8.2c-2, the seven traits of 8.2c-1's "extend" list: every field read again.
     {

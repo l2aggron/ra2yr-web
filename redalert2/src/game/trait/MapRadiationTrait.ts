@@ -5,7 +5,7 @@ import { Warhead } from '../Warhead';
 import { EventDispatcher } from '../../util/event';
 import { lerp } from '../../util/math';
 import { NotifyTick } from './interface/NotifyTick';
-import { fnv32a } from '@/util/math';
+import { fnv32a, pushHashDouble } from '@/util/math';
 export class MapRadiationTrait {
     private map: any;
     private radSites: Map<any, {
@@ -118,12 +118,13 @@ export class MapRadiationTrait {
     }
     /**
      * SPEC-NET-HASHCOV-6, in debugGetState key order. A site goes in as tile rx, ry, level and
-     * radius; a tile level as rx, ry and level. Skipped: map (a reference), _onChange (events).
+     * radius (a double: cellSpread + 1 is fractional); a tile level as rx, ry and level. Skipped: map (a reference), _onChange (events).
      */
     getHash(): number {
         const out = [this.radSites.size];
         for (const [position, site] of this.radSites) {
-            out.push(position.rx, position.ry, site.radLevel, site.radius);
+            out.push(position.rx, position.ry, site.radLevel);
+            pushHashDouble(out, site.radius);
         }
         out.push(this.radLevelByTile.size);
         for (const [tile, level] of this.radLevelByTile) {

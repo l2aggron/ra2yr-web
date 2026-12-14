@@ -5,6 +5,8 @@ import { getWindVector } from "@/game/gas/windTable";
 // The particle-type keys this file needs: the shape ParticleRules.ts parses
 // [Particles] into, adapted by GasCloudTrait.resolveParticleType.
 export interface GasParticleType {
+    /** The [Particles] section name: the rules type's identity, folded into the hash. */
+    name: string;
     /** [Particle] Image: the SHP the particle is drawn from (section name when absent). */
     image: string;
     /** [Particle] Translucency percent, fixed per particle at construction (ctor 0x62B5E0:73). */
@@ -164,12 +166,12 @@ export class GasParticle {
     }
     /**
      * The particle's share of GasCloudTrait.getHash (SPEC-NET-HASHCOV-6), in debugGetState
-     * key order. The type goes in as its name (image); location, velocity and speed are
+     * key order. The type goes in as its [Particles] section name; location, velocity and speed are
      * fractions.
      */
     getHash(): number {
         const out = [this.id];
-        pushHashString(out, this.type?.image);
+        pushHashString(out, this.type?.name);
         out.push(this.tile?.rx ?? -1, this.tile?.ry ?? -1);
         pushHashDouble(out, this.location.x);
         pushHashDouble(out, this.location.y);
@@ -182,7 +184,7 @@ export class GasParticle {
     debugGetState(): Record<string, number | string | boolean | null> {
         return {
             id: this.id,
-            type: this.type?.image ?? null,
+            type: this.type?.name ?? null,
             tileRx: this.tile?.rx ?? -1,
             tileRy: this.tile?.ry ?? -1,
             x: this.location.x,

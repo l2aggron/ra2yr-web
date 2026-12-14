@@ -102,6 +102,7 @@ export class GasCloudTrait {
         const rules = game.rules.getParticle(name);
         const [offsetX, offsetY] = rules.nextParticleOffset;
         return {
+            name,
             // ceiling: an absent Image falls back to the section name (the retail ParticleTypeClass
             // ctor default, read from the YRpp layout, not re-checked in our decompile).
             image: rules.image || name,
@@ -139,7 +140,7 @@ export class GasCloudTrait {
     }
     /**
      * SPEC-NET-HASHCOV-6, in debugGetState key order. The particle system first
-     * (GasParticleSystem.getHash), then each tracked animation: particle type name,
+     * (GasParticleSystem.getHash), then each tracked animation: particle type ([Particles] section name),
      * numParticles, durationTicks, tile rx, ry, middleTick, emitted. Skipped: anim.location
      * (the tile centre); anim.owner (nothing reads it, see TrackedAnimation).
      */
@@ -147,7 +148,7 @@ export class GasCloudTrait {
         const out = [this.system.getHash(), this.tracked.length];
         for (const entry of this.tracked) {
             const anim = entry.anim;
-            pushHashString(out, anim.spawnsParticle?.image);
+            pushHashString(out, anim.spawnsParticle?.name);
             out.push(anim.numParticles, anim.durationTicks, anim.tile?.rx ?? -1, anim.tile?.ry ?? -1, entry.middleTick, entry.emitted ? 1 : 0);
         }
         return fnv32a(out);
@@ -156,7 +157,7 @@ export class GasCloudTrait {
         return {
             ...this.system.debugGetState(),
             tracked: this.tracked.map((entry) => ({
-                particleType: entry.anim.spawnsParticle?.image ?? null,
+                particleType: entry.anim.spawnsParticle?.name ?? null,
                 numParticles: entry.anim.numParticles,
                 durationTicks: entry.anim.durationTicks,
                 tileRx: entry.anim.tile?.rx ?? -1,

@@ -523,15 +523,21 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     }
     /**
      * SPEC-NET-HASHCOV-6, in debugGetState key order. The weapon goes in as its name.
-     * Skipped: beingBoarded (dead: only ever written false).
+     * beingBoarded is set by a parasite weapon's fire (Weapon) and cleared on impact
+     * (Projectile); isInfested, MorphIntoTask and DeployOrder read it.
      */
     getHash(): number {
         const out = [this.parasite?.id ?? -1];
         pushHashString(out, this.parasiteWeapon?.name);
-        out.push(this.damageTickCooldown);
+        out.push(this.damageTickCooldown, this.beingBoarded ? 1 : 0);
         return fnv32a(out);
     }
-    debugGetState(): { parasite: number; parasiteWeapon: string | null; damageTickCooldown: number } {
-        return { parasite: this.parasite?.id ?? -1, parasiteWeapon: this.parasiteWeapon?.name ?? null, damageTickCooldown: this.damageTickCooldown };
+    debugGetState(): { parasite: number; parasiteWeapon: string | null; damageTickCooldown: number; beingBoarded: boolean } {
+        return {
+            parasite: this.parasite?.id ?? -1,
+            parasiteWeapon: this.parasiteWeapon?.name ?? null,
+            damageTickCooldown: this.damageTickCooldown,
+            beingBoarded: this.beingBoarded,
+        };
     }
 }

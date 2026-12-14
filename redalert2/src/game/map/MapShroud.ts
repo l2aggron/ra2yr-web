@@ -308,8 +308,11 @@ export class MapShroud {
     /**
      * The shroud's share of MapShroudTrait.getHash (SPEC-NET-HASHCOV-6): the tile bytes
      * (explored, temporary reveal, darken flag) as one fnv32a term, then the temporary
-     * reveals as sx, sy, ticks. Skipped: invalidations and fullInvalidation (the render
-     * refresh queue); size, padding and tileElevation (from the map).
+     * reveals as sx, sy, ticks. Skipped: invalidations and fullInvalidation, the pending
+     * reveals that the next update() writes into tiles: a divergence there reaches tiles
+     * within one tick and shows in the hash then, so skipping them delays detection by a
+     * tick and cannot raise a false desync. Also skipped: size, padding and tileElevation
+     * (from the map).
      */
     getHash(): number {
         const out = [this.hashTiles(), this.temporaryReveals.size];
