@@ -19,7 +19,7 @@ import { ObserverUi } from '@/gui/screen/game/ObserverUi';
 import { GameMenu } from '@/gui/screen/game/GameMenu';
 import { WorldView } from '@/gui/screen/game/WorldView';
 import { Eva } from '@/engine/sound/Eva';
-import { EvaSpecs } from '@/engine/sound/EvaSpecs';
+import { EvaSpecs, VoxType } from '@/engine/sound/EvaSpecs';
 import { SideType } from '@/game/SideType';
 import { HudFactory } from '@/gui/screen/game/HudFactory';
 import { Minimap } from '@/gui/screen/game/component/Minimap';
@@ -1255,7 +1255,8 @@ export class GameScreen extends RootScreen {
             }
             if (!localPlayer.isObserver) {
                 console.log('[Quit] play EVA_BattleControlTerminated');
-                eva.play('EVA_BattleControlTerminated');
+                // Retail passes INTERRUPT and the line's own priority (asm:1112947-1112950).
+                eva.play('EVA_BattleControlTerminated', VoxType.Interrupt);
             }
             this.pointer.lock();
             this.pointer.setVisible(false);
@@ -1417,7 +1418,7 @@ export class GameScreen extends RootScreen {
             }
         }
         if (!isObserver) {
-            eva?.play?.(isVictory ? 'EVA_YouAreVictorious' : 'EVA_YouHaveLost', true);
+            eva?.play?.(isVictory ? 'EVA_YouAreVictorious' : 'EVA_YouHaveLost');
         }
     }
     private hideGameResult(): void {
@@ -1431,6 +1432,8 @@ export class GameScreen extends RootScreen {
     // Retail HouseClass::Update waits on a 0 savour timer while a sound plays,
     // at most 120 ticks of the system timer (c:210205-210265). The rate of
     // that timer was not read; 2000 ms assumes 60 ticks per second.
+    // Eva.isPlaying is retail IsPlaying 0x7529E0: it runs the voice service and counts the
+    // lines still waiting, so this loop also starts a queued line once its gap has passed.
     private async waitForEva(eva: any, maxMs: number): Promise<void> {
         const start = performance.now();
         while (eva?.isPlaying?.() && performance.now() - start < maxMs) {
@@ -1446,9 +1449,10 @@ export class GameScreen extends RootScreen {
         try {
             // Fallback: onEnd fired with no onResultFlagged first. The map trigger
             // action ForceEnd does this: ForceEndExecutor.ts:4 gets the Game as its
-            // context and calls end() directly. ceiling: the EVA line queued here
-            // never starts (the loop stops below), so the popup leaves at once;
-            // retail's timing for ForceEnd was not read.
+            // context and calls end() directly. The EVA line queued here starts
+            // inside waitForEva below (Eva.isPlaying runs the voice service), so the
+            // popup stays for the line, at most 2000 ms. ceiling: retail's timing
+            // for ForceEnd was not read.
             if (!this.gameResult) {
                 this.showGameResult(game, localPlayer, eva);
             }

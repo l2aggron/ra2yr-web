@@ -2,7 +2,7 @@ import { describe, expect, test, spyOn } from 'bun:test';
 import '@/game/gameobject/trait/HarvesterTrait';
 import { IniFile } from '@/data/IniFile';
 import { SideType } from '@/game/SideType';
-import { EvaSpecs } from '@/engine/sound/EvaSpecs';
+import { EvaSpecs, VoxType } from '@/engine/sound/EvaSpecs';
 import { Eva } from '@/engine/sound/Eva';
 import { TriggerTextEvent } from '@/game/event/TriggerTextEvent';
 import { TriggerEvaEvent } from '@/game/event/TriggerEvaEvent';
@@ -229,5 +229,36 @@ describe('lightning storm launch message (AC-6, launch path)', () => {
         const { handler, added } = make();
         handler.handleGameEvent(launch(SuperWeaponType.MultiMissile));
         expect(added.length).toBe(0);
+    });
+});
+
+// Task eva-arbitration (yr-port 1.8c): the PlayIndex arguments of each caller (R14).
+// Retail action 21 passes (idx, 2, -1) (asm:1267384-1267388); every other caller passes
+// (-1, -1), so the line's own evamd Type= and Priority= decide.
+describe('EVA caller arguments (1.8c AC-21..AC-23)', () => {
+    const spyEva = () => {
+        const calls: any[][] = [];
+        return { calls, play: (...a: any[]) => { calls.push(a); } };
+    };
+    test('1.8c AC-21 a TriggerEva event plays its line as an Interrupt', () => {
+        const eva = spyEva();
+        const { handler } = make(eva);
+        handler.handleGameEvent(new TriggerEvaEvent('Mis_xS6_ZofiaGoToTheEast'));
+        expect(eva.calls).toEqual([['Mis_xS6_ZofiaGoToTheEast', VoxType.Interrupt]]);
+    });
+    test('1.8c AC-22 a SuperWeaponActivate event plays its line with no type argument', () => {
+        const eva = spyEva();
+        const { handler } = make(eva);
+        handler.handleGameEvent({
+            type: EventType.SuperWeaponActivate, target: SuperWeaponType.IronCurtain, noSfxWarning: false,
+            atTile: { rx: 1, ry: 1, z: 0 }, owner: player,
+        });
+        expect(eva.calls).toEqual([['EVA_IronCurtainActivated']]);
+    });
+    test('1.8c AC-23 a UnitPromote event of the local player plays EVA_UnitPromoted with no type argument', () => {
+        const eva = spyEva();
+        const { handler } = make(eva);
+        handler.handleGameEvent({ type: EventType.UnitPromote, target: { owner: player, veteranLevel: 'Veteran' } });
+        expect(eva.calls).toEqual([['EVA_UnitPromoted']]);
     });
 });

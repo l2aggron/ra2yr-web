@@ -3,6 +3,7 @@ import { isCrushKill } from '@/game/gameobject/unit/crush';
 import { EventType } from '@/game/event/EventType';
 import { SoundKey } from '@/engine/sound/SoundKey';
 import { ChannelType } from '@/engine/sound/ChannelType';
+import { VoxType } from '@/engine/sound/EvaSpecs';
 import { SoundControl } from '@/engine/sound/SoundSpecs';
 import { aiUiNames } from '@/game/gameopts/constants';
 import { Coords } from '@/game/Coords';
@@ -172,8 +173,9 @@ export class SoundHandler {
                 this.handleTriggerText(event);
                 break;
             case EventType.TriggerEva:
-                // An unknown name is warned about by Eva.play; nothing plays.
-                this.eva.play(event.soundId);
+                // Retail action 21 calls PlayIndex(idx, 2, -1): INTERRUPT, the line's own priority
+                // (asm:1267384-1267388). An unknown name is warned about by Eva.play; nothing plays.
+                this.eva.play(event.soundId, VoxType.Interrupt);
                 break;
             case EventType.Cheer:
                 this.sound.play(SoundKey.CheerSound, ChannelType.Effect);
@@ -451,7 +453,7 @@ export class SoundHandler {
         if (!event.noSfxWarning) {
             const eva = superWeaponActivateEvaByType.get(event.target);
             if (eva) {
-                this.eva.play(eva, true);
+                this.eva.play(eva);
             }
             const sound = superWeaponActivateSoundByType.get(event.target);
             if (sound) {
@@ -649,7 +651,7 @@ export class SoundHandler {
         if (event.target.owner === this.player) {
             const isElite = event.target.veteranLevel === 'Elite';
             this.sound.play(isElite ? SoundKey.UpgradeEliteSound : SoundKey.UpgradeVeteranSound, ChannelType.Effect);
-            this.eva.play('EVA_UnitPromoted', true);
+            this.eva.play('EVA_UnitPromoted');
         }
     }
     private handleCratePickupSound(event: any): void {

@@ -1,16 +1,21 @@
 import { ChannelType } from "./ChannelType";
+import { EvaPriority, VoxType } from "./EvaSpecs";
 interface EvaSpec {
     sound: string;
     priority: number;
-    queue?: boolean;
+    type?: VoxType;
 }
 interface EvaSpecs {
     getSpec(name: string): EvaSpec | undefined;
 }
+interface PlaybackHandle {
+    isPlaying(): boolean;
+    stop(): void;
+}
 interface Sound {
     getWavFile(name: string): any;
     audioSystem: {
-        playWavFile(file: any, channel: ChannelType): any;
+        playWavFile(file: any, channel: ChannelType): PlaybackHandle;
     };
 }
 interface Renderer {
@@ -19,67 +24,217 @@ interface Renderer {
         unsubscribe(handler: (time: number) => void): void;
     };
 }
+/** One waiting line: retail's 0x20-byte queue node (0x752590 c:699133-699144). */
+interface VoxNode {
+    name: string;
+    spec: EvaSpec;
+    type: VoxType;
+    priority: number;
+}
+/** Retail sets the gap to 500 ms each time a line starts (0x752760 c:699359). */
+const GAP_AFTER_START_MS = 500;
+/**
+ * The EVA voice, ported from retail VoxClass (gamemd 1.001). The IDA names in
+ * `gamemd.exe.c` are wrong here: 0x752480 "UpdateThemeManager" is `PlayIndex`,
+ * 0x752760 "UpdateThemes" is the service, 0x7529E0 is `IsPlaying`.
+ *
+ * State (retail globals): the current line (0xB1D4C4), the stream end time and the gap
+ * after it (0xB1D4D0), the QUEUED_INTERRUPT list (0xB1D3C8), the critical list
+ * (0xB1D3F0), the single pending slot (0xB1D4B8) and one QUEUE list per priority
+ * (0xB1D450 + 12 * priority).
+ */
 export class Eva {
     private evaSpecs: EvaSpecs;
     private sound: Sound;
     private renderer: Renderer;
-    private evaWaitingList: EvaSpec[] = [];
-    private lastEvaEventBySpec = new Map<EvaSpec, number>();
-    private currentEvaPlaying?: any;
+    private now: () => number;
+    /** Name of the last line started; retail keeps it until the service runs after the gap (R4). */
+    private currentName?: string;
+    private handle?: PlaybackHandle;
+    /** Wall-clock ms of the stream end; also set at start and when an interrupt stops a playing stream (R9). */
+    private endedAt = -Infinity;
+    private gapMs = 0;
+    private queuedInterrupts: VoxNode[] = [];
+    private critical: VoxNode[] = [];
+    private pending?: VoxNode;
+    /** QUEUE lists indexed by priority 0..3; unbounded FIFOs (0x752590 c:699149). */
+    private queues: VoxNode[][] = [[], [], [], []];
     /** Read-only probe for e2e scenarios: the wav name of every line started, in order. */
     // ceiling: grows by one entry per EVA line started for the life of the game (bounded by the voice
     // count per game); cap it or use a ring buffer if a long session ever matters.
     readonly playedSounds: string[] = [];
-    constructor(evaSpecs: EvaSpecs, sound: Sound, renderer: Renderer) {
+    /**
+     * @param now wall clock in whole milliseconds. Retail times the gap with the
+     *   performance counter in ms, not game frames (R9).
+     */
+    constructor(evaSpecs: EvaSpecs, sound: Sound, renderer: Renderer, now: () => number = () => Math.floor(performance.now())) {
         this.evaSpecs = evaSpecs;
         this.sound = sound;
         this.renderer = renderer;
+        this.now = now;
     }
-    private handleFrame = (time: number): void => {
-        if (this.currentEvaPlaying?.isPlaying()) {
-            this.evaWaitingList = this.evaWaitingList.filter((eva) => eva.queue);
-        }
-        else {
-            this.currentEvaPlaying = undefined;
-            this.evaWaitingList.sort((a, b) => b.priority - a.priority);
-            this.evaWaitingList = this.evaWaitingList.filter((eva) => time - (this.lastEvaEventBySpec.get(eva) || 0) >= 5000);
-            if (this.evaWaitingList.length) {
-                const nextEva = this.evaWaitingList.shift()!;
-                const wavFile = this.sound.getWavFile(nextEva.sound);
-                if (wavFile) {
-                    this.currentEvaPlaying = this.sound.audioSystem.playWavFile(wavFile, ChannelType.Voice);
-                    this.playedSounds.push(nextEva.sound); // ceiling: unbounded, see the field
-                    this.lastEvaEventBySpec.set(nextEva, time);
-                    this.evaWaitingList.splice(1);
-                }
-            }
-        }
+    /** Retail runs the service on every message pump, at least every 33 ms (R10). */
+    private handleFrame = (): void => {
+        this.service();
     };
     init(): void {
         this.renderer.onFrame.subscribe(this.handleFrame);
     }
     dispose(): void {
         this.renderer.onFrame.unsubscribe(this.handleFrame);
-        this.currentEvaPlaying?.stop();
+        this.handle?.stop();
+        this.handle = undefined;
+        this.currentName = undefined;
+        this.clearQueues();
     }
     /**
-     * True while an EVA line plays. Retail Audio::IsPlaying tests the playing
-     * sound only. The waiting list is not counted: it drains in handleFrame on
-     * renderer.onFrame, which stops with the animation loop.
+     * Retail `IsPlaying` 0x7529E0 (c:699399-699421): run the service first, then true
+     * while the stream plays or any line waits in a list or the pending slot (R11).
+     * A waiting line therefore counts, and polling this starts it once the gap has passed.
      */
     isPlaying(): boolean {
-        return Boolean(this.currentEvaPlaying?.isPlaying());
+        this.service();
+        return Boolean(this.handle?.isPlaying()) ||
+            this.queuedInterrupts.length > 0 ||
+            this.critical.length > 0 ||
+            this.pending !== undefined ||
+            this.queues.some((queue) => queue.length > 0);
     }
-    play(name: string, queue: boolean = false): void {
-        let spec = this.evaSpecs.getSpec(name);
-        if (spec) {
-            if (queue) {
-                spec = { ...spec, queue: true };
-            }
-            this.evaWaitingList.push(spec);
-        }
-        else {
+    /**
+     * Retail `VoxClass::PlayIndex(index, type, priority)` 0x752480 (c:699082-699114).
+     * An omitted or -1 `type` / `priority` takes the line's evamd `Type=` / `Priority=` (R1).
+     * Callers (R14): trigger action 21 passes Interrupt; EVA_BattleControlTerminated passes
+     * Interrupt; every other caller passes nothing.
+     */
+    play(name: string, type: VoxType | -1 = -1, priority: EvaPriority | -1 = -1): void {
+        const spec = this.evaSpecs.getSpec(name);
+        if (!spec) {
             console.warn(`No EVA with name ${name} was found. Skipping.`);
+            return;
         }
+        // R4 (c:699087-699088): the line that is current is ignored whatever the type, and
+        // the service does not run.
+        if (name === this.currentName) {
+            return;
+        }
+        const lineType = type === -1 ? spec.type ?? VoxType.Standard : type;
+        const linePriority = priority === -1 ? spec.priority : priority;
+        // R5 (c:699094-699111): INTERRUPT with a current line stops it, clears every list and
+        // the gap. Retail's stop callback 0x407A30 records the end time only while the stream
+        // still plays (c:6781-6785); after a natural end the recorded end stays, so with gap 0
+        // the interrupting line can start in this same call. With no current line INTERRUPT
+        // falls through to the STANDARD path below.
+        if (this.currentName !== undefined && lineType === VoxType.Interrupt) {
+            this.currentName = undefined;
+            if (this.handle) {
+                this.handle.stop();
+                this.handle = undefined;
+                this.endedAt = this.now();
+            }
+            this.clearQueues();
+            this.gapMs = 0;
+        }
+        // R6 (c:699112-699114, 0x752680 c:699171-699224): a line already waiting with the
+        // same type is not added again. Only the first node found is compared.
+        const queued = this.findQueued(name);
+        if (!queued || queued.type !== lineType) {
+            this.enqueue({ name, spec, type: lineType, priority: linePriority });
+        }
+        // R10: PlayIndex ends with a service call (c:699115).
+        this.service();
+    }
+    /** Retail enqueue 0x752590 (c:699133-699163), R7. A line that fits nowhere is dropped. */
+    private enqueue(node: VoxNode): void {
+        if (node.type === VoxType.QueuedInterrupt) {
+            this.queuedInterrupts.push(node);
+        }
+        else if (node.type === VoxType.Queue) {
+            this.queues[node.priority].push(node);
+        }
+        else if (node.priority === EvaPriority.Critical) {
+            this.critical.push(node);
+        }
+        else if (!this.queuedInterrupts.length &&
+            !this.critical.length &&
+            (!this.pending || this.pending.priority < node.priority)) {
+            this.pending = node;
+        }
+    }
+    /**
+     * Retail `FindByData` 0x752680 (c:699171-699224): the first node of this line, searched
+     * in the order critical list, pending slot, QUEUE lists priority 3 down to 0, QI list.
+     */
+    private findQueued(name: string): VoxNode | undefined {
+        const byName = (node: VoxNode) => node.name === name;
+        return this.critical.find(byName) ??
+            (this.pending?.name === name ? this.pending : undefined) ??
+            this.queues[3].find(byName) ??
+            this.queues[2].find(byName) ??
+            this.queues[1].find(byName) ??
+            this.queues[0].find(byName) ??
+            this.queuedInterrupts.find(byName);
+    }
+    /** Retail `ClearQueues` 0x752370 (c:699012-699058): pending slot and every list. */
+    private clearQueues(): void {
+        this.pending = undefined;
+        this.critical = [];
+        this.queuedInterrupts = [];
+        this.queues = [[], [], [], []];
+    }
+    /**
+     * Retail service 0x752760 (c:699272-699366), R8 and R9: nothing while the stream plays
+     * or while `now <= streamEnd + gap`; else the current line is cleared and one waiting
+     * line is started, picked QI head (drops the pending slot) > critical head (drops the
+     * pending slot) > pending slot > QUEUE lists priority 3 down to 0.
+     */
+    private service(): void {
+        const now = this.now();
+        if (this.handle) {
+            if (this.handle.isPlaying()) {
+                return;
+            }
+            // ceiling: the end is seen at the first poll after it, up to one renderer frame
+            // late; retail's stream callback records it at once and polls every 33 ms.
+            this.handle = undefined;
+            this.endedAt = now;
+        }
+        if (now <= this.endedAt + this.gapMs) {
+            return;
+        }
+        this.currentName = undefined;
+        const node = this.pickNext();
+        if (!node) {
+            return;
+        }
+        // Retail frees the node before it starts the stream (c:699341), so a line that does not start is lost.
+        // getWavFile logs the missing file.
+        const wavFile = this.sound.getWavFile(node.spec.sound);
+        if (!wavFile) {
+            return;
+        }
+        this.handle = this.sound.audioSystem.playWavFile(wavFile, ChannelType.Voice);
+        this.currentName = node.name;
+        this.gapMs = GAP_AFTER_START_MS;
+        this.endedAt = now;
+        this.playedSounds.push(node.spec.sound); // ceiling: unbounded, see the field
+    }
+    private pickNext(): VoxNode | undefined {
+        const head = this.queuedInterrupts.shift() ?? this.critical.shift();
+        if (head) {
+            this.pending = undefined;
+            return head;
+        }
+        if (this.pending) {
+            const node = this.pending;
+            this.pending = undefined;
+            return node;
+        }
+        for (let priority = EvaPriority.Critical; priority >= EvaPriority.Low; priority--) {
+            const node = this.queues[priority].shift();
+            if (node) {
+                return node;
+            }
+        }
+        return undefined;
     }
 }
