@@ -566,6 +566,8 @@ export class Gui {
                     setMuted: (muted: boolean) => this.audioSystem!.setMuted(muted)
                 };
                 this.sound = new Sound(soundAudioSystemAdapter, Engine.getSounds(), soundSpecs, audioVisualRules, document);
+                // e2e scenarios log which sounds the game starts through it (e2e/lib/audio.mjs).
+                debugRoot.sound = this.sound;
                 this.sound.initialize();
                 console.log('[Gui] Sound system initialized');
             }

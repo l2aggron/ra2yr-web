@@ -118,7 +118,7 @@ async function runScenario(entry) {
         // name used to be the default here, which meant 42 copies of the 720 MB
         // OPFS bundle on disk and a full reseed for every scenario that had never
         // run before.
-        const { context, page, video, windowSize } = await launch({
+        const { context, page, video, windowSize, audio } = await launch({
             profile: module.profile ?? config.profile, log: module.consoleFilter ?? null,
         });
         let booted = false;
@@ -129,6 +129,9 @@ async function runScenario(entry) {
         let runAt = null;
         let inner = null;
         let endAt = null;
+        let failure = null;
+        let reboot = false;
+        let ran = false;
         try {
             if (boot !== 'none') {
                 const menu = await toMenu(page, { shell: module.shell ?? true });
@@ -137,7 +140,10 @@ async function runScenario(entry) {
                     // E2E_MAP wins over the scenario's own `map` export; neither
                     // set, the lobby opens on whatever it remembers.
                     const map = config.map ?? module.map ?? null;
-                    const speed = await toSkirmish(page, { frame: module.frame ?? true, map });
+                    // Likewise E2E_START_POS over the scenario's `startPos`
+                    // (1-based); neither set, the lobby rolls the seat.
+                    const startPos = config.startPos ?? module.startPos ?? null;
+                    const speed = await toSkirmish(page, { frame: module.frame ?? true, map, startPos });
                     log(`  skirmish running at speed ${config.gameSpeed}`
                         + ` (lobby ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);
                 } else if (boot === 'mission') {
@@ -156,29 +162,44 @@ async function runScenario(entry) {
             runAt = Date.now();
             takeFailures();
             await module.run({ page, context, config, expect, table, section, log, sample, launch });
-            endAt = Date.now();
-            return conclude(name, null);
+            ran = true;
         } catch (error) {
-            endAt = Date.now();
             if (!booted && BROWSER_DIED.test(String(error)) && attempt === 0) {
                 log('  (the browser died before the scenario started; booting it once more)');
-                continue;
+                reboot = true;
+            } else {
+                failure = error;
             }
-            return conclude(name, error);
-        } finally {
-            await closeContext(context, { log });
-            const closedAt = Date.now();
-            const actionAt = actionMark.at ?? runAt;
-            const recording = await saveVideo(video, name, {
-                log, inner, size: windowSize,
-                tail: actionAt ? (closedAt - actionAt) / 1000 : 0,
-                keep: actionAt ? ((endAt ?? closedAt) - actionAt) / 1000 : 0,
-            });
-            if (recording) recordings.push(recording);
-            // After the settle: Chromium holds its files for a moment past close().
-            await settle(config.settleBetweenMs);
-            await dedupeAfter(profilesOf(module));
         }
+        endAt = Date.now();
+        // The recorders stop while the page is still there, so the last chunk
+        // reaches Node before the close tears the page down.
+        if (audio) await audio.flush(page, { log });
+        // Both ends of the close go to saveVideo: the video file ends somewhere
+        // between them, and it logs the span and places the cut on one of them.
+        const closing = Date.now();
+        await closeContext(context, { log });
+        const closedAt = Date.now();
+        if (closedAt - closing > 5000) log(`  (the browser took ${((closedAt - closing) / 1000).toFixed(1)} s to close)`);
+        const recording = await saveVideo(video, name, {
+            log, inner, size: windowSize, closing, closedAt, audio, actionAt: actionMark.at ?? runAt, endAt,
+        });
+        if (recording) recordings.push(recording.file);
+        // A scenario that asserts on the saved recording (its audio track, say)
+        // does it here, after the save and before the verdict. `recording` is
+        // null when the run did not record.
+        if (ran && module.afterRecording) {
+            try {
+                await module.afterRecording({ recording, config, expect, table, section, log });
+            } catch (error) {
+                failure = error;
+            }
+        }
+        // After the settle: Chromium holds its files for a moment past close().
+        await settle(config.settleBetweenMs);
+        await dedupeAfter(profilesOf(module));
+        if (reboot) continue;
+        return conclude(name, failure);
     }
     console.log(`=== ${name}: FAIL — the browser did not survive two boots`);
     return false;

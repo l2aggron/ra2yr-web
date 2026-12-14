@@ -120,7 +120,7 @@ the economy run fail on the map rather than on the miner (2026-09-07).
 | `E2E_BOOT_TIMEOUT_MS` | `300000` | how long a cold boot may take before the scenario fails |
 | `E2E_CLOSE_TIMEOUT_MS` | `30000` | how long a browser gets to exit before it is killed over CDP |
 | `E2E_SETTLE_BETWEEN_MS` | `5000` | pause between scenarios so a closing browser does not collide with the next launch |
-| `E2E_VIDEO` | off | `1` records each scenario to `e2e/out/<scenario>-<timestamp>.webm`, cut to the action and cropped to the canvas; `raw` keeps the uncut recording next to it as `-raw.webm` |
+| `E2E_VIDEO` | off | `1` records each scenario to `e2e/out/<scenario>-<timestamp>.webm`, cut to the action and cropped to the canvas, with the game's audio as its sound track; `raw` keeps the uncut recording next to it as `-raw.webm` and the recorded audio as `-audio.webm` |
 | `E2E_KEEP_GOING` | off | `1` makes a failed `expect` print its `FAIL` line and carry on; the scenario then ends `FAIL` listing every failed label and the run exits 1. One run shows every expectation a deliberate break turns red |
 | `E2E_FFMPEG` | `ffmpeg` | the ffmpeg that cuts and crops the recording (Playwright ships one under `ms-playwright/ffmpeg-*/` if PATH has none) |
 | `E2E_OUT_DIR` | the **main** checkout's `e2e/out` | where recordings land. The default is resolved through `git rev-parse --git-common-dir`, so a scenario run inside a worktree still writes to the one directory the operator watches — a recording left beside its branch dies with the worktree, and one did. Set it explicitly only when a run genuinely wants its own directory. |
@@ -168,6 +168,50 @@ because Playwright records the window's size and the ~90 px Chromium's own
 chrome takes come out as a grey band under the canvas. The raw recording is deleted unless
 `E2E_VIDEO=raw`; when the cut fails (no ffmpeg, an ffmpeg error) the raw file
 is kept under the final name and the reason is printed, not hidden.
+
+The recording carries the game's **sound track** as well (`lib/audio.mjs`).
+Playwright's `recordVideo` is video only, so a recorded launch installs an
+audio tap as an init script: every `AudioContext`'s `destination` getter
+answers with a bus `GainNode` that feeds a `MediaRecorder` (opus in webm,
+500 ms chunks handed to Node through a binding) and, through a gain of exactly
+0, the real output. Playwright's default `--mute-audio` stays on; the recorder
+taps the graph, not the device, so the machine stays silent twice over. The
+runner stops the recorders before it closes the browser, then muxes the audio
+into the cut in the same ffmpeg call. Neither file's own ends sit on the wall
+clock closely enough (measured by `e2e-audio-sync`: the audio's t=0 wandered by
+over 600 ms between runs, and the AudioContext clock fell up to 2.4 s behind the
+wall clock in a long run), so both are placed by an **end mark**: when the
+runner stops the recorders, the page goes white and a 15 kHz beep enters the
+recorder (never the speakers), in one JS task, after the scenario returned and
+so outside the cut. The cut's video starts the right number of wall seconds
+before the white frame; its audio the right number of AudioContext seconds
+before the beep, read off (wall, `currentTime`) pairs the page samples every
+250 ms, and stretched (`atempo`) when that clock ran off the wall clock inside
+the cut (`markedPlan`, `fileZero`, `ctxAt`, `audioWindow`). Every recorded run
+logs how long the browser took to close. Without the mark (no tap, or no
+white frame found) the video is counted back from its end (the close start
+plus Playwright's 1 s end pad) and saved **without** sound, and the log says
+why; a track that cannot be placed is not muxed. Without a recording there is
+no tap at all. The raw audio (`-audio.webm`) is kept only under
+`E2E_VIDEO=raw` or when it did not make it into the cut. `e2e-audio-sync` is
+the atomic check of all this: at each sound it flashes the page white in the
+same JS task, and asserts each sound's onset in the saved track within 150 ms
+of its flash's first frame in the saved picture (ffmpeg `signalstats`); it
+also checks the monitor gain 0. Run it again with `E2E_VIDEO=0` for the no-tap
+branch.
+
+A scenario that asserts on the saved file exports `afterRecording({ recording,
+config, expect, table, section, log })`: the runner calls it after the save and
+before the verdict, with `recording = { file, plan, audio, close }` (null when
+the run did not record). `installSoundLog` / `readSoundLog` / `waitForSound` log
+every sound the game starts with its wall time (through `__ra2debug.sound`;
+EVA and other direct wav plays as `wav:<file>`), `watchAudioErrors` collects the
+page's audio decode and playback errors, and `readTrackLevels` + `onsetCheck`
+(an onset over max(floor + 20 dB, -70 dBFS) after a quiet pre-window) /
+`onsetAt` / `peakIn` / `floorOf` read the cut's audio at a moment; `yr-sounds`
+uses all of them, writes a `.phases.json` sidecar with each
+review card's span in seconds of the cut, and cuts one clip per card into
+`<out>/yr-sounds/deck/`.
 
 ## The OPFS seed
 
@@ -393,6 +437,7 @@ export const boot = 'skirmish';        // optional, see below
 export const shell = false;            // optional: boot on the plain URL
 export const frame = false;            // optional: leave the camera at zoom 1, see Framing
 export const map = 'bayopigs.map';     // optional: the map to boot (E2E_MAP overrides); see the env table
+export const startPos = 2;             // optional: the 1-based lobby seat (E2E_START_POS overrides); unset, the lobby rolls it
 export const profile = 'my-profile';   // optional: a profile of its own instead of the shared one
 export const consoleFilter = /drain/;  // optional: page console lines to echo
 

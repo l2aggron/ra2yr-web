@@ -13,6 +13,11 @@ import { profileDir } from './profileStore.mjs';
 // The engine's own key, not a mirrored string, so a rename cannot desync the harness.
 import { StorageKey } from '../../src/LocalPrefs.ts';
 import { GameSpeed, panTo } from './game.mjs';
+import {
+    AUDIO_BINDING, AUDIO_MIME, AUDIO_TIMESLICE_MS, AudioCapture, CLOCK_MS, END_FLASH_MS, END_MARK_GAP_MS, MARKER, VIDEO_END_ANCHOR,
+    VIDEO_END_PAD_MS, audioWindow, cutArgs, cutPlan, describeStream, fileZero, flashOnsets, installAudioTap,
+    END_MARK_WINDOW_S, markedPlan, pickEndFlash, readFrameLevels, readMarkerOnsets, videoEndWall,
+} from './audio.mjs';
 
 /**
  * The first non-primary screen's working area, as `{ x, y, width, height }`
@@ -71,6 +76,10 @@ function placeWindow(windowPos, window, log) {
  * `window` and `dsf` default to the environment (E2E_WINDOW / E2E_DSF); a
  * `boot: 'self'` scenario overrides them per launch, which is the only way to
  * measure a layout across display scales or window sizes in one run.
+ *
+ * A recorded launch also returns `audio`, the `AudioCapture` of the page's
+ * audio tap (lib/audio.mjs); an unrecorded one returns `audio: null` and
+ * installs no tap.
  */
 export async function launch({
     profile = 'default', log = null, window = config.window, dsf = config.dsf,
@@ -114,6 +123,7 @@ export async function launch({
         // without a single retry.
         let context;
         let page;
+        let audio = null;
         try {
             context = await chromium.launchPersistentContext(userDataDir, {
                 headless: config.headless,
@@ -123,6 +133,19 @@ export async function launch({
                 ...(config.headless ? {} : { ignoreDefaultArgs: ['--headless'] }),
             });
             page = context.pages()[0] ?? (await context.newPage());
+            // The audio tap rides with the recording and only with it (AC-22):
+            // with video off the page keeps the AudioContext it always had.
+            if (recordVideo) {
+                audio = new AudioCapture();
+                const capture = audio;
+                await context.exposeBinding(AUDIO_BINDING, (_source, message) => capture.receive(message));
+                await context.addInitScript(installAudioTap,
+                    {
+                        binding: AUDIO_BINDING, timesliceMs: AUDIO_TIMESLICE_MS, mimeType: AUDIO_MIME,
+                        markerHz: MARKER.hz, markerS: MARKER.seconds, markerGain: MARKER.gain,
+                        clockMs: CLOCK_MS, flashMs: END_FLASH_MS, markGapMs: END_MARK_GAP_MS,
+                    });
+            }
         } catch (error) {
             lastError = error;
             console.log(`  (launch attempt ${attempt + 1} never opened a context: `
@@ -155,7 +178,7 @@ export async function launch({
             });
         }
         page.on('pageerror', (error) => console.log('  [pageerror]', String(error).slice(0, 300)));
-        return { context, page, video: page.video() ?? null, windowSize: placed.window };
+        return { context, page, video: page.video() ?? null, windowSize: placed.window, audio };
     }
     throw lastError;
 }
@@ -215,31 +238,32 @@ function canvasCrop(inner, size) {
 const CUT_LEAD_S = 0.8;
 
 /**
- * Of `raw`, keep `keep` seconds starting `tail` seconds before its end,
- * cropped, as `target`.
+ * Of `raw`, keep `plan.duration` seconds starting `plan.seekFromEnd` seconds
+ * before its end, cropped, as `target` -- with `audio` (`{ file, seek, tempo }`)
+ * muxed in on the same clock.
  *
- * The cut is measured back from the END of the file: the recording ends when
- * the context closes, a moment the runner has a clock for, whereas its start
+ * `plan` comes from the end mark when the page made one (`markedPlan`: the
+ * white frame in the video, the beep in the audio, so both sit on marks inside
+ * the media), else from the END of the file: the recording ends
+ * around the context's close, a span the runner has a clock for (which end of
+ * it is VIDEO_END_ANCHOR, measured by e2e-audio-sync), whereas its start
  * trails the launch by an unmeasured amount (the context comes up first, the
  * screencast attaches later -- a cut counted from the launch missed the first
  * second of the action). The recording is wall-clock paced (a 52.6 s run
  * gives a 52.56 s file), so seconds before the close are seconds before the
- * end. `keep` stops the footage where the scenario returned, so the seconds
+ * end. `duration` stops the footage where the scenario returned, so the seconds
  * the browser takes to close are not in it. Re-encodes, because a stream
  * copy can only cut on a keyframe.
  */
-function cutRecording(raw, target, { tail, keep, crop, log }) {
-    const args = ['-v', 'error', '-y', '-sseof', `-${(tail + CUT_LEAD_S).toFixed(1)}`, '-i', raw,
-        '-t', (keep + CUT_LEAD_S).toFixed(1),
-        ...(crop ? ['-vf', crop] : []), '-c:v', 'libvpx', '-crf', '10', '-b:v', '2M', target];
-    const result = spawnSync(config.ffmpeg, args, { encoding: 'utf8' });
+function cutRecording(raw, target, { plan, crop, audio, log }) {
+    const result = spawnSync(config.ffmpeg, cutArgs({ raw, target, plan, crop, audio }), { encoding: 'utf8' });
     if (result.error) {
         log(`  (recording not cut: ${config.ffmpeg} did not run -- ${result.error.message}; `
             + 'set E2E_FFMPEG or put ffmpeg on PATH)');
         return false;
     }
     if (result.status !== 0) {
-        log(`  (recording not cut: ${config.ffmpeg} exited ${result.status}: `
+        log(`  (recording not cut${audio ? ' with its audio' : ''}: ${config.ffmpeg} exited ${result.status}: `
             + `${(result.stderr ?? '').trim().slice(0, 300)})`);
         return false;
     }
@@ -247,21 +271,150 @@ function cutRecording(raw, target, { tail, keep, crop, log }) {
 }
 
 /**
+ * The end mark's white page in the raw video: the pts of its first frame,
+ * searched in the file's last END_MARK_SEARCH_S (the mark goes up after the
+ * scenario returned, so the last flash there is it). Null, logged, when the
+ * page made no mark or no white frame is found.
+ */
+const END_MARK_SEARCH_S = 15;
+function videoMark(audio, raw, close, log) {
+    if (!audio?.videoMarker) {
+        log('  (no end mark: the page did not put it up -- the cut is counted back from the file\'s end, without sound)');
+        return null;
+    }
+    const levels = readFrameLevels(config.ffmpeg, raw, { lastS: END_MARK_SEARCH_S });
+    if (levels.error) {
+        log(`  (the end mark could not be read from the raw video -- ${levels.error}; cut from the end, without sound)`);
+        return null;
+    }
+    const onsets = flashOnsets(levels.frames);
+    // The last frame is the file's end; the close clock says how far before it the mark went up.
+    const lastS = levels.frames.at(-1)?.t;
+    const expectedS = lastS === undefined ? null : lastS - (close.endWall - audio.videoMarker.wall) / 1000;
+    const flashS = expectedS === null ? null : pickEndFlash(onsets, expectedS);
+    if (flashS === null) {
+        log(`  (no white frame within ${END_MARK_WINDOW_S} s of where the close puts the end mark`
+            + ` (${expectedS?.toFixed(3) ?? '-'} s; flashes at ${onsets.map((t) => t.toFixed(3)).join(', ') || 'none'})`
+            + ' -- the cut is counted back from the file\'s end, without sound)');
+        return null;
+    }
+    return { flashS, wall: audio.videoMarker.wall };
+}
+
+/**
+ * The audio of the cut, written next to the recording: the tap's stream that
+ * covers it, its t=0 on the context clock from its beeps (`fileZero`), and
+ * the seek and stretch that put it under the cut's frames (`audioWindow`).
+ * Null, with the reason logged, when there is none to mux or it cannot be
+ * placed: a track that is not placed is not muxed.
+ */
+function audioForCut(audio, plan, rawAudio, log) {
+    if (!audio) {
+        log('  (audio: no tap on this launch)');
+        return null;
+    }
+    const endWall = plan.startWall + plan.duration * 1000;
+    const { chosen, others, covers } = audio.pick(plan.startWall, endWall);
+    for (const stream of others) log(`  (audio: not muxed -- ${describeStream(stream)})`);
+    if (!chosen) {
+        log('  (audio: the page recorded nothing -- no AudioContext reached `running` with its destination read;'
+            + ' the video is saved without a sound track)');
+        return null;
+    }
+    const written = AudioCapture.write(chosen, rawAudio);
+    const found = readMarkerOnsets(config.ffmpeg, rawAudio);
+    if (found.error) {
+        log(`  (audio not muxed: the marker beeps could not be read -- ${found.error})`);
+        return null;
+    }
+    const zero = fileZero(chosen.markers, found.onsets);
+    const clock = [...chosen.clock].sort((a, b) => a[0] - b[0]);
+    if (zero.ctxZero === null || clock.length < 2) {
+        log(`  (audio not muxed: ${zero.beeps} marker beep(s) found and ${clock.length} clock sample(s) --`
+            + ' the track cannot be placed under the picture)');
+        return null;
+    }
+    const { seek, tempo } = audioWindow({ clock, ctxZero: zero.ctxZero, startWall: plan.startWall, durationS: plan.duration });
+    // How far the context clock trailed the wall clock over the take: what a
+    // wall-clock placement would have been off by.
+    const lagMs = (from, to) => Math.round((to[0] - from[0]) - (to[1] - from[1]) * 1000);
+    log(`  audio: ${describeStream(chosen)}; ${zero.beeps} beep(s) at ${found.onsets.map((t) => t.toFixed(3)).join(', ')} s`
+        + ` put t=0 at context ${zero.ctxZero.toFixed(3)} s (start beep ${zero.fromStart?.toFixed(3) ?? '-'}:`
+        + ` ${zero.dropMs ?? '?'} ms of frames lost between them); the context clock trailed the wall by`
+        + ` ${lagMs(clock[0], clock.at(-1))} ms over ${((clock.at(-1)[0] - clock[0][0]) / 1000).toFixed(1)} s;`
+        + ` cut starts ${seek.toFixed(3)} s into the file, tempo ${tempo}`
+        + (covers ? '' : ' (the recorder began after the cut start; the gap is silence)')
+        + (written.gaps ? `; ${written.gaps} chunk(s) missing from the sequence` : ''));
+    return {
+        file: rawAudio, seek, tempo, stream: chosen.key, covers, ctxZero: zero.ctxZero, beeps: zero.beeps,
+        dropMs: zero.dropMs, beginWall: chosen.beginWall, startedWall: chosen.startedWall,
+    };
+}
+
+/**
+ * Rename `from` to `to`, waiting out a lock for up to `waitMs`. A browser that
+ * had to be killed over CDP (closeContext) leaves Playwright's encoder still
+ * writing the recording for a while, and an immediate rename then threw EBUSY
+ * out of the runner (measured 2026-12-14, yr-sounds). Gives up with a log line
+ * rather than a throw: a lost recording must not take the verdict with it.
+ */
+async function renameWhenFree(from, to, log, waitMs = 60_000) {
+    const started = Date.now();
+    for (;;) {
+        try {
+            fs.renameSync(from, to);
+            const waited = Date.now() - started;
+            if (waited >= 1000) log(`  (the recording was locked for ${(waited / 1000).toFixed(1)} s after the close)`);
+            return true;
+        } catch (error) {
+            if (error?.code !== 'EBUSY' && error?.code !== 'EPERM') throw error;
+            if (Date.now() - started > waitMs) {
+                log(`  (recording not saved: ${from} stayed locked for ${waitMs / 1000} s -- ${error.code})`);
+                return false;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+    }
+}
+
+/**
  * Save the recording Playwright wrote for this context as
  * `out/<name>-<timestamp>.webm`. Called AFTER the context is closed -- the file
  * is only finalised then.
  *
- * With `tail` (seconds from the scenario's action mark to the close), `keep`
- * (seconds from that mark to the scenario's return), `inner` (the page's
- * inner size) and `size` (the recording's, i.e. the window's as launched) the
- * saved file is the action only, cropped to the canvas; the raw recording is
- * deleted unless E2E_VIDEO=raw, or kept uncut when the cut fails, which is
- * reported rather than hidden.
+ * With `actionAt` (the wall time of the scenario's action mark), `endAt`
+ * (of its return), `closing` and `closedAt` (just before the close started
+ * and just after it returned), `inner` (the page's inner size) and `size` (the
+ * recording's, i.e. the window's as launched) the saved file is the action
+ * only, cropped to the canvas; the raw recording is deleted unless
+ * E2E_VIDEO=raw, or kept uncut when the cut fails, which is reported rather
+ * than hidden. With `audio` (the launch's `AudioCapture`, flushed: it holds
+ * the end mark) the cut is placed by the mark's white frame and carries the
+ * game's sound placed by the mark's beep (lib/audio.mjs); without the mark it
+ * is counted back from the file's end (VIDEO_END_ANCHOR + VIDEO_END_PAD_MS)
+ * and saved without sound. The raw audio is kept whenever it did not make it
+ * into the cut, and under E2E_VIDEO=raw.
+ *
+ * Returns `{ file, plan, audio, close }`: `plan` is the cut in wall-clock terms
+ * (`markedPlan` or `cutPlan`; null when uncut), `audio` what was muxed (null
+ * when nothing), `close` the close's times.
  */
 export async function saveVideo(video, name, {
-    log = console.log, tail = 0, keep = tail, inner = null, size = config.window,
+    log = console.log, actionAt = null, endAt = null, inner = null, size = config.window,
+    closing = null, closedAt = null, audio = null,
 } = {}) {
     if (!video) return null;
+    const close = {
+        closing: closing ?? closedAt ?? Date.now(),
+        closedAt: closedAt ?? closing ?? Date.now(),
+        anchor: VIDEO_END_ANCHOR,
+        padMs: VIDEO_END_PAD_MS,
+    };
+    close.ms = close.closedAt - close.closing;
+    close.endWall = videoEndWall(close);
+    log(`  close: ${close.ms} ms from the close call to its return`);
+    const tail = actionAt ? (close.endWall - actionAt) / 1000 : 0;
+    const keep = actionAt && endAt ? (endAt - actionAt) / 1000 : 0;
     let source;
     try {
         source = await video.path();
@@ -276,8 +429,9 @@ export async function saveVideo(video, name, {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const target = path.join(config.outDir, `${name}-${stamp}.webm`);
     const raw = path.join(config.outDir, `${name}-${stamp}-raw.webm`);
+    const rawAudio = path.join(config.outDir, `${name}-${stamp}-audio.webm`);
     fs.mkdirSync(config.outDir, { recursive: true });
-    fs.renameSync(source, raw);
+    if (!(await renameWhenFree(source, raw, log))) return null;
     const dir = path.dirname(source);
     // Playwright writes into a per-context directory; drop it once it is empty
     // so `out/` holds recordings and nothing else.
@@ -285,24 +439,53 @@ export async function saveVideo(video, name, {
 
     const mb = (file) => `${(fs.statSync(file).size / 1e6).toFixed(1)} MB`;
     let cut = false;
+    let plan = null;
+    let muxed = null;
     if (tail > 0) {
-        cut = cutRecording(raw, target, { tail, keep, crop: inner ? canvasCrop(inner, size) : null, log });
+        const mark = audio ? videoMark(audio, raw, close, log) : null;
+        if (mark) {
+            plan = markedPlan({
+                flashS: mark.flashS, markerWall: mark.wall, startWall: actionAt - CUT_LEAD_S * 1000,
+                duration: keep + CUT_LEAD_S,
+            });
+            log(`  end mark: white frame at ${mark.flashS.toFixed(3)} s of the raw video; the cut starts at`
+                + ` ${plan.startS.toFixed(3)} s (${((close.endWall - mark.wall) / 1000).toFixed(3)} s after the mark`
+                + ` would have been the file's end by \`${VIDEO_END_ANCHOR}\` + ${VIDEO_END_PAD_MS} ms)`);
+        } else {
+            plan = cutPlan({ endWall: close.endWall, tail, keep, lead: CUT_LEAD_S });
+        }
+        const crop = inner ? canvasCrop(inner, size) : null;
+        muxed = plan.by === 'marker' ? audioForCut(audio, plan, rawAudio, log) : null;
+        cut = cutRecording(raw, target, { plan, crop, audio: muxed, log });
+        if (!cut && muxed) {
+            log('  (cutting again without the audio, so the video is not lost with it)');
+            muxed = null;
+            cut = cutRecording(raw, target, { plan, crop, audio: null, log });
+        }
     } else {
         log('  (recording not cut: the scenario never reached its action)');
+    }
+    // Kept when asked for, and when it did not make it into the saved file.
+    const keepAudio = config.videoRaw || !cut || !muxed;
+    if (fs.existsSync(rawAudio)) {
+        if (keepAudio) log(`  raw audio kept: ${rawAudio} (${mb(rawAudio)})`);
+        else fs.unlinkSync(rawAudio);
     }
     if (!cut) {
         fs.renameSync(raw, target);
         log(`  video: ${target} (${mb(target)}, uncut)`);
-        return target;
+        return { file: target, plan: null, audio: null, close };
     }
-    const span = `${keep.toFixed(1)} s of the run, from ${tail.toFixed(1)} s before its end`;
+    const span = `${keep.toFixed(1)} s of the run, `
+        + (plan.by === 'marker' ? `from ${plan.startS.toFixed(3)} s of the raw file (end mark)` : `from ${tail.toFixed(1)} s before its end`)
+        + (muxed ? ', with its audio' : ', no audio');
     if (config.videoRaw) {
         log(`  video: ${target} (${mb(target)}, ${span}); raw kept: ${raw} (${mb(raw)})`);
     } else {
         fs.unlinkSync(raw);
         log(`  video: ${target} (${mb(target)}, ${span})`);
     }
-    return target;
+    return { file: target, plan, audio: muxed, close };
 }
 
 const uiText = (page) =>
@@ -583,7 +766,7 @@ export async function frameGame(page, zoom = config.zoom) {
  * the read-back is checked through the engine's own `GameSpeed.computeGameSpeed`
  * rather than a mirrored table.
  */
-export async function toSkirmish(page, { speed = config.gameSpeed, frame = true, map = null } = {}) {
+export async function toSkirmish(page, { speed = config.gameSpeed, frame = true, map = null, startPos = config.startPos } = {}) {
     if (map) await setLobbyMap(page, map);
     await click(page, 'Skirmish');
     await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
@@ -610,9 +793,9 @@ export async function toSkirmish(page, { speed = config.gameSpeed, frame = true,
         console.log(`  map: ${loaded} (requested)`);
     }
     await setLobbySpeed(page, speed);
-    if (config.startPos !== null) {
-        await setLobbyStartPos(page, config.startPos);
-        console.log(`  start position: ${config.startPos} (E2E_START_POS)`);
+    if (startPos !== null) {
+        await setLobbyStartPos(page, startPos);
+        console.log(`  start position: ${startPos}${startPos === config.startPos ? ' (E2E_START_POS)' : ' (the scenario\'s own)'}`);
     }
     await page.evaluate(() => window.__ra2debug.skirmishLobby.startGame());
     await page.waitForFunction(
