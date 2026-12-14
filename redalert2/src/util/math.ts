@@ -37,3 +37,22 @@ export function fnv32a(data: Uint8Array | number[]): number {
     }
     return hash >>> 0;
 }
+// One scratch buffer for every call: pushHashDouble allocates nothing.
+const hashDoubleView = new DataView(new ArrayBuffer(8));
+/**
+ * Appends the 8 little-endian bytes of a double to a hash term list (SPEC-NET-HASHCOV-1).
+ * `fnv32a` folds each term through ToInt32, so a fraction passed as one term is lost:
+ * `fnv32a([0.25])` equals `fnv32a([0])`. Every NaN and `undefined` write the canonical
+ * quiet NaN 0x7FF8000000000000, because DataView may keep a NaN's payload and sign, and
+ * two engines can differ there.
+ */
+export function pushHashDouble(out: number[], value: number | undefined): void {
+    if (value === undefined || Number.isNaN(value)) {
+        out.push(0, 0, 0, 0, 0, 0, 0xf8, 0x7f);
+        return;
+    }
+    hashDoubleView.setFloat64(0, value, true);
+    for (let i = 0; i < 8; i++) {
+        out.push(hashDoubleView.getUint8(i));
+    }
+}

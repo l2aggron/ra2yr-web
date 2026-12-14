@@ -5,6 +5,7 @@ import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { NotifyDestroy } from "@/game/gameobject/trait/interface/NotifyDestroy";
 import { VeteranLevel } from "@/game/gameobject/unit/VeteranLevel";
 import { isNotNullOrUndefined } from "@/util/typeGuard";
+import { fnv32a } from "@/util/math";
 interface GameObject {
     veteranLevel: VeteranLevel;
     rules: GameObjectRules;
@@ -220,6 +221,29 @@ export class ArmedTrait implements NotifyTick, NotifyDestroy {
             context.obj.transportTrait?.units.find(unit => unit === gameObject))
             return;
         this.deathWeapon.fire(target.createTarget(gameObject, gameObject.tile), target as any);
+    }
+    /**
+     * SPEC-NET-HASHCOV-2: the special weapon index, then each weapon slot's own hash (-1
+     * for an empty slot). Skipped: deathWeapon fires once, on destruction, from its
+     * starting state; guardWeaponRangeOverride is read from the rules at construction.
+     */
+    getHash(): number {
+        return fnv32a([
+            this.specialWeaponIndex,
+            this.primaryWeapon?.getHash() ?? -1,
+            this.secondaryWeapon?.getHash() ?? -1,
+        ]);
+    }
+    debugGetState(): {
+        specialWeaponIndex: number;
+        primary: ReturnType<Weapon['debugGetState']> | null;
+        secondary: ReturnType<Weapon['debugGetState']> | null;
+    } {
+        return {
+            specialWeaponIndex: this.specialWeaponIndex,
+            primary: this.primaryWeapon?.debugGetState() ?? null,
+            secondary: this.secondaryWeapon?.debugGetState() ?? null,
+        };
     }
     public dispose(): void {
         this.gameObject = undefined!;

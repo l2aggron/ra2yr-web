@@ -1,3 +1,4 @@
+import { fnv32a } from '@/util/math';
 import { ArmorType } from "@/game/type/ArmorType";
 import { X87Chop } from "@/game/math/X87Chop";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
@@ -1263,6 +1264,58 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             }
             this.distributedFireHistory.set(e.target, 50);
         }
+    }
+    /**
+     * SPEC-NET-HASHCOV-2, in debugGetState key order. Other objects go in as ids. Skipped:
+     * lastFiredWeapon (render only); rangeHelper and losHelper (helpers, no state).
+     * ceiling: the tasks this trait queues (taskRunner, opportunityFireTask,
+     * crushOverrideMove, overrideAttackTask, overrideResumedTask) are not folded: task
+     * internals have no getHash yet, and the unit's order queue (UnitOrderTrait) folds
+     * the task statuses. Upgrade path: a getHash per task class.
+     */
+    getHash(): number {
+        const state = this.debugGetState();
+        const out = [
+            state.disabled ? 1 : 0,
+            state.attackState,
+            state.currentTargetObj,
+            state.currentTargetRx,
+            state.currentTargetRy,
+            state.passiveScanCooldownTicks,
+            state.retaliateTarget,
+            state.crushOverrideTarget,
+            state.overrideAttacker,
+            this.distributedFireHistory.size,
+        ];
+        for (const [target, ticks] of this.distributedFireHistory) {
+            out.push(target.id, ticks);
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): {
+        disabled: boolean;
+        attackState: AttackState;
+        currentTargetObj: number;
+        currentTargetRx: number;
+        currentTargetRy: number;
+        passiveScanCooldownTicks: number;
+        retaliateTarget: number;
+        crushOverrideTarget: number;
+        overrideAttacker: number;
+        distributedFireHistory: number[][];
+    } {
+        return {
+            disabled: this.disabled,
+            attackState: this.attackState,
+            currentTargetObj: this.currentTarget?.obj?.id ?? -1,
+            currentTargetRx: this.currentTarget?.tile?.rx ?? -1,
+            currentTargetRy: this.currentTarget?.tile?.ry ?? -1,
+            passiveScanCooldownTicks: this.passiveScanCooldownTicks,
+            retaliateTarget: this.retaliateTarget?.id ?? -1,
+            crushOverrideTarget: this.crushOverrideTarget?.id ?? -1,
+            overrideAttacker: this.overrideAttacker?.id ?? -1,
+            distributedFireHistory: [...this.distributedFireHistory].map(([target, ticks]) => [target.id, ticks]),
+        };
     }
     dispose(): void {
         this.distributedFireHistory.clear();

@@ -1,3 +1,4 @@
+import { fnv32a, pushHashDouble } from '@/util/math';
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { NotifyDestroy } from "@/game/gameobject/trait/interface/NotifyDestroy";
@@ -371,5 +372,62 @@ export class MoveTrait {
     }
     dispose(): void {
         this.gameObject = undefined as any;
+    }
+
+    /**
+     * SPEC-NET-HASHCOV-2, in debugGetState key order; doubles as 8 bytes each. Skipped:
+     * locomotor (MoveTask builds a new one per move from the fields hashed here);
+     * currentWaypoint, lastTargetOffset, lastVelocity and lastMoveResult (written, never
+     * read); tileOccupation (the shared map index).
+     * ceiling: hoverMotion.heading (a HoverHeading) is not folded, only the hover
+     * motion's presence, speed fraction and step tick; upgrade path: a getHash on
+     * HoverHeading folded here.
+     */
+    getHash(): number {
+        const out = [this.disabled ? 1 : 0, this.moveState, this.collisionState];
+        pushHashDouble(out, this.velocity.x);
+        pushHashDouble(out, this.velocity.y);
+        pushHashDouble(out, this.velocity.z);
+        pushHashDouble(out, this.gameObject.direction);
+        out.push(this.reservedPathNodes.length);
+        for (const node of this.reservedPathNodes) {
+            out.push(node.tile.rx, node.tile.ry);
+        }
+        pushHashDouble(out, this.jumpjetWobblePhase);
+        out.push(this.hoverMotion ? 1 : 0);
+        pushHashDouble(out, this.hoverMotion?.speedFraction);
+        out.push(this.hoverMotion?.stepTick ?? -1, this.lastTeleportTick ?? -1);
+        return fnv32a(out);
+    }
+    debugGetState(): {
+        disabled: boolean;
+        moveState: MoveState;
+        collisionState: CollisionState;
+        velocityX: number;
+        velocityY: number;
+        velocityZ: number;
+        direction: number;
+        reservedPathNodes: Array<{ rx: number; ry: number }>;
+        jumpjetWobblePhase: number;
+        hoverMotion: boolean;
+        hoverSpeedFraction: number | null;
+        hoverStepTick: number;
+        lastTeleportTick: number;
+    } {
+        return {
+            disabled: this.disabled,
+            moveState: this.moveState,
+            collisionState: this.collisionState,
+            velocityX: this.velocity.x,
+            velocityY: this.velocity.y,
+            velocityZ: this.velocity.z,
+            direction: this.gameObject.direction,
+            reservedPathNodes: this.reservedPathNodes.map((node) => ({ rx: node.tile.rx, ry: node.tile.ry })),
+            jumpjetWobblePhase: this.jumpjetWobblePhase,
+            hoverMotion: !!this.hoverMotion,
+            hoverSpeedFraction: this.hoverMotion?.speedFraction ?? null,
+            hoverStepTick: this.hoverMotion?.stepTick ?? -1,
+            lastTeleportTick: this.lastTeleportTick ?? -1,
+        };
     }
 }

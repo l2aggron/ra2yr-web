@@ -209,7 +209,7 @@ describe('MindControllerTrait overload', () => {
         c.tick(300);
         expect(c.hp()).toBe(450);
         // the cycle is still running: a free tier reloads frames[0] = 30 too
-        expect(c.trait.getHash()).toBeGreaterThan(0);
+        expect(c.trait.debugGetState().overloadTimer).toBeGreaterThan(0);
     });
     test('AC-8: no lists (RA2 rules) -> never damages', () => {
         const c = makeController({ count: [], damage: [], frames: [] });

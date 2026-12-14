@@ -1,3 +1,4 @@
+import { fnv32a } from '@/util/math';
 import { NotifyTick } from './interface/NotifyTick';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { GameObject } from '@/game/gameobject/GameObject';
@@ -102,6 +103,18 @@ export class MindControllableTrait {
                 this.restore(world);
             }
         }
+    }
+    /**
+     * SPEC-NET-HASHCOV-2: the controller as an id, the permanent flag, and whether a
+     * previous owner is held. Skipped: linkDrawFrames (render, see its comment).
+     * ceiling: prevOwner is folded as presence only; the house it names is not, and
+     * neither is the object's own owner. Upgrade path: row 8.2c-3 folds the owner.
+     */
+    getHash(): number {
+        return fnv32a([this.controller?.id ?? -1, this.permanent ? 1 : 0, this.prevOwner ? 1 : 0]);
+    }
+    debugGetState(): { controller: number; permanent: boolean; prevOwner: boolean } {
+        return { controller: this.controller?.id ?? -1, permanent: this.permanent, prevOwner: !!this.prevOwner };
     }
     dispose(): void {
         this.gameObject = undefined as any;

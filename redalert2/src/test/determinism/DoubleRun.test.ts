@@ -14,7 +14,8 @@
 // the scripted player's own actions take effect, the hash keeps changing),
 // and the comparator is fired on purpose by a run that draws one extra
 // random number before update() of a known tick (AC-2), and by a run that
-// changes one object field without touching the generator (AC-9). Acceptance
+// changes one object field without touching the generator (AC-9), and by a run
+// that adds a quarter of experience to one object (task hash-coverage AC-21). Acceptance
 // criteria AC-1..AC-9 of kflow/tasks/ACTIVE/determinism-double-run; each test names the one it
 // decides (AC-6, B created only after A finished, is getRuns below; AC-8 is the
 // measured time of this file).
@@ -236,6 +237,8 @@ interface RunResult {
     report: DesyncReport;
     /** `foldGameParts(getHashParts())` beside `getHash()` at checkpoints of the run (desync-report AC-1). */
     foldChecks: Array<{ tick: number; fold: number; hash: number }>;
+    /** Two `getHash()` calls in a row after tick PERTURB_TICK, and the generator's last value around them (hash-coverage AC-19, AC-20). */
+    hashTwice: { first: number; second: number; lastRandomBefore: number; lastRandomAfter: number };
 }
 
 function census(game: any): Map<string, PlayerCensus> {
@@ -282,6 +285,7 @@ async function runGame(ticks: number, perturb?: (game: any, tick: number) => voi
         let parts: GameHashParts | undefined;
         let state: unknown = null;
         let stopTick = -1;
+        let hashTwice: RunResult['hashTwice'] | undefined;
         const foldChecks: RunResult['foldChecks'] = [];
         for (let n = 0; n < ticks; n++) {
             const tick = game.currentTick;
@@ -293,7 +297,16 @@ async function runGame(ticks: number, perturb?: (game: any, tick: number) => voi
             if (game.currentTick !== tick + 1) {
                 throw new Error(`tick ${tick} did not advance the game (status ${game.status}, now ${game.currentTick})`);
             }
-            hashes.push(game.getHash());
+            if (tick === PERTURB_TICK) {
+                const prng = (game as any).prng;
+                const lastRandomBefore = prng.getLastRandom();
+                const first = game.getHash();
+                const second = game.getHash();
+                hashTwice = { first, second, lastRandomBefore, lastRandomAfter: prng.getLastRandom() };
+                hashes.push(first);
+            } else {
+                hashes.push(game.getHash());
+            }
             if (tick === PERTURB_TICK || tick % 400 === 0) {
                 const checked = game.getHashParts();
                 foldChecks.push({ tick, fold: foldGameParts(checked), hash: hashes[tick] });
@@ -316,6 +329,7 @@ async function runGame(ticks: number, perturb?: (game: any, tick: number) => voi
             botNames: game.getCombatants().filter((player: any) => player.isAi).map((player: any) => player.name),
             scriptedActions,
             foldChecks,
+            hashTwice: hashTwice!,
             report: buildDesyncReport({
                 gameId: SEED_GAME_ID, buildId: 'test', localPlayer: SCRIPTED_PLAYER, remotePeerId: 'other',
                 tick: PERTURB_TICK, stopTick, localHash: hashes[PERTURB_TICK], remoteHash: 0,
@@ -362,9 +376,14 @@ function getRuns() {
  * The two perturbed runs, each played once per file and read by the hash tests (AC-2, AC-9) and
  * the report tests (desync-report AC-3..6): the same game, the same single change.
  */
-const perturbedState: { prngAt?: number; hp?: { tick: number; before: number; after: number; conYardId: number } } = {};
+const perturbedState: {
+    prngAt?: number;
+    hp?: { tick: number; before: number; after: number; conYardId: number };
+    xp?: { tick: number; before: number; after: number; objectId: number; name: string };
+} = {};
 let prngRun: Promise<RunResult> | undefined;
 let hpRun: Promise<RunResult> | undefined;
+let xpRun: Promise<RunResult> | undefined;
 function getPrngRun() {
     prngRun ??= runGame(PERTURB_RUN_TICKS, (game, tick) => {
         if (tick !== PERTURB_TICK) return;
@@ -386,6 +405,23 @@ function getHpRun() {
         perturbedState.hp = { tick, before, after: health.getHitPoints(), conYardId: conYard.id };
     });
     return hpRun;
+}
+/**
+ * Task hash-coverage AC-21/22: a quarter of experience on the first object that has a
+ * VeteranTrait. Before 8.2c-1 no getHash read `xp`, and a fraction folded through
+ * ToInt32 would vanish even if one did; pushHashDouble keeps it.
+ */
+function getXpRun() {
+    xpRun ??= runGame(PERTURB_RUN_TICKS, (game, tick) => {
+        if (tick !== PERTURB_TICK) return;
+        const veteran = game.world.getAllObjects().find((obj: any) => obj.veteranTrait);
+        if (!veteran) return;
+        const trait = veteran.veteranTrait;
+        const before = trait.xp;
+        trait.xp = before + 0.25;
+        perturbedState.xp = { tick, before, after: trait.xp, objectId: veteran.id, name: veteran.name };
+    });
+    return xpRun;
 }
 
 describe.skipIf(!gameRes.dir)('determinism double run (real games, one seed)', () => {
@@ -479,6 +515,44 @@ describe.skipIf(!gameRes.dir)('determinism double run (real games, one seed)', (
         expect(diff.trait).toBe('HealthTrait');
         expect(diff.field).toBe('hitPoints');
         expect(diff.b).toBe((diff.a as number) - 1);
+    }, RUN_TIMEOUT_MS);
+
+    // Task hash-coverage (yr-port 8.2c-1): the wider hash on the same real games.
+
+    test('hash-coverage AC-19: game.getHash() twice in a row returns one value', async () => {
+        const { a, b } = await getRuns();
+        for (const run of [a, b]) {
+            expect(run.hashTwice.second).toBe(run.hashTwice.first);
+            expect(run.hashTwice.first).toBe(run.hashes[PERTURB_TICK]);
+        }
+    }, RUN_TIMEOUT_MS);
+
+    test('hash-coverage AC-20: game.getHash() draws no random number', async () => {
+        const { a } = await getRuns();
+        expect(a.hashTwice.lastRandomAfter).toBe(a.hashTwice.lastRandomBefore);
+    }, RUN_TIMEOUT_MS);
+
+    test('hash-coverage AC-21: a quarter of xp on one object before update() of tick k fails the comparison at exactly tick k', async () => {
+        const { a } = await getRuns();
+        const perturbed = await getXpRun();
+        const changed = perturbedState.xp;
+        expect(changed?.tick).toBe(PERTURB_TICK);
+        expect(changed!.after).toBe(changed!.before + 0.25);
+        const mismatch = firstMismatch(a.hashes, perturbed.hashes, PERTURB_RUN_TICKS);
+        expect(mismatch).toEqual({ tick: PERTURB_TICK, hashA: a.hashes[PERTURB_TICK], hashB: perturbed.hashes[PERTURB_TICK] });
+    }, RUN_TIMEOUT_MS);
+
+    test('hash-coverage AC-22: the diff of that run names the object, VeteranTrait and xp', async () => {
+        const { a } = await getRuns();
+        const perturbed = await getXpRun();
+        const changed = perturbedState.xp!;
+        const diff = diffDesyncReports(a.report, perturbed.report);
+        expect(diff.kind).toBe('state');
+        if (diff.kind !== 'state') return;
+        expect(diff.object).toMatchObject({ id: changed.objectId, name: changed.name });
+        expect(diff.trait).toBe('VeteranTrait');
+        expect(diff.field).toBe('xp');
+        expect(diff.b).toBe((diff.a as number) + 0.25);
     }, RUN_TIMEOUT_MS);
 
     test('desync-report AC-6: one extra random draw is named as the lastRandom member', async () => {

@@ -1,3 +1,4 @@
+import { fnv32a } from '@/util/math';
 import { TaskRunner } from "@/game/gameobject/task/system/TaskRunner";
 import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
@@ -290,5 +291,25 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
             }
             waypointPath.waypoints.splice(waypointIndex, 1);
         }
+    }
+
+    /**
+     * SPEC-NET-HASHCOV-2: the order types, the queued count, the task statuses and the
+     * waypoint count (-1 with no path). Skipped: targetLinesTask and targetLinesConfig
+     * (UI); taskRunner (no state of its own); currentWaypoint (one of the path's waypoints).
+     * ceiling: task internals are not folded, only each task's status; upgrade path: a
+     * getHash per task class.
+     */
+    getHash(): number {
+        const state = this.debugGetState();
+        return fnv32a([state.orders.length, ...state.orders, state.queuedOrders, state.tasks.length, ...state.tasks, state.waypoints]);
+    }
+    debugGetState(): { orders: number[]; queuedOrders: number; tasks: number[]; waypoints: number } {
+        return {
+            orders: this.orders.map((order) => Number(order.orderType)),
+            queuedOrders: this.queuedOrders.size,
+            tasks: this.tasks.map((task) => task.status),
+            waypoints: this.waypointPath ? this.waypointPath.waypoints.length : -1,
+        };
     }
 }

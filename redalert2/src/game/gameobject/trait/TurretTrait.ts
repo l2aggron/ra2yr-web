@@ -1,3 +1,4 @@
+import { fnv32a, pushHashDouble } from '@/util/math';
 import { FacingUtil } from '@/game/gameobject/unit/FacingUtil';
 import { NotifyTick } from './interface/NotifyTick';
 import { NotifySpawn } from './interface/NotifySpawn';
@@ -68,5 +69,16 @@ export class TurretTrait {
             const rotationSpeed = gameObject.rules.rot;
             this.facing = FacingUtil.tick(this.facing, this.desiredFacing, rotationSpeed || Number.POSITIVE_INFINITY).facing;
         }
+    }
+
+    /** SPEC-NET-HASHCOV-2: both facings, as doubles (a turn step leaves fractions). */
+    getHash(): number {
+        const out: number[] = [];
+        pushHashDouble(out, this.facing);
+        pushHashDouble(out, this.desiredFacing);
+        return fnv32a(out);
+    }
+    debugGetState(): { facing: number; desiredFacing: number } {
+        return { facing: this.facing, desiredFacing: this.desiredFacing };
     }
 }

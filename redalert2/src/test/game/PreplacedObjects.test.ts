@@ -219,8 +219,12 @@ async function skirmishGame(mapFile: MapFile) {
     });
 }
 
-/** `Game.getHash()` after `Game.init` of xeb5.map as a skirmish, measured on master before this task. */
-const SKIRMISH_XEB5_HASH = 3018863858;
+/**
+ * `Game.getHash()` after `Game.init` of xeb5.map as a skirmish. Re-measured under 8.2c-1's
+ * wider hash (task hash-coverage: twelve more traits fold their state); it was 3018863858
+ * on master before that task. The map-object count is unchanged.
+ */
+const SKIRMISH_XEB5_HASH = 1129504769;
 const SKIRMISH_XEB5_MAP_OBJECTS = 32;
 
 describe.skipIf(!gameRes.dir)('skirmish: neutral objects only, byte for byte (SPEC-HSCN-21 diverges here until row 1.3b)', () => {

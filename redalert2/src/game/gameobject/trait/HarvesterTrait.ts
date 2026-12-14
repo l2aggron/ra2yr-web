@@ -1,3 +1,4 @@
+import { fnv32a } from '@/util/math';
 import { NotifyTick } from './interface/NotifyTick';
 import { ReturnOreTask } from '../task/harvester/ReturnOreTask';
 import { GatherOreTask } from '../task/harvester/GatherOreTask';
@@ -167,13 +168,48 @@ export class HarvesterTrait {
     isEmpty(): boolean {
         return !this.ore && !this.gems;
     }
+    /**
+     * SPEC-NET-HASHCOV-2, one term per field: the old `100 * ore + gems` made 1 ore
+     * and 100 gems the same hash. Skipped: storage (rules).
+     */
     getHash(): number {
-        return 100 * this.ore + this.gems;
+        const state = this.debugGetState();
+        return fnv32a([
+            state.ore,
+            state.gems,
+            state.status,
+            state.lastGatherExplicit ? 1 : 0,
+            state.autoGatherOnNextIdle ? 1 : 0,
+            state.ticksSinceLastRefineryCheck,
+            state.ticksSinceLastOreCheck,
+            state.lookingForOreSiteSince,
+            state.lastOreSiteRx,
+            state.lastOreSiteRy,
+        ]);
     }
     debugGetState(): {
         ore: number;
         gems: number;
+        status: HarvesterStatus;
+        lastGatherExplicit: boolean;
+        autoGatherOnNextIdle: boolean;
+        ticksSinceLastRefineryCheck: number;
+        ticksSinceLastOreCheck: number;
+        lookingForOreSiteSince: number;
+        lastOreSiteRx: number;
+        lastOreSiteRy: number;
     } {
-        return { ore: this.ore, gems: this.gems };
+        return {
+            ore: this.ore,
+            gems: this.gems,
+            status: this.status,
+            lastGatherExplicit: this.lastGatherExplicit,
+            autoGatherOnNextIdle: this.autoGatherOnNextIdle,
+            ticksSinceLastRefineryCheck: this.ticksSinceLastRefineryCheck,
+            ticksSinceLastOreCheck: this.ticksSinceLastOreCheck,
+            lookingForOreSiteSince: this.lookingForOreSiteSince ?? -1,
+            lastOreSiteRx: this.lastOreSite?.rx ?? -1,
+            lastOreSiteRy: this.lastOreSite?.ry ?? -1,
+        };
     }
 }

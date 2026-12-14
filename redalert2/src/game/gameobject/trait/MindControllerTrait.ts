@@ -1,3 +1,4 @@
+import { fnv32a } from '@/util/math';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyTick } from './interface/NotifyTick';
@@ -115,8 +116,16 @@ export class MindControllerTrait {
         }
         return this.c4Warhead.computeDamage(damage, gameObject, game);
     }
+    /**
+     * SPEC-NET-HASHCOV-2: the overload countdown, the held targets as ids in capture
+     * order, and the overload death flag. Skipped: overloadSoundPlayed (sound only);
+     * maxCapacity and infiniteMindControl (rules); c4Warhead (a rules cache).
+     */
     getHash(): number {
-        return this.overloadTimer;
+        return fnv32a([this.overloadTimer, this.targets.length, ...this.targets.map((target) => target.id), this.diedOfOverload ? 1 : 0]);
+    }
+    debugGetState(): { overloadTimer: number; targets: number[]; diedOfOverload: boolean } {
+        return { overloadTimer: this.overloadTimer, targets: this.targets.map((target) => target.id), diedOfOverload: this.diedOfOverload };
     }
     isActive(): boolean {
         return this.targets.length > 0;

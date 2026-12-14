@@ -11,6 +11,7 @@ import { Vector2 } from "@/game/math/Vector2";
 import { Vector3 } from "@/game/math/Vector3";
 import { scatterCellContent } from "@/game/gameobject/unit/scatterContent";
 import { X87Chop } from "@/game/math/X87Chop";
+import { fnv32a, pushHashDouble } from "@/util/math";
 interface GameMap {
     isWithinHardBounds(position: any): boolean;
     tiles: {
@@ -690,6 +691,34 @@ export class Weapon {
         const bonusSource = this.effectSource ?? this.gameObject;
         const crateFirepower = bonusSource.isUnit() ? bonusSource.crateBonuses.firepower : 1;
         return X87Chop.mul(this.gameObject.owner.firepowerMultiplier, crateFirepower);
+    }
+    /**
+     * The weapon's share of ArmedTrait.getHash (SPEC-NET-HASHCOV-2), in debugGetState key order.
+     * Skipped: rangeBonus and bunkerRofMultiplier are set from other state on every change
+     * of it; effectSource is the gunner a transport already holds.
+     */
+    getHash(): number {
+        const out = [this.cooldownTicks, this.burstsLeft, this.burstIndex, this.useBurstDelay ? 1 : 0];
+        pushHashDouble(out, this.lateralMuzzleMult);
+        pushHashDouble(out, this.distributedFireAngle);
+        return fnv32a(out);
+    }
+    debugGetState(): {
+        cooldownTicks: number;
+        burstsLeft: number;
+        burstIndex: number;
+        useBurstDelay: boolean;
+        lateralMuzzleMult: number;
+        distributedFireAngle: number;
+    } {
+        return {
+            cooldownTicks: this.cooldownTicks,
+            burstsLeft: this.burstsLeft,
+            burstIndex: this.burstIndex,
+            useBurstDelay: this.useBurstDelay,
+            lateralMuzzleMult: this.lateralMuzzleMult,
+            distributedFireAngle: this.distributedFireAngle,
+        };
     }
     getMuzzleFacing(): number {
         const gameObject = this.gameObject;

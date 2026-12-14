@@ -1,4 +1,4 @@
-import { clamp } from '@/util/math';
+import { clamp, fnv32a } from '@/util/math';
 import { NotifyDamage } from './interface/NotifyDamage';
 import { NotifyHealthChange } from './interface/NotifyHealthChange';
 // The world-trait family carries its own symbols (see FactoryTrait's
@@ -134,13 +134,19 @@ export class HealthTrait {
             this.projectedHitPoints = Math.min(this.projectedHitPoints + 1, this.hitPoints);
         }
     }
+    /**
+     * SPEC-NET-HASHCOV-2. Skipped: _computedHealth (derived from the hit points);
+     * conditionYellow and conditionRed (rules).
+     */
     getHash(): number {
-        return this.hitPoints;
+        return fnv32a([this.hitPoints, this.maxHitPoints, this.projectedHitPoints]);
     }
     debugGetState(): {
         hitPoints: number;
+        maxHitPoints: number;
+        projectedHitPoints: number;
     } {
-        return { hitPoints: this.hitPoints };
+        return { hitPoints: this.hitPoints, maxHitPoints: this.maxHitPoints, projectedHitPoints: this.projectedHitPoints };
     }
     dispose(): void {
         this.gameObject = undefined;

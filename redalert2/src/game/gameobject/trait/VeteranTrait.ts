@@ -1,3 +1,4 @@
+import { fnv32a, pushHashDouble } from '@/util/math';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { NotifyTargetDestroy } from '@/game/trait/interface/NotifyTargetDestroy';
 import { UnitPromoteEvent } from '@/game/event/UnitPromoteEvent';
@@ -320,5 +321,19 @@ export class VeteranTrait implements NotifyTargetDestroy {
     }
     dispose(): void {
         this.gameObject = undefined as any;
+    }
+
+    /**
+     * SPEC-NET-HASHCOV-2: xp as a double (a kill score divides into fractions). Skipped:
+     * promotionThresh and veteranRules (rules).
+     */
+    getHash(): number {
+        const out = [this.veteranLevel];
+        pushHashDouble(out, this.xp);
+        out.push(this.poisoned ? 1 : 0);
+        return fnv32a(out);
+    }
+    debugGetState(): { veteranLevel: VeteranLevel; xp: number; poisoned: boolean } {
+        return { veteranLevel: this.veteranLevel, xp: this.xp, poisoned: this.poisoned };
     }
 }
