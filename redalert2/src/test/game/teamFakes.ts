@@ -1,7 +1,7 @@
 // Fakes of the narrow interfaces of Team.ts (yr-port 1.6b-1 team-object, 1.6b-2a team-zone,
-// 1.6b-2b team-member-orders, 1.6b-2c team-regroup, 1.6b-2b-2 team-member-missions). Shared by
-// TeamObject.test.ts, TeamZone.test.ts, TeamMemberOrders.test.ts, TeamRegroup.test.ts and
-// TeamMemberMissions.test.ts.
+// 1.6b-2b team-member-orders, 1.6b-2c team-regroup, 1.6b-2b-2 team-member-missions, 1.6b-2b-3
+// team-idle-mission). Shared by TeamObject.test.ts, TeamZone.test.ts, TeamMemberOrders.test.ts,
+// TeamRegroup.test.ts, TeamMemberMissions.test.ts and TeamIdleMission.test.ts.
 import { IniFile } from '@/data/IniFile';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { DockableTrait } from '@/game/gameobject/trait/DockableTrait';
@@ -34,6 +34,12 @@ export interface FakeRules {
     unitRepair?: boolean;
     /** TechnoType+0xD6A `BalloonHover`. */
     balloonHover?: boolean;
+    /** UnitType+0xE0E `Harvester`. */
+    harvester?: boolean;
+    /** InfantryType+0xEC3 `Engineer`. */
+    engineer?: boolean;
+    /** AircraftType+0x3E8 `Dock`: the building types the aircraft docks at. */
+    dock?: string[];
 }
 
 /** A task in a fake order queue: a real Task (MoveTask), or a `fakeTask`. */
@@ -48,17 +54,25 @@ export function fakeTask(status: TaskStatus, mission: Mission = Mission.Guard): 
     return { status, cancel() {}, getMission: () => mission };
 }
 
+/** A running AttackTask of the guard scan (AttackTrait's `passive` option): it reports Attack. */
+export function passiveAttack(): FakeTask & { options: { passive: boolean } } {
+    return { ...fakeTask(TaskStatus.Running, Mission.Attack), options: { passive: true } };
+}
+
 /**
- * The `Recruitable` lines of the stock mission sections, verbatim from
- * kflow/sources/gamemd-decompile/cache/rulesmd.ini:30446-30581 (the other keys left out). A
- * section with no `Recruitable` key keeps the constructor's yes.
+ * The `Recruitable`, `Zombie` and `Paralyzed` lines of the stock mission sections, verbatim from
+ * kflow/sources/gamemd-decompile/cache/rulesmd.ini:30446-30581 (the other keys left out;
+ * `Zombie=yes` is line 30448, `Paralyzed=yes` line 30463). A section with no `Recruitable` key
+ * keeps the constructor's yes; no other section sets `Zombie` or `Paralyzed`.
  */
 export const STOCK_RECRUITABLE_INI = `
 [Sleep]
+Zombie=yes
 Recruitable=no
 [Harmless]
 Recruitable=no
 [Sticky]
+Paralyzed=yes
 Recruitable=no
 [Attack]
 [Move]
@@ -138,13 +152,21 @@ export interface FakeObject extends TeamMember {
     traits: { find(type: unknown): unknown };
     unitOrderTrait: FakeOrders;
     attackTrait: FakeAttack;
+    /** Techno.guardMode: the port's Area Guard; undefined until something writes it. */
+    guardMode?: boolean;
+    /** Techno.defaultToGuardArea (TechnoType+0xD39 OR the veteran GuardArea ability). */
+    defaultToGuardArea: boolean;
+    /** The cell the object stands on: its LandType (CellClass+0xEC). */
+    tile?: { landType: number };
 }
 
 let nextId = 1;
 
-export function house(name: string, f: { isAi?: boolean; isNeutral?: boolean; countryId?: number; startLocation?: number; isInPlayerControl?: boolean } = {}): FakeHouse {
+/** A house; `iq` is HouseClass+0x24C (Player.iq), 0 by default. */
+export function house(name: string, f: { isAi?: boolean; isNeutral?: boolean; countryId?: number; startLocation?: number; isInPlayerControl?: boolean; iq?: number } = {}): FakeHouse {
     const h: FakeHouse = {
         name,
+        iq: f.iq ?? 0,
         isAi: f.isAi ?? true,
         isInPlayerControl: f.isInPlayerControl ?? false,
         isNeutral: f.isNeutral ?? false,
@@ -213,6 +235,7 @@ export function unit(
         isCrashing: false,
         ammo: undefined,
         primaryWeapon: undefined,
+        defaultToGuardArea: false,
         dockable: new DockableTrait(),
         traits: { find: (traitType: unknown) => (traitType === DockableTrait ? obj.dockable : undefined) },
         unitOrderTrait: {
@@ -316,6 +339,8 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
         rules: {
             // Stock rulesmd.ini [General]: Stray=2.0, RelaxedStray=3.0, CloseEnough=2.25 (ReadCoord leptons).
             general: { dissolveUnfilledTeamDelay: 5000, stray: 512, relaxedStray: 768, closeEnoughLeptons: 576 },
+            // Stock rulesmd.ini:3161 [IQ] GuardArea=2.
+            iq: { guardArea: 2 },
             findCountryByName: (text: string) => countries.find((c) => c.toLowerCase() === text.toLowerCase()),
             getCountryNames: () => countries,
             missionControl: (mission: Mission) => missionControls[mission],

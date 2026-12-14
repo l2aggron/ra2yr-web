@@ -8,12 +8,27 @@ import { describe, expect, test } from 'bun:test';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { DrainTrait } from '@/game/gameobject/trait/DrainTrait';
 import { MagnetizedTrait } from '@/game/gameobject/trait/MagnetizedTrait';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { createTeam } from '@/game/team/Team';
-import { entry, house, jet, MTNK, ORCA, setup, tank, teamType, E1, inf } from '@/test/game/teamFakes';
+import { Mission } from '@/game/type/Mission';
+import { entry, fakeTask, house, jet, MTNK, ORCA, setup, tank, teamType, E1, inf, type FakeObject } from '@/test/game/teamFakes';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
 
-/** The order calls of one idle order (EnterIdleMode(0,1) = Stop: clearOrders, then cancelAllTasks). */
+/**
+ * The order calls of an idle order that picks Guard or Area Guard: the port's Stop (clearOrders,
+ * then cancelAllTasks), then `guardMode` (SPEC-TEAM-73).
+ */
 const IDLE = ['clear', 'cancel'];
+
+/**
+ * Since 1.6b-2b-3 the idle order is retail's choice (SPEC-TEAM-73..79). An infantryman already on
+ * Guard keeps its queue (0x51CBA0 c:239503-239509), so the members of AC-13, AC-18 and AC-19 are
+ * on an ordered attack with no target: they reach the choice, and the fake AI house (IQ 0, below
+ * the stock GuardArea 2) gives Guard (c:239542).
+ */
+function onAttack(obj: FakeObject): void {
+    obj.unitOrderTrait.addTask(fakeTask(TaskStatus.Running, Mission.Attack));
+}
 
 // ---------------------------------------------------------------------------------------------
 // The join test 0x6EA610: the radio link (SPEC-TEAM-59)
@@ -182,9 +197,11 @@ describe('LiberateMember 0x6EA870: the idle order (SPEC-TEAM-66)', () => {
 
     test('1.6b-2b AC-13 a live member that leaves gets one idle order', () => {
         const { team, soldier } = member();
+        onAttack(soldier);
+        soldier.guardMode = true;
         team.liberateMember(soldier);
         expect(soldier.team).toBeUndefined();
-        expect(soldier.unitOrderTrait.calls).toEqual(IDLE);
+        expect({ calls: soldier.unitOrderTrait.calls, guardMode: soldier.guardMode }).toEqual({ calls: IDLE, guardMode: false });
     });
 
     test('1.6b-2b AC-14 a destroyed member gets no idle order', () => {
@@ -229,8 +246,11 @@ describe('LiberateMember 0x6EA870: the idle order (SPEC-TEAM-66)', () => {
         const { team, soldier, owner } = member();
         const second = inf(owner);
         expect(team.addMember(second)).toBe(true);
+        onAttack(soldier);
+        onAttack(second);
         team.destroy();
-        expect([soldier.unitOrderTrait.calls, second.unitOrderTrait.calls]).toEqual([IDLE, IDLE]);
+        expect([soldier.unitOrderTrait.calls, second.unitOrderTrait.calls, soldier.guardMode, second.guardMode])
+            .toEqual([IDLE, IDLE, false, false]);
     });
 
     test('1.6b-2b AC-19 a member that joins a team of higher priority gets one idle order from its old team', () => {
@@ -242,9 +262,10 @@ describe('LiberateMember 0x6EA870: the idle order (SPEC-TEAM-66)', () => {
         const highTeam = createTeam(game, high, owner)!;
         const soldier = inf(owner);
         expect(lowTeam.addMember(soldier)).toBe(true);
+        onAttack(soldier);
         expect(highTeam.addMember(soldier)).toBe(true);
         expect(soldier.team === highTeam).toBe(true);
-        expect(soldier.unitOrderTrait.calls).toEqual(IDLE);
+        expect({ calls: soldier.unitOrderTrait.calls, guardMode: soldier.guardMode }).toEqual({ calls: IDLE, guardMode: false });
     });
 });
 
@@ -320,7 +341,7 @@ describe.skipIf(!gameRes.dir)('team-member-orders in a real game (xeb5 skirmish)
         return obj;
     }
 
-    test('1.6b-2b AC-20 a destroyed team stops its moving vehicle at the next tick, and the vehicle goes idle', async () => {
+    test('1.6b-2b AC-20 a destroyed team leaves its moving vehicle on Move: the MoveTask still runs after one tick', async () => {
         const game = await xeb5Game();
         const { MoveTask } = await import('@/game/gameobject/task/move/MoveTask');
         const owner = ai(game);
@@ -330,19 +351,15 @@ describe.skipIf(!gameRes.dir)('team-member-orders in a real game (xeb5 skirmish)
         vehicle.unitOrderTrait.addTask(new MoveTask(game, near(game, owner, 12, 12), false));
         game.update();
         expect(vehicle.unitOrderTrait.isIdle()).toBe(false);
+        const move = vehicle.unitOrderTrait.getTasks().find((task: any) => task instanceof MoveTask);
         team.destroy();
         game.update();
-        // After one tick the Stop has taken: every task is cancelling. A
-        // vehicle between two cells finishes its cell before MoveTask ends (measured 2026-12-14:
-        // idle 8 ticks after the destroy), so `isIdle` is read after that move, at most 30 ticks.
+        // 1.6b-2b-3 (SPEC-TEAM-75): the NavCom (+0x5A4) gives Move (0x738970 c:679309-679312), and
+        // LiberateMember does not clear +0x5A4 (c:618674-618677), so the vehicle drives on.
+        // Before 1.6b-2b-3 the port's Stop cancelled the MoveTask here.
         const tasks = vehicle.unitOrderTrait.getTasks();
-        const stopped = tasks.every((task: any) => task.isCancelling());
-        let ticks = 1;
-        while (!vehicle.unitOrderTrait.isIdle() && ticks < 30) {
-            game.update();
-            ticks++;
-        }
-        expect({ team: vehicle.team === undefined, stopped, idle: vehicle.unitOrderTrait.isIdle() }).toEqual({ team: true, stopped: true, idle: true });
+        expect({ team: vehicle.team === undefined, running: move !== undefined && tasks.includes(move), cancelling: move?.isCancelling() })
+            .toEqual({ team: true, running: true, cancelling: false });
     }, TIMEOUT_MS);
 
     test('1.6b-2b AC-21 a real ORCA at 0 ammo cannot join', async () => {
@@ -383,7 +400,7 @@ describe.skipIf(!gameRes.dir)('team-member-orders in a real game (xeb5 skirmish)
         expect({ team: soldier.team === undefined, cancels }).toEqual({ team: true, cancels: 0 });
     }, TIMEOUT_MS);
 
-    test('1.6b-2b AC-13 a member that Game.changeObjectOwner gives to a human house gets one idle order', async () => {
+    test('1.6b-2b AC-13 a member that Game.changeObjectOwner gives to a human house leaves its team, and on Guard keeps its queue', async () => {
         const game = await xeb5Game();
         const owner = ai(game);
         const soldier = spawnUnit(game, owner, 'E1', ObjectType.Infantry, near(game, owner, 3, -6));
@@ -403,9 +420,12 @@ describe.skipIf(!gameRes.dir)('team-member-orders in a real game (xeb5 skirmish)
         const baseline = count(loner);
         // 0x4DBED0 c:182885-182886: LiberateMember(-1, 0) after ProcessCapture, for a human house.
         // The port's owner change cancels tasks by itself, so a unit with no team is the baseline.
+        // 1.6b-2b-3: the soldier is idle, so on Guard, and EnterIdleMode 0x51CBA0 returns before
+        // any order (c:239503-239509): no cancel beyond the baseline. Before 1.6b-2b-3 the port's
+        // Stop added one.
         game.changeObjectOwner(loner, human(game));
         game.changeObjectOwner(soldier, human(game));
-        expect({ team: soldier.team === undefined, extra: member.n - baseline.n }).toEqual({ team: true, extra: 1 });
+        expect({ team: soldier.team === undefined, extra: member.n - baseline.n }).toEqual({ team: true, extra: 0 });
     }, TIMEOUT_MS);
 
     /** A Floating Disc member of the computer house over a drainable building of the human. */

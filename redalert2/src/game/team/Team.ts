@@ -1,6 +1,8 @@
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Coords } from "@/game/Coords";
 import type { Game } from "@/game/Game";
+import { GatherOreTask } from "@/game/gameobject/task/harvester/GatherOreTask";
+import { AttackMoveTask } from "@/game/gameobject/task/move/AttackMoveTask";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { DockableTrait } from "@/game/gameobject/trait/DockableTrait";
@@ -8,8 +10,10 @@ import { ADJACENT_CELL } from "@/game/gameobject/trait/ParasiteableTrait";
 import { currentMission, fleeFacing8 } from "@/game/gameobject/unit/crush";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import type { Tile } from "@/game/map/Tile";
+import { aircraftIdleMission, idleOrder, infantryIdleMission, vehicleIdleMission, type IdleChoice, type IdleRules, type IdleView } from "@/game/team/idleMission";
 import type { TeamType } from "@/game/team/TeamTypes";
 import { actionHouse, houseOfType, type TriggerHouse } from "@/game/trigger/triggerHouse";
+import { LandType } from "@/game/type/LandType";
 import { Mission } from "@/game/type/Mission";
 import type { SpeedType } from "@/game/type/SpeedType";
 import { pushHashString } from "@/util/math";
@@ -24,15 +28,17 @@ import { pushHashString } from "@/util/math";
  * on the recruit and the idle order a live member gets on leaving. Since 1.6b-2c the regroup cell
  * (Focus +0x40) of the stop 0x6EA0D0 with Safety_Point 0x4CBC40 and FetchALeader 0x6EC3D0, and
  * UpdateMembers 0x6EBAD0. Since 1.6b-2b-2 the mission test 0x5B36E0 of the join test, on the
- * mission model of crush.ts `currentMission`. The stepper and its gates are row 1.6c; the mission
- * EnterIdleMode picks is row 1.6b-2b-3.
- * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-10..21, -44..-72, -80..-88. `c:N` and `asm:N` are lines of
+ * mission model of crush.ts `currentMission`. Since 1.6b-2b-3 the mission EnterIdleMode picks
+ * (idleMission.ts), mapped onto the queue in `enterIdleMode`. The stepper and its gates are row 1.6c.
+ * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-10..21, -44..-79, -80..-88. `c:N` and `asm:N` are lines of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c and .asm.
  */
 
 /** What a team reads of a house (Player satisfies it). */
 export interface TeamHouse extends TriggerHouse {
     isAi: boolean;
+    /** HouseClass+0x24C IQ (Player.iq): EnterIdleMode compares it with `[IQ] GuardArea`. */
+    readonly iq?: number;
     isInPlayerControl: boolean;
     readonly isNeutral: boolean;
     getOwnedObjectsByType(type: ObjectType, includeLimbo?: boolean): readonly any[];
@@ -67,7 +73,17 @@ export interface TeamMember {
         leadershipRating: number;
         /** TechnoType+0xD6A `BalloonHover`: UpdateMembers re-sends such a member (SPEC-TEAM-85). */
         balloonHover?: boolean;
+        /** UnitType+0xE0E `Harvester` (EnterIdleMode, SPEC-TEAM-75). */
+        harvester?: boolean;
+        /** InfantryType+0xEC3 `Engineer` (EnterIdleMode, SPEC-TEAM-77). */
+        engineer?: boolean;
+        /** AircraftType+0x3E8 `Dock` (EnterIdleMode, SPEC-TEAM-78). */
+        dock?: readonly string[];
     };
+    /** TechnoType+0xD39 `DefaultToGuardArea` OR the veteran GuardArea ability (Techno.defaultToGuardArea). */
+    defaultToGuardArea?: boolean;
+    /** The cell the member stands on: its LandType (CellClass+0xEC). */
+    tile?: { landType: LandType };
     /** The map tag the object carries (ObjectClass+0x34). */
     tag?: unknown;
     /** FootClass+0x5D4: the team the object is a member of. */
@@ -115,14 +131,14 @@ export interface TeamMember {
     /** Techno.guardMode: with no task, the port's Area Guard (crush.ts `currentMission`). */
     guardMode?: boolean;
     /**
-     * The order queue: clearOrders + cancelAllTasks is the port's Stop, its EnterIdleMode. The
-     * tasks stand for the mission (`missionOf`) and the NavCom (+0x5A4) of retail (`navCom`).
+     * The order queue: clearOrders + cancelAllTasks make the port's Stop. The tasks stand for the
+     * mission (`missionOf`) and the NavCom (+0x5A4) of retail (`navCom`).
      */
     unitOrderTrait?: {
         clearOrders(): void;
         cancelAllTasks(): void;
         getTasks(): readonly TeamTask[];
-        addTask(task: MoveTask): void;
+        addTask(task: MoveTask | GatherOreTask): void;
     };
 }
 
@@ -182,8 +198,10 @@ export interface TeamGame {
         };
         findCountryByName(text: string): string | undefined;
         getCountryNames(): string[];
-        /** GetMissionControl 0x5B3A00: the [MissionControl] record of a mission (SPEC-TEAM-67). */
-        missionControl(mission: Mission): { recruitable: boolean };
+        /** `[IQ] GuardArea`, Rules+0x1440 (SPEC-TEAM-79). */
+        iq: { guardArea: number };
+        /** GetMissionControl 0x5B3A00: the [MissionControl] record of a mission (SPEC-TEAM-67, -79). */
+        missionControl(mission: Mission): { recruitable: boolean; zombie: boolean; paralyzed: boolean };
     };
     map: {
         getTags(): readonly { id: string }[];
@@ -431,8 +449,9 @@ function safetyPoint(game: TeamGame, leader: TeamMember, src: TeamTile, dst: Tea
  * (c:362286-362307; the answer to a hit, c:636004) and reads it in Mission_Revert 0x5B36B0;
  * GetCurrentMission and the team code never read it, and LiberateMember sets it to -1
  * (c:618675). The port's suspended order is the task AttackTrait re-queues behind its override
- * attack (`overrideResumedTask`), which the Stop of a leaving member cancels with the rest of
- * the queue (SPEC-TEAM-72). Upgrade path: a mission field on the unit.
+ * attack (`overrideResumedTask`). A leaving member's idle order cancels it with the rest of the
+ * queue only when the choice is Guard, Area Guard or Harvest (the Stop, SPEC-TEAM-72, -73); any
+ * other choice keeps the queue and the suspended task. Upgrade path: a mission field on the unit.
  */
 function missionOf(obj: TeamMember): Mission {
     const orders = obj.unitOrderTrait;
@@ -475,6 +494,58 @@ function isUnloading(obj: TeamMember): boolean {
 /** TarCom (+0x2B4) is set. */
 function hasTarget(obj: TeamMember): boolean {
     return !!obj.attackTrait?.currentTarget;
+}
+
+/**
+ * The mission EnterIdleMode reads (idleMission.ts `IdleView.mission`): `missionOf`, except that a
+ * first task that is a passive AttackTask (AttackTrait's guard scan) reads as Guard, or Area Guard
+ * under `guardMode`. Only the idle choice reads it so; AttackTask.getMission stays Attack, which
+ * the Scatter, Retaliate and join tests read (SPEC-TEAM-71).
+ * ceiling: retail's guard scan keeps Mission_Guard and sets TarCom; the port runs it as an attack
+ * task. Upgrade path: a mission field on the unit (see `missionOf`).
+ */
+function idleMissionOf(obj: TeamMember): Mission {
+    const first = obj.unitOrderTrait?.getTasks()[0] as (TeamTask & { options?: { passive?: boolean } }) | undefined;
+    if (first?.options?.passive && first.getMission() === Mission.Attack) {
+        return obj.guardMode ? Mission.AreaGuard : Mission.Guard;
+    }
+    return missionOf(obj);
+}
+
+/** QueuedMission (+0xB4): the mission of the first live task after the first task, if any. */
+function queuedMissionOf(obj: TeamMember): Mission | undefined {
+    return obj.unitOrderTrait?.getTasks().slice(1).find(isLive)?.getMission();
+}
+
+/**
+ * What EnterIdleMode reads of a member. `noDestination` is the SetDestination(0) that
+ * UpdateMembers runs before the call (c:619662): the member then reads as having no NavCom.
+ * HaveMegaMission is an AttackMoveTask as the first live task.
+ */
+function idleView(game: TeamGame, obj: TeamMember, noDestination: boolean): IdleView {
+    const owner = obj.owner;
+    return {
+        human: !!owner && isHumanControlled(owner, game.isCampaign),
+        iq: owner?.iq ?? 0,
+        inTeam: obj.team !== undefined,
+        armed: obj.primaryWeapon !== undefined,
+        mission: idleMissionOf(obj),
+        queuedMission: queuedMissionOf(obj),
+        megaMission: obj.unitOrderTrait?.getTasks().find(isLive) instanceof AttackMoveTask,
+        hasNavCom: !noDestination && navCom(obj) !== undefined,
+        hasTarget: hasTarget(obj),
+        hasRadioContact: hasRadioContact(obj),
+        defaultToGuardArea: !!obj.defaultToGuardArea,
+        harvester: !!obj.rules.harvester,
+        onOre: obj.tile?.landType === LandType.Tiberium,
+        deploysInto: !!obj.rules.deploysInto,
+        engineer: !!obj.rules.engineer,
+        inAir: obj.zone === ZoneType.Air,
+        ammo: obj.ammo ?? -1,
+        passengers: obj.transportTrait?.units.length ?? 0,
+        hasDocks: (obj.rules.dock?.length ?? 0) > 0,
+        airportBound: !!obj.rules.airportBound,
+    };
 }
 
 /** Two cells are the same cell. */
@@ -685,7 +756,8 @@ export class Team {
      * human-controlled; the entry count and the total drop; the object leaves the list. The
      * threat sum +0x4C loses the member's threat value with the total (c:618679-618682).
      * WHEN `quiet` is off and the object is alive (+0x90), not crashing (+0x425) and not in limbo
-     * (+0x81), it gets EnterIdleMode(0,1) through vtable +0x484 (c:618702-618705, SPEC-TEAM-66).
+     * (+0x81), it gets EnterIdleMode(0,1) through vtable +0x484 (c:618702-618705, SPEC-TEAM-66), with
+     * the team already cleared (c:618674): `enterIdleMode`.
      * IF no member left is initiated, THEN the head gets the mark and the zone empties. The two
      * change flags go on.
      * Callers with a4 = 0: the destructor (c:617353), AddMember for the old team (c:618488),
@@ -695,22 +767,17 @@ export class Team {
      * there, so the order would not be given.
      * ceiling: the port reads +0x425 as `isCrashing` only. ReleaseLocomotor 0x70FEE0 also sets
      * +0x425 on an airborne Magnetron victim at its release (c:646031-646033), so retail gives a
-     * falling victim that leaves a team no idle order, and the port gives it the Stop. Upgrade
+     * falling victim that leaves a team no idle order, and the port gives it the idle order of
+     * `enterIdleMode` (the Stop where the choice is Guard, Area Guard or Harvest). Upgrade
      * path: also test `magnetizedTrait.isActive()` once a falling victim can be a team member.
-     * ceiling: EnterIdleMode(0,1) is the port's Stop (clearOrders + cancelAllTasks).
-     * UnitClass::EnterIdleMode 0x738970 (c:679273-679396) picks a mission instead: Harvest for a
-     * harvester, the current Guard or Area Guard kept for an armed unit, else Guard or Area Guard
-     * by house, voice and bunker, and an unarmed unit also loses its target and destination;
-     * infantry (0x51CBA0) and aircraft (0x4176F0) override the slot, and the unit and infantry
-     * functions return at once on a mission with `Zombie` or `Paralyzed` (asm:1419916-1419924,
-     * asm:505706-505714). The port's Stop also cancels an auto-attack that retail keeps, and it
-     * ends a standing Sleep or Sticky that retail leaves. Upgrade path: row 1.6b-2b-3
-     * (team-idle-mission).
+     * LiberateMember leaves the NavCom (+0x5A4), so a member that was sent keeps driving
+     * (0x738970 c:679309-679312, SPEC-TEAM-75).
      * ceiling: the port has no fields for +0x6B8 (set on entry, before the member test,
      * c:618609; only the Weeder reads it, c:684445-684451), +0xB0 SuspendedMission = -1,
      * +0x5A8 LastDestination = 0 and +0x2B8 LastTarget = 0 (c:618675-618677). The port's
      * suspended order is the task AttackTrait holds behind its override attack
-     * (`overrideResumedTask`); the Stop cancels it with the queue (`missionOf`, SPEC-TEAM-72).
+     * (`overrideResumedTask`); a Guard or Area Guard idle order cancels it with the queue
+     * (`missionOf`, SPEC-TEAM-72).
      */
     liberateMember(obj: TeamMember, quiet = false): void {
         if (obj.team !== this) {
@@ -732,8 +799,7 @@ export class Team {
         obj.team = undefined;
         // IKnowWhatImDoing is 0 here: trigger action 4 adds no member (c:618702).
         if (!quiet && !obj.isDestroyed && !obj.isCrashing && !isInLimbo(obj)) {
-            obj.unitOrderTrait?.clearOrders();
-            obj.unitOrderTrait?.cancelAllTasks();
+            this.enterIdleMode(obj, false);
         }
         if (!this.members.some((member) => member.teamInitiated) && this.members.length > 0) {
             this.members[0].teamInitiated = true;
@@ -741,6 +807,45 @@ export class Team {
         }
         this.justAltered = true;
         this.needsCount = true;
+    }
+
+    /**
+     * EnterIdleMode(0,1), vtable +0x484 (SPEC-TEAM-73): the class's choice (idleMission.ts), then
+     * `idleOrder` on the queue: Guard is the Stop (clearOrders + cancelAllTasks) with `guardMode`
+     * off, Area Guard the Stop with it on, Harvest the Stop and a GatherOreTask (as
+     * HarvesterTrait's re-poll queues one); any other choice keeps the queue.
+     * ceiling: an armed unit on an ordered attack that gets Guard or Area Guard loses the attack
+     * with the Stop; retail keeps its TarCom under Mission_Guard. The guard scan picks a target
+     * again after its delay. Upgrade path: Mission_Guard with a held target.
+     */
+    private enterIdleMode(obj: TeamMember, noDestination: boolean): void {
+        const view = idleView(this.game, obj, noDestination);
+        const rules: IdleRules = {
+            guardArea: this.game.rules.iq.guardArea,
+            missionControl: (mission) => this.game.rules.missionControl(mission),
+        };
+        let choice: IdleChoice;
+        if (obj.type === ObjectType.Aircraft) {
+            choice = aircraftIdleMission(view, rules);
+        }
+        else if (obj.type === ObjectType.Infantry) {
+            choice = infantryIdleMission(view, rules);
+        }
+        else {
+            choice = vehicleIdleMission(view, rules);
+        }
+        const order = idleOrder(choice, obj.type === ObjectType.Aircraft);
+        if (order === "keep") {
+            return;
+        }
+        obj.unitOrderTrait?.clearOrders();
+        obj.unitOrderTrait?.cancelAllTasks();
+        if (order === "harvest") {
+            obj.unitOrderTrait?.addTask(new GatherOreTask(this.game as unknown as Game, undefined));
+        }
+        else {
+            obj.guardMode = order === "areaGuard";
+        }
     }
 
     /**
@@ -946,8 +1051,12 @@ export class Team {
      * object. Upgrade path: a MoveTask that follows an object.
      * ceiling: +0x68E, which makes a fighting member drop its target (c:619606-619608), has no
      * writer in the port, so such a member always fights. Upgrade path: its writer, row 1.6c.
-     * ceiling: EnterIdleMode(0,1) is the port's Stop, which also cancels the MoveTask that stands
-     * for the NavCom, as in LiberateMember (SPEC-TEAM-66).
+     * EnterIdleMode(0,1) is `enterIdleMode` with the NavCom read as cleared: its Guard and Area
+     * Guard orders cancel the MoveTask that stands for the NavCom, its other choices keep it.
+     * ceiling: retail clears the NavCom on every arrival (SetDestination(0), c:619662), so a member
+     * whose choice keeps the queue (an airborne unarmed team aircraft, AC-27) has no destination;
+     * the port's MoveTask stays live until it ends, within `CloseEnough` of the NavCom. Upgrade path: a destination field on
+     * the unit that SetDestination(0) clears, or cancel the MoveTask on a "keep" choice here.
      */
     updateMembers(): void {
         if (this.members.length === 0 || !this.focus) {
@@ -991,8 +1100,7 @@ export class Team {
             if (arrived) {
                 const nav = navCom(member);
                 if (nav && distanceTo(member, nav) <= general.closeEnoughLeptons && !member.moveTrait?.isMoving() && !hasTarget(member)) {
-                    member.unitOrderTrait?.clearOrders();
-                    member.unitOrderTrait?.cancelAllTasks();
+                    this.enterIdleMode(member, true);
                 }
             }
             else {

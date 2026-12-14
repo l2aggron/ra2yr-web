@@ -8,13 +8,13 @@ import { MISSION_INI_NAMES } from "@/game/type/Mission";
  * InfantryClass::Scatter 0x51D0D0 (missionAllowsScatter, SPEC-CRUSH-15);
  * `Retaliate=` feeds TechnoClass::ValidateAttackTarget 0x7087C0
  * (missionAllowsRetaliate); `Recruitable=` feeds the join test of a team
- * 0x6EA610 (Team.validate, SPEC-TEAM-67, -68).
- * ceiling: three flags of the record are not read: `NoThreat` (+4;
- * TechnoClass::EvaluateTarget refuses such a target, asm:1311995-1311998),
- * `Zombie` (+5) and `Paralyzed` (+7; EnterIdleMode of a unit and of an
- * infantryman returns on either, asm:1419916-1419924, asm:505706-505714, and
- * UnitClass::Scatter returns on Paralyzed, asm:1436621-1436624). Upgrade
- * path: the target scan for NoThreat, row 1.6b-2b-3 for the other two.
+ * 0x6EA610 (Team.validate, SPEC-TEAM-67, -68); `Zombie=` and `Paralyzed=`
+ * feed EnterIdleMode of a unit and of an infantryman (team/idleMission.ts,
+ * SPEC-TEAM-79).
+ * ceiling: `NoThreat` (+4) is not read: TechnoClass::EvaluateTarget refuses
+ * such a target (asm:1311995-1311998). UnitClass::Scatter's return on
+ * Paralyzed (asm:1436621-1436624) is not ported either. Upgrade path: the
+ * target scan for NoThreat; the Scatter gate with the next Scatter row.
  */
 export class MissionControlRules {
     // Retail +0x6, `Recruitable`: a team may take the unit while it is on this
@@ -24,6 +24,16 @@ export class MissionControlRules {
     // Sleep, Harmless, Sticky, Retreat, Enter, Eaten, Capture, Harvest, Hunt,
     // Unload, Sabotage, Construction, Selling.
     public recruitable: boolean = true;
+    // Retail +0x5, `Zombie`: the constructor 0x5B3700 sets 0 (c:362337) and
+    // LoadFromINI reads the key with the current value as its default
+    // (c:362387-362391, asm:754642). Stock: [Sleep] only (rulesmd.ini:30448).
+    // EnterIdleMode returns on it: unit asm:1419916-1419924, infantry
+    // asm:505706-505714.
+    public zombie: boolean = false;
+    // Retail +0x7, `Paralyzed`: the constructor sets 0 (c:362338), LoadFromINI
+    // reads it as Zombie (c:362405-362409, asm:754678). Stock: [Sticky] only
+    // (rulesmd.ini:30463). EnterIdleMode returns on it as on Zombie.
+    public paralyzed: boolean = false;
     // Retail +0x8, `Retaliate`: the unit may answer a hit while on this
     // mission. The constructor (asm:754543-754561) sets 1, and LoadFromINI
     // reads the key with the current value as its default (asm:754695-754699).
@@ -46,7 +56,9 @@ export class MissionControlRules {
     // Random(0, 2) frames to the next pass (asm:129284-129297).
     public aaRate: number = 0.016;
     readIni(ini: any): this {
+        this.zombie = ini.getBool("Zombie", this.zombie);
         this.recruitable = ini.getBool("Recruitable", this.recruitable);
+        this.paralyzed = ini.getBool("Paralyzed", this.paralyzed);
         this.retaliate = ini.getBool("Retaliate", this.retaliate);
         this.scatter = ini.getBool("Scatter", this.scatter);
         this.rate = ini.getDouble("Rate", this.rate);

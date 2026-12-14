@@ -277,11 +277,15 @@ describe('UpdateMembers 0x6EBAD0 (SPEC-TEAM-84..87)', () => {
             if (f.target) {
                 leader.attackTrait.currentTarget = { obj: { id: 991 } };
             }
+            leader.guardMode = true;
             team.updateMembers();
-            return leader.unitOrderTrait.calls;
+            return { calls: leader.unitOrderTrait.calls, guardMode: leader.guardMode };
         }
+        // 1.6b-2b-3: after SetDestination(0) (c:619662) the infantryman is on Move with no NavCom and
+        // a team, so 0x51CBA0 gives Guard (c:239510-239517): the Stop, `guardMode` off.
+        const untouched = { calls: [], guardMode: true };
         expect({ close: run({}), moving: run({ moving: true }), target: run({ target: true }), far: run({ farTile: true }) })
-            .toEqual({ close: STOP, moving: [], target: [], far: [] });
+            .toEqual({ close: { calls: STOP, guardMode: false }, moving: untouched, target: untouched, far: untouched });
     });
 
     test('1.6b-2c AC-20 while the current script action is 53 or 54, updateMembers uses RelaxedStray', () => {
