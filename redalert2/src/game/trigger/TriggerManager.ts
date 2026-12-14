@@ -7,12 +7,15 @@ import { Trigger } from "@/data/map/trigger/Trigger";
 import { TriggerCondition } from "@/game/trigger/TriggerCondition";
 import { TriggerExecutor } from "@/game/trigger/TriggerExecutor";
 import { MapObject } from "@/data/map/MapObjects";
+import type { CampaignDifficulty } from "@/game/gameopts/GameOpts";
 interface TriggerInstance {
     trigger: Trigger;
     conditions: TriggerCondition[];
     targets: MapObject[];
     remainingTargets: Set<MapObject>;
     disabled: boolean;
+    /** False when the trigger's flag for the campaign slider is 0: it can never be enabled (SPEC-TRIG-40). */
+    difficultyAllowed: boolean;
     finished: boolean;
 }
 export class TriggerManager {
@@ -24,6 +27,7 @@ export class TriggerManager {
     private pendingGameEvents: any[];
     private globalVariables: Map<string, Variable>;
     private localVariables: Map<string, Variable>;
+    private campaignDifficulty: CampaignDifficulty | undefined;
     constructor() {
         this.disposables = new CompositeDisposable();
         this.triggerInstances = new Map();
@@ -35,6 +39,7 @@ export class TriggerManager {
         this.localVariables = new Map();
     }
     init(context: GameContext): void {
+        this.campaignDifficulty = context.isCampaign ? context.gameOpts.campaign?.difficulty : undefined;
         const initialObjects = context.map.getInitialMapObjects()["technos"];
         for (const obj of initialObjects) {
             if (obj.tag) {
@@ -77,6 +82,14 @@ export class TriggerManager {
     }
     private createTriggerInstance(trigger: Trigger, context: GameContext): TriggerInstance {
         const targets = this.targetsByTag.get(trigger.tag.id) ?? [];
+        // TriggerClass ctor 0x725FA0 (c:664483-664491): in a campaign a zero
+        // flag for the slider switches the trigger off. The index is the
+        // slider itself (+0x60C), not 2 - slider.
+        // ceiling: outside a campaign the flags are ignored; the source of
+        // +0x60C there (dword_A8B278) is not traced.
+        const slider = this.campaignDifficulty;
+        const difficultyAllowed = slider === undefined
+            || Boolean([trigger.difficulties?.easy, trigger.difficulties?.medium, trigger.difficulties?.hard][slider]);
         return {
             trigger,
             conditions: trigger.events
@@ -89,7 +102,8 @@ export class TriggerManager {
                 .sort((a, b) => Number(b.blocking) - Number(a.blocking)),
             targets,
             remainingTargets: new Set(trigger.tag.repeatType === TagRepeatType.OnceAll ? targets : []),
-            disabled: trigger.disabled,
+            disabled: trigger.disabled || !difficultyAllowed,
+            difficultyAllowed,
             finished: false
         };
     }
@@ -149,7 +163,9 @@ export class TriggerManager {
     setTriggerEnabled(triggerId: string, enabled: boolean): void {
         const instance = this.triggerInstances.get(triggerId);
         if (instance) {
-            instance.disabled = !enabled;
+            // 0x6E2AF0 (action 53, c:612397-612403) enables an instance only
+            // when its flag for the slider is 1.
+            instance.disabled = !enabled || !instance.difficultyAllowed;
         }
     }
     forceTrigger(triggerId: string, context: GameContext): void {

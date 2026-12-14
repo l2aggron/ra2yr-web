@@ -397,7 +397,7 @@ export class Gui {
         }
     }
     /**
-     * Developer entry `?mission=<file>.map[&speed=N]`: opens the game straight
+     * Developer entry `?mission=<file>.map[&speed=N][&difficulty=easy|normal|hard]`: opens the game straight
      * in that single-player scenario, as a campaign game (SPEC-HSCN-10..14).
      * Returns false when the URL names no mission, or names it badly (the
      * error is logged and shown, and the main menu opens instead).
@@ -420,7 +420,7 @@ export class Gui {
         const timestamp = Math.floor(Date.now() / 1000) * 1000;
         // The lobby name is a placeholder: GameScreen plays the house that the
         // map's [Basic] Player= names, under that house's name.
-        this.rootController!.createGame('0', timestamp, '', 'Player', createCampaignGameOpts(entry.scenario, entry.speed), true, false, false, false, undefined);
+        this.rootController!.createGame('0', timestamp, '', 'Player', createCampaignGameOpts(entry.scenario, entry.speed, entry.difficulty), true, false, false, false, undefined);
         return true;
     }
     private startAnimationLoop(): void {

@@ -31,7 +31,10 @@ export interface AiPlayerInfo {
 export interface CampaignOpts {
     /** The scenario file name, e.g. `sov06lmd.map`. */
     scenario: string;
+    /** The campaign slider, retail scenario+0x60C: 0 Easy, 1 Normal, 2 Hard (SPEC-HSCN-38). */
+    difficulty: CampaignDifficulty;
 }
+export type CampaignDifficulty = 0 | 1 | 2;
 export interface GameOpts {
     gameMode: number;
     gameSpeed: number;

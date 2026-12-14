@@ -5,7 +5,7 @@ import { Country } from './Country';
 import { ObjectFactory } from './gameobject/ObjectFactory';
 import { World } from './World';
 import { GameMap } from './GameMap';
-import { GameOpts } from './gameopts/GameOpts';
+import { GameOpts, type CampaignDifficulty } from './gameopts/GameOpts';
 import { OBS_COUNTRY_ID, RANDOM_COUNTRY_ID, RANDOM_COLOR_ID, RANDOM_START_POS } from './gameopts/constants';
 import { isNotNullOrUndefined } from '../util/typeGuard';
 import { Alliances } from './Alliances';
@@ -13,7 +13,7 @@ import { PlayerList } from './PlayerList';
 import type { Player } from './Player';
 import { UnitSelection } from './gameobject/selection/UnitSelection';
 import { BoxedVar } from '../util/BoxedVar';
-import { PlayerFactory } from './player/PlayerFactory';
+import { PlayerFactory, type DifficultyIndex } from './player/PlayerFactory';
 import { PowerTrait } from './trait/PowerTrait';
 import { SellTrait } from './trait/SellTrait';
 import { RadarTrait } from './trait/RadarTrait';
@@ -115,7 +115,7 @@ export class GameFactory {
         if (gameOpts.campaign) {
             // No `@@NEUTRAL@@` house: the map's houses are all the houses
             // (SPEC-HSCN-12); the civilian house is found by side (PlayerList).
-            this.createCampaignHouses(game, gameOptions, playerFactory, rules);
+            this.createCampaignHouses(game, gameOptions, playerFactory, rules, gameOpts.campaign.difficulty);
             return game;
         }
         const randomGen: GameOptRandomGen = GameOptRandomGen.factory(randomSeed1, randomSeed2);
@@ -224,7 +224,7 @@ export class GameFactory {
      * GameLoader then throws "The campaign game has no human house". No stock
      * mission does this; a future queue row owns it.
      */
-    private static createCampaignHouses(game: Game, mapFile: GameCreationOptions, playerFactory: PlayerFactory, rules: Rules): void {
+    private static createCampaignHouses(game: Game, mapFile: GameCreationOptions, playerFactory: PlayerFactory, rules: Rules, slider: CampaignDifficulty): void {
         const mapHouseNames = mapFile.houseNames ?? [];
         // No [Houses] value: one house per HouseType, the type its own.
         const houses: { name: string; countryName: string | undefined }[] = mapHouseNames.length
@@ -245,7 +245,12 @@ export class GameFactory {
             // scenario tech level (ScenarioClass+0x1254, c:217002-217005), whose
             // source was not read; the port takes the mp dialog value.
             // No start location: a campaign house starts from what the map places.
-            const player = playerFactory.createCombatant(name, country, undefined, fields.color, isAi, undefined, undefined, fields.techLevel);
+            // Retail 0x5009B0 (c:216925-216931): a section with PlayerControl=yes
+            // takes the slider, every other house 2 - slider (SPEC-HSCN-39, -40).
+            // The section key decides, not isInPlayerControl: the player house
+            // has the flag set whatever its section says.
+            const difficultyIndex = (fields.playerControl ? slider : 2 - slider) as DifficultyIndex;
+            const player = playerFactory.createCombatant(name, country, undefined, fields.color, isAi, undefined, undefined, fields.techLevel, difficultyIndex);
             // A campaign house has no session IQ (the skirmish MaxIQLevels of
             // PlayerFactory): it takes its section's `IQ=`.
             player.iq = fields.iq;

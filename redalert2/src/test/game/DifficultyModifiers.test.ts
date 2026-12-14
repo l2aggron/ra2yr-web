@@ -467,3 +467,15 @@ describe('AC-8: the seven inert keys change no gameplay value', () => {
         expect(warhead.computeDamage(100, target(inertBot), world)).toBe(100);
     });
 });
+
+describe('campaign AC-14: a campaign house adds no AIVirtualPurifiers', () => {
+    test('a computer house unloading in a campaign counts only real purifiers; outside it counts the list', () => {
+        const owner: any = { isAi: true, difficultyIndex: 0, credits: 0, buildings: [], powerTrait: undefined };
+        const count = (isCampaign: boolean): number => {
+            const game: any = { isCampaign, map: { tileOccupation: {} }, rules: { general: { aiVirtualPurifiers: [4, 2, 0] } } };
+            return (new ReturnOreTask(game, { owner } as any) as any).purifierCount(owner);
+        };
+        expect(count(true)).toBe(0);
+        expect(count(false)).toBe(4);
+    });
+});

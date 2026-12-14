@@ -1,4 +1,4 @@
-import type { GameOpts } from './GameOpts';
+import type { CampaignDifficulty, GameOpts } from './GameOpts';
 
 /** The network game speed; live checks run at it (CLAUDE.md, Verify gate). */
 export const MISSION_DEFAULT_SPEED = 6;
@@ -13,16 +13,22 @@ const CAMPAIGN_GAME_MODE_ID = 1;
 /** A scenario file name: letters, digits, `_` and `-`, ending in `.map`. */
 const SCENARIO_FILE_NAME = /^[A-Za-z0-9_-]+\.map$/i;
 
+/** The slider names of the URL, in slider order (0 Easy, 1 Normal, 2 Hard). */
+const DIFFICULTY_NAMES = ['easy', 'normal', 'hard'] as const;
+const DEFAULT_DIFFICULTY: CampaignDifficulty = 1;
+
 export interface MissionEntry {
     scenario: string;
     speed: number;
+    difficulty: CampaignDifficulty;
 }
 
 /**
- * The developer entry `?mission=<file>.map[&speed=N]`: undefined when the URL
+ * The developer entry `?mission=<file>.map[&speed=N][&difficulty=easy|normal|hard]`: undefined when the URL
  * has no `mission` parameter. A file name that is not a plain `.map` name is
  * refused (it reaches the map loader, which falls back to an HTTP fetch). A
- * speed that is not an integer from 0 to 6 takes the default 6.
+ * speed that is not an integer from 0 to 6 takes the default 6. A difficulty
+ * that is not one of the three names (any case) takes Normal.
  */
 export function parseMissionEntry(search: string): MissionEntry | undefined {
     const params = new URLSearchParams(search);
@@ -35,9 +41,11 @@ export function parseMissionEntry(search: string): MissionEntry | undefined {
     }
     const speedText = params.get('speed');
     const speed = speedText === null ? NaN : Number(speedText);
+    const named = DIFFICULTY_NAMES.indexOf((params.get('difficulty') ?? '').toLowerCase() as typeof DIFFICULTY_NAMES[number]);
     return {
         scenario,
         speed: Number.isInteger(speed) && speed >= 0 && speed <= 6 ? speed : MISSION_DEFAULT_SPEED,
+        difficulty: named < 0 ? DEFAULT_DIFFICULTY : (named as CampaignDifficulty),
     };
 }
 
@@ -45,7 +53,7 @@ export function parseMissionEntry(search: string): MissionEntry | undefined {
  * Game options for a campaign game of `scenario`. No lobby slot: the player
  * house comes from the map's `[Basic] Player=` (GameFactory, SPEC-HSCN-10).
  */
-export function createCampaignGameOpts(scenario: string, speed: number = MISSION_DEFAULT_SPEED): GameOpts {
+export function createCampaignGameOpts(scenario: string, speed: number = MISSION_DEFAULT_SPEED, difficulty: CampaignDifficulty = DEFAULT_DIFFICULTY): GameOpts {
     return {
         gameMode: CAMPAIGN_GAME_MODE_ID,
         gameSpeed: speed,
@@ -69,6 +77,6 @@ export function createCampaignGameOpts(scenario: string, speed: number = MISSION
         mapOfficial: true,
         humanPlayers: [],
         aiPlayers: [],
-        campaign: { scenario },
+        campaign: { scenario, difficulty },
     };
 }

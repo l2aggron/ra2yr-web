@@ -3,6 +3,7 @@
 // fixture owns the whole house set, and gets campaign game options.
 import { MapFile } from '@/data/MapFile';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
+import type { CampaignDifficulty } from '@/game/gameopts/GameOpts';
 import { createHeadlessGame, type HeadlessEngine } from '@/test/support/headlessGame';
 
 export const CAMPAIGN_BASE_MAP = 'xeb5.map';
@@ -34,11 +35,11 @@ export function campaignMap(engine: HeadlessEngine, basicKeys: string, extra: st
     return new MapFile(text + '\n' + extra + '\n');
 }
 
-/** A campaign game on `mapFile`, initialised for `localPlayerName`, not started. */
-export function campaignGame(mapFile: MapFile, localPlayerName: string, gameId: string, timestamp: number): Promise<any> {
+/** A campaign game on `mapFile`, initialised for `localPlayerName`, not started; `difficulty` is the slider (0 Easy, 1 Normal, 2 Hard). */
+export function campaignGame(mapFile: MapFile, localPlayerName: string, gameId: string, timestamp: number, difficulty: CampaignDifficulty = 1): Promise<any> {
     return createHeadlessGame({
         mapFile,
-        gameOpts: createCampaignGameOpts(CAMPAIGN_BASE_MAP, 6),
+        gameOpts: createCampaignGameOpts(CAMPAIGN_BASE_MAP, 6, difficulty),
         gameId,
         timestamp,
         localPlayerName,

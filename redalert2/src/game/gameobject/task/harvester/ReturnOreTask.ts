@@ -337,9 +337,9 @@ export class ReturnOreTask extends Task {
         // 1427806): a computer house outside a campaign counts
         // [General] AIVirtualPurifiers[AIDifficulty] extra purifiers (stock
         // 4,2,0: +100% / +50% / +0% at PurifierBonus=0.25), indexed by the
-        // house difficulty index (SPEC-DIFF-7). This engine has no campaign
-        // yet, so the campaign exclusion has nothing to exclude.
-        if (owner.isAi) {
+        // house difficulty index (SPEC-DIFF-7). A campaign game (GameMode 0)
+        // adds none.
+        if (owner.isAi && !this.game.isCampaign) {
             // ceiling: retail indexes the list without a bounds check; a list
             // shorter than the index reads past its end. We add nothing.
             purifierCount += this.game.rules.general.aiVirtualPurifiers[owner.difficultyIndex] ?? 0;

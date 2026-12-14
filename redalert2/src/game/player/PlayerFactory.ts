@@ -25,8 +25,12 @@ export class PlayerFactory {
         this.gameOpts = gameOpts;
         this.allAvailableObjects = allAvailableObjects;
     }
-    /** `techLevel`: a campaign house's own `TechLevel=`; absent, production takes the mp dialog value. */
-    createCombatant(id: any, country: any, team: any, color: any, isAi: boolean, aiDifficulty: any, customBotId?: string, techLevel?: number): Player {
+    /**
+     * `techLevel`: a campaign house's own `TechLevel=`; absent, production takes the mp dialog value.
+     * `campaignIndex`: set for a campaign house, the index it takes from the slider (SPEC-DIFF-14);
+     * it selects the campaign branch of AssignHandicap.
+     */
+    createCombatant(id: any, country: any, team: any, color: any, isAi: boolean, aiDifficulty: any, customBotId?: string, techLevel?: number, campaignIndex?: DifficultyIndex): Player {
         let player = new Player(id, country, team, color);
         player.isAi = isAi;
         // Retail AssignSessionHouses (gamemd.exe.asm:1115326-1115332): in a
@@ -35,7 +39,12 @@ export class PlayerFactory {
         player.iq = isAi ? this.rules.iq.maxIqLevels : 0;
         player.aiDifficulty = aiDifficulty;
         player.customBotId = customBotId;
-        this.assignHandicap(player, this.difficultyIndexFor(isAi, aiDifficulty));
+        if (campaignIndex === undefined) {
+            this.assignHandicap(player, this.difficultyIndexFor(isAi, aiDifficulty));
+        }
+        else {
+            this.assignCampaignHandicap(player, campaignIndex);
+        }
         player.powerTrait = new PowerTrait(player);
         player.traits.add(player.powerTrait);
         player.radarTrait = new RadarTrait();
@@ -83,10 +92,7 @@ export class PlayerFactory {
      * x87 products under chop. The other seven fields are written there and
      * read by nothing but the sync checksum, so they are not copied
      * (SPEC-DIFF-8).
-     * ceiling: every campaign house, the player's included, takes this
-     * multiplayer branch too (d = Normal, with the country term). Retail's campaign branch copies
-     * FirePower[d] and ROF[d] without the country term and takes d from
-     * scenario+0x60C/+0x610 (SPEC-HSCN-38..41); queue row 1.10 owns it.
+     * A campaign house takes assignCampaignHandicap instead.
      */
     private assignHandicap(player: Player, d: DifficultyIndex): void {
         const section = this.rules.difficulty[d];
@@ -94,6 +100,17 @@ export class PlayerFactory {
         player.difficultyIndex = d;
         player.firepowerMultiplier = X87Chop.mul(section.firePower, country.firepowerMult);
         player.rofMultiplier = X87Chop.mul(section.rof, country.rofMult);
+    }
+    /**
+     * Retail HouseClass::AssignHandicap 0x4F6EC0, the campaign branch
+     * (GameMode_Current == 0, c:208997-209007): firepower = FirePower[d] and
+     * rof = ROF[d], copied without the HouseType multiplier (SPEC-HSCN-39).
+     */
+    private assignCampaignHandicap(player: Player, d: DifficultyIndex): void {
+        const section = this.rules.difficulty[d];
+        player.difficultyIndex = d;
+        player.firepowerMultiplier = section.firePower;
+        player.rofMultiplier = section.rof;
     }
     createObserver(id: any, rules: any): Player {
         let player = new Player(id, undefined, undefined, rules.colors.get("LightGrey"));

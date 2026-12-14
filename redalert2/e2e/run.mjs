@@ -148,8 +148,9 @@ async function runScenario(entry) {
                         + ` (lobby ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);
                 } else if (boot === 'mission') {
                     // `export const mission = '<file>.map'`: the developer
-                    // entry `?mission=`, no lobby (toMission).
-                    const speed = await toMission(page, { mission: module.mission, frame: module.frame ?? true });
+                    // entry `?mission=`, no lobby (toMission); an optional
+                    // `export const difficulty = 'easy|normal|hard'` is the slider.
+                    const speed = await toMission(page, { mission: module.mission, difficulty: module.difficulty, frame: module.frame ?? true });
                     log(`  mission ${module.mission} running at speed ${config.gameSpeed}`
                         + ` (gameOpts ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);
                 }

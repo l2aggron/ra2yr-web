@@ -8,7 +8,7 @@ describe('mission entry URL', () => {
     });
 
     test('the speed defaults to 6, the network speed', () => {
-        expect(parseMissionEntry('?mission=sov06lmd.map')).toEqual({ scenario: 'sov06lmd.map', speed: 6 });
+        expect(parseMissionEntry('?mission=sov06lmd.map')).toEqual({ scenario: 'sov06lmd.map', speed: 6, difficulty: 1 });
     });
 
     test('an explicit speed from 0 to 6 is kept, anything else takes 6', () => {
@@ -26,10 +26,32 @@ describe('mission entry URL', () => {
 
     test('campaign game options carry the scenario and no lobby player', () => {
         const opts = createCampaignGameOpts('sov06lmd.map', 6);
-        expect(opts.campaign).toEqual({ scenario: 'sov06lmd.map' });
+        expect(opts.campaign).toEqual({ scenario: 'sov06lmd.map', difficulty: 1 });
         expect(opts.mapName).toBe('sov06lmd.map');
         expect(opts.gameSpeed).toBe(6);
         expect(opts.humanPlayers).toEqual([]);
         expect(opts.aiPlayers).toEqual([]);
+    });
+});
+
+describe('campaign difficulty slider (yr-port 1.10)', () => {
+    test('AC-1: difficulty=easy|normal|hard gives 0, 1, 2, in any case', () => {
+        expect(parseMissionEntry('?mission=sov06lmd.map&difficulty=easy')?.difficulty).toBe(0);
+        expect(parseMissionEntry('?mission=sov06lmd.map&difficulty=normal')?.difficulty).toBe(1);
+        expect(parseMissionEntry('?mission=sov06lmd.map&difficulty=hard')?.difficulty).toBe(2);
+        expect(parseMissionEntry('?mission=sov06lmd.map&difficulty=HARD')?.difficulty).toBe(2);
+    });
+
+    test('AC-2: an absent or unknown difficulty gives 1', () => {
+        expect(parseMissionEntry('?mission=sov06lmd.map')?.difficulty).toBe(1);
+        expect(parseMissionEntry('?mission=sov06lmd.map&difficulty=brutal')?.difficulty).toBe(1);
+        expect(parseMissionEntry('?mission=sov06lmd.map&difficulty=2')?.difficulty).toBe(1);
+        expect(parseMissionEntry('?mission=sov06lmd.map&difficulty=')?.difficulty).toBe(1);
+    });
+
+    test('AC-3: createCampaignGameOpts holds campaign.difficulty', () => {
+        expect(createCampaignGameOpts('sov06lmd.map', 6, 0).campaign?.difficulty).toBe(0);
+        expect(createCampaignGameOpts('sov06lmd.map', 6, 2).campaign?.difficulty).toBe(2);
+        expect(createCampaignGameOpts('sov06lmd.map').campaign?.difficulty).toBe(1);
     });
 });
