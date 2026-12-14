@@ -397,7 +397,7 @@ export class FactoryTrait {
         unit.direction = 270;
         world.spawnObject(unit, spawnTile);
         world.traits.filter(NotifyProduceUnit).forEach((trait: any) => {
-            trait[NotifyProduceUnit.onProduce](unit, world);
+            trait[NotifyProduceUnit.onProduce](unit, world, building);
         });
         world.events.dispatch(new FactoryProduceUnitEvent(unit));
         const doorMission = this.usesDoorMission(building);
@@ -458,7 +458,7 @@ export class FactoryTrait {
             unit.airportBoundTrait.preferredAirport = building;
         }
         world.traits.filter(NotifyProduceUnit).forEach((trait: any) => {
-            trait[NotifyProduceUnit.onProduce](unit, world);
+            trait[NotifyProduceUnit.onProduce](unit, world, building);
         });
         world.events.dispatch(new FactoryProduceUnitEvent(unit));
         return true;

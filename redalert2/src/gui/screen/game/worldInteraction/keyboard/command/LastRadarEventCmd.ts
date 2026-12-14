@@ -60,19 +60,9 @@ export class LastRadarEventCmd {
             case EventType.ObjectDestroy:
                 {
                     const target = gameEvent.target;
-                    if (target.isUnit() &&
-                        target.owner === this.player) {
-                        this.recordEvent(target.tile);
-                    }
                     if (target.isProjectile() && target.isNuke) {
                         this.recordEvent(target.tile);
                     }
-                }
-                break;
-            case EventType.FactoryProduceUnit:
-                const target = gameEvent.target;
-                if (target.owner === this.player) {
-                    this.recordEvent(target.tile);
                 }
                 break;
             case EventType.SuperWeaponActivate:

@@ -244,11 +244,6 @@ export class SoundHandler {
             case EventType.CratePickup:
                 this.handleCratePickupSound(event);
                 break;
-            case EventType.FactoryProduceUnit:
-                if (event.unit?.owner === this.player) {
-                    this.eva.play('EVA_UnitReady');
-                }
-                break;
             case EventType.PowerLow:
                 if (event.target === this.player) {
                     this.eva.play('EVA_LowPower');
@@ -415,6 +410,19 @@ export class SoundHandler {
         }
     }
     private handleRadarEventSound(event: any): void {
+        // Retail plays these only when RadarEventClass::Create made the event (FootClass::Destroyed 0x4D98C0, CompleteProduction).
+        if (event.radarEventType === RadarEventType.UnitLost) {
+            if (event.target === this.player) {
+                this.eva.play('EVA_UnitLost');
+            }
+            return;
+        }
+        if (event.radarEventType === RadarEventType.UnitProduced) {
+            if (event.target === this.player) {
+                this.eva.play('EVA_UnitReady');
+            }
+            return;
+        }
         if (event.radarEventType === RadarEventType.BaseUnderAttack || event.radarEventType === 'BaseUnderAttack') {
             if (event.target === this.player) {
                 this.eva.play('EVA_OurBaseIsUnderAttack');
@@ -616,9 +624,6 @@ export class SoundHandler {
         }
         if (sound) {
             this.worldSound.playEffect(sound, position, target.owner);
-        }
-        if (target.isUnit() && !target.rules.spawned && target.owner === this.player) {
-            this.eva.play('EVA_UnitLost');
         }
     }
     private handleObjectSpawnSound(event: any): void {

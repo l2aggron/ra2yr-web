@@ -1,10 +1,11 @@
+import { NotifyDestroy } from "@/game/trait/interface/NotifyDestroy";
+import { NotifyProduceUnit } from "@/game/trait/interface/NotifyProduceUnit";
 import { NotifySpawn } from "@/game/trait/interface/NotifySpawn";
 import { NotifyUnspawn } from "@/game/trait/interface/NotifyUnspawn";
 import { NotifyPower } from "@/game/trait/interface/NotifyPower";
 import { PowerTrait, PowerLevel } from "@/game/player/trait/PowerTrait";
 import { RadarOnOffEvent } from "@/game/event/RadarOnOffEvent";
 import { NotifyOwnerChange } from "@/game/trait/interface/NotifyOwnerChange";
-import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { RadarRules, RadarEventType } from "@/game/rules/general/RadarRules";
 import { RadarEvent } from "@/game/event/RadarEvent";
 import { NotifyAttack } from "@/game/trait/interface/NotifyAttack";
@@ -96,6 +97,27 @@ export class RadarTrait {
             this.addEventForPlayer(RadarEventType.BaseUnderAttack, attacker.owner, attacker.tile, game);
         }
     }
+    // ceiling: retail creates type 7 only for a human owner (IsHumanPlayer, c:225003-225008) and type 6 only for
+    // HouseClass_Player in network games, house bytes +492/+493 in the campaign (c:212483-212488). The port creates
+    // both for every house on every client: deterministic, but the event list grows for AI houses too; SoundHandler,
+    // LastRadarEventCmd and the minimap filter by the local player. Upgrade: gate on owner.isAi / the local player.
+    // Retail FootClass::Destroyed 0x4D98C0: a unit whose type is not Spawned raises type 7 at its cell.
+    [NotifyDestroy.onDestroy](obj: any, game: any): void {
+        if (!obj.isUnit() || obj.rules.spawned || !obj.owner || !obj.tile)
+            return;
+        this.addEventForPlayer(RadarEventType.UnitLost, obj.owner, obj.tile, game);
+    }
+    // Retail CompleteProduction (c:212471-212496): type 6 at the FACTORY's coordinate (FindFactory, then
+    // BuildingClass::GetCoords 0x447AC0 / 256), not at the new unit's cell.
+    [NotifyProduceUnit.onProduce](unit: any, game: any, factory?: any): void {
+        if (!unit.owner)
+            return;
+        // ceiling: with no factory given the event falls back to the unit's tile; every FactoryTrait call passes one.
+        const tile = factory?.getFoundationCenterSpot?.(game.map.tiles)?.tile ?? factory?.centerTile ?? unit.tile;
+        if (!tile)
+            return;
+        this.addEventForPlayer(RadarEventType.UnitProduced, unit.owner, tile, game);
+    }
     // Retail raises the event for every player (RadarEventClass::Create 0x65FA70, type 13).
     addSuperweaponActivatedEvent(tile: any, game: any): void {
         for (const combatant of game.getCombatants()) {
@@ -108,12 +130,13 @@ export class RadarTrait {
             return;
         const radarRules = game.rules.general.radar;
         radarTrait.activeEvents = radarTrait.activeEvents.filter((event: any) => game.currentTick - event.startTick < radarRules.getEventDuration(event.type));
-        const rangeHelper = new RangeHelper(game.map.tileOccupation);
         // Retail skips the suppression loop for non-suppressible types (0x65FA8A). ceiling: applied to
         // types >= 6 only, so 0..5 keep their ini-driven behaviour (see RadarRules table, yr-radar-event-static-table).
         const checkSuppression = eventType < RadarEventType.UnitProduced || radarRules.isEventSuppressible(eventType);
+        // RadarEventClass::Create 0x65FA70: suppressed when RoundToInt(sqrt(dx^2+dy^2)) < distance, no time or radar test.
+        // ceiling: the lifetime is 200 ticks from creation; retail counts the client-side intro first (RadarClass::Draw).
         const hasExistingEvent = checkSuppression && radarTrait.activeEvents.find((event: any) => event.type === eventType &&
-            rangeHelper.isInTileRange(tile, event.tile, 0, radarRules.getEventSuppresionDistance(event.type)));
+            Math.round(Math.sqrt((tile.rx - event.tile.rx) ** 2 + (tile.ry - event.tile.ry) ** 2)) < radarRules.getEventSuppresionDistance(event.type));
         if (!hasExistingEvent) {
             radarTrait.activeEvents.push({
                 startTick: game.currentTick,
