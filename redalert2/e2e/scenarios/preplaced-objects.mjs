@@ -43,8 +43,9 @@ const CAST_HOUSE = 'YuriCountry';
 // The one non-full line of a non-player, non-neutral house, 0-based map coordinates as the file has them.
 const ANCHOR = { name: 'MIND', rx: 115, ry: 119, health: 192 };
 const CAST_RADIUS = 6;
-// HEALTH values of the copies: a plain fraction, the line's own 192, a snap to full, a floor of 1.
-const COPY_HEALTH = [100, 192, 255, 0];
+// HEALTH values of the copies: a plain fraction, the line's own 192, a snap to full, a floor of 1, and 51
+// (500 x 51 / 256 = 99.6: retail truncates to 99, rounding to nearest would give 100).
+const COPY_HEALTH = [100, 192, 255, 0, 51];
 
 export async function run({ page, config, expect, table, section, log }) {
     const errors = [];
@@ -150,7 +151,7 @@ export async function run({ page, config, expect, table, section, log }) {
         // Retail 0x44F820 / units / infantry / aircraft readers (SPEC-HSCN-23, -24).
         const expectedHp = (strength, field, isStructure) => {
             const health = isStructure ? Math.min(field, 256) : field;
-            const hp = Math.round((strength * health) / 256);
+            const hp = Math.trunc((strength * health) / 256); // chop mode, SPEC-RULES-6
             if (hp > strength - 3) return strength;
             return !isStructure && hp < 1 ? 1 : hp;
         };
@@ -180,10 +181,10 @@ export async function run({ page, config, expect, table, section, log }) {
     const anchor = cast.find((c) => c.name === ANCHOR.name && c.rx === ANCHOR.rx && c.ry === ANCHOR.ry);
     expect(anchor && anchor.field === ANCHOR.health && anchor.hp !== anchor.strength,
         `the ${ANCHOR.name} line has HEALTH ${ANCHOR.health} and the object is below full (the check is not vacuous)`, JSON.stringify(anchor));
-    await caption(page, `preplaced-objects: hit points = round(Strength x HEALTH / 256), snapped; ${ANCHOR.name} ${anchor?.hp}/${anchor?.strength}  AC-18`);
+    await caption(page, `preplaced-objects: hit points = trunc(Strength x HEALTH / 256), snapped; decided on the spawn-time copies (the loaded ${ANCHOR.name} ${anchor?.hp}/${anchor?.strength} has healed since the load)  AC-18`);
     const copyRows = cast.filter((c) => c.kind === 'copy');
     expect(copyRows.length === COPY_HEALTH.length && copyRows.every((c) => c.hp === c.expectedHp),
-        'AC-18 hit points of each copy equal the retail formula (HEALTH 100 / 192 / 255 / 0)',
+        'AC-18 hit points of each copy equal the retail formula, truncated (HEALTH 100 / 192 / 255 / 0 / 51)',
         copyRows.map((c) => `HEALTH ${c.field}: ${c.hp} vs ${c.expectedHp}`).join('; '));
     expect(new Set(copyRows.map((c) => c.hp)).size === COPY_HEALTH.length && copyRows.some((c) => c.hp === 1) && copyRows.some((c) => c.hp === c.strength),
         'the copies show a spread, a floor of 1 and a snap to Strength (not one value four times)', copyRows.map((c) => c.hp).join(','));

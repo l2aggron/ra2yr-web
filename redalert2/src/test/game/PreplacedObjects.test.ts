@@ -34,16 +34,19 @@ let engine: Promise<HeadlessEngine> | undefined;
 const getEngine = () => (engine ??= loadHeadlessEngine(gameRes.dir!));
 
 describe('preplacedHitPoints (SPEC-HSCN-23, -24)', () => {
-    test('AC-4 hit points table: round(Strength x HEALTH / 256) for a non-structure', () => {
+    test('AC-4 hit points table: trunc(Strength x HEALTH / 256) for a non-structure (retail chop mode)', () => {
         expect(preplacedHitPoints(300, 128, false)).toBe(150);
         expect(preplacedHitPoints(125, 64, false)).toBe(31); // 31.25
         expect(preplacedHitPoints(200, 100, false)).toBe(78); // 78.125
         expect(preplacedHitPoints(300, 130, false)).toBe(152); // 152.34
-        expect(preplacedHitPoints(125, 200, false)).toBe(98); // 97.66
+        expect(preplacedHitPoints(125, 200, false)).toBe(97); // 97.66: truncated, round would give 98
+        expect(preplacedHitPoints(150, 100, false)).toBe(58); // 58.59: round would give 59
+        expect(preplacedHitPoints(125, 128, false)).toBe(62); // 62.5: round would give 63
     });
 
     test('AC-5 snap to full: a result above Strength - 3 becomes Strength', () => {
-        expect(preplacedHitPoints(300, 254, false)).toBe(300); // 297.66 -> 298 > 297
+        expect(preplacedHitPoints(300, 255, false)).toBe(300); // 298.83 -> 298 > 297
+        expect(preplacedHitPoints(300, 254, false)).toBe(297); // 297.66 -> 297 is not above 297: no snap
         expect(preplacedHitPoints(300, 253, false)).toBe(296); // 296.48 -> 296 is not above 297
         expect(preplacedHitPoints(300, 252, false)).toBe(295);
     });
@@ -53,13 +56,18 @@ describe('preplacedHitPoints (SPEC-HSCN-23, -24)', () => {
         expect(preplacedHitPoints(300, 1, false)).toBe(1); // 1.17 -> 1
     });
 
+    test('AC-6 HEALTH 0 infantryman keeps 1 hit point in a campaign', async () => {
+        const { placed } = await campaignWith([infantry('Americans', 'E1', 0)]);
+        expect(placed(0)[0].healthTrait.getHitPoints()).toBe(1);
+    }, TIMEOUT_MS);
+
     test('AC-7 structure HEALTH 300 gives Strength: HEALTH is capped at 256 first', () => {
         expect(preplacedHitPoints(750, 300, true)).toBe(750);
     });
 
     test('AC-8 structure has no floor: HEALTH 0 gives 0', () => {
         expect(preplacedHitPoints(750, 0, true)).toBe(0);
-        expect(preplacedHitPoints(750, 1, true)).toBe(3); // 2.93 -> 3, no snap
+        expect(preplacedHitPoints(750, 1, true)).toBe(2); // 2.93 -> 2, no snap
     });
 });
 
@@ -154,7 +162,7 @@ describe.skipIf(!gameRes.dir)('campaign: the map objects of every house (real ru
     test('AC-4 hit points table, AC-5 snap to full, AC-6 floor of 1: unit, infantryman and aircraft', async () => {
         const { placed } = await campaignWith([
             unit('Americans', 'HTNK', 128), infantry('Americans', 'E1', 64), aircraft('Americans', 'ORCA', 100),
-            unit('Americans', 'HTNK', 255), infantry('Americans', 'E1', 0),
+            infantry('Americans', 'E1', 200), unit('Americans', 'HTNK', 255),
         ]);
         const hp = (i: number) => {
             const o = placed(i)[0];
@@ -162,9 +170,9 @@ describe.skipIf(!gameRes.dir)('campaign: the map objects of every house (real ru
         };
         expect(hp(0)).toEqual({ max: 400, hp: 200 });
         expect(hp(1)).toEqual({ max: 125, hp: 31 });
-        expect(hp(2)).toEqual({ max: 150, hp: 59 }); // 58.59
-        expect(hp(3)).toEqual({ max: 400, hp: 400 }); // 398.4 -> 398 is above 397
-        expect(hp(4)).toEqual({ max: 125, hp: 1 });
+        expect(hp(2)).toEqual({ max: 150, hp: 58 }); // 58.59 truncates
+        expect(hp(3)).toEqual({ max: 125, hp: 97 }); // 97.66 truncates
+        expect(hp(4)).toEqual({ max: 400, hp: 400 }); // 398.4 -> 398 is above 397
     }, TIMEOUT_MS);
 
     test('AC-7 structure HEALTH 300 gives Strength, and AC-8 a structure at HEALTH 0 gets no floor', async () => {
@@ -172,7 +180,7 @@ describe.skipIf(!gameRes.dir)('campaign: the map objects of every house (real ru
         const power = (i: number) => placed(i).filter((o: any) => o.name === 'GAPOWR');
         expect(power(0).map((o: any) => o.healthTrait.getHitPoints())).toEqual([power(0)[0].healthTrait.getMaxHitPoints()]);
         const max = power(0)[0].healthTrait.getMaxHitPoints();
-        expect(power(1).map((o: any) => o.healthTrait.getHitPoints())).toEqual([Math.round(max * 128 / 256)]);
+        expect(power(1).map((o: any) => o.healthTrait.getHitPoints())).toEqual([375]); // GAPOWR Strength 750 x 128 / 256
         // Zero hit points is not lifted to 1: no living building stands on that cell.
         expect(power(2).filter((o: any) => o.healthTrait.getHitPoints() > 0)).toEqual([]);
     }, TIMEOUT_MS);
@@ -244,7 +252,7 @@ describe.skipIf(!gameRes.dir)('skirmish: neutral objects only, byte for byte (SP
         expect(at(game, 'HTNK', rx + 3, ry + 2)).toEqual([]);
     }, TIMEOUT_MS);
 
-    test('AC-15 skirmish HEALTH 128 unchanged: the percent path floors 62.5 to 62, where retail rounds to 63', async () => {
+    test('AC-15 skirmish HEALTH 128 unchanged: the percent path floors 62.5 to 62, and retail truncates 62.5 to 62 too', async () => {
         const { rx, ry } = wp(await getEngine());
         const game = await skirmishWithSection('Infantry', [`Neutral,E1,128,${rx + 2},${ry + 2},2,Guard,64,None,0,-1,0,0,1,1`]);
         const [e1] = at(game, 'E1', rx + 2, ry + 2);
