@@ -97,6 +97,15 @@ const crateEvaByType = new Map([
     [PowerupType.Speed, 'EVA_UnitSpeedUpgraded'],
 ]);
 
+// EVA line of each radar event whose creation retail announces (types 8, 10, 11, 14, 15).
+const CREATED_EVENT_EVA_LINES: Partial<Record<RadarEventType, string>> = {
+    [RadarEventType.UnitRepaired]: 'EVA_UnitRepaired',
+    [RadarEventType.BuildingCaptured]: 'EVA_BuildingCaptured',
+    [RadarEventType.BeaconPlaced]: 'EVA_BeaconDetected',
+    [RadarEventType.BridgeRepaired]: 'EVA_BridgeRepaired',
+    [RadarEventType.GarrisonAbandoned]: 'EVA_StructureAbandoned',
+};
+
 export class SoundHandler {
     private lastAvailableObjectNames: string[] = [];
     private lastQueueStatuses = new Map();
@@ -411,16 +420,29 @@ export class SoundHandler {
     }
     private handleRadarEventSound(event: any): void {
         // Retail plays these only when RadarEventClass::Create made the event (FootClass::Destroyed 0x4D98C0, CompleteProduction).
+        // A map trigger's TAction 55 (c:610277-610281) creates the event silently, so a line needs `announce`.
         if (event.radarEventType === RadarEventType.UnitLost) {
-            if (event.target === this.player) {
+            if (event.announce && event.target === this.player) {
                 this.eva.play('EVA_UnitLost');
             }
             return;
         }
         if (event.radarEventType === RadarEventType.UnitProduced) {
-            if (event.target === this.player) {
+            if (event.announce && event.target === this.player) {
                 this.eva.play('EVA_UnitReady');
             }
+            return;
+        }
+        // RadarEventClass::Create 0x65FA70 made the event; retail plays the line of each site for its owner (1.8n).
+        const createdLine = CREATED_EVENT_EVA_LINES[event.radarEventType as RadarEventType];
+        if (createdLine) {
+            if (event.announce && event.target === this.player) {
+                this.eva.play(createdLine);
+            }
+            return;
+        }
+        // The under-attack and super weapon detected lines are voiced by their game sites only, as above.
+        if (!event.announce) {
             return;
         }
         if (event.radarEventType === RadarEventType.BaseUnderAttack || event.radarEventType === 'BaseUnderAttack') {

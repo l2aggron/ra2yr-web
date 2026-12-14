@@ -135,7 +135,7 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
                     this.shroudByPlayer.get(combatant)?.revealObject(object);
                     gameState.traits
                         .get(RadarTrait)
-                        .addEventForPlayer(RadarEventType.EnemyObjectSensed, combatant, object.centerTile, gameState);
+                        .addEventForPlayer(RadarEventType.EnemyObjectSensed, combatant, object.centerTile, gameState, true);
                 }
             }
             if (object.gapGeneratorTrait) {

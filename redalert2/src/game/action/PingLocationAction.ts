@@ -3,6 +3,7 @@ import { DataStream } from '@/data/DataStream';
 import { ActionType } from './ActionType';
 import { PingLocationEvent } from '../event/PingLocationEvent';
 import { RadarEvent } from '../event/RadarEvent';
+import { RadarTrait } from '../trait/RadarTrait';
 import { RadarEventType } from '../rules/general/RadarRules';
 import { Game } from '../Game';
 export class PingLocationAction extends Action {
@@ -36,9 +37,15 @@ export class PingLocationAction extends Action {
         const tile = this.game.map.tiles.getByMapCoords(this.tile.x, this.tile.y);
         if (tile) {
             this.game.events.dispatch(new PingLocationEvent(tile, player));
-            const allies = [player, ...this.game.alliances.getAllies(player)];
-            for (const ally of allies) {
-                this.game.events.dispatch(new RadarEvent(ally, RadarEventType.GenericNonCombat, tile));
+            // Retail PlacePlayerBeacon (c:43271-43280): event 11 for the allies of the placer, none for the placer.
+            // ceiling: the placer keeps the type 1 ping the port always gave it; retail shows it no radar event.
+            const radar = this.game.traits.get(RadarTrait);
+            this.game.events.dispatch(new RadarEvent(player, RadarEventType.GenericNonCombat, tile));
+            // ceiling: retail creates type 11 only in network modes (c:43239, GameMode != 0 && != 5) and skips a
+            // placer whose house byte +0x1F5 is set (c:43275); neither gate is ported, so a skirmish puts the event
+            // in AI allies' hashed lists (nothing is heard). Upgrade path: read the game mode and that house flag here.
+            for (const ally of this.game.alliances.getAllies(player)) {
+                radar.addEventForPlayer(RadarEventType.BeaconPlaced, ally, tile, this.game, true);
             }
         }
         else {

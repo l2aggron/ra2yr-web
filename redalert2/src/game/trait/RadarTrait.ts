@@ -90,11 +90,11 @@ export class RadarTrait {
             return;
         if (!attacker.isBuilding() || attacker.rules.canBeOccupied || attacker.rules.needsEngineer) {
             if (attacker.isVehicle() && attacker.harvesterTrait) {
-                this.addEventForPlayer(RadarEventType.HarvesterUnderAttack, attacker.owner, attacker.tile, game);
+                this.addEventForPlayer(RadarEventType.HarvesterUnderAttack, attacker.owner, attacker.tile, game, true);
             }
         }
         else {
-            this.addEventForPlayer(RadarEventType.BaseUnderAttack, attacker.owner, attacker.tile, game);
+            this.addEventForPlayer(RadarEventType.BaseUnderAttack, attacker.owner, attacker.tile, game, true);
         }
     }
     // ceiling: retail creates type 7 only for a human owner (IsHumanPlayer, c:225003-225008) and type 6 only for
@@ -105,7 +105,7 @@ export class RadarTrait {
     [NotifyDestroy.onDestroy](obj: any, game: any): void {
         if (!obj.isUnit() || obj.rules.spawned || !obj.owner || !obj.tile)
             return;
-        this.addEventForPlayer(RadarEventType.UnitLost, obj.owner, obj.tile, game);
+        this.addEventForPlayer(RadarEventType.UnitLost, obj.owner, obj.tile, game, true);
     }
     // Retail CompleteProduction (c:212471-212496): type 6 at the FACTORY's coordinate (FindFactory, then
     // BuildingClass::GetCoords 0x447AC0 / 256), not at the new unit's cell.
@@ -116,15 +116,15 @@ export class RadarTrait {
         const tile = factory?.getFoundationCenterSpot?.(game.map.tiles)?.tile ?? factory?.centerTile ?? unit.tile;
         if (!tile)
             return;
-        this.addEventForPlayer(RadarEventType.UnitProduced, unit.owner, tile, game);
+        this.addEventForPlayer(RadarEventType.UnitProduced, unit.owner, tile, game, true);
     }
     // Retail raises the event for every player (RadarEventClass::Create 0x65FA70, type 13).
     addSuperweaponActivatedEvent(tile: any, game: any): void {
         for (const combatant of game.getCombatants()) {
-            this.addEventForPlayer(RadarEventType.SuperweaponActivated, combatant, tile, game);
+            this.addEventForPlayer(RadarEventType.SuperweaponActivated, combatant, tile, game, true);
         }
     }
-    addEventForPlayer(eventType: RadarEventType, player: any, tile: any, game: any): void {
+    addEventForPlayer(eventType: RadarEventType, player: any, tile: any, game: any, announce: boolean): void {
         const radarTrait = player.radarTrait;
         if (!radarTrait)
             return;
@@ -143,7 +143,7 @@ export class RadarTrait {
                 tile: tile,
                 type: eventType
             });
-            game.events.dispatch(new RadarEvent(player, eventType, tile));
+            game.events.dispatch(new RadarEvent(player, eventType, tile, announce));
         }
     }
     /** SPEC-NET-HASHCOV-6, in debugGetState key order. A house goes in as its name. */

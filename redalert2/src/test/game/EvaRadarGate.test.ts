@@ -132,12 +132,12 @@ describe('SoundHandler EVA from radar events', () => {
     }
     test('1.8j AC-9 a UnitLost RadarEvent for the local player plays EVA_UnitLost', () => {
         const { handler, plays } = sound();
-        handler.handleGameEvent(new RadarEvent(me, RadarEventType.UnitLost, at(1, 1)));
+        handler.handleGameEvent(new RadarEvent(me, RadarEventType.UnitLost, at(1, 1), true));
         expect(plays).toEqual(['EVA_UnitLost']);
     });
     test('1.8j AC-10 a UnitLost RadarEvent for another player plays nothing', () => {
         const { handler, plays } = sound();
-        handler.handleGameEvent(new RadarEvent(other, RadarEventType.UnitLost, at(1, 1)));
+        handler.handleGameEvent(new RadarEvent(other, RadarEventType.UnitLost, at(1, 1), true));
         expect(plays).toEqual([]);
     });
     test('1.8j AC-11 an ObjectDestroy of a local unit plays no EVA', () => {
@@ -151,7 +151,7 @@ describe('SoundHandler EVA from radar events', () => {
     });
     test('1.8j AC-12 a UnitProduced RadarEvent for the local player plays EVA_UnitReady', () => {
         const { handler, plays } = sound();
-        handler.handleGameEvent(new RadarEvent(me, RadarEventType.UnitProduced, at(1, 1)));
+        handler.handleGameEvent(new RadarEvent(me, RadarEventType.UnitProduced, at(1, 1), true));
         expect(plays).toEqual(['EVA_UnitReady']);
     });
 });

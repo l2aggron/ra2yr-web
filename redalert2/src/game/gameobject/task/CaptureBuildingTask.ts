@@ -4,6 +4,8 @@ import { BuildingCaptureEvent } from "@/game/event/BuildingCaptureEvent";
 import { Warhead } from "@/game/Warhead";
 import { EnterBuildingTask } from "@/game/gameobject/task/EnterBuildingTask";
 import { retailEngineerHit } from "@/game/rules/engineerCapture";
+import { RadarTrait } from "@/game/trait/RadarTrait";
+import { RadarEventType } from "@/game/rules/general/RadarRules";
 export class CaptureBuildingTask extends EnterBuildingTask {
     /** Retail Capture: engineer entry logic. */
     getMission(): Mission {
@@ -34,7 +36,18 @@ export class CaptureBuildingTask extends EnterBuildingTask {
             }
         }
         t.owner.buildingsCaptured++;
+        const oldOwner = this.target.owner;
         this.game.changeObjectOwner(this.target, t.owner);
+        // Retail SetOwningHouse 0x448260 with announce (c:62404-62430): event 10 at the building cell for the new
+        // owner and for the old one, never for NeedsEngineer or a passive new owner. Event 10 is not suppressible.
+        // ceiling: only the engineer capture announces; the other announce=1 callers of retail are not ported.
+        if (!this.target.rules.needsEngineer && !t.owner.isNeutral) {
+            const radar = this.game.traits.get(RadarTrait);
+            radar.addEventForPlayer(RadarEventType.BuildingCaptured, t.owner, this.target.tile, this.game, true);
+            if (oldOwner !== t.owner) {
+                radar.addEventForPlayer(RadarEventType.BuildingCaptured, oldOwner, this.target.tile, this.game, true);
+            }
+        }
         this.game.events.dispatch(new BuildingCaptureEvent(this.target));
     }
 }

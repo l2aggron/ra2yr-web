@@ -4,6 +4,8 @@ import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import type { Tile } from '@/game/map/TileCollection';
 import { NotifyDamage } from './interface/NotifyDamage';
 import { fnv32a } from '@/util/math';
+import { RadarTrait } from '@/game/trait/RadarTrait';
+import { RadarEventType } from '@/game/rules/general/RadarRules';
 import { BuildingEvacuateEvent } from '@/game/event/BuildingEvacuateEvent';
 import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
 import { ArmedTrait } from '@/game/gameobject/trait/ArmedTrait';
@@ -325,6 +327,11 @@ export class GarrisonTrait {
             if (!units.length && !building.isDestroyed && building.rules.techLevel === -1) {
                 const civilian = context.getCivilianPlayer();
                 if (civilian) {
+                    // Retail ProcessStructureAbandoned 0x458200 (c:75056-75066): an emptied garrison whose owner is not
+                    // Civilian raises event 15 at its cell for that owner, before the house reverts.
+                    if (oldOwner !== civilian) {
+                        context.traits.get(RadarTrait).addEventForPlayer(RadarEventType.GarrisonAbandoned, oldOwner, building.tile, context, true);
+                    }
                     context.changeObjectOwner(building, civilian);
                 }
             }

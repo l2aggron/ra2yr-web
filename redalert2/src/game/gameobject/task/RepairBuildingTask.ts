@@ -2,6 +2,8 @@ import { Mission } from "@/game/type/Mission";
 import { BuildingRepairFullEvent } from "@/game/event/BuildingRepairFullEvent";
 import { BridgeRepairEvent } from "@/game/event/BridgeRepairEvent";
 import { EnterBuildingTask } from "@/game/gameobject/task/EnterBuildingTask";
+import { RadarTrait } from "@/game/trait/RadarTrait";
+import { RadarEventType } from "@/game/rules/general/RadarRules";
 export class RepairBuildingTask extends EnterBuildingTask {
     /** Retail Capture: an engineer enters to repair (the stock [Capture] comment: engineer entry logic). */
     getMission(): Mission {
@@ -23,6 +25,8 @@ export class RepairBuildingTask extends EnterBuildingTask {
         if (this.target.cabHutTrait) {
             this.target.cabHutTrait.repairBridge(this.game, e.owner);
             this.game.events.dispatch(new BridgeRepairEvent(e.owner, this.target.centerTile));
+            // Retail (c:237530-237538): radar event 14 at the engineer's cell, which is the hut's cell.
+            this.game.traits.get(RadarTrait).addEventForPlayer(RadarEventType.BridgeRepaired, e.owner, this.target.tile, this.game, true);
         }
         else {
             this.target.healthTrait.healToFull(e, this.game);

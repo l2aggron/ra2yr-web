@@ -52,11 +52,6 @@ export class LastRadarEventCmd {
                     this.recordEvent(gameEvent.tile);
                 }
                 break;
-            case EventType.BridgeRepair:
-                if (gameEvent.source === this.player) {
-                    this.recordEvent(gameEvent.tile);
-                }
-                break;
             case EventType.ObjectDestroy:
                 {
                     const target = gameEvent.target;

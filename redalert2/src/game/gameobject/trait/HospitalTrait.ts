@@ -8,6 +8,8 @@ import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
 import { fnv32a } from '@/util/math';
+import { RadarTrait } from '@/game/trait/RadarTrait';
+import { RadarEventType } from '@/game/rules/general/RadarRules';
 export class HospitalTrait {
     private healQueue: GameObject[] = [];
     private unit?: GameObject;
@@ -49,6 +51,8 @@ export class HospitalTrait {
                 const healedUnit = this.unit;
                 this.unit = undefined;
                 world.events.dispatch(new UnitRepairFinishEvent(healedUnit, hospital));
+                // Retail Hospital release: radar event 8 at the hospital cell (c:64920-64924).
+                world.traits.get(RadarTrait).addEventForPlayer(RadarEventType.UnitRepaired, hospital.owner, hospital.tile, world, true);
             }
         }
     }

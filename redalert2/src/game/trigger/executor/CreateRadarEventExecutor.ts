@@ -9,8 +9,9 @@ export class CreateRadarEventExecutor extends TriggerExecutor {
             const waypointId = this.action.params[6];
             const tile = game.map.getTileAtWaypoint(waypointId);
             if (tile) {
+                // Retail TAction 55 (c:610277-610281) creates the event and plays no EVA line: announce = false.
                 for (const combatant of game.getCombatants()) {
-                    game.traits.get(RadarTrait).addEventForPlayer(eventType, combatant, tile, game);
+                    game.traits.get(RadarTrait).addEventForPlayer(eventType, combatant, tile, game, false);
                 }
             }
             else {

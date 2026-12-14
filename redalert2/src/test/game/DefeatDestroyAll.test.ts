@@ -8,6 +8,7 @@ import { Country } from '@/game/Country';
 import { Player } from '@/game/Player';
 import { PlayerList } from '@/game/PlayerList';
 import { Traits } from '@/game/Traits';
+import { RadarTrait } from '@/game/trait/RadarTrait';
 import { SideType } from '@/game/SideType';
 import { Warhead } from '@/game/Warhead';
 import { ObjectType } from '@/engine/type/ObjectType';
@@ -231,6 +232,8 @@ function makeGame(options: { civilian?: boolean; shortGame?: boolean } = {}) {
     game.gameOpts = { shortGame: options.shortGame ?? true, humanPlayers: [], aiPlayers: [{}, {}] };
     game.currentTick = 0;
     game.traits = new Traits();
+    // The real GameFactory registers it; evacuating a garrison raises a radar event through it (1.8n).
+    game.traits.add(new RadarTrait());
     game.events = { dispatch: (event: any) => events.push(event) };
     game.stalemateDetectTrait = undefined;
     game.mapShroudTrait = { getPlayerShroud: () => undefined };

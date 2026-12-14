@@ -9,6 +9,8 @@ import { NotifyTick } from './interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
 import { fnv32a, pushHashDouble } from '@/util/math';
+import { RadarTrait } from '@/game/trait/RadarTrait';
+import { RadarEventType } from '@/game/rules/general/RadarRules';
 export enum RepairStatus {
     Idle = 0,
     Repairing = 1
@@ -65,6 +67,11 @@ export class UnitRepairTrait {
                     }
                     if (!gameObject.helipadTrait) {
                         world.events.dispatch(new UnitRepairFinishEvent(unit, gameObject));
+                        // Retail releases a UnitRepair depot's unit with radar event 8 at the depot cell
+                        // (c:65090-65094); a unitReload building raises none.
+                        if (gameObject.rules.unitRepair && !gameObject.rules.unitReload) {
+                            world.traits.get(RadarTrait).addEventForPlayer(RadarEventType.UnitRepaired, gameObject.owner, gameObject.tile, world, true);
+                        }
                     }
                 }
             }

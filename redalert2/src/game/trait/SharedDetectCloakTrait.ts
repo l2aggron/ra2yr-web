@@ -120,7 +120,7 @@ export class SharedDetectCloakTrait {
                         for (const player of [detector.owner, ...game.alliances.getAllies(detector.owner)]) {
                             game.traits
                                 .get(RadarTrait)
-                                .addEventForPlayer(RadarEventType.GenericNonCombat, player, object.tile, game);
+                                .addEventForPlayer(RadarEventType.GenericNonCombat, player, object.tile, game, true);
                         }
                     }
                     break;

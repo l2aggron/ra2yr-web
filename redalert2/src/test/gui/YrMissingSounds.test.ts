@@ -186,6 +186,7 @@ describe('which entry tasks flag the enter sound', () => {
             sellTrait: { sell: () => undefined, computeRefundValue: () => 1 },
             unspawnObject: () => undefined,
             gameOpts: {},
+            traits: { get: () => ({ addEventForPlayer: () => undefined }) },
         };
         // Any other game call a task's onEnter makes is a no-op: only the dispatched events matter here.
         const game: any = new Proxy(known, { get: (o, k) => (k in o ? o[k] : () => undefined) });
