@@ -529,7 +529,9 @@ export async function lanLiveBoth(host, guest) {
  * its error state (a desync or a lost peer stops the match for good), when neither
  * page's tick moved for `stallMs` (a frozen or starved match), or when `timeoutMs`
  * of wall time ran out. `what` names the wait in the error. A page whose game ended
- * has no turn manager (`errorState` null), so the end of a match does not trip it.
+ * is skipped: `GameScreen.onGameEnd` sets the error state on a normal end (GameScreen.ts
+ * ~:1462) in the same `onEnd` dispatch that sets `ended`, and the screen stays published
+ * for about 2 s after it. A desync never sets `ended`, so it still trips the guard.
  */
 export function lanGuard(what, { stallMs = 15_000, timeoutMs = 600_000 } = {}) {
     const started = now();
@@ -538,7 +540,7 @@ export function lanGuard(what, { stallMs = 15_000, timeoutMs = 600_000 } = {}) {
     return (live) => {
         const state = () => `host ${JSON.stringify(live.host)} guest ${JSON.stringify(live.guest)}`;
         for (const role of ['host', 'guest']) {
-            if (live[role].errorState) throw new Error(`${what}: the ${role} turn manager is in its error state: ${state()}`);
+            if (live[role].errorState && !live[role].ended) throw new Error(`${what}: the ${role} turn manager is in its error state: ${state()}`);
         }
         const key = `${live.host.tick}/${live.guest.tick}`;
         if (key !== last) {
