@@ -281,6 +281,9 @@ export class SoundHandler {
             case EventType.CratePickup:
                 this.handleCratePickupSound(event);
                 break;
+            case EventType.SpySatChange:
+                this.handleSpySatChangeSound(event);
+                break;
             case EventType.PowerLow:
                 if (event.target === this.player) {
                     this.eva.play('EVA_LowPower');
@@ -734,6 +737,16 @@ export class SoundHandler {
                 : player.name;
             this.eva.play(player !== this.player ? 'EVA_PlayerDefeated' : 'EVA_YouHaveLost');
             this.messageList.addSystemMessage(this.strings.get('TXT_PLAYER_DEFEATED', playerName), player);
+        }
+    }
+    /**
+     * Retail sub_508F60 (asm:469653-469661, 469683-469691): only the local player hears SpySatDeactivationSound /
+     * SpySatActivationSound, played by PlayVocClass 0x750920 = PlayGlobal (centre pan, no position, no shroud test).
+     * The names come from [AudioVisual] through the sound registry (Rules::ReadMiscINI asm:1066854, 1066876).
+     */
+    private handleSpySatChangeSound(event: any): void {
+        if (event.target === this.player) {
+            this.sound.play(event.active ? SoundKey.SpySatActivationSound : SoundKey.SpySatDeactivationSound, ChannelType.Effect);
         }
     }
     private handleUnitPromoteSound(event: any): void {

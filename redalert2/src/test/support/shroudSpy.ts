@@ -14,7 +14,9 @@ export function shroudTraitFor(alliances: any, combatants: any[], isCampaign = f
         tiles: { getMapSize: () => ({ width: 4, height: 4 }), getMaxTileHeight: () => 0, getAll: () => [] },
         tileOccupation: { onChange: { subscribe: (f: any) => (onOccupation = f), unsubscribe: () => {} } },
     };
+    const events: any[] = [];
     const gameState = {
+        events: { dispatch: (e: any) => events.push(e) },
         map,
         isCampaign,
         alliances,
@@ -25,6 +27,7 @@ export function shroudTraitFor(alliances: any, combatants: any[], isCampaign = f
     return {
         trait,
         gameState,
+        events,
         init: () => trait.init(gameState),
         spawn: (object: any) => onOccupation!({ object, type: 'added' }),
     };

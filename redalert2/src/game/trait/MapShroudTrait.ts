@@ -12,6 +12,7 @@ import { NotifyElevationChange } from "@/game/trait/interface/NotifyElevationCha
 import { controlsHouse } from "@/game/playerControl";
 import { fnv32a, pushHashString } from '@/util/math';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
+import { SpySatChangeEvent } from '@/game/event/SpySatChangeEvent';
 export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAllianceChange, NotifySpawn, NotifyUnspawn, NotifyPower, NotifyElevationChange {
     private map: any;
     private alliances: any;
@@ -135,6 +136,10 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
     [NotifySpawn.onSpawn](object: any, gameState: any) {
         if (object.isBuilding()) {
             if (object.rules.spySat) {
+                // ceiling: the spawn and unspawn hooks recompute at once, so a flag that turns on and off within one
+                // frame raises two SpySatChange events and two sounds; retail recomputes once per HouseClass::AI
+                // (RecheckRadar) and plays none. Both peers agree, so no desync; upgrade path: the dirty-flag recompute
+                // of the onTick ceiling.
                 this.updateSpySat(object.owner, gameState);
             }
             if (object.rules.revealToAll) {
@@ -186,7 +191,12 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
      * off BEFORE resetShroud.
      * ceiling: the retail next-mission = Selling test and the campaign byte +0x41B test are not ported; selling is
      * BuildStatus.BuildDown. Upgrade path: read the mission fields once buildings carry them.
-     * ceiling: SpySatActivationSound/SpySatDeactivationSound (Rules+0x220/0x224) are not played here.
+     * Each change raises one SpySatChange event for the house (every peer, so the TriggerManager hash agrees); the
+     * retail sounds (Rules+0x220/0x224 via PlayVocClass 0x750920, asm:469656-469661 / 469686-469691) are played by the
+     * SoundHandler for the local player only, after the reveal / reset.
+     * ceiling: a flag raised in Game.init (SpySat standing from the map start) has no subscriber yet, so it is silent;
+     * retail raises it on the first HouseClass::AI. Upgrade path: init only clears the set and the first tick
+     * recomputes, which moves the map reveal to tick 1 and may move the campaign pins.
      */
     updateSpySat(player: any, gameState: any): void {
         let first: any;
@@ -201,10 +211,12 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
         if (want && !has) {
             this.spySatActive.add(player);
             this.revealMap(player, gameState);
+            gameState.events.dispatch(new SpySatChangeEvent(player, true));
         }
         else if (!want && has) {
             this.spySatActive.delete(player);
             this.resetShroud(player, gameState);
+            gameState.events.dispatch(new SpySatChangeEvent(player, false));
         }
     }
     /** Retail ReshroudMap 0x50BD10 (c:225264-225271): resets the shroud only while the flag is off. */
