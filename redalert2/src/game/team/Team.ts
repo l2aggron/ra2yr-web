@@ -10,7 +10,8 @@ import { ADJACENT_CELL } from "@/game/gameobject/trait/ParasiteableTrait";
 import { currentMission, fleeFacing8 } from "@/game/gameobject/unit/crush";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import type { Tile } from "@/game/map/Tile";
-import { aircraftIdleMission, idleOrder, infantryIdleMission, vehicleIdleMission, type IdleChoice, type IdleRules, type IdleView } from "@/game/team/idleMission";
+import { aircraftIdleMission, idleOrder, infantryIdleMission, vehicleIdleMission, type IdleChoice, type IdleOrder, type IdleRules, type IdleView } from "@/game/team/idleMission";
+import { SCRIPT_ACTION_COUNT, scriptActions } from "@/game/team/scriptActions";
 import type { TeamType } from "@/game/team/TeamTypes";
 import { actionHouse, houseOfType, type TriggerHouse } from "@/game/trigger/triggerHouse";
 import { LandType } from "@/game/type/LandType";
@@ -29,8 +30,10 @@ import { pushHashString } from "@/util/math";
  * (Focus +0x40) of the stop 0x6EA0D0 with Safety_Point 0x4CBC40 and FetchALeader 0x6EC3D0, and
  * UpdateMembers 0x6EBAD0. Since 1.6b-2b-2 the mission test 0x5B36E0 of the join test, on the
  * mission model of crush.ts `currentMission`. Since 1.6b-2b-3 the mission EnterIdleMode picks
- * (idleMission.ts), mapped onto the queue in `enterIdleMode`. The stepper and its gates are row 1.6c.
- * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-10..21, -44..-79, -80..-88. `c:N` and `asm:N` are lines of
+ * (idleMission.ts), mapped onto the queue in `enterIdleMode`. Since 1.6c the running branch of the
+ * update: the suspend gate, the gates of a running team, the regroup form 0x6EB870 and the step,
+ * which dispatches through the 65-slot table of scriptActions.ts.
+ * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-10..33, -44..-79, -80..-93. `c:N` and `asm:N` are lines of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c and .asm.
  */
 
@@ -120,6 +123,11 @@ export interface TeamMember {
     drainTrait?: { isActive(): boolean };
     /** +0x2B0 LocomotorSource is set: a Magnetron holds the object in its beam. */
     magnetizedTrait?: { isLifted(): boolean };
+    /**
+     * Techno +0x271, which the head member's vtable +0x1D8 reads (asm:1344274-1344277 via
+     * .rdata:007E247C): the running gate of the update regroups while it is on (SPEC-TEAM-90).
+     */
+    warpedOutTrait?: { isActive(): boolean };
     /**
      * SetTarget (vtable +0x3C8) of the port. `currentTarget` is a TS-private field of AttackTrait;
      * the team reads it through this structural type, as AttackTrait's own scan does on another unit.
@@ -310,6 +318,15 @@ function isInLimbo(obj: { isSpawned: boolean; limboData?: unknown }): boolean {
 }
 
 /**
+ * A member the team code walks: alive (+0x90), with hit points (+0x6C) and not in limbo (+0x81).
+ * IKnowWhatImDoing is 0 outside trigger action 4's call of CreateTeam, which adds no member, so the
+ * limbo test always applies (c:619444, c:619464, c:619546, c:619573).
+ */
+function isLiveMember(obj: TeamMember): boolean {
+    return !obj.isDestroyed && (obj.healthTrait?.getHitPoints() ?? 0) !== 0 && !isInLimbo(obj);
+}
+
+/**
  * RadioClass "has at least one contact" (0x65AE30, which ReSource names `Team::AllMembersValid`):
  * the walk of the contact list +0xE4 up to its capacity +0xE8 (asm:1041827-1041851).
  * The port's radio contacts are the dock link and the dock reservation of DockableTrait.
@@ -478,17 +495,14 @@ function navCom(obj: TeamMember): TeamTile | undefined {
 }
 
 /**
- * GetCurrentMission (vtable +0x184) is Unload (16) (c:619569): the member's mission (`missionOf`)
- * is Unload, or a later live task of its queue reports Unload. The later task stands for retail's
- * QueuedMission (+0xB4): an unload the port queued behind the task that still runs is the mission
- * the member turns to, and Mission_Unload of retail covers the whole of it. An unload, a deploy,
- * an undeploy and a deploy-fire all report Unload (Task.getMission).
+ * GetCurrentMission (vtable +0x184) == 16 || +0xB4 == 16 (c:619569, c:619575-619576): the member's
+ * mission (`missionOf`) is Unload, or its QueuedMission (`queuedMissionOf`, SPEC-TEAM-93) is Unload.
+ * An unload, a deploy, an undeploy and a deploy-fire all report Unload (Task.getMission). An unload
+ * queued behind a task that still runs is not +0xB4: retail's member runs the current mission until
+ * it ends, and the order behind it is the port's queue, not a pending switch.
  */
 function isUnloading(obj: TeamMember): boolean {
-    if (missionOf(obj) === Mission.Unload) {
-        return true;
-    }
-    return !!obj.unitOrderTrait?.getTasks().some((task, index) => index > 0 && isLive(task) && task.getMission() === Mission.Unload);
+    return missionOf(obj) === Mission.Unload || queuedMissionOf(obj) === Mission.Unload;
 }
 
 /** TarCom (+0x2B4) is set. */
@@ -512,9 +526,41 @@ function idleMissionOf(obj: TeamMember): Mission {
     return missionOf(obj);
 }
 
-/** QueuedMission (+0xB4): the mission of the first live task after the first task, if any. */
+/**
+ * QueuedMission (+0xB4, SPEC-TEAM-93): a pending switch, not an order for later. QueueMission writes
+ * it and NextMission takes it over on the member's next mission tick (c:362228-362236). The port's
+ * matching state is a first task that is no longer live: the first live task is then the mission
+ * the member turns to. A live first task gives none. UpdateMembers (`isUnloading`) and EnterIdleMode
+ * (`idleView`) read this one stand-in.
+ * ceiling: retail's +0xB4 holds a switch for up to one mission tick while the old mission is
+ * still current; the port reads it only once the first task is no longer live (Finished,
+ * Cancelling or Cancelled). Upgrade path: a mission field on the unit (see `missionOf`).
+ */
 function queuedMissionOf(obj: TeamMember): Mission | undefined {
-    return obj.unitOrderTrait?.getTasks().slice(1).find(isLive)?.getMission();
+    const tasks = obj.unitOrderTrait?.getTasks() ?? [];
+    if (tasks.length === 0 || isLive(tasks[0])) {
+        return undefined;
+    }
+    return tasks.find(isLive)?.getMission();
+}
+
+/** A CDTimer of the team: the start frame and the time left at that frame (+0x58/+0x60, +0x64/+0x6C). */
+export interface TeamTimer {
+    start: number;
+    left: number;
+}
+
+/**
+ * The time left of a CDTimer (0x6E9140 c:617576-617587; Locomotor::GetSpeed, which ReSource names so,
+ * for the guard timer at c:617753): a start of -1 is a stopped timer that returns its stored value;
+ * else 0 once `now - start >= left` (a signed compare), and `left - (now - start)` before. int32.
+ */
+export function timeLeft(timer: TeamTimer, now: number): number {
+    if (timer.start === -1) {
+        return timer.left;
+    }
+    const elapsed = (now - timer.start) | 0;
+    return elapsed >= timer.left ? 0 : (timer.left - elapsed) | 0;
 }
 
 /**
@@ -569,10 +615,12 @@ export class Team {
     /**
      * +0x40 Focus: the regroup cell (SPEC-TEAM-83). The constructor gives none; the stop 0x6EA0D0
      * writes the cell its building search picks (c:618389). CalcCenter (0x5F6500) and UpdateMembers
-     * read it. Retail's field is an AbstractClass pointer; its other writers (0x6E9050, the running
-     * update c:617710-617722, the script handler c:620971, the pointer expiry c:618923) belong to
-     * row 1.6c, which widens the type to an object. A cell is never destroyed, so the port's
-     * pointer expiry (`forgetTeamObject`) leaves the focus.
+     * read it. Since 1.6c a new line and the +0x81 restart clear it (c:617710-617711,
+     * c:617716-617723, SPEC-TEAM-91, -92).
+     * ceiling: retail's field is an AbstractClass pointer; its other writers (0x6E9050 with a
+     * target, the copy of +0x3C at c:617712-617715, the script handler c:620971, the pointer expiry
+     * c:618923) are row 1.6d, which widens the type to an object. A cell is never destroyed, so the
+     * port's pointer expiry (`forgetTeamObject`) leaves the focus.
      */
     focus: TeamTile | undefined;
     /** +0x4C: the sum of the members' threat values (SPEC-TEAM-55). */
@@ -590,7 +638,10 @@ export class Team {
     /** The team object was deleted (the port keeps the JS object; retail frees it). */
     isDestroyed = false;
 
-    // The flags of +0x74..+0x84 that 1.6b-1 reads or writes; the rest stay 0 from the constructor.
+    // The flags of +0x74..+0x84 that the port reads or writes; the rest stay 0 from the constructor.
+    // ceiling: +0x82 (set by 0x6E9050 with a cell target, c:617496-617501) has no field; upgrade
+    // path: row 1.6d. +0x75 (cleared by the regroup form, c:619502-619504) has no field and no
+    // reader in the port; upgrade path: a field with its first ported reader.
     /** +0x76: GuardSlower wrote "not under strength" here (0x6EA3E0 c:618427-618433). */
     guardSlowerReady = false;
     /** +0x77: forced active; nothing in 1.6b-1 sets it. */
@@ -609,8 +660,25 @@ export class Team {
     justAltered = false;
     /** +0x7F: the script runs. */
     isRunning = false;
-    /** +0x80: on from the constructor. */
+    /** +0x80: on from the constructor. The current line has completed; the next update starts the next one. */
     stepCompleted = true;
+    /** +0x81: the next update runs the current line again with first-call on (SPEC-TEAM-92). */
+    restartLine = false;
+    /** +0x83: suspended; the update returns while the suspend timer has time left (SPEC-TEAM-25). */
+    isSuspended = false;
+    /** +0x84: script action 49 registered success; the destructor's AITrigger reads it (row 3.4). */
+    isSuccess = false;
+    /**
+     * +0x58/+0x60: the guard timer of script action 5 (SPEC-TEAM-33). The constructor sets the
+     * start to the current frame and the time left to 0 (c:617167-617168).
+     */
+    guardTimer: TeamTimer;
+    /**
+     * +0x64/+0x6C: the suspend timer (SPEC-TEAM-25), from the constructor as the guard timer
+     * (c:617169-617170). Its only writer is 0x6EC250, the house AI's suspension of low-priority
+     * teams (c:619814-619830, row 3.4), so in the port only tests set it.
+     */
+    suspendTimer: TeamTimer;
 
     /**
      * The constructor 0x6E8A90 (c:617150-617276): the flags of SPEC-TEAM-12, the team at the end
@@ -628,6 +696,8 @@ export class Team {
         this.type = type;
         this.owner = owner;
         this.creationTick = game.currentTick;
+        this.guardTimer = { start: game.currentTick, left: 0 };
+        this.suspendTimer = { start: game.currentTick, left: 0 };
         game.teams.push(this);
         if (type.waypoint !== -1) {
             this.zone = game.map.getTileAtWaypoint(type.waypoint);
@@ -645,6 +715,7 @@ export class Team {
             [this.guardSlowerReady, 0x76], [this.isForcedActive, 0x77], [this.isHasBeen, 0x78],
             [this.isFullStrength, 0x79], [this.isUnderStrength, 0x7a], [this.isReforming, 0x7b],
             [this.needsCount, 0x7d], [this.justAltered, 0x7e], [this.isRunning, 0x7f], [this.stepCompleted, 0x80],
+            [this.restartLine, 0x81], [this.isSuspended, 0x83], [this.isSuccess, 0x84],
         ];
         return bits.reduce((mask, [on, offset]) => (on ? mask | (1 << (offset - 0x74)) : mask), 0);
     }
@@ -674,7 +745,7 @@ export class Team {
      * The port's mission is `missionOf`.
      * ceiling: 0x4E0080 (c:185588-185591) reads Foot +0x68F..+0x691, the "looks for a building"
      * flags that only the searches 0x4DFB70, 0x4DFCB0, 0x4DFE00 set; the port has none of those
-     * writers, so the test always passes. Upgrade path: row 1.6c (script actions 62-64).
+     * writers, so the test always passes. Upgrade path: row 3.3 (script actions 62-64).
      * BunkerLinkedItem +0x2E4 has no code here: a tank in a Tank Bunker is in limbo in the port
      * (EnterBunkerTask), and the limbo test refuses it (SPEC-TEAM-15).
      */
@@ -834,7 +905,15 @@ export class Team {
         else {
             choice = vehicleIdleMission(view, rules);
         }
-        const order = idleOrder(choice, obj.type === ObjectType.Aircraft);
+        this.applyIdleOrder(obj, idleOrder(choice, obj.type === ObjectType.Aircraft));
+    }
+
+    /**
+     * QueueMission of an idle order on the port's queue (SPEC-TEAM-73): "keep" leaves the queue; any
+     * other order is the Stop (clearOrders + cancelAllTasks), then a GatherOreTask for "harvest", else
+     * `guardMode` on for "areaGuard" and off for "guard".
+     */
+    private applyIdleOrder(obj: TeamMember, order: IdleOrder): void {
         if (order === "keep") {
             return;
         }
@@ -849,9 +928,31 @@ export class Team {
     }
 
     /**
+     * QueueMission(Guard) then SetDestination(0), as the regroup form gives them (c:619477-619478).
+     * QueueMission is a no-op when the current mission already is the new one and +0xB4 is -1 or the
+     * same (c:362263-362271): here the mission EnterIdleMode reads (`idleMissionOf`, so the guard
+     * scan's passive attack counts as Guard) and `queuedMissionOf`. Otherwise it is the "guard"
+     * order: the Stop with `guardMode` off, which also cancels the MoveTask that stands for the
+     * NavCom.
+     * ceiling: in the no-op case a NavCom queued behind the first task stays; retail's
+     * SetDestination(0) clears it. Upgrade path: a destination field on the unit.
+     * ceiling: QueueMission also writes nothing when the current mission is Selling (19), or when it
+     * is Wait (28) and the new mission is Guard (c:362263). No port task reports either mission, so
+     * the gate is not ported. Upgrade path: the gate, with the first task that reports 19 or 28.
+     */
+    private queueGuard(obj: TeamMember): void {
+        const queued = queuedMissionOf(obj);
+        if (idleMissionOf(obj) === Mission.Guard && (queued === undefined || queued === Mission.Guard)) {
+            return;
+        }
+        this.applyIdleOrder(obj, "guard");
+    }
+
+    /**
      * The count 0x6EA3E0 (c:618407-618460). Returns false when it destroyed the team.
      * ceiling: on that destruction retail first walks the triggers for event 23 when +0x82 is
-     * on (c:618447-618454); only the stepper sets +0x82 (row 1.6c), so the walk is not ported.
+     * on (c:618447-618454). The writer of +0x82 is 0x6E9050 with a cell target (c:617496-617501),
+     * which the port has not ported, so the walk is not ported. Upgrade path: row 1.6d.
      */
     countStrength(): boolean {
         const wasUnder = this.isUnderStrength;
@@ -1024,6 +1125,77 @@ export class Team {
     }
 
     /**
+     * The gather of a live member that is not initiated, shared by UpdateMembers step 1
+     * (c:619544-619567) and part A of the regroup form (c:619444-619460): within `stray` of the zone
+     * (0x5F6360) the member gets the initiated mark and the result is true; else, with no NavCom, it
+     * gets Move, SetTarget(0) and the zone as its destination, and the result is false.
+     */
+    private gatherAtZone(member: TeamMember, stray: number): boolean {
+        if (distanceTo(member, this.zone) <= stray) {
+            member.teamInitiated = true;
+            return true;
+        }
+        const zoneTile = this.zoneTile();
+        if (!navCom(member) && zoneTile) {
+            this.sendTo(member, zoneTile, true);
+        }
+        return false;
+    }
+
+    /**
+     * The regroup form 0x6EB870 (c:619415-619506; ReSource names it `HouseClass_EvaluateTarget`,
+     * SPEC-TEAM-89). The result starts true; the members are walked head first, and only a live one
+     * (`isLiveMember`) is looked at. The stray is `RelaxedStray` while the current action is 53 or
+     * 54, else `Stray`.
+     * Part A (c:619444-619460): an uninitiated member gets `gatherAtZone`; it never clears the result.
+     * Part B (c:619462-619497), for a member that is initiated or an aircraft: the member is gathered
+     * WHEN it is within the stray of the zone, or its mission is Area Guard (11) and it has a TarCom.
+     * A gathered member gets QueueMission(Guard) and SetDestination(0) (`queueGuard`) unless its
+     * mission is 11. A member that is not gathered and has no NavCom clears the result and gets Move
+     * with the zone's cell as its destination (0x4DA020 is a plain copy, c:181408-181411); part B
+     * gives no SetTarget(0). A member that is not gathered and has a NavCom keeps the result.
+     * The mission read is `idleMissionOf`: retail's guard scan keeps Guard or Area Guard where the
+     * port runs a passive AttackTask.
+     * ceiling: on a true result retail clears +0x75 (c:619502-619504), which has no field here (see
+     * the flags). Upgrade path: a field with its first ported reader.
+     */
+    regroup(): boolean {
+        let result = true;
+        const general = this.game.rules.general;
+        const stray = GATHER_ACTIONS.includes(this.currentAction()) ? general.relaxedStray : general.stray;
+        for (const member of [...this.members]) {
+            if (!isLiveMember(member)) {
+                continue;
+            }
+            if (!member.teamInitiated) {
+                this.gatherAtZone(member, stray);
+            }
+            if (!member.teamInitiated && member.type !== ObjectType.Aircraft) {
+                continue;
+            }
+            const areaGuard = idleMissionOf(member) === Mission.AreaGuard;
+            if (distanceTo(member, this.zone) <= stray || (areaGuard && hasTarget(member))) {
+                if (!areaGuard) {
+                    this.queueGuard(member);
+                }
+            }
+            else if (!navCom(member)) {
+                result = false;
+                const zoneTile = this.zoneTile();
+                if (zoneTile) {
+                    this.sendTo(member, zoneTile, false);
+                }
+            }
+        }
+        return result;
+    }
+
+    /** The time left of the guard timer (+0x58/+0x60) at the current frame: script action 5 completes at 0. */
+    guardTimeLeft(): number {
+        return timeLeft(this.guardTimer, this.game.currentTick);
+    }
+
+    /**
      * UpdateMembers 0x6EBAD0 (c:619511-619672). It returns with no member or with no Focus; the
      * gate 0x6EBF50 (+0x7C) always lets it on. For each member, head first (SPEC-TEAM-84..87):
      * 1. Alive, with hit points, not in limbo and not initiated: the stray is `RelaxedStray` while
@@ -1046,11 +1218,12 @@ export class Team {
      *    `BalloonHover` member is inside the stray (c:619628-619635; +0x14 bit 1 is the Techno flag).
      * WHEN at least one member was checked and all arrived, a running team (+0x7F) sets +0x80
      * (c:619641-619645).
-     * ceiling: +0x3C copies into an empty Focus first (c:619538); the port has no +0x3C (row 1.6c).
+     * ceiling: +0x3C copies into an empty Focus first (c:619538); the port has no +0x3C (row 1.6d).
      * ceiling: a member zone is a destination by its cell; retail's NavCom then follows the
      * object. Upgrade path: a MoveTask that follows an object.
      * ceiling: +0x68E, which makes a fighting member drop its target (c:619606-619608), has no
-     * writer in the port, so such a member always fights. Upgrade path: its writer, row 1.6c.
+     * writer in the port, so such a member always fights. Upgrade path: its writers (c:178095,
+     * c:179331), which no row holds yet.
      * EnterIdleMode(0,1) is `enterIdleMode` with the NavCom read as cleared: its Guard and Area
      * Guard orders cancel the MoveTask that stands for the NavCom, its other choices keep it.
      * ceiling: retail clears the NavCom on every arrival (SetDestination(0), c:619662), so a member
@@ -1069,18 +1242,9 @@ export class Team {
         let allArrived = true;
         let checked = false;
         for (const member of [...this.members]) {
-            const live = !member.isDestroyed && (member.healthTrait?.getHitPoints() ?? 0) !== 0 && !isInLimbo(member);
-            if (live && !member.teamInitiated) {
-                if (distanceTo(member, this.zone) <= stray) {
-                    member.teamInitiated = true;
-                }
-                else {
-                    const zoneTile = this.zoneTile();
-                    if (!navCom(member) && zoneTile) {
-                        this.sendTo(member, zoneTile, true);
-                    }
-                    allArrived = false;
-                }
+            const live = isLiveMember(member);
+            if (live && !member.teamInitiated && !this.gatherAtZone(member, stray)) {
+                allArrived = false;
             }
             const unloading = isUnloading(member);
             if (unloading) {
@@ -1139,9 +1303,9 @@ export class Team {
      * on that cell, when non-zero, makes the member the zone instead (c:619140-619161).
      * IKnowWhatImDoing is 0 outside trigger action 4's call of CreateTeam, so a limbo member
      * never counts (c:619094).
-     * ceiling: the branch for script action 10, Follow friendlies (c:618991-619080), is not ported:
-     * GetCurrentAction 0x691500 gives -1 for the cursor -1 (c:545161-545165), and nothing moves
-     * the cursor before the stepper, row 1.6c.
+     * ceiling: the branch for script action 10, Follow friendlies (c:618991-619080), is not ported;
+     * since 1.6c the cursor moves, so a team on a line of action 10 takes the plain centre.
+     * Upgrade path: row 3.3, with the handler of action 10.
      */
     calcCenter(): void {
         this.zone = undefined;
@@ -1294,17 +1458,31 @@ export class Team {
     }
 
     /**
-     * TeamClass::Update 0x6E9140, the parts of 1.6b-1, 1.6b-2a and 1.6b-2c: the count when the list
-     * changed (c:617595-617596), the stop (c:617597-617600), the start (c:617601-617617),
-     * CalcCenter while the team reforms (+0x7B) or runs (+0x7F) or has no zone or no closest
-     * member (c:617618-617619), the recruit (c:617620-617638), the dissolve (c:617639-617662), and
-     * UpdateMembers while the team does not run (+0x7F off, c:617673-617677, SPEC-TEAM-88).
-     * ceiling: not ported here: the suspend timer (c:617576-617593, +0x83 is never set yet) and
-     * the branch of a running team (c:617678-617728, the stepper gates and the stepper, row 1.6c).
-     * The trigger walk for event 23 on the dissolve (c:617644-617655) needs +0x82, which only the
-     * stepper sets.
+     * TeamClass::Update 0x6E9140 (c:617509-618204), in retail order:
+     * 1. The suspend gate (c:617576-617593, SPEC-TEAM-25): while +0x83 is on and the suspend timer
+     *    has time left, return; once it has none, clear +0x83 and go on.
+     * 2. The count when the list changed (c:617595-617596), the stop (c:617597-617600), the start
+     *    (c:617601-617617), CalcCenter while the team reforms (+0x7B) or runs (+0x7F) or has no
+     *    zone or no closest member (c:617618-617619), the recruit (c:617620-617638), the dissolve
+     *    (c:617639-617662).
+     * 3. v10 is vtable +0x1D8 of the head member, Techno +0x271 (c:617665-617671, SPEC-TEAM-90).
+     * 4. With +0x7F off, UpdateMembers (c:617673-617677, SPEC-TEAM-88). With it on, WHEN the team
+     *    reforms (+0x7B), is under strength (+0x7A) or v10 is set, +0x7B = !regroup form and
+     *    return (c:617679-617683, SPEC-TEAM-90); else the step (`step`).
+     * ceiling: v10 is `warpedOutTrait.isActive()`. The writers of +0x271 were read only at their
+     * write sites (the Chronosphere path asm:1050163, the 0x7195xx path asm:1364350, asm:1364659);
+     * the port's trait is also set by ChronoLocomotor, which may not match retail. Upgrade path: read
+     * the writers in full and give the member the flag they write.
+     * ceiling: the trigger walk for event 23 on the dissolve (c:617644-617655) needs +0x82, which
+     * 0x6E9050 with a cell target sets (row 1.6d).
      */
     update(): void {
+        if (this.isSuspended) {
+            if (timeLeft(this.suspendTimer, this.game.currentTick) !== 0) {
+                return;
+            }
+            this.isSuspended = false;
+        }
         if (this.needsCount && !this.countStrength()) {
             return;
         }
@@ -1334,8 +1512,60 @@ export class Team {
                 return;
             }
         }
+        const warpedOut = !!this.members[0]?.warpedOutTrait?.isActive();
         if (!this.isRunning) {
             this.updateMembers();
+            return;
+        }
+        if (this.isReforming || this.isUnderStrength || warpedOut) {
+            this.isReforming = !this.regroup();
+            return;
+        }
+        this.step();
+    }
+
+    /**
+     * The step of 0x6E9140 (c:617684-617728, SPEC-TEAM-27, -28, -91, -92). WHEN +0x80 is on:
+     * first-call goes on and +0x80 off, the cursor rises by 1 (0x6915B0, its result ignored,
+     * asm:1130381), and 0x6915D0 tests for a line with an unsigned compare (asm:1130401-1130405):
+     * with no line the team is deleted (vtable +0x20, the destructor), so a cursor that a jump made
+     * negative also deletes it. Else AssignMissionTarget(0) runs (0x6E9050) and the Focus (+0x40)
+     * becomes 0. WHILE +0x80 is off, an empty Focus takes +0x3C (c:617712-617715). Then, IF +0x81 is
+     * on, it goes off, first-call goes on, AssignMissionTarget(0) runs and the Focus becomes 0
+     * (c:617716-617723). The line is read through 0x691500, which gives (-1, 0) at the cursor -1
+     * (c:545161-545165), and the action id picks its slot in `scriptActions`. An id outside 0..64,
+     * or a slot with no handler, runs nothing and never sets +0x80 (the default case,
+     * c:618192-618193). A line sets +0x80 when it completes; only the next update reads it, so at
+     * most one new line starts per update.
+     * ceiling: retail gives each member SetFocus(0), which writes Techno +0x218 (asm:1344337-1344344),
+     * except a transport (Passengers > 0) of a TeamType with `TransportsReturnOnUnload` (+0xF4). The
+     * port has no +0x218 field. Upgrade path: row 1.6d, with the handlers that write it.
+     * ceiling: AssignMissionTarget(0) (0x6E9050, c:617449-617487) has no work in the port beyond the
+     * Focus: it acts only on the members whose TarCom or NavCom is the old +0x3C, and the port has
+     * no +0x3C, nor the copy of +0x3C into an empty Focus. Upgrade path: row 1.6d.
+     */
+    private step(): void {
+        let firstCall = false;
+        const lines = this.type.script?.lines ?? [];
+        if (this.stepCompleted) {
+            firstCall = true;
+            this.stepCompleted = false;
+            this.cursor = (this.cursor + 1) | 0;
+            if (!((this.cursor >>> 0) < lines.length)) {
+                this.destroy();
+                return;
+            }
+            this.focus = undefined;
+        }
+        if (this.restartLine) {
+            firstCall = true;
+            this.restartLine = false;
+            this.focus = undefined;
+        }
+        const line = this.cursor === -1 ? undefined : lines[this.cursor];
+        const action = line?.action ?? -1;
+        if (action >= 0 && action < SCRIPT_ACTION_COUNT) {
+            scriptActions[action]?.(this, line!, firstCall);
         }
     }
 
@@ -1403,7 +1633,8 @@ export function forgetTeamObject(game: TeamGame, obj: unknown): void {
  * index, the owner's house index, the creation tick, the flag mask, the six counts, the total,
  * the cursor, the tag id (-1 for none), the zone (a tile: rx and ry; a member: -2 and its id;
  * none: -1), the threat sum, the closest member's id (-1 for none), the focus (rx and ry; none:
- * -1), then per member, head first: its id, group, mark B and initiated mark.
+ * -1), the guard timer's start and time left, the suspend timer's start and time left (1.6c),
+ * then per member, head first: its id, group, mark B and initiated mark.
  */
 export function pushTeamsHash(out: number[], game: TeamGame): void {
     if (game.teams.length === 0) {
@@ -1431,6 +1662,7 @@ export function pushTeamsHash(out: number[], game: TeamGame): void {
         else {
             out.push(-1);
         }
+        out.push(team.guardTimer.start, team.guardTimer.left, team.suspendTimer.start, team.suspendTimer.left);
         for (const member of team.members) {
             out.push(member.id, member.teamGroup, member.recruitableB ? 1 : 0, member.teamInitiated ? 1 : 0);
         }
@@ -1453,6 +1685,8 @@ export function debugTeams(game: TeamGame): unknown[] {
         threat: team.threat,
         closest: team.closestMember?.id ?? null,
         focus: team.focus ? [team.focus.rx, team.focus.ry] : null,
+        guardTimer: [team.guardTimer.start, team.guardTimer.left],
+        suspendTimer: [team.suspendTimer.start, team.suspendTimer.left],
         members: team.members.map((member) => [member.id, member.teamGroup, member.recruitableB, member.teamInitiated]),
     }));
 }

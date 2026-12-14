@@ -456,13 +456,15 @@ describe('UpdateMembers 0x6EBAD0: Unload by the mission model (SPEC-TEAM-71)', (
         expect(atFocus(() => [fakeTask(TaskStatus.Cancelling, Mission.Unload)])).toBe(false);
     });
 
-    test('1.6b-2b-2 AC-20 a later task that has not started and reports Unload makes the member unloading', () => {
+    test('1.6b-2b-2 AC-20 (restated by SPEC-TEAM-93) a later task that has not started and reports Unload, behind a live first task, is not unloading', () => {
+        // 1.6c: +0xB4 is a pending switch (c:362228-362236), not an order for later, so an Unload
+        // queued behind a running task is not QueuedMission. Before 1.6c `queuedUnload` was false.
         expect({
             queuedUnload: atFocus(() => [fakeTask(TaskStatus.Running, Mission.Guard), fakeTask(TaskStatus.NotStarted, Mission.Unload)]),
             // A later task that is being cancelled is not live: it never runs.
             cancelledUnload: atFocus(() => [fakeTask(TaskStatus.Running, Mission.Guard), fakeTask(TaskStatus.Cancelling, Mission.Unload)]),
             queuedGuard: atFocus(() => [fakeTask(TaskStatus.Running, Mission.Guard), fakeTask(TaskStatus.NotStarted, Mission.Guard)]),
-        }).toEqual({ queuedUnload: false, cancelledUnload: true, queuedGuard: true });
+        }).toEqual({ queuedUnload: true, cancelledUnload: true, queuedGuard: true });
     });
 
     test('1.6b-2b-2 AC-20 an unloading member outside the stray is not sent to the focus', () => {

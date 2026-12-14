@@ -348,6 +348,10 @@ describe.skipIf(!gameRes.dir)('team-member-orders in a real game (xeb5 skirmish)
         const vehicle = spawnUnit(game, owner, 'HTNK', ObjectType.Vehicle, near(game, owner, 4, 4));
         const team = createTeam(game, teamType([entry(1, ObjectType.Vehicle, 'HTNK')]), owner)!;
         expect(team.addMember(vehicle)).toBe(true);
+        // 1.6c (SPEC-TEAM-89, -90): the first update starts the full team, and its running gate runs
+        // the regroup form, which gives a member within the stray QueueMission(Guard) (c:619477-619478).
+        // The Move order is given after that update, so the team holds a member on Move when it dies.
+        game.update();
         vehicle.unitOrderTrait.addTask(new MoveTask(game, near(game, owner, 12, 12), false));
         game.update();
         expect(vehicle.unitOrderTrait.isIdle()).toBe(false);

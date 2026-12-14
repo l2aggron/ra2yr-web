@@ -43,7 +43,10 @@ export interface IdleView {
      * hold. A first task that is a passive AttackTask reads as Guard or Area Guard (Team.ts).
      */
     mission: Mission;
-    /** QueuedMission (+0xB4): the mission of the next live task, if any. */
+    /**
+     * QueuedMission (+0xB4), the pending switch (SPEC-TEAM-93): none while the first task is live,
+     * else the mission of the first live task.
+     */
     queuedMission: Mission | undefined;
     /** HaveMegaMission (vtable +0x4AC = 0x4DF1C0: MegaMission +0x5C4 is not -1). */
     megaMission: boolean;

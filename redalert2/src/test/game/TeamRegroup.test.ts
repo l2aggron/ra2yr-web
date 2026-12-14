@@ -404,9 +404,10 @@ describe('the focus in the hash and the debug view', () => {
         team.focus = game.tileAt(12, 14);
         const second = hash();
         expect(new Set([none, first, second]).size).toBe(3);
-        // The focus follows the closest member's id: -1 for none, else rx, ry.
+        // The focus follows the closest member's id: -1 for none, else rx, ry. Since 1.6c the guard
+        // and suspend timers (start, time left: 0,0,0,0 from the constructor) follow the focus.
         const closest = team.closestMember!.id;
-        expect([none.endsWith(`,${closest},-1,${team.members.map((m) => [m.id, m.teamGroup, 1, 1].join(',')).join(',')}`), first.includes(`,${closest},12,13,`)])
+        expect([none.endsWith(`,${closest},-1,0,0,0,0,${team.members.map((m) => [m.id, m.teamGroup, 1, 1].join(',')).join(',')}`), first.includes(`,${closest},12,13,`)])
             .toEqual([true, true]);
     });
 

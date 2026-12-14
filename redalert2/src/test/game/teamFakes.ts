@@ -1,7 +1,8 @@
 // Fakes of the narrow interfaces of Team.ts (yr-port 1.6b-1 team-object, 1.6b-2a team-zone,
 // 1.6b-2b team-member-orders, 1.6b-2c team-regroup, 1.6b-2b-2 team-member-missions, 1.6b-2b-3
-// team-idle-mission). Shared by TeamObject.test.ts, TeamZone.test.ts, TeamMemberOrders.test.ts,
-// TeamRegroup.test.ts, TeamMemberMissions.test.ts and TeamIdleMission.test.ts.
+// team-idle-mission, 1.6c script-stepper). Shared by TeamObject.test.ts, TeamZone.test.ts,
+// TeamMemberOrders.test.ts, TeamRegroup.test.ts, TeamMemberMissions.test.ts, TeamIdleMission.test.ts
+// and TeamScript.test.ts.
 import { IniFile } from '@/data/IniFile';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { DockableTrait } from '@/game/gameobject/trait/DockableTrait';
@@ -374,12 +375,19 @@ export function entry(count: number, type: TaskForceEntry['type'], typeName: str
     return { count, type, typeName };
 }
 
+/**
+ * A TeamType of TaskForce `entries`. Its default script is one line `2,0`: action 2 has no handler
+ * (the default case of 0x6E9140, c:618192-618193), so a started team runs that line and never
+ * completes it. A test that wants another script passes `script`; an empty script deletes the team at
+ * its first step (SPEC-TEAM-27).
+ */
 export function teamType(entries: TaskForceEntry[], f: Partial<TeamType> = {}): TeamType {
     const type = new TeamType('TEST-TEAM');
     const force = new TaskForce('TEST-TF');
     force.entries = entries;
     type.taskForce = force;
     type.script = new ScriptType('TEST-SCRIPT');
+    type.script.lines = [{ action: 2, argument: 0 }];
     Object.assign(type, f);
     return type;
 }
