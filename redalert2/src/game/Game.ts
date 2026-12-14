@@ -43,6 +43,7 @@ import { Prng } from "./Prng";
 import { drawSecretLabProduction, getSecretLabCandidates } from "./SecretLab";
 import { TriggerManager } from "./trigger/TriggerManager";
 import type { TeamData } from "./team/TeamData";
+import { debugTeams, pushTeamsHash, updateTeams, type Team } from "./team/Team";
 import { isHousePath } from "./trigger/condition/DestroyCounterPath";
 import { CountdownTimer } from "./CountdownTimer";
 import { WeaponType } from "./WeaponType";
@@ -114,6 +115,8 @@ export class Game {
     public triggers = new TriggerManager();
     // TeamTypes, ScriptTypes and TaskForces of aimd.ini and the map (GameFactory.create, SPEC-TEAM-1).
     public teamData?: TeamData;
+    // The live teams in creation order, retail's TeamClass vector (game/team/Team.ts, SPEC-TEAM-44).
+    public teams: Team[] = [];
     public localPlayer: any;
     public mapShroudTrait: any;
     public crateGeneratorTrait: any;
@@ -492,6 +495,10 @@ export class Game {
                     // Retail stores the field x 0.01 (SPEC-HSCN-25): 100 is veteran, 200 elite.
                     obj.veteranTrait?.setRelativeXP(techno.veterancy * 0.01);
                 }
+                // Group and the Recruitable marks of the line (SPEC-TEAM-47).
+                obj.teamGroup = techno.group;
+                obj.recruitableA = techno.recruitableA;
+                obj.recruitableB = techno.recruitableB;
             }
             else {
                 obj.poweredTrait?.setTurnedOn(techno.poweredOn);
@@ -704,6 +711,9 @@ export class Game {
         this.doSpawnObject(obj, tile);
     }
     unspawnObject(obj: any) {
+        // An object that leaves the world leaves its team (LiberateMember 0x6EA870). Limbo goes
+        // through limboObject, not here.
+        obj.team?.liberateMember(obj);
         if (obj.isTechno() && obj.owner) {
             obj.owner.removeOwnedObject(obj);
         }
@@ -913,6 +923,9 @@ export class Game {
                 this.world.removeObject(obj);
             }
         }
+        // A member that dies in limbo (a passenger) leaves its team here; a spawned one left it in
+        // unspawnObject. After the destroy events, so a tag the member carries still fires.
+        obj.team?.liberateMember(obj);
         obj.dispose();
     }
     getObjectById(id: number) {
@@ -997,6 +1010,10 @@ export class Game {
         this.afterTickCallbacks.length = 0;
         this.triggers.update(this);
         this.countdownTimer.update(this);
+        // Retail updates the teams after the logic tags and before the objects (LogicClass::Update
+        // 0x55AFB0, asm:613941-614012); the port's tag loop runs at the end of the tick, so the teams
+        // follow it here (SPEC-TEAM-44).
+        updateTeams(this);
         // Retail HouseClass::Update checks the savour timer at its start and
         // runs the defeat check later (c:210205-210265), so the end comes
         // before this tick's defeat check. SPEC-END-22.
@@ -1356,12 +1373,15 @@ export class Game {
             pushHashString(out, entry.kind);
             out.push(entry.subjectId);
         }
+        // The teams (SPEC-TEAM-50); nothing while there is none, so a game with no team keeps its hash.
+        pushTeamsHash(out, this);
     }
     /** The fields `getHashFields` folds, as JSON values, in the same key order. */
     debugGetFields(): Record<string, unknown> {
         return {
             countdownTimer: this.countdownTimer.debugGetState(),
             afterTick: this.afterTickCallbacks.map((entry) => ({ kind: entry.kind, subject: entry.subjectId })),
+            ...(this.teams.length ? { teams: debugTeams(this) } : {}),
         };
     }
     getFieldsHash(): number {

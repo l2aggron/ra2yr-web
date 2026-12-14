@@ -46,6 +46,14 @@ export class TechnoObject extends NamedMapObject {
     tag?: string;
     veterancy = 0;
     onBridge = false;
+    /**
+     * The team fields of a unit, infantry or aircraft line (SPEC-TEAM-47): Group (+0x214) and the
+     * Recruitable marks A (+0x421) and B (+0x422). A missing field keeps the Techno constructor's
+     * value: -1, on, on (c:625433, c:625541-625542).
+     */
+    group = -1;
+    recruitableA = true;
+    recruitableB = true;
 }
 export class TechnoTypeObject extends TechnoObject {
 }

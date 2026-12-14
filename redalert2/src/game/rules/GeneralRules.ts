@@ -65,6 +65,10 @@ export class GeneralRules {
     // rulesmd.ini:302-303 sets both keys to 0.
     public campaignMoneyDeltaEasy: number = 5000;
     public campaignMoneyDeltaHard: number = -5000;
+    // [General] DissolveUnfilledTeamDelay, Rules+0x1190: the frames after which a never-full empty
+    // team dissolves outside a campaign (TeamClass::Update 0x6E9140 c:617641, SPEC-TEAM-20). ReadInt
+    // (asm:1074306-1074313) over the ctor's 5000 (asm:1062594).
+    public dissolveUnfilledTeamDelay: number = 5000;
     public aircraftFogReveal!: number;
     public flightLevel!: number;
     public alliedDisguise!: string;
@@ -224,6 +228,7 @@ export class GeneralRules {
         this.aiCaptureWoundedMark = X87Chop.toFloat32(ini.getDouble('AICaptureWoundedMark', Math.fround(0)));
         this.campaignMoneyDeltaEasy = Math.trunc(ini.getNumber('CampaignMoneyDeltaEasy', 5000));
         this.campaignMoneyDeltaHard = Math.trunc(ini.getNumber('CampaignMoneyDeltaHard', -5000));
+        this.dissolveUnfilledTeamDelay = Math.trunc(ini.getNumber('DissolveUnfilledTeamDelay', 5000));
         this.aircraftFogReveal = ini.getNumber('AircraftFogReveal');
         this.alliedDisguise = ini.getString('AlliedDisguise');
         this.thirdDisguise = ini.getString('ThirdDisguise');

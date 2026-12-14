@@ -215,6 +215,19 @@ export class TeamType extends TeamSystemType {
     areTeamMembersRecruitable = true;
     isBaseDefense = false;
     onlyTargetHouseEnemy = false;
+    /**
+     * +0xDC: the live teams of this type. The team constructor adds 1 (0x6E8A90 c:617260), the
+     * destructor takes 1 (0x6E8DE0 c:617354); CreateTeam caps it by `Max` in a campaign (SPEC-TEAM-11).
+     */
+    liveInstances = 0;
+
+    /** TeamTypeClass::GetGroup 0x6F1870 (c:624059-624073): `Group`, or the TaskForce's when it is -1. */
+    teamGroup(): number {
+        if (this.group === -1 && this.taskForce) {
+            return this.taskForce.group;
+        }
+        return this.group;
+    }
 
     /**
      * TeamType ini reader 0x6F1090 (c:623831-623981). Every key has the current value as its

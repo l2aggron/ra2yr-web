@@ -47,6 +47,7 @@ function makeGame(opts: { shortGame?: boolean } = {}) {
     playerList.addPlayer(red);
     playerList.addPlayer(blue);
     const game: any = Object.create(Game.prototype);
+    game.teams = [];
     game.playerList = playerList;
     game.alliances = alliances;
     game.status = GameStatus.Started;

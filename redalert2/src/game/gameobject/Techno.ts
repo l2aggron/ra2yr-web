@@ -4,6 +4,7 @@ import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { AirstrikeTargetMark } from '@/game/gameobject/trait/AirstrikeTargetMark';
 import { pushHashDouble } from '@/util/math';
+import type { Team } from '@/game/team/Team';
 export class Techno extends GameObject {
     explodes: boolean;
     radarInvisible: boolean;
@@ -29,6 +30,26 @@ export class Techno extends GameObject {
     guardArea?: any;
     /** Set while a laser designator's airstrike has this building painted. */
     airstrikeMark?: AirstrikeTargetMark;
+    /*
+     * The team fields of FootClass (yr-port 1.6b-1, SPEC-TEAM-45, -47). The constructor gives
+     * group -1 (c:625433) and marks A and B on (c:625541-625542); a map line may set all three
+     * (MapFile readers). They are not in `getHashFields`: the game's team term
+     * (`pushTeamsHash`, SPEC-TEAM-50) folds team, group, mark B and initiated of every member.
+     * During the game only AddMember writes them, on a tick when that term folds the object as a
+     * member; LiberateMember leaves group and mark B as they were (c:618672-618677), so a former
+     * member keeps the values the hash folded while it was a member. Mark A and the group of an
+     * object that never joined come only from the map reader, before tick 0.
+     */
+    /** FootClass+0x5D4: the team the object is a member of. */
+    team?: Team;
+    /** +0x214: Group. */
+    teamGroup = -1;
+    /** +0x421: Recruitable mark A (a map line's AutocreateNo field). */
+    recruitableA = true;
+    /** +0x422: Recruitable mark B (a map line's AutocreateYes field; AddMember writes it). */
+    recruitableB = true;
+    /** +0x689: the member has reached its team (SPEC-TEAM-45). */
+    teamInitiated = false;
     [key: string]: any;
     get primaryWeapon() {
         return this.armedTrait?.primaryWeapon;

@@ -292,6 +292,7 @@ export class MapFile extends IniFile {
             vehicle.tag = this.readTagId(values[7]);
             vehicle.veterancy = atoi(values[8]);
             vehicle.onBridge = values[10] === "1";
+            this.readTeamFields(vehicle, values, 9, 12);
             this.vehicles.push(vehicle);
         }
     }
@@ -318,6 +319,7 @@ export class MapFile extends IniFile {
             infantry.tag = this.readTagId(values[8]);
             infantry.veterancy = atoi(values[9]);
             infantry.onBridge = values[11] === "1";
+            this.readTeamFields(infantry, values, 10, 12);
             this.infantries.push(infantry);
         }
     }
@@ -340,7 +342,25 @@ export class MapFile extends IniFile {
             aircraft.veterancy = atoi(values[8]);
             // The line has no OnBridge field (SPEC-HSCN-19): an aircraft is never on a bridge.
             aircraft.onBridge = false;
+            this.readTeamFields(aircraft, values, 9, 10);
             this.aircrafts.push(aircraft);
+        }
+    }
+    /**
+     * Group, then the Recruitable marks A and B of an object line, each read only when its field
+     * is present (SPEC-TEAM-47): Group with atoi, a mark as atoi != 0. [Units] fields 9, 12, 13
+     * (c:686323-686352), [Infantry] 10, 12, 13 (c:241574-241593), [Aircraft] 9, 10, 11
+     * (c:24220-24228). `markA` is the index of mark A; mark B follows it.
+     */
+    readTeamFields(obj: mapObjects.TechnoObject, values: string[], group: number, markA: number) {
+        if (values.length > group) {
+            obj.group = atoi(values[group]);
+        }
+        if (values.length > markA) {
+            obj.recruitableA = atoi(values[markA]) !== 0;
+        }
+        if (values.length > markA + 1) {
+            obj.recruitableB = atoi(values[markA + 1]) !== 0;
         }
     }
     readTerrains(e: any) {

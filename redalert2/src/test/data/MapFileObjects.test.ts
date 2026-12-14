@@ -79,3 +79,34 @@ describe('object readers take their numbers with atoi (SPEC-HSCN-60)', () => {
         expect(r.aircrafts[0].veterancy).toBe(200);
     });
 });
+
+describe('1.6b team fields of the object lines (SPEC-TEAM-47)', () => {
+    // Retail reads Group with atoi into +0x214 and the two Recruitable marks as atoi != 0 into
+    // +0x421 (A) and +0x422 (B): units c:686323-686352, infantry c:241574-241593, aircraft
+    // c:24220-24228. A missing field leaves the constructor value: Group -1, A and B on.
+    const sections = [
+        '[Units]', '0=Neutral,HTNK,256,10,10,64,Guard,None,0,3,0,-1,0,1', '1=Neutral,HTNK,256,10,11,64,Guard,None,0,-1,0,-1',
+        '[Infantry]', '0=Neutral,E1,256,7,8,2,Guard,32,None,0,3,0,0,1', '1=Neutral,E1,256,7,9,2,Guard,32,None',
+        '[Aircraft]', '0=Neutral,ORCA,256,5,6,0,Guard,None,0,3,0,1', '1=Neutral,ORCA,256,5,7,0,Guard,None,0',
+        '',
+    ].join('\n');
+    const fields = (o: any) => ({ group: o.group, a: o.recruitableA, b: o.recruitableB });
+
+    test('1.6b AC-46 a [Units] line with fields 9/12/13 = 3,0,1', () => {
+        const r = readObjects(sections);
+        expect(fields(r.vehicles[0])).toEqual({ group: 3, a: false, b: true });
+        expect(fields(r.vehicles[1])).toEqual({ group: -1, a: true, b: true });
+    });
+
+    test('1.6b AC-47 an [Infantry] line with fields 10/12/13 = 3,0,1', () => {
+        const r = readObjects(sections);
+        expect(fields(r.infantries[0])).toEqual({ group: 3, a: false, b: true });
+        expect(fields(r.infantries[1])).toEqual({ group: -1, a: true, b: true });
+    });
+
+    test('1.6b AC-48 an [Aircraft] line with fields 9/10/11 = 3,0,1', () => {
+        const r = readObjects(sections);
+        expect(fields(r.aircrafts[0])).toEqual({ group: 3, a: false, b: true });
+        expect(fields(r.aircrafts[1])).toEqual({ group: -1, a: true, b: true });
+    });
+});

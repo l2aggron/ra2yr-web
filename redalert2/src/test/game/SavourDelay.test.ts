@@ -57,6 +57,7 @@ function makeGame(opts: { savourDelay?: number; isNetworkGame?: boolean; killAt:
     red.addOwnedObject(redHq);
     blue.addOwnedObject(building('NAPOWR'));
     const game: any = Object.create(Game.prototype);
+    game.teams = [];
     game.playerList = playerList;
     game.alliances = alliances;
     game.status = GameStatus.Started;

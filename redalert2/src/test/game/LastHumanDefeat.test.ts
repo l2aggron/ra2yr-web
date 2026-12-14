@@ -87,6 +87,7 @@ function makeGame(opts: {
         humanPlayers.unshift({ name: 'Observer', countryId: OBS_COUNTRY_ID });
     }
     const game: any = Object.create(Game.prototype);
+    game.teams = [];
     game.playerList = playerList;
     game.alliances = alliances;
     game.status = GameStatus.Started;
