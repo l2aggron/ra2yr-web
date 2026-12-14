@@ -7,6 +7,7 @@ import { GameObject } from '@/game/gameobject/GameObject';
 import { isOnContactWarFactoryCell } from '@/game/gameobject/task/move/ExitFactoryTask';
 import { GattlingTrait } from '@/game/gameobject/trait/GattlingTrait';
 import { World } from '@/game/World';
+import { fnv32a, pushHashString } from '@/util/math';
 export class TemporalTrait {
     private gameObject: GameObject;
     private ticksWhenWarpedOut: boolean = true;
@@ -116,5 +117,27 @@ export class TemporalTrait {
     dispose(): void {
         this.gameObject = undefined;
         this.attackers.clear();
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. The weapon goes in as its name. Skipped:
+     * ticksWhenWarpedOut (a constant the tick loop reads).
+     */
+    getHash(): number {
+        const out = [this.attackers.size];
+        for (const attacker of this.attackers) {
+            out.push(attacker.id);
+        }
+        out.push(this.currentTarget?.id ?? -1);
+        pushHashString(out, this.currentWeapon?.name);
+        out.push(this.eraseTicks ?? -1);
+        return fnv32a(out);
+    }
+    debugGetState(): { attackers: number[]; currentTarget: number; currentWeapon: string | null; eraseTicks: number } {
+        return {
+            attackers: [...this.attackers].map((attacker) => attacker.id),
+            currentTarget: this.currentTarget?.id ?? -1,
+            currentWeapon: this.currentWeapon?.name ?? null,
+            eraseTicks: this.eraseTicks ?? -1,
+        };
     }
 }

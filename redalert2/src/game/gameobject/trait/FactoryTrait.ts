@@ -25,6 +25,7 @@ import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
 import { TaskGroup } from "@/game/gameobject/task/system/TaskGroup";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { Mission } from "@/game/type/Mission";
+import { fnv32a } from '@/util/math';
 export enum FactoryStatus {
     Idle = 0,
     Delivering = 1
@@ -59,6 +60,9 @@ class FactoryDoorHoldTask extends Task {
     }
     release(): void {
         this.released = true;
+    }
+    isReleased(): boolean {
+        return this.released;
     }
     onTick(): boolean {
         return this.released || !this.building.isSpawned;
@@ -593,5 +597,54 @@ export class FactoryTrait {
     computeNavalInternalRallyPoint(building: any, rallyPoint: any, map: any): any {
         const direction = new Vector2(rallyPoint.rx, rallyPoint.ry).sub(new Vector2(building.centerTile.rx, building.centerTile.ry));
         return map.tiles.getByMapCoords(building.centerTile.rx + Math.sign(direction.x) * (Math.floor(building.getFoundation().width / 2) + 1), building.centerTile.ry + Math.sign(direction.y) * (Math.floor(building.getFoundation().height / 2) + 1));
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. Skipped: type and isCloningVats (set at
+     * construction from the rules). Other objects go in as ids.
+     * ceiling: the door hold task folds as present and released only; its building is this one.
+     */
+    getHash(): number {
+        const rally = this.deliveryRally;
+        const node = rally?.rallyNode;
+        return fnv32a([
+            this.status,
+            this.deliveringUnit?.id ?? -1,
+            this.buildingProductionTicks ?? -1,
+            rally ? 1 : 0,
+            rally?.rallyPoint?.rx ?? -1,
+            rally?.rallyPoint?.ry ?? -1,
+            node?.tile?.rx ?? -1,
+            node?.tile?.ry ?? -1,
+            node?.onBridge?.id ?? -1,
+            this.exitRetryTicks,
+            this.doorStage ?? -1,
+            this.nextDoorPollTick,
+            this.doorTimerEndTick,
+            this.doorHoldState(),
+        ]);
+    }
+    debugGetState(): Record<string, number | boolean> {
+        const rally = this.deliveryRally;
+        const node = rally?.rallyNode;
+        return {
+            status: this.status,
+            deliveringUnit: this.deliveringUnit?.id ?? -1,
+            buildingProductionTicks: this.buildingProductionTicks ?? -1,
+            deliveryRally: !!rally,
+            rallyPointRx: rally?.rallyPoint?.rx ?? -1,
+            rallyPointRy: rally?.rallyPoint?.ry ?? -1,
+            rallyNodeRx: node?.tile?.rx ?? -1,
+            rallyNodeRy: node?.tile?.ry ?? -1,
+            rallyNodeOnBridge: node?.onBridge?.id ?? -1,
+            exitRetryTicks: this.exitRetryTicks,
+            doorStage: this.doorStage ?? -1,
+            nextDoorPollTick: this.nextDoorPollTick,
+            doorTimerEndTick: this.doorTimerEndTick,
+            doorHold: this.doorHoldState(),
+        };
+    }
+    /** -1 no door hold, 0 holding, 1 released. */
+    private doorHoldState(): number {
+        return this.doorHold ? (this.doorHold.isReleased() ? 1 : 0) : -1;
     }
 }

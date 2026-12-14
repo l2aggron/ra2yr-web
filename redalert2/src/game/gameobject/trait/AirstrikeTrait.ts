@@ -17,6 +17,7 @@ import { NotifyTargetChange } from "@/game/gameobject/trait/interface/NotifyTarg
 import { Vector2 } from "@/game/math/Vector2";
 import { bresenham } from "@/util/bresenham";
 
+import { fnv32a, pushHashString } from '@/util/math';
 // Retail AirstrikeClass::SpawnAircraft (@0x41D860) and ReassignTarget
 // (@0x41DA20) both call StartAirstrikeTimer(100000) on a building target. The
 // frame count is hardcoded in the exe; no ini key stands behind it.
@@ -829,5 +830,58 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
     private isWithinHardBounds(tile: any, game: any): boolean {
         const worldCoords = Coords.tileToWorld(tile.rx + 0.5, tile.ry + 0.5);
         return game.map.isWithinHardBounds(new Vector2(worldCoords.x, worldCoords.y));
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. The plane type goes in as its name.
+     * Skipped: weaponRules (the plane type's primary, derived from planeRules); retreatCells
+     * (worked out from retreatSide and the map, once per team).
+     * ceiling: a plane's flight task folds as present only. Upgrade path: a getHash per task class.
+     */
+    getHash(): number {
+        const out = [this.onMission ? 1 : 0, this.teamDissolveFrame ?? -1, this.target?.id ?? -1];
+        pushHashString(out, this.planeRules?.name);
+        out.push(this.planes.length);
+        for (const plane of this.planes) {
+            const lane = plane.lane;
+            out.push(
+                plane.obj?.id ?? -1,
+                plane.ammo,
+                plane.burstsLeft,
+                plane.dropCooldownTicks,
+                plane.retreating ? 1 : 0,
+                plane.flight ? 1 : 0,
+                lane?.fromTile?.rx ?? -1,
+                lane?.fromTile?.ry ?? -1,
+                lane?.toTile?.rx ?? -1,
+                lane?.toTile?.ry ?? -1,
+                lane?.targetTile?.rx ?? -1,
+                lane?.targetTile?.ry ?? -1,
+            );
+        }
+        out.push(this.retreatSide ?? -1);
+        return fnv32a(out);
+    }
+    debugGetState(): Record<string, unknown> {
+        return {
+            onMission: this.onMission,
+            teamDissolveFrame: this.teamDissolveFrame ?? -1,
+            target: this.target?.id ?? -1,
+            planeRules: this.planeRules?.name ?? null,
+            planes: this.planes.map((plane) => ({
+                obj: plane.obj?.id ?? -1,
+                ammo: plane.ammo,
+                burstsLeft: plane.burstsLeft,
+                dropCooldownTicks: plane.dropCooldownTicks,
+                retreating: plane.retreating,
+                flight: !!plane.flight,
+                laneFromRx: plane.lane?.fromTile?.rx ?? -1,
+                laneFromRy: plane.lane?.fromTile?.ry ?? -1,
+                laneToRx: plane.lane?.toTile?.rx ?? -1,
+                laneToRy: plane.lane?.toTile?.ry ?? -1,
+                laneTargetRx: plane.lane?.targetTile?.rx ?? -1,
+                laneTargetRy: plane.lane?.targetTile?.ry ?? -1,
+            })),
+            retreatSide: this.retreatSide ?? -1,
+        };
     }
 }

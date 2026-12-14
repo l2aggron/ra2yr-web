@@ -12,6 +12,7 @@ import { CallbackTask } from '../task/system/CallbackTask';
 import { TaskGroup } from '../task/system/TaskGroup';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { refineryDockMapCoords } from './refineryDock';
+import { fnv32a } from '@/util/math';
 interface Building {
     name: string;
     position: {
@@ -47,6 +48,7 @@ interface Building {
     };
 }
 interface Unit {
+    id: number;
     name: string;
     tile: Tile;
     isDestroyed: boolean;
@@ -346,5 +348,27 @@ export class DockTrait implements NotifyDestroy, NotifyOwnerChange, NotifySell, 
     }
     dispose(): void {
         this.building = undefined as any;
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. Skipped: dockTiles (found from the
+     * building's tile on spawn); numberOfDocks and dockingOffsets (rules); ticksWhenWarpedOut
+     * (a constant the tick loop reads).
+     */
+    getHash(): number {
+        const out = [this.unitsByDockNumber.length];
+        for (const unit of this.unitsByDockNumber) {
+            out.push(unit?.id ?? -1);
+        }
+        out.push(this.reservedDocks.length);
+        for (const unit of this.reservedDocks) {
+            out.push(unit?.id ?? -1);
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): { unitsByDockNumber: number[]; reservedDocks: number[] } {
+        return {
+            unitsByDockNumber: this.unitsByDockNumber.map((unit) => unit?.id ?? -1),
+            reservedDocks: this.reservedDocks.map((unit) => unit?.id ?? -1),
+        };
     }
 }

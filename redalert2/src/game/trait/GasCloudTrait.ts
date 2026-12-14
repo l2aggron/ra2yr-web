@@ -4,6 +4,7 @@ import { NotifyTick } from "@/game/trait/interface/NotifyTick";
 import { Warhead } from "@/game/Warhead";
 import { Coords } from "@/game/Coords";
 import { getAnimDurationTicks } from "@/game/art/animDuration";
+import { fnv32a, pushHashString } from '@/util/math';
 interface TrackedAnimation {
     spawnsParticle: GasParticleType;
     numParticles: number;
@@ -135,5 +136,34 @@ export class GasCloudTrait {
             }
         }
         this.tracked = this.tracked.filter(entry => !entry.emitted);
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. The particle system first
+     * (GasParticleSystem.getHash), then each tracked animation: particle type name,
+     * numParticles, durationTicks, tile rx, ry, middleTick, emitted. Skipped: anim.location
+     * (the tile centre); anim.owner (nothing reads it, see TrackedAnimation).
+     */
+    getHash(): number {
+        const out = [this.system.getHash(), this.tracked.length];
+        for (const entry of this.tracked) {
+            const anim = entry.anim;
+            pushHashString(out, anim.spawnsParticle?.image);
+            out.push(anim.numParticles, anim.durationTicks, anim.tile?.rx ?? -1, anim.tile?.ry ?? -1, entry.middleTick, entry.emitted ? 1 : 0);
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): Record<string, unknown> {
+        return {
+            ...this.system.debugGetState(),
+            tracked: this.tracked.map((entry) => ({
+                particleType: entry.anim.spawnsParticle?.image ?? null,
+                numParticles: entry.anim.numParticles,
+                durationTicks: entry.anim.durationTicks,
+                tileRx: entry.anim.tile?.rx ?? -1,
+                tileRy: entry.anim.tile?.ry ?? -1,
+                middleTick: entry.middleTick,
+                emitted: entry.emitted,
+            })),
+        };
     }
 }

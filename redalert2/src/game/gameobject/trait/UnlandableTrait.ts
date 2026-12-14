@@ -7,6 +7,7 @@ import { TaskGroup } from '@/game/gameobject/task/system/TaskGroup';
 import { NotifyTick } from './interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { fnv32a } from '@/util/math';
 export class UnlandableTrait {
     private enabled: boolean = true;
     setEnabled(enabled: boolean): void {
@@ -36,5 +37,12 @@ export class UnlandableTrait {
             throw new Error('No valid exit tile found');
         }
         return path[path.length - 1];
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        return fnv32a([this.enabled ? 1 : 0]);
+    }
+    debugGetState(): { enabled: boolean } {
+        return { enabled: this.enabled };
     }
 }

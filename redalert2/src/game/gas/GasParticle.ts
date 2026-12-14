@@ -1,6 +1,6 @@
 import { Warhead } from "@/game/Warhead";
 import { Coords } from "@/game/Coords";
-import { clamp } from "@/util/math";
+import { clamp, fnv32a, pushHashDouble, pushHashString } from "@/util/math";
 import { getWindVector } from "@/game/gas/windTable";
 // The particle-type keys this file needs: the shape ParticleRules.ts parses
 // [Particles] into, adapted by GasCloudTrait.resolveParticleType.
@@ -161,5 +161,39 @@ export class GasParticle {
         if (game.currentTick % 2 === 1) {
             this.location = { x: this.location.x + this.velocity.x, y: this.location.y + this.velocity.y };
         }
+    }
+    /**
+     * The particle's share of GasCloudTrait.getHash (SPEC-NET-HASHCOV-6), in debugGetState
+     * key order. The type goes in as its name (image); location, velocity and speed are
+     * fractions.
+     */
+    getHash(): number {
+        const out = [this.id];
+        pushHashString(out, this.type?.image);
+        out.push(this.tile?.rx ?? -1, this.tile?.ry ?? -1);
+        pushHashDouble(out, this.location.x);
+        pushHashDouble(out, this.location.y);
+        pushHashDouble(out, this.velocity.x);
+        pushHashDouble(out, this.velocity.y);
+        pushHashDouble(out, this.speed);
+        out.push(this.remainingEC, this.state, this.expired ? 1 : 0, this.remainingDC);
+        return fnv32a(out);
+    }
+    debugGetState(): Record<string, number | string | boolean | null> {
+        return {
+            id: this.id,
+            type: this.type?.image ?? null,
+            tileRx: this.tile?.rx ?? -1,
+            tileRy: this.tile?.ry ?? -1,
+            x: this.location.x,
+            y: this.location.y,
+            vx: this.velocity.x,
+            vy: this.velocity.y,
+            speed: this.speed,
+            remainingEC: this.remainingEC,
+            state: this.state,
+            expired: this.expired,
+            remainingDC: this.remainingDC,
+        };
     }
 }

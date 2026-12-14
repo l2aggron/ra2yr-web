@@ -19,6 +19,7 @@ import { GatherOreTask } from '@/game/gameobject/task/harvester/GatherOreTask';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { OrderType } from '@/game/order/OrderType';
 
+import { fnv32a } from '@/util/math';
 const tileDistance = (a: { rx: number; ry: number }, b: { rx: number; ry: number }): number => Math.round(Math.sqrt((a.rx - b.rx) * (a.rx - b.rx) + (a.ry - b.ry) * (a.ry - b.ry)));
 
 /** A live move anywhere in this task: retail's `FootClass::Destination` (+0x5A4) is set. */
@@ -462,5 +463,25 @@ export class SlaveMinerTrait {
 
     private aliveSlaves(): any[] {
         return [...this.slaves].filter(slave => slave.isSpawned && !slave.isDestroyed && !slave.isDisposed);
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        const out = [this.slaves.size];
+        for (const slave of this.slaves) {
+            out.push(slave.id);
+        }
+        out.push(this.respawnTimers.length, ...this.respawnTimers);
+        out.push(this.idleTicks, this.relocating ? 1 : 0, this.travelState ?? -1, this.nextTravelPass);
+        return fnv32a(out);
+    }
+    debugGetState(): { slaves: number[]; respawnTimers: number[]; idleTicks: number; relocating: boolean; travelState: number; nextTravelPass: number } {
+        return {
+            slaves: [...this.slaves].map((slave) => slave.id),
+            respawnTimers: [...this.respawnTimers],
+            idleTicks: this.idleTicks,
+            relocating: this.relocating,
+            travelState: this.travelState ?? -1,
+            nextTravelPass: this.nextTravelPass,
+        };
     }
 }

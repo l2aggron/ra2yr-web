@@ -1,5 +1,6 @@
 import { NotifyWarpChange } from "@/game/gameobject/trait/interface/NotifyWarpChange";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
+import { fnv32a, pushHashDouble } from '@/util/math';
 export class WarpedOutTrait implements NotifyTick {
     private gameObject: any;
     private ticksWhenWarpedOut: boolean = true;
@@ -53,5 +54,20 @@ export class WarpedOutTrait implements NotifyTick {
     }
     dispose(): void {
         this.gameObject = undefined;
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. remainingTicks goes in as a double: an
+     * indefinite warp is POSITIVE_INFINITY, which one ToInt32 term would fold as 0.
+     * Skipped: ticksWhenWarpedOut (a constant the tick loop reads).
+     */
+    getHash(): number {
+        const out: number[] = [];
+        pushHashDouble(out, this.remainingTicks);
+        out.push(this.invulnerable ? 1 : 0);
+        return fnv32a(out);
+    }
+    debugGetState(): { remainingTicks: number | string; invulnerable: boolean } {
+        const ticks = this.remainingTicks;
+        return { remainingTicks: Number.isFinite(ticks) ? ticks : String(ticks), invulnerable: this.invulnerable };
     }
 }

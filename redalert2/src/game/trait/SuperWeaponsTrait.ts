@@ -18,6 +18,7 @@ import { ForceShieldEffect } from "@/game/superweapon/ForceShieldEffect";
 import { SpyPlaneEffect } from "@/game/superweapon/SpyPlaneEffect";
 import { NotifySuperWeaponDeactivate } from "@/game/trait/interface/NotifySuperWeaponDeactivate";
 import { ObjectType } from "@/engine/type/ObjectType";
+import { fnv32a, pushHashString } from '@/util/math';
 export class SuperWeaponsTrait {
     private effects: SuperWeaponEffect[] = [];
     [NotifyTick.onTick](t: any) {
@@ -169,5 +170,31 @@ export class SuperWeaponsTrait {
             });
             r.events.dispatch(new SuperWeaponActivateEvent(o, i, s, a, n, e));
         }
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. An effect goes in as type, house name,
+     * tile rx, ry and status.
+     * ceiling: the internals of each effect class (a nuke's flight, a storm's bolts) are not
+     * folded. Upgrade path: a getHash per SuperWeaponEffect class.
+     */
+    getHash(): number {
+        const out = [this.effects.length];
+        for (const effect of this.effects) {
+            out.push(effect.type);
+            pushHashString(out, effect.owner?.name);
+            out.push(effect.tile?.rx ?? -1, effect.tile?.ry ?? -1, effect.status);
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): { effects: Array<{ type: number; owner: string | null; tileRx: number; tileRy: number; status: number }> } {
+        return {
+            effects: this.effects.map((effect) => ({
+                type: effect.type,
+                owner: effect.owner?.name ?? null,
+                tileRx: effect.tile?.rx ?? -1,
+                tileRy: effect.tile?.ry ?? -1,
+                status: effect.status,
+            })),
+        };
     }
 }

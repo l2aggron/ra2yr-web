@@ -1,6 +1,7 @@
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { NotifyOwnerChange } from "@/game/gameobject/trait/interface/NotifyOwnerChange";
 import { GameSpeed } from "@/game/GameSpeed";
+import { fnv32a, pushHashDouble } from '@/util/math';
 interface GameObject {
     healthTrait: {
         health: number;
@@ -83,5 +84,19 @@ export class AutoRepairTrait implements NotifyTick, NotifyOwnerChange {
     }
     [NotifyOwnerChange.onChange](): void {
         this.setDisabled(true);
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. cooldownTicks grows by 15 x repair rate x 60,
+     * a fraction of minutes, and healLeftover is a fraction: both go in as doubles.
+     * Skipped: freeRepair (set at construction).
+     */
+    getHash(): number {
+        const out = [this.disabled ? 1 : 0];
+        pushHashDouble(out, this.cooldownTicks);
+        pushHashDouble(out, this.healLeftover);
+        return fnv32a(out);
+    }
+    debugGetState(): { disabled: boolean; cooldownTicks: number; healLeftover: number } {
+        return { disabled: this.disabled, cooldownTicks: this.cooldownTicks, healLeftover: this.healLeftover };
     }
 }

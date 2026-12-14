@@ -6,6 +6,7 @@ import { NotifyDamage } from "@/game/gameobject/trait/interface/NotifyDamage";
 import { NotifySpawn } from "@/game/gameobject/trait/interface/NotifySpawn";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { MoveTrait, MoveState } from "@/game/gameobject/trait/MoveTrait";
+import { fnv32a, pushHashString } from '@/util/math';
 export class DisguiseTrait {
     private isActive: boolean;
     private cooldownTicks: number;
@@ -94,5 +95,23 @@ export class DisguiseTrait {
         }
         const randomDisguise = disguises[context.generateRandomInt(0, disguises.length - 1)];
         return context.rules.getObject(randomDisguise, ObjectType.Terrain);
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. The disguise goes in as the names of
+     * its rules and its house: the type and the house have no numeric id.
+     */
+    getHash(): number {
+        const out = [this.isActive ? 1 : 0, this.cooldownTicks];
+        pushHashString(out, this.disguisedAs?.rules?.name);
+        pushHashString(out, this.disguisedAs?.owner?.name);
+        return fnv32a(out);
+    }
+    debugGetState(): { isActive: boolean; cooldownTicks: number; disguisedAs: string | null; disguisedAsOwner: string | null } {
+        return {
+            isActive: this.isActive,
+            cooldownTicks: this.cooldownTicks,
+            disguisedAs: this.disguisedAs?.rules?.name ?? null,
+            disguisedAsOwner: this.disguisedAs?.owner?.name ?? null,
+        };
     }
 }

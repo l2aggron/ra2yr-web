@@ -1,5 +1,6 @@
 import { GasParticle, GasParticleType } from "@/game/gas/GasParticle";
 import { NotifyTick } from "@/game/trait/interface/NotifyTick";
+import { fnv32a } from '@/util/math';
 /**
  * Retail ParticleSystemClass under BehavesLike=Gas (ParticleSystemClass::Update
  * 0x62FD60 -> the Gas-system handler 0x62E6D0): ticks every particle it holds,
@@ -55,5 +56,16 @@ export class GasParticleSystem {
             survivors.push(successor);
         }
         this.particles = survivors;
+    }
+    /** The system's share of GasCloudTrait.getHash (SPEC-NET-HASHCOV-6). Skipped: house (set at construction). */
+    getHash(): number {
+        const out = [this.nextId, this.particles.length];
+        for (const particle of this.particles) {
+            out.push(particle.getHash());
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): { nextId: number; particles: Array<ReturnType<GasParticle['debugGetState']>> } {
+        return { nextId: this.nextId, particles: this.particles.map((particle) => particle.debugGetState()) };
     }
 }

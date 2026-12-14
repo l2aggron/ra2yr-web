@@ -5,6 +5,7 @@ import { ObjectType } from '@/engine/type/ObjectType';
 import { OreSpread } from '@/game/map/OreSpread';
 import { OverlayTibType } from '@/engine/type/OverlayTibType';
 import { TiberiumTrait } from './TiberiumTrait';
+import { fnv32a } from '@/util/math';
 export enum SpawnStatus {
     Idle = 0,
     Spawning = 1
@@ -58,5 +59,15 @@ export class TiberiumTreeTrait {
                 return;
             }
         }
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. Skipped: status (render only, the
+     * spawn animation in Terrain.ts; reset every tick); cooldownTicks and rules (from the rules).
+     */
+    getHash(): number {
+        return fnv32a([this.ticksSinceLastSpawn]);
+    }
+    debugGetState(): { ticksSinceLastSpawn: number } {
+        return { ticksSinceLastSpawn: this.ticksSinceLastSpawn };
     }
 }

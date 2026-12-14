@@ -2,6 +2,7 @@ import { Timer } from '@/game/gameobject/unit/Timer';
 import { NotifyTick } from './interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { IronTintState, tickIronTintPulse } from '@/game/gameobject/trait/IronTintPulse';
+import { fnv32a } from '@/util/math';
 /**
  * Invulnerability from the Iron Curtain or the Force Shield. Retail keeps both
  * in one timer (`TechnoClass+0x18C`) and tells them apart by `ForceShielded`
@@ -36,5 +37,12 @@ export class InvulnerableTrait implements IronTintState {
     [NotifyTick.onTick](gameObject: GameObject, game: { currentTick: number; generateRandomInt: (min: number, max: number) => number }): void {
         this.timer.tick(game.currentTick);
         tickIronTintPulse(this, this.timer.getTicksLeft(), game);
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. The pulse stage is simulation state: its stage 3 length is a synced random roll. */
+    getHash(): number {
+        return fnv32a([this.timer.getHash(), this.tintStage, this.tintTicks, this.forceShielded ? 1 : 0]);
+    }
+    debugGetState(): { timer: ReturnType<Timer['debugGetState']>; tintStage: number; tintTicks: number; forceShielded: boolean } {
+        return { timer: this.timer.debugGetState(), tintStage: this.tintStage, tintTicks: this.tintTicks, forceShielded: this.forceShielded };
     }
 }

@@ -3,6 +3,7 @@ import { GattlingStageUpEvent } from '@/game/event/GattlingStageUpEvent';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
 
+import { fnv32a } from '@/util/math';
 /**
  * Whether a gattling's barrels should keep spinning up this tick. Retail asks
  * the same question through the fire error it just computed (UpdateTechnoFiring
@@ -160,5 +161,15 @@ export class GattlingTrait {
 
     getValue(): number {
         return this.value;
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. Skipped: barrelCounter (render only, read by
+     * Vehicle.ts). The weapon pair a stage selects is folded by ArmedTrait through Weapon.name.
+     */
+    getHash(): number {
+        return fnv32a([this.value, this.stage, this.framesSincePass, this.nextPassTick ?? -1]);
+    }
+    debugGetState(): { value: number; stage: number; framesSincePass: number; nextPassTick: number } {
+        return { value: this.value, stage: this.stage, framesSincePass: this.framesSincePass, nextPassTick: this.nextPassTick ?? -1 };
     }
 }

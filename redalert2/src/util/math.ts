@@ -29,7 +29,7 @@ export function floorTo(value: number, significance: number): number {
         return value;
     return Math.floor(value / significance) * significance;
 }
-export function fnv32a(data: Uint8Array | number[]): number {
+export function fnv32a(data: ArrayLike<number>): number {
     let hash = 0x811c9dc5;
     for (let i = 0; i < data.length; ++i) {
         hash ^= data[i];
@@ -54,5 +54,20 @@ export function pushHashDouble(out: number[], value: number | undefined): void {
     hashDoubleView.setFloat64(0, value, true);
     for (let i = 0; i < 8; i++) {
         out.push(hashDoubleView.getUint8(i));
+    }
+}
+/**
+ * Appends a string to a hash term list as its length, then its UTF-16 code units
+ * (SPEC-NET-HASHCOV-1). Used for rules names and player names, which are the identity of
+ * a type or a house where no numeric id exists. `undefined` writes length -1.
+ */
+export function pushHashString(out: number[], value: string | undefined): void {
+    if (value === undefined) {
+        out.push(-1);
+        return;
+    }
+    out.push(value.length);
+    for (let i = 0; i < value.length; i++) {
+        out.push(value.charCodeAt(i));
     }
 }

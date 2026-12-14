@@ -5,6 +5,7 @@ import { NotifyDamage } from '@/game/gameobject/trait/interface/NotifyDamage';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { fnv32a } from '@/util/math';
 export class SubmergibleTrait {
     private isActive: boolean = false;
     private cooldownTicks?: number;
@@ -43,5 +44,12 @@ export class SubmergibleTrait {
             this.cooldownTicks = undefined;
             world.events.dispatch(new ShipSubmergeChangeEvent(gameObject));
         }
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        return fnv32a([this.isActive ? 1 : 0, this.cooldownTicks ?? -1]);
+    }
+    debugGetState(): { isActive: boolean; cooldownTicks: number } {
+        return { isActive: this.isActive, cooldownTicks: this.cooldownTicks ?? -1 };
     }
 }

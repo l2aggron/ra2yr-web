@@ -6,6 +6,7 @@ import { SpeedType } from '@/game/type/SpeedType';
 import { Tile } from '@/game/map/Tile';
 import { GameMap } from '@/game/GameMap';
 import { GameObject } from '@/game/gameobject/GameObject';
+import { fnv32a } from '@/util/math';
 type RallyContext = {
     map: GameMap;
 };
@@ -62,5 +63,12 @@ export class RallyTrait {
                 (isFlying || map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), !!tileBridge) > 0));
         });
         return finder.getNextTile() ?? targetTile;
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        return fnv32a([this.rallyPoint?.rx ?? -1, this.rallyPoint?.ry ?? -1]);
+    }
+    debugGetState(): { rallyPointRx: number; rallyPointRy: number } {
+        return { rallyPointRx: this.rallyPoint?.rx ?? -1, rallyPointRy: this.rallyPoint?.ry ?? -1 };
     }
 }

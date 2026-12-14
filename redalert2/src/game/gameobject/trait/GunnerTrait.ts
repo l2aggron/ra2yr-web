@@ -1,5 +1,6 @@
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { NotifyTick } from './interface/NotifyTick';
+import { fnv32a } from '@/util/math';
 export class GunnerTrait {
     private lastHadGunner: boolean = false;
     [NotifyTick.onTick](unit: Unit): void {
@@ -27,5 +28,12 @@ export class GunnerTrait {
             default:
                 return name ? `name:${name.toLowerCase()}` : undefined;
         }
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        return fnv32a([this.lastHadGunner ? 1 : 0]);
+    }
+    debugGetState(): { lastHadGunner: boolean } {
+        return { lastHadGunner: this.lastHadGunner };
     }
 }

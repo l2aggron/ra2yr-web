@@ -7,6 +7,7 @@ import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { fnv32a } from '@/util/math';
 export class HospitalTrait {
     private healQueue: GameObject[] = [];
     private unit?: GameObject;
@@ -84,5 +85,17 @@ export class HospitalTrait {
         return (world.map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), false) > 0 &&
             Math.abs(tile.z - hospital.tile.z) < 2 &&
             !world.map.terrain.findObstacles({ tile, onBridge: undefined }, unit).length);
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        const out = [this.healQueue.length];
+        for (const unit of this.healQueue) {
+            out.push(unit.id);
+        }
+        out.push(this.unit?.id ?? -1, this.healTicks ?? -1);
+        return fnv32a(out);
+    }
+    debugGetState(): { healQueue: number[]; unit: number; healTicks: number } {
+        return { healQueue: this.healQueue.map((unit) => unit.id), unit: this.unit?.id ?? -1, healTicks: this.healTicks ?? -1 };
     }
 }

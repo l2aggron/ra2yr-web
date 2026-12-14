@@ -9,6 +9,7 @@ import { NotifySpawn } from './interface/NotifySpawn';
 import { NotifyTick } from './interface/NotifyTick';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { NotifyWarpChange } from './interface/NotifyWarpChange';
+import { fnv32a } from '@/util/math';
 export class GapGeneratorTrait {
     private radiusTiles: number;
     private refreshTicks: number;
@@ -97,5 +98,12 @@ export class GapGeneratorTrait {
                 }
             }
         }
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. Skipped: radiusTiles (rules). */
+    getHash(): number {
+        return fnv32a([this.refreshTicks]);
+    }
+    debugGetState(): { refreshTicks: number } {
+        return { refreshTicks: this.refreshTicks };
     }
 }

@@ -3,6 +3,7 @@ import { ScatterTask } from '../task/ScatterTask';
 import { GameSpeed } from '@/game/GameSpeed';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { fnv32a, pushHashDouble } from '@/util/math';
 export class IdleActionTrait {
     private cooldownTicks: number = Number.POSITIVE_INFINITY;
     private _actionDueThisTick: boolean = false;
@@ -46,5 +47,20 @@ export class IdleActionTrait {
         const randomOffset = world.generateRandom() * baseFrequency * 0.5;
         const frequency = Math.max(0, baseFrequency - randomOffset);
         this.cooldownTicks = Math.floor(frequency * GameSpeed.BASE_TICKS_PER_SECOND);
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. cooldownTicks is POSITIVE_INFINITY while
+     * the unit has tasks, so it goes in as a double. Skipped: _actionDueThisTick (render only,
+     * the idle animation in Infantry.ts; reset every tick).
+     */
+    getHash(): number {
+        const out: number[] = [];
+        pushHashDouble(out, this.cooldownTicks);
+        out.push(this.idle ? 1 : 0);
+        return fnv32a(out);
+    }
+    debugGetState(): { cooldownTicks: number | string; idle: boolean } {
+        const ticks = this.cooldownTicks;
+        return { cooldownTicks: Number.isFinite(ticks) ? ticks : String(ticks), idle: this.idle };
     }
 }

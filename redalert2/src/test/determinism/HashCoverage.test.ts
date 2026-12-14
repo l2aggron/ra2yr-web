@@ -10,6 +10,8 @@
 //   - The per-field table (AC-4..AC-18): for each of the twelve traits of 8.2c-1,
 //     two equal instances hash equal, and changing one listed field changes both
 //     the hash and the `debugGetState` value at that field's key.
+//   - Row 8.2c-2 (task hash-coverage-rest, SPEC-NET-HASHCOV-6): the same table for the rest of
+//     the stateful traits ("8.2c-2 AC-2..AC-4"), and the weapon name in an ArmedTrait slot.
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
@@ -35,6 +37,61 @@ import { Vector3 } from '@/game/math/Vector3';
 import { OrderType } from '@/game/order/OrderType';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { SuperWeaponStatus } from '@/game/SuperWeapon';
+import { GattlingTrait } from '@/game/gameobject/trait/GattlingTrait';
+import { FactoryTrait, FactoryStatus, FactoryDoorStage } from '@/game/gameobject/trait/FactoryTrait';
+import { FactoryType } from '@/game/rules/TechnoRules';
+import { CloakableTrait, CloakState } from '@/game/gameobject/trait/CloakableTrait';
+import { DisguiseTrait } from '@/game/gameobject/trait/DisguiseTrait';
+import { SubmergibleTrait } from '@/game/gameobject/trait/SubmergibleTrait';
+import { AutoRepairTrait } from '@/game/gameobject/trait/AutoRepairTrait';
+import { BerserkTrait } from '@/game/gameobject/trait/BerserkTrait';
+import { WarpedOutTrait } from '@/game/gameobject/trait/WarpedOutTrait';
+import { InvulnerableTrait } from '@/game/gameobject/trait/InvulnerableTrait';
+import { TemporalTrait } from '@/game/gameobject/trait/TemporalTrait';
+import { ParasiteableTrait } from '@/game/gameobject/trait/ParasiteableTrait';
+import { C4ChargeTrait } from '@/game/gameobject/trait/C4ChargeTrait';
+import { TntChargeTrait } from '@/game/gameobject/trait/TntChargeTrait';
+import { DelayedKillTrait } from '@/game/gameobject/trait/DelayedKillTrait';
+import { HospitalTrait } from '@/game/gameobject/trait/HospitalTrait';
+import { UnitRepairTrait, RepairStatus } from '@/game/gameobject/trait/UnitRepairTrait';
+import { UnitReloadTrait } from '@/game/gameobject/trait/UnitReloadTrait';
+import { DockableTrait } from '@/game/gameobject/trait/DockableTrait';
+import { RallyTrait } from '@/game/gameobject/trait/RallyTrait';
+import { OilDerrickTrait } from '@/game/gameobject/trait/OilDerrickTrait';
+import { PoweredTrait } from '@/game/gameobject/trait/PoweredTrait';
+import { OverpoweredTrait } from '@/game/gameobject/trait/OverpoweredTrait';
+import { RobotControlTrait } from '@/game/gameobject/trait/RobotControlTrait';
+import { SlaveMinerTrait } from '@/game/gameobject/trait/SlaveMinerTrait';
+import { AirSpawnTrait } from '@/game/gameobject/trait/AirSpawnTrait';
+import { MissileSpawnTrait } from '@/game/gameobject/trait/MissileSpawnTrait';
+import { SpawnLinkTrait } from '@/game/gameobject/trait/SpawnLinkTrait';
+import { AirstrikeTrait } from '@/game/gameobject/trait/AirstrikeTrait';
+import { TiberiumTreeTrait } from '@/game/gameobject/trait/TiberiumTreeTrait';
+import { TiberiumTrait } from '@/game/gameobject/trait/TiberiumTrait';
+import { CrashableTrait } from '@/game/gameobject/trait/CrashableTrait';
+import { HoverBobTrait } from '@/game/gameobject/trait/HoverBobTrait';
+import { IdleActionTrait } from '@/game/gameobject/trait/IdleActionTrait';
+import { DockTrait } from '@/game/gameobject/trait/DockTrait';
+import { BridgeTrait } from '@/game/gameobject/trait/BridgeTrait';
+import { GapGeneratorTrait } from '@/game/gameobject/trait/GapGeneratorTrait';
+import { GunnerTrait } from '@/game/gameobject/trait/GunnerTrait';
+import { UnlandableTrait } from '@/game/gameobject/trait/UnlandableTrait';
+import { RadarTrait as PlayerRadarTrait } from '@/game/player/trait/RadarTrait';
+import { SharedDetectDisguiseTrait as PlayerSharedDetectDisguiseTrait } from '@/game/player/trait/SharedDetectDisguiseTrait';
+import { MapRadiationTrait } from '@/game/trait/MapRadiationTrait';
+import { CrateGeneratorTrait } from '@/game/trait/CrateGeneratorTrait';
+import { SuperWeaponsTrait as GameSuperWeaponsTrait } from '@/game/trait/SuperWeaponsTrait';
+import { GasCloudTrait } from '@/game/trait/GasCloudTrait';
+import { AnimToInfantryTrait } from '@/game/trait/AnimToInfantryTrait';
+import { StalemateDetectTrait } from '@/game/trait/StalemateDetectTrait';
+import { RadarTrait as GameRadarTrait } from '@/game/trait/RadarTrait';
+import { SharedDetectCloakTrait } from '@/game/trait/SharedDetectCloakTrait';
+import { SharedDetectDisguiseTrait as GameSharedDetectDisguiseTrait } from '@/game/trait/SharedDetectDisguiseTrait';
+import { MapLightingTrait } from '@/game/trait/MapLightingTrait';
+import { MapShroudTrait } from '@/game/trait/MapShroudTrait';
+import { ProductionTrait } from '@/game/trait/ProductionTrait';
+import { MapShroud } from '@/game/map/MapShroud';
+import { GasParticle } from '@/game/gas/GasParticle';
 
 // ---------------------------------------------------------------------------
 // AC-1, AC-2: the double encoding
@@ -114,63 +171,10 @@ const EXEMPT: Record<string, string> = {
     'gameobject/trait/AutoCrushTrait': 'a lazily built RangeHelper only, which holds the tile occupation reference and no state of its own',
     'gameobject/trait/SuperWeaponTrait': 'rules only: the super weapon name',
     'trait/SellTrait': 'references to the game and the rules only',
-    // The rest of the stateful traits: row 8.2c-2 (task doc hash-coverage, the 8.2c-2 list).
-    'gameobject/trait/GattlingTrait': 'pending 8.2c-2',
-    'gameobject/trait/FactoryTrait': 'pending 8.2c-2',
-    'gameobject/trait/CloakableTrait': 'pending 8.2c-2',
-    'gameobject/trait/DisguiseTrait': 'pending 8.2c-2',
-    'gameobject/trait/SubmergibleTrait': 'pending 8.2c-2',
-    'gameobject/trait/AutoRepairTrait': 'pending 8.2c-2',
-    'gameobject/trait/BerserkTrait': 'pending 8.2c-2',
-    'gameobject/trait/WarpedOutTrait': 'pending 8.2c-2',
-    'gameobject/trait/InvulnerableTrait': 'pending 8.2c-2',
-    'gameobject/trait/TemporalTrait': 'pending 8.2c-2',
-    'gameobject/trait/ParasiteableTrait': 'pending 8.2c-2',
-    'gameobject/trait/C4ChargeTrait': 'pending 8.2c-2',
-    'gameobject/trait/TntChargeTrait': 'pending 8.2c-2',
-    'gameobject/trait/DelayedKillTrait': 'pending 8.2c-2',
-    'gameobject/trait/HospitalTrait': 'pending 8.2c-2',
-    'gameobject/trait/UnitRepairTrait': 'pending 8.2c-2',
-    'gameobject/trait/UnitReloadTrait': 'pending 8.2c-2',
-    'gameobject/trait/DockableTrait': 'pending 8.2c-2',
-    'gameobject/trait/RallyTrait': 'pending 8.2c-2',
-    'gameobject/trait/OilDerrickTrait': 'pending 8.2c-2',
-    'gameobject/trait/PoweredTrait': 'pending 8.2c-2',
-    'gameobject/trait/OverpoweredTrait': 'pending 8.2c-2',
-    'gameobject/trait/RobotControlTrait': 'pending 8.2c-2',
-    'gameobject/trait/SlaveMinerTrait': 'pending 8.2c-2',
-    'gameobject/trait/AirSpawnTrait': 'pending 8.2c-2',
-    'gameobject/trait/MissileSpawnTrait': 'pending 8.2c-2',
-    'gameobject/trait/SpawnLinkTrait': 'pending 8.2c-2',
-    'gameobject/trait/AirstrikeTrait': 'pending 8.2c-2',
-    'gameobject/trait/PsychicDetectorTrait': 'pending 8.2c-2',
-    'gameobject/trait/TiberiumTreeTrait': 'pending 8.2c-2',
-    'gameobject/trait/TiberiumTrait': 'pending 8.2c-2',
-    'gameobject/trait/WallTrait': 'pending 8.2c-2',
-    'gameobject/trait/CabHutTrait': 'pending 8.2c-2',
-    'gameobject/trait/CrashableTrait': 'pending 8.2c-2',
-    'gameobject/trait/HoverBobTrait': 'pending 8.2c-2',
-    'gameobject/trait/IdleActionTrait': 'pending 8.2c-2',
-    'gameobject/trait/DockTrait': 'pending 8.2c-2',
-    'trait/MapRadiationTrait': 'pending 8.2c-2',
-    'trait/CrateGeneratorTrait': 'pending 8.2c-2',
-    'trait/SuperWeaponsTrait': 'pending 8.2c-2',
-    'trait/GasCloudTrait': 'pending 8.2c-2',
-    'trait/AnimToInfantryTrait': 'pending 8.2c-2',
-    'trait/StalemateDetectTrait': 'pending 8.2c-2',
-    'trait/RadarTrait': 'pending 8.2c-2',
-    'trait/SharedDetectCloakTrait': 'pending 8.2c-2, not on the planner list: the detectors set',
-    // Stateful, and missing from the planner's 8.2c-2 list: held for the same row.
-    'gameobject/trait/BridgeTrait': 'pending 8.2c-2, not on the planner list: dominoHandled (needsImageUpdate is render)',
-    'gameobject/trait/GapGeneratorTrait': 'pending 8.2c-2, not on the planner list: refreshTicks',
-    'gameobject/trait/GunnerTrait': 'pending 8.2c-2, not on the planner list: lastHadGunner',
-    'gameobject/trait/UnlandableTrait': 'pending 8.2c-2, not on the planner list: enabled',
-    'player/trait/RadarTrait': 'pending 8.2c-2, not on the planner list: disabled, activeEvents',
-    'player/trait/SharedDetectDisguiseTrait': 'pending 8.2c-2, not on the planner list: the objects set',
-    'trait/SharedDetectDisguiseTrait': 'pending 8.2c-2, not on the planner list: the detectors set',
-    'trait/MapLightingTrait': 'pending 8.2c-2, not on the planner list: the ambient target and its timer',
-    'trait/MapShroudTrait': 'pending 8.2c-2, not on the planner list: the shroud per player',
-    'trait/ProductionTrait': 'pending 8.2c-2, not on the planner list: availableObjectRules, speedCheat',
+    // Row 8.2c-2 read these and found no simulation state (task hash-coverage-rest).
+    'gameobject/trait/PsychicDetectorTrait': 'render only: detectionLines feed PsychicDetectPlugin; nextScan only schedules that scan, which draws no random number and writes nothing else',
+    'gameobject/trait/WallTrait': 'derived and render only: wallType is recomputed from the adjacent walls on spawn and unspawn and read by the renderer; linkedDamageHandled is false outside one damage call',
+    'gameobject/trait/CabHutTrait': 'a lazy cache only: closestBridge is found once from the map and the hut tile, neither of which changes',
 };
 
 /** The three trait directories, relative to `src/game`. */
@@ -354,6 +358,9 @@ const TABLE: TraitCase[] = [
             weaponField('primary', 'distributedFireAngle', (w) => bump(w, 'distributedFireAngle', DBL)),
             weaponField('secondary', 'cooldownTicks', (w) => bump(w, 'cooldownTicks')),
             weaponField('secondary', 'distributedFireAngle', (w) => bump(w, 'distributedFireAngle', DBL)),
+            // 8.2c-2: the weapon type in the slot, which GattlingTrait swaps per stage.
+            weaponField('primary', 'name', (w) => (w.rules = { ...w.rules, name: 'HashTestGunStage2' })),
+            weaponField('secondary', 'name', (w) => (w.rules = { ...w.rules, name: 'HashTestGunStage2' })),
             { field: 'specialWeaponIndex', stateKey: 'specialWeaponIndex', mutate: (t) => bump(t, 'specialWeaponIndex') },
             { field: 'primary (absent)', stateKey: 'primary', mutate: (t) => (t.primaryWeapon = undefined) },
             { field: 'secondary (absent)', stateKey: 'secondary', mutate: (t) => (t.secondaryWeapon = undefined) },
@@ -638,5 +645,739 @@ describe('hash coverage: the twelve traits of 8.2c-1, field by field', () => {
         const oneOre = set(new HarvesterTrait(200), { ore: 1, gems: 0 });
         const hundredGems = set(new HarvesterTrait(200), { ore: 0, gems: 100 });
         expect(hashOf('HarvesterTrait', oneOre)).not.toBe(hashOf('HarvesterTrait', hundredGems));
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Row 8.2c-2 (task hash-coverage-rest): the rest of the stateful traits.
+// AC-2 one case per hashed field, AC-3 fresh equal instances, AC-4 debugGetState at the key.
+
+/** A house as a trait folds it: by name, the identity `getHashParts` uses (SPEC-NET-HASHCOV-1). */
+const house = (name: string) => ({ name });
+const tile = (rx: number, ry: number) => ({ rx, ry });
+
+function makeShroud(): MapShroud {
+    const map = { getMapSize: () => ({ width: 4, height: 4 }), getMaxTileHeight: () => 0, getAll: () => [], getByMapCoords: () => undefined };
+    const shroud = new MapShroud().fromTiles(map as any);
+    (shroud as any).tiles[3] = 2;
+    (shroud as any).temporaryReveals.set({ sx: 1, sy: 2 }, 70);
+    return shroud;
+}
+
+function makeGasParticle(id: number): GasParticle {
+    return new GasParticle(id, { image: 'GASPART', maxDC: 3, startStateAI: 1 } as any, tile(5, 6), { x: 10.5, y: 20 }, { x: 0.5, y: -1 }, 1.5, 40);
+}
+
+const TABLE_REST: TraitCase[] = [
+    {
+        ac: 'AC-2',
+        name: 'GattlingTrait',
+        make: () => set(new GattlingTrait(), { value: 30, stage: 1, framesSincePass: 2, nextPassTick: 50 }),
+        fields: [
+            { field: 'value', stateKey: 'value', mutate: (t) => bump(t, 'value') },
+            { field: 'stage', stateKey: 'stage', mutate: (t) => bump(t, 'stage') },
+            { field: 'framesSincePass', stateKey: 'framesSincePass', mutate: (t) => bump(t, 'framesSincePass') },
+            { field: 'nextPassTick', stateKey: 'nextPassTick', mutate: (t) => (t.nextPassTick = null) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'FactoryTrait',
+        make: () => set(new FactoryTrait(FactoryType.UnitType), {
+            status: FactoryStatus.Delivering,
+            deliveringUnit: ref(5),
+            buildingProductionTicks: 3,
+            deliveryRally: { rallyPoint: tile(1, 2), rallyNode: { tile: tile(3, 4), onBridge: ref(6) } },
+            exitRetryTicks: 90,
+            doorStage: FactoryDoorStage.Release,
+            nextDoorPollTick: 100,
+            doorTimerEndTick: 120,
+            doorHold: { isReleased: () => false },
+        }),
+        fields: [
+            { field: 'status', stateKey: 'status', mutate: (t) => (t.status = FactoryStatus.Idle) },
+            { field: 'deliveringUnit.id', stateKey: 'deliveringUnit', mutate: (t) => (t.deliveringUnit = ref(7)) },
+            { field: 'buildingProductionTicks', stateKey: 'buildingProductionTicks', mutate: (t) => (t.buildingProductionTicks = undefined) },
+            { field: 'deliveryRally (absent)', stateKey: 'deliveryRally', mutate: (t) => (t.deliveryRally = undefined) },
+            { field: 'deliveryRally.rallyPoint.rx', stateKey: 'rallyPointRx', mutate: (t) => (t.deliveryRally.rallyPoint = tile(9, 2)) },
+            { field: 'deliveryRally.rallyPoint.ry', stateKey: 'rallyPointRy', mutate: (t) => (t.deliveryRally.rallyPoint = tile(1, 9)) },
+            { field: 'deliveryRally.rallyNode.tile.rx', stateKey: 'rallyNodeRx', mutate: (t) => (t.deliveryRally.rallyNode.tile = tile(9, 4)) },
+            { field: 'deliveryRally.rallyNode.tile.ry', stateKey: 'rallyNodeRy', mutate: (t) => (t.deliveryRally.rallyNode.tile = tile(3, 9)) },
+            { field: 'deliveryRally.rallyNode (absent)', stateKey: 'rallyNodeRx', mutate: (t) => (t.deliveryRally.rallyNode = undefined) },
+            { field: 'deliveryRally.rallyNode.onBridge.id', stateKey: 'rallyNodeOnBridge', mutate: (t) => (t.deliveryRally.rallyNode.onBridge = undefined) },
+            { field: 'exitRetryTicks', stateKey: 'exitRetryTicks', mutate: (t) => bump(t, 'exitRetryTicks', -1) },
+            { field: 'doorStage', stateKey: 'doorStage', mutate: (t) => (t.doorStage = undefined) },
+            { field: 'nextDoorPollTick', stateKey: 'nextDoorPollTick', mutate: (t) => bump(t, 'nextDoorPollTick') },
+            { field: 'doorTimerEndTick', stateKey: 'doorTimerEndTick', mutate: (t) => bump(t, 'doorTimerEndTick') },
+            { field: 'doorHold (absent)', stateKey: 'doorHold', mutate: (t) => (t.doorHold = undefined) },
+            { field: 'doorHold released', stateKey: 'doorHold', mutate: (t) => (t.doorHold = { isReleased: () => true }) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'CloakableTrait',
+        make: () => set(new CloakableTrait({} as any, 0.5, 5), {
+            state: CloakState.Cloaking,
+            stage: { value: 2, step: 1, rate: 3, timerStart: 10, timerDuration: 3 },
+            delayStart: 7,
+            delayDuration: 450,
+        }),
+        fields: [
+            { field: 'state', stateKey: 'state', mutate: (t) => (t.state = CloakState.Cloaked) },
+            { field: 'stage.value', stateKey: 'stageValue', mutate: (t) => bump(t.stage, 'value') },
+            { field: 'stage.step', stateKey: 'stageStep', mutate: (t) => bump(t.stage, 'step', -2) },
+            { field: 'stage.rate', stateKey: 'stageRate', mutate: (t) => bump(t.stage, 'rate') },
+            { field: 'stage.timerStart', stateKey: 'stageTimerStart', mutate: (t) => bump(t.stage, 'timerStart') },
+            { field: 'stage.timerDuration', stateKey: 'stageTimerDuration', mutate: (t) => bump(t.stage, 'timerDuration') },
+            { field: 'delayStart', stateKey: 'delayStart', mutate: (t) => (t.delayStart = undefined) },
+            { field: 'delayDuration', stateKey: 'delayDuration', mutate: (t) => bump(t, 'delayDuration') },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'DisguiseTrait',
+        make: () => set(new DisguiseTrait(), { isActive: true, cooldownTicks: 4, disguisedAs: { rules: { name: 'E1' }, owner: house('Americans') } }),
+        fields: [
+            { field: 'isActive', stateKey: 'isActive', mutate: (t) => flip(t, 'isActive') },
+            { field: 'cooldownTicks', stateKey: 'cooldownTicks', mutate: (t) => bump(t, 'cooldownTicks') },
+            { field: 'disguisedAs.rules.name', stateKey: 'disguisedAs', mutate: (t) => (t.disguisedAs = { rules: { name: 'E2' }, owner: house('Americans') }) },
+            { field: 'disguisedAs (absent)', stateKey: 'disguisedAs', mutate: (t) => (t.disguisedAs = undefined) },
+            { field: 'disguisedAs.owner.name', stateKey: 'disguisedAsOwner', mutate: (t) => (t.disguisedAs = { rules: { name: 'E1' }, owner: undefined }) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'SubmergibleTrait',
+        make: () => set(new SubmergibleTrait(), { isActive: false, cooldownTicks: 20 }),
+        fields: [
+            { field: 'isActive', stateKey: 'isActive', mutate: (t) => flip(t, 'isActive') },
+            { field: 'cooldownTicks', stateKey: 'cooldownTicks', mutate: (t) => (t.cooldownTicks = undefined) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'AutoRepairTrait',
+        make: () => set(new AutoRepairTrait(false), { disabled: false, cooldownTicks: 10.5, healLeftover: 0.5 }),
+        fields: [
+            { field: 'disabled', stateKey: 'disabled', mutate: (t) => flip(t, 'disabled') },
+            { field: 'cooldownTicks', stateKey: 'cooldownTicks', mutate: (t) => bump(t, 'cooldownTicks', DBL) },
+            { field: 'healLeftover', stateKey: 'healLeftover', mutate: (t) => bump(t, 'healLeftover', DBL) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'BerserkTrait',
+        make: () => set(new BerserkTrait({} as any), { remainingTicks: 30, huntTask: {} }),
+        fields: [
+            { field: 'remainingTicks', stateKey: 'remainingTicks', mutate: (t) => bump(t, 'remainingTicks', -1) },
+            { field: 'huntTask (presence)', stateKey: 'huntTask', mutate: (t) => (t.huntTask = undefined) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'WarpedOutTrait',
+        make: () => set(new WarpedOutTrait({} as any), { remainingTicks: 0, invulnerable: true }),
+        fields: [
+            { field: 'remainingTicks', stateKey: 'remainingTicks', mutate: (t) => bump(t, 'remainingTicks') },
+            // An indefinite warp is POSITIVE_INFINITY, whose ToInt32 is 0: it must not fold as 0.
+            { field: 'remainingTicks (infinite)', stateKey: 'remainingTicks', mutate: (t) => (t.remainingTicks = Number.POSITIVE_INFINITY) },
+            { field: 'invulnerable', stateKey: 'invulnerable', mutate: (t) => flip(t, 'invulnerable') },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'InvulnerableTrait',
+        make: () => {
+            const trait = new InvulnerableTrait();
+            trait.setActiveFor(100, 5, false);
+            return set(trait, { tintStage: 3, tintTicks: 4 });
+        },
+        fields: [
+            { field: 'timer.activeTicks', stateKey: 'timer.activeTicks', mutate: (t) => bump(t.timer, 'activeTicks', -1) },
+            { field: 'timer.activeFor', stateKey: 'timer.activeFor', mutate: (t) => bump(t.timer, 'activeFor') },
+            { field: 'timer.activeSince', stateKey: 'timer.activeSince', mutate: (t) => (t.timer.activeSince = undefined) },
+            { field: 'tintStage', stateKey: 'tintStage', mutate: (t) => bump(t, 'tintStage') },
+            { field: 'tintTicks', stateKey: 'tintTicks', mutate: (t) => bump(t, 'tintTicks') },
+            { field: 'forceShielded', stateKey: 'forceShielded', mutate: (t) => flip(t, 'forceShielded') },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'TemporalTrait',
+        make: () => set(new TemporalTrait({} as any), {
+            attackers: new Set([ref(1), ref(2)]),
+            currentTarget: ref(3),
+            currentWeapon: { name: 'NeutronRifle' },
+            eraseTicks: 500,
+        }),
+        fields: [
+            { field: 'attackers size', stateKey: 'attackers', mutate: (t) => t.attackers.add(ref(4)) },
+            { field: 'attackers id', stateKey: 'attackers', mutate: (t) => (t.attackers = new Set([ref(1), ref(9)])) },
+            { field: 'currentTarget.id', stateKey: 'currentTarget', mutate: (t) => (t.currentTarget = undefined) },
+            { field: 'currentWeapon.name', stateKey: 'currentWeapon', mutate: (t) => (t.currentWeapon = { name: 'ChronoRifle' }) },
+            { field: 'eraseTicks', stateKey: 'eraseTicks', mutate: (t) => bump(t, 'eraseTicks', -1) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'ParasiteableTrait',
+        make: () => set(new ParasiteableTrait({} as any), { parasite: ref(4), parasiteWeapon: { name: 'SquidGrab' }, damageTickCooldown: 5 }),
+        fields: [
+            { field: 'parasite.id', stateKey: 'parasite', mutate: (t) => (t.parasite = ref(8)) },
+            { field: 'parasiteWeapon.name', stateKey: 'parasiteWeapon', mutate: (t) => (t.parasiteWeapon = { name: 'TerrorBite' }) },
+            { field: 'damageTickCooldown', stateKey: 'damageTickCooldown', mutate: (t) => bump(t, 'damageTickCooldown', -1) },
+        ],
+    },
+    ...(['C4ChargeTrait', 'TntChargeTrait', 'DelayedKillTrait'] as const).map((name): TraitCase => ({
+        ac: 'AC-2',
+        name,
+        make: () => {
+            const trait: any = name === 'C4ChargeTrait' ? new C4ChargeTrait() : name === 'TntChargeTrait' ? new TntChargeTrait() : new DelayedKillTrait();
+            trait.timer.setActiveFor(30, 10);
+            return set(trait, { attackerInfo: { obj: ref(7), player: house('Russians') } });
+        },
+        fields: [
+            { field: 'timer.activeTicks', stateKey: 'timer.activeTicks', mutate: (t) => bump(t.timer, 'activeTicks', -1) },
+            { field: 'timer.activeFor', stateKey: 'timer.activeFor', mutate: (t) => bump(t.timer, 'activeFor') },
+            { field: 'timer.activeSince', stateKey: 'timer.activeSince', mutate: (t) => bump(t.timer, 'activeSince') },
+            { field: 'attackerInfo.obj.id', stateKey: 'attacker', mutate: (t) => (t.attackerInfo = { obj: ref(8), player: house('Russians') }) },
+        ],
+    })),
+    {
+        ac: 'AC-2',
+        name: 'HospitalTrait',
+        make: () => set(new HospitalTrait(), { healQueue: [ref(1), ref(2)], unit: ref(1), healTicks: 50 }),
+        fields: [
+            { field: 'healQueue length', stateKey: 'healQueue', mutate: (t) => t.healQueue.pop() },
+            { field: 'healQueue id', stateKey: 'healQueue', mutate: (t) => (t.healQueue[1] = ref(3)) },
+            { field: 'unit.id', stateKey: 'unit', mutate: (t) => (t.unit = undefined) },
+            { field: 'healTicks', stateKey: 'healTicks', mutate: (t) => bump(t, 'healTicks', -1) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'UnitRepairTrait',
+        make: () => set(new UnitRepairTrait(), { status: RepairStatus.Repairing, cooldownTicks: 12.5, lastRepairTickSuccessful: true }),
+        fields: [
+            { field: 'status', stateKey: 'status', mutate: (t) => (t.status = RepairStatus.Idle) },
+            { field: 'cooldownTicks', stateKey: 'cooldownTicks', mutate: (t) => bump(t, 'cooldownTicks', DBL) },
+            { field: 'lastRepairTickSuccessful', stateKey: 'lastRepairTickSuccessful', mutate: (t) => flip(t, 'lastRepairTickSuccessful') },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'UnitReloadTrait',
+        make: () => set(new UnitReloadTrait(), { cooldownTicks: 13.5 }),
+        fields: [
+            { field: 'cooldownTicks', stateKey: 'cooldownTicks', mutate: (t) => bump(t, 'cooldownTicks', DBL) },
+            { field: 'cooldownTicks (absent)', stateKey: 'cooldownTicks', mutate: (t) => (t.cooldownTicks = undefined) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'DockableTrait',
+        make: () => set(new DockableTrait(), { dock: ref(1), reservedDock: ref(2) }),
+        fields: [
+            { field: 'dock.id', stateKey: 'dock', mutate: (t) => (t.dock = undefined) },
+            { field: 'reservedDock.id', stateKey: 'reservedDock', mutate: (t) => (t.reservedDock = ref(3)) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'RallyTrait',
+        make: () => set(new RallyTrait(), { rallyPoint: tile(3, 4) }),
+        fields: [
+            { field: 'rallyPoint.rx', stateKey: 'rallyPointRx', mutate: (t) => (t.rallyPoint = tile(5, 4)) },
+            { field: 'rallyPoint.ry', stateKey: 'rallyPointRy', mutate: (t) => (t.rallyPoint = tile(3, 5)) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'OilDerrickTrait',
+        make: () => set(new OilDerrickTrait(), { isActive: true, produceCashCooldown: 100 }),
+        fields: [
+            { field: 'isActive', stateKey: 'isActive', mutate: (t) => flip(t, 'isActive') },
+            { field: 'produceCashCooldown', stateKey: 'produceCashCooldown', mutate: (t) => bump(t, 'produceCashCooldown', -1) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'PoweredTrait',
+        make: () => new PoweredTrait({} as any),
+        fields: [{ field: 'turnedOn', stateKey: 'turnedOn', mutate: (t) => t.setTurnedOn(false) }],
+    },
+    {
+        ac: 'AC-2',
+        name: 'OverpoweredTrait',
+        make: () => set(new OverpoweredTrait({} as any), { chargers: new Set([ref(1), ref(2)]) }),
+        fields: [
+            { field: 'chargers size', stateKey: 'chargers', mutate: (t) => t.chargers.add(ref(3)) },
+            { field: 'chargers id', stateKey: 'chargers', mutate: (t) => (t.chargers = new Set([ref(1), ref(4)])) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'RobotControlTrait',
+        make: () => set(new RobotControlTrait({} as any), { offline: false, ticksUntilCheck: 7 }),
+        fields: [
+            { field: 'offline', stateKey: 'offline', mutate: (t) => flip(t, 'offline') },
+            { field: 'ticksUntilCheck', stateKey: 'ticksUntilCheck', mutate: (t) => bump(t, 'ticksUntilCheck', -1) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'SlaveMinerTrait',
+        make: () => set(new SlaveMinerTrait(), { slaves: new Set([ref(1), ref(2)]), respawnTimers: [10, 20], idleTicks: 3, relocating: false, travelState: 1, nextTravelPass: 40 }),
+        fields: [
+            { field: 'slaves size', stateKey: 'slaves', mutate: (t) => t.slaves.add(ref(3)) },
+            { field: 'slaves id', stateKey: 'slaves', mutate: (t) => (t.slaves = new Set([ref(1), ref(4)])) },
+            { field: 'respawnTimers length', stateKey: 'respawnTimers', mutate: (t) => t.respawnTimers.pop() },
+            { field: 'respawnTimers value', stateKey: 'respawnTimers', mutate: (t) => (t.respawnTimers[1] = 19) },
+            { field: 'idleTicks', stateKey: 'idleTicks', mutate: (t) => bump(t, 'idleTicks') },
+            { field: 'relocating', stateKey: 'relocating', mutate: (t) => flip(t, 'relocating') },
+            { field: 'travelState', stateKey: 'travelState', mutate: (t) => (t.travelState = undefined) },
+            { field: 'nextTravelPass', stateKey: 'nextTravelPass', mutate: (t) => bump(t, 'nextTravelPass') },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'AirSpawnTrait',
+        make: () => set(new AirSpawnTrait(), {
+            spawns: [ref(1), ref(2)],
+            storage: [ref(2)],
+            missileLaunches: [{
+                missile: ref(10),
+                targetTile: tile(5, 6),
+                targetBridge: undefined,
+                targetWorldPos: { x: 100.5, y: 0, z: 200 },
+                target: { obj: ref(11), tile: tile(5, 6) },
+                warhead: { rules: { name: 'V3WH' } },
+                damage: 300,
+                pauseFrames: 3,
+                takeoffPuffTicks: 2,
+                lifts: true,
+                phaseElapsed: 4,
+            }],
+            nextRegenTicks: [5, 6],
+            nextReloadTicks: 7,
+        }),
+        fields: [
+            { field: 'spawns length', stateKey: 'spawns', mutate: (t) => t.spawns.pop() },
+            { field: 'spawns id', stateKey: 'spawns', mutate: (t) => (t.spawns[1] = ref(3)) },
+            { field: 'storage length', stateKey: 'storage', mutate: (t) => t.storage.push(ref(1)) },
+            { field: 'storage id', stateKey: 'storage', mutate: (t) => (t.storage[0] = ref(1)) },
+            { field: 'missileLaunches length', stateKey: 'missileLaunches', mutate: (t) => t.missileLaunches.pop() },
+            { field: 'missileLaunch missile.id', stateKey: 'missileLaunches.0.missile', mutate: (t) => (t.missileLaunches[0].missile = ref(12)) },
+            { field: 'missileLaunch targetTile.rx', stateKey: 'missileLaunches.0.targetRx', mutate: (t) => (t.missileLaunches[0].targetTile = tile(4, 6)) },
+            { field: 'missileLaunch targetTile.ry', stateKey: 'missileLaunches.0.targetRy', mutate: (t) => (t.missileLaunches[0].targetTile = tile(5, 4)) },
+            { field: 'missileLaunch targetBridge.id', stateKey: 'missileLaunches.0.targetBridge', mutate: (t) => (t.missileLaunches[0].targetBridge = ref(13)) },
+            { field: 'missileLaunch targetWorldPos.x', stateKey: 'missileLaunches.0.targetX', mutate: (t) => bump(t.missileLaunches[0].targetWorldPos, 'x', DBL) },
+            { field: 'missileLaunch targetWorldPos.y', stateKey: 'missileLaunches.0.targetY', mutate: (t) => bump(t.missileLaunches[0].targetWorldPos, 'y', DBL) },
+            { field: 'missileLaunch targetWorldPos.z', stateKey: 'missileLaunches.0.targetZ', mutate: (t) => bump(t.missileLaunches[0].targetWorldPos, 'z', DBL) },
+            { field: 'missileLaunch target.obj.id', stateKey: 'missileLaunches.0.targetObj', mutate: (t) => (t.missileLaunches[0].target = { obj: undefined, tile: tile(5, 6) }) },
+            { field: 'missileLaunch warhead name', stateKey: 'missileLaunches.0.warhead', mutate: (t) => (t.missileLaunches[0].warhead = { rules: { name: 'CMislWH' } }) },
+            { field: 'missileLaunch damage', stateKey: 'missileLaunches.0.damage', mutate: (t) => bump(t.missileLaunches[0], 'damage') },
+            { field: 'missileLaunch pauseFrames', stateKey: 'missileLaunches.0.pauseFrames', mutate: (t) => (t.missileLaunches[0].pauseFrames = undefined) },
+            { field: 'missileLaunch takeoffPuffTicks', stateKey: 'missileLaunches.0.takeoffPuffTicks', mutate: (t) => bump(t.missileLaunches[0], 'takeoffPuffTicks') },
+            { field: 'missileLaunch lifts', stateKey: 'missileLaunches.0.lifts', mutate: (t) => flip(t.missileLaunches[0], 'lifts') },
+            { field: 'missileLaunch phaseElapsed', stateKey: 'missileLaunches.0.phaseElapsed', mutate: (t) => bump(t.missileLaunches[0], 'phaseElapsed') },
+            { field: 'nextRegenTicks length', stateKey: 'nextRegenTicks', mutate: (t) => t.nextRegenTicks.pop() },
+            { field: 'nextRegenTicks value', stateKey: 'nextRegenTicks', mutate: (t) => (t.nextRegenTicks[0] = 4) },
+            { field: 'nextReloadTicks', stateKey: 'nextReloadTicks', mutate: (t) => (t.nextReloadTicks = undefined) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'MissileSpawnTrait',
+        make: () => set(new MissileSpawnTrait(), { warhead: { rules: { name: 'V3WH' } }, damage: 300, launcher: ref(3), inFlight: false }),
+        fields: [
+            { field: 'warhead name', stateKey: 'warhead', mutate: (t) => (t.warhead = undefined) },
+            { field: 'damage', stateKey: 'damage', mutate: (t) => bump(t, 'damage') },
+            { field: 'launcher.id', stateKey: 'launcher', mutate: (t) => (t.launcher = ref(4)) },
+            { field: 'inFlight', stateKey: 'inFlight', mutate: (t) => t.markInFlight() },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'SpawnLinkTrait',
+        make: () => set(new SpawnLinkTrait(), { parent: ref(3) }),
+        fields: [{ field: 'parent.id', stateKey: 'parent', mutate: (t) => (t.parent = undefined) }],
+    },
+    {
+        ac: 'AC-2',
+        name: 'AirstrikeTrait',
+        make: () => set(new AirstrikeTrait(), {
+            onMission: true,
+            teamDissolveFrame: 10,
+            target: ref(20),
+            planeRules: { name: 'BPLN' },
+            planes: [{
+                obj: ref(21), ammo: 1, burstsLeft: 2, dropCooldownTicks: 3, retreating: false, flight: {},
+                lane: { fromTile: tile(1, 2), toTile: tile(3, 4), targetTile: tile(5, 6) },
+            }],
+            retreatSide: 2,
+        }),
+        fields: [
+            { field: 'onMission', stateKey: 'onMission', mutate: (t) => flip(t, 'onMission') },
+            { field: 'teamDissolveFrame', stateKey: 'teamDissolveFrame', mutate: (t) => (t.teamDissolveFrame = undefined) },
+            { field: 'target.id', stateKey: 'target', mutate: (t) => (t.target = ref(22)) },
+            { field: 'planeRules.name', stateKey: 'planeRules', mutate: (t) => (t.planeRules = undefined) },
+            { field: 'planes length', stateKey: 'planes', mutate: (t) => t.planes.pop() },
+            { field: 'plane obj.id', stateKey: 'planes.0.obj', mutate: (t) => (t.planes[0].obj = ref(23)) },
+            { field: 'plane ammo', stateKey: 'planes.0.ammo', mutate: (t) => bump(t.planes[0], 'ammo', -1) },
+            { field: 'plane burstsLeft', stateKey: 'planes.0.burstsLeft', mutate: (t) => bump(t.planes[0], 'burstsLeft') },
+            { field: 'plane dropCooldownTicks', stateKey: 'planes.0.dropCooldownTicks', mutate: (t) => bump(t.planes[0], 'dropCooldownTicks') },
+            { field: 'plane retreating', stateKey: 'planes.0.retreating', mutate: (t) => flip(t.planes[0], 'retreating') },
+            { field: 'plane flight (presence)', stateKey: 'planes.0.flight', mutate: (t) => (t.planes[0].flight = undefined) },
+            { field: 'plane lane (absent)', stateKey: 'planes.0.laneFromRx', mutate: (t) => (t.planes[0].lane = undefined) },
+            { field: 'plane lane.fromTile.rx', stateKey: 'planes.0.laneFromRx', mutate: (t) => (t.planes[0].lane.fromTile = tile(9, 2)) },
+            { field: 'plane lane.fromTile.ry', stateKey: 'planes.0.laneFromRy', mutate: (t) => (t.planes[0].lane.fromTile = tile(1, 9)) },
+            { field: 'plane lane.toTile.rx', stateKey: 'planes.0.laneToRx', mutate: (t) => (t.planes[0].lane.toTile = tile(9, 4)) },
+            { field: 'plane lane.toTile.ry', stateKey: 'planes.0.laneToRy', mutate: (t) => (t.planes[0].lane.toTile = tile(3, 9)) },
+            { field: 'plane lane.targetTile.rx', stateKey: 'planes.0.laneTargetRx', mutate: (t) => (t.planes[0].lane.targetTile = tile(9, 6)) },
+            { field: 'plane lane.targetTile.ry', stateKey: 'planes.0.laneTargetRy', mutate: (t) => (t.planes[0].lane.targetTile = tile(5, 9)) },
+            { field: 'retreatSide', stateKey: 'retreatSide', mutate: (t) => (t.retreatSide = undefined) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'TiberiumTreeTrait',
+        make: () => set(new TiberiumTreeTrait({ animationProbability: 0.01 }), { ticksSinceLastSpawn: 5 }),
+        fields: [{ field: 'ticksSinceLastSpawn', stateKey: 'ticksSinceLastSpawn', mutate: (t) => bump(t, 'ticksSinceLastSpawn') }],
+    },
+    {
+        ac: 'AC-2',
+        name: 'TiberiumTrait',
+        make: () => new TiberiumTrait({ value: 4 } as any),
+        fields: [{ field: 'gameObject.value (the bail count)', stateKey: 'value', mutate: (t) => t.removeBails(1) }],
+    },
+    {
+        ac: 'AC-2',
+        name: 'CrashableTrait',
+        make: () => set(new CrashableTrait({} as any), { crashingEvtSent: true, crashState: { rollDelta: 3, pitchDelta: 4 }, attackerInfo: { obj: ref(5) } }),
+        fields: [
+            { field: 'crashingEvtSent', stateKey: 'crashingEvtSent', mutate: (t) => flip(t, 'crashingEvtSent') },
+            { field: 'crashState.rollDelta', stateKey: 'rollDelta', mutate: (t) => (t.crashState.rollDelta = undefined) },
+            { field: 'crashState.pitchDelta', stateKey: 'pitchDelta', mutate: (t) => bump(t.crashState, 'pitchDelta') },
+            { field: 'attackerInfo.obj.id', stateKey: 'attacker', mutate: (t) => (t.attackerInfo = undefined) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'HoverBobTrait',
+        make: () => set(new HoverBobTrait(), { vz: 1.5, lastFloor: 100 }),
+        fields: [
+            { field: 'vz', stateKey: 'vz', mutate: (t) => bump(t, 'vz', DBL) },
+            { field: 'lastFloor', stateKey: 'lastFloor', mutate: (t) => (t.lastFloor = undefined) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'IdleActionTrait',
+        make: () => set(new IdleActionTrait(), { cooldownTicks: 30, idle: true }),
+        fields: [
+            { field: 'cooldownTicks', stateKey: 'cooldownTicks', mutate: (t) => bump(t, 'cooldownTicks', -1) },
+            { field: 'cooldownTicks (infinite)', stateKey: 'cooldownTicks', mutate: (t) => (t.cooldownTicks = Number.POSITIVE_INFINITY) },
+            { field: 'idle', stateKey: 'idle', mutate: (t) => flip(t, 'idle') },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'DockTrait',
+        make: () => set(new DockTrait({} as any, {} as any, 2, []), { unitsByDockNumber: [ref(1), undefined], reservedDocks: [undefined, ref(2)] }),
+        fields: [
+            { field: 'unitsByDockNumber id', stateKey: 'unitsByDockNumber', mutate: (t) => (t.unitsByDockNumber[1] = ref(3)) },
+            { field: 'unitsByDockNumber length', stateKey: 'unitsByDockNumber', mutate: (t) => t.unitsByDockNumber.push(undefined) },
+            { field: 'reservedDocks id', stateKey: 'reservedDocks', mutate: (t) => (t.reservedDocks[1] = undefined) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'MapRadiationTrait',
+        make: () => set(new MapRadiationTrait({} as any), {
+            radSites: new Map([[tile(1, 2), { radLevel: 100, radius: 3 }]]),
+            radLevelByTile: new Map([[tile(1, 2), 50], [tile(2, 2), 30]]),
+            nextDamage: 3,
+            nextDecay: 4,
+        }),
+        fields: [
+            { field: 'radSites size', stateKey: 'radSites', mutate: (t) => t.radSites.set(tile(7, 7), { radLevel: 1, radius: 1 }) },
+            { field: 'radSites tile', stateKey: 'radSites', mutate: (t) => (t.radSites = new Map([[tile(1, 3), { radLevel: 100, radius: 3 }]])) },
+            { field: 'radSites radLevel', stateKey: 'radSites', mutate: (t) => bump([...t.radSites.values()][0], 'radLevel', -1) },
+            { field: 'radSites radius', stateKey: 'radSites', mutate: (t) => bump([...t.radSites.values()][0], 'radius') },
+            { field: 'radLevelByTile size', stateKey: 'radLevelByTile', mutate: (t) => t.radLevelByTile.set(tile(3, 3), 1) },
+            { field: 'radLevelByTile tile', stateKey: 'radLevelByTile', mutate: (t) => (t.radLevelByTile = new Map([[tile(1, 2), 50], [tile(2, 3), 30]])) },
+            { field: 'radLevelByTile level', stateKey: 'radLevelByTile', mutate: (t) => t.radLevelByTile.set([...t.radLevelByTile.keys()][1], 29) },
+            { field: 'nextDamage', stateKey: 'nextDamage', mutate: (t) => (t.nextDamage = undefined) },
+            { field: 'nextDecay', stateKey: 'nextDecay', mutate: (t) => bump(t, 'nextDecay', -1) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'CrateGeneratorTrait',
+        make: () => set(new CrateGeneratorTrait(true), { crates: [{ obj: ref(1), powerup: { type: 2, data: 0.5 }, ticksLeft: 100.5 }] }),
+        fields: [
+            { field: 'crates length', stateKey: 'crates', mutate: (t) => t.crates.pop() },
+            { field: 'crate obj.id', stateKey: 'crates.0.obj', mutate: (t) => (t.crates[0].obj = ref(2)) },
+            { field: 'crate powerup.type', stateKey: 'crates.0.powerupType', mutate: (t) => (t.crates[0].powerup = { type: 3, data: 0.5 }) },
+            { field: 'crate powerup.data', stateKey: 'crates.0.powerupData', mutate: (t) => (t.crates[0].powerup = { type: 2, data: 0.75 }) },
+            { field: 'crate ticksLeft', stateKey: 'crates.0.ticksLeft', mutate: (t) => bump(t.crates[0], 'ticksLeft', DBL) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'g/SuperWeaponsTrait',
+        make: () => set(new GameSuperWeaponsTrait(), { effects: [{ type: 1, owner: house('Russians'), tile: tile(5, 6), status: 1 }] }),
+        fields: [
+            { field: 'effects length', stateKey: 'effects', mutate: (t) => t.effects.pop() },
+            { field: 'effect type', stateKey: 'effects.0.type', mutate: (t) => bump(t.effects[0], 'type') },
+            { field: 'effect owner.name', stateKey: 'effects.0.owner', mutate: (t) => (t.effects[0].owner = house('Americans')) },
+            { field: 'effect tile.rx', stateKey: 'effects.0.tileRx', mutate: (t) => (t.effects[0].tile = tile(4, 6)) },
+            { field: 'effect tile.ry', stateKey: 'effects.0.tileRy', mutate: (t) => (t.effects[0].tile = tile(5, 4)) },
+            { field: 'effect status', stateKey: 'effects.0.status', mutate: (t) => bump(t.effects[0], 'status') },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'GasCloudTrait',
+        make: () => {
+            const trait = new GasCloudTrait(house('Neutral'));
+            set(trait.system, { particles: [makeGasParticle(0), makeGasParticle(1)], nextId: 2 });
+            return set(trait, {
+                tracked: [{ anim: { spawnsParticle: { image: 'GASPART' }, numParticles: 2, durationTicks: 20, tile: tile(5, 6), location: { x: 0, y: 0 } }, middleTick: 30, emitted: false }],
+            });
+        },
+        fields: [
+            { field: 'system.nextId', stateKey: 'nextId', mutate: (t) => bump(t.system, 'nextId') },
+            { field: 'system.particles length', stateKey: 'particles', mutate: (t) => t.system.particles.pop() },
+            { field: 'particle id', stateKey: 'particles.1.id', mutate: (t) => (t.system.particles[1] = makeGasParticle(5)) },
+            { field: 'particle type.image', stateKey: 'particles.0.type', mutate: (t) => set(t.system.particles[0], { type: { image: 'OTHER', maxDC: 3, startStateAI: 1 } }) },
+            { field: 'particle tile.rx', stateKey: 'particles.0.tileRx', mutate: (t) => set(t.system.particles[0], { tile: tile(4, 6) }) },
+            { field: 'particle tile.ry', stateKey: 'particles.0.tileRy', mutate: (t) => set(t.system.particles[0], { tile: tile(5, 4) }) },
+            { field: 'particle location.x', stateKey: 'particles.0.x', mutate: (t) => bump(t.system.particles[0].location, 'x', DBL) },
+            { field: 'particle location.y', stateKey: 'particles.0.y', mutate: (t) => bump(t.system.particles[0].location, 'y', DBL) },
+            { field: 'particle velocity.x', stateKey: 'particles.0.vx', mutate: (t) => bump(t.system.particles[0].velocity, 'x', DBL) },
+            { field: 'particle velocity.y', stateKey: 'particles.0.vy', mutate: (t) => bump(t.system.particles[0].velocity, 'y', DBL) },
+            { field: 'particle speed', stateKey: 'particles.0.speed', mutate: (t) => bump(t.system.particles[0], 'speed', DBL) },
+            { field: 'particle remainingEC', stateKey: 'particles.0.remainingEC', mutate: (t) => bump(t.system.particles[0], 'remainingEC', -1) },
+            { field: 'particle state', stateKey: 'particles.0.state', mutate: (t) => bump(t.system.particles[0], 'state') },
+            { field: 'particle expired', stateKey: 'particles.0.expired', mutate: (t) => flip(t.system.particles[0], 'expired') },
+            { field: 'particle remainingDC', stateKey: 'particles.0.remainingDC', mutate: (t) => bump(t.system.particles[0], 'remainingDC', -1) },
+            { field: 'tracked length', stateKey: 'tracked', mutate: (t) => t.tracked.pop() },
+            { field: 'tracked spawnsParticle.image', stateKey: 'tracked.0.particleType', mutate: (t) => (t.tracked[0].anim = { ...t.tracked[0].anim, spawnsParticle: { image: 'OTHER' } }) },
+            { field: 'tracked numParticles', stateKey: 'tracked.0.numParticles', mutate: (t) => bump(t.tracked[0].anim, 'numParticles') },
+            { field: 'tracked durationTicks', stateKey: 'tracked.0.durationTicks', mutate: (t) => bump(t.tracked[0].anim, 'durationTicks') },
+            { field: 'tracked tile.rx', stateKey: 'tracked.0.tileRx', mutate: (t) => (t.tracked[0].anim.tile = tile(4, 6)) },
+            { field: 'tracked tile.ry', stateKey: 'tracked.0.tileRy', mutate: (t) => (t.tracked[0].anim.tile = tile(5, 4)) },
+            { field: 'tracked middleTick', stateKey: 'tracked.0.middleTick', mutate: (t) => bump(t.tracked[0], 'middleTick') },
+            { field: 'tracked emitted', stateKey: 'tracked.0.emitted', mutate: (t) => flip(t.tracked[0], 'emitted') },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'AnimToInfantryTrait',
+        make: () => set(new AnimToInfantryTrait(), {
+            pending: [{ animName: 'GENDEATH', tile: tile(5, 6), onBridge: false, reservedOnDeck: false, owner: house('Yuri'), ticksLeft: 12, product: ref(9), productOwner: house('Yuri') }],
+        }),
+        fields: [
+            { field: 'pending length', stateKey: 'pending', mutate: (t) => t.pending.pop() },
+            { field: 'pending animName', stateKey: 'pending.0.animName', mutate: (t) => (t.pending[0].animName = 'OTHER') },
+            { field: 'pending tile.rx', stateKey: 'pending.0.tileRx', mutate: (t) => (t.pending[0].tile = tile(4, 6)) },
+            { field: 'pending tile.ry', stateKey: 'pending.0.tileRy', mutate: (t) => (t.pending[0].tile = tile(5, 4)) },
+            { field: 'pending onBridge', stateKey: 'pending.0.onBridge', mutate: (t) => flip(t.pending[0], 'onBridge') },
+            { field: 'pending reservedOnDeck', stateKey: 'pending.0.reservedOnDeck', mutate: (t) => flip(t.pending[0], 'reservedOnDeck') },
+            { field: 'pending owner.name', stateKey: 'pending.0.owner', mutate: (t) => (t.pending[0].owner = house('Russians')) },
+            { field: 'pending ticksLeft', stateKey: 'pending.0.ticksLeft', mutate: (t) => bump(t.pending[0], 'ticksLeft', -1) },
+            { field: 'pending product.id', stateKey: 'pending.0.product', mutate: (t) => (t.pending[0].product = undefined) },
+            { field: 'pending productOwner.name', stateKey: 'pending.0.productOwner', mutate: (t) => (t.pending[0].productOwner = house('Russians')) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'StalemateDetectTrait',
+        make: () => set(new StalemateDetectTrait(), { stale: false, countdownTicks: 100, allPlayersCredits: new Map([[house('A'), 500], [house('B'), 700]]) }),
+        fields: [
+            { field: 'stale', stateKey: 'stale', mutate: (t) => flip(t, 'stale') },
+            { field: 'countdownTicks', stateKey: 'countdownTicks', mutate: (t) => bump(t, 'countdownTicks', -1) },
+            { field: 'allPlayersCredits size', stateKey: 'allPlayersCredits', mutate: (t) => t.allPlayersCredits.set(house('C'), 0) },
+            { field: 'allPlayersCredits player name', stateKey: 'allPlayersCredits', mutate: (t) => (t.allPlayersCredits = new Map([[house('A'), 500], [house('D'), 700]])) },
+            { field: 'allPlayersCredits credits', stateKey: 'allPlayersCredits', mutate: (t) => t.allPlayersCredits.set([...t.allPlayersCredits.keys()][1], 699) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'g/RadarTrait',
+        make: () => set(new GameRadarTrait(), { activeLightningStrikes: new Map([[house('A'), 1]]) }),
+        fields: [
+            { field: 'activeLightningStrikes size', stateKey: 'activeLightningStrikes', mutate: (t) => t.activeLightningStrikes.set(house('B'), 1) },
+            { field: 'activeLightningStrikes player name', stateKey: 'activeLightningStrikes', mutate: (t) => (t.activeLightningStrikes = new Map([[house('C'), 1]])) },
+            { field: 'activeLightningStrikes count', stateKey: 'activeLightningStrikes', mutate: (t) => t.activeLightningStrikes.set([...t.activeLightningStrikes.keys()][0], 2) },
+        ],
+    },
+    ...([
+        ['g/SharedDetectCloakTrait', () => new SharedDetectCloakTrait(), 'detectors'],
+        ['g/SharedDetectDisguiseTrait', () => new GameSharedDetectDisguiseTrait(), 'detectors'],
+        ['p/SharedDetectDisguiseTrait', () => new PlayerSharedDetectDisguiseTrait(), 'objects'],
+    ] as const).map(([name, construct, key]): TraitCase => ({
+        ac: 'AC-2',
+        name,
+        make: () => set(construct(), { [key]: new Set([ref(1), ref(2)]) }),
+        fields: [
+            { field: `${key} size`, stateKey: key, mutate: (t) => t[key].add(ref(3)) },
+            { field: `${key} id`, stateKey: key, mutate: (t) => (t[key] = new Set([ref(1), ref(4)])) },
+        ],
+    })),
+    {
+        ac: 'AC-2',
+        name: 'BridgeTrait',
+        make: () => new BridgeTrait({} as any),
+        fields: [{ field: 'dominoHandled', stateKey: 'dominoHandled', mutate: (t) => flip(t, 'dominoHandled') }],
+    },
+    {
+        ac: 'AC-2',
+        name: 'GapGeneratorTrait',
+        make: () => set(new GapGeneratorTrait(10), { refreshTicks: 30 }),
+        fields: [{ field: 'refreshTicks', stateKey: 'refreshTicks', mutate: (t) => bump(t, 'refreshTicks', -1) }],
+    },
+    {
+        ac: 'AC-2',
+        name: 'GunnerTrait',
+        make: () => new GunnerTrait(),
+        fields: [{ field: 'lastHadGunner', stateKey: 'lastHadGunner', mutate: (t) => flip(t, 'lastHadGunner') }],
+    },
+    {
+        ac: 'AC-2',
+        name: 'UnlandableTrait',
+        make: () => new UnlandableTrait(),
+        fields: [{ field: 'enabled', stateKey: 'enabled', mutate: (t) => t.setEnabled(false) }],
+    },
+    {
+        ac: 'AC-2',
+        name: 'p/RadarTrait',
+        make: () => set(new PlayerRadarTrait(), { disabled: false, activeEvents: [{ startTick: 10, tile: tile(5, 6), type: 1 }] }),
+        fields: [
+            { field: 'disabled', stateKey: 'disabled', mutate: (t) => t.setDisabled(true) },
+            { field: 'activeEvents length', stateKey: 'activeEvents', mutate: (t) => t.activeEvents.pop() },
+            { field: 'activeEvent startTick', stateKey: 'activeEvents', mutate: (t) => bump(t.activeEvents[0], 'startTick') },
+            { field: 'activeEvent tile.rx', stateKey: 'activeEvents', mutate: (t) => (t.activeEvents[0].tile = tile(4, 6)) },
+            { field: 'activeEvent tile.ry', stateKey: 'activeEvents', mutate: (t) => (t.activeEvents[0].tile = tile(5, 4)) },
+            { field: 'activeEvent type', stateKey: 'activeEvents', mutate: (t) => bump(t.activeEvents[0], 'type') },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'MapLightingTrait',
+        make: () => {
+            const trait = new MapLightingTrait({ ambientChangeRate: 0.5, ambientChangeStep: 0.25 });
+            trait.getAmbient().ambient = 1.5;
+            return set(trait, { targetAmbient: 0.75, ambientUpdateTicks: 10 });
+        },
+        fields: [
+            { field: 'ambientChangeRate', stateKey: 'ambientChangeRate', mutate: (t) => bump(t, 'ambientChangeRate', DBL) },
+            { field: 'ambientChangeStep', stateKey: 'ambientChangeStep', mutate: (t) => bump(t, 'ambientChangeStep', DBL) },
+            { field: 'targetAmbient', stateKey: 'targetAmbient', mutate: (t) => bump(t, 'targetAmbient', DBL) },
+            { field: 'targetAmbient (absent)', stateKey: 'targetAmbient', mutate: (t) => (t.targetAmbient = undefined) },
+            { field: 'ambientUpdateTicks', stateKey: 'ambientUpdateTicks', mutate: (t) => (t.ambientUpdateTicks = undefined) },
+            { field: 'mapLighting.ambient', stateKey: 'ambient', mutate: (t) => bump(t.getAmbient(), 'ambient', DBL) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'MapShroudTrait',
+        make: () => set(new MapShroudTrait({} as any, {} as any), {
+            isCampaign: false,
+            revealedToAll: new Set([ref(1)]),
+            gapGenerators: new Set([ref(2)]),
+            shroudByPlayer: new Map([[house('A'), makeShroud()], [house('B'), makeShroud()]]),
+        }),
+        fields: [
+            { field: 'isCampaign', stateKey: 'isCampaign', mutate: (t) => flip(t, 'isCampaign') },
+            { field: 'revealedToAll size', stateKey: 'revealedToAll', mutate: (t) => t.revealedToAll.add(ref(3)) },
+            { field: 'revealedToAll id', stateKey: 'revealedToAll', mutate: (t) => (t.revealedToAll = new Set([ref(4)])) },
+            { field: 'gapGenerators size', stateKey: 'gapGenerators', mutate: (t) => t.gapGenerators.clear() },
+            { field: 'gapGenerators id', stateKey: 'gapGenerators', mutate: (t) => (t.gapGenerators = new Set([ref(5)])) },
+            { field: 'shroudByPlayer size', stateKey: 'shrouds', mutate: (t) => t.shroudByPlayer.set(house('C'), makeShroud()) },
+            { field: 'shroudByPlayer player name', stateKey: 'shrouds', mutate: (t) => (t.shroudByPlayer = new Map([[house('A'), makeShroud()], [house('D'), makeShroud()]])) },
+            { field: 'shroud tile', stateKey: 'shrouds', mutate: (t) => ([...t.shroudByPlayer.values()][1].tiles[4] = 1) },
+            {
+                field: 'shroud temporaryReveals ticks',
+                stateKey: 'shrouds',
+                mutate: (t) => {
+                    const reveals: Map<any, number> = [...t.shroudByPlayer.values()][1].temporaryReveals;
+                    reveals.forEach((ticks, coords) => reveals.set(coords, ticks - 1));
+                },
+            },
+            { field: 'shroud temporaryReveals coords', stateKey: 'shrouds', mutate: (t) => ([...t.shroudByPlayer.values()][1].temporaryReveals = new Map([[{ sx: 1, sy: 3 }, 70]])) },
+        ],
+    },
+    {
+        ac: 'AC-2',
+        name: 'ProductionTrait',
+        make: () => new ProductionTrait({ buildingRules: new Map(), infantryRules: new Map(), vehicleRules: new Map(), aircraftRules: new Map() }, { value: false }),
+        fields: [{ field: 'speedCheat.value', stateKey: 'speedCheat', mutate: (t) => (t.speedCheat.value = true) }],
+    },
+];
+
+describe('hash coverage: the rest of the stateful traits (8.2c-2), field by field', () => {
+    test('8.2c-2 AC-3: two freshly built equal instances hash equal, and getHash is repeatable', () => {
+        for (const row of TABLE_REST) {
+            const a = row.make();
+            const b = row.make();
+            expect({ trait: row.name, equal: hashOf(row.name, a) === hashOf(row.name, b) }).toEqual({ trait: row.name, equal: true });
+            expect({ trait: row.name, again: hashOf(row.name, a) }).toEqual({ trait: row.name, again: hashOf(row.name, b) });
+            expect({ trait: row.name, state: stateOf(row.name, a) }).toEqual({ trait: row.name, state: stateOf(row.name, b) });
+        }
+    });
+
+    for (const row of TABLE_REST) {
+        for (const field of row.fields) {
+            test(`8.2c-2 ${row.ac}: ${row.name}.${field.field} changes the hash`, () => {
+                const a = row.make();
+                const b = row.make();
+                field.mutate(b);
+                expect(hashOf(row.name, b)).not.toBe(hashOf(row.name, a));
+            });
+        }
+    }
+
+    test('8.2c-2 AC-4: a listed field change shows in debugGetState at that field\'s key', () => {
+        for (const row of TABLE_REST) {
+            for (const field of row.fields) {
+                const a = row.make();
+                const b = row.make();
+                field.mutate(b);
+                const before = stateAt(stateOf(row.name, a), field.stateKey);
+                const after = stateAt(stateOf(row.name, b), field.stateKey);
+                expect({ trait: row.name, field: field.field, key: field.stateKey, differs: before !== after, present: before !== '"<absent>"' })
+                    .toEqual({ trait: row.name, field: field.field, key: field.stateKey, differs: true, present: true });
+            }
+        }
+    });
+
+    test('8.2c-2 AC-4: debugGetState holds JSON values only, also with an infinite timer', () => {
+        const infinite: Array<[string, any]> = [
+            ['WarpedOutTrait', set(new WarpedOutTrait({} as any), { remainingTicks: Number.POSITIVE_INFINITY })],
+            ['IdleActionTrait', new IdleActionTrait()],
+        ];
+        for (const [name, trait] of [...TABLE_REST.map((row) => [row.name, row.make()] as [string, any]), ...infinite]) {
+            const state = stateOf(name, trait);
+            expect({ trait: name, json: JSON.parse(JSON.stringify(state)) }).toEqual({ trait: name, json: state });
+        }
+    });
+
+    test('8.2c-2: an indefinite warp hashes apart from no warp (POSITIVE_INFINITY folds as 0 through ToInt32)', () => {
+        const none = set(new WarpedOutTrait({} as any), { remainingTicks: 0 });
+        const forever = set(new WarpedOutTrait({} as any), { remainingTicks: Number.POSITIVE_INFINITY });
+        expect(hashOf('WarpedOutTrait', forever)).not.toBe(hashOf('WarpedOutTrait', none));
+    });
+
+    test('8.2c-2: pushHashString writes the length, then the code units; undefined writes -1', () => {
+        const pushHashString = (mathModule as Record<string, any>).pushHashString;
+        expect(typeof pushHashString).toBe('function');
+        const out: number[] = [7];
+        pushHashString(out, 'AB');
+        pushHashString(out, '');
+        pushHashString(out, undefined);
+        expect(out).toEqual([7, 2, 65, 66, 0, -1]);
     });
 });

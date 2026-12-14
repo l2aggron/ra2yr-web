@@ -1,6 +1,7 @@
 import { NotifyTick } from './interface/NotifyTick';
 import { AttackTask } from '../task/AttackTask';
 import { GameObject } from '@/game/gameobject/GameObject';
+import { fnv32a } from '@/util/math';
 export class OverpoweredTrait {
     private obj: GameObject;
     private chargers: Set<GameObject>;
@@ -58,5 +59,16 @@ export class OverpoweredTrait {
     dispose(): void {
         this.obj = undefined as any;
         this.chargers.clear();
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        const out = [this.chargers.size];
+        for (const charger of this.chargers) {
+            out.push(charger.id);
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): { chargers: number[] } {
+        return { chargers: [...this.chargers].map((charger) => charger.id) };
     }
 }

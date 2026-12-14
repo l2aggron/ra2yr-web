@@ -3,6 +3,7 @@ import { NotifyDamage } from "@/game/gameobject/trait/interface/NotifyDamage";
 import { NotifySpawn } from "@/game/gameobject/trait/interface/NotifySpawn";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 
+import { fnv32a } from '@/util/math';
 /** Retail CloakState at TechnoClass+0x220 (YRpp GeneralDefinitions.h:773). */
 export enum CloakState {
     Uncloaked = 0,
@@ -245,5 +246,26 @@ export class CloakableTrait {
             return this.delayDuration;
         }
         return Math.max(0, this.delayDuration - (now - this.delayStart));
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. Skipped: cloakDelayMinutes and
+     * cloakingStages (rules, set at construction).
+     */
+    getHash(): number {
+        const stage = this.stage;
+        return fnv32a([this.state, stage.value, stage.step, stage.rate, stage.timerStart, stage.timerDuration, this.delayStart ?? -1, this.delayDuration]);
+    }
+    debugGetState(): Record<string, number> {
+        const stage = this.stage;
+        return {
+            state: this.state,
+            stageValue: stage.value,
+            stageStep: stage.step,
+            stageRate: stage.rate,
+            stageTimerStart: stage.timerStart,
+            stageTimerDuration: stage.timerDuration,
+            delayStart: this.delayStart ?? -1,
+            delayDuration: this.delayDuration,
+        };
     }
 }

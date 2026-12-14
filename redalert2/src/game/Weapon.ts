@@ -11,7 +11,7 @@ import { Vector2 } from "@/game/math/Vector2";
 import { Vector3 } from "@/game/math/Vector3";
 import { scatterCellContent } from "@/game/gameobject/unit/scatterContent";
 import { X87Chop } from "@/game/math/X87Chop";
-import { fnv32a, pushHashDouble } from "@/util/math";
+import { fnv32a, pushHashDouble, pushHashString } from "@/util/math";
 interface GameMap {
     isWithinHardBounds(position: any): boolean;
     tiles: {
@@ -695,12 +695,15 @@ export class Weapon {
     /**
      * The weapon's share of ArmedTrait.getHash (SPEC-NET-HASHCOV-2), in debugGetState key order.
      * Skipped: rangeBonus and bunkerRofMultiplier are set from other state on every change
-     * of it; effectSource is the gunner a transport already holds.
+     * of it; effectSource is the gunner a transport already holds. The weapon type goes in
+     * as its rules name (8.2c-2): an elite or Gattling-stage swap with equal timers then
+     * hashes apart (SPEC-NET-HASHCOV-6).
      */
     getHash(): number {
         const out = [this.cooldownTicks, this.burstsLeft, this.burstIndex, this.useBurstDelay ? 1 : 0];
         pushHashDouble(out, this.lateralMuzzleMult);
         pushHashDouble(out, this.distributedFireAngle);
+        pushHashString(out, this.name);
         return fnv32a(out);
     }
     debugGetState(): {
@@ -710,6 +713,7 @@ export class Weapon {
         useBurstDelay: boolean;
         lateralMuzzleMult: number;
         distributedFireAngle: number;
+        name: string;
     } {
         return {
             cooldownTicks: this.cooldownTicks,
@@ -718,6 +722,7 @@ export class Weapon {
             useBurstDelay: this.useBurstDelay,
             lateralMuzzleMult: this.lateralMuzzleMult,
             distributedFireAngle: this.distributedFireAngle,
+            name: this.name,
         };
     }
     getMuzzleFacing(): number {

@@ -5,6 +5,7 @@ import { Warhead } from '../Warhead';
 import { EventDispatcher } from '../../util/event';
 import { lerp } from '../../util/math';
 import { NotifyTick } from './interface/NotifyTick';
+import { fnv32a } from '@/util/math';
 export class MapRadiationTrait {
     private map: any;
     private radSites: Map<any, {
@@ -114,5 +115,29 @@ export class MapRadiationTrait {
     }
     getRadSiteLevel(position: any): number | undefined {
         return this.radSites.get(position)?.radLevel;
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. A site goes in as tile rx, ry, level and
+     * radius; a tile level as rx, ry and level. Skipped: map (a reference), _onChange (events).
+     */
+    getHash(): number {
+        const out = [this.radSites.size];
+        for (const [position, site] of this.radSites) {
+            out.push(position.rx, position.ry, site.radLevel, site.radius);
+        }
+        out.push(this.radLevelByTile.size);
+        for (const [tile, level] of this.radLevelByTile) {
+            out.push(tile.rx, tile.ry, level);
+        }
+        out.push(this.nextDamage ?? -1, this.nextDecay ?? -1);
+        return fnv32a(out);
+    }
+    debugGetState(): { radSites: number[][]; radLevelByTile: number[][]; nextDamage: number; nextDecay: number } {
+        return {
+            radSites: [...this.radSites].map(([position, site]) => [position.rx, position.ry, site.radLevel, site.radius]),
+            radLevelByTile: [...this.radLevelByTile].map(([tile, level]) => [tile.rx, tile.ry, level]),
+            nextDamage: this.nextDamage ?? -1,
+            nextDecay: this.nextDecay ?? -1,
+        };
     }
 }

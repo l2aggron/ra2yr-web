@@ -7,6 +7,7 @@ import { SpeedType } from '@/game/type/SpeedType';
 import { HuntTask } from '@/game/gameobject/task/HuntTask';
 import { NotifyTick } from './interface/NotifyTick';
 
+import { fnv32a, pushHashString } from '@/util/math';
 /** How far retail's MapClass::NearByLocation looks for somewhere to put the result. */
 const NEARBY_SEARCH_RADIUS = 2;
 
@@ -188,5 +189,32 @@ export class AnimToInfantryTrait {
 
     private releaseCell(entry: PendingAnim, game: any): void {
         game.map.terrain.releaseCell(entry.tile, entry.reservedOnDeck);
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. Houses go in as their names, the product as its id. */
+    getHash(): number {
+        const out = [this.pending.length];
+        for (const entry of this.pending) {
+            pushHashString(out, entry.animName);
+            out.push(entry.tile?.rx ?? -1, entry.tile?.ry ?? -1, entry.onBridge ? 1 : 0, entry.reservedOnDeck ? 1 : 0);
+            pushHashString(out, entry.owner?.name);
+            out.push(entry.ticksLeft, entry.product?.id ?? -1);
+            pushHashString(out, entry.productOwner?.name);
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): { pending: Array<Record<string, unknown>> } {
+        return {
+            pending: this.pending.map((entry) => ({
+                animName: entry.animName,
+                tileRx: entry.tile?.rx ?? -1,
+                tileRy: entry.tile?.ry ?? -1,
+                onBridge: entry.onBridge,
+                reservedOnDeck: entry.reservedOnDeck,
+                owner: entry.owner?.name ?? null,
+                ticksLeft: entry.ticksLeft,
+                product: entry.product?.id ?? -1,
+                productOwner: entry.productOwner?.name ?? null,
+            })),
+        };
     }
 }

@@ -5,6 +5,7 @@ import { NotifyOwnerChange } from './interface/NotifyOwnerChange';
 import { NotifyPlaceBuilding } from './interface/NotifyPlaceBuilding';
 import { NotifyProduceUnit } from './interface/NotifyProduceUnit';
 import { NotifyTick } from './interface/NotifyTick';
+import { fnv32a, pushHashString } from '@/util/math';
 export class StalemateDetectTrait {
     private static graceMinutes = 10;
     private stale: boolean = false;
@@ -69,5 +70,21 @@ export class StalemateDetectTrait {
             !i.alliances.areAllied(e.owner, t)) {
             this.clearStale();
         }
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. A house goes in as its name. */
+    getHash(): number {
+        const out = [this.stale ? 1 : 0, this.countdownTicks, this.allPlayersCredits.size];
+        for (const [player, credits] of this.allPlayersCredits) {
+            pushHashString(out, player?.name);
+            out.push(credits);
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): { stale: boolean; countdownTicks: number; allPlayersCredits: Array<[string | null, number]> } {
+        return {
+            stale: this.stale,
+            countdownTicks: this.countdownTicks,
+            allPlayersCredits: [...this.allPlayersCredits].map(([player, credits]): [string | null, number] => [player?.name ?? null, credits]),
+        };
     }
 }

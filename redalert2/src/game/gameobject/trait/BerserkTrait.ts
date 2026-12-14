@@ -2,6 +2,7 @@ import { NotifyTick } from './interface/NotifyTick';
 import { HuntTask } from '@/game/gameobject/task/HuntTask';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 
+import { fnv32a } from '@/util/math';
 // Berserk state from Psychedelic warheads (Chaos Drone gas): retail
 // TechnoClass::Berzerk (+0x298). The unit stops taking orders and runs
 // Mission::Hunt, whose scan ignores alliances while the state lasts
@@ -143,5 +144,16 @@ export class BerserkTrait implements NotifyTick {
     dispose(): void {
         this.huntTask = undefined;
         this.gameObject = undefined;
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order.
+     * ceiling: the hunt task folds as present only; the unit's order queue (UnitOrderTrait)
+     * folds its status. Upgrade path: a getHash per task class.
+     */
+    getHash(): number {
+        return fnv32a([this.remainingTicks, this.huntTask ? 1 : 0]);
+    }
+    debugGetState(): { remainingTicks: number; huntTask: boolean } {
+        return { remainingTicks: this.remainingTicks, huntTask: !!this.huntTask };
     }
 }

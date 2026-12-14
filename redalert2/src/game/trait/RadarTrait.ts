@@ -12,6 +12,7 @@ import { NotifyWarpChange } from "@/game/trait/interface/NotifyWarpChange";
 import { NotifySuperWeaponActivate } from "@/game/trait/interface/NotifySuperWeaponActivate";
 import { SuperWeaponType } from "@/game/type/SuperWeaponType";
 import { NotifySuperWeaponDeactivate } from "@/game/trait/interface/NotifySuperWeaponDeactivate";
+import { fnv32a, pushHashString } from '@/util/math';
 export class RadarTrait {
     private activeLightningStrikes: Map<any, number>;
     constructor() {
@@ -121,5 +122,19 @@ export class RadarTrait {
             });
             game.events.dispatch(new RadarEvent(player, eventType, tile));
         }
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. A house goes in as its name. */
+    getHash(): number {
+        const out = [this.activeLightningStrikes.size];
+        for (const [player, count] of this.activeLightningStrikes) {
+            pushHashString(out, player?.name);
+            out.push(count);
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): { activeLightningStrikes: Array<[string | null, number]> } {
+        return {
+            activeLightningStrikes: [...this.activeLightningStrikes].map(([player, count]): [string | null, number] => [player?.name ?? null, count]),
+        };
     }
 }

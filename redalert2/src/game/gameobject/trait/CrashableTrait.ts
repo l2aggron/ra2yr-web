@@ -4,6 +4,7 @@ import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { JumpjetLocomotor } from "@/game/gameobject/locomotor/JumpjetLocomotor";
 import { WingedLocomotor } from "@/game/gameobject/locomotor/WingedLocomotor";
 import { NotifyCrash } from "@/game/gameobject/trait/interface/NotifyCrash";
+import { fnv32a, pushHashDouble } from '@/util/math';
 export class CrashableTrait {
     private gameObject: any;
     private crashingEvtSent: boolean;
@@ -80,5 +81,25 @@ export class CrashableTrait {
     }
     dispose(): void {
         this.gameObject = undefined;
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. The crash roll and pitch deltas are
+     * random rolls made on the first crash tick: undefined until then, so they go in as
+     * doubles (undefined writes the canonical NaN).
+     */
+    getHash(): number {
+        const out = [this.crashingEvtSent ? 1 : 0];
+        pushHashDouble(out, this.crashState.rollDelta);
+        pushHashDouble(out, this.crashState.pitchDelta);
+        out.push(this.attackerInfo?.obj?.id ?? -1);
+        return fnv32a(out);
+    }
+    debugGetState(): { crashingEvtSent: boolean; rollDelta: number | null; pitchDelta: number | null; attacker: number } {
+        return {
+            crashingEvtSent: this.crashingEvtSent,
+            rollDelta: this.crashState.rollDelta ?? null,
+            pitchDelta: this.crashState.pitchDelta ?? null,
+            attacker: this.attackerInfo?.obj?.id ?? -1,
+        };
     }
 }

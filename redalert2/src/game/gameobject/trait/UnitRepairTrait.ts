@@ -8,6 +8,7 @@ import { NotifySpawn } from './interface/NotifySpawn';
 import { NotifyTick } from './interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { fnv32a, pushHashDouble } from '@/util/math';
 export enum RepairStatus {
     Idle = 0,
     Repairing = 1
@@ -100,5 +101,18 @@ export class UnitRepairTrait {
         const foundation = gameObject.getFoundation();
         const rallyPos = new Vector2(gameObject.tile.rx, gameObject.tile.ry + foundation.height);
         return map.tiles.getByMapCoords(rallyPos.x, rallyPos.y) ?? gameObject.tile;
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. cooldownTicks grows by 15 x rate x 60, a
+     * fraction of minutes: it goes in as a double.
+     */
+    getHash(): number {
+        const out = [this.status];
+        pushHashDouble(out, this.cooldownTicks);
+        out.push(this.lastRepairTickSuccessful ? 1 : 0);
+        return fnv32a(out);
+    }
+    debugGetState(): { status: RepairStatus; cooldownTicks: number; lastRepairTickSuccessful: boolean } {
+        return { status: this.status, cooldownTicks: this.cooldownTicks, lastRepairTickSuccessful: this.lastRepairTickSuccessful };
     }
 }

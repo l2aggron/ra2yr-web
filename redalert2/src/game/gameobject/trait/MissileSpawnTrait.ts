@@ -2,6 +2,7 @@ import { CollisionType } from '@/game/gameobject/unit/CollisionType';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { fnv32a, pushHashString } from '@/util/math';
 /**
  * The attacker a spawned missile's blast names: its launcher while that lives,
  * nobody once it is gone. Retail TechnoClass::RegisterDestruction @0x702D40
@@ -49,5 +50,15 @@ export class MissileSpawnTrait {
     }
     dispose(): void {
         this.launcher = undefined;
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. The warhead goes in as its name. */
+    getHash(): number {
+        const out: number[] = [];
+        pushHashString(out, this.warhead?.rules?.name);
+        out.push(this.damage ?? -1, this.launcher?.id ?? -1, this.inFlight ? 1 : 0);
+        return fnv32a(out);
+    }
+    debugGetState(): { warhead: string | null; damage: number; launcher: number; inFlight: boolean } {
+        return { warhead: this.warhead?.rules?.name ?? null, damage: this.damage ?? -1, launcher: this.launcher?.id ?? -1, inFlight: this.inFlight };
     }
 }

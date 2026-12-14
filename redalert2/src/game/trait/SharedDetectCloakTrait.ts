@@ -12,6 +12,7 @@ import { CloakableTrait } from "@/game/gameobject/trait/CloakableTrait";
 import { SensorsTrait } from "@/game/gameobject/trait/SensorsTrait";
 import { Vector2 } from "@/game/math/Vector2";
 import { Box2 } from "@/game/math/Box2";
+import { fnv32a } from '@/util/math';
 export class SharedDetectCloakTrait {
     private detectors: Set<any> = new Set();
     [NotifySpawn.onSpawn](object: any, game: any) {
@@ -134,5 +135,16 @@ export class SharedDetectCloakTrait {
     }
     private isCloakable(object: any): boolean {
         return object.isTechno() && !!object.cloakableTrait;
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        const out = [this.detectors.size];
+        for (const detector of this.detectors) {
+            out.push(detector.id);
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): { detectors: number[] } {
+        return { detectors: [...this.detectors].map((detector) => detector.id) };
     }
 }

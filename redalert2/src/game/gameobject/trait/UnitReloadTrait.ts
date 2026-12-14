@@ -3,6 +3,7 @@ import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { NotifyTick } from './interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { fnv32a, pushHashDouble } from '@/util/math';
 export class UnitReloadTrait {
     private cooldownTicks?: number;
     [NotifyTick.onTick](gameObject: GameObject, world: World): void {
@@ -38,5 +39,17 @@ export class UnitReloadTrait {
             !unit.rules.manualReload ||
             unit.ammoTrait.isFull() ||
             unit.zone === ZoneType.Air);
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. cooldownTicks is 15 x ReloadRate x 60, a
+     * fraction of minutes: it goes in as a double (undefined writes the canonical NaN).
+     */
+    getHash(): number {
+        const out: number[] = [];
+        pushHashDouble(out, this.cooldownTicks);
+        return fnv32a(out);
+    }
+    debugGetState(): { cooldownTicks: number | null } {
+        return { cooldownTicks: this.cooldownTicks ?? null };
     }
 }

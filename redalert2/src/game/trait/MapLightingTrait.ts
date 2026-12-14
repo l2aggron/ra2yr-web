@@ -2,6 +2,7 @@ import { MapLighting } from '@/data/map/MapLighting';
 import { GameSpeed } from '@/game/GameSpeed';
 import { EventDispatcher } from '@/util/event';
 import { NotifyTick } from '@/game/trait/interface/NotifyTick';
+import { fnv32a, pushHashDouble } from '@/util/math';
 export class MapLightingTrait {
     private mapLighting: MapLighting;
     private _onChange: EventDispatcher;
@@ -59,5 +60,28 @@ export class MapLightingTrait {
         else {
             this.ambientUpdateTicks--;
         }
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. The ambient level is simulation state:
+     * AmbientLightCondition reads it. Skipped: the other MapLighting fields (copied from the
+     * map once; no trigger writes them); _onChange (events).
+     */
+    getHash(): number {
+        const out: number[] = [];
+        pushHashDouble(out, this.ambientChangeRate);
+        pushHashDouble(out, this.ambientChangeStep);
+        pushHashDouble(out, this.targetAmbient);
+        out.push(this.ambientUpdateTicks ?? -1);
+        pushHashDouble(out, this.mapLighting.ambient);
+        return fnv32a(out);
+    }
+    debugGetState(): { ambientChangeRate: number; ambientChangeStep: number; targetAmbient: number | null; ambientUpdateTicks: number; ambient: number } {
+        return {
+            ambientChangeRate: this.ambientChangeRate,
+            ambientChangeStep: this.ambientChangeStep,
+            targetAmbient: this.targetAmbient ?? null,
+            ambientUpdateTicks: this.ambientUpdateTicks ?? -1,
+            ambient: this.mapLighting.ambient,
+        };
     }
 }

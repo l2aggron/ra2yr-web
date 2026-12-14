@@ -1,5 +1,6 @@
 import { NotifyTick } from './interface/NotifyTick';
 import { BuildStatus } from '@/game/gameobject/Building';
+import { fnv32a } from '@/util/math';
 // Retail YR: units with PoweredUnit=yes (Robot Tank) only operate while their owner
 // has at least one powered building with PowersUnit=<unit name> (Robot Control Center).
 // When the last center dies, sells or the base goes low-power, the unit shuts down in
@@ -47,5 +48,12 @@ export class RobotControlTrait implements NotifyTick {
     }
     dispose(): void {
         this.gameObject = undefined;
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        return fnv32a([this.offline ? 1 : 0, this.ticksUntilCheck]);
+    }
+    debugGetState(): { offline: boolean; ticksUntilCheck: number } {
+        return { offline: this.offline, ticksUntilCheck: this.ticksUntilCheck };
     }
 }

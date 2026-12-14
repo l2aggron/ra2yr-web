@@ -5,6 +5,7 @@ import { AttackTrait, AttackState } from '@/game/gameobject/trait/AttackTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { fnv32a } from '@/util/math';
 export class SpawnLinkTrait {
     private parent?: GameObject;
     setParent(parent: GameObject): void {
@@ -74,5 +75,12 @@ export class SpawnLinkTrait {
                 }));
             }
         }
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        return fnv32a([this.parent?.id ?? -1]);
+    }
+    debugGetState(): { parent: number } {
+        return { parent: this.parent?.id ?? -1 };
     }
 }

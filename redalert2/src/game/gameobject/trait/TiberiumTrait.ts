@@ -4,6 +4,7 @@ import { TiberiumType } from '@/engine/type/TiberiumType';
 import { LandType } from '@/game/type/LandType';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { fnv32a } from '@/util/math';
 export class TiberiumTrait {
     static maxBails: number = 11;
     private gameObject: GameObject;
@@ -54,5 +55,15 @@ export class TiberiumTrait {
     }
     dispose(): void {
         this.gameObject = undefined;
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. The bail count lives on the overlay
+     * object (value = bails - 1), and this trait is its only writer; no other hash folds it.
+     */
+    getHash(): number {
+        return fnv32a([this.gameObject?.value ?? -1]);
+    }
+    debugGetState(): { value: number } {
+        return { value: this.gameObject?.value ?? -1 };
     }
 }

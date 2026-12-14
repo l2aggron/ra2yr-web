@@ -6,6 +6,7 @@ import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { NotifyPower } from "@/game/trait/interface/NotifyPower";
 import { Vector2 } from "@/game/math/Vector2";
 import { Box2 } from "@/game/math/Box2";
+import { fnv32a } from '@/util/math';
 export class SharedDetectDisguiseTrait {
     private detectors: Set<any>;
     constructor() {
@@ -127,5 +128,16 @@ export class SharedDetectDisguiseTrait {
     }
     private isDisguisable(entity: any): boolean {
         return (entity.isInfantry() || entity.isVehicle()) && entity.disguiseTrait;
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        const out = [this.detectors.size];
+        for (const detector of this.detectors) {
+            out.push(detector.id);
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): { detectors: number[] } {
+        return { detectors: [...this.detectors].map((detector) => detector.id) };
     }
 }

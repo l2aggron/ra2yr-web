@@ -20,6 +20,7 @@ import { OverlayTibType } from "@/engine/type/OverlayTibType";
 import { TiberiumTrait } from "@/game/gameobject/trait/TiberiumTrait";
 import { Vector2 } from "@/game/math/Vector2";
 import { Box2 } from "@/game/math/Box2";
+import { fnv32a, pushHashDouble } from '@/util/math';
 export const UNSUPPORTED_POWERUP_TYPES = [
     PowerupType.IonStorm,
     PowerupType.Gas,
@@ -461,5 +462,30 @@ export class CrateGeneratorTrait implements NotifyTick {
             .filter((unit: any) => unit.owner === player &&
             unit.isUnit() &&
             rangeHelper.tileDistance(unit, tile) <= radius);
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. ticksLeft is 900 x CrateRegen x
+     * (0.5 + 1.5 x Random), a fraction, and the powerup data can be one: both go in as doubles.
+     * Skipped: availEdgeTiles, allTiles, mapEdgeIsWater and minCrates (worked out from the
+     * map and the rules at game start); randomCrateSpawn (a game option).
+     */
+    getHash(): number {
+        const out = [this.crates.length];
+        for (const crate of this.crates) {
+            out.push(crate.obj?.id ?? -1, crate.powerup?.type ?? -1);
+            pushHashDouble(out, crate.powerup?.data);
+            pushHashDouble(out, crate.ticksLeft);
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): { crates: Array<{ obj: number; powerupType: number; powerupData: number | null; ticksLeft: number }> } {
+        return {
+            crates: this.crates.map((crate) => ({
+                obj: crate.obj?.id ?? -1,
+                powerupType: crate.powerup?.type ?? -1,
+                powerupData: crate.powerup?.data ?? null,
+                ticksLeft: crate.ticksLeft,
+            })),
+        };
     }
 }

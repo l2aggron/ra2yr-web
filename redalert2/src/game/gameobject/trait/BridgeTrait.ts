@@ -5,6 +5,7 @@ import { InfDeathType } from "@/game/gameobject/infantry/InfDeathType";
 import { getLandType } from "@/game/type/LandType";
 import { getZoneType } from "@/game/gameobject/unit/ZoneType";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
+import { fnv32a } from '@/util/math';
 export class BridgeTrait {
     private bridges: any;
     private needsImageUpdate: boolean;
@@ -69,5 +70,15 @@ export class BridgeTrait {
                 }
             });
         });
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. Skipped: needsImageUpdate (it only
+     * schedules the overlay image refresh, Bridges.handlePieceHealthChange); bridges (a reference).
+     */
+    getHash(): number {
+        return fnv32a([this.dominoHandled ? 1 : 0]);
+    }
+    debugGetState(): { dominoHandled: boolean } {
+        return { dominoHandled: this.dominoHandled };
     }
 }

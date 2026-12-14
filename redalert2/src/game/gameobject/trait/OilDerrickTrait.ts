@@ -3,6 +3,7 @@ import { NotifyTick } from './interface/NotifyTick';
 import { NotifySpawn } from './interface/NotifySpawn';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
+import { fnv32a } from '@/util/math';
 export class OilDerrickTrait {
     private isActive: boolean = false;
     private produceCashCooldown: number = 0;
@@ -26,5 +27,12 @@ export class OilDerrickTrait {
                 gameObject.owner.credits = Math.max(0, gameObject.owner.credits + gameObject.rules.produceCashAmount);
             }
         }
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        return fnv32a([this.isActive ? 1 : 0, this.produceCashCooldown]);
+    }
+    debugGetState(): { isActive: boolean; produceCashCooldown: number } {
+        return { isActive: this.isActive, produceCashCooldown: this.produceCashCooldown };
     }
 }

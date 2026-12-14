@@ -11,6 +11,7 @@ import { ObjectType } from "@/engine/type/ObjectType";
 import { NotifyPower } from "@/game/trait/interface/NotifyPower";
 import { NotifyElevationChange } from "@/game/trait/interface/NotifyElevationChange";
 import { controlsHouse } from "@/game/playerControl";
+import { fnv32a, pushHashString } from '@/util/math';
 export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAllianceChange, NotifySpawn, NotifyUnspawn, NotifyPower, NotifyElevationChange {
     private map: any;
     private alliances: any;
@@ -225,5 +226,34 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
     }
     dispose() {
         this.map.tileOccupation.onChange.unsubscribe(this.handleTileOccupationUpdate);
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. A house goes in as its name and its
+     * shroud as MapShroud.getHash. Skipped: map, alliances, getCombatants and
+     * handleTileOccupationUpdate (references and callbacks).
+     */
+    getHash(): number {
+        const out = [this.isCampaign ? 1 : 0, this.revealedToAll.size];
+        for (const object of this.revealedToAll) {
+            out.push(object.id);
+        }
+        out.push(this.gapGenerators.size);
+        for (const object of this.gapGenerators) {
+            out.push(object.id);
+        }
+        out.push(this.shroudByPlayer.size);
+        for (const [player, shroud] of this.shroudByPlayer) {
+            pushHashString(out, player?.name);
+            out.push(shroud.getHash());
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): { isCampaign: boolean; revealedToAll: number[]; gapGenerators: number[]; shrouds: Array<[string | null, number]> } {
+        return {
+            isCampaign: this.isCampaign,
+            revealedToAll: [...this.revealedToAll].map((object) => object.id),
+            gapGenerators: [...this.gapGenerators].map((object) => object.id),
+            shrouds: [...this.shroudByPlayer].map(([player, shroud]): [string | null, number] => [player?.name ?? null, shroud.getHash()]),
+        };
     }
 }

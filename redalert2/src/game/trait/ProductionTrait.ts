@@ -9,6 +9,7 @@ import { NotifyPower } from "@/game/trait/interface/NotifyPower";
 import { PowerTrait, PowerLevel } from "@/game/player/trait/PowerTrait";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { X87Chop } from "@/game/math/X87Chop";
+import { fnv32a } from '@/util/math';
 /** dbl_7F4E80, the 0.9 of TechnoTypeClass 0x711EE0: the double 0x3FECCCCCCCCCCCCD. */
 const RETAIL_BUILD_TIME_SCALE = 0.9;
 /** flt_7F4E34: the float32 0.01 that replaces a low-power factor of exactly 0. */
@@ -302,5 +303,16 @@ export class ProductionTrait implements NotifyTick, NotifySpawn, NotifyUnspawn, 
     }
     getAvailableObjects(): any[] {
         return [...this.availableObjectRules];
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. Skipped: availableObjectRules (built
+     * from the rules in the constructor, never written after); rules (a reference). The queues
+     * themselves are Player.production (row 8.2c-3).
+     */
+    getHash(): number {
+        return fnv32a([this.speedCheat.value ? 1 : 0]);
+    }
+    debugGetState(): { speedCheat: boolean } {
+        return { speedCheat: !!this.speedCheat.value };
     }
 }

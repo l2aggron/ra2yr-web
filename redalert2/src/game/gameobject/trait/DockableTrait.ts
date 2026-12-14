@@ -1,6 +1,7 @@
 import { NotifyUnspawn } from "@/game/gameobject/trait/interface/NotifyUnspawn";
 import { NotifyOwnerChange } from "@/game/gameobject/trait/interface/NotifyOwnerChange";
 import { NotifyTeleport } from "@/game/gameobject/trait/interface/NotifyTeleport";
+import { fnv32a } from '@/util/math';
 export class DockableTrait {
     public dock?: any;
     public reservedDock?: any;
@@ -38,5 +39,12 @@ export class DockableTrait {
     dispose(): void {
         this.dock = undefined;
         this.reservedDock = undefined;
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        return fnv32a([this.dock?.id ?? -1, this.reservedDock?.id ?? -1]);
+    }
+    debugGetState(): { dock: number; reservedDock: number } {
+        return { dock: this.dock?.id ?? -1, reservedDock: this.reservedDock?.id ?? -1 };
     }
 }

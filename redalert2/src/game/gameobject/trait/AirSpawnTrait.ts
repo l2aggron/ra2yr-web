@@ -17,6 +17,7 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { missileBlastScorer } from "@/game/gameobject/trait/MissileSpawnTrait";
 import { TriggerAnimEvent } from "@/game/event/TriggerAnimEvent";
 import { TriggerSoundFxEvent } from "@/game/event/TriggerSoundFxEvent";
+import { fnv32a, pushHashDouble, pushHashString } from '@/util/math';
 // RocketLocomotionClass::Process @0x6622C0 starts the anim named by the string
 // at off_8399AC ('V3TAKOFF', no ini key) at the missile's own coordinate and
 // re-arms its TrailerTimer (+0x3C) with 24 (`mov ecx, 18h`). The cruise missile
@@ -313,5 +314,59 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
         }
         world.limboObject(aircraft, { selected: false, controlGroup: undefined });
         this.storage.push(aircraft);
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. A launch's warhead goes in as its name,
+     * its world target as three doubles. nextRegenTicks can hold holes: a hole is -1.
+     */
+    getHash(): number {
+        const out = [this.spawns.length];
+        for (const spawn of this.spawns) {
+            out.push(spawn?.id ?? -1);
+        }
+        out.push(this.storage.length);
+        for (const stored of this.storage) {
+            out.push(stored?.id ?? -1);
+        }
+        out.push(this.missileLaunches.length);
+        for (const launch of this.missileLaunches) {
+            out.push(launch.missile?.id ?? -1, launch.targetTile?.rx ?? -1, launch.targetTile?.ry ?? -1, launch.targetBridge?.id ?? -1);
+            pushHashDouble(out, launch.targetWorldPos?.x);
+            pushHashDouble(out, launch.targetWorldPos?.y);
+            pushHashDouble(out, launch.targetWorldPos?.z);
+            out.push(launch.target?.obj?.id ?? -1);
+            pushHashString(out, launch.warhead?.rules?.name);
+            out.push(launch.damage, launch.pauseFrames ?? -1, launch.takeoffPuffTicks ?? -1, launch.lifts ? 1 : 0, launch.phaseElapsed ?? -1);
+        }
+        out.push(this.nextRegenTicks.length);
+        for (let i = 0; i < this.nextRegenTicks.length; i++) {
+            out.push(this.nextRegenTicks[i] ?? -1);
+        }
+        out.push(this.nextReloadTicks ?? -1);
+        return fnv32a(out);
+    }
+    debugGetState(): Record<string, unknown> {
+        return {
+            spawns: this.spawns.map((spawn) => spawn?.id ?? -1),
+            storage: this.storage.map((stored) => stored?.id ?? -1),
+            missileLaunches: this.missileLaunches.map((launch) => ({
+                missile: launch.missile?.id ?? -1,
+                targetRx: launch.targetTile?.rx ?? -1,
+                targetRy: launch.targetTile?.ry ?? -1,
+                targetBridge: launch.targetBridge?.id ?? -1,
+                targetX: launch.targetWorldPos?.x ?? null,
+                targetY: launch.targetWorldPos?.y ?? null,
+                targetZ: launch.targetWorldPos?.z ?? null,
+                targetObj: launch.target?.obj?.id ?? -1,
+                warhead: launch.warhead?.rules?.name ?? null,
+                damage: launch.damage,
+                pauseFrames: launch.pauseFrames ?? -1,
+                takeoffPuffTicks: launch.takeoffPuffTicks ?? -1,
+                lifts: !!launch.lifts,
+                phaseElapsed: launch.phaseElapsed ?? -1,
+            })),
+            nextRegenTicks: Array.from(this.nextRegenTicks, (ticks) => ticks ?? -1),
+            nextReloadTicks: this.nextReloadTicks ?? -1,
+        };
     }
 }

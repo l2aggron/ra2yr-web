@@ -2,6 +2,7 @@ import { EventDispatcher } from '../../util/event';
 import { GameSpeed } from '../GameSpeed';
 import { TerrainType } from '../../engine/type/TerrainType';
 import { clamp } from '../../util/math';
+import { fnv32a } from '@/util/math';
 export enum ShroudType {
     Unexplored = 0,
     TemporaryReveal = 1,
@@ -303,5 +304,41 @@ export class MapShroud {
     reset(): void {
         this.tiles.fill(ShroudType.Unexplored);
         this._onChange.dispatch(this, { type: "cover" });
+    }
+    /**
+     * The shroud's share of MapShroudTrait.getHash (SPEC-NET-HASHCOV-6): the tile bytes
+     * (explored, temporary reveal, darken flag) as one fnv32a term, then the temporary
+     * reveals as sx, sy, ticks. Skipped: invalidations and fullInvalidation (the render
+     * refresh queue); size, padding and tileElevation (from the map).
+     */
+    getHash(): number {
+        const out = [this.hashTiles(), this.temporaryReveals.size];
+        for (const [coords, ticks] of this.temporaryReveals) {
+            out.push(coords.sx, coords.sy, ticks);
+        }
+        return fnv32a(out);
+    }
+    /**
+     * fnv32a over the tile bytes read four at a time, then the 0..3 tail bytes: a shroud
+     * holds tens of thousands of bytes and is hashed once per player per tick, so the
+     * byte-wise loop cost a tenth of `game.getHash()` (task hash-coverage-rest, AC-11).
+     * ceiling: Uint32Array reads in the platform's byte order; every JS engine on the
+     * supported platforms is little-endian. A DataView loop is the upgrade path if a
+     * big-endian peer ever plays.
+     */
+    private hashTiles(): number {
+        const tiles = this.tiles;
+        if (!tiles) {
+            return -1;
+        }
+        if (tiles.byteOffset & 3) {
+            return fnv32a(tiles);
+        }
+        const words = new Uint32Array(tiles.buffer, tiles.byteOffset, tiles.length >>> 2);
+        const out = [fnv32a(words)];
+        for (let i = words.length << 2; i < tiles.length; i++) {
+            out.push(tiles[i]);
+        }
+        return fnv32a(out);
     }
 }

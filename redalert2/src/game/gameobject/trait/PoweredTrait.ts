@@ -1,5 +1,6 @@
 import { PowerLevel } from '@/game/player/trait/PowerTrait';
 import { GameObject } from '@/game/gameobject/GameObject';
+import { fnv32a } from '@/util/math';
 export class PoweredTrait {
     private obj: GameObject;
     private turnedOn: boolean;
@@ -34,5 +35,12 @@ export class PoweredTrait {
     }
     dispose(): void {
         this.obj = undefined;
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        return fnv32a([this.turnedOn ? 1 : 0]);
+    }
+    debugGetState(): { turnedOn: boolean } {
+        return { turnedOn: this.turnedOn };
     }
 }

@@ -9,6 +9,7 @@ import { retailSin } from '@/game/math/RetailSin';
 import { rampHeightAt } from '@/game/theater/rampHeights';
 import { isHoverPowered } from '@/game/gameobject/locomotor/HoverLocomotor';
 
+import { fnv32a, pushHashDouble } from '@/util/math';
 /** dbl_7E3CC0. */
 const TWO_PI = 6.283185307179586;
 /** dbl_7E27F8: the rules keys count minutes, 900 frames each. */
@@ -204,5 +205,15 @@ export class HoverBobTrait {
         }
         const position = gameObject.position;
         return this.groundLevel(ahead, position) > this.groundLevel(tile, position);
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. vz is a fraction; lastFloor goes in as a double so that undefined stays apart from every floor. */
+    getHash(): number {
+        const out: number[] = [];
+        pushHashDouble(out, this.vz);
+        pushHashDouble(out, this.lastFloor);
+        return fnv32a(out);
+    }
+    debugGetState(): { vz: number; lastFloor: number | null } {
+        return { vz: this.vz, lastFloor: this.lastFloor ?? null };
     }
 }

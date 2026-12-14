@@ -1,3 +1,4 @@
+import { fnv32a } from '@/util/math';
 export class SharedDetectDisguiseTrait {
     private objects: Set<any>;
     constructor() {
@@ -14,5 +15,16 @@ export class SharedDetectDisguiseTrait {
     }
     dispose(): void {
         this.objects.clear();
+    }
+    /** SPEC-NET-HASHCOV-6, in debugGetState key order. */
+    getHash(): number {
+        const out = [this.objects.size];
+        for (const object of this.objects) {
+            out.push(object.id);
+        }
+        return fnv32a(out);
+    }
+    debugGetState(): { objects: number[] } {
+        return { objects: [...this.objects].map((object) => object.id) };
     }
 }

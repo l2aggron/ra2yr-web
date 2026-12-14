@@ -12,6 +12,7 @@ import { NotifyTick } from './interface/NotifyTick';
 import { WaitTicksTask } from '../task/system/WaitTicksTask';
 import { RadialTileFinder } from '../../map/tileFinder/RadialTileFinder';
 import { AttackTask } from '../task/AttackTask';
+import { fnv32a, pushHashString } from '@/util/math';
 const getRockingTicks = (): number => ROCKING_TICKS + 2;
 // Retail's ParasiteClass::Update (gamemd.exe 0x629FD0) rocks the victim on every
 // damage tick with TechnoClass::Rock(source, 1.5f, false), the source sitting two
@@ -519,5 +520,18 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     }
     dispose(): void {
         this.gameObject = undefined;
+    }
+    /**
+     * SPEC-NET-HASHCOV-6, in debugGetState key order. The weapon goes in as its name.
+     * Skipped: beingBoarded (dead: only ever written false).
+     */
+    getHash(): number {
+        const out = [this.parasite?.id ?? -1];
+        pushHashString(out, this.parasiteWeapon?.name);
+        out.push(this.damageTickCooldown);
+        return fnv32a(out);
+    }
+    debugGetState(): { parasite: number; parasiteWeapon: string | null; damageTickCooldown: number } {
+        return { parasite: this.parasite?.id ?? -1, parasiteWeapon: this.parasiteWeapon?.name ?? null, damageTickCooldown: this.damageTickCooldown };
     }
 }
