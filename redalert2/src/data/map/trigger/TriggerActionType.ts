@@ -35,6 +35,8 @@ export enum TriggerActionType {
     TurnOffBuilding = 61,
     TurnOnBuilding = 62,
     ApplyOneHundredDamage = 63,
+    AnnounceWin = 67,
+    AnnounceLose = 68,
     ForceEnd = 69,
     DestroyTag = 70,
     SetAmbientStep = 71,

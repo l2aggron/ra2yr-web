@@ -448,3 +448,96 @@ describe.skipIf(!gameRes.dir)('AC-16 sov06lmd keeps every action of type 1 and 2
         expect(winnerValues).toContain(countryId);
     }, TIMEOUT_MS);
 });
+
+// Row 1.5b announce-win-lose: actions 67 and 68 call Flag_To_Win / Flag_To_Lose with a2 = 1
+// (0x6DD8B0 c:610389-610396), which skips the savour timer (c:213654, c:213770).
+const ANNOUNCE_WIN = 67;
+const ANNOUNCE_LOSE = 68;
+
+describe('1.5b actions 67 and 68 flag with no savour timer', () => {
+    for (const [name, type, result] of [['67', ANNOUNCE_WIN, 'win'], ['68', ANNOUNCE_LOSE, 'lose']] as const) {
+        test(`1.5b AC-${type === ANNOUNCE_WIN ? 1 : 3} action ${name} flags ${result} with no prior flag`, () => {
+            const env = makeGame({ campaign: true, local: 0, fires: [{ at: F, type, value: 0 }] });
+            env.runThrough(F);
+            expect(env.game.localResult).toBe(result);
+            expect(env.game.resultFlagTick).toBe(F);
+        });
+
+        test(`1.5b AC-${type === ANNOUNCE_WIN ? 2 : 4} action ${name} ends the game in the tick of the flag`, () => {
+            const env = makeGame({ campaign: true, local: 0, fires: [{ at: F, type, value: 0 }] });
+            env.runThrough(F + 5);
+            expect(env.ends).toEqual([F]);
+            expect(env.game.status).toBe(GameStatus.Ended);
+        });
+
+        test(`1.5b AC-10 action ${name} dispatches onResultFlagged once, in the tick of the flag`, () => {
+            const env = makeGame({ campaign: true, local: 0, fires: [{ at: F, type, value: 0 }] });
+            env.runThrough(F + 5);
+            expect(env.flags).toEqual([{ tick: F, result }]);
+        });
+    }
+
+    test('1.5b AC-5 a network game does not round the end tick of action 67 up', () => {
+        const env = makeGame({ campaign: true, local: 0, fires: [{ at: F, type: ANNOUNCE_WIN, value: 0 }] });
+        env.game.isNetworkGame = true;
+        env.runThrough(F + 20);
+        expect(env.ends).toEqual([F]);
+    });
+
+    test('1.5b AC-6 action 68 during the savour of an action 1 win flags lose', () => {
+        const G = F + 10;
+        const env = makeGame({ campaign: true, local: 0, fires: [{ at: F, type: WINNER, value: 0 }, { at: G, type: ANNOUNCE_LOSE, value: 0 }] });
+        env.runThrough(G);
+        expect(env.game.localResult).toBe('lose');
+        expect(env.flags).toEqual([{ tick: F, result: 'win' }, { tick: G, result: 'lose' }]);
+    });
+
+    test('1.5b AC-7 action 68 during the savour keeps the end tick F + 90', () => {
+        const G = F + 10;
+        const env = makeGame({ campaign: true, local: 0, fires: [{ at: F, type: WINNER, value: 0 }, { at: G, type: ANNOUNCE_LOSE, value: 0 }] });
+        env.runThrough(G);
+        expect(env.game.status).toBe(GameStatus.Started);
+        expect(env.game.savourEndTick).toBe(F + STOCK_SAVOUR_TICKS);
+        env.runThrough(F + STOCK_SAVOUR_TICKS + 50);
+        expect(env.ends).toEqual([F + STOCK_SAVOUR_TICKS]);
+        expect(env.game.localResult).toBe('lose');
+    });
+
+    for (const [name, first] of [['win', WINNER], ['lose', LOSER]] as const) {
+        test(`1.5b AC-8 action 67 after a ${name} flag leaves the result and the end tick`, () => {
+            const env = makeGame({ campaign: true, local: 0, fires: [{ at: F, type: first, value: 0 }, { at: F + 10, type: ANNOUNCE_WIN, value: 0 }] });
+            env.runThrough(F + 10);
+            expect(env.game.localResult).toBe(name);
+            expect(env.game.savourEndTick).toBe(F + STOCK_SAVOUR_TICKS);
+            expect(env.flags.length).toBe(1);
+        });
+    }
+
+    test('1.5b AC-9 action 68 after a lose flag leaves the end tick', () => {
+        const env = makeGame({ campaign: true, local: 0, fires: [{ at: F, type: LOSER, value: 0 }, { at: F + 10, type: ANNOUNCE_LOSE, value: 0 }] });
+        env.runThrough(F + 10);
+        expect(env.game.savourEndTick).toBe(F + STOCK_SAVOUR_TICKS);
+        expect(env.flags).toEqual([{ tick: F, result: 'lose' }]);
+    });
+
+    test('1.5b AC-11 a lobby observer is flagged with no result by action 67', () => {
+        const env = makeGame({ campaign: false, local: null, fires: [{ at: F, type: ANNOUNCE_WIN, value: 0 }] });
+        env.runThrough(F);
+        expect(env.game.resultFlagTick).toBe(F);
+        expect(env.game.localResult).toBeUndefined();
+        expect(env.flags).toEqual([{ tick: F, result: undefined }]);
+    });
+
+    test('1.5b AC-12 a skirmish ends in the tick of action 67', () => {
+        const env = makeGame({ campaign: false, local: 0, fires: [{ at: F, type: ANNOUNCE_WIN, value: 0 }] });
+        env.runThrough(F + 5);
+        expect(env.ends).toEqual([F]);
+        expect(env.game.localResult).toBe('win');
+    });
+
+    test('1.5b AC-13 the reader keeps actions 67 and 68 with no Unknown action type warning', () => {
+        expect(mapAction(ANNOUNCE_WIN, 0)?.type).toBe(ANNOUNCE_WIN);
+        expect(mapAction(ANNOUNCE_LOSE, 0)?.type).toBe(ANNOUNCE_LOSE);
+        expect(warn).not.toHaveBeenCalled();
+    });
+});

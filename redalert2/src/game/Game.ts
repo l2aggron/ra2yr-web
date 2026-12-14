@@ -1108,9 +1108,18 @@ export class Game {
     // runs out (SPEC-END-22). The defeat check keeps running for the other
     // players. A defeat during the savour can flag a winner again as the
     // loser (checkGameEndConditions).
-    private flagResult(localResult: 'win' | 'lose' | undefined) {
+    // With armSavour false (actions 67 and 68, Flag_To_Win/Lose with a2 = 1) retail skips the
+    // timer block (c:213654-213708, c:213770-213824): the timer stays as it is, and a house
+    // that never armed it holds an expired one (c:207890-207891). So a running savour keeps its
+    // end tick and a missing one becomes this tick, with no network rounding. SPEC-HSCN-68.
+    private flagResult(localResult: 'win' | 'lose' | undefined, armSavour = true) {
         this.localResult = localResult;
         this.resultFlagTick = this.currentTick;
+        if (!armSavour) {
+            this.savourEndTick ??= this.currentTick;
+            this._onResultFlagged.dispatch(this, undefined);
+            return;
+        }
         let endTick = this.currentTick + Math.round(this.rules.audioVisual.savourDelay * 900);
         if (this.isNetworkGame) {
             endTick = Math.ceil(endTick / 10) * 10;
@@ -1127,11 +1136,12 @@ export class Game {
     // that field is above 0 ends too early. Upgrade path: read the writer of house+0x27C and
     // gate end() on it in update.
     // The triggers keep running during the savour; whether IsGameOver stops them is row 1.4b.
-    flagToWin() {
+    // armSavour false is the a2 = 1 branch of action 67 (c:213654).
+    flagToWin(armSavour = true) {
         if (this.status === GameStatus.Ended || this.resultFlagTick !== undefined) {
             return;
         }
-        this.flagResult(this.localPlayer?.country ? 'win' : undefined);
+        this.flagResult(this.localPlayer?.country ? 'win' : undefined, armSavour);
     }
     // Retail Flag_To_Lose 0x4FCBD0 for the local house: it clears IsWinner (c:213762) and acts
     // while IsGameOver and IsLoser are clear, restarting the savour timer (c:213769-213812).
@@ -1141,14 +1151,15 @@ export class Game {
     // not restart its savour, where retail clears IsWinner and restarts the timer (c:213762,
     // c:213769). The flag is client-local and not hashed (SPEC-HSCN-67). Upgrade path: keep the
     // flag kind apart from localResult and let a lose flag replace an observer's win flag.
-    flagToLose() {
+    // armSavour false is the a2 = 1 branch of action 68 (c:213770).
+    flagToLose(armSavour = true) {
         if (this.status === GameStatus.Ended) {
             return;
         }
         if (this.resultFlagTick !== undefined && this.localResult !== 'win') {
             return;
         }
-        this.flagResult(this.localPlayer?.country ? 'lose' : undefined);
+        this.flagResult(this.localPlayer?.country ? 'lose' : undefined, armSavour);
     }
     end() {
         if (this.status !== GameStatus.Ended) {

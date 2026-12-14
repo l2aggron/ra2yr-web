@@ -43,6 +43,7 @@ import { TimerTextExecutor } from "@/game/trigger/executor/TimerTextExecutor";
 import { ToggleTriggerExecutor } from "@/game/trigger/executor/ToggleTriggerExecutor";
 import { TurnOnOffBuildingExecutor } from "@/game/trigger/executor/TurnOnOffBuildingExecutor";
 import { UnrevealAroundWaypointExecutor } from "@/game/trigger/executor/UnrevealAroundWaypointExecutor";
+import { AnnounceWinLoseExecutor } from "@/game/trigger/executor/AnnounceWinLoseExecutor";
 import { WinnerLoserExecutor } from "@/game/trigger/executor/WinnerLoserExecutor";
 export class TriggerExecutorFactory {
     create(e: any, t: any) {
@@ -53,6 +54,10 @@ export class TriggerExecutorFactory {
                 return new WinnerLoserExecutor(e, t, true);
             case TriggerActionType.Loser:
                 return new WinnerLoserExecutor(e, t, false);
+            case TriggerActionType.AnnounceWin:
+                return new AnnounceWinLoseExecutor(e, t, true);
+            case TriggerActionType.AnnounceLose:
+                return new AnnounceWinLoseExecutor(e, t, false);
             case TriggerActionType.FireSale:
                 return new FireSaleExecutor(e, t);
             case TriggerActionType.TextTrigger:
