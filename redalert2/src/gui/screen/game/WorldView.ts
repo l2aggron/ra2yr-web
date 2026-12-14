@@ -207,6 +207,11 @@ export class WorldView {
         const triggerActionFxHandler = new TriggerActionFxHandler(this.game, renderableManager as any, worldSound, this.sound, localPlayer);
         triggerActionFxHandler.init();
         this.disposables.add(triggerActionFxHandler);
+        // Read-only probe for the e2e scenario stop-sounds-at: the action-99 sounds still playing.
+        debugRoot.triggerSounds = () => ({
+            ...triggerActionFxHandler.getPlayingCounts(),
+            points: triggerActionFxHandler.getPointSounds(),
+        });
         const mindControlOverloadSparkFxHandler = new MindControlOverloadSparkFxHandler(this.game, renderableManager as any);
         mindControlOverloadSparkFxHandler.init();
         this.disposables.add(mindControlOverloadSparkFxHandler);
