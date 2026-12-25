@@ -1,3 +1,4 @@
+import { Mission } from '@/game/type/Mission';
 import { ObjectType } from "@/engine/type/ObjectType";
 import type { Game } from "@/game/Game";
 import type { Player } from "@/game/Player";
@@ -76,8 +77,8 @@ export class HouseProduction {
         const facing = this.game.generateRandomInt(0, 255) << 8;
         if (!tile) return undefined;
         const angle = (((facing << 16) >> 16) - 0x3fff) * -0.0000958767;
-        const rx = tile.rx + Math.floor((128 + Math.trunc(GameMath.cos(angle) * distance)) / 256);
-        const ry = tile.ry + Math.floor((128 - Math.trunc(GameMath.sin(angle) * distance)) / 256);
+        const rx = tile.rx + Math.floor((128 + GameMath.cos(angle) * distance) / 256);
+        const ry = tile.ry + Math.floor((128 - GameMath.sin(angle) * distance) / 256);
         const map = this.game.map;
         let origin = rx < 0 || ry < 0 || rx >= 512 || ry >= 512 ? tile :
             map.tiles.getByMapCoords(rx, ry) ?? map.tiles.getPlaceholderTile(rx, ry);
@@ -101,7 +102,12 @@ export class HouseProduction {
     // ceiling: only campaign HouseProduction releases. The skirmish bot gives its own orders.
     release(unit: any, building: Building, exit: Tile): void {
         if (unit.isInfantry()) this.assignPost(unit, exit);
-        else if (building.rules.weaponsFactory && !building.rules.naval) unit.awaitingHouseExit = true;
+        // ceiling: Jumpjet ProcessFactoryExit and ProcessLanding (asm 1362376..1362515,
+        // 587884..588023) do not establish a PerCellProcess call on leaving the cell.
+        // ConsideredAircraft use a plain MoveTask, which never clears a pending exit.
+        else if (building.rules.weaponsFactory && !building.rules.naval && !unit.rules.consideredAircraft) {
+            unit.awaitingHouseExit = true;
+        }
     }
 
     clearGate(unit: any): void {
@@ -117,7 +123,14 @@ export class HouseProduction {
 
     returnToPost(unit: any): void {
         const post = unit.guardArea;
-        if (!post?.housePost || !unit.unitOrderTrait.isIdle() || !unit.moveTrait || unit.moveTrait.isDisabled()
+        if (!post?.housePost) return;
+        // ceiling: stagger passes by id and use the midpoint of Random(1,5)
+        // instead of drawing a new delay after each pass (asm 374372..374391).
+        const period = Math.trunc(this.game.rules.missionControl(Mission.AreaGuard).rate * 900) + 3;
+        if ((this.game.currentTick + unit.id) % period !== 0) return;
+        // ceiling: retail drops a passive target outside stray (asm 374216..374237).
+        // Wait for the attack task to finish before returning.
+        if (!unit.unitOrderTrait.isIdle() || !unit.moveTrait || unit.moveTrait.isDisabled()
             || unit.tile === post.tile || !computer(unit.owner, this.game)) return;
         const range = unit.armedTrait?.computeGuardScanRange() ?? Math.min(16, 2 * (unit.rules.guardRange || 0));
         const stray = Math.trunc(1.1 * range * 256);

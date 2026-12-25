@@ -925,6 +925,7 @@ export class Game {
             this.traits.filter(NotifyUnspawn).forEach((trait: NotifyUnspawn) => {
                 trait[NotifyUnspawn.onUnspawn](obj, this);
             });
+            this.houseProduction?.recalculate(obj.owner);
             this.events.dispatch(new ObjectUnspawnEvent(obj));
         }
         else if (obj.isSpawned) {

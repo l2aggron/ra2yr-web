@@ -1,8 +1,12 @@
 import '@/game/gameobject/trait/HarvesterTrait';
 import { expect, spyOn, test } from 'bun:test';
+import { ObjectType } from '@/engine/type/ObjectType';
+import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
 import { Game } from '@/game/Game';
 import { Techno } from '@/game/gameobject/Techno';
 import { Team, canBeRecruited } from '@/game/team/Team';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
+import { LandType } from '@/game/type/LandType';
 import { Mission } from '@/game/type/Mission';
 import { SpeedType } from '@/game/type/SpeedType';
 import { FactoryType } from '@/game/rules/TechnoRules';
@@ -24,16 +28,17 @@ function fixture(vehicle = false) {
     const buildings = new Set<any>();
     const house: any = { isAi: true, buildings, addUnitsBuilt() {} };
     const calls: number[][] = [], tasks: any[] = [];
-    const unit: any = { owner: house, position: position(10), tile: tile(10), isSpawned: true,
+    const unit: any = { id: 0, owner: house, position: position(10), tile: tile(10), isSpawned: true,
         isInfantry: () => !vehicle, isVehicle: () => vehicle, rules: {}, recruitableA: true,
         moveTrait: { isDisabled: () => false }, armedTrait: { computeGuardScanRange: () => 10 },
         unitOrderTrait: { addTask: (t: any) => tasks.push(t), addTaskNext: (t: any) => tasks.unshift(t),
-            getTasks: () => tasks, isIdle: () => !tasks.length } };
+            addTasks: (...orders: any[]) => tasks.push(...orders), getTasks: () => tasks, isIdle: () => !tasks.length } };
     const factory: any = new FactoryTrait(vehicle ? FactoryType.UnitType : FactoryType.InfantryType);
     const rally = { tile: tile(15) };
     factory.computeInternalRallyPoint = () => tile(11);
     factory.computeExitCoords = () => tile(10);
-    factory.pollDoorMission = () => {};
+    factory.computeWarFactoryDefaultRallyCoords = () => tile(12);
+    factory.usesDoorMission = () => false;
     const building = { owner: house, tile: tile(10), rules: { weaponsFactory: vehicle },
         factoryTrait: factory, warpedOutTrait: { isActive: () => false },
         rallyTrait: { getRallyPoint: () => rally.tile, findRallyPointforUnit: () => tile(11),
@@ -48,7 +53,11 @@ function fixture(vehicle = false) {
             clampWithinBounds: () => tile(60), terrain: { getPassableSpeed: () => 1,
                 getIslandIdMap: () => ({ get: () => 1 }) } },
         createUnitForPlayer: () => unit, spawnObject() {}, traits: { filter: () => [] }, events: { dispatch() {} },
-        rules: { general: { slaveMinerLongScan: 48 }, missionControl: (m: Mission) => ({ recruitable: m === Mission.AreaGuard }) } };
+        rules: { general: { slaveMinerLongScan: 48, slaveMinerShortScan: 5 }, missionControl: (m: Mission) => ({ rate: 0.1, recruitable: m === Mission.AreaGuard }) } };
+    game.map.mapBounds = { isWithinBounds: () => true };
+    game.map.terrain.isImpassableFoundationCell = () => false;
+    game.map.tileOccupation.isTileOccupiedBy = (t: any, b: any) => b === building && t.rx <= 11;
+    if (vehicle) game.map.terrain.getIslandIdMap = () => ({ get: (t: any) => t.rx <= 11 ? undefined : 1 });
     const hp: any = game.houseProduction = new HouseProduction(game);
     function add(rx: number, cost = 0) {
         const b = { position: position(rx), rules: { cost }, healthTrait: { getHitPoints: () => 10 }, isSpawned: true };
@@ -72,7 +81,7 @@ function fixture(vehicle = false) {
 }
 const check = (id: number, name: string, run: (f: ReturnType<typeof fixture>) => void) =>
     test('3.4b-3 AC-' + id + ' fixture ' + name, () => {
-        const f = fixture(id >= 17 && id <= 19);
+        const f = fixture(id >= 17 && id <= 20);
         f.add(10);
         f.hp.recalculate(f.house);
         run(f);
@@ -101,6 +110,49 @@ check(3, 'capture updates both caches', ({ add, hp, house, game }) => {
     Object.assign(b, { owner: house, isBuilding: () => true, onOwnerChange() {} });
     Game.prototype.changeObjectOwner.call(game, b, next, next);
     expect([hp.base(house).tile.rx, hp.base(next).tile.rx]).toEqual([10,30]);
+});
+for (const leaveRubble of [false, true]) {
+    check(3, 'destroy building leaveRubble=' + leaveRubble, ({ add, game, hp, house }) => {
+        const b = add(30);
+        hp.recalculate(house);
+        expect(hp.base(house).tile.rx).toBe(20);
+        house.removeOwnedObject = (obj: any) => house.buildings.delete(obj);
+        Object.assign(b, { owner: house, art: {}, rules: { leaveRubble, insignificant: true },
+            isTechno: () => true, isBuilding: () => true, isProjectile: () => false, isDebris: () => false,
+            onDestroy() {}, onUnspawn() {}, dispose() {} });
+        Object.assign(game, { expireBulletOwners() {}, unitSelection: { cleanupUnit() {} },
+            updatableObjects: new Set(), world: { removeObject() {} },
+            unspawnObject: Game.prototype.unspawnObject, doUnspawnObject: (Game.prototype as any).doUnspawnObject });
+        game.map.technosByTile = { remove() {} };
+        game.map.terrain.invalidateTiles = () => {};
+        Object.assign(game.map.tileOccupation, { calculateTilesForGameObject: () => [], unoccupyTileRange() {} });
+        Game.prototype.destroyObject.call(game, b);
+        expect(hp.base(house).tile.rx).toBe(10);
+    });
+}
+check(4, 'radius from override', ({ action, add, hp, house }) => {
+    action(137);
+    add(30);
+    hp.recalculate(house);
+    expect(hp.base(house).radius).toBe(11 * 256);
+});
+check(7, 'fractional offsets cross both cell edges', ({ game, deliver, unit }) => {
+    game.generateRandomInt = (_: number, hi: number) => hi === 255 ? 224 : 182;
+    deliver();
+    expect(unit.guardArea.tile).toEqual(tile(9, 19));
+});
+check(14, 'stagger retries by Area Guard rate', ({ game, deliver, unit, tasks, hp }) => {
+    deliver();
+    tasks.length = 0;
+    unit.id = 2;
+    unit.position = position(40);
+    const attempts = [];
+    for (game.currentTick = 0; game.currentTick < 190; game.currentTick++) {
+        hp.returnToPost(unit);
+        if (tasks.length) attempts.push(game.currentTick);
+        tasks.length = 0;
+    }
+    expect(attempts).toEqual([91, 184]);
 });
 check(4, 'waypoint override affects hash', ({ action, hash, hp, house }) => {
     const before = hash();
@@ -160,13 +212,8 @@ check(9, 'clamp', ({ game, deliver, unit }) => {
 check(10, 'Track zone', ({ game, deliver, unit }) => {
     game.map.terrain.getIslandIdMap = (speed: number) => {
         expect(speed).toBe(SpeedType.Track);
-        return { get: (t: any) => t.rx <= 11 ? 1 : 2 };
+        return { get: (t: any) => t.rx === 10 ? undefined : t.rx <= 11 ? 1 : 2 };
     };
-    deliver();
-    expect(unit.guardArea.tile.rx).toBe(11);
-});
-check(10, 'blocked spawn uses Track zone of exit', ({ game, deliver, unit }) => {
-    game.map.terrain.getIslandIdMap = () => ({ get: (t: any) => t.rx === 10 ? undefined : t.rx <= 11 ? 1 : 2 });
     deliver();
     expect(unit.guardArea.tile.rx).toBe(11);
 });
@@ -231,55 +278,101 @@ check(16, 'team clears post', ({ deliver, unit }) => {
     team.addMember(unit);
     expect(unit.guardArea).toBeUndefined();
 });
-check(17, 'harvester', ({ deliver, calls, unit, hp }) => {
-    unit.rules.harvester = true;
-    deliver();
-    hp.clearGate(unit);
-    expect(calls).toHaveLength(0);
-});
-check(18, 'vehicle at gate', ({ deliver, calls, unit, hp }) => {
-    deliver();
-    expect(calls).toHaveLength(0);
-    hp.clearGate(unit);
-    expect(unit.guardArea.tile.rx).toBe(12);
-    expect(calls).toHaveLength(2);
-});
-check(18, 'exit task replaces rally when clear', ({ game, deliver, unit, rally, calls }) => {
-    deliver();
-    const exit: any = new ExitFactoryTask(game, {}, tile(11), rally);
-    unit.moveTrait.moveState = MoveState.ReachedNextWaypoint;
-    game.map.terrain.isImpassableFoundationCell = () => false;
-    const move = spyOn(MoveTask.prototype, 'onTick').mockReturnValue(false);
+function atGate(f: ReturnType<typeof fixture>, run: (exit: any) => void, finished = false) {
+    f.deliver();
+    const exit = f.tasks[0];
+    expect(exit).toBeInstanceOf(ExitFactoryTask);
+    exit.status = TaskStatus.Running;
+    f.unit.tile = tile(11);
+    f.unit.moveTrait.moveState = MoveState.ReachedNextWaypoint;
+    const move = spyOn(MoveTask.prototype, 'onTick').mockReturnValue(finished);
     try {
-        exit.onTick(unit);
-        expect(exit.targetTile.rx).toBe(12);
-        expect(calls).toHaveLength(2);
-        exit.onTick(unit);
-        expect(calls).toHaveLength(2);
+        run(exit);
     } finally {
         move.mockRestore();
     }
+}
+for (const kind of ['harvester', 'weeder']) {
+    check(17, kind, f => {
+        f.unit.rules[kind] = true;
+        atGate(f, exit => {
+            exit.onTick(f.unit);
+            f.unit.tile = tile(12);
+            exit.onTick(f.unit);
+            expect(exit.isCancelling()).toBe(true);
+            expect(f.calls).toHaveLength(0);
+        });
+    });
+}
+check(18, 'air move has no pending gate', ({ deliver, unit }) => {
+    unit.rules.consideredAircraft = true;
+    deliver();
+    expect(!!unit.awaitingHouseExit).toBe(false);
 });
-check(19, 'slave miner scans at gate', ({ deliver, calls, unit, hp }) => {
-    const miner: any = new SlaveMinerTrait();
-    let scanned = 0;
-    miner.findOre = (_g: any, _u: any, _t: any, range: number) => { scanned = range; };
+check(18, 'finish on ramp extends exit', f => {
+    f.rally.tile = tile(11);
+    atGate(f, exit => {
+        expect(exit.onTick(f.unit)).toBe(false);
+        expect(exit.targetTile.rx).toBeGreaterThan(11);
+        expect(f.unit.awaitingHouseExit).toBe(true);
+    }, true);
+});
+check(18, 'missing door cell uses an adjacent exit', f => {
+    f.rally.tile = tile(11);
+    atGate(f, exit => {
+        f.game.map.tiles.getByMapCoords = () => undefined;
+        exit.getFactory().factoryTrait.findTileAdjacentToBuilding = () => tile(13);
+        expect(exit.onTick(f.unit)).toBe(false);
+        expect(exit.targetTile.rx).toBe(13);
+    }, true);
+});
+check(18, 'no Track zone keeps rally off the footprint', f => {
+    f.game.map.terrain.getIslandIdMap = () => ({ get: () => undefined });
+    atGate(f, exit => {
+        exit.onTick(f.unit);
+        f.unit.tile = tile(12);
+        exit.onTick(f.unit);
+        expect(f.unit.awaitingHouseExit).toBe(false);
+        expect(exit.targetTile).toBe(f.rally.tile);
+        expect(exit.isCancelling()).toBe(false);
+    });
+});
+check(18, 'exit task replaces rally when clear', f => {
+    atGate(f, exit => {
+        exit.onTick(f.unit);
+        expect(exit.targetTile).toBe(f.rally.tile);
+        expect(f.calls).toHaveLength(0);
+        f.unit.tile = tile(13);
+        exit.onTick(f.unit);
+        expect(f.unit.guardArea.housePost).toBe(true);
+        expect(exit.targetTile.rx).toBe(12);
+        exit.onTick(f.unit);
+        expect(f.calls).toHaveLength(2);
+    });
+});
+check(19, 'slave miner orders move beside ore at exit', f => {
+    const { unit, game, tasks } = f;
+    const miner = new SlaveMinerTrait();
     unit.rules = { enslaves: 'SLAV', deploysInto: 'YAREFN' };
     unit.traits = { get: () => miner };
-    deliver();
-    hp.clearGate(unit);
-    expect(scanned).toBe(48);
-    expect(calls).toHaveLength(0);
+    unit.getFoundation = () => ({ width: 1, height: 1 });
+    game.map.tiles.getByMapCoords = (x: number, y: number) => ({
+        ...tile(x, y), landType: x === 28 && y === 20 ? LandType.Tiberium : LandType.Clear });
+    game.getConstructionWorker = () => ({ canPlaceAt: (_: string, t: any) => t.rx === 27 && t.ry === 20 });
+    atGate(f, exit => {
+        exit.onTick(unit);
+        expect(tasks).toHaveLength(1);
+        unit.tile = tile(12);
+        exit.onTick(unit);
+        expect(tasks[1]).toBeInstanceOf(MoveTask);
+        expect(tasks[1].targetTile.rx).toBe(27);
+        expect(exit.isCancelling()).toBe(true);
+        expect(f.calls).toHaveLength(0);
+    });
 });
-check(19, 'slave miner makes no post draws', ({ deliver, unit, hp, calls }) => {
-    unit.rules = { enslaves: 'SLAV', deploysInto: 'YAREFN' };
-    unit.traits = { get: () => ({ scanAtExit() {} }) };
-    deliver();
-    hp.clearGate(unit);
-    expect(calls).toHaveLength(0);
-});
-check(20, 'normal production keeps rally', ({ deliver, calls, tasks, rally }) => {
+check(20, 'normal production keeps rally', ({ deliver, calls, tasks, rally, unit }) => {
     deliver(true);
+    expect(!!unit.awaitingHouseExit).toBe(false);
     expect(tasks[0].rallyPoint).toBe(rally);
     expect(calls).toHaveLength(0);
 });
@@ -292,5 +385,45 @@ test('3.4b-3 AC-3 sov06lmd campaign bases', async () => {
         gameId: 'house-post', timestamp: 1765670400000, localPlayerName: mapFile.basic.player });
     game.start();
     const house = game.getPlayerByName('Americans');
-    expect(game.houseProduction!.base(house).radius).toBeGreaterThanOrEqual(512);
+    expect(game.houseProduction!.base(house).radius).toBeGreaterThan(512);
 }, 120000);
+
+for (const [factoryName, vehicle, ac] of [['NAWEAP', 'HTNK', 18], ['YAWEAP', 'SMIN', 19]] as const) {
+    test(`3.4b-3 AC-${ac} all04dmd ${vehicle} exits ${factoryName}`, async () => {
+        const name = 'all04dmd.map';
+        const { dir } = locateGameRes();
+        const mapFile = loadMapFile(await loadHeadlessEngine(dir!), name);
+        // Keep the same foundation, ramp and nearby ore for both deliveries.
+        const site = mapFile.structures.find(b => b.owner === 'YuriCountry' && b.name === 'YAWEAP')!;
+        site.name = factoryName;
+        const game = await createHeadlessGame({ mapFile, gameOpts: createCampaignGameOpts(name, 6),
+            gameId: 'house-exit', timestamp: 1765670400000, localPlayerName: mapFile.basic.player });
+        game.start();
+        const house = game.getPlayerByName('YuriCountry');
+        const factory: any = [...house.buildings].find((b: any) => b.name === factoryName &&
+            b.tile.rx === site.rx && b.tile.ry === site.ry)!;
+        const rules = game.rules.getObject(vehicle, ObjectType.Vehicle);
+        expect(factory.factoryTrait!.deliver(factory, { rules }, game, true)).toBe('placed');
+        const unit: any = house.getOwnedObjects().find((u: any) => u.name === vehicle && u.awaitingHouseExit)!;
+        expect(unit).toBeDefined();
+        for (let i = 0; i < 600 && unit.awaitingHouseExit; i++) game.update();
+        expect(unit.awaitingHouseExit).toBe(false);
+        expect(game.map.tileOccupation.isTileOccupiedBy(unit.tile, factory)).toBe(false);
+        if (vehicle === 'HTNK') {
+            expect(unit.guardArea?.housePost).toBe(true);
+            const post = unit.guardArea!.tile;
+            expect(unit.tile === post).toBe(false);
+            for (let i = 0; i < 1800 && unit.tile !== post; i++) game.update();
+            expect(unit.tile === post).toBe(true);
+        } else {
+            // Inspect the queue on the first clear tick, before any idle timer can expire.
+            const move: any = unit.unitOrderTrait.getTasks().find((task: any) =>
+                task instanceof MoveTask && !(task instanceof ExitFactoryTask));
+            expect(move).toBeDefined();
+            const ore = new RadialTileFinder(game.map.tiles, game.map.mapBounds, move.targetTile,
+                unit.getFoundation(), 1, game.rules.general.slaveMinerShortScan,
+                tile => tile.landType === LandType.Tiberium).getNextTile();
+            expect(ore).toBeDefined();
+        }
+    }, 120000);
+}

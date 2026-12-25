@@ -139,11 +139,6 @@ export class ExitFactoryTask extends MoveTask {
             !this.game.map.terrain.isImpassableFoundationCell(this.factory, unit.tile, unit.isInfantry())) {
             this.options.ignoredBlockers = undefined;
             this.preventOpportunityFire = false;
-            if (unit.awaitingHouseExit) {
-                this.game.houseProduction?.clearGate(unit);
-                if (unit.guardArea?.housePost) this.rallyPoint = unit.guardArea;
-                else if (unit.rules.harvester || unit.rules.weeder || unit.rules.enslaves) this.rallyPoint = undefined;
-            }
             if (this.rallyPoint?.housePost && !unit.guardArea?.housePost) this.rallyPoint = undefined;
             if (this.rallyPoint) {
                 this.updateTarget(this.rallyPoint.tile, !!this.rallyPoint.onBridge);
@@ -153,6 +148,32 @@ export class ExitFactoryTask extends MoveTask {
                 this.options.forceWaitOnPathBlocked = false;
             }
         }
-        return super.onTick(unit);
+        // The link drops on the ramp. PerCellProcess waits until the whole
+        // footprint is behind the unit (asm 1422420..1422438, 1422489..1422585).
+        if (unit.awaitingHouseExit &&
+            !this.game.map.tileOccupation.isTileOccupiedBy(unit.tile, this.factory)) {
+            this.game.houseProduction!.clearGate(unit);
+            if (unit.guardArea?.housePost) {
+                this.updateTarget(unit.guardArea.tile, !!unit.guardArea.onBridge);
+            }
+            else if (unit.rules.harvester || unit.rules.weeder || unit.rules.enslaves) {
+                this.setCancellable(true).cancel();
+            }
+        }
+        const finished = super.onTick(unit);
+        if (!finished || !unit.awaitingHouseExit) return finished;
+        // A short rally can finish on the last ramp cell. Aim just beyond
+        // the door and keep the task alive for the first off-footprint tick.
+        const outside = this.factory.factoryTrait.computeDefaultRallyPoint(
+            this.factory, FactoryType.UnitType, this.game.map);
+        // A new order or a walled-in door ends the exit, and the post is lost with it.
+        if (!outside || this.isCancelling()) {
+            unit.awaitingHouseExit = false;
+            return true;
+        }
+        this.options!.closeEnoughTiles = 0;
+        this.options!.strictCloseEnough = true;
+        this.updateTarget(outside, false);
+        return false;
     }
 }
