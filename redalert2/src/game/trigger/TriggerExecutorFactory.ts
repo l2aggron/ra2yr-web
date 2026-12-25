@@ -4,6 +4,8 @@ import { ApplyDamageExecutor } from "@/game/trigger/executor/ApplyDamageExecutor
 import { ChangeHouseAllExecutor } from "@/game/trigger/executor/ChangeHouseAllExecutor";
 import { ChangeHouseExecutor } from "@/game/trigger/executor/ChangeHouseExecutor";
 import { CheerExecutor } from "@/game/trigger/executor/CheerExecutor";
+import { CreateTeamExecutor } from "./executor/CreateTeamExecutor";
+import { ReinforcementExecutor } from "./executor/ReinforcementExecutor";
 import { CreateCrateExecutor } from "@/game/trigger/executor/CreateCrateExecutor";
 import { CreateRadarEventExecutor } from "@/game/trigger/executor/CreateRadarEventExecutor";
 import { DestroyObjectExecutor } from "@/game/trigger/executor/DestroyObjectExecutor";
@@ -53,6 +55,10 @@ import { ScreenActionExecutor } from './executor/ScreenActionExecutor';
 export class TriggerExecutorFactory {
     create(e: any, t: any) {
         switch (e.type) {
+            case TriggerActionType.CreateTeam:
+                return new CreateTeamExecutor(e, t);
+            case TriggerActionType.Reinforcement:
+                return new ReinforcementExecutor(e, t);
             case TriggerActionType.DisableInput:
             case TriggerActionType.EnableInput:
             case TriggerActionType.MoveCameraToWaypoint:

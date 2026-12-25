@@ -3,6 +3,8 @@ export enum TriggerActionType {
     Winner = 1,
     Loser = 2,
     ProductionBegins = 3,
+    CreateTeam = 4,
+    Reinforcement = 7,
     FireSale = 9,
     TextTrigger = 11,
     DestroyTrigger = 12,

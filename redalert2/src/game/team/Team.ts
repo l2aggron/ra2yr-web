@@ -63,6 +63,7 @@ export interface TeamMember {
     owner: TeamHouse | undefined;
     isDestroyed: boolean;
     isSpawned: boolean;
+    inPlayfield?: boolean;
     limboData?: unknown;
     healthTrait?: { getHitPoints(): number };
     rules: {
@@ -376,15 +377,14 @@ function distSq(obj: TeamMember, x: number, y: number): number {
     return (Math.imul(dx, dx) + Math.imul(dy, dy)) | 0;
 }
 
-/** InLimbo (ObjectClass+0x81), with IsInPlayfield (+0x3D5) folded in: the port has one state for both. */
+/** InLimbo (ObjectClass+0x81), independent of IsInPlayfield (+0x3D5). */
 function isInLimbo(obj: { isSpawned: boolean; limboData?: unknown }): boolean {
     return !obj.isSpawned || (obj.limboData !== undefined && obj.limboData !== null);
 }
 
 /**
  * A member the team code walks: alive (+0x90), with hit points (+0x6C) and not in limbo (+0x81).
- * IKnowWhatImDoing is 0 outside trigger action 4's call of CreateTeam, which adds no member, so the
- * limbo test always applies (c:619444, c:619464, c:619546, c:619573).
+ * The reinforcement join exception ends before the update (c:619444, c:619464, c:619546, c:619573).
  */
 function isLiveMember(obj: TeamMember): boolean {
     return !obj.isDestroyed && (obj.healthTrait?.getHitPoints() ?? 0) !== 0 && !isInLimbo(obj);
@@ -921,10 +921,9 @@ export class Team {
      * BunkerLinkedItem +0x2E4 has no code here: a tank in a Tank Bunker is in limbo in the port
      * (EnterBunkerTask), and the limbo test refuses it (SPEC-TEAM-15).
      */
-    private validate(obj: TeamMember, force: boolean): { ok: boolean; entry?: number } {
-        // IKnowWhatImDoing is 0 outside trigger action 4's call of CreateTeam, which adds no
-        // member, so a limbo object is always refused (c:618535).
-        if (obj.team === this || obj.isDestroyed || !((obj.healthTrait?.getHitPoints() ?? 0) > 0) || isInLimbo(obj) || obj.owner !== this.owner) {
+    private validate(obj: TeamMember, force: boolean, knowWhatImDoing = false): { ok: boolean; entry?: number } {
+        // Action 7 raises IKnowWhatImDoing only for the limbo check (c:504491-504493, c:618535).
+        if (obj.team === this || obj.isDestroyed || !((obj.healthTrait?.getHitPoints() ?? 0) > 0) || (!knowWhatImDoing && isInLimbo(obj)) || obj.owner !== this.owner) {
             return { ok: false };
         }
         if (hasRadioContact(obj) && (obj.type !== ObjectType.Aircraft || !obj.rules.airportBound)) {
@@ -965,8 +964,8 @@ export class Team {
      * After the total rises, the threat sum +0x4C gains the member's threat value (vtable +0x2C0,
      * c:618500-618501) and an empty zone is filled by CalcCenter (c:618502-618503).
      */
-    addMember(obj: TeamMember, force = false): boolean {
-        const result = this.validate(obj, force);
+    addMember(obj: TeamMember, force = false, knowWhatImDoing = false): boolean {
+        const result = this.validate(obj, force, knowWhatImDoing);
         if (!result.ok) {
             return false;
         }
@@ -1647,8 +1646,7 @@ export class Team {
      * member counted, the centre is the signed quotient x/n, y/n, its cell (Coord::To_Cell) is the
      * zone, the closest member defaults to the list head, and IsCellOccupied of the closest member
      * on that cell, when non-zero, makes the member the zone instead (c:619140-619161).
-     * IKnowWhatImDoing is 0 outside trigger action 4's call of CreateTeam, so a limbo member
-     * never counts (c:619094).
+     * At update time limbo members and members outside the playfield do not count (c:619094-619100).
      * ceiling: the branch for script action 10, Follow friendlies (c:618991-619080), is not ported;
      * since 1.6c the cursor moves, so a team on a line of action 10 takes the plain centre.
      * Upgrade path: row 3.3, with the handler of action 10.
@@ -1666,6 +1664,7 @@ export class Team {
         let closestDistance = 0;
         for (const member of this.members) {
             const counts = !member.isDestroyed
+                && member.inPlayfield !== false
                 && (member.healthTrait?.getHitPoints() ?? 0) !== 0
                 && !isInLimbo(member)
                 && (member.teamInitiated || member.type === ObjectType.Aircraft);

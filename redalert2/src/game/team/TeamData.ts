@@ -23,12 +23,16 @@ class TypeArray<T extends { id: string }> {
 
     constructor(private readonly allocate: (id: string) => T) {}
 
+    find(id: string): T | undefined {
+        return this.byLowerId.get(asciiLower(id));
+    }
+
     /** null for `<none>`/`none`; else the first object whose id matches case-insensitively, or a new one at the end. */
     findOrAllocate(id: string): T | null {
         if (isNoneId(id)) {
             return null;
         }
-        const found = this.byLowerId.get(asciiLower(id));
+        const found = this.find(id);
         if (found) {
             return found;
         }
@@ -62,6 +66,10 @@ export class TeamData implements TeamTypeLinks {
     }
     get taskForces(): readonly TaskForce[] {
         return this.taskForceArray.items;
+    }
+
+    findTeamType(id: string): TeamType | undefined {
+        return this.teamTypeArray.find(id);
     }
 
     findOrAllocateTeamType(id: string): TeamType | null {
