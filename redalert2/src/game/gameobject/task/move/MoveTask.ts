@@ -491,7 +491,10 @@ export class MoveTask extends Task {
         return true;
     }
     onTick(unit: Unit): boolean {
-        if (unit.inPlayfield === false && this.game.map.isWithinBounds(unit.tile)) {
+        // A moving unit replans from its waypoint. Do not latch entry on a step that ends outside.
+        if (unit.inPlayfield === false && this.game.map.isWithinBounds(unit.tile) &&
+            (unit.moveTrait.moveState !== MoveState.Moving || !unit.moveTrait.currentWaypoint ||
+                this.game.map.isWithinBounds(unit.moveTrait.currentWaypoint.tile))) {
             unit.inPlayfield = true;
             // The entry graph can route around a blocker by crossing the edge again.
             if (this.path?.some(node => !this.game.map.isWithinBounds(node.tile))) {

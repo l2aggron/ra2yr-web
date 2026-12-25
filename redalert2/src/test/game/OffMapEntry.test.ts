@@ -1,6 +1,9 @@
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { expect, test } from 'bun:test';
+import type { Terrain } from '@/game/map/Terrain';
+import { Coords } from '@/game/Coords';
 import { ObjectType } from '@/engine/type/ObjectType';
+import { MoveState } from '@/game/gameobject/trait/MoveTrait';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
@@ -10,7 +13,7 @@ const mission = test.skipIf(!dir);
 const timeout = 120_000;
 let engine: ReturnType<typeof loadHeadlessEngine> | undefined;
 
-async function setup(waypoint = 1) {
+async function setup(waypoint = 1, type = 'SMCV') {
     const name = 'sov06lmd.map';
     const mapFile = loadMapFile(await (engine ??= loadHeadlessEngine(dir!)), name);
     const game = await createHeadlessGame({
@@ -19,16 +22,16 @@ async function setup(waypoint = 1) {
     });
     const map = game.map;
     const owner = game.getAllPlayers().find((p: { name: string }) => p.name === 'Russians');
-    const unit = game.createUnitForPlayer(game.rules.getObject('SMCV', ObjectType.Vehicle), owner);
+    const unit = game.createUnitForPlayer(game.rules.getObject(type, ObjectType.Vehicle), owner);
     const start = map.getTileAtWaypoint(waypoint);
     const goal = map.getTileAtWaypoint(0);
     game.spawnObject(unit, start);
-    if (!map.isWithinBounds(start)) unit.inPlayfield = false;
     return { game, map, unit, start, goal };
 }
 
-async function drive() {
-    const scene = await setup();
+async function drive(type = 'SMCV') {
+    const scene = await setup(1, type);
+    scene.unit.inPlayfield = false;
     const { game, unit, goal } = scene;
     const move = new MoveTask(game, goal, false, { closeEnoughTiles: 1 });
     unit.unitOrderTrait.addTask(move);
@@ -45,6 +48,46 @@ mission('1.7 AC-18 SMCV drives over off-map cells from waypoint 1', async () => 
     }
     expect(crossed).toBe(true);
     expect(map.isWithinBounds(unit.tile)).toBe(true);
+}, timeout);
+
+mission('1.7 AC-18 LCRF hovers onto the map', async () => {
+    const { game, unit, map, start } = await drive('LCRF');
+    game.update();
+    // A hover can swing off its path on a turn. Probe the adjacent off-map cell.
+    const center = (rx: number, ry: number) => ({
+        x: (rx + 0.5) * Coords.LEPTONS_PER_TILE,
+        y: (ry + 0.5) * Coords.LEPTONS_PER_TILE,
+    });
+    expect(unit.moveTrait.locomotor['stepRefused'](unit, center(start.rx, start.ry - 1),
+        center(start.rx + 1, start.ry))).toBe(false);
+    for (let i = 0; i < 300 && !unit.inPlayfield; i++) game.update();
+    expect(unit.inPlayfield).toBe(true);
+    expect(map.isWithinBounds(unit.tile)).toBe(true);
+}, timeout);
+
+mission('1.7 AC-19 detour around an off-map vehicle', async () => {
+    const { game, unit, map, move } = await drive();
+    game.update();
+    const path = move['path']!;
+    const terrain: Terrain = map.terrain;
+    const compute = terrain.computePath.bind(terrain);
+    let firstDetourLength: number | undefined;
+    terrain.computePath = (...args) => {
+        const route = compute(...args);
+        if (args[6]?.maxExpandedNodes === 15) firstDetourLength ??= route.length;
+        return route;
+    };
+    const blocked = path[path.length - 3].tile;
+    expect(map.isWithinBounds(blocked)).toBe(false);
+    const blocker = game.createUnitForPlayer(unit.rules, unit.owner);
+    game.spawnObject(blocker, blocked);
+    for (let i = 0; i < 300 && !unit.inPlayfield; i++) {
+        game.update();
+        expect(unit.tile === blocked).toBe(false);
+    }
+    // A later full replan can hide a failed local detour.
+    expect(firstDetourLength).toBeGreaterThan(0);
+    expect(unit.inPlayfield).toBe(true);
 }, timeout);
 
 mission('1.7 AC-19 a reservation rebuilds the off-map path around the blocked cell', async () => {
@@ -67,6 +110,34 @@ mission('1.7 AC-19 a reservation rebuilds the off-map path around the blocked ce
     expect(islands.get(blocked, false)).toBe(islands.get(goal, false));
 }, timeout);
 
+mission('1.7 AC-20 mid-leg entry waits for an inside waypoint', async () => {
+    const { game, map, unit, start } = await drive();
+    const trait = unit.moveTrait;
+    for (let i = 0; i < 50 && trait.moveState !== MoveState.Moving; i++) game.update();
+    expect(trait.moveState).toBe(MoveState.Moving);
+    const waypoint = trait.currentWaypoint!.tile;
+    expect(unit.tile === start).toBe(true);
+    // Project the first step onto the top edge, where a ramp rises one level at fixed dy.
+    const bounds = map.mapBounds;
+    const edge = bounds['mapBuildableSize'];
+    const inside = map.isWithinBounds.bind(map);
+    map.isWithinBounds = (tile: typeof start) => tile === start || tile === waypoint
+        ? bounds.isWithinBounds({ dx: edge.x + 1, dy: edge.y, z: tile === start ? 0 : 1 })
+        : inside(tile);
+    expect(map.isWithinBounds(unit.tile)).toBe(true);
+    expect(map.isWithinBounds(waypoint)).toBe(false);
+    game.update();
+    expect(unit.inPlayfield).toBe(false);
+    let reachedOutside = false;
+    for (let i = 0; i < 200; i++) {
+        game.update();
+        if (unit.tile === waypoint) reachedOutside = true;
+        if (!map.isWithinBounds(unit.tile)) expect(unit.inPlayfield).toBe(false);
+    }
+    expect(reachedOutside).toBe(true);
+    expect(unit.inPlayfield).toBe(true);
+}, timeout);
+
 mission('1.7 AC-20 entry rejects a remaining route that goes back outside', async () => {
     const { game, map, unit, start, move } = await drive();
     for (let i = 0; i < 200 && !map.isWithinBounds(unit.tile); i++) game.update();
@@ -80,12 +151,16 @@ mission('1.7 AC-20 entry rejects a remaining route that goes back outside', asyn
 }, timeout);
 
 mission('1.7 AC-21 ordinary spawns start in the playfield', async () => {
+    const outside = await setup(1);
+    expect(outside.map.isWithinBounds(outside.start)).toBe(false);
+    expect(outside.unit.inPlayfield).toBe(true);
     const { unit } = await setup(0);
     expect(unit.inPlayfield).toBe(true);
 }, timeout);
 
 mission('1.7 AC-22 the state hash includes the entry flag', async () => {
     const { game, unit } = await setup();
+    unit.inPlayfield = false;
     const outside = game.getHash();
     unit.inPlayfield = true;
     expect(game.getHash()).not.toBe(outside);
