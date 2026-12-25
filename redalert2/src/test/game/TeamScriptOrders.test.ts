@@ -1,7 +1,7 @@
 // yr-port 1.6d script-orders-sov06, part 1: the team target layer (+0x3C, AssignMissionTarget
 // 0x6E9050, +0x82, the +0x3C copies and the pointer expiry of +0x3C and +0x40), script action 3 Move
 // To Waypoint 0x6EC7D0 and script action 11 Assign New Mission 0x6ED7E0
-// (kflow/tasks/ACTIVE/script-orders-sov06, AC-1..AC-32; spec kflow/specs/teams-scripts.md
+// (kflow/tasks/DONE/script-orders-sov06, AC-1..AC-32; spec kflow/specs/teams-scripts.md
 // SPEC-TEAM-94..98). Addresses are gamemd.exe 1.001; `c:N` is a line of the ReSource gamemd.exe.c.
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, test } from 'bun:test';

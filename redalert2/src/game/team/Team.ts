@@ -1,6 +1,8 @@
+import { cellObject } from "@/game/team/cellObject";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Coords } from "@/game/Coords";
 import type { Game } from "@/game/Game";
+import { AttackTask } from "@/game/gameobject/task/AttackTask";
 import { GatherOreTask } from "@/game/gameobject/task/harvester/GatherOreTask";
 import { AttackMoveTask } from "@/game/gameobject/task/move/AttackMoveTask";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
@@ -43,6 +45,7 @@ import { pushHashString } from "@/util/math";
 
 /** What a team reads of a house (Player satisfies it). */
 export interface TeamHouse extends TriggerHouse {
+    enemyHouse?: TeamHouse;
     isAi: boolean;
     /** HouseClass+0x24C IQ (Player.iq): EnterIdleMode compares it with `[IQ] GuardArea`. */
     readonly iq?: number;
@@ -62,6 +65,7 @@ export interface TeamMember {
     limboData?: unknown;
     healthTrait?: { getHitPoints(): number };
     rules: {
+        ammo?: number;
         passengers?: number;
         /** TechnoType+0x670 `ThreatPosed`: what GetThreatValue (vtable +0x2C0) of a Foot returns. */
         threatPosed: number;
@@ -137,6 +141,9 @@ export interface TeamMember {
      * the team reads it through this structural type, as AttackTrait's own scan does on another unit.
      */
     attackTrait?: {
+        selectWeaponVersus(member: TeamMember, target: unknown, game: TeamGame, force: boolean, passive: boolean, attackPass: boolean): unknown;
+        createAttackTask(game: TeamGame, obj: unknown, tile: TeamTile, weapon: unknown, options: { force: boolean }): Task;
+        isFireIllegal(member: TeamMember, target: unknown, game: TeamGame): boolean;
         currentTarget?: { obj?: unknown; tile?: TeamTile };
         dropTarget(obj: TeamMember, target: unknown): void;
     };
@@ -195,6 +202,7 @@ export interface TeamBuilding {
 
 /** A map tile as the team holds it (CellClass). */
 export interface TeamTile {
+    onBridgeLandType?: LandType;
     rx: number;
     ry: number;
     /** The tile height in levels (Tile.z); a waypoint tile of the test fakes has none. */
@@ -203,6 +211,9 @@ export interface TeamTile {
 
 /** An object a team target points at (TeamMember and TeamBuilding satisfy it). */
 export interface TeamTargetObject {
+    readonly type?: ObjectType;
+    readonly tile?: Partial<TeamTile> & { landType?: LandType };
+    getFoundation?(): { width: number; height: number };
     readonly id: number;
     position: { getMapPosition(): { x: number; y: number } | undefined; readonly worldPosition?: { y: number } };
 }
@@ -220,20 +231,25 @@ export function isTargetObject(target: TeamTarget): target is TeamTargetObject {
 }
 
 /** An object on a tile, as the centre's occupancy test reads it (GameObject satisfies it). */
-export interface TeamTileObject {
+export interface TeamTileObject extends Partial<TeamTargetObject> {
+    onBridge?: unknown;
     isTechno(): boolean;
     isTerrain(): boolean;
 }
 
 /** What a team reads of the game (Game satisfies it). */
 export interface TeamGame {
+    isAlliedWithObject(source: { owner?: TeamHouse }, target: any): boolean;
+    createTarget(obj: unknown, tile: TeamTile): unknown;
     /** The retail TeamClass vector, in creation order. */
     teams: Team[];
     isCampaign: boolean;
     currentTick: number;
     teamData?: { readonly teamTypes: readonly TeamType[] };
     rules: {
+        getBuildingNameByIndex(index: number): string | undefined;
         general: {
+            threatPerOccupant: number;
             dissolveUnfilledTeamDelay: number;
             /** `Stray`, Rules+0x171C, leptons (SPEC-TEAM-84). */
             stray: number;
@@ -437,7 +453,7 @@ interface Coord3 {
  * where retail's LevelHeight is 104, and a cell's floor is its tile level with no ramp height at
  * the centre. Exact on flat ground. Upgrade path: the engine on 104 (crush.ts, HoverBobTrait.ts).
  */
-function coordsOf(target: TeamTarget): Coord3 {
+export function coordsOf(target: TeamTarget): Coord3 {
     if (!("position" in target)) {
         return { x: (target.rx << 8) + 128, y: (target.ry << 8) + 128, z: Coords.tileHeightToWorld(target.z ?? 0) | 0 };
     }
@@ -451,24 +467,19 @@ function cellCoords(coord: Coord3): TeamTile {
 }
 
 /** The 3D distance of two coordinates, `Math::Sqrt` then RoundToInt (0x7C5F00, which chops). */
-function distance3(a: Coord3, b: Coord3): number {
+export function distance3(a: Coord3, b: Coord3): number {
     const dx = a.x - b.x;
     const dy = a.y - b.y;
     const dz = a.z - b.z;
     return Math.trunc(Math.sqrt(dx * dx + dz * dz + dy * dy));
 }
 
-/**
- * ObjectClass::DistanceTo 0x5F6360 (c:419624-419650) for a target that is not a building: the 3D
- * distance in leptons. No target gives 0 (c:419638-419639).
- * ceiling: a building target (WhatAmI 6) also gets the foundation term of 0x5F6360,
- * `-64 * (GetFoundationWidth + GetFoundationHeight)`, then clamps the result to zero (c:419647-419654).
- * The port omits this adjustment. No building reaches this function yet. The zone
- * (+0x34) holds a cell or a member, and action 3 writes only cells into +0x3C. Upgrade path: the
- * term here, in row 1.6d-2 `script-attack-orders`, whose attack handlers target buildings.
- */
+/** ObjectClass::DistanceTo 0x5F6360 (c:419624-419655), including the foundation allowance. */
 function distanceTo(from: TeamMember, to: TeamTarget | undefined): number {
-    return to ? distance3(coordsOf(from), coordsOf(to)) : 0;
+    if (!to) return 0;
+    const distance = distance3(coordsOf(from), coordsOf(to));
+    const size = isTargetObject(to) && to.type === ObjectType.Building && to.getFoundation?.();
+    return size ? Math.max(0, distance - 64 * (size.width + size.height)) : distance;
 }
 
 /**
@@ -1376,6 +1387,69 @@ export class Team {
     /** The time left of the guard timer (+0x58/+0x60) at the current frame: script action 5 completes at 0. */
     guardTimeLeft(): number {
         return timeLeft(this.guardTimer, this.game.currentTick);
+    }
+
+    /** The loop shared by actions 1 and 46 (c:620227-620235). */
+    allOutOfAmmo(): boolean {
+        return this.members.every(member => (member.rules.ammo ?? -1) > 0 && (member.ammo ?? -1) <= 0);
+    }
+
+    /** Coordinate_Attack 0x6EB490 (SPEC-TEAM-99..102). Only Focus follows an object on the cell. */
+    coordinateAttack(): void {
+        this.focus ??= this.missionTarget;
+        const leader = this.fetchLeader();
+        if (leader && leader.type !== ObjectType.Aircraft && this.focus && !isTargetObject(this.focus)) {
+            this.focus = cellObject(this.game, this.focus, false) ?? this.focus;
+        }
+        const obj = this.focus && isTargetObject(this.focus) ? this.focus : undefined;
+        const tile = this.targetTile(this.focus);
+        const target = tile && this.game.createTarget(obj, tile);
+        if (this.game.currentTick % 8 === 4 && leader && leader.attackTrait?.isFireIllegal(leader, target, this.game)) {
+            this.restartLine = true;
+        }
+        if (!this.focus || !leader) {
+            this.stepCompleted = true;
+            return;
+        }
+        let able = false;
+        const stray = this.stray();
+        for (const member of [...this.members]) {
+            const live = isLiveMember(member);
+            if (live && !member.teamInitiated) this.gatherAtZone(member, stray);
+            const aircraft = member.type === ObjectType.Aircraft;
+            if (live && (member.teamInitiated || aircraft)) {
+                if (tile) this.orderAttack(member, obj, tile, target);
+                if (!aircraft || !member.primaryWeapon || (member.ammo ?? -1) > 0) able = true;
+            } else if (this.type.droppod && isInLimbo(member)) {
+                able = true;
+            }
+        }
+        if (!able) this.stepCompleted = true;
+    }
+
+    private orderAttack(member: TeamMember, obj: TeamTargetObject | undefined, tile: TeamTile, target: unknown): void {
+        // A task that cannot cancel can still run ahead of the attack we queued last frame.
+        // The pending order already supplies TarCom even before AttackTask.onStart.
+        const tasks = member.unitOrderTrait?.getTasks() ?? [];
+        if (tasks.some(task => isLive(task) && task instanceof AttackTask && !task.options.passive)) return;
+        const mission = queuedMissionOf(member) ?? idleMissionOf(member);
+        // ceiling: add the Infiltrate branch with action 15 and the Unload exemption with
+        // DeployToFire and the AI deployment test of 0x736D50.
+        const keep = mission === Mission.Attack ||
+            mission === Mission.Enter || mission === Mission.Capture || mission === Mission.Sabotage;
+        if (keep && hasTarget(member)) return;
+
+        const attack = member.attackTrait;
+        const force = !obj || this.game.isAlliedWithObject(member, obj);
+        const weapon = attack?.selectWeaponVersus(member, target, this.game, force, false, true);
+        if (!attack || !weapon) {
+            if (!keep) this.queueGuard(member);
+            return;
+        }
+        // ceiling: Stop releases task-owned radio contacts. A parked aircraft needs a contact
+        // list to send command 3 without a docking task (0x65ACB0).
+        if (!keep) this.applyIdleOrder(member, "guard");
+        member.unitOrderTrait?.addTask(attack.createAttackTask(this.game, obj, tile, weapon, { force }));
     }
 
     /**

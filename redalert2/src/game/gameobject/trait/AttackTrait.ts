@@ -199,6 +199,19 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * disguise, so an ordered attack on a Mirage that turns into a tree
      * mid-attack goes on.
      */
+    /** GetFireError 5 (0x6FC0B0, SPEC-TEAM-100). Neither alliance nor Verses vetoes the shot here. */
+    isFireIllegal(unit: any, target: any, game: any): boolean {
+        if (!target || (target.obj && !target.obj.isSpawned)) {
+            return true;
+        }
+        const { obj, tile } = target;
+        const weapon = this.chosenWeapon(unit, obj, tile, game);
+        if (!weapon || (obj?.cloakableTrait?.isCloaked() && !game.alliances.haveSharedIntel(unit.owner, obj.owner))) {
+            return false;
+        }
+        return !!(obj?.isTechno() && obj.rules.berserkFriendly && unit.berserkTrait?.isActive()) ||
+            !weapon.targeting.canTarget(obj, tile, game, true, false);
+    }
     selectWeaponVersus(e: any, t: any, i: any, r: boolean = false, s: boolean = false, attackPass: boolean = false): any {
         const a = t.tile;
         const n = t instanceof Target ? t.obj : t;
@@ -1117,24 +1130,8 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         const box = new Box2(s, a);
         return i.map.technosByTile.queryRange(box);
     }
-    /**
-     * Retail TechnoClass::GetThreatValue @0x708B40. A building answers for what
-     * is inside it: with garrison occupants it is worth occupants x
-     * [General]ThreatPerOccupant, and a manned tank bunker is worth the linked
-     * unit's ThreatPosed. Everything else is worth its own ThreatPosed.
-     */
     getThreatValue(e: any, t: any): number {
-        if (e.isBuilding()) {
-            const occupants = e.garrisonTrait?.units.length ?? 0;
-            if (occupants > 0) {
-                return occupants * t.rules.general.threatPerOccupant;
-            }
-            const bunkered = e.tankBunkerTrait?.getUnit();
-            if (bunkered) {
-                return bunkered.rules.threatPosed;
-            }
-        }
-        return e.rules.threatPosed;
+        return technoThreatValue(e, t);
     }
     canPassiveAcquire(e: any, t: any): boolean {
         // Every garrisonable civilian is Insignificant=yes with no ThreatPosed,
@@ -1357,4 +1354,24 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
 /** The first task of the queue that is not cancelling: the order the unit is on. */
 function liveOrder(unit: any): any {
     return unit.unitOrderTrait.getTasks().find((task: any) => !task.isCancelling());
+}
+
+/**
+ * Retail TechnoClass::GetThreatValue @0x708B40. A building answers for what
+ * is inside it: with garrison occupants it is worth occupants x
+ * [General]ThreatPerOccupant, and a manned tank bunker is worth the linked
+ * unit's ThreatPosed. Everything else is worth its own ThreatPosed.
+ */
+export function technoThreatValue(e: any, t: any): number {
+    if (e.isBuilding()) {
+        const occupants = e.garrisonTrait?.units.length ?? 0;
+        if (occupants > 0) {
+            return occupants * t.rules.general.threatPerOccupant;
+        }
+        const bunkered = e.tankBunkerTrait?.getUnit();
+        if (bunkered) {
+            return bunkered.rules.threatPosed;
+        }
+    }
+    return e.rules.threatPosed;
 }

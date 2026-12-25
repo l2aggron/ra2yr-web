@@ -141,6 +141,9 @@ export class Rules {
         }
         return rules;
     }
+    getBuildingNameByIndex(index: number): string | undefined {
+        return this.buildingTypes.get(index);
+    }
     getTechnoByInternalId(id: number, type: ObjectType): ObjectRules {
         let typeName: string | undefined;
         if (type === ObjectType.Building) {

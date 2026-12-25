@@ -3,6 +3,7 @@
 // team-idle-mission, 1.6c script-stepper, 1.6d script-orders-sov06). Shared by TeamObject.test.ts,
 // TeamZone.test.ts, TeamMemberOrders.test.ts, TeamRegroup.test.ts, TeamMemberMissions.test.ts,
 // TeamIdleMission.test.ts, TeamScript.test.ts and TeamScriptOrders.test.ts.
+import { AttackTask } from '@/game/gameobject/task/AttackTask';
 import { IniFile } from '@/data/IniFile';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { DockableTrait } from '@/game/gameobject/trait/DockableTrait';
@@ -17,10 +18,12 @@ import { SpeedType } from '@/game/type/SpeedType';
 export interface FakeHouse extends TeamHouse {
     name: string;
     objects: FakeObject[];
+    getOwnedObjects(): FakeObject[];
 }
 
 /** The TechnoType fields a team reads (TechnoRules satisfies them). */
 export interface FakeRules {
+    ammo?: number;
     passengers: number;
     threatPosed: number;
     techLevel: number;
@@ -127,12 +130,18 @@ export interface FakeOrders {
 
 /** A member's attack trait: the current target and every dropTarget call, with the team the member held then. */
 export interface FakeAttack {
+    illegal: boolean;
+    isFireIllegal(): boolean;
+    selectWeaponVersus(): unknown;
+    createAttackTask(game: TeamGame, obj: unknown, tile: unknown, weapon: unknown, options: { force: boolean }): AttackTask;
     currentTarget: { obj?: unknown; tile?: { rx: number; ry: number } } | undefined;
     dropped: { target: unknown; team: unknown }[];
     dropTarget(obj: TeamMember, target: unknown): void;
 }
 
 export interface FakeObject extends TeamMember {
+    isTechno(): boolean;
+    isBuilding(): boolean;
     owner: FakeHouse | undefined;
     rules: FakeRules;
     hitPoints: number;
@@ -174,6 +183,7 @@ export function house(name: string, f: { isAi?: boolean; isNeutral?: boolean; co
         country: f.countryId === undefined ? undefined : { id: f.countryId },
         startLocation: f.startLocation,
         objects: [],
+        getOwnedObjects() { return h.objects; },
         getOwnedObjectsByType(type: ObjectType, includeLimbo = false) {
             return h.objects.filter((o) => o.type === type && (includeLimbo || !o.limboData));
         },
@@ -216,6 +226,8 @@ export function unit(
             ...f.rules,
         },
         tag: undefined,
+        isTechno: () => true,
+        isBuilding: () => type === ObjectType.Building,
         team: undefined,
         teamGroup: f.group ?? -1,
         recruitableA: true,
@@ -252,6 +264,12 @@ export function unit(
             addTask(task: FakeTask) { this.tasks.push(task); },
         },
         attackTrait: {
+            illegal: false,
+            isFireIllegal() { return this.illegal; },
+            selectWeaponVersus() { return obj.primaryWeapon; },
+            createAttackTask(game, target, tile, weapon, options) {
+                return new AttackTask(game, game.createTarget(target, tile), weapon, options);
+            },
             currentTarget: undefined,
             dropped: [],
             dropTarget(member: TeamMember, target: unknown) {
@@ -334,6 +352,8 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
     const missionControls = readMissionControls(new IniFile(STOCK_RECRUITABLE_INI));
     const game: FakeGame = {
         teams: [],
+        isAlliedWithObject: (a, b) => a.owner === b.owner,
+        createTarget: (obj, tile) => ({ obj, tile, getBridge: () => undefined }),
         players,
         impassable: new Set(),
         offMap: new Set(),
@@ -344,7 +364,8 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
         teamData: { teamTypes: f.teamTypes ?? [] },
         rules: {
             // Stock rulesmd.ini [General]: Stray=2.0, RelaxedStray=3.0, CloseEnough=2.25 (ReadCoord leptons).
-            general: { dissolveUnfilledTeamDelay: 5000, stray: 512, relaxedStray: 768, closeEnoughLeptons: 576 },
+            getBuildingNameByIndex: (id) => id === 13 ? 'NAPOWR' : undefined,
+            general: { threatPerOccupant: 10, dissolveUnfilledTeamDelay: 5000, stray: 512, relaxedStray: 768, closeEnoughLeptons: 576 },
             // Stock rulesmd.ini:3161 [IQ] GuardArea=2.
             iq: { guardArea: 2 },
             findCountryByName: (text: string) => countries.find((c) => c.toLowerCase() === text.toLowerCase()),
