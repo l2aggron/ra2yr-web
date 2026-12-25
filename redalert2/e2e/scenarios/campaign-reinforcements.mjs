@@ -30,14 +30,28 @@ export async function run({ page, config, expect, log }) {
         return { tick: game.currentTick, tanks: cast.HTNK.length, troops: cast.LUNR.length, mcvs: cast.SMCV.length };
     });
     const time = tick => `tick ${tick} (${(tick / 60).toFixed(1)} s)`;
-    // The harness gives the page 8 s before a scenario starts, so the first convoy (ticks 75, 300 and 450)
-    // is on the map by now. The two Rhinos of trigger 093BDCBC come at tick 1500, on film.
+    // A unit that crosses the map edge stands at the border of the picture for a moment: frame the cast again
+    // until all of it is on screen and out of the shroud.
+    const settledFrame = async maxTick => {
+        for (;;) {
+            const { tick } = await read();
+            const frame = await frameCast(page, null, options);
+            if ((frame.visible && !frame.shrouded.length) || tick > maxTick) return { tick, ...frame };
+            await page.waitForTimeout(250);
+        }
+    };
+    // The harness gives the page 8 s before a scenario starts, so most of the first convoy (ticks 75, 300 and
+    // 450) is on the map by now. The two Rhinos of trigger 093BDCBC come at tick 1500, on film.
     let state = await read();
+    while (state.mcvs < 1 && state.tick < 950) {
+        await page.waitForTimeout(80);
+        state = await read();
+    }
     const first = state;
     expect(first.tanks === 1 && first.troops === 5 && first.mcvs === 1,
         'AC-31 the Rhino, five cosmonauts and the MCV are inside the map', JSON.stringify(first));
     expect(first.tick < 1500, 'AC-31 the film starts before the second convoy', JSON.stringify(first));
-    const seen = await frameCast(page, null, options);
+    const seen = await settledFrame(950);
     expect(seen.visible && !seen.shrouded.length, 'AC-31 the first convoy is visible and clear', JSON.stringify(seen));
     await markAction(page, { caption: label(`${time(first.tick)}  The first convoy is here: Rhino, five cosmonauts, MCV. Two more Rhinos drive in at tick 1500.`) });
     for (const count of [2, 3]) {
@@ -49,9 +63,7 @@ export async function run({ page, config, expect, log }) {
         log(`${time(state.tick)}  Rhino ${count} is inside the map`);
         await caption(page, label(`${time(state.tick)}  Rhino ${count} of 3 is inside the map`));
     }
-    await page.waitForTimeout(3000);
-    await read();
-    const shown = await frameCast(page, null, options);
+    const shown = await settledFrame(2100);
     expect(shown.visible && !shown.shrouded.length, 'AC-31 all nine units are visible and clear', JSON.stringify(shown));
     await page.waitForTimeout(1000);
 }
