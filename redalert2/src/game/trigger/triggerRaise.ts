@@ -372,8 +372,9 @@ export function objectRaises(event: any, conditionRed: number): ObjectRaise[] {
  * ceiling: retail 0x442230 returns before any damage when the building hits itself and its type byte +0xCA0 is clear
  * (asm:118118-118126); the key of +0xCA0 is not read, and a self-hit that the port lets through also raises 6 here.
  * Two more branches of 0x442230 return 0 before the raise: v7[5823] && !(_BYTE)v84 (c:57756) and
- * v7[5814] && v7[563] (c:57766). The port models neither branch. The type and flag keys are unidentified.
- * Upgrade path: identify the keys and gate the damage itself.
+ * v7[5814] && v7[563] (c:57766). Byte 563 is Immune (c:422121-422123): Warhead.canDamage already refuses an Immune
+ * target for a warhead that is not temporal, without the test of v7[5814]. The keys of 5814 and 5823 and the argument
+ * v84 are not identified, and the first branch is not modelled. Upgrade path: identify them and gate the damage itself.
  */
 export function underAttackHouse(event: any): unknown | undefined {
     switch (event.type) {
