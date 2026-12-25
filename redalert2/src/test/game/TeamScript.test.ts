@@ -351,8 +351,8 @@ describe('the action table and the inline actions 5, 6, 49 (SPEC-TEAM-29..33)', 
             .toEqual({ above: stalled, far: stalled, negative: stalled });
     });
 
-    test('1.6c AC-21 an id from 0 to 64 with no handler (0) does not complete', () => {
-        expect({ slot: scriptActions[0], run: fiftyUpdates(0) }).toEqual({ slot: undefined, run: stalled });
+    test('1.6c AC-21 an id from 0 to 64 with no handler (2) does not complete', () => {
+        expect({ slot: scriptActions[2], run: fiftyUpdates(2) }).toEqual({ slot: undefined, run: stalled });
     });
 
     test('1.6c AC-22 6,1 on line 2 makes the next update run line 0', () => {
@@ -417,11 +417,11 @@ describe('the action table and the inline actions 5, 6, 49 (SPEC-TEAM-29..33)', 
         });
     });
 
-    test('1.6c AC-30 the scriptActions table holds 65 slots, handlers in 1, 3, 5, 6, 11, 46 and 49 only', () => {
+    test('1.6c AC-30 the scriptActions table holds 65 slots, handlers in 0, 1, 3, 5, 6, 11, 46 and 49 only', () => {
         // Row 1.6d-2 adds Attack Waypoint and Attack Enemy Structure (SPEC-TEAM-104, -105).
         const filled = scriptActions.map((handler, id) => (handler ? id : -1)).filter((id) => id !== -1);
         expect({ count: SCRIPT_ACTION_COUNT, length: scriptActions.length, frozen: Object.isFrozen(scriptActions), filled })
-            .toEqual({ count: 65, length: 65, frozen: true, filled: [1, 3, 5, 6, 11, 46, 49] });
+            .toEqual({ count: 65, length: 65, frozen: true, filled: [0, 1, 3, 5, 6, 11, 46, 49] });
     });
 });
 

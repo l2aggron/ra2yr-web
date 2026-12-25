@@ -1267,6 +1267,14 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * are (task yr-house-anger-nodes, Known gaps in kflow/specs/targeting.md).
      */
     autoTargetScore(candidate: any, shooter: any, weapon: any, distanceLeptons: number, game: any, coordsGiven: boolean = false): number {
+        let score = this.vhpThreatScore(candidate, shooter, weapon, distanceLeptons, game, coordsGiven);
+        if (shooter.rules.distributedFire) {
+            score -= 1e6 * (this.distributedFireHistory.get(candidate) ?? 0);
+        }
+        return score;
+    }
+    /** EvaluateTarget 0x6F7CA0 applies VHPScan before quarry bonuses and ignores DistributedFire. */
+    vhpThreatScore(candidate: any, shooter: any, weapon: any, distanceLeptons: number, game: any, coordsGiven: boolean): number {
         let score = Math.trunc(this.computeThreat(candidate, shooter, weapon, distanceLeptons, game, coordsGiven));
         if (shooter.rules.vhpScan !== VhpScan.None) {
             const projected = candidate.healthTrait.getProjectedHitPoints();
@@ -1283,9 +1291,6 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                     score *= 2;
                 }
             }
-        }
-        if (shooter.rules.distributedFire) {
-            score -= 1e6 * (this.distributedFireHistory.get(candidate) ?? 0);
         }
         return score;
     }

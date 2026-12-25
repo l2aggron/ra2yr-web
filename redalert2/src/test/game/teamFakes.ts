@@ -23,6 +23,7 @@ export interface FakeHouse extends TeamHouse {
 
 /** The TechnoType fields a team reads (TechnoRules satisfies them). */
 export interface FakeRules {
+    armor: number;
     ammo?: number;
     passengers: number;
     threatPosed: number;
@@ -74,6 +75,7 @@ export const STOCK_RECRUITABLE_INI = `
 Zombie=yes
 Recruitable=no
 [Harmless]
+NoThreat=yes
 Recruitable=no
 [Sticky]
 Paralyzed=yes
@@ -107,6 +109,7 @@ Recruitable=no
 [Construction]
 Recruitable=no
 [Selling]
+NoThreat=yes
 Recruitable=no
 [Repair]
 [Rescue]
@@ -131,6 +134,9 @@ export interface FakeOrders {
 
 /** A member's attack trait: the current target and every dropTarget call, with the team the member held then. */
 export interface FakeAttack {
+    chosenWeapon(): unknown;
+    canAttackThroughDisguise(): boolean;
+    vhpThreatScore(): number;
     illegal: boolean;
     isFireIllegal(): boolean;
     selectWeaponVersus(): unknown;
@@ -216,6 +222,7 @@ export function unit(
         healthTrait: { getHitPoints: () => obj.hitPoints },
         rules: {
             passengers: f.passengers ?? 0,
+            armor: 0,
             threatPosed: 0,
             techLevel: 1,
             deploysInto: '',
@@ -270,6 +277,9 @@ export function unit(
             },
         },
         attackTrait: {
+            chosenWeapon() { return obj.primaryWeapon; },
+            canAttackThroughDisguise() { return true; },
+            vhpThreatScore() { return 1; },
             illegal: false,
             isFireIllegal() { return this.illegal; },
             selectWeaponVersus() { return obj.primaryWeapon; },
@@ -311,6 +321,7 @@ export const TAGS = [{ id: '01000001' }, { id: '01000002' }];
 
 /** A map tile of the fake: one object per cell, so identity compares hold. */
 export interface FakeTile {
+    landType?: number;
     rx: number;
     ry: number;
     /** The tile height in levels (Tile.z). */
@@ -350,7 +361,7 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
         const key = `${rx},${ry}`;
         let tile = tiles.get(key);
         if (!tile) {
-            tile = { rx, ry, z: 0 };
+            tile = { rx, ry, z: 0, landType: 0 };
             tiles.set(key, tile);
         }
         return tile;
@@ -358,6 +369,8 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
     const missionControls = readMissionControls(new IniFile(STOCK_RECRUITABLE_INI));
     const game: FakeGame = {
         teams: [],
+        isValidTarget: (obj: any) => obj.isSpawned && !obj.isCrashing,
+        alliances: { haveSharedIntel: () => false },
         isAlliedWithObject: (a, b) => a.owner === b.owner,
         createTarget: (obj, tile) => ({ obj, tile, getBridge: () => undefined }),
         players,
@@ -370,6 +383,7 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
         teamData: { teamTypes: f.teamTypes ?? [] },
         rules: {
             // Stock rulesmd.ini [General]: Stray=2.0, RelaxedStray=3.0, CloseEnough=2.25 (ReadCoord leptons).
+            getLandRules: () => ({ getSpeedModifier: () => 1 }),
             getBuildingNameByIndex: (id) => id === 13 ? 'NAPOWR' : undefined,
             general: { threatPerOccupant: 10, dissolveUnfilledTeamDelay: 5000, stray: 512, relaxedStray: 768, closeEnoughLeptons: 576 },
             // Stock rulesmd.ini:3161 [IQ] GuardArea=2.
@@ -387,6 +401,7 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
             isTagLive: tag => TAGS.includes(tag),
         },
         map: {
+            getTheaterType: () => 0,
             getWaypoint: (n: number) => (waypoints[n] ? { number: n, ...waypoints[n] } : undefined),
             getTileAtWaypoint: (n: number) => waypoints[n],
             tiles: { getByMapCoords: tileAt },
@@ -395,13 +410,14 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
                 getPassableSpeed: (tile: FakeTile) => (game.impassable.has(`${tile.rx},${tile.ry}`) ? 0 : 1),
             },
             tileOccupation: {
+                getBridgeOnTile: () => undefined,
                 // The houses' spawned ground objects on the tile (an aircraft counts as airborne), then
                 // the extra occupants.
                 getGroundObjectsOnTile: (tile: FakeTile) => [
                     ...players.flatMap((p) => p.objects)
                         .filter((o) => o.isSpawned && !o.limboData && !o.isDestroyed && o.type !== ObjectType.Aircraft
                             && cellOf(o.x) === tile.rx && cellOf(o.y) === tile.ry)
-                        .map((o) => Object.assign(o, { isTechno: () => true, isTerrain: () => false })),
+                        .map((o) => Object.assign(o, { isTechno: () => true, isTerrain: () => false, isOverlay: () => false })),
                     ...game.occupants.filter((o) => o.rx === tile.rx && o.ry === tile.ry),
                 ],
             },

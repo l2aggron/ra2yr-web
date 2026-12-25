@@ -11,12 +11,11 @@ import { MISSION_INI_NAMES } from "@/game/type/Mission";
  * 0x6EA610 (Team.validate, SPEC-TEAM-67, -68); `Zombie=` and `Paralyzed=`
  * feed EnterIdleMode of a unit and of an infantryman (team/idleMission.ts,
  * SPEC-TEAM-79).
- * ceiling: `NoThreat` (+4) is not read: TechnoClass::EvaluateTarget refuses
- * such a target (asm:1311995-1311998). UnitClass::Scatter's return on
- * Paralyzed (asm:1436621-1436624) is not ported either. Upgrade path: the
- * target scan for NoThreat; the Scatter gate with the next Scatter row.
+ * `NoThreat` (+4) gates the team scan (asm:1311995-1311998, SPEC-TGT-49).
+ * ceiling: add the Paralyzed return with UnitClass::Scatter (asm:1436621-1436624).
  */
 export class MissionControlRules {
+    public noThreat = false;
     // Retail +0x6, `Recruitable`: a team may take the unit while it is on this
     // mission (0x5B36E0, c:362324-362331). The constructor 0x5B3700 sets 1
     // (c:362334-362347), and LoadFromINI 0x5B3760 reads the key with the
@@ -56,6 +55,7 @@ export class MissionControlRules {
     // Random(0, 2) frames to the next pass (asm:129284-129297).
     public aaRate: number = 0.016;
     readIni(ini: any): this {
+        this.noThreat = ini.getBool("NoThreat", this.noThreat);
         this.zombie = ini.getBool("Zombie", this.zombie);
         this.recruitable = ini.getBool("Recruitable", this.recruitable);
         this.paralyzed = ini.getBool("Paralyzed", this.paralyzed);

@@ -66,7 +66,16 @@ export interface TeamMember {
     inPlayfield?: boolean;
     limboData?: unknown;
     healthTrait?: { getHitPoints(): number };
+    secondaryWeapon?: unknown;
+    onBridge?: boolean;
+    berserkTrait?: { isActive(): boolean };
     rules: {
+        movementZone?: import("@/game/type/MovementZone").MovementZone;
+        turretCount?: number;
+        isGattling?: boolean;
+        c4?: boolean;
+        vhpScan?: import("@/game/type/VhpScan").VhpScan;
+        landTargeting?: number;
         ammo?: number;
         passengers?: number;
         /** TechnoType+0x670 `ThreatPosed`: what GetThreatValue (vtable +0x2C0) of a Foot returns. */
@@ -143,6 +152,9 @@ export interface TeamMember {
      * the team reads it through this structural type, as AttackTrait's own scan does on another unit.
      */
     attackTrait?: {
+        chosenWeapon(member: TeamMember, obj: unknown, tile: TeamTile, game: TeamGame): any;
+        canAttackThroughDisguise(member: TeamMember, obj: unknown, disguise: unknown, game: TeamGame, force: boolean, passive: boolean, scan: boolean): boolean;
+        vhpThreatScore(obj: unknown, member: TeamMember, weapon: unknown, distance: number, game: TeamGame, coordsGiven: boolean): number;
         selectWeaponVersus(member: TeamMember, target: unknown, game: TeamGame, force: boolean, passive: boolean, attackPass: boolean): unknown;
         createAttackTask(game: TeamGame, obj: unknown, tile: TeamTile, weapon: unknown, options: { force: boolean }): Task;
         isFireIllegal(member: TeamMember, target: unknown, game: TeamGame): boolean;
@@ -205,6 +217,7 @@ export interface TeamBuilding {
 
 /** A map tile as the team holds it (CellClass). */
 export interface TeamTile {
+    landType?: LandType;
     onBridgeLandType?: LandType;
     rx: number;
     ry: number;
@@ -243,6 +256,8 @@ export interface TeamTileObject extends Partial<TeamTargetObject> {
 
 /** What a team reads of the game (Game satisfies it). */
 export interface TeamGame {
+    isValidTarget(obj: unknown): boolean;
+    alliances: { haveSharedIntel(a: unknown, b: unknown): boolean };
     isAlliedWithObject(source: { owner?: TeamHouse }, target: any): boolean;
     createTarget(obj: unknown, tile: TeamTile): unknown;
     /** The retail TeamClass vector, in creation order. */
@@ -251,6 +266,7 @@ export interface TeamGame {
     currentTick: number;
     teamData?: { readonly teamTypes: readonly TeamType[] };
     rules: {
+        getLandRules(land: LandType): { getSpeedModifier(speed: SpeedType): number };
         getBuildingNameByIndex(index: number): string | undefined;
         general: {
             threatPerOccupant: number;
@@ -267,7 +283,7 @@ export interface TeamGame {
         /** `[IQ] GuardArea`, Rules+0x1440 (SPEC-TEAM-79). */
         iq: { guardArea: number };
         /** GetMissionControl 0x5B3A00: the [MissionControl] record of a mission (SPEC-TEAM-67, -79). */
-        missionControl(mission: Mission): { recruitable: boolean; zombie: boolean; paralyzed: boolean };
+        missionControl(mission: Mission): { noThreat: boolean; recruitable: boolean; zombie: boolean; paralyzed: boolean };
     };
     triggers: {
         createTeamTag(id: string): { id: string } | undefined;
@@ -276,6 +292,7 @@ export interface TeamGame {
         isTagLive(tag: { id: string }): boolean;
     };
     map: {
+        getTheaterType(): number;
         getWaypoint(n: number): { rx: number; ry: number } | undefined;
         getTileAtWaypoint(n: number): TeamTile | undefined;
         tiles: { getByMapCoords(rx: number, ry: number): TeamTile | undefined | null };
@@ -284,7 +301,10 @@ export interface TeamGame {
         terrain: {
             getPassableSpeed(tile: TeamTile, speedType: SpeedType, isInfantry: boolean, bridgeLevel: boolean, ignoredBlockers?: any[], skipBlockerCheck?: boolean): number;
         };
-        tileOccupation: { getGroundObjectsOnTile(tile: TeamTile): readonly TeamTileObject[] };
+        tileOccupation: {
+            getBridgeOnTile(tile: TeamTile): { tileElevation: number } | undefined;
+            getGroundObjectsOnTile(tile: TeamTile): readonly TeamTileObject[];
+        };
     };
     getAllPlayers(): readonly any[];
 }

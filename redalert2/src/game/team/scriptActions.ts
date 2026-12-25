@@ -1,3 +1,4 @@
+import { greatestThreat, quarryThreatFlags } from "./greatestThreat";
 import { cellObject } from "./cellObject";
 import { findEnemyStructure } from "./enemyStructure";
 import { ObjectType } from "@/engine/type/ObjectType";
@@ -10,12 +11,12 @@ import { Mission } from "@/game/type/Mission";
 /**
  * The action table of the script stepper: the switch of TeamClass::Update 0x6E9140
  * (c:617728-618193) on the action id of the current line (yr-port 1.6c, SPEC-TEAM-29; actions 3 and
- * 11 since 1.6d, 1 and 46 since 1.6d-2). Spec: kflow/specs/teams-scripts.md SPEC-TEAM-29..33, -97..106. `c:N` is a line of
+ * 11 since 1.6d, 1 and 46 since 1.6d-2, 0 since 1.6d-3). Spec: kflow/specs/teams-scripts.md SPEC-TEAM-29..33, -97..108. `c:N` is a line of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c.
  *
  * Retail calls 22 out-of-line handlers as (&line, first): ids 0, 1, 3, 8, 9, 10, 11, 14, 15, 16, 42,
  * 46, 47, 48, 51, 53, 54, 55, 56, 57, 58 and 59. This table holds 3 and 11 (row 1.6d, SPEC-TEAM-97,
- * -98), 1 and 46 (row 1.6d-2). Row 1.6d-3 adds 0 and 16, row 3.3 the rest. The other ids are inline in the switch;
+ * -98), 1 and 46 (row 1.6d-2). Row 1.6d-3 adds 0, row 1.6d-4 adds 16, row 3.3 the rest. The other ids are inline in the switch;
  * this table holds 5, 6 and 49. Row 1.6e adds 7, 12, 23, 38, 39 and 40; row 3.3 the rest.
  * The default case (2, an id above 64, the -1 of the cursor -1) returns without setting +0x80
  * (c:618192-618193). A slot with no handler does the same: the line never completes. Stalling is
@@ -29,6 +30,17 @@ export type ScriptAction = (team: Team, line: ScriptLine, firstCall: boolean) =>
 
 /** The ids 0..64 of the switch. */
 export const SCRIPT_ACTION_COUNT = 65;
+
+/** 0x6ED090, c:620447-620530. Even a completed line coordinates its last target. */
+function attackQuarryType(team: Team, line: ScriptLine): void {
+    if (!team.missionTarget && team.members.length) {
+        const leader = team.fetchLeader();
+        team.assignMissionTarget(leader && greatestThreat(leader, team.game,
+            quarryThreatFlags(line.argument), team.type.onlyTargetHouseEnemy));
+    }
+    if (!team.missionTarget || !team.members.length || team.allOutOfAmmo()) team.stepCompleted = true;
+    team.coordinateAttack();
+}
 
 function attackOrFinish(team: Team): void {
     if (team.missionTarget && !team.allOutOfAmmo()) {
@@ -203,6 +215,8 @@ function registerSuccess(team: Team): void {
 export const scriptActions: readonly (ScriptAction | undefined)[] = Object.freeze(
     Array.from({ length: SCRIPT_ACTION_COUNT }, (_, id): ScriptAction | undefined => {
         switch (id) {
+            case 0:
+                return attackQuarryType;
             case 1:
                 return attackWaypoint;
             case 3:
