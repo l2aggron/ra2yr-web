@@ -464,7 +464,8 @@ describe('retail ReadDouble key fixture', () => {
             }
         }
         expect(offenders).toEqual([]);
-    });
+        // Reads every source file: a cold disk under a parallel run took 5.5 s (laptop, 2026-12-25).
+    }, 30_000);
 });
 
 describe('stock ReadDouble keys hold float32 (AC-6)', () => {
