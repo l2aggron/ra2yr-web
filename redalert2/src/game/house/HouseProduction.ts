@@ -121,7 +121,7 @@ export class HouseProduction {
     abandon(building: Building, oldOwner: Player): void {
         const item = this.item(building);
         if (!item) return;
-        item.refund(oldOwner);
+        item.refund(oldOwner, this.game.sellTrait.computePurchaseValue(item.rules, oldOwner));
         this.choices.get(oldOwner)?.delete(item.rules.type);
         this.items.delete(building);
     }

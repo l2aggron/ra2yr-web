@@ -33,7 +33,8 @@ export class HouseFactory {
         this.stage++;
     }
 
-    refund(house: Player): void {
-        house.credits += this.creditsEach - this.balance;
+    /** Abandon (c:168932-168936) prices the type again for the former owner. */
+    refund(house: Player, currentPrice: number): void {
+        house.credits += currentPrice - this.balance;
     }
 }

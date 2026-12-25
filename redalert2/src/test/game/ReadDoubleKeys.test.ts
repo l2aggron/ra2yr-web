@@ -171,7 +171,7 @@ const ROWS: Row[] = [
     ["ShipSinkingWeight", "General", "f64", 1073240, "game/rules/GeneralRules.ts"],
     ["IceCrackingWeight", "General", "f64", 1073250, null],
     ["IceBreakingWeight", "General", "f64", 1073260, null],
-    ["PlacementDelay", "General", "f64", 1073278, null],
+    ["PlacementDelay", "General", "f64", 1073278, "game/rules/GeneralRules.ts"],
     ["TrackedUphill", "General", "f64", 1073288, "game/rules/GeneralRules.ts"],
     ["TrackedDownhill", "General", "f64", 1073298, "game/rules/GeneralRules.ts"],
     ["WheeledUphill", "General", "f64", 1073308, "game/rules/GeneralRules.ts"],
@@ -383,8 +383,8 @@ describe('retail ReadDouble key fixture', () => {
             ROWS.filter((row) => row[2] === store && (row[4] !== null) === isRead).length;
         expect(ROWS.length).toBe(319);
         expect(new Set(ROWS.map(([key, section]) => `${section}:${key}`)).size).toBe(319);
-        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 93, 16, 28]);
-        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 76, 6, 14]);
+        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 94, 16, 28]);
+        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 75, 6, 14]);
     });
 
     test('AC-5: no listed key is read by getNumber or getFixed', () => {

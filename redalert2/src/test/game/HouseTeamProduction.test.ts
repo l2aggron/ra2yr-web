@@ -3,10 +3,11 @@ import { expect, test } from 'bun:test';
 import { ObjectType as O } from '@/engine/type/ObjectType';
 import { Game } from '@/game/Game';
 import { Team } from '@/game/team/Team';
-import { FactoryType as F } from '@/game/rules/TechnoRules';
+import { FactoryType as F, TechnoRules } from '@/game/rules/TechnoRules';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
 import { FactoryStatus, FactoryTrait } from '@/game/gameobject/trait/FactoryTrait';
 import { NotifyOwnerChange } from '@/game/gameobject/trait/interface/NotifyOwnerChange';
+import { NotifyUnspawn } from '@/game/gameobject/trait/interface/NotifyUnspawn';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { TechnoTypeExistsCondition } from '@/game/trigger/condition/TechnoTypeExistsCondition';
 import { HouseProduction, updateComputerHouses } from '@/game/house/HouseProduction';
@@ -140,14 +141,15 @@ test('3.4b AC-8 empty demand', () => {
     f.choose();
     expect(f.draws).toEqual([draw, draw, draw]);
 });
-for (let flags = 0; flags < 8; flags++) {
+for (let flags = 0; flags < 16; flags++) {
     test('3.4b AC-9 flags ' + flags, () => {
         const f = fixture(), t = f.team(1);
         t.type.reinforce = !!(flags & 1);
         t.isForcedActive = !!(flags & 2);
         t.isHasBeen = !!(flags & 4);
+        t.isFullStrength = !!(flags & 8);
         f.choose();
-        expect(f.choice()).toBe([0, 1, 3, 5, 7].includes(flags) ? 'A' : undefined);
+        expect(f.choice()).toBe([0, 1, 3, 5, 7, 8, 9].includes(flags) ? 'A' : undefined);
     });
 }
 test('3.4b AC-10 multiplicity', () => {
@@ -208,6 +210,40 @@ test('3.4b AC-17 tech', () => {
         expect(computerCanBuild(f.house, f.types[0])).toBe(false);
     }
 });
+test('3.4b AC-17 PrerequisiteOverride bypasses tech level', () => {
+    const f = fixture();
+    Object.assign(f.types[0], { prerequisiteOverride: [f.b.name], techLevel: -1, buildLimit: 1 });
+    expect(computerCanBuild(f.house, f.types[0])).toBe(true);
+});
+test('3.4b AC-17 Secret Lab bypasses tech level', () => {
+    const f = fixture();
+    f.b.secretProduction = f.types[0];
+    Object.assign(f.types[0], { techLevel: -1, buildLimit: 1 });
+    expect(computerCanBuild(f.house, f.types[0])).toBe(true);
+});
+for (const count of [1, 2, 3]) {
+    test('3.4b AC-17 BuildLimit -2 with built count ' + count, () => {
+        const f = fixture();
+        Object.assign(f.types[0], { prerequisiteOverride: [f.b.name], buildLimit: -2 });
+        f.house.getLimitedUnitsBuilt = (name: string) => name === 'A' ? count : 0;
+        expect(computerCanBuild(f.house, f.types[0])).toBe(count < 2);
+    });
+}
+test('3.4b AC-17 missing stolen tech', () => {
+    const f = fixture();
+    f.house.production.meetsStolenTech = (type: TechnoRules) => type !== f.types[0];
+    expect(computerCanBuild(f.house, f.types[0])).toBe(false);
+});
+for (const field of ['requiredHouses', 'forbiddenHouses']) {
+    test('3.4b AC-17 refused by ' + field, () => {
+        const f = fixture();
+        Object.assign(f.types[0], {
+            isAvailableTo: TechnoRules.prototype.isAvailableTo, requiredHouses: [], forbiddenHouses: [],
+            [field]: [field === 'requiredHouses' ? 'Russians' : 'Americans'],
+        });
+        expect(computerCanBuild(f.house, f.types[0])).toBe(false);
+    });
+}
 test('3.4b AC-18 next building tick', () => {
     const f = fixture();
     f.team(1);
@@ -264,6 +300,14 @@ test('3.4b AC-24 hold', () => {
     expect(f.hp.item(f.b)?.stage).toBe(0);
     f.tick(5);
     expect(f.hp.item(f.b)?.stage).toBe(1);
+});
+test('3.4b AC-25 first debit uses the new stage', () => {
+    const f = fixture();
+    f.types[0].cost = 53;
+    f.start();
+    f.tick(3);
+    expect(f.hp.item(f.b)?.stage).toBe(1);
+    expect(f.hp.item(f.b)?.balance).toBe(52);
 });
 test('3.4b AC-25 exact cost', () => {
     const f = fixture();
@@ -324,6 +368,28 @@ test('3.4b AC-31 capture', () => {
     f.b.factoryTrait[NotifyOwnerChange.onChange](f.b, f.house, f.game);
     expect(f.house.credits).toBe(500);
     expect(f.choice()).toBeUndefined();
+});
+test('3.4b AC-31 unspawn refunds a partial item once', () => {
+    const f = fixture();
+    f.start();
+    f.tick(3);
+    expect(f.house.credits).toBe(499);
+    f.b.factoryTrait[NotifyUnspawn.onUnspawn](f.b, f.game);
+    expect(f.house.credits).toBe(500);
+    expect(f.hp.item(f.b)).toBeUndefined();
+    f.b.factoryTrait[NotifyUnspawn.onUnspawn](f.b, f.game);
+    expect(f.house.credits).toBe(500);
+});
+test('3.4b AC-31 capture refunds at the current price for the old owner', () => {
+    const f = fixture();
+    f.start();
+    f.tick(3);
+    expect(f.hp.item(f.b)?.balance).toBe(100);
+    f.game.sellTrait.computePurchaseValue = (type: TechnoRules, owner: unknown) =>
+        type === f.types[0] && owner === f.house ? 121 : 101;
+    f.b.owner = {};
+    f.b.factoryTrait[NotifyOwnerChange.onChange](f.b, f.house, f.game);
+    expect(f.house.credits).toBe(520);
 });
 function engine() {
     const { dir, searched } = locateGameRes();

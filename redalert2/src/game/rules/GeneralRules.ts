@@ -236,7 +236,7 @@ export class GeneralRules {
     public readIni(ini: IniReader): void {
         const probability = ini.getNumberArray('FillEarliestTeamProbability');
         if (probability.length) this.fillEarliestTeamProbability = probability.map(Math.trunc);
-        this.placementDelay = ini.getNumber('PlacementDelay', this.placementDelay);
+        this.placementDelay = ini.getDouble('PlacementDelay', this.placementDelay);
         this.aiCaptureNormal = ini.getNumberArray('AICaptureNormal').map(Math.trunc);
         this.aiCaptureWounded = ini.getNumberArray('AICaptureWounded').map(Math.trunc);
         this.aiCaptureLowPower = ini.getNumberArray('AICaptureLowPower').map(Math.trunc);

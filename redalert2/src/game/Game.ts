@@ -122,8 +122,8 @@ export class Game {
     public triggers = new TriggerManager();
     // TeamTypes, ScriptTypes and TaskForces of aimd.ini and the map (GameFactory.create, SPEC-TEAM-1).
     public teamData?: TeamData;
-    // The live teams in creation order, retail's TeamClass vector (game/team/Team.ts, SPEC-TEAM-44).
     declare houseProduction?: HouseProduction;
+    // The live teams in creation order, retail's TeamClass vector (game/team/Team.ts, SPEC-TEAM-44).
     public teams: Team[] = [];
     public localPlayer: any;
     public mapShroudTrait: any;
@@ -1445,8 +1445,8 @@ export class Game {
         return {
             countdownTimer: this.countdownTimer.debugGetState(),
             afterTick: this.afterTickCallbacks.map((entry) => ({ kind: entry.kind, subject: entry.subjectId })),
-            ...(this.houseProduction ? { houseProduction: this.houseProduction.debugState() } : {}),
             ...(this.teams.length ? { teams: debugTeams(this) } : {}),
+            ...(this.houseProduction ? { houseProduction: this.houseProduction.debugState() } : {}),
         };
     }
     getFieldsHash(): number {
