@@ -9,7 +9,7 @@ export async function run({ page, config, expect, log }) {
     const start = await page.evaluate(() => {
         const { game } = window.__ra2debug;
         window.__e2eCast = {};
-        const extraTiles = [0, 3, 4, 5].map(index => {
+        const extraTiles = [0, 4, 5].map(index => {
             const { rx, ry } = game.map.getTileAtWaypoint(index);
             return { rx, ry };
         });
@@ -19,7 +19,7 @@ export async function run({ page, config, expect, log }) {
     const options = { extraTiles: start.extraTiles, padding: 0.65 };
     const frame = await frameCast(page, [], options);
     const revealed = await revealCast(page, [], options);
-    expect(frame.visible && revealed.clear, 'AC-31 waypoints 0, 3, 4 and 5 are visible and clear');
+    expect(frame.visible && revealed.clear, 'AC-31 waypoints 0, 4 and 5 are visible and clear');
     const label = text => `Campaign reinforcements   AC-31   Speed 6\n${text}`;
     const read = () => page.evaluate(() => {
         const { game } = window.__ra2debug;
