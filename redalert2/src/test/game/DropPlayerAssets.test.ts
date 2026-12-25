@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { lossGame } from './lossHarness';
 import { DockTrait } from '@/game/gameobject/trait/DockTrait';
 import { DropPlayerAction } from '@/game/action/DropPlayerAction';
+import { ResignGameAction } from '@/game/action/ResignGameAction';
 import { AllianceStatus } from '@/game/Alliances';
 import { Player } from '@/game/Player';
 import { ObjectType } from '@/engine/type/ObjectType';
@@ -71,6 +72,22 @@ for (const [name, mode] of [
         drop();
         expect(tank.isDestroyed).toBe(true);
         expect(first.credits).toBe(0);
+    });
+}
+
+for (const Leave of [DropPlayerAction, ResignGameAction]) {
+    test(`${Leave.name}: two allies leave in one turn, the third gets everything once`, () => {
+        const { game, lost, first, best, spawn } = fixedTeam();
+        game.alliances.setAlliance(best, first, AllianceStatus.Formed);
+        const tank = spawn('MTNK', lost);
+        // The second record of `best` hands nothing over again.
+        for (const player of [best, lost, best]) {
+            const action = new Leave(game, first.name);
+            action.player = player;
+            action.process();
+        }
+        expect(tank.owner.name).toBe(first.name);
+        expect([first.credits, best.credits, lost.credits]).toEqual([101, 0, 0]);
     });
 }
 

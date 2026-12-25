@@ -1403,6 +1403,7 @@ export class Game {
                 ally.credits += creditsPerAlly;
             }
             allies[0].credits += remainder;
+            player.credits = 0;
             return true;
         }
         return false;
