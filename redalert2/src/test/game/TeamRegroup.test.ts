@@ -11,7 +11,7 @@ import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { GeneralRules } from '@/game/rules/GeneralRules';
-import { createTeam, debugTeams, pushTeamsHash, type Team } from '@/game/team/Team';
+import { createTeam, debugTeams, pushTeamsHash, type Team, type TeamTarget, type TeamTile } from '@/game/team/Team';
 import type { TeamType } from '@/game/team/TeamTypes';
 import {
     building, centre, E1, fakeTask, house, inf, setup, tank, teamType,
@@ -38,7 +38,11 @@ function member(team: Team, owner: FakeHouse, rx: number, ry: number, initiated 
 }
 
 const stop = (team: Team) => (team as any).stop();
-const cell = (tile: { rx: number; ry: number } | undefined) => (tile ? [tile.rx, tile.ry] : null);
+/** A cell as [rx, ry]; the stop writes a cell into the Focus, so a TeamTarget here is a TeamTile. */
+const cell = (target: TeamTarget | undefined) => {
+    const tile = target as TeamTile | undefined;
+    return tile ? [tile.rx, tile.ry] : null;
+};
 /** The target cells of the member's MoveTasks that are not being cancelled. */
 const moves = (obj: FakeObject) => obj.unitOrderTrait.tasks
     .filter((task) => task instanceof MoveTask && !(task as MoveTask).isCancelling())
@@ -404,10 +408,11 @@ describe('the focus in the hash and the debug view', () => {
         team.focus = game.tileAt(12, 14);
         const second = hash();
         expect(new Set([none, first, second]).size).toBe(3);
-        // The focus follows the closest member's id: -1 for none, else rx, ry. Since 1.6c the guard
-        // and suspend timers (start, time left: 0,0,0,0 from the constructor) follow the focus.
+        // The focus follows the closest member's id: -1 for none, else rx, ry. Since 1.6d the mission
+        // target +0x3C (-1 for none) follows the focus (SPEC-TEAM-50, -94); since 1.6c the guard and
+        // suspend timers (start, time left: 0,0,0,0 from the constructor) follow that.
         const closest = team.closestMember!.id;
-        expect([none.endsWith(`,${closest},-1,0,0,0,0,${team.members.map((m) => [m.id, m.teamGroup, 1, 1].join(',')).join(',')}`), first.includes(`,${closest},12,13,`)])
+        expect([none.endsWith(`,${closest},-1,-1,0,0,0,0,${team.members.map((m) => [m.id, m.teamGroup, 1, 1].join(',')).join(',')}`), first.includes(`,${closest},12,13,`)])
             .toEqual([true, true]);
     });
 
@@ -524,7 +529,7 @@ describe.skipIf(!gameRes.dir)('team-regroup in a real game (xeb5 skirmish)', () 
         // A running team under strength stops at its next update (SPEC-TEAM-19).
         team.isRunning = true;
         game.update();
-        const focus = team.focus;
+        const focus = team.focus as TeamTile | undefined;
         const stray = game.rules.general.stray;
         const outside = !focus ? [] : soldiers.filter((s: any) => {
             const p = s.position.getMapPosition();

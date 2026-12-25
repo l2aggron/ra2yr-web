@@ -540,6 +540,22 @@ const gameRes = locateGameRes();
  */
 const SOV06LMD_ACTION_IDS = [0, 1, 3, 5, 11, 16, 46, 49];
 
+/**
+ * The distinct arguments of the out-of-line actions in sov06lmd's own scripts, measured by AC-34 on
+ * 2026-12-14 (yr-port 1.6d step 1). 0: QuarryType; 1, 3, 16: waypoint index; 11: Mission id; 46:
+ * BuildingTypes index in the low 16 bits, the selector in the high 16 bits.
+ */
+const SOV06LMD_ACTION_ARGUMENTS: Record<number, number[]> = {
+    0: [1, 2, 4, 5, 6, 7, 9],
+    1: [29],
+    3: [0, 4, 5, 7, 8, 16, 29, 32, 35],
+    // 5 Guard, 11 Area Guard, 15 Hunt.
+    11: [5, 11, 15],
+    16: [0, 21, 22, 23],
+    // 0x20009, 0x2000D, 0x20043: selector 2 (nearest); 0x30009: selector 3 (farthest).
+    46: [13, 14, 25, 65, 67, 131081, 131085, 131139, 196617],
+};
+
 describe.skipIf(!gameRes.dir)('team-data: sov06lmd', () => {
     let gamePromise: Promise<any> | undefined;
     async function sov06(): Promise<{ game: any; mapFile: any }> {
@@ -582,5 +598,33 @@ describe.skipIf(!gameRes.dir)('team-data: sov06lmd', () => {
         }
         expect(ids).toEqual([...raw].sort((a, b) => a - b));
         expect(ids).toEqual(SOV06LMD_ACTION_IDS);
+    }, TIMEOUT_MS);
+
+    /** The distinct arguments of each action of the local scripts, ascending. */
+    async function argumentsByAction(): Promise<Record<number, number[]>> {
+        const { game } = await sov06();
+        const byAction: Record<number, number[]> = {};
+        for (const s of game.teamData.scriptTypes.filter((t: any) => !t.isGlobal)) {
+            for (const line of s.lines) {
+                (byAction[line.action] ??= []).push(line.argument);
+            }
+        }
+        for (const action of Object.keys(byAction)) {
+            byAction[+action] = [...new Set(byAction[+action])].sort((a, b) => a - b);
+        }
+        return byAction;
+    }
+
+    test('1.6d AC-33 the argument of every action-3 line resolves to a waypoint tile', async () => {
+        const { game } = await sov06();
+        const waypoints = (await argumentsByAction())[3] ?? [];
+        expect(waypoints.length).toBeGreaterThan(0);
+        expect(waypoints.filter((n) => !game.map.getTileAtWaypoint(n))).toEqual([]);
+    }, TIMEOUT_MS);
+
+    test('1.6d AC-34 the argument sets of the actions 0, 1, 3, 11, 16 and 46 are the pinned sets', async () => {
+        const byAction = await argumentsByAction();
+        const pinned = Object.fromEntries(Object.keys(SOV06LMD_ACTION_ARGUMENTS).map((action) => [action, byAction[+action] ?? []]));
+        expect(pinned).toEqual(SOV06LMD_ACTION_ARGUMENTS);
     }, TIMEOUT_MS);
 });

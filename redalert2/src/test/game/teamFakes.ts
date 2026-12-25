@@ -1,8 +1,8 @@
 // Fakes of the narrow interfaces of Team.ts (yr-port 1.6b-1 team-object, 1.6b-2a team-zone,
 // 1.6b-2b team-member-orders, 1.6b-2c team-regroup, 1.6b-2b-2 team-member-missions, 1.6b-2b-3
-// team-idle-mission, 1.6c script-stepper). Shared by TeamObject.test.ts, TeamZone.test.ts,
-// TeamMemberOrders.test.ts, TeamRegroup.test.ts, TeamMemberMissions.test.ts, TeamIdleMission.test.ts
-// and TeamScript.test.ts.
+// team-idle-mission, 1.6c script-stepper, 1.6d script-orders-sov06). Shared by TeamObject.test.ts,
+// TeamZone.test.ts, TeamMemberOrders.test.ts, TeamRegroup.test.ts, TeamMemberMissions.test.ts,
+// TeamIdleMission.test.ts, TeamScript.test.ts and TeamScriptOrders.test.ts.
 import { IniFile } from '@/data/IniFile';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { DockableTrait } from '@/game/gameobject/trait/DockableTrait';
@@ -127,7 +127,7 @@ export interface FakeOrders {
 
 /** A member's attack trait: the current target and every dropTarget call, with the team the member held then. */
 export interface FakeAttack {
-    currentTarget: { obj?: unknown } | undefined;
+    currentTarget: { obj?: unknown; tile?: { rx: number; ry: number } } | undefined;
     dropped: { target: unknown; team: unknown }[];
     dropTarget(obj: TeamMember, target: unknown): void;
 }
@@ -306,6 +306,8 @@ export interface FakeGame extends TeamGame {
     players: FakeHouse[];
     /** Tiles of speed 0 for every speed type, as "rx,ry". */
     impassable: Set<string>;
+    /** Tiles outside the usable area (`map.isWithinBounds` false), as "rx,ry". */
+    offMap: Set<string>;
     /** Ground objects on tiles beside the houses' objects. */
     occupants: FakeOccupant[];
     tileAt(rx: number, ry: number): FakeTile;
@@ -332,6 +334,7 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
         teams: [],
         players,
         impassable: new Set(),
+        offMap: new Set(),
         occupants: [],
         tileAt,
         isCampaign: f.isCampaign ?? false,
@@ -351,6 +354,7 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
             getWaypoint: (n: number) => (waypoints[n] ? { number: n, ...waypoints[n] } : undefined),
             getTileAtWaypoint: (n: number) => waypoints[n],
             tiles: { getByMapCoords: tileAt },
+            isWithinBounds: (tile: { rx: number; ry: number }) => !game.offMap.has(`${tile.rx},${tile.ry}`),
             terrain: {
                 getPassableSpeed: (tile: FakeTile) => (game.impassable.has(`${tile.rx},${tile.ry}`) ? 0 : 1),
             },

@@ -417,10 +417,11 @@ describe('the action table and the inline actions 5, 6, 49 (SPEC-TEAM-29..33)', 
         });
     });
 
-    test('1.6c AC-30 the scriptActions table holds 65 slots, handlers in 5, 6 and 49 only', () => {
+    test('1.6c AC-30 the scriptActions table holds 65 slots, handlers in 3, 5, 6, 11 and 49 only', () => {
+        // Restated by 1.6d: slots 3 (0x6EC7D0) and 11 (0x6ED7E0) hold handlers (SPEC-TEAM-97, -98).
         const filled = scriptActions.map((handler, id) => (handler ? id : -1)).filter((id) => id !== -1);
         expect({ count: SCRIPT_ACTION_COUNT, length: scriptActions.length, frozen: Object.isFrozen(scriptActions), filled })
-            .toEqual({ count: 65, length: 65, frozen: true, filled: [5, 6, 49] });
+            .toEqual({ count: 65, length: 65, frozen: true, filled: [3, 5, 6, 11, 49] });
     });
 });
 
