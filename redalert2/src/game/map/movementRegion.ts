@@ -40,6 +40,7 @@ export function cellPassability(map: RegionMap, rules: RegionRules, tile: Cell):
     const objects = map.tileOccupation.getGroundObjectsOnTile(tile);
     const wall = objects.find(o => o.isBuilding?.() && o.rules?.wall);
     if (wall) return wall.rules.crushable ? 1 : 2;
+    // ceiling: only the first overlay counts. A wall overlay under the side cell of a high bridge reads as rock.
     const overlay = objects.find(o => o.isOverlay())?.rules;
     if (overlay) {
         if (overlay.crushable) return 1;
