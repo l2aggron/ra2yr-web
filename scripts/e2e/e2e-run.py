@@ -193,9 +193,13 @@ def wait_served(job, vite, port, tree, err_path):
             if owner not in job.pids():
                 raise RuntimeError(f"port {port} answers but its listener (pid {owner}) is not this run's")
             m_status, m_type = fetch(base + "/gameres/manifest.json")
+            if m_status is None:
+                continue  # a slow first answer on a paging machine is no verdict; the deadline decides
             if not (m_status == 200 and m_type.startswith("application/json")):
                 raise RuntimeError(f"/gameres/ mount is not live ({m_status} {m_type}); check {GAMERES}")
             fs_status, _ = fetch(f"{base}/@fs/{tree_fs}")
+            if fs_status is None:
+                continue
             if fs_status != 200:
                 raise RuntimeError(f"server on {port} does not serve {tree} (/@fs/ answered {fs_status})")
             log(f"served: pid {owner} in this run's job, gameres {m_type}, /@fs/<tree> 200")

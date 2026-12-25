@@ -1,4 +1,5 @@
-﻿import { ObjectType } from '@/engine/type/ObjectType';
+import { AutoRepairTrait } from '@/game/gameobject/trait/AutoRepairTrait';
+import { ObjectType } from '@/engine/type/ObjectType';
 import { ActionsApi } from '@/game/api/ActionsApi';
 import { GameApi } from '@/game/api/GameApi';
 import { OrderType } from '@/game/order/OrderType';
@@ -9,7 +10,15 @@ import type { ActionQueue } from '@/game/action/ActionQueue';
 export const moonHouses = ['Americans', 'Alliance', 'YuriCountry'];
 // Event 57 in 08B8E03C, 08BE205C and 08BEB06C, indices 300..303 and 354.
 export const moonObjectives = ['YACNST', 'YAPOWR', 'YABRCK', 'YAWEAP', 'YACOMD'];
-const plan = ['NAPOWR', 'NAHAND', 'NAWEAP', 'NARADR', 'NATECH', 'NAINDP'];
+// Revisit the opening after losses. Flak cannons need fifty power each.
+const plan = ['NAPOWR', 'NAHAND', 'NAWEAP', 'NAPOWR', 'NAPOWR', 'NARADR',
+    'NAPOWR', 'NATECH', 'NAPOWR', 'NAPOWR', 'NAINDP', 'NAWEAP', 'NAPOWR', 'NADEPT', 'NAWEAP'];
+// 08916D7C and 0891670C pay only after the last survivor dies.
+const rewards = [{ rx: 75, ry: 101 }, { rx: 86, ry: 54 }];
+const tanks = ['HTNK', 'APOC'];
+const antiAir = ['HTK', 'LUNR', 'APOC'];
+const defences = ['NAFLAK', 'NAFLAK', 'NALASR', 'NAFLAK', 'NAFLAK', 'NALASR',
+    'NAFLAK', 'NAFLAK', 'NALASR', 'NAFLAK', 'NAFLAK', 'NALASR'];
 
 function* sites(anchor: any, first: number, last: number) {
     for (let r = first; r <= last; r++) {
@@ -24,14 +33,15 @@ function* sites(anchor: any, first: number, last: number) {
 }
 
 function* front(yard: any) {
-    for (let dx = -6; dx <= 6; dx++) {
-        for (let dy = -6; dy <= 6; dy++) yield { rx: yard.tile.rx + dx, ry: yard.tile.ry + dy };
+    for (const [dx, dy] of [[-5, -4], [-1, -6], [-6, 0], [3, -5], [-5, 4], [0, -4]]) {
+        yield { rx: yard.tile.rx + dx, ry: yard.tile.ry + dy };
     }
+    yield* sites(yard, 4, 9);
 }
 
 const byId = (a: any, b: any) => a.id - b.id;
 const id = (o: any) => o.id;
-const distance = (o: any) => Math.hypot(o.tile.rx - 112, o.tile.ry - 135);
+const distance = (a: any, b: any) => Math.hypot(a.tile.rx - b.tile.rx, a.tile.ry - b.tile.ry);
 
 // ceiling: a fixed opening and attack schedule for sov06lmd on Normal. Call before each turn.
 export function missionPlayer(game: any, name: string, factory: ActionFactory, queue: ActionQueue, goal: 'win' | 'lose') {
@@ -66,6 +76,17 @@ export function missionPlayer(game: any, name: string, factory: ActionFactory, q
         }
     }
 
+    const shroud = game.mapShroudTrait.getPlayerShroud(player);
+    const seen = (o: any) => !shroud.isShrouded(o.tile, o.tileElevation);
+    const army = new Set<number>();
+    let houseIndex = 0;
+    let gathering = 0;
+    let leaving = false;
+    let sweepUntil = 0;
+    let sold = false;
+    const collecting = new Map<number, number>();
+    const rally = { tile: { rx: 99, ry: 120 } };
+
     return () => {
         const tick = game.currentTick;
         if (tick % 30) return;
@@ -79,72 +100,148 @@ export function missionPlayer(game: any, name: string, factory: ActionFactory, q
         const has = (type: string) => owned.find((o: any) => o.name === type);
         const count = (type: string) => owned.filter((o: any) => o.name === type).length;
         const yard = has('NACNST');
-        const minds = game.getPlayerByName('YuriCountry').getOwnedObjects()
-            .filter((o: any) => o.name === 'MIND').sort(byId);
+        const enemies = moonHouses.map(h => game.getPlayerByName(h).getOwnedObjects());
+        const threats = enemies.flat().filter(o => seen(o) &&
+            ['MIND', 'YAPSYT', 'LTNK', 'YTNK', 'LUNR', 'DISK', 'YAGGUN', 'TELE'].includes(o.name)).sort(byId);
         if (!yard && tick < 3000) {
-            const mind = minds.find((o: any) => o.tile.rx > 100);
-            if (tick === 900 && mind) {
+            const mind = threats.find(o => o.name === 'MIND' && o.tile.rx > 100);
+            if (tick >= 900 && mind) {
                 actions.orderUnits(units.filter((o: any) => o.name === 'LUNR').map(id), OrderType.Attack, mind.id);
             }
             const mcv = has('SMCV');
             if (mcv && tick >= 1500 && tick % 150 === 0) deploy(mcv);
             return;
         }
-        if (yard) {
-            const next = has('NAHAND') && count('NAPOWR') < 5 ? 'NAPOWR'
-                : plan.find(type => !has(type)) ?? (count('NAWEAP') < 3 ? 'NAWEAP' : undefined);
-            build(QueueType.Structures, next, sites(yard, 3, 12));
-            build(QueueType.Armory, has('NAHAND') && count('NAFLAK') < 4 ? 'NAFLAK' : undefined, front(yard));
-        }
-        if (has('NAWEAP') && production.getQueue(QueueType.Vehicles).currentSize === 0 && tick % 150 === 0) {
-            const vehicle = tick < 8000 ? 'HTK' : tick < 13000 ? 'APOC' : 'HTNK';
-            actions.queueForProduction(QueueType.Vehicles, ObjectType.Vehicle, vehicle, 2);
-        }
-
-        if (tick < 27000) {
-            const mind = minds.find((o: any) => o.tile.rx > 85 && o.tile.ry > 108);
-            if (mind && tick % 90 === 0) {
-                const guards = units.filter((o: any) => ['DRON', 'LUNR'].includes(o.name));
-                if (guards.length) actions.orderUnits(guards.map(id), OrderType.Attack, mind.id);
+        for (const o of owned) {
+            if (o.isBuilding() && o.rules.repairable && o.rules.clickRepairable &&
+                o.healthTrait.health < 100 && o.traits.get(AutoRepairTrait).isDisabled()) {
+                actions.toggleRepairWrench(o.id);
             }
-            return;
+        }
+        if (!sold && houseIndex === 2 && player.credits < 1600 && has('NAWEAP')) {
+            sold = true;
+            const keep = has('NAWEAP');
+            for (const o of owned) {
+                if (o !== keep && ['NAHAND', 'NAWEAP', 'NARADR', 'NALASR'].includes(o.name)) {
+                    actions.sellBuilding(o.id);
+                }
+            }
+        }
+        if (yard && !sold) {
+            const missing = (list: string[]) => list.find((type, i) =>
+                count(type) < list.slice(0, i + 1).filter(t => t === type).length &&
+                production.isAvailableForProduction(game.rules.getBuilding(type)));
+            build(QueueType.Structures, missing(plan), sites(yard, 3, 15));
+            build(QueueType.Armory, has('NAHAND') ? missing(defences) : undefined, front(yard));
+        }
+        if (!sold && has('NARADR') && count('DESO') < 2 && !production.getQueue(QueueType.Infantry).currentSize) {
+            actions.queueForProduction(QueueType.Infantry, ObjectType.Infantry, 'DESO', 1);
+        }
+        const armor = count('HTNK') + count('APOC');
+        const plant = has('NAINDP');
+        if (has('NAWEAP') && player.credits >= (plant ? 675 : 900) && production.getQueue(QueueType.Vehicles).currentSize < 2) {
+            // Cover the opening with flak tracks, then buy the heavy tanks at the plant rate.
+            const heavy = plant && has('NATECH') && count('APOC') * 3 < armor && player.credits >= 1400;
+            const vehicle = count('HTK') < 6 ? 'HTK' : heavy ? 'APOC' : 'HTNK';
+            actions.queueForProduction(QueueType.Vehicles, ObjectType.Vehicle, vehicle, 1);
         }
         if (!units.length || tick % 60) return;
-        for (const house of moonHouses) {
-            const target = game.getPlayerByName(house).getOwnedObjects()
-                .filter((o: any) => moonObjectives.includes(o.name) || o.name === 'YAPSYT')
-                .sort((a: any, b: any) => distance(a) - distance(b) || byId(a, b))[0];
-            if (target) {
-                const shroud = game.mapShroudTrait.getPlayerShroud(player);
-                const seen = (o: any) => !shroud.isShrouded(o.tile, o.tileElevation);
-                const threats = moonHouses.flatMap(h => game.getPlayerByName(h).getOwnedObjects())
-                    .filter(o => ['MIND', 'YAPSYT', 'LTNK', 'YTNK', 'LUNR', 'DISK', 'YAGGUN'].includes(o.name) && seen(o))
-                    .sort(byId);
-                const groups = new Map<any, number[]>();
-                for (const unit of units) {
-                    const aa = unit.name !== 'HTNK';
-                    let best = target;
-                    let score = 100;
-                    for (const enemy of threats) {
-                        const air = ['LUNR', 'DISK'].includes(enemy.name);
-                        if (!aa && air) continue;
-                        const d = Math.hypot(enemy.tile.rx - unit.tile.rx, enemy.tile.ry - unit.tile.ry);
-                        if (d > 9) continue;
-                        const cost = d + (air || ['MIND','YAPSYT'].includes(enemy.name) ? 0 : 5);
-                        if (cost < score) {
-                            best = enemy;
-                            score = cost;
-                        }
-                    }
-                    if (!groups.has(best)) groups.set(best, []);
-                    groups.get(best)!.push(unit.id);
+        const reserve = (type: string, size: number) =>
+            units.filter((o: any) => o.name === type && !army.has(o.id)).slice(0, size);
+        const guard = new Set([...reserve('HTK', 3), ...reserve('HTNK', 1)]);
+        const mobile = units.filter((o: any) => !guard.has(o) && o.name !== 'DESO');
+        if (!leaving && (armor >= 36 || tick >= 24000 || player.credits <= 2500)) {
+            leaving = true;
+            gathering = tick + 600;
+        }
+        // ceiling: stop chasing scattered survivors after 30 seconds at 15 ticks/s.
+        // A visible straggler can otherwise lead the whole column back to our yard.
+        const objectives = () => enemies[houseIndex]?.filter((o: any) => moonObjectives.includes(o.name));
+        let targetList = objectives();
+        while (houseIndex < moonHouses.length && !targetList.length) {
+            if (houseIndex < rewards.length) {
+                if (!sweepUntil) sweepUntil = tick + 450;
+                const survivors = enemies[houseIndex].filter(seen);
+                if (tick < sweepUntil && survivors.length) {
+                    targetList = survivors;
+                    break;
                 }
-                for (const [enemy, ids] of groups) {
-                    if (seen(enemy)) actions.orderUnits(ids, OrderType.Attack, enemy.id);
-                    else actions.orderUnits(ids, OrderType.Move, enemy.tile.rx, enemy.tile.ry);
-                }
-                return;
+                collecting.set(houseIndex, tick + 1200);
             }
+            houseIndex++;
+            sweepUntil = 0;
+            gathering = tick + (houseIndex === 2 ? 1800 : 1200);
+            rally.tile = houseIndex === 1 ? { rx: 81, ry: 80 } : { rx: 63, ry: 51 };
+            targetList = objectives();
+        }
+        if (!targetList) return;
+        let force = mobile.filter((o: any) => army.has(o.id));
+        if (leaving && (tick <= gathering || force.length < 5)) {
+            for (const o of mobile) army.add(o.id);
+            force = mobile;
+        }
+        const median = (key: 'rx' | 'ry') => force.map((o: any) => o.tile[key])
+            .sort((a: number, b: number) => a - b)[Math.floor(force.length / 2)];
+        const center = force.length ? { tile: { rx: median('rx'), ry: median('ry') } } : rally;
+        const nearest = (at: any) => (a: any, b: any) => distance(at, a) - distance(at, b) || byId(a, b);
+        const target = targetList.sort(nearest(center))[0];
+        const detached = new Set<number>();
+        for (const [index, until] of collecting) {
+            if (tick > until || enemies[index].length) continue;
+            const { rx, ry } = rewards[index];
+            const tile = game.map.tiles.getByMapCoords(rx, ry);
+            if (!game.map.getGroundObjectsOnTile(tile).some((o: any) => o.isOverlay() && o.rules.crate)) continue;
+            const tank = force.filter((o: any) => tanks.includes(o.name) && !detached.has(o.id))
+                .sort(nearest({ tile }))[0];
+            if (tank) {
+                actions.orderUnits([tank.id], OrderType.Move, rx, ry);
+                detached.add(tank.id);
+            }
+        }
+        const depot = has('NADEPT');
+        if (depot && tick + 600 < gathering && player.credits > 0) {
+            for (const o of force) {
+                if (!tanks.includes(o.name) || o.healthTrait.health >= 55 || detached.has(o.id)) continue;
+                if (tick % 300 === 0) actions.orderUnits([o.id], OrderType.Dock, depot.id);
+                detached.add(o.id);
+            }
+        }
+        // Concentrate the column's fire before the leading tanks can be turned.
+        const focus = threats.filter(o => ['MIND', 'YAPSYT', 'YAGGUN'].includes(o.name) && distance(o, center) <= 14)
+            .sort(nearest(center))[0];
+        const groups = new Map<any, number[]>();
+        for (const unit of units) {
+            if (detached.has(unit.id)) continue;
+            const attacking = army.has(unit.id);
+            let best: any;
+            let score = Infinity;
+            for (const enemy of threats) {
+                const air = enemy.name === 'DISK' || enemy.name === 'LUNR';
+                if (air && !antiAir.includes(unit.name)) continue;
+                if (enemy.isBuilding() && unit.name === 'DESO') continue;
+                const d = distance(unit, enemy);
+                // Everyone at home answers an attack on the base.
+                const raid = !attacking && yard && !enemy.isBuilding() && distance(enemy, yard) <= 16;
+                if (d > 11 && !raid) continue;
+                const cost = d + (['MIND', 'YAPSYT'].includes(enemy.name) ? 0 : air ? 12 : 24);
+                if (cost < score) {
+                    best = enemy;
+                    score = cost;
+                }
+            }
+            if (attacking && focus && distance(unit, center) <= 15 && tick >= gathering) best = focus;
+            if (!best) {
+                if (!attacking || !target) continue;
+                best = tick < gathering ? rally : target;
+                if (['DISK', 'LUNR'].includes(best.name) && !antiAir.includes(unit.name)) continue;
+                if (best === rally && distance(unit, rally) < 5) continue;
+            }
+            if (!groups.has(best)) groups.set(best, []);
+            groups.get(best)!.push(unit.id);
+        }
+        for (const [enemy, ids] of groups) {
+            if (enemy !== rally && seen(enemy)) actions.orderUnits(ids, OrderType.Attack, enemy.id);
+            else actions.orderUnits(ids, OrderType.Move, enemy.tile.rx, enemy.tile.ry);
         }
     };
 }
