@@ -6,6 +6,9 @@ import { WorldInteraction } from "@/gui/screen/game/worldInteraction/WorldIntera
 import { KeyboardHandler } from "@/gui/screen/game/worldInteraction/keyboard/KeyboardHandler";
 import { CombatantSidebarModel } from "@/gui/screen/game/component/hud/viewmodel/CombatantSidebarModel";
 
+import { TriggerMode } from "@/gui/screen/game/worldInteraction/keyboard/KeyCommand";
+import { IsoCoords } from "@/engine/IsoCoords";
+
 function fixture() {
     const calls: string[] = [];
     const noop = () => {};
@@ -14,14 +17,17 @@ function fixture() {
     const canvas = { style: { cursor: "default" } };
     const keyboard = new KeyboardHandler({ getCommandType: (e: any) => e.key }, false);
     for (const key of ["Options", "Sell"]) keyboard.registerCommand(key, () => calls.push(key));
+    const pauses: string[] = [];
     const scroll = {
         isScrolling: () => false, cancel: noop, setPaused: noop, handleKeyUp: noop, handleKeyDown: () => calls.push("scroll"),
     };
     const pointer = { setVisible: (v: boolean) => calls.push(String(v)), setPointerType: noop };
-    const world: any = new WorldInteraction({}, pointer, { addEventListener: noop, removeEventListener: noop }, scroll, scroll,
+    const world: any = new WorldInteraction({}, pointer, { addEventListener: noop, removeEventListener: noop },
+        { ...scroll, setPaused: (v: boolean) => pauses.push("camera " + v) },
+        { ...scroll, setPaused: (v: boolean) => pauses.push("map " + v) },
         { onHoverChange: signal }, { init: noop, dispose: noop, reset: noop }, {},
         { cancelBoxSelect: noop, onUserSelectionChange: signal }, {}, keyboard, scroll, scroll,
-        { minimap: { onClick: signal, onRightClick: signal, onMouseOver: signal, onMouseMove: signal, onMouseOut: signal } },
+        { panToTile: () => calls.push("pan"), minimap: { onClick: signal, onRightClick: signal, onMouseOver: signal, onMouseMove: signal, onMouseOut: signal } },
         { applyStep: () => calls.push("wheel") }, doc as Document, { onFrame: signal, getCanvas: () => canvas }, {}, {}, {}, undefined);
     const game = { currentTick: 0, rules: { hasObject: (name: string) => name === "LUNR" } };
     const sidebar = new CombatantSidebarModel({}, game);
@@ -41,7 +47,7 @@ function fixture() {
     function key(key: string) {
         world.handleKeyDown({ key, preventDefault: noop, stopPropagation: noop });
     }
-    return { world, canvas, calls, doc, key, game, sidebar, fire };
+    return { pauses, world, canvas, calls, doc, key, game, sidebar, fire };
 }
 
 test("1.9b AC-23 mouse buttons, HUD clicks, wheel, arrows and commands except Options", () => {
@@ -73,10 +79,13 @@ test("1.9b AC-24 release restores pointer, keyboard and clicks", () => {
 });
 
 test("1.9b AC-25 opening and closing the menu preserves the lock", () => {
-    const { fire, calls, key, world } = fixture();
+    const { fire, calls, key, world, doc } = fixture();
     fire(46);
     world.setEnabled(false);
+    const click = new Event("click", { cancelable: true });
+    expect(doc.dispatchEvent(click)).toBe(true);
     world.setEnabled(true);
+    expect(doc.dispatchEvent(new Event("click", { cancelable: true }))).toBe(false);
     calls.length = 0;
     key("Sell");
     key("Options");
@@ -105,13 +114,23 @@ test("1.9b AC-26 action 48 advances once per game tick at each speed", async () 
 });
 
 test("1.9b AC-27 scripted pan blocks user scroll until it ends", () => {
-    const { world, calls, key } = fixture();
+    const { world, calls, key, pauses } = fixture();
+    function scroll() {
+        key("ArrowLeft");
+        world.handleMinimapClick({});
+        world.minimapDragButton = 0;
+        world.hasDragged = true;
+        world.handleMinimapMouseMove({});
+        world.minimapDragButton = undefined;
+    }
     world.setScriptedPanning(true);
-    key("ArrowLeft");
+    scroll();
+    expect(pauses).toEqual(["camera true", "map true"]);
     expect(calls).toEqual([]);
     world.setScriptedPanning(false);
-    key("ArrowLeft");
-    expect(calls).toEqual(["scroll"]);
+    scroll();
+    expect(pauses.slice(2)).toEqual(["camera false", "map false"]);
+    expect(calls).toEqual(["scroll", "pan", "pan"]);
 });
 
 test("1.9b AC-29 select a populated tab", () => {
@@ -139,5 +158,110 @@ test("1.9b AC-31 flash uses absolute frame phase and expires at P7", () => {
         expect(sidebar.isCameoDark("LUNR")).toBe(game.currentTick < 93 && game.currentTick % 16 > 8);
         expect(sidebar.isCameoDark("UNKNOWN")).toBe(false);
         expect(sidebar.isCameoDark("E1")).toBe(false);
+    }
+});
+
+test("1.9b AC-23 lock releases a held HUD button without clicking", () => {
+    const { doc, fire } = fixture();
+    const events: string[] = [];
+    for (const type of ["mouseup", "click"]) doc.addEventListener(type, () => events.push(type));
+    fire(46);
+    expect(events).toEqual(["mouseup"]);
+});
+
+test("1.9b AC-23 lock releases planning before filtering key commands", () => {
+    const { world, fire } = fixture();
+    const releases: boolean[] = [];
+    world.keyboardHandler.registerCommand("PlanningMode", {
+        triggerMode: TriggerMode.KeyDownUp,
+        execute: (up: boolean) => releases.push(up),
+    });
+    const previous = globalThis.KeyboardEvent;
+    try {
+        globalThis.KeyboardEvent ??= class extends Event {
+            constructor(type: string, init: any) { super(type); Object.assign(this, init); }
+        } as any;
+        world.handleKeyDown(new KeyboardEvent("keydown", { key: "PlanningMode" }));
+        fire(46);
+        fire(47);
+        expect(releases).toEqual([false, true]);
+    } finally {
+        if (!previous) Reflect.deleteProperty(globalThis, "KeyboardEvent");
+    }
+});
+
+test("1.9b AC-25 error dialog can receive OK while the mission had input locked", async () => {
+    const { world, doc, fire } = fixture();
+    // GameScreen loads shader-particle-engine, which expects browser globals.
+    const globals = globalThis as any;
+    const { window, THREE } = globals;
+    const { GameScreen } = await (async () => {
+        try {
+            globals.window ??= globals;
+            globals.THREE ??= await import("three");
+            return await import("@/gui/screen/game/GameScreen");
+        } finally {
+            if (window === undefined) delete globals.window;
+            if (THREE === undefined) delete globals.THREE;
+        }
+    })();
+    const screen = Object.create(GameScreen.prototype);
+    screen.playerUi = { worldInteraction: world };
+    screen.pointer = { unlock() {} };
+    let confirmed = false;
+    screen.errorHandler = { handle() {
+        doc.addEventListener("click", () => confirmed = true);
+        doc.dispatchEvent(new Event("click"));
+    }};
+    fire(46);
+    screen.handleError(new Error("test"), "test");
+    expect(confirmed).toBe(true);
+});
+
+test("1.9b AC-26 bindScriptedView retargets from the current bridge pan and unsubscribes", async () => {
+    const { bindScriptedView } = await import("@/gui/screen/game/ScriptedCameraPan");
+    const { world, sidebar } = fixture();
+    const handlers = new Map<EventType, Function>();
+    const frames = new Set<() => void>();
+    const bridge = { rx: 20, ry: 10, z: 2 };
+    const ground = { rx: 10, ry: 20, z: 1 };
+    const game = {
+        currentTick: 0,
+        map: {
+            tileOccupation: { getBridgeOverlayOnTile: (tile: unknown) => tile === bridge ? { tileElevation: 4 } : undefined },
+            tiles: { getByMapCoords: () => ground },
+        },
+        events: { subscribe(type: EventType, handler: Function) {
+            handlers.set(type, handler);
+            return () => handlers.delete(type);
+        }},
+    };
+    let position = { x: 0, y: 0 };
+    const scene = {
+        cameraPan: { getPan: () => position, setPan: (point: typeof position) => position = point },
+        onBeforeCameraUpdate: { subscribe: frames.add.bind(frames), unsubscribe: frames.delete.bind(frames) },
+    };
+    const origin = (IsoCoords as any).worldOrigin;
+    IsoCoords.init({ x: 0, y: 0 });
+    try {
+        const dispose = bindScriptedView(game, scene, world, () => sidebar);
+        const move = handlers.get(EventType.TriggerCameraPan)!;
+        move({ tile: bridge, speed: 3 });
+        game.currentTick = 10;
+        move({ tile: ground, speed: 3 });
+        // Bridge target (300, 375), 30% reached before the next render.
+        expect(position).toEqual({ x: 90, y: 113 });
+        game.currentTick = 20;
+        frames.forEach(update => update());
+        expect(position).toEqual({ x: -27, y: 214 });
+        game.currentTick = 44;
+        frames.forEach(update => update());
+        expect(position).toEqual({ x: -300, y: 450 });
+        expect(world.scriptedPanning).toBe(false);
+        dispose();
+        expect(frames.size).toBe(0);
+        expect(handlers.size).toBe(0);
+    } finally {
+        IsoCoords.init(origin);
     }
 });

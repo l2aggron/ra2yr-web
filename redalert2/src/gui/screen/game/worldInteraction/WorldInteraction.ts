@@ -33,6 +33,11 @@ export class WorldInteraction {
         if (this.inputLocked === locked) return;
         if (locked) {
             this.cancelMouseUp();
+            // ceiling: releases the last pressed key only, as the menu does. Upgrade path: track every held KeyDownUp command.
+            this.cancelKeyUp();
+            // HUD buttons reset on document mouseup. Release them before capture
+            // starts, without sending a mouseup to the canvas click handlers.
+            this.document.dispatchEvent(new Event("mouseup"));
             this.setMode(undefined);
             this.chatTypingHandler?.endTyping?.();
             this.queuedMouseMoveEvent = undefined;

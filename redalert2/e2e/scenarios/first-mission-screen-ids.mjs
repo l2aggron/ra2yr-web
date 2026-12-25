@@ -3,7 +3,7 @@
 import { ObjectType, revealCast, frameCast, markAction, caption } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 
-export const description = 'First mission screen actions ? input lock, camera, infantry tab and cameo flash (AC-28)';
+export const description = 'First mission screen actions — input lock, camera, infantry tab and cameo flash (AC-28)';
 
 export async function run({ page, expect, log }) {
     const speed = await gameSpeedState(page);
@@ -17,7 +17,7 @@ export async function run({ page, expect, log }) {
     const framing = await frameCast(page, null, { maxZoom: 1 });
     expect(reveal.clear, 'AC-28 anchor out of shroud', reveal);
     expect(framing.visible, 'AC-28 anchor in viewport', framing);
-    await markAction(page, { caption: 'First mission ? input locked and camera moving ? AC-28' });
+    await markAction(page, { caption: 'First mission — input locked and camera moving — AC-28' });
     const motion = await page.evaluate(async wanted => {
         const { TriggerExecutorFactory } = await import('/src/game/trigger/TriggerExecutorFactory.ts');
         const { game, worldInteraction, worldScene } = window.__ra2debug;
@@ -72,7 +72,7 @@ export async function run({ page, expect, log }) {
     });
     expect(linear && start.x !== target.x && samples.some(s => s.elapsed > 0 && s.elapsed < 34)
         && samples.at(-1).x === target.x, 'AC-28 speed 3 reaches the anchor in 34 ticks', motion);
-    await caption(page, 'First mission ? switch to infantry and flash LUNR for 90 ticks ? AC-28');
+    await caption(page, 'First mission — switch to infantry and flash LUNR for 90 ticks — AC-28');
     const flash = await page.evaluate(async infantry => {
         const { game, gameScreen } = window.__ra2debug;
         const sidebar = gameScreen.sidebarModel;

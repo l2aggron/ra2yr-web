@@ -509,6 +509,7 @@ export class GameScreen extends RootScreen {
         if (this.gameTurnMgr) {
             this.gameTurnMgr.setErrorState();
         }
+        this.playerUi?.worldInteraction?.setInputLocked(false);
         this.pointer.unlock();
         const cleanup = () => {
             if (!this.usesServerConnection()) {

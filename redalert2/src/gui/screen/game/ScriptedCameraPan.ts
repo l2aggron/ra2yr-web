@@ -34,6 +34,9 @@ export function bindScriptedView(game: any, scene: any, interaction: WorldIntera
     let pan: ScriptedCameraPan | undefined;
     const update = () => {
         if (!pan) return;
+        // ceiling: Follow also writes the camera on this signal. It stays
+        // active and can recenter on the unit after the scripted pan ends.
+        // Upgrade path: stop Follow when a scripted pan starts.
         camera.setPan(pan.step(game.currentTick));
         if (pan.finished) {
             pan = undefined;
