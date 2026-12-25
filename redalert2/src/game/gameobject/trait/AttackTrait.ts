@@ -29,8 +29,7 @@ import { LandTargeting } from "@/game/type/LandTargeting";
 import { LandType } from "@/game/type/LandType";
 import { VeteranLevel } from "@/game/gameobject/unit/VeteranLevel";
 import { autoCrushTargetOf, missionAllowsRetaliate } from "@/game/gameobject/unit/crush";
-// The whole map, for the hunt scan (QuadTree.queryRange takes a box).
-const MAP_WIDE = new Box2(new Vector2(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY), new Vector2(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY));
+import { greatestThreat } from "@/game/team/greatestThreat";
 export enum AttackState {
     Idle = 0,
     CheckRange = 1,
@@ -1036,100 +1035,11 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         }
         return n;
     }
-    /**
-     * The Hunt mission's victim choice: retail TechnoClass::GreatestThreat
-     * @0x6F8DF0 called with flags 0 from TargetAndEstimateDamage @0x709820
-     * (FootClass hunt body @0x4D5350, reached from Mission_Hunt, e.g.
-     * InfantryClass::Mission_Hunt @0x51F540). There is no range cap and no line
-     * of sight: every techno on the map is scored, and the highest score wins,
-     * whatever its distance. GreatestThreat skips its own-house/allied filter
-     * while `Berzerk` (TechnoClass+0x298) is set, so a berserk techno hunts its
-     * own side too; the weapon is then picked as for a forced attack, which is
-     * what lets it target a friend at all.
-     *
-     * Retail walks two lists here, aircraft first, and keeps one best score
-     * across both with a strict `>`, so the first of equal scores wins
-     * (out/TechnoClass_GreatestThreat_0x6F8DF0.c:100-150, asm loc_6F9B6E):
-     *
-     * 1. AircraftClass::Array (dword_A8E394), only while the threat flags carry
-     *    bit 4 (air). UnitClass::GreatestThreat @0x743190 and
-     *    InfantryClass::GreatestThreat @0x51E140 OR in
-     *    WeaponTypeClass::AllowedThreats @0x772A90 of weapon slots 0 and 1
-     *    while no explicit threat type was asked, and that sets bit 4 for an
-     *    AA projectile. Scored with CoordStruct::Empty
-     *    (gamemd.exe.asm:1314905-1314917), so in cells.
-     * 2. TechnoClass::Array (dword_A8EC7C), only the objects whose LastLayer
-     *    (ObjectClass+0x94) is Ground (`cmp [edi+94h], 2`,
-     *    gamemd.exe.asm:1315004). The hunt body hands its own Location to
-     *    TargetAndEstimateDamage (gamemd.exe.asm:371698-371710) and this loop
-     *    passes it on (gamemd.exe.asm:1315028-1315040), so ThreatCoefficients
-     *    @0x70CD10 takes its explicit-coordinates branch and the distance stays
-     *    in leptons. A landed aircraft is in both lists and keeps the better
-     *    of its two scores.
-     *
-     * ceiling: the candidates are what `canPassiveAcquire` admits;
-     * CanAutoTargetObject @0x6F7CA0's own filter was not read in full, nor
-     * whether flags 0 admits buildings. The air bit is read from the Unit and
-     * Infantry overrides only, as "either weapon slot has an AA projectile";
-     * the Unit override's single-weapon branch (FUN_0070dc60), the Infantry
-     * override's clear of bit 4 (`& 0xFFFFFF4B` behind vt+0x2AC and warhead
-     * +0x149) and the Aircraft and Building overrides were not read. Ground
-     * layer is taken as "not airborne"; the Underground layer of a tunnelling
-     * unit has no counterpart checked here. Read those before tuning hunt
-     * victim choice beyond this.
-     */
-    findGreatestThreat(e: any, game: any): {
-        target?: any;
-        weapon?: any;
-    } {
-        const berserk = !!e.berserkTrait?.isActive();
-        const weapons = this.getAvailableWeapons(e);
-        let best: {
-            target?: any;
-            weapon?: any;
-        } = {};
-        let bestScore = Number.NEGATIVE_INFINITY;
-        // ceiling: the candidates come in QuadTree traversal order. Retail
-        // walks AircraftClass::Array and TechnoClass::Array, which hold objects
-        // in creation order, and the first of equal int scores wins; so a tie
-        // here can pick a different victim than retail, deterministically.
-        // Upgrade path: iterate the technos in creation order.
-        // scanner->Owner->IsAlliedWith(object) (c:629690, 629695, 629719,
-        // 629730, 629811): directed, from the scanner's house.
-        const candidates = game.map.technosByTile.queryRange(MAP_WIDE).filter((candidate: any) =>
-            candidate !== e &&
-                (berserk || !game.isAlliedWithObject(e, candidate)) &&
-                this.canPassiveAcquire(candidate, game) &&
-                game.isValidTarget(candidate));
-        const consider = (candidate: any, coordsGiven: boolean) => {
-            const weapon = this.selectWeaponFromList(e, candidate, candidate.tile, weapons, game, berserk, true, true);
-            if (!weapon) {
-                return;
-            }
-            const score = this.autoTargetScore(candidate, e, weapon, this.rangeHelper.distance3(e, candidate), game, coordsGiven);
-            if (score > bestScore) {
-                best = { target: candidate, weapon };
-                bestScore = score;
-            }
-        };
-        const threatensAir = (e.isVehicle() || e.isInfantry()) &&
-            [e.primaryWeapon, e.secondaryWeapon].some((w: any) => !!w?.projectileRules?.isAntiAir);
-        if (threatensAir) {
-            for (const candidate of candidates) {
-                if (candidate.isAircraft()) {
-                    consider(candidate, false);
-                }
-            }
-        }
-        for (const candidate of candidates) {
-            if (candidate.zone !== ZoneType.Air) {
-                consider(candidate, true);
-            }
-        }
-        if (best.target && e.rules.distributedFire) {
-            this.updateDistributedFireHistory(best as any);
-        }
-        return best;
+    /** Foot Hunt, 0x4D5350. Weapon selection alone never repeats the disguise roll. */
+    findGreatestThreat(unit: any, game: any): { target?: any; weapon?: any } {
+        // ceiling: AEGIS DistributedFire needs the separate 0x709550 scan.
+        const target = greatestThreat(unit, game, 0, false);
+        return target ? { target, weapon: this.chosenWeapon(unit, target, target.tile, game) } : {};
     }
     scanTechnosAround(e: any, t: number, i: any): any[] {
         const r = e.getFoundation();

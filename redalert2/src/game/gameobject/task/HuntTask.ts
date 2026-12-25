@@ -43,21 +43,16 @@ export class HuntTask extends Task {
         if (this.children.length) {
             return false;
         }
-        // ceiling: with no target the hunt waits and rescans once per
-        // [General] NormalTargetingDelay frames. Retail's no-target branch
-        // (loc_4D54EE in the hunt body @0x4D5350) is an open question with two
-        // readings: RA2YR_ReSource src/object/foot.cpp:1524-1532 reconstructs it
-        // as QueueMission(Guard), while the asm at loc_4D54EE in gamemd.exe.asm
-        // reads as a House::IsCurrentPlayer / GameMode check, not a Guard
-        // switch. Whether the rescan delay is that key is unread too. Settle
-        // both from the decompile before relying on idle-hunt behaviour.
+        // ceiling: skirmish keeps Hunt. Campaign AI still lacks the march to
+        // the player's base (asm:371837-371888). Retail waits [Hunt] Rate x 900
+        // plus Random(0,2), not NormalTargetingDelay (asm:371890-371905).
         const now = this.game.currentTick;
         if (now < this.nextScanTick) {
             return false;
         }
         this.nextScanTick = now + this.game.rules.general.normalTargetingDelay;
         const attackTrait = unit.attackTrait;
-        if (!attackTrait || attackTrait.isDisabled()) {
+        if (unit.rules?.stupidHunt || !attackTrait || attackTrait.isDisabled()) {
             return false;
         }
         const { target, weapon } = attackTrait.findGreatestThreat(unit, this.game);

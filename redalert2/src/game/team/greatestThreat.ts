@@ -1,10 +1,11 @@
+import { technoThreatValue } from "@/game/gameobject/trait/AttackTrait";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { BuildStatus } from "@/game/gameobject/BuildStatus";
 import { currentMission } from "@/game/gameobject/unit/crush";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { isCrossDeckShot } from "@/game/map/bridgeLevel";
-import { movementRegion, type Region } from "@/game/map/movementRegion";
+import { cachedMovementRegion, type Region } from "@/game/map/movementRegion";
 import { ArmorType } from "@/game/type/ArmorType";
 import { LandType } from "@/game/type/LandType";
 import { Mission } from "@/game/type/Mission";
@@ -51,6 +52,12 @@ function typeMask(flags: number): number {
         (flags & 0x1ba60 ? Mask.Building : 0) | (flags & 4 ? Mask.Aircraft : 0);
 }
 
+function singleCellUndeployable(obj: any): boolean {
+    if (!obj.rules.undeploysInto) return false;
+    const size = obj.getFoundation();
+    return size.width === 1 && size.height === 1;
+}
+
 function acceptsType(obj: any, mask: Mask): boolean {
     switch (obj.type) {
         case ObjectType.Aircraft: return !!(mask & Mask.Aircraft);
@@ -58,9 +65,7 @@ function acceptsType(obj: any, mask: Mask): boolean {
         case ObjectType.Vehicle: return !!(mask & Mask.Vehicle);
         case ObjectType.Building: {
             if (mask & Mask.Building) return true;
-            if (!(mask & Mask.Vehicle) || !obj.rules.undeploysInto) return false;
-            const size = obj.getFoundation();
-            return size.width === 1 && size.height === 1;
+            return !!(mask & Mask.Vehicle) && singleCellUndeployable(obj);
         }
         default: return false;
     }
@@ -86,6 +91,7 @@ export function evaluateCandidate(leader: TeamMember, candidate: any, flags: num
     // the mind-controlled open transport exception when those team types are supported.
     if (!acceptsType(candidate, mask) || rules.legalTarget === false || rules.invisibleInGame) return undefined;
     const passive = candidate.owner.isNeutral; // Player derives this from Country.isPassive().
+    // ceiling: admit AI Occupier and Engineer exceptions with their garrison and capture actions (1.6d-6).
     if (passive && !game.isCampaign) return undefined;
     const building = candidate.type === ObjectType.Building;
     // Retail walls are overlays outside the TechnoClass array.
@@ -108,6 +114,11 @@ export function evaluateCandidate(leader: TeamMember, candidate: any, flags: num
     // asm:1312619-1312656. Later refusals must still spend the blink roll.
     if (candidate.disguiseTrait?.isDisguised() &&
         !attack.canAttackThroughDisguise(leader, candidate, candidate.disguiseTrait, game, false, true, true)) return undefined;
+
+    // 0x6F7CA0, asm:1312685-1312735. Even threat 1 suffices for an armed building.
+    if (building && !leader.team && isHumanControlled(owner, game.isCampaign) &&
+        !leader.rules.engineer && !singleCellUndeployable(candidate) &&
+        (!candidate.primaryWeapon || technoThreatValue(candidate, game) === 0)) return undefined;
 
     if ((flags & 0x200) && (!building || !rules.capturable)) return undefined;
     if ((flags & 0x40) && !rules.storage) return undefined;
@@ -223,7 +234,7 @@ export function greatestThreat(leader: TeamMember, game: TeamGame, flags: number
     if (!start) return undefined;
     if (prepared & 1) return rangeThreat(leader, game, prepared, start, onlyHouseEnemy);
     const region = leader.type === ObjectType.Aircraft ? undefined :
-        movementRegion(game, leader.rules.movementZone!, start);
+        cachedMovementRegion(game, leader.rules.movementZone!, start);
     // ceiling: creation id order matches live spawns. Map objects still load in
     // a different class order from retail (SPEC-HSCN-16).
     const objects = game.getAllPlayers().flatMap(p => p.getOwnedObjects())

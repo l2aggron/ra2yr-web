@@ -121,10 +121,15 @@ export class Terrain {
         this.tileOccupation.onChange.subscribe(this.handleTileOccupationUpdate);
         this.mapBounds.onLocalResize.subscribe(this.handleMapBoundsResize);
     }
+    movementRegionVersion = 0;
     private handleTileOccupationUpdate = ({ tiles, object }: {
         tiles: Tile[];
         object: GameObject;
     }) => {
+        // cellPassability reads even overlays which do not block a pathfinding graph.
+        if (object.isOverlay() || object.isTerrain() || (object.isBuilding() && object.rules.wall)) {
+            this.movementRegionVersion++;
+        }
         const relevantTiles = tiles.filter(tile => {
             let speedType = SpeedType.Foot;
             let isInfantry = true;
@@ -163,6 +168,7 @@ export class Terrain {
         return tile.rx + "," + tile.ry + (bridgeLevel ? "_bridge" : "");
     }
     private handleMapBoundsResize = () => {
+        this.movementRegionVersion++;
         this.passabilityGraphs.clear();
     };
     private getGraphKey(speedType: SpeedType, onBridge: boolean, crushesAllWalls: boolean, allowOffMap = false): string {

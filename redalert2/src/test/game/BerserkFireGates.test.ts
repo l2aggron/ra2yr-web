@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 // AttackTrait and Weapon sit in an import cycle (MoveTask <-> harvester tasks);
 // loading HarvesterTrait first gives the order the app's own entry point produces.
 import '@/game/gameobject/trait/HarvesterTrait';
+import { huntFixture } from './huntFixture';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { Weapon } from '@/game/Weapon';
 import { WeaponType } from '@/game/WeaponType';
@@ -83,7 +84,7 @@ function shooter(berserk: boolean): any {
 }
 
 function world(objects: any[]): any {
-    return {
+    return huntFixture({
         areFriendly: (a: any, b: any) => a.owner === b.owner,
         isAlliedWithObject: (a: any, b: any) => a.owner === b.owner,
         isValidTarget: () => true,
@@ -93,7 +94,7 @@ function world(objects: any[]): any {
             },
         },
         rules: { general: { paradrop: { paradropPlane: 'PDPLANE' } } },
-    };
+    }, objects[0], objects, trait());
 }
 
 const trait = () => new AttackTrait({} as any, tileOccupation);

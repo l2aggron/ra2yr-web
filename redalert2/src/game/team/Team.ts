@@ -304,6 +304,7 @@ export interface TeamGame {
         /** MapClass::IsWithinUsableArea 0x578540 with 1 as its second argument (SPEC-TEAM-95). */
         isWithinBounds(tile: TeamTile): boolean;
         terrain: {
+            readonly movementRegionVersion?: number;
             getPassableSpeed(tile: TeamTile, speedType: SpeedType, isInfantry: boolean, bridgeLevel: boolean, ignoredBlockers?: any[], skipBlockerCheck?: boolean): number;
         };
         tileOccupation: {

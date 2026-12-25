@@ -7,6 +7,7 @@
 // the sight reveal 0x6FB170 calls it on the unit owner with the player house
 // as the argument (c:631127-631129, c:631149-631151).
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
+import { huntFixture } from './huntFixture';
 import { describe, expect, test } from 'bun:test';
 import { Alliances, AllianceStatus } from '@/game/Alliances';
 import { Country } from '@/game/Country';
@@ -217,7 +218,11 @@ function gameOver(alliances: Alliances, objects: any[]): any {
 }
 
 const tileOccupation: any = { calculateTilesForGameObject: (tile: any) => [tile], getBridgeOnTile: () => undefined };
-const huntScan = (game: any, unit: any) => new AttackTrait({} as any, tileOccupation).findGreatestThreat(unit, game);
+const huntScan = (game: any, unit: any) => {
+    const attack = new AttackTrait({} as any, tileOccupation);
+    const objects = game.map.technosByTile.queryRange({ containsPoint: () => true });
+    return attack.findGreatestThreat(unit, huntFixture(game, unit, objects, attack));
+};
 
 /** A -> B one way; C is nobody's ally. */
 function oneWayAB() {

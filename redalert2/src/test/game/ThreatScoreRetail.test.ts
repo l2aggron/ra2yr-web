@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 // AttackTrait sits in an import cycle (MoveTask <-> harvester tasks); loading
 // HarvesterTrait first gives the order the app's own entry point produces.
 import '@/game/gameobject/trait/HarvesterTrait';
+import { huntFixture } from './huntFixture';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { Player } from '@/game/Player';
 import { GeneralRules } from '@/game/rules/GeneralRules';
@@ -344,7 +345,8 @@ function aircraft(owner: any, rx: number, { landed = false } = {}): any {
 
 /** The hunt scan, GreatestThreat @0x6F8DF0 with flags 0. */
 const hunt = (unit: any, candidates: any[], general: any = generalRules()) =>
-    new AttackTrait({} as any, tileOccupation).findGreatestThreat(unit, world(candidates, general)).target;
+    unit.attackTrait.findGreatestThreat(unit,
+        huntFixture(world(candidates, general), unit, [unit, ...candidates], unit.attackTrait)).target;
 
 describe('fix 1: the distance is truncated, not rounded (0x70CD10 sqrt then RoundToInt @0x7C5F00)', () => {
     test('cells branch: 1279.6 leptons is 4 cells, so Range 4 leaves no distance term', () => {

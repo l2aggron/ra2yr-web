@@ -9,6 +9,7 @@ interface Cell {
     landType?: LandType;
 }
 interface RegionMap {
+    terrain?: { readonly movementRegionVersion?: number };
     tiles: { getByMapCoords(x: number, y: number): Cell | undefined | null };
     isWithinBounds(tile: Cell): boolean;
     getTheaterType(): number;
@@ -60,10 +61,9 @@ export type Region = (tile: Cell, onBridge: boolean) => boolean;
 
 /**
  * 0x56D230 / 0x56C510. The leader always queries the upper level, the target its actual level.
- * ceiling: rebuild on each scan. A map version could cache regions but would not reproduce
- * the history of retail's partial updates. A broken deck has no far-end substitution here.
+ * ceiling: full floods omit retail's partial update history and broken deck far-end substitution.
  */
-export function movementRegion(game: { map: RegionMap; rules: RegionRules }, zone: Zone, start: Cell): Region {
+export function movementRegion(game: { map: RegionMap; rules: RegionRules }, zone: Zone, start: Cell, components?: Map<Cell, Region>): Region {
     const { map, rules } = game;
     const bridge = (tile: Cell) => map.tileOccupation.getBridgeOnTile(tile);
     const cellClass = (tile: Cell, deck: boolean) =>
@@ -103,5 +103,26 @@ export function movementRegion(game: { map: RegionMap; rules: RegionRules }, zon
             if (deck) visit(next, true, (next.z ?? 0) + deck.tileElevation, queue[i]);
         }
     }
-    return (tile, onBridge) => (onBridge && bridge(tile) ? decks : ground).get(tile) === true;
+    const region: Region = (tile, onBridge) => (onBridge && bridge(tile) ? decks : ground).get(tile) === true;
+    // A scanner always starts on the upper level, even over reachable ground.
+    if (components) {
+        for (const [tile, open] of ground) if (open && !bridge(tile)) components.set(tile, region);
+        for (const [tile, open] of decks) if (open) components.set(tile, region);
+    }
+    return region;
+}
+
+const regions = new WeakMap<object, { version: number; zones: Map<Zone, Map<Cell, Region>> }>();
+
+export function cachedMovementRegion(game: { map: RegionMap; rules: RegionRules }, zone: Zone, start: Cell): Region {
+    const version = game.map.terrain?.movementRegionVersion;
+    if (version === undefined) return movementRegion(game, zone, start);
+    let cache = regions.get(game);
+    if (cache?.version !== version) {
+        cache = { version, zones: new Map() };
+        regions.set(game, cache);
+    }
+    let components = cache.zones.get(zone);
+    if (!components) cache.zones.set(zone, components = new Map());
+    return components.get(start) ?? movementRegion(game, zone, start, components);
 }

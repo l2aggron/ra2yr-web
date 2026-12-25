@@ -278,6 +278,7 @@ export class TechnoRules extends ObjectRules {
     declare civilian: boolean;
     declare agent: boolean;
     declare infiltrate: boolean;
+    declare stupidHunt: boolean;
     declare threatPosed: number;
     declare specialThreatValue: number;
     declare threatCoefficients: ThreatCoefficients;
@@ -724,6 +725,7 @@ export class TechnoRules extends ObjectRules {
         this.civilian = this.ini.getBool("Civilian");
         this.agent = this.ini.getBool("Agent");
         this.infiltrate = this.ini.getBool("Infiltrate");
+        this.stupidHunt = this.ini.getBool("StupidHunt");
         this.threatPosed = this.ini.getNumber("ThreatPosed");
         this.specialThreatValue = this.ini.getDouble("SpecialThreatValue");
         // Retail TechnoTypeClass::LoadFromINI @0x712170 (gamemd.exe.asm:1357938-1358093)

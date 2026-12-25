@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 // AttackTrait sits in an import cycle (MoveTask <-> harvester tasks); loading
 // HarvesterTrait first gives the order the app's own entry point produces.
 import '@/game/gameobject/trait/HarvesterTrait';
+import { huntFixture } from './huntFixture';
 import { AttackState, AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { BerserkTrait } from '@/game/gameobject/trait/BerserkTrait';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
@@ -118,8 +119,11 @@ function scanWorld(objects: any[]): any {
     };
 }
 
-const huntScan = (unit: any, objects: any[]) =>
-    new AttackTrait({} as any, tileOccupation).findGreatestThreat(unit, scanWorld([unit, ...objects]));
+const huntScan = (unit: any, objects: any[]) => {
+    const all = [unit, ...objects];
+    const attack = new AttackTrait({} as any, tileOccupation);
+    return attack.findGreatestThreat(unit, huntFixture(scanWorld(all), unit, all, attack));
+};
 
 describe('AC-2: a berserk hunt scan accepts its own house and its allies', () => {
     test('the only candidates are an own-house unit and an allied unit, and one of them is returned', () => {
