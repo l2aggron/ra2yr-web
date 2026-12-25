@@ -52,9 +52,12 @@ import { ChronoScreenEffectExecutor } from "@/game/trigger/executor/ChronoScreen
 import { AnnounceWinLoseExecutor } from "@/game/trigger/executor/AnnounceWinLoseExecutor";
 import { WinnerLoserExecutor } from "@/game/trigger/executor/WinnerLoserExecutor";
 import { ScreenActionExecutor } from './executor/ScreenActionExecutor';
+import { FlashTeamExecutor } from './executor/FlashTeamExecutor';
 export class TriggerExecutorFactory {
     create(e: any, t: any) {
         switch (e.type) {
+            case TriggerActionType.FlashTeam:
+                return new FlashTeamExecutor(e, t);
             case TriggerActionType.CreateTeam:
                 return new CreateTeamExecutor(e, t);
             case TriggerActionType.Reinforcement:

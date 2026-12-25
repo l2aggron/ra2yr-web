@@ -56,6 +56,7 @@ export enum TriggerActionType {
     UnrevealAroundWaypoint = 101,
     LightningStrike = 102,
     TimerText = 103,
+    FlashTeam = 104,
     CreateCrate = 108,
     IronCurtainAt = 109,
     EvictOccupiers = 111,

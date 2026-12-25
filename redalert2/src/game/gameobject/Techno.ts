@@ -8,6 +8,8 @@ import type { Team } from '@/game/team/Team';
 export class Techno extends GameObject {
     // Techno +0x3D5. Only reinforcements outside the usable area start with it clear.
     inPlayfield = true;
+    // Techno +0xF0, written by Flash Team (0x6EF5F0).
+    flashTicks = 0;
     explodes: boolean;
     radarInvisible: boolean;
     c4: boolean;
@@ -86,6 +88,9 @@ export class Techno extends GameObject {
         this.guardArea = undefined;
     }
     update(delta: number) {
+        if (this.flashTicks !== 0) {
+            this.flashTicks--;
+        }
         if (this.warpedOutTrait.isActive()) {
             for (const trait of this.cachedTraits.tick) {
                 if (trait.ticksWhenWarpedOut) {
@@ -105,7 +110,7 @@ export class Techno extends GameObject {
      * onBridge, or 0; purchaseValue; lastFireTick; suppressionTimer as 1, startTick and a double
      * timeLeft (`2 * damage - threshold` can hold a fraction), or 0; airstrikeMark as 1, tintStage,
      * tintTicks and timerTicks, or 0 (the tint pulse draws a synced random number on a stage).
-     * Skipped: explodes, radarInvisible, c4, crusher and defaultToGuardArea (the rules value,
+     * Skipped: flashTicks (draw only, no random draws), explodes, radarInvisible, c4, crusher and defaultToGuardArea (the rules value,
      * which VeteranTrait sets again on a promotion: they follow the promotion history, and each
      * promotion changed the veteran level and xp that VeteranTrait folds on that tick; a
      * poisoning resets the level but keeps the flags); airstrikeMark.source (AirstrikeTrait owns it) and .color (rules).

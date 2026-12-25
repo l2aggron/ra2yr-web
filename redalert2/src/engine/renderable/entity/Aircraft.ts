@@ -11,6 +11,7 @@ import { DeathType } from "@/game/gameobject/common/DeathType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { BoxIntersectObject3D } from "@/engine/renderable/entity/BoxIntersectObject3D";
 import { RotorHelper } from "@/engine/renderable/entity/unit/RotorHelper";
+import { flashTint } from '@/engine/renderable/entity/unit/ObjectTint';
 import { ExtraLightHelper } from "@/engine/renderable/entity/unit/ExtraLightHelper";
 import { DebugRenderable } from "@/engine/renderable/DebugRenderable";
 import * as THREE from 'three';
@@ -23,6 +24,7 @@ interface GameObject {
         color: any;
     };
     tile: any;
+    flashTicks?: number;
     veteranLevel: VeteranLevel;
     warpedOutTrait: {
         isActive(): boolean;
@@ -130,6 +132,7 @@ export class Aircraft {
     private withPosition: WithPosition;
     private baseExtraLight: THREE.Vector3;
     private extraLight: THREE.Vector3;
+    private lastFlashed = false;
     private target?: THREE.Object3D;
     private lastVeteranLevel?: VeteranLevel;
     private lastWarpedOut: boolean = false;
@@ -237,13 +240,20 @@ export class Aircraft {
             }
             this.lastVeteranLevel = this.gameObject.veteranLevel;
         }
-        // An aircraft carries no object tint: AircraftClass::Draw calls
-        // neither brightness curve and reads no [ColorAdd] index (ObjectTint.ts).
+        const tint = flashTint(this.gameObject.flashTicks);
+        // Rebuild from base on every lit frame and on the first frame after it.
         if (this.highlightAnimRunner.shouldUpdate()) {
             this.highlightAnimRunner.tick(deltaTime);
             const ambientIntensity = this.lighting.getAmbientIntensity();
             ExtraLightHelper.multiplyVxl(this.extraLight as any, this.baseExtraLight as any, ambientIntensity, this.highlightAnimRunner.getValue());
         }
+        else if (tint.flash || this.lastFlashed) {
+            this.extraLight.copy(this.baseExtraLight);
+        }
+        if (tint.flash) {
+            ExtraLightHelper.applyObjectTintVxl(this.extraLight, tint);
+        }
+        this.lastFlashed = !!tint.flash;
         this.vxlBuilders.forEach((builder: any) => builder.updateHvaAnimation?.(performance.now(), this.rotorSectionNames ??= new Set((this.objectArt.rotors ?? []).map((rotor: any) => rotor.name))));
         const isWarpedOut = this.gameObject.warpedOutTrait.isActive();
         const warpedOutChanged = isWarpedOut !== this.lastWarpedOut;

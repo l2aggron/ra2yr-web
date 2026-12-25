@@ -57,6 +57,7 @@ export interface TeamHouse extends TriggerHouse {
 
 /** What a team reads and writes of a member (Techno satisfies it). */
 export interface TeamMember {
+    flashTicks?: number;
     readonly id: number;
     readonly name: string;
     readonly type: ObjectType;

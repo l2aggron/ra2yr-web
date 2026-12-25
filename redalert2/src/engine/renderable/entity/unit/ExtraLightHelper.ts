@@ -17,18 +17,18 @@ export class ExtraLightHelper {
      * voxel extra light is the per-channel light multiplier itself.
      */
     static applyObjectTintVxl(target: THREE.Vector3, tint: ObjectTint): void {
-        target.x = ExtraLightHelper.tintChannel(target.x, tint.ratio, tint.capped, tint.color[0] / 31);
-        target.y = ExtraLightHelper.tintChannel(target.y, tint.ratio, tint.capped, tint.color[1] / 63);
-        target.z = ExtraLightHelper.tintChannel(target.z, tint.ratio, tint.capped, tint.color[2] / 31);
+        target.x = ExtraLightHelper.tintChannel(target.x, tint, tint.color[0] / 31);
+        target.y = ExtraLightHelper.tintChannel(target.y, tint, tint.color[1] / 63);
+        target.z = ExtraLightHelper.tintChannel(target.z, tint, tint.color[2] / 31);
     }
     /**
      * The same for a sprite light. The sprite extra light is a delta around 0:
      * the shader draws colour * (1 + extraLight).
      */
     static applyObjectTintShp(target: THREE.Vector3, tint: ObjectTint): void {
-        target.x = ExtraLightHelper.tintChannel(1 + target.x, tint.ratio, tint.capped, tint.color[0] / 31) - 1;
-        target.y = ExtraLightHelper.tintChannel(1 + target.y, tint.ratio, tint.capped, tint.color[1] / 63) - 1;
-        target.z = ExtraLightHelper.tintChannel(1 + target.z, tint.ratio, tint.capped, tint.color[2] / 31) - 1;
+        target.x = ExtraLightHelper.tintChannel(1 + target.x, tint, tint.color[0] / 31) - 1;
+        target.y = ExtraLightHelper.tintChannel(1 + target.y, tint, tint.color[1] / 63) - 1;
+        target.z = ExtraLightHelper.tintChannel(1 + target.z, tint, tint.color[2] / 31) - 1;
     }
     /**
      * One channel of light under a tint. The ratio scales the light the way
@@ -49,9 +49,18 @@ export class ExtraLightHelper {
      * InstancedMesh, MergedSpriteMesh); `ObjectTint.color` already carries the
      * exact word for it.
      */
-    private static tintChannel(light: number, ratio: number, capped: boolean, colour: number): number {
-        let lit = light * ratio;
-        if (capped) {
+    private static tintChannel(light: number, tint: ObjectTint, colour: number): number {
+        // +0x464 precedes both curves (asm:1334781-1334817, 1424474-1424484).
+        // ceiling: the port has RGB light, so each channel takes the
+        // threshold independently instead of retail's single intensity.
+        if (tint.flash === 'building') {
+            light += light > 1.5 ? -0.5 : 0.5;
+        }
+        else if (tint.flash === 'unit') {
+            light = light > 1.5 ? 0.5 : 2;
+        }
+        let lit = light * tint.ratio;
+        if (tint.capped) {
             lit = Math.min(TINT_LIGHT_CEILING, lit);
         }
         return lit * (1 + colour);

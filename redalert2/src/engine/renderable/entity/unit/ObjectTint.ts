@@ -14,6 +14,7 @@ import { getIronTintIntensity } from "@/game/gameobject/trait/IronTintPulse";
  * `:644486-644488`).
  */
 export interface ObjectTint {
+    flash?: 'building' | 'unit';
     ratio: number;
     color: number[];
     capped: boolean;
@@ -21,6 +22,7 @@ export interface ObjectTint {
 
 /** The slice of a game object the tint is read from. */
 export interface TintedObject {
+    flashTicks?: number;
     isBuilding(): boolean;
     isVehicle(): boolean;
     isInfantry(): boolean;
@@ -42,6 +44,15 @@ export interface TintRules {
 
 /** No tint. Shared and frozen: the common case allocates nothing per frame. */
 const NEUTRAL_TINT: ObjectTint = Object.freeze({ ratio: 1, capped: false, color: Object.freeze([0, 0, 0]) as unknown as number[] });
+
+const UNIT_FLASH: ObjectTint = Object.freeze({ ...NEUTRAL_TINT, flash: 'unit' });
+const BUILDING_FLASH: ObjectTint = Object.freeze({ ...NEUTRAL_TINT, flash: 'building' });
+
+// AircraftClass::Draw calls +0x510 (0x4DAF10), which forwards to the
+// shared draw at asm:381032. It calls +0x464 before the curve gates.
+export function flashTint(ticks = 0, building = false): ObjectTint {
+    return (ticks & 2) ? (building ? BUILDING_FLASH : UNIT_FLASH) : NEUTRAL_TINT;
+}
 
 function orColorAdd(color: number[], rules: TintRules, key: "IronCurtainColor" | "BerserkColor" | "ForceShieldColor", index: number): void {
     const entry = rules.colorAdd[index];
@@ -80,7 +91,7 @@ function orTriple(color: number[], entry: number[]): void {
  *    `IronCurtainColor` when curtained, `BerserkColor` when berserk.
  *  - infantry (`InfantryClass::Draw`, asm:499760-499775): `BerserkColor`.
  *  - aircraft (`AircraftClass::Draw`, asm:38121-38591): the draw calls neither
- *    curve and reads no `[ColorAdd]` index, so an aircraft is never tinted.
+ *    curve and reads no `[ColorAdd]` index, so only the flash applies.
  *
  * A colour index is resolved only when the object's state asks for it, as
  * retail does; an index outside `[ColorAdd]` throws there.
@@ -91,7 +102,7 @@ export function computeObjectTint(obj: TintedObject, rules: TintRules): ObjectTi
     const mark = obj.isBuilding() ? obj.airstrikeMark : undefined;
     const berserk = !!obj.berserkTrait?.isActive();
     if (obj.isAircraft() || (!curtained && !mark && !berserk)) {
-        return NEUTRAL_TINT;
+        return flashTint(obj.flashTicks, obj.isBuilding());
     }
     const color = [0, 0, 0];
     let intensity = 256;
@@ -123,9 +134,12 @@ export function computeObjectTint(obj: TintedObject, rules: TintRules): ObjectTi
     else if (obj.isInfantry() && berserk) {
         orColorAdd(color, rules, "BerserkColor", rules.audioVisual.berserkColor);
     }
-    return { ratio: intensity / 256, color, capped };
+    const tint: ObjectTint = { ratio: intensity / 256, color, capped };
+    const flash = flashTint(obj.flashTicks, obj.isBuilding()).flash;
+    if (flash) tint.flash = flash;
+    return tint;
 }
 
 export function isNeutralTint(tint: ObjectTint): boolean {
-    return tint.ratio === 1 && !tint.capped && !(tint.color[0] | tint.color[1] | tint.color[2]);
+    return !tint.flash && tint.ratio === 1 && !tint.capped && !(tint.color[0] | tint.color[1] | tint.color[2]);
 }
