@@ -272,6 +272,7 @@ export class TechnoRules extends ObjectRules {
     declare fraidycat: boolean;
     declare isHuman: boolean;
     declare organic: boolean;
+    declare assaulter: boolean;
     declare occupier: boolean;
     declare engineer: boolean;
     declare ivan: boolean;
@@ -719,6 +720,7 @@ export class TechnoRules extends ObjectRules {
         // InfantryTypeClass's ctor sets Organic=1 (gamemd.exe.asm:517274), the
         // other type ctors 0; the ini key overrides (asm 1357578-1357586).
         this.organic = this.ini.getBool("Organic", this.type === ObjectType.Infantry);
+        this.assaulter = this.ini.getBool("Assaulter");
         this.occupier = this.ini.getBool("Occupier");
         this.engineer = this.ini.getBool("Engineer");
         this.ivan = this.ini.getBool("Ivan");

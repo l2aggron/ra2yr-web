@@ -1043,9 +1043,9 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         return n;
     }
     /** Foot Hunt, 0x4D5350. Weapon selection alone never repeats the disguise roll. */
-    findGreatestThreat(unit: any, game: any): { target?: any; weapon?: any } {
+    findGreatestThreat(unit: any, game: any, flags = 0): { target?: any; weapon?: any } {
         // ceiling: AEGIS DistributedFire needs the separate 0x709550 scan.
-        const target = greatestThreat(unit, game, 0, false);
+        const target = greatestThreat(unit, game, flags, false, true);
         return target ? { target, weapon: this.chosenWeapon(unit, target, target.tile, game) } : {};
     }
     scanTechnosAround(e: any, t: number, i: any): any[] {

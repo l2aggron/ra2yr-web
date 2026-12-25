@@ -1,3 +1,4 @@
+import { GarrisonBuildingTask } from "@/game/gameobject/task/GarrisonBuildingTask";
 import { technoThreatValue } from "@/game/gameobject/trait/AttackTrait";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { BuildStatus } from "@/game/gameobject/BuildStatus";
@@ -24,12 +25,18 @@ function weaponFlags(weapon: any): number {
 }
 
 /** Unit 0x743190, Infantry 0x51E140. Aircraft go straight to Foot 0x4D9920. */
-export function prepareThreatFlags(leader: TeamMember, flags: number, campaign = false): number | undefined {
+export function prepareThreatFlags(leader: TeamMember, flags: number, campaign = false, hunt = false): number | undefined {
     const primary: any = leader.primaryWeapon;
     const rules = leader.rules;
-    // ceiling: add the medic, engineer and thief searches (0x200/0x240), the
+    // I4: a computer engineer can capture even without a weapon. ceiling:
+    // add the ToCapture shortcut when house capture assignments are available.
+    const c4 = rules.c4 || (hunt && leader.c4);
+    if (hunt && leader.type === ObjectType.Infantry && rules.engineer && !c4) {
+        return isHumanControlled(leader.owner!, campaign) ? undefined : 0x200;
+    }
+    // ceiling: add the medic and thief searches, the
     // VehicleThief bomb test and unarmed vehicle handling with those leaders.
-    if (!primary || !leader.attackTrait || rules.engineer || primary.rules?.damage < 0) return undefined;
+    if (!primary || !leader.attackTrait || (rules.engineer && !hunt) || primary.rules?.damage < 0) return undefined;
     if (leader.type === ObjectType.Aircraft) return flags;
     if (!(flags & 0x1b978)) {
         flags |= weaponFlags(primary);
@@ -40,8 +47,8 @@ export function prepareThreatFlags(leader: TeamMember, flags: number, campaign =
     if (leader.type === ObjectType.Infantry) {
         const verses = primary.warhead.rules.verses;
         if (verses.get(ArmorType.Medium) === 0 && verses.get(ArmorType.Wood) === 0) flags &= ~0xb4;
-        // ceiling: veteran C4 also adds 0x20 (asm:507949-507953). No stock type grants it.
-        if (rules.c4 && !isHumanControlled(leader.owner!, campaign)) flags |= 0x20;
+        // asm:507949-507953. ceiling: team scans still use only the type's C4.
+        if (c4 && !isHumanControlled(leader.owner!, campaign)) flags |= 0x20;
     }
     return flags;
 }
@@ -77,9 +84,17 @@ function cell(game: TeamGame, obj: TeamTargetObject) {
     return game.map.tiles.getByMapCoords(Math.trunc(pos.x / 256), Math.trunc(pos.y / 256));
 }
 
+/** I1/I2, 0x457CE0. Share the entry task's health, capacity and control gates. */
+export function huntGarrison(leader: TeamMember, building: any, game: TeamGame): boolean {
+    return leader.type === ObjectType.Infantry && !!(leader.rules.occupier || leader.rules.assaulter) &&
+        !isHumanControlled(leader.owner!, game.isCampaign) && !!building.rules.canBeOccupied &&
+        building.buildStatus === BuildStatus.Ready && (building.owner.isNeutral || building.owner === leader.owner) &&
+        !(leader as any).mindControllerTrait?.isActive() && new GarrisonBuildingTask(game, building).isAllowed(leader);
+}
+
 /** EvaluateTarget 0x6F7CA0. Only the disguise gate may consume scenario RNG. */
 export function evaluateCandidate(leader: TeamMember, candidate: any, flags: number, mask: number,
-    region: Region | undefined, coordsGiven: boolean, game: TeamGame): number | undefined {
+    region: Region | undefined, coordsGiven: boolean, game: TeamGame, hunt = false): number | undefined {
     const attack = leader.attackTrait!;
     const owner = leader.owner!;
     const rules = candidate.rules;
@@ -91,12 +106,16 @@ export function evaluateCandidate(leader: TeamMember, candidate: any, flags: num
     // the mind-controlled open transport exception when those team types are supported.
     if (!acceptsType(candidate, mask) || rules.legalTarget === false || rules.invisibleInGame) return undefined;
     const passive = candidate.owner.isNeutral; // Player derives this from Country.isPassive().
-    // ceiling: admit AI Occupier and Engineer exceptions with their garrison and capture actions (1.6d-6).
-    if (passive && !game.isCampaign) return undefined;
     const building = candidate.type === ObjectType.Building;
+    // T4 (asm:1312414-1312599). ceiling: gate on TeamType +0xF6 once decoded.
+    const capture = hunt && !!(flags & 0x200) && !!leader.rules.engineer;
+    const entry = hunt && building && leader.type === ObjectType.Infantry &&
+        !isHumanControlled(owner, game.isCampaign) &&
+        ((capture && rules.needsEngineer && candidate.owner !== owner) || huntGarrison(leader, candidate, game));
+    if (passive && !game.isCampaign && !entry) return undefined;
     // Retail walls are overlays outside the TechnoClass array.
     if (building && rules.wall) return undefined;
-    if (rules.insignificant && (!building || passive) &&
+    if (!entry && rules.insignificant && (!building || passive) &&
         !candidate.mindControllableTrait?.isActive() && !candidate.mindControllableTrait?.isPermanent()) return undefined;
     if (candidate.cloakableTrait?.isCloaked() && !game.alliances.haveSharedIntel(owner, candidate.owner)) return undefined;
     const mission = building && candidate.buildStatus === BuildStatus.BuildDown ? Mission.Selling :
@@ -106,7 +125,16 @@ export function evaluateCandidate(leader: TeamMember, candidate: any, flags: num
     if (!tile || (region && !region(tile, !!candidate.onBridge))) return undefined;
     if (leader.rules.vhpScan === VhpScan.Strong && candidate.healthTrait.getProjectedHitPoints() <= 0) return undefined;
     if (leader.rules.landTargeting === 2 && candidate.zone !== ZoneType.Air && tile.landType !== LandType.Water) return undefined;
+    if (capture && (!building || !rules.capturable || candidate.buildStatus === BuildStatus.BuildDown)) return undefined;
     const targetTile = candidate.tile ?? tile;
+    // ceiling: unarmed engineers have no weapon for ComputeThreat. Use its
+    // distance term until the unarmed scoring path is mapped.
+    if (capture && !leader.primaryWeapon) {
+        if (isCrossDeckShot(game.map.tileOccupation, {
+            tile: leader.tile as any, onBridge: leader.onBridge, airborne: false,
+        }, candidate)) return undefined;
+        return 100000 - distance3(coordsOf(leader), coordsOf(candidate));
+    }
     if (!(flags & 0x18200) && attack.isFireIllegal(leader, game.createTarget(candidate, targetTile), game)) return undefined;
     const weapon = attack.chosenWeapon(leader, candidate, targetTile, game);
     if (!weapon || weapon.warhead.rules.verses.get(rules.armor) <= Math.fround(.02)) return undefined;
@@ -225,10 +253,10 @@ function rangeThreat(leader: TeamMember, game: TeamGame, flags: number, start: T
 /** Greatest_Threat 0x6F8DF0. Whole-map branch c:629498-629741.
  * ceiling: flag 2 needs GetGuardRange(1/2) and its mission-dependent cap.
  * Foot+0x688 has no port field. */
-export function greatestThreat(leader: TeamMember, game: TeamGame, flags: number, onlyHouseEnemy: boolean): TeamMember | undefined {
+export function greatestThreat(leader: TeamMember, game: TeamGame, flags: number, onlyHouseEnemy: boolean, hunt = false): TeamMember | undefined {
     const house = leader.owner;
     if (!house || (onlyHouseEnemy && !house.enemyHouse)) return undefined;
-    const prepared = prepareThreatFlags(leader, flags, game.isCampaign);
+    const prepared = prepareThreatFlags(leader, flags, game.isCampaign, hunt);
     if (prepared === undefined || !prepared) return undefined;
     const start = cell(game, leader);
     if (!start) return undefined;
@@ -244,7 +272,7 @@ export function greatestThreat(leader: TeamMember, game: TeamGame, flags: number
     let result: TeamMember | undefined;
     let mask = typeMask(prepared);
     function consider(obj: any, ground: boolean) {
-        const score = evaluateCandidate(leader, obj, prepared!, mask, ground ? region : undefined, ground, game);
+        const score = evaluateCandidate(leader, obj, prepared!, mask, ground ? region : undefined, ground, game, hunt);
         if (score !== undefined && score > best) {
             result = obj;
             best = score;

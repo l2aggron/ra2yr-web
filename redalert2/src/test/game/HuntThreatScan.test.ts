@@ -130,14 +130,14 @@ test('1.6d-5 AC-13 one blink roll through weapon handoff', () => {
     const obj = tank(enemy, { x: centre(2), y: centre(0) });
     Object.assign(obj, { disguiseTrait: { isDisguised: () => true, hasTerrainDisguise: () => true, isFakeBlinking: () => true } });
     hunt.onTick(unit);
-    expect([(hunt.children[0] as any)?.target.id, rolls()]).toEqual([obj.id, 1]);
+    expect([(hunt.children[0] as any)?.target.id, rolls()]).toEqual([obj.id, 3]); // timer, one blink, cadence
 });
 test('1.6d-5 AC-14 empty skirmish hunt stays active and scans again', () => {
     const { hunt, unit, plant, game } = scene();
     expect(hunt.onTick(unit)).toBe(false);
     expect(hunt.children).toHaveLength(0);
     plant();
-    game.currentTick += 27;
+    game.currentTick += 14;
     hunt.onTick(unit);
     expect(hunt.children).toHaveLength(1);
 });

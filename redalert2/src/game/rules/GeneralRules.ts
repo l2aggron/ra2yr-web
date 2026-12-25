@@ -91,6 +91,7 @@ export class GeneralRules {
     public cloakDelay!: number;
     public cloakingStages!: number;
     public infantryBlinkDisguiseTime!: number;
+    public buildConst: string[] = [];
     public baseUnit!: string[];
     public buildSpeed!: number;
     public buildupTime!: number;
@@ -273,6 +274,7 @@ export class GeneralRules {
         this.aircraftFogReveal = ini.getNumber('AircraftFogReveal');
         this.alliedDisguise = ini.getString('AlliedDisguise');
         this.thirdDisguise = ini.getString('ThirdDisguise');
+        this.buildConst = ini.getArray('BuildConst');
         this.baseUnit = ini.getArray('BaseUnit');
         this.bridgeVoxelMax = ini.getNumber('BridgeVoxelMax');
         // INIClass::ReadDouble 0x5283D0 (parse block 0x528540) parses with sscanf("%f") and loads the result as a dword, so

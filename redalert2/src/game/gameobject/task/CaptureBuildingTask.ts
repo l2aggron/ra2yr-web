@@ -1,5 +1,5 @@
 import { Mission } from "@/game/type/Mission";
-import { BuildStatus } from "@/game/gameobject/Building";
+import { BuildStatus } from "@/game/gameobject/BuildStatus";
 import { BuildingCaptureEvent } from "@/game/event/BuildingCaptureEvent";
 import { Warhead } from "@/game/Warhead";
 import { EnterBuildingTask } from "@/game/gameobject/task/EnterBuildingTask";

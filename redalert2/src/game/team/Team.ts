@@ -70,6 +70,7 @@ export interface TeamMember {
     secondaryWeapon?: unknown;
     onBridge?: boolean;
     berserkTrait?: { isActive(): boolean };
+    c4?: boolean;
     rules: {
         movementZone?: import("@/game/type/MovementZone").MovementZone;
         guardRange?: number;
@@ -102,6 +103,8 @@ export interface TeamMember {
         harvester?: boolean;
         /** InfantryType+0xEC3 `Engineer` (EnterIdleMode, SPEC-TEAM-77). */
         engineer?: boolean;
+        occupier?: boolean;
+        assaulter?: boolean;
         /** AircraftType+0x3E8 `Dock` (EnterIdleMode, SPEC-TEAM-78). */
         dock?: readonly string[];
     };

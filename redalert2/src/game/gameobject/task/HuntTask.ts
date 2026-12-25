@@ -1,20 +1,16 @@
 import { Mission } from "@/game/type/Mission";
 import { Task } from "@/game/gameobject/task/system/Task";
-/**
- * Retail Mission::Hunt (0x0F): seek out the greatest threat anywhere on the
- * map and attack it, then the next one. The retail chain is
- * InfantryClass::Mission_Hunt @0x51F540 -> the FootClass hunt body @0x4D5350
- * -> TechnoClass::TargetAndEstimateDamage @0x709820 -> GreatestThreat
- * @0x6F8DF0 with flags 0, which `AttackTrait.findGreatestThreat` stands in
- * for. The attack itself runs as an `AttackTask` child (the AttackMoveTask
- * pattern), so the approach, the fire gate and the target loss are the
- * ordinary attack's. The task never ends on its own: it hunts until it is
- * cancelled.
- *
- * WHILE the techno is berserk the attack carries `force: true`, so the attack
- * keeps a friendly victim (retail TechnoClass::Update @0x6F9E50 keeps an
- * allied target while Berzerk is set, SPEC-BSRK-11).
- */
+import { TaskStatus } from "./system/TaskStatus";
+import { ObjectType } from "@/engine/type/ObjectType";
+import { DeployOrder } from "@/game/order/DeployOrder";
+import { MoveTask } from "./move/MoveTask";
+import { PlantC4Task } from "./PlantC4Task";
+import { CaptureBuildingTask } from "./CaptureBuildingTask";
+import { GarrisonBuildingTask } from "./GarrisonBuildingTask";
+
+import { isHumanControlled } from "@/game/team/Team";
+import { greatestThreat, huntGarrison } from "@/game/team/greatestThreat";
+/** Retail Mission::Hunt. A blocking attack resumes the hunt after target loss. */
 export class HuntTask extends Task {
     /** Retail Hunt. */
     getMission(): Mission {
@@ -35,35 +31,90 @@ export class HuntTask extends Task {
     duplicate(): HuntTask {
         return new HuntTask(this.game);
     }
+    cancel(): void {
+        // Stop can arrive between acquisition and TaskRunner starting the child.
+        if (this.cancellable && this.isRunning()) {
+            this.children = this.children.filter(child => child.status !== TaskStatus.NotStarted || !child.cancellable);
+        }
+        super.cancel();
+    }
     onTick(unit: any): boolean {
-        if (this.isCancelling()) {
-            return true;
-        }
-        // The attack child is blocking: the runner reaches this only once it is gone.
-        if (this.children.length) {
-            return false;
-        }
-        // ceiling: skirmish keeps Hunt. Campaign AI still lacks the march to
-        // the player's base (asm:371837-371888). Retail waits [Hunt] Rate x 900
-        // plus Random(0,2), not NormalTargetingDelay (asm:371890-371905).
-        const now = this.game.currentTick;
-        if (now < this.nextScanTick) {
-            return false;
-        }
-        this.nextScanTick = now + this.game.rules.general.normalTargetingDelay;
-        const attackTrait = unit.attackTrait;
-        if (unit.rules?.stupidHunt || !attackTrait || attackTrait.isDisabled()) {
-            return false;
-        }
-        // ceiling: aircraft get 0 from prepareThreatFlags, find no target and stay in Hunt.
-        // Retail tries 0x40 outside campaigns and leaves Hunt if both scans fail
-        // (asm:38679-38740, row 1.6d-6).
-        const { target, weapon } = attackTrait.findGreatestThreat(unit, this.game);
-        if (!target) {
-            return false;
-        }
+        if (this.isCancelling()) return true;
+        const game = this.game;
+        if (this.children.length || game.currentTick < this.nextScanTick) return false;
+
+        const rules = unit.rules;
+        const attack = unit.attackTrait;
         const force = !!unit.berserkTrait?.isActive();
-        this.children.push(attackTrait.createAttackTask(this.game, target, target.tile, weapon, { force }));
-        return false;
+        const infantry = unit.type === ObjectType.Infantry;
+        const aircraft = unit.type === ObjectType.Aircraft;
+        const cadence = () => {
+            this.nextScanTick = game.currentTick + Math.trunc(game.rules.missionControl(Mission.Hunt).rate * 900)
+                + game.generateRandomInt(0, 2);
+        };
+        // ceiling: BerserkTrait owns this exact HuntTask until expiry. Keep its
+        // forced attack as a child and suppress mission changes until then.
+        const deploy = rules?.deploysInto;
+        if (unit.type === ObjectType.Vehicle && deploy && game.rules.general.buildConst.includes(deploy)) {
+            if (!force) {
+                const order = new DeployOrder(game, false);
+                order.sourceObject = unit;
+                if (order.isValid() && order.isAllowed()) {
+                    for (const task of order.process() ?? []) unit.unitOrderTrait.addTask(task);
+                }
+            }
+            cadence(); // 0x73EFC0, including failed placement (Guard).
+            return !force;
+        }
+
+        let target, weapon;
+        if (aircraft) {
+            // Aircraft 0x414A80 bypasses TargetAndEstimateDamage.
+            if (unit.ammo === 0) {
+                cadence();
+                return !force;
+            }
+            if (attack && !attack.isDisabled()) {
+                if (!game.isCampaign) ({ target, weapon } = attack.findGreatestThreat(unit, game, 0x40));
+                if (!target) ({ target, weapon } = attack.findGreatestThreat(unit, game, 0));
+            }
+            if (!target) return !force;
+        } else if (!rules?.stupidHunt) {
+            // F7: spend the passive targeting timer draw before selection.
+            // The port has no timer state to store it in during Hunt.
+            game.generateRandomInt(0, 2);
+            if (attack && !attack.isDisabled()) {
+                ({ target, weapon } = attack.findGreatestThreat(unit, game));
+            } else if (!attack && infantry && rules.engineer) {
+                target = greatestThreat(unit, game, 0, false, true);
+            }
+        }
+
+        // ceiling: I3 undeploy animation, human Mirage behaviour and the
+        // VehicleThief branch remain outside this pass.
+        let next: Task | undefined;
+        if (target) {
+            const building = target.type === ObjectType.Building;
+            if (!force && infantry && building && huntGarrison(unit, target, game)) {
+                next = new GarrisonBuildingTask(game, target);
+            } else if (!force && infantry && rules.engineer && !unit.c4 && !rules.c4) {
+                const capture = new CaptureBuildingTask(game, target);
+                if (capture.isAllowed(unit)) next = capture;
+            } else if (!force && infantry && (unit.c4 || rules.c4) && building &&
+                target.c4ChargeTrait && (!game.areFriendly(target, unit) || target.cabHutTrait)) {
+                next = new PlantC4Task(game, target);
+            } else if (attack) {
+                const shot = attack.createAttackTask(game, target, target.tile, weapon, { force });
+                if (!force && (infantry || aircraft)) next = shot;
+                else this.children.push(shot);
+            }
+        } else if (!force && game.isCampaign && !isHumanControlled(unit.owner, true)) {
+            const human = game.getAllPlayers().find((p: any) => !p.isAi && !p.isNeutral && !p.isObserver);
+            const tile = human && game.houseProduction?.base(human).tile;
+            if (tile) next = new MoveTask(game, tile, false);
+        }
+        if (next) unit.unitOrderTrait.addTask(next);
+        if (!aircraft) cadence();
+        return !!next;
     }
 }

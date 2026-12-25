@@ -251,7 +251,7 @@ class FakeAttack extends Task {
 function huntingUnit(owner: any, opts: { scan?: () => any } = {}) {
     const victim = techno(ENEMY, 30, 0);
     const scans: number[] = [];
-    const game: any = { currentTick: 0, rules: { general: { normalTargetingDelay: DELAY } } };
+    const game: any = { currentTick: 0, generateRandomInt: () => 2, rules: { general: { normalTargetingDelay: DELAY }, missionControl: () => ({ rate: .016 }) } };
     const attackTrait: any = {
         currentTarget: undefined,
         attacks: [] as FakeAttack[],
@@ -344,12 +344,12 @@ describe('AC-1: becoming berserk leaves exactly one task, a HuntTask, for every 
     });
 });
 
-describe('AC-6: a hunt with no target rescans no more often than once per NormalTargetingDelay', () => {
-    test('60 frames with nothing to find make 4 scans, each DELAY frames apart', () => {
+describe('AC-6: a hunt with no target rescans after Hunt Rate plus jitter', () => {
+    test('60 frames with nothing to find make 4 scans, each 14 + 2 frames apart', () => {
         const unit: any = techno(ENEMY, 0, 0);
         unit.isSpawned = true;
         const scanTicks: number[] = [];
-        const game: any = { currentTick: 0, rules: { general: { normalTargetingDelay: DELAY } } };
+        const game: any = { currentTick: 0, generateRandomInt: () => 2, rules: { general: { normalTargetingDelay: DELAY }, missionControl: () => ({ rate: .016 }) } };
         unit.attackTrait = {
             isDisabled: () => false,
             findGreatestThreat: () => { scanTicks.push(game.currentTick); return {}; },
@@ -359,7 +359,7 @@ describe('AC-6: a hunt with no target rescans no more often than once per Normal
         for (; game.currentTick < 60; game.currentTick++) {
             runner.tick(tasks, unit);
         }
-        expect(scanTicks).toEqual([0, 15, 30, 45]);
+        expect(scanTicks).toEqual([0, 16, 32, 48]);
         expect(tasks).toHaveLength(1); // the hunt is still waiting, not ended
     });
 });
@@ -371,7 +371,7 @@ describe('AC-7: the attack a berserk hunt starts is forced', () => {
         unit.berserkTrait = { isActive: () => berserk };
         const victim = techno(ENEMY, 9, 0);
         const created: any[] = [];
-        const game: any = { currentTick: 0, rules: { general: { normalTargetingDelay: DELAY } } };
+        const game: any = { currentTick: 0, generateRandomInt: () => 2, rules: { general: { normalTargetingDelay: DELAY }, missionControl: () => ({ rate: .016 }) } };
         unit.attackTrait = {
             isDisabled: () => false,
             findGreatestThreat: () => ({ target: victim, weapon: {} }),
@@ -508,7 +508,7 @@ Rate=.016
 function retaliatingUnit(scan: () => any = () => ({})) {
     const weapon = { range: 5, rules: { range: 5 }, warhead: { rules: { verses: new Map() } } };
     const game: any = {
-        currentTick: 0,
+        currentTick: 0, generateRandomInt: () => 2,
         areFriendly: () => false,
         isAlliedWithObject: () => false,
         isValidTarget: () => true,

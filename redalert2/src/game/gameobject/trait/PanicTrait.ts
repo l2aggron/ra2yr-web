@@ -9,7 +9,7 @@ import {
     isHumanHouse,
 } from '@/game/gameobject/unit/crush';
 import { queueScatter } from '@/game/gameobject/unit/scatterContent';
-import { StandingMissionTask } from '@/game/gameobject/task/StandingMissionTask';
+import { StandingMissionTask } from '@/game/gameobject/task/StandingMission';
 import { fnv32a } from '@/util/math';
 
 /**
