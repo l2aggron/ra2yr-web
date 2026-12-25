@@ -391,6 +391,25 @@ test('3.4b AC-31 capture refunds at the current price for the old owner', () => 
     f.b.factoryTrait[NotifyOwnerChange.onChange](f.b, f.house, f.game);
     expect(f.house.credits).toBe(520);
 });
+test('3.4b AC-31 a price that fell during the item takes the credits to 0 at most', () => {
+    const f = fixture();
+    f.start();
+    f.tick(3);
+    const { balance } = f.hp.item(f.b)!;
+    let credits = 30;
+    // Player.credits throws below 0.
+    Object.defineProperty(f.house, 'credits', {
+        get: () => credits,
+        set: (value: number) => {
+            if (value < 0) throw new RangeError('credits');
+            credits = value;
+        },
+    });
+    f.game.sellTrait.computePurchaseValue = () => balance - 40;
+    f.b.factoryTrait[NotifyOwnerChange.onChange](f.b, f.house, f.game);
+    expect(credits).toBe(0);
+    expect(f.hp.item(f.b)).toBeUndefined();
+});
 function engine() {
     const { dir, searched } = locateGameRes();
     if (!dir) throw new Error('Missing gameres-export in ' + searched.join(', '));

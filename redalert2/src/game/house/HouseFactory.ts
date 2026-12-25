@@ -35,6 +35,8 @@ export class HouseFactory {
 
     /** Abandon (c:168932-168936) prices the type again for the former owner. */
     refund(house: Player, currentPrice: number): void {
-        house.credits += currentPrice - this.balance;
+        // ceiling: a price that fell during the item makes this negative. Retail lets the credits go below 0
+        // (0x4F9950 c:211158-211162); Player.credits refuses that, so the port stops at 0.
+        house.credits = Math.max(0, house.credits + currentPrice - this.balance);
     }
 }
