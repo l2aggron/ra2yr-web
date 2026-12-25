@@ -4,6 +4,8 @@ import { findEnemyStructure } from "./enemyStructure";
 import { ObjectType } from "@/engine/type/ObjectType";
 import type { Game } from "@/game/Game";
 import { EvacuateTransportTask } from "@/game/gameobject/task/EvacuateTransportTask";
+import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
+import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { applyMapMission } from "@/game/gameobject/task/StandingMissionTask";
 import type { Task } from "@/game/gameobject/task/system/Task";
 import { X87Chop } from "@/game/math/X87Chop";
@@ -128,6 +130,16 @@ function clearMemberTarget(member: TeamMember): void {
     }
 }
 
+/** SetDestination(0): the moves go, the mission that LiberateMember gave (Area Guard, Harvest) stays. */
+function clearDestination(member: TeamMember): void {
+    const orders = member.unitOrderTrait;
+    for (const task of orders?.getTasks() ?? []) {
+        if (!(task instanceof MoveTask)) continue;
+        if (task.status === TaskStatus.NotStarted) orders!.removeTask(task);
+        else task.cancel();
+    }
+}
+
 /** Action 8, 0x6EF110 (c:622028-622194, SPEC-TEAM-110, -111). */
 function unload(team: Team, line: ScriptLine): void {
     const stray = team.stray();
@@ -163,8 +175,7 @@ function unload(team: Team, line: ScriptLine): void {
         clearMemberTarget(member);
         // ceiling: only action 14 (row 3.3, c:620684-620693) stores a return cell
         // at +0x218. Even with TransportsReturnOnUnload the destination is empty here.
-        member.unitOrderTrait?.clearOrders();
-        member.unitOrderTrait?.cancelAllTasks();
+        clearDestination(member);
     }
     team.stepCompleted = true;
 }

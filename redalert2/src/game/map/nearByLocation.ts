@@ -32,6 +32,8 @@ export function nearByLocation(
     const visible: Tile[] = [], obscured: Tile[] = [];
     function clear(tile: Tile): boolean {
         if (!map.isWithinBounds(tile)) return false;
+        // ceiling: 0x4834A0 judges a bridge cell by its deck for every speed. The port judges a ship by the
+        // water under the deck, so beside a bridge the count, and with it the pick, can differ for Float.
         const deck = tile.onBridgeLandType !== undefined && speed !== SpeedType.Float;
         if (islands && islands.get(tile, deck) !== zoneId) return false;
         // ceiling: use ground occupants and Terrain reservations for the retail occupation bits.

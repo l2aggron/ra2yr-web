@@ -6,6 +6,7 @@
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, spyOn, test } from 'bun:test';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { GatherOreTask } from '@/game/gameobject/task/harvester/GatherOreTask';
 import { EvacuateTransportTask } from '@/game/gameobject/task/EvacuateTransportTask';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { pushTeamsHash, type Team } from '@/game/team/Team';
@@ -123,6 +124,28 @@ describe('1.7b action 8 (SPEC-TEAM-110, -111)', () => {
             expect(escort.team === team).toBe(argument === 0 || argument === 2);
         });
     }
+
+    // c:622181-622183: LiberateMember, SetTarget(0) and SetDestination(0); the idle mission stays.
+    test('AC-25 a released member keeps its Area Guard and loses its move', () => {
+        const { team, escort, run } = convoy(3);
+        Object.assign(escort, { armed: true });
+        escort.unitOrderTrait.clearOrders = () => { escort.guardMode = false; }; // resetGuardModeToIdle
+        team.sendTo(escort, team.game.map.tiles.getByMapCoords(20, 10)!, false);
+        escort.guardMode = true;
+        run();
+        expect(escort.team).toBeUndefined();
+        expect(escort.guardMode).toBe(true);
+        expect(moves(escort)).toEqual([]);
+    });
+
+    test('AC-25 a released computer harvester keeps its new GatherOreTask', () => {
+        const { team, owner, run } = convoy(3);
+        const harvester = tank(owner, { x: centre(10), y: centre(10), rules: { harvester: true } });
+        expect(team.addMember(harvester, true)).toBe(true);
+        run();
+        expect(harvester.team).toBeUndefined();
+        expect(harvester.unitOrderTrait.tasks.some(task => task instanceof GatherOreTask)).toBe(true);
+    });
 
     test('AC-25 an air transport in the task force makes the ground carrier a non-transport', () => {
         const { team, carrier, plane, run } = convoy(2, false, true);
