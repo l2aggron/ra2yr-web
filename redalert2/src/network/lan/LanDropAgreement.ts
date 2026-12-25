@@ -66,7 +66,8 @@ export class LanDropAgreement {
             }
         }
         const keep = this.kept.filter(id => id === this.self || (!timeout && reached.has(id)) ||
-            (!missing.includes(id) && (!this.frozen.size || this.matches(id))));
+            // A matching voter may be waiting behind an earlier frozen turn.
+            (this.frozen.size ? this.matches(id) : !missing.includes(id)));
         return this.advance(keep, freeze);
     }
 

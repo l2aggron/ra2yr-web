@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
+import { LanDropAgreement } from '@/network/lan/LanDropAgreement';
 import type { LanTurnSchedule } from '@/network/lan/LanTurnSchedule';
 import { LoopbackGame, LoopbackHub, LoopbackOrder, LoopbackPeer, makeLoopbackPeers, runLoopback } from '@/test/support/lanLoopback';
 
@@ -358,14 +359,58 @@ test('a closed link is bridged: 3 peers reach tick 300 with equal hashes', () =>
 });
 
 for (const schedule of [SHIPPED, { turnTicks: 1, inputDelayTicks: 0 }]) {
+    test('a matching vote keeps the blocked peer, turn ' + schedule.turnTicks, () => {
+        const ids = ['A', 'B', 'O', 'D'];
+        const [a, b] = ids.map(id => new LanDropAgreement(id, ids, schedule.turnTicks));
+        const freeze = (held: number) => (peerId: string) => ({ peerId, held, batches: [] });
+        b.link('D', ids.slice(0, 3));
+        const [first] = b.wait(['D'], false, freeze(60));
+        if (first.type !== 'lan-game-vote') throw new Error('expected B to vote');
+        a.vote(first, freeze(80));
+        const [own] = a.wait(['B', 'O', 'D'], true, freeze(80));
+        expect(own.kept).toEqual(['A', 'B']);
+        if (own.type !== 'lan-game-vote') throw new Error('expected A to vote');
+        const [, response] = b.vote(own, freeze(60));
+        if (response.type !== 'lan-game-vote') throw new Error('expected B to vote');
+        a.vote(response, freeze(80));
+        expect(a.dropTicks.get('D')).toBe(80 + schedule.turnTicks);
+        expect(b.dropTicks).toEqual(a.dropTicks);
+    });
+
+    test('a closed D and sleeping O leave both survivors playing, turn ' + schedule.turnTicks, () => {
+        const clock = manualClock();
+        const { peers, hub } = makeLoopbackPeers({ ...NAMES2, po: 'olive', pd: 'dave' }, schedule, true, { now: clock.now });
+        const survivors = peers.slice(0, 2);
+        runLoopback(peers, hub, 60 - schedule.inputDelayTicks + 1);
+        hub.cutLink('pd', 'pb');
+        runLoopback(peers, hub, 100);
+        // At (1, 0) B cannot send beyond 61 while waiting for D's turn 61.
+        const behind = 60 + schedule.turnTicks;
+        const ahead = behind + schedule.inputDelayTicks + schedule.turnTicks;
+        expect(survivors.map(p => p.game.currentTick)).toEqual([ahead, behind]);
+        for (const id of ['po', 'pa', 'pb']) hub.closeLink('pd', id);
+        hub.silence('po');
+        hub.flush();
+        runLoopback(survivors, hub, 150);
+        for (let i = 0; i < 2; i++) {
+            clock.t += PEER_TIMEOUT_MILLIS;
+            runLoopback(survivors, hub, 150);
+        }
+        expect(sentOfType(hub, 'pa', 'lan-game-vote').filter(v => v.originId === 'pa').map(v => v.kept))
+            .toEqual([['pa', 'pb', 'po'], ['pa', 'pb']]);
+        const oliveDrop = ahead + schedule.inputDelayTicks + schedule.turnTicks;
+        inSync(survivors, 150, ['drop dave@' + ahead, 'drop olive@' + oliveDrop]);
+    });
+
     test('a silent link is bridged past two timeouts, turn ' + schedule.turnTicks, () => {
         const clock = manualClock();
         const { peers, hub } = makeLoopbackPeers(NAMES3, schedule, true, { now: clock.now });
         hub.cutLink('pa', 'pb');
-        for (let i = 0; i < 4; i++) {
-            runLoopback(peers, hub, 75 * (i + 1));
-            clock.t += i ? 60000 : 1000;
+        for (let tick = 1; tick <= 300; tick++) {
+            runLoopback(peers, hub, tick);
+            clock.t += 1000;
         }
+        for (const p of peers) expect(sentOfType(hub, p.peerId, 'lan-game-vote')).toEqual([]);
         inSync(peers, 300);
     });
 }
@@ -680,6 +725,46 @@ test('restoring a frozen author requests retained batches even on a closed link'
     hub.deliverLink('pd','pa');
     expect(peers[0].session.getSnapshot().batchPeerIdsByTick[35]).toContain('pc');
 });
+
+for (const delayed of [false, true]) {
+    test('one decision restores two authors, delayed relay ' + delayed, () => {
+        const clock = manualClock();
+        const { peers, hub } = makeLoopbackPeers({ ...NAMES4, pe: 'eve' }, SHIPPED, true, { now: clock.now });
+        runLoopback(peers, hub, 20);
+        const [a, b, c, d] = peers;
+        hub.closeLink('pa', 'pd');
+        runLoopback([a, b], hub, 50);
+        clock.t += 1000;
+        a.mgr.doGameTurn(0);
+        hub.deliverLink('pa', 'pb');
+        expect(sentOfType(hub, 'pa', 'lan-game-links').at(-1).unheard).toEqual(['pc', 'pe']);
+        const kept = ['pa', 'pb', 'pc', 'pd'];
+        hub.transport('pb').sendAppMessage!('pa', { ...vote, kept, excluded: [{ peerId: 'pe', held: 30, batches: [] }] });
+        hub.deliverLink('pb', 'pa');
+        clock.t += PEER_TIMEOUT_MILLIS;
+        a.mgr.doGameTurn(0);
+        expect(a.session.getSnapshot().suspectedDropPeerIds).toEqual(['pc', 'pd', 'pe']);
+        for (const p of [c, d]) {
+            p.mgr.doGameTurn(0);
+            hub.deliverLink(p.peerId, 'pb');
+        }
+        hub.deliverLink('pb', 'pa');
+        if (delayed) clock.t += PEER_TIMEOUT_MILLIS;
+        hub.transport('pc').sendAppMessage!('pb', { ...decision, fromPeerId: 'pc', kept,
+            drops: [{ peerId: 'pe', fromTick: 35, batches: [] }] });
+        hub.deliverLink('pc', 'pb');
+        hub.deliverLink('pb', 'pa');
+        if (delayed) {
+            a.mgr.doGameTurn(0);
+            expect(a.session.getSnapshot().suspectedDropPeerIds).toEqual([]);
+        }
+        hub.deliverLink('pa', 'pb');
+        hub.deliverLink('pb', 'pa');
+        expect(a.session.getSnapshot().batchPeerIdsByTick[35]).toEqual(expect.arrayContaining(['pc', 'pd']));
+        runLoopback([a, b, c, d], hub, 150);
+        inSync([a, b, c, d], 150, ['drop eve@35']);
+    });
+}
 
 test('a restored author already unheard gets a fresh relay request', () => {
     const clock = manualClock();

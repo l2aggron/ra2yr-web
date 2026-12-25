@@ -6,7 +6,7 @@ declare const __RA2_BUILD_ID__: string | undefined;
 /**
  * Bump when the LAN control-message format changes in a way old builds cannot read.
  * 2: ping/pong envelopes and the launch descriptor's turnTicks/inputDelayTicks (task input-delay).
- * 3: lan-game-drop-report and lan-game-drop, and no dropPeerIds in lan-game-turn (task peer-timeout).
+ * 3: lan-game-links, lan-game-relay, lan-game-vote and lan-game-drop, and no dropPeerIds in lan-game-turn (task peer-timeout).
  */
 export const NET_PROTOCOL_VERSION = 3;
 

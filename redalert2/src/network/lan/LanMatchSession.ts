@@ -481,17 +481,9 @@ export class LanMatchSession {
         this.links.set(originId, message);
         this.agreement.link(originId, closed);
         this.sendProtocol(message, via);
-        // R1 sends only changes. A higher sequence with the same requests is
-        // R8 renewing them after ignoring batches while frozen.
-        const renewed = previous && previous.closed.length === closed.length &&
-            previous.unheard.length === unheard.length && closed.every(id => previous.closed.includes(id)) &&
-            unheard.every(id => previous.unheard.includes(id));
-        for (const peerId of new Set([...closed, ...unheard])) {
-            // R8 can request a fresh replay even on a permanently closed link.
-            if ((!previous?.closed.includes(peerId) && !previous?.unheard.includes(peerId)) ||
-                (unheard.includes(peerId) && (renewed || !previous?.unheard.includes(peerId)))) {
-                this.relay(originId, peerId, this.getRelayBatches(peerId, -Infinity, Infinity));
-            }
+        // R8 can restore one unheard author while adding another to the same request.
+        for (const peerId of new Set([...unheard, ...closed.filter(id => !previous?.closed.includes(id))])) {
+            this.relay(originId, peerId, this.getRelayBatches(peerId, -Infinity, Infinity));
         }
     }
 
@@ -595,6 +587,7 @@ export class LanMatchSession {
                 const result = this.agreement.decision(via, message, this.freeze);
                 this.apply(result);
                 if (result.length && restored.length) {
+                    if (this.wait) this.wait.startedAt = this.now();
                     for (const id of restored) this.unheard.add(id);
                     this.publishLinks();
                 }

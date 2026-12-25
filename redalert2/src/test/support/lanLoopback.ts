@@ -179,6 +179,10 @@ export class LoopbackHub {
         this.queue = this.queue.filter((entry) => pairKey(entry.from, entry.to) !== pairKey(a, b));
     }
 
+    silenceDirection(from: string, to: string): void {
+        this.lose(m => m.from === from && m.to === to);
+    }
+
     /** From now on a message for which `predicate` holds is lost on delivery, in flight included; links stay open. */
     lose(predicate: (message: { from: string; to: string; payload: any }) => boolean): void {
         this.losses.push(predicate);
