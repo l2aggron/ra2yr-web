@@ -3,10 +3,17 @@ import { BridgeOverlayTypes, OverlayBridgeType } from "@/game/map/BridgeOverlayT
 import { DirectionalTileFinder } from "@/game/map/tileFinder/DirectionalTileFinder";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { TileSets, HighBridgeHeadType } from "@/game/theater/TileSets";
-import { TerrainType } from "@/engine/type/TerrainType";
 import { Vector2 } from "@/game/math/Vector2";
-import { FloodTileFinder } from "@/game/map/tileFinder/FloodTileFinder";
 import { MapBounds } from "@/game/map/MapBounds";
+// Offsets from the TMP origin. Retail checks sub-tiles 8/12 (gamemd.exe.c:307353,307377)
+// and 4/2 (:307012-307013,307027-307028). The port keeps both ends on the overlay piece line.
+const HIGH_BRIDGE_HEAD_CELLS = new Map<HighBridgeHeadType, { retail: [number, number]; port: [number, number] }>([
+    [HighBridgeHeadType.TopLeft,     { retail: [2, 2], port: [1, 1] }],
+    [HighBridgeHeadType.BottomRight, { retail: [0, 2], port: [0, 1] }],
+    [HighBridgeHeadType.TopRight,    { retail: [2, 2], port: [1, 1] }],
+    [HighBridgeHeadType.BottomLeft,  { retail: [2, 0], port: [1, 0] }],
+]);
+
 export enum BridgeHeadType {
     None = 0,
     Start = 1,
@@ -417,41 +424,21 @@ export class Bridges {
             console.warn(`Couldn't find a valid bridge type for index "${tileData.index}" @ ${tile.rx},${tile.ry}`);
             return;
         }
-        let deltaX = 0;
-        let deltaY = 0;
-        switch (headType) {
-            case HighBridgeHeadType.TopLeft:
-            case HighBridgeHeadType.MiddleTlBr:
-                deltaX = 1;
-                deltaY = 0;
-                break;
-            case HighBridgeHeadType.BottomRight:
-                deltaX = -1;
-                deltaY = 0;
-                break;
-            case HighBridgeHeadType.TopRight:
-            case HighBridgeHeadType.MiddleTrBl:
-                deltaX = 0;
-                deltaY = 1;
-                break;
-            case HighBridgeHeadType.BottomLeft:
-                deltaX = 0;
-                deltaY = -1;
-                break;
-            default:
-                throw new Error(`Unhandled head type "${headType}"`);
-        }
-        const floodFinder = new FloodTileFinder(this.tiles, this.mapBounds, tile, (t: Tile) => t.tileNum === tile.tileNum, (t: Tile) => t.terrainType === TerrainType.Pavement && t.z >= tile.z, false);
-        const tiles: Tile[] = [];
-        let foundTile: Tile | null;
-        while (foundTile = floodFinder.getNextTile()) {
-            tiles.push(foundTile);
-        }
-        if (tiles.length) {
-            tiles.sort((a, b) => 100 * (deltaX ? deltaX * (b.rx - a.rx) : deltaY * (b.ry - a.ry)) +
-                (deltaX ? a.ry - b.ry : a.rx - b.rx));
-            return { tile: tiles[0], headType };
-        }
+        const cells = HIGH_BRIDGE_HEAD_CELLS.get(headType);
+        if (!cells)
+            throw new Error(`Unhandled head type "${headType}"`);
+        const width = this.tileSets.getTileWidth(tile.tileNum);
+        const originX = tile.rx - tile.subTile % width;
+        const originY = tile.ry - Math.floor(tile.subTile / width);
+        const [x, y] = cells.retail;
+        const retail = this.tiles.getByMapCoords(originX + x, originY + y);
+        if (!retail || retail.tileNum !== tile.tileNum || retail.subTile !== y * width + x)
+            return;
+
+        // ceiling: xmp33u4 and all06umd have off-map piece-line heads. Store coordinates in the spec to support them.
+        const port = this.tiles.getByMapCoords(originX + cells.port[0], originY + cells.port[1]);
+        if (port)
+            return { tile: port, headType };
     }
     canBeRepaired(spec: BridgeSpec): boolean {
         const finder = this.createBridgePieceTileFinder(spec, (tile: Tile) => !(this.getPieceAtTile(tile) ||
@@ -482,6 +469,7 @@ export class Bridges {
         const secondTile = this.tiles.getNeighbourTile(tile, direction);
         return [tile, secondTile, this.tiles.getNeighbourTile(secondTile, direction)];
     }
+    // ceiling: only boundary tiles supply heads. Split spans at Middle cells to match retail (bridges gap 18).
     findMapHighBridgeHeadTiles(): Set<Tile> {
         const bridgeSetTiles = this.tiles.getAllBridgeSetTiles();
         const headTiles = new Set<Tile>();

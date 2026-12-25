@@ -41,6 +41,13 @@ export class TileSets {
     public getTile(tileNum: number): TileSetEntry | undefined {
         return this.orderedEntries[tileNum];
     }
+    public getTileWidth(tileNum: number): number {
+        const file = this.getTile(tileNum)?.files[0];
+        if (!file) {
+            throw new Error(`No TMP file for tileNum ${tileNum}`);
+        }
+        return file.width;
+    }
     public getTileImage(tileNum: number, subTile: number, randomIndexSelector: (min: number, max: number) => number): unknown {
         const tileEntry = this.getTile(tileNum);
         if (!tileEntry) {

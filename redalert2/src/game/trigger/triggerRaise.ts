@@ -167,13 +167,12 @@ export function destroyedBridgeSpec(event: any): BridgeStripSpec | undefined {
  * - Along y, at each y in rising order: (c, y), (c + 1, y), (c - 1, y), (c - 2, y) (c:311368-311403).
  * - A low bridge runs from the start head's step to the end head's step, the end left out (c:311298-311323, the
  *   callers 0x57C870, 0x57C990, 0x57DAF0, 0x57DC20 hand it the two ends of the overlay run).
- * - A high bridge runs from one step past the start head to the end head, the end left out (0x570AE0 c:307129-307144
+ * - The high bridge near head lies one step past spec.start and the far head is level with spec.end (SPEC-BRDG-33).
+ *   The strip runs from spec.start + 2 up to but excluding spec.end (0x570AE0 c:307129-307144
  *   calls it with head + dir and the far head); when the heads are HIGH_BRIDGE_REACH or more cells apart, the far
  *   head search fails and there is no strip (c:307009-307039).
  * ceiling: the ends come from the spec, not from a live walk over the overlays (the port removes a destroyed overlay):
  * two low bridges in one line with no gap would make one walk in retail and two strips here.
- * ceiling: the head of a high bridge is read as the line of `spec.start` (planner's reading of Bridges.ts
- * `findHighBridgeBoundary`); if retail's head sits one cell off, the strip shifts by one step.
  * ceiling: the fourth cell is the third plus one step in plain arithmetic; retail adds the step to the cell it got,
  * which is the shared off-map cell (g_CellClassArray) when the third lies off the map (c:311361, c:311399). The two
  * differ only at the map edge, where the port's off-map cell holds no tag. Upgrade path: model the off-map cell.
@@ -182,11 +181,12 @@ export function* bridgeStrip(spec: BridgeStripSpec): Generator<{ x: number; y: n
     const alongX = spec.start.rx !== spec.end.rx;
     const from = alongX ? spec.start.rx : spec.start.ry;
     const to = alongX ? spec.end.rx : spec.end.ry;
-    if (spec.isHigh && to - from >= HIGH_BRIDGE_REACH) {
+    const nearHead = spec.isHigh ? from + 1 : from;
+    if (spec.isHigh && to - nearHead >= HIGH_BRIDGE_REACH) {
         return;
     }
     const line = alongX ? spec.start.ry + 1 : spec.start.rx + 1;
-    for (let step = spec.isHigh ? from + 1 : from; step < to; step++) {
+    for (let step = spec.isHigh ? nearHead + 1 : nearHead; step < to; step++) {
         for (const across of [line, line + 1, line - 1, line - 2]) {
             yield alongX ? { x: step, y: across } : { x: across, y: step };
         }

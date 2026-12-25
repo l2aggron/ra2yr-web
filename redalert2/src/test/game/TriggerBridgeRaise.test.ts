@@ -135,12 +135,12 @@ describe('AC-1..AC-6 the strip of a destroyed bridge piece (SPEC-TRIG-118)', () 
         expect(pairs(seen)).toEqual(ids([[2, 4], [3, 4], [4, 4], [5, 4]]));
     });
 
-    test('1.4b-2b-2c AC-5 a high bridge strip starts one step past the start head and ends before the end head', () => {
+    test('1.4b-2b-2c AC-5 a high bridge strip starts two steps past spec.start and ends before the end head', () => {
         const { triggers, cellTags } = watchArea(0, 8, 4, 4);
         const { h, seen } = make(triggers, { cellTags });
         destroy(h, bridgePiece(HIGH_X));
         h.step();
-        expect(pairs(seen)).toEqual(ids([[3, 4], [4, 4], [5, 4]]));
+        expect(pairs(seen)).toEqual(ids([[4, 4], [5, 4]]));
     });
 
     test('1.4b-2b-2c AC-6 a high bridge whose heads are 30 or more cells apart raises no 31; 29 apart it does', () => {
@@ -155,8 +155,15 @@ describe('AC-1..AC-6 the strip of a destroyed bridge piece (SPEC-TRIG-118)', () 
             return pairs(seen);
         };
         expect(raises(30)).toEqual([['W-tag', BRIDGE]]);
-        expect(raises(31)).toEqual([]);
+        expect(raises(31)).toEqual([['W-tag', BRIDGE]]);
+        expect(raises(32)).toEqual([]);
         expect(raises(33)).toEqual([]);
+    });
+
+    test('1.4b-2b-2d AC-14 along y a high bridge raises at length 30 but stops at 31', () => {
+        const strip = (ry: number) => [...bridgeStrip({ start: { rx: 3, ry: 0 }, end: { rx: 3, ry }, isHigh: true })];
+        expect(strip(30)).toHaveLength(28 * 4);
+        expect(strip(31)).toEqual([]);
     });
 
     test('1.4b-2b-2c AC-6 the reach of 30 does not cut a low bridge: one 32 cells long still raises at its far step', () => {
@@ -365,9 +372,7 @@ const inStrip = (spec: any, c: any) => [...bridgeStrip(spec)].some(({ x, y }) =>
 
 describe.skipIf(!gameRes.dir)('AC-20..AC-22 the bridge 31 on the retail maps (SPEC-TRIG-118)', () => {
     test('1.4b-2b-2c AC-20 a destroyed piece of the bridge under Bridge2_Broke on all02umd raises 31 on its tag and fires it in that tick', async () => {
-        // Bridge1_Broke and Bridge3_Broke sit on the two parallel high bridges for which the port finds no head and so no
-        // spec (Bridges.ts findMapHighBridgeHeadTiles; census.md of row 1.4b-2b-2c): their pieces raise nothing on master or
-        // after. Bridge2_Broke is the bridge of the same pair that has a spec. The high bridges of all02umd span land
+        // Both bridges of the pair have specs. The high bridges of all02umd span land
         // (clear, road, cliff cells), so the piece is the one in the column of the tag cell, not a water piece.
         const { game, fires, raises } = await mapGame('all02umd.map');
         const [[, tagCell]] = bridgeTagCells(game).filter(([name]) => name === 'Bridge2_Broke');
@@ -384,25 +389,36 @@ describe.skipIf(!gameRes.dir)('AC-20..AC-22 the bridge 31 on the retail maps (SP
         expect(raises.some(([id, at]) => id === tagId && at === tick)).toBe(true);
     }, MAP_TIMEOUT_MS);
 
+    for (const [ac, name, x, y] of [
+        [16, 'Bridge1_Broke', 112, 154],
+        [17, 'Bridge3_Broke', 130, 60],
+    ] as const) {
+        test(`1.4b-2b-2d AC-${ac} destroying (${x}, ${y}) fires ${name} once in that tick`, async () => {
+            const { game, fires } = await mapGame('all02umd.map');
+            const piece = game.world.getAllObjects().find((o: any) => o.isOverlay() && o.isBridge()
+                && o.tile.rx === x && o.tile.ry === y);
+            expect(piece).toBeDefined();
+            game.update();
+            const tick = game.currentTick;
+            game.destroyObject(piece, undefined, true);
+            game.update();
+            expect(fires.filter(([trigger]) => trigger === name)).toEqual([[name, tick]]);
+        }, MAP_TIMEOUT_MS);
+    }
+
     test('1.4b-2b-2c AC-21 the tag cells with 31 on all02umd and all04dmd each lie in the strip of one bridge', async () => {
         const where: Record<string, Array<[string, number]>> = {};
         for (const mapName of ['all02umd.map', 'all04dmd.map']) {
             const { game } = await mapGame(mapName);
             const specs = bridgeSpecs(game);
             for (const [name, c] of bridgeTagCells(game)) {
-                // The excluded pair: a high bridge with no spec in the port (see AC-20); the cell holds a piece with no spec.
-                const spec = game.map.getObjectsOnTile(c).find((o: any) => o.isOverlay() && o.isBridge())?.bridgeTrait?.bridgeSpec;
-                if (spec === undefined) {
-                    where[name] = [['no spec', 0]];
-                    continue;
-                }
                 where[name] = specs.filter((s) => inStrip(s, c)).map((s) => [`${s.start.rx},${s.start.ry}`, 1]);
             }
         }
         expect(where).toEqual({
-            Bridge1_Broke: [['no spec', 0]],
+            Bridge1_Broke: [['104,154', 1]],
             Bridge2_Broke: [['104,149', 1]],
-            Bridge3_Broke: [['no spec', 0]],
+            Bridge3_Broke: [['125,60', 1]],
             Bridge4_Broke: [['125,55', 1]],
             'Bridge Detect': [['154,67', 1]],
             '2nd Bridge Detect': [['139,109', 1]],
