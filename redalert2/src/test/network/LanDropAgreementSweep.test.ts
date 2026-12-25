@@ -147,7 +147,7 @@ function sweep(seed: number, count: number) {
         }
     }
     // One-way silence cannot last until the timeout: ICE consent expires after 30 s without a reply
-    // (RFC 7675, 5.1), the sender stops and LanMeshSession closes the link at both ends (plan K-e).
+    // (RFC 7675, 5.1), the sender stops and LanMeshSession closes the link at both ends (plan K-g).
     now += 30000;
     for (let i = 0; i < count; i++) for (let j = i + 1; j < count; j++) {
         const a = ids[i], b = ids[j];
@@ -187,7 +187,7 @@ function sweep(seed: number, count: number) {
         }
         if (!live(i)) continue;
         for (const id of ids) {
-            if (p.kept.includes(id) && (dead.has(id) ||
+            if (p.kept.includes(id) && (!live(ids.indexOf(id)) ||
                 (!reaches(id, ids[i], ids) && !reaches(ids[i], id, ids)))) {
                 throw new Error(JSON.stringify({ seed, count, i, id, held, history, trace }));
             }
