@@ -1,6 +1,7 @@
 import { ObjectType } from "@/engine/type/ObjectType";
 import { SpeedType } from "@/game/type/SpeedType";
 import { EventType } from "@/game/event/EventType";
+import { findExitBuilding, kickOut } from "@/game/gameobject/unit/buildingExit";
 import { nearByLocation } from "@/game/map/nearByLocation";
 import type { Game } from "@/game/Game";
 import type { Player } from "@/game/Player";
@@ -47,9 +48,10 @@ export function reinforce(game: Game, type: TeamType, waypoint?: number): boolea
         return false;
     }
 
-    // ceiling: row 1.7d owns infantry exits from buildings. Preflight the cell
-    // before creating any objects so a failed search cannot strand cargo in limbo.
-    const near = waypoint !== undefined && game.map.isWithinBounds(origin);
+    // 0x65D8E0 checks buildings before the action 80 search.
+    const building = groups.every(group => group.rules.type === ObjectType.Infantry)
+        ? findExitBuilding(game, origin) : undefined;
+    const near = !building && waypoint !== undefined && game.map.isWithinBounds(origin);
     const tile = near ? nearByLocation(game, origin, head.rules.speedType) : origin;
     if (!tile) return false;
 
@@ -73,6 +75,19 @@ export function reinforce(game: Game, type: TeamType, waypoint?: number): boolea
             unit.teamInitiated = true;
             (transport ? transports : cargo).push(unit);
         }
+    }
+    if (building) {
+        let placed = false;
+        for (const man of cargo.reverse()) {
+            if (kickOut(game, building, man, origin)) {
+                placed = true;
+            } else {
+                team.liberateMember(man, true);
+                owner.removeOwnedObject(man);
+                man.dispose();
+            }
+        }
+        return placed;
     }
     // 0x4733A0 splices the whole chain without capacity checks.
     // EvacuateTransportTask pops from the end, so append in creation order.

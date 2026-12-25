@@ -138,6 +138,8 @@ export class TechnoRules extends ObjectRules {
     declare weaponsFactory: boolean;
     declare helipad: boolean;
     declare hospital: boolean;
+    declare armory: boolean;
+    declare weeder: boolean;
     // Retail [CATHOSP]/[CAHOSP] InfantryGainSelfHeal and [CAMACH]
     // UnitsGainSelfHeal (BuildingTypeClass+0x1564/+0x1568, stock value 1). An
     // int, not a flag: BuildingClass::SetOwningHouse @0x448260 ADDS it to the
@@ -514,6 +516,8 @@ export class TechnoRules extends ObjectRules {
         this.weaponsFactory = this.ini.getBool("WeaponsFactory");
         this.helipad = this.ini.getBool("Helipad");
         this.hospital = this.ini.getBool("Hospital");
+        this.armory = this.ini.getBool("Armory");
+        this.weeder = this.ini.getBool("Weeder");
         this.infantryGainSelfHeal = this.ini.getNumber("InfantryGainSelfHeal");
         this.unitsGainSelfHeal = this.ini.getNumber("UnitsGainSelfHeal");
         this.landTargeting = this.ini.getEnumNumeric("LandTargeting", LandTargeting, LandTargeting.LandOk);

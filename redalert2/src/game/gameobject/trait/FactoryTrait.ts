@@ -252,18 +252,21 @@ export class FactoryTrait {
         // The *Barracks flags take no part in it; they only name
         // the door cell (TechnoRules.exitCoord).
         if (!this.isCloningVats && this.type === FactoryType.InfantryType) {
-            const cloningVats = [...building.owner.buildings].filter((b: any) => b.factoryTrait && b.rules.cloning);
-            for (const vat of cloningVats) {
-                // Retail has no such gate; here a Vats still
-                // walking its previous clone out has nowhere to
-                // put the next one, which is the engine's stand-in
-                // for KickOutUnit's untraced reject path.
-                if (vat.factoryTrait.status === FactoryStatus.Idle) {
-                    vat.factoryTrait.produceGroundUnitAt(vat, item, world, houseRelease);
-                }
-            }
+            FactoryTrait.cloneAtVats(building, item, world, houseRelease);
         }
         return "placed";
+    }
+
+    static cloneAtVats(building: any, item: any, world: any, houseRelease: boolean, reinforcement = false): void {
+        const cloningVats = [...building.owner.buildings].filter((b: any) => b.factoryTrait && b.rules.cloning);
+        for (const vat of cloningVats) {
+            // Reinforcements release the link between men. Keep the current
+            // delivery in the vat's single slot while later clones walk out.
+            const idle = vat.factoryTrait.status === FactoryStatus.Idle;
+            if (idle || reinforcement) {
+                vat.factoryTrait.produceGroundUnitAt(vat, item, world, houseRelease, idle);
+            }
+        }
     }
     /**
      * One tick of the war factory's door mission. The link to the delivered
@@ -391,7 +394,7 @@ export class FactoryTrait {
         return !world.map.tileOccupation.isTileOccupiedBy(unit.tile, building) ||
             (unit.rules.consideredAircraft && unit.position.tileElevation >= building.art.height);
     }
-    produceGroundUnitAt(building: any, item: any, world: any, houseRelease = false): void {
+    produceGroundUnitAt(building: any, item: any, world: any, houseRelease = false, trackDelivery = true): void {
         const unit = world.createUnitForPlayer(item.rules, building.owner, item.creditsEach);
         if (item.rules.trainable && building.owner.canProduceVeteran(unit.rules)) {
             unit.veteranTrait?.setVeteranLevel(VeteranLevel.Veteran);
@@ -451,6 +454,8 @@ export class FactoryTrait {
         else {
             this.addExitMove(unit, building, world, rallyPoint, rallyNode);
         }
+        // ceiling: only the tracked clone gets a retry if its exit stalls.
+        if (!trackDelivery) return;
         this.status = FactoryStatus.Delivering;
         this.deliveringUnit = unit;
         this.deliveryRally = { rallyPoint, rallyNode };

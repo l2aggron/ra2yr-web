@@ -1950,6 +1950,11 @@ export class Team {
             this.assignMissionTarget(undefined);
             this.focus = undefined;
         }
+        if (firstCall) {
+            for (const member of this.members) {
+                if (member.guardArea?.housePost) member.guardArea = undefined;
+            }
+        }
         const line = this.cursor === -1 ? undefined : lines[this.cursor];
         const action = line?.action ?? -1;
         if (action >= 0 && action < SCRIPT_ACTION_COUNT) {

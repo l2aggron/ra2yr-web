@@ -70,8 +70,8 @@ export class HouseProduction {
     }
 
     // 0x500200. The three zone scores of Infantry and Unit are all zero.
-    postFor(unit: any, exit: Tile = unit.tile): Tile | undefined {
-        const { tile, radius } = this.base(unit.owner);
+    postFor(unit: any, exit: Tile = unit.tile, house: Player = unit.owner): Tile | undefined {
+        const { tile, radius } = this.base(house);
         const distance = this.game.generateRandomInt(0, Math.min(2048, Math.max(768, radius)));
         // ceiling: replace the range draw with the low byte of State() when exposed.
         const facing = this.game.generateRandomInt(0, 255) << 8;
@@ -91,9 +91,9 @@ export class HouseProduction {
         return nearByLocation(this.game, origin, SpeedType.Track, zone);
     }
 
-    private assignPost(unit: any, exit?: Tile): void {
-        const tile = this.postFor(unit, exit);
-        if (tile) {
+    assignPost(unit: any, exit?: Tile, house: Player = unit.owner, hasFactory = true): void {
+        const tile = this.postFor(unit, exit, house);
+        if (tile && hasFactory) {
             unit.guardMode = true;
             unit.guardArea = { tile, onBridge: this.game.map.tileOccupation.getBridgeOnTile(tile), housePost: true };
         }
@@ -101,7 +101,7 @@ export class HouseProduction {
 
     // ceiling: only campaign HouseProduction releases. The skirmish bot gives its own orders.
     release(unit: any, building: Building, exit: Tile): void {
-        if (unit.isInfantry()) this.assignPost(unit, exit);
+        if (unit.isInfantry()) this.assignPost(unit, exit, building.owner);
         // ceiling: Jumpjet ProcessFactoryExit and ProcessLanding (asm 1362376..1362515,
         // 587884..588023) do not establish a PerCellProcess call on leaving the cell.
         // ConsideredAircraft use a plain MoveTask, which never clears a pending exit.
