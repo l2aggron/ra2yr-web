@@ -389,6 +389,8 @@ export class Bridges {
             if (headType !== this.tileSets.getOppositeHighBridgeHeadType(endBoundary.headType)) {
                 return;
             }
+            // ceiling: a far head off the near head's line gives a diagonal spec; retail gives no span there
+            // (c:307012-307024). No retail map has one (census of 290 maps). Upgrade path: compare the cross axis.
             endTile = endBoundary.tile;
         }
         else {
