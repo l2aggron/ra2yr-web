@@ -192,6 +192,29 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         }
         return i;
     }
+    /** GetFireError 5 (0x6FC0B0, SPEC-TEAM-100). Zero Verses vetoes the shot after rearm and ammo. */
+    isFireIllegal(unit: any, target: any, game: any): boolean {
+        if (!target || (target.obj && !target.obj.isSpawned)) {
+            return true;
+        }
+        const { obj, tile } = target;
+        const techno = !!obj?.isTechno();
+        if (techno && obj.rules.berserkFriendly && unit.berserkTrait?.isActive()) return true;
+        const weapon = this.chosenWeapon(unit, obj, tile, game);
+        if (!weapon || (obj?.cloakableTrait?.isCloaked() && !game.alliances.haveSharedIntel(unit.owner, obj.owner))) {
+            return false;
+        }
+        // Zone failures precede rearm (3) and empty ammo (1). The rest of canTarget
+        // includes parasite and capture checks after those returns (c:631927-632042).
+        // ceiling: use the port's shared cooldown until it tracks the special timers
+        // at c:632004-632011. A bomb weapon on a target that already carries a bomb gives 5 before rearm
+        // in retail (c:631793-631801) and only after it here. WeaponTargeting.canTargetZone is TS-private.
+        if (this.isOnCooldown(unit) || unit.ammo === 0) {
+            return !weapon.targeting.canTargetZone(obj, tile);
+        }
+        return !weapon.targeting.canTarget(obj, tile, game, true, false) ||
+            (techno && weapon.warhead.rules.verses.get(obj.rules.armor) === 0);
+    }
     /**
      * `attackPass` is the attack task's per-pass re-ask (Mission_Attack asks
      * 0x6F3330 on every pass): the chooser's weapon and its legality, with no
@@ -199,19 +222,6 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * disguise, so an ordered attack on a Mirage that turns into a tree
      * mid-attack goes on.
      */
-    /** GetFireError 5 (0x6FC0B0, SPEC-TEAM-100). Neither alliance nor Verses vetoes the shot here. */
-    isFireIllegal(unit: any, target: any, game: any): boolean {
-        if (!target || (target.obj && !target.obj.isSpawned)) {
-            return true;
-        }
-        const { obj, tile } = target;
-        const weapon = this.chosenWeapon(unit, obj, tile, game);
-        if (!weapon || (obj?.cloakableTrait?.isCloaked() && !game.alliances.haveSharedIntel(unit.owner, obj.owner))) {
-            return false;
-        }
-        return !!(obj?.isTechno() && obj.rules.berserkFriendly && unit.berserkTrait?.isActive()) ||
-            !weapon.targeting.canTarget(obj, tile, game, true, false);
-    }
     selectWeaponVersus(e: any, t: any, i: any, r: boolean = false, s: boolean = false, attackPass: boolean = false): any {
         const a = t.tile;
         const n = t instanceof Target ? t.obj : t;

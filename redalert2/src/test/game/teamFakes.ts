@@ -126,6 +126,7 @@ export interface FakeOrders {
     cancelAllTasks(): void;
     getTasks(): FakeTask[];
     addTask(task: FakeTask): void;
+    removeTask(task: FakeTask): void;
 }
 
 /** A member's attack trait: the current target and every dropTarget call, with the team the member held then. */
@@ -262,6 +263,11 @@ export function unit(
             },
             getTasks() { return [...this.tasks]; },
             addTask(task: FakeTask) { this.tasks.push(task); },
+            removeTask(task: FakeTask) {
+                if (task.status !== TaskStatus.NotStarted) throw new Error("Task already started");
+                const index = this.tasks.indexOf(task);
+                if (index >= 0) this.tasks.splice(index, 1);
+            },
         },
         attackTrait: {
             illegal: false,

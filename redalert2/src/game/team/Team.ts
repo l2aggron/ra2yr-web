@@ -2,6 +2,7 @@ import { cellObject } from "@/game/team/cellObject";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { Coords } from "@/game/Coords";
 import type { Game } from "@/game/Game";
+import { MoveToDockTask } from "@/game/gameobject/task/MoveToDockTask";
 import { AttackTask } from "@/game/gameobject/task/AttackTask";
 import { GatherOreTask } from "@/game/gameobject/task/harvester/GatherOreTask";
 import { AttackMoveTask } from "@/game/gameobject/task/move/AttackMoveTask";
@@ -144,7 +145,7 @@ export interface TeamMember {
         selectWeaponVersus(member: TeamMember, target: unknown, game: TeamGame, force: boolean, passive: boolean, attackPass: boolean): unknown;
         createAttackTask(game: TeamGame, obj: unknown, tile: TeamTile, weapon: unknown, options: { force: boolean }): Task;
         isFireIllegal(member: TeamMember, target: unknown, game: TeamGame): boolean;
-        currentTarget?: { obj?: unknown; tile?: TeamTile };
+        currentTarget?: AttackTarget;
         dropTarget(obj: TeamMember, target: unknown): void;
     };
     /** Techno.guardMode: with no task, the port's Area Guard (crush.ts `currentMission`). */
@@ -158,6 +159,7 @@ export interface TeamMember {
         cancelAllTasks(): void;
         getTasks(): readonly TeamTask[];
         addTask(task: Task): void;
+        removeTask(task: Task): void;
     };
 }
 
@@ -211,6 +213,7 @@ export interface TeamTile {
 
 /** An object a team target points at (TeamMember and TeamBuilding satisfy it). */
 export interface TeamTargetObject {
+    readonly isSpawned?: boolean;
     readonly type?: ObjectType;
     readonly tile?: Partial<TeamTile> & { landType?: LandType };
     getFoundation?(): { width: number; height: number };
@@ -564,6 +567,60 @@ function navCom(obj: TeamMember): TeamTile | undefined {
  */
 function isUnloading(obj: TeamMember): boolean {
     return missionOf(obj) === Mission.Unload || queuedMissionOf(obj) === Mission.Unload;
+}
+
+type AttackTarget = { obj?: unknown; tile?: TeamTile };
+
+function orderedTarget(task: TeamTask): AttackTarget | undefined {
+    if (!isLive(task) || !(task instanceof AttackTask) || task.options.passive) return undefined;
+    // AttackTask.target is TS-private, like AttackTrait.currentTarget.
+    return (task as unknown as { target: AttackTarget }).target;
+}
+
+function validTarget(target: AttackTarget | undefined): boolean {
+    return !!target && (target.obj as { isSpawned?: boolean } | undefined)?.isSpawned !== false;
+}
+
+function removePendingAttacks(member: TeamMember, matches: (target: AttackTarget) => boolean): void {
+    const orders = member.unitOrderTrait;
+    if (!orders) return;
+    for (const task of orders.getTasks()) {
+        if (task.status !== TaskStatus.NotStarted || !(task instanceof AttackTask)) continue;
+        const target = orderedTarget(task);
+        if (target && matches(target)) orders.removeTask(task);
+    }
+}
+
+/** Read Mission, TarCom and the presence of NavCom for Coordinate_Attack (c:619337-619384). */
+function attackState(member: TeamMember) {
+    let mission = queuedMissionOf(member) ?? idleMissionOf(member);
+    let tarCom = member.attackTrait?.currentTarget;
+    let destination = !!navCom(member);
+    let stale = false;
+    for (const task of member.unitOrderTrait?.getTasks() ?? []) {
+        if (task instanceof MoveToDockTask && isLive(task)) {
+            mission = Mission.Enter;
+            destination = true;
+        }
+        const target = orderedTarget(task);
+        if (!target) continue;
+        if (!validTarget(target)) {
+            // A running attack can put a fallback cell in currentTarget after its object dies.
+            if (task.status === TaskStatus.Running) stale = true;
+            continue;
+        }
+        if (mission !== Mission.Enter) mission = Mission.Attack;
+        tarCom = target;
+        if (member.type === ObjectType.Aircraft || (task.status === TaskStatus.Running &&
+            task instanceof AttackTask && task.children.some(child => child instanceof MoveTask && isLive(child)))) {
+            destination = true;
+        }
+    }
+    return { mission: stale ? Mission.Guard : mission, tarCom: stale ? undefined : tarCom, destination };
+}
+
+function hasDestination(member: TeamMember): boolean {
+    return attackState(member).destination;
 }
 
 /** TarCom (+0x2B4) is set. */
@@ -1275,7 +1332,7 @@ export class Team {
             return true;
         }
         const zoneTile = this.zoneTile();
-        if (!navCom(member) && zoneTile) {
+        if (!hasDestination(member) && zoneTile) {
             this.sendTo(member, zoneTile, true);
         }
         return false;
@@ -1315,9 +1372,13 @@ export class Team {
             for (const member of [...this.members]) {
                 const attack = member.attackTrait;
                 const current = attack?.currentTarget;
-                const tarCom = !!current && (oldObject
-                    ? current.obj === old
-                    : !current.obj && !!current.tile && sameCell(current.tile, old as TeamTile));
+                const matches = (t?: AttackTarget) => !!t && (oldObject
+                    ? t.obj === old
+                    : !t.obj && !!t.tile && sameCell(t.tile, old));
+                // ceiling: currentTarget stays on the old target until a cancelled approach ends its cell step, so an
+                // answer to a hit queued in those ticks is lost. Upgrade path: a TarCom field on the unit.
+                const tarCom = matches(current);
+                removePendingAttacks(member, matches);
                 const nav = navCom(member);
                 const navMatch = !!nav && !!oldTile && sameCell(nav, oldTile);
                 if (tarCom || navMatch) {
@@ -1418,7 +1479,7 @@ export class Team {
             if (live && !member.teamInitiated) this.gatherAtZone(member, stray);
             const aircraft = member.type === ObjectType.Aircraft;
             if (live && (member.teamInitiated || aircraft)) {
-                if (tile) this.orderAttack(member, obj, tile, target);
+                if (tile && obj?.isSpawned !== false) this.orderAttack(member, obj, tile, target);
                 if (!aircraft || !member.primaryWeapon || (member.ammo ?? -1) > 0) able = true;
             } else if (this.type.droppod && isInLimbo(member)) {
                 able = true;
@@ -1428,16 +1489,13 @@ export class Team {
     }
 
     private orderAttack(member: TeamMember, obj: TeamTargetObject | undefined, tile: TeamTile, target: unknown): void {
-        // A task that cannot cancel can still run ahead of the attack we queued last frame.
-        // The pending order already supplies TarCom even before AttackTask.onStart.
-        const tasks = member.unitOrderTrait?.getTasks() ?? [];
-        if (tasks.some(task => isLive(task) && task instanceof AttackTask && !task.options.passive)) return;
-        const mission = queuedMissionOf(member) ?? idleMissionOf(member);
+        removePendingAttacks(member, pending => !validTarget(pending));
+        const { mission, tarCom } = attackState(member);
         // ceiling: add the Infiltrate branch with action 15 and the Unload exemption with
         // DeployToFire and the AI deployment test of 0x736D50.
         const keep = mission === Mission.Attack ||
             mission === Mission.Enter || mission === Mission.Capture || mission === Mission.Sabotage;
-        if (keep && hasTarget(member)) return;
+        if (keep && validTarget(tarCom)) return;
 
         const attack = member.attackTrait;
         const force = !obj || this.game.isAlliedWithObject(member, obj);

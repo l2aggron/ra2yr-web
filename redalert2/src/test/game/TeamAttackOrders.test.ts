@@ -3,6 +3,8 @@ import '@/game/gameobject/trait/HarvesterTrait';
 import { expect, test } from 'bun:test';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { AttackTask } from '@/game/gameobject/task/AttackTask';
+import { MoveToDockTask } from '@/game/gameobject/task/MoveToDockTask';
+import { MoveInWeaponRangeTask } from '@/game/gameobject/task/move/MoveInWeaponRangeTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
@@ -12,16 +14,16 @@ import { createTeam, forgetTeamObject } from '@/game/team/Team';
 import { scriptActions } from '@/game/team/scriptActions';
 import { ScriptType } from '@/game/team/TeamTypes';
 import { Mission } from '@/game/type/Mission';
-import { building, centre, E1, fakeGame, fakeTask, house, inf, jet, MTNK, ORCA, passiveAttack, teamType } from './teamFakes';
+import { building, centre, E1, fakeGame, fakeTask, house, inf, jet, MTNK, ORCA, passiveAttack, tank, teamType } from './teamFakes';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
 
-function squad(air = false) {
+function squad(air = false, vehicle = false) {
     const owner = house('ai');
     const enemy = house('enemy');
     const cell = { rx: 20, ry: 10 };
     const game = fakeGame([owner, enemy], { waypoints: { 7: cell } });
-    const team = createTeam(game, teamType([air ? ORCA(1) : E1(1)]), owner)!;
-    const unit = (air ? jet : inf)(owner, { x: centre(10), y: centre(10) });
+    const team = createTeam(game, teamType([air ? ORCA(1) : vehicle ? MTNK(1) : E1(1)]), owner)!;
+    const unit = (air ? jet : vehicle ? tank : inf)(owner, { x: centre(10), y: centre(10) });
     expect(team.addMember(unit)).toBe(true);
     unit.primaryWeapon = {};
     const orders = unit.unitOrderTrait;
@@ -88,11 +90,17 @@ for (const tick of [4, 5]) {
         expect(team.restartLine).toBe(tick === 4);
     });
 }
-function illegal(armed: boolean, legal: boolean, cloaked = false) {
+function illegal(armed: boolean, legal: boolean, cloaked = false, verses = 1, cooldown = 0, ammo = -1, late = false, berserk = false) {
     const { game, unit, owner } = squad();
     const obj = Object.assign(inf(owner), { isTechno: () => true, cloakableTrait: { isCloaked: () => cloaked } });
     const trait = Object.create(AttackTrait.prototype);
-    trait.chosenWeapon = () => armed ? { targeting: { canTarget: (o: unknown, _t: unknown, g: unknown, force: boolean) =>
+    Object.assign(obj.rules, { armor: 0, berserkFriendly: berserk });
+    Object.assign(unit, { berserkTrait: { isActive: () => berserk } });
+    unit.ammo = ammo;
+    unit.primaryWeapon = { getCooldownTicks: () => cooldown };
+    trait.chosenWeapon = () => armed ? {
+        warhead: { rules: { verses: new Map([[0, verses]]), mindControl: late } },
+        targeting: { canTargetZone: () => legal || late, canTarget: (o: unknown, _t: unknown, g: unknown, force: boolean) =>
         o === obj && g === game && force && legal } } : undefined;
     Object.assign(game, { alliances: { haveSharedIntel: () => false } });
     return trait.isFireIllegal(unit, game.createTarget(obj, game.tileAt(0, 0)), game);
@@ -102,6 +110,87 @@ test('1.6d-2 AC-9 alliance does not make fire illegal', () => {
     expect(illegal(true, true)).toBe(false);
     expect(illegal(true, false)).toBe(true);
     expect(illegal(true, false, true)).toBe(false);
+});
+test('1.6d-2 AC-6 zero Verses gives error 5', () => {
+    expect(illegal(true, true, false, 0)).toBe(true);
+    expect(illegal(true, true, false, 0.01)).toBe(false);
+});
+for (const [cooldown, ammo] of [[1, 1], [0, 0]]) {
+    test(`1.6d-2 AC-6 cooldown ${cooldown} ammo ${ammo} precedes late rejection`, () => {
+        expect(illegal(true, false, false, 1, cooldown, ammo, true)).toBe(false);
+        expect(illegal(true, true, false, 0, cooldown, ammo)).toBe(false);
+        expect(illegal(true, false, false, 1, cooldown, ammo)).toBe(true);
+    });
+}
+test('1.6d-2 AC-6 berserk shooter gets error 5 before the cloak check', () => {
+    expect(illegal(true, true, true, 1, 0, -1, false, true)).toBe(true);
+});
+test('1.6d-2 AC-11 limbo Focus adds no orders', () => {
+    const { team, unit, orders, enemy } = squad();
+    const focus = building(enemy, 20, 10);
+    team.missionTarget = focus;
+    focus.isSpawned = false;
+    for (let i = 0; i < 20; i++) team.coordinateAttack();
+    expect(orders.tasks).toHaveLength(0);
+    expect(orders.calls).toHaveLength(0);
+});
+function answeringTank() {
+    const state = squad(false, true);
+    const { team, unit, orders, attacks } = state;
+    team.coordinateAttack();
+    orders.tasks[0].status = TaskStatus.Running;
+    unit.attackTrait.currentTarget = attacks()[0];
+    unit.teamInitiated = false;
+    return state;
+}
+test('1.6d-2 AC-16 answering tank inside stray joins and keeps the line open', () => {
+    const { team, unit } = answeringTank();
+    team.zone = { rx: 11, ry: 10 };
+    team.coordinateAttack();
+    expect(unit.teamInitiated).toBe(true);
+    expect(team.stepCompleted).toBe(false);
+});
+test('1.6d-2 AC-15 tank outside stray keeps its approach to a live target', () => {
+    const { team, game, orders, unit, cell } = answeringTank();
+    team.zone = { rx: 18, ry: 10 };
+    const attack = orders.tasks[0] as AttackTask;
+    const move = new MoveInWeaponRangeTask(game, cell, unit, {});
+    move.status = TaskStatus.Running;
+    attack.children.push(move);
+    team.coordinateAttack();
+    expect(attack.status).toBe(TaskStatus.Running);
+    expect(orders.tasks).toHaveLength(1);
+});
+test('1.6d-2 AC-15 stationary firing tank outside stray gets a move to the zone', () => {
+    const { team, orders } = answeringTank();
+    team.zone = { rx: 18, ry: 10 };
+    team.coordinateAttack();
+    expect(orders.tasks.at(-1) instanceof MoveTask).toBe(true);
+    expect((orders.tasks.at(-1) as any).targetTile).toBe(team.zone);
+});
+test('1.6d-2 AC-11 stale pending attack behind a running answer is removed alone', () => {
+    const { team, orders, enemy, unit, cell } = squad();
+    const dead = building(enemy, 16, 10);
+    const answer = unit.attackTrait.createAttackTask(team.game, inf(enemy), cell, {}, { force: false });
+    answer.status = TaskStatus.Running;
+    orders.tasks.push(answer, unit.attackTrait.createAttackTask(team.game, dead, cell, {}, { force: false }));
+    unit.attackTrait.currentTarget = (answer as any).target;
+    dead.isSpawned = false;
+    team.coordinateAttack();
+    expect(orders.tasks.length).toBe(1);
+    expect(orders.tasks[0] === answer).toBe(true);
+    expect(answer.status).toBe(TaskStatus.Running);
+});
+test('1.6d-2 AC-11 changing target leaves the running answer ahead of a pending attack alone', () => {
+    const { team, orders, enemy, unit } = squad();
+    team.coordinateAttack();
+    const answer = unit.attackTrait.createAttackTask(team.game, inf(enemy), unit.tile, {}, { force: false });
+    answer.status = TaskStatus.Running;
+    orders.tasks.unshift(answer);
+    unit.attackTrait.currentTarget = (answer as any).target;
+    team.assignMissionTarget(building(enemy, 16, 10));
+    expect(answer.status).toBe(TaskStatus.Running);
+    expect(orders.tasks).toEqual([answer]);
 });
 test('1.6d-2 AC-10 Guard gets Stop and one attack', () => {
     const { team, enemy, orders, attacks } = squad();
@@ -134,6 +223,22 @@ test('1.6d-2 AC-11 an attack waiting behind a task that cannot cancel is not rep
     for (let i = 0; i < 20; i++) team.coordinateAttack();
     expect(orders.calls).toHaveLength(2);
     expect(orders.tasks[1]).toBe(pending);
+});
+test('1.6d-2 AC-11 uninitiated aircraft outside stray keeps its attack', () => {
+    const { team, unit, orders } = squad(true);
+    unit.teamInitiated = false;
+    team.zone = { rx: 18, ry: 10 };
+    team.coordinateAttack();
+    const attack = orders.tasks[0];
+    expect(attack).toBeInstanceOf(AttackTask);
+    team.coordinateAttack();
+    expect(orders.tasks[0] === attack).toBe(true);
+});
+test('1.6d-2 AC-11 changing mission target removes the pending order', () => {
+    const { team, orders, enemy } = squad();
+    team.coordinateAttack();
+    team.assignMissionTarget(building(enemy, 16, 10));
+    expect(orders.tasks).toHaveLength(0);
 });
 test('1.6d-2 AC-12 ordered attack keeps another target', () => {
     const { team, orders, unit, enemy } = squad();
@@ -200,6 +305,12 @@ test('1.6d-2 AC-19 armed aircraft with empty or unlimited ammo finish', () => {
         expect(team.stepCompleted).toBe(true);
     }
 });
+test('1.6d-2 AC-19 armed aircraft with ammo keeps fighting', () => {
+    const { team, unit } = squad(true);
+    unit.ammo = 1;
+    team.coordinateAttack();
+    expect(team.stepCompleted).toBe(false);
+});
 test('1.6d-2 AC-20 unarmed ground member keeps the line open', () => {
     const { team, unit } = squad();
     unit.primaryWeapon = undefined;
@@ -264,6 +375,40 @@ test('1.6d-2 AC-27 nearest by Location, first tie wins', () => {
     building(enemy, 11, 10);
     expect(structure(2)).toBe(near);
 });
+test('1.6d-2 AC-27 next action 46 replaces a target destroyed during approach', () => {
+    const owner = house('ai');
+    const enemy = house('enemy');
+    const game = fakeGame([owner, enemy]);
+    const unit = tank(owner);
+    unit.primaryWeapon = {};
+    const team = createTeam(game, teamType([MTNK(1)]), owner)!;
+    expect(team.addMember(unit)).toBe(true);
+    const first = building(enemy, 20, 10);
+    const next = building(enemy, 30, 10);
+    const line = { action: 46, argument: (2 << 16) | 13 };
+    scriptActions[46]!(team, line, true);
+    const tasks = unit.unitOrderTrait.tasks;
+    expect(tasks[0]).toBeInstanceOf(AttackTask);
+    tasks[0].status = TaskStatus.Running;
+    unit.attackTrait.currentTarget = (tasks[0] as any).target;
+    expect(unit.attackTrait.currentTarget!.obj === first).toBe(true);
+    const approach = tasks[0] as AttackTask;
+    const move = new MoveInWeaponRangeTask(game, { rx: 20, ry: 10 }, unit, {});
+    move.status = TaskStatus.Running;
+    approach.children.push(move);
+    first.isSpawned = false;
+    unit.attackTrait.currentTarget = { tile: { rx: 20, ry: 10 } };
+    enemy.objects.splice(enemy.objects.indexOf(first), 1);
+    forgetTeamObject(game, first);
+    scriptActions[46]!(team, line, false);
+    expect(team.stepCompleted).toBe(true);
+    scriptActions[46]!(team, line, true);
+    expect(team.missionTarget === next).toBe(true);
+    expect(approach.status).toBe(TaskStatus.Cancelling);
+    expect(unit.unitOrderTrait.tasks.filter(t => t instanceof AttackTask &&
+        (t.status === TaskStatus.Running || t.status === TaskStatus.NotStarted))).toHaveLength(1);
+    expect((unit.unitOrderTrait.tasks.at(-1) as any).target.obj === next).toBe(true);
+});
 test('1.6d-2 AC-28 farthest includes height', () => {
     const { structure, enemy } = squad();
     building(enemy, 12, 10);
@@ -283,6 +428,15 @@ test('1.6d-2 AC-30 skip non-passive allies', () => {
     building(owner, 11, 10);
     const hostile = building(enemy, 15, 10);
     expect(structure(2)).toBe(hostile);
+});
+test('1.6d-2 AC-30 alliance runs from the head to the building', () => {
+    const { game, structure, owner, enemy } = squad();
+    const ally = house('ally');
+    game.players.push(ally);
+    building(ally, 11, 10);
+    const hostile = building(enemy, 15, 10);
+    game.isAlliedWithObject = (a, b) => a.owner === owner && b.owner === ally;
+    expect(structure(2) === hostile).toBe(true);
 });
 test('1.6d-2 AC-31 restrict to declared enemy', () => {
     const { structure, enemy, owner, team, game } = squad();
@@ -319,7 +473,7 @@ test('1.6d-2 AC-35 subtract foundation and clamp', () => {
 });
 
 const gameRes = locateGameRes();
-test.skipIf(!gameRes.dir)('1.6d-2 AC-33 (real units) three tanks damage the selected plant within 300 ticks', async () => {
+async function battle() {
     const { Engine } = await import('@/engine/Engine');
     const { Rules } = await import('@/game/rules/Rules');
     const { NO_TEAM_ID } = await import('@/game/gameopts/constants');
@@ -357,6 +511,49 @@ test.skipIf(!gameRes.dir)('1.6d-2 AC-33 (real units) three tanks damage the sele
     const plant = game.createObject(ObjectType.Building, 'NAPOWR');
     game.changeObjectOwner(plant, enemy);
     game.spawnObject(plant, near(game, owner, 14, 4));
+    return { game, owner, plant, near };
+}
+test.skipIf(!gameRes.dir)('1.6d-2 AC-14 empty ORCA keeps its docking order', async () => {
+    const { game, owner, plant, near } = await battle();
+    const plane = game.createUnitForPlayer(game.rules.getObject('ORCA', ObjectType.Aircraft), owner);
+    game.spawnObject(plane, near(game, owner, 10, 4));
+    const team = createTeam(game, teamType([ORCA(1)]), owner)!;
+    expect(team.addMember(plane)).toBe(true);
+    plane.ammoTrait.ammo = 0;
+    const pad = game.createObject(ObjectType.Building, 'GAAIRC');
+    game.changeObjectOwner(pad, owner);
+    game.spawnObject(pad, near(game, owner, 6, 4));
+    const dock = new MoveToDockTask(game, pad);
+    plane.unitOrderTrait.addTask(dock);
+    team.missionTarget = plant;
+    team.coordinateAttack();
+    expect(plane.unitOrderTrait.getTasks()[0] === dock).toBe(true);
+}, 30000);
+test.skipIf(!gameRes.dir)('1.6d-2 AC-14 second member ORCA keeps its docking order', async () => {
+    const { game, owner, plant, near } = await battle();
+    const plane = game.createUnitForPlayer(game.rules.getObject('ORCA', ObjectType.Aircraft), owner);
+    game.spawnObject(plane, near(game, owner, 10, 4));
+    const lead = game.createUnitForPlayer(game.rules.getObject('MTNK', ObjectType.Vehicle), owner);
+    game.spawnObject(lead, near(game, owner, 2, 4));
+    const team = createTeam(game, teamType([MTNK(1), ORCA(1)]), owner)!;
+    expect(team.addMember(lead)).toBe(true);
+    team.zone = lead.tile;
+    expect(team.addMember(plane)).toBe(true);
+    plane.ammoTrait.ammo = 0;
+    const pad = game.createObject(ObjectType.Building, 'GAAIRC');
+    game.changeObjectOwner(pad, owner);
+    game.spawnObject(pad, near(game, owner, 6, 4));
+    const dock = new MoveToDockTask(game, pad);
+    plane.unitOrderTrait.addTask(dock);
+    team.missionTarget = plant;
+    expect(plane.teamInitiated).toBe(false);
+    for (let i = 0; i < 20; i++) team.coordinateAttack();
+    expect(plane.teamInitiated).toBe(false);
+    expect(plane.unitOrderTrait.getTasks().filter((t: unknown) => t instanceof AttackTask).length).toBeLessThanOrEqual(1);
+    expect(plane.unitOrderTrait.getTasks()[0] === dock).toBe(true);
+}, 30000);
+test.skipIf(!gameRes.dir)('1.6d-2 AC-33 (real units) three tanks damage the selected plant within 300 ticks', async () => {
+    const { game, owner, plant, near } = await battle();
     const script = new ScriptType('TEST-ATTACK');
     const [id] = [...game.rules.buildingTypes].find(([, name]) => name === 'NAPOWR');
     script.lines = [{ action: 46, argument: id }];
