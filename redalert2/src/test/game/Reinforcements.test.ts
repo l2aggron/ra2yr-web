@@ -421,7 +421,12 @@ test.skipIf(!res.dir)('1.7b AC-27 all01umd', async () => {
     expect(transports.filter((u: any) => u.isSpawned)).toHaveLength(1);
     expect(transports).toHaveLength(1);
     expect(transports[0].transportTrait?.units).toHaveLength(5);
-});
+    // The cargo has never stood on the map, and the state hash and the updates read it all the same.
+    expect(Number.isInteger(game.getHash())).toBe(true);
+    for (let i = 0; i < 300; i++) game.update();
+    expect(Number.isInteger(game.getHash())).toBe(true);
+    expect(game.getLimboObjects().filter((u: any) => transports[0].transportTrait.units.includes(u))).toHaveLength(5);
+}, 30000);
 
 test('1.7b allied arrival records the original waypoint only for allies', () => {
     const s = scene();
