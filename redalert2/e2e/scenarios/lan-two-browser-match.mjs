@@ -294,14 +294,8 @@ export async function run({ launch, config, expect, table, section, log }) {
 
         // The evidence.
         const verdict = hashVerdict(taps.host, taps.guest);
-        // AC-4 and AC-5 judge the ticks before the end tick. The end tick is not judged here:
-        // the page that ends first leaves the room (GameScreen.onGameEnd), and a peer that
-        // still has the end tick to run takes that leave for a drop (measured 2026-12-14, run 6:
-        // the guest resolved turn 3540 with the host dropped, removed the host's units and hashed
-        // 3319544755 against the host's 1035565147). That is a product defect of the drop path,
-        // not of the hash exchange; it is queue row 8.4c `lan-end-leave-drop` (it needs 8.3f's
-        // drop at an agreed tick). The drops and the mismatches at or after the end tick are
-        // logged below as information only.
+        // AC-4 and AC-5 judge the ticks before the end tick. The page that ends first leaves the room
+        // (GameScreen.onGameEnd) while the other may still have turns to run: SPEC-NET-LEAVE-2 below.
         const endTick = Math.min(taps.host.endTick ?? Infinity, taps.guest.endTick ?? Infinity);
         const beforeEnd = verdict.crossMismatches.filter((m) => m.tick < endTick);
         const tps = facts.host.ticksPerSecond;
@@ -322,9 +316,6 @@ export async function run({ launch, config, expect, table, section, log }) {
         log(`  checkpoint ticks hashed on both pages: ${verdict.sharedTicks}, differing: ${verdict.crossMismatches.length}`
             + (verdict.crossMismatches.length ? ` (${verdict.crossMismatches.map((m) => m.tick).join(',')})` : ''));
         log(`  peer drops in resolved turns: host ${JSON.stringify(taps.host.drops)}, guest ${JSON.stringify(taps.guest.drops)}`);
-        const atEnd = verdict.crossMismatches.filter((m) => m.tick >= endTick);
-        log(`  info (queue row 8.4c lan-end-leave-drop, not judged): checkpoint ticks differing at or after the end tick ${endTick}:`
-            + ` ${atEnd.length ? JSON.stringify(atEnd) : 'none'}`);
         log(`  shroud lift: host ${JSON.stringify(taps.host.revealed)}, guest ${JSON.stringify(taps.guest.revealed)}`);
 
         // AC-5: the watched objects at the same ticks on both pages, object by object
@@ -382,6 +373,10 @@ export async function run({ launch, config, expect, table, section, log }) {
         expect(beforeEnd.length === 0 && verdict.sharedTicks >= Math.floor((taps.host.endTick ?? 0) / CHECKPOINT_INTERVAL) - 2,
             `AC-4: the local hash of each checkpoint tick before the end tick ${endTick} is equal on the two pages`,
             { shared: verdict.sharedTicks, differing: beforeEnd.slice(0, 5) });
+        const atEnd = verdict.crossMismatches.filter((m) => m.tick >= endTick);
+        expect(taps.host.drops.length === 0 && taps.guest.drops.length === 0 && atEnd.length === 0,
+            `SPEC-NET-LEAVE-2: neither page drops the other up to the end tick ${endTick}, and no checkpoint differs from there on`,
+            { host: taps.host.drops, guest: taps.guest.drops, differing: atEnd });
         expect(JSON.stringify(taps.host.revealed) === JSON.stringify(taps.guest.revealed),
             `the shroud lift ran on both pages at the same tick, for the same players, to the same shroud hashes`,
             { host: taps.host.revealed, guest: taps.guest.revealed });

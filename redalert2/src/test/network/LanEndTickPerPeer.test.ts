@@ -33,9 +33,38 @@ describe('a peer that ends first and draws at its end tick', () => {
             expect(loserCheckpointTicks.length).toBeGreaterThan(0);
             expect(Math.max(...loserCheckpointTicks)).toBeLessThan(loserEnd);
             // The winner has no turn of the loser past the loser's last boundary and waits in lag;
-            // the loser's leave on its game end drops it there (SPEC-NET-LEAVE-2).
+            // its leave then drops it from an agreed tick (SPEC-NET-LEAVE-2 covers the turns it did send).
             expect(winner.game.status).toBe(GameStatus.Started);
             expect(winner.lagChanges[winner.lagChanges.length - 1].lag).toBe(true);
         });
+    }
+});
+
+describe('row 8.4c, SPEC-NET-LEAVE-2: the peer that ends first leaves the room at its end tick', () => {
+    const THREE: Record<string, string> = { pa: 'alice', pb: 'bob', pc: 'carol' };
+    // 305 and 310 are boundaries (odd and even), 312 stands between two of them.
+    for (const [label, names] of [['2 peers', NAMES], ['3 peers', THREE]] as const) {
+        for (const end of [305, 310, 312]) {
+            test(`${label}, end tick ${end}: the peers behind run to the end with nobody dropped`, () => {
+                const { hub, peers } = makeLoopbackPeers(names, SCHEDULE, true);
+                const [first, ...behind] = peers;
+                peers.forEach((peer) => { peer.game.endAtTick = end; });
+                const lastBoundary = end - end % SCHEDULE.turnTicks;
+                // The widest gap the delay allows: the first peer runs on turns the others sent k ticks ago.
+                runLoopback(peers, hub, lastBoundary - SCHEDULE.inputDelayTicks + 1);
+                runLoopback([first], hub, end + 1);
+                expect(first.game.status).toBe(GameStatus.Ended);
+                expect(behind.map((peer) => peer.game.currentTick)).toEqual(behind.map(() => lastBoundary - SCHEDULE.inputDelayTicks + 1));
+
+                hub.leave('pa');
+                runLoopback(behind, hub, end + 1);
+                for (const peer of behind) {
+                    expect(peer.game.status).toBe(GameStatus.Ended);
+                    expect(peer.game.log.filter((entry) => entry.startsWith('drop '))).toEqual([]);
+                    expect(peer.game.hashByTick).toEqual(first.game.hashByTick);
+                    expect(peer.desyncs).toEqual([]);
+                }
+            });
+        }
     }
 });
