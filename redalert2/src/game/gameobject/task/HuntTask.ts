@@ -10,7 +10,13 @@ import { GarrisonBuildingTask } from "./GarrisonBuildingTask";
 
 import { isHumanControlled } from "@/game/team/Team";
 import { greatestThreat, huntGarrison } from "@/game/team/greatestThreat";
-/** Retail Mission::Hunt. A blocking attack resumes the hunt after target loss. */
+/**
+ * Retail Mission::Hunt (0x0F). Infantry 0x51F540 and Unit 0x73EFC0 end in the Foot body
+ * 0x4D5350 -> 0x709820 -> GreatestThreat 0x6F8DF0 with flags 0; Aircraft 0x414A80 has its own.
+ * The attack runs as a blocking AttackTask child, so the hunt resumes after the target is lost.
+ * WHILE the techno is berserk the attack carries `force: true` and keeps a friendly victim
+ * (TechnoClass::Update 0x6F9E50, SPEC-BSRK-11).
+ */
 export class HuntTask extends Task {
     /** Retail Hunt. */
     getMission(): Mission {
@@ -105,7 +111,9 @@ export class HuntTask extends Task {
                 next = new PlantC4Task(game, target);
             } else if (attack) {
                 const shot = attack.createAttackTask(game, target, target.tile, weapon, { force });
-                if (!force && (infantry || aircraft)) next = shot;
+                // Infantry and vehicles approach the target while the mission stays Hunt
+                // (asm:371816-371834). Only an aircraft swaps Hunt for Attack (asm:38727-38751).
+                if (!force && aircraft) next = shot;
                 else this.children.push(shot);
             }
         } else if (!force && game.isCampaign && !isHumanControlled(unit.owner, true)) {

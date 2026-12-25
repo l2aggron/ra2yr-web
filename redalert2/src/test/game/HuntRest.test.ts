@@ -136,12 +136,14 @@ for (const neutral of [false, true]) {
 }
 for (const building of [true, false]) {
     test(`1.6d-6 AC-${building ? 10 : 11} C4 against building=${building}`, () => {
-        const { unit, b, pass, orders } = infantry();
+        const { unit, b, pass, orders, hunt } = infantry();
         unit.c4 = unit.rules.c4 = true;
         if (building) b.c4ChargeTrait = {};
         else b.type = ObjectType.Vehicle;
-        expect(pass()).toBe(true);
-        expect(orders.tasks[0]).toBeInstanceOf(building ? PlantC4Task : Shot);
+        // The approach keeps the mission on Hunt (asm:371816-371826): one kill does not end the hunt.
+        expect(pass()).toBe(building);
+        expect(building ? orders.tasks[0] : hunt.children[0]).toBeInstanceOf(building ? PlantC4Task : Shot);
+        expect(orders.tasks).toHaveLength(building ? 1 : 0);
     });
 }
 test('1.6d-6 AC-10 acquired C4 takes precedence over engineer capture', () => {
