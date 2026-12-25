@@ -5,7 +5,7 @@ import { NoAction } from '@/game/action/NoAction';
 import { Parser } from '@/network/gameopt/Parser';
 import { Serializer } from '@/network/gameopt/Serializer';
 import { LanMatchSession, LanResolvedTurn, LanTurnCheckpoint } from '@/network/lan/LanMatchSession';
-import { LAN_LAG_DIALOG_MILLIS, LAN_PEER_TIMEOUT_MILLIS, LanWaitState } from '@/network/lan/LanPeerTimeout';
+import { LAN_LAG_DIALOG_MILLIS, LanWaitState } from '@/network/lan/LanPeerTimeout';
 import { isValidTurnSchedule, LanTurnSchedule } from '@/network/lan/LanTurnSchedule';
 import type { GameHashParts } from '@/game/HashParts';
 import { buildDesyncReport, captureDesyncState, toHex, TurnRing, type DesyncReport } from '@/network/desync/DesyncReport';
@@ -55,7 +55,6 @@ export class LanLockstepTurnManager {
     private lagState = false;
     private lagDialogOpen = false;
     private localDropped = false;
-    private matchDisposed = false;
     private openingTurnsSent = false;
     private readonly localHashByTick = new Map<number, number>();
     private readonly pendingCheckpoints: LanTurnCheckpoint[] = [];
@@ -181,10 +180,7 @@ export class LanLockstepTurnManager {
     dispose(): void {
         this.matchSession.onActionsReceived.unsubscribe(this.handleActionsReceived);
         this.matchSession.onLocalDropped.unsubscribe(this.handleLocalDropped);
-        if (!this.matchDisposed) {
-            this.matchSession.dispose();
-            this.matchDisposed = true;
-        }
+        this.matchSession.dispose();
     }
 
     /**
@@ -254,7 +250,7 @@ export class LanLockstepTurnManager {
 
     /**
      * On each failed consume: the lag dialog opens once the wait reaches LAN_LAG_DIALOG_MILLIS,
-     * and the peers still missing are suspected once it reaches LAN_PEER_TIMEOUT_MILLIS.
+     * and the session checks whether to relay or vote.
      */
     private checkWait(): void {
         const waitState = this.matchSession.getWaitState();
@@ -265,12 +261,7 @@ export class LanLockstepTurnManager {
             this.lagDialogOpen = true;
             this.onLagDialog.dispatch(this, { open: true, waitState });
         }
-        if (waitState.waitedMillis >= LAN_PEER_TIMEOUT_MILLIS && waitState.missingPeerIds.length) {
-            const suspected = this.matchSession.suspect(waitState.missingPeerIds, 'timeout');
-            if (suspected.length) {
-                this.lockstepLogger?.warn?.(`[lan] turn ${waitState.tick} waited ${waitState.waitedMillis} ms for ${suspected.join(',')}; suspecting them`);
-            }
-        }
+        this.matchSession.checkWait(waitState);
     }
 
     private closeLagDialog(): void {

@@ -119,6 +119,20 @@ export class LoopbackHub {
     private readonly gone = new Set<string>();
     private readonly left = new Set<string>();
     private readonly silenced = new Set<string>();
+    private readonly closed = new Set<string>();
+
+    closeLink(a: string, b: string): void {
+        this.cutLink(a, b);
+        this.closed.add(pairKey(a, b));
+        for (const id of [a, b]) {
+            this.snapshotListeners.get(id)!.forEach(listener => listener(this.snapshotOf(id), undefined));
+        }
+    }
+
+    listenerCount(id: string): number {
+        return this.listeners.get(id)!.length + this.snapshotListeners.get(id)!.length;
+    }
+
     private readonly cutPairs = new Set<string>();
     private readonly losses: Array<(message: { from: string; to: string; payload: any }) => boolean> = [];
     private queue: Array<{ to: string; from: string; payload: unknown }> = [];
@@ -175,7 +189,7 @@ export class LoopbackHub {
             members: this.peerIds.map((id) => ({
                 id,
                 isSelf: id === self,
-                status: id === self ? 'self' : this.gone.has(id) ? 'known' : 'connected',
+                status: id === self ? 'self' : this.gone.has(id) || this.closed.has(pairKey(self, id)) ? 'known' : 'connected',
             })),
         };
     }
@@ -185,6 +199,15 @@ export class LoopbackHub {
             getSelf: () => ({ id: self, name: this.names[self] }),
             getSnapshot: () => this.snapshotOf(self) as any,
             leaveRoom: () => this.leave(self),
+            sendAppMessage: (to: string, payload: unknown) => {
+                if (this.gone.has(to) || this.closed.has(pairKey(self, to))) {
+                    throw new Error('Link closed');
+                }
+                this.sent.push({ from: self, payload });
+                if (!this.silenced.has(self)) {
+                    this.send(self, to, payload);
+                }
+            },
             broadcastAppMessage: (payload: unknown, excludedPeerId?: string) => {
                 if (this.left.has(self)) {
                     throw new Error('There is no LAN room yet.');
@@ -198,12 +221,7 @@ export class LoopbackHub {
                     return;
                 }
                 this.peerIds.filter((peerId) => peerId !== self && peerId !== excludedPeerId).forEach((to) => {
-                    if (this.delayed) {
-                        this.queue.push({ to, from: self, payload });
-                    }
-                    else {
-                        this.deliver(to, self, payload);
-                    }
+                    this.send(self, to, payload);
                 });
             },
             onSnapshotChange: {
@@ -227,6 +245,35 @@ export class LoopbackHub {
         this.queue = [];
         batch.forEach(({ to, from, payload }) => this.deliver(to, from, payload));
         return batch.length;
+    }
+
+    private send(from: string, to: string, payload: unknown): void {
+        if (this.delayed) {
+            this.queue.push({ to, from, payload });
+        } else {
+            this.deliver(to, from, payload);
+        }
+    }
+
+    deliverLink(from: string, to: string): void {
+        const batch = this.queue.filter(m => m.from === from && m.to === to);
+        this.queue = this.queue.filter(m => m.from !== from || m.to !== to);
+        batch.forEach(m => this.deliver(to, from, m.payload));
+    }
+
+    /** Pick one nonempty channel, preserving FIFO within each channel. */
+    deliverNext(pick: (size: number) => number): boolean {
+        const heads: number[] = [];
+        const seen = new Set<string>();
+        this.queue.forEach(({ from, to }, i) => {
+            const key = JSON.stringify([from, to]);
+            if (!seen.has(key)) heads.push(i);
+            seen.add(key);
+        });
+        if (!heads.length) return false;
+        const [{ to, from, payload }] = this.queue.splice(heads[pick(heads.length)], 1);
+        this.deliver(to, from, payload);
+        return true;
     }
 
     private deliver(to: string, from: string, payload: unknown): void {

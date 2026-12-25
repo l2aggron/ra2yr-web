@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import type { LanTurnSchedule } from '@/network/lan/LanTurnSchedule';
 import { LoopbackGame, LoopbackHub, LoopbackOrder, LoopbackPeer, makeLoopbackPeers, runLoopback } from '@/test/support/lanLoopback';
 
 // Task peer-timeout (yr-port 8.3f): the lag dialog, the drop of a silent peer after a timeout,
 // and a drop applied from a tick every survivor agreed on (K-1 of
 // kflow/wiki/input-delay-research.md; retail REMOVEPLAYER as an event on an agreed frame).
-// Plan and criteria: kflow/tasks/ACTIVE/peer-timeout/peer-timeout.md, AC-1..AC-17.
+// Plan and criteria: kflow/tasks/ACTIVE/peer-timeout/peer-timeout.md, AC-1..17 and plan-round3.md AC-20..37.
 
 const SHIPPED: LanTurnSchedule = { turnTicks: 5, inputDelayTicks: 15 };
 const NAMES2 = { pa: 'alice', pb: 'bob' };
@@ -59,7 +59,7 @@ function recordLocalDropped(peer: LoopbackPeer) {
  * holds `dropped`'s turns only up to 60 and stalls at 65. Then `dropped`'s links close.
  * `dropped` gives an order on each boundary 50..65, so its last orders run on 65..80.
  */
-function k1Scene(dropped: string, behind: string) {
+function k1Scene(dropped: string, behind: string, loseRelay = false) {
     const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: () => 0 });
     const script = scriptedInput({
         pa: [[10, 1], [70, 2]],
@@ -72,6 +72,7 @@ function k1Scene(dropped: string, behind: string) {
     runLoopback(peers, hub, 85, script);
     const ahead = peers.find((peer) => peer.peerId !== dropped && peer.peerId !== behind)!;
     const stalled = { ahead: ahead.game.currentTick, behind: peerById(peers, behind).game.currentTick, dropped: peerById(peers, dropped).game.currentTick };
+    if (loseRelay) hub.lose(m => m.payload.type === 'lan-game-relay');
     hub.disconnect(dropped);
     const survivors = peers.filter((peer) => peer.peerId !== dropped);
     runLoopback(survivors, hub, 150, script);
@@ -102,20 +103,19 @@ describe('peer timeout: a drop on an agreed tick (K-1)', () => {
         expect(drops(b.game)).toEqual(drops(a.game));
     });
 
-    test('the decision tick is the highest reported tick plus one turn', () => {
-        const { hub } = k1Scene('pc', 'pb');
-        const reports = [...sentOfType(hub, 'pa', 'lan-game-drop-report'), ...sentOfType(hub, 'pb', 'lan-game-drop-report')]
-            .filter((report) => report.dropPeerId === 'pc');
-        expect(reports.map((report) => [report.fromPeerId, report.lastTick])).toEqual([['pa', 80], ['pb', 60]]);
-        // A (slot 0, suspected by nobody) decides; B never decides, it only forwards A's decision once.
-        const decisions = sentOfType(hub, 'pa', 'lan-game-drop');
-        expect(decisions.map((decision) => [decision.dropPeerId, decision.fromTick])).toEqual([['pc', 85]]);
-        expect(sentOfType(hub, 'pb', 'lan-game-drop').map((decision) => [decision.dropPeerId, decision.fromTick])).toEqual([['pc', 85]]);
-        // It relays the dropped peer's turns above the lowest report, up to the highest.
-        expect(decisions[0].batches.map((batch: any) => batch.tick)).toEqual([65, 70, 75, 80]);
+    test('the decision tick is the highest held tick plus one turn, even without relay', () => {
+        const { hub, survivors, stalled } = k1Scene('pc', 'pb', true);
+        expect(stalled).toEqual({ ahead: 85, behind: 65, dropped: 65 });
+        for (const [id, held] of [['pa', 80], ['pb', 60]] as const) {
+            const own = sentOfType(hub, id, 'lan-game-vote').filter(m => m.originId === id);
+            expect(own.map(m => m.excluded[0].held)).toEqual([held]);
+            expect(sentOfType(hub, id, 'lan-game-drop').map(m => m.drops[0].fromTick)).toEqual([85]);
+        }
+        inSync(survivors, 150, ['drop carol@85']);
+        expect(survivors[1].game.log).toContain('order carol:10@80');
     });
 
-    test('the authority drops; the next slot decides', () => {
+    test('the lowest slot drops; the others decide', () => {
         const { hub, survivors, stalled, droppedName } = k1Scene('pa', 'pc');
         expect(stalled).toEqual({ ahead: 85, behind: 65, dropped: 65 });
         const [b, c] = survivors;
@@ -127,9 +127,9 @@ describe('peer timeout: a drop on an agreed tick (K-1)', () => {
         expect(c.game.hashByTick).toEqual(b.game.hashByTick);
         expect(drops(b.game)).toEqual([`drop ${droppedName}@85`]);
         expect(drops(c.game)).toEqual(drops(b.game));
-        expect(sentOfType(hub, 'pb', 'lan-game-drop').map((decision) => decision.fromTick)).toEqual([85]);
-        // C never decides; it forwards B's decision once.
-        expect(sentOfType(hub, 'pc', 'lan-game-drop').map((decision) => [decision.dropPeerId, decision.fromTick])).toEqual([['pa', 85]]);
+        for (const id of ['pb','pc']) {
+            expect(sentOfType(hub, id, 'lan-game-drop').map(m => m.drops[0].fromTick)).toEqual([85]);
+        }
     });
 });
 
@@ -152,7 +152,7 @@ describe('peer timeout: a silent peer with an open link', () => {
         expect(a.mgr.doGameTurn(0)).toBe(false);
         hub.flush();
         expect(a.session.getSnapshot().suspectedDropPeerIds).toEqual([]);
-        expect(sentOfType(hub, 'pa', 'lan-game-drop-report')).toEqual([]);
+        expect(sentOfType(hub, 'pa', 'lan-game-vote')).toEqual([]);
         expect(a.session.getWaitState()).toEqual({ tick: 35, waitedMillis: PEER_TIMEOUT_MILLIS - 1, missingPeerIds: ['pb'] });
     });
 
@@ -183,20 +183,17 @@ describe('peer timeout: a silent peer with an open link', () => {
         expect(a.session.getWaitState()).toBeUndefined();
     });
 
-    test('timeout sends a drop report', () => {
+    test('timeout sends a vote', () => {
         const { clock, hub, a } = sleepingPeerScene();
         clock.t += PEER_TIMEOUT_MILLIS;
         a.mgr.doGameTurn(0);
-        expect(a.session.getSnapshot().suspectedDropPeerIds).toEqual(['pb']);
-        // The next wait does not report B a second time.
         a.mgr.doGameTurn(0);
-        const reports = sentOfType(hub, 'pa', 'lan-game-drop-report');
-        expect(reports).toHaveLength(1);
-        // B ran to boundary 15, which sent its turn of 15 + k = 30: A holds every turn of B up to 30.
-        expect(reports[0]).toMatchObject({ dropPeerId: 'pb', fromPeerId: 'pa', lastTick: 30 });
+        const votes = sentOfType(hub, 'pa', 'lan-game-vote');
+        expect(votes).toHaveLength(1);
+        expect(votes[0]).toMatchObject({ kept: ['pa'], excluded: [{ peerId: 'pb', held: 30 }] });
     });
 
-    test('a report spreads the suspicion', () => {
+    test('a vote spreads', () => {
         const clock = manualClock();
         const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: clock.now });
         runLoopback(peers, hub, 20);
@@ -207,13 +204,13 @@ describe('peer timeout: a silent peer with an open link', () => {
         // Only A's wait reaches the timeout: B is not driven past it.
         clock.t += PEER_TIMEOUT_MILLIS;
         a.mgr.doGameTurn(0);
-        expect(sentOfType(hub, 'pb', 'lan-game-drop-report')).toEqual([]);
+        expect(sentOfType(hub, 'pb', 'lan-game-vote')).toEqual([]);
         hub.flush();
-        const fromB = sentOfType(hub, 'pb', 'lan-game-drop-report');
+        const fromB = sentOfType(hub, 'pb', 'lan-game-vote').filter(m => m.originId === 'pb');
         expect(fromB).toHaveLength(1);
-        expect(fromB[0]).toMatchObject({ dropPeerId: 'pc', fromPeerId: 'pb' });
-        expect(b.session.getSnapshot().suspectedDropPeerIds).toEqual(['pc']);
-        // A decides once B's report is in; both drop C on the same tick and run on.
+        expect(fromB[0]).toMatchObject({ kept: ['pa','pb'], fromPeerId: 'pb' });
+        expect(b.session.getSnapshot().agreedDropTicks).toEqual({ pc: 35 });
+        // A decides once B's vote is in; both drop C on the same tick and run on.
         hub.flush();
         runLoopback([a, b], hub, 120);
         expect(a.game.currentTick).toBe(120);
@@ -223,153 +220,21 @@ describe('peer timeout: a silent peer with an open link', () => {
     });
 
     test('a frozen peer\'s late batch is ignored', () => {
-        const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: () => 0 });
+        const { hub, peers } = makeLoopbackPeers(NAMES4, SHIPPED, true, { now: () => 0 });
         runLoopback(peers, hub, 20);
         const [a, , c] = peers;
-        // A holds C's turns up to 30 (C ran boundary 15, which sends the turn of 30).
-        a.session.suspect(['pc']);
-        expect(sentOfType(hub, 'pa', 'lan-game-drop-report')[0]).toMatchObject({ dropPeerId: 'pc', lastTick: 30 });
-        // C runs boundary 20 and sends its turn of 35; A receives it after the freeze, in the
-        // same delivery that hands A's report to B (B's own report is not delivered yet).
+        hub.transport('pb').sendAppMessage!('pa', { ...vote, kept: ['pa','pb','pd'], excluded: [{ peerId: 'pc', held: 30, batches: [] }] });
+        hub.deliverLink('pb', 'pa');
+        expect(sentOfType(hub, 'pa', 'lan-game-vote').find(m => m.originId === 'pa').excluded[0].held).toBe(30);
         expect(c.mgr.doGameTurn(0)).toBe(true);
         hub.flush();
         expect(sentOfType(hub, 'pc', 'lan-game-turn').some((turn) => turn.tick === 35)).toBe(true);
         const snapshot = a.session.getSnapshot();
         expect(snapshot.batchPeerIdsByTick[35] ?? []).not.toContain('pc');
-        // No decision yet: B's report has not reached A.
+        // D has not voted yet.
         expect(sentOfType(hub, 'pa', 'lan-game-drop')).toEqual([]);
         // A never resolves a tick past 30 while C is frozen without a decision.
         expect(a.session.tryConsumeTurn(35)).toBeUndefined();
-    });
-});
-
-describe('peer timeout: a decision reaches every survivor', () => {
-    test('one link down in a 3-peer mesh: the cut-off peer learns its drop through a forward', () => {
-        const clock = manualClock();
-        const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: clock.now });
-        const script = scriptedInput({ pa: [[10, 1]], pb: [[15, 3], [60, 4]], pc: [[10, 5], [70, 6]] });
-        runLoopback(peers, hub, 20, script);
-        const [a, b, c] = peers;
-        const dropped = recordLocalDropped(a);
-        // A and B lose what they send each other; both still talk to C.
-        hub.cutLink('pa', 'pb');
-        // Everybody reaches 35; A and B then wait there for each other. C is not driven, so its
-        // own wait has not begun when the clock jumps.
-        runLoopback(peers, hub, 35, script);
-        runLoopback([a, b], hub, 60, script);
-        expect(peers.map((peer) => peer.game.currentTick)).toEqual([35, 35, 35]);
-        clock.t += PEER_TIMEOUT_MILLIS;
-        // B's wait is the first past the timeout: B suspects A, C spreads it, and B, the
-        // authority on its side, decides. The decision cannot reach A directly.
-        b.mgr.doGameTurn(0);
-        while (hub.flush() > 0) {
-            // deliver until quiet
-        }
-        const survivors = [b, c];
-        runLoopback(survivors, hub, 150, script);
-        for (const peer of survivors) {
-            expect(peer.game.currentTick).toBe(150);
-            expect(peer.desyncs).toEqual([]);
-            expect(peer.session.getSnapshot().activePeerIds).toEqual(['pb', 'pc']);
-        }
-        expect(c.game.hashByTick).toEqual(b.game.hashByTick);
-        const decisions = sentOfType(hub, 'pb', 'lan-game-drop');
-        expect(decisions.map((decision) => decision.dropPeerId)).toEqual(['pa']);
-        expect(drops(b.game)).toEqual([`drop alice@${decisions[0].fromTick}`]);
-        expect(drops(c.game)).toEqual(drops(b.game));
-        // A hears the decision only from C, which forwards it once.
-        expect(dropped).toHaveLength(1);
-        expect(a.session.isLocalDropped()).toBe(true);
-        expect(sentOfType(hub, 'pc', 'lan-game-drop').map((decision) => [decision.dropPeerId, decision.fromTick])).toEqual([['pa', decisions[0].fromTick]]);
-    });
-
-    test('one cut link, both ends time out in the same round: the third peer stays and one end is dropped', () => {
-        const clock = manualClock();
-        const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: clock.now });
-        const script = scriptedInput({ pa: [[10, 1]], pb: [[15, 3]], pc: [[10, 5], [70, 6]] });
-        runLoopback(peers, hub, 20, script);
-        const [a, b, c] = peers;
-        const localDropped = { pa: recordLocalDropped(a), pb: recordLocalDropped(b), pc: recordLocalDropped(c) };
-        hub.cutLink('pa', 'pb');
-        runLoopback(peers, hub, 35, script);
-        runLoopback([a, b], hub, 60, script);
-        expect(peers.map((peer) => peer.game.currentTick)).toEqual([35, 35, 35]);
-        clock.t += PEER_TIMEOUT_MILLIS;
-        // One round, no delivery in between: A suspects B and B suspects A before either report lands.
-        expect(a.mgr.doGameTurn(0)).toBe(false);
-        expect(b.mgr.doGameTurn(0)).toBe(false);
-        expect(sentOfType(hub, 'pa', 'lan-game-drop-report').map((report) => report.dropPeerId)).toEqual(['pb']);
-        expect(sentOfType(hub, 'pb', 'lan-game-drop-report').map((report) => report.dropPeerId)).toEqual(['pa']);
-        while (hub.flush() > 0) {
-            // deliver until quiet
-        }
-        // C suspects both ends from their reports only: that is no evidence of its own, so it
-        // neither ends its own match nor stops taking A (the lowest slot) as the authority.
-        expect(localDropped.pc).toEqual([]);
-        expect(c.session.isLocalDropped()).toBe(false);
-        // A (the authority by slot) and B (the authority in its own view: it suspects A) each
-        // decide the other. C takes the decision that reaches it first, A's; B's then comes from a
-        // peer C holds a decision against and is ignored. B learns its drop through C's forward.
-        expect(sentOfType(hub, 'pa', 'lan-game-drop').map((decision) => decision.dropPeerId)).toEqual(['pb']);
-        expect([a, b, c].filter((peer) => peer.session.isLocalDropped()).map((peer) => peer.peerId)).toEqual(['pb']);
-        expect(localDropped.pb).toHaveLength(1);
-        expect(localDropped.pa).toEqual([]);
-        const survivors = [a, c];
-        runLoopback(survivors, hub, 150, script);
-        for (const peer of survivors) {
-            expect(peer.game.currentTick).toBe(150);
-            expect(peer.desyncs).toEqual([]);
-            expect(peer.session.getSnapshot().activePeerIds).toEqual(['pa', 'pc']);
-        }
-        expect(c.game.hashByTick).toEqual(a.game.hashByTick);
-        const [decision] = sentOfType(hub, 'pa', 'lan-game-drop');
-        expect(drops(a.game)).toEqual([`drop bob@${decision.fromTick}`]);
-        expect(drops(c.game)).toEqual(drops(a.game));
-        // C's orders after the decision ran on both survivors.
-        expect(a.game.log).toContain('order carol:6@85');
-        expect(c.game.log).toContain('order carol:6@85');
-    });
-
-    test('a decision carried in a report is adopted', () => {
-        const clock = manualClock();
-        const { hub, peers } = makeLoopbackPeers(NAMES4, SHIPPED, true, { now: clock.now });
-        runLoopback(peers, hub, 20);
-        const [a, b, c] = peers;
-        // C never receives a decision about D, direct or forwarded.
-        hub.lose((message) => message.to === 'pc' && message.payload?.type === 'lan-game-drop' && message.payload.dropPeerId === 'pd');
-        // D's links close: A, B and C each suspect it at 30 and report.
-        hub.disconnect('pd');
-        hub.flush();
-        // A, the authority, decided on those reports; its decision is in flight when A goes silent.
-        expect(sentOfType(hub, 'pa', 'lan-game-drop').map((decision) => [decision.dropPeerId, decision.fromTick])).toEqual([['pd', 35]]);
-        hub.silence('pa');
-        while (hub.flush() > 0) {
-            // deliver until quiet
-        }
-        // The decision reached B only.
-        expect(b.session.getSnapshot().agreedDropTicks).toEqual({ pd: 35 });
-        expect(c.session.getSnapshot().agreedDropTicks).toEqual({});
-        const survivors = [b, c];
-        runLoopback(survivors, hub, 60);
-        clock.t += PEER_TIMEOUT_MILLIS;
-        // B suspects the silent A; its report carries the decision about D, and B, now the
-        // authority, sends D again with the tick it holds (after the forward it sent on receipt).
-        b.mgr.doGameTurn(0);
-        while (hub.flush() > 0) {
-            // deliver until quiet
-        }
-        expect(c.session.getSnapshot().agreedDropTicks).toEqual({ pa: 35, pd: 35 });
-        expect(sentOfType(hub, 'pb', 'lan-game-drop').filter((decision) => decision.dropPeerId === 'pd').map((decision) => decision.fromTick)).toEqual([35, 35]);
-        runLoopback(survivors, hub, 150);
-        for (const peer of survivors) {
-            expect(peer.game.currentTick).toBe(150);
-            expect(peer.desyncs).toEqual([]);
-            expect(peer.session.getSnapshot().activePeerIds).toEqual(['pb', 'pc']);
-        }
-        expect(c.game.hashByTick).toEqual(b.game.hashByTick);
-        expect(drops(b.game)).toEqual(['drop alice@35', 'drop dave@35']);
-        expect(drops(c.game)).toEqual(drops(b.game));
-        expect(a.session.isLocalDropped()).toBe(true);
     });
 });
 
@@ -386,7 +251,7 @@ describe('peer timeout: the dropped peer', () => {
         runLoopback([a], hub, 120);
         expect(a.game.currentTick).toBe(120);
         expect(drops(a.game)).toEqual(['drop bob@35']);
-        expect(sentOfType(hub, 'pa', 'lan-game-drop').map((decision) => [decision.dropPeerId, decision.fromTick])).toEqual([['pb', 35]]);
+        expect(sentOfType(hub, 'pa', 'lan-game-drop').map((decision) => [decision.drops[0].peerId, decision.drops[0].fromTick])).toEqual([['pb', 35]]);
         // B's link was open all along: the decision is waiting for it when it wakes.
         expect(dropped).toHaveLength(1);
     });
@@ -429,109 +294,6 @@ describe('peer timeout: the dropped peer', () => {
     });
 });
 
-describe('peer timeout: untrusted drop messages', () => {
-    let warnSpy: ReturnType<typeof spyOn> | undefined;
-    afterEach(() => warnSpy?.mockRestore());
-
-    test('a malformed drop message is ignored', () => {
-        warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-        const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, false, { now: () => 0 });
-        const [a] = peers;
-        const fromB = hub.transport('pb');
-        const base = { gameId: 'game-test', fromPeerId: 'pb' };
-        const malformed = [
-            { ...base, type: 'lan-game-drop-report', dropPeerId: 'pc', lastTick: 1.5, batches: [] },
-            { ...base, type: 'lan-game-drop-report', dropPeerId: 'pc', lastTick: '10', batches: [] },
-            { ...base, type: 'lan-game-drop-report', dropPeerId: 'pz', lastTick: 10, batches: [] },
-            { ...base, type: 'lan-game-drop', dropPeerId: 'pc', fromTick: 7.5, batches: [] },
-            { ...base, type: 'lan-game-drop', dropPeerId: 'pc', fromTick: null, batches: [] },
-            { ...base, type: 'lan-game-drop', dropPeerId: 'pz', fromTick: 10, batches: [] },
-            { ...base, type: 'lan-game-drop', dropPeerId: 'pa', fromTick: 10.25, batches: [] },
-        ];
-        const dropped = recordLocalDropped(a);
-        malformed.forEach((message) => fromB.broadcastAppMessage(message));
-        expect(a.session.getSnapshot().suspectedDropPeerIds).toEqual([]);
-        expect(a.session.getSnapshot().activePeerIds).toEqual(['pa', 'pb', 'pc']);
-        expect(sentOfType(hub, 'pa', 'lan-game-drop-report')).toEqual([]);
-        expect(dropped).toEqual([]);
-        expect(warnSpy.mock.calls.length).toBeGreaterThanOrEqual(malformed.length);
-    });
-
-    test('a self-naming report is ignored', () => {
-        warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-        const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, false, { now: () => 0 });
-        const [a] = peers;
-        const dropped = recordLocalDropped(a);
-        // B names itself, and carries a decision that drops A.
-        hub.transport('pb').broadcastAppMessage({
-            type: 'lan-game-drop-report', gameId: 'game-test', fromPeerId: 'pb', dropPeerId: 'pb', lastTick: 0, witnessed: true,
-            batches: [], decisions: [{ dropPeerId: 'pa', fromTick: 10 }],
-        });
-        expect(dropped).toEqual([]);
-        expect(a.session.isLocalDropped()).toBe(false);
-        expect(a.session.getSnapshot().suspectedDropPeerIds).toEqual([]);
-        expect(a.session.getSnapshot().agreedDropTicks).toEqual({});
-        expect(sentOfType(hub, 'pa', 'lan-game-drop-report')).toEqual([]);
-        expect(warnSpy.mock.calls.some(([event]) => String(event).includes('self-naming'))).toBe(true);
-    });
-
-    test('a decision naming me from a peer I suspect is ignored', () => {
-        warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-        const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: () => 0 });
-        runLoopback(peers, hub, 20);
-        const [a] = peers;
-        const dropped = recordLocalDropped(a);
-        // A suspects C; before B's report lets A decide, C answers A alone with decisions that
-        // drop A: a direct one, and one carried in a report.
-        a.session.suspect(['pc']);
-        const fromC = hub.transport('pc');
-        fromC.broadcastAppMessage({ type: 'lan-game-drop', gameId: 'game-test', fromPeerId: 'pc', dropPeerId: 'pa', fromTick: 40, batches: [] }, 'pb');
-        fromC.broadcastAppMessage({
-            type: 'lan-game-drop-report', gameId: 'game-test', fromPeerId: 'pc', dropPeerId: 'pa', lastTick: 30, witnessed: true,
-            batches: [], decisions: [{ dropPeerId: 'pa', fromTick: 40 }],
-        }, 'pb');
-        hub.flush();
-        expect(dropped).toEqual([]);
-        expect(a.session.isLocalDropped()).toBe(false);
-        expect(sentOfType(hub, 'pa', 'lan-game-drop')).toEqual([]);
-        // B's report arrives: A, the authority, drops C and runs on.
-        while (hub.flush() > 0) {
-            // deliver until quiet
-        }
-        expect(a.session.isLocalDropped()).toBe(false);
-        expect(sentOfType(hub, 'pa', 'lan-game-drop').map((decision) => decision.dropPeerId)).toEqual(['pc']);
-    });
-
-    test('an off-boundary lastTick is ignored', () => {
-        warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-        const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, false, { now: () => 0 });
-        const [a] = peers;
-        // 33 is not a turn boundary (turnTicks 5): the authority would compute D = 38, which
-        // every other peer discards, and the match would stall.
-        hub.transport('pb').broadcastAppMessage({
-            type: 'lan-game-drop-report', gameId: 'game-test', fromPeerId: 'pb', dropPeerId: 'pc', lastTick: 33, witnessed: true, batches: [], decisions: [],
-        });
-        expect(a.session.getSnapshot().suspectedDropPeerIds).toEqual([]);
-        expect(sentOfType(hub, 'pa', 'lan-game-drop-report')).toEqual([]);
-        expect(sentOfType(hub, 'pa', 'lan-game-drop')).toEqual([]);
-    });
-
-    test('a far-future drop tick is ignored', () => {
-        warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-        const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, false, { now: () => 0 });
-        const [a] = peers;
-        const fromB = hub.transport('pb');
-        // Both are on a boundary, but far past any batch a peer can hold this early.
-        fromB.broadcastAppMessage({ type: 'lan-game-drop', gameId: 'game-test', fromPeerId: 'pb', dropPeerId: 'pc', fromTick: 1e9, batches: [] });
-        fromB.broadcastAppMessage({
-            type: 'lan-game-drop-report', gameId: 'game-test', fromPeerId: 'pb', dropPeerId: 'pc', lastTick: 1e9, witnessed: true, batches: [], decisions: [],
-        });
-        expect(a.session.getSnapshot().agreedDropTicks).toEqual({});
-        expect(a.session.getSnapshot().suspectedDropPeerIds).toEqual([]);
-        expect(sentOfType(hub, 'pa', 'lan-game-drop-report')).toEqual([]);
-    });
-});
-
 describe('peer timeout: leaving the match', () => {
     test('leaving the room raises nothing and disposes', () => {
         const clock = manualClock();
@@ -539,17 +301,22 @@ describe('peer timeout: leaving the match', () => {
         runLoopback(peers, hub, 20);
         const [a] = peers;
         const dropped = recordLocalDropped(a);
-        const dispose = spyOn(a.session, 'dispose');
-        const reportsBefore = sentOfType(hub, 'pa', 'lan-game-drop-report').length;
-        // The quit path of GameScreen: leave the room, then dispose the turn manager.
+        const before = hub.sent.filter(m => m.from === 'pa').length;
         a.session.leaveRoom();
         a.mgr.dispose();
-        expect(dispose).toHaveBeenCalledTimes(1);
+        expect(hub.listenerCount('pa')).toBe(0);
+        a.session.dispose();
+        expect(hub.listenerCount('pa')).toBe(0);
         expect(dropped).toEqual([]);
-        expect(a.session.getSnapshot().suspectedDropPeerIds).toEqual([]);
-        expect(sentOfType(hub, 'pa', 'lan-game-drop-report')).toHaveLength(reportsBefore);
-        // A turn manager driven once more by a late frame sends nothing either.
-        expect(() => a.session.submitLocalTurn(100, new Uint8Array([1]))).not.toThrow();
+        expect(a.session.submitLocalTurn(100, new Uint8Array([1]))).toBe('');
+        expect(hub.sent.filter(m => m.from === 'pa')).toHaveLength(before);
+    });
+
+    test('an external leave disposes the session', () => {
+        const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: () => 0 });
+        hub.leave('pa');
+        expect(hub.listenerCount('pa')).toBe(0);
+        expect(peers[0].session.submitLocalTurn(0, new Uint8Array())).toBe('');
     });
 });
 
@@ -572,4 +339,374 @@ describe('peer timeout: the connection-info dialog', () => {
         // Past the timeout the allowance does not go negative.
         expect(peerTimeout.buildLanConInfos(peers.slice(0, 2), snapshot, { ...waitState, waitedMillis: 70000 })[1].lagAllowanceMillis).toBe(0);
     });
+});
+
+function inSync(peers: LoopbackPeer[], tick: number, expected: string[] = []) {
+    for (const peer of peers) {
+        expect(peer.game.currentTick).toBe(tick);
+        expect(peer.game.hashByTick).toEqual(peers[0].game.hashByTick);
+        expect(peer.desyncs).toEqual([]);
+        expect(drops(peer.game)).toEqual(expected);
+    }
+}
+
+test('a closed link is bridged: 3 peers reach tick 300 with equal hashes', () => {
+    const { peers, hub } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: () => 0 });
+    hub.closeLink('pa', 'pb');
+    runLoopback(peers, hub, 300, scriptedInput({ pa: [[10, 7]], pb: [[15, 8]] }));
+    inSync(peers, 300);
+});
+
+for (const schedule of [SHIPPED, { turnTicks: 1, inputDelayTicks: 0 }]) {
+    test('a silent link is bridged past two timeouts, turn ' + schedule.turnTicks, () => {
+        const clock = manualClock();
+        const { peers, hub } = makeLoopbackPeers(NAMES3, schedule, true, { now: clock.now });
+        hub.cutLink('pa', 'pb');
+        for (let i = 0; i < 4; i++) {
+            runLoopback(peers, hub, 75 * (i + 1));
+            clock.t += i ? 60000 : 1000;
+        }
+        inSync(peers, 300);
+    });
+}
+
+for (const first of [0, 1, 2]) {
+    test('4 peers, one silent link, one dead peer, first ' + first, () => {
+        const clock = manualClock();
+        const { peers, hub } = makeLoopbackPeers(NAMES4, SHIPPED, true, { now: clock.now });
+        runLoopback(peers, hub, 20);
+        peers.pop();
+        hub.cutLink('pa', 'pb');
+        runLoopback(peers, hub, 150);
+        clock.t += 1000;
+        runLoopback(peers, hub, 150);
+        clock.t += 59000;
+        peers[first].mgr.doGameTurn(0);
+        hub.flush();
+        runLoopback(peers, hub, 150);
+        inSync(peers, 150, ['drop dave@35']);
+    });
+}
+
+test('a leaver after the end tick drops nobody', () => {
+    const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: () => 0 });
+    runLoopback(peers, hub, 20);
+    for (const peer of peers) peer.game.endAtTick = 30;
+    runLoopback([peers[2]], hub, 31);
+    expect(peers[2].game.currentTick).toBe(31);
+    hub.disconnect('pc');
+    runLoopback(peers.slice(0, 2), hub, 31);
+    inSync(peers.slice(0, 2), 31);
+    expect(hub.sent.filter(m => m.payload.type.includes('drop') || m.payload.type === 'lan-game-vote')).toEqual([]);
+});
+
+test('a wait of 1000 ms asks for a relay, 999 ms does not', () => {
+    const clock = manualClock();
+    const { hub, peers } = makeLoopbackPeers(NAMES2, SHIPPED, true, { now: clock.now });
+    runLoopback([peers[0]], hub, 30);
+    clock.t += 999;
+    peers[0].mgr.doGameTurn(0);
+    expect(sentOfType(hub, 'pa', 'lan-game-links')).toEqual([]);
+    clock.t++;
+    peers[0].mgr.doGameTurn(0);
+    expect(sentOfType(hub, 'pa', 'lan-game-links')[0].unheard).toEqual(['pb']);
+    runLoopback(peers, hub, 30);
+    expect(sentOfType(hub, 'pa', 'lan-game-links').map(m => m.unheard)).toEqual([['pb'], []]);
+});
+
+test('a relay sends the retained batches, then the new ones', () => {
+    const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: () => 0 });
+    runLoopback(peers, hub, 30);
+    hub.closeLink('pa', 'pb');
+    hub.flush();
+    runLoopback(peers, hub, 40);
+    const sent = sentOfType(hub, 'pc', 'lan-game-relay').filter(m => m.peerId === 'pa');
+    expect(sent.map(m => m.batches.map((b: any) => b.tick))).toEqual([[5,10,15,20,25,30,35,40],[45],[50]]);
+});
+
+test('a 4-peer chain A-B-C-D stays in sync', () => {
+    const { hub, peers } = makeLoopbackPeers(NAMES4, SHIPPED, true, { now: () => 0 });
+    hub.closeLink('pa', 'pc');
+    hub.closeLink('pa', 'pd');
+    hub.closeLink('pb', 'pd');
+    runLoopback(peers, hub, 150, scriptedInput({ pa: [[5, 3]], pd: [[20, 4]] }));
+    inSync(peers, 150);
+});
+
+test('a closed peer is voted out at the first missing turn', () => {
+    const { hub, peers } = makeLoopbackPeers(NAMES2, SHIPPED, true, { now: () => 0 });
+    runLoopback(peers, hub, 20);
+    hub.disconnect('pb');
+    runLoopback([peers[0]], hub, 35);
+    expect(sentOfType(hub, 'pa', 'lan-game-vote')).toEqual([]);
+    expect(peers[0].mgr.doGameTurn(0)).toBe(true);
+    expect(sentOfType(hub, 'pa', 'lan-game-vote')[0].kept).toEqual(['pa']);
+    expect(drops(peers[0].game)).toEqual(['drop bob@35']);
+});
+
+for (const closed of [false, true]) {
+    test('a 2-2 split: each half agrees, closed ' + closed, () => {
+        const clock = manualClock();
+        const { peers, hub } = makeLoopbackPeers(NAMES4, SHIPPED, true, { now: clock.now });
+        runLoopback(peers, hub, 20);
+        for (const a of ['pa','pb']) for (const b of ['pc','pd']) {
+            if (closed) hub.closeLink(a, b);
+            else hub.cutLink(a, b);
+        }
+        runLoopback(peers, hub, 150);
+        if (!closed) clock.t += 60000;
+        runLoopback(peers, hub, 150);
+        inSync(peers.slice(0,2), 150, ['drop carol@35', 'drop dave@35']);
+        inSync(peers.slice(2), 150, ['drop alice@35', 'drop bob@35']);
+        expect(sentOfType(hub, 'pa', 'lan-game-vote')[0].kept).toEqual(['pa','pb']);
+    });
+}
+
+const base = { gameId: 'game-test', fromPeerId: 'pb' };
+const vote = { ...base, type: 'lan-game-vote', originId: 'pb', round: 0, kept: ['pa','pb'],
+    excluded: [{ peerId: 'pc', held: -5, batches: [] }] };
+const decision = { ...base, type: 'lan-game-drop', round: 0, kept: ['pa','pb'],
+    drops: [{ peerId: 'pc', fromTick: 0, batches: [] }] };
+const links = { ...base, type: 'lan-game-links', originId: 'pb', seq: 1, closed: ['pc'], unheard: [] };
+const relay = { ...base, type: 'lan-game-relay', peerId: 'pc', batches: [] };
+
+test('a vote against me is not a decision', () => {
+    const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: () => 0 });
+    hub.transport('pb').sendAppMessage!('pa', { ...vote, kept: ['pb','pc'], excluded: [{ peerId: 'pa', held: -5, batches: [] }] });
+    hub.flush();
+    expect(sentOfType(hub, 'pa', 'lan-game-vote')).toHaveLength(1);
+    expect(peers[0].session.getSnapshot().suspectedDropPeerIds).toEqual([]);
+    expect(peers[0].session.isLocalDropped()).toBe(false);
+});
+
+test('a peer that decided the larger set learns it is out', () => {
+    const { hub, peers } = makeLoopbackPeers(NAMES4, SHIPPED, true, { now: () => 0 });
+    const events = recordLocalDropped(peers[0]);
+    const b = hub.transport('pb');
+    b.sendAppMessage!('pa', { ...decision, kept: ['pa','pb','pd'] });
+    b.sendAppMessage!('pa', { ...decision, kept: ['pb','pd'], drops: [...decision.drops, { peerId: 'pa', fromTick: 0, batches: [] }] });
+    hub.flush();
+    expect(events).toHaveLength(1);
+});
+
+test('a stale vote after a decision changes nothing', () => {
+    const { hub, peers } = makeLoopbackPeers(NAMES4, SHIPPED, true, { now: () => 0 });
+    const b = hub.transport('pb');
+    b.sendAppMessage!('pa', { ...decision, kept: ['pa','pb','pd'] });
+    hub.flush();
+    const before = peers[0].session.getSnapshot();
+    expect(before.agreedDropTicks).toEqual({ pc: 0 });
+    const extra = { peerId: 'pd', batches: [] };
+    b.sendAppMessage!('pa', { ...vote, excluded: [...vote.excluded, { ...extra, held: -5 }] });
+    b.sendAppMessage!('pa', { ...decision, drops: [...decision.drops, { ...extra, fromTick: 0 }] });
+    hub.flush();
+    expect(peers[0].session.getSnapshot()).toEqual(before);
+});
+
+for (const [rule, message] of Object.entries({
+    sender: { ...vote, fromPeerId: 'pc' },
+    origin: { ...links, originId: 'px' },
+    author: { ...relay, peerId: 'px' },
+    closed: { ...links, closed: ['px'] },
+    unheard: { ...links, unheard: ['px'] },
+    duplicate: { ...links, unheard: ['pa','pa'] },
+    oversized: { ...links, closed: ['pa','pb','pc','px'] },
+    negative: { ...links, seq: -1 },
+    fractional: { ...links, seq: 0.1 },
+    shape: { ...links, closed: null },
+    batches: { ...relay, batches: {} },
+    voteOrigin: { ...vote, originId: 'px' },
+    negativeRound: { ...vote, round: -1 },
+    fractionalRound: { ...decision, round: 1.1 },
+    future: { ...vote, round: 4 },
+    absentOrigin: { ...vote, originId: 'pc' },
+    absentSender: { ...decision, kept: ['pa','pc'], drops: [{ peerId: 'pb', fromTick: 5, batches: [] }] },
+    empty: { ...vote, excluded: [] },
+    emptyDrops: { ...decision, drops: [] },
+    nullEntry: { ...vote, excluded: [null] },
+    overlap: { ...decision, kept: ['pb','pc'] },
+    unknown: { ...vote, kept: ['px','pb'] },
+    repeated: { ...vote, kept: ['pb','pb'] },
+    repeatedDrop: { ...decision, kept: ['pb'], drops: [...decision.drops, ...decision.drops] },
+    partial: { ...vote, kept: ['pb'] },
+    partialDrop: { ...decision, kept: ['pb'] },
+    badBatches: { ...vote, excluded: [{peerId:'pc',held:0,batches:null}] },
+    ...Object.fromEntries([-10, 1.5, 7, 40].map(held => ['held' + held, { ...vote, excluded: [{peerId:'pc', held, batches:[]}] }])),
+    ...Object.fromEntries([-5, 1.5, 7, 45].map(fromTick => ['tick' + fromTick, { ...decision, drops: [{peerId:'pc', fromTick, batches:[]}] }])),
+})) {
+    test('a malformed drop message is ignored: ' + rule, () => {
+        const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: () => 0 });
+        const before = peers[0].session.getSnapshot();
+        const warn = spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            hub.transport('pb').sendAppMessage!('pa', message);
+            hub.flush();
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(peers[0].session.getSnapshot()).toEqual(before);
+            expect(hub.sent.filter(m => m.from === 'pa')).toEqual([]);
+        } finally { warn.mockRestore(); }
+    });
+}
+
+test('a future vote is checked when its round starts', () => {
+    const { hub, peers } = makeLoopbackPeers(NAMES4, SHIPPED, true, { now: () => 0 });
+    const b = hub.transport('pb');
+    b.sendAppMessage!('pa', { ...vote, round: 1, excluded: [{peerId:'pd', held: 40, batches:[]}] });
+    hub.flush();
+    expect(sentOfType(hub, 'pa', 'lan-game-vote')).toHaveLength(1);
+    b.sendAppMessage!('pa', { ...decision, kept: ['pa','pb','pd'] });
+    hub.flush();
+    expect(peers[0].session.getSnapshot().agreedDropTicks).toEqual({pc:0});
+    b.sendAppMessage!('pa', { ...vote, round: 1, excluded: [{ peerId: 'pd', held: 0, batches: [] }] });
+    hub.flush();
+    expect(peers[0].session.getSnapshot().agreedDropTicks).toEqual({pc:0, pd:5});
+});
+
+test('one bad batch does not discard the good one', () => {
+    const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: () => 0 });
+    const batch = { tick: 0, actionData: 'AA==', turnId: 'test' };
+    hub.transport('pb').sendAppMessage!('pa', { ...relay, batches: [null, {...batch, actionData:'!'}, batch] });
+    hub.flush();
+    expect(peers[0].session.getSnapshot().batchPeerIdsByTick[0]).toEqual(['pc']);
+});
+
+for (const scene of ['i', 'ii', 'iii']) {
+    test('the first decider dies ' + scene + (scene === 'iii' ? ': a second silent peer shrinks the vote, a peer that shrank further takes the decision of a kept peer' : ''), () => {
+        const clock = manualClock();
+        const { hub, peers } = makeLoopbackPeers(NAMES4, SHIPPED, true, { now: clock.now });
+        runLoopback(peers, hub, 20);
+        const [a,b,c] = peers;
+        runLoopback([a,b,c], hub, 100);
+        clock.t += 60000;
+        b.mgr.doGameTurn(0);
+        hub.deliverLink('pb','pc');
+        hub.deliverLink('pb','pa');
+        hub.deliverLink('pc','pa');
+        expect(sentOfType(hub,'pa','lan-game-drop')[0].kept).toEqual(['pa','pb','pc']);
+        if (scene !== 'ii') hub.deliverLink('pa','pb');
+        if (scene === 'iii') {
+            clock.t += 59999;
+            c.mgr.doGameTurn(0);
+            expect(c.session.getSnapshot().suspectedDropPeerIds).toEqual(['pd']);
+            clock.t++;
+            c.mgr.doGameTurn(0);
+            expect(c.session.getSnapshot().suspectedDropPeerIds).toEqual(['pa','pd']);
+            while (a.game.currentTick <= 40 && a.mgr.doGameTurn(0)) { /* A sends 55 */ }
+            hub.deliverLink('pa','pc');
+            hub.deliverLink('pa','pb');
+            expect(c.session.getSnapshot().batchPeerIdsByTick[55] ?? []).not.toContain('pa');
+            expect(b.session.getSnapshot().batchPeerIdsByTick[55]).toContain('pa');
+            hub.deliverLink('pb','pc');
+            expect(sentOfType(hub,'pc','lan-game-links').some(m => m.unheard.includes('pa'))).toBe(true);
+            hub.deliverLink('pc','pb');
+            hub.deliverLink('pb','pc');
+            expect(c.session.getSnapshot().batchPeerIdsByTick[55]).toContain('pa');
+        }
+        hub.disconnect('pa');
+        runLoopback([b,c], hub, 150);
+        inSync([b,c], 150, ['drop dave@35', 'drop alice@' + (scene === 'iii' ? 60 : 55)]);
+    });
+}
+
+test('own origin, stale links and dropped senders cannot restart a flood', () => {
+    const { peers, hub } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: () => 0 });
+    const b = hub.transport('pb');
+    const c = hub.transport('pc');
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+        b.sendAppMessage!('pa', { ...links, originId: 'pa' });
+        b.sendAppMessage!('pa', { ...vote, originId: 'pa' });
+        b.sendAppMessage!('pa', links);
+        b.sendAppMessage!('pa', { ...links, seq: 0 });
+        b.sendAppMessage!('pa', decision);
+        hub.deliverLink('pb','pa');
+        expect(sentOfType(hub,'pa','lan-game-links')).toHaveLength(1);
+        expect(sentOfType(hub,'pa','lan-game-vote')).toEqual([]);
+        const before = hub.sent.length;
+        for (const m of [links, relay, vote, decision]) {
+            c.sendAppMessage!('pa', { ...m, fromPeerId: 'pc', seq: 2, round: 1 });
+        }
+        hub.deliverLink('pc','pa');
+        expect(hub.sent.length).toBe(before + 4);
+        expect(warn).not.toHaveBeenCalled();
+        expect(peers[0].session.getSnapshot().agreedDropTicks).toEqual({ pc: 0 });
+    } finally { warn.mockRestore(); }
+});
+
+test('a decision from an excluded peer cannot put me out', () => {
+    const { hub, peers } = makeLoopbackPeers(NAMES4, SHIPPED, true, { now: () => 0 });
+    hub.transport('pb').sendAppMessage!('pa', { ...vote, kept: ['pa','pb','pd'] });
+    hub.deliverLink('pb','pa');
+    expect(peers[0].session.getSnapshot().suspectedDropPeerIds).toEqual(['pc']);
+    hub.transport('pc').sendAppMessage!('pa', { ...decision, fromPeerId: 'pc', kept: ['pb','pc','pd'],
+        drops: [{ peerId: 'pa', fromTick: 0, batches: [] }] });
+    hub.deliverLink('pc','pa');
+    expect(peers[0].session.isLocalDropped()).toBe(false);
+});
+
+test('a failed unicast logs the link and does not escape the handler', () => {
+    const { hub, peers } = makeLoopbackPeers(NAMES3, SHIPPED, true, { now: () => 0 });
+    runLoopback(peers, hub, 20);
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    const send = spyOn((peers[0].session as any).transport, 'sendAppMessage').mockImplementation(() => { throw Error('closed'); });
+    try {
+        hub.transport('pb').sendAppMessage!('pa', links);
+        hub.deliverLink('pb','pa');
+        expect(warn).toHaveBeenCalledWith('[lan-match] relay-failed', expect.objectContaining({ to: 'pb', peerId: 'pc' }));
+    } finally { send.mockRestore(); warn.mockRestore(); }
+});
+
+test('restoring a frozen author requests retained batches even on a closed link', () => {
+    const { hub, peers } = makeLoopbackPeers(NAMES4, SHIPPED, true, { now: () => 0 });
+    runLoopback(peers, hub, 20);
+    hub.closeLink('pa', 'pc');
+    hub.deliverLink('pa', 'pb');
+    hub.deliverLink('pb', 'pa');
+    hub.deliverLink('pa','pd');
+    // Exercise R8 directly with a frozen C and a decision that restores C.
+    hub.transport('pd').sendAppMessage!('pa', { ...vote, fromPeerId: 'pd', originId: 'pd', kept: ['pa','pb','pd'],
+        excluded: [{ peerId: 'pc', held: 30, batches: [] }] });
+    hub.deliverLink('pd','pa');
+    peers[2].mgr.doGameTurn(0);
+    hub.deliverLink('pc','pd');
+    hub.deliverLink('pc','pb');
+    hub.deliverLink('pb','pa');
+    expect(peers[0].session.getSnapshot().batchPeerIdsByTick[35] ?? []).not.toContain('pc');
+    hub.transport('pc').sendAppMessage!('pd', { ...decision, fromPeerId:'pc', kept: ['pa','pc','pd'],
+        drops: [{ peerId:'pb', fromTick:35, batches:[] }] });
+    hub.deliverLink('pc','pd');
+    hub.deliverLink('pd','pa');
+    hub.deliverLink('pa','pd');
+    hub.deliverLink('pd','pa');
+    expect(peers[0].session.getSnapshot().batchPeerIdsByTick[35]).toContain('pc');
+});
+
+test('a restored author already unheard gets a fresh relay request', () => {
+    const clock = manualClock();
+    const { hub, peers } = makeLoopbackPeers(NAMES4, SHIPPED, true, { now: clock.now });
+    runLoopback(peers, hub, 20);
+    const [a,b,c] = peers;
+    runLoopback([a,b], hub, 50);
+    clock.t += 1000;
+    a.mgr.doGameTurn(0);
+    hub.deliverLink('pa','pb');
+    expect(sentOfType(hub,'pa','lan-game-links')[0].unheard).toEqual(['pc','pd']);
+    // B voted to keep A, B and C. A adopts, then times out waiting for C.
+    const fromB = hub.transport('pb');
+    fromB.sendAppMessage!('pa', { ...vote, kept: ['pa','pb','pc'], excluded: [{ peerId: 'pd', held: 30, batches: [] }] });
+    hub.deliverLink('pb','pa');
+    clock.t += 60000;
+    a.mgr.doGameTurn(0);
+    expect(a.session.getSnapshot().suspectedDropPeerIds).toEqual(['pc','pd']);
+    c.mgr.doGameTurn(0);
+    hub.deliverLink('pc','pb');
+    hub.deliverLink('pb','pa');
+    expect(a.session.getSnapshot().batchPeerIdsByTick[35]).not.toContain('pc');
+    hub.transport('pc').sendAppMessage!('pb', { ...decision, fromPeerId: 'pc', kept: ['pa','pb','pc'],
+        drops: [{ peerId: 'pd', fromTick: 35, batches: [] }] });
+    hub.deliverLink('pc','pb');
+    hub.deliverLink('pb','pa');
+    hub.deliverLink('pa','pb');
+    hub.deliverLink('pb','pa');
+    expect(a.session.getSnapshot().batchPeerIdsByTick[35]).toContain('pc');
 });

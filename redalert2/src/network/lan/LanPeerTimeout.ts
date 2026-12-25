@@ -1,10 +1,13 @@
 // The LAN lag dialog and peer timeout (yr-port 8.3f, task peer-timeout): when a boundary turn
 // waits for a peer's batch, the lag dialog opens after LAN_LAG_DIALOG_MILLIS and the peer is
-// suspected (and then dropped on a tick the survivors agree on) after LAN_PEER_TIMEOUT_MILLIS.
+// excluded by vote after LAN_PEER_TIMEOUT_MILLIS. Ask for a relay first.
 // Shared by the turn logic (LanLockstepTurnManager, LanMatchSession) and the dialog (ConInfoForm).
 
+/** ceiling: the relay threshold is a port value. */
+export const LAN_RELAY_AFTER_MILLIS = 1000;
+
 /**
- * Wall time a boundary turn may wait for a peer before this peer suspects it.
+ * Wall time a boundary turn may wait before a vote.
  * ceiling: port values, taken from the inherited Chrono Divide ConInfoForm (TURN_TIMEOUT_MILLIS
  * 60000, LAG_STATE_THRESH_MILLIS 5000 + CON_INFO_THRESH_MILLIS 3000). Retail's wait table
  * (dword_837340..83734C of the 1.001 decompile, c:485179-485183, c:485458) was not read;

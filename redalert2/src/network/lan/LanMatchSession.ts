@@ -1,5 +1,6 @@
+import { LanDropAgreement, type AgreementMessage, type Vote, type LanRelayedBatch } from './LanDropAgreement';
 import { LanMeshAppMessage, LanMeshSession } from '@/network/lan/LanMeshSession';
-import { LanWaitState } from '@/network/lan/LanPeerTimeout';
+import { LAN_RELAY_AFTER_MILLIS, LAN_PEER_TIMEOUT_MILLIS, LanWaitState } from '@/network/lan/LanPeerTimeout';
 import { LanHumanAssignment, LanLaunchDescriptor } from '@/network/lan/LanRoomSession';
 import { isValidTurnSchedule, LAN_SINGLE_TICK_SCHEDULE, LanTurnSchedule } from '@/network/lan/LanTurnSchedule';
 import { EventDispatcher } from '@/util/event';
@@ -31,6 +32,8 @@ interface LanMatchTransportMessage {
 export interface LanMatchTransport {
     getSelf(): LanMatchPeerIdentity;
     getSnapshot(): LanMatchTransportSnapshot;
+    /** Absent on legacy broadcast-only test transports. */
+    sendAppMessage?(peerId: string, payload: unknown): void;
     broadcastAppMessage(payload: unknown, excludedPeerId?: string): void;
     leaveRoom?(): void;
     onSnapshotChange: {
@@ -70,45 +73,21 @@ interface LanGameLoadProgressMessage {
     loadPercent: number;
 }
 
-/** A batch of the suspected peer carried inside a drop report or a drop decision. */
-interface LanRelayedBatch {
-    tick: number;
-    turnId: string;
-    actionData: string;
-    checkpoint?: LanTurnCheckpoint;
+interface Links {
+    type: 'lan-game-links';
+    originId: string;
+    seq: number;
+    closed: string[];
+    unheard: string[];
 }
 
-/**
- * "I suspect `dropPeerId`, and I hold or have consumed every one of its batches up to
- * `lastTick`." It carries those batches (as many as this peer still keeps) and every drop
- * decision this peer holds, so a new authority adopts a decision a survivor already has.
- * `witnessed` is false when the reporter only spreads a suspicion it learned from a report.
- */
-interface LanGameDropReportMessage {
-    type: 'lan-game-drop-report';
-    gameId: string;
-    fromPeerId: string;
-    dropPeerId: string;
-    lastTick: number;
-    witnessed: boolean;
+interface Relay {
+    type: 'lan-game-relay';
+    peerId: string;
     batches: LanRelayedBatch[];
-    decisions: Array<{ dropPeerId: string; fromTick: number }>;
 }
 
-/**
- * The authority's decision: `dropPeerId` is dropped on tick `fromTick` on every peer, after its
- * batches below `fromTick` run. It relays the batches that some survivor may lack. A peer that
- * takes a decision it did not hold forwards it once, with `fromPeerId` set to itself, so the
- * decision crosses a mesh with a link down.
- */
-interface LanGameDropMessage {
-    type: 'lan-game-drop';
-    gameId: string;
-    fromPeerId: string;
-    dropPeerId: string;
-    fromTick: number;
-    batches: LanRelayedBatch[];
-}
+type ProtocolMessage = (AgreementMessage | Links | Relay) & { gameId: string; fromPeerId: string };
 
 export interface LanMatchTurnBatch {
     tick: number;
@@ -130,7 +109,7 @@ export interface LanResolvedTurn {
 export interface LanMatchSnapshotState {
     gameId: string;
     localPeerId: string;
-    /** The drop authority: the active peer with the lowest slot that this peer does not suspect on its own evidence. */
+    /** Lowest retained slot for the turn log. */
     controlPeerId: string;
     activePeerIds: string[];
     suspectedDropPeerIds: string[];
@@ -209,19 +188,8 @@ function warnLanMatch(event: string, details: Record<string, unknown>): void {
  * once every active peer's batch for it is in, and drops a peer on a tick the survivors agree on
  * (task peer-timeout, yr-port 8.3f; kflow/specs/netplay-lockstep.md).
  *
- * The drop protocol. A peer suspects P on a closed link, on a wait past the timeout (the turn
- * manager calls `suspect`), or on a report naming P. On suspicion it freezes P at H, the highest
- * boundary tick up to which it holds or has consumed every batch of P (the ordered, reliable data
- * channel delivers P's batches as a gap-free run), ignores P's direct batches above H, resolves
- * no tick above H, and broadcasts a report {P, H, P's batches it keeps}. The authority (the
- * active peer with the lowest slot that it does not suspect on its own evidence: a closed link or
- * its own timeout) decides once it holds a report from every active peer it does not suspect,
- * itself included: D = max(H) + turnTicks, with P's batches
- * above the lowest H up to the highest relayed. Every peer then runs P's batches below D and
- * `DropPlayer` on D. No survivor can have consumed a tick at or above D with P's batch: it would
- * hold that batch, so its own H, which is part of the max, would be at least that tick.
- * Retail models the same thing as REMOVEPLAYER, an event on an agreed frame (lead, ra2-engine
- * `docs/re/net-protocol.md` § 6; kflow/wiki/input-delay-research.md K-1).
+ * Relay missing turns before starting a vote. LanDropAgreement fixes membership
+ * immediately. DropPlayer changes the active roster only at the agreed boundary.
  */
 export class LanMatchSession {
     private readonly descriptor: LanLaunchDescriptor;
@@ -230,28 +198,15 @@ export class LanMatchSession {
     private readonly orderedAssignments: LanHumanAssignment[];
     private readonly assignmentByPeerId = new Map<string, LanHumanAssignment>();
     private readonly activePeerIds = new Set<string>();
-    /** Peers seen connected in this match: only their link closing makes them suspects. */
     private readonly seenConnectedPeerIds = new Set<string>();
-    /** The frozen tick H of each peer this peer suspects, on any evidence. */
-    private readonly suspicionByPeerId = new Map<string, { lastTick: number }>();
-    /**
-     * The suspects on this peer's own evidence: a closed link, or its own wait past the timeout.
-     * Only these, and peers under a decision, count toward isolation and toward the choice of the
-     * authority; a suspicion learned from a report only freezes the peer and spreads. Why: when
-     * one link A-B is cut, both ends time out within a round trip and report each other, so a
-     * third peer that counted reports would suspect every other peer and end its own match (or,
-     * in a match of 4, take neither end as the authority while both are thrown out).
-     */
-    private readonly ownSuspectPeerIds = new Set<string>();
-    /** Reports held about each suspected peer: reporter id to its H, and whether the reporter saw it itself. */
-    private readonly reportsByDropPeerId = new Map<string, Map<string, { lastTick: number; witnessed: boolean }>>();
-    /** The decision this peer holds for each dropped peer: the agreed drop tick. */
-    private readonly agreedDropTickByPeerId = new Map<string, number>();
-    /** Decisions this peer has broadcast as the authority. */
-    private readonly decisionsSent = new Set<string>();
+    private readonly agreement: LanDropAgreement;
+    private readonly links = new Map<string, Links>();
+    private readonly closed = new Set<string>();
+    private readonly unheard = new Set<string>();
+    private seq = 0;
     /** Batches of the ticks not consumed yet. */
     private readonly turnBatchesByTick = new Map<number, Map<string, LanMatchTurnBatch>>();
-    /** Batches of consumed ticks, kept inputDelayTicks + turnTicks ticks, for a drop report. */
+    /** Batches of consumed ticks, kept inputDelayTicks + turnTicks ticks, for votes and relay. */
     private readonly consumedBatchesByTick = new Map<number, Map<string, LanMatchTurnBatch>>();
     private readonly localTurnIdByTick = new Map<number, string>();
     private readonly loadPercentByPeerId = new Map<string, number>();
@@ -285,6 +240,8 @@ export class LanMatchSession {
             this.activePeerIds.add(assignment.peerId);
             this.loadPercentByPeerId.set(assignment.peerId, 0);
         });
+        this.agreement = new LanDropAgreement(this.transport.getSelf().id, this.getOrderedActivePeerIds(),
+            this.schedule.turnTicks, vote => this.validateCurrentVote(vote));
         this.lastSnapshot = this.transport.getSnapshot();
         this.handleSnapshotChange = this.handleSnapshotChange.bind(this);
         this.handleAppMessage = this.handleAppMessage.bind(this);
@@ -302,18 +259,12 @@ export class LanMatchSession {
         this.transport.onAppMessage.unsubscribe(this.handleAppMessage);
     }
 
-    /**
-     * Leaves the mesh room. The flag is set first: the mesh resets and reports a snapshot with
-     * this peer alone, and that must not read as every link closing (no suspicion, no report:
-     * the mesh would throw on a broadcast without a room, and the quit path would stop there).
-     */
+    /** Stop listening before the mesh publishes its room reset. */
     leaveRoom(): void {
         if (this.roomLeft) {
             return;
         }
         this.roomLeft = true;
-        // Stop listening first: the mesh's own leave publishes a snapshot without the other peers,
-        // which would read as their drop and rewrite turns into the room just left (throws).
         this.dispose();
         this.transport.leaveRoom?.();
     }
@@ -352,14 +303,7 @@ export class LanMatchSession {
         this.dispatchSnapshot();
     }
 
-    /**
-     * The load barrier (GameScreen.waitForLanPlayersLoaded) waits on this.
-     * ceiling: a peer that leaves during loading keeps the barrier waiting. Its link closing makes
-     * it suspected, but it stays active, and so stays in this check, until its drop tick D is
-     * consumed, and no tick runs before the barrier opens. Pre-existing; the live check of it
-     * belongs to 8.4a. Upgrade path: leave out of this check a peer that is suspected or holds a
-     * decision.
-     */
+    /** ceiling: a peer leaving during loading still blocks the barrier until a turn can run. */
     areAllPlayersLoaded(): boolean {
         return this.getOrderedActivePeerIds().every((peerId) => (this.loadPercentByPeerId.get(peerId) ?? 0) >= 100);
     }
@@ -370,7 +314,7 @@ export class LanMatchSession {
         if (existingTurnId) {
             return existingTurnId;
         }
-        if (this.localDropped) {
+        if (this.localDropped || this.disposed) {
             return '';
         }
 
@@ -412,7 +356,7 @@ export class LanMatchSession {
      * suspected without a decision, no tick above its frozen H resolves.
      */
     tryConsumeTurn(tick: number): LanResolvedTurn | undefined {
-        if (this.localDropped) {
+        if (this.localDropped || this.disposed) {
             return undefined;
         }
         const orderedActivePeerIds = this.getOrderedActivePeerIds();
@@ -423,6 +367,9 @@ export class LanMatchSession {
             if (this.wait?.tick !== tick) {
                 this.wait = { tick, startedAt: this.now() };
             }
+            const round = this.agreement.round;
+            this.apply(this.agreement.wait(this.getWaitState()!.missingPeerIds, false, this.freeze));
+            if (round !== this.agreement.round) return this.tryConsumeTurn(tick);
             return undefined;
         }
 
@@ -446,9 +393,6 @@ export class LanMatchSession {
             this.onActionsReceived.dispatch(this, localTurnId);
         }
 
-        if (dropPeerIds.length) {
-            this.maybeDecide();
-        }
         this.dispatchSnapshot();
         return {
             tick,
@@ -472,80 +416,109 @@ export class LanMatchSession {
         return { tick, waitedMillis: now - startedAt, missingPeerIds };
     }
 
-    /**
-     * Suspects each named peer on this peer's own evidence (the turn manager calls this when a
-     * wait reaches the timeout; a closed link calls it too): it is frozen at the highest tick up
-     * to which this peer holds or has consumed all its batches, and a drop report goes to every
-     * peer. A peer already suspected from a report only becomes an own-evidence suspect (no second
-     * report). A dropped peer, or the local peer itself, is skipped. Returns the peers it newly
-     * suspects on its own evidence.
-     */
-    suspect(peerIds: string[], reason = 'timeout'): string[] {
-        return this.suspectPeers(peerIds, reason, true);
+    checkWait(wait: LanWaitState): void {
+        if (this.disposed || this.localDropped) return;
+        if (wait.waitedMillis >= LAN_RELAY_AFTER_MILLIS) {
+            const before = this.unheard.size;
+            for (const id of wait.missingPeerIds) {
+                if (this.agreement.kept.includes(id) && !this.closed.has(id)) this.unheard.add(id);
+            }
+            if (before !== this.unheard.size) this.publishLinks();
+        }
+        if (wait.waitedMillis >= LAN_PEER_TIMEOUT_MILLIS) {
+            const current = this.getWaitState();
+            if (current && current.waitedMillis >= LAN_PEER_TIMEOUT_MILLIS) {
+                this.apply(this.agreement.wait(current.missingPeerIds, true, this.freeze));
+            }
+        }
     }
 
-    private suspectPeers(peerIds: string[], reason: string, ownEvidence: boolean): string[] {
-        if (this.localDropped || this.roomLeft) {
-            return [];
-        }
-        const localPeerId = this.transport.getSelf().id;
-        const suspected: string[] = [];
-        for (const peerId of peerIds) {
-            if (peerId === localPeerId || !this.activePeerIds.has(peerId)) {
-                continue;
-            }
-            if (this.suspicionByPeerId.has(peerId)) {
-                if (ownEvidence && !this.ownSuspectPeerIds.has(peerId)) {
-                    this.ownSuspectPeerIds.add(peerId);
-                    suspected.push(peerId);
-                    warnLanMatch('suspect-peer-own-evidence', { localPeerId, peerId, reason });
+    private readonly freeze = (peerId: string) => {
+        const held = this.getHeldThroughTick(peerId);
+        return { peerId, held, batches: this.getRelayBatches(peerId, -Infinity, held) };
+    };
+
+    private apply(messages: AgreementMessage[], via?: string): void {
+        const { self } = this.agreement;
+        for (const message of messages) {
+            const forwarded = message.type === 'lan-game-vote' && message.originId !== self;
+            if (message.type === 'lan-game-drop') {
+                for (const { peerId, fromTick, batches } of message.drops) {
+                    this.forEachBatchMap((tick, map) => {
+                        if (tick >= fromTick) map.delete(peerId);
+                    });
+                    this.storeRelayedBatches(peerId, batches, fromTick - this.schedule.turnTicks);
                 }
-                continue;
+            } else if (!forwarded && this.wait) {
+                this.wait.startedAt = this.now();
             }
-            const lastTick = this.getHeldThroughTick(peerId);
-            this.suspicionByPeerId.set(peerId, { lastTick });
-            if (ownEvidence) {
-                this.ownSuspectPeerIds.add(peerId);
-                suspected.push(peerId);
-            }
-            this.recordReport(peerId, localPeerId, lastTick, ownEvidence);
-            warnLanMatch('suspect-peer', { localPeerId, peerId, reason, ownEvidence, lastTick, lastConsumedTick: this.lastConsumedTick });
-            this.broadcast({
-                type: 'lan-game-drop-report',
-                gameId: this.descriptor.gameId,
-                fromPeerId: localPeerId,
-                dropPeerId: peerId,
-                lastTick,
-                witnessed: ownEvidence,
-                batches: this.getRelayBatches(peerId, -Infinity, lastTick),
-                decisions: Array.from(this.agreedDropTickByPeerId.entries()).map(([dropPeerId, fromTick]) => ({ dropPeerId, fromTick })),
-            } satisfies LanGameDropReportMessage);
+            this.sendProtocol(message, forwarded ? via : undefined);
         }
-        // The isolation test runs before any decision: a peer that suspects everybody else
-        // must not decide to drop them all and play on alone. A peer that becomes the authority
-        // through this suspicion decides in this same call, so a decision only ever flows from
-        // the authority outward; the sticky decisions a report carries cover the case where the
-        // old authority's decision reached only some survivors (a double fault: see the
-        // conflicting-decision ceiling in applyDecision).
-        this.checkIsolation();
-        this.maybeDecide();
-        this.dispatchSnapshot();
-        return suspected;
+        if (this.agreement.out && !this.localDropped) {
+            this.localDropped = true;
+            this.onLocalDropped.dispatch(this, 'Connection lost');
+        }
+        if (messages.length || this.localDropped) this.dispatchSnapshot();
+    }
+
+    private sendProtocol(message: Links | AgreementMessage, except?: string): void {
+        this.broadcast({ ...message, gameId: this.descriptor.gameId, fromPeerId: this.agreement.self }, except);
+    }
+
+    private publishLinks(): void {
+        const originId = this.agreement.self;
+        const ids = this.orderedAssignments.map(a => a.peerId);
+        const closed = ids.filter(id => this.closed.has(id));
+        this.agreement.link(originId, closed);
+        this.sendProtocol({ type: 'lan-game-links', originId, seq: ++this.seq, closed,
+            unheard: ids.filter(id => this.unheard.has(id)) });
+    }
+
+    private receiveLinks(message: Links, via: string): void {
+        const { originId, closed, unheard } = message;
+        const previous = this.links.get(originId);
+        if (previous && previous.seq >= message.seq) return;
+        this.links.set(originId, message);
+        this.agreement.link(originId, closed);
+        this.sendProtocol(message, via);
+        // R1 sends only changes. A higher sequence with the same requests is
+        // R8 renewing them after ignoring batches while frozen.
+        const renewed = previous && previous.closed.length === closed.length &&
+            previous.unheard.length === unheard.length && closed.every(id => previous.closed.includes(id)) &&
+            unheard.every(id => previous.unheard.includes(id));
+        for (const peerId of new Set([...closed, ...unheard])) {
+            // R8 can request a fresh replay even on a permanently closed link.
+            if ((!previous?.closed.includes(peerId) && !previous?.unheard.includes(peerId)) ||
+                (unheard.includes(peerId) && (renewed || !previous?.unheard.includes(peerId)))) {
+                this.relay(originId, peerId, this.getRelayBatches(peerId, -Infinity, Infinity));
+            }
+        }
+    }
+
+    private relay(to: string, peerId: string, batches: LanRelayedBatch[]): void {
+        if (!batches.length || this.disposed || this.localDropped || this.closed.has(to) ||
+            !this.agreement.members.includes(to)) return;
+        try {
+            this.transport.sendAppMessage?.(to, { type: 'lan-game-relay', gameId: this.descriptor.gameId,
+                fromPeerId: this.agreement.self, peerId, batches } satisfies ProtocolMessage);
+        } catch (error) {
+            warnLanMatch('relay-failed', { to, peerId, error: String(error) });
+        }
     }
 
     private handleSnapshotChange(snapshot: LanMatchTransportSnapshot, _source: LanMeshSession): void {
-        if (this.roomLeft || this.disposed) {
-            return;
-        }
+        if (this.disposed) return;
         this.lastSnapshot = snapshot;
         if (snapshot.isInRoom === false) {
             // The mesh left or reset its room under the match: every link is gone at once, and
             // that is this peer leaving, not every other peer failing.
             this.roomLeft = true;
+            this.dispose();
             warnLanMatch('room-left', { localPeerId: this.transport.getSelf().id });
             this.dispatchSnapshot();
             return;
         }
+        if (this.localDropped) return;
         const connectedPeerIds = new Set(
             snapshot.members
                 .filter((member) => member.isSelf || member.status === 'connected')
@@ -564,395 +537,142 @@ export class LanMatchSession {
 
         // A link that closes stays closed (ICE `disconnected` is final, LanMeshSession
         // handleLinkClosed); a peer that was never connected is left to the timeout.
-        this.suspect(closedPeerIds, 'link closed');
+        const before = this.closed.size;
+        for (const id of closedPeerIds) {
+            this.closed.add(id);
+            this.unheard.delete(id);
+        }
+        if (this.closed.size !== before) this.publishLinks();
         this.dispatchSnapshot();
     }
 
     private handleAppMessage(entry: LanMeshAppMessage, _source: LanMeshSession): void {
-        const payload = entry.payload;
-        if (!payload || typeof payload !== 'object') {
+        if (this.disposed || this.localDropped || !entry.payload || typeof entry.payload !== 'object') return;
+        const message = entry.payload as LanGameTurnMessage | LanGameLoadProgressMessage | ProtocolMessage;
+        if (message.gameId !== this.descriptor.gameId) return;
+        const via = message.fromPeerId;
+        if (via !== entry.from.id || !this.isAssignedPeer(via)) {
+            warnLanMatch('discard-sender', { via, link: entry.from.id });
             return;
         }
-
-        const message = payload as LanGameTurnMessage | LanGameLoadProgressMessage | LanGameDropReportMessage | LanGameDropMessage;
-        if (message.gameId !== this.descriptor.gameId) {
+        if (!this.agreement.members.includes(via)) return;
+        if (message.type === 'lan-game-load-progress') {
+            if (isInteger(message.loadPercent) && message.loadPercent > (this.loadPercentByPeerId.get(via) ?? 0)) {
+                this.loadPercentByPeerId.set(via, Math.min(100, message.loadPercent));
+                this.dispatchSnapshot();
+            }
             return;
         }
-        if (message.fromPeerId !== entry.from.id || !this.assignmentByPeerId.has(message.fromPeerId)) {
+        if (message.type === 'lan-game-turn') {
+            if (this.agreement.frozen.has(via)) return;
+            const data = this.decodeBatch(message, false);
+            if (!data) return;
+            if (this.unheard.delete(via)) this.publishLinks();
+            this.storeBatch({ peerId: via, tick: message.tick, turnId: message.turnId,
+                actionData: data, receivedAt: entry.timestamp, checkpoint: parseCheckpoint(message.checkpoint) });
             return;
         }
-
+        if ((message.type === 'lan-game-links' || message.type === 'lan-game-vote') &&
+            message.originId === this.agreement.self) return;
+        if (!this.validMessage(message)) {
+            warnLanMatch('discard-protocol-message', { via, type: message.type });
+            return;
+        }
         switch (message.type) {
-            case 'lan-game-load-progress': {
-                const currentPercent = this.loadPercentByPeerId.get(message.fromPeerId) ?? 0;
-                if (message.loadPercent > currentPercent) {
-                    this.loadPercentByPeerId.set(message.fromPeerId, Math.min(100, Math.floor(message.loadPercent)));
-                    this.dispatchSnapshot();
+            case 'lan-game-links':
+                this.receiveLinks(message, via);
+                break;
+            case 'lan-game-relay':
+                if (!this.agreement.frozen.has(message.peerId)) {
+                    this.storeRelayedBatches(message.peerId, message.batches, this.getHighestHoldableTick());
                 }
-                return;
+                break;
+            case 'lan-game-vote':
+                this.apply(this.agreement.vote(message, this.freeze), via);
+                break;
+            case 'lan-game-drop': {
+                const restored = message.kept.filter(id => this.agreement.frozen.has(id));
+                const result = this.agreement.decision(via, message, this.freeze);
+                this.apply(result);
+                if (result.length && restored.length) {
+                    for (const id of restored) this.unheard.add(id);
+                    this.publishLinks();
+                }
+                break;
             }
-            case 'lan-game-turn':
-                this.handleTurnMessage(message, entry.timestamp);
-                return;
-            case 'lan-game-drop-report':
-            case 'lan-game-drop':
-                // A peer this one has dropped, or holds a decision against, no longer speaks for
-                // the match: a woken peer that suspects everyone must not drop the survivors.
-                // A forwarded decision passes this gate on the forwarder's standing, not the
-                // authority's: when C forwards B's decision, `fromPeerId` is C (the sender check
-                // above holds), so it is accepted while C is active here and no decision against C
-                // is held, and its content is validated like any decision. A peer whose only link
-                // to B is down thus learns B's decision through C.
-                if (!this.activePeerIds.has(message.fromPeerId) || this.agreedDropTickByPeerId.has(message.fromPeerId)) {
-                    logLanMatch('ignore-drop-message-from-dropped-peer', { localPeerId: this.transport.getSelf().id, fromPeerId: message.fromPeerId, type: message.type });
-                    return;
-                }
-                if (message.type === 'lan-game-drop-report') {
-                    this.handleDropReport(message);
-                }
-                else {
-                    this.handleDropDecision(message);
-                }
-                return;
-            default:
-                return;
         }
     }
 
-    private handleTurnMessage(message: LanGameTurnMessage, receivedAt: number): void {
-        const peerId = message.fromPeerId;
-        const agreedTick = this.agreedDropTickByPeerId.get(peerId);
-        const suspicion = this.suspicionByPeerId.get(peerId);
-        // A peer suspected on a report alone keeps its batches above H: none of them is consumed
-        // while it is frozen, a decision deletes those at or above D, and if the suspicion is lifted
-        // (liftUnwitnessedSuspicions) the peer runs on with nothing lost on the reliable channel.
-        const frozen = suspicion !== undefined && this.ownSuspectPeerIds.has(peerId) && message.tick > suspicion.lastTick;
-        if (agreedTick !== undefined ? message.tick >= agreedTick : frozen) {
-            logLanMatch('ignore-frozen-turn', {
-                localPeerId: this.transport.getSelf().id,
-                fromPeerId: peerId,
-                tick: message.tick,
-                frozenAt: suspicion?.lastTick,
-                agreedTick,
-            });
-            return;
-        }
-        this.storeBatch({
-            tick: message.tick,
-            peerId,
-            turnId: message.turnId,
-            actionData: base64StringToUint8Array(message.actionData),
-            receivedAt,
-            checkpoint: parseCheckpoint(message.checkpoint),
-        });
-        logLanMatch('receive-turn', {
-            localPeerId: this.transport.getSelf().id,
-            fromPeerId: peerId,
-            tick: message.tick,
-            turnId: message.turnId,
-        });
+    private validIds(ids: unknown): ids is string[] {
+        return Array.isArray(ids) && ids.length <= this.assignmentByPeerId.size &&
+            ids.every(id => this.isAssignedPeer(id)) && new Set(ids).size === ids.length;
     }
 
-    private handleDropReport(message: LanGameDropReportMessage): void {
-        const { fromPeerId, dropPeerId, lastTick } = message;
-        if (dropPeerId === fromPeerId) {
-            // A peer never suspects itself: such a report could only make the others freeze it,
-            // and it carries decisions under a standing it should not have. All of it is dropped.
-            warnLanMatch('discard-self-naming-drop-report', { localPeerId: this.transport.getSelf().id, fromPeerId, lastTick });
-            return;
-        }
-        if (!this.isAssignedPeer(dropPeerId) || !this.isValidReportTick(lastTick)) {
-            warnLanMatch('discard-drop-report', { localPeerId: this.transport.getSelf().id, fromPeerId, dropPeerId, lastTick });
-            return;
-        }
-        // A decision a survivor already holds wins over a new one (sticky decisions).
-        // ceiling: a decision adopted from a report carries no batches of the dropped peer, so a
-        // peer that also missed the highest report (and so the batches above its own H) waits at
-        // its H. That needs two lost deliveries; the stalled peer is then timed out by all.
-        // Upgrade path: relay the dropped peer's batches with each carried decision.
-        if (Array.isArray(message.decisions)) {
-            message.decisions.forEach((decision) => {
-                if (!decision || !this.isAssignedPeer(decision.dropPeerId) || !this.isValidDecisionTick(decision.fromTick)) {
-                    warnLanMatch('discard-carried-decision', { localPeerId: this.transport.getSelf().id, fromPeerId, decision });
-                    return;
-                }
-                this.applyDecision(decision.dropPeerId, decision.fromTick, fromPeerId);
-            });
-        }
-        const localPeerId = this.transport.getSelf().id;
-        if (dropPeerId === localPeerId) {
-            warnLanMatch('suspected-by-peer', { localPeerId, fromPeerId, lastTick });
-            return;
-        }
-        if (!this.activePeerIds.has(dropPeerId) || this.localDropped) {
-            return;
-        }
-        // Spread the suspicion first, so this peer's own H counts only what it received directly.
-        // A report without the flag counts as witnessed: that only keeps a suspicion standing.
-        this.suspectPeers([dropPeerId], `report from ${fromPeerId}`, false);
-        this.recordReport(dropPeerId, fromPeerId, lastTick, message.witnessed !== false);
-        this.storeRelayedBatches(dropPeerId, message.batches, lastTick);
-        this.maybeDecide();
-        this.dispatchSnapshot();
+    private partition(kept: string[], removed: string[]): boolean {
+        const ids = [...kept, ...removed];
+        return ids.length === this.agreement.members.length && this.agreement.members.every(id => ids.includes(id));
     }
 
-    private handleDropDecision(message: LanGameDropMessage): void {
-        const { fromPeerId, dropPeerId, fromTick } = message;
-        if (!this.isAssignedPeer(dropPeerId) || !this.isValidDecisionTick(fromTick)) {
-            warnLanMatch('discard-drop-decision', { localPeerId: this.transport.getSelf().id, fromPeerId, dropPeerId, fromTick });
-            return;
-        }
-        const taken = this.applyDecision(dropPeerId, fromTick, fromPeerId);
-        if (this.activePeerIds.has(dropPeerId)) {
-            this.storeRelayedBatches(dropPeerId, message.batches, fromTick - this.schedule.turnTicks);
-        }
-        if (taken) {
-            this.forwardDecision(dropPeerId, fromTick, message.batches, fromPeerId);
-        }
-        this.dispatchSnapshot();
+    private validateCurrentVote(vote: Vote): boolean {
+        if (this.partition(vote.kept, vote.excluded.map(e => e.peerId)) &&
+            vote.excluded.every(e => this.isValidReportTick(e.held))) return true;
+        warnLanMatch('discard-vote', { originId: vote.originId, round: vote.round });
+        return false;
     }
 
-    /**
-     * Flood: a decision this peer has just taken goes once to every open link but the one it came
-     * from. Only a newly taken decision is forwarded, so a copy that comes back (the same
-     * dropPeerId and fromTick, already held) stops here, as does a conflicting one.
-     */
-    private forwardDecision(dropPeerId: string, fromTick: number, batches: unknown, receivedFrom: string): void {
-        if (this.localDropped) {
-            return;
+    // ceiling: relays and votes are unsigned. Validate the complete envelope before
+    // recording or flooding anything. A malformed batch costs only that batch.
+    private validMessage(m: ProtocolMessage): boolean {
+        if (m.type === 'lan-game-links') {
+            return this.isAssignedPeer(m.originId) && Number.isSafeInteger(m.seq) && m.seq >= 0 &&
+                this.validIds(m.closed) && this.validIds(m.unheard);
         }
-        const localPeerId = this.transport.getSelf().id;
-        logLanMatch('forward-drop-decision', { localPeerId, dropPeerId, fromTick, receivedFrom });
-        this.broadcast({
-            type: 'lan-game-drop',
-            gameId: this.descriptor.gameId,
-            fromPeerId: localPeerId,
-            dropPeerId,
-            fromTick,
-            // The relayed batches go on as received: every receiver validates them
-            // (storeRelayedBatches), whoever sent them.
-            batches: Array.isArray(batches) ? batches : [],
-        } satisfies LanGameDropMessage, receivedFrom);
-    }
-
-    /**
-     * Takes the decision "drop `peerId` on `fromTick`"; the first decision held for a peer is final.
-     * `fromPeerId` is the peer that handed it over (the authority, a forwarder, or a reporter that
-     * carried it). Returns true when this peer did not hold a decision for `peerId` and now does.
-     */
-    private applyDecision(peerId: string, fromTick: number, fromPeerId: string): boolean {
-        const localPeerId = this.transport.getSelf().id;
-        if (peerId === localPeerId) {
-            // A peer this one suspects (on any evidence) is the likely other end of a failure;
-            // its word that this peer is out is not taken. A decision from the authority still
-            // arrives through every peer this one trusts.
-            if (this.suspicionByPeerId.has(fromPeerId)) {
-                warnLanMatch('ignore-local-drop-from-suspect', { localPeerId, fromPeerId, fromTick });
-                return false;
-            }
-            this.setLocalDropped(`dropped by ${fromPeerId} from tick ${fromTick}`);
-            return false;
-        }
-        const heldTick = this.agreedDropTickByPeerId.get(peerId);
-        if (heldTick !== undefined) {
-            if (heldTick !== fromTick) {
-                // ceiling: two different decisions for one peer need a second failure while the
-                // first is open; that case is not covered, and the hash exchange (SPEC-NET-HASH-4)
-                // ends such a match as a desync. The first decision held is kept.
-                warnLanMatch('conflicting-drop-decision', { localPeerId, peerId, heldTick, fromTick, fromPeerId });
-            }
-            return false;
-        }
-        if (!this.activePeerIds.has(peerId)) {
-            return false;
-        }
-        this.agreedDropTickByPeerId.set(peerId, fromTick);
-        if (!this.suspicionByPeerId.has(peerId)) {
-            this.suspicionByPeerId.set(peerId, { lastTick: this.getHeldThroughTick(peerId) });
-        }
-        // Batches of the dropped peer at or above the drop tick never run.
-        this.forEachBatchMap((tick, tickBatches) => {
-            if (tick >= fromTick) {
-                tickBatches.delete(peerId);
-            }
-        });
-        if (this.lastConsumedTick !== undefined && this.lastConsumedTick >= fromTick) {
-            warnLanMatch('drop-decision-in-the-past', { localPeerId, peerId, fromTick, lastConsumedTick: this.lastConsumedTick });
-        }
-        logLanMatch('drop-decision', { localPeerId, peerId, fromTick, fromPeerId });
-        this.liftUnwitnessedSuspicions();
+        if (m.type === 'lan-game-relay') return this.isAssignedPeer(m.peerId) && Array.isArray(m.batches);
+        if (m.type !== 'lan-game-vote' && m.type !== 'lan-game-drop') return false;
+        if (!isInteger(m.round) || m.round < 0 || m.round > this.assignmentByPeerId.size || !this.validIds(m.kept)) return false;
+        const rows = m.type === 'lan-game-vote' ? m.excluded : m.drops;
+        if (!Array.isArray(rows) || !rows.length || rows.length > this.assignmentByPeerId.size ||
+            !rows.every(row => row && Array.isArray(row.batches))) return false;
+        const removed = rows.map(row => row.peerId);
+        if (!this.validIds([...m.kept, ...removed])) return false;
+        if (m.type === 'lan-game-vote') {
+            if (!m.kept.includes(m.originId) || !m.excluded.every(e => isInteger(e.held))) return false;
+        } else if (!m.kept.includes(m.fromPeerId) || !m.drops.every(d => this.isValidDecisionTick(d.fromTick)) ||
+            (m.round === this.agreement.round && !this.partition(m.kept, removed))) return false;
+        for (const row of rows) row.batches = row.batches.filter(batch => this.decodeBatch(batch));
         return true;
     }
 
-    /**
-     * Lifts each suspicion this peer learned from reports alone once no witness of it is left: no
-     * active reporter that suspects the peer on its own evidence and is not under a decision. The
-     * case is one cut link A-B: a third peer C suspects both ends from their reports; when the
-     * authority's decision drops B, C's suspicion of A rested on B's word only, so A runs on at C
-     * (C kept A's batches, see handleTurnMessage).
-     * ceiling: a report that spread a suspicion is never re-sent as witnessed when the reporter
-     * later gains evidence of its own, so a lift can come early if the only first-hand reporter is
-     * dropped (a second fault). Upgrade path: re-send the report with `witnessed` on the upgrade.
-     */
-    private liftUnwitnessedSuspicions(): void {
-        const localPeerId = this.transport.getSelf().id;
-        for (const peerId of Array.from(this.suspicionByPeerId.keys())) {
-            if (this.ownSuspectPeerIds.has(peerId) || this.agreedDropTickByPeerId.has(peerId)) {
-                continue;
-            }
-            const reports = this.reportsByDropPeerId.get(peerId);
-            const witnessed = Array.from(reports?.entries() ?? []).some(([reporterId, report]) =>
-                report.witnessed && reporterId !== localPeerId && this.activePeerIds.has(reporterId) && !this.agreedDropTickByPeerId.has(reporterId)
-            );
-            if (witnessed) {
-                continue;
-            }
-            this.suspicionByPeerId.delete(peerId);
-            this.reportsByDropPeerId.delete(peerId);
-            logLanMatch('lift-suspicion', { localPeerId, peerId, reporters: Array.from(reports?.keys() ?? []) });
+    private decodeBatch(batch: LanRelayedBatch, boundary = true): Uint8Array | undefined {
+        if (!batch || !isInteger(batch.tick) || batch.tick < 0 || (boundary && !this.isValidDropTick(batch.tick)) ||
+            typeof batch.turnId !== 'string' || typeof batch.actionData !== 'string') return undefined;
+        try {
+            return base64StringToUint8Array(batch.actionData);
+        } catch {
+            return undefined;
         }
     }
 
-    /**
-     * As the authority, decides each suspected peer whose reports are complete: one from every
-     * active peer this peer does not suspect, itself included.
-     * ceiling: in a 3+ match a 2-2 split of the mesh lets each half suspect the other and decide
-     * on its own; both halves play on. Upgrade path: a quorum rule (more than half of the peers
-     * that started the match) before a decision.
-     */
-    private maybeDecide(): void {
-        if (this.localDropped) {
-            return;
-        }
-        const localPeerId = this.transport.getSelf().id;
-        if (this.getControlPeerId() !== localPeerId) {
-            return;
-        }
-        const orderedActivePeerIds = this.getOrderedActivePeerIds();
-        const reporterIds = orderedActivePeerIds.filter((peerId) => !this.suspicionByPeerId.has(peerId));
-        for (const peerId of orderedActivePeerIds) {
-            if (!this.suspicionByPeerId.has(peerId) || this.decisionsSent.has(peerId)) {
-                continue;
-            }
-            const reports = this.reportsByDropPeerId.get(peerId);
-            if (!reports || reporterIds.some((reporterId) => !reports.has(reporterId))) {
-                continue;
-            }
-            const lastTicks = Array.from(reports.values(), (report) => report.lastTick);
-            const lowestTick = Math.min(...lastTicks);
-            const highestTick = Math.max(...lastTicks);
-            // ceiling: D = max(H) + turnTicks, with a relay of the batches above min(H). A report
-            // holds at most about 2k / turnTicks + 2 batches, far under the data channel's message
-            // limit for any k up to 250. Relayed batches are not signed: peers are trusted, as
-            // they are for their own turns.
-            // ceiling: the protocol trusts every active peer it does not suspect (no signatures):
-            // such a peer can still report a peer falsely, or name this peer in a decision. The
-            // checks here only bound what one message can do (a self-naming report, a decision
-            // from a suspect, a tick off the boundary or past the window). Upgrade path: signed
-            // reports and a quorum of witnesses before a decision.
-            const fromTick = this.agreedDropTickByPeerId.get(peerId) ?? highestTick + this.schedule.turnTicks;
-            if (!this.isValidDecisionTick(fromTick)) {
-                warnLanMatch('drop-decision-out-of-range', { localPeerId, peerId, fromTick, lastConsumedTick: this.lastConsumedTick });
-                continue;
-            }
-            const batches = this.getRelayBatches(peerId, lowestTick, Math.min(highestTick, fromTick - this.schedule.turnTicks));
-            const expectedCount = Math.max(0, (Math.min(highestTick, fromTick - this.schedule.turnTicks) - lowestTick) / this.schedule.turnTicks);
-            if (batches.length !== expectedCount) {
-                warnLanMatch('drop-relay-incomplete', { localPeerId, peerId, lowestTick, highestTick, relayed: batches.map((batch) => batch.tick) });
-            }
-            this.decisionsSent.add(peerId);
-            this.applyDecision(peerId, fromTick, localPeerId);
-            this.broadcast({
-                type: 'lan-game-drop',
-                gameId: this.descriptor.gameId,
-                fromPeerId: localPeerId,
-                dropPeerId: peerId,
-                fromTick,
-                batches,
-            } satisfies LanGameDropMessage);
-        }
-    }
-
-    /**
-     * A match of 3+ active peers in which this peer distrusts every other one, on its own
-     * evidence or by a decision, is over for this peer. Reports alone do not count (ownSuspectPeerIds).
-     */
-    private checkIsolation(): void {
-        const localPeerId = this.transport.getSelf().id;
-        const orderedActivePeerIds = this.getOrderedActivePeerIds();
-        const others = orderedActivePeerIds.filter((peerId) => peerId !== localPeerId);
-        if (orderedActivePeerIds.length >= 3 && others.every((peerId) => this.isDistrusted(peerId))) {
-            this.setLocalDropped('every other peer is suspected');
-        }
-    }
-
-    private setLocalDropped(reason: string): void {
-        if (this.localDropped) {
-            return;
-        }
-        this.localDropped = true;
-        warnLanMatch('local-dropped', { localPeerId: this.transport.getSelf().id, reason });
-        this.onLocalDropped.dispatch(this, reason);
-        this.dispatchSnapshot();
-    }
-
-    private recordReport(dropPeerId: string, reporterId: string, lastTick: number, witnessed: boolean): void {
-        let reports = this.reportsByDropPeerId.get(dropPeerId);
-        if (!reports) {
-            reports = new Map<string, { lastTick: number; witnessed: boolean }>();
-            this.reportsByDropPeerId.set(dropPeerId, reports);
-        }
-        if (!reports.has(reporterId)) {
-            reports.set(reporterId, { lastTick, witnessed });
-        }
-    }
-
-    /** Sends to every open link; nothing once this peer has left the room (the mesh throws without one). */
     private broadcast(payload: unknown, excludedPeerId?: string): void {
-        if (this.roomLeft) {
-            return;
-        }
+        if (this.disposed || this.localDropped) return;
         this.transport.broadcastAppMessage(payload, excludedPeerId);
     }
 
-    /** Stores relayed batches of `peerId` up to `maxTick`: one this peer has not consumed past and does not hold yet. */
-    private storeRelayedBatches(peerId: string, batches: unknown, maxTick: number): void {
-        if (!Array.isArray(batches)) {
-            return;
+    private storeRelayedBatches(peerId: string, batches: LanRelayedBatch[], maxTick: number): void {
+        for (const batch of batches) {
+            const actionData = this.decodeBatch(batch);
+            if (!actionData) {
+                warnLanMatch('discard-relayed-batch', { peerId, tick: batch?.tick });
+                continue;
+            }
+            if (batch.tick > maxTick || this.isDroppedAt(peerId, batch.tick)) continue;
+            this.storeBatch({ peerId, tick: batch.tick, turnId: batch.turnId,
+                actionData, receivedAt: this.now(), checkpoint: parseCheckpoint(batch.checkpoint) });
         }
-        const agreedTick = this.agreedDropTickByPeerId.get(peerId);
-        batches.forEach((value) => {
-            const relayed = value as Partial<LanRelayedBatch> | undefined;
-            if (!relayed || !this.isValidDropTick(relayed.tick) || typeof relayed.turnId !== 'string' || typeof relayed.actionData !== 'string') {
-                warnLanMatch('discard-relayed-batch', { localPeerId: this.transport.getSelf().id, peerId, tick: relayed?.tick });
-                return;
-            }
-            const tick = relayed.tick;
-            if (tick > maxTick || (agreedTick !== undefined && tick >= agreedTick) ||
-                (this.lastConsumedTick !== undefined && tick <= this.lastConsumedTick) || this.holdsBatch(peerId, tick)) {
-                return;
-            }
-            let actionData: Uint8Array;
-            try {
-                actionData = base64StringToUint8Array(relayed.actionData);
-            }
-            catch (error) {
-                warnLanMatch('discard-relayed-batch', { localPeerId: this.transport.getSelf().id, peerId, tick, error: String(error) });
-                return;
-            }
-            this.storeBatch({
-                tick,
-                peerId,
-                turnId: relayed.turnId,
-                actionData,
-                receivedAt: this.now(),
-                checkpoint: parseCheckpoint(relayed.checkpoint),
-            });
-        });
     }
 
     private storeBatch(batch: LanMatchTurnBatch): void {
-        if (!this.activePeerIds.has(batch.peerId)) {
+        if (!this.activePeerIds.has(batch.peerId) || (this.lastConsumedTick !== undefined && batch.tick <= this.lastConsumedTick)) {
             return;
         }
 
@@ -966,11 +686,18 @@ export class LanMatchSession {
         }
 
         tickBatches.set(batch.peerId, cloneBatch(batch));
+        for (const to of this.agreement.members) {
+            const links = this.links.get(to);
+            if (links && (links.closed.includes(batch.peerId) || links.unheard.includes(batch.peerId))) {
+                this.relay(to, batch.peerId, [{ tick: batch.tick, turnId: batch.turnId,
+                    actionData: uint8ArrayToBase64String(batch.actionData), checkpoint: batch.checkpoint }]);
+            }
+        }
         this.dispatchSnapshot();
     }
 
     /**
-     * Keeps the batches of a consumed tick for inputDelayTicks + turnTicks ticks, so a drop report
+     * Keeps the batches of a consumed tick for inputDelayTicks + turnTicks ticks, so a vote
      * can hand a peer that is up to k ticks behind the batches it lacks.
      */
     private retainConsumedBatches(tick: number, batches: LanMatchTurnBatch[]): void {
@@ -991,9 +718,6 @@ export class LanMatchSession {
 
         dropPeerIds.forEach((peerId) => {
             this.activePeerIds.delete(peerId);
-            this.suspicionByPeerId.delete(peerId);
-            this.ownSuspectPeerIds.delete(peerId);
-            this.reportsByDropPeerId.delete(peerId);
         });
 
         this.forEachBatchMap((tick, tickBatches, owner) => {
@@ -1044,14 +768,14 @@ export class LanMatchSession {
     }
 
     private isDroppedAt(peerId: string, tick: number): boolean {
-        const agreedTick = this.agreedDropTickByPeerId.get(peerId);
+        const agreedTick = this.agreement.dropTicks.get(peerId);
         return agreedTick !== undefined && agreedTick <= tick;
     }
 
     /** No batch of `peerId` for `tick`, or `peerId` is frozen below `tick` without a decision. */
     private isMissingAt(peerId: string, tick: number, tickBatches: Map<string, LanMatchTurnBatch> | undefined): boolean {
-        const suspicion = this.suspicionByPeerId.get(peerId);
-        if (suspicion && !this.agreedDropTickByPeerId.has(peerId) && tick > suspicion.lastTick) {
+        const suspicion = this.agreement.frozen.get(peerId);
+        if (suspicion && !this.agreement.dropTicks.has(peerId) && tick > suspicion.held) {
             return true;
         }
         return !tickBatches?.has(peerId);
@@ -1080,27 +804,19 @@ export class LanMatchSession {
         return (this.lastConsumedTick ?? -turnTicks) + 2 * (turnTicks + inputDelayTicks);
     }
 
-    /** A report's H from the network: on a turn boundary, from -turnTicks (nothing held) up to the delay window. */
+    /** A vote's H from the network: on a turn boundary, from -turnTicks (nothing held) up to the delay window. */
     private isValidReportTick(tick: unknown): tick is number {
         return isInteger(tick) && tick >= -this.schedule.turnTicks && tick % this.schedule.turnTicks === 0 &&
             tick <= this.getHighestHoldableTick();
     }
 
-    /** A decision's D from the network or from this peer's own reports: max(H) + turnTicks, so one turn past the window. */
+    /** A decision's D from the network or from this peer's own votes: max(H) + turnTicks, so one turn past the window. */
     private isValidDecisionTick(tick: unknown): tick is number {
         return this.isValidDropTick(tick) && tick <= this.getHighestHoldableTick() + this.schedule.turnTicks;
     }
 
-    /** Suspected on this peer's own evidence, or under a decision: what isolation and the authority count. */
-    private isDistrusted(peerId: string): boolean {
-        return this.ownSuspectPeerIds.has(peerId) || this.agreedDropTickByPeerId.has(peerId);
-    }
-
-    /** The authority: the lowest active slot this peer does not distrust (reports alone do not count, see ownSuspectPeerIds). */
     private getControlPeerId(): string {
-        const orderedActivePeerIds = this.getOrderedActivePeerIds();
-        const availableControlPeers = orderedActivePeerIds.filter((peerId) => !this.isDistrusted(peerId));
-        return availableControlPeers[0] ?? orderedActivePeerIds[0] ?? this.transport.getSelf().id;
+        return this.agreement.kept[0];
     }
 
     private getOrderedActivePeerIds(): string[] {
@@ -1124,8 +840,8 @@ export class LanMatchSession {
             localPeerId: this.transport.getSelf().id,
             controlPeerId: this.getControlPeerId(),
             activePeerIds: orderedActivePeerIds,
-            suspectedDropPeerIds: orderedActivePeerIds.filter((peerId) => this.suspicionByPeerId.has(peerId)),
-            agreedDropTicks: Object.fromEntries(this.agreedDropTickByPeerId.entries()),
+            suspectedDropPeerIds: orderedActivePeerIds.filter((peerId) => this.agreement.frozen.has(peerId)),
+            agreedDropTicks: Object.fromEntries(this.agreement.dropTicks.entries()),
             localDropped: this.localDropped,
             bufferedTicks: Array.from(this.turnBatchesByTick.keys()).sort((left, right) => left - right),
             batchPeerIdsByTick,
