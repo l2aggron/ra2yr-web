@@ -36,6 +36,9 @@ const prereqCategoryMap = new Map<PrereqCategory, string>([
     [PrereqCategory.Proc, 'PrerequisiteProc']
 ]);
 export class GeneralRules {
+    // ceiling: stock values until the constructor defaults are traced.
+    public fillEarliestTeamProbability = [100, 100, 100];
+    public placementDelay = 0.05;
     public prereqCategories = new Map<PrereqCategory, string[]>();
     // Retail [General] PrerequisiteProcAlternate: unit types that satisfy a
     // PROC prerequisite without being buildings -- YR lists SMIN, the
@@ -231,6 +234,9 @@ export class GeneralRules {
     // redalert2/src/game/gas/windTable.ts.
     public windDirection!: number;
     public readIni(ini: IniReader): void {
+        const probability = ini.getNumberArray('FillEarliestTeamProbability');
+        if (probability.length) this.fillEarliestTeamProbability = probability.map(Math.trunc);
+        this.placementDelay = ini.getNumber('PlacementDelay', this.placementDelay);
         this.aiCaptureNormal = ini.getNumberArray('AICaptureNormal').map(Math.trunc);
         this.aiCaptureWounded = ini.getNumberArray('AICaptureWounded').map(Math.trunc);
         this.aiCaptureLowPower = ini.getNumberArray('AICaptureLowPower').map(Math.trunc);

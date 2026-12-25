@@ -1,4 +1,5 @@
 import { Building, BuildStatus } from "@/game/gameobject/Building";
+import { NotifyUnspawn } from "@/game/gameobject/trait/interface/NotifyUnspawn";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { ProductionQueue, QueueType, QueueStatus } from "@/game/player/production/ProductionQueue";
 import { TechnoRules, FactoryType } from "@/game/rules/TechnoRules";
@@ -135,7 +136,11 @@ export class FactoryTrait {
             }
         }
     }
+    [NotifyUnspawn.onUnspawn](building: any, world: any): void {
+        world.houseProduction?.abandon(building, building.owner);
+    }
     [NotifyOwnerChange.onChange](building: any, oldOwner: any, world: any): void {
+        world.houseProduction?.abandon(building, oldOwner);
         if (this.status === FactoryStatus.Delivering &&
             building.rules.deployTime &&
             this.deliveringUnit &&
@@ -154,6 +159,10 @@ export class FactoryTrait {
         }
     }
     [NotifyTick.onTick](building: any, world: any): void {
+        this.tickDelivery(building, world);
+        world.houseProduction?.updateBuilding(building);
+    }
+    private tickDelivery(building: any, world: any): void {
         if (this.doorStage !== undefined) {
             this.tickDoorMission(building, world);
             return;
@@ -199,29 +208,7 @@ export class FactoryTrait {
                             return;
                     }
                     else {
-                        this.produceGroundUnitAt(building, item, world);
-                        // Retail BuildingClass::KickOutUnit @0x443C60 (:701 of
-                        // the decompile export): an infantry factory that is not
-                        // itself Cloning hands a freshly created object of the
-                        // produced type to EVERY building its owner has, and
-                        // only a Cloning=yes one places it - at its own exit,
-                        // free (the loop has no cost call). So the pairing is
-                        // house-wide, two Vats give two clones, and a Vats set
-                        // as the primary factory does not clone from itself.
-                        // The *Barracks flags take no part in it; they only name
-                        // the door cell (TechnoRules.exitCoord).
-                        if (!this.isCloningVats && this.type === FactoryType.InfantryType) {
-                            const cloningVats = [...building.owner.buildings].filter((b: any) => b.factoryTrait && b.rules.cloning);
-                            for (const vat of cloningVats) {
-                                // Retail has no such gate; here a Vats still
-                                // walking its previous clone out has nowhere to
-                                // put the next one, which is the engine's stand-in
-                                // for KickOutUnit's untraced reject path.
-                                if (vat.factoryTrait.status === FactoryStatus.Idle) {
-                                    vat.factoryTrait.produceGroundUnitAt(vat, item, world);
-                                }
-                            }
-                        }
+                        this.deliver(building, item, world);
                     }
                     building.owner.addUnitsBuilt(item.rules, 1);
                     item.creditsSpent = 0;
@@ -233,6 +220,50 @@ export class FactoryTrait {
                 }
             }
         }
+    }
+    /** 0x443C60. The player queue handles its own search across airfields. */
+    deliver(building: any, item: any, world: any): "placed" | "blocked" | "refused" {
+        if (this.type === FactoryType.AircraftType) {
+            // ceiling: a non-AirportBound plane needs retail's random map-edge placement.
+            return this.produceAircraftAt(building, item, world) ? "placed" : "refused";
+        }
+        if (this.isDoorMissionRunning()) {
+            for (const other of building.owner.buildings) {
+                const factory = other.factoryTrait;
+                if (other !== building && other.name === building.name && other.buildStatus === BuildStatus.Ready
+                    && factory?.status === FactoryStatus.Idle && !factory.isDoorMissionRunning()
+                    && !other.warpedOutTrait.isActive() && !world.houseProduction.item(other)) {
+                    return factory.deliver(other, item, world);
+                }
+            }
+            return "blocked";
+        }
+        // ceiling: ground placement always succeeds here. Model the no-cell refusal with exit search.
+        // ceiling: infantry use the rally point until row 3.4b-2 supplies the Area Guard post.
+        this.produceGroundUnitAt(building, item, world);
+        // Retail BuildingClass::KickOutUnit @0x443C60 (:701 of
+        // the decompile export): an infantry factory that is not
+        // itself Cloning hands a freshly created object of the
+        // produced type to EVERY building its owner has, and
+        // only a Cloning=yes one places it - at its own exit,
+        // free (the loop has no cost call). So the pairing is
+        // house-wide, two Vats give two clones, and a Vats set
+        // as the primary factory does not clone from itself.
+        // The *Barracks flags take no part in it; they only name
+        // the door cell (TechnoRules.exitCoord).
+        if (!this.isCloningVats && this.type === FactoryType.InfantryType) {
+            const cloningVats = [...building.owner.buildings].filter((b: any) => b.factoryTrait && b.rules.cloning);
+            for (const vat of cloningVats) {
+                // Retail has no such gate; here a Vats still
+                // walking its previous clone out has nowhere to
+                // put the next one, which is the engine's stand-in
+                // for KickOutUnit's untraced reject path.
+                if (vat.factoryTrait.status === FactoryStatus.Idle) {
+                    vat.factoryTrait.produceGroundUnitAt(vat, item, world);
+                }
+            }
+        }
+        return "placed";
     }
     /**
      * One tick of the war factory's door mission. The link to the delivered

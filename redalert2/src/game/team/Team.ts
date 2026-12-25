@@ -16,7 +16,7 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import type { Tile } from "@/game/map/Tile";
 import { aircraftIdleMission, idleOrder, infantryIdleMission, vehicleIdleMission, type IdleChoice, type IdleOrder, type IdleRules, type IdleView } from "@/game/team/idleMission";
 import { SCRIPT_ACTION_COUNT, scriptActions } from "@/game/team/scriptActions";
-import type { TeamType } from "@/game/team/TeamTypes";
+import type { TaskForceEntry, TeamType } from "@/game/team/TeamTypes";
 import { actionHouse, houseOfType, type TriggerHouse } from "@/game/trigger/triggerHouse";
 import { LandType } from "@/game/type/LandType";
 import { Mission } from "@/game/type/Mission";
@@ -534,9 +534,15 @@ function safetyPoint(game: TeamGame, leader: TeamMember, src: TeamTile, dst: Tea
  * queue only when the choice is Guard, Area Guard or Harvest (the Stop, SPEC-TEAM-72, -73); any
  * other choice keeps the queue and the suspended task. Upgrade path: a mission field on the unit.
  */
-function missionOf(obj: TeamMember): Mission {
+export function missionOf(obj: TeamMember): Mission {
     const orders = obj.unitOrderTrait;
     return orders ? currentMission({ unitOrderTrait: orders, guardMode: obj.guardMode }) : Mission.Guard;
+}
+
+/** FootClass::CanBeRecruited 0x4DA230. The production count ignores the team's join exceptions. */
+export function canBeRecruited(obj: TeamMember, house: TeamHouse, game: TeamGame): boolean {
+    return obj.owner === house && !isInLimbo(obj) && !obj.team && obj.recruitableA
+        && game.rules.missionControl(missionOf(obj)).recruitable;
 }
 
 /** A task that has not started or runs: it is, or will be, the member's order. */
@@ -871,6 +877,19 @@ export class Team {
             [this.restartLine, 0x81], [this.targetOffMap, 0x82], [this.isSuspended, 0x83], [this.isSuccess, 0x84],
         ];
         return bits.reduce((mask, [on, offset]) => (on ? mask | (1 << (offset - 0x74)) : mask), 0);
+    }
+
+    /** 0x6EF4D0. Each member cancels one occurrence, even across repeated entries. */
+    missingTypes(): TaskForceEntry[] {
+        const missing: TaskForceEntry[] = [];
+        for (const entry of this.type.taskForce?.entries ?? []) {
+            for (let i = 0; i < entry.count; i++) missing.push(entry);
+        }
+        for (const member of this.members) {
+            const index = missing.findIndex(e => e.type === member.type && e.typeName === member.name);
+            if (index >= 0) missing.splice(index, 1);
+        }
+        return missing;
     }
 
     /** The index of the first TaskForce entry of the object's type, or the entry count. */

@@ -46,6 +46,7 @@ import { getZoneType } from "./gameobject/unit/ZoneType";
 import { Prng } from "./Prng";
 import { drawSecretLabProduction, getSecretLabCandidates } from "./SecretLab";
 import { TriggerManager } from "./trigger/TriggerManager";
+import { updateComputerHouses, type HouseProduction } from "./house/HouseProduction";
 import type { TeamData } from "./team/TeamData";
 import { debugTeams, forgetTeamObject, isHumanControlled, pushTeamsHash, updateTeams, type Team } from "./team/Team";
 import { isHousePath } from "./trigger/condition/DestroyCounterPath";
@@ -122,6 +123,7 @@ export class Game {
     // TeamTypes, ScriptTypes and TaskForces of aimd.ini and the map (GameFactory.create, SPEC-TEAM-1).
     public teamData?: TeamData;
     // The live teams in creation order, retail's TeamClass vector (game/team/Team.ts, SPEC-TEAM-44).
+    declare houseProduction?: HouseProduction;
     public teams: Team[] = [];
     public localPlayer: any;
     public mapShroudTrait: any;
@@ -1070,6 +1072,10 @@ export class Game {
         // 0x55AFB0, asm:613941-614012); the port's tag loop runs at the end of the tick, so the teams
         // follow it here (SPEC-TEAM-44).
         updateTeams(this);
+        if (this.houseProduction) {
+            this.houseProduction.tickItems();
+            updateComputerHouses(this);
+        }
         // Retail HouseClass::Update checks the savour timer at its start and
         // runs the defeat check later (c:210205-210265), so the end comes
         // before this tick's defeat check. SPEC-END-22.
@@ -1432,12 +1438,14 @@ export class Game {
         }
         // The teams (SPEC-TEAM-50); nothing while there is none, so a game with no team keeps its hash.
         pushTeamsHash(out, this);
+        this.houseProduction?.pushHash(out);
     }
     /** The fields `getHashFields` folds, as JSON values, in the same key order. */
     debugGetFields(): Record<string, unknown> {
         return {
             countdownTimer: this.countdownTimer.debugGetState(),
             afterTick: this.afterTickCallbacks.map((entry) => ({ kind: entry.kind, subject: entry.subjectId })),
+            ...(this.houseProduction ? { houseProduction: this.houseProduction.debugState() } : {}),
             ...(this.teams.length ? { teams: debugTeams(this) } : {}),
         };
     }

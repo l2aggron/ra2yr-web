@@ -34,6 +34,12 @@ export class TechnoTypeExistsCondition extends TriggerCondition {
             }
             // DemandProduction creates one object at the start (c:168708). The port keeps it
             // as the head item through placement, even when its quantity exceeds one.
+            for (const item of game.houseProduction?.itemsFor(player) ?? []) {
+                if (anyTechno) return true;
+                if (item.rules.type === this.type && item.rules.name === this.name && ++count >= this.threshold) {
+                    return !this.inverted;
+                }
+            }
             for (const queue of player.production?.getAllQueues() ?? []) {
                 const rules = queue.getFirst()?.rules;
                 if (anyTechno && rules && technoTypes.includes(rules.type)) return true;

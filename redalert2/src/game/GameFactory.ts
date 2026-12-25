@@ -1,3 +1,4 @@
+import { HouseProduction } from "./house/HouseProduction";
 import { Rules } from './rules/Rules';
 import { Art } from './art/Art';
 import { IniFile } from '../data/IniFile';
@@ -266,6 +267,7 @@ export class GameFactory {
             game.addPlayer(player);
         });
         this.allyCampaignHouses(game);
+        game.houseProduction = new HouseProduction(game);
     }
     /**
      * Each house's `Allies=` (0x500B40 via ReSource

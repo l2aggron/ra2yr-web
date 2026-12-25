@@ -23,8 +23,11 @@ export class IqRules {
     // infantryman (0x51CBA0 c:239521) picks Area Guard for a computer house whose IQ
     // (HouseClass+0x24C) is at least this (SPEC-TEAM-79).
     public guardArea: number = 4;
+    // ceiling: stock value until the constructor default is traced.
+    public production = 5;
     readIni(ini: any): this {
         this.maxIqLevels = ini.getNumber("MaxIQLevels", this.maxIqLevels);
+        this.production = Math.trunc(ini.getNumber("Production", this.production));
         this.scatter = ini.getNumber("Scatter", this.scatter);
         this.autoCrush = ini.getNumber("AutoCrush", this.autoCrush);
         this.guardArea = ini.getNumber("GuardArea", this.guardArea);
