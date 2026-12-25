@@ -161,6 +161,19 @@ test('1.6d-4 AC-10 GuardRange replaces weapon range', () => {
     rules.guardRange = 6;
     expect(pick()).toBe(obj.id);
 });
+test('1.6d-4 AC-10 GuardRange is a radius: a corner of the last ring is out, height does not count for a flyer', () => {
+    const corner = patrol();
+    corner.rules.guardRange = 6;
+    corner.target(5, 5);
+    expect(corner.pick()).toBeUndefined();
+    const flyer = patrol();
+    flyer.rules.guardRange = 6;
+    flyer.projectileRules.isAntiAir = true;
+    const air = flyer.target(5);
+    air.zone = ZoneType.Air;
+    air.position.worldPosition.y += 1000;
+    expect(flyer.pick()).toBe(air.id);
+});
 test('1.6d-4 AC-11 longest weapon plus air bonus plus one, check actual reach', () => {
     const { target, pick, rules, leader, weapon, game } = patrol();
     Object.assign(rules, { guardRange: 0, airRangeBonus: 2 });

@@ -146,14 +146,17 @@ function rangeThreat(leader: TeamMember, game: TeamGame, flags: number, start: T
     // ceiling: stock patrol leaders use the two ordinary weapon slots.
     // Add the special weapon selectors of c:629770-629791 with those leaders.
     const n = guard ? Math.trunc(guard) : Math.trunc(longest) + Math.trunc(leader.rules.airRangeBonus ?? 0) + 1;
-    const range = new RangeHelper(game.map.tileOccupation as ConstructorParameters<typeof RangeHelper>[0]);
+    const range = new RangeHelper(game.map.tileOccupation as unknown as ConstructorParameters<typeof RangeHelper>[0]);
     let mask = typeMask(flags);
     let best = -1;
     let result: TeamMember | undefined;
     function consider(obj: any, types: number) {
         if (onlyHouseEnemy && obj.owner !== leader.owner!.enemyHouse) return;
         if (guard) {
-            if (distance3(coordsOf(leader), coordsOf(obj)) > guard * 256) return;
+            // An airborne target is measured in 2D (c:629025-629043).
+            const from = coordsOf(leader);
+            const to = coordsOf(obj);
+            if (distance3(from, obj.zone === ZoneType.Air ? { ...to, z: from.z } : to) > guard * 256) return;
         } else {
             const weapon = leader.attackTrait!.chosenWeapon(leader, obj, obj.tile, game);
             if (!weapon || !range.isInWeaponRange(leader as any, obj, weapon, game.rules as any)) return;
@@ -187,7 +190,7 @@ function rangeThreat(leader: TeamMember, game: TeamGame, flags: number, start: T
         const objects = game.map.tileOccupation.getGroundObjectsOnTile(tile);
         const deck = objects.some(obj => obj.onBridge);
         for (const obj of objects) {
-            if (!!obj.onBridge !== deck || !obj.isTechno() || obj === leader ||
+            if (!!obj.onBridge !== deck || !obj.isTechno() || (obj as unknown) === leader ||
                 (!leader.berserkTrait?.isActive() && game.isAlliedWithObject(leader, obj))) continue;
             consider(obj, mask);
             break;

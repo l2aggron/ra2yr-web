@@ -52,7 +52,7 @@ function patrolToWaypoint(team: Team, line: ScriptLine, firstCall: boolean): voi
     if (!team.focus && (line.argument >>> 0) < 702) team.assignMissionTarget(tile);
 
     // RoundToInt chops. The clock keeps running across script lines.
-    const period = Math.trunc(X87Chop.mul(game.rules.ai?.patrolScan ?? .016, 900));
+    const period = Math.trunc(X87Chop.mul(game.rules.ai.patrolScan, 900));
     if (game.currentTick % period === 0) {
         const leader = team.fetchLeader();
         if (leader) {
