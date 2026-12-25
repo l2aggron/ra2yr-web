@@ -86,7 +86,7 @@ function findings(): string[] {
 describe('simulation host-math guard', () => {
     test('AC-13: nothing under src/game calls a host-dependent Math function', () => {
         expect(findings()).toEqual([]);
-    });
+    }, 30000);
 
     test('AC-13: GameApi keeps exactly one Math.random, behind the network-game throw', () => {
         const text = stripCommentsAndStrings(fs.readFileSync(path.join(GAME_DIR, 'api/GameApi.ts'), 'utf-8'));

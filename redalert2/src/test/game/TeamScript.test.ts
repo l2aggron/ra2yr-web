@@ -13,7 +13,7 @@ import { SCRIPT_ACTION_COUNT, scriptActions } from '@/game/team/scriptActions';
 import { ScriptType, type ScriptLine } from '@/game/team/TeamTypes';
 import { Mission } from '@/game/type/Mission';
 import {
-    BIT, centre, E1, fakeTask, house, inf, MTNK, setup, tank, teamType,
+    BIT, building, centre, E1, fakeTask, house, inf, jet, MTNK, ORCA, setup, tank, teamType,
     type FakeGame, type FakeHouse, type FakeObject,
 } from '@/test/game/teamFakes';
 
@@ -40,6 +40,96 @@ test('1.7b AC-23 a dropped passenger joins the transport team once', () => {
         expect(passenger.team === team).toBe(true);
         expect(team.members.filter(m => m === passenger)).toHaveLength(1);
     }
+});
+
+describe('1.7b action 8 (SPEC-TEAM-110, -111)', () => {
+    function convoy(argument = 0, transportsReturnOnUnload = false, air = false) {
+        const { game, team, owner } = setup(teamType([MTNK(1), E1(1), ...(air ? [ORCA(1)] : [])],
+            { transportsReturnOnUnload }));
+        const at = { x: centre(10), y: centre(10) };
+        const carrier = tank(owner, { ...at, passengers: 2 });
+        const escort = inf(owner, at);
+        const plane = jet(owner, { ...at, rules: { passengers: 2 } });
+        Object.assign(game.rules, { getObject: () => plane.rules });
+        team.zone = game.tileAt(10, 10);
+        for (const obj of air ? [carrier, escort, plane] : [carrier, escort]) {
+            expect(team.addMember(obj)).toBe(true);
+            obj.teamInitiated = true;
+        }
+        team.stepCompleted = false;
+        const run = () => scriptActions[8]!(team, { action: 8, argument }, false);
+        return { team, owner, carrier, escort, plane, run };
+    }
+
+    test('AC-23 gather and order Unload once', () => {
+        const { carrier, escort, run } = convoy();
+        carrier.teamInitiated = false;
+        Object.assign(carrier, { transportTrait: { units: [escort] } });
+        carrier.attackTrait.currentTarget = { obj: escort };
+        run();
+        expect(carrier.teamInitiated).toBe(true);
+        expect(carrier.attackTrait.currentTarget).toBeUndefined();
+        const task = carrier.unitOrderTrait.tasks[0];
+        expect(task).toBeInstanceOf(EvacuateTransportTask);
+        run();
+        expect(carrier.unitOrderTrait.tasks).toHaveLength(1);
+        expect(carrier.unitOrderTrait.tasks[0]).toBe(task);
+    });
+
+    test('AC-24 initiated cargo holds even when a building blocks Unload on the carrier cell', () => {
+        const { team, owner, carrier, escort, run } = convoy(3);
+        carrier.x = centre(15);
+        building(owner, 15, 10);
+        Object.assign(carrier, { transportTrait: { units: [escort] } });
+        run();
+        expect(team.stepCompleted).toBe(false);
+        expect(team.total).toBe(2);
+        expect(carrier.unitOrderTrait.tasks).toHaveLength(0);
+    });
+
+    test('AC-24 uninitiated ground cargo outside the zone gathers without holding', () => {
+        const { team, carrier, escort, run } = convoy();
+        Object.assign(carrier, { x: centre(20), teamInitiated: false, transportTrait: { units: [escort] } });
+        run();
+        expect(team.stepCompleted).toBe(true);
+        expect(moves(carrier)).toEqual([[10, 10]]);
+    });
+
+    test('AC-24 an uninitiated aircraft with cargo outside the zone holds', () => {
+        const { team, plane, escort, run } = convoy(3, false, true);
+        Object.assign(plane, { x: centre(20), teamInitiated: false, transportTrait: { units: [escort] } });
+        run();
+        expect(team.stepCompleted).toBe(false);
+        expect(plane.unitOrderTrait.tasks[0]).toBeInstanceOf(EvacuateTransportTask);
+    });
+
+    for (const argument of [0, 1, 2, 3]) {
+        test(`AC-25 argument table ${argument}`, () => {
+            const { team, carrier, escort, run } = convoy(argument);
+            run();
+            expect(team.stepCompleted).toBe(true);
+            expect(carrier.team === team).toBe(argument === 0 || argument === 1);
+            expect(escort.team === team).toBe(argument === 0 || argument === 2);
+        });
+        test(`AC-26 return flag ${argument}`, () => {
+            const { team, carrier, escort, run } = convoy(argument, true);
+            team.sendTo(carrier, team.zoneTile()!, false);
+            carrier.attackTrait.currentTarget = { obj: escort };
+            run();
+            expect(carrier.team).toBeUndefined();
+            expect(carrier.attackTrait.dropped).toEqual([{ target: escort, team: undefined }]);
+            expect(carrier.attackTrait.currentTarget).toBeUndefined();
+            expect(moves(carrier)).toEqual([]);
+            expect(escort.team === team).toBe(argument === 0 || argument === 2);
+        });
+    }
+
+    test('AC-25 an air transport in the task force makes the ground carrier a non-transport', () => {
+        const { team, carrier, plane, run } = convoy(2, false, true);
+        run();
+        expect(carrier.team === team).toBe(true);
+        expect(plane.team).toBeUndefined();
+    });
 });
 
 /** A script of `[action, argument]` lines. */
@@ -440,11 +530,11 @@ describe('the action table and the inline actions 5, 6, 49 (SPEC-TEAM-29..33)', 
         });
     });
 
-    test('1.6c AC-30 the scriptActions table holds 65 slots, handlers in 0, 1, 3, 5, 6, 11, 16, 46 and 49 only', () => {
-        // Row 1.6d-2 adds Attack Waypoint and Attack Enemy Structure (SPEC-TEAM-104, -105).
+    test('1.6c AC-30 the scriptActions table holds 65 slots, handlers in 0, 1, 3, 5, 6, 8, 11, 16, 46 and 49 only', () => {
+        // Row 1.7b adds Unload (SPEC-TEAM-110, -111).
         const filled = scriptActions.map((handler, id) => (handler ? id : -1)).filter((id) => id !== -1);
         expect({ count: SCRIPT_ACTION_COUNT, length: scriptActions.length, frozen: Object.isFrozen(scriptActions), filled })
-            .toEqual({ count: 65, length: 65, frozen: true, filled: [0, 1, 3, 5, 6, 11, 16, 46, 49] });
+            .toEqual({ count: 65, length: 65, frozen: true, filled: [0, 1, 3, 5, 6, 8, 11, 16, 46, 49] });
     });
 });
 

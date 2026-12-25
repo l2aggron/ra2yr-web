@@ -2,6 +2,8 @@ import { greatestThreat, quarryThreatFlags } from "./greatestThreat";
 import { cellObject } from "./cellObject";
 import { findEnemyStructure } from "./enemyStructure";
 import { ObjectType } from "@/engine/type/ObjectType";
+import type { Game } from "@/game/Game";
+import { EvacuateTransportTask } from "@/game/gameobject/task/EvacuateTransportTask";
 import { applyMapMission } from "@/game/gameobject/task/StandingMissionTask";
 import type { Task } from "@/game/gameobject/task/system/Task";
 import { X87Chop } from "@/game/math/X87Chop";
@@ -12,12 +14,14 @@ import { Mission } from "@/game/type/Mission";
 /**
  * The action table of the script stepper: the switch of TeamClass::Update 0x6E9140
  * (c:617728-618193) on the action id of the current line (yr-port 1.6c, SPEC-TEAM-29; actions 3 and
- * 11 since 1.6d, 1 and 46 since 1.6d-2, 0 since 1.6d-3, 16 since 1.6d-4). Spec: kflow/specs/teams-scripts.md SPEC-TEAM-29..33, -97..109. `c:N` is a line of
+ * 11 since 1.6d, 1 and 46 since 1.6d-2, 0 since 1.6d-3, 16 since 1.6d-4, 8 since 1.7b).
+ * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-29..33, -97..111. `c:N` is a line of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c.
  *
  * Retail calls 22 out-of-line handlers as (&line, first): ids 0, 1, 3, 8, 9, 10, 11, 14, 15, 16, 42,
  * 46, 47, 48, 51, 53, 54, 55, 56, 57, 58 and 59. This table holds 3 and 11 (row 1.6d, SPEC-TEAM-97,
- * -98), 1 and 46 (row 1.6d-2). Row 1.6d-3 adds 0, row 1.6d-4 adds 16, row 3.3 the rest. The other ids are inline in the switch;
+ * -98), 1 and 46 (row 1.6d-2). Row 1.6d-3 adds 0, row 1.6d-4 adds 16, row 1.7b adds 8,
+ * row 3.3 the rest. The other ids are inline in the switch;
  * this table holds 5, 6 and 49. Row 1.6e adds 7, 12, 23, 38, 39 and 40; row 3.3 the rest.
  * The default case (2, an id above 64, the -1 of the cursor -1) returns without setting +0x80
  * (c:618192-618193). A slot with no handler does the same: the line never completes. Stalling is
@@ -115,6 +119,54 @@ function moveToWaypoint(team: Team, line: ScriptLine, firstCall: boolean): void 
         team.assignMissionTarget(team.game.map.getTileAtWaypoint(line.argument));
     }
     team.updateMembers();
+}
+
+function clearMemberTarget(member: TeamMember): void {
+    const attack = member.attackTrait;
+    if (attack?.currentTarget) {
+        attack.dropTarget(member, attack.currentTarget.obj);
+    }
+}
+
+/** Action 8, 0x6EF110 (c:622028-622194, SPEC-TEAM-110, -111). */
+function unload(team: Team, line: ScriptLine): void {
+    const stray = team.stray();
+    const members = [...team.members];
+    const game = team.game as unknown as Game;
+    let loaded = false;
+    for (const member of members) {
+        if (!team.memberView(member).live) continue;
+        if (!member.teamInitiated) team.gatherAtZone(member, stray);
+        const view = team.memberView(member);
+        if (!view.live || (!member.teamInitiated && member.type !== ObjectType.Aircraft)) continue;
+        if (!member.transportTrait?.units.length) continue;
+        loaded = true;
+        // Cell::IsBridge at c:622088 is 0x47C520 (asm:211669-211699). It walks
+        // the cell list at +0xE4 and returns the first building (WhatAmI == 6).
+        const tile = team.targetTile(member);
+        if (tile && team.game.map.tileOccupation.getGroundObjectsOnTile(tile).some(obj => obj.type === ObjectType.Building)) continue;
+        if ((view.queuedMission ?? view.mission) === Mission.Unload) continue;
+        team.applyIdleOrder(member, "guard");
+        clearMemberTarget(member);
+        // DeployOrder.process uses the soft evacuation task for a player's Unload.
+        member.unitOrderTrait?.addTask(new EvacuateTransportTask(game, true));
+    }
+    if (loaded) return;
+
+    const airTransport = team.type.taskForce?.entries.some(({ type, typeName }) =>
+        type === ObjectType.Aircraft && game.rules.getObject(typeName, type).passengers > 0);
+    for (const member of members) {
+        const transport = (member.rules.passengers ?? 0) > 0 && (!airTransport || member.type === ObjectType.Aircraft);
+        const release = transport ? team.type.transportsReturnOnUnload || line.argument === 2 : line.argument === 1;
+        if (!release && line.argument !== 3) continue;
+        team.liberateMember(member);
+        clearMemberTarget(member);
+        // ceiling: only action 14 (row 3.3, c:620684-620693) stores a return cell
+        // at +0x218. Even with TransportsReturnOnUnload the destination is empty here.
+        member.unitOrderTrait?.clearOrders();
+        member.unitOrderTrait?.cancelAllTasks();
+    }
+    team.stepCompleted = true;
 }
 
 /**
@@ -247,6 +299,8 @@ export const scriptActions: readonly (ScriptAction | undefined)[] = Object.freez
                 return guardArea;
             case 6:
                 return jumpToLine;
+            case 8:
+                return unload;
             case 11:
                 return assignNewMission;
             case 16:

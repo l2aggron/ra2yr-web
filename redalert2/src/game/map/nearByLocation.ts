@@ -28,7 +28,7 @@ export function nearByLocation(
     const map: GameMap = game.map;
     const size = map.tiles.getMapSize();
     const limit = Math.min(size.width + size.height, 32);
-    const islands = zoneId < 0 ? undefined : map.terrain.getIslandIdMap(speed, speed === SpeedType.Foot);
+    const islands = zoneId < 0 ? undefined : map.terrain.getIslandIdMap(speed, speed === SpeedType.Foot, false);
     const visible: Tile[] = [], obscured: Tile[] = [];
     function clear(tile: Tile): boolean {
         if (!map.isWithinBounds(tile)) return false;
