@@ -49,7 +49,8 @@ function* front(yard: any) {
 
 const byId = (a: any, b: any) => a.id - b.id;
 const id = (o: any) => o.id;
-const distance = (a: any, b: any) => Math.hypot(a.tile.rx - b.tile.rx, a.tile.ry - b.tile.ry);
+// Math.hypot differs in its last bits between V8 and JSC, and one tie then changes the whole game. sqrt does not.
+const distance = (a: any, b: any) => Math.sqrt((a.tile.rx - b.tile.rx) ** 2 + (a.tile.ry - b.tile.ry) ** 2);
 
 // ceiling: a fixed opening and attack schedule for sov06lmd on Normal. Call before each turn.
 export function missionPlayer(game: any, name: string, factory: ActionFactory, queue: ActionQueue, goal: 'win' | 'lose') {
