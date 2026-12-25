@@ -1,3 +1,4 @@
+import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, test } from 'bun:test';
 import * as THREE from 'three';
 import { MindControlLinkPlugin } from '@/engine/renderable/entity/plugin/MindControlLinkPlugin';
