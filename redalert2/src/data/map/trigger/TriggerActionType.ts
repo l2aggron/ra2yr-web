@@ -4,6 +4,7 @@ export enum TriggerActionType {
     Loser = 2,
     ProductionBegins = 3,
     CreateTeam = 4,
+    DestroyTeam = 5,
     Reinforcement = 7,
     FireSale = 9,
     TextTrigger = 11,

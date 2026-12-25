@@ -5,6 +5,7 @@ import { ChangeHouseAllExecutor } from "@/game/trigger/executor/ChangeHouseAllEx
 import { ChangeHouseExecutor } from "@/game/trigger/executor/ChangeHouseExecutor";
 import { CheerExecutor } from "@/game/trigger/executor/CheerExecutor";
 import { CreateTeamExecutor } from "./executor/CreateTeamExecutor";
+import { DestroyTeamExecutor } from "./executor/DestroyTeamExecutor";
 import { ReinforcementExecutor } from "./executor/ReinforcementExecutor";
 import { CreateCrateExecutor } from "@/game/trigger/executor/CreateCrateExecutor";
 import { CreateRadarEventExecutor } from "@/game/trigger/executor/CreateRadarEventExecutor";
@@ -60,6 +61,8 @@ export class TriggerExecutorFactory {
                 return new FlashTeamExecutor(e, t);
             case TriggerActionType.CreateTeam:
                 return new CreateTeamExecutor(e, t);
+            case TriggerActionType.DestroyTeam:
+                return new DestroyTeamExecutor(e, t);
             case TriggerActionType.ReinforcementAtWaypoint:
             case TriggerActionType.Reinforcement:
                 return new ReinforcementExecutor(e, t);

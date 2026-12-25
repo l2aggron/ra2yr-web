@@ -6,18 +6,41 @@
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, spyOn, test } from 'bun:test';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { EvacuateTransportTask } from '@/game/gameobject/task/EvacuateTransportTask';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { pushTeamsHash, type Team } from '@/game/team/Team';
 import { SCRIPT_ACTION_COUNT, scriptActions } from '@/game/team/scriptActions';
 import { ScriptType, type ScriptLine } from '@/game/team/TeamTypes';
 import { Mission } from '@/game/type/Mission';
 import {
-    BIT, centre, E1, fakeTask, house, inf, setup, teamType,
+    BIT, centre, E1, fakeTask, house, inf, MTNK, setup, tank, teamType,
     type FakeGame, type FakeHouse, type FakeObject,
 } from '@/test/game/teamFakes';
 
 /** The order calls of one Stop (clearOrders, then cancelAllTasks). */
 const STOP = ['clear', 'cancel'];
+
+test('1.7b AC-23 a dropped passenger joins the transport team once', () => {
+    const { game, team, owner } = setup(teamType([MTNK(1), E1(1)]));
+    const carrier = tank(owner, { x: centre(10), y: centre(10), passengers: 1 });
+    expect(team.addMember(carrier)).toBe(true);
+    const passenger = inf(owner);
+    Object.defineProperty(passenger.position, 'tileElevation', { writable: true, value: 0 });
+    Object.assign(passenger.unitOrderTrait, { unmarkNextQueuedOrder() {} });
+    Object.assign(game.map, { getTileZone: () => carrier.zone });
+    Object.assign(game, {
+        unlimboObject: (unit: FakeObject) => { unit.isSpawned = true; },
+        events: { dispatch() {} },
+    });
+    const task = new EvacuateTransportTask(game as any, true);
+    const target = { spawnNode: { tile: game.tileAt(11, 10) }, moveNode: { tile: game.tileAt(12, 10) } };
+    for (let drop = 0; drop < 2; drop++) {
+        passenger.isSpawned = false;
+        expect((task as any).evacuateUnit(passenger, carrier, target)).toBe(true);
+        expect(passenger.team === team).toBe(true);
+        expect(team.members.filter(m => m === passenger)).toHaveLength(1);
+    }
+});
 
 /** A script of `[action, argument]` lines. */
 function script(lines: [number, number][]): ScriptType {

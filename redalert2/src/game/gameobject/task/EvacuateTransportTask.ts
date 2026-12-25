@@ -1,4 +1,5 @@
 import { Mission } from '@/game/type/Mission';
+import type { Team, TeamMember } from '@/game/team/Team';
 import { LeaveTransportEvent } from '@/game/event/LeaveTransportEvent';
 import { FacingUtil } from '@/game/gameobject/unit/FacingUtil';
 import { MovePositionHelper } from '@/game/gameobject/unit/MovePositionHelper';
@@ -44,6 +45,7 @@ interface Unit {
     isInfantry(): boolean;
 }
 interface Transport {
+    team?: Team;
     name: string;
     tile: any;
     tileElevation: number;
@@ -175,6 +177,8 @@ export class EvacuateTransportTask extends Task {
         else {
             unit.unitOrderTrait.addTask(new ScatterTask(this.game as any, undefined as any, undefined as any));
         }
+        // UnitClass::Mission_Unload, c:683150-683152. AddMember also handles existing members.
+        transport.team?.addMember(unit as Unit & TeamMember);
         this.game.events.dispatch(new LeaveTransportEvent(transport));
         return true;
     }

@@ -428,6 +428,28 @@ test.skipIf(!res.dir)('1.7b AC-27 all01umd', async () => {
     expect(game.getLimboObjects().filter((u: any) => transports[0].transportTrait.units.includes(u))).toHaveLength(5);
 }, 30000);
 
+test.skipIf(!res.dir)('1.7b AC-28 all01umd hover 3 lands its cargo', async () => {
+    const { game } = await mission('all01umd.map');
+    // Create_Hover_3 starts at 37 and has one Move (38) before Unload (8,2).
+    game.triggers.forceTrigger('0B16029C', game);
+    const team = game.teams.find((t: Team) => t.type.id === '0A7F16AC')!;
+    const carrier = team.members.find((u: any) => u.name === 'YHVR')!;
+    const cargo = [...carrier.transportTrait!.units];
+    expect(cargo).toHaveLength(5);
+    expect(cargo.every(u => !u.isSpawned)).toBe(true);
+    let reachedLoaded = false;
+    for (let tick = 0; tick < 1800; tick++) {
+        game.update();
+        if (team.type.script?.lines[team.cursor]?.action === 8 && carrier.transportTrait!.units.length) {
+            reachedLoaded = true;
+        }
+        if (reachedLoaded && !carrier.transportTrait!.units.length) break;
+    }
+    expect(reachedLoaded).toBe(true);
+    expect(carrier.transportTrait!.units).toHaveLength(0);
+    expect(cargo.every(u => u.isSpawned && !u.isDestroyed && game.map.isWithinBounds(u.tile))).toBe(true);
+}, 60000);
+
 test('1.7b allied arrival records the original waypoint only for allies', () => {
     const s = scene();
     const ally = {}, enemy = {};
