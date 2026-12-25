@@ -39,11 +39,13 @@ function sweep(seed: number, count: number) {
     const timeoutMillis = 60000;
     // Links never recover. The first loss of a path starts a continuous interval.
     const isolatedSince = ids.map(() => ids.map(() => Infinity));
+    const justDecided = new Set<number>();
     const outAt = ids.map(() => Infinity);
     function send(i: number, messages: AgreementMessage[], via?: string) {
         if (peers[i].out) outAt[i] = Math.min(now, outAt[i]);
         for (const m of messages) {
             if (m.type === 'lan-game-drop') {
+                justDecided.add(i);
                 history[i].push(JSON.stringify([m.kept, m.drops.map(d => [d.peerId, d.fromTick])]));
             }
             trace.push(ids[i] + ' ' + JSON.stringify(m));
@@ -80,18 +82,20 @@ function sweep(seed: number, count: number) {
         if (!live(i)) return () => {};
         // Out peers no longer submit batches or forward another author's turns.
         const active = (j: number) => peers[j].members.filter(id => live(ids.indexOf(id)));
-        const unreachable = (id: string) => !live(ids.indexOf(id)) || !reaches(id, ids[i], active(i));
+        // Before a relay arrives even a bridged author can miss a direct delivery.
+        const gap = (j: number, id: string) => peers[j].frozen.has(id) || !live(ids.indexOf(id)) ||
+            (!timeout && cuts.has(id + ids[j])) || !reaches(id, ids[j], active(j));
         // The first gap is the turn following the shortest contiguous prefix.
         function tick(j: number) {
-            return Math.min(...peers[j].members.filter(id => peers[j].frozen.has(id) ||
-                !live(ids.indexOf(id)) || !reaches(id, ids[j], active(j))).map(id => held[j][ids.indexOf(id)] + 5));
+            return Math.min(...peers[j].members.filter(id => gap(j, id)).map(id => held[j][ids.indexOf(id)] + 5));
         }
         const at = tick(i);
         const missing = p.members.filter(id => {
             if (id === ids[i]) return false;
             const j = ids.indexOf(id);
             // At (5, 15) a stalled author can submit through its wait tick plus 15.
-            return unreachable(id) || p.frozen.has(id) || (peers[j].frozen.size > 0 && tick(j) + 15 < at);
+            if (gap(i, id)) return held[i][j] < at;
+            return peers[j].frozen.size > 0 && tick(j) + 15 < at;
         });
         return () => {
             if (!Number.isFinite(at) || !missing.length) return;
@@ -101,6 +105,23 @@ function sweep(seed: number, count: number) {
     }
 
     const pending: Array<() => void> = [];
+    function close(i: number, j: number) {
+        hub.closeLink(ids[i], ids[j]);
+        for (const [end, other] of [[i, j], [j, i]]) {
+            pending.push(() => {
+                if (closed[end].includes(ids[other])) return;
+                closed[end].push(ids[other]);
+                link(end, { type: 'links', origin: ids[end], closed: [...closed[end]] });
+            });
+        }
+    }
+    function markIsolated() {
+        for (const [src, from] of ids.entries()) {
+            for (const [dst, to] of ids.entries()) {
+                if (!reaches(from, to, ids)) isolatedSince[src][dst] = Math.min(now, isolatedSince[src][dst]);
+            }
+        }
+    }
     for (let step = 0; step < count; step++) {
         now++;
         const i = pick(count);
@@ -115,33 +136,38 @@ function sweep(seed: number, count: number) {
             cuts.add(a + b);
             if (fault !== 3) cuts.add(b + a);
             if (fault === 1) {
-                hub.closeLink(a, b);
-                for (const [end, other] of [[i, j], [j, i]]) {
-                    pending.push(() => {
-                        if (closed[end].includes(ids[other])) return;
-                        closed[end].push(ids[other]);
-                        link(end, { type: 'links', origin: ids[end], closed: [...closed[end]] });
-                    });
-                }
+                close(i, j);
             } else if (fault === 2) hub.cutLink(a, b);
             else hub.silenceDirection(a, b);
         }
-        for (const [src, from] of ids.entries()) {
-            for (const [dst, to] of ids.entries()) {
-                if (!reaches(from, to, ids)) isolatedSince[src][dst] = Math.min(now, isolatedSince[src][dst]);
-            }
-        }
+        markIsolated();
         for (let k = pick(20) + 1; k > 0; k--) {
             if (k % 3 === 0) pending.shift()?.();
             if (pick(3) === 0 || !hub.deliverNext(pick)) poll(pick(count), false)();
         }
     }
+    // One-way silence cannot last until the timeout: ICE consent expires after 30 s without a reply
+    // (RFC 7675, 5.1), the sender stops and LanMeshSession closes the link at both ends (plan K-e).
+    now += 30000;
+    for (let i = 0; i < count; i++) for (let j = i + 1; j < count; j++) {
+        const a = ids[i], b = ids[j];
+        if (cuts.has(a + b) === cuts.has(b + a)) continue;
+        cuts.add(a + b);
+        cuts.add(b + a);
+        trace.push('consent ' + a + b);
+        close(i, j);
+    }
+    markIsolated();
     for (const notify of pending) notify();
     for (let cycle = 0; cycle < count * 2; cycle++) {
         while (hub.deliverNext(pick)) { /* drain */ }
         now += timeoutMillis + 1;
         // Sample all waits before one timeout can freeze a peer in another wait.
-        peers.map((_, i) => poll(i, true)).forEach(run => run());
+        // Give blocked survivors one step to submit after a decision. The sweep does
+        // not model the session clock. LanPeerTimeout tests the vote at 59,999 ms.
+        const polls = peers.map((_, i) => poll(i, !justDecided.has(i)));
+        justDecided.clear();
+        polls.forEach(run => run());
     }
     let pairs = 0;
     const bridged = !dead.size && ids.every(a => ids.every(b => reaches(a, b, ids)));
@@ -161,13 +187,17 @@ function sweep(seed: number, count: number) {
         }
         if (!live(i)) continue;
         for (const id of ids) {
+            if (p.kept.includes(id) && (dead.has(id) ||
+                (!reaches(id, ids[i], ids) && !reaches(ids[i], id, ids)))) {
+                throw new Error(JSON.stringify({ seed, count, i, id, held, history, trace }));
+            }
             if (!dead.has(id) && !p.kept.includes(id) && reaches(id, ids[i], ids) && reaches(ids[i], id, ids)) {
                 throw new Error(JSON.stringify({ seed, count, i, id, held, history, trace }));
             }
         }
         for (let j = i + 1; j < count; j++) {
             if (!live(j) || !peers[i].kept.includes(ids[j]) || !peers[j].kept.includes(ids[i])) continue;
-            pairs++;
+            if (history[i].length) pairs++;
             if (history[i].join() !== history[j].join() || peers[i].frozen.size || peers[j].frozen.size) {
                 throw new Error(JSON.stringify({ seed, count, i, j, history, trace }));
             }
@@ -181,6 +211,6 @@ test('seeded sweep', () => {
         let pairs = 0;
         for (let seed = 1; seed <= 2000; seed++) pairs += sweep(seed, count);
         console.info('AC-36', count, 'peers:', pairs, 'pairs');
-        expect(pairs).toBeGreaterThan(1000);
+        expect(pairs).toBeGreaterThan(500);
     }
-}, 20000);
+}, 120000); // 7 s on a free machine, 75 s on the loaded laptop

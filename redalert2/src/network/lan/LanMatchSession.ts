@@ -449,7 +449,9 @@ export class LanMatchSession {
                     });
                     this.storeRelayedBatches(peerId, batches, fromTick - this.schedule.turnTicks);
                 }
-            } else if (!forwarded && this.wait) {
+            }
+            // A survivor blocked behind a dropped author can only send its next turn after the decision.
+            if (!forwarded && this.wait) {
                 this.wait.startedAt = this.now();
             }
             this.sendProtocol(message, forwarded ? via : undefined);
@@ -587,7 +589,6 @@ export class LanMatchSession {
                 const result = this.agreement.decision(via, message, this.freeze);
                 this.apply(result);
                 if (result.length && restored.length) {
-                    if (this.wait) this.wait.startedAt = this.now();
                     for (const id of restored) this.unheard.add(id);
                     this.publishLinks();
                 }

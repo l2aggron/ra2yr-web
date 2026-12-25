@@ -358,6 +358,37 @@ test('a closed link is bridged: 3 peers reach tick 300 with equal hashes', () =>
     inSync(peers, 300);
 });
 
+test('a vote at 59,999 ms gives a blocked survivor time to send its next turn', () => {
+    const clock = manualClock();
+    const { peers, hub } = makeLoopbackPeers({ ...NAMES2, po: 'olive', pd: 'dave' }, SHIPPED, true, { now: clock.now });
+    const [a, b] = peers;
+    runLoopback(peers, hub, 46);
+    hub.cutLink('pd', 'pb');
+    runLoopback(peers, hub, 100);
+    expect([a.game.currentTick, b.game.currentTick]).toEqual([85, 65]);
+    for (const id of ['po', 'pa', 'pb']) hub.closeLink('pd', id);
+    hub.deliverLink('po', 'pa');
+    hub.deliverLink('po', 'pb');
+    // O's channels stay open. Leave its incoming votes queued until it wakes.
+    for (let i = 0; i < 4; i++) {
+        a.mgr.doGameTurn(0);
+        b.mgr.doGameTurn(0);
+        hub.deliverLink('pa', 'pb');
+        hub.deliverLink('pb', 'pa');
+    }
+    for (const id of ['pa', 'pb']) {
+        expect(sentOfType(hub, id, 'lan-game-vote').some(v => v.originId === id)).toBe(true);
+    }
+    clock.t += PEER_TIMEOUT_MILLIS - 1;
+    hub.flush();
+    hub.flush();
+    expect(sentOfType(hub, 'po', 'lan-game-vote').some(v => v.originId === 'po')).toBe(true);
+    clock.t++;
+    const survivors = peers.slice(0, 3);
+    runLoopback(survivors, hub, 150);
+    inSync(survivors, 150, ['drop dave@85']);
+});
+
 for (const schedule of [SHIPPED, { turnTicks: 1, inputDelayTicks: 0 }]) {
     test('a matching vote keeps the blocked peer, turn ' + schedule.turnTicks, () => {
         const ids = ['A', 'B', 'O', 'D'];
