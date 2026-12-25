@@ -4,15 +4,28 @@ import { ObjectType } from "@/engine/type/ObjectType";
 // SPEC-TRIG-119). They live apart from Game.ts, which re-exports them, so the trigger code reads them without an import
 // cycle (Game.ts -> TriggerManager -> the conditions -> triggerHouse.ts).
 /**
+ * IsVehicle 0x465D40, the building's vtbl+0x80 (ReSource:
+ * `Is1x1AndUndeployable_BuildingMassSelectable`, c:81576-81589): the type has
+ * UndeploysInto and a 1x1 foundation. Read by the Short Game rule below and by the under-attack
+ * raise of the house list (triggerRaise.ts `underAttackHouse`, SPEC-TRIG-123).
+ * ceiling: ObjectArt.foundation parses its string on every read; cache it on
+ * the art if a per-tick caller shows up in a profile.
+ */
+export function isVehicleBuilding(building: any): boolean {
+    if (!building.rules.undeploysInto) {
+        return false;
+    }
+    const foundation = building.art.foundation;
+    return foundation.width === 1 && foundation.height === 1;
+}
+/**
  * Short Game building rule, retail HouseClass::AddTracking 0x4FF700: a building
  * type with UndeploysInto counts as a unit, not a building, when the unit has
  * ResourceGatherer=yes (YAREFN -> SMIN) or the foundation is 1x1
- * (BuildingTypeClass::IsVehicle 0x465D40). Insignificant and DontScore never
+ * (BuildingTypeClass::IsVehicle 0x465D40, `isVehicleBuilding`). Insignificant and DontScore never
  * count: AddTracking returns first on type+0x232 and type+0xC9F (SPEC-END-17).
  * Runs every tick (SPEC-END-1). The foundation is read last, only for a
  * building that undeploys into a non-gatherer (a Construction Yard).
- * ceiling: ObjectArt.foundation parses its string on every read; cache it on
- * the art if the per-tick check shows up in a profile.
  */
 export function countsAsShortGameBuilding(building: any, rules: any): boolean {
     if (building.rules.insignificant || building.rules.dontScore) {
@@ -26,8 +39,7 @@ export function countsAsShortGameBuilding(building: any, rules: any): boolean {
         rules.getObject(undeploysInto, ObjectType.Vehicle).resourceGatherer) {
         return false;
     }
-    const foundation = building.art.foundation;
-    return !(foundation.width === 1 && foundation.height === 1);
+    return !isVehicleBuilding(building);
 }
 /**
  * Short Game off asset rule (SPEC-END-3, SPEC-END-16). Retail HouseClass::Update

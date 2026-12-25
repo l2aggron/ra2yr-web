@@ -1,6 +1,7 @@
 import { EventType } from "@/game/event/EventType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { crushesAllWalls } from "@/game/gameobject/unit/crush";
+import { isVehicleBuilding } from "@/game/houseTracking";
 
 /**
  * The parts of retail's event raise that do not belong to one trigger walk (triggerWalk.ts): where a
@@ -347,6 +348,50 @@ export function objectRaises(event: any, conditionRed: number): ObjectRaise[] {
             break;
     }
     return raises;
+}
+
+/**
+ * The house whose list a game event raises with kind 6, or undefined (SPEC-TRIG-122..-124). Retail
+ * HouseClass::NotifyUnderAttack 0x4F93E0 raises 6 on every tag of the house list, from the first to the last, with
+ * no object and the empty cell (c:210963-210968); its early return on IsVehicle (c:210905-210909) never fires from
+ * the two callers, which test the same slot first. The callers:
+ * - ObjectAttacked, BuildingClass::ReceiveDamage 0x442230 (c:57966-57976): the building is alive after the hit,
+ *   there is a shooter (`hasShooter`), the damage state is not 0 (here: damage above 0, the gate of the object raise
+ *   6/44, SPEC-TRIG-107), the type is not Insignificant (type+562) and IsVehicle (vtbl+0x80) is false. There is
+ *   no alliance test.
+ * - TemporalWarpStart, TemporalClass::Fire 0x71AF20 at the first link (c:654454-654467): the target is a building
+ *   (WhatAmI 6), not Insignificant, and IsVehicle is false. No damage gate and no alive gate.
+ * The house is the event's `owner`, the target's house when the event was made (retail reads `target+540` at the
+ * call, c:57975, c:654462).
+ * ceiling: the house lists are fixed at init (TriggerManager.ts `houseTags`), where retail re-reads the count at each
+ * step of the walk (c:210967), so a tag that a raise adds to the list is not raised in the same walk. Upgrade path: the
+ * other writers of House+0x38.
+ * ceiling: the port raises at the end of the tick, after every hit of the tick, where retail raises inside the hit;
+ * the house is captured at the hit, so a capture later in the tick does not move the list. Upgrade path: raise from
+ * the damage call.
+ * ceiling: retail 0x442230 returns before any damage when the building hits itself and its type byte +0xCA0 is clear
+ * (asm:118118-118126); the key of +0xCA0 is not read, and a self-hit that the port lets through also raises 6 here.
+ * Two more branches of 0x442230 return 0 before the raise: v7[5823] && !(_BYTE)v84 (c:57756) and
+ * v7[5814] && v7[563] (c:57766). The port models neither branch. The type and flag keys are unidentified.
+ * Upgrade path: identify the keys and gate the damage itself.
+ */
+export function underAttackHouse(event: any): unknown | undefined {
+    switch (event.type) {
+        case EventType.ObjectAttacked:
+            if (!(event.damage > 0 && !event.targetDies && hasShooter(event.attacker))) {
+                return undefined;
+            }
+            break;
+        case EventType.TemporalWarpStart:
+            break;
+        default:
+            return undefined;
+    }
+    const target = event.target;
+    if (!target.isBuilding() || target.rules.insignificant || isVehicleBuilding(target)) {
+        return undefined;
+    }
+    return event.owner;
 }
 
 /**

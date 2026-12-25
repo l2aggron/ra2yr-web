@@ -7,6 +7,7 @@ import { GameObject } from '@/game/gameobject/GameObject';
 import { isOnContactWarFactoryCell } from '@/game/gameobject/task/move/ExitFactoryTask';
 import { GattlingTrait } from '@/game/gameobject/trait/GattlingTrait';
 import { World } from '@/game/World';
+import { TemporalWarpStartEvent } from '@/game/event/TemporalWarpStartEvent';
 import { fnv32a, pushHashString } from '@/util/math';
 export class TemporalTrait {
     private gameObject: GameObject;
@@ -69,7 +70,11 @@ export class TemporalTrait {
     /**
      * TemporalClass::Fire 0x71AF20 order: free the target's captured units,
      * let go of the previous target, then the CanWarpTarget gate, then link
-     * and take one RateDown frame off a gattling target.
+     * and take one RateDown frame off a gattling target. At the first link
+     * (no other temporal holds the target) retail calls NotifyUnderAttack for a
+     * building target before it warps the target out (c:654454-654467,
+     * asm:1367509-1367548): the port dispatches a TemporalWarpStartEvent there,
+     * and the trigger code applies the building gates (SPEC-TRIG-124).
      */
     updateTarget(target: GameObject, weapon: any, world: World): void {
         target.mindControllerTrait?.releaseAll(world);
@@ -86,6 +91,7 @@ export class TemporalTrait {
             const attackerCount = target.temporalTrait.attackers.size;
             target.temporalTrait.attackers.add(this.gameObject);
             if (!attackerCount) {
+                world.events.dispatch(new TemporalWarpStartEvent(target, this.gameObject));
                 target.warpedOutTrait.setActive(true, true, world);
                 const currentTask = target.unitOrderTrait.getCurrentTask();
                 if ((currentTask && currentTask instanceof AttackTask) ||

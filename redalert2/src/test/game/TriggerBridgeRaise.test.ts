@@ -272,7 +272,7 @@ describe('AC-14..AC-19 which tags 31 reaches and when its event holds (SPEC-TRIG
 
     test('1.4b-2b-2c AC-17 a hit that leaves a bridge piece alive raises no 31', () => {
         const { h, seen } = make([onBridge('P', TagRepeatType.Repeat)], { cellTags: [on('P-tag', 3, 4)] });
-        const piece = bridgePiece(LOW_X, { healthTrait: { health: 50 } });
+        const piece = bridgePiece(LOW_X, { healthTrait: { health: 50 }, isBuilding: () => false });
         const shooter = { owner: houseB };
         h.emit(new InflictDamageEvent(piece, { obj: shooter }, 100, 0.5, 1, 1000, 500, 1000));
         h.emit(new ObjectAttackedEvent(piece, { obj: shooter }, false, 500));

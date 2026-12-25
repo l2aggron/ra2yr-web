@@ -14,7 +14,7 @@ import { houseOfType, ownerHouseType, type TriggerHouses } from "@/game/trigger/
 import type { Player } from "@/game/Player";
 import { TriggerEventType } from "@/data/map/trigger/TriggerEventType";
 import { FLAG_KINDS_ALWAYS, FLAG_KINDS_WITH_HOUSE, isTimerKind, type TriggerTimer } from "@/game/trigger/triggerWalk";
-import { ATTACH_HOUSE, ATTACH_LOGIC, ATTACH_MAP, LATCH_KINDS, OVERFLIGHT, PLAIN_KINDS, RAISED_KIND_ONLY, actionAttach, bridgeRaises, cellRaises, destroyedBridgeSpec, eventAttach, isHousePassTick, isOverflightTick, lastCell, lineFlags, mapZoneView, objectRaises, overflightRaises, runLogicLoop, type CellRaiseView, type ZoneCell } from "@/game/trigger/triggerRaise";
+import { ATTACH_HOUSE, ATTACH_LOGIC, ATTACH_MAP, LATCH_KINDS, OVERFLIGHT, PLAIN_KINDS, RAISED_KIND_ONLY, actionAttach, bridgeRaises, cellRaises, destroyedBridgeSpec, eventAttach, isHousePassTick, isOverflightTick, lastCell, lineFlags, mapZoneView, objectRaises, overflightRaises, runLogicLoop, underAttackHouse, type CellRaiseView, type ZoneCell } from "@/game/trigger/triggerRaise";
 import { EventType } from "@/game/event/EventType";
 /** What holds a tag: an object (retail Object+0x34) or a cell of the map (Cell+0x3C, a tile with `rx`, `ry`). */
 type TagHolder = MapObject | { rx: number; ry: number };
@@ -130,7 +130,9 @@ export class TriggerManager {
     /**
      * The house lists (retail House+0x38: items +0x3C, count +0x48), filled at scenario start in tag order
      * (c:535539-535558; SPEC-TRIG-99): each tag with the house flag, under the house of its root trigger. A tag whose
-     * root trigger has no house is on no list (c:535543). The house pass raises kind 8 on them (`update`).
+     * root trigger has no house is on no list (c:535543). Two raisers walk a list (`update`): the house pass raises
+     * kind 8 from the last tag to the first (SPEC-TRIG-99), an attack on a building of the house raises kind 6 from the
+     * first tag to the last (NotifyUnderAttack 0x4F93E0, SPEC-TRIG-122).
      * ceiling: the lists are fixed at init and list the tags in `[Tags]` order, as `mapTags` does; a destroyed tag stays
      * on its list with its triggers finished, where retail's AnnounceExpiredPointer (c:614216) may take it out (not
      * read), and retail lists the tags in the order of the TagType array, as for `mapTags`. The two differ only when a
@@ -410,7 +412,7 @@ export class TriggerManager {
         return houseOfType(type, this.players);
     }
     /**
-     * The trigger pass of one tick, in four parts (SPEC-TRIG-9, -98, -99, -113, -117, -118, -121). A trigger is walked
+     * The trigger pass of one tick, in four parts (SPEC-TRIG-9, -98, -99, -113, -117, -118, -121, -122). A trigger is walked
      * only inside a raise of a kind (RaiseEvent 0x6E53A0); no part walks a trigger without one.
      *
      * First, the object, cell and bridge raises: the game events of the tick in the order they were sent. A cell entry
@@ -420,7 +422,10 @@ export class TriggerManager {
      * bridge overlay holds no tag, so it has no other raise. Any other event gives the raises `objectRaises` gives it,
      * in that order; each raise reads the tag of its holder again, so a detach by one raise takes the later raises of
      * the same event off that tag. Each raise walks the chain with that one event. Every tag is raised, a tag with the
-     * house flag too.
+     * house flag too. After the object raises of an event, an attack on a building (triggerRaise.ts `underAttackHouse`:
+     * a qualifying hit or the first link of a temporal, SPEC-TRIG-122..-124) raises kind 6 on the house list of the
+     * building's owner at the hit, from the first tag to the last, with no object, no cell and no game event; the
+     * building need not hold a tag.
      *
      * Second, on a tick that is a multiple of 16, the overflight raises 59 (triggerRaise.ts `overflightRaises`,
      * SPEC-TRIG-117), in world object order, each with its `OVERFLIGHT` record as its one event.
@@ -465,14 +470,24 @@ export class TriggerManager {
                 }
                 continue;
             }
-            // Only an event whose target or source holds a tag can raise one; the rest are not classified.
-            if (!this.holderTag.has(event.target) && !this.holderTag.has(event.source)) {
+            // Only an event whose target or source holds a tag can make an object raise; the rest are not classified.
+            if (this.holderTag.has(event.target) || this.holderTag.has(event.source)) {
+                for (const raise of objectRaises(event, context.rules.audioVisual.conditionRed)) {
+                    const tag = this.holderTag.get(raise.holder as MapObject);
+                    if (tag !== undefined) {
+                        this.raiseEvent(tag, raise.kind, [event], context, raise.object as MapObject);
+                    }
+                }
+            }
+            // NotifyUnderAttack 0x4F93E0 (c:210963-210968): forward, no object, no cell, no game event. A building
+            // need not hold a tag for its house's list to be raised.
+            if (this.houseTags.size === 0) {
                 continue;
             }
-            for (const raise of objectRaises(event, context.rules.audioVisual.conditionRed)) {
-                const tag = this.holderTag.get(raise.holder as MapObject);
-                if (tag !== undefined) {
-                    this.raiseEvent(tag, raise.kind, [event], context, raise.object as MapObject);
+            const underAttack = this.houseTags.get(underAttackHouse(event) as Player);
+            if (underAttack !== undefined) {
+                for (let k = 0; k < underAttack.length; k++) {
+                    this.raiseEvent(underAttack[k], TriggerEventType.AttackedByAny, [], context);
                 }
             }
         }

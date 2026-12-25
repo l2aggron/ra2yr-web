@@ -34,7 +34,7 @@ const houseB: any = { name: 'B', country: { id: 1 } };
 function techno(name: string, tagId: string, vehicle = false): any {
     return {
         name, tag: { id: tagId }, owner: houseA, zone: ZoneType.Ground,
-        isTechno: () => true, isVehicle: () => vehicle,
+        isTechno: () => true, isVehicle: () => vehicle, isBuilding: () => false,
         healthTrait: { hitPoints: 100, maxHitPoints: 100, health: 100 },
     };
 }

@@ -100,7 +100,7 @@ function spyCheckEvents(h: Harness, id: string): Array<[number, number, any[]]> 
 function techno(name: string, tagId: string, owner: any): any {
     return {
         name, tag: { id: tagId }, owner, zone: ZoneType.Ground, onBridge: false, isDestroyed: false,
-        isTechno: () => true, isVehicle: () => false, isInfantry: () => true,
+        isTechno: () => true, isVehicle: () => false, isInfantry: () => true, isBuilding: () => false,
         rules: { type: ObjectType.Infantry, index: 3, agent: false },
         position: { worldPosition: new Vector3(0, 0, 0) },
         healthTrait: { hitPoints: 100, maxHitPoints: 100, health: 100 },

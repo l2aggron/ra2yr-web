@@ -6,6 +6,7 @@ import { GattlingTrait } from '@/game/gameobject/trait/GattlingTrait';
 import { ExitFactoryTask } from '@/game/gameobject/task/move/ExitFactoryTask';
 import { ChronoSphereEffect } from '@/game/superweapon/ChronoSphereEffect';
 import { Traits } from '@/game/Traits';
+import { EventType } from '@/game/event/EventType';
 
 const noTraits = new Traits();
 
@@ -47,7 +48,12 @@ function victim(over: any = {}) {
 }
 
 const eraseTicks = (v: any) => v.temporalTrait.eraseTicks;
-const world: any = { map: map(() => false) };
+/** A world over `m` whose event bus records every dispatched event in `dispatched`. */
+function worldOf(m: any): any {
+    const dispatched: any[] = [];
+    return { map: m, dispatched, events: { dispatch: (event: any) => dispatched.push(event) } };
+}
+const world: any = worldOf(map(() => false));
 const weapon = { rules: { damage: 1 } };
 
 describe('chrono target gates', () => {
@@ -131,7 +137,7 @@ describe('chrono target gates', () => {
 
     const onFactory = () => {
         const factory = factoryAt();
-        const w: any = { map: map((tile, obj) => obj === factory && tile.id === 'on') };
+        const w: any = worldOf(map((tile, obj) => obj === factory && tile.id === 'on'));
         const car = (tileId: string, task: any) => victim({
             isVehicle: () => true, tile: { id: tileId },
             unitOrderTrait: { getCurrentTask: () => task },
@@ -164,7 +170,7 @@ describe('chrono target gates', () => {
 
     test('AC-6: a vehicle exiting a non-WeaponsFactory building on its cell is erased', () => {
         const other = { name: 'OTHER', rules: { weaponsFactory: false } };
-        const w: any = { map: map((tile, obj) => obj === other && tile.id === 'on') };
+        const w: any = worldOf(map((tile, obj) => obj === other && tile.id === 'on'));
         const v = victim({
             isVehicle: () => true, tile: { id: 'on' },
             unitOrderTrait: { getCurrentTask: () => exitTask(other) },
@@ -239,5 +245,51 @@ describe('chrono target gates', () => {
         const v = sphereVictim(exitTask(factory));
         const { destroyed } = sphere(v, () => false, true);
         expect(destroyed).toEqual([v]);
+    });
+
+    // yr-port row 1.4b-2c-3: TemporalClass::Fire 0x71AF20 calls HouseClass::NotifyUnderAttack at the first link, after
+    // the CanWarpTarget gate and before the target is warped out (c:654454-654490, asm:1367509-1367548). The port
+    // dispatches a TemporalWarpStartEvent there; the trigger code applies the building gates (SPEC-TRIG-124).
+    const warpStarts = (w: any) => w.dispatched.filter((event: any) => event.type === EventType.TemporalWarpStart);
+
+    test('1.4b-2c-3 AC-19 linking a target that no other temporal holds dispatches one TemporalWarpStartEvent, before the warp-out', () => {
+        const w = worldOf(map(() => false));
+        const owner = { name: 'a' };
+        let activeAtDispatch: boolean | undefined;
+        const v = victim({ owner });
+        const dispatch = w.events.dispatch;
+        w.events.dispatch = (event: any) => {
+            activeAtDispatch = v.state.active;
+            dispatch(event);
+        };
+        const e = eraser();
+        e.temporalTrait.updateTarget(v, weapon, w);
+        const starts = warpStarts(w);
+        expect(starts.length).toBe(1);
+        expect(starts[0].target).toBe(v);
+        expect(starts[0].attacker).toBe(e);
+        expect(starts[0].owner).toBe(owner);
+        expect(activeAtDispatch).toBe(false);
+        // The same eraser firing again at its linked target links nothing new.
+        e.temporalTrait.updateTarget(v, weapon, w);
+        expect(warpStarts(w).length).toBe(1);
+    });
+
+    test('1.4b-2c-3 AC-20 a second temporal linking a target that already has one dispatches no TemporalWarpStartEvent', () => {
+        const w = worldOf(map(() => false));
+        const v = victim();
+        eraser('a').temporalTrait.updateTarget(v, weapon, w);
+        eraser('b').temporalTrait.updateTarget(v, weapon, w);
+        expect(warpStarts(w).length).toBe(1);
+    });
+
+    test('1.4b-2c-3 AC-21 a target that fails CanWarpTarget gets no TemporalWarpStartEvent', () => {
+        const w = worldOf(map(() => false));
+        eraser().temporalTrait.updateTarget(victim({ rules: { warpable: false } }), weapon, w);
+        eraser().temporalTrait.updateTarget(victim({ invulnerableTrait: { isActive: () => true } }), weapon, w);
+        expect(warpStarts(w)).toEqual([]);
+        // Control: a warpable target in the same world gets one.
+        eraser().temporalTrait.updateTarget(victim(), weapon, w);
+        expect(warpStarts(w).length).toBe(1);
     });
 });

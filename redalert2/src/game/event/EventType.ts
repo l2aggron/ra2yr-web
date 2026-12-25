@@ -68,5 +68,7 @@ export enum EventType {
     DiskLaserStep = 67,
     GattlingStageUp = 68,
     ChronoScreenEffect = 69,
-    SpySatChange = 70
+    SpySatChange = 70,
+    /** A temporal weapon linked a target that no other temporal held (TemporalTrait.updateTarget, SPEC-TRIG-124). */
+    TemporalWarpStart = 72
 }
