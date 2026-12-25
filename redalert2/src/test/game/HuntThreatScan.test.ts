@@ -220,7 +220,8 @@ async function skirmishGame(mapFile: MapFile) {
 }
 
 const res = locateGameRes();
-async function skirmish() {
+/** `walker`: the side of the E2; the plant is the other side's. The human's own MCV stands beside them. */
+async function skirmish(walker: 'ai' | 'human' = 'ai') {
     const map = loadMapFile(await loadHeadlessEngine(res.dir!), MAP_NAME);
     const game: any = await skirmishGame(map);
     game.start();
@@ -234,8 +235,8 @@ async function skirmish() {
         game.spawnObject(obj, tile(x));
         return obj;
     };
-    const plant = spawn(ObjectType.Building, 'GAPOWR', human, 0);
-    const unit = spawn(ObjectType.Infantry, 'E2', ai, -3);
+    const plant = spawn(ObjectType.Building, 'GAPOWR', walker === 'ai' ? human : ai, 0);
+    const unit = spawn(ObjectType.Infantry, 'E2', walker === 'ai' ? ai : human, -3);
     unit.unitOrderTrait.clearOrders();
     unit.unitOrderTrait.cancelAllTasks();
     return { game, unit, plant, tile };
@@ -252,14 +253,17 @@ test.skipIf(!res.dir)('1.6d-5 AC-15 idle scan ignores an enemy plant', async () 
     plant.rules.threatPosed = 10;
     expect(scan()?.id).toBe(plant.id);
 }, 120000);
-test.skipIf(!res.dir)('1.6d-5 AC-16 attack move passes the plant', async () => {
-    const { game, unit, plant, tile } = await skirmish();
-    const hp = plant.healthTrait.getHitPoints();
-    unit.unitOrderTrait.addTask(new AttackMoveTask(game, tile(4), false));
-    for (let i = 0; i < 200 && unit.tile !== tile(4); i++) game.update();
-    expect(unit.tile.rx).toBe(tile(4).rx);
-    expect(plant.healthTrait.getHitPoints()).toBe(hp);
-}, 120000);
+for (const threat of [0, 10]) {
+    test.skipIf(!res.dir)(`1.6d-5 AC-16 attack move past a plant of threat ${threat}`, async () => {
+        const { game, unit, plant, tile } = await skirmish('human'); // the bot gives a human's unit no orders
+        plant.rules.threatPosed = threat;
+        const hp = plant.healthTrait.getHitPoints();
+        const hit = () => plant.healthTrait.getHitPoints() < hp;
+        unit.unitOrderTrait.addTask(new AttackMoveTask(game, tile(4), false));
+        for (let i = 0; i < 600 && unit.tile !== tile(4) && !hit(); i++) game.update();
+        expect({ hit: hit(), arrived: unit.tile === tile(4) }).toEqual({ hit: threat > 0, arrived: threat === 0 });
+    }, 120000);
+}
 test.skipIf(!res.dir)('1.6d-5 AC-17 real AI Conscript damages GAPOWR', async () => {
     const { game, unit, plant } = await skirmish();
     expect(unit.owner.isAi).toBe(true);
