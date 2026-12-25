@@ -1,6 +1,5 @@
 import { ConstructionWorker } from "./ConstructionWorker";
 import { preplacedHitPoints, sessionHouseFor } from "./PreplacedObjects";
-import { applyMapMission } from "./gameobject/task/StandingMissionTask";
 import { findMission } from "./type/Mission";
 import { GameOpts, isHumanPlayerInfo } from "./gameopts/GameOpts";
 import { ObjectType } from "../engine/type/ObjectType";
@@ -58,6 +57,7 @@ import { NotifyObjectTraitAdd } from "./trait/interface/NotifyObjectTraitAdd";
 import { RadarOnOffEvent } from "./event/RadarOnOffEvent";
 // Last: it reaches the move tasks, which must not load before the traits above (AppBootImports.test.ts).
 import { updateComputerHouses, type HouseProduction } from "./house/HouseProduction";
+import { applyMapMission } from "./gameobject/task/StandingMissionTask";
 /**
  * One deferred call of `Game.afterTick`. The hash reads `kind` and `subjectId`, never the closure:
  * what a closure captured shows at a later checkpoint, through the fields it writes.

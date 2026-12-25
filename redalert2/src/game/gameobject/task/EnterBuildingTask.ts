@@ -57,6 +57,10 @@ export class EnterBuildingTask extends Task {
             this.movePerformed = true;
             this.preventOpportunityFire = true;
         }
+        else {
+            // The approach is over and the unit is not inside: the building is gone, or no path leads in.
+            return true;
+        }
         return false;
     }
     getTargetLinesConfig(gameObject: any) {

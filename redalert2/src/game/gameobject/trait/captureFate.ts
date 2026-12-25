@@ -108,16 +108,7 @@ export function decideCaptureFate(unit: any, controller: any, game: any): void {
     // team. A team's MindControlDecision override of the roll is not modelled
     // either (SPEC-MC-36). Both land with the AI teams.
     if (!task) {
-        // ceiling: retail's Mission_Hunt applies to unarmed units too.
-        // UnitClass::Mission_Hunt 0x73EFC0 (gamemd.exe.c:683606-683636)
-        // deploys a unit whose DeploysInto is a construction yard, or another
-        // building when the unit is in a team or the current player's; every
-        // other unit runs the foot hunt body 0x4D5350. With no target that
-        // body (loc_4D54EE, asm:371837-371888) moves the unit only when its
-        // house is not the current player and GameMode_Current == 0; else it
-        // calls vt+0x478, a no-op for UnitClass (asm:1713266), and the unit
-        // stays in Hunt. HuntTask's own no-target behaviour is the gap
-        // (HuntTask.ts ceiling); the deploy branch of 0x73EFC0 is not ported.
+        // Mission_Hunt runs on unarmed units too: a construction vehicle deploys (HuntTask, SPEC-MC-36).
         task = new HuntTask(game);
     }
     // Retail queues a new mission; the owner change has already dropped the

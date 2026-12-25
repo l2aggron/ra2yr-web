@@ -163,7 +163,7 @@ function world(rolls: number[], general: any = stockGeneral()) {
     const calls: [number, number][] = [];
     const game: any = {
         currentTick: 0,
-        rules: { general },
+        rules: { general, missionControl: () => ({ rate: 0.016 }) },
         generateRandomInt: (min: number, max: number) => {
             calls.push([min, max]);
             if (!rolls.length) {
@@ -502,7 +502,7 @@ describe('AC-14 a roll past the end of the table does nothing', () => {
 
 describe('AC-18 an order given to a hunting captured unit cancels the hunt', () => {
     test('the running HuntTask is cancelled by a direct order', () => {
-        const { game } = world([90]);
+        const { game } = world([90, 0, 0]);
         const victim = infantry(house('Victim', { isAi: false }));
         capture(game, controllerOf(house('Yuri')), victim);
         const hunt = liveTasks(victim)[0];

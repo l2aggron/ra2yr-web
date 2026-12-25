@@ -343,3 +343,15 @@ test.skipIf(!res.dir)('1.6d-6 AC-19 real AI engineer captures GAPOWR', async () 
     for (let i = 0; i < 600 && plant.owner !== owner; i++) game.update();
     expect(plant.owner).toBe(owner);
 }, 120000);
+test('1.6d-6 AC-12 the entry order ends when its building is gone before the unit arrives', () => {
+    let inside = false;
+    const unit: any = { tile: {}, moveTrait: { isDisabled: () => false } };
+    const target: any = { isBuilding: () => false, tile: {} };
+    const game: any = { map: { tileOccupation: { isTileOccupiedBy: () => inside } } };
+    const task = new PlantC4Task(game, target);
+    expect(task.onTick(unit)).toBe(false);
+    expect(task.children).toHaveLength(1);
+    expect(task.onTick(unit)).toBe(false); // the approach still runs
+    task.children.length = 0; // MoveInsideTask failed: no cell of the target is left
+    expect(task.onTick(unit)).toBe(true);
+});
