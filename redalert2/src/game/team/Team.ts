@@ -71,6 +71,8 @@ export interface TeamMember {
     berserkTrait?: { isActive(): boolean };
     rules: {
         movementZone?: import("@/game/type/MovementZone").MovementZone;
+        guardRange?: number;
+        airRangeBonus?: number;
         turretCount?: number;
         isGattling?: boolean;
         c4?: boolean;
@@ -282,6 +284,7 @@ export interface TeamGame {
         getCountryNames(): string[];
         /** `[IQ] GuardArea`, Rules+0x1440 (SPEC-TEAM-79). */
         iq: { guardArea: number };
+        ai?: { patrolScan: number };
         /** GetMissionControl 0x5B3A00: the [MissionControl] record of a mission (SPEC-TEAM-67, -79). */
         missionControl(mission: Mission): { noThreat: boolean; recruitable: boolean; zombie: boolean; paralyzed: boolean };
     };
@@ -744,7 +747,7 @@ function sameCell(a: TeamTile, b: TeamTile): boolean {
 }
 
 /** Two target pointers are equal: the same cell, or the same object (none equals none). */
-function sameTarget(a: TeamTarget | undefined, b: TeamTarget | undefined): boolean {
+export function sameTarget(a: TeamTarget | undefined, b: TeamTarget | undefined): boolean {
     if (!a || !b || isTargetObject(a) || isTargetObject(b)) {
         return a === b;
     }

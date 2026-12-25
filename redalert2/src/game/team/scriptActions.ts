@@ -4,14 +4,15 @@ import { findEnemyStructure } from "./enemyStructure";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { applyMapMission } from "@/game/gameobject/task/StandingMissionTask";
 import type { Task } from "@/game/gameobject/task/system/Task";
-import type { Team, TeamMember } from "@/game/team/Team";
+import { X87Chop } from "@/game/math/X87Chop";
+import { isTargetObject, sameTarget, type Team, type TeamMember } from "@/game/team/Team";
 import type { ScriptLine } from "@/game/team/TeamTypes";
 import { Mission } from "@/game/type/Mission";
 
 /**
  * The action table of the script stepper: the switch of TeamClass::Update 0x6E9140
  * (c:617728-618193) on the action id of the current line (yr-port 1.6c, SPEC-TEAM-29; actions 3 and
- * 11 since 1.6d, 1 and 46 since 1.6d-2, 0 since 1.6d-3). Spec: kflow/specs/teams-scripts.md SPEC-TEAM-29..33, -97..108. `c:N` is a line of
+ * 11 since 1.6d, 1 and 46 since 1.6d-2, 0 since 1.6d-3, 16 since 1.6d-4). Spec: kflow/specs/teams-scripts.md SPEC-TEAM-29..33, -97..109. `c:N` is a line of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c.
  *
  * Retail calls 22 out-of-line handlers as (&line, first): ids 0, 1, 3, 8, 9, 10, 11, 14, 15, 16, 42,
@@ -40,6 +41,27 @@ function attackQuarryType(team: Team, line: ScriptLine): void {
     }
     if (!team.missionTarget || !team.members.length || team.allOutOfAmmo()) team.stepCompleted = true;
     team.coordinateAttack();
+}
+
+/** Patrol To Waypoint 0x6ECCE0, c:620298-620373. A miss leaves the focus
+ * empty until the next call. UpdateMembers handles arrival. */
+function patrolToWaypoint(team: Team, line: ScriptLine, firstCall: boolean): void {
+    const game = team.game;
+    const tile = game.map.getTileAtWaypoint(line.argument);
+    if (firstCall) team.assignMissionTarget(tile);
+    if (!team.focus && (line.argument >>> 0) < 702) team.assignMissionTarget(tile);
+
+    // RoundToInt chops. The clock keeps running across script lines.
+    const period = Math.trunc(X87Chop.mul(game.rules.ai?.patrolScan ?? .016, 900));
+    if (game.currentTick % period === 0) {
+        const leader = team.fetchLeader();
+        if (leader) {
+            const target = greatestThreat(leader, game, 1, false);
+            if (target || !sameTarget(team.focus, tile)) team.assignMissionTarget(target);
+        }
+    }
+    if (team.focus && isTargetObject(team.focus)) team.coordinateAttack();
+    else team.updateMembers();
 }
 
 function attackOrFinish(team: Team): void {
@@ -227,6 +249,8 @@ export const scriptActions: readonly (ScriptAction | undefined)[] = Object.freez
                 return jumpToLine;
             case 11:
                 return assignNewMission;
+            case 16:
+                return patrolToWaypoint;
             case 46:
                 return attackEnemyStructure;
             case 49:

@@ -10,6 +10,8 @@ export class AiRules {
     // With it set and more than one human, a skirmish computer house takes
     // the next stronger difficulty section (SPEC-DIFF-4).
     public compEasyBonus: boolean = true;
+    // [AI] PatrolScan, Rules+0x1150, in minutes.
+    public patrolScan = .016;
     /**
      * [AI] BuildRefinery, Rules+0x8E4. With Short Game off, retail's defeat
      * check counts the on-map buildings of entry [2] (SPEC-END-16).
@@ -21,6 +23,7 @@ export class AiRules {
         this.buildPower = ini.getArray("BuildPower");
         this.buildRefinery = ini.getArray("BuildRefinery");
         this.buildTech = ini.getArray("BuildTech");
+        this.patrolScan = ini.getDouble("PatrolScan", this.patrolScan);
         this.compEasyBonus = ini.getBool("CompEasyBonus", this.compEasyBonus);
         return this;
     }

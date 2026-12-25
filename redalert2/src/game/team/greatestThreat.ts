@@ -1,6 +1,7 @@
 import { ObjectType } from "@/engine/type/ObjectType";
 import { BuildStatus } from "@/game/gameobject/BuildStatus";
 import { currentMission } from "@/game/gameobject/unit/crush";
+import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { isCrossDeckShot } from "@/game/map/bridgeLevel";
 import { movementRegion, type Region } from "@/game/map/movementRegion";
@@ -8,7 +9,7 @@ import { ArmorType } from "@/game/type/ArmorType";
 import { LandType } from "@/game/type/LandType";
 import { Mission } from "@/game/type/Mission";
 import { VhpScan } from "@/game/type/VhpScan";
-import { coordsOf, distance3, isHumanControlled, type TeamGame, type TeamMember, type TeamTargetObject } from "./Team";
+import { coordsOf, distance3, isHumanControlled, type TeamGame, type TeamTile, type TeamMember, type TeamTargetObject } from "./Team";
 
 // 0x645BB0. Zero asks the leader to supply the weapon flags.
 const quarryFlags = [0, 0, 0x20, 0x40, 8, 0x10, 0x1000, 0x2000, 0, 0x800, 0x8000, 0x10000];
@@ -136,8 +137,80 @@ export function evaluateCandidate(leader: TeamMember, candidate: any, flags: num
     return score === 0 ? undefined : Math.max(1, score);
 }
 
-/** Greatest_Threat 0x6F8DF0, whole-map branch (c:629498-629741).
- * ceiling: flags 1/2 and Foot+0x688 require the range scan of row 1.6d-4. */
+/** Greatest_Threat 0x6F8DF0, c:629743-630119. The radius counts rings
+ * including the centre. Without GuardRange, IsCloseEnough checks each shot. */
+function rangeThreat(leader: TeamMember, game: TeamGame, flags: number, start: TeamTile,
+    onlyHouseEnemy: boolean): TeamMember | undefined {
+    const guard = leader.rules.guardRange ?? 0;
+    const longest = Math.max((leader.primaryWeapon as any).range, (leader.secondaryWeapon as any)?.range ?? 0);
+    // ceiling: stock patrol leaders use the two ordinary weapon slots.
+    // Add the special weapon selectors of c:629770-629791 with those leaders.
+    const n = guard ? Math.trunc(guard) : Math.trunc(longest) + Math.trunc(leader.rules.airRangeBonus ?? 0) + 1;
+    const range = new RangeHelper(game.map.tileOccupation as ConstructorParameters<typeof RangeHelper>[0]);
+    let mask = typeMask(flags);
+    let best = -1;
+    let result: TeamMember | undefined;
+    function consider(obj: any, types: number) {
+        if (onlyHouseEnemy && obj.owner !== leader.owner!.enemyHouse) return;
+        if (guard) {
+            if (distance3(coordsOf(leader), coordsOf(obj)) > guard * 256) return;
+        } else {
+            const weapon = leader.attackTrait!.chosenWeapon(leader, obj, obj.tile, game);
+            if (!weapon || !range.isInWeaponRange(leader as any, obj, weapon, game.rules as any)) return;
+        }
+        const score = evaluateCandidate(leader, obj, flags, types, undefined, false, game);
+        if (score !== undefined && score > best) {
+            best = score;
+            result = obj;
+        }
+    }
+    if (flags & 4) {
+        // ceiling: use creation order within the search box until the port
+        // has the buckets of AircraftTrackerClass (c:629804).
+        const air = game.getAllPlayers().flatMap(p => p.getOwnedObjects())
+            .filter(obj => obj.isTechno() && obj.zone === ZoneType.Air)
+            .sort((a, b) => a.id - b.id);
+        for (const obj of air) {
+            const tile = cell(game, obj);
+            if (tile && Math.abs(tile.rx - start.rx) <= n && Math.abs(tile.ry - start.ry) <= n) {
+                consider(obj, mask | Mask.Infantry | Mask.Vehicle);
+            }
+        }
+    }
+    if (flags === 5) return result;
+    if (flags & 0x10) mask |= Mask.Aircraft;
+    function visit(dx: number, dy: number) {
+        const tile = game.map.tiles.getByMapCoords(start.rx + dx, start.ry + dy);
+        if (!tile || !game.map.isWithinBounds(tile)) return;
+        // 0x6F8960. A nonempty deck hides the entire ground list.
+        // ceiling: port occupation order stands in for retail linked-list order.
+        const objects = game.map.tileOccupation.getGroundObjectsOnTile(tile);
+        const deck = objects.some(obj => obj.onBridge);
+        for (const obj of objects) {
+            if (!!obj.onBridge !== deck || !obj.isTechno() || obj === leader ||
+                (!leader.berserkTrait?.isActive() && game.isAlliedWithObject(leader, obj))) continue;
+            consider(obj, mask);
+            break;
+        }
+        // ceiling: stock difficulty disables wall targets (0x6F8C10).
+    }
+    for (let r = 0; r < n; r++) {
+        for (let x = -r; x <= r; x++) {
+            visit(x, -r);
+            visit(x, r);
+        }
+        for (let y = 1 - r; y < r; y++) {
+            visit(-r, y);
+            visit(r, y);
+        }
+        if (result && (r === Math.trunc(n / 4) || r === Math.trunc(n / 2))) break;
+    }
+    return result;
+}
+
+/** Greatest_Threat 0x6F8DF0. Whole-map branch c:629498-629741.
+ * ceiling: flag 2 needs GetGuardRange(1/2) and its mission-dependent cap.
+ * Foot+0x688 has no port field. */
 export function greatestThreat(leader: TeamMember, game: TeamGame, flags: number, onlyHouseEnemy: boolean): TeamMember | undefined {
     const house = leader.owner;
     if (!house || (onlyHouseEnemy && !house.enemyHouse)) return undefined;
@@ -145,6 +218,7 @@ export function greatestThreat(leader: TeamMember, game: TeamGame, flags: number
     if (prepared === undefined || !prepared) return undefined;
     const start = cell(game, leader);
     if (!start) return undefined;
+    if (prepared & 1) return rangeThreat(leader, game, prepared, start, onlyHouseEnemy);
     const region = leader.type === ObjectType.Aircraft ? undefined :
         movementRegion(game, leader.rules.movementZone!, start);
     // ceiling: creation id order matches live spawns. Map objects still load in
