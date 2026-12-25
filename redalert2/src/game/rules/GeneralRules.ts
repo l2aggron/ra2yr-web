@@ -152,6 +152,8 @@ export class GeneralRules {
     public slaveMinerKickFrameDelay!: number;
     public slaveMinerSlaveScan!: number;
     public harvesterUnit!: string[];
+    public harvestersPerRefinery: number[] = [];
+    public aiSlaveMinerNumber: number[] = [];
     public guardAreaTargetingDelay!: number;
     public normalTargetingDelay!: number;
     // Retail [General]ThreatPerOccupant: the threat an occupied building gains
@@ -317,6 +319,8 @@ export class GeneralRules {
         // by 256 (gamemd.exe.c:569837-569845), so whole cells. Stock 14.
         this.slaveMinerSlaveScan = Math.trunc(Math.trunc(ini.getDouble('SlaveMinerSlaveScan', 14) * 256) / 256);
         this.harvesterUnit = ini.getArray('HarvesterUnit');
+        this.harvestersPerRefinery = ini.getNumberArray('HarvestersPerRefinery').map(Math.trunc);
+        this.aiSlaveMinerNumber = ini.getNumberArray('AISlaveMinerNumber').map(Math.trunc);
         this.hover = new HoverRules().readIni(ini);
         this.infantryBlinkDisguiseTime = ini.getNumber('InfantryBlinkDisguiseTime');
         this.lightningStorm = new LightningStormRules().readIni(ini);

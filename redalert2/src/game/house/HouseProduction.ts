@@ -8,6 +8,7 @@ import { FactoryType, type TechnoRules } from "@/game/rules/TechnoRules";
 import { canBeRecruited, isHumanControlled, type TeamMember } from "@/game/team/Team";
 import { ProductionTrait } from "@/game/trait/ProductionTrait";
 import { computerCanBuild } from "./computerCanBuild";
+import { chooseHarvester } from "./chooseHarvester";
 import { HouseFactory } from "./HouseFactory";
 
 const kinds = [ObjectType.Vehicle, ObjectType.Infantry, ObjectType.Aircraft];
@@ -36,6 +37,7 @@ function kindOf(factory: FactoryType): ObjectType | undefined {
 
 export class HouseProduction {
     private readonly choices = new Map<Player, Map<ObjectType, TechnoRules>>();
+    private readonly noOre = new Set<Player>();
     private readonly latched = new Set<Player>();
     // Insertion order is FactoryClass creation order, including after a building starts again.
     private readonly items = new Map<Building, HouseFactory>();
@@ -56,15 +58,20 @@ export class HouseProduction {
         return this.choices.get(house)?.get(kind);
     }
 
+    markNoOre(house: Player): void {
+        this.noOre.add(house);
+    }
+
     chooseFor(house: Player): void {
         if (house.iq >= this.game.rules.iq.production) this.latched.add(house);
         if (this.game.currentTick % 8 !== 0) return;
         let open = this.choices.get(house);
         if (!open) this.choices.set(house, open = new Map());
-        // ceiling: row 3.4b-2 puts the harvester test before the vehicle team choice.
         for (const kind of kinds) {
             if (open.has(kind)) continue;
-            const type = this.chooseType(house, kind);
+            const harvester = kind === ObjectType.Vehicle
+                ? chooseHarvester(house, this.game, this.noOre.has(house)) : undefined;
+            const type = harvester ?? this.chooseType(house, kind);
             if (type) open.set(kind, type);
         }
     }
@@ -168,6 +175,7 @@ export class HouseProduction {
     debugState() {
         return {
             houses: this.game.getAllPlayers().map((house: Player) => ({
+                noOre: this.noOre.has(house),
                 latched: this.latched.has(house),
                 choices: kinds.map(kind => this.choice(house, kind)?.index ?? -1),
             })),
@@ -182,7 +190,7 @@ export class HouseProduction {
     pushHash(out: number[]): void {
         const { houses, items } = this.debugState();
         out.push(houses.length);
-        for (const h of houses) out.push(+h.latched, ...h.choices);
+        for (const h of houses) out.push(+h.latched, +h.noOre, ...h.choices);
         out.push(items.length);
         for (const i of items) out.push(i.building, i.kind, i.index, i.stage, i.rate, i.timerStart,
             i.price, i.balance, +i.onHold, i.retryAt);

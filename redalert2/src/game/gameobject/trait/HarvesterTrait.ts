@@ -1,4 +1,5 @@
 import { fnv32a } from '@/util/math';
+import { ObjectType } from '@/engine/type/ObjectType';
 import { NotifyTick } from './interface/NotifyTick';
 import { ReturnOreTask } from '../task/harvester/ReturnOreTask';
 import { GatherOreTask } from '../task/harvester/GatherOreTask';
@@ -62,7 +63,12 @@ export class HarvesterTrait {
         }
     }
     /** Called by the long scan that found no ore, on the tick it failed. */
-    enterLookingForOreSite(tick: number): void {
+    enterLookingForOreSite(tick: number, unit: any, world: any): void {
+        // House+0x242 (asm:1428285-1428308). ceiling: keep the SPEC-HARV-5
+        // wake-up after a failed scan. Only production reads this latch.
+        if (unit.type === ObjectType.Vehicle && unit.rules.harvester) {
+            world.houseProduction?.markNoOre(unit.owner);
+        }
         this.status = HarvesterStatus.LookingForOreSite;
         this.lookingForOreSiteSince = tick;
     }

@@ -25,8 +25,11 @@ export class IqRules {
     public guardArea: number = 4;
     // ceiling: stock value until the constructor default is traced.
     public production = 5;
+    // Rules+0x1458 (asm:1062767, 1079872).
+    public harvester = 3;
     readIni(ini: any): this {
         this.maxIqLevels = ini.getNumber("MaxIQLevels", this.maxIqLevels);
+        this.harvester = Math.trunc(ini.getNumber("Harvester", this.harvester));
         this.production = Math.trunc(ini.getNumber("Production", this.production));
         this.scatter = ini.getNumber("Scatter", this.scatter);
         this.autoCrush = ini.getNumber("AutoCrush", this.autoCrush);

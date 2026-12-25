@@ -1,6 +1,7 @@
 import { ObjectType } from '@/engine/type/ObjectType';
 interface CountryRules {
     id: string;
+    parentCountry: string;
     side: string;
     name: string;
     multiplay: boolean;
@@ -22,6 +23,9 @@ export class Country {
     }
     get id(): string {
         return this.rules.id;
+    }
+    get parentCountry(): string {
+        return this.rules.parentCountry;
     }
     get side(): string {
         return this.rules.side;

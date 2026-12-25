@@ -84,7 +84,7 @@ export class GatherOreTask extends Task {
                     : this.initialTarget), true);
             harvester.lastOreSite = this.target;
             if (!this.target) {
-                harvester.enterLookingForOreSite(this.game.currentTick);
+                harvester.enterLookingForOreSite(this.game.currentTick, unit, this.game);
                 const refinery = this.getRefineryOnTile(unit.tile);
                 if (refinery && unit.unitOrderTrait.getTasks().length === 1) {
                     const canFly = unit.rules.movementZone === MovementZone.Fly;
@@ -140,7 +140,7 @@ export class GatherOreTask extends Task {
                         }
                         const alternativeTarget = this.findClosestReachableOreSite(unit, unit.tile, true, true);
                         if (!alternativeTarget) {
-                            harvester.enterLookingForOreSite(this.game.currentTick);
+                            harvester.enterLookingForOreSite(this.game.currentTick, unit, this.game);
                             return true;
                         }
                         this.target = alternativeTarget;
