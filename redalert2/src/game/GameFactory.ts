@@ -45,6 +45,8 @@ import type { MapBasic } from '../data/map/MapBasic';
 import type { IniSection } from '../data/IniSection';
 import { mergeMapIni, readMapHouse } from './MapHouses';
 import { TeamData } from './team/TeamData';
+import { AiTriggerSelection } from './team/AiTriggerSelection';
+import { readAiTriggers, type AiTriggerType } from './team/AiTriggerType';
 // Last: it reaches the move tasks, which must not load before the traits above (AppBootImports.test.ts).
 import { HouseProduction } from "./house/HouseProduction";
 interface GameMode {
@@ -120,7 +122,8 @@ export class GameFactory {
         if (gameOpts.campaign) {
             // No `@@NEUTRAL@@` house: the map's houses are all the houses
             // (SPEC-HSCN-12); the civilian house is found by side (PlayerList).
-            this.createCampaignHouses(game, gameOptions, playerFactory, rules, gameOpts.campaign.difficulty);
+            this.createCampaignHouses(game, gameOptions, playerFactory, rules, gameOpts.campaign.difficulty,
+                readAiTriggers(aiConfig, gameOptions, game.teamData, rules));
             return game;
         }
         const randomGen: GameOptRandomGen = GameOptRandomGen.factory(randomSeed1, randomSeed2);
@@ -228,7 +231,8 @@ export class GameFactory {
      * never by `Multiplay=`: sov03umd's player house has a map country with
      * `Multiplay=no` and stays the human house.
      */
-    private static createCampaignHouses(game: Game, mapFile: GameCreationOptions, playerFactory: PlayerFactory, rules: Rules, slider: CampaignDifficulty): void {
+    private static createCampaignHouses(game: Game, mapFile: GameCreationOptions, playerFactory: PlayerFactory, rules: Rules, slider: CampaignDifficulty, lines: AiTriggerType[]): void {
+        const ratios: number[] = [];
         const mapHouseNames = mapFile.houseNames ?? [];
         // No [Houses] value: one house per HouseType, the type its own.
         const houses: { name: string; countryName: string | undefined }[] = mapHouseNames.length
@@ -258,6 +262,7 @@ export class GameFactory {
             const player = playerFactory.createCombatant(name, country, undefined, fields.color, isAi, undefined, undefined, fields.techLevel, difficultyIndex);
             // A campaign house has no session IQ (the skirmish MaxIQLevels of
             // PlayerFactory): it takes its section's `IQ=`.
+            ratios.push(fields.ratioAITriggerTeam);
             player.iq = fields.iq;
             player.edge = fields.edge;
             // ScenarioClass::ReadMapINI sets IsInPlayerControl on the player
@@ -268,6 +273,7 @@ export class GameFactory {
             game.addPlayer(player);
         });
         this.allyCampaignHouses(game);
+        game.aiTriggers = new AiTriggerSelection(game, lines, slider, !!mapFile.basic?.ignoreGlobalAITriggers, ratios);
         game.houseProduction = new HouseProduction(game);
     }
     /**

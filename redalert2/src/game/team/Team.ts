@@ -260,6 +260,7 @@ export interface TeamTileObject extends Partial<TeamTargetObject> {
 export interface TeamGame {
     isValidTarget(obj: unknown): boolean;
     alliances: { haveSharedIntel(a: unknown, b: unknown): boolean };
+    aiTriggers?: import("./AiTriggerSelection").AiTriggerSelection;
     isAlliedWithObject(source: { owner?: TeamHouse }, target: any): boolean;
     createTarget(obj: unknown, tile: TeamTile): unknown;
     /** The retail TeamClass vector, in creation order. */
@@ -401,7 +402,7 @@ function distSq(obj: TeamMember, x: number, y: number): number {
 }
 
 /** InLimbo (ObjectClass+0x81), independent of IsInPlayfield (+0x3D5). */
-function isInLimbo(obj: { isSpawned: boolean; limboData?: unknown }): boolean {
+export function isInLimbo(obj: { isSpawned: boolean; limboData?: unknown }): boolean {
     return !obj.isSpawned || (obj.limboData !== undefined && obj.limboData !== null);
 }
 
@@ -421,7 +422,7 @@ function isLiveMember(obj: TeamMember): boolean {
  * factory (ExitFactoryTask), a unit boarding a transport, a tank entering a Tank Bunker. Upgrade
  * path: a contact list on the object, written where those links start and end.
  */
-function hasRadioContact(obj: TeamMember): boolean {
+export function hasRadioContact(obj: TeamMember): boolean {
     const radio = obj.traits?.find(DockableTrait) as DockableTrait | undefined;
     return !!(radio?.dock || radio?.reservedDock);
 }
@@ -863,7 +864,7 @@ export class Team {
     /**
      * +0x64/+0x6C: the suspend timer (SPEC-TEAM-25), from the constructor as the guard timer
      * (c:617169-617170). Its only writer is 0x6EC250, the house AI's suspension of low-priority
-     * teams (c:619814-619830, row 3.4), so in the port only tests set it.
+     * teams (c:619814-619830, row 3.4d), so in the port only tests set it.
      */
     suspendTimer: TeamTimer;
 
@@ -872,7 +873,6 @@ export class Team {
      * of the vector (c:617193-617203), the six counts 0 (c:617248), the zone on the waypoint cell
      * (c:617255-617258), +0xDC + 1 (c:617260), the tag (c:617261-617268), the cursor at -1
      * (c:617269-617271).
-     * ceiling: `IsBaseDefense` (+0xF6) raises a house counter (+0x566C, c:617253-617254); row 3.4.
      */
     constructor(readonly game: TeamGame, type: TeamType, owner: TeamHouse) {
         this.type = type;
@@ -885,6 +885,7 @@ export class Team {
             this.zone = game.map.getTileAtWaypoint(type.waypoint);
         }
         type.liveInstances++;
+        game.aiTriggers?.teamMade(this);
         if (type.tagName !== null) {
             // ceiling: exact id match; retail finds the TagType with `_strcmpi`. Stock tag ids are digits.
             this.tag = game.triggers.createTeamTag(type.tagName);
@@ -1944,14 +1945,14 @@ export class Team {
      * The destructor 0x6E8DE0 (c:617326-617425): every member is liberated, the TeamType's live
      * instances drop by 1, the tag goes, and the team leaves the vector with the rest shifted, so
      * the order holds.
-     * ceiling: the AITrigger success or failure (c:617332-617338) and the IsBaseDefense house
-     * counter (c:617340-617348) belong to row 3.4; the delete of a transient TeamType when +0x74
+     * ceiling: the delete of a transient TeamType when +0x74
      * is on (c:617418-617423) has no setter of +0x74 yet.
      */
     destroy(): void {
         if (this.isDestroyed) {
             return;
         }
+        this.game.aiTriggers?.teamEnded(this);
         while (this.members.length > 0) {
             this.liberateMember(this.members[0]);
         }

@@ -97,6 +97,8 @@ export function findHouseColor(colors: Map<string, Color>, name: string): Color 
 
 /** The fields of a house section that HouseClass::ReadFromINI 0x500B40 reads and the port keeps. */
 export interface MapHouseFields {
+    /** Percent chance to try AI triggers (house+0x565C). */
+    ratioAITriggerTeam: number;
     /** `TechLevel` (house+0x1D4); undefined when the key is absent. */
     techLevel?: number;
     /**
@@ -132,7 +134,7 @@ function campaignDelta(slider: CampaignDifficulty, easy: number, hard: number): 
 
 /**
  * The house section keys of 0x500B40 (c:216958-217165), in the port's shape.
- * ceiling: `UIName`, `RatioAITriggerTeam`, `RatioTeamAircraft`,
+ * ceiling: `UIName`, `RatioTeamAircraft`,
  * `RatioTeamInfantry`, `RatioTeamUnits`, `PercentBuilt`, `NodeCount` and the
  * base nodes are not read; their readers are the AI rows (queue 1.6, 3.x).
  */
@@ -149,6 +151,7 @@ export function readMapHouse(
     const playerControl = section?.getBool('PlayerControl') ?? false;
     const credits = Math.imul(readInt(section, 'Credits', 0), 100);
     return {
+        ratioAITriggerTeam: readInt(section, 'RatioAITriggerTeam', 100),
         techLevel: techLevelText.trim() === '' ? undefined : atoi(techLevelText),
         credits: playerControl ? Math.max(0, (credits + campaignDelta(slider, campaignMoneyDeltaEasy, campaignMoneyDeltaHard)) | 0) : credits,
         playerControl,

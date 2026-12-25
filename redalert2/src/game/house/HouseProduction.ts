@@ -20,6 +20,7 @@ function computer(house: Player, game: Game): boolean {
 export function updateComputerHouses(game: Game): void {
     for (const house of game.getAllPlayers()) {
         if (!computer(house, game)) continue;
+        game.aiTriggers?.update(house);
         game.houseProduction?.chooseFor(house);
     }
 }

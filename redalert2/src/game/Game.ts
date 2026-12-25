@@ -123,6 +123,7 @@ export class Game {
     public triggers = new TriggerManager();
     // TeamTypes, ScriptTypes and TaskForces of aimd.ini and the map (GameFactory.create, SPEC-TEAM-1).
     public teamData?: TeamData;
+    declare aiTriggers?: import("./team/AiTriggerSelection").AiTriggerSelection;
     declare houseProduction?: HouseProduction;
     // The live teams in creation order, retail's TeamClass vector (game/team/Team.ts, SPEC-TEAM-44).
     public teams: Team[] = [];
@@ -1075,7 +1076,6 @@ export class Game {
         updateTeams(this);
         if (this.houseProduction) {
             this.houseProduction.tickItems();
-            updateComputerHouses(this);
         }
         // Retail HouseClass::Update checks the savour timer at its start and
         // runs the defeat check later (c:210205-210265), so the end comes
@@ -1084,6 +1084,7 @@ export class Game {
             this.currentTick >= this.savourEndTick) {
             this.end();
         }
+        if (this.houseProduction) updateComputerHouses(this);
         // Retail LogicClass::Update 0x55AFB0 updates every house at the end of
         // the frame, after the object, locomotion and team loops
         // (asm:614110-614129). HouseClass::Update 0x4F8440 runs the defeat
@@ -1439,6 +1440,7 @@ export class Game {
         }
         // The teams (SPEC-TEAM-50); nothing while there is none, so a game with no team keeps its hash.
         pushTeamsHash(out, this);
+        this.aiTriggers?.pushHash(out);
         this.houseProduction?.pushHash(out);
     }
     /** The fields `getHashFields` folds, as JSON values, in the same key order. */
@@ -1447,6 +1449,7 @@ export class Game {
             countdownTimer: this.countdownTimer.debugGetState(),
             afterTick: this.afterTickCallbacks.map((entry) => ({ kind: entry.kind, subject: entry.subjectId })),
             ...(this.teams.length ? { teams: debugTeams(this) } : {}),
+            ...(this.aiTriggers ? { aiTriggers: this.aiTriggers.debugState() } : {}),
             ...(this.houseProduction ? { houseProduction: this.houseProduction.debugState() } : {}),
         };
     }

@@ -36,6 +36,16 @@ const prereqCategoryMap = new Map<PrereqCategory, string>([
     [PrereqCategory.Proc, 'PrerequisiteProc']
 ]);
 export class GeneralRules {
+    // ceiling: stock rules supply these lists and the switch. Trace constructor defaults for mods.
+    public teamDelays = [2000, 2500, 3500];
+    public totalAITeamCap = [30, 30, 30];
+    public minimumAIDefensiveTeams = [1, 1, 1];
+    public maximumAIDefensiveTeams = [2, 2, 2];
+    public useMinDefenseRule = true;
+    public aiTriggerSuccessWeightDelta = 1;
+    public aiTriggerFailureWeightDelta = -1;
+    public aiTriggerTrackRecordCoefficient = 1;
+    public aiMinorSuperReadyPercent = 0.8;
     // ceiling: stock values until the constructor defaults are traced.
     public fillEarliestTeamProbability = [100, 100, 100];
     public placementDelay = 0.05;
@@ -234,6 +244,15 @@ export class GeneralRules {
     // redalert2/src/game/gas/windTable.ts.
     public windDirection!: number;
     public readIni(ini: IniReader): void {
+        for (const key of ['teamDelays', 'totalAITeamCap', 'minimumAIDefensiveTeams', 'maximumAIDefensiveTeams'] as const) {
+            const values = ini.getNumberArray(key[0].toUpperCase() + key.slice(1));
+            if (values.length) this[key] = values.map(Math.trunc);
+        }
+        this.useMinDefenseRule = ini.getBool('UseMinDefenseRule', true);
+        this.aiTriggerSuccessWeightDelta = ini.getNumber('AITriggerSuccessWeightDelta', 1);
+        this.aiTriggerFailureWeightDelta = ini.getNumber('AITriggerFailureWeightDelta', -1);
+        this.aiTriggerTrackRecordCoefficient = ini.getNumber('AITriggerTrackRecordCoefficient', 1);
+        this.aiMinorSuperReadyPercent = ini.getNumber('AIMinorSuperReadyPercent', 0.8);
         const probability = ini.getNumberArray('FillEarliestTeamProbability');
         if (probability.length) this.fillEarliestTeamProbability = probability.map(Math.trunc);
         this.placementDelay = ini.getDouble('PlacementDelay', this.placementDelay);
