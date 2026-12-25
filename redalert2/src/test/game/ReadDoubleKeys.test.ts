@@ -179,7 +179,7 @@ const ROWS: Row[] = [
     ["SpyMoneyStealPercent", "General", "f32", 1074085, "game/rules/GeneralRules.ts"],
     ["PurifierBonus", "General", "f32", 1074102, "game/rules/GeneralRules.ts"],
     ["AIUseTurbineUpgradeProbability", "General", "f64", 1074212, null],
-    ["AIMinorSuperReadyPercent", "General", "f32", 1074329, null],
+    ["AIMinorSuperReadyPercent", "General", "f32", 1074329, "game/rules/GeneralRules.ts"],
     ["AICaptureWoundedMark", "General", "f32", 1074693, "game/rules/GeneralRules.ts"],
     ["CloakDelay", "General", "f64", 1075142, "game/rules/GeneralRules.ts"],
     ["GameSpeedBias", "General", "f64", 1075152, null],
@@ -221,9 +221,9 @@ const ROWS: Row[] = [
     ["WallBuildSpeedCoefficient", "General", "f64", 1076008, "game/rules/GeneralRules.ts"],
     ["ConditionYellowSparkingProbability", "General", "f64", 1076018, null],
     ["ConditionRedSparkingProbability", "General", "f64", 1076028, null],
-    ["AITriggerSuccessWeightDelta", "General", "f64", 1076038, null],
-    ["AITriggerFailureWeightDelta", "General", "f64", 1076048, null],
-    ["AITriggerTrackRecordCoefficient", "General", "f64", 1076058, null],
+    ["AITriggerSuccessWeightDelta", "General", "f64", 1076038, "game/rules/GeneralRules.ts"],
+    ["AITriggerFailureWeightDelta", "General", "f64", 1076048, "game/rules/GeneralRules.ts"],
+    ["AITriggerTrackRecordCoefficient", "General", "f64", 1076058, "game/rules/GeneralRules.ts"],
     ["RadarEventSpeed", "General", "f32", 1076091, "game/rules/general/RadarRules.ts"],
     ["RadarEventRotationSpeed", "General", "f32", 1076100, "game/rules/general/RadarRules.ts"],
     ["RadarEventColorSpeed", "General", "f32", 1076168, "game/rules/general/RadarRules.ts"],
@@ -383,8 +383,8 @@ describe('retail ReadDouble key fixture', () => {
             ROWS.filter((row) => row[2] === store && (row[4] !== null) === isRead).length;
         expect(ROWS.length).toBe(319);
         expect(new Set(ROWS.map(([key, section]) => `${section}:${key}`)).size).toBe(319);
-        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 95, 16, 28]);
-        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 74, 6, 14]);
+        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([58, 98, 16, 28]);
+        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([28, 71, 6, 14]);
     });
 
     test('AC-5: no listed key is read by getNumber or getFixed', () => {

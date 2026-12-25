@@ -249,10 +249,10 @@ export class GeneralRules {
             if (values.length) this[key] = values.map(Math.trunc);
         }
         this.useMinDefenseRule = ini.getBool('UseMinDefenseRule', true);
-        this.aiTriggerSuccessWeightDelta = ini.getNumber('AITriggerSuccessWeightDelta', 1);
-        this.aiTriggerFailureWeightDelta = ini.getNumber('AITriggerFailureWeightDelta', -1);
-        this.aiTriggerTrackRecordCoefficient = ini.getNumber('AITriggerTrackRecordCoefficient', 1);
-        this.aiMinorSuperReadyPercent = ini.getNumber('AIMinorSuperReadyPercent', 0.8);
+        this.aiTriggerSuccessWeightDelta = ini.getDouble('AITriggerSuccessWeightDelta', 1);
+        this.aiTriggerFailureWeightDelta = ini.getDouble('AITriggerFailureWeightDelta', -1);
+        this.aiTriggerTrackRecordCoefficient = ini.getDouble('AITriggerTrackRecordCoefficient', 1);
+        this.aiMinorSuperReadyPercent = X87Chop.toFloat32(ini.getDouble('AIMinorSuperReadyPercent', Math.fround(0.8)));
         const probability = ini.getNumberArray('FillEarliestTeamProbability');
         if (probability.length) this.fillEarliestTeamProbability = probability.map(Math.trunc);
         this.placementDelay = ini.getDouble('PlacementDelay', this.placementDelay);
