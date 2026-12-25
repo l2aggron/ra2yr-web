@@ -1,4 +1,7 @@
 import { ObjectType } from "@/engine/type/ObjectType";
+import { SpeedType } from "@/game/type/SpeedType";
+import { EventType } from "@/game/event/EventType";
+import { nearByLocation } from "@/game/map/nearByLocation";
 import type { Game } from "@/game/Game";
 import type { Player } from "@/game/Player";
 import { getZoneType } from "@/game/gameobject/unit/ZoneType";
@@ -15,33 +18,47 @@ export function reinforcementFacing(edge: number): number {
     return ((-byte / 256) * 360 + 360) % 360;
 }
 
-/** Action 7, 0x65D8E0. The TeamType owns the script and keeps the guard line for later calls. */
-export function reinforce(game: Game, type: TeamType): boolean {
+/** Actions 7 and 80, 0x65D8E0. The TeamType owns the script and keeps the guard line for later calls. */
+export function reinforce(game: Game, type: TeamType, waypoint?: number): boolean {
     const entries = type.taskForce?.entries;
     if (!entries?.length) return false;
     const force = entries.map(({ count, type, typeName }) => ({ count, rules: game.rules.getObject(typeName, type) }));
-    // ceiling: rows 1.7b and 1.7c own transport loading, storage and paradrops.
-    if (type.droppod || (type.full && force.some(({ rules }) => rules.passengers > 0))) {
-        console.warn(`[Reinforcement] Unsupported transport or paradrop for ${type.id}`);
+    // ceiling: no Storage fill, aircraft cargo or +0x3D4 loaner flag. Row 1.7c owns paradrops.
+    const airTransport = force.some(({ rules }) => rules.type === ObjectType.Aircraft && rules.passengers > 0);
+    if (type.droppod || (type.full && airTransport)) {
+        console.warn(`[Reinforcement] Unsupported aircraft transport or paradrop for ${type.id}`);
         return false;
     }
+    const naval = force.some(({ rules }) => rules.naval);
+    const groups = force.map(({ count, rules }) => ({
+        count, rules, transport: type.full && rules.type === ObjectType.Vehicle &&
+            rules.passengers > 0 && (!naval || rules.naval),
+    })).filter(group => group.count > 0);
+    const head = groups.filter(group => group.transport).at(-1) ?? groups.at(-1);
+    if (!head) return false;
     type.script ??= new ScriptType(type.id);
     if (!type.script.lines.length) type.script.lines.push({ action: 5, argument: 0 });
     const owner = resolveTeamOwner(game, type) as Player | undefined;
     if (!owner) return false;
     // ceiling: reject a missing tile before creation until the unset retail waypoint is known.
-    const tile = game.map.getTileAtWaypoint(type.waypoint);
-    if (!tile) {
-        console.warn(`[Reinforcement] No tile at waypoint ${type.waypoint} for ${type.id}`);
+    const origin = game.map.getTileAtWaypoint(waypoint ?? type.waypoint);
+    if (!origin) {
+        console.warn(`[Reinforcement] No tile at waypoint ${waypoint ?? type.waypoint} for ${type.id}`);
         return false;
     }
+
+    // ceiling: row 1.7d owns infantry exits from buildings. Preflight the cell
+    // before creating any objects so a failed search cannot strand cargo in limbo.
+    const near = waypoint !== undefined && game.map.isWithinBounds(origin);
+    const tile = near ? nearByLocation(game, origin, head.rules.speedType) : origin;
+    if (!tile) return false;
 
     // 0x65DD30 bypasses Max and joins every member in limbo before placement.
     const team = new Team(game, type, owner);
     team.isForcedActive = true;
     team.isUnderStrength = false;
-    const units = [];
-    for (const { count, rules } of force) {
+    const transports = [], cargo = [];
+    for (const { count, rules, transport } of groups) {
         for (let i = 0; i < count; i++) {
             const unit = game.createUnitForPlayer(rules, owner);
             // ceiling: verify country bonuses in the constructor for level 1.
@@ -54,24 +71,39 @@ export function reinforce(game: Game, type: TeamType): boolean {
             }
             team.addMember(unit, false, true);
             unit.teamInitiated = true;
-            units.push(unit);
+            (transport ? transports : cargo).push(unit);
         }
     }
-    if (!units.length) {
-        team.destroy();
-        return false;
+    // 0x4733A0 splices the whole chain without capacity checks.
+    // EvacuateTransportTask pops from the end, so append in creation order.
+    const carrier = transports.at(-1);
+    if (carrier) {
+        for (const passenger of cargo) {
+            passenger.limboData = { selected: false, inTransport: true };
+            carrier.transportTrait.units.push(passenger);
+        }
     }
 
-    // ceiling: row 1.7b adds infantry building exits and the allied arrival ring.
     // 0x65E010 uses one cell, newest first. The empty order queue gives Guard.
-    const facing = reinforcementFacing(owner.edge);
+    // ceiling: spawnObject has no failed-Unlimbo result for the outside-map retry.
+    const units = carrier ? transports : cargo;
+    const facing = near ? 0 : reinforcementFacing(owner.edge);
+    const deck = near && head.rules.speedType !== SpeedType.Float && tile.onBridgeLandType !== undefined
+        ? game.map.tileOccupation.getBridgeOnTile(tile) : undefined;
     for (const unit of units.reverse()) {
         if (unit.type === ObjectType.Infantry) unit.position.subCell = 0;
         unit.direction = unit.type === ObjectType.Aircraft ? (facing + 180) % 360 : facing;
-        // ceiling: an aircraft starts on the ground; retail gives it the flight level (0x414310). Row 1.7b.
-        unit.zone = getZoneType(tile.landType);
+        // ceiling: aircraft start on the ground even outside the usable area (0x414310).
+        if (deck) {
+            unit.onBridge = true;
+            unit.position.tileElevation = deck.tileElevation;
+        }
+        unit.zone = getZoneType(deck ? tile.onBridgeLandType : tile.landType);
         unit.inPlayfield = game.map.isWithinBounds(tile);
         game.spawnObject(unit, tile);
     }
+    // 0x660B80. Snapshot allies at arrival. The view owns the eight entries.
+    const recipients = game.getAllPlayers().filter((p: Player) => p === owner || game.alliances.isAlliedWith(owner, p));
+    game.events.dispatch({ type: EventType.ReinforcementArrival, recipients, tile: origin });
     return true;
 }

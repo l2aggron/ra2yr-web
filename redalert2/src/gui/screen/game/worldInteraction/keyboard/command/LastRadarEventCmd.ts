@@ -47,6 +47,9 @@ export class LastRadarEventCmd {
     }
     handleGameEvent(gameEvent: any): void {
         switch (gameEvent.type) {
+            case EventType.ReinforcementArrival:
+                if (gameEvent.recipients.includes(this.player)) this.recordEvent(gameEvent.tile);
+                break;
             case EventType.RadarEvent:
                 if (gameEvent.target === this.player) {
                     this.recordEvent(gameEvent.tile);

@@ -1,5 +1,8 @@
+import { LastRadarEventCmd } from '@/gui/screen/game/worldInteraction/keyboard/command/LastRadarEventCmd';
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, test } from 'bun:test';
+import { EvacuateTransportTask } from '@/game/gameobject/task/EvacuateTransportTask';
+import { SpeedType } from '@/game/type/SpeedType';
 import { IniFile } from '@/data/IniFile';
 import { TriggerReader } from '@/data/map/trigger/TriggerReader';
 import { ObjectType } from '@/engine/type/ObjectType';
@@ -17,17 +20,28 @@ function scene() {
     const owner = Object.assign(house('YuriCountry', { countryId: 2, isAi: true }), { edge: 0 });
     const other = house('Russians', { countryId: 1 });
     const tile = { rx: 10, ry: 11 };
-    const game: any = fakeGame([other, owner], { waypoints: { 1: tile } });
+    const target = { rx: 20, ry: 21, z: 0 };
+    const game: any = fakeGame([other, owner], { waypoints: { 1: tile, 2: target } });
+    Object.assign(game.map, {
+        tiles: { getMapSize: () => ({ width: 40, height: 40 }), getByMapCoords: (rx: number, ry: number) => ({ rx, ry, z: 0 }) },
+        terrain: { getPassableSpeed: () => 1 },
+        getGroundObjectsOnTile: () => [],
+    });
+    const events: any[] = [];
+    game.events = { dispatch: (event: any) => events.push(event) };
+    game.alliances.isAlliedWith = () => false;
     game.teamData = new TeamData({} as any);
     const type = teamType([tanks, troops], { houseName: owner.name, waypoint: 1, max: 1 });
     Object.assign(game.teamData.findOrAllocateTeamType(type.id), type);
     const live = game.teamData.teamTypes[0] as typeof type;
     const made: any[] = [], placed: any[] = [], tags: unknown[] = [];
-    game.rules.getObject = (name: string, type: ObjectType) => ({ name, type, passengers: name === 'APOCARRIER' ? 4 : 0 });
+    game.rules.getObject = (name: string, type: ObjectType) => ({ name, type, naval: name === 'YHVR', passengers: ['YHVR', 'FV'].includes(name) ? 1 : 0 });
     game.createUnitForPlayer = (rules: any, player: typeof owner) => {
         const obj: any = unit(player, rules.type, rules.name);
+        Object.assign(obj.rules, rules, { size: 3, sizeLimit: 1 });
+        if (rules.passengers) obj.transportTrait = { units: [] };
         obj.isSpawned = false;
-        obj.position.subCell = 3;
+        obj.position = { ...obj.position, subCell: 3, tileElevation: 0 };
         obj.xp = 0.4;
         obj.veteranTrait = { setRelativeXP: (xp: number) => obj.xp = xp };
         made.push(obj);
@@ -39,11 +53,11 @@ function scene() {
         obj.isSpawned = true;
         placed.push(obj);
     };
-    function fire(action = 7, id = 'test-Team') {
-        new TriggerExecutorFactory().create({ type: action, params: [0, id] }, { name: 'test', house: other }).execute(game);
+    function fire(action = 7, id = 'test-Team', waypoint = 2) {
+        new TriggerExecutorFactory().create({ type: action, params: [0, id, 0, 0, 0, 0, waypoint] }, { name: 'test', house: other }).execute(game);
         return game.teams.at(-1) as Team;
     }
-    return { game, owner, type: live, tile, made, placed, tags, fire };
+    return { game, owner, target, events, type: live, tile, made, placed, tags, fire };
 }
 
 test('1.7 AC-1', () => {
@@ -159,15 +173,11 @@ test('1.7 AC-16', () => {
     }
 });
 test('1.7 AC-17', () => {
-    for (const droppod of [true, false]) {
-        const s = scene();
-        s.type.droppod = droppod;
-        s.type.full = !droppod;
-        if (!droppod) s.type.taskForce!.entries.push(entry(1, ObjectType.Vehicle, 'APOCARRIER'));
-        s.fire();
-        expect(s.made).toHaveLength(0);
-        expect(s.game.teams).toHaveLength(0);
-    }
+    const s = scene();
+    s.type.droppod = true;
+    s.fire();
+    expect(s.made).toHaveLength(0);
+    expect(s.game.teams).toHaveLength(0);
 });
 test('1.7 AC-23', () => {
     const s = scene();
@@ -180,10 +190,10 @@ test('1.7 AC-23', () => {
 
 const res = locateGameRes();
 let engine: ReturnType<typeof loadHeadlessEngine>;
-async function mission() {
-    const mapFile: any = loadMapFile(await (engine ??= loadHeadlessEngine(res.dir!)), 'sov06lmd.map');
+async function mission(name = 'sov06lmd.map') {
+    const mapFile: any = loadMapFile(await (engine ??= loadHeadlessEngine(res.dir!)), name);
     const game = await createHeadlessGame({
-        mapFile, gameOpts: createCampaignGameOpts('sov06lmd.map', 6), gameId: 'reinforcements',
+        mapFile, gameOpts: createCampaignGameOpts(name, 6), gameId: 'reinforcements',
         timestamp: 1_765_670_400_000, localPlayerName: mapFile.basic.player,
     });
     game.start();
@@ -277,4 +287,155 @@ describe.skipIf(!res.dir)('sov06lmd', () => {
         }
         expect(await run()).toBe(await run());
     }, 60000);
+});
+
+function convoy(full = true, second = 'FV') {
+    const s = scene();
+    s.type.full = full;
+    s.type.taskForce!.entries.push(entry(1, ObjectType.Vehicle, 'FV'), entry(1, ObjectType.Vehicle, second));
+    return s;
+}
+
+test('1.7b AC-1', () => {
+    const s = convoy();
+    s.fire();
+    expect(s.made[6].transportTrait.units.map((u: any) => s.made.indexOf(u))).toEqual([0,1,2,3,4]);
+});
+test('1.7b AC-2', () => {
+    const s = convoy();
+    s.fire();
+    expect(s.made[6].transportTrait.units).toHaveLength(5);
+});
+test('1.7b AC-3', () => {
+    const s = convoy(true, 'YHVR');
+    s.fire();
+    expect(s.made[6].transportTrait.units.at(-1) === s.made[5]).toBe(true);
+});
+test('1.7b AC-4', () => {
+    const s = convoy();
+    const team = s.fire();
+    expect(s.made).toHaveLength(7);
+    for (const u of s.made.slice(0,5)) {
+        expect(u.limboData).toEqual({ selected: false, inTransport: true });
+        expect(!u.isSpawned && u.teamInitiated && team.members.includes(u)).toBe(true);
+    }
+});
+test('1.7b AC-5 unload the newest passenger first', () => {
+    const s = convoy();
+    s.fire();
+    const carrier = s.made[6];
+    carrier.tile.z = 0;
+    s.game.map.mapBounds = { isWithinBounds: () => true };
+    s.game.map.tileOccupation = { getBridgeOnTile: () => undefined };
+    s.game.map.terrain.findObstacles = () => [];
+    s.game.map.getTileZone = () => carrier.zone;
+    for (const u of carrier.transportTrait.units) {
+        u.isInfantry = () => u.type === ObjectType.Infantry;
+        u.unitOrderTrait = { unmarkNextQueuedOrder() {}, addTask() {} };
+    }
+    const exits: number[] = [];
+    s.game.unlimboObject = (u: any) => exits.push(s.made.indexOf(u));
+    const task = new EvacuateTransportTask(s.game, true);
+    task.onStart(carrier);
+    task.onTick(carrier);
+    expect(exits).toEqual([4]);
+});
+test('1.7b AC-6', () => {
+    const s = convoy(false);
+    s.fire();
+    expect(s.placed).toHaveLength(7);
+});
+test('1.7b AC-7', () => {
+    const s = convoy();
+    s.fire();
+    expect(s.placed.map(u => s.made.indexOf(u))).toEqual([6,5]);
+    expect(s.made[5].transportTrait.units).toHaveLength(0);
+});
+test('1.7b AC-8 read action waypoint', () => {
+    const actions = new IniFile('[Actions]\nT=1,80,0,ABC,0,0,0,0,C\n').getSection('Actions');
+    const list = (new TriggerReader() as any).readActions(actions).actions.get('T');
+    expect(list?.map((a: any) => [a.type, a.params[1], a.params[6]])).toEqual([[80, 'ABC', 2]]);
+});
+test('1.7b AC-8', () => {
+    const s = scene();
+    s.fire(80);
+    expect(s.placed[0]?.tile).toEqual(s.target);
+});
+test('1.7b AC-9', () => {
+    const s = scene();
+    s.fire(80, 'missing');
+    expect(s.made).toHaveLength(0);
+});
+test('1.7b AC-10', () => {
+    const s = scene();
+    s.fire(80, undefined, 99);
+    expect(s.made).toHaveLength(0);
+});
+test('1.7b AC-11', () => {
+    const s = scene();
+    s.owner.edge = 1;
+    s.fire(80);
+    expect(s.placed.map(u => u.direction)).toEqual([0,0,0,0,0]);
+});
+for (const ac of [12,13]) {
+    test('1.7b AC-' + ac, () => {
+        const s = scene();
+        s.owner.edge = 1;
+        s.game.offMap.add('20,21');
+        s.fire(80);
+        if (ac === 12) expect(s.placed[0]?.tile === s.target).toBe(true);
+        else expect(s.placed[0]?.direction).toBe(270);
+    });
+}
+test('1.7b AC-14', () => {
+    const s = scene();
+    s.game.map.terrain.getPassableSpeed = (t: any) => Number(t.rx !== 20);
+    s.fire(80);
+    expect(s.placed).toHaveLength(5);
+    expect(s.placed.every(u => u.tile === s.placed[0].tile && u.tile.rx === 19)).toBe(true);
+});
+test('1.7b AC-14 use the lead transport speed and place it on the passable deck', () => {
+    const s = convoy();
+    const rules = s.game.rules.getObject;
+    s.game.rules.getObject = (name: string, type: ObjectType) => ({
+        ...rules(name, type), speedType: name === 'FV' ? SpeedType.Track : SpeedType.Foot,
+    });
+    s.game.map.tiles.getByMapCoords = (rx: number, ry: number) => ({ rx, ry, z: 0, onBridgeLandType: 0 });
+    s.game.map.tileOccupation = { getBridgeOnTile: () => ({ tileElevation: 4 }) };
+    s.game.map.terrain.getPassableSpeed = (_: any, speed: SpeedType, _foot: boolean, deck: boolean) =>
+        Number(speed === SpeedType.Track && deck);
+    s.fire(80);
+    expect(s.placed.map(u => [u.onBridge, u.position.tileElevation])).toEqual([[true, 4], [true, 4]]);
+});
+test('1.7b AC-15', () => {
+    const s = convoy();
+    s.game.map.terrain.getPassableSpeed = () => 0;
+    s.fire(80);
+    expect(s.game.teams).toHaveLength(0);
+    expect(s.made).toHaveLength(0);
+});
+test.skipIf(!res.dir)('1.7b AC-27 all01umd', async () => {
+    const { game } = await mission('all01umd.map');
+    game.triggers.forceTrigger('0B16029C', game);
+    const transports = game.teams.flatMap((t: Team) => t.members).filter((u: any) => u.name === 'YHVR');
+    expect(transports.filter((u: any) => u.isSpawned)).toHaveLength(1);
+    expect(transports).toHaveLength(1);
+    expect(transports[0].transportTrait?.units).toHaveLength(5);
+});
+
+test('1.7b allied arrival records the original waypoint only for allies', () => {
+    const s = scene();
+    const ally = {}, enemy = {};
+    s.game.getAllPlayers = () => [s.owner, ally, enemy];
+    s.game.alliances.isAlliedWith = (a: any, b: any) => a === s.owner && b === ally;
+    s.game.map.terrain.getPassableSpeed = (t: any) => Number(t.rx !== 20);
+    s.fire(80);
+    const pans: number[][] = [];
+    for (const player of [s.owner, ally, enemy]) {
+        const cmd = new LastRadarEventCmd(player, { computeCameraPanFromTile: (...args: number[]) => args },
+            { setPan: (xy: number[]) => pans.push(xy) });
+        for (const event of s.events) cmd.handleGameEvent(event);
+        cmd.execute();
+    }
+    expect(pans).toEqual([[20,21], [20,21]]);
 });

@@ -51,6 +51,7 @@ export enum TriggerActionType {
     SetAmbientLight = 73,
     AITriggersBegin = 74,
     AITriggersStop = 75,
+    ReinforcementAtWaypoint = 80,
     NukeStrike = 95,
     PlaySoundFxAt = 99,
     UnrevealAroundWaypoint = 101,

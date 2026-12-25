@@ -60,6 +60,7 @@ export class TriggerExecutorFactory {
                 return new FlashTeamExecutor(e, t);
             case TriggerActionType.CreateTeam:
                 return new CreateTeamExecutor(e, t);
+            case TriggerActionType.ReinforcementAtWaypoint:
             case TriggerActionType.Reinforcement:
                 return new ReinforcementExecutor(e, t);
             case TriggerActionType.DisableInput:

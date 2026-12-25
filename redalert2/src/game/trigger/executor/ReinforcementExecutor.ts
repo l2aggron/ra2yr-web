@@ -1,3 +1,4 @@
+import { TriggerActionType } from '@/data/map/trigger/TriggerActionType';
 import type { Game } from '@/game/Game';
 import { findTeamType, reinforce } from '@/game/team/reinforcements';
 import { TriggerExecutor } from '@/game/trigger/TriggerExecutor';
@@ -10,6 +11,8 @@ export class ReinforcementExecutor extends TriggerExecutor {
             console.warn(`${this.getDebugName()} Unknown TeamType "${id}"`);
             return;
         }
-        reinforce(game, type);
+        const atWaypoint = this.action.type === TriggerActionType.ReinforcementAtWaypoint;
+        if (atWaypoint && !(this.action.params[6] >= 0)) return;
+        reinforce(game, type, atWaypoint ? this.action.params[6] : undefined);
     }
 }
