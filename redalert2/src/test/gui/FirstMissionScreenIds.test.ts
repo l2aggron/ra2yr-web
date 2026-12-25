@@ -1,0 +1,143 @@
+import "@/game/gameobject/trait/HarvesterTrait"; // settles the MoveTask import cycle
+import { expect, test } from "bun:test";
+import { TriggerExecutorFactory } from "@/game/trigger/TriggerExecutorFactory";
+import { EventType } from "@/game/event/EventType";
+import { WorldInteraction } from "@/gui/screen/game/worldInteraction/WorldInteraction";
+import { KeyboardHandler } from "@/gui/screen/game/worldInteraction/keyboard/KeyboardHandler";
+import { CombatantSidebarModel } from "@/gui/screen/game/component/hud/viewmodel/CombatantSidebarModel";
+
+function fixture() {
+    const calls: string[] = [];
+    const noop = () => {};
+    const signal = { subscribe: noop, unsubscribe: noop };
+    const doc = new EventTarget();
+    const canvas = { style: { cursor: "default" } };
+    const keyboard = new KeyboardHandler({ getCommandType: (e: any) => e.key }, false);
+    for (const key of ["Options", "Sell"]) keyboard.registerCommand(key, () => calls.push(key));
+    const scroll = {
+        isScrolling: () => false, cancel: noop, setPaused: noop, handleKeyUp: noop, handleKeyDown: () => calls.push("scroll"),
+    };
+    const pointer = { setVisible: (v: boolean) => calls.push(String(v)), setPointerType: noop };
+    const world: any = new WorldInteraction({}, pointer, { addEventListener: noop, removeEventListener: noop }, scroll, scroll,
+        { onHoverChange: signal }, { init: noop, dispose: noop, reset: noop }, {},
+        { cancelBoxSelect: noop, onUserSelectionChange: signal }, {}, keyboard, scroll, scroll,
+        { minimap: { onClick: signal, onRightClick: signal, onMouseOver: signal, onMouseMove: signal, onMouseOut: signal } },
+        { applyStep: () => calls.push("wheel") }, doc as Document, { onFrame: signal, getCanvas: () => canvas }, {}, {}, {}, undefined);
+    const game = { currentTick: 0, rules: { hasObject: (name: string) => name === "LUNR" } };
+    const sidebar = new CombatantSidebarModel({}, game);
+    sidebar.tabs[2].items.push({ target: { rules: { name: "LUNR" } } });
+    const events = { dispatch(event: any) {
+        switch (event.type) {
+            case EventType.TriggerInputLock: world.setInputLocked(event.locked); break;
+            case EventType.TriggerSidebarTab: sidebar.selectTab(event.index); break;
+            case EventType.TriggerCameoFlash: sidebar.flashCameo(event.name, event.duration); break;
+            default: throw Error("Unexpected event");
+        }
+    }};
+    function fire(type: number, value = "0", last = 0) {
+        new TriggerExecutorFactory().create({ type, params: [type === 115 ? 9 : 0, value, 0, 0, 0, 0, last] }, {})
+            .execute({ ...game, events });
+    }
+    function key(key: string) {
+        world.handleKeyDown({ key, preventDefault: noop, stopPropagation: noop });
+    }
+    return { world, canvas, calls, doc, key, game, sidebar, fire };
+}
+
+test("1.9b AC-23 mouse buttons, HUD clicks, wheel, arrows and commands except Options", () => {
+    const { world, canvas, calls, doc, key, fire } = fixture();
+    world.currentMode = { cancel: () => calls.push("cancel") };
+    fire(46);
+    expect(canvas.style.cursor).toBe("none");
+    for (const type of ["mousedown", "mouseup", "click", "wheel", "touchstart"]) {
+        doc.addEventListener(type, () => calls.push(type));
+        doc.dispatchEvent(new Event(type));
+    }
+    world.handleWheel({ wheelDeltaY: 1 });
+    key("Sell");
+    key("Options");
+    world.keyboardHandler.executeCommand("Sell");
+    expect(calls).toEqual(["cancel", "false", "Options"]);
+});
+
+test("1.9b AC-24 release restores pointer, keyboard and clicks", () => {
+    const { fire, calls, canvas, key, doc, world } = fixture();
+    fire(46);
+    fire(47);
+    expect(canvas.style.cursor).toBe("default");
+    doc.addEventListener("click", () => calls.push("click"));
+    doc.dispatchEvent(new Event("click"));
+    world.handleWheel({ wheelDeltaY: 1 });
+    key("Sell");
+    expect(calls).toEqual(["false", "true", "click", "wheel", "Sell", "scroll"]);
+});
+
+test("1.9b AC-25 opening and closing the menu preserves the lock", () => {
+    const { fire, calls, key, world } = fixture();
+    fire(46);
+    world.setEnabled(false);
+    world.setEnabled(true);
+    calls.length = 0;
+    key("Sell");
+    key("Options");
+    expect(calls).toEqual(["Options"]);
+});
+
+test("1.9b AC-26 action 48 advances once per game tick at each speed", async () => {
+    const { ScriptedCameraPan } = await import("@/gui/screen/game/ScriptedCameraPan");
+    const tile = { rx: 3, ry: 4 };
+    const rates = [0.0015, 0.003, 0.0075, 0.03, 0.06];
+    for (const [speed, rate] of rates.entries()) {
+        let event: any;
+        new TriggerExecutorFactory().create({ type: 48, params: [0, String(speed), 0, 0, 0, 0, 78] }, {})
+            .execute({ map: { getTileAtWaypoint: (id: number) => id === 78 && tile },
+                events: { dispatch: (e: any) => event = e } });
+        expect(event).toMatchObject({ type: EventType.TriggerCameraPan, tile, speed });
+        const pan = new ScriptedCameraPan({ x: 10, y: -40 }, { x: 2010, y: -1040 }, event.speed, 100);
+        for (let i = 1; i <= Math.ceil(1 / rate); i++) {
+            const p = Math.min(1, i * rate);
+            const position = { x: Math.round(10 + 2000 * p), y: Math.round(-40 - 1000 * p) };
+            expect(pan.step(100 + i)).toEqual(position);
+            expect(pan.step(100 + i)).toEqual(position);
+            expect(pan.finished).toBe(p === 1);
+        }
+    }
+});
+
+test("1.9b AC-27 scripted pan blocks user scroll until it ends", () => {
+    const { world, calls, key } = fixture();
+    world.setScriptedPanning(true);
+    key("ArrowLeft");
+    expect(calls).toEqual([]);
+    world.setScriptedPanning(false);
+    key("ArrowLeft");
+    expect(calls).toEqual(["scroll"]);
+});
+
+test("1.9b AC-29 select a populated tab", () => {
+    const { fire, sidebar } = fixture();
+    fire(114, "2");
+    expect(sidebar.activeTabId).toBe(2);
+});
+
+test("1.9b AC-30 empty and invalid tabs leave selection intact", () => {
+    const { fire, sidebar } = fixture();
+    sidebar.selectTab(2);
+    for (const id of ["0", "1", "3", "-1", "4"]) {
+        fire(114, id);
+        expect(sidebar.activeTabId).toBe(2);
+    }
+});
+
+test("1.9b AC-31 flash uses absolute frame phase and expires at P7", () => {
+    const { fire, sidebar, game } = fixture();
+    game.currentTick = 3;
+    sidebar.tabs[2].items.push({ target: { rules: { name: "UNKNOWN" } } });
+    fire(115, "UNKNOWN", 90);
+    fire(115, "LUNR", 90);
+    for (; game.currentTick <= 99; game.currentTick++) {
+        expect(sidebar.isCameoDark("LUNR")).toBe(game.currentTick < 93 && game.currentTick % 16 > 8);
+        expect(sidebar.isCameoDark("UNKNOWN")).toBe(false);
+        expect(sidebar.isCameoDark("E1")).toBe(false);
+    }
+});

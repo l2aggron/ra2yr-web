@@ -5,6 +5,10 @@ export class KeyboardHandler {
     private keyBinds: any;
     private devMode: boolean;
     private commands: Map<string, any>;
+    inputLocked = false;
+    private allowed(commandType: string): boolean {
+        return !this.isPaused && (!this.inputLocked || commandType === KeyCommandType.Options);
+    }
     private isPaused: boolean;
     constructor(keyBinds: any, devMode: boolean) {
         this.keyBinds = keyBinds;
@@ -22,7 +26,7 @@ export class KeyboardHandler {
     }
     executeCommand(commandType: string): void {
         const command = this.commands.get(commandType);
-        if (command && !this.isPaused) {
+        if (command && this.allowed(commandType)) {
             if (typeof command === "function") {
                 command();
             }
@@ -50,7 +54,7 @@ export class KeyboardHandler {
                 keyEvent.preventDefault();
                 keyEvent.stopPropagation();
                 const command = this.commands.get(commandType);
-                if (command && !this.isPaused) {
+                if (command && this.allowed(commandType)) {
                     if (typeof command === "function") {
                         command();
                     }
@@ -71,7 +75,7 @@ export class KeyboardHandler {
             if (commandType === undefined) {
                 commandType = this.getNoModCmdType(keyEvent.keyCode);
             }
-            if (commandType !== undefined) {
+            if (commandType !== undefined && this.allowed(commandType)) {
                 const command = this.commands.get(commandType);
                 if (command &&
                     typeof command !== "function" &&

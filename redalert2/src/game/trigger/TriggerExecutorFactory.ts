@@ -46,9 +46,16 @@ import { UnrevealAroundWaypointExecutor } from "@/game/trigger/executor/Unreveal
 import { ChronoScreenEffectExecutor } from "@/game/trigger/executor/ChronoScreenEffectExecutor";
 import { AnnounceWinLoseExecutor } from "@/game/trigger/executor/AnnounceWinLoseExecutor";
 import { WinnerLoserExecutor } from "@/game/trigger/executor/WinnerLoserExecutor";
+import { ScreenActionExecutor } from './executor/ScreenActionExecutor';
 export class TriggerExecutorFactory {
     create(e: any, t: any) {
         switch (e.type) {
+            case TriggerActionType.DisableInput:
+            case TriggerActionType.EnableInput:
+            case TriggerActionType.MoveCameraToWaypoint:
+            case TriggerActionType.SwitchSidebarTab:
+            case TriggerActionType.FlashCameo:
+                return new ScreenActionExecutor(e, t);
             case TriggerActionType.NoAction:
                 return new NoActionExecutor(e, t);
             case TriggerActionType.Winner:

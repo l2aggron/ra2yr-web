@@ -31,6 +31,23 @@ const superWeaponStatusToSidebarStatus = new Map<SuperWeaponStatus, SidebarItemS
     .set(SuperWeaponStatus.Paused, SidebarItemStatus.OnHold)
     .set(SuperWeaponStatus.Ready, SidebarItemStatus.Ready);
 export class CombatantSidebarModel extends SidebarModel {
+    private readonly flashEnds = new Map<string, number>();
+
+    private hasCameo(name: string): boolean {
+        return this.tabs.some(tab => tab.items.some(item => item.target.rules.name === name));
+    }
+
+    flashCameo(name: string, duration: number): void {
+        if (this.hasCameo(name)) {
+            this.flashEnds.set(name, this.game.currentTick + duration);
+        }
+    }
+
+    isCameoDark(name: string): boolean {
+        const tick = this.game.currentTick;
+        return tick < (this.flashEnds.get(name) ?? 0) && tick % 16 > 8;
+    }
+
     player: any;
     rules: any;
     get credits(): number {
@@ -79,6 +96,11 @@ export class CombatantSidebarModel extends SidebarModel {
         }
         for (const tab of this.tabs) {
             this.updateTabFlashing(tab);
+        }
+        for (const name of this.flashEnds.keys()) {
+            if (!this.hasCameo(name)) {
+                this.flashEnds.delete(name);
+            }
         }
         this.updateActiveTab();
     }

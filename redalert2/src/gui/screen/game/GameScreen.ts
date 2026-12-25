@@ -1,3 +1,4 @@
+import { bindScriptedView } from "@/gui/screen/game/ScriptedCameraPan";
 import { powerFrameCap } from '@/engine/PowerState';
 import { RootScreen } from '@/gui/screen/RootScreen';
 import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
@@ -1219,6 +1220,16 @@ export class GameScreen extends RootScreen {
             this.playerUi = new CombatantUi(game, localPlayer, this.isSinglePlayer, actionQueue, actionFactory, this.sidebarModel, this.renderer, worldScene, soundHandler, messageList, this.sound, eva, worldInteractionFactory, menu, this.pointer, this.runtimeVars, this.speedCheat, this.strings, undefined, renderableManager, superWeaponFxHandler, beaconFxHandler, this.messageBoxApi, this.config.discordUrl);
         }
         this.playerUi.init?.(hud);
+        this.disposables.add(
+            bindScriptedView(game, uiInitResult.worldViewInitResult.worldScene, this.playerUi.worldInteraction,
+                () => this.playerUi.sidebarModel ?? this.sidebarModel),
+            game.events.subscribe(EventType.TriggerInputLock, ({ locked }: { locked: boolean }) => {
+                this.playerUi.worldInteraction.setInputLocked(locked);
+            }),
+            game.events.subscribe(EventType.TriggerCameoFlash, ({ name, duration }: { name: string; duration: number }) => {
+                this.sidebarModel.flashCameo?.(name, duration);
+            }),
+        );
         this.disposables.add(this.playerUi, () => this.playerUi = undefined);
         if (this.usesServerConnection()) {
             const chatNetHandler = new ChatNetHandler(this.gservCon, this.wolService, messageList, chatHistory, new ChatMessageFormat(this.strings, localPlayer.name), localPlayer, game, this.replayRecorderInstance, this.mutedPlayers ?? new Set<string>(), () => this.sound.play(SoundKey.IncomingMessage, ChannelType.Ui));

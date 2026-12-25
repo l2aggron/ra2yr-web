@@ -1,0 +1,21 @@
+import { EventType } from "./EventType";
+
+export class TriggerInputLockEvent {
+    readonly type = EventType.TriggerInputLock;
+    constructor(readonly locked: boolean) {}
+}
+
+export class TriggerCameraPanEvent {
+    readonly type = EventType.TriggerCameraPan;
+    constructor(readonly tile: { rx: number; ry: number; z: number }, readonly speed: number) {}
+}
+
+export class TriggerSidebarTabEvent {
+    readonly type = EventType.TriggerSidebarTab;
+    constructor(readonly index: number) {}
+}
+
+export class TriggerCameoFlashEvent {
+    readonly type = EventType.TriggerCameoFlash;
+    constructor(readonly name: string, readonly duration: number) {}
+}

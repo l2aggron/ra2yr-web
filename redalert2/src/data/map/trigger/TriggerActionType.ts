@@ -25,6 +25,9 @@ export enum TriggerActionType {
     ResizePlayerView = 40,
     PlayAnimAt = 41,
     DetonateWarhead = 42,
+    DisableInput = 46,
+    EnableInput = 47,
+    MoveCameraToWaypoint = 48,
     ReshroudMap = 51,
     EnableTrigger = 53,
     DisableTrigger = 54,
@@ -51,6 +54,8 @@ export enum TriggerActionType {
     IronCurtainAt = 109,
     EvictOccupiers = 111,
     Cheer = 113,
+    SwitchSidebarTab = 114,
+    FlashCameo = 115,
     StopSoundsAt = 116,
     ChronoScreenEffect = 127
 }

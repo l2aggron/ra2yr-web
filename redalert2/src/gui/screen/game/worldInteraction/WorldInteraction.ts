@@ -5,6 +5,60 @@ import { isMacFirefox } from '@/util/userAgent';
 export class WorldInteraction {
     private initialized = false;
     private enabled = true;
+    private inputLocked = false;
+    private scriptedPanning = false;
+    private panningPaused = false;
+
+    // HUD sprites and the map share the canvas. Stop events before PointerEvents
+    // delivers them to tabs, buttons, the minimap or the world.
+    private savedCursor = "";
+    private readonly blockPointer = (event: Event): void => {
+        event.stopImmediatePropagation();
+        event.preventDefault();
+    };
+
+    private capturePointer(block: boolean): void {
+        for (const type of ["mousedown", "mouseup", "mousemove", "click", "dblclick", "contextmenu",
+            "wheel", "touchstart", "touchmove", "touchend", "touchcancel"]) {
+            if (block) this.document.addEventListener(type, this.blockPointer, { capture: true, passive: false });
+            else this.document.removeEventListener(type, this.blockPointer, true);
+        }
+        const style = this.renderer.getCanvas().style;
+        if (block) this.savedCursor = style.cursor;
+        style.cursor = block ? "none" : this.savedCursor;
+        this.pointer.setVisible(!block);
+    }
+
+    setInputLocked(locked: boolean): void {
+        if (this.inputLocked === locked) return;
+        if (locked) {
+            this.cancelMouseUp();
+            this.setMode(undefined);
+            this.chatTypingHandler?.endTyping?.();
+            this.queuedMouseMoveEvent = undefined;
+            this.lastKeyboardEvent = undefined;
+            this.lastKeyMods = undefined;
+        }
+        this.inputLocked = this.keyboardHandler.inputLocked = locked;
+        if (this.enabled) this.capturePointer(locked);
+        this.updatePanning();
+    }
+
+    setScriptedPanning(active: boolean): void {
+        this.scriptedPanning = active;
+        this.updatePanning();
+    }
+
+    private updatePanning(): void {
+        const paused = this.panningPaused || this.scriptedPanning || this.inputLocked;
+        if (this.scriptedPanning || this.inputLocked) {
+            this.mapScrollHandler.cancel();
+            this.arrowScrollHandler.cancel();
+            this.customScrollHandler.cancel();
+        }
+        this.cameraPanHandler.setPaused(paused);
+        this.mapScrollHandler.setPaused(paused);
+    }
     private currentMode?: any;
     private clearModeOnSelectionChange = false;
     private clickOrigin = { x: 0, y: 0 };
@@ -80,6 +134,7 @@ export class WorldInteraction {
         this.customScrollHandler.cancel();
     }
     dispose(): void {
+        if (this.inputLocked && this.enabled) this.capturePointer(false);
         if (this.initialized && this.enabled) {
             this.teardownHandlers();
             this.pointer.setPointerType(PointerType.Default);
@@ -102,6 +157,7 @@ export class WorldInteraction {
             return;
         }
         this.enabled = enabled;
+        if (this.inputLocked) this.capturePointer(enabled);
         if (enabled) {
             this.setupHandlers();
         }
@@ -119,14 +175,15 @@ export class WorldInteraction {
         return this.enabled;
     }
     pausePanning(): void {
-        this.cameraPanHandler.setPaused(true);
-        this.mapScrollHandler.setPaused(true);
+        this.panningPaused = true;
+        this.updatePanning();
     }
     unpausePanning(): void {
-        this.cameraPanHandler.setPaused(false);
-        this.mapScrollHandler.setPaused(false);
+        this.panningPaused = false;
+        this.updatePanning();
     }
     setMode(mode: any): void {
+        if (mode && this.inputLocked) return;
         if (this.currentMode !== mode) {
             this.currentMode?.cancel?.();
             this.pointer.setPointerType(PointerType.Default);
@@ -184,12 +241,14 @@ export class WorldInteraction {
         }
     };
     private readonly handleKeyDown = (event: KeyboardEvent): void => {
+        if (this.inputLocked) return this.keyboardHandler.handleKeyDown(event);
         this.handleKeyModifierChange(event);
         this.keyboardHandler.handleKeyDown(event);
-        this.arrowScrollHandler.handleKeyDown(event);
+        if (!this.scriptedPanning) this.arrowScrollHandler.handleKeyDown(event);
         this.chatTypingHandler?.handleKeyDown?.(event);
     };
     private readonly handleKeyUp = (event: KeyboardEvent): void => {
+        if (this.inputLocked) return this.keyboardHandler.handleKeyUp(event);
         this.handleKeyModifierChange(event);
         this.keyboardHandler.handleKeyUp(event);
         this.arrowScrollHandler.handleKeyUp(event);
@@ -210,15 +269,18 @@ export class WorldInteraction {
         this.updateDefaultAction(this.getCurrentHover(), this.unitSelectionHandler.getSelectedUnits(), event);
     }
     private readonly handleMapHoverChange = (hover: any): void => {
+        if (this.inputLocked) return;
         this.currentMode?.hover?.(hover, this.isMinimapHover);
         if (!this.isMinimapHover && !this.currentMode) {
             this.updateDefaultAction(hover, this.unitSelectionHandler.getSelectedUnits(), this.lastKeyMods);
         }
     };
     private readonly handleMouseMove = (event: any): void => {
+        if (this.inputLocked) return;
         this.queuedMouseMoveEvent = event;
     };
     private readonly handleFrame = (time: number): void => {
+        if (this.inputLocked) return;
         this.lastFrameTime = time;
         let shouldRefreshDefaultAction = false;
         const selectionHash = this.unitSelectionHandler.getHash();
@@ -242,6 +304,7 @@ export class WorldInteraction {
         }
     };
     private readonly handleMouseDown = (event: any): void => {
+        if (this.inputLocked) return;
         if (!rectContainsPoint(this.worldScene.viewport, event.pointer) || this.mousePressed !== undefined) {
             return;
         }
@@ -277,6 +340,7 @@ export class WorldInteraction {
         }
     };
     private readonly handleMouseUp = (event: any): void => {
+        if (this.inputLocked) return;
         if (this.hasFaultyCtrlLeftClick && event.ctrlKey && event.button === 2) {
             event.button = 0;
         }
@@ -392,9 +456,11 @@ export class WorldInteraction {
         }
     };
     private readonly handleWheel = (event: any): void => {
+        if (this.inputLocked) return;
         this.cameraZoom.applyStep(event.wheelDeltaY > 0 ? -0.1 : 0.1);
     };
     private readonly handleMinimapClick = (tile: any): void => {
+        if (this.inputLocked) return;
         if (this.suppressNextMinimapClick) {
             this.suppressNextMinimapClick = false;
             return;
@@ -402,18 +468,21 @@ export class WorldInteraction {
         this.executeMinimapClickCommand(tile, false);
     };
     private readonly handleMinimapRightClick = (tile: any): void => {
+        if (this.inputLocked) return;
         this.executeMinimapClickCommand(tile, true);
     };
     private readonly handleMinimapMouseOver = (): void => {
+        if (this.inputLocked) return;
         this.isMinimapHover = true;
     };
     private readonly handleMinimapMouseMove = (tile: any): void => {
+        if (this.inputLocked) return;
         this.minimapHoverTile = tile;
         if (this.minimapDragButton === 0) {
             if (!this.hasDragged && !this.isClickRange(this.pointer.getPosition())) {
                 this.hasDragged = true;
             }
-            this.minimapHandler.panToTile(tile);
+            if (!this.scriptedPanning) this.minimapHandler.panToTile(tile);
             this.pointer.setPointerType(PointerType.Mini);
             return;
         }
@@ -426,6 +495,7 @@ export class WorldInteraction {
         }
     };
     private readonly handleMinimapMouseOut = (): void => {
+        if (this.inputLocked) return;
         if (this.minimapDragButton !== undefined) {
             return;
         }
@@ -561,7 +631,7 @@ export class WorldInteraction {
             }
         }
         if (!handled) {
-            this.minimapHandler.panToTile(tile);
+            if (!this.scriptedPanning) this.minimapHandler.panToTile(tile);
         }
     }
     private getCurrentHover(): any {

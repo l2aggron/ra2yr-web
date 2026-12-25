@@ -49,6 +49,7 @@ export class SidebarCard extends UiComponent<SidebarCardProps> {
     static readonly quantityImageCache = new Map<string, any[]>();
     private slotContainers: any[] = [];
     private slotObjects: any[] = [];
+    private flashOverlays: any[] = [];
     private progressOverlays: any[] = [];
     private visible: boolean = true;
     private labelObjects: any[] = [];
@@ -145,6 +146,13 @@ export class SidebarCard extends UiComponent<SidebarCardProps> {
                     }
                 },
             }, jsx.jsx("sprite", {
+                image: "darken.shp",
+                palette: "sidebar.pal",
+                zIndex: 3,
+                frame: 0,
+                transparent: true,
+                ref: (element: any) => this.flashOverlays.push(element),
+            }), jsx.jsx("sprite", {
                 image: "gclock2.shp",
                 palette: "sidebar.pal",
                 zIndex: 1,
@@ -212,6 +220,10 @@ export class SidebarCard extends UiComponent<SidebarCardProps> {
             this.lastActiveTab = sidebarModel.activeTab;
             sidebarModel.activeTab.needsUpdate = false;
             this.updateSlots(sidebarModel.activeTab.items, slots);
+        }
+        for (const [slot, overlay] of this.flashOverlays.entries()) {
+            const item = sidebarModel.activeTab.items[this.getItemIndexAtSlot(slot)];
+            overlay.get3DObject().visible = !!item && !!sidebarModel.isCameoDark?.(item.target.rules.name);
         }
     }
     updateSlots(items: any[], slotCount: number): void {

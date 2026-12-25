@@ -1,3 +1,4 @@
+import { bindScriptedView } from "@/gui/screen/game/ScriptedCameraPan";
 import type { Palette } from '@/data/Palette';
 import { powerFrameCap } from '@/engine/PowerState';
 import { Engine } from '@/engine/Engine';
@@ -445,6 +446,7 @@ export class ReplayScreen extends RootScreen {
             this.minimap!.changeLocalPlayer(player);
         });
         this.playerUi.init(this.hud!);
+        this.disposables.add(bindScriptedView(game, worldScene, playerUi.worldInteraction, () => this.sidebarModel!));
         this.disposables.add(this.playerUi, () => (this.playerUi = undefined));
     }
     private initGameMenuEvents(menu: GameMenuType): void {

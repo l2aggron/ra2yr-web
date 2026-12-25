@@ -71,5 +71,9 @@ export enum EventType {
     SpySatChange = 70,
     GateDoor = 71,
     /** A temporal weapon linked a target that no other temporal held (TemporalTrait.updateTarget, SPEC-TRIG-124). */
-    TemporalWarpStart = 72
+    TemporalWarpStart = 72,
+    TriggerInputLock = 73,
+    TriggerCameraPan = 74,
+    TriggerSidebarTab = 75,
+    TriggerCameoFlash = 76
 }
