@@ -309,22 +309,19 @@ check(18, 'air move has no pending gate', ({ deliver, unit }) => {
     deliver();
     expect(!!unit.awaitingHouseExit).toBe(false);
 });
-check(18, 'finish on ramp extends exit', f => {
+check(18, 'a failed exit ends and keeps the gate for the next one', f => {
     f.rally.tile = tile(11);
     atGate(f, exit => {
-        expect(exit.onTick(f.unit)).toBe(false);
-        expect(exit.targetTile.rx).toBeGreaterThan(11);
+        expect(exit.onTick(f.unit)).toBe(true);
         expect(f.unit.awaitingHouseExit).toBe(true);
+        expect(f.calls).toHaveLength(0);
     }, true);
-});
-check(18, 'missing door cell uses an adjacent exit', f => {
-    f.rally.tile = tile(11);
     atGate(f, exit => {
-        f.game.map.tiles.getByMapCoords = () => undefined;
-        exit.getFactory().factoryTrait.findTileAdjacentToBuilding = () => tile(13);
-        expect(exit.onTick(f.unit)).toBe(false);
-        expect(exit.targetTile.rx).toBe(13);
-    }, true);
+        exit.onTick(f.unit);
+        f.unit.tile = tile(12);
+        exit.onTick(f.unit);
+        expect(f.unit.guardArea.housePost).toBe(true);
+    });
 });
 check(18, 'no Track zone keeps rally off the footprint', f => {
     f.game.map.terrain.getIslandIdMap = () => ({ get: () => undefined });

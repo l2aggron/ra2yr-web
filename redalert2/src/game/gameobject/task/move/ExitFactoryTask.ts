@@ -160,20 +160,8 @@ export class ExitFactoryTask extends MoveTask {
                 this.setCancellable(true).cancel();
             }
         }
-        const finished = super.onTick(unit);
-        if (!finished || !unit.awaitingHouseExit) return finished;
-        // A short rally can finish on the last ramp cell. Aim just beyond
-        // the door and keep the task alive for the first off-footprint tick.
-        const outside = this.factory.factoryTrait.computeDefaultRallyPoint(
-            this.factory, FactoryType.UnitType, this.game.map);
-        // A new order or a walled-in door ends the exit, and the post is lost with it.
-        if (!outside || this.isCancelling()) {
-            unit.awaitingHouseExit = false;
-            return true;
-        }
-        this.options!.closeEnoughTiles = 0;
-        this.options!.strictCloseEnough = true;
-        this.updateTarget(outside, false);
-        return false;
+        // A failed exit ends here with the flag still on: FactoryTrait.reissueStalledExit sends the
+        // unit out again, and the gate above serves it then.
+        return super.onTick(unit);
     }
 }
