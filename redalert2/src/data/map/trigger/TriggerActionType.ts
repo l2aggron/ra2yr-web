@@ -67,5 +67,7 @@ export enum TriggerActionType {
     FlashCameo = 115,
     StopSoundsAt = 116,
     DestroyAllOfHouse = 119,
-    ChronoScreenEffect = 127
+    ChronoScreenEffect = 127,
+    SetBaseCentre = 137,
+    ClearBaseCentre = 138
 }

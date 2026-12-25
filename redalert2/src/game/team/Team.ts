@@ -166,6 +166,8 @@ export interface TeamMember {
     };
     /** Techno.guardMode: with no task, the port's Area Guard (crush.ts `currentMission`). */
     guardMode?: boolean;
+    guardArea?: { housePost?: boolean };
+    awaitingHouseExit?: boolean;
     /**
      * The order queue: clearOrders + cancelAllTasks make the port's Stop. The tasks stand for the
      * mission (`missionOf`) and the NavCom (+0x5A4) of retail (`navCom`).
@@ -562,7 +564,9 @@ function safetyPoint(game: TeamGame, leader: TeamMember, src: TeamTile, dst: Tea
  */
 export function missionOf(obj: TeamMember): Mission {
     const orders = obj.unitOrderTrait;
-    return orders ? currentMission({ unitOrderTrait: orders, guardMode: obj.guardMode }) : Mission.Guard;
+    const mission = orders ? currentMission({ unitOrderTrait: orders, guardMode: obj.guardMode }) : Mission.Guard;
+    // The post walk is the NavQueue leg of Area Guard (0x4D6AA0).
+    return obj.guardArea?.housePost && mission === Mission.Move ? Mission.AreaGuard : mission;
 }
 
 /** FootClass::CanBeRecruited 0x4DA230. The production count ignores the team's join exceptions. */
@@ -1003,6 +1007,11 @@ export class Team {
         obj.teamInitiated = this.members.length === 0;
         this.members.unshift(obj);
         obj.team = this;
+        if (obj.guardArea?.housePost) {
+            obj.guardArea = undefined;
+            obj.guardMode = false;
+        }
+        if (obj.awaitingHouseExit) obj.awaitingHouseExit = false;
         obj.teamGroup = this.type.teamGroup();
         if (this.tag && !this.game.triggers.isTagLive(this.tag)) {
             this.tag = undefined;

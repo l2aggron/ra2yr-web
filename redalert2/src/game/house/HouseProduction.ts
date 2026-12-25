@@ -5,10 +5,17 @@ import type { Building } from "@/game/gameobject/Building";
 import { BuildStatus } from "@/game/gameobject/BuildStatus";
 import { FactoryStatus } from "@/game/gameobject/trait/FactoryTrait";
 import { FactoryType, type TechnoRules } from "@/game/rules/TechnoRules";
-import { canBeRecruited, isHumanControlled, type TeamMember } from "@/game/team/Team";
+import { coordsOf, distance3, canBeRecruited, isHumanControlled, type TeamMember } from "@/game/team/Team";
 import { ProductionTrait } from "@/game/trait/ProductionTrait";
 import { computerCanBuild } from "./computerCanBuild";
 import { chooseHarvester } from "./chooseHarvester";
+import { baseCentre, type BaseCentre } from "./baseCentre";
+import type { Tile } from "@/game/map/Tile";
+import { GameMath } from "@/game/math/GameMath";
+import { nearByLocation } from "@/game/map/nearByLocation";
+import { SpeedType } from "@/game/type/SpeedType";
+import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
+import { SlaveMinerTrait } from "@/game/gameobject/trait/SlaveMinerTrait";
 import { HouseFactory } from "./HouseFactory";
 
 const kinds = [ObjectType.Vehicle, ObjectType.Infantry, ObjectType.Aircraft];
@@ -43,6 +50,81 @@ export class HouseProduction {
     private readonly items = new Map<Building, HouseFactory>();
 
     constructor(private readonly game: Game) {}
+
+    private readonly centres = new Map<Player, BaseCentre>();
+    private readonly overrides = new Map<Player, Tile>();
+
+    recalculate(house: Player): void {
+        this.centres.set(house, baseCentre(this.game, house, this.overrides.get(house)));
+    }
+
+    base(house: Player): BaseCentre {
+        const cached = this.centres.get(house);
+        return { tile: this.overrides.get(house) ?? cached?.tile, radius: cached?.radius ?? 0 };
+    }
+
+    setCentre(house: Player, tile?: Tile): void {
+        if (tile) this.overrides.set(house, tile);
+        else this.overrides.delete(house);
+    }
+
+    // 0x500200. The three zone scores of Infantry and Unit are all zero.
+    postFor(unit: any, exit: Tile = unit.tile): Tile | undefined {
+        const { tile, radius } = this.base(unit.owner);
+        const distance = this.game.generateRandomInt(0, Math.min(2048, Math.max(768, radius)));
+        // ceiling: replace the range draw with the low byte of State() when exposed.
+        const facing = this.game.generateRandomInt(0, 255) << 8;
+        if (!tile) return undefined;
+        const angle = (((facing << 16) >> 16) - 0x3fff) * -0.0000958767;
+        const rx = tile.rx + Math.floor((128 + Math.trunc(GameMath.cos(angle) * distance)) / 256);
+        const ry = tile.ry + Math.floor((128 - Math.trunc(GameMath.sin(angle) * distance)) / 256);
+        const map = this.game.map;
+        let origin = rx < 0 || ry < 0 || rx >= 512 || ry >= 512 ? tile :
+            map.tiles.getByMapCoords(rx, ry) ?? map.tiles.getPlaceholderTile(rx, ry);
+        if (!map.isWithinBounds(origin)) origin = map.clampWithinBounds(origin);
+        const islands = map.terrain.getIslandIdMap(SpeedType.Track, false, false);
+        // ceiling: a barracks footprint can have no graph node. Use its first exit
+        // cell in that case, until Terrain models the linked unit on the footprint.
+        const zone = islands.get(unit.tile, false) ?? islands.get(exit, false);
+        if (zone === undefined) return undefined;
+        return nearByLocation(this.game, origin, SpeedType.Track, zone);
+    }
+
+    private assignPost(unit: any, exit?: Tile): void {
+        const tile = this.postFor(unit, exit);
+        if (tile) {
+            unit.guardMode = true;
+            unit.guardArea = { tile, onBridge: this.game.map.tileOccupation.getBridgeOnTile(tile), housePost: true };
+        }
+    }
+
+    // ceiling: only campaign HouseProduction releases. The skirmish bot gives its own orders.
+    release(unit: any, building: Building, exit: Tile): void {
+        if (unit.isInfantry()) this.assignPost(unit, exit);
+        else if (building.rules.weaponsFactory && !building.rules.naval) unit.awaitingHouseExit = true;
+    }
+
+    clearGate(unit: any): void {
+        if (!unit.awaitingHouseExit) return;
+        unit.awaitingHouseExit = false;
+        if (unit.team || unit.rules.harvester || unit.rules.weeder || !computer(unit.owner, this.game)) return;
+        if (unit.rules.enslaves && unit.rules.deploysInto) {
+            unit.traits.get(SlaveMinerTrait).scanAtExit(unit, this.game);
+            return;
+        }
+        this.assignPost(unit);
+    }
+
+    returnToPost(unit: any): void {
+        const post = unit.guardArea;
+        if (!post?.housePost || !unit.unitOrderTrait.isIdle() || !unit.moveTrait || unit.moveTrait.isDisabled()
+            || unit.tile === post.tile || !computer(unit.owner, this.game)) return;
+        const range = unit.armedTrait?.computeGuardScanRange() ?? Math.min(16, 2 * (unit.rules.guardRange || 0));
+        const stray = Math.trunc(1.1 * range * 256);
+        if (distance3(coordsOf(unit), coordsOf(post.tile)) > stray) {
+            unit.unitOrderTrait.addTask(new MoveTask(this.game, post.tile, !!post.onBridge));
+        }
+    }
 
     item(building: Building): HouseFactory | undefined {
         return this.items.get(building);
@@ -148,7 +230,7 @@ export class HouseProduction {
             // ceiling: Delivering approximates the radio link until the port models its release frame.
             const busy = kind === ObjectType.Infantry && trait.status === FactoryStatus.Delivering;
             if (!busy) this.choices.get(house)?.delete(kind);
-            const answer = busy ? "blocked" : trait.deliver(building, item, this.game);
+            const answer = busy ? "blocked" : trait.deliver(building, item, this.game, true);
             if (answer === "blocked") {
                 item.retryAt = now + Math.trunc(this.game.rules.general.placementDelay * 900);
                 return;
@@ -172,9 +254,17 @@ export class HouseProduction {
         this.items.set(building, new HouseFactory(type, price, frames, now));
     }
 
+    private centreState(house: Player): number[] {
+        const base = this.centres.get(house);
+        const override = this.overrides.get(house);
+        return [base?.tile?.rx ?? -1, base?.tile?.ry ?? -1, base?.radius ?? 0,
+            override?.rx ?? -1, override?.ry ?? -1];
+    }
+
     debugState() {
         return {
             houses: this.game.getAllPlayers().map((house: Player) => ({
+                centre: this.centreState(house),
                 noOre: this.noOre.has(house),
                 latched: this.latched.has(house),
                 choices: kinds.map(kind => this.choice(house, kind)?.index ?? -1),
@@ -190,7 +280,7 @@ export class HouseProduction {
     pushHash(out: number[]): void {
         const { houses, items } = this.debugState();
         out.push(houses.length);
-        for (const h of houses) out.push(+h.latched, +h.noOre, ...h.choices);
+        for (const h of houses) out.push(+h.latched, +h.noOre, ...h.choices, ...h.centre);
         out.push(items.length);
         for (const i of items) out.push(i.building, i.kind, i.index, i.stage, i.rate, i.timerStart,
             i.price, i.balance, +i.onHold, i.retryAt);

@@ -32,6 +32,7 @@ export class Techno extends GameObject {
      */
     suppressionTimer?: { startTick: number; timeLeft: number };
     guardArea?: any;
+    declare awaitingHouseExit?: boolean;
     /** Set while a laser designator's airstrike has this building painted. */
     airstrikeMark?: AirstrikeTargetMark;
     /*
@@ -124,6 +125,9 @@ export class Techno extends GameObject {
         if (guardArea) {
             out.push(guardArea.tile?.rx ?? -1, guardArea.tile?.ry ?? -1, guardArea.onBridge ? 1 : 0);
         }
+        // Campaign only. Ordinary Area Guard keeps the existing hash stream.
+        if (guardArea?.housePost) out.push(0x500200);
+        if (this.awaitingHouseExit) out.push(0x73aaa1);
         out.push(this.purchaseValue, this.lastFireTick);
         const suppression = this.suppressionTimer;
         out.push(suppression ? 1 : 0);
@@ -145,6 +149,8 @@ export class Techno extends GameObject {
             inPlayfield: this.inPlayfield,
             guardMode: this.guardMode,
             guardArea: guardArea ? [guardArea.tile?.rx ?? -1, guardArea.tile?.ry ?? -1, !!guardArea.onBridge] : null,
+            ...(guardArea?.housePost ? { housePost: true } : {}),
+            ...(this.awaitingHouseExit ? { awaitingHouseExit: true } : {}),
             purchaseValue: this.purchaseValue,
             lastFireTick: this.lastFireTick,
             suppressionTimer: this.suppressionTimer ? [this.suppressionTimer.startTick, this.suppressionTimer.timeLeft] : null,

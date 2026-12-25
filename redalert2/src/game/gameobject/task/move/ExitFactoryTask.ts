@@ -139,6 +139,12 @@ export class ExitFactoryTask extends MoveTask {
             !this.game.map.terrain.isImpassableFoundationCell(this.factory, unit.tile, unit.isInfantry())) {
             this.options.ignoredBlockers = undefined;
             this.preventOpportunityFire = false;
+            if (unit.awaitingHouseExit) {
+                this.game.houseProduction?.clearGate(unit);
+                if (unit.guardArea?.housePost) this.rallyPoint = unit.guardArea;
+                else if (unit.rules.harvester || unit.rules.weeder || unit.rules.enslaves) this.rallyPoint = undefined;
+            }
+            if (this.rallyPoint?.housePost && !unit.guardArea?.housePost) this.rallyPoint = undefined;
             if (this.rallyPoint) {
                 this.updateTarget(this.rallyPoint.tile, !!this.rallyPoint.onBridge);
                 this.cancellable = true;

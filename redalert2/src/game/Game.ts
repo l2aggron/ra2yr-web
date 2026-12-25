@@ -794,6 +794,7 @@ export class Game {
         this.traits.filter(NotifySpawn).forEach((trait: NotifySpawn) => {
             trait[NotifySpawn.onSpawn](obj, this);
         });
+        if (this.houseProduction && obj.isBuilding() && obj.owner) this.houseProduction.recalculate(obj.owner);
         this.events.dispatch(new ObjectSpawnEvent(obj));
     }
     private doUnspawnObject(obj: any, keepInWorld: boolean = false) {
@@ -816,6 +817,7 @@ export class Game {
         this.traits.filter(NotifyUnspawn).forEach((trait: NotifyUnspawn) => {
             trait[NotifyUnspawn.onUnspawn](obj, this);
         });
+        if (this.houseProduction && obj.isBuilding() && obj.owner) this.houseProduction.recalculate(obj.owner);
         this.events.dispatch(new ObjectUnspawnEvent(obj));
     }
     /**
@@ -967,7 +969,13 @@ export class Game {
             oldOwner.removeOwnedObject(obj);
         }
         newOwner.addOwnedObject(obj);
+        if (this.houseProduction && oldOwner && oldOwner !== newOwner && obj.isSpawned && obj.isBuilding()) {
+            this.houseProduction.recalculate(oldOwner);
+            this.houseProduction.recalculate(newOwner);
+        }
         if (oldOwner && oldOwner !== newOwner) {
+            if (obj.guardArea?.housePost) obj.resetGuardModeToIdle();
+            if (obj.awaitingHouseExit) obj.awaitingHouseExit = false;
             if (!isHandOver) {
                 newOwner.score += captureValue;
                 // Retail SetOwningHouse 0x7014A0 (c:635198-635210): the new owner gains a Kill
@@ -1040,6 +1048,9 @@ export class Game {
         this.botManager.update(this);
         for (const obj of [...this.updatableObjects]) {
             if (obj.isSpawned) {
+                if (obj.guardArea?.housePost && !obj.warpedOutTrait.isActive()) {
+                    this.houseProduction?.returnToPost(obj);
+                }
                 obj.update(this);
             }
         }

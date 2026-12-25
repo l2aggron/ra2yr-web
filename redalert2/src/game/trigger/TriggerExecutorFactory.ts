@@ -54,9 +54,14 @@ import { AnnounceWinLoseExecutor } from "@/game/trigger/executor/AnnounceWinLose
 import { WinnerLoserExecutor } from "@/game/trigger/executor/WinnerLoserExecutor";
 import { ScreenActionExecutor } from './executor/ScreenActionExecutor';
 import { FlashTeamExecutor } from './executor/FlashTeamExecutor';
+import { SetBaseCentreExecutor, ClearBaseCentreExecutor } from './executor/BaseCentreExecutor';
 export class TriggerExecutorFactory {
     create(e: any, t: any) {
         switch (e.type) {
+            case TriggerActionType.SetBaseCentre:
+                return new SetBaseCentreExecutor(e, t);
+            case TriggerActionType.ClearBaseCentre:
+                return new ClearBaseCentreExecutor(e, t);
             case TriggerActionType.FlashTeam:
                 return new FlashTeamExecutor(e, t);
             case TriggerActionType.CreateTeam:

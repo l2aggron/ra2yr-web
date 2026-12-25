@@ -222,7 +222,7 @@ export class FactoryTrait {
         }
     }
     /** 0x443C60. The player queue handles its own search across airfields. */
-    deliver(building: any, item: any, world: any): "placed" | "blocked" | "refused" {
+    deliver(building: any, item: any, world: any, houseRelease = false): "placed" | "blocked" | "refused" {
         if (this.type === FactoryType.AircraftType) {
             // ceiling: a non-AirportBound plane needs retail's random map-edge placement.
             return this.produceAircraftAt(building, item, world) ? "placed" : "refused";
@@ -233,14 +233,14 @@ export class FactoryTrait {
                 if (other !== building && other.name === building.name && other.buildStatus === BuildStatus.Ready
                     && factory?.status === FactoryStatus.Idle && !factory.isDoorMissionRunning()
                     && !other.warpedOutTrait.isActive() && !world.houseProduction.item(other)) {
-                    return factory.deliver(other, item, world);
+                    return factory.deliver(other, item, world, houseRelease);
                 }
             }
             return "blocked";
         }
         // ceiling: ground placement always succeeds here. Model the no-cell refusal with exit search.
-        // ceiling: infantry use the rally point until row 3.4b-2 supplies the Area Guard post.
-        this.produceGroundUnitAt(building, item, world);
+        // ceiling: clones draw after the original here. Retail places the clones first.
+        this.produceGroundUnitAt(building, item, world, houseRelease);
         // Retail BuildingClass::KickOutUnit @0x443C60 (:701 of
         // the decompile export): an infantry factory that is not
         // itself Cloning hands a freshly created object of the
@@ -259,7 +259,7 @@ export class FactoryTrait {
                 // put the next one, which is the engine's stand-in
                 // for KickOutUnit's untraced reject path.
                 if (vat.factoryTrait.status === FactoryStatus.Idle) {
-                    vat.factoryTrait.produceGroundUnitAt(vat, item, world);
+                    vat.factoryTrait.produceGroundUnitAt(vat, item, world, houseRelease);
                 }
             }
         }
@@ -391,7 +391,7 @@ export class FactoryTrait {
         return !world.map.tileOccupation.isTileOccupiedBy(unit.tile, building) ||
             (unit.rules.consideredAircraft && unit.position.tileElevation >= building.art.height);
     }
-    produceGroundUnitAt(building: any, item: any, world: any): void {
+    produceGroundUnitAt(building: any, item: any, world: any, houseRelease = false): void {
         const unit = world.createUnitForPlayer(item.rules, building.owner, item.creditsEach);
         if (item.rules.trainable && building.owner.canProduceVeteran(unit.rules)) {
             unit.veteranTrait?.setVeteranLevel(VeteranLevel.Veteran);
@@ -431,6 +431,10 @@ export class FactoryTrait {
             trait[NotifyProduceUnit.onProduce](unit, world, building);
         });
         world.events.dispatch(new FactoryProduceUnitEvent(unit));
+        if (houseRelease) {
+            world.houseProduction.release(unit, building, rallyPoint);
+            if (unit.guardArea?.housePost) rallyNode = unit.guardArea;
+        }
         const doorMission = this.usesDoorMission(building);
         if (doorMission) {
             // Mission_Unload stage 2 sends the unit; until then it holds.

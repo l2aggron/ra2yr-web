@@ -180,6 +180,13 @@ export class SlaveMinerTrait {
             this.findOre(game, unit, unit.tile, general.slaveMinerShortScan))) {
             return;
         }
+        this.scanAtExit(unit, game);
+    }
+
+    // 0x6B0CC0 at the factory gate bypasses the idle timer and the short wake-up scan.
+    scanAtExit(unit: any, game: any): void {
+        const general = game.rules.general;
+        const order = unit.unitOrderTrait;
         const oreTile = this.findOre(game, unit, unit.tile, general.slaveMinerLongScan);
         if (!oreTile) {
             return;
