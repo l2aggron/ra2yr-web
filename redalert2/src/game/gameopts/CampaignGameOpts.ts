@@ -45,10 +45,12 @@ export function parseMissionEntry(search: string): MissionEntry | undefined {
     const speed = speedText === null ? NaN : Number(speedText);
     const named = DIFFICULTY_NAMES.indexOf((params.get('difficulty') ?? '').toLowerCase() as typeof DIFFICULTY_NAMES[number]);
     const ms = params.get('timestamp');
+    // Saves store the start time as unsigned 32-bit seconds.
+    const timestamp = ms && /^\d+$/.test(ms) ? Number(ms) : NaN;
     const gameId = params.get('gameId');
     return {
         scenario,
-        ...(ms && /^\d+$/.test(ms) && Number.isSafeInteger(Number(ms)) ? { timestamp: Number(ms) } : {}),
+        ...(timestamp % 1000 === 0 && timestamp / 1000 <= 0xFFFFFFFF ? { timestamp } : {}),
         ...(gameId && /^[A-Za-z0-9_-]+$/.test(gameId) ? { gameId } : {}),
         speed: Number.isInteger(speed) && speed >= 0 && speed <= 6 ? speed : MISSION_DEFAULT_SPEED,
         difficulty: named < 0 ? DEFAULT_DIFFICULTY : (named as CampaignDifficulty),

@@ -160,8 +160,12 @@ async function runScenario(entry) {
                             return { timestamp: game.startTimestamp, gameId: game.id };
                         });
                         log(`  timestamp=${actual.timestamp} gameId=${actual.gameId}`);
-                        if (timestamp !== undefined) expect(actual.timestamp === timestamp, 'mission timestamp matches the scenario');
-                        if (gameId !== undefined) expect(actual.gameId === gameId, 'mission game ID matches the scenario');
+                        if (timestamp !== undefined && actual.timestamp !== timestamp) {
+                            throw new Error(`mission timestamp mismatch: expected ${timestamp}, got ${actual.timestamp}`);
+                        }
+                        if (gameId !== undefined && actual.gameId !== gameId) {
+                            throw new Error(`mission game ID mismatch: expected ${gameId}, got ${actual.gameId}`);
+                        }
                     }
                     log(`  mission ${module.mission} running at speed ${config.gameSpeed}`
                         + ` (gameOpts ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);

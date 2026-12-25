@@ -182,30 +182,36 @@ def wait_served(job, vite, port, tree, err_path):
     """True once the server on `port` is provably this run's; False if vite died."""
     base = f"http://127.0.0.1:{port}"
     tree_fs = tree.replace("\\", "/") + "/redalert2/index.html"
+    url = base + "/"
     deadline = time.time() + SERVE_TIMEOUT_S
     while time.time() < deadline:
         if vite.poll() is not None:
             log(f"vite exited with {vite.returncode}: {open(err_path, errors='replace').read()[-400:].strip()}")
             return False
-        status, _ = fetch(base + "/")
+        url = base + "/"
+        status, _ = fetch(url)
         if status == 200:
             owner = listening_pid(port)
             if owner not in job.pids():
                 raise RuntimeError(f"port {port} answers but its listener (pid {owner}) is not this run's")
-            m_status, m_type = fetch(base + "/gameres/manifest.json")
+            url = base + "/gameres/manifest.json"
+            m_status, m_type = fetch(url)
             if m_status is None:
+                time.sleep(0.5)
                 continue  # a slow first answer on a paging machine is no verdict; the deadline decides
             if not (m_status == 200 and m_type.startswith("application/json")):
                 raise RuntimeError(f"/gameres/ mount is not live ({m_status} {m_type}); check {GAMERES}")
-            fs_status, _ = fetch(f"{base}/@fs/{tree_fs}")
+            url = f"{base}/@fs/{tree_fs}"
+            fs_status, _ = fetch(url)
             if fs_status is None:
+                time.sleep(0.5)
                 continue
             if fs_status != 200:
                 raise RuntimeError(f"server on {port} does not serve {tree} (/@fs/ answered {fs_status})")
             log(f"served: pid {owner} in this run's job, gameres {m_type}, /@fs/<tree> 200")
             return True
         time.sleep(0.5)
-    raise RuntimeError(f"vite on {port} did not answer within {SERVE_TIMEOUT_S} s")
+    raise RuntimeError(f"vite at {url} did not answer within {SERVE_TIMEOUT_S} s")
 
 
 def leftovers(run_dir):

@@ -27,6 +27,18 @@ describe('mission entry URL', () => {
         expect(parseMissionEntry(url + '&gameId=test-2')?.gameId).toBe('test-2');
     });
 
+    test('a timestamp must contain whole seconds', () => {
+        expect(parseMissionEntry('?mission=test.map&timestamp=1001')?.timestamp).toBeUndefined();
+    });
+
+    test('a save can store the last uint32 second', () => {
+        expect(parseMissionEntry('?mission=test.map&timestamp=4294967295000')?.timestamp).toBe(4294967295000);
+    });
+
+    test('a timestamp cannot exceed the last uint32 second', () => {
+        expect(parseMissionEntry('?mission=test.map&timestamp=4294967296000')?.timestamp).toBeUndefined();
+    });
+
     test('invalid seed inputs leave the other input intact', () => {
         for (const value of ['', '-1', '1.5', '1e6', '9007199254740992', 'abc']) {
             const entry = parseMissionEntry('?mission=test.map&gameId=seed1&timestamp=' + value);
@@ -34,9 +46,9 @@ describe('mission entry URL', () => {
             expect(entry?.gameId).toBe('seed1');
         }
         for (const value of ['', 'two+words', '../file']) {
-            const entry = parseMissionEntry('?mission=test.map&timestamp=123&gameId=' + value);
+            const entry = parseMissionEntry('?mission=test.map&timestamp=123000&gameId=' + value);
             expect(entry?.gameId).toBeUndefined();
-            expect(entry?.timestamp).toBe(123);
+            expect(entry?.timestamp).toBe(123000);
         }
     });
 

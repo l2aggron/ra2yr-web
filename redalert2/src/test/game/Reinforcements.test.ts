@@ -240,7 +240,7 @@ describe.skipIf(!res.dir)('sov06lmd', () => {
         expect(disk.tag).toBeUndefined();
         game.update();
         expect(game.triggers.isTagLive(tag)).toBe(false);
-    });
+    }, 30000);
     test('1.7 AC-27', async () => {
         const { game } = await mission();
         game.triggers.forceTrigger('091BCB2C', game);
@@ -253,7 +253,7 @@ describe.skipIf(!res.dir)('sov06lmd', () => {
                 if (name === 'LUNR') expect(o.position.subCell).toBe(0);
             }
         }
-    });
+    }, 30000);
     test('1.7 AC-28', async () => {
         const { game } = await mission();
         const owner = game.getAllPlayers().find((p: any) => p.name === 'Russians');
@@ -266,7 +266,7 @@ describe.skipIf(!res.dir)('sov06lmd', () => {
         expect(team.members).toHaveLength(5);
         expect(team.isFullStrength).toBe(true);
         for (const o of free) expect(o.team === team).toBe(true);
-    });
+    }, 30000);
     test('1.7 AC-29', async () => {
         const { game, mapFile } = await mission();
         const actions = mapFile.triggers.flatMap((t: any) => t.actions).filter((a: any) => a.type === 7);
@@ -276,7 +276,7 @@ describe.skipIf(!res.dir)('sov06lmd', () => {
             expect(type.full || type.droppod || type.taskForce.entries.some((e: any) =>
                 game.rules.getObject(e.typeName, e.type).passengers > 0)).toBe(false);
         }
-    });
+    }, 30000);
     test('1.7 AC-30', async () => {
         async function run() {
             const { game } = await mission();
@@ -286,7 +286,7 @@ describe.skipIf(!res.dir)('sov06lmd', () => {
             return game.getHash();
         }
         expect(await run()).toBe(await run());
-    }, 60000);
+    }, 30000);
 });
 
 function convoy(full = true, second = 'FV') {

@@ -6,7 +6,8 @@ export function beforeMission(page) {
     const errors = [];
     page.on('pageerror', error => errors.push(String(error)));
     page.on('console', message => {
-        if (message.type() === 'error') errors.push(message.text());
+        // GameLoader looks for xmas.mix or halloween.mix by the calendar. The dev server has neither, the game goes on.
+        if (message.type() === 'error' && !message.text().startsWith("Couldn't load festive assets")) errors.push(message.text());
     });
     return errors;
 }
@@ -28,9 +29,10 @@ export async function playMoon(page, goal, { log, label, limitTicks, errors }) {
             if (debug.resultPopupType) popupSnapshot ??= window.__moon();
             return advanced;
         };
-        // Hold the game reference across screen disposal. After the popup only
-        // status and tick can change in the evidence we need.
-        window.__moonEnd = () => ({ ended: game.status === GameStatus.Ended, tick: game.currentTick });
+        // Hold the game across disposal and check whether another popup replaced the first.
+        window.__moonEnd = () => ({
+            ended: game.status === GameStatus.Ended, tick: game.currentTick, popup: debug.resultPopupType,
+        });
         window.__moon = () => {
             if (popupSnapshot) return popupSnapshot;
             const owned = localPlayer.getOwnedObjects();
@@ -76,8 +78,9 @@ export async function playMoon(page, goal, { log, label, limitTicks, errors }) {
     }
     if (last.popup) {
         await page.waitForFunction(() => window.__moonEnd().ended, null, { timeout: 30000 });
+        await page.waitForFunction(() => !window.__ra2debug.game, null, { timeout: 30000 });
+        await page.waitForTimeout(500);
         Object.assign(last, await page.evaluate(() => window.__moonEnd()));
-        await page.waitForTimeout(3000);
     }
     return { last, rows, errors };
 }
