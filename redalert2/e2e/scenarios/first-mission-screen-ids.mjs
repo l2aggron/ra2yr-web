@@ -18,15 +18,27 @@ export async function run({ page, expect, log }) {
     expect(reveal.clear, 'AC-28 anchor out of shroud', reveal);
     expect(framing.visible, 'AC-28 anchor in viewport', framing);
     await markAction(page, { caption: 'First mission — input locked and camera moving — AC-28' });
-    const motion = await page.evaluate(async wanted => {
+    const motion = await page.evaluate(async () => {
         const { TriggerExecutorFactory } = await import('/src/game/trigger/TriggerExecutorFactory.ts');
         const { game, worldInteraction, worldScene } = window.__ra2debug;
-        const { rx, ry } = window.__e2eCast.anchor.tile;
+        const { MapPanningHelper } = await import('/src/engine/util/MapPanningHelper.ts');
         const camera = worldScene.cameraPan;
-        const target = camera.getPan();
         const limits = camera.getPanLimits();
-        const dx = target.x - limits.x >= 80 ? -80 : 80;
-        camera.setPan({ x: target.x + dx, y: target.y });
+        const framed = camera.getPan();
+        // The waypoint is the tile nearest the framed view whose pan lies inside the limits. A tile past the
+        // limits (the start location is often one) puts the camera on the map edge after a few ticks.
+        const helper = new MapPanningHelper(game.map);
+        const inside = (v, min, size) => v > min && v < min + size;
+        const away = p => Math.hypot(p.x - framed.x, p.y - framed.y);
+        let waypoint;
+        for (const { rx, ry } of game.map.tiles.getAll()) {
+            const pan = helper.computeCameraPanFromTile(rx, ry);
+            if (inside(pan.x, limits.x, limits.width) && inside(pan.y, limits.y, limits.height)
+                && (!waypoint || away(pan) < away(waypoint.pan))) waypoint = { rx, ry, pan };
+        }
+        const target = waypoint.pan;
+        const dy = target.y - limits.y > 160 ? -160 : 160;
+        camera.setPan({ x: target.x, y: target.y + dy });
         const start = camera.getPan();
         const factory = new TriggerExecutorFactory();
         window.__screenAction = (type, value = '0', last = 0) => {
@@ -38,7 +50,7 @@ export async function run({ page, expect, log }) {
         fire(46);
         const blocked = !document.dispatchEvent(new MouseEvent('mousedown', { cancelable: true }));
         const hidden = !worldInteraction.pointer.userPointerVisible;
-        game.map.mapFile.waypoints.unshift({ number: 78, rx, ry });
+        game.map.mapFile.waypoints.unshift({ number: 78, rx: waypoint.rx, ry: waypoint.ry });
         try {
             fire(48, '3', 78);
         } finally {
@@ -59,19 +71,19 @@ export async function run({ page, expect, log }) {
         });
         fire(47);
         const released = document.dispatchEvent(new MouseEvent('mousedown', { cancelable: true }));
-        return { start, target, wanted, limits, blocked, hidden, released, samples };
-    }, framing.wantedPan);
+        return { start, target, waypoint, limits, blocked, hidden, released, samples };
+    });
     const { start, target, samples } = motion;
     expect(motion.blocked && motion.hidden && motion.released, 'AC-28 lock and release', motion);
     const linear = samples.every(({ elapsed, x, y }) => {
         const progress = Math.min(1, elapsed * 0.03);
-        const clamp = (v, min, size) => Math.max(min, Math.min(min + size, Math.round(v)));
-        const { limits, wanted } = motion;
-        return x === clamp(start.x + (wanted.x - start.x) * progress, limits.x, limits.width)
-            && y === clamp(start.y + (wanted.y - start.y) * progress, limits.y, limits.height);
+        return x === Math.round(start.x + (target.x - start.x) * progress)
+            && y === Math.round(start.y + (target.y - start.y) * progress);
     });
-    expect(linear && start.x !== target.x && samples.some(s => s.elapsed > 0 && s.elapsed < 34)
-        && samples.at(-1).x === target.x, 'AC-28 speed 3 reaches the anchor in 34 ticks', motion);
+    const moving = new Set(samples.filter(s => s.elapsed > 0 && s.elapsed < 34).map(s => s.y));
+    expect(linear && Math.abs(start.y - target.y) === 160 && moving.size >= 3
+        && samples.at(-1).x === target.x && samples.at(-1).y === target.y,
+        'AC-28 speed 3 moves in a line and reaches the waypoint in 34 ticks', { ...motion, moving: moving.size });
     await caption(page, 'First mission — switch to infantry and flash LUNR for 90 ticks — AC-28');
     const flash = await page.evaluate(async infantry => {
         const { game, gameScreen } = window.__ra2debug;
