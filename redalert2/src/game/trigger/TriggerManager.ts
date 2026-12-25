@@ -30,7 +30,10 @@ function inSlots(id: unknown, count: number): boolean {
 interface TriggerInstance extends TriggerHouses<Player> {
     trigger: Trigger;
     conditions: TriggerCondition[];
-    /** The objects, then the cells, that held the trigger's tag at init (SPEC-TRIG-44, -112). */
+    /**
+     * The objects, then the cells, that held the trigger's tag at init (SPEC-TRIG-44, -112), then each object that
+     * took a tag later (SPEC-TRIG-126). It never shrinks. A team tag starts empty.
+     */
     targets: TagHolder[];
     /**
      * The objects and cells that hold the trigger's tag: the `attached` set of its TagInstance, the same Set object
@@ -393,7 +396,10 @@ export class TriggerManager {
             const targets = next.instances[0]?.targets;
             if (targets && !targets.includes(holder)) targets.push(holder);
         } else if (to && object.tag === to) {
-            // An earlier raise retired the tag before this queued attach.
+            // The tag died after the join, in the same update (action 70).
+            // ceiling: had a raise retired it before the join, retail's AddMember would keep the object's old tag
+            // (c:618496-618501), and `held` is already dropped above. No path does this: joins come from updateTeams, after
+            // `update`, and a join made by an action asks isTagLive first. Upgrade path: apply changes inline.
             object.tag = undefined;
         }
     }
@@ -715,8 +721,7 @@ export class TriggerManager {
      * a raise that starts inside a raise; no port action raises a tag.
      * ceiling: retail hands the actions the raise object and cell (FireActions c:614542), and the logic loop
      * passes no object and the empty cell 0xABCCD8; what each action reads of them was not read, so the port
-     * keeps the targets the actions had before (the trigger's targets, or the one holding object of a
-     * SemiPersistent fire). Upgrade path: hand each executor the raise object and cell.
+     * hands them the holders of the tag at the fire. Upgrade path: hand each executor the raise object and cell.
      */
     private raiseEvent(tag: TagInstance, kind: number, events: any[], context: GameContext, object?: MapObject, cell?: TagHolder): boolean {
         let fired = false;
@@ -968,13 +973,13 @@ export class TriggerManager {
         });
         return {
             instances: [...this.triggerInstances].map(([id, instance]) => state(id, instance)),
+            globalVariables: variables(this.globalVariables),
+            localVariables: variables(this.localVariables),
+            pendingEvents: this.pendingFields(),
             teamTags: this.teamTags.map(tag => ({
                 id: tag.tag.id,
                 instances: tag.instances.map(instance => state(instance.trigger.id, instance)),
             })),
-            globalVariables: variables(this.globalVariables),
-            localVariables: variables(this.localVariables),
-            pendingEvents: this.pendingFields(),
         };
     }
     /** The event house's index in house order; -1 when there is none (or it is not listed). */

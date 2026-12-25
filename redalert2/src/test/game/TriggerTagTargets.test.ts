@@ -185,6 +185,18 @@ test('1.4b-3 AC-19 pending changes affect the hash', () => {
     h.team.liberateMember(h.a);
     expect(h.manager.getHash()).not.toBe(before);
 });
+test('1.4b-3 AC-19 review-1 the type and the object id of a pending change are in the hash, at one queue length', () => {
+    const queued = (record: (h: ReturnType<typeof scene>) => void) => {
+        const h = scene();
+        h.step();
+        record(h);
+        return h.manager.getHash();
+    };
+    const drop = queued(h => h.manager.tagChanged(h.a, undefined, undefined));
+    expect(queued(h => h.manager.tagChanged(h.a, undefined, undefined))).toBe(drop);
+    expect(queued(h => h.manager.tagChanged(h.b, undefined, undefined))).not.toBe(drop);
+    expect(queued(h => h.manager.releaseTeamTag(h.team.tag!))).not.toBe(drop);
+});
 test('1.4b-3 AC-23 a destroyed tag cannot replace another recruit tag', () => {
     const h = scene(6, R.OnceAny);
     h.shoot();
