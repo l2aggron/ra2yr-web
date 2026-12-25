@@ -948,12 +948,15 @@ export class Game {
     getObjectById(id: number) {
         return this.world.getObjectById(id);
     }
-    changeObjectOwner(obj: any, newOwner: any) {
+    /** The ally who takes over the assets of a lost player, while the hand-over runs. */
+    private assetHandOver?: any;
+    changeObjectOwner(obj: any, newOwner: any, handOver = this.assetHandOver) {
         const oldOwner = obj.owner;
         // Retail SetOwningHouse 0x7014A0 (c:635191-635192): the new house gains the type's
         // actual cost for the old house, read before RemoveTracking, so a factory plant
         // being captured still discounts its own price. No DontScore or alliance test.
-        const captureValue = oldOwner && oldOwner !== newOwner && obj.isTechno()
+        const isHandOver = handOver && handOver === newOwner;
+        const captureValue = !isHandOver && oldOwner && oldOwner !== newOwner && obj.isTechno()
             ? this.sellTrait.computePurchaseValue(obj.rules, oldOwner)
             : 0;
         if (oldOwner) {
@@ -961,23 +964,33 @@ export class Game {
         }
         newOwner.addOwnedObject(obj);
         if (oldOwner && oldOwner !== newOwner) {
-            newOwner.score += captureValue;
-            // Retail SetOwningHouse 0x7014A0 (c:635198-635210): the new owner gains a Kill
-            // for a techno whose type is not DontScore.
-            if (obj.isTechno() && !obj.rules.dontScore) {
-                newOwner.addUnitsKilled(obj.type, 1);
+            if (!isHandOver) {
+                newOwner.score += captureValue;
+                // Retail SetOwningHouse 0x7014A0 (c:635198-635210): the new owner gains a Kill
+                // for a techno whose type is not DontScore.
+                if (obj.isTechno() && !obj.rules.dontScore) {
+                    newOwner.addUnitsKilled(obj.type, 1);
+                }
+                // Retail BuildingClass SetOwningHouse 0x44D5D0 (c:65946-65952): outside the map load
+                // (IKnowWhatImDoing) the new owner's last-built building index (+620) becomes the type index,
+                // which event 19 reads (SPEC-TRIG-120). The map load places each object with no old owner, so
+                // it never reaches this branch.
+                if (obj.isBuilding()) {
+                    newOwner.setJustBuilt(ObjectType.Building, obj.rules.index);
+                }
             }
-            // Retail BuildingClass SetOwningHouse 0x44D5D0 (c:65946-65952): outside the map load
-            // (IKnowWhatImDoing) the new owner's last-built building index (+620) becomes the type index,
-            // which event 19 reads (SPEC-TRIG-120). The map load places each object with no old owner, so
-            // it never reaches this branch.
-            if (obj.isBuilding()) {
-                newOwner.setJustBuilt(ObjectType.Building, obj.rules.index);
+            // Docks, factories and spawners transfer dependants synchronously.
+            // Every transfer to the same receiver inherits the exemption: a dock can hold a third ally's unit.
+            const previous = this.assetHandOver;
+            this.assetHandOver = handOver;
+            try {
+                this.traits.filter(NotifyOwnerChange).forEach((trait: NotifyOwnerChange) => {
+                    trait[NotifyOwnerChange.onChange](obj, oldOwner, this);
+                });
+                obj.onOwnerChange(oldOwner, this);
+            } finally {
+                this.assetHandOver = previous;
             }
-            this.traits.filter(NotifyOwnerChange).forEach((trait: NotifyOwnerChange) => {
-                trait[NotifyOwnerChange.onChange](obj, oldOwner, this);
-            });
-            obj.onOwnerChange(oldOwner, this);
             this.events.dispatch(new ObjectOwnerChangeEvent(obj, oldOwner));
             if (oldOwner === this.localPlayer && obj.owner !== this.localPlayer) {
                 this.unitSelection.removeFromSelection([obj]);
@@ -1378,11 +1391,11 @@ export class Game {
         if (!(this.rules.mpDialogSettings.mustAlly && !this.rules.mpDialogSettings.allyChangeAllowed)) {
             return false;
         }
-        const allies = this.alliances.getAllies(player).filter((p: any) => !p.isAi && !p.defeated);
+        const allies = this.alliances.getAllies(player).filter((p: any) => !p.isAi && !p.defeated && !p.dropped && !p.resigned);
         if (allies.length > 0) {
             const topAlly = [...allies].sort((a: any, b: any) => b.score - a.score)[0];
             for (const obj of player.getOwnedObjects(true)) {
-                this.changeObjectOwner(obj, topAlly);
+                this.changeObjectOwner(obj, topAlly, topAlly);
             }
             const creditsPerAlly = Math.floor(player.credits / allies.length);
             const remainder = player.credits % allies.length;
