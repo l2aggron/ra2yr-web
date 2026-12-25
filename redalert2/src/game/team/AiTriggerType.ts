@@ -34,8 +34,9 @@ export class AiTriggerType {
     /** 0x41F580 updates an existing line up to the first missing field. */
     read(line: string, data: TeamData, rules: Rules): boolean {
         const fields = strtok(line, ",");
+        const lookupId = (text: string) => text.slice(0, 23).trim();
         const team = (text: string) => {
-            const id = text.slice(0, 23);
+            const id = lookupId(text);
             if (isNoneId(id)) return undefined;
             // ceiling: FindByName allocation for a missing id was not traced.
             const type = data.findTeamType(id);
@@ -50,14 +51,14 @@ export class AiTriggerType {
         if (!fields[1]) return false;
         this.team1 = team(fields[1]);
         if (!fields[2]) return false;
-        const owner = fields[2].slice(0, 23);
+        const owner = lookupId(fields[2]);
         this.owner = asciiLower(owner) === "<all>" ? "<all>" : rules.findCountryByName(owner);
         if (!fields[3]) return false;
         this.techLevel = 0; // c:27975-27977 discards the token.
         if (!fields[4]) return false;
         this.condition = atoi(fields[4]);
         if (!fields[5]) return false;
-        const object = asciiLower(fields[5].slice(0, 23));
+        const object = asciiLower(lookupId(fields[5]));
         this.objectName = undefined;
         for (const table of [rules.buildingRules, rules.vehicleRules, rules.infantryRules, rules.aircraftRules]) {
             this.objectName = Array.from(table.keys()).find(name => asciiLower(name) === object);
@@ -70,9 +71,9 @@ export class AiTriggerType {
         }
         this.operand = bytes.getInt32(0, true);
         this.operator = bytes.getInt32(4, true);
-        if (fields[7]) this.weight = Math.trunc(atof(fields[7]));
-        if (fields[8]) this.minWeight = Math.trunc(atof(fields[8]));
-        if (fields[9]) this.maxWeight = Math.trunc(atof(fields[9]));
+        if (fields[7]) this.weight = Math.trunc(atof(fields[7])) >>> 0;
+        if (fields[8]) this.minWeight = Math.trunc(atof(fields[8])) >>> 0;
+        if (fields[9]) this.maxWeight = Math.trunc(atof(fields[9])) >>> 0;
         if (fields[10]) this.isForSkirmish = atoi(fields[10]) !== 0;
         if (fields[12]) this.side = atoi(fields[12]);
         if (fields[13]) this.isBaseDefense = atoi(fields[13]) !== 0;
@@ -102,7 +103,7 @@ export class AiTriggerType {
         const e = this.attempts;
         const track = e ? fp.mul(e, fp.mul(fp.sub(fp.div(this.successes, e), 0.5), coefficient)) : 0;
         const bonus = success ? Math.max(0, track) : Math.min(0, track);
-        const value = fp.add(fp.add(bonus, delta), this.weight);
+        const value = fp.add(bonus, fp.add(delta, this.weight));
         this.weight = Math.min(this.maxWeight, Math.max(this.minWeight, value));
         if (success) this.successes++;
         this.attempts++;

@@ -29,8 +29,17 @@ export function activeCount(house: Player | undefined, name: string | undefined,
     const kind = rules.buildingRules.has(name) ? ObjectType.Building
         : rules.vehicleRules.has(name) ? ObjectType.Vehicle
         : rules.infantryRules.has(name) ? ObjectType.Infantry : ObjectType.Aircraft;
-    return house.getOwnedObjectsByType(kind).filter(obj =>
-        obj.name === name && (obj as unknown as TeamMember).isSpawned).length;
+    // Limbo removes transport passengers, garrisons and Bio Reactor occupants from the count.
+    // Unlimbo restores them (RegisterLoss/Gain c:628091,628169, entry c:243581,237780).
+    // Retail keeps Tank Bunker vehicles on the map (0x458E50). The port limbos them.
+    // ceiling: exclude Technician survivors (+0x6D9, c:58351,64008,218407) once the port creates them.
+    const vehicle = kind === ObjectType.Vehicle;
+    return house.getOwnedObjectsByType(kind, vehicle).filter(obj => {
+        if (obj.name !== name) return false;
+        if (obj.limboData) return vehicle && !!obj.limboData.inTankBunker;
+        const techno = obj as unknown as { isSpawned: boolean; rules: TechnoRules };
+        return techno.isSpawned && (vehicle || !techno.rules.dontScore);
+    }).length;
 }
 
 /** FindFactory(1, 1, 0, house). The last zero skips CanBuild, including prerequisites. */

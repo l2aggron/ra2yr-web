@@ -91,7 +91,8 @@ export class AiTriggerSelection {
         }
         if (!total) return [];
         const roll = game.generateRandomInt(1, total);
-        const pick = candidates.find(c => c.cumulative >= roll)!.line;
+        const pick = candidates.find(c => c.cumulative >= roll)?.line;
+        if (!pick) return [];
         const types = [pick.team1!];
         if (pick.team2) types.push(pick.team2);
         if (game.teams.some(team => team.owner === house && types.includes(team.type)

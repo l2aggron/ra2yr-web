@@ -3,7 +3,7 @@ import { expect, test, spyOn } from 'bun:test';
 import { IniFile } from '@/data/IniFile';
 import { Team } from '@/game/team/Team';
 import { TeamData } from '@/game/team/TeamData';
-import { house, fakeGame, E1, MTNK, teamType, inf } from './teamFakes';
+import { house, fakeGame, E1, MTNK, teamType, inf, unit } from './teamFakes';
 import { updateComputerHouses } from '@/game/house/HouseProduction';
 import { SideType } from '@/game/SideType';
 import { FactoryType } from '@/game/rules/TechnoRules';
@@ -17,6 +17,7 @@ import { NO_TEAM_ID } from '@/game/gameopts/constants';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { readMapHouse } from '@/game/MapHouses';
 import { Game } from '@/game/Game';
+import { activeCount } from '@/game/team/aiTriggerConditions';
 import { readAiTriggers } from '@/game/team/AiTriggerType';
 import { AiTriggerSelection } from '@/game/team/AiTriggerSelection';
 
@@ -183,6 +184,97 @@ function reject(id: number, change: (f: Fixture) => void) {
         expect(f.pick()).toEqual([]);
     });
 }
+test('3.4 AC-39 add the track record last', () => {
+    const f = fixture();
+    Object.assign(f.line, { attempts: 10, successes: 4, weight: 200 });
+    f.line.registerFailure(f.general);
+    expect(f.line.weight).toBeLessThan(149);
+    expect(f.pick()).toEqual([f.a]);
+    expect(f.draws.at(-1)).toEqual([1, 148]);
+});
+
+test('3.4 AC-5 zero-extend all three weights', () => {
+    const f = fixture();
+    f.line.read(row.replace('100.9,2.8,200.7', '-10,-20,-1'), f.g.teamData, f.g.rules);
+    expect(f.pick()).toEqual([f.a]);
+    expect([f.line.weight, f.line.minWeight, f.line.maxWeight]).toEqual([4294967286, 4294967276, 4294967295]);
+});
+
+test('3.4 AC-34 no candidate reaches the roll', () => {
+    const f = fixture();
+    f.line.weight = 1;
+    f.roll(2);
+    expect(f.pick()).toEqual([]);
+});
+
+test('3.4 AC-7 cut before trimming lookup fields', () => {
+    const f = fixture();
+    f.g.rules.buildingRules.set('NAWEAP', {});
+    const line = f.load('X=Wave, A , <all>, 9, 0, NAWEAP, 0100000003000000,100,2,200,0,0,0,0, B ,1,1,1')[0];
+    expect([line.team1, line.owner, line.objectName, line.team2]).toEqual([f.a, '<all>', 'NAWEAP', f.b]);
+    line.read('Wave,' + ' '.repeat(22) + 'AB', f.g.teamData, f.g.rules);
+    expect(line.team1).toBe(f.a);
+});
+
+test('3.4 AC-8 first delay uses house difficulty', () => {
+    const f = fixture();
+    f.h.difficultyIndex = 2;
+    const ai = new AiTriggerSelection(f.g, f.lines, 0, false);
+    expect(ai.state(f.h).left).toBe(3675);
+});
+
+test('3.4 AC-21 Easy slider with house difficulty 2', () => {
+    const f = fixture();
+    f.h.difficultyIndex = 2;
+    const ai = new AiTriggerSelection(f.g, f.lines, 0, false);
+    f.line.enabled = [false, true, true];
+    expect(ai.select(f.h)).toEqual([]);
+    f.line.enabled = [true, false, false];
+    expect(ai.select(f.h)).toEqual([f.a]);
+});
+
+for (const [kind, name] of [[ObjectType.Infantry, 'E1'], [ObjectType.Building, 'NAWEAP'],
+    [ObjectType.Aircraft, 'ORCA'], [ObjectType.Vehicle, 'MTNK']] as const) {
+    test('3.4 AC-25 DontScore ' + name, () => {
+        const f = fixture();
+        f.g.rules.buildingRules.set('NAWEAP', {});
+        const obj = unit(f.h, kind, name, {});
+        Object.assign(obj.rules, { dontScore: true });
+        expect(activeCount(f.h, name, f.g.rules)).toBe(kind === ObjectType.Vehicle ? 1 : 0);
+    });
+}
+
+test('3.4 AC-25 only Tank Bunker vehicles count in limbo', () => {
+    const f = fixture();
+    const obj = unit(f.h, ObjectType.Vehicle, 'MTNK', {});
+    Object.assign(obj, { isSpawned: false, limboData: { inTankBunker: true } });
+    expect(activeCount(f.h, 'MTNK', f.g.rules)).toBe(1);
+    Object.assign(obj, { limboData: { inTransport: true } });
+    expect(activeCount(f.h, 'MTNK', f.g.rules)).toBe(0);
+});
+
+test('3.4 AC-29 factory and member need a common country', () => {
+    const f = fixture();
+    f.a.taskForce.entries = [E1(1)];
+    const rules = { factory: FactoryType.InfantryType, owner: ['Americans'] };
+    f.h.buildings.push({ isSpawned: true, buildStatus: BuildStatus.Ready, rules });
+    expect(f.pick()).toEqual([]);
+    rules.owner.push('Russians');
+    expect(f.pick()).toEqual([f.a]);
+});
+
+test('3.4 AC-29 a naval vehicle needs a naval factory', () => {
+    const f = fixture();
+    f.a.taskForce.entries = [MTNK(1)];
+    f.g.rules.getObject = () => ({ naval: true, owner: ['Russians'] });
+    const rules = { factory: FactoryType.UnitType, naval: false, owner: ['Russians'] };
+    f.h.buildings.push({ isSpawned: true, buildStatus: BuildStatus.Ready, rules });
+    expect(f.pick()).toEqual([]);
+    rules.factory = FactoryType.NavalUnitType;
+    rules.naval = true;
+    expect(f.pick()).toEqual([f.a]);
+});
+
 test('3.4 AC-1', () => {
     expect(fixture().load('X='+row,'Y='+row).map(l => [l.id,l.isGlobal,l.isEnabled]))
         .toEqual([['X',true,true],['Y',false,false]]);
