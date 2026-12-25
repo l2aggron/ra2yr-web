@@ -55,6 +55,9 @@ export class HuntTask extends Task {
         if (unit.rules?.stupidHunt || !attackTrait || attackTrait.isDisabled()) {
             return false;
         }
+        // ceiling: aircraft get 0 from prepareThreatFlags, find no target and stay in Hunt.
+        // Retail tries 0x40 outside campaigns and leaves Hunt if both scans fail
+        // (asm:38679-38740, row 1.6d-6).
         const { target, weapon } = attackTrait.findGreatestThreat(unit, this.game);
         if (!target) {
             return false;

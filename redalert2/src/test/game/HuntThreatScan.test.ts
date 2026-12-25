@@ -12,6 +12,7 @@ import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { movementRegion } from '@/game/map/movementRegion';
 import { Terrain } from '@/game/map/Terrain';
 import { MovementZone as Z } from '@/game/type/MovementZone';
+import { TerrainType } from '@/engine/type/TerrainType';
 import { LandType } from '@/game/type/LandType';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
 import { building, centre, fakeGame, house, tank } from './teamFakes';
@@ -141,6 +142,31 @@ test('1.6d-5 AC-14 empty skirmish hunt stays active and scans again', () => {
     expect(hunt.children).toHaveLength(1);
 });
 
+for (const condition of ['warped out', 'infested']) {
+    test(`1.6d-5 Hunt skips a higher scoring ${condition} tank`, () => {
+        const { enemy, attack, weapon, pick, unit } = scene();
+        delete attack.isFireIllegal;
+        const parasite = condition === 'infested';
+        Object.assign(weapon.warhead.rules, { parasite });
+        Object.assign(weapon, {
+            getCooldownTicks: () => 0,
+            targeting: { canTargetZone: () => true, canTarget: () => true },
+        });
+        const near: any = tank(enemy, { x: centre(2), y: centre(0) });
+        const far = tank(enemy, { x: centre(5), y: centre(0) });
+        for (const target of [near, far]) {
+            target.isVehicle = () => true;
+            target.parasiteableTrait = { isInfested: () => false };
+        }
+        expect(pick()).toBe(near.id);
+        if (parasite) near.parasiteableTrait = { isInfested: () => true };
+        else near.warpedOutTrait = { isInvulnerable: () => true };
+        expect(pick()).toBe(far.id);
+        unit.ammo = 0;
+        expect(pick()).toBe(parasite ? near.id : far.id);
+    });
+}
+
 function corridor() {
     const sceneData = scene();
     const { game } = sceneData;
@@ -150,18 +176,20 @@ function corridor() {
     const middle = game.tileAt(1, 0);
     const occupation = map.tileOccupation;
     occupation.onChange = { subscribe: (fn: any) => change = fn };
-    map.terrain = new Terrain(map.tiles, 0, { onLocalResize: { subscribe() {} } } as any, occupation, game.rules);
+    let resize: () => void;
+    const onLocalResize = { subscribe: (fn: () => void) => resize = fn };
+    map.terrain = new Terrain(map.tiles, 0, { onLocalResize } as any, occupation, game.rules);
     let obstacle: any;
     occupation.getGroundObjectsOnTile = (tile: any) => {
         reads++;
         return tile === middle && obstacle ? [obstacle] : [];
     };
     occupation.getBridgeOnTile = (tile: any) => tile === middle && obstacle?.isBridge() ? obstacle : undefined;
-    return { ...sceneData, middle, reads: () => reads, set(kind: string, present: boolean) {
+    return { ...sceneData, middle, resize: () => resize(), reads: () => reads, set(kind: string, present: boolean) {
         const object = {
             isBuilding: () => kind === 'wall', isTerrain: () => kind === 'tree',
-            isOverlay: () => kind === 'overlay' || kind === 'bridge', isBridge: () => kind === 'bridge',
-            isTiberium: () => false, isBridgePlaceholder: () => false, tileElevation: 0,
+            isOverlay: () => kind === 'overlay' || kind === 'bridge' || kind === 'ore', isBridge: () => kind === 'bridge',
+            isTiberium: () => kind === 'ore', isBridgePlaceholder: () => false, tileElevation: 0,
             isAircraft: () => false, isVehicle: () => false, isInfantry: () => false, isSmudge: () => false,
             rules: { wall: kind === 'wall', invisibleInGame: true, isARock: kind === 'overlay',
                 crate: true, getOccupationBits: () => 7 },
@@ -179,6 +207,36 @@ test('1.6d-5 AC-18 another start in the same zone reuses the flood', () => {
     expect(pick()).toBe(b.id);
     expect(reads()).toBe(count);
 });
+test('1.6d-5 AC-19 local resize matches a fresh flood', () => {
+    const { pick, plant, game, middle, resize } = corridor();
+    const b = plant(8);
+    expect(pick()).toBe(b.id);
+    const within = game.map.isWithinBounds;
+    game.map.isWithinBounds = (tile: any) => tile !== middle && within(tile);
+    resize();
+    const fresh = movementRegion(game, Z.Normal, game.tileAt(0, 0));
+    expect(fresh(b.tile, false)).toBe(false);
+    expect(pick()).toBeUndefined();
+});
+for (const blocked of [false, true]) {
+    test(`1.6d-5 AC-19 ore on ${blocked ? 'water' : 'clear'} matches a fresh flood`, () => {
+        const { pick, plant, game, middle, set } = corridor();
+        const b = plant(8);
+        middle.terrainType = blocked ? TerrainType.Water : TerrainType.Clear;
+        const base = blocked ? LandType.Water : LandType.Clear;
+        middle.landType = base;
+        expect(pick()).toBe(blocked ? undefined : b.id);
+        for (const present of [true, false]) {
+            const before = game.map.terrain.movementRegionVersion;
+            middle.landType = present ? LandType.Tiberium : base;
+            set('ore', present);
+            expect(game.map.terrain.movementRegionVersion).toBe(before + Number(blocked));
+            const fresh = movementRegion(game, Z.Normal, game.tileAt(0, 0));
+            expect(fresh(b.tile, false)).toBe(present || !blocked);
+            expect(pick()).toBe(present || !blocked ? b.id : undefined);
+        }
+    });
+}
 for (const kind of ['wall', 'overlay', 'tree', 'bridge']) {
     test(`1.6d-5 AC-19 ${kind} changes match fresh regions`, () => {
         const { pick, plant, game, middle, set } = corridor();

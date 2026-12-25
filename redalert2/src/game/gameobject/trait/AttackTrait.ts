@@ -203,6 +203,8 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         if (!weapon || (obj?.cloakableTrait?.isCloaked() && !game.alliances.haveSharedIntel(unit.owner, obj.owner))) {
             return false;
         }
+        const warhead = weapon.warhead.rules;
+        if (techno && !warhead.temporal && obj.warpedOutTrait?.isInvulnerable()) return true;
         // Zone failures precede rearm (3) and empty ammo (1). The rest of canTarget
         // includes parasite and capture checks after those returns (c:631927-632042).
         // ceiling: use the port's shared cooldown until it tracks the special timers
@@ -210,6 +212,9 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         // in retail (c:631793-631801) and only after it here. WeaponTargeting.canTargetZone is TS-private.
         if (this.isOnCooldown(unit) || unit.ammo === 0) {
             return !weapon.targeting.canTargetZone(obj, tile);
+        }
+        if (warhead.parasite && (obj?.isVehicle() || obj?.isAircraft()) && obj.parasiteableTrait?.isInfested()) {
+            return true;
         }
         return !weapon.targeting.canTarget(obj, tile, game, true, false) ||
             (techno && weapon.warhead.rules.verses.get(obj.rules.armor) === 0);

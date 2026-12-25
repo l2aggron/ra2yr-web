@@ -127,7 +127,13 @@ export class Terrain {
         object: GameObject;
     }) => {
         // cellPassability reads even overlays which do not block a pathfinding graph.
-        if (object.isOverlay() || object.isTerrain() || (object.isBuilding() && object.rules.wall)) {
+        // TileOccupation has already applied the overlay to landType. Ore and
+        // ordinary ground share class 0, so harvesting there keeps the flood.
+        const changesOverlay = object.isOverlay() && (!object.isTiberium() || tiles.some(tile => {
+            const land = getLandType(tile.terrainType);
+            return land !== LandType.Clear && land !== LandType.Road && land !== LandType.Rough;
+        }));
+        if (changesOverlay || object.isTerrain() || (object.isBuilding() && object.rules.wall)) {
             this.movementRegionVersion++;
         }
         const relevantTiles = tiles.filter(tile => {
