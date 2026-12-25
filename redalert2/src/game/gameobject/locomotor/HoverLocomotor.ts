@@ -450,7 +450,7 @@ export class HoverLocomotor {
             }
             return false;
         }
-        return offLevel || !map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), !!bridge, [], false, crushesAllWalls(unit.rules.movementZone));
+        return offLevel || !map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), !!bridge, [], false, crushesAllWalls(unit.rules.movementZone), unit.inPlayfield === false);
     }
     /**
      * The deck the unit would stand on in `tile`, a cell off its path: MoveTask puts a

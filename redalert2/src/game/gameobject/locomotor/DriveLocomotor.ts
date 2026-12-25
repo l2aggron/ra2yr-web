@@ -341,7 +341,7 @@ export class DriveLocomotor {
         const unitLevel = unit.tile.z + (unit.onBridge ? BRIDGE_LEVELS : 0);
         let target = Math.abs(unitLevel - tile.z) >= 2
             ? this.game.rules.getLandRules(LandType.Road).getSpeedModifier(speedType)
-            : this.game.map.terrain.getPassableSpeed(tile, speedType, unit.isInfantry(), !!node.onBridge, undefined, true);
+            : this.game.map.terrain.getPassableSpeed(tile, speedType, unit.isInfantry(), !!node.onBridge, undefined, true, false, unit.inPlayfield === false);
         target = Math.fround(target);
         if (target > 1) {
             target = 1;

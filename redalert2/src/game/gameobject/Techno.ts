@@ -6,6 +6,8 @@ import { AirstrikeTargetMark } from '@/game/gameobject/trait/AirstrikeTargetMark
 import { pushHashDouble } from '@/util/math';
 import type { Team } from '@/game/team/Team';
 export class Techno extends GameObject {
+    // Techno +0x3D5. Only reinforcements outside the usable area start with it clear.
+    inPlayfield = true;
     explodes: boolean;
     radarInvisible: boolean;
     c4: boolean;
@@ -99,7 +101,7 @@ export class Techno extends GameObject {
         return true;
     }
     /**
-     * SPEC-NET-HASHCOV-7, in debugGetFields key order: guardMode; guardArea as 1, tile rx, ry and
+     * SPEC-NET-HASHCOV-7, in debugGetFields key order: 0x3D5 only before entry; guardMode; guardArea as 1, tile rx, ry and
      * onBridge, or 0; purchaseValue; lastFireTick; suppressionTimer as 1, startTick and a double
      * timeLeft (`2 * damage - threshold` can hold a fraction), or 0; airstrikeMark as 1, tintStage,
      * tintTicks and timerTicks, or 0 (the tint pulse draws a synced random number on a stage).
@@ -110,6 +112,7 @@ export class Techno extends GameObject {
      */
     getHashFields(out: number[]): void {
         super.getHashFields(out);
+        if (!this.inPlayfield) out.push(0x3D5);
         out.push(this.guardMode ? 1 : 0);
         const guardArea = this.guardArea;
         out.push(guardArea ? 1 : 0);
@@ -134,6 +137,7 @@ export class Techno extends GameObject {
         const mark = this.airstrikeMark;
         return {
             ...super.debugGetFields(),
+            inPlayfield: this.inPlayfield,
             guardMode: this.guardMode,
             guardArea: guardArea ? [guardArea.tile?.rx ?? -1, guardArea.tile?.ry ?? -1, !!guardArea.onBridge] : null,
             purchaseValue: this.purchaseValue,
