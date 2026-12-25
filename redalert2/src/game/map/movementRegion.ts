@@ -37,18 +37,19 @@ export function zoneAllows(zone: Zone, type: number): boolean {
 export function cellPassability(map: RegionMap, rules: RegionRules, tile: Cell): number {
     if (!map.isWithinBounds(tile)) return 7;
     const land = tile.landType!;
-    const foot = rules.getLandRules(land).getSpeedModifier(SpeedType.Foot);
     const objects = map.tileOccupation.getGroundObjectsOnTile(tile);
+    const wall = objects.find(o => o.isBuilding?.() && o.rules?.wall);
+    if (wall) return wall.rules.crushable ? 1 : 2;
     const overlay = objects.find(o => o.isOverlay())?.rules;
     if (overlay) {
         if (overlay.crushable) return 1;
         if (overlay.wall) return 2;
-        if (!foot || overlay.isARock) return 6;
+        if (!rules.getLandRules(overlay.land).getSpeedModifier(SpeedType.Foot) || overlay.isARock) return 6;
         if (overlay.isRubble) return 0;
     }
     if (land === LandType.Water) return 4;
     if (land === LandType.Beach) return 3;
-    if (foot <= .01) return 6;
+    if (rules.getLandRules(land).getSpeedModifier(SpeedType.Foot) <= .01) return 6;
     const tree = objects.find(o => o.isTerrain());
     if (tree) return tree.rules.getOccupationBits(map.getTheaterType()) === 7 ? 2 : 5;
     return 0;
@@ -64,35 +65,41 @@ export type Region = (tile: Cell, onBridge: boolean) => boolean;
 export function movementRegion(game: { map: RegionMap; rules: RegionRules }, zone: Zone, start: Cell): Region {
     const { map, rules } = game;
     const bridge = (tile: Cell) => map.tileOccupation.getBridgeOnTile(tile);
-    const passable = (tile: Cell, deck: boolean) => zoneAllows(zone,
-        deck && map.isWithinBounds(tile) ? 0 : cellPassability(map, rules, tile));
+    const cellClass = (tile: Cell, deck: boolean) =>
+        deck && map.isWithinBounds(tile) ? 0 : cellPassability(map, rules, tile);
     const upper = !!bridge(start);
     // All impassable cells share a single number (c:303618-303629).
-    if (!passable(start, upper)) return (tile, onBridge) => !passable(tile, onBridge && !!bridge(tile));
+    if (!zoneAllows(zone, cellClass(start, upper))) {
+        return (tile, onBridge) => !zoneAllows(zone, cellClass(tile, onBridge && !!bridge(tile)));
+    }
 
     const ground = new Map<Cell, boolean>();
     const decks = new Map<Cell, boolean>();
-    const queue: { tile: Cell; height: number }[] = [];
-    function visit(tile: Cell, deck: boolean, height: number, from: number) {
+    const queue: { tile: Cell; height: number; type: number }[] = [];
+    function visit(tile: Cell, deck: boolean, height: number, from?: typeof queue[number]) {
         const seen = deck ? decks : ground;
+        if (seen.has(tile)) return;
+        const type = cellClass(tile, deck);
         // ceiling: apply the ordinary slope limit in every direction. Retail's eastward
         // run accepts up to three levels depending on the original flood seed.
-        if (seen.has(tile) || Math.abs(height - from) >= 2) return;
-        const open = passable(tile, deck);
+        // ceiling: mixed class 6 links depend on retail flood order. Only two
+        // class 6 cells always bypass the height limit (c:303813, 303835).
+        if (from && (from.type !== 6 || type !== 6) && Math.abs(height - from.height) >= 2) return;
+        const open = zoneAllows(zone, type);
         seen.set(tile, open);
-        if (open) queue.push({ tile, height });
+        if (open) queue.push({ tile, height, type });
     }
     const z = (start.z ?? 0) + (bridge(start)?.tileElevation ?? 0);
-    visit(start, upper, z, z);
+    visit(start, upper, z);
     for (let i = 0; i < queue.length; i++) {
-        const { tile, height } = queue[i];
+        const { tile } = queue[i];
         for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
             if (!dx && !dy) continue;
             const next = map.tiles.getByMapCoords(tile.rx + dx, tile.ry + dy);
             if (!next) continue;
-            visit(next, false, next.z ?? 0, height);
+            visit(next, false, next.z ?? 0, queue[i]);
             const deck = bridge(next);
-            if (deck) visit(next, true, (next.z ?? 0) + deck.tileElevation, height);
+            if (deck) visit(next, true, (next.z ?? 0) + deck.tileElevation, queue[i]);
         }
     }
     return (tile, onBridge) => (onBridge && bridge(tile) ? decks : ground).get(tile) === true;

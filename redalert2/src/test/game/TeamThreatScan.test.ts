@@ -1,5 +1,6 @@
 import '@/game/gameobject/trait/HarvesterTrait';
 import { expect, test } from 'bun:test';
+import { TerrainType } from '@/engine/type/TerrainType';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
@@ -11,6 +12,7 @@ import { FactoryType } from '@/game/rules/TechnoRules';
 import { createTeam, forgetTeamObject } from '@/game/team/Team';
 import { greatestThreat, quarryThreatFlags } from '@/game/team/greatestThreat';
 import { scriptActions } from '@/game/team/scriptActions';
+import { LandType } from '@/game/type/LandType';
 import { Mission } from '@/game/type/Mission';
 import { MovementZone } from '@/game/type/MovementZone';
 import { VhpScan } from '@/game/type/VhpScan';
@@ -228,9 +230,44 @@ test('1.6d-3 quarry 11 requires NeedsEngineer', () => {
 function disguised(blinking: boolean) {
     const s = scene();
     const obj = tank(s.enemy);
-    Object.assign(obj, { disguiseTrait: { hasTerrainDisguise: () => true, isFakeBlinking: () => blinking } });
+    Object.assign(obj, { disguiseTrait: { isDisguised: () => true, hasTerrainDisguise: () => true, isFakeBlinking: () => blinking } });
     return { ...s, obj };
 }
+test('1.6d-3 idle undisguised Mirage needs no roll', () => {
+    const { pick, rolls, obj } = disguised(true);
+    Object.assign(obj, { moveTrait: { isIdle: () => true }, disguiseTrait: {
+        isDisguised: () => false, hasTerrainDisguise: () => false, isFakeBlinking: () => true,
+    } });
+    expect(pick()).toBe(obj.id);
+    expect(rolls()).toBe(0);
+});
+test('1.6d-3 aircraft outside play is refused before the blink', () => {
+    const { pick, rolls, enemy, projectileRules } = scene();
+    projectileRules.isAntiAir = true;
+    const plane = jet(enemy);
+    Object.assign(plane, { zone: ZoneType.Air, inPlayfield: false, disguiseTrait: {
+        isDisguised: () => true, hasTerrainDisguise: () => true, isFakeBlinking: () => true,
+    } });
+    expect([pick(), rolls()]).toEqual([undefined, 0]);
+    Object.assign(plane, { inPlayfield: true });
+    expect([pick(), rolls()]).toEqual([plane.id, 1]);
+});
+test('1.6d-3 enemy NAWALL is absent from the target list', () => {
+    const { pick, enemy, plant } = scene();
+    Object.assign(plant().rules, { name: 'NAWALL', wall: true });
+    const target = tank(enemy, { x: centre(3), y: centre(0) });
+    expect(pick()).toBe(target.id);
+});
+test('1.6d-3 flying leader refuses a target on the other bridge level', () => {
+    const { game, leader, pick, enemy } = scene();
+    Object.assign(game.map.tileOccupation, { getBridgeOnTile: () => ({ tileElevation: 4 }) });
+    Object.assign(leader, { zone: ZoneType.Air, tile: game.tileAt(0, 0), onBridge: false });
+    const target = tank(enemy, { x: centre(1), y: centre(0) });
+    Object.assign(target, { tile: game.tileAt(1, 0), onBridge: true });
+    expect(pick()).toBeUndefined();
+    Object.assign(leader, { onBridge: true });
+    expect(pick()).toBe(target.id);
+});
 test('1.6d-3 AC-25 no blink draws nothing', () => {
     const { pick, rolls } = disguised(false);
     pick();
@@ -259,6 +296,25 @@ test('1.6d-3 AC-33 other region', () => {
     plant(3);
     for (let y = 0; y < 4; y++) game.tileAt(2, y).z = 2;
     expect(pick()).toBeUndefined();
+});
+
+test('1.6d-3 Fly crosses a double cliff ring to a plateau without a ramp', () => {
+    const { game, leader, enemy, pick } = scene();
+    game.map.isWithinBounds = t => t.rx >= 0 && t.rx < 7 && t.ry >= 0 && t.ry < 7;
+    Object.assign(game.rules, { getLandRules: (land: LandType) => ({
+        getSpeedModifier: () => land === LandType.Cliff ? 0 : 1,
+    }) });
+    for (let x = 1; x <= 5; x++) for (let y = 1; y <= 5; y++) {
+        const radius = Math.max(Math.abs(x - 3), Math.abs(y - 3));
+        const tile = game.tileAt(x, y);
+        if (radius) tile.landType = LandType.Cliff;
+        if (radius < 2) tile.z = 4;
+    }
+    const target = building(enemy, 3, 3);
+    Object.assign(leader.rules, { movementZone: MovementZone.Normal });
+    expect(pick()).toBeUndefined();
+    Object.assign(leader.rules, { movementZone: MovementZone.Fly });
+    expect(pick()).toBe(target.id);
 });
 
 function squad() {
@@ -355,8 +411,24 @@ async function moon(tanks = false) {
         scriptActions[0]!(team, { action: 0, argument }, true);
         return team.missionTarget as any;
     };
-    return { team, game, spawn, run };
+    return { team, game, spawn, run, tile };
 }
+test.skipIf(!gameRes.dir)('1.6d-3 water continues under a real high bridge', async () => {
+    const { game, tile } = await moon();
+    const channel = [tile(4, 2), tile(5, 2), tile(6, 2)];
+    for (const cell of channel) Object.assign(cell, { terrainType: TerrainType.Water, landType: LandType.Water });
+    const bridge = game.createObject(ObjectType.Overlay, 'BRIDGE1');
+    bridge.overlayId = 24;
+    bridge.position.tileElevation = 4;
+    game.spawnObject(bridge, channel[1]);
+    expect(game.map.tileOccupation.getBridgeOnTile(channel[1]) === bridge).toBe(true);
+    expect(channel[1].landType).toBe(LandType.Water);
+    expect(bridge.rules.land).toBe(LandType.Clear);
+    const map = { tiles: game.map.tiles, tileOccupation: game.map.tileOccupation,
+        isWithinBounds: (cell: unknown) => channel.includes(cell), getTheaterType: () => game.map.getTheaterType() };
+    expect([MovementZone.Water, MovementZone.Amphibious].map(zone =>
+        movementRegion({ map, rules: game.rules }, zone, channel[0])(channel[2], false))).toEqual([true, true]);
+});
 test.skipIf(!gameRes.dir)('1.6d-3 AC-39 (sov06lmd) British lunar buildings', async () => {
     const { team, game, run } = await moon();
     const leader: any = team.fetchLeader();

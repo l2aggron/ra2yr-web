@@ -38,6 +38,7 @@ export function prepareThreatFlags(leader: TeamMember, flags: number, campaign =
     if (leader.type === ObjectType.Infantry) {
         const verses = primary.warhead.rules.verses;
         if (verses.get(ArmorType.Medium) === 0 && verses.get(ArmorType.Wood) === 0) flags &= ~0xb4;
+        // ceiling: veteran C4 also adds 0x20 (asm:507949-507953). No stock type grants it.
         if (rules.c4 && !isHumanControlled(leader.owner!, campaign)) flags |= 0x20;
     }
     return flags;
@@ -76,7 +77,8 @@ export function evaluateCandidate(leader: TeamMember, candidate: any, flags: num
     const attack = leader.attackTrait!;
     const owner = leader.owner!;
     const rules = candidate.rules;
-    if (candidate === leader || !candidate.owner || candidate.isDestroyed || candidate.limboData ||
+    if (candidate === leader || !candidate.owner || candidate.inPlayfield === false ||
+        candidate.isDestroyed || candidate.limboData ||
         !game.isValidTarget(candidate) || candidate.healthTrait.getHitPoints() <= 0) return undefined;
     if (!leader.berserkTrait?.isActive() && game.isAlliedWithObject(leader, candidate)) return undefined;
     // ceiling: add AttackFriendlies, the human team owner's +0x41A/+0x41B checks and
@@ -85,6 +87,8 @@ export function evaluateCandidate(leader: TeamMember, candidate: any, flags: num
     const passive = candidate.owner.isNeutral; // Player derives this from Country.isPassive().
     if (passive && !game.isCampaign) return undefined;
     const building = candidate.type === ObjectType.Building;
+    // Retail walls are overlays outside the TechnoClass array.
+    if (building && rules.wall) return undefined;
     if (rules.insignificant && (!building || passive) &&
         !candidate.mindControllableTrait?.isActive() && !candidate.mindControllableTrait?.isPermanent()) return undefined;
     if (candidate.cloakableTrait?.isCloaked() && !game.alliances.haveSharedIntel(owner, candidate.owner)) return undefined;
@@ -101,13 +105,13 @@ export function evaluateCandidate(leader: TeamMember, candidate: any, flags: num
     if (!weapon || weapon.warhead.rules.verses.get(rules.armor) <= Math.fround(.02)) return undefined;
 
     // asm:1312619-1312656. Later refusals must still spend the blink roll.
-    if (candidate.disguiseTrait &&
+    if (candidate.disguiseTrait?.isDisguised() &&
         !attack.canAttackThroughDisguise(leader, candidate, candidate.disguiseTrait, game, false, true, true)) return undefined;
 
     if ((flags & 0x200) && (!building || !rules.capturable)) return undefined;
     if ((flags & 0x40) && !rules.storage) return undefined;
     if (isCrossDeckShot(game.map.tileOccupation, {
-        tile: leader.tile as any, onBridge: leader.onBridge, airborne: leader.zone === ZoneType.Air,
+        tile: leader.tile as any, onBridge: leader.onBridge, airborne: false,
     }, candidate)) return undefined;
     const distance = distance3(coordsOf(leader), coordsOf(candidate));
     let score = attack.vhpThreatScore(candidate, leader, weapon, distance, game, coordsGiven);
