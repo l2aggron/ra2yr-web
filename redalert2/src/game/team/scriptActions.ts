@@ -6,7 +6,7 @@ import type { Game } from "@/game/Game";
 import { EvacuateTransportTask } from "@/game/gameobject/task/EvacuateTransportTask";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
-import { applyMapMission } from "@/game/gameobject/task/StandingMissionTask";
+import { applyMapMission, canHoldHunt } from "@/game/gameobject/task/StandingMissionTask";
 import type { Task } from "@/game/gameobject/task/system/Task";
 import { X87Chop } from "@/game/math/X87Chop";
 import { isTargetObject, sameTarget, type Team, type TeamMember } from "@/game/team/Team";
@@ -182,10 +182,10 @@ function unload(team: Team, line: ScriptLine): void {
 
 /**
  * The mission a member reads after `applyMapMission(mission)`: the port's stand-in of the
- * argument. Sleep, Harmless, Sticky and Area Guard read as themselves, Hunt WHEN the member has a
- * weapon (an AttackTrait); any other mission has no port order and reads as Guard (fork n).
+ * argument. Sleep, Harmless, Sticky and Area Guard read as themselves, Hunt WHEN the member
+ * can hold Hunt; any other mission has no port order and reads as Guard (fork n).
  */
-function standInMission(mission: number, armed: boolean): Mission {
+function standInMission(mission: number, member: TeamMember): Mission {
     switch (mission) {
         case Mission.Sleep:
         case Mission.Harmless:
@@ -193,7 +193,7 @@ function standInMission(mission: number, armed: boolean): Mission {
         case Mission.AreaGuard:
             return mission;
         case Mission.Hunt:
-            return armed ? Mission.Hunt : Mission.Guard;
+            return canHoldHunt(member) ? Mission.Hunt : Mission.Guard;
         default:
             return Mission.Guard;
     }
@@ -241,7 +241,7 @@ function assignNewMission(team: Team, line: ScriptLine): void {
             continue;
         }
         if (view.navCom || view.zoneDistance <= 2 * stray || mission === Mission.AreaGuard) {
-            const standIn = standInMission(mission, !!member.attackTrait);
+            const standIn = standInMission(mission, member);
             const current = view.queuedMission ?? view.mission;
             if (!view.navCom && current !== standIn && !(mission === Mission.Guard && current === Mission.Unload)) {
                 if (member.unitOrderTrait) {

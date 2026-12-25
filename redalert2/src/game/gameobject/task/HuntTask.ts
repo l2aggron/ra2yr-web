@@ -40,7 +40,10 @@ export class HuntTask extends Task {
     cancel(): void {
         // Stop can arrive between acquisition and TaskRunner starting the child.
         if (this.cancellable && this.isRunning()) {
-            this.children = this.children.filter(child => child.status !== TaskStatus.NotStarted || !child.cancellable);
+            for (let i = this.children.length - 1; i >= 0; i--) {
+                const child = this.children[i];
+                if (child.status === TaskStatus.NotStarted && child.cancellable) this.children.splice(i, 1);
+            }
         }
         super.cancel();
     }
@@ -61,7 +64,7 @@ export class HuntTask extends Task {
         // ceiling: BerserkTrait owns this exact HuntTask until expiry. Keep its
         // forced attack as a child and suppress mission changes until then.
         const deploy = rules?.deploysInto;
-        if (unit.type === ObjectType.Vehicle && deploy && game.rules.general.buildConst.includes(deploy)) {
+        if (unit.type === ObjectType.Vehicle && deploy && game.rules.ai.buildConst.includes(deploy)) {
             if (!force) {
                 const order = new DeployOrder(game, false);
                 order.sourceObject = unit;
@@ -77,6 +80,7 @@ export class HuntTask extends Task {
         if (aircraft) {
             // Aircraft 0x414A80 bypasses TargetAndEstimateDamage.
             if (unit.ammo === 0) {
+                unit.team?.liberateMember(unit);
                 cadence();
                 return !force;
             }
@@ -84,7 +88,10 @@ export class HuntTask extends Task {
                 if (!game.isCampaign) ({ target, weapon } = attack.findGreatestThreat(unit, game, 0x40));
                 if (!target) ({ target, weapon } = attack.findGreatestThreat(unit, game, 0));
             }
-            if (!target) return !force;
+            if (!target) {
+                if (force) cadence();
+                return !force;
+            }
         } else if (!rules?.stupidHunt) {
             // F7: spend the passive targeting timer draw before selection.
             // The port has no timer state to store it in during Hunt.
@@ -116,6 +123,7 @@ export class HuntTask extends Task {
                 if (!force && aircraft) next = shot;
                 else this.children.push(shot);
             }
+            if (next && infantry) Object.assign(next, { huntEntry: true });
         } else if (!force && game.isCampaign && !isHumanControlled(unit.owner, true)) {
             const human = game.getAllPlayers().find((p: any) => !p.isAi && !p.isNeutral && !p.isObserver);
             const tile = human && game.houseProduction?.base(human).tile;

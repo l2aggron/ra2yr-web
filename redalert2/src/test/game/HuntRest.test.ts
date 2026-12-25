@@ -90,7 +90,7 @@ for (const free of [true, false]) {
         const { unit, game, orders, log } = scene();
         unit.attackTrait = undefined;
         unit.rules.deploysInto = 'GACNST';
-        game.rules.general.buildConst = ['GACNST'];
+        game.rules.ai = { buildConst: ['GACNST'] };
         game.getConstructionWorker = () => ({ canPlaceAt: (_: string, tile: any) => free && tile === unit.tile });
         applyMapMission(unit, Mission.Hunt, game);
         expect(orders.tasks[0]).toBeInstanceOf(HuntTask);
@@ -154,10 +154,12 @@ test('1.6d-6 AC-10 acquired C4 takes precedence over engineer capture', () => {
     expect(pass()).toBe(true);
     expect(orders.tasks[0]).toBeInstanceOf(PlantC4Task);
 });
-for (const state of ['ready', 'assault', 'full', 'selling', 'weak', 'human']) {
-    const ac = state === 'ready' || state === 'assault' ? 12 : state === 'human' ? 14 : 13;
+for (const state of ['ready', 'assault', 'full', 'selling', 'weak', 'human', 'campaign', 'berserk']) {
+    const ac = state === 'ready' ? 12 : state === 'human' ? 14 : 13;
     test(`1.6d-6 AC-${ac} neutral garrison ${state}`, () => {
-        const { unit, b, pass, orders, hunt } = infantry(state === 'human');
+        const { unit, game, b, pass, orders, hunt } = infantry(state === 'human');
+        game.isCampaign = state === 'campaign';
+        unit.berserkTrait.isActive = () => state === 'berserk';
         unit.rules.occupier = state !== 'assault';
         unit.rules.assaulter = state === 'assault';
         b.owner.isNeutral = b.rules.insignificant = b.rules.canBeOccupied = true;
@@ -206,10 +208,45 @@ test('1.6d-6 AC-17 Stop between acquiring and starting an attack', () => {
     orders.addTask(hunt);
     runner.tick(orders.tasks, unit);
     expect(hunt.children[0]).toBeInstanceOf(Shot);
+    const children = hunt.children;
     orders.clearOrders();
     orders.cancelAllTasks();
+    expect(hunt.children).toBe(children);
     runner.tick(orders.tasks, unit);
     expect(orders.tasks).toHaveLength(0);
+});
+
+test('1.6d-6 AC-9 campaign refuses an insignificant NeedsEngineer house', () => {
+    const { unit, game, orders, b, pass } = infantry();
+    game.isCampaign = true;
+    unit.rules.engineer = true;
+    unit.attackTrait = unit.primaryWeapon = undefined;
+    b.owner.isNeutral = b.rules.needsEngineer = b.rules.insignificant = true;
+    expect(pass()).toBe(false);
+    expect(orders.tasks).toHaveLength(0);
+});
+
+test('1.6d-6 AC-18 berserk aircraft waits between unsuccessful scans', () => {
+    const { unit, game, pass, log } = scene();
+    unit.type = ObjectType.Aircraft;
+    unit.ammo = 1;
+    unit.berserkTrait.isActive = () => true;
+    expect(pass()).toBe(false);
+    game.currentTick++;
+    expect(pass()).toBe(false);
+    expect(log).toEqual(['scan 64', 'scan 0', '0..2']);
+});
+
+test('1.6d-6 AC-16 empty aircraft leaves its team before cadence', () => {
+    const { unit, pass, log } = scene();
+    unit.type = ObjectType.Aircraft;
+    unit.ammo = 0;
+    unit.team = { liberateMember(member: any) {
+        expect(member).toBe(unit);
+        log.push('leave');
+    } };
+    expect(pass()).toBe(true);
+    expect(log).toEqual(['leave', '0..2']);
 });
 
 const MAP_NAME = 'xeb5.map';
@@ -256,6 +293,46 @@ async function skirmish(walker: 'ai' | 'human' = 'ai') {
     unit.unitOrderTrait.cancelAllTasks();
     return { game, unit, plant, tile };
 }
+
+test.skipIf(!res.dir)('1.6d-6 AC-4 real [AI] BuildConst matches all three MCVs', async () => {
+    await loadHeadlessEngine(res.dir!);
+    const rules = new Rules(Engine.rules!);
+    for (const [name, yard] of [['AMCV', 'GACNST'], ['SMCV', 'NACNST'], ['PCV', 'YACNST']]) {
+        expect((rules.getObject(name, ObjectType.Vehicle) as any).deploysInto).toBe(yard);
+        expect(rules.ai.buildConst).toContain(yard);
+    }
+}, 120000);
+
+test.skipIf(!res.dir)('1.6d-6 AC-4 real AI AMCV on Hunt becomes GACNST', async () => {
+    const map = loadMapFile(await loadHeadlessEngine(res.dir!), MAP_NAME);
+    const game: any = await skirmishGame(map);
+    game.start();
+    const ai = game.getAllPlayers().find((p: any) => p.isAi && !p.isNeutral);
+    const worker = game.getConstructionWorker(ai);
+    const start = map.waypoints[1];
+    let tile;
+    for (let dy = -6; dy <= 6 && !tile; dy++) {
+        for (let dx = -6; dx <= 6; dx++) {
+            const cell = game.map.tiles.getByMapCoords(start.rx + dx, start.ry + dy);
+            if (cell && worker.canPlaceAt('GACNST', cell, { ignoreAdjacent: true })) {
+                tile = cell;
+                break;
+            }
+        }
+    }
+    expect(tile).toBeDefined();
+    const mcv = game.createObject(ObjectType.Vehicle, 'AMCV');
+    game.changeObjectOwner(mcv, ai);
+    game.spawnObject(mcv, tile);
+    mcv.unitOrderTrait.clearOrders();
+    mcv.unitOrderTrait.cancelAllTasks();
+    applyMapMission(mcv, Mission.Hunt, game);
+    const yard = () => ai.getOwnedObjectsByType(ObjectType.Building).find((b: any) => b.name === 'GACNST');
+    expect(yard()).toBeUndefined();
+    for (let i = 0; i < 600 && !yard(); i++) game.update();
+    expect(yard()).toBeDefined();
+    expect(mcv.isSpawned).toBe(false);
+}, 120000);
 
 test.skipIf(!res.dir)('1.6d-6 AC-19 real AI engineer captures GAPOWR', async () => {
     const { game, unit, plant } = await skirmish();

@@ -12,6 +12,12 @@ interface MapMissionObject {
     unitOrderTrait: { addTask(task: Task): void };
 }
 
+export function canHoldHunt(obj: Pick<MapMissionObject, "attackTrait" | "rules">): boolean {
+    // ceiling: retail also runs Foot Hunt on other unarmed units. They can
+    // march to the human base in a campaign, while the port leaves them on Guard.
+    return !!(obj.attackTrait || obj.rules?.engineer || obj.rules?.deploysInto);
+}
+
 /**
  * The mission of a [Units], [Infantry] or [Aircraft] line, given to the object once it is on the
  * map: retail QueueMission (vtable +0x1E8) then NextMission (+0x1EC) after Unlimbo (units
@@ -36,7 +42,7 @@ export function applyMapMission(obj: MapMissionObject, mission: Mission | -1, ga
             obj.unitOrderTrait.addTask(new StandingMissionTask(mission));
             break;
         case Mission.Hunt:
-            if (obj.attackTrait || obj.rules?.engineer || obj.rules?.deploysInto) {
+            if (canHoldHunt(obj)) {
                 obj.unitOrderTrait.addTask(new HuntTask(game));
             }
             break;

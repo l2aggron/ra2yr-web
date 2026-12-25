@@ -104,7 +104,6 @@ export interface TeamMember {
         /** InfantryType+0xEC3 `Engineer` (EnterIdleMode, SPEC-TEAM-77). */
         engineer?: boolean;
         occupier?: boolean;
-        assaulter?: boolean;
         /** AircraftType+0x3E8 `Dock` (EnterIdleMode, SPEC-TEAM-78). */
         dock?: readonly string[];
     };
@@ -186,6 +185,7 @@ export interface TeamMember {
 
 /** A task of a member's order queue, as the join test and UpdateMembers read it (Task satisfies it). */
 export interface TeamTask {
+    huntEntry?: boolean;
     status: TaskStatus;
     /** The retail mission the task stands for (Task.getMission). */
     getMission(): Mission;
@@ -1353,7 +1353,9 @@ export class Team {
     memberView(obj: TeamMember): TeamMemberView {
         return {
             live: isLiveMember(obj),
-            hasTarget: hasTarget(obj),
+            // Action 11 must see TarCom (+0x2B4) while Hunt's Capture, PlantC4
+            // or Garrison runs. Keep idle and regroup checks on attack targets only.
+            hasTarget: hasTarget(obj) || !!obj.unitOrderTrait?.getTasks().some(task => task.huntEntry && isLive(task)),
             navCom: navCom(obj),
             mission: idleMissionOf(obj),
             queuedMission: queuedMissionOf(obj),

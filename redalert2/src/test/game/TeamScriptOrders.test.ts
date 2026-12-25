@@ -13,7 +13,7 @@ import { scriptActions } from '@/game/team/scriptActions';
 import { ScriptType, type ScriptLine } from '@/game/team/TeamTypes';
 import { Mission } from '@/game/type/Mission';
 import {
-    BIT, centre, E1, fakeGame, fakeTask, house, inf, teamType,
+    BIT, building, centre, E1, fakeGame, fakeTask, house, inf, teamType,
     type FakeGame, type FakeHouse, type FakeObject,
 } from '@/test/game/teamFakes';
 
@@ -398,6 +398,43 @@ describe('action 11 Assign New Mission 0x6ED7E0 (SPEC-TEAM-98)', () => {
         }
         expect({ cursor: team.cursor, completed: team.stepCompleted, success: team.isSuccess })
             .toEqual({ cursor: 0, completed: false, success: false });
+    });
+
+    for (const rules of [{ engineer: true }, { deploysInto: 'GACNST' }]) {
+        test(`11,15 keeps an unarmed hunter with ${Object.keys(rules)[0]}`, () => {
+            const { game, members: [member], team } = runningTeam([[11, 15]]);
+            Object.assign(member.rules, rules);
+            Object.assign(member, { attackTrait: undefined });
+            updateAt(game, team, 1);
+            const hunt = member.unitOrderTrait.tasks[0];
+            expect(hunt).toBeInstanceOf(HuntTask);
+            updateAt(game, team, 2);
+            expect(member.unitOrderTrait.tasks[0]).toBe(hunt);
+        });
+    }
+
+    test('11,15 keeps Capture and PlantC4 from Hunt across team updates', () => {
+        const { game, members, team } = runningTeam([[11, 15]], [[10, 10], [11, 10]]);
+        const target = building(house('enemy'), 12, 10);
+        Object.assign(target.rules, { capturable: true });
+        Object.assign(target, { c4ChargeTrait: {} });
+        Object.assign(game, { areFriendly: () => false, generateRandomInt: () => 0 });
+        Object.assign(members[0].rules, { engineer: true });
+        Object.assign(members[1].rules, { c4: true });
+        for (const member of members) {
+            Object.assign(member.attackTrait!, { isDisabled: () => false, findGreatestThreat: () => ({ target }) });
+        }
+        updateAt(game, team, 1);
+        const orders = members.map(member => {
+            const tasks = member.unitOrderTrait.tasks;
+            expect((tasks.shift() as HuntTask).onTick(member)).toBe(true);
+            return tasks[0];
+        });
+        expect(orders.map(order => order.getMission())).toEqual([Mission.Capture, Mission.Sabotage]);
+        for (let tick = 2; tick <= 5; tick++) {
+            updateAt(game, team, tick);
+            members.forEach((member, i) => expect(member.unitOrderTrait.tasks[0] === orders[i]).toBe(true));
+        }
     });
 
     test('1.6d AC-25 11,15 gives an armed initiated member at 1.5 x Stray with no NavCom and no target the Stop, then a HuntTask', () => {

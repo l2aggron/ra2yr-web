@@ -1,4 +1,5 @@
 export class AiRules {
+    public buildConst: string[] = [];
     private buildPower: string[] = [];
     private buildRefinery: string[] = [];
     // [AI] BuildTech: the battle labs. Retail HouseClass::CanBuild (0x4F7870)
@@ -20,6 +21,7 @@ export class AiRules {
         return this.buildRefinery;
     }
     readIni(ini: any): AiRules {
+        this.buildConst = ini.getArray("BuildConst");
         this.buildPower = ini.getArray("BuildPower");
         this.buildRefinery = ini.getArray("BuildRefinery");
         this.buildTech = ini.getArray("BuildTech");

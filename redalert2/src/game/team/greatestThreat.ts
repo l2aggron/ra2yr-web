@@ -86,7 +86,9 @@ function cell(game: TeamGame, obj: TeamTargetObject) {
 
 /** I1/I2, 0x457CE0. Share the entry task's health, capacity and control gates. */
 export function huntGarrison(leader: TeamMember, building: any, game: TeamGame): boolean {
-    return leader.type === ObjectType.Infantry && !!(leader.rules.occupier || leader.rules.assaulter) &&
+    // ceiling: only Occupier gets the scan exceptions. The port has no assault
+    // order for an Assaulter entering an occupied enemy house (asm:152284-152297).
+    return leader.type === ObjectType.Infantry && !!leader.rules.occupier &&
         !isHumanControlled(leader.owner!, game.isCampaign) && !!building.rules.canBeOccupied &&
         building.buildStatus === BuildStatus.Ready && (building.owner.isNeutral || building.owner === leader.owner) &&
         !(leader as any).mindControllerTrait?.isActive() && new GarrisonBuildingTask(game, building).isAllowed(leader);
@@ -109,7 +111,9 @@ export function evaluateCandidate(leader: TeamMember, candidate: any, flags: num
     const building = candidate.type === ObjectType.Building;
     // T4 (asm:1312414-1312599). ceiling: gate on TeamType +0xF6 once decoded.
     const capture = hunt && !!(flags & 0x200) && !!leader.rules.engineer;
-    const entry = hunt && building && leader.type === ObjectType.Infantry &&
+    // ceiling: retail can garrison while berserk (asm:509823-509867). Here
+    // BerserkTrait keeps Hunt, so admitting the house would force a shot at it.
+    const entry = hunt && !game.isCampaign && !leader.berserkTrait?.isActive() && building && leader.type === ObjectType.Infantry &&
         !isHumanControlled(owner, game.isCampaign) &&
         ((capture && rules.needsEngineer && candidate.owner !== owner) || huntGarrison(leader, candidate, game));
     if (passive && !game.isCampaign && !entry) return undefined;
