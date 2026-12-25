@@ -249,8 +249,13 @@ export interface TeamGame {
         /** GetMissionControl 0x5B3A00: the [MissionControl] record of a mission (SPEC-TEAM-67, -79). */
         missionControl(mission: Mission): { recruitable: boolean; zombie: boolean; paralyzed: boolean };
     };
+    triggers: {
+        createTeamTag(id: string): { id: string } | undefined;
+        tagChanged(object: TeamMember, from: unknown, to: unknown): void;
+        releaseTeamTag(tag: { id: string }): void;
+        isTagLive(tag: { id: string }): boolean;
+    };
     map: {
-        getTags(): readonly { id: string }[];
         getWaypoint(n: number): { rx: number; ry: number } | undefined;
         getTileAtWaypoint(n: number): TeamTile | undefined;
         tiles: { getByMapCoords(rx: number, ry: number): TeamTile | undefined | null };
@@ -770,11 +775,6 @@ export class Team {
      * of the vector (c:617193-617203), the six counts 0 (c:617248), the zone on the waypoint cell
      * (c:617255-617258), +0xDC + 1 (c:617260), the tag (c:617261-617268), the cursor at -1
      * (c:617269-617271).
-     * ceiling: retail gives the team a new tag instance of the TagType (+0x70); the port holds
-     * the map tag of that id. The trigger manager collects its targets once, in `init`, so a
-     * member that carries the tag is not a trigger target, and a member whose map tag AddMember
-     * replaced stays a target of its old tag (retail's SetReference c:618500 detaches it).
-     * Upgrade path: tag instances with their own trigger set, when row 1.7 needs a team tag to fire.
      * ceiling: `IsBaseDefense` (+0xF6) raises a house counter (+0x566C, c:617253-617254); row 3.4.
      */
     constructor(readonly game: TeamGame, type: TeamType, owner: TeamHouse) {
@@ -790,7 +790,7 @@ export class Team {
         type.liveInstances++;
         if (type.tagName !== null) {
             // ceiling: exact id match; retail finds the TagType with `_strcmpi`. Stock tag ids are digits.
-            this.tag = game.map.getTags().find((tag) => tag.id === type.tagName);
+            this.tag = game.triggers.createTeamTag(type.tagName);
         }
     }
 
@@ -892,8 +892,13 @@ export class Team {
         this.members.unshift(obj);
         obj.team = this;
         obj.teamGroup = this.type.teamGroup();
+        if (this.tag && !this.game.triggers.isTagLive(this.tag)) {
+            this.tag = undefined;
+        }
         if (this.tag && (!this.type.onTransOnly || (obj.rules.passengers ?? 0) > 0)) {
+            const old = obj.tag;
             obj.tag = this.tag;
+            this.game.triggers.tagChanged(obj, old, this.tag);
         }
         this.total++;
         this.threat = (this.threat + obj.rules.threatPosed) | 0;
@@ -941,6 +946,7 @@ export class Team {
         }
         if (obj.tag !== undefined && obj.tag === this.tag && obj.owner && !isHumanControlled(obj.owner, this.game.isCampaign)) {
             obj.tag = undefined;
+            this.game.triggers.tagChanged(obj, this.tag, undefined);
         }
         const entry = this.entryOf(obj);
         if (entry < (this.type.taskForce?.entries.length ?? 0)) {
@@ -1777,6 +1783,9 @@ export class Team {
             this.liberateMember(this.members[0]);
         }
         this.type.liveInstances--;
+        if (this.tag) {
+            this.game.triggers.releaseTeamTag(this.tag);
+        }
         this.tag = undefined;
         const index = this.game.teams.indexOf(this);
         if (index !== -1) {

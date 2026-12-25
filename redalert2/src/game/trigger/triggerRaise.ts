@@ -3,6 +3,20 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { crushesAllWalls } from "@/game/gameobject/unit/crush";
 import { isVehicleBuilding } from "@/game/houseTracking";
 
+// SetReference and team destruction share the game event queue (SPEC-TRIG-126).
+export const TAG_CHANGE = -1;
+export const TAG_RELEASE = -2;
+export interface TagChange {
+    type: typeof TAG_CHANGE;
+    object: { readonly id: number; tag?: unknown };
+    from: unknown;
+    to: unknown;
+}
+export interface TagRelease {
+    type: typeof TAG_RELEASE;
+    tag: { id: string };
+}
+
 /**
  * The parts of retail's event raise that do not belong to one trigger walk (triggerWalk.ts): where a
  * tag attaches (its list), which event kinds answer only the raise of their own kind, which kinds the

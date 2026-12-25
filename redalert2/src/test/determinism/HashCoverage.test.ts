@@ -2145,6 +2145,20 @@ function makeGame(): any {
     return game;
 }
 
+for (const field of ['attached', 'mask', 'pending change']) {
+    test('1.4b-3 AC-24 team tag ' + field, () => {
+        const game = makeGame();
+        const manager = game.triggers;
+        const instance = { ...instanceOf(game), attached: new Set(instanceOf(game).attached) };
+        manager.teamTags = [{ tag: instance.trigger.tag, instances: [instance] }];
+        const before = game.getHash();
+        if (field === 'attached') instance.attached.clear();
+        if (field === 'mask') instance.mask ^= 1;
+        if (field === 'pending change') manager.tagChanged({ id: 12 }, undefined, instance.trigger.tag);
+        expect(game.getHash()).not.toBe(before);
+    });
+}
+
 const patientOf = (game: any) => game.playerList.getAll()[0].getOwnedObjects(true).find((obj: any) => obj.id === 61);
 const instanceOf = (game: any, id = '01000000') => game.triggers.triggerInstances.get(id);
 const conditionOf = (game: any, index: number) => instanceOf(game).conditions[index];

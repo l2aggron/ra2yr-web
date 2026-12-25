@@ -302,6 +302,8 @@ export interface FakeOccupant {
 }
 
 export interface FakeGame extends TeamGame {
+    tagChanges: Array<[TeamMember, unknown, unknown]>;
+    releasedTags: Array<{ id: string }>;
     teams: Team[];
     players: FakeHouse[];
     /** Tiles of speed 0 for every speed type, as "rx,ry". */
@@ -349,8 +351,15 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
             getCountryNames: () => countries,
             missionControl: (mission: Mission) => missionControls[mission],
         },
+        tagChanges: [],
+        releasedTags: [],
+        triggers: {
+            createTeamTag: id => TAGS.find(tag => tag.id === id),
+            tagChanged: (object, from, to) => game.tagChanges.push([object, from, to]),
+            releaseTeamTag: tag => game.releasedTags.push(tag),
+            isTagLive: tag => TAGS.includes(tag),
+        },
         map: {
-            getTags: () => TAGS,
             getWaypoint: (n: number) => (waypoints[n] ? { number: n, ...waypoints[n] } : undefined),
             getTileAtWaypoint: (n: number) => waypoints[n],
             tiles: { getByMapCoords: tileAt },

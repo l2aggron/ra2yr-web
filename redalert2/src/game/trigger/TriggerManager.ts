@@ -14,7 +14,7 @@ import { houseOfType, ownerHouseType, type TriggerHouses } from "@/game/trigger/
 import type { Player } from "@/game/Player";
 import { TriggerEventType } from "@/data/map/trigger/TriggerEventType";
 import { FLAG_KINDS_ALWAYS, FLAG_KINDS_WITH_HOUSE, isTimerKind, type TriggerTimer } from "@/game/trigger/triggerWalk";
-import { ATTACH_HOUSE, ATTACH_LOGIC, ATTACH_MAP, LATCH_KINDS, OVERFLIGHT, PLAIN_KINDS, RAISED_KIND_ONLY, actionAttach, bridgeRaises, cellRaises, destroyedBridgeSpec, eventAttach, isHousePassTick, isOverflightTick, lastCell, lineFlags, mapZoneView, objectRaises, overflightRaises, runLogicLoop, underAttackHouse, type CellRaiseView, type ZoneCell } from "@/game/trigger/triggerRaise";
+import { TAG_CHANGE, TAG_RELEASE, type TagChange, type TagRelease, ATTACH_HOUSE, ATTACH_LOGIC, ATTACH_MAP, LATCH_KINDS, OVERFLIGHT, PLAIN_KINDS, RAISED_KIND_ONLY, actionAttach, bridgeRaises, cellRaises, destroyedBridgeSpec, eventAttach, isHousePassTick, isOverflightTick, lastCell, lineFlags, mapZoneView, objectRaises, overflightRaises, runLogicLoop, underAttackHouse, type CellRaiseView, type ZoneCell } from "@/game/trigger/triggerRaise";
 import { EventType } from "@/game/event/EventType";
 /** What holds a tag: an object (retail Object+0x34) or a cell of the map (Cell+0x3C, a tile with `rx`, `ry`). */
 type TagHolder = MapObject | { rx: number; ry: number };
@@ -78,8 +78,7 @@ interface TagInstance {
      * takes it out (RaiseEvent c:614571-614580, SetReference(0) asm:873347-873353, SPEC-TRIG-109); a death does not
      * (no other call of 0x5F5B50 with 0 but c:618618). A raise with a cell takes out that cell, whatever tag it
      * holds (0x485250(0), asm:1279353-1279367).
-     * ceiling: filled once, at init, from the map's tagged objects and cells; a team that hands out its tag
-     * (retail 0x5F5B50 with a tag, c:618618) adds nothing. Upgrade path: attach where the team does (row 1.4b-3).
+     * Team membership changes follow the event queue (SPEC-TRIG-126).
      */
     attached: Set<TagHolder>;
     /**
@@ -94,6 +93,10 @@ const GLOBAL_VARIABLE_KINDS: ReadonlySet<number> = new Set([TriggerEventType.Glo
 const LOCAL_VARIABLE_KINDS: ReadonlySet<number> = new Set([TriggerEventType.LocalIsSet, TriggerEventType.LocalIsCleared]);
 export class TriggerManager {
     private disposables: CompositeDisposable;
+    private readonly teamTags: TagInstance[] = [];
+    private readonly tagInstances = new Map<unknown, TagInstance>();
+    private readonly definitions = new Map<string, Trigger>();
+    private warnedBeforeInit = false;
     private triggerInstances: Map<string, TriggerInstance>;
     private targetsByTag: Map<string, TagHolder[]>;
     private conditionFactory: TriggerConditionFactory;
@@ -228,7 +231,8 @@ export class TriggerManager {
             this.localVariables.set(id, variable.clone());
         }
         for (const trigger of context.map.getTriggers()) {
-            this.triggerInstances.set(trigger.id, this.createTriggerInstance(trigger, context));
+            this.definitions.set(trigger.id, trigger);
+            this.triggerInstances.set(trigger.id, this.createTriggerInstance(trigger, this.targetsByTag.get(trigger.tag.id) ?? [], context));
         }
         const zoneView = mapZoneView(context.map);
         this.cellView = {
@@ -263,22 +267,8 @@ export class TriggerManager {
                 const linked: Trigger | undefined = instance.trigger.attachedTrigger;
                 instance = linked === undefined ? undefined : this.triggerInstances.get(linked.id);
             }
-            let attach = 0;
-            const kinds: number[] = [];
-            for (const { trigger } of instances) {
-                for (const event of trigger.events) {
-                    attach |= eventAttach(event.type);
-                    kinds.push(event.type);
-                }
-                for (const action of trigger.actions) {
-                    attach |= actionAttach(action.type);
-                }
-            }
-            const attached = new Set<TagHolder>();
-            const tagInstance: TagInstance = {
-                tag, instances, attach, kinds: new Set(kinds), attached,
-                get instanceCount() { return attached.size; },
-            };
+            const tagInstance = this.registerTag(tag, instances);
+            const { attach } = tagInstance;
             this.tags.push(tagInstance);
             if (attach & ATTACH_MAP) {
                 this.mapTags.push(tagInstance);
@@ -287,9 +277,6 @@ export class TriggerManager {
             const zoneCell = lastCell(this.targetsByTag.get(tag.id) ?? []);
             if (zoneCell !== undefined) {
                 this.zoneCells.set(tagInstance, zoneCell);
-            }
-            for (const member of instances) {
-                member.attached = attached;
             }
             if (attach & ATTACH_LOGIC) {
                 this.logicTags.push(tagInstance);
@@ -330,8 +317,97 @@ export class TriggerManager {
         this.lineFlags = flags.flags;
         this.offMapLineFlags = flags.offMap;
     }
-    private createTriggerInstance(trigger: Trigger, context: GameContext): TriggerInstance {
-        const targets = this.targetsByTag.get(trigger.tag.id) ?? [];
+    private registerTag(tag: MapTag, instances: TriggerInstance[]): TagInstance {
+        let attach = 0;
+        const kinds: number[] = [];
+        for (const { trigger } of instances) {
+            for (const event of trigger.events) {
+                attach |= eventAttach(event.type);
+                kinds.push(event.type);
+            }
+            for (const action of trigger.actions) {
+                attach |= actionAttach(action.type);
+            }
+        }
+        const attached = new Set<TagHolder>();
+        const tagInstance: TagInstance = {
+            tag, instances, attach, kinds: new Set(kinds), attached,
+            get instanceCount() { return attached.size; },
+        };
+        for (const member of instances) {
+            member.attached = attached;
+        }
+        this.tagInstances.set(tag, tagInstance);
+        return tagInstance;
+    }
+
+    /** TeamClass +0x70 owns a fresh chain (c:617261-617268, 614152-614164), outside the scenario lists. */
+    createTeamTag(tagId: string): MapTag | undefined {
+        if (!this.context) {
+            if (!this.warnedBeforeInit) {
+                console.warn("Cannot create team tag before TriggerManager.init", tagId);
+                this.warnedBeforeInit = true;
+            }
+            return undefined;
+        }
+        const source = this.tags.find(entry => entry.tag.id === tagId);
+        if (!source) return undefined;
+        const tag = { ...source.tag };
+        const instances: TriggerInstance[] = [];
+        const targets: TagHolder[] = [];
+        let trigger = this.definitions.get(tag.triggerId);
+        while (trigger) {
+            instances.unshift(this.createTriggerInstance({ ...trigger, tag }, targets, this.context));
+            trigger = trigger.attachedTrigger;
+        }
+        this.teamTags.push(this.registerTag(tag, instances));
+        return tag;
+    }
+
+    isTagLive(tag: { id: string }): boolean {
+        return this.tagInstances.has(tag);
+    }
+
+    // ceiling: changes from an action during update run next tick with that action's game events.
+    // Apply them inline when actions can raise events synchronously as in retail.
+    tagChanged(object: TagChange["object"], from: unknown, to: unknown): void {
+        this.pendingGameEvents.push({ type: TAG_CHANGE, object, from, to } satisfies TagChange);
+    }
+
+    releaseTeamTag(tag: TagRelease["tag"]): void {
+        this.pendingGameEvents.push({ type: TAG_RELEASE, tag } satisfies TagRelease);
+    }
+
+    private changeHolder({ object, from, to }: TagChange): void {
+        const holder = object as unknown as MapObject;
+        const held = this.holderTag.get(holder);
+        const next = this.tagInstances.get(to);
+        if (held && (held === this.tagInstances.get(from) || next)) {
+            held.attached.delete(holder);
+            this.holderTag.delete(holder);
+        }
+        if (next) {
+            next.attached.add(holder);
+            this.holderTag.set(holder, next);
+            // Conditions share a growing list. Only the current holders receive raises and actions.
+            const targets = next.instances[0]?.targets;
+            if (targets && !targets.includes(holder)) targets.push(holder);
+        } else if (to && object.tag === to) {
+            // An earlier raise retired the tag before this queued attach.
+            object.tag = undefined;
+        }
+    }
+
+    private retireTeamTag(tag: TagInstance): void {
+        const index = this.teamTags.indexOf(tag);
+        if (index < 0) return;
+        for (const instance of tag.instances) instance.finished = true;
+        for (const holder of tag.attached) this.detach(holder, tag);
+        this.teamTags.splice(index, 1);
+        this.tagInstances.delete(tag.tag);
+    }
+
+    private createTriggerInstance(trigger: Trigger, targets: TagHolder[], context: GameContext): TriggerInstance {
         // TriggerClass ctor 0x725FA0 (c:664483-664491): in a campaign a zero
         // flag for the slider switches the trigger off. The index is the
         // slider itself (+0x60C), not 2 - slider.
@@ -449,8 +525,18 @@ export class TriggerManager {
      * which the loop also clears (c:291367), was not read. Upgrade path: set the gate from the ambient step.
      */
     update(context: GameContext): void {
-        const events = this.pendingGameEvents.splice(0, this.pendingGameEvents.length);
-        for (const event of events) {
+        const events: any[] = [];
+        for (const event of this.pendingGameEvents.splice(0)) {
+            if (event.type === TAG_CHANGE) {
+                this.changeHolder(event);
+                continue;
+            }
+            if (event.type === TAG_RELEASE) {
+                const tag = this.tagInstances.get(event.tag);
+                if (tag?.instanceCount === 0) this.retireTeamTag(tag);
+                continue;
+            }
+            events.push(event);
             if (event.type === EventType.EnterTile) {
                 // With no line flag and no zone tag on the map, only a tag of the cell or of the object can be raised.
                 if (this.lineFlags.size === 0 && !this.hasZoneTags && !this.holderTag.has(event.target) && !this.holderTag.has(event.source)) {
@@ -519,11 +605,12 @@ export class TriggerManager {
         this.variableChanged = false;
     }
     /**
-     * SetReference(0) 0x5F5B50 (asm:873347-873353) as RaiseEvent calls it: `object` drops the tag whose
-     * `attached` set this is, if it holds that tag (c:614573), and InstanceCount falls by one.
+     * SetReference(0) 0x5F5B50 (asm:873347-873353) drops the raised tag if the object holds it
+     * (c:614573). The object field may already point to a later assignment in the queue.
      */
-    private detach(object: TagHolder, attached: Set<TagHolder>): void {
-        if (attached.delete(object)) {
+    private detach(object: TagHolder, tag: TagInstance): void {
+        if (tag.attached.delete(object)) {
+            if ("tag" in object && object.tag === tag.tag) object.tag = undefined;
             this.holderTag.delete(object);
         }
     }
@@ -623,8 +710,7 @@ export class TriggerManager {
      * every trigger of the tag, since a destroyed tag is raised no more. InstanceCount is read per trigger,
      * and no detach comes before the end of the chain. Returns true when a trigger fired, which ends the
      * kinds of this tag in the logic loop.
-     * The actions of a SemiPersistent fire get `[object]` when `object` holds this tag; of the others, and of a
-     * SemiPersistent fire whose object does not hold the tag (a cell raise), the trigger's targets.
+     * Each fire takes its targets from the holders at that point (action 14, c:611292-611308).
      * Not modelled: ArmageddonMode and the tag's executing byte (+0x35, c:614534-614537), which guard
      * a raise that starts inside a raise; no port action raises a tag.
      * ceiling: retail hands the actions the raise object and cell (FireActions c:614542), and the logic loop
@@ -646,12 +732,7 @@ export class TriggerManager {
                 continue;
             }
             const semiPersistent = persistence === TagRepeatType.OnceAll;
-            // The actions of retail act on the techno or cell that holds the tag, never on the raise object `a3`
-            // as such: action 14 (0x6E0AA0) changes every techno whose tag chain holds the trigger
-            // (c:611292-611308). So the raise object stands in for the holders only when it holds this tag; an
-            // object that walked into a tagged cell holds none, and the actions get the holders (the cell).
-            const ownObject = semiPersistent && object !== undefined && tag.attached.has(object);
-            this.executeActions(instance, ownObject ? [object] : instance.targets, context);
+            this.executeActions(instance, [...tag.attached], context);
             fired = true;
             if (persistence !== TagRepeatType.Repeat) {
                 instance.finished = true;
@@ -660,12 +741,16 @@ export class TriggerManager {
             }
         }
         if (detach && object !== undefined) {
-            this.detach(object, tag.attached);
+            this.detach(object, tag);
         }
         if (detach && cell !== undefined) {
             this.detachCell(cell);
         }
-        if (destroyTag) {
+        if (destroyTag && this.teamTags.includes(tag)) {
+            this.retireTeamTag(tag);
+        } else if (destroyTag) {
+            // ceiling: finished map tags retain their other holders. Unlink them with the map lists
+            // when map tag destruction models AnnounceExpiredPointer (c:418743-418754).
             for (const instance of tag.instances) {
                 instance.finished = true;
             }
@@ -679,9 +764,20 @@ export class TriggerManager {
             executor.execute(context, targets as any, instance);
         }
     }
+    /** Snapshot before actions can retire a team tag. Map first, then teams in creation order. */
+    private matchingInstances(id: string): TriggerInstance[] {
+        const map = this.triggerInstances.get(id);
+        const matches = map ? [map] : [];
+        for (const tag of this.teamTags) {
+            for (const instance of tag.instances) {
+                if (instance.trigger.id === id && !instance.finished) matches.push(instance);
+            }
+        }
+        return matches;
+    }
+
     setTriggerEnabled(triggerId: string, enabled: boolean): void {
-        const instance = this.triggerInstances.get(triggerId);
-        if (instance) {
+        for (const instance of this.matchingInstances(triggerId)) {
             // 0x6E2AF0 (action 53, c:612397-612403) enables an instance only
             // when its flag for the slider is 1.
             instance.disabled = !enabled || !instance.difficultyAllowed;
@@ -693,32 +789,32 @@ export class TriggerManager {
         }
     }
     forceTrigger(triggerId: string, context: GameContext): void {
-        const instance = this.triggerInstances.get(triggerId);
+        // ceiling: the port always builds a map instance, even for a team-only tag. Omit it
+        // when the reader distinguishes unreferenced types. No stock team trigger uses action 22.
         // 0x7265C0 (action 22, c:664659) returns at once when the byte at +0x44
         // is clear; the difficulty check in the ctor clears it (c:664490).
         // ceiling: retail also blocks a plainly disabled trigger here; the port
         // still forces it (SPEC-TRIG-43, diverges).
-        if (instance && instance.difficultyAllowed) {
-            this.executeActions(instance, instance.targets, context);
+        const map = this.triggerInstances.get(triggerId);
+        for (const instance of this.matchingInstances(triggerId)) {
+            if (instance.difficultyAllowed && (instance === map || !instance.finished)) {
+                this.executeActions(instance, [...instance.attached], context);
+            }
         }
     }
     destroyTrigger(triggerId: string): void {
-        const instance = this.triggerInstances.get(triggerId);
-        if (instance !== undefined) {
-            // The chain of its tag still holds the instance; a finished one is walked no more.
-            instance.finished = true;
-            this.triggerInstances.delete(triggerId);
-        }
+        for (const instance of this.matchingInstances(triggerId)) instance.finished = true;
+        this.triggerInstances.delete(triggerId);
     }
     destroyTag(tagId: string): void {
-        const triggerIds: string[] = [];
         for (const [id, instance] of this.triggerInstances) {
             if (instance.trigger.tag.id === tagId) {
-                triggerIds.push(id);
+                instance.finished = true;
+                this.triggerInstances.delete(id);
             }
         }
-        for (const id of triggerIds) {
-            this.destroyTrigger(id);
+        for (const tag of [...this.teamTags]) {
+            if (tag.tag.id === tagId) this.retireTeamTag(tag);
         }
     }
     /** An index past the 50 slots reads false (0x689760 c:538994). */
@@ -773,7 +869,9 @@ export class TriggerManager {
      */
     private resetTimersOnVariable(id: string, kinds: ReadonlySet<number>): void {
         const index = Number(id);
-        for (const instance of this.triggerInstances.values()) {
+        // ceiling: map first, then teams. Track retail allocation order if team tags use
+        // event 51 and the order of random draws matters. No stock team tag uses it.
+        for (const instance of [...this.triggerInstances.values(), ...this.teamTags.flatMap(tag => tag.instances)]) {
             if (instance.finished) {
                 continue;
             }
@@ -783,15 +881,39 @@ export class TriggerManager {
             }
         }
     }
+    private pushInstance(out: number[], id: string, instance: TriggerInstance): void {
+        pushHashString(out, id);
+        out.push(instance.disabled ? 1 : 0, instance.finished ? 1 : 0, instance.attached.size);
+        for (const target of instance.attached) {
+            out.push(instance.targets.indexOf(target));
+        }
+        out.push(instance.eventHouse === undefined ? 0 : 1, this.eventHouseIndex(instance));
+        out.push(instance.timer.start, instance.timer.duration);
+        out.push(instance.mask);
+        out.push(instance.conditions.length);
+        for (const condition of instance.conditions) {
+            const fields: number[] = [];
+            condition.getHashFields(fields);
+            out.push(fnv32a(fields));
+        }
+    }
+    private pendingFields(): number[] {
+        const fields: number[] = [];
+        for (const event of this.pendingGameEvents) {
+            fields.push(event.type);
+            if (event.type === TAG_CHANGE) fields.push(event.object.id);
+        }
+        return fields;
+    }
     /**
      * SPEC-NET-HASHCOV-8, in debugGetState key order: the instances in Map order (the order of the
      * map's trigger list, never sorted), each with its id, disabled, finished, the objects that still
      * hold its tag, cells too (InstanceCount, then each as its index into the target list, in attach order), the event house (present, then its index in house
      * order), the timer (start, then duration), the fired mask, and each condition's fields; then the
      * global and the local variables in Map order, each as id and truth; then the type of each pending
-     * event.
+     * event, with the object id for a tag change. Live team tags follow in creation order.
      * Skipped: difficultyAllowed and the trigger's own house (fixed when the instance is built), the
-     * targets (the map's tag lines and the objects they created, fixed at init), the tags (their chains and
+     * targets (condition history, used as indices above), the tags (their chains and
      * flags are fixed at init; their `attached` sets are folded per instance above, and `holderTag` is
      * their inverse), the line flags of the cells (fixed by the map at init), the map list, the house lists and the zone cells of
      * the tags (fixed at init), the names of the global variables (the rules) and the variable flag (false whenever a hash is taken, see
@@ -800,20 +922,7 @@ export class TriggerManager {
     getHash(): number {
         const out: number[] = [this.triggerInstances.size];
         for (const [id, instance] of this.triggerInstances) {
-            pushHashString(out, id);
-            out.push(instance.disabled ? 1 : 0, instance.finished ? 1 : 0, instance.attached.size);
-            for (const target of instance.attached) {
-                out.push(instance.targets.indexOf(target));
-            }
-            out.push(instance.eventHouse === undefined ? 0 : 1, this.eventHouseIndex(instance));
-            out.push(instance.timer.start, instance.timer.duration);
-            out.push(instance.mask);
-            out.push(instance.conditions.length);
-            for (const condition of instance.conditions) {
-                const fields: number[] = [];
-                condition.getHashFields(fields);
-                out.push(fnv32a(fields));
-            }
+            this.pushInstance(out, id, instance);
         }
         for (const variables of [this.globalVariables, this.localVariables]) {
             out.push(variables.size);
@@ -824,7 +933,15 @@ export class TriggerManager {
                 out.push(variable.value ? 1 : 0);
             }
         }
-        out.push(this.pendingGameEvents.length, ...this.pendingGameEvents.map(event => event.type));
+        out.push(this.pendingGameEvents.length, ...this.pendingFields());
+        if (this.teamTags.length) {
+            out.push(this.teamTags.length);
+            for (const tag of this.teamTags) {
+                pushHashString(out, tag.tag.id);
+                out.push(tag.instances.length);
+                for (const instance of tag.instances) this.pushInstance(out, instance.trigger.id, instance);
+            }
+        }
         return fnv32a(out);
     }
     /**
@@ -836,22 +953,28 @@ export class TriggerManager {
         globalVariables: Array<{ id: string; value: boolean }>;
         localVariables: Array<{ id: string; value: boolean }>;
         pendingEvents: number[];
+        teamTags: Array<{ id: string; instances: Array<Record<string, unknown>> }>;
     } {
         const variables = (map: Map<string, Variable>) => [...map].map(([id, variable]) => ({ id, value: !!variable.value }));
+        const state = (id: string, instance: TriggerInstance) => ({
+            id,
+            disabled: instance.disabled,
+            finished: instance.finished,
+            attached: [...instance.attached].map(target => instance.targets.indexOf(target)),
+            eventHouse: instance.eventHouse === undefined ? null : this.eventHouseIndex(instance),
+            timer: { start: instance.timer.start, duration: instance.timer.duration },
+            mask: instance.mask,
+            conditions: instance.conditions.map(condition => ({ condition: condition.constructor.name, ...condition.debugGetFields() })),
+        });
         return {
-            instances: [...this.triggerInstances].map(([id, instance]) => ({
-                id,
-                disabled: instance.disabled,
-                finished: instance.finished,
-                attached: [...instance.attached].map(target => instance.targets.indexOf(target)),
-                eventHouse: instance.eventHouse === undefined ? null : this.eventHouseIndex(instance),
-                timer: { start: instance.timer.start, duration: instance.timer.duration },
-                mask: instance.mask,
-                conditions: instance.conditions.map(condition => ({ condition: condition.constructor.name, ...condition.debugGetFields() })),
+            instances: [...this.triggerInstances].map(([id, instance]) => state(id, instance)),
+            teamTags: this.teamTags.map(tag => ({
+                id: tag.tag.id,
+                instances: tag.instances.map(instance => state(instance.trigger.id, instance)),
             })),
             globalVariables: variables(this.globalVariables),
             localVariables: variables(this.localVariables),
-            pendingEvents: this.pendingGameEvents.map(event => event.type),
+            pendingEvents: this.pendingFields(),
         };
     }
     /** The event house's index in house order; -1 when there is none (or it is not listed). */
