@@ -1,4 +1,7 @@
-import { HarvesterTrait } from '@/game/gameobject/trait/HarvesterTrait';
+import { GatherOreTask } from '@/game/gameobject/task/harvester/GatherOreTask';
+import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
+import { LandType } from '@/game/type/LandType';
+import { HarvesterStatus, HarvesterTrait } from '@/game/gameobject/trait/HarvesterTrait';
 import { expect, test } from 'bun:test';
 import { IniFile } from '@/data/IniFile';
 import { ObjectType as O } from '@/engine/type/ObjectType';
@@ -60,8 +63,31 @@ function fixture(yuri = false) {
         objects.push({ rules: { resourceGatherer, resourceDestination }, limboData: limbo ? {} : undefined });
     }
     if (!yuri) add(false, true);
-    const failScan = () => new HarvesterTrait(1).enterLookingForOreSite(game.currentTick,
-        { owner: house, type: O.Vehicle, rules: { harvester: true } }, game);
+    function failScan(nearby = false, dock = true) {
+        const harvesterTrait = new HarvesterTrait(1);
+        const unit = { owner: house, type: O.Vehicle, rules: { harvester: true, dock: ['NAREFN'] },
+            tile: { rx: 0, ry: 0 }, isInfantry: () => false, harvesterTrait };
+        const ore = { rx: 1, ry: 0, landType: LandType.Tiberium };
+        house.buildings.add({ name: dock ? 'NAREFN' : 'NAWEAP' });
+        game.rules.general.tiberiumLongScan = 3;
+        let scannedNearUnit = false;
+        game.map = {
+            terrain: { getPassableSpeed: () => 0 }, mapBounds: { isWithinBounds: () => true },
+            tiles: { getByMapCoords: (x: number, y: number) => {
+                if (x === 1 && y === 0) scannedNearUnit = true;
+                return nearby && x === 1 && y === 0 ? ore : undefined;
+            } },
+            getObjectsOnTile: (tile: any) => tile === ore ? [{ isOverlay: () => true, isTiberium: () => true,
+                traits: { get: () => ({ getBailCount: () => 1, getTiberiumType: () => 0 }) } }] : [],
+        };
+        game.rules.getTiberium = () => ({ value: 1 });
+        Object.assign(harvesterTrait, { lastOreSite: { rx: 10, ry: 0 } });
+        const task = new GatherOreTask(game);
+        task.onStart(unit);
+        expect(task.onTick(unit)).toBe(true);
+        expect(harvesterTrait.status).toBe(HarvesterStatus.LookingForOreSite);
+        return scannedNearUnit;
+    }
     function choose() {
         hp.chooseFor(house);
         return hp.choice(house, O.Vehicle)?.name;
@@ -100,7 +126,22 @@ for (const level of [-1, 4]) test('3.4b-2 AC-8 tech level ' + level, () => {
     f.types.HARV.techLevel = level;
     expect(f.choose()).toBe('TANK');
 });
-test('3.4b-2 AC-9 failed scan closes A permanently', () => {
+test('3.4b-2 AC-9 no extra scan outside campaigns', () => {
+    const f = fixture();
+    f.game.houseProduction = undefined;
+    expect(f.failScan(true)).toBe(false);
+});
+test('3.4b-2 AC-9 ore near the unit keeps A open after a dry lastOreSite', () => {
+    const f = fixture();
+    f.failScan(true);
+    expect(f.choose()).toBe('HARV');
+});
+test('3.4b-2 AC-9 no Dock building keeps A open', () => {
+    const f = fixture();
+    f.failScan(false, false);
+    expect(f.choose()).toBe('HARV');
+});
+test('3.4b-2 AC-9 both scans empty and a dock: failed scan closes A permanently', () => {
     const f = fixture();
     f.failScan();
     f.game.currentTick = 800;
@@ -165,9 +206,40 @@ for (const [id, name, expected] of [[17, 'BadGuy1 House', 'SMIN'], [18, 'BadGuy2
         const house = game.getPlayerByName(name);
         game.houseProduction!.chooseFor(house);
         expect(game.houseProduction!.choice(house, O.Vehicle)?.name).toBe(expected);
+        if (id === 18) {
+            const miner = house.getOwnedObjects().find(obj => obj.name === 'HARV')!;
+            game.limboObject(miner, {});
+            game.houseProduction!.chooseFor(house);
+            expect(game.houseProduction!.choice(house, O.Vehicle)?.name).toBe('HARV');
+        }
     }, 120000);
 }
-test.skipIf(!gameRes.dir)('3.4b-2 AC-19 all04dmd', async () => {
+test.skipIf(!gameRes.dir)('3.4b-2 AC-19 all06umd factory waits for production', async () => {
+    const game = await mission('all06umd.map');
+    const house = game.getPlayerByName('YuriCountry');
+    expect(house.iq).toBe(4);
+    const factory = [...house.buildings].find(obj => obj.name === 'YAWEAP')!;
+    expect(factory).toBeDefined();
+    let miner: any;
+    game.events.subscribe((event: any) => {
+        if (event.type === EventType.FactoryProduceUnit && event.target.owner === house && event.target.name === 'SMIN') {
+            miner = event.target;
+        }
+    });
+    for (let i = 0; i < 64; i++) {
+        game.update();
+        expect(game.houseProduction!.item(factory) === undefined).toBe(true);
+    }
+    expect(miner).toBeUndefined();
+    house.productionBegun = true;
+    for (let i = 0; i < 5000 && !miner; i++) game.update();
+    expect(miner).toBeDefined();
+    const radius = game.rules.general.slaveMinerLongScan;
+    const ore = new RadialTileFinder(game.map.tiles, game.map.mapBounds, miner.tile, miner.getFoundation(),
+        1, radius, tile => tile.landType === LandType.Tiberium).getNextTile();
+    expect(ore).toBeUndefined();
+}, 120000);
+test.skipIf(!gameRes.dir)('3.4b-2 AC-24 all04dmd', async () => {
     // all06umd's factory exit has no ore within SlaveMinerLongScan.
     const game = await mission('all04dmd.map');
     const house = game.getPlayerByName('YuriCountry');

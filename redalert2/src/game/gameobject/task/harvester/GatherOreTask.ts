@@ -1,3 +1,4 @@
+import { ObjectType } from "@/engine/type/ObjectType";
 import { Mission } from "@/game/type/Mission";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
@@ -84,7 +85,7 @@ export class GatherOreTask extends Task {
                     : this.initialTarget), true);
             harvester.lastOreSite = this.target;
             if (!this.target) {
-                harvester.enterLookingForOreSite(this.game.currentTick, unit, this.game);
+                this.onFailedLongScan(unit);
                 const refinery = this.getRefineryOnTile(unit.tile);
                 if (refinery && unit.unitOrderTrait.getTasks().length === 1) {
                     const canFly = unit.rules.movementZone === MovementZone.Fly;
@@ -140,7 +141,7 @@ export class GatherOreTask extends Task {
                         }
                         const alternativeTarget = this.findClosestReachableOreSite(unit, unit.tile, true, true);
                         if (!alternativeTarget) {
-                            harvester.enterLookingForOreSite(this.game.currentTick, unit, this.game);
+                            this.onFailedLongScan(unit);
                             return true;
                         }
                         this.target = alternativeTarget;
@@ -266,6 +267,21 @@ export class GatherOreTask extends Task {
             return unit.slaveOwnerMiner.tile;
         }
         return unit.harvesterTrait.lastOreSite ?? unit.tile;
+    }
+    private onFailedLongScan(unit: any): void {
+        // ceiling: keep the SPEC-HARV-5 wake-up. Only production reads House+0x242.
+        unit.harvesterTrait.enterLookingForOreSite(this.game.currentTick);
+        const production = this.game.houseProduction;
+        if (!production || unit.type !== ObjectType.Vehicle || !unit.rules.harvester) return;
+        // Retail checks Dock before scanning (asm:1428065-1428100). A dry lastOreSite
+        // alone cannot set the flag (asm:1428286-1428308).
+        for (const building of unit.owner.buildings) {
+            if (!unit.rules.dock.includes(building.name)) continue;
+            if (!this.findClosestReachableOreSite(unit, unit.tile, true)) {
+                production.markNoOre(unit.owner);
+            }
+            return;
+        }
     }
     private findClosestReachableOreSite(unit: any, startTile: any, farScan: boolean, checkObstacles: boolean = false): any {
         const canFly = unit.rules.movementZone === MovementZone.Fly;

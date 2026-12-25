@@ -30,8 +30,6 @@ export class CountryRules {
      * (0x511850 c:231178-231200). Retail reads it only to pick the `Owner=`
      * bit of a type "owned" by the house (map-houses-research Q1); nothing
      * is copied from the parent.
-     * ceiling: no reader yet; the `Owner=` checks through the parent come with
-     * the AI build-list rows.
      */
     public parentCountry!: string;
     public uiName!: string;
