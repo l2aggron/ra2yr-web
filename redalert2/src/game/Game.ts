@@ -46,7 +46,6 @@ import { getZoneType } from "./gameobject/unit/ZoneType";
 import { Prng } from "./Prng";
 import { drawSecretLabProduction, getSecretLabCandidates } from "./SecretLab";
 import { TriggerManager } from "./trigger/TriggerManager";
-import { updateComputerHouses, type HouseProduction } from "./house/HouseProduction";
 import type { TeamData } from "./team/TeamData";
 import { debugTeams, forgetTeamObject, isHumanControlled, pushTeamsHash, updateTeams, type Team } from "./team/Team";
 import { isHousePath } from "./trigger/condition/DestroyCounterPath";
@@ -57,6 +56,8 @@ import { WeaponType } from "./WeaponType";
 import { Warhead } from "./Warhead";
 import { NotifyObjectTraitAdd } from "./trait/interface/NotifyObjectTraitAdd";
 import { RadarOnOffEvent } from "./event/RadarOnOffEvent";
+// Last: it reaches the move tasks, which must not load before the traits above (AppBootImports.test.ts).
+import { updateComputerHouses, type HouseProduction } from "./house/HouseProduction";
 /**
  * One deferred call of `Game.afterTick`. The hash reads `kind` and `subjectId`, never the closure:
  * what a closure captured shows at a later checkpoint, through the fields it writes.

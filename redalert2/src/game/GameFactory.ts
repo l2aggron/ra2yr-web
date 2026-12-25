@@ -1,4 +1,3 @@
-import { HouseProduction } from "./house/HouseProduction";
 import { Rules } from './rules/Rules';
 import { Art } from './art/Art';
 import { IniFile } from '../data/IniFile';
@@ -46,6 +45,8 @@ import type { MapBasic } from '../data/map/MapBasic';
 import type { IniSection } from '../data/IniSection';
 import { mergeMapIni, readMapHouse } from './MapHouses';
 import { TeamData } from './team/TeamData';
+// Last: it reaches the move tasks, which must not load before the traits above (AppBootImports.test.ts).
+import { HouseProduction } from "./house/HouseProduction";
 interface GameMode {
     type: string;
 }
