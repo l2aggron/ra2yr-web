@@ -21,6 +21,8 @@ export interface MissionEntry {
     scenario: string;
     speed: number;
     difficulty: CampaignDifficulty;
+    timestamp?: number;
+    gameId?: string;
 }
 
 /**
@@ -28,7 +30,7 @@ export interface MissionEntry {
  * has no `mission` parameter. A file name that is not a plain `.map` name is
  * refused (it reaches the map loader, which falls back to an HTTP fetch). A
  * speed that is not an integer from 0 to 6 takes the default 6. A difficulty
- * that is not one of the three names (any case) takes Normal.
+ * that is not one of the three names (any case) takes Normal. Optional timestamp and gameId reproduce the simulation seeds.
  */
 export function parseMissionEntry(search: string): MissionEntry | undefined {
     const params = new URLSearchParams(search);
@@ -42,8 +44,12 @@ export function parseMissionEntry(search: string): MissionEntry | undefined {
     const speedText = params.get('speed');
     const speed = speedText === null ? NaN : Number(speedText);
     const named = DIFFICULTY_NAMES.indexOf((params.get('difficulty') ?? '').toLowerCase() as typeof DIFFICULTY_NAMES[number]);
+    const ms = params.get('timestamp');
+    const gameId = params.get('gameId');
     return {
         scenario,
+        ...(ms && /^\d+$/.test(ms) && Number.isSafeInteger(Number(ms)) ? { timestamp: Number(ms) } : {}),
+        ...(gameId && /^[A-Za-z0-9_-]+$/.test(gameId) ? { gameId } : {}),
         speed: Number.isInteger(speed) && speed >= 0 && speed <= 6 ? speed : MISSION_DEFAULT_SPEED,
         difficulty: named < 0 ? DEFAULT_DIFFICULTY : (named as CampaignDifficulty),
     };

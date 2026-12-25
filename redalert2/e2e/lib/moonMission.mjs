@@ -2,19 +2,37 @@
 // only through the action queue, as a human's clicks do. Nothing here changes the game.
 import { caption, markAction, panTo } from './game.mjs';
 
-/** Plays sov06lmd to its result popup; the camera follows the army or the base. */
-export async function playMoon(page, goal, { log, label, limitTicks }) {
+export function beforeMission(page) {
     const errors = [];
     page.on('pageerror', error => errors.push(String(error)));
+    page.on('console', message => {
+        if (message.type() === 'error') errors.push(message.text());
+    });
+    return errors;
+}
+
+/** Keep the listeners active through game teardown. */
+export async function playMoon(page, goal, { log, label, limitTicks, errors }) {
     await page.evaluate(async goal => {
         const { missionPlayer, moonHouses, moonObjectives } = await import('/src/test/support/missionPlayer.ts');
+        const { GameStatus } = await import('/src/game/Game.ts');
         const debug = window.__ra2debug;
         const { game, localPlayer } = debug;
         const play = missionPlayer(game, localPlayer.name, debug.actionFactory, debug.actionQueue, goal);
         const turns = debug.gameScreen.gameTurnMgr;
         const doGameTurn = turns.doGameTurn.bind(turns);
-        turns.doGameTurn = (...args) => { play(); return doGameTurn(...args); };
+        let popupSnapshot;
+        turns.doGameTurn = (...args) => {
+            play();
+            const advanced = doGameTurn(...args);
+            if (debug.resultPopupType) popupSnapshot ??= window.__moon();
+            return advanced;
+        };
+        // Hold the game reference across screen disposal. After the popup only
+        // status and tick can change in the evidence we need.
+        window.__moonEnd = () => ({ ended: game.status === GameStatus.Ended, tick: game.currentTick });
         window.__moon = () => {
+            if (popupSnapshot) return popupSnapshot;
             const owned = localPlayer.getOwnedObjects();
             const units = owned.filter(o => !o.isBuilding()), yard = owned.find(o => o.name === 'NACNST');
             const army = units.filter(o => o.name !== 'LUNR');
@@ -37,8 +55,15 @@ export async function playMoon(page, goal, { log, label, limitTicks }) {
     let shown = 0;
     let last = await page.evaluate(() => window.__moon());
     while (!last.popup && last.tick < limitTicks) {
-        if (last.at) await panTo(page, last.at);
-        await caption(page, label(`Tick ${last.tick}. Units ${last.units}, buildings ${last.buildings}, credits ${last.credits}. Key buildings left: ${last.left.join(', ')}`));
+        try {
+            if (last.at) await panTo(page, last.at);
+            await caption(page, label(`Tick ${last.tick}. Units ${last.units}, buildings ${last.buildings}, credits ${last.credits}. Key buildings left: ${last.left.join(', ')}`));
+        } catch (error) {
+            // The screen can close between the poll and either camera operation.
+            if (!await page.evaluate(() => window.__moonEnd().ended && !window.__ra2debug.game)) throw error;
+            last = await page.evaluate(() => window.__moon());
+            break;
+        }
         if (last.tick >= shown) {
             log(`  ${last.tick}: credits ${last.credits}, units ${last.units}, buildings ${last.buildings}, left ${last.left.join('/')}, flags ${last.flags}`);
             shown = last.tick - last.tick % 3000 + 3000;
@@ -48,6 +73,11 @@ export async function playMoon(page, goal, { log, label, limitTicks }) {
         const next = await page.evaluate(() => window.__moon());
         if (next.tick === last.tick && !next.popup) throw new Error(`the game stands still at tick ${next.tick}: ${JSON.stringify(next)}, errors ${errors.join(' | ')}`);
         last = next;
+    }
+    if (last.popup) {
+        await page.waitForFunction(() => window.__moonEnd().ended, null, { timeout: 30000 });
+        Object.assign(last, await page.evaluate(() => window.__moonEnd()));
+        await page.waitForTimeout(3000);
     }
     return { last, rows, errors };
 }

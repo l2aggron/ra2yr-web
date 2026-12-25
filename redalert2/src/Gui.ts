@@ -417,10 +417,10 @@ export class Gui {
         }
         console.log('[Gui] Starting mission from URL', entry);
         // Second-aligned, as the skirmish start: the replay keeps whole seconds.
-        const timestamp = Math.floor(Date.now() / 1000) * 1000;
+        const timestamp = entry.timestamp ?? Math.floor(Date.now() / 1000) * 1000;
         // The lobby name is a placeholder: GameScreen plays the house that the
         // map's [Basic] Player= names, under that house's name.
-        this.rootController!.createGame('0', timestamp, '', 'Player', createCampaignGameOpts(entry.scenario, entry.speed, entry.difficulty), true, false, false, false, undefined);
+        this.rootController!.createGame(entry.gameId ?? '0', timestamp, '', 'Player', createCampaignGameOpts(entry.scenario, entry.speed, entry.difficulty), true, false, false, false, undefined);
         return true;
     }
     private startAnimationLoop(): void {

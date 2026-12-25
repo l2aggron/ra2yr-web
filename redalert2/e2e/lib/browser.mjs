@@ -882,9 +882,13 @@ export async function toSkirmish(page, { speed = config.gameSpeed, frame = true,
  * campaign house) and only zoomed; the scenario frames its own cast. The speed
  * read-back is the same check `toSkirmish` makes.
  */
-export async function toMission(page, { mission, speed = config.gameSpeed, difficulty, frame = true } = {}) {
+export async function toMission(page, { mission, speed = config.gameSpeed, difficulty, timestamp, gameId, frame = true } = {}) {
     if (!mission) throw new Error('toMission: no mission file name (export const mission = "<file>.map")');
-    await page.goto(pageUrl(`?mission=${encodeURIComponent(mission)}&speed=${speed}${difficulty ? `&difficulty=${encodeURIComponent(difficulty)}` : ''}`), { waitUntil: 'domcontentloaded' });
+    const query = new URLSearchParams({ mission, speed });
+    if (difficulty) query.set('difficulty', difficulty);
+    if (timestamp !== undefined) query.set('timestamp', timestamp);
+    if (gameId !== undefined) query.set('gameId', gameId);
+    await page.goto(pageUrl(`?${query}`), { waitUntil: 'domcontentloaded' });
     const started = Date.now();
     for (;;) {
         // A navigating page answers nothing for a moment; that is not a verdict.

@@ -18,6 +18,28 @@ describe('mission entry URL', () => {
         expect(parseMissionEntry('?mission=sov06lmd.map&speed=fast')?.speed).toBe(6);
     });
 
+    test('the mission accepts both seed inputs independently', () => {
+        const url = '?mission=sov06lmd.map';
+        expect(parseMissionEntry(url + '&timestamp=1765670400000&gameId=seed1')).toMatchObject({
+            timestamp: 1765670400000, gameId: 'seed1',
+        });
+        expect(parseMissionEntry(url + '&timestamp=0')?.timestamp).toBe(0);
+        expect(parseMissionEntry(url + '&gameId=test-2')?.gameId).toBe('test-2');
+    });
+
+    test('invalid seed inputs leave the other input intact', () => {
+        for (const value of ['', '-1', '1.5', '1e6', '9007199254740992', 'abc']) {
+            const entry = parseMissionEntry('?mission=test.map&gameId=seed1&timestamp=' + value);
+            expect(entry?.timestamp).toBeUndefined();
+            expect(entry?.gameId).toBe('seed1');
+        }
+        for (const value of ['', 'two+words', '../file']) {
+            const entry = parseMissionEntry('?mission=test.map&timestamp=123&gameId=' + value);
+            expect(entry?.gameId).toBeUndefined();
+            expect(entry?.timestamp).toBe(123);
+        }
+    });
+
     test('a name that is not a plain .map file name is refused', () => {
         expect(() => parseMissionEntry('?mission=../secret.map')).toThrow();
         expect(() => parseMissionEntry('?mission=https://example.com/x.map')).toThrow();

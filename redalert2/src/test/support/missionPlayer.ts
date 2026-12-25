@@ -15,6 +15,14 @@ const plan = ['NAPOWR', 'NAHAND', 'NAWEAP', 'NAPOWR', 'NAPOWR', 'NARADR',
     'NAPOWR', 'NATECH', 'NAPOWR', 'NAPOWR', 'NAINDP', 'NAWEAP', 'NAPOWR', 'NADEPT', 'NAWEAP'];
 // 08916D7C and 0891670C pay only after the last survivor dies.
 const rewards = [{ rx: 75, ry: 101 }, { rx: 86, ry: 54 }];
+// sov06lmd [Structures], in moonHouses order. Scout the original sites even
+// if the enemy has sold, lost or replaced a building under the shroud.
+const bases = [
+    [[77, 110], [77, 106], [73, 106], [77, 101], [69, 100], [65, 99], [66, 95], [71, 93], [74, 93]],
+    [[84, 62], [88, 61], [88, 56], [78, 58], [76, 51], [79, 50], [81, 47]],
+    [[47, 39], [37, 38], [30, 35], [26, 39], [29, 47], [23, 46], [20, 48], [26, 60],
+        [12, 44], [18, 34], [28, 26], [34, 28], [36, 25], [40, 16], [45, 14], [48, 21], [59, 24]],
+].map(points => points.map(([rx, ry]) => ({ tile: { rx, ry } })));
 const tanks = ['HTNK', 'APOC'];
 const antiAir = ['HTK', 'LUNR', 'APOC'];
 const defences = ['NAFLAK', 'NAFLAK', 'NALASR', 'NAFLAK', 'NAFLAK', 'NALASR',
@@ -80,6 +88,7 @@ export function missionPlayer(game: any, name: string, factory: ActionFactory, q
     const seen = (o: any) => !shroud.isShrouded(o.tile, o.tileElevation);
     const army = new Set<number>();
     let houseIndex = 0;
+    let waypoint = 0;
     let gathering = 0;
     let leaving = false;
     let sweepUntil = 0;
@@ -100,8 +109,8 @@ export function missionPlayer(game: any, name: string, factory: ActionFactory, q
         const has = (type: string) => owned.find((o: any) => o.name === type);
         const count = (type: string) => owned.filter((o: any) => o.name === type).length;
         const yard = has('NACNST');
-        const enemies = moonHouses.map(h => game.getPlayerByName(h).getOwnedObjects());
-        const threats = enemies.flat().filter(o => seen(o) &&
+        const enemies = moonHouses.map(h => game.getPlayerByName(h).getOwnedObjects().filter(seen));
+        const threats = enemies.flat().filter(o =>
             ['MIND', 'YAPSYT', 'LTNK', 'YTNK', 'LUNR', 'DISK', 'YAGGUN', 'TELE'].includes(o.name)).sort(byId);
         if (!yard && tick < 3000) {
             const mind = threats.find(o => o.name === 'MIND' && o.tile.rx > 100);
@@ -158,10 +167,10 @@ export function missionPlayer(game: any, name: string, factory: ActionFactory, q
         // A visible straggler can otherwise lead the whole column back to our yard.
         const objectives = () => enemies[houseIndex]?.filter((o: any) => moonObjectives.includes(o.name));
         let targetList = objectives();
-        while (houseIndex < moonHouses.length && !targetList.length) {
+        while (houseIndex < moonHouses.length && game.triggers.getLocalVariable(houseIndex + 1)) {
             if (houseIndex < rewards.length) {
                 if (!sweepUntil) sweepUntil = tick + 450;
-                const survivors = enemies[houseIndex].filter(seen);
+                const survivors = enemies[houseIndex];
                 if (tick < sweepUntil && survivors.length) {
                     targetList = survivors;
                     break;
@@ -169,6 +178,7 @@ export function missionPlayer(game: any, name: string, factory: ActionFactory, q
                 collecting.set(houseIndex, tick + 1200);
             }
             houseIndex++;
+            waypoint = 0;
             sweepUntil = 0;
             gathering = tick + (houseIndex === 2 ? 1800 : 1200);
             rally.tile = houseIndex === 1 ? { rx: 81, ry: 80 } : { rx: 63, ry: 51 };
@@ -185,11 +195,23 @@ export function missionPlayer(game: any, name: string, factory: ActionFactory, q
         const center = force.length ? { tile: { rx: median('rx'), ry: median('ry') } } : rally;
         const nearest = (at: any) => (a: any, b: any) => distance(at, a) - distance(at, b) || byId(a, b);
         const target = targetList.sort(nearest(center))[0];
+        const route = bases[houseIndex];
+        if (!target && force.length && tick >= gathering) {
+            if (distance(center, route[waypoint]) <= 5) waypoint = (waypoint + 1) % route.length;
+            // Skip sites we already explored while fighting a visible target.
+            for (let i = 0; i < route.length; i++) {
+                const { rx, ry } = route[waypoint].tile;
+                if (shroud.isShrouded(game.map.tiles.getByMapCoords(rx, ry))) break;
+                waypoint = (waypoint + 1) % route.length;
+            }
+        }
+        const scout = route[waypoint];
         const detached = new Set<number>();
         for (const [index, until] of collecting) {
-            if (tick > until || enemies[index].length) continue;
+            if (tick > until) continue;
             const { rx, ry } = rewards[index];
             const tile = game.map.tiles.getByMapCoords(rx, ry);
+            if (shroud.isShrouded(tile)) continue;
             if (!game.map.getGroundObjectsOnTile(tile).some((o: any) => o.isOverlay() && o.rules.crate)) continue;
             const tank = force.filter((o: any) => tanks.includes(o.name) && !detached.has(o.id))
                 .sort(nearest({ tile }))[0];
@@ -231,8 +253,8 @@ export function missionPlayer(game: any, name: string, factory: ActionFactory, q
             }
             if (attacking && focus && distance(unit, center) <= 15 && tick >= gathering) best = focus;
             if (!best) {
-                if (!attacking || !target) continue;
-                best = tick < gathering ? rally : target;
+                if (!attacking) continue;
+                best = tick < gathering ? rally : target ?? scout;
                 if (['DISK', 'LUNR'].includes(best.name) && !antiAir.includes(unit.name)) continue;
                 if (best === rally && distance(unit, rally) < 5) continue;
             }
@@ -240,7 +262,7 @@ export function missionPlayer(game: any, name: string, factory: ActionFactory, q
             groups.get(best)!.push(unit.id);
         }
         for (const [enemy, ids] of groups) {
-            if (enemy !== rally && seen(enemy)) actions.orderUnits(ids, OrderType.Attack, enemy.id);
+            if (enemy !== rally && enemy !== scout) actions.orderUnits(ids, OrderType.Attack, enemy.id);
             else actions.orderUnits(ids, OrderType.Move, enemy.tile.rx, enemy.tile.ry);
         }
     };

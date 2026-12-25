@@ -132,6 +132,7 @@ async function runScenario(entry) {
         let failure = null;
         let reboot = false;
         let ran = false;
+        let missionErrors;
         try {
             if (boot !== 'none') {
                 const menu = await toMenu(page, { shell: module.shell ?? true });
@@ -150,7 +151,18 @@ async function runScenario(entry) {
                     // `export const mission = '<file>.map'`: the developer
                     // entry `?mission=`, no lobby (toMission); an optional
                     // `export const difficulty = 'easy|normal|hard'` is the slider.
-                    const speed = await toMission(page, { mission: module.mission, difficulty: module.difficulty, frame: module.frame ?? true });
+                    missionErrors = module.beforeMission?.(page);
+                    const { mission, difficulty, timestamp, gameId } = module;
+                    const speed = await toMission(page, { mission, difficulty, timestamp, gameId, frame: module.frame ?? true });
+                    if (timestamp !== undefined || gameId !== undefined) {
+                        const actual = await page.evaluate(() => {
+                            const game = window.__ra2debug.game;
+                            return { timestamp: game.startTimestamp, gameId: game.id };
+                        });
+                        log(`  timestamp=${actual.timestamp} gameId=${actual.gameId}`);
+                        if (timestamp !== undefined) expect(actual.timestamp === timestamp, 'mission timestamp matches the scenario');
+                        if (gameId !== undefined) expect(actual.gameId === gameId, 'mission game ID matches the scenario');
+                    }
                     log(`  mission ${module.mission} running at speed ${config.gameSpeed}`
                         + ` (gameOpts ${speed.lobbySpeed}, x${speed.speed} = ${speed.ticksPerSecond} ticks/s)`);
                 }
@@ -162,7 +174,7 @@ async function runScenario(entry) {
             actionMark.at = null;
             runAt = Date.now();
             takeFailures();
-            await module.run({ page, context, config, expect, table, section, log, sample, launch });
+            await module.run({ page, context, missionErrors, config, expect, table, section, log, sample, launch });
             ran = true;
         } catch (error) {
             if (!booted && BROWSER_DIED.test(String(error)) && attempt === 0) {
