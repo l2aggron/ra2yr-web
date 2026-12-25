@@ -27,7 +27,7 @@ function scene() {
     game.createUnitForPlayer = (rules: any, player: typeof owner) => {
         const obj: any = unit(player, rules.type, rules.name);
         obj.isSpawned = false;
-        obj.subCell = 3;
+        obj.position.subCell = 3;
         obj.xp = 0.4;
         obj.veteranTrait = { setRelativeXP: (xp: number) => obj.xp = xp };
         made.push(obj);
@@ -131,7 +131,7 @@ test('1.7 AC-13', () => {
 test('1.7 AC-14', () => {
     const s = scene();
     s.fire();
-    expect(s.placed.filter(o => o.name === 'LUNR').map(o => [o.tile, o.subCell])).toEqual([[s.tile, 0], [s.tile, 0]]);
+    expect(s.placed.filter(o => o.name === 'LUNR').map(o => [o.tile, o.position.subCell])).toEqual([[s.tile, 0], [s.tile, 0]]);
 });
 test('1.7 AC-15', () => {
     for (const [edge, facing] of [[0, 0], [1, 270], [2, 180], [3, 90], [-1, 0], [4, 0]]) {
@@ -139,6 +139,15 @@ test('1.7 AC-15', () => {
         s.owner.edge = edge;
         s.fire();
         expect(s.placed.map(o => o.direction)).toEqual(Array(5).fill(facing));
+    }
+});
+test('1.7 AC-15 an aircraft faces the opposite way', () => {
+    for (const [edge, facing] of [[0, 180], [1, 90], [2, 0], [3, 270]]) {
+        const s = scene();
+        s.type.taskForce!.entries = [{ ...s.type.taskForce!.entries[0], type: ObjectType.Aircraft }];
+        s.owner.edge = edge;
+        s.fire();
+        expect(new Set(s.placed.map(o => o.direction))).toEqual(new Set([facing]));
     }
 });
 test('1.7 AC-16', () => {
@@ -231,6 +240,7 @@ describe.skipIf(!res.dir)('sov06lmd', () => {
             for (const o of units) {
                 expect(o.owner.name).toBe('YuriCountry');
                 expect(o.tile === game.map.getTileAtWaypoint(wp)).toBe(true);
+                if (name === 'LUNR') expect(o.position.subCell).toBe(0);
             }
         }
     });

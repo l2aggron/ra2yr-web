@@ -1,7 +1,7 @@
 // yr-port 1.7 AC-31. Only the mission timers issue orders.
 import { caption, frameCast, markAction, revealCast } from '../lib/game.mjs';
 
-export const description = 'The Soviet Rhino, five cosmonauts and MCV enter the lunar battlefield at speed 6';
+export const description = 'The Soviet convoys of sov06lmd arrive from off the map: Rhinos, five cosmonauts and the MCV, at speed 6';
 export const boot = 'mission';
 export const mission = 'sov06lmd.map';
 
@@ -21,8 +21,6 @@ export async function run({ page, config, expect, log }) {
     const revealed = await revealCast(page, [], options);
     expect(frame.visible && revealed.clear, 'AC-31 waypoints 0, 4 and 5 are visible and clear');
     const label = text => `Campaign reinforcements   AC-31   Speed 6\n${text}`;
-    await markAction(page, { caption: label('Watch for the Rhino tank') });
-
     const read = () => page.evaluate(() => {
         const { game } = window.__ra2debug;
         const units = game.localPlayer.getOwnedObjects().filter(o =>
@@ -32,21 +30,28 @@ export async function run({ page, config, expect, log }) {
         return { tick: game.currentTick, tanks: cast.HTNK.length, troops: cast.LUNR.length, mcvs: cast.SMCV.length };
     });
     const time = tick => `tick ${tick} (${(tick / 60).toFixed(1)} s)`;
+    // The harness gives the page 8 s before a scenario starts, so the first convoy (ticks 75, 300 and 450)
+    // is on the map by now. The two Rhinos of trigger 093BDCBC come at tick 1500, on film.
     let state = await read();
-    for (const [key, count, text] of [
-        ['tanks', 1, 'The Rhino has entered. Watch for five cosmonauts.'],
-        ['troops', 5, 'Five cosmonauts have entered. Watch for the MCV.'],
-        ['mcvs', 1, 'The convoy is on the map.'],
-    ]) {
-        while (state[key] < count && state.tick < 950) {
+    const first = state;
+    expect(first.tanks === 1 && first.troops === 5 && first.mcvs === 1,
+        'AC-31 the Rhino, five cosmonauts and the MCV are inside the map', JSON.stringify(first));
+    expect(first.tick < 1500, 'AC-31 the film starts before the second convoy', JSON.stringify(first));
+    const seen = await frameCast(page, null, options);
+    expect(seen.visible && !seen.shrouded.length, 'AC-31 the first convoy is visible and clear', JSON.stringify(seen));
+    await markAction(page, { caption: label(`${time(first.tick)}  The first convoy is here: Rhino, five cosmonauts, MCV. Two more Rhinos drive in at tick 1500.`) });
+    for (const count of [2, 3]) {
+        while (state.tanks < count && state.tick < 1700) {
             await page.waitForTimeout(80);
             state = await read();
         }
-        expect(state[key] === count, `AC-31 ${count} ${key} inside the map`, JSON.stringify(state));
-        log(`${time(state.tick)}  ${text}`);
-        await caption(page, label(`${time(state.tick)}  ${text}`));
+        expect(state.tanks === count && state.tick > 1500, `AC-31 Rhino ${count} of 3 drives in from the map edge`, JSON.stringify(state));
+        log(`${time(state.tick)}  Rhino ${count} is inside the map`);
+        await caption(page, label(`${time(state.tick)}  Rhino ${count} of 3 is inside the map`));
     }
+    await page.waitForTimeout(3000);
+    await read();
     const shown = await frameCast(page, null, options);
-    expect(shown.visible && !shown.shrouded.length, 'AC-31 all seven arrivals are visible and clear', JSON.stringify(shown));
+    expect(shown.visible && !shown.shrouded.length, 'AC-31 all nine units are visible and clear', JSON.stringify(shown));
     await page.waitForTimeout(1000);
 }

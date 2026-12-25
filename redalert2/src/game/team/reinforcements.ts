@@ -45,6 +45,8 @@ export function reinforce(game: Game, type: TeamType): boolean {
         for (let i = 0; i < count; i++) {
             const unit = game.createUnitForPlayer(rules, owner);
             // ceiling: verify country bonuses in the constructor for level 1.
+            // ceiling: the rank brings no VeteranAbilities or EliteAbilities (VeteranTrait.handlePromotion does
+            // not run), as for the objects of the map (Game.ts). Upgrade path: one call that sets rank and abilities.
             switch (type.veteranLevel) {
                 case 0: unit.veteranTrait?.setRelativeXP(-0.25); break;
                 case 2: unit.veteranTrait?.setRelativeXP(1); break;
@@ -64,8 +66,9 @@ export function reinforce(game: Game, type: TeamType): boolean {
     // 0x65E010 uses one cell, newest first. The empty order queue gives Guard.
     const facing = reinforcementFacing(owner.edge);
     for (const unit of units.reverse()) {
-        if (unit.type === ObjectType.Infantry) unit.subCell = 0;
+        if (unit.type === ObjectType.Infantry) unit.position.subCell = 0;
         unit.direction = unit.type === ObjectType.Aircraft ? (facing + 180) % 360 : facing;
+        // ceiling: an aircraft starts on the ground; retail gives it the flight level (0x414310). Row 1.7b.
         unit.zone = getZoneType(tile.landType);
         unit.inPlayfield = game.map.isWithinBounds(tile);
         game.spawnObject(unit, tile);
