@@ -140,18 +140,22 @@ export class TriggerReader {
                         const type = Number(parts.shift());
                         const params = parts.splice(0, 7);
                         if (TriggerActionType[type] !== undefined) {
+                            const code = Number(params[0] || '0');
                             const action = {
                                 triggerId,
                                 index: i,
                                 type,
                                 params: [
-                                    Number(params[0] || '0'),
+                                    code,
                                     params[1] || '0',
                                     params[2] || '0',
                                     params[3] || '0',
                                     params[4] || '0',
                                     params[5] || '0',
-                                    params[6] ? this.readAZActionParam(params[6]) : 0,
+                                    // SPEC-TRIG-135, 0x6DD5B0 reads these three P7 values with atoi.
+                                    code === 5 || code === 9 || code === 11
+                                        ? parseInt(params[6], 10) || 0
+                                        : params[6] ? this.readAZActionParam(params[6]) : 0,
                                 ],
                             };
                             actionList.push(action);

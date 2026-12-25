@@ -2,6 +2,7 @@ export enum TriggerEventType {
     NoEvent = 0,
     EnteredBy = 1,
     SpiedBy = 2,
+    DiscoveredByPlayer = 4,
     AttackedByAny = 6,
     DestroyedByAny = 7,
     AnyEvent = 8,
@@ -55,5 +56,7 @@ export enum TriggerEventType {
     DestroyedAllUnitsLand = 56,
     BuildingNotExists = 57,
     /** Entered or overflown by: the cell entry raises it after 1 (c:180436-180437); HasOccured is the case of 1 (0x71E940 c:657550-657573). */
-    EnteredOrOverflownBy = 59
+    EnteredOrOverflownBy = 59,
+    TechnoTypeExists = 60,
+    TechnoTypeNotExists = 61
 }

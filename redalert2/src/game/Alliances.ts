@@ -26,8 +26,7 @@ export class Alliances {
      * does not know it. Retail HouseClass::MakeAlly 0x4F9B70 sets one bit, in
      * the calling house only (`this->Allies |= 1 << other->ArrayIndex`,
      * c:211316); a campaign house's `Allies=` calls it for each name
-     * (SPEC-HSCN-7, map-houses-research Q2). Written only at campaign load
-     * (makeAlly); a multiplayer game never has one.
+     * (SPEC-HSCN-7, map-houses-research Q2). Added at campaign load and removed by action 38; a multiplayer game never has one.
      */
     private oneWay: [Player, Player][] = [];
     constructor(private playerList: PlayerList) { }
@@ -112,6 +111,18 @@ export class Alliances {
             return;
         }
         this.oneWay.push([house, other]);
+    }
+    /** SPEC-TRIG-136. Only the initiator's bit permits a break. A mutual break also needs a notification. */
+    makeEnemy(house: Player, other: Player): { allied: boolean; mutual?: Alliance } {
+        const mutual = this.findByPlayers(house, other);
+        if (mutual?.status === AllianceStatus.Formed) {
+            this.breakAlliance(house, other);
+            return { allied: true, mutual };
+        }
+        const index = this.oneWay.findIndex(([from, to]) => from === house && to === other);
+        if (index < 0) return { allied: false };
+        this.oneWay.splice(index, 1);
+        return { allied: true };
     }
     /**
      * Retail HouseClass::IsAlliedWith(HouseClass*) 0x4F9A50 (c:211215-211241),

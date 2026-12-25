@@ -1,3 +1,5 @@
+import { discoveryRaises } from "./triggerDiscovery";
+import type { Techno } from "@/game/gameobject/Techno";
 import { TagRepeatType } from "@/data/map/tag/TagRepeatType";
 import { TriggerExecutorFactory } from "@/game/trigger/TriggerExecutorFactory";
 import { TriggerConditionFactory } from "@/game/trigger/TriggerConditionFactory";
@@ -96,6 +98,9 @@ const GLOBAL_VARIABLE_KINDS: ReadonlySet<number> = new Set([TriggerEventType.Glo
 const LOCAL_VARIABLE_KINDS: ReadonlySet<number> = new Set([TriggerEventType.LocalIsSet, TriggerEventType.LocalIsCleared]);
 export class TriggerManager {
     private disposables: CompositeDisposable;
+    private hasDiscoveryEvent = false;
+    private readonly discovered = new Set<number>();
+    private firstPass = true;
     private readonly teamTags: TagInstance[] = [];
     private readonly tagInstances = new Map<unknown, TagInstance>();
     private readonly definitions = new Map<string, Trigger>();
@@ -235,6 +240,7 @@ export class TriggerManager {
         }
         for (const trigger of context.map.getTriggers()) {
             this.definitions.set(trigger.id, trigger);
+            this.hasDiscoveryEvent ||= trigger.events.some((event: { type: number }) => event.type === TriggerEventType.DiscoveredByPlayer);
             this.triggerInstances.set(trigger.id, this.createTriggerInstance(trigger, this.targetsByTag.get(trigger.tag.id) ?? [], context));
         }
         const zoneView = mapZoneView(context.map);
@@ -494,7 +500,7 @@ export class TriggerManager {
         return houseOfType(type, this.players);
     }
     /**
-     * The trigger pass of one tick, in four parts (SPEC-TRIG-9, -98, -99, -113, -117, -118, -121, -122). A trigger is walked
+     * The trigger pass of one tick, in five parts (SPEC-TRIG-9, -98, -99, -113, -117, -118, -121, -122). A trigger is walked
      * only inside a raise of a kind (RaiseEvent 0x6E53A0); no part walks a trigger without one.
      *
      * First, the object, cell and bridge raises: the game events of the tick in the order they were sent. A cell entry
@@ -509,18 +515,20 @@ export class TriggerManager {
      * building's owner at the hit, from the first tag to the last, with no object, no cell and no game event; the
      * building need not hold a tag.
      *
-     * Second, on a tick that is a multiple of 16, the overflight raises 59 (triggerRaise.ts `overflightRaises`,
+     * Second, mark visible technos on the first pass and raise 4 on later discoveries (SPEC-TRIG-129).
+     *
+     * Third, on a tick that is a multiple of 16, the overflight raises 59 (triggerRaise.ts `overflightRaises`,
      * SPEC-TRIG-117), in world object order, each with its `OVERFLIGHT` record as its one event.
      *
-     * Third, on a tick that is a multiple of 8, the house pass (0x4F8440 c:210614-210618, SPEC-TRIG-99): each house,
+     * Fourth, on a tick that is a multiple of 8, the house pass (0x4F8440 c:210614-210618, SPEC-TRIG-99): each house,
      * in house order (`players`, defeated houses too, c:291572-291577), raises kind 8 on its house list from the last
      * tag to the first, with no object, no cell (the empty cell of c:207483) and no game event. A retail frame runs its
      * houses after its objects (c:291541-291577), so the house pass of frame F follows F's object raises.
      *
-     * Fourth, the logic loop 0x55AFB0 over the logic list (triggerRaise.ts `runLogicLoop`), then its
+     * Fifth, the logic loop 0x55AFB0 over the logic list (triggerRaise.ts `runLogicLoop`), then its
      * end: an expired mission timer stops (c:291343-291364) and the variable flag clears (c:291366).
      * A retail frame runs this loop before its objects and houses, so the raises of frame F come before
-     * the loop of frame F + 1; here the first three parts play frame F and the loop follows.
+     * the loop of frame F + 1; here the first four parts play frame F and the loop follows.
      * The gates:
      * - crate (Scenario+0x34BE, set at a pickup, c:103908): the tick holds a CratePickup event;
      * - variable (Scenario+0x34AA): `variableChanged`;
@@ -583,6 +591,10 @@ export class TriggerManager {
                 }
             }
         }
+        if (context.isCampaign && context.localPlayer && this.hasDiscoveryEvent) {
+            this.discover(context);
+        }
+        this.firstPass = false;
         if (isOverflightTick(context.currentTick)) {
             for (const raise of overflightRaises(context.world.getAllObjects(), this.cellView.tagOf)) {
                 const record = { type: OVERFLIGHT, target: raise.cell, source: raise.object };
@@ -610,6 +622,24 @@ export class TriggerManager {
         context.countdownTimer.stopIfExpired();
         this.variableChanged = false;
     }
+    // ceiling: polling can lag a tick and misses a reveal that ends within the tick.
+    // A MapShroud reveal hook and the callers of 0x6F4A40 would also allow re-arming.
+    private discover(context: GameContext): void {
+        const player = context.localPlayer;
+        const shroud = context.mapShroudTrait.getPlayerShroud(player);
+        const visible = (obj: Techno) => obj.isSpawned && !obj.isDestroyed
+            && context.map.tileOccupation.calculateTilesForGameObject(obj.tile, obj)
+                .some((tile: unknown) => !shroud.isShrouded(tile, obj.tileElevation));
+        for (const obj of discoveryRaises(context.world.getAllObjects(), visible, this.discovered)) {
+            if (this.firstPass || obj.owner === player) continue;
+            const holder = obj as MapObject & Techno;
+            const tag = this.holderTag.get(holder);
+            if (tag?.kinds.has(TriggerEventType.DiscoveredByPlayer)) {
+                this.raiseEvent(tag, TriggerEventType.DiscoveredByPlayer, [], context, holder);
+            }
+        }
+    }
+
     /**
      * SetReference(0) 0x5F5B50 (asm:873347-873353) drops the raised tag if the object holds it
      * (c:614573). The object field may already point to a later assignment in the queue.
@@ -947,7 +977,11 @@ export class TriggerManager {
                 for (const instance of tag.instances) this.pushInstance(out, instance.trigger.id, instance);
             }
         }
+        if (this.discovered.size) out.push(this.discovered.size, ...this.discoveryIds());
         return fnv32a(out);
+    }
+    private discoveryIds(): number[] {
+        return [...this.discovered].sort((a, b) => a - b);
     }
     /**
      * The state `getHash` folds, as JSON values. Instances and variables are arrays: a trigger id
@@ -958,6 +992,7 @@ export class TriggerManager {
         globalVariables: Array<{ id: string; value: boolean }>;
         localVariables: Array<{ id: string; value: boolean }>;
         pendingEvents: number[];
+        discovered?: number[];
         teamTags: Array<{ id: string; instances: Array<Record<string, unknown>> }>;
     } {
         const variables = (map: Map<string, Variable>) => [...map].map(([id, variable]) => ({ id, value: !!variable.value }));
@@ -976,6 +1011,7 @@ export class TriggerManager {
             globalVariables: variables(this.globalVariables),
             localVariables: variables(this.localVariables),
             pendingEvents: this.pendingFields(),
+            ...(this.discovered.size ? { discovered: this.discoveryIds() } : {}),
             teamTags: this.teamTags.map(tag => ({
                 id: tag.tag.id,
                 instances: tag.instances.map(instance => state(instance.trigger.id, instance)),

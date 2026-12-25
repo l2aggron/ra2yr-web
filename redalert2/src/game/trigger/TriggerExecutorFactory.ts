@@ -11,6 +11,9 @@ import { DestroyTagExecutor } from "@/game/trigger/executor/DestroyTagExecutor";
 import { DestroyTriggerExecutor } from "@/game/trigger/executor/DestroyTriggerExecutor";
 import { DetonateWarheadExecutor } from "@/game/trigger/executor/DetonateWarheadExecutor";
 import { EvictOccupiersExecutor } from "@/game/trigger/executor/EvictOccupiersExecutor";
+import { MakeEnemyExecutor } from "@/game/trigger/executor/MakeEnemyExecutor";
+import { DestroyAllOfHouseExecutor } from "@/game/trigger/executor/DestroyAllOfHouseExecutor";
+import { HouseFlagExecutor } from "@/game/trigger/executor/HouseFlagExecutor";
 import { FireSaleExecutor } from "@/game/trigger/executor/FireSaleExecutor";
 import { ForceEndExecutor } from "@/game/trigger/executor/ForceEndExecutor";
 import { ForceTriggerExecutor } from "@/game/trigger/executor/ForceTriggerExecutor";
@@ -66,6 +69,14 @@ export class TriggerExecutorFactory {
                 return new AnnounceWinLoseExecutor(e, t, true);
             case TriggerActionType.AnnounceLose:
                 return new AnnounceWinLoseExecutor(e, t, false);
+            case TriggerActionType.ProductionBegins:
+            case TriggerActionType.AITriggersBegin:
+            case TriggerActionType.AITriggersStop:
+                return new HouseFlagExecutor(e, t);
+            case TriggerActionType.MakeEnemy:
+                return new MakeEnemyExecutor(e, t);
+            case TriggerActionType.DestroyAllOfHouse:
+                return new DestroyAllOfHouseExecutor(e, t);
             case TriggerActionType.FireSale:
                 return new FireSaleExecutor(e, t);
             case TriggerActionType.TextTrigger:

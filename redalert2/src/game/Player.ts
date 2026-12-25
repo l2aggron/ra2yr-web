@@ -61,6 +61,10 @@ export class Player {
     public isInPlayerControl: boolean = false;
     /** A map house's raw `Allies=` names, for the alliances of row 1.2b (SPEC-HSCN-7). */
     public allyNames: string[] = [];
+    // SPEC-HSCN-73. ceiling: campaign factory AI (c:68167) and the AI trigger driver
+    // (c:623445) will read these orders when row 3.4 supplies those readers.
+    public productionBegun = false;
+    public aiTriggersActive = false;
     public defeated: boolean = false;
     public resigned: boolean = false;
     public dropped: boolean = false;
@@ -372,6 +376,8 @@ export class Player {
             pushHashString(out, name);
             out.push(count);
         }
+        if (this.productionBegun) out.push(0x1ee);
+        if (this.aiTriggersActive) out.push(0x1f2);
     }
     private getFieldsHash(): number {
         const out: number[] = [];
@@ -386,6 +392,8 @@ export class Player {
             score: this.score,
             cheerCooldownTicks: this.cheerCooldownTicks,
             limitedUnitsBuiltByName: [...this.limitedUnitsBuiltByName],
+            ...(this.productionBegun ? { productionBegun: true } : {}),
+            ...(this.aiTriggersActive ? { aiTriggersActive: true } : {}),
         };
     }
     getHashParts(): PlayerHashParts {

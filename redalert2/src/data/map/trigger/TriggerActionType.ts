@@ -2,6 +2,7 @@ export enum TriggerActionType {
     NoAction = 0,
     Winner = 1,
     Loser = 2,
+    ProductionBegins = 3,
     FireSale = 9,
     TextTrigger = 11,
     DestroyTrigger = 12,
@@ -22,6 +23,7 @@ export enum TriggerActionType {
     AddOneTimeSuperWeapon = 33,
     AddRepeatingSuperWeapon = 34,
     AllChangeHouse = 36,
+    MakeEnemy = 38,
     ResizePlayerView = 40,
     PlayAnimAt = 41,
     DetonateWarhead = 42,
@@ -45,6 +47,8 @@ export enum TriggerActionType {
     SetAmbientStep = 71,
     SetAmbientRate = 72,
     SetAmbientLight = 73,
+    AITriggersBegin = 74,
+    AITriggersStop = 75,
     NukeStrike = 95,
     PlaySoundFxAt = 99,
     UnrevealAroundWaypoint = 101,
@@ -57,5 +61,6 @@ export enum TriggerActionType {
     SwitchSidebarTab = 114,
     FlashCameo = 115,
     StopSoundsAt = 116,
+    DestroyAllOfHouse = 119,
     ChronoScreenEffect = 127
 }

@@ -7,6 +7,8 @@ import { ObjectType } from "../engine/type/ObjectType";
 import { EventDispatcher } from "../util/event";
 import { OreSpread } from "./map/OreSpread";
 import { Infantry } from "./gameobject/Infantry";
+import type { Player } from "./Player";
+import { HouseAngerTrait } from "./trait/HouseAngerTrait";
 import { AllianceStatus } from "./Alliances";
 import { BoxedVar } from "../util/BoxedVar";
 import { StartingUnitsGenerator } from "./StartingUnitsGenerator";
@@ -996,6 +998,17 @@ export class Game {
         this.traits.filter(NotifyObjectTraitAdd).forEach((t: NotifyObjectTraitAdd) => {
             t[NotifyObjectTraitAdd.onAdd](obj, trait, this);
         });
+    }
+    /** One directed call of 0x4F9F90. The mutual notification already runs HouseAngerTrait. */
+    makeEnemy(house: Player, other: Player): void {
+        // MultiplayPassive on either house blocks both anger and diplomacy (c:211490-211496).
+        if (!this.isCampaign && (house.isNeutral || other.isNeutral)) return;
+        const { allied, mutual } = this.alliances.makeEnemy(house, other);
+        if (mutual) {
+            this.onAllianceChange(mutual, house, false);
+        } else {
+            HouseAngerTrait.makeEnemy(house, other, this, allied, false);
+        }
     }
     onAllianceChange(alliance: any, initiator: any, formed: boolean) {
         this.events.dispatch(new AllianceChangeEvent(alliance, formed ? AllianceEventType.Formed : AllianceEventType.Broken, initiator));

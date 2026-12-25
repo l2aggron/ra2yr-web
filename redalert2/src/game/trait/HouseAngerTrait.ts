@@ -107,7 +107,7 @@ export class HouseAngerTrait {
             return;
         }
         const from = initiator === second ? second : first;
-        this.makeEnemy(from, from === first ? second : first, game);
+        HouseAngerTrait.makeEnemy(from, from === first ? second : first, game, true, true);
     }
 
     /**
@@ -134,10 +134,12 @@ export class HouseAngerTrait {
      * reports the break after it happened, so the first pick counts the
      * former ally as still allied.
      */
-    private makeEnemy(initiator: Player, other: Player, game: any): void {
+    static makeEnemy(initiator: Player, other: Player, game: any, wasAllied: boolean, mutual: boolean): void {
         initiator.updateAnger(1, other,
-            (house: Player) => house === other || game.alliances.areAllied(initiator, house));
-        other.updateAnger(1, other, (house: Player) => game.alliances.areAllied(other, house));
+            (house: Player) => house === other ? wasAllied : game.alliances.isAlliedWith(initiator, house));
+        if (mutual) {
+            other.updateAnger(1, other, (house: Player) => game.alliances.isAlliedWith(other, house));
+        }
     }
 
     getHash(): number {

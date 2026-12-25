@@ -25,6 +25,7 @@ import { LocalVariableCondition } from "@/game/trigger/condition/LocalVariableCo
 import { LowPowerCondition } from "@/game/trigger/condition/LowPowerCondition";
 import { NoEventCondition } from "@/game/trigger/condition/NoEventCondition";
 import { NoFactoriesLeftCondition } from "@/game/trigger/condition/NoFactoriesLeftCondition";
+import { TechnoTypeExistsCondition } from "@/game/trigger/condition/TechnoTypeExistsCondition";
 import { PlainKindCondition } from "@/game/trigger/condition/PlainKindCondition";
 import { PickupCrateAnyCondition } from "@/game/trigger/condition/PickupCrateAnyCondition";
 import { RandomDelayCondition } from "@/game/trigger/condition/RandomDelayCondition";
@@ -44,6 +45,7 @@ export class TriggerConditionFactory {
             case TriggerEventType.SpiedBy:
                 return new SpiedByCondition(e, t);
             // SPEC-TRIG-94, -108: the walk decides these kinds with no check (PlainKindCondition.ts).
+            case TriggerEventType.DiscoveredByPlayer:
             case TriggerEventType.AttackedByAny:
             case TriggerEventType.DestroyedByAny:
             case TriggerEventType.DestroyedOrCaptured:
@@ -57,6 +59,9 @@ export class TriggerConditionFactory {
             case TriggerEventType.DestroyedOrCapturedOrInfiltrated:
             case TriggerEventType.PickupCrate:
                 return new PlainKindCondition(e, t);
+            case TriggerEventType.TechnoTypeExists:
+            case TriggerEventType.TechnoTypeNotExists:
+                return new TechnoTypeExistsCondition(e, t, e.type === TriggerEventType.TechnoTypeNotExists);
             case TriggerEventType.AnyEvent:
                 return new AnyEventCondition(e, t);
             case TriggerEventType.DestroyedAllUnits:
