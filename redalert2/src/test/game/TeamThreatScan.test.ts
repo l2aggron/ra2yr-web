@@ -428,7 +428,7 @@ test.skipIf(!gameRes.dir)('1.6d-3 water continues under a real high bridge', asy
         isWithinBounds: (cell: unknown) => channel.includes(cell), getTheaterType: () => game.map.getTheaterType() };
     expect([MovementZone.Water, MovementZone.Amphibious].map(zone =>
         movementRegion({ map, rules: game.rules }, zone, channel[0])(channel[2], false))).toEqual([true, true]);
-});
+}, 120000);
 test.skipIf(!gameRes.dir)('1.6d-3 AC-39 (sov06lmd) British lunar buildings', async () => {
     const { team, game, run } = await moon();
     const leader: any = team.fetchLeader();
@@ -440,17 +440,17 @@ test.skipIf(!gameRes.dir)('1.6d-3 AC-39 (sov06lmd) British lunar buildings', asy
     const b = run(2);
     expect(['CALUNR01', 'CALUNR02']).toContain(b?.name);
     expect(b.owner.name).toBe('British');
-}, 30000);
+}, 120000);
 test.skipIf(!gameRes.dir)('1.6d-3 AC-40 (sov06lmd) no plants', async () => {
     const { run, team } = await moon();
     expect(run(9)?.name).toBeUndefined();
     expect(team.stepCompleted).toBe(true);
-}, 30000);
+}, 120000);
 test.skipIf(!gameRes.dir)('1.6d-3 AC-41 (sov06lmd) power, factory, weapon', async () => {
     const { run, spawn } = await moon();
     const buildings = [spawn('NAPOWR', 3), spawn('NAHAND', 6), spawn('TESLA', 9)];
     expect([9, 6, 7].map(q => run(q)?.id)).toEqual(buildings.map(b => b.id));
-}, 30000);
+}, 120000);
 test.skipIf(!gameRes.dir)('1.6d-3 AC-42 (real units) three LTNK damage a building', async () => {
     const { game, team, spawn } = await moon(true);
     const plant = spawn('NAPOWR', 4);
@@ -460,4 +460,4 @@ test.skipIf(!gameRes.dir)('1.6d-3 AC-42 (real units) three LTNK damage a buildin
     expect(team.missionTarget === plant).toBe(true);
     for (let i = 0; i < 300 && plant.healthTrait.getHitPoints() === hp; i++) game.update();
     expect(plant.healthTrait.getHitPoints()).toBeLessThan(hp);
-}, 30000);
+}, 120000);

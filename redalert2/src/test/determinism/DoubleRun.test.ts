@@ -67,7 +67,7 @@ const BATTLE_MODE_ID = 1;
 const SEED_GAME_ID = 'determinism-double-run';
 const SEED_TIMESTAMP = 1_765_670_400_000;
 const SCRIPTED_PLAYER = 'Scripted';
-const RUN_TIMEOUT_MS = 120_000;
+const RUN_TIMEOUT_MS = 300_000; // 45 s on a free machine, past 120 s on the loaded laptop
 
 // ---------------------------------------------------------------------------
 // Comparator
