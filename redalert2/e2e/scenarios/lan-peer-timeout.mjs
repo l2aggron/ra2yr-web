@@ -34,7 +34,9 @@ const hostView = (page, guestName) => page.evaluate((name) => {
     return {
         tick: game?.currentTick ?? null,
         dialog: form ? form.innerText.replace(/\s+/g, ' ').trim() : null,
-        times: [...(form?.querySelectorAll('td.player-time') ?? [])].map((cell) => cell.innerText.trim()),
+        // The seconds the guest has left, from its own row.
+        left: Number([...(form?.querySelectorAll('tbody tr') ?? [])].find((row) => row.innerText.includes(name))
+            ?.querySelector('td.player-time')?.innerText ?? NaN),
         guestObjects: guest ? guest.getOwnedObjects().length : null,
         ended: window.__e2eLan?.ended ?? false,
     };
@@ -60,6 +62,7 @@ export async function run({ launch, config, expect, section, log }) {
         const { pair } = opened;
         const { host, guest } = pair;
         await startLanGame(host, guest);
+        await captionBoth(pair, NAME, 'two humans, speed 6: both tabs run');
         await Promise.all([host, guest].map((side) => frameGame(side.page)));
         const facts = await lanMatchFacts(host.page);
         await waitBothTick(host, guest, 300);
@@ -112,8 +115,8 @@ export async function run({ launch, config, expect, section, log }) {
         expect(facts.gameSpeed === config.gameSpeed && facts.speed === expectedMultiplier(), `the match runs at speed ${config.gameSpeed}`, facts);
         expect(before.guestObjects > 0, 'the guest had an army before the halt', before);
         expect(opensMs >= DIALOG_MS - 500 && opensMs <= DIALOG_MS + SLACK_MS, 'AC-2, AC-18: the dialog opens about 8 s after the halt', { opensMs });
-        const left = Math.max(0, ...opens.view.times.map(Number).filter(Number.isFinite));
-        expect(opens.view.dialog.includes(LAN_NAMES.guest) && left >= 45 && left <= 52, 'AC-18: the dialog gives the guest the rest of the 60 s',
+        const { left } = opens.view;
+        expect(left >= 45 && left <= 52, 'AC-18: the dialog gives the guest the rest of the 60 s',
             opens.view);
         expect(dropMs >= TIMEOUT_MS - 500 && dropMs <= TIMEOUT_MS + SLACK_MS, 'AC-1, AC-4: the guest is out after 60 s, not before', { dropMs });
         expect(!after.dialog, 'AC-3: the dialog closed', after);
