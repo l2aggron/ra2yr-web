@@ -225,6 +225,14 @@ export class SoundHandler {
             case EventType.GattlingStageUp:
                 this.handleGattlingStageUp(event);
                 break;
+            case EventType.GateDoor:
+                // Mission_Open 0x44E440 starts GateDown on opening and GateUp
+                // on closing at the gate's coordinate (asm 136561, 136622).
+                // SPEC-GATE-8.
+                if (event.sound) {
+                    this.worldSound.playEffect(event.sound, event.gameObject, event.gameObject.owner);
+                }
+                break;
             case EventType.InflictDamage:
                 this.handleDamageSound(event);
                 break;

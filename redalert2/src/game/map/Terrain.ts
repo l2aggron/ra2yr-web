@@ -31,6 +31,7 @@ interface GameObject {
     position: any;
     moveTrait: any;
     tankBunkerTrait?: { isOccupied(): boolean };
+    gateTrait?: { isOpen(): boolean };
 }
 interface Bridge {
     tileElevation?: number;
@@ -622,7 +623,12 @@ export class Terrain {
                 shouldInclude = true;
             }
             else if (obj.isBuilding() && obj.rules.gate) {
-                shouldInclude = true;
+                // Unit/InfantryClass::IsCellOccupied (c:683938-683962,
+                // c:239287-239302) skip a gate that is open (IsOpen 0x4525F0)
+                // for a mover of any house; a gate that is not open stays a
+                // dynamic obstacle, which MoveTask asks to open for an ally.
+                // SPEC-GATE-10.
+                shouldInclude = !obj.gateTrait?.isOpen();
             }
             if (shouldInclude) {
                 const obstacle: Obstacle = { obj, static: isStaticBlocker };

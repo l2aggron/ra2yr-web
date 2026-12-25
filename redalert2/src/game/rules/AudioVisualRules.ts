@@ -62,6 +62,14 @@ export class AudioVisualRules {
     public enterGrinderSound: string = '';
     /** InfantryClass::Mission_Enter 0x519630 (asm:501551-564, Rules+0x270): an infantryman walks into an InfantryAbsorb building. */
     public enterBioReactorSound: string = '';
+    /**
+     * [AudioVisual] GateUp / GateDown: Rules::ReadMiscINI reads them into Rules+0x404 and +0x408
+     * (asm 1066941-1066983). Mission_Open 0x44E440 plays +0x408 (GateDown) when the door starts
+     * to open (asm 136561) and +0x404 (GateUp) when it starts to close (asm 136622) - the
+     * reverse of ModEnc. Stock rulesmd.ini:675-676 sets both to Dummy. SPEC-GATE-8.
+     */
+    public gateUp?: string;
+    public gateDown?: string;
     private ironCurtainInvokeAnim: string = '';
     /** SuperClass::Launch case 10 (0x6CC390): plays at the target cell centre. rulesmd [AudioVisual] ForceShieldInvokeAnim=FORCSHLD. */
     public forceShieldInvokeAnim: string = '';
@@ -138,6 +146,8 @@ export class AudioVisualRules {
         this.psychicDominatorActivateSound = str("PsychicDominatorActivateSound");
         this.psychicRevealActivateSound = str("PsychicRevealActivateSound");
         this.enterGrinderSound = str("EnterGrinderSound");
+        this.gateUp = ini.getString("GateUp") || undefined;
+        this.gateDown = ini.getString("GateDown") || undefined;
         this.enterBioReactorSound = str("EnterBioReactorSound");
         this.ironCurtainInvokeAnim = str("IronCurtainInvokeAnim", "IRONBLST");
         this.forceShieldInvokeAnim = str("ForceShieldInvokeAnim", "FORCSHLD");

@@ -30,6 +30,7 @@ import { SuperWeaponTrait } from "@/game/gameobject/trait/SuperWeaponTrait";
 import { GapGeneratorTrait } from "@/game/gameobject/trait/GapGeneratorTrait";
 import { PsychicDetectorTrait } from "@/game/gameobject/trait/PsychicDetectorTrait";
 import { HospitalTrait } from "@/game/gameobject/trait/HospitalTrait";
+import { GateTrait } from "@/game/gameobject/trait/GateTrait";
 import { Vector2 } from "@/game/math/Vector2";
 import { DelayedKillTrait } from "@/game/gameobject/trait/DelayedKillTrait";
 import { BuildStatusChangeEvent } from "@/game/event/BuildStatusChangeEvent";
@@ -66,6 +67,7 @@ export class Building extends Techno {
     public tankBunkerTrait?: TankBunkerTrait;
     public grinderTrait?: GrinderTrait;
     public absorbTrait?: AbsorbTrait;
+    public gateTrait?: GateTrait;
     static factory(owner: any, rules: TechnoRules, gameRules: any, art: any, world: any, coords: any): Building {
         const building = new this(owner, rules, art);
         if (rules.canBeOccupied) {
@@ -169,6 +171,13 @@ export class Building extends Techno {
         if (rules.wall) {
             building.wallTrait = new WallTrait();
             building.traits.add(building.wallTrait);
+        }
+        // Retail BuildingTypeClass+0x16B7 (Gate=yes) switches on Mission_Open
+        // 0x44E440 and MakeTraversable 0x452540; any other building is never
+        // asked to open. SPEC-GATE-1.
+        if (rules.gate) {
+            building.gateTrait = new GateTrait();
+            building.traits.add(building.gateTrait);
         }
         if (rules.gapGenerator) {
             building.gapGeneratorTrait = new GapGeneratorTrait(rules.gapRadiusInCells);

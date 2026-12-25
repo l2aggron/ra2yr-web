@@ -53,7 +53,7 @@ const ROWS: Row[] = [
     ["LightRedTint", "BuildingType", "derived", 165687, "game/rules/TechnoRules.ts"],
     ["LightGreenTint", "BuildingType", "derived", 165706, "game/rules/TechnoRules.ts"],
     ["LightBlueTint", "BuildingType", "derived", 165725, "game/rules/TechnoRules.ts"],
-    ["GateCloseDelay", "BuildingType", "f64", 165737, null],
+    ["GateCloseDelay", "BuildingType", "f64", 165737, "game/rules/TechnoRules.ts"],
     ["Elasticity", "BulletType", "f64", 181909, "game/rules/ProjectileRules.ts"],
     ["Firepower", "HouseType", "f64", 486924, "game/rules/CountryRules.ts"],
     ["Groundspeed", "HouseType", "f64", 486933, null],
@@ -383,8 +383,8 @@ describe('retail ReadDouble key fixture', () => {
             ROWS.filter((row) => row[2] === store && (row[4] !== null) === isRead).length;
         expect(ROWS.length).toBe(319);
         expect(new Set(ROWS.map(([key, section]) => `${section}:${key}`)).size).toBe(319);
-        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 92, 16, 28]);
-        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 77, 6, 14]);
+        expect([count('f32', true), count('f64', true), count('coord', true), count('derived', true)]).toEqual([57, 93, 16, 28]);
+        expect([count('f32', false), count('f64', false), count('coord', false), count('derived', false)]).toEqual([29, 76, 6, 14]);
     });
 
     test('AC-5: no listed key is read by getNumber or getFixed', () => {

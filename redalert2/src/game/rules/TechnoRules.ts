@@ -211,6 +211,11 @@ export class TechnoRules extends ObjectRules {
     declare selfHealing: boolean;
     declare wall: boolean;
     declare gate: boolean;
+    // [BuildingType] GateCloseDelay, in minutes (BuildingTypeClass+0xE28, a
+    // double; the ctor writes 0.0, c:79129-79130). Mission_Open 0x44E440 arms
+    // the gate timer with RoundToInt(GateCloseDelay x 900) ticks
+    // (c:66661, 66689, 66704). SPEC-GATE-6.
+    declare gateCloseDelay: number;
     declare armor: ArmorType;
     declare strength: number;
     declare immune: boolean;
@@ -597,6 +602,7 @@ export class TechnoRules extends ObjectRules {
         this.selfHealing = this.ini.getBool("SelfHealing");
         this.wall = this.ini.getBool("Wall");
         this.gate = this.ini.getBool("Gate");
+        this.gateCloseDelay = this.ini.getDouble("GateCloseDelay");
         this.armor = this.ini.getEnum("Armor", ArmorType, ArmorType.None, true);
         this.strength = Math.floor(this.ini.getNumber("Strength"));
         this.immune = this.ini.getBool("Immune");

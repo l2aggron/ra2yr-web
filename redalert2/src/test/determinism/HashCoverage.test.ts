@@ -124,6 +124,8 @@ import { Game } from '@/game/Game';
 import { EventType } from '@/game/event/EventType';
 import { GarrisonTrait } from '@/game/gameobject/trait/GarrisonTrait';
 import { TankBunkerTrait } from '@/game/gameobject/trait/TankBunkerTrait';
+import { GateStatus, GateTrait } from '@/game/gameobject/trait/GateTrait';
+import { Mission } from '@/game/type/Mission';
 import { ElapsedTimeCondition } from '@/game/trigger/condition/ElapsedTimeCondition';
 import { RandomDelayCondition } from '@/game/trigger/condition/RandomDelayCondition';
 import { DestroyedBuildingsCondition } from '@/game/trigger/condition/DestroyedBuildingsCondition';
@@ -769,6 +771,38 @@ const TABLE_REST: TraitCase[] = [
             { field: 'doorTimerEndTick', stateKey: 'doorTimerEndTick', mutate: (t) => bump(t, 'doorTimerEndTick') },
             { field: 'doorHold (absent)', stateKey: 'doorHold', mutate: (t) => (t.doorHold = undefined) },
             { field: 'doorHold released', stateKey: 'doorHold', mutate: (t) => (t.doorHold = { isReleased: () => true }) },
+        ],
+    },
+    {
+        // Task gate-open-close (yr-port 3.5b AC-23, SPEC-GATE-13): the Mission_Open state, the
+        // door and the gate timer. xeb5 has no Gate=yes building, so the skirmish pin cannot see it.
+        ac: 'AC-2',
+        name: 'GateTrait',
+        make: () => set(new GateTrait(), {
+            mission: Mission.Open,
+            status: GateStatus.HoldOpen,
+            doorMoving: true,
+            doorOpen: true,
+            doorStart: 40,
+            doorTimeLeft: 39,
+            doorDuration: 39,
+            timerStart: 41,
+            timerTimeLeft: 180,
+            timerDuration: 180,
+            nextPollTick: 55,
+        }),
+        fields: [
+            { field: 'mission', stateKey: 'mission', mutate: (t) => (t.mission = Mission.Guard) },
+            { field: 'status', stateKey: 'status', mutate: (t) => (t.status = GateStatus.StartClose) },
+            { field: 'doorMoving', stateKey: 'doorMoving', mutate: (t) => flip(t, 'doorMoving') },
+            { field: 'doorOpen', stateKey: 'doorOpen', mutate: (t) => flip(t, 'doorOpen') },
+            { field: 'doorStart', stateKey: 'doorStart', mutate: (t) => bump(t, 'doorStart') },
+            { field: 'doorTimeLeft', stateKey: 'doorTimeLeft', mutate: (t) => bump(t, 'doorTimeLeft', -1) },
+            { field: 'doorDuration', stateKey: 'doorDuration', mutate: (t) => bump(t, 'doorDuration') },
+            { field: 'timerStart', stateKey: 'timerStart', mutate: (t) => bump(t, 'timerStart') },
+            { field: 'timerTimeLeft', stateKey: 'timerTimeLeft', mutate: (t) => bump(t, 'timerTimeLeft', -1) },
+            { field: 'timerDuration', stateKey: 'timerDuration', mutate: (t) => bump(t, 'timerDuration') },
+            { field: 'nextPollTick', stateKey: 'nextPollTick', mutate: (t) => bump(t, 'nextPollTick') },
         ],
     },
     {

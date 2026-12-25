@@ -665,6 +665,32 @@ export class MoveTask extends Task {
                         .findObstacles(node, unit)
                         .filter((obstacle) => !ignoredBlockers?.includes(obstacle.obj));
                     for (const obstacle of obstacles) {
+                        // A gate that is not open, whose owner treats the
+                        // mover's owner as allied (directed, F6): retail
+                        // IsCellOccupied answers Move 3 (ClosedGate,
+                        // c:683938-683962, c:239287-239302) and the
+                        // locomotor's ProcessCollision asks the cell
+                        // (IsPassableAllied 0x578AD0) to open the gate
+                        // (MakeTraversable 0x452540), then waits. No repath,
+                        // no push, no attack. Any other house falls through
+                        // to the building-blocker code below. SPEC-GATE-10.
+                        // ceiling: the request comes from the whole stretch up
+                        // to the current waypoint, so a locomotor that picks a
+                        // far waypoint asks some cells early; retail asks from
+                        // the cell before the gate. Upgrade path: run the check
+                        // per cell entered, as ProcessCollision does.
+                        // ceiling: the wait counts toward MAX_PLANNING_TICKS,
+                        // so a modded DeployTime above about .2 (180 ticks)
+                        // makes the mover repath round the gate. Upgrade path:
+                        // reset inPlanningForTicks while a gate is opening.
+                        const gateTrait = obstacle.obj.isBuilding() ? (obstacle.obj as Building).gateTrait : undefined;
+                        if (gateTrait && this.game.isAlliedWithObject(obstacle.obj, unit)) {
+                            if (gateTrait.requestOpen(obstacle.obj, this.game)) {
+                                continue;
+                            }
+                            unit.moveTrait.velocity.set(0, 0, 0);
+                            return false;
+                        }
                         if (obstacle.static) {
                             this.needsPathUpdate = true;
                             unit.moveTrait.currentWaypoint = undefined;
