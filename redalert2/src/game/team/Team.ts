@@ -1924,8 +1924,8 @@ export class Team {
      * most one new line starts per update.
      * ceiling: retail gives each member SetFocus(0), which writes Techno +0x218 (asm:1344337-1344344),
      * except a transport (Passengers > 0) of a TeamType with `TransportsReturnOnUnload` (+0xF4). The
-     * port has no +0x218 field, and no reader of it. Upgrade path: a +0x218 field on the unit with
-     * its first ported reader (fork o).
+     * port keeps only the house post of that field (`guardArea.housePost`), and clears it for every member.
+     * Upgrade path: a +0x218 field on the unit with its next ported reader (fork o).
      */
     private step(): void {
         let firstCall = false;

@@ -200,6 +200,7 @@ test('1.7d AC-15 computer vat spends both draws without a post', () => {
     s.game.houseProduction.release(clone, s.b, s.origin);
     expect(s.draws).toEqual([768, 255]);
     expect(clone.guardArea).toBeUndefined();
+    expect(clone.guardMode).toBe(true);
 });
 
 test('1.7d AC-18 restart keeps the post', () => {
@@ -257,8 +258,11 @@ function occupied(cells: number[], foreign = false) {
         type: ObjectType.Infantry, isInfantry: () => true, owner: foreign ? s.host : s.owner,
         position: { subCell, desiredSubCell: subCell }, moveTrait: { isMoving: () => false },
     }));
+    s.game.isAlliedWithObject = (a: any, b: any) => a.owner === b.owner;
     const ground = s.game.map.getGroundObjectsOnTile;
-    s.game.map.getGroundObjectsOnTile = (t: any) => t.rx === 10 && t.ry === 10 ? objects : ground(t);
+    // The fixture map gives a new tile object per call: a man with no tile of his own stands on this one.
+    s.game.map.getGroundObjectsOnTile = (t: any) =>
+        t.rx === 10 && t.ry === 10 ? objects.map(o => Object.assign(Object.create(o), { tile: o.tile ?? t })) : ground(t);
     s.game.map.getTheaterType = () => 0;
     s.game.map.terrain.findObstacles = ({ tile }: any, man: any) =>
         s.game.map.getGroundObjectsOnTile(tile).filter((o: any) =>
@@ -274,6 +278,21 @@ for (const foreign of [false, true]) {
         expect(s.target()).toEqual(s.cell(8, 11));
     });
 }
+
+test('1.7d AC-6 one man of a house that is not allied closes the cell', () => {
+    const s = occupied([2], true);
+    s.fire();
+    expect(s.target()).toEqual(s.cell(8, 11));
+});
+
+test('1.7d AC-5 a man on his way in holds only the place he heads for', () => {
+    const s = occupied([2, 4]);
+    Object.assign(s.objects[1], { tile: s.cell(12, 10) });
+    s.objects[1].moveTrait.isMoving = () => true;
+    s.objects[1].position.desiredSubCell = 3;
+    s.fire();
+    expect(s.target()).toEqual(s.origin);
+});
 
 test('1.7d AC-5 centre leaves room', () => {
     const s = occupied([0]);

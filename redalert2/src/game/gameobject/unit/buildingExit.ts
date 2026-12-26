@@ -111,7 +111,10 @@ function exitSubCell(game: Game, exit: Tile, man: any, reserved: number[]): numb
     const occupied = reserved.slice();
     for (const obj of map.getGroundObjectsOnTile(exit)) {
         if (obj.type === ObjectType.Infantry && !obj.onBridge) {
-            occupied.push(obj.position.subCell);
+            // Infantry of a house that the man's house is not allied with closes the cell (c:239326-239338).
+            if (!game.isAlliedWithObject(man, obj)) return;
+            // A man who walks in from another cell holds only the place he heads for.
+            if (obj.tile === exit) occupied.push(obj.position.subCell);
             if (obj.moveTrait.isMoving()) occupied.push(obj.position.desiredSubCell);
         } else if (obj.type === ObjectType.Terrain) {
             occupied.push(...obj.rules.getOccupiedSubCells(map.getTheaterType()));
@@ -125,8 +128,9 @@ function exitSubCell(game: Game, exit: Tile, man: any, reserved: number[]): numb
 export function kickOut(game: Game, b: Building, man: any, origin: Tile, exits: Map<string, number[]>): boolean {
     const r = b.rules;
     if (r.refinery || r.weeder) return false;
-    // ceiling: c:59468-59541 is not ported. Place men outside a land war
-    // factory so they never enter the vehicle ramp. Naval exits keep the walk.
+    // ceiling: at a land war factory retail sets the man on the building's exit coordinate with no exit
+    // search and puts the factory on mission 16 (c:59393-59447). Here he stands on the exit cell, outside
+    // the vehicle ramp. The naval branch (c:59448-59541) is not ported: naval exits keep the walk.
     const direct = r.weaponsFactory && !r.naval;
     const barracks = !r.weaponsFactory && (r.factory === FactoryType.InfantryType ||
         r.hospital || r.armory || r.cloning);
