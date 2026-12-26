@@ -122,7 +122,7 @@ export async function run({ page, config, log, expect, missionErrors }) {
     // Allow four times the nominal path duration for slow rendering, plus movies and score transitions.
     const deadline = Date.now() + 120000 + 4000 * limitTicks / settings.rate;
     let state = await read();
-    let clear = false, visible = false;
+    let clear = false, visible = false, framing = null;
     while (!state.error && !state.end && !errors.length && Date.now() < deadline) {
         if (state.hold === 'opening') {
             await page.waitForTimeout(350);
@@ -150,8 +150,23 @@ export async function run({ page, config, log, expect, missionErrors }) {
             const framed = await frameCast(page);
             await page.waitForTimeout(4000);
             await shot('attack');
-            const kept = await page.evaluate(() => window.__ra2debug.worldScene.cameraPan.getPan());
-            visible = framed.visible && kept.x === framed.pan.x && kept.y === framed.pan.y;
+            // framed.visible judges the tile rectangle around the cast, whose empty corners can leave the
+            // screen while everyone in it is shown. Project each object where it is drawn instead.
+            framing = await page.evaluate(() => {
+                const { worldScene: scene, renderableManager } = window.__ra2debug;
+                const { target, units } = window.__e2eCast;
+                const outside = [target, ...units].filter(object => {
+                    const position = renderableManager.getRenderableByGameObject(object)?.getPosition?.()
+                        ?? object.position.worldPosition;
+                    const at = position.clone().project(scene.camera);
+                    const inset = object === target ? 96 : 24;
+                    return !(Math.abs(at.x) <= 1 - 2 * inset / scene.viewport.width
+                        && Math.abs(at.y) <= 1 - 2 * inset / scene.viewport.height);
+                });
+                return { cast: units.length + 1, outside: outside.map(object => object.name), pan: scene.cameraPan.getPan() };
+            });
+            visible = !framing.outside.length && framing.pan.x === framed.pan.x && framing.pan.y === framed.pan.y;
+            Object.assign(framing, { framed: framed.pan, zoom: framed.zoom });
             await release();
         } else if (state.hold === 'impact') {
             log('Target destroyed at ' + time(state.impact));
@@ -175,7 +190,7 @@ export async function run({ page, config, log, expect, missionErrors }) {
         expect(actual?.[0] === id && actual[1] === tick, 'AC-10 link ' + id + ' at ' + time(tick), actual);
     }
     expect(clear, 'AC-10 final attack out of shroud');
-    expect(visible, 'AC-10 final attack inside viewport');
+    expect(visible, 'AC-10 final attack inside viewport', framing);
     const kill = state.end?.kills.at(-1);
     expect(kill?.weapon && kill.target === state.attack?.name && kill.tick >= state.attack.tick,
         'AC-10 ordered weapon killed the final target', kill);
