@@ -28,6 +28,19 @@ test('AC-1 move orders an owned unit and checks arrival', () => {
     expect(arrived?.()).toBe(true);
 });
 
+test('AC-1 move only selects a controlled campaign house', () => {
+    const unit = { id: 8, name: 'RMNV', isSpawned: true, isUnit: () => true };
+    const house = { isInPlayerControl: false, getOwnedObjects: () => [unit] };
+    const calls: unknown[][] = [];
+    const player = orders({ localPlayer: {}, getPlayerByName: () => house },
+        { orderUnits(...args) { calls.push(args); } }, [], () => {});
+    const move = () => player.move({ kind: 'move', house: 'Germans', unit: 'RMNV', at: [106, 21] });
+    expect(move).toThrow('Uncontrolled house');
+    house.isInPlayerControl = true;
+    move();
+    expect(calls).toEqual([[[8], OrderType.Move, 106, 21]]);
+});
+
 test('AC-1 clear respects the event counter and spares one named target', () => {
     const victims = ['INIT', 'INIT', 'YACNST'].map((name, id) => ({
         name, id, isSpawned: true, rules: {}, isBuilding: () => id === 2,
@@ -48,16 +61,22 @@ test('AC-1 clear respects the event counter and spares one named target', () => 
 
 if (map) {
     const path = paths[map];
-    for (const goal of ['win', 'lose'] as const) {
-        test(map + ' AC-4..8 ' + goal, async () => {
+    const cases = ['win', 'lose', ...(map === 'all04dmd' ? ['pathB'] as const : [])] as const;
+    for (const variant of cases) {
+        const goal = variant === 'lose' ? 'lose' : 'win';
+        const steps = path[variant]!;
+        test(map + ' AC-4..8 ' + variant, async () => {
             const game = await openMission(map);
             try {
-                const report = runMission(game, path[goal], goal, path.limitTicks);
-                console.info(map, goal, JSON.stringify(report));
+                const report = runMission(game, steps, goal, path.limitTicks);
+                console.info(map, variant, JSON.stringify(report));
+                if (map === 'all04dmd' && goal === 'win') {
+                    expect(report.boarded).toContain('EINS:SHAD');
+                }
                 expect(report.result).toBe(goal);
-                expect(report.steps.map(s => s.level)).toEqual(path[goal].flatMap(({ prepare, action }) => {
+                expect(report.steps.map(s => s.level)).toEqual(steps.flatMap(({ prepare, action }) => {
                     const level = !action ? 0 : action.kind === 'attack' || action.kind === 'move' ? 2 : 1;
-                    return prepare ? [1, level] : [level];
+                    return [...[prepare].flat().flatMap(order => order ? [order.kind === 'attack' ? 2 : 1] : []), level];
                 }));
                 for (const step of report.steps) {
                     // AnyEvent and zero-delay welcome actions can fire on the very first turn.

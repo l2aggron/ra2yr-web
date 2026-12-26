@@ -1,3 +1,4 @@
+import { controlsHouse } from '@/game/playerControl';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { OrderType } from '@/game/order/OrderType';
@@ -30,7 +31,7 @@ type Raid = Extract<Action, { kind: 'attack' | 'destroy' }>;
 interface PlayerOrders {
     move(action: Move): () => boolean;
     clear(action: Clear): void;
-    destroy(action: Raid): void;
+    destroy(action: Extract<Action, { kind: 'destroy' }>): void;
     attack(action: Attack): void;
     sacrifice(enemy: string): void;
 }
@@ -64,8 +65,10 @@ export function orders(game: any, actions: Pick<ActionsApi, 'orderUnits'>, kills
         return { player: house, obj: unit };
     };
     return {
-        move({ unit, at: [rx, ry] }) {
-            const mover = local.getOwnedObjects().sort(byId).find((o: any) =>
+        move({ unit, house, at: [rx, ry] }) {
+            const owner = house ? game.getPlayerByName(house) : local;
+            if (!controlsHouse(local, owner, true)) throw Error('Uncontrolled house ' + house);
+            const mover = owner.getOwnedObjects().sort(byId).find((o: any) =>
                 o.name === unit && o.isUnit() && o.isSpawned);
             if (!mover) throw Error('No mover ' + unit);
             actions.orderUnits([mover.id], OrderType.Move, rx, ry);
@@ -99,7 +102,7 @@ export function orders(game: any, actions: Pick<ActionsApi, 'orderUnits'>, kills
         },
         destroy(raid) {
             const killer = shooter(local);
-            for (const o of targets(raid)) if (!o.isDestroyed) game.destroyObject(o, killer);
+            for (const o of targets(raid).slice(0, raid.spareOne ? -1 : undefined)) if (!o.isDestroyed) game.destroyObject(o, killer);
         },
         attack(raid) {
             const list = targets(raid);
@@ -169,6 +172,10 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
     const turns = new SoloPlayTurnManager(game, game.localPlayer, input);
     const kills: Kill[] = [];
     const actions = new ActionsApi(game, factory, input, { name, getDebugMode: () => false });
+    const boarded = new Map<string, any>();
+    game.events.subscribe(EventType.EnterObject, ({ source, target }: any) => {
+        if (target.transportTrait) boarded.set(source.name + ':' + target.name, target);
+    });
     const locks: boolean[] = [];
     game.events.subscribe(EventType.TriggerInputLock, (e: any) => locks.push(e.locked));
     // Observe the action walk itself. A volatile trigger disappears and a persistent
@@ -199,7 +206,7 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
     turns.init();
     try {
         let opened = false;
-        for (const { id, within, opening, prepare, action } of path) {
+        for (const { id, within, opening, prepare, action, evacuation } of path) {
             if (!opening && !opened) {
                 const unlocked = () => locks.includes(true) && locks.at(-1) === false;
                 advance(unlocked, limitTicks);
@@ -208,20 +215,25 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
             }
             const instance = manager.triggerInstances.get(id);
             if (!instance && !fired.has(id)) throw Error('Missing trigger definition ' + id);
-            const before = kills.length;
             const deadline = game.currentTick + within;
-            for (const order of [prepare, action]) {
+            for (const order of [prepare, action].flat()) {
                 if (!order) continue;
                 if (!opened || locks.at(-1) || fired.has(id)) throw Error('Unexpected input or trigger state ' + id);
+                const before = kills.length;
                 const arrived = perform(player, order);
                 steps.push({ id, tick: game.currentTick, level: order.kind === 'attack' || order.kind === 'move' ? 2 : 1 });
                 if (arrived) {
-                    advance(arrived, deadline);
-                    if (!arrived()) throw missing(game, instance);
+                    // Entering the tagged perimeter can fire the link before the destination.
+                    advance(() => arrived() || fired.has(id), deadline);
+                    if (!arrived() && !fired.has(id)) throw missing(game, instance);
+                }
+                if (order.kind === 'attack') {
+                    advance(() => kills.length > before || fired.has(id), deadline);
+                    if (kills.length === before) throw Error('No ordered weapon kill for ' + id);
                 }
                 if (order.kind === 'clear') {
                     // Event 11 counts active vehicles and infantry plus significant buildings.
-                    // A preparation leaves one building for the ordered weapon kill.
+                    // A preparation may reserve one target for an ordered weapon kill.
                     const owner = game.getPlayerByName(order.house);
                     const remaining = order.spare ? 1 : 0;
                     const cleared = () =>
@@ -235,17 +247,22 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
                             perform(player, order);
                         }
                         // Keep sampling for new production until the event's next eight-tick poll.
-                        return order === prepare && cleared();
+                        return order !== action && cleared();
                     }, deadline);
                     if (!cleared()) throw missing(game, instance);
                 }
             }
             advance(() => fired.has(id), deadline);
             if (!fired.has(id)) throw missing(game, instance);
+            if (evacuation) {
+                // Script 14 boards the passenger, then 37 removes the team.
+                const departed = () => boarded.has(evacuation) && !boarded.get(evacuation).isSpawned;
+                advance(departed, deadline);
+                if (!departed()) throw Error('Missing evacuation ' + evacuation + ' after ' + id);
+            }
             if (!action) steps.push({ id, tick: fired.get(id)!, level: 0 });
-            if (action?.kind === 'attack' && kills.length === before) throw Error('No ordered weapon kill for ' + id);
         }
-        if (!opened || locks.at(-1) || locks.some((locked, i) => locked !== (i % 2 === 0))) {
+        if (!opened || locks.at(-1) !== !!path.at(-1)?.finalLock || locks.some((locked, i) => locked !== (i % 2 === 0))) {
             throw Error('Unpaired input locks ' + locks);
         }
         const links = path.map(({ id }) => [id, fired.get(id)!] as const);
@@ -253,7 +270,7 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
         if (path.some(({ id }, i) => sequence[i] !== id)) throw Error('Out of order ' + sequence);
         advance(() => game.status === GameStatus.Ended, limitTicks);
         if (game.localResult !== goal || game.status !== GameStatus.Ended) throw Error('Result ' + game.localResult);
-        return { steps, links, locks, kills, result: game.localResult, tick: game.currentTick };
+        return { steps, links, locks, kills, boarded: [...boarded.keys()], result: game.localResult, tick: game.currentTick };
     } finally {
         manager.executeActions = execute;
         turns.dispose();

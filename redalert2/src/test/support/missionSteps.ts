@@ -1,10 +1,20 @@
 type Targets = { house: string; names: string[]; at?: [number, number] };
-type Destroy = Targets & { kind: 'destroy' };
+type Destroy = Targets & { kind: 'destroy'; spareOne?: true };
 export type Attack = Targets & { kind: 'attack'; unit: string; distance?: number; count?: number };
 export type Clear = { kind: 'clear'; house: string; scope?: 'units' | 'buildings'; spare?: string };
-export type Move = { kind: 'move'; unit: string; at: [number, number] };
+export type Move = { kind: 'move'; house?: string; unit: string; at: [number, number] };
 export type Action = Clear | Move | { kind: 'sacrifice'; enemy: string } | Destroy | Attack;
-export type Step = { id: string; within: number; opening?: true; action?: Action; prepare?: Destroy | Clear };
+type Preparation = Destroy | Clear | Attack;
+export type Step = {
+    id: string;
+    within: number;
+    opening?: true;
+    action?: Action;
+    prepare?: Preparation | Preparation[];
+    // The evacuation cutscenes in Tomb Raided B and Romanov run through victory.
+    finalLock?: true;
+    evacuation?: string;
+};
 
 // Steps without an order only wait for the map. Observe both arrivals before the briefing.
 const starters: Step[] = [
@@ -46,7 +56,83 @@ const briefing: Step[] = [
     { opening: true, id: '0884076C', within: 190 },
 ];
 
-export const paths: Record<string, { win: Step[]; lose: Step[]; limitTicks?: number }> = {
+const tomb: Step[] = [
+    { opening: true, id: '088E9F3C', within: 5 },
+    { opening: true, id: '092600DC', within: 925 },
+    { opening: true, id: '00000000', within: 1020 },
+];
+const brain: Step[] = [
+    { opening: true, id: '0DE26E5C', within: 5 },
+    { opening: true, id: '0DE1124C', within: 20 },
+    { opening: true, id: '094E805C', within: 380 },
+    { opening: true, id: '0BB2E0FC', within: 580 },
+];
+const romanov: Step[] = [
+    { opening: true, id: '0931CAFC', within: 5 },
+    { opening: true, id: '0972D7DC', within: 130 },
+    { opening: true, id: '0CCC3B6C', within: 2070 },
+];
+
+export const paths: Record<string, { win: Step[]; lose: Step[]; pathB?: Step[]; limitTicks?: number }> = {
+    all07smd: {
+        win: [
+            ...brain,
+            { id: '07CA72BC', within: 600,
+                prepare: [
+                    { kind: 'clear', house: 'Yuri2', scope: 'units' },
+                    { kind: 'clear', house: 'YuriCountry', scope: 'units', spare: 'LTNK' },
+                ],
+                action: { kind: 'attack', house: 'YuriCountry', names: ['LTNK'], unit: 'APOC' } },
+            { id: '06B9B43C', within: 160 },
+        ],
+        lose: [...brain, { id: '08ED7A3C', within: 100, action: { kind: 'sacrifice', enemy: 'YuriCountry' } }],
+    },
+    all04dmd: {
+        win: [
+            ...tomb,
+            { id: '092711DC', within: 50, action: { kind: 'destroy', house: 'Arabs', names: ['YAPOWR'] } },
+            { id: '08A2A46C', within: 20 },
+            { id: '08E7DCFC', within: 20 },
+            { id: '079F1A6C', within: 235 },
+            { id: '092C67FC', within: 600, evacuation: 'EINS:SHAD' },
+            { id: '08877E1C', within: 600,
+                prepare: { kind: 'clear', house: 'YuriCountry', spare: 'YACNST' },
+                action: { kind: 'attack', house: 'YuriCountry', names: ['YACNST'], unit: 'APOC' } },
+            { id: '0682668C', within: 40 },
+        ],
+        pathB: [
+            ...tomb,
+            { id: '07C9797C', within: 100, action: { kind: 'clear', house: 'YuriCountry', scope: 'buildings' } },
+            { id: '092711DC', within: 500,
+                prepare: { kind: 'destroy', house: 'Arabs', names: ['YAPOWR'], spareOne: true },
+                action: { kind: 'attack', house: 'Arabs', names: ['YAPOWR'], unit: 'APOC' } },
+            { id: '07BC56CC', within: 20 },
+            { id: '0A2FCF3C', within: 235 },
+            { id: '0A2F818C', within: 235, finalLock: true, evacuation: 'EINS:SHAD' },
+        ],
+        lose: [...tomb, { id: '09F7C5BC', within: 150, action: { kind: 'sacrifice', enemy: 'YuriCountry' } }],
+    },
+    sov04dmd: {
+        limitTicks: 8500,
+        win: [
+            ...romanov,
+            { id: '0921E84C', within: 2300,
+                prepare: { kind: 'clear', house: 'YuriCountry' },
+                action: { kind: 'move', unit: 'HTNK', at: [136, 64] } },
+            { id: '0C9E79EC', within: 70 },
+            { id: '0524289C', within: 750 },
+            { id: '0921DEDC', within: 3000,
+                prepare: { kind: 'attack', house: 'Special', names: ['YURI'], unit: 'APOC' },
+                action: { kind: 'move', unit: 'RMNV', house: 'Germans', at: [103, 18] } },
+            { id: '0CA00ABC', within: 10 },
+            { id: '0CA0ABDC', within: 900, finalLock: true },
+        ],
+        lose: [
+            ...romanov,
+            { id: '094132BC', within: 100, action: { kind: 'sacrifice', enemy: 'YuriCountry' } },
+            { id: '0921D45C', within: 100, action: { kind: 'sacrifice', enemy: 'YuriCountry' } },
+        ],
+    },
     sov03umd: {
         win: [
             ...brothers,
