@@ -262,7 +262,7 @@ export const paths: Record<string, { win: Step[]; lose: Step[]; pathB?: Step[]; 
         lose: [
             ...romanov,
             { id: '094132BC', within: 100, action: { kind: 'sacrifice', scope: 'all', enemy: 'YuriCountry' } },
-            { id: '0921D45C', within: 100, action: { kind: 'sacrifice', scope: 'all', enemy: 'YuriCountry' } },
+            { id: '0921D45C', within: 1000, action: { kind: 'sacrifice', scope: 'all', enemy: 'YuriCountry' } },
         ],
     },
     sov01umd: {
