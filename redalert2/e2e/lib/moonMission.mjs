@@ -81,6 +81,11 @@ export async function playMoon(page, goal, { log, label, limitTicks, errors }) {
     }
     if (last.popup) {
         await page.waitForFunction(() => window.__moonEnd().ended, null, { timeout: 30000 });
+        if (last.popup === 'defeat') {
+            // A lost mission asks to replay before it leaves (SPEC-HSCN-93). No opens the main menu.
+            const no = await page.evaluate(() => window.__ra2debug.gameScreen.strings.get('TXT_NO'));
+            await page.locator('.message-box').getByRole('button', { name: no, exact: true }).click({ timeout: 30000 });
+        }
         await page.waitForFunction(() => !window.__ra2debug.game, null, { timeout: 30000 });
         await page.waitForTimeout(500);
         Object.assign(last, await page.evaluate(() => window.__moonEnd()));
