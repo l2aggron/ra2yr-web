@@ -15,6 +15,12 @@ import { MoveTrait } from '@/game/gameobject/trait/MoveTrait';
 import { UnitOrderTrait } from '@/game/gameobject/trait/UnitOrderTrait';
 import { TriggerExecutorFactory } from '@/game/trigger/TriggerExecutorFactory';
 import { ObjectType } from '@/engine/type/ObjectType';
+import { MapBounds } from '@/game/map/MapBounds';
+import { ResizePlayerViewExecutor } from '@/game/trigger/executor/ResizePlayerViewExecutor';
+import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { SpeedType } from '@/game/type/SpeedType';
+import { MapApi } from '@/game/api/MapApi';
+import { MatchAwarenessImpl } from '@/game/ai/thirdpartbot/builtIn/bot/logic/awareness';
 
 function fixture() {
     const objects: any[] = [], events: any[] = [], updates: string[] = [];
@@ -408,3 +414,107 @@ test('sov06lmd AC-6..9 build NAREFN over ore and restore it from rubble', async 
         expect(miners()).toBe(before + 2);
     } finally { game.dispose(); }
 }, 120000);
+
+function resizeScene() {
+    const bounds = new MapBounds().fromMapFile({
+        fullSize: { width: 58, height: 140 },
+        localSize: { x: 4, y: 0, width: 52, height: 90 },
+    }, { getCutoffTileHeight: () => 9 });
+    const units = [40, 230].map((dy, i) => ({
+        isTechno: () => true, tile: { dx: 20, dy, z: 0 }, inPlayfield: i === 0,
+        owner: { isAi: false }, isSpawned: true, isBuilding: () => false,
+    }));
+    const map = { mapBounds: bounds, isWithinBounds: bounds.isWithinBounds.bind(bounds) };
+    const seen: unknown[] = [];
+    function resize(...rect: number[]) {
+        new ResizePlayerViewExecutor({ params: [0, 0, ...rect] }, {}).execute({
+            map, world: { getAllObjects: () => units }, getLimboObjects: () => [],
+            mapShroudTrait: { revealSight: (unit: unknown) => seen.push(unit) },
+        });
+    }
+    return { bounds, units, resize, seen };
+}
+
+test('map parts AC-18 move the limits twice across the old edge', () => {
+    const { resize, bounds } = resizeScene();
+    resize(4, 104, 54, 33);
+    expect(bounds.getRawLocalSize()).toEqual({ x: 4, y: 104, width: 52, height: 30 });
+    resize(4, 5, 52, 84);
+    expect(bounds.getRawLocalSize()).toEqual({ x: 4, y: 5, width: 52, height: 84 });
+});
+
+test('map parts AC-19 clip action 40 separately from map load', () => {
+    const { resize, bounds } = resizeScene();
+    expect(bounds.getRawLocalSize().y).toBe(0);
+    resize(-3, -1, 80, 180);
+    expect(bounds.getRawLocalSize()).toEqual({ x: 2, y: 2, width: 54, height: 132 });
+});
+
+test('map parts AC-20 reset both marks from current cells', () => {
+    const { resize, units } = resizeScene();
+    resize(4, 104, 54, 33);
+    expect(units.map(u => u.inPlayfield)).toEqual([false, true]);
+});
+
+test('map parts AC-20 sight comes from the human unit that entered', () => {
+    const { resize, units, seen } = resizeScene();
+    resize(4, 104, 54, 33);
+    expect(seen).toEqual([units[1]]);
+});
+
+test('map parts AC-20 include a passenger outside the world list', () => {
+    const { bounds } = resizeScene();
+    const passenger = { tile: { dx: 20, dy: 40, z: 0 }, isTechno: () => true, inPlayfield: true };
+    new ResizePlayerViewExecutor({ params: [0, 0, 4, 104, 54, 33] }, {}).execute({
+        map: { mapBounds: bounds, isWithinBounds: bounds.isWithinBounds.bind(bounds) },
+        world: { getAllObjects: () => [] }, getLimboObjects: () => [passenger],
+    });
+    expect(passenger.inPlayfield).toBe(false);
+});
+
+function edgePath(team?: object, outsideTarget = false) {
+    const tile = { z: 0 };
+    const map = {
+        mapBounds: { isWithinBounds: () => false },
+        getTileAtWaypoint: (id: number) => id === 7 ? tile : undefined,
+        isWithinBounds: () => false,
+        getObjectsOnTile: () => [],
+        getGroundObjectsOnTile: () => [],
+        terrain: { computePath: (...args: any[]) => args[6].allowOffMap ? [{ tile }] : [] },
+    };
+    const unit = { team, tile: {}, moveTrait: {}, inPlayfield: true, rules: { speedType: SpeedType.Track },
+        isInfantry: () => false, isVehicle: () => true };
+    const task = new MoveTask({ map } as any, tile as any, false);
+    if (!outsideTarget) return task['computeGroundPath'](unit as any).path.length;
+    task['computePath'](unit as any, {} as any);
+    return task['path']!.length;
+}
+
+test('map parts AC-21 a running team drives to an outside waypoint', () => {
+    expect(edgePath({ isRunning: true, cursor: 0,
+        type: { script: { lines: [{ action: 3, argument: 7 }] } } })).toBe(1);
+});
+
+test('map parts AC-21 accept the outside tile as the move target', () => {
+    expect(edgePath({ isRunning: true, cursor: 0,
+        type: { script: { lines: [{ action: 3, argument: 7 }] } } }, true)).toBe(1);
+});
+
+test('map parts AC-22 the same cell stops a drive without a team', () => {
+    expect(edgePath()).toBe(0);
+});
+
+test('map parts AC-18 bot scans the new sectors and building space', () => {
+    const { bounds, resize } = resizeScene();
+    const tiles = {
+        getMapSize: () => ({ width: 32, height: 32 }),
+        getByMapCoords: () => undefined,
+        getInRectangle: () => [40, 230].map((dy, i) => ({ rx: 8, ry: 8 + 16 * i, dx: 20, dy, z: 0 })),
+    };
+    const mapApi = new MapApi({ map: { tiles, mapBounds: bounds, startingLocations: [] } } as any);
+    const bot = new MatchAwarenessImpl({ mapApi } as any, { startLocation: { x: 8, y: 8 } } as any, null, {} as any, () => {});
+    const sectors = bot.getSectorCache();
+    const space = bot.getBuildSpaceCache();
+    resize(4, 104, 54, 33);
+    expect(bot.getSectorCache() !== sectors && bot.getBuildSpaceCache() !== space).toBe(true);
+});

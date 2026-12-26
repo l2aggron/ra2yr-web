@@ -1,3 +1,4 @@
+import { allowOffMap } from '@/game/gameobject/allowOffMap';
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { TurnTask } from "@/game/gameobject/task/TurnTask";
 import { turretMayIdle } from "@/game/gameobject/trait/TurretTrait";
@@ -341,7 +342,7 @@ export class DriveLocomotor {
         const unitLevel = unit.tile.z + (unit.onBridge ? BRIDGE_LEVELS : 0);
         let target = Math.abs(unitLevel - tile.z) >= 2
             ? this.game.rules.getLandRules(LandType.Road).getSpeedModifier(speedType)
-            : this.game.map.terrain.getPassableSpeed(tile, speedType, unit.isInfantry(), !!node.onBridge, undefined, true, false, unit.inPlayfield === false);
+            : this.game.map.terrain.getPassableSpeed(tile, speedType, unit.isInfantry(), !!node.onBridge, undefined, true, false, allowOffMap(unit, this.game.map));
         target = Math.fround(target);
         if (target > 1) {
             target = 1;

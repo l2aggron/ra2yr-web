@@ -12,6 +12,8 @@ import { TeamData } from '@/game/team/TeamData';
 import { TriggerExecutorFactory } from '@/game/trigger/TriggerExecutorFactory';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
 import { entry, fakeGame, house, TAGS, teamType, unit } from './teamFakes';
+import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { ResizePlayerViewExecutor } from '@/game/trigger/executor/ResizePlayerViewExecutor';
 
 const tanks = entry(3, ObjectType.Vehicle, 'LTNK');
 const troops = entry(2, ObjectType.Infantry, 'LUNR');
@@ -469,3 +471,42 @@ test('1.7b allied arrival records the original waypoint only for allies', () => 
     }
     expect(pans).toEqual([[20,21], [20,21]]);
 });
+
+// Use the same straight run for drive, hover and naval movement. Keep the
+// script on action 3 so the team cannot release a member short of the waypoint.
+for (const [type, scripted] of [['HTNK', true], ['LCRF', true], ['SUB', true], ['HTNK', false]] as const) {
+    test.skipIf(!res.dir)('sov01umd map edge AC-' + (scripted ? 21 : 22) + ' ' + type, async () => {
+        const { game, mapFile } = await mission('sov01umd.map');
+        try {
+            const map = game.map;
+            const rules = game.rules.getObject(type, ObjectType.Vehicle);
+            const start = map.tiles.getAll().find((t: any) => {
+                if (t.dx < 16 || t.dx > 84 || t.dx % 2 || t.dy - t.z < 16 || t.dy - t.z > 250) return false;
+                return [0, 1, 2, 3].every(i => {
+                    const tile = map.tiles.getByMapCoords(t.rx - i, t.ry + i);
+                    return tile && tile.z === t.z && !tile.rampType && !map.getGroundObjectsOnTile(tile).length &&
+                        map.terrain.getPassableSpeed(tile, rules.speedType, false, false, [], false, false, true) > 0;
+                });
+            });
+            expect(start).toBeDefined();
+            const goal = map.tiles.getByMapCoords(start.rx - 3, start.ry + 3);
+            new ResizePlayerViewExecutor({ params: [0, 0, start.dx / 2, 2, 58, 140] }, {}).execute(game);
+            expect(map.isWithinBounds(start)).toBe(true);
+            expect(map.isWithinBounds(goal)).toBe(false);
+            const unit = game.createUnitForPlayer(rules, game.getPlayerByName(mapFile.basic.player));
+            game.spawnObject(unit, start);
+            unit.inPlayfield = true;
+            if (scripted) {
+                const argument = 701;
+                mapFile.waypoints.unshift({ number: argument, rx: goal.rx, ry: goal.ry });
+                unit.team = { isRunning: true, cursor: 0, type: { script: { lines: [{ action: 3, argument }] } } } as Team;
+            }
+            unit.unitOrderTrait.addTask(new MoveTask(game, goal, false, { closeEnoughTiles: 0 }));
+            for (let tick = 0; tick < 240 && unit.tile !== goal; tick++) {
+                game.update();
+                if (!scripted) expect(map.isWithinBounds(unit.tile)).toBe(true);
+            }
+            expect(unit.tile === goal).toBe(scripted);
+        } finally { game.dispose(); }
+    }, 120000);
+}

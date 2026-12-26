@@ -1,3 +1,4 @@
+import { allowOffMap } from '@/game/gameobject/allowOffMap';
 import { Mission } from "@/game/type/Mission";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { Infantry } from "@/game/gameobject/Infantry";
@@ -205,7 +206,8 @@ export class MoveTask extends Task {
     private computePath(unit: Unit, locomotor: Locomotor): void {
         let path: PathNode[];
         if (!this.options?.allowOutOfBoundsTarget &&
-            !this.game.map.mapBounds.isWithinBounds(this.targetTile)) {
+            !this.game.map.mapBounds.isWithinBounds(this.targetTile) &&
+            (unit.rules.movementZone === MovementZone.Fly || !allowOffMap(unit, this.game.map))) {
             path = [];
         }
         else if (unit.rules.movementZone === MovementZone.Fly) {
@@ -297,7 +299,7 @@ export class MoveTask extends Task {
             .getObjectsOnTile(startTile)
             .find((obj) => obj.isBuilding());
         if (startBuilding &&
-            !this.game.map.terrain.getPassableSpeed(startTile, unit.rules.speedType, unit.isInfantry(), false, [], false, crushesAllWalls(unit.rules.movementZone), unit.inPlayfield === false)) {
+            !this.game.map.terrain.getPassableSpeed(startTile, unit.rules.speedType, unit.isInfantry(), false, [], false, crushesAllWalls(unit.rules.movementZone), allowOffMap(unit, this.game.map))) {
             const isIgnored = ignoredBlockers?.includes(startBuilding);
             if (!isIgnored) {
                 plan.startBuildingGrant = startBuilding as Building;
@@ -343,7 +345,7 @@ export class MoveTask extends Task {
                 ? Math.min(300, this.options?.maxExpandedPathNodes ?? Number.POSITIVE_INFINITY)
                 : this.options?.maxExpandedPathNodes,
             bestEffort: !this.options?.strictCloseEnough,
-            allowOffMap: unit.inPlayfield === false,
+            allowOffMap: allowOffMap(unit, this.game.map),
             crushesAllWalls: crushesAllWalls(unit.rules.movementZone),
             ignoredBlockers: allIgnoredBlockers,
             excludeTiles: hasExcludedNodes
@@ -639,7 +641,7 @@ export class MoveTask extends Task {
                     }
                 }
                 for (const node of pathToCheck) {
-                    if (!map.terrain.getPassableSpeed(node.tile, unit.rules.speedType, unit.isInfantry(), !!node.onBridge, ignoredBlockers, false, crushesAllWalls(unit.rules.movementZone), unit.inPlayfield === false)) {
+                    if (!map.terrain.getPassableSpeed(node.tile, unit.rules.speedType, unit.isInfantry(), !!node.onBridge, ignoredBlockers, false, crushesAllWalls(unit.rules.movementZone), allowOffMap(unit, this.game.map))) {
                         if (this.options?.stopOnBlocker &&
                             map.terrain
                                 .findObstacles(node, unit)
@@ -813,7 +815,7 @@ export class MoveTask extends Task {
                                         !!map.terrain
                                             .findObstacles(testNode, unit)
                                             .filter((obstacle) => !ignoredBlockers?.includes(obstacle.obj)).length,
-                                    allowOffMap: unit.inPlayfield === false,
+                                    allowOffMap: allowOffMap(unit, this.game.map),
                                     crushesAllWalls: crushesAllWalls(unit.rules.movementZone),
                                     ignoredBlockers
                                 });
@@ -921,7 +923,7 @@ export class MoveTask extends Task {
                                             !!map.terrain.findObstacles(testNode, unit).length ||
                                             this.path!.findIndex((waypoint) => waypoint.tile === testNode.tile &&
                                                 waypoint.onBridge === testNode.onBridge) > backtrackIndex,
-                                        allowOffMap: unit.inPlayfield === false,
+                                        allowOffMap: allowOffMap(unit, this.game.map),
                                         crushesAllWalls: crushesAllWalls(unit.rules.movementZone)
                                     });
                                     if (backtrackPath.length) {
@@ -1136,8 +1138,8 @@ export class MoveTask extends Task {
             const unitOnBridge = forceGroundLayer ? false : unit.onBridge;
             const crossesAllWalls = crushesAllWalls(unit.rules.movementZone);
             const islandMap = !this.ignoredBlockersFor(unit)?.length &&
-                map.terrain.getPassableSpeed(unit.tile, unit.rules.speedType, unit.isInfantry(), unitOnBridge, [], false, crossesAllWalls, unit.inPlayfield === false)
-                ? this.game.map.terrain.getIslandIdMap(unit.rules.speedType, unit.isInfantry(), crossesAllWalls, unit.inPlayfield === false)
+                map.terrain.getPassableSpeed(unit.tile, unit.rules.speedType, unit.isInfantry(), unitOnBridge, [], false, crossesAllWalls, allowOffMap(unit, this.game.map))
+                ? this.game.map.terrain.getIslandIdMap(unit.rules.speedType, unit.isInfantry(), crossesAllWalls, allowOffMap(unit, this.game.map))
                 : undefined;
             const unitIslandId = islandMap?.get(unit.tile, unitOnBridge);
             const moveHelper = new MovePositionHelper(map);
@@ -1218,7 +1220,7 @@ export class MoveTask extends Task {
         if (!this.path) {
             const locomotor = new LocomotorFactory(this.game).create(unit);
             if ((this.options?.allowOutOfBoundsTarget ||
-                this.game.map.mapBounds.isWithinBounds(this.targetTile)) &&
+                this.game.map.mapBounds.isWithinBounds(this.targetTile) || allowOffMap(unit, this.game.map)) &&
                 unit.rules.movementZone !== MovementZone.Fly &&
                 !(locomotor as any).ignoresTerrain &&
                 unit.unitOrderTrait.getCurrentTask()?.isCancelling()) {

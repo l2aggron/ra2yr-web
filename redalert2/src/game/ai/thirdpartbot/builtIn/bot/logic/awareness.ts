@@ -90,8 +90,8 @@ export class MatchAwarenessImpl implements MatchAwareness {
 
     private hostileQuadTree: Quadtree<QTUnit>;
     private scoutingManager: ScoutingManager;
-    private sectorCache: SectorCache;
-    private buildSpaceCache: BuildSpaceCache;
+    private sectorCache!: SectorCache;
+    private buildSpaceCache!: BuildSpaceCache;
 
     private expansionCandidates: Vector2[] = [];
 
@@ -116,9 +116,20 @@ export class MatchAwarenessImpl implements MatchAwareness {
         private aggressionFactor: number = 1,
     ) {
         const mapSize = gameApi.mapApi.getRealMapSize();
-        const diagonalBounds = getDiagonalMapBounds(gameApi.mapApi);
         this.hostileQuadTree = new Quadtree(mapSize);
         this.scoutingManager = new ScoutingManager(logger);
+        this.resetMapCaches(gameApi, playerData);
+        gameApi.mapApi.onBoundsChange(() => {
+            this.resetMapCaches(gameApi, playerData);
+            this.expansionCandidates = [];
+            this.scoutingManager = new ScoutingManager(this.logger);
+            this.scoutingManager.onGameStart(gameApi, playerData, this.sectorCache);
+        });
+    }
+
+    private resetMapCaches(gameApi: GameApi, playerData: PlayerData): void {
+        const mapSize = gameApi.mapApi.getRealMapSize();
+        const diagonalBounds = getDiagonalMapBounds(gameApi.mapApi);
         this.sectorCache = new SectorCache(
             mapSize, 
             diagonalBounds,

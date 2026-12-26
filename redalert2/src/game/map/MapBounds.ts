@@ -1,4 +1,4 @@
-import { rectContainsPoint, rectClampPoint, rectContainsRect, rectEquals } from '@/util/geometry';
+import { rectContainsPoint, rectClampPoint, rectEquals } from '@/util/geometry';
 import { Coords } from '@/game/Coords';
 import { EventDispatcher } from '@/util/event';
 interface Size {
@@ -67,16 +67,25 @@ export class MapBounds {
             width: Math.min(mapFile.fullSize.width - 2 - x, mapFile.localSize.width),
             height: mapFile.localSize.height,
         };
-        this.updateRawLocalSize(localSize);
+        this.applyLocalSize(localSize);
         return this;
     }
     updateRawLocalSize(size: Rect): void {
-        if (this.rawLocalSize.width &&
-            this.rawLocalSize.height &&
-            !rectContainsRect(size, this.rawLocalSize)) {
-            console.warn("New map limits must be outside old limits. Skipping.");
-        }
-        else if (!rectEquals(size, this.rawLocalSize)) {
+        // SPEC-TRIG-151. Intersect before moving the origin to the inner margin.
+        const width = this.fullSize.width / 2;
+        const height = this.fullSize.height / 2;
+        const left = Math.max(0, size.x);
+        const top = Math.max(0, size.y);
+        const x = Math.max(2, left);
+        const y = Math.max(2, top);
+        this.applyLocalSize({
+            x, y,
+            width: Math.max(0, Math.min(size.x + size.width - left, width - x - 2)),
+            height: Math.max(0, Math.min(size.y + size.height - top, height - y - 6)),
+        });
+    }
+    private applyLocalSize(size: Rect): void {
+        if (!rectEquals(size, this.rawLocalSize)) {
             this.localSize = this.computeLocalSize(size, this.fullSize.height / 2, this.mapCutoffHeight);
             this.rawLocalSize = { ...size };
             this.mapBuildableSize = {

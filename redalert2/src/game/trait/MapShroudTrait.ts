@@ -81,11 +81,14 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
             this.updateSpySat(combatant, gameState);
         }
     }
+    revealSight(object: any): void {
+        for (const ally of this.sightRecipients(object.owner)) {
+            this.shroudByPlayer.get(ally)?.revealFrom(object);
+        }
+    }
     [NotifyElevationChange.onElevationChange](object: any, gameState: any, previousElevation: number) {
         if (Math.floor(object.tileElevation) !== Math.floor(previousElevation)) {
-            for (const ally of this.sightRecipients(object.owner)) {
-                this.shroudByPlayer.get(ally)?.revealFrom(object);
-            }
+            this.revealSight(object);
         }
     }
     [NotifyTick.onTick](gameState: any) {
@@ -111,9 +114,7 @@ export class MapShroudTrait implements NotifyTick, NotifyOwnerChange, NotifyAlli
             this.updateSpySat(previousOwner, gameState);
         }
         if (object.isSpawned) {
-            for (const ally of this.sightRecipients(object.owner)) {
-                this.shroudByPlayer.get(ally)?.revealFrom(object);
-            }
+            this.revealSight(object);
         }
     }
     [NotifyAllianceChange.onChange](alliance: any, isFormed: boolean, gameState: any) {

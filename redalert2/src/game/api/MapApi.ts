@@ -26,6 +26,7 @@ interface Map {
     }[];
     getTheaterType(): any;
     mapBounds: {
+        onLocalResize: { subscribe(handler: () => void): void };
         isWithinBounds(tile: any): boolean;
     };
     getObjectsOnTile(tile: any): any[];
@@ -75,6 +76,9 @@ export class MapApi {
     constructor(game: Game) {
         this.game = game;
         this.map = game.map;
+    }
+    onBoundsChange(handler: () => void): void {
+        this.map.mapBounds.onLocalResize.subscribe(handler);
     }
     getRealMapSize() {
         return this.map.tiles.getMapSize();

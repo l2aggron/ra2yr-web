@@ -1,3 +1,4 @@
+import { allowOffMap } from '@/game/gameobject/allowOffMap';
 import { Coords } from "@/game/Coords";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
 import { crushesAllWalls } from "@/game/gameobject/unit/crush";
@@ -450,7 +451,7 @@ export class HoverLocomotor {
             }
             return false;
         }
-        return offLevel || !map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), !!bridge, [], false, crushesAllWalls(unit.rules.movementZone), unit.inPlayfield === false);
+        return offLevel || !map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), !!bridge, [], false, crushesAllWalls(unit.rules.movementZone), allowOffMap(unit, this.game.map));
     }
     /**
      * The deck the unit would stand on in `tile`, a cell off its path: MoveTask puts a
