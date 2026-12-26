@@ -7,6 +7,7 @@ import { ZoneType } from '../unit/ZoneType';
 import { GameObject } from '../GameObject';
 import { World } from '@/game/World';
 import { isCrushKill } from '../unit/crush';
+import { controlsHouse } from '@/game/playerControl';
 export class TransportTrait {
     private obj: GameObject;
     public units: GameObject[] = [];
@@ -59,21 +60,12 @@ export class TransportTrait {
     [NotifyDestroy.onDestroy](gameObject: GameObject, world: World, context?: any, forceDestroy?: boolean): void {
         const hasDeathWeapon = !!gameObject.armedTrait?.deathWeapon;
         const isParasite = context?.weapon?.warhead.rules.parasite;
-        if (isCrushKill(context)) {
-            this.destroyPassengersUncredited(world);
-        }
+        const crushed = isCrushKill(context);
         // CrashableTrait sets the ground zone before a plane dies on impact.
-        else if (forceDestroy || hasDeathWeapon || gameObject.zone === ZoneType.Air || isParasite ||
+        if (crushed || forceDestroy || hasDeathWeapon || gameObject.zone === ZoneType.Air || isParasite ||
             (gameObject.isAircraft?.() && gameObject.name === world.rules.general.paradrop.paradropPlane)) {
             for (const unit of this.units) {
-                if (hasDeathWeapon && unit.armedTrait) {
-                    unit.armedTrait.deathWeapon = undefined;
-                }
-                unit.position.tileElevation = gameObject.position.tileElevation;
-                unit.zone = gameObject.zone;
-                unit.onBridge = gameObject.onBridge;
-                unit.position.tile = gameObject.tile;
-                world.destroyObject(unit, context, true);
+                this.removePassenger(world, unit, crushed ? undefined : context);
             }
         }
         else {
@@ -82,30 +74,35 @@ export class TransportTrait {
         this.units = [];
     }
     /**
-     * Retail: the crush calls UnInit on the transport and ObjectClass::UnInit
-     * (0x707CB0, arg 0) destroys every passenger - and the passengers'
-     * passengers - through RegisterDestruction(killer=0) + UnInit. Nobody
-     * unloads, nobody is credited, no death weapon fires. The kill goes in
-     * without a killer, so the crusher's owner is credited for the transport
-     * only. `limboData.destroyedByUnInit` marks the passenger as taken out
-     * this way, which keeps its DieSound silent
-     * (SoundHandler.handleObjectDestroySound); any other passenger kill with
-     * no killer (the defeat sweep, a trigger, the Hospital) keeps it.
+     * Retail KillPassengers (0x707CB0) registers destruction and calls UnInit,
+     * nested passengers first. A crush and a failed escape (0x737C90) give
+     * no credit. Skip the death weapon and mark only these removals silent
+     * for SoundHandler, since an unrelated kill in limbo can play DieSound.
      */
-    private destroyPassengersUncredited(world: World): void {
-        for (const unit of this.units) {
-            if (unit.armedTrait) {
-                unit.armedTrait.deathWeapon = undefined;
-            }
-            unit.limboData.destroyedByUnInit = true;
-            unit.transportTrait?.destroyPassengersUncredited(world);
-            world.destroyObject(unit, undefined, true);
+    private removePassenger(world: World, unit: GameObject, killer: any): void {
+        const transport = this.obj;
+        unit.position.tileElevation = transport.position.tileElevation;
+        unit.zone = transport.zone;
+        unit.onBridge = transport.onBridge;
+        unit.position.tile = transport.tile;
+        if (unit.armedTrait) {
+            unit.armedTrait.deathWeapon = undefined;
         }
-        this.units = [];
+        unit.limboData.destroyedByUnInit = true;
+        if (unit.transportTrait) {
+            for (const nested of unit.transportTrait.units) {
+                this.removePassenger(world, nested, killer);
+            }
+            unit.transportTrait.units = [];
+        }
+        world.destroyObject(unit, killer, true);
     }
     private spawnSurvivors(world: World): void {
         const transport = this.obj;
         if (this.units.length) {
+            // isSelected still sees the dying transport until unspawn. Only the local UI reads this flag.
+            const select = world.localPlayer && world.unitSelection.isSelected(transport) &&
+                controlsHouse(world.localPlayer, transport.owner, world.isCampaign);
             for (const unit of this.units) {
                 if (world.map.terrain.getPassableSpeed(transport.tile, unit.rules.speedType, unit.isInfantry(), transport.onBridge) > 0) {
                     unit.owner.addOwnedObject(unit);
@@ -116,13 +113,12 @@ export class TransportTrait {
                     unit.zone = world.map.getTileZone(transport.tile, !transport.onBridge);
                     world.unlimboObject(unit, transport.tile);
                     unit.unitOrderTrait.addTask(new ScatterTask(world));
+                    if (select && unit.rules.selectable && controlsHouse(world.localPlayer, unit.owner, world.isCampaign)) {
+                        world.unitSelection.addToSelection(unit);
+                    }
                 }
                 else {
-                    unit.position.tileElevation = transport.position.tileElevation;
-                    unit.zone = transport.zone;
-                    unit.onBridge = transport.onBridge;
-                    unit.position.tile = transport.tile;
-                    world.destroyObject(unit, { player: unit.owner });
+                    this.removePassenger(world, unit, undefined);
                 }
             }
             world.events.dispatch(new LeaveTransportEvent(transport));
