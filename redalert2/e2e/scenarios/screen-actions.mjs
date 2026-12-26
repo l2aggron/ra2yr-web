@@ -1,5 +1,5 @@
 // Row 3.2c, speed 6. Use one flat patch away from the camera limits.
-import { ObjectType, LandType, spawnCast, revealCast, frameCast, markAction, caption } from '../lib/game.mjs';
+import { ObjectType, LandType, revealCast, frameCast, markAction, caption } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 
 export const description = 'Screen actions at speed 6 - camera jump, flashing power plant, theme and crater removal';
@@ -24,9 +24,12 @@ export async function run({ page, expect, log }) {
         }
         throw Error('No clear patch for the power plant');
     }, LandType.Clear);
-    await spawnCast(page, { plant: ['GAPOWR', ObjectType.Building, 0, 0] }, { anchor });
+    // spawnCast makes units only; a building goes through the construction worker.
     await page.evaluate(([kind, at]) => {
-        const { game } = window.__ra2debug;
+        const { game, localPlayer } = window.__ra2debug;
+        const site = game.map.tiles.getByMapCoords(at.rx, at.ry);
+        const [plant] = game.getConstructionWorker(localPlayer).placeAt('GAPOWR', site, true);
+        window.__e2eCast = { game, plant };
         const crater = game.createObject(kind, 'CR1');
         game.spawnObject(crater, game.map.tiles.getByMapCoords(at.rx + 4, at.ry));
         window.__e2eCast.crater = crater;
