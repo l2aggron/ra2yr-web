@@ -228,12 +228,11 @@ export class TankBunkerTrait {
     }
 
     getHash(): number {
-        return fnv32a([this.unit ? this.unit.getHash() : 0]);
+        return fnv32a([this.unit ? this.unit.getHash() : 0, this.entrant?.id ?? -1, Number(this.areWallsUp())]);
     }
 
-    /** The state `getHash` folds: the whole dug-in unit, as its own debugGetState. */
     debugGetState() {
-        return { unit: this.unit ? this.unit.debugGetState() : null };
+        return { unit: this.unit ? this.unit.debugGetState() : null, entrant: this.entrant?.id ?? null, wallsUp: this.areWallsUp() };
     }
 
     dispose(): void {

@@ -14,6 +14,11 @@ import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { TurnTask } from '@/game/gameobject/task/TurnTask';
 
+import { AttackTask } from '@/game/gameobject/task/AttackTask';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
+import { MoveOrder } from '@/game/order/MoveOrder';
+import { OccupyOrder } from '@/game/order/OccupyOrder';
+
 const MAP_NAME = 'xeb5.map';
 const SEED_GAME_ID = 'bunker-entry-test';
 const SEED_TIMESTAMP = 1_765_670_400_000;
@@ -30,18 +35,18 @@ function skirmishOpts(): GameOpts {
     };
 }
 
-async function skirmishGame(mapFile: MapFile) {
+async function skirmishGame(mapFile: MapFile, seed = 0) {
     return createHeadlessGame({
-        mapFile, gameOpts: skirmishOpts(), gameId: SEED_GAME_ID, timestamp: SEED_TIMESTAMP, localPlayerName: 'Human',
+        mapFile, gameOpts: skirmishOpts(), gameId: SEED_GAME_ID, timestamp: SEED_TIMESTAMP + seed, localPlayerName: 'Human',
     });
 }
 
 const res = locateGameRes();
 const world = test.skipIf(!res.dir);
 
-async function setup(x = 0, y = 0) {
+async function setup(x = 0, y = 0, seed = 0) {
     const map = loadMapFile(await loadHeadlessEngine(res.dir!), MAP_NAME);
-    const game = await skirmishGame(map);
+    const game = await skirmishGame(map, seed);
     game.start();
     const human = game.getPlayerByName('Human');
     const ai = game.getAllPlayers().find((p: any) => p.isAi && !p.isNeutral);
@@ -83,6 +88,68 @@ world('AC-1 asks each bystander once, including enemies', async () => {
     expect(requests.map(set => set.size)).toEqual([1, 1]);
 });
 
+for (let seed = 0; seed < 10; seed++) {
+    world('AC-1 clears a tank and infantryman from the pad, seed ' + seed, async () => {
+        const { game, bunker, human, spawn, trait, until, tank } = await setup(0, 0, seed);
+        const units = [spawn(ObjectType.Vehicle, 'MTNK', human, 1, 0), spawn(ObjectType.Infantry, 'E1', human, 0, 1)];
+        game.update();
+        const pad = game.map.tileOccupation.calculateTilesForGameObject(bunker.tile, bunker);
+        for (const unit of units) {
+            const scatter = unit.unitOrderTrait.getTasks().find((task: any) => task instanceof ScatterTask);
+            expect(scatter?.options?.excludedTiles).toEqual(pad);
+        }
+        until(() => trait.getUnit() === tank);
+        for (const unit of units) expect(game.map.tileOccupation.isTileOccupiedBy(unit.tile, bunker)).toBe(false);
+    });
+}
+
+world('AC-1 leaves a live move alone even when it ends on the pad', async () => {
+    const { game, tank, bunker, human, spawn, trait, until } = await setup();
+    const mover = spawn(ObjectType.Vehicle, 'MTNK', human, 1, 0);
+    const dest = game.map.tiles.getByMapCoords(bunker.tile.rx + 1, bunker.tile.ry + 1);
+    mover.unitOrderTrait.addTask(new MoveTask(game, dest, false, { ignoredBlockers: [bunker], closeEnoughTiles: 0 }));
+    game.update();
+    expect(mover.unitOrderTrait.getTasks().some((task: any) => task instanceof ScatterTask)).toBe(false);
+    until(() => mover.tile === dest);
+    for (let i = 0; i < 60; i++) game.update();
+    expect(trait.entrant === tank && mover.tile === dest).toBe(true);
+    game.unspawnObject(mover);
+    until(() => trait.getUnit() === tank);
+});
+
+world('AC-1 interrupts a running enemy attack and resumes it off the pad', async () => {
+    const { game, bunker, tank, ai, spawn, trait, until, task } = await setup();
+    tank.unitOrderTrait.removeTask(task);
+    const enemy = spawn(ObjectType.Vehicle, 'MTNK', ai, 1, 0);
+    const attack = new AttackTask(game, game.createTarget(bunker, bunker.tile), enemy.primaryWeapon);
+    enemy.unitOrderTrait.addTask(attack);
+    until(() => attack.isRunning());
+    tank.unitOrderTrait.cancelAllTasks();
+    tank.unitOrderTrait.addTask(task);
+    until(() => trait.entrant === tank);
+    expect(attack.isRunning()).toBe(false);
+    until(() => !game.map.tileOccupation.isTileOccupiedBy(enemy.tile, bunker));
+    until(() => enemy.unitOrderTrait.getCurrentTask() instanceof AttackTask);
+    until(() => trait.getUnit() === tank);
+});
+
+world('AC-2 a smudge does not hold the entrant', async () => {
+    const { game, bunker, trait, tank, until } = await setup();
+    const smudge = game.createObject(ObjectType.Smudge, 'CR1');
+    game.spawnObject(smudge, bunker.tile);
+    until(() => trait.getUnit() === tank);
+    expect(game.map.getObjectsOnTile(bunker.tile).includes(smudge)).toBe(true);
+});
+
+world('AC-2 a hovering rocketeer does not hold the entrant', async () => {
+    const { human, spawn, trait, tank, until } = await setup();
+    const jet = spawn(ObjectType.Infantry, 'JUMPJET', human, 1, 0);
+    jet.zone = ZoneType.Air;
+    const tile = jet.tile;
+    until(() => trait.getUnit() === tank);
+    expect(jet.tile === tile && jet.zone === ZoneType.Air).toBe(true);
+});
+
 world('AC-2 an immobile object holds the tank until it leaves', async () => {
     const { game, tank, trait, human, spawn, until } = await setup();
     const blocker = spawn(ObjectType.Vehicle, 'MTNK', human, 1, 0);
@@ -121,6 +188,29 @@ world('AC-4 turns south at the centre before raising walls', async () => {
     expect(tank.direction).toBe(180);
 });
 
+world('AC-4 retries the drive when a vehicle takes the centre', async () => {
+    const { game, tank, task, human, spawn, trait, until } = await setup();
+    until(() => task.children.some(child => child instanceof MoveTask));
+    const blocker = spawn(ObjectType.Vehicle, 'MTNK', human, 1, 1);
+    blocker.moveTrait.setDisabled(true);
+    // End the blocked move short of its destination, without cancelling the entry.
+    until(() => task.children[0] instanceof MoveTask && task.children[0].isRunning());
+    task.children[0].cancel();
+    until(() => task.getSimulationFields()[0] !== 3);
+    expect(task.getSimulationFields()[0]).toBe(1);
+    expect(trait.areWallsUp()).toBe(false);
+    game.unspawnObject(blocker);
+    until(() => trait.getUnit() === tank);
+});
+
+world('AC-5 a plain repeat click preserves the running entry and its clock', async () => {
+    const { game, tank, bunker, task, trait, until } = await setup();
+    const tick = until(() => trait.areWallsUp());
+    tank.unitOrderTrait.addOrder(new OccupyOrder(game).set(tank, game.createTarget(bunker, bunker.tile)));
+    expect(task.isRunning()).toBe(true);
+    expect(until(() => trait.isOccupied()) - tick).toBe(15);
+});
+
 world('AC-5 polls on multiples of 15 ticks from the stop', async () => {
     const { game, task, trait, until } = await setup();
     game.update();
@@ -133,7 +223,10 @@ world('AC-5 polls on multiples of 15 ticks from the stop', async () => {
 
 world('AC-6 walls rise 15 ticks before storage', async () => {
     const { tank, trait, until } = await setup();
+    const initial = trait.getHash();
     const walls = until(() => trait.areWallsUp());
+    expect(trait.getHash()).not.toBe(initial);
+    expect(trait.debugGetState()).toMatchObject({ entrant: tank.id, wallsUp: true });
     expect(trait.isOccupied()).toBe(false);
     expect(tank.isSpawned).toBe(true);
     expect(until(() => trait.isOccupied()) - walls).toBe(15);
@@ -152,11 +245,12 @@ world('AC-7 only the entrant may continue, a second tank leaves', async () => {
     expect(trait.getUnit() === tank).toBe(true);
 });
 
-for (const ending of ['order', 'tank death', 'bunker death', 'sale', 'capture', 'mid-turn order']) {
+for (const ending of ['order', 'tank death', 'bunker death', 'sale', 'capture', 'mid-turn order', 'mid-drive order']) {
     world('AC-8 releases the claim on ' + ending, async () => {
         const { game, tank, bunker, trait, ai, until } = await setup(0, 4);
         const taskTurning = () => tank.unitOrderTrait.getCurrentTask()?.children.some((child: any) => child instanceof TurnTask && child.isRunning());
         if (ending === 'mid-turn order') until(() => trait.entrant === tank && taskTurning());
+        else if (ending === 'mid-drive order') until(() => trait.entrant === tank && tank.moveTrait.isMoving());
         else until(() => trait.areWallsUp());
         const dest = game.map.tiles.getByMapCoords(bunker.tile.rx - 3, bunker.tile.ry);
         switch (ending) {
@@ -164,11 +258,14 @@ for (const ending of ['order', 'tank death', 'bunker death', 'sale', 'capture', 
             case 'bunker death': game.destroyObject(bunker); break;
             case 'sale': game.sellTrait.sell(bunker, true); break;
             case 'capture': game.changeObjectOwner(bunker, ai); break;
+            case 'mid-drive order':
+                tank.unitOrderTrait.addOrder(new MoveOrder(game, game.map, game.getUnitSelection()).set(tank, game.createTarget(undefined, dest)));
+                break;
             default:
                 tank.unitOrderTrait.cancelAllTasks();
                 tank.unitOrderTrait.addTask(new MoveTask(game, dest, false));
         }
-        expect(trait.entrant).toBeUndefined();
+        expect(trait.entrant === undefined).toBe(true);
         expect(trait.areWallsUp()).toBe(false);
         if (ending.endsWith('order')) until(() => tank.tile === dest);
         for (let i = 0; i < 35; i++) game.update();

@@ -91,7 +91,7 @@ export class ScatterPositionHelper {
      * read here, so the first enterable cell wins and the fallback tier never
      * runs. Reading ClimbCheck adds both at this place.
      */
-    findFleePosition(unit: Unit & FleeingUnit, awayFrom: { x: number; y: number }, rng: { generateRandomInt(min: number, max: number): number }): MovePosition | undefined {
+    findFleePosition(unit: Unit & FleeingUnit, awayFrom: { x: number; y: number }, rng: { generateRandomInt(min: number, max: number): number }, options: FindFreeMovePositionOptions = {}): MovePosition | undefined {
         const roll = rng.generateRandomInt(0, 4);
         const world = unit.position.worldPosition;
         const start = fleeFacing8({ x: world.x, y: world.z }, awayFrom, roll);
@@ -102,7 +102,7 @@ export class ScatterPositionHelper {
             const tile = map.tiles.getByMapCoords(unit.tile.rx + dx, unit.tile.ry + dy);
             if (!tile || !map.mapBounds.isWithinBounds(tile))
                 continue;
-            const position = this.eligiblePosition(unit, unitBridge, tile, {});
+            const position = this.eligiblePosition(unit, unitBridge, tile, options);
             if (position && this.isFree(unit, position, new Set(), undefined))
                 return position;
         }

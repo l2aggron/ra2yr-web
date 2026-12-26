@@ -141,6 +141,7 @@ export class OccupyOrder extends Order {
     onAdd(tasks: any[], replace: boolean): boolean {
         if (!replace) {
             const existingTask = tasks.find(task => task instanceof GarrisonBuildingTask ||
+                task instanceof EnterBunkerTask ||
                 task instanceof AbsorbIntoBuildingTask ||
                 task instanceof InfiltrateBuildingTask);
             if (this.isValid() &&

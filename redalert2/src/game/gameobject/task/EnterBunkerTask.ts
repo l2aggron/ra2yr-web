@@ -3,7 +3,8 @@ import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { BuildStatus } from "@/game/gameobject/BuildStatus";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
-import { ScatterTask } from "./ScatterTask";
+import { queueScatter } from "@/game/gameobject/unit/scatterContent";
+import type { Tile } from "@/game/map/Tile";
 import { TurnTask } from "./TurnTask";
 import { WaitTicksTask } from "./system/WaitTicksTask";
 import { SpeedType } from "@/game/type/SpeedType";
@@ -34,22 +35,32 @@ export function canEnterBunker(unit: any, building: any): boolean {
         !unit.parasiteableTrait?.isInfested();
 }
 
+function hasLiveMove(task: Task): boolean {
+    return !task.isCancelling() && (task instanceof MoveTask || task.children.some(hasLiveMove));
+}
+
 const REPAIR_INTERVAL = 15;
 
 export class EnterBunkerTask extends EnterBuildingTask {
     private phase = 0;
     private stopTick = 0;
     private entered: boolean = false;
+    getSimulationFields(): number[] {
+        return [this.phase, this.stopTick];
+    }
     isAllowed(e: any): boolean {
         return canEnterBunker(e, this.target) &&
             (this.phase === 0 || this.target.tankBunkerTrait.entrant === e);
     }
-    private bystanders(unit: any): Set<any> {
+    private foundation(): Tile[] {
+        return this.game.map.tileOccupation.calculateTilesForGameObject(this.target.tile, this.target);
+    }
+    private bystanders(unit: any, tiles = this.foundation()): Set<any> {
         const map = this.game.map;
         const others = new Set();
-        for (const tile of map.tileOccupation.calculateTilesForGameObject(this.target.tile, this.target)) {
-            for (const obj of map.getObjectsOnTile(tile)) {
-                if (obj !== unit && obj !== this.target) others.add(obj);
+        for (const tile of tiles) {
+            for (const obj of map.getGroundObjectsOnTile(tile)) {
+                if (obj !== unit && obj.isUnit()) others.add(obj);
             }
         }
         return others;
@@ -68,14 +79,18 @@ export class EnterBunkerTask extends EnterBuildingTask {
         const elapsed = (tick - this.stopTick) % REPAIR_INTERVAL;
         if (elapsed) return new WaitTicksTask(REPAIR_INTERVAL - elapsed - 1);
         switch (this.phase) {
-            case 0:
-                for (const obj of this.bystanders(unit)) {
-                    if (obj.moveTrait && obj.unitOrderTrait && !obj.moveTrait.isDisabled()) {
-                        obj.unitOrderTrait.addTask(new ScatterTask(this.game));
+            case 0: {
+                const excludedTiles = this.foundation();
+                const { x, z } = this.target.position.worldPosition;
+                for (const obj of this.bystanders(unit, excludedTiles)) {
+                    if (obj.moveTrait && obj.unitOrderTrait && !obj.moveTrait.isDisabled() && obj.moveTrait.isIdle() &&
+                        !obj.unitOrderTrait.getTasks().some(hasLiveMove)) {
+                        queueScatter(this.game, obj, { x, y: z }, { excludedTiles });
                     }
                 }
                 this.phase = 1;
                 break;
+            }
             case 1: {
                 if (this.bystanders(unit).size) break;
                 const delta = this.target.position.getMapPosition().sub(unit.position.getMapPosition());
@@ -95,10 +110,16 @@ export class EnterBunkerTask extends EnterBuildingTask {
                 }
                 break;
             }
-            case 3:
+            case 3: {
                 if (unit.moveTrait.isMoving()) break;
+                const spot = bunker.getParkingSpot(this.game);
+                if (!spot || unit.tile !== spot.tile || !unit.position.getTileOffset().equals(spot.offset)) {
+                    this.phase = 1;
+                    break;
+                }
                 this.phase = 4;
                 return new TurnTask(180);
+            }
             case 4:
                 bunker.raiseWalls();
                 this.phase = 5;

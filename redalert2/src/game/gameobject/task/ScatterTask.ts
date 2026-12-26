@@ -29,7 +29,7 @@ export class ScatterTask extends Task {
             else {
                 const helper = new ScatterPositionHelper(this.game);
                 const position = this.options?.awayFrom
-                    ? helper.findFleePosition(unit, this.options.awayFrom, this.game)
+                    ? helper.findFleePosition(unit, this.options.awayFrom, this.game, this.options)
                     : helper.findPositions([unit], this.options).get(unit);
                 if (!position)
                     return;

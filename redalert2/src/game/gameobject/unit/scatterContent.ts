@@ -51,7 +51,7 @@ export function scatterCellContent(game: Game, tile: Tile): void {
 }
 
 /**
- * Queues one scatter on an infantryman that passed both filters. One scatter
+ * Queues one scatter on a unit that passed the caller's filters. One scatter
  * at a time, so a caller that warns every tick does not stack them.
  * - A running order the queue can restart (UnitOrderTrait.canResume, the
  *   list ExitFactoryTask clears a ramp with) is cancelled, which lets a move
@@ -71,8 +71,8 @@ export function scatterCellContent(game: Game, tile: Tile): void {
  * gives it a new destination on the first warn; a nested move would carry it
  * over.
  */
-export function queueScatter(game: Game, infantry: GameObject, awayFrom?: { x: number; y: number }): void {
-    const orders = infantry.unitOrderTrait;
+export function queueScatter(game: Game, unit: GameObject, awayFrom?: { x: number; y: number }, options?: { excludedTiles?: Tile[] }): void {
+    const orders = unit.unitOrderTrait;
     const tasks = orders.getTasks();
     // ceiling: a ScatterTask already in the queue keeps its own target; retail's
     // Scatter called again with a coordinate sets a new destination away from
@@ -81,7 +81,7 @@ export function queueScatter(game: Game, infantry: GameObject, awayFrom?: { x: n
     if (tasks.some((task: Task) => task instanceof ScatterTask)) {
         return;
     }
-    const scatter = new ScatterTask(game, undefined, awayFrom ? { awayFrom } : undefined);
+    const scatter = new ScatterTask(game, undefined, awayFrom ? { ...options, awayFrom } : options);
     const current = tasks[0];
     if (!current) {
         orders.addTask(scatter);
@@ -94,7 +94,7 @@ export function queueScatter(game: Game, infantry: GameObject, awayFrom?: { x: n
         orders.addTaskNext(scatter);
         return;
     }
-    const moveTrait = infantry.moveTrait;
+    const moveTrait = unit.moveTrait;
     if (moveTrait.isMoving()) {
         return;
     }
