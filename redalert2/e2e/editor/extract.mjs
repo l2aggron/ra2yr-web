@@ -1153,6 +1153,7 @@ export function extractScenario(file, { rules = loadRules({}) } = {}) {
 export function extractAll(scenariosDir, { rules = loadRules({}) } = {}) {
     return fs.readdirSync(scenariosDir)
         .filter((entry) => entry.endsWith('.mjs'))
-        .sort()
-        .map((entry) => extractScenario(path.join(scenariosDir, entry), { rules }));
+        .map((entry) => entry.slice(0, -'.mjs'.length))
+        .sort() // without the extension: "a-b.mjs" sorts before "a.mjs"
+        .map((name) => extractScenario(path.join(scenariosDir, name + '.mjs'), { rules }));
 }
