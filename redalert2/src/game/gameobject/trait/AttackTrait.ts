@@ -621,15 +621,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                     // ceiling: HouseProduction handles persistent campaign posts, including unarmed units.
                     // Player and network Area Guard retain the one-shot walk.
                     if (!s && !h && a.guardArea && !a.guardArea.housePost && a.isUnit() && a.moveTrait && !a.moveTrait.isDisabled() && a.guardArea.tile !== a.tile) {
-                        a.unitOrderTrait.addTasks(new MoveTask(n, a.guardArea.tile, a.guardArea.onBridge), new CallbackTask(() => {
-                            if (![
-                                MoveResult.Success,
-                                MoveResult.CloseEnough,
-                            ].includes(a.moveTrait.lastMoveResult)) {
-                                a.resetGuardModeToIdle();
-                            }
-                            a.guardArea = undefined;
-                        }));
+                        a.unitOrderTrait.addTasks(new MoveTask(n, a.guardArea.tile, a.guardArea.onBridge), CallbackTask.from(new FinishGuardReturn(a)));
                     }
                 }
             }
@@ -1306,4 +1298,18 @@ export function technoThreatValue(e: any, t: any): number {
         }
     }
     return e.rules.threatPosed;
+}
+
+export class FinishGuardReturn {
+    constructor(private readonly a: any) {}
+    run(): void {
+        const { a } = this;
+        if (![
+            MoveResult.Success,
+            MoveResult.CloseEnough,
+        ].includes(a.moveTrait.lastMoveResult)) {
+            a.resetGuardModeToIdle();
+        }
+        a.guardArea = undefined;
+    }
 }

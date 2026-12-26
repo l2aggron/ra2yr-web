@@ -49,13 +49,9 @@ export class PrismTrait {
      * which wants a target, so the master itself is kept.
      */
     private master?: any;
-    /**
-     * The armed master's shot, bound by an AttackTask. Kept as a callback so
-     * this trait never imports AttackTask (the task modules form an import
-     * cycle). `chargeOwner` is the task that bound it.
-     */
-    private onCharged?: () => void;
-    private chargeOwner?: object;
+    /** The firing task and its tower are graph edges, including during a charge takeover. */
+    private chargeOwner?: { releaseChargedShot(unit: any): void };
+    private chargedUnit?: object;
     /**
      * The weapon slot the Master armed with, retail +0x708: a weapon index,
      * which UpdatePrism hands to GetFireError and Fire at zero. A weapon swap
@@ -80,7 +76,7 @@ export class PrismTrait {
      * One pass of the master's recruiting scan. Returns true when a supporter
      * was recruited on this call: the caller ends its tick and scans again on
      * the next one. Returns false once the scan has nothing left to take; the
-     * building is then a Master armed with `weapon`, and the callback given to
+     * building is then a Master armed with `weapon`, and the attack task given to
      * `bindCharge` runs on the tick its countdown reaches zero.
      */
     prepareMasterShot(master: any, game: any, weapon?: any): boolean {
@@ -137,17 +133,17 @@ export class PrismTrait {
             ? Math.max(building.art.fireUp - 1, 1)
             : building.art.fireUp;
         this.armedSlot = weapon?.type;
-        this.onCharged = undefined;
+        this.chargedUnit = undefined;
         this.chargeOwner = undefined;
     }
 
     /**
-     * Binds the Master's shot to `owner`'s callback, run on the tick the
+     * Binds the Master's shot to the attack task, run on the tick the
      * countdown reaches zero. The countdown and the stage are not touched.
      */
-    bindCharge(owner: object, onCharged: () => void): void {
+    bindCharge(owner: { releaseChargedShot(unit: any): void }, chargedUnit: object): void {
         this.chargeOwner = owner;
-        this.onCharged = onCharged;
+        this.chargedUnit = chargedUnit;
     }
 
     /**
@@ -155,7 +151,7 @@ export class PrismTrait {
      * the task that armed it ended, and a new one may take the shot over.
      */
     hasUnboundCharge(): boolean {
-        return this.stage === PrismStage.Master && this.countdown > 0 && !this.onCharged;
+        return this.stage === PrismStage.Master && this.countdown > 0 && !this.chargedUnit;
     }
 
     /**
@@ -242,7 +238,7 @@ export class PrismTrait {
             return;
         }
         this.chargeOwner = undefined;
-        this.onCharged = undefined;
+        this.chargedUnit = undefined;
     }
 
     [NotifyTick.onTick](building: any, game: any): void {
@@ -262,10 +258,11 @@ export class PrismTrait {
             this.fireSupportBeam(building, game);
         }
         else {
-            const onCharged = this.onCharged;
-            this.onCharged = undefined;
+            const owner = this.chargeOwner;
+            const unit = this.chargedUnit;
+            this.chargedUnit = undefined;
             this.chargeOwner = undefined;
-            onCharged?.();
+            owner?.releaseChargedShot(unit);
             this.armedSlot = undefined;
         }
     }
@@ -297,7 +294,7 @@ export class PrismTrait {
 
     /**
      * SPEC-NET-HASHCOV-6, in debugGetState key order. The bound shot goes in as present (1/0).
-     * Skipped: chargeOwner (set and cleared together with onCharged); recruitsSupport (construction).
+     * Skipped: chargeOwner (set and cleared together with chargedUnit); recruitsSupport (construction).
      */
     getHash(): number {
         return fnv32a([
@@ -307,7 +304,7 @@ export class PrismTrait {
             this.armedSlot ?? -1,
             this.master?.id ?? -1,
             this.lastTick,
-            this.onCharged ? 1 : 0,
+            this.chargedUnit ? 1 : 0,
         ]);
     }
 
@@ -327,7 +324,7 @@ export class PrismTrait {
             armedSlot: this.armedSlot ?? -1,
             master: this.master?.id ?? -1,
             lastTick: this.lastTick,
-            chargeBound: !!this.onCharged,
+            chargeBound: !!this.chargedUnit,
         };
     }
 }

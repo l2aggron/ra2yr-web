@@ -1,4 +1,9 @@
 import '@/game/GameFactory';
+import { Rules } from '../rules/Rules';
+import { IniFile } from '@/data/IniFile';
+import { Infantry } from '../gameobject/Infantry';
+import { Projectile, ProjectileState } from '../gameobject/Projectile';
+import { AirSpawnTrait } from '../gameobject/trait/AirSpawnTrait';
 import { classes, doorHoldTask } from './classes';
 import { Mission } from '../type/Mission';
 import { HarvesterStatus } from '../gameobject/trait/HarvesterTrait';
@@ -18,6 +23,25 @@ import { TeamData } from '../team/TeamData';
 import { WeaponTargeting } from '../WeaponTargeting';
 import { EventDispatcher } from '@/util/event';
 import { QuadTree } from '@/util/QuadTree';
+import { restoreGraphs } from './hooks';
+import { WaitForBuildUpTask } from '../gameobject/task/WaitForBuildUpTask';
+import { DeployerTrait } from '../gameobject/trait/DeployerTrait';
+import { PrismTrait, PrismStage } from '../gameobject/trait/PrismTrait';
+import { NotifyTick } from '../gameobject/trait/interface/NotifyTick';
+import { CheerOrder } from '../order/CheerOrder';
+import { IniSection } from '@/data/IniSection';
+import { ObjectType } from '@/engine/type/ObjectType';
+import { ObjectRules } from '../rules/ObjectRules';
+import { ObjectArt } from '../art/ObjectArt';
+import { BuildStatus } from '../gameobject/Building';
+import { DebrisRules } from '../rules/DebrisRules';
+import { GasParticle } from '../gas/GasParticle';
+import { TriggerMovieEvent } from '../event/TriggerScreenEvents';
+import { EnterTransportTask } from '../gameobject/task/EnterTransportTask';
+import { TaskStatus } from '../gameobject/task/system/TaskStatus';
+import { ReturnOreTask } from '../gameobject/task/harvester/ReturnOreTask';
+import { UnitOrderTrait } from '../gameobject/trait/UnitOrderTrait';
+import { StanceType } from '../gameobject/infantry/StanceType';
 
 function fixture(): any {
     const rules = { types: new Map([['a', {}]]) };
@@ -190,12 +214,14 @@ test('fixture preserves the native vectors of cloned quadtree bounds', () => {
 test('fixture gather move callback adds the retry delay to the restored task', () => {
     const source = fixture(), fresh = fixture();
     const task = source.world.task = Object.create(GatherOreTask.prototype);
-    task.children = [new CallbackTask(() => task.children.push(new WaitMinutesTask(5 / 60)))];
+    task.unit = { moveTrait: { lastMoveResult: MoveResult.Success } };
+    task.children = [action('RetryOreMove', task, task.unit)];
     restore(fresh, JSON.parse(JSON.stringify(encode(source))));
     const children = fresh.world.task.children;
-    children[0].onTick({ moveTrait: { lastMoveResult: MoveResult.Success } });
+    children[0].onTick(fresh.world.task.unit);
     expect(children.length).toBe(1);
-    children[0].onTick({ moveTrait: { lastMoveResult: MoveResult.Fail } });
+    fresh.world.task.unit.moveTrait.lastMoveResult = MoveResult.Fail;
+    children[0].onTick(fresh.world.task.unit);
     expect(children[1]).toEqual(new WaitMinutesTask(5 / 60));
     expect(task.children.length).toBe(1);
 });
@@ -235,14 +261,17 @@ test('fixture refinery queue waits, reserved dock retries only on failure', () =
     const source = fixture(), fresh = fixture();
     source.world.tasks = [undefined, 0].map(reservedDockNumber => {
         const task = Object.create(classes.get('ReturnOreTask')!.prototype);
-        task.reservedDockNumber = reservedDockNumber;
-        task.children = [new CallbackTask(() => {})];
+        task.reservedDockNumber = 0; // A lost reservation can survive into the next queue.
+        const unit = task.unit = { moveTrait: { lastMoveResult: MoveResult.Success }, harvesterTrait: { status: -1 } };
+        task.children = [reservedDockNumber === undefined
+            ? action('CheckRefineryQueue', task, unit, unit.harvesterTrait)
+            : action('CheckRefineryDock', unit, unit.harvesterTrait)];
         return task;
     });
     restore(fresh, encode(source));
-    const unit = { moveTrait: { lastMoveResult: MoveResult.Success }, harvesterTrait: { status: -1 } };
+    const unit = fresh.world.tasks[1].unit;
     const [queue, dock] = fresh.world.tasks;
-    queue.children[0].onTick(unit);
+    queue.children[0].onTick(queue.unit);
     expect(queue.children[1]).toEqual(new WaitMinutesTask(2 / 60));
     dock.children[0].onTick(unit);
     expect(dock.children.length).toBe(1);
@@ -253,13 +282,13 @@ test('fixture refinery queue waits, reserved dock retries only on failure', () =
 
 test('fixture sale completion unspawns and credits the restored building', () => {
     const source = fixture(), fresh = fixture();
-    const group = new TaskGroup(new PackBuildingTask(source), new CallbackTask(() => {}));
+    const group = new TaskGroup(new PackBuildingTask(source), action('FinishSale', source, source.world.item, 17));
     source.world.sale = group;
     const actions: string[] = [];
     fresh.unspawnObject = () => actions.push('unspawn');
     restore(fresh, encode(source));
     fresh.sellTrait = {
-        computeRefundValue: () => 17,
+        computeRefundValue: () => 99,
         afterObjectUnspawned: (_: any, refund: number) => actions.push('refund ' + refund),
     };
     fresh.world.sale.children[1].onTick({ rules: {} });
@@ -272,7 +301,7 @@ test('fixture loads late weapon and projectile rules before resolving paths', ()
         for (const kind of ['Weapon', 'Projectile']) {
             const cache = game.rules['cached' + kind + 'Rules'] = new Map();
             game.rules['get' + kind] = (key: string) => {
-                if (!cache.has(key)) cache.set(key, { key });
+                if (!cache.has(key)) cache.set(key, { name: key });
                 return cache.get(key);
             };
         }
@@ -293,4 +322,286 @@ test('fixture factory holds its unit until release', () => {
     fresh.world.hold.release();
     expect(fresh.world.hold.onTick()).toBe(true);
     expect(hold.isReleased()).toBe(false);
+});
+
+
+test('fixture late Tesla Trooper and projectile share mixed-case warheads', () => {
+    const a = fixture(), b = fixture();
+    for (const game of [a, b]) {
+        game.rules = Object.assign(Object.create(Rules.prototype), {
+            ini: new IniFile('[Electric]\nVerses=100%\n[Airburst]\nVerses=75%'),
+            warheadRules: new Map(),
+        });
+    }
+    a.world.trooper = new Infantry('SHK', {}, {});
+    a.world.trooper.armedTrait = { primaryWeapon: { warhead: a.rules.getWarhead('Electric') } };
+    a.world.shot = new Projectile('AAHeatSeeker', {}, {}, {} as any);
+    a.world.shot.fromWeapon = { warhead: a.rules.getWarhead('Airburst') };
+    a.world.shot.velocity.set(1, 2, 3);
+    restore(b, encode(a));
+    expect([...b.rules.warheadRules.values()].map(w => w.name)).toEqual(['Electric', 'Airburst']);
+    expect(b.world.shot.fromWeapon.warhead).toBe(b.rules.getWarhead('airburst'));
+    expect(b.world.shot.state).toBe(ProjectileState.Travel);
+    expect(b.world.shot.velocity.toArray()).toEqual([1, 2, 3]);
+    expect(b.world.trooper.primaryWeapon.warhead).toBe(b.rules.getWarhead('electric'));
+});
+
+test('fixture missing art and private rules round trip by value', () => {
+    const a = fixture(), b = fixture();
+    const rule = new ObjectRules(ObjectType.Animation, new IniSection('missing'));
+    a.world.private = [rule, new ObjectArt(ObjectType.Animation, rule, new IniSection('missing'))];
+    restore(b, encode(a));
+    expect(b.world.private[0]).toBeInstanceOf(ObjectRules);
+    expect(b.world.private[1]).toBeInstanceOf(ObjectArt);
+    expect(b.world.private[0]).not.toBe(rule);
+});
+
+test('fixture late Siege Chopper deploys using fresh shared art', () => {
+    const a = fixture(), b = fixture();
+    for (const game of [a, b]) {
+        const art = new IniSection('SCHPDEPL');
+        art.set('End', '8');
+        game.art = { shared: {}, getAnimation: (name: string) => name === art.name && { art } };
+    }
+    const chopper = a.world.chopper = { art: a.art.shared, rules: { isSimpleDeployer: true, deployingAnim: 'SCHPDEPL' } };
+    chopper.deployerTrait = new DeployerTrait(chopper);
+    a.art.shared.deployingAnim = a.art.getAnimation('SCHPDEPL').art;
+    restore(b, encode(a));
+    const unit = b.world.chopper;
+    unit.isVehicle = () => true;
+    unit.isInfantry = () => false;
+    unit.deployerTrait.toggleDeployed();
+    expect(unit.art).toBe(b.art.shared);
+    expect(unit.deployerTrait.transitionTicksRemaining).toBe(7);
+});
+
+test('fixture build-up completes on restored game', () => {
+    const a = fixture(), b = fixture();
+    a.world.build = new WaitForBuildUpTask(1, a);
+    restore(b, encode(a));
+    let result: any;
+    b.world.build.children[1].onTick({ setBuildStatus: (...args: any[]) => result = args });
+    expect(result[0]).toBe(BuildStatus.Ready);
+    expect(result[1]).toBe(b);
+});
+
+test('fixture queued cheer order retains pointer', () => {
+    const a = fixture(), b = fixture();
+    a.world.queuedOrders = new Set([new CheerOrder()]);
+    restore(b, encode(a));
+    expect([...b.world.queuedOrders][0].getPointerType()).toBe(new CheerOrder().getPointerType());
+});
+
+test('fixture charging prism fires once after restore', () => {
+    const a = fixture(), b = fixture();
+    const trait = a.world.prism = new PrismTrait();
+    trait.countdown = 1;
+    trait.stage = PrismStage.Master;
+    trait.bindCharge(a.world.item, a.world);
+    restore(b, encode(a));
+    let shots = 0;
+    b.world.item.releaseChargedShot = (obj: any) => { expect(obj).toBe(b.world); shots++; };
+    for (let i = 0; i < 2; i++) b.world.prism[NotifyTick.onTick](b.world, b);
+    expect(shots).toBe(1);
+});
+
+test('fixture rejects forged view backing rows', () => {
+    const a = fixture();
+    a.world.view = new Uint8Array(1);
+    const snapshot = encode(a);
+    const view = snapshot.objects.find(row => row.buffer)!;
+    for (const buffer of [42, ['ref', 0]]) {
+        view.buffer = buffer as any;
+        expect(() => restore(fixture(), snapshot)).toThrow(/buffer/i);
+    }
+});
+
+test('fixture rejects inflated array length and index', () => {
+    const a = fixture();
+    a.world.list = [1];
+    const snapshot = encode(a);
+    const row = snapshot.objects.find(row => row.type === 'Array')!;
+    row.length = 1000000;
+    expect(() => restore(fixture(), snapshot)).toThrow(/array/i);
+    row.length = 1;
+    row.fields!['1000000'] = 1;
+    expect(() => restore(fixture(), snapshot)).toThrow(/array/i);
+});
+
+for (const data of [[0, 0], [0, 0, -1, 0, 0], [0, 0, 1], [0, 0, 1, 1], [1, 0, 0]]) {
+    test('fixture rejects invalid graph ' + data, () => {
+        const entry = { data: new Int32Array(data), bridges: new Map() };
+        const terrain = { passabilityGraphs: { tiles: [{ id: 'a' }], entries: [entry] } };
+        expect(() => restoreGraphs(terrain as any)).toThrow(/graph/i);
+    });
+}
+
+test('fixture rejects an out-of-range bridge index', () => {
+    const entry = { data: new Int32Array([0, 0, 0]), bridges: new Map([[1, {}]]) };
+    const terrain = { passabilityGraphs: { tiles: [{ id: 'a' }], entries: [entry] } };
+    expect(() => restoreGraphs(terrain as any)).toThrow(/graph bridge/i);
+});
+
+test('fixture rejects excess gzip output before parsing', async () => {
+    const bytes = await compress(encode(fixture()));
+    await expect(decompress(bytes, 32)).rejects.toThrow(/limit/i);
+});
+
+test('fixture stored actions have data or snapshot hooks', async () => {
+    const violations: string[] = [];
+    for await (const path of new Bun.Glob('**/*.ts').scan({ cwd: import.meta.dir + '/..' })) {
+        if (path.endsWith('.test.ts')) continue;
+        const source = await Bun.file(import.meta.dir + '/../' + path).text();
+        if (/new\s+CallbackTask\s*\(/.test(source)) violations.push(path);
+        if (!/^(gameobject[/\\](task|trait)|trait|order)[/\\]/.test(path)) continue;
+        // The fresh MapShroudTrait supplies its game and tile subscriptions.
+        const state = path.endsWith('MapShroudTrait.ts')
+            ? source.replace(/(?:this\.|private )(?:getCombatants|handleTileOccupationUpdate)\b.*/g, '')
+            : source;
+        const field = /^    (?:private |protected |public |readonly )*\w+\??\s*[:=]\s*(?:\(?\([^)]*\)|\w+)\s*=>/m;
+        const assignment = /this\.\w+\s*=\s*(?:(?:\([^)]*\)|\w+)\s*=>|[\w.]+\.bind\(|function\b)/;
+        const parameter = /(?:private|public|protected|readonly)\s+\w+\??:\s*\(?\([^)]*\)\s*=>/;
+        if (field.test(state) || assignment.test(state) || parameter.test(state)) violations.push(path);
+        for (const match of state.matchAll(/CallbackTask\.from\(\s*new\s+(\w+)/g)) {
+            if (!classes.has(match[1])) violations.push(path + ' unregistered ' + match[1]);
+        }
+    }
+    expect(violations).toEqual([]);
+});
+
+
+for (const ctor of [DebrisRules, GasParticle, TriggerMovieEvent, ObjectArt]) {
+    test('fixture private ' + ctor.name, () => {
+        const a = fixture(), b = fixture();
+        a.world.item = Object.create(ctor.prototype);
+        restore(b, encode(a));
+        expect(b.world.item).toBeInstanceOf(ctor);
+    });
+}
+
+test('fixture lazy land rules and debris art sections', () => {
+    const a = fixture(), b = fixture();
+    for (const game of [a, b]) {
+        const cache = game.rules.landRules = new Map();
+        game.rules.getLandRules = (key: number) => {
+            if (!cache.has(key)) cache.set(key, {});
+            return cache.get(key);
+        };
+        const sections = new Map();
+        const ini = { sections, getOrCreateSection(name: string) {
+            if (!sections.has(name)) sections.set(name, new IniSection(name));
+            return sections.get(name);
+        } };
+        game.art = { ini, getIni: () => ini };
+    }
+    a.world.land = a.rules.getLandRules(3);
+    a.world.debris = a.art.ini.getOrCreateSection('Late');
+    restore(b, encode(a));
+    expect(b.world.land).toBe(b.rules.getLandRules(3));
+    expect(b.world.debris).toBe(b.art.ini.sections.get('Late'));
+});
+
+function action(name: string, ...args: any[]) {
+    const Action: any = classes.get(name);
+    return CallbackTask.from(new Action(...args));
+}
+
+test('fixture entering transport cancels when approach fails', () => {
+    const a = fixture(), b = fixture();
+    const task = a.world.enter = new EnterTransportTask(a, a.world.item);
+    task.status = TaskStatus.Running;
+    const unit = { moveTrait: { lastMoveResult: MoveResult.Fail } };
+    task.children.push(action('CheckTransportApproach', task, unit));
+    restore(b, encode(a));
+    b.world.enter.children[0].onTick(unit);
+    expect(b.world.enter.status).toBe(TaskStatus.Cancelling);
+});
+
+test('fixture missile in flight detonates once at arrival', () => {
+    const a = fixture(), b = fixture();
+    const missile = a.world.missile = {
+        direction: 0, rules: {}, unitOrderTrait: { addTask: (task: any) => a.world.flight = task },
+        missileSpawnTrait: { markInFlight: () => {} },
+    };
+    const launch = a.world.launch = {
+        missile, warhead: {}, damage: 12, targetWorldPos: {}, targetTile: {}, lifts: true, takeoffPuffTicks: 5,
+    };
+    a.rules.general = { getMissileRules: () => ({ tiltFrames: 1, pauseFrames: 0, pitchFinal: 0 }) };
+    const trait: any = new AirSpawnTrait();
+    trait.spawns.push(missile);
+    trait.missileLaunches.push(launch);
+    trait[NotifyTick.onTick]({ rules: { spawnsNumber: 1 } }, a);
+    delete (missile as any).unitOrderTrait;
+    delete (missile as any).missileSpawnTrait;
+    restore(b, encode(a));
+    const calls: number[] = [];
+    b.world.missile.dispose = () => {};
+    b.unspawnObject = () => {};
+    b.map = { getTileZone: () => 0 };
+    b.world.launch.targetWorldPos.clone = () => ({ add: () => ({}) });
+    b.world.launch.warhead.detonate = (_: any, damage: number) => calls.push(damage);
+    b.world.flight.children[1].onTick(b.world.missile);
+    expect(calls).toEqual([12]);
+});
+
+
+test('fixture chrono miner queues again after losing its reserved refinery', () => {
+    const a = withHooks(), b = withHooks();
+    const unit = a.world.miner = {
+        rules: { teleporter: true },
+        moveTrait: { lastMoveResult: MoveResult.Success },
+        harvesterTrait: { status: HarvesterStatus.MovingToRefinery },
+    };
+    const task: any = a.world.returnOre = new ReturnOreTask(a);
+    let released = false;
+    task.reservedDockNumber = 0;
+    task.target = { dockTrait: {
+        hasReservedDockForUnit: () => true,
+        unreserveDockForUnit: () => released = true,
+    } };
+    const next = { dockTrait: {
+        getFirstAvailableDockNumber: () => undefined,
+        getFirstEmptyDockNumber: () => undefined,
+    } };
+    const stub = {
+        isValidTargetRefinery: () => false,
+        findClosestReachableRefinery: () => next,
+        findRefineryDockingTile: () => ({}),
+        getIslandIdMap: () => ({}),
+        findReachableQueueingTile: () => ({}),
+    };
+    Object.assign(task, stub);
+    task.rangeHelper.tileDistance = () => 1;
+    expect(task.onTick(unit)).toBe(false);
+    expect(released).toBe(true);
+    for (const key of Object.keys(stub)) delete task[key];
+    delete task.rangeHelper.tileDistance;
+    next.dockTrait = {} as any;
+    restore(b, encode(a));
+    const queue = b.world.returnOre;
+    const [move, arrival] = queue.children.splice(0);
+    expect(move.returnTask).toBe(queue);
+    arrival.onTick(b.world.miner);
+    expect(queue.children[0]).toEqual(new WaitMinutesTask(2 / 60));
+});
+
+test('fixture queued order resets guard after the five tick wait', () => {
+    const a = fixture(), b = fixture();
+    const unit = a.world.unit = { isSpawned: true, stance: StanceType.Guard, isInfantry: () => true };
+    const trait: any = a.world.orders = new UnitOrderTrait(unit as any);
+    const order = new CheerOrder().set(unit, undefined);
+    trait.orders.push(order);
+    trait.queuedOrders.add(order);
+    trait[NotifyTick.onTick](unit, 0);
+    delete (unit as any).isInfantry;
+    const hash = trait.getHash();
+    restore(b, encode(a));
+    expect(b.world.orders.getHash()).toBe(hash);
+    let resets = 0;
+    b.world.unit.resetGuardModeToIdle = () => resets++;
+    const [wait, reset] = b.world.orders.tasks;
+    for (let i = 0; i < 4; i++) expect(wait.onTick()).toBe(false);
+    expect(wait.onTick()).toBe(true);
+    reset.onTick(b.world.unit);
+    expect(resets).toBe(1);
 });

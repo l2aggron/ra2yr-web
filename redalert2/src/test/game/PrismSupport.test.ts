@@ -679,10 +679,10 @@ describe('master-shot-timing fix pass (review 1)', () => {
         const trait: PrismTrait = master.prismTrait;
         expect(trait.prepareMasterShot(master, game)).toBe(false);
         const calls: string[] = [];
-        const oldTask = {};
-        const newTask = {};
-        trait.bindCharge(oldTask, () => calls.push('old'));
-        trait.bindCharge(newTask, () => calls.push('new'));
+        const oldTask = { releaseChargedShot: () => calls.push('old') };
+        const newTask = { releaseChargedShot: () => calls.push('new') };
+        trait.bindCharge(oldTask, master);
+        trait.bindCharge(newTask, master);
         trait.clearCharge(oldTask);
         tick(game, [master], DELAYED_FIRE);
         expect(calls).toEqual(['new']);

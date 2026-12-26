@@ -301,12 +301,9 @@ export class ConstructionWorker {
         }
         return tile;
     }
-    unplace(building: Building, callback: () => void): void {
+    unplace(building: Building, completion: number | (() => void)): void {
         building.unitOrderTrait.cancelAllTasks();
-        building.unitOrderTrait.addTasks(new TaskGroup(new PackBuildingTask(this.game), new CallbackTask(() => {
-            this.game.unspawnObject(building);
-            callback();
-        })).setCancellable(false));
+        building.unitOrderTrait.addTasks(new TaskGroup(new PackBuildingTask(this.game), CallbackTask.from(new FinishSale(this.game, building, completion))).setCancellable(false));
         building.unitOrderTrait[NotifyTick.onTick](building, this.game);
     }
     private executePlacement(tile: Tile, buildingRules: any, purchaseValue?: number): Building {
@@ -383,5 +380,15 @@ export class ConstructionWorker {
     }
     dispose(): void {
         this.disposables.dispose();
+    }
+}
+
+export class FinishSale {
+    constructor(private readonly game: any, private readonly building: any, private readonly completion: any) {}
+    run(): void {
+        const { game, building, completion } = this;
+        game.unspawnObject(building);
+        if (typeof completion === 'function') completion();
+        else game.sellTrait.afterObjectUnspawned(building, completion);
     }
 }

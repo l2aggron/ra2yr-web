@@ -67,16 +67,7 @@ export class MoveToDockTask extends Task {
             if (unit.tile !== queueingTile) {
                 this.children.push(new MoveTask(this.game, queueingTile, false, {
                     closeEnoughTiles: 5,
-                }), new CallbackTask(() => {
-                    if (unit.moveTrait.lastMoveResult === MoveResult.Fail) {
-                        this.cancel();
-                    }
-                    else if (unit.moveTrait.lastMoveResult === MoveResult.CloseEnough) {
-                        if (!this.game.map.tileOccupation.isTileOccupiedBy(unit.tile, this.target)) {
-                            this.dockingStatus = DockingStatus.WaitForTurn;
-                        }
-                    }
-                }));
+                }), CallbackTask.from(new CheckDockApproach(this, unit)));
                 return false;
             }
             this.dockingStatus = DockingStatus.WaitForTurn;
@@ -101,11 +92,7 @@ export class MoveToDockTask extends Task {
                     targetOffset: unit.isAircraft() ? dockOffset : undefined,
                     closeEnoughTiles: 0,
                     strictCloseEnough: true,
-                }), new CallbackTask(() => {
-                    if (unit.moveTrait.lastMoveResult === MoveResult.Fail) {
-                        this.cancel();
-                    }
-                }));
+                }), CallbackTask.from(new CheckDockMove(this, unit)));
                 this.game.afterTick(() => unit.unitOrderTrait[NotifyTick.onTick](unit, this.game), 'dock-order-tick', unit);
                 return false;
             }
@@ -147,5 +134,30 @@ export class MoveToDockTask extends Task {
             !tile.onBridgeLandType &&
             !this.game.map.terrain.findObstacles({ tile: tile, onBridge: undefined }, unit).length);
         return isReachable && !this.game.map.tileOccupation.isTileOccupiedBy(tile, this.target);
+    }
+}
+
+export class CheckDockApproach {
+    constructor(private readonly owner: any, private readonly unit: any) {}
+    run(): void {
+        const { owner, unit } = this;
+        if (unit.moveTrait.lastMoveResult === MoveResult.Fail) {
+            owner.cancel();
+        }
+        else if (unit.moveTrait.lastMoveResult === MoveResult.CloseEnough) {
+            if (!owner.game.map.tileOccupation.isTileOccupiedBy(unit.tile, owner.target)) {
+                owner.dockingStatus = DockingStatus.WaitForTurn;
+            }
+        }
+    }
+}
+
+export class CheckDockMove {
+    constructor(private readonly owner: any, private readonly unit: any) {}
+    run(): void {
+        const { owner, unit } = this;
+        if (unit.moveTrait.lastMoveResult === MoveResult.Fail) {
+            owner.cancel();
+        }
     }
 }

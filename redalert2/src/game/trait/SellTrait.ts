@@ -24,7 +24,7 @@ export class SellTrait {
                 if (target.isBuilding()) {
                     this.game
                         .getConstructionWorker(target.owner)
-                        .unplace(target, () => this.afterObjectUnspawned(target, refundValue));
+                        .unplace(target, refundValue);
                 }
                 else {
                     this.game.unspawnObject(target);

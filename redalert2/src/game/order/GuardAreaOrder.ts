@@ -46,21 +46,33 @@ export class GuardAreaOrder extends Order {
             }));
         }
         if (sourceObject.isVehicle() && sourceObject.harvesterTrait) {
-            tasks.push(new CallbackTask(() => {
-                sourceObject.harvesterTrait.lastOreSite = undefined;
-            }), new GatherOreTask(this.game, undefined, true));
+            tasks.push(CallbackTask.from(new ClearOreSite(sourceObject)), new GatherOreTask(this.game, undefined, true));
         }
         else {
-            tasks.push(new CallbackTask(() => {
-                if (!targetTile ||
-                    [
-                        MoveResult.Success,
-                        MoveResult.CloseEnough,
-                    ].includes(this.sourceObject.moveTrait?.lastMoveResult)) {
-                    this.sourceObject.guardMode = true;
-                }
-            }));
+            tasks.push(CallbackTask.from(new StartAreaGuard(sourceObject, targetTile)));
         }
         return tasks;
+    }
+}
+
+export class ClearOreSite {
+    constructor(private readonly sourceObject: any) {}
+    run(): void {
+        const { sourceObject } = this;
+        sourceObject.harvesterTrait.lastOreSite = undefined;
+    }
+}
+
+export class StartAreaGuard {
+    constructor(private readonly sourceObject: any, private readonly targetTile: any) {}
+    run(): void {
+        const { sourceObject, targetTile } = this;
+        if (!targetTile ||
+            [
+                MoveResult.Success,
+                MoveResult.CloseEnough,
+            ].includes(sourceObject.moveTrait?.lastMoveResult)) {
+            sourceObject.guardMode = true;
+        }
     }
 }

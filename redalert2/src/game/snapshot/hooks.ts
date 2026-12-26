@@ -1,12 +1,6 @@
-import { ReturnOreTask } from '../gameobject/task/harvester/ReturnOreTask';
-import { HarvesterStatus } from '../gameobject/trait/HarvesterTrait';
-import { TaskGroup } from '../gameobject/task/system/TaskGroup';
-import { PackBuildingTask } from '../gameobject/task/morph/PackBuildingTask';
+import { DeployerTrait } from '../gameobject/trait/DeployerTrait';
+import { resolveDeployingAnimArt } from '../art/animDuration';
 import { Graph, GraphNode } from '@/util/Graph';
-import { GatherOreTask } from '../gameobject/task/harvester/GatherOreTask';
-import { CallbackTask } from '../gameobject/task/system/CallbackTask';
-import { WaitMinutesTask } from '../gameobject/task/system/WaitMinutesTask';
-import { MoveResult } from '../gameobject/trait/MoveTrait';
 import { EventDispatcher } from '@/util/event';
 import { QuadTree } from '@/util/QuadTree';
 import { Traits } from '../Traits';
@@ -98,7 +92,11 @@ export function omit(owner: any, key: string, keep?: Set<string>) {
     return false;
 }
 
-export function afterRestore(value: any, getKey: Function) {
+export function afterRestore(value: any, getKey: Function, art: any) {
+    if (value instanceof DeployerTrait) {
+        const unit = (value as any).gameObject;
+        unit.art.deployingAnim = resolveDeployingAnimArt(unit.rules.deployingAnim, art);
+    }
     if (value instanceof Traits) (value as any).traitsByTypeCache = new Map();
     if (value instanceof WeaponTargeting) {
         const targeting = value as any;
@@ -144,62 +142,35 @@ export function restoreGraphs(terrain?: Terrain) {
     const { tiles, entries } = (terrain as any).passabilityGraphs as ReturnType<typeof packGraphs>;
     const graphs = new Map<string, Road>();
     for (const { key, allowOffMap, bridges, data } of entries) {
+        if (!(data instanceof Int32Array) || !Array.isArray(tiles) || !(bridges instanceof Map)) {
+            throw Error('Invalid graph storage');
+        }
         const graph = new Graph<NodeData>();
         const nodes: GraphNode<NodeData>[] = [];
         for (let i = 0; i < data.length; i += 3 + data[i + 2]) {
+            if (i + 3 > data.length || data[i + 2] < 0 || data[i + 2] > data.length - i - 3 ||
+                data[i] < 0 || data[i] >= tiles.length || !tiles[data[i]]) throw Error('Invalid graph row');
             const tile = tiles[data[i]];
             const onBridge = bridges.get(nodes.length);
             nodes.push(graph.addNode(tile.id + (onBridge ? '_bridge' : ''), {
                 tile, onBridge, islandId: data[i + 1] || undefined,
             }));
         }
+        for (const id of bridges.keys()) {
+            if (!Number.isInteger(id) || id < 0 || id >= nodes.length) throw Error('Invalid graph bridge');
+        }
         let cursor = 0;
         nodes.forEach((node, id) => {
             cursor += 2;
             const count = data[cursor++];
             // addLink would also insert the reverse edge ahead of its turn.
-            for (let j = 0; j < count; j++) node.neighbors.add(nodes[id + data[cursor++]]);
+            for (let j = 0; j < count; j++) {
+                const neighbor = nodes[id + data[cursor++]];
+                if (!neighbor) throw Error('Invalid graph neighbor');
+                node.neighbors.add(neighbor);
+            }
         });
         graphs.set(key, { graph, allowOffMap });
     }
     (terrain as any).passabilityGraphs = graphs;
-}
-
-// GatherOreTask queues its five-second retry as a child. Its one-second
-// wait-tile callback belongs to the unit queue and is not a child.
-export function bindCallbacks(owner: any, callbacks: Map<Function, any>) {
-    if (owner instanceof GatherOreTask || owner instanceof ReturnOreTask ||
-        (owner instanceof TaskGroup && owner.children[0] instanceof PackBuildingTask)) {
-        for (const child of owner.children) {
-            if (child instanceof CallbackTask) callbacks.set((child as any).cb, owner);
-        }
-    }
-}
-
-export function taskCallback(owner: any, game: any) {
-    if (owner instanceof TaskGroup) {
-        // ceiling: SellTrait is the only caller of ConstructionWorker.unplace.
-        // The refund inputs must remain stable while the building packs.
-        return (building: any) => {
-            const refund = building.rules.wall ? 0 : game.sellTrait.computeRefundValue(building);
-            game.unspawnObject(building);
-            game.sellTrait.afterObjectUnspawned(building, refund);
-        };
-    }
-    if (owner instanceof ReturnOreTask) {
-        return (unit: any) => {
-            const result = unit.moveTrait.lastMoveResult;
-            if (result === MoveResult.Fail) {
-                unit.harvesterTrait.status = HarvesterStatus.LookingForRefinery;
-            } else if ((owner as any).reservedDockNumber === undefined) {
-                if (result === MoveResult.CloseEnough) owner.children.push(new WaitMinutesTask(5 / 60));
-                if (result === MoveResult.Success) owner.children.push(new WaitMinutesTask(2 / 60));
-            }
-        };
-    }
-    return (unit: any) => {
-        if (![MoveResult.Success, MoveResult.CloseEnough, MoveResult.Cancel].includes(unit.moveTrait.lastMoveResult)) {
-            owner.children.push(new WaitMinutesTask(5 / 60));
-        }
-    };
 }

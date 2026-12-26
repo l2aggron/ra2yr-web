@@ -120,23 +120,13 @@ export class ReturnOreTask extends Task {
                 }
                 if (unit.tile !== queueingTile) {
                     this.children.push(unit.rules.teleporter
-                        ? new TeleportMoveToRefineryTask(this.game, this.target, dockingTile, queueingTile, () => this.chronoMinerCanTeleport(unit, dockingTile, this.target))
+                        ? new TeleportMoveToRefineryTask(this.game, this.target, dockingTile, queueingTile, this)
                         // closeEnoughTiles 0 + strict: a waiter that stopped one
                         // cell short of its free cell would stand on the pad's
                         // exit and box the unloading harvester in (the observed
                         // four-harvester freeze). A strict failure lands in the
                         // Fail -> LookingForRefinery branch below and re-polls.
-                        : new MoveTask(this.game, queueingTile, false, { closeEnoughTiles: 0, strictCloseEnough: true }), new CallbackTask(() => {
-                        if (unit.moveTrait.lastMoveResult === MoveResult.Fail) {
-                            harvesterTrait.status = HarvesterStatus.LookingForRefinery;
-                        }
-                        else if (unit.moveTrait.lastMoveResult === MoveResult.CloseEnough) {
-                            this.children.push(new WaitMinutesTask(5 / 60));
-                        }
-                        else if (unit.moveTrait.lastMoveResult === MoveResult.Success) {
-                            this.children.push(new WaitMinutesTask(2 / 60));
-                        }
-                    }));
+                        : new MoveTask(this.game, queueingTile, false, { closeEnoughTiles: 0, strictCloseEnough: true }), CallbackTask.from(new CheckRefineryQueue(this, unit, harvesterTrait)));
                 }
                 else {
                     // Standing on the waiting cell: re-ask on retail's cadence,
@@ -154,7 +144,7 @@ export class ReturnOreTask extends Task {
             }
             if (unit.tile !== dockingTile) {
                 this.children.push(unit.rules.teleporter
-                    ? new TeleportMoveToRefineryTask(this.game, this.target, dockingTile, undefined, () => this.chronoMinerCanTeleport(unit, dockingTile, this.target))
+                    ? new TeleportMoveToRefineryTask(this.game, this.target, dockingTile, undefined, this)
                     : new MoveTask(this.game, dockingTile, false, {
                         closeEnoughTiles: 0,
                         strictCloseEnough: true,
@@ -165,11 +155,7 @@ export class ReturnOreTask extends Task {
                         // impassable columns still hold - on a 4x3 refinery at
                         // N=3 the pad is the one column left open.
                         ignoredBlockers: [this.target],
-                    }), new CallbackTask(() => {
-                    if (unit.moveTrait.lastMoveResult === MoveResult.Fail) {
-                        harvesterTrait.status = HarvesterStatus.LookingForRefinery;
-                    }
-                }));
+                    }), CallbackTask.from(new CheckRefineryDock(unit, harvesterTrait)));
                 return false;
             }
             harvesterTrait.status = HarvesterStatus.Docking;
@@ -513,7 +499,8 @@ export class ReturnOreTask extends Task {
         }
         return canonicalTile;
     }
-    private chronoMinerCanTeleport(unit: any, targetTile: any, refinery: any): boolean {
+    chronoMinerCanTeleport(unit: any, targetTile: any): boolean {
+        const refinery = this.target;
         const rangeHelper = this.rangeHelper;
         const distance = rangeHelper.tileDistance(unit, targetTile);
         return !(!this.forceTarget &&
@@ -522,5 +509,31 @@ export class ReturnOreTask extends Task {
             !!this.isValidTargetRefinery(refinery, unit) &&
             !(refinery.dockTrait.getAvailableDockCount() === 0 &&
                 !refinery.dockTrait.hasReservedDockForUnit(unit));
+    }
+}
+
+export class CheckRefineryQueue {
+    constructor(private readonly owner: any, private readonly unit: any, private readonly harvesterTrait: any) {}
+    run(): void {
+        const { owner, unit, harvesterTrait } = this;
+        if (unit.moveTrait.lastMoveResult === MoveResult.Fail) {
+            harvesterTrait.status = HarvesterStatus.LookingForRefinery;
+        }
+        else if (unit.moveTrait.lastMoveResult === MoveResult.CloseEnough) {
+            owner.children.push(new WaitMinutesTask(5 / 60));
+        }
+        else if (unit.moveTrait.lastMoveResult === MoveResult.Success) {
+            owner.children.push(new WaitMinutesTask(2 / 60));
+        }
+    }
+}
+
+export class CheckRefineryDock {
+    constructor(private readonly unit: any, private readonly harvesterTrait: any) {}
+    run(): void {
+        const { unit, harvesterTrait } = this;
+        if (unit.moveTrait.lastMoveResult === MoveResult.Fail) {
+            harvesterTrait.status = HarvesterStatus.LookingForRefinery;
+        }
     }
 }

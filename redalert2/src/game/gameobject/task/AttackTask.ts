@@ -701,7 +701,7 @@ export class AttackTask extends Task {
         // assigns the target at order time. Upgrade path: take the charge over
         // when the order is added.
         if (this.holdsDelayedFire(obj) && obj.prismTrait.hasUnboundCharge()) {
-            obj.prismTrait.bindCharge(this, () => this.releaseChargedShot(obj));
+            obj.prismTrait.bindCharge(this, obj);
             attackTrait.attackState = AttackState.FireUp;
             return false;
         }
@@ -744,7 +744,7 @@ export class AttackTask extends Task {
             else {
                 trait.armDelayedFire(obj, this.game, this.weapon);
             }
-            trait.bindCharge(this, () => this.releaseChargedShot(obj));
+            trait.bindCharge(this, obj);
             attackTrait.attackState = AttackState.FireUp;
             return false;
         }
@@ -809,7 +809,7 @@ export class AttackTask extends Task {
      * charge fires nothing either, keeps SupportingPrisms and ends the task
      * through a cancel, as the Firing branch does for other weapons.
      */
-    private releaseChargedShot(obj: any): void {
+    releaseChargedShot(obj: any): void {
         const attackTrait = obj.attackTrait;
         const weapon = obj.prismTrait.getArmedWeapon(obj) ?? this.weapon;
         if (this.isIndirectTargetGone()) {

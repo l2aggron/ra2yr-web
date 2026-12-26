@@ -124,7 +124,7 @@ export class EvacuateTransportTask extends Task {
             return true;
         }
         if (transport.zone === ZoneType.Air) {
-            this.children.push(new CallbackTask(() => transport.zone !== ZoneType.Air));
+            this.children.push(CallbackTask.from(new FinishEvacuationStep()));
             return false;
         }
         const units = transport.transportTrait.units;
@@ -248,5 +248,11 @@ export class EvacuateTransportTask extends Task {
         return map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), !!onBridge) > 0 &&
             new MovePositionHelper(map as any).isEligibleTile(tile, onBridge, fromBridge, fromTile) &&
             !map.terrain.findObstacles({ tile, onBridge }, unit).length;
+    }
+}
+
+export class FinishEvacuationStep {
+    run(): void {
+        // The old callback ignored its return value and consumed one task step.
     }
 }

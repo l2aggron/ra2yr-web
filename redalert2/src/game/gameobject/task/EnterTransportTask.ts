@@ -102,11 +102,7 @@ export class EnterTransportTask extends Task {
             this.children.push(new MoveTask(this.game, queueingTile, !!selectedBridge, {
                 closeEnoughTiles: 5
             }));
-            this.children.push(new CallbackTask(() => {
-                if (![MoveResult.Success, MoveResult.CloseEnough].includes(unit.moveTrait.lastMoveResult)) {
-                    this.cancel();
-                }
-            }));
+            this.children.push(CallbackTask.from(new CheckTransportApproach(this, unit)));
             this.queueingNode = { tile: queueingTile, onBridge: selectedBridge };
             this.state = EnterTransportState.WaitForTurn;
             return false;
@@ -165,5 +161,15 @@ export class EnterTransportTask extends Task {
             target: this.queueingNode ? undefined : this.target,
             pathNodes: this.queueingNode ? [this.queueingNode] : []
         };
+    }
+}
+
+export class CheckTransportApproach {
+    constructor(private readonly owner: any, private readonly unit: any) {}
+    run(): void {
+        const { owner, unit } = this;
+        if (![MoveResult.Success, MoveResult.CloseEnough].includes(unit.moveTrait.lastMoveResult)) {
+            owner.cancel();
+        }
     }
 }

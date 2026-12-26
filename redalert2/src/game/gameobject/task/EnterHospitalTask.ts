@@ -72,11 +72,7 @@ export class EnterHospitalTask extends Task {
                 return true;
             }
             this.children.push(new MoveTask(this.game, nextTile, false, { closeEnoughTiles: 5 }));
-            this.children.push(new CallbackTask(() => {
-                if (![MoveResult.Success, MoveResult.CloseEnough].includes(unit.moveTrait.lastMoveResult)) {
-                    this.cancel();
-                }
-            }));
+            this.children.push(CallbackTask.from(new CheckHospitalApproach(this, unit)));
             this.state = EnterHospitalState.WaitForTurn;
             this.queueingTile = nextTile;
             return false;
@@ -135,5 +131,15 @@ export class EnterHospitalTask extends Task {
                 ? [{ tile: this.queueingTile, onBridge: undefined }]
                 : []
         };
+    }
+}
+
+export class CheckHospitalApproach {
+    constructor(private readonly owner: any, private readonly unit: any) {}
+    run(): void {
+        const { owner, unit } = this;
+        if (![MoveResult.Success, MoveResult.CloseEnough].includes(unit.moveTrait.lastMoveResult)) {
+            owner.cancel();
+        }
     }
 }

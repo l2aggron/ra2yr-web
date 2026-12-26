@@ -430,6 +430,37 @@ function pairClass(): Function {
     return alliances.findByPlayers(first, second)!.players.constructor;
 }
 
+import { ObjectArt } from '../art/ObjectArt';
+import { ObjectRules } from '../rules/ObjectRules';
+import { DebrisRules } from '../rules/DebrisRules';
+import { GasParticle } from '../gas/GasParticle';
+import { TriggerMovieEvent } from '../event/TriggerScreenEvents';
+import { FinishSale } from '../ConstructionWorker';
+import { ClearOreSite } from '../order/GuardAreaOrder';
+import { StartAreaGuard } from '../order/GuardAreaOrder';
+import { CheckPickupTile } from '../order/EnterTransportOrder';
+import { ApproachPassenger } from '../order/EnterTransportOrder';
+import { ToggleDeployment } from '../order/DeployOrder';
+import { EvacuateGarrison } from '../order/DeployOrder';
+import { ReleaseBunker } from '../order/DeployOrder';
+import { ReleaseAbsorbed } from '../order/DeployOrder';
+import { FinishFlight } from '../gameobject/trait/UnlandableTrait';
+import { ResetGuard } from '../gameobject/trait/UnitOrderTrait';
+import { FinishGuardReturn } from '../gameobject/trait/AttackTrait';
+import { FinishAirstrike } from '../gameobject/trait/AirstrikeTrait';
+import { DetonateMissile } from '../gameobject/trait/AirSpawnTrait';
+import { CheckHospitalApproach } from '../gameobject/task/EnterHospitalTask';
+import { FinishBuildUp } from '../gameobject/task/WaitForBuildUpTask';
+import { CrashDockedUnit } from '../gameobject/trait/DockTrait';
+import { BeginFactoryExit } from '../gameobject/trait/FactoryTrait';
+import { CheckDockApproach } from '../gameobject/task/MoveToDockTask';
+import { CheckDockMove } from '../gameobject/task/MoveToDockTask';
+import { CheckRefineryQueue } from '../gameobject/task/harvester/ReturnOreTask';
+import { CheckRefineryDock } from '../gameobject/task/harvester/ReturnOreTask';
+import { RetryOreWait } from '../gameobject/task/harvester/GatherOreTask';
+import { RetryOreMove } from '../gameobject/task/harvester/GatherOreTask';
+import { CheckTransportApproach } from '../gameobject/task/EnterTransportTask';
+import { FinishEvacuationStep } from '../gameobject/task/EvacuateTransportTask';
 export const classes = new Map<string, Function>([
     ['PlayerPair', pairClass()],
     ['MersenneTwister', MersenneTwister],
@@ -504,6 +535,37 @@ export const classes = new Map<string, Function>([
     ['BulletFuse', BulletFuse],
     ['C4ChargeTrait', C4ChargeTrait],
     ['CabHutTrait', CabHutTrait],
+    ['ObjectArt', ObjectArt],
+    ['ObjectRules', ObjectRules],
+    ['DebrisRules', DebrisRules],
+    ['GasParticle', GasParticle],
+    ['TriggerMovieEvent', TriggerMovieEvent],
+    ['FinishSale', FinishSale],
+    ['ClearOreSite', ClearOreSite],
+    ['StartAreaGuard', StartAreaGuard],
+    ['CheckPickupTile', CheckPickupTile],
+    ['ApproachPassenger', ApproachPassenger],
+    ['ToggleDeployment', ToggleDeployment],
+    ['EvacuateGarrison', EvacuateGarrison],
+    ['ReleaseBunker', ReleaseBunker],
+    ['ReleaseAbsorbed', ReleaseAbsorbed],
+    ['FinishFlight', FinishFlight],
+    ['ResetGuard', ResetGuard],
+    ['FinishGuardReturn', FinishGuardReturn],
+    ['FinishAirstrike', FinishAirstrike],
+    ['DetonateMissile', DetonateMissile],
+    ['CheckHospitalApproach', CheckHospitalApproach],
+    ['FinishBuildUp', FinishBuildUp],
+    ['CrashDockedUnit', CrashDockedUnit],
+    ['BeginFactoryExit', BeginFactoryExit],
+    ['CheckDockApproach', CheckDockApproach],
+    ['CheckDockMove', CheckDockMove],
+    ['CheckRefineryQueue', CheckRefineryQueue],
+    ['CheckRefineryDock', CheckRefineryDock],
+    ['RetryOreWait', RetryOreWait],
+    ['RetryOreMove', RetryOreMove],
+    ['CheckTransportApproach', CheckTransportApproach],
+    ['FinishEvacuationStep', FinishEvacuationStep],
     ['CallbackTask', CallbackTask],
     ['CaptureBuildingTask', CaptureBuildingTask],
     ['CaptureOrder', CaptureOrder],

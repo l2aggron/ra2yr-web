@@ -446,11 +446,7 @@ export class FactoryTrait {
             unit.unitOrderTrait.addTask(this.doorHold);
         }
         else if (building.rules.deployTime) {
-            unit.unitOrderTrait.addTask(new TaskGroup(new WaitMinutesTask(building.rules.deployTime), new CallbackTask(() => {
-                if (building.isSpawned && building.buildStatus !== BuildStatus.BuildDown) {
-                    this.addExitMove(unit, building, world, rallyPoint, rallyNode);
-                }
-            })).setCancellable(false));
+            unit.unitOrderTrait.addTask(new TaskGroup(new WaitMinutesTask(building.rules.deployTime), CallbackTask.from(new BeginFactoryExit(this, unit, building, world, rallyPoint, rallyNode))).setCancellable(false));
         }
         else {
             this.addExitMove(unit, building, world, rallyPoint, rallyNode);
@@ -685,5 +681,22 @@ export class FactoryTrait {
     /** -1 no door hold, 0 holding, 1 released. */
     private doorHoldState(): number {
         return this.doorHold ? (this.doorHold.isReleased() ? 1 : 0) : -1;
+    }
+}
+
+export class BeginFactoryExit {
+    constructor(
+        private readonly owner: any,
+        private readonly unit: any,
+        private readonly building: any,
+        private readonly world: any,
+        private readonly rallyPoint: any,
+        private readonly rallyNode: any,
+    ) {}
+    run(): void {
+        const { owner, unit, building, world, rallyPoint, rallyNode } = this;
+        if (building.isSpawned && building.buildStatus !== BuildStatus.BuildDown) {
+            owner.addExitMove(unit, building, world, rallyPoint, rallyNode);
+        }
     }
 }

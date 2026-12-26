@@ -56,14 +56,7 @@ export class EnterTransportOrder extends Order {
             return [new EnterTransportTask(this.game, target)];
         }
         return [
-            new CallbackTask(() => {
-                target.unitOrderTrait.addTask(new MoveTask(this.game, source.tile, source.onBridge));
-                target.unitOrderTrait.addTask(new CallbackTask(() => {
-                    if (this.game.map.terrain.getPassableSpeed(target.tile, source.rules.speedType, source.isInfantry(), source.onBridge)) {
-                        source.unitOrderTrait.addTask(new EnterTransportTask(this.game, target));
-                    }
-                }));
-            })
+            CallbackTask.from(new ApproachPassenger(this.game, target, source))
         ];
     }
     onAdd(tasks: any[], isQueued: boolean): boolean {
@@ -80,5 +73,24 @@ export class EnterTransportOrder extends Order {
             }
         }
         return true;
+    }
+}
+
+export class CheckPickupTile {
+    constructor(private readonly game: any, private readonly target: any, private readonly source: any) {}
+    run(): void {
+        const { game, target, source } = this;
+        if (game.map.terrain.getPassableSpeed(target.tile, source.rules.speedType, source.isInfantry(), source.onBridge)) {
+            source.unitOrderTrait.addTask(new EnterTransportTask(game, target));
+        }
+    }
+}
+
+export class ApproachPassenger {
+    constructor(private readonly game: any, private readonly target: any, private readonly source: any) {}
+    run(): void {
+        const { game, target, source } = this;
+        target.unitOrderTrait.addTask(new MoveTask(game, source.tile, source.onBridge));
+        target.unitOrderTrait.addTask(CallbackTask.from(new CheckPickupTile(game, target, source)));
     }
 }

@@ -6,7 +6,9 @@ import { StanceType } from "@/game/gameobject/infantry/StanceType";
 export class CheerOrder extends Order {
     constructor() {
         super(OrderType.Cheer);
-        this.getPointerType = () => PointerType.NoAction;
+    }
+    getPointerType(): PointerType {
+        return PointerType.NoAction;
     }
     isValid(): boolean {
         return (this.sourceObject.isInfantry() &&

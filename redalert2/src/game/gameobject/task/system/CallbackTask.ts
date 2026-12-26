@@ -1,12 +1,22 @@
-import { Task } from "@/game/gameobject/task/system/Task";
+import { Task } from "./Task";
+
+interface TaskAction {
+    run(unit: any): void;
+}
+
 export class CallbackTask extends Task {
-    private cb: (unit: any) => void;
-    constructor(cb: (unit: any) => void) {
+    // Non-game callers can still provide a callback. Campaign tasks use data only.
+    constructor(private readonly action: TaskAction | ((unit: any) => void)) {
         super();
-        this.cb = cb;
     }
+
+    static from(action: TaskAction): CallbackTask {
+        return new this(action);
+    }
+
     onTick(unit: any): boolean {
-        this.cb(unit);
+        if (typeof this.action === 'function') this.action(unit);
+        else this.action.run(unit);
         return true;
     }
 }

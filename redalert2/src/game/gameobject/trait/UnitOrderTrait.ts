@@ -77,9 +77,7 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
                     if (newTasks) {
                         if (this.queuedOrders.has(order)) {
                             this.tasks.push(new WaitTicksTask(5) as any);
-                            this.tasks.push(new CallbackTask(() => {
-                                gameObject.resetGuardModeToIdle();
-                            }) as any);
+                            this.tasks.push(CallbackTask.from(new ResetGuard(gameObject)) as any);
                         }
                         this.tasks.push(...newTasks);
                         if (!hasTasks) {
@@ -323,5 +321,13 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
             }),
             waypoints: this.waypointPath ? this.waypointPath.waypoints.length : -1,
         };
+    }
+}
+
+export class ResetGuard {
+    constructor(private readonly gameObject: any) {}
+    run(): void {
+        const { gameObject } = this;
+        gameObject.resetGuardModeToIdle();
     }
 }

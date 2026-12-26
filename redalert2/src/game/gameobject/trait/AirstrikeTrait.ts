@@ -352,11 +352,9 @@ export class AirstrikeTrait implements NotifyTick, NotifyDestroy, NotifyUnspawn,
                 plane.obj.unitOrderTrait.cancelAllTasks();
             }
         }
-        const flight: TaskGroup = new TaskGroup(...waypoints.map((tile) => new MoveTask(game, tile, false, { allowOutOfBoundsTarget: true })), new CallbackTask((obj: any) => {
-            if (plane.flight === flight && !obj.isDestroyed) {
-                game.unspawnObject(obj);
-            }
-        })).setCancellable(false);
+        const arrival = new FinishAirstrike(plane, game);
+        const flight: TaskGroup = new TaskGroup(...waypoints.map((tile) => new MoveTask(game, tile, false, { allowOutOfBoundsTarget: true })), CallbackTask.from(arrival)).setCancellable(false);
+        arrival.flight = flight;
         plane.flight = flight;
         plane.obj.unitOrderTrait.addTask(flight);
     }
@@ -890,4 +888,15 @@ export function edgeCells(side: number, game: any): Vector2[] {
         }
     }
     return cells;
+}
+
+export class FinishAirstrike {
+    flight!: TaskGroup;
+    constructor(private readonly plane: any, private readonly game: any) {}
+    run(obj: any): void {
+        const { plane, game } = this;
+        if (plane.flight === this.flight && !obj.isDestroyed) {
+            game.unspawnObject(obj);
+        }
+    }
 }

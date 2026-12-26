@@ -118,42 +118,22 @@ export class DeployOrder extends Order {
         }
         if ((sourceObject.isInfantry() || sourceObject.isVehicle()) && sourceObject.deployerTrait) {
             return [
-                new CallbackTask(() => {
-                    const deployerTrait = sourceObject.deployerTrait;
-                    const wasDeployed = deployerTrait.isDeployed();
-                    deployerTrait.toggleDeployed();
-                    // A simple deployer may only just have latched a pending
-                    // landing or a timed transition; it dispatches its own
-                    // UnitDeployUndeployEvent once the transition actually
-                    // starts (see DeployerTrait's NotifyTick.onTick). A toggle the
-                    // UndeployDelay lock refused (a weapon fired during the queued
-                    // order's wait) changed nothing and must not sound.
-                    if (!deployerTrait.isTransitioning() && !deployerTrait.isDescending() &&
-                        deployerTrait.isDeployed() !== wasDeployed) {
-                        this.game.events.dispatch(new UnitDeployUndeployEvent(sourceObject, deployerTrait.isDeployed() ? "deploy" : "undeploy"));
-                    }
-                }),
+                CallbackTask.from(new ToggleDeployment(this.game, sourceObject)),
             ];
         }
         if (sourceObject.isBuilding() && sourceObject.garrisonTrait?.units.length) {
             return [
-                new CallbackTask(() => {
-                    sourceObject.garrisonTrait.evacuate(this.game, true);
-                }),
+                CallbackTask.from(new EvacuateGarrison(this.game, sourceObject)),
             ];
         }
         if (sourceObject.isBuilding() && sourceObject.tankBunkerTrait?.isOccupied()) {
             return [
-                new CallbackTask(() => {
-                    sourceObject.tankBunkerTrait.release(this.game);
-                }),
+                CallbackTask.from(new ReleaseBunker(this.game, sourceObject)),
             ];
         }
         if (sourceObject.isBuilding() && sourceObject.absorbTrait?.isOccupied()) {
             return [
-                new CallbackTask(() => {
-                    sourceObject.absorbTrait.release(this.game);
-                }),
+                CallbackTask.from(new ReleaseAbsorbed(this.game, sourceObject)),
             ];
         }
         return undefined;
@@ -194,4 +174,48 @@ export function deployKeyFeedback(game: any, unit: any, player?: any): OrderFeed
     const order = new DeployOrder(game, false);
     order.sourceObject = unit;
     return order.isValid() && order.isAllowed() ? OrderFeedbackType.Deploy : OrderFeedbackType.None;
+}
+
+export class ToggleDeployment {
+    constructor(private readonly game: any, private readonly sourceObject: any) {}
+    run(): void {
+        const { game, sourceObject } = this;
+        const deployerTrait = sourceObject.deployerTrait;
+        const wasDeployed = deployerTrait.isDeployed();
+        deployerTrait.toggleDeployed();
+        // A simple deployer may only just have latched a pending
+        // landing or a timed transition; it dispatches its own
+        // UnitDeployUndeployEvent once the transition actually
+        // starts (see DeployerTrait's NotifyTick.onTick). A toggle the
+        // UndeployDelay lock refused (a weapon fired during the queued
+        // order's wait) changed nothing and must not sound.
+        if (!deployerTrait.isTransitioning() && !deployerTrait.isDescending() &&
+            deployerTrait.isDeployed() !== wasDeployed) {
+            game.events.dispatch(new UnitDeployUndeployEvent(sourceObject, deployerTrait.isDeployed() ? "deploy" : "undeploy"));
+        }
+    }
+}
+
+export class EvacuateGarrison {
+    constructor(private readonly game: any, private readonly sourceObject: any) {}
+    run(): void {
+        const { game, sourceObject } = this;
+        sourceObject.garrisonTrait.evacuate(game, true);
+    }
+}
+
+export class ReleaseBunker {
+    constructor(private readonly game: any, private readonly sourceObject: any) {}
+    run(): void {
+        const { game, sourceObject } = this;
+        sourceObject.tankBunkerTrait.release(game);
+    }
+}
+
+export class ReleaseAbsorbed {
+    constructor(private readonly game: any, private readonly sourceObject: any) {}
+    run(): void {
+        const { game, sourceObject } = this;
+        sourceObject.absorbTrait.release(game);
+    }
 }

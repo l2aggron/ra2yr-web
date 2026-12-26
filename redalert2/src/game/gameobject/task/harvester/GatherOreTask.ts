@@ -94,12 +94,7 @@ export class GatherOreTask extends Task {
                         !this.game.map.terrain.findObstacles({ tile, onBridge: undefined }, unit).length));
                     const waitTile = finder.getNextTile();
                     if (waitTile) {
-                        unit.unitOrderTrait.addTasks(new MoveTask(this.game, waitTile, false), new CallbackTask(() => {
-                            if (![MoveResult.Success, MoveResult.CloseEnough, MoveResult.Cancel]
-                                .includes(unit.moveTrait.lastMoveResult)) {
-                                this.children.push(new WaitMinutesTask(1 / 60));
-                            }
-                        }));
+                        unit.unitOrderTrait.addTasks(new MoveTask(this.game, waitTile, false), CallbackTask.from(new RetryOreWait(this, unit)));
                     }
                 }
                 return true;
@@ -150,12 +145,7 @@ export class GatherOreTask extends Task {
                 }
                 this.children.push(new MoveTask(this.game, this.target, false, {
                     closeEnoughTiles: closeEnough
-                }), new CallbackTask(() => {
-                    if (![MoveResult.Success, MoveResult.CloseEnough, MoveResult.Cancel]
-                        .includes(unit.moveTrait.lastMoveResult)) {
-                        this.children.push(new WaitMinutesTask(5 / 60));
-                    }
-                }));
+                }), CallbackTask.from(new RetryOreMove(this, unit)));
                 return false;
             }
             this.target = unit.tile;
@@ -381,5 +371,27 @@ export class GatherOreTask extends Task {
                 ? [{ tile: this.initialTarget, onBridge: undefined }]
                 : []
         };
+    }
+}
+
+export class RetryOreWait {
+    constructor(private readonly owner: any, private readonly unit: any) {}
+    run(): void {
+        const { owner, unit } = this;
+        if (![MoveResult.Success, MoveResult.CloseEnough, MoveResult.Cancel]
+            .includes(unit.moveTrait.lastMoveResult)) {
+            owner.children.push(new WaitMinutesTask(1 / 60));
+        }
+    }
+}
+
+export class RetryOreMove {
+    constructor(private readonly owner: any, private readonly unit: any) {}
+    run(): void {
+        const { owner, unit } = this;
+        if (![MoveResult.Success, MoveResult.CloseEnough, MoveResult.Cancel]
+            .includes(unit.moveTrait.lastMoveResult)) {
+            owner.children.push(new WaitMinutesTask(5 / 60));
+        }
     }
 }

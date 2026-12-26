@@ -3,15 +3,16 @@ import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { LocomotorType } from "@/game/type/LocomotorType";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { MoveState } from "../../trait/MoveTrait";
+import type { ReturnOreTask } from "./ReturnOreTask";
+
 export class TeleportMoveToRefineryTask extends MoveTask {
     /** Retail Harvest: the dump leg of the harvest loop. */
     getMission(): Mission {
         return Mission.Harvest;
     }
     private teleportTile: any;
-    private teleportCondition: ((unit: any, tile: any) => boolean) | undefined;
     private refinery: any;
-    constructor(game: any, refinery: any, teleportTile: any, targetTile?: any, teleportCondition?: (unit: any, tile: any) => boolean) {
+    constructor(game: any, refinery: any, teleportTile: any, targetTile: any, private readonly returnTask: ReturnOreTask) {
         super(game, targetTile ?? teleportTile, false, {
             closeEnoughTiles: targetTile ? undefined : 0,
             strictCloseEnough: !targetTile,
@@ -21,7 +22,6 @@ export class TeleportMoveToRefineryTask extends MoveTask {
         });
         this.refinery = refinery;
         this.teleportTile = teleportTile;
-        this.teleportCondition = teleportCondition;
     }
     onStart(unit: any): void {
         super.onStart(unit);
@@ -44,7 +44,7 @@ export class TeleportMoveToRefineryTask extends MoveTask {
         return true;
     }
     private tryTeleportToRefinery(unit: any): boolean {
-        if ((this.teleportCondition && this.teleportCondition(unit, this.teleportTile) === false) ||
+        if (!this.returnTask.chronoMinerCanTeleport(unit, this.teleportTile) ||
             this.game.map.terrain
                 .findObstacles({ tile: this.teleportTile, onBridge: undefined }, unit)
                 .filter((obstacle: any) => obstacle.obj !== this.refinery).length > 0) {

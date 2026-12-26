@@ -171,14 +171,7 @@ export class DockTrait implements NotifyDestroy, NotifyOwnerChange, NotifySell, 
                         unit.unitOrderTrait.addTask(new MoveToDockTask(context as any, targetHelipad));
                     }
                     else {
-                        unit.unitOrderTrait.addTask(new TaskGroup(new MoveTask(context as any, unit.tile as any, false), new CallbackTask((unit: Unit) => {
-                            if (unit.crashableTrait) {
-                                unit.crashableTrait.crash({ player: building.owner });
-                            }
-                            else {
-                                context.destroyObject(unit, { player: building.owner });
-                            }
-                        })).setCancellable(false));
+                        unit.unitOrderTrait.addTask(new TaskGroup(new MoveTask(context as any, unit.tile as any, false), CallbackTask.from(new CrashDockedUnit(building, context))).setCancellable(false));
                     }
                     helipadIndex++;
                 }
@@ -370,5 +363,18 @@ export class DockTrait implements NotifyDestroy, NotifyOwnerChange, NotifySell, 
             unitsByDockNumber: this.unitsByDockNumber.map((unit) => unit?.id ?? -1),
             reservedDocks: this.reservedDocks.map((unit) => unit?.id ?? -1),
         };
+    }
+}
+
+export class CrashDockedUnit {
+    constructor(private readonly building: any, private readonly context: any) {}
+    run(unit: any): void {
+        const { building, context } = this;
+        if (unit.crashableTrait) {
+            unit.crashableTrait.crash({ player: building.owner });
+        }
+        else {
+            context.destroyObject(unit, { player: building.owner });
+        }
     }
 }

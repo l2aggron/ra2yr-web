@@ -207,18 +207,7 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
             }
             // RocketLocomotionClass::IsInFlight @0x661F90 (state 3..5) opens the V3TRAIL block.
             missile.missileSpawnTrait.markInFlight();
-            missile.unitOrderTrait.addTask(new TaskGroup(new MoveTask(world, launch.targetTile, !!launch.targetBridge), new CallbackTask(() => {
-                if (!missile.isDestroyed) {
-                    world.unspawnObject(missile);
-                    missile.dispose();
-                    const offset = Coords.vecGroundToWorld(FacingUtil.toMapCoords(missile.direction).multiplyScalar(1));
-                    const detonationPos = launch.targetWorldPos.clone().add(offset);
-                    const targetZone = world.map.getTileZone(launch.targetTile);
-                    // The scorer is the launcher (missileBlastScorer); the destroyer is the missile
-                    // itself (retail 0x663030 c:509047), read by the loss counters.
-                    launch.warhead.detonate(world, launch.damage, launch.targetTile, launch.targetBridge?.tileElevation ?? 0, detonationPos, targetZone, launch.targetBridge ? CollisionType.OnBridge : CollisionType.None, launch.target, { player: missile.owner, obj: missileBlastScorer(gameObject), destroyer: missile, weapon: undefined } as any, false, undefined, undefined);
-                }
-            })).setCancellable(false));
+            missile.unitOrderTrait.addTask(new TaskGroup(new MoveTask(world, launch.targetTile, !!launch.targetBridge), CallbackTask.from(new DetonateMissile(missile, world, launch, gameObject))).setCancellable(false));
             const missileIndex = this.spawns.indexOf(missile);
             if (missileIndex === -1) {
                 throw new Error("Missile not found in spawns list");
@@ -370,5 +359,27 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
             nextRegenTicks: Array.from(this.nextRegenTicks, (ticks) => ticks ?? -1),
             nextReloadTicks: this.nextReloadTicks ?? -1,
         };
+    }
+}
+
+export class DetonateMissile {
+    constructor(
+        private readonly missile: any,
+        private readonly world: any,
+        private readonly launch: any,
+        private readonly gameObject: any,
+    ) {}
+    run(): void {
+        const { missile, world, launch, gameObject } = this;
+        if (!missile.isDestroyed) {
+            world.unspawnObject(missile);
+            missile.dispose();
+            const offset = Coords.vecGroundToWorld(FacingUtil.toMapCoords(missile.direction).multiplyScalar(1));
+            const detonationPos = launch.targetWorldPos.clone().add(offset);
+            const targetZone = world.map.getTileZone(launch.targetTile);
+            // The scorer is the launcher (missileBlastScorer); the destroyer is the missile
+            // itself (retail 0x663030 c:509047), read by the loss counters.
+            launch.warhead.detonate(world, launch.damage, launch.targetTile, launch.targetBridge?.tileElevation ?? 0, detonationPos, targetZone, launch.targetBridge ? CollisionType.OnBridge : CollisionType.None, launch.target, { player: missile.owner, obj: missileBlastScorer(gameObject), destroyer: missile, weapon: undefined } as any, false, undefined, undefined);
+        }
     }
 }

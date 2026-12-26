@@ -22,18 +22,7 @@ export class UnlandableTrait {
         if (!gameObject.unitOrderTrait.isIdle())
             return;
         const exitTile = this.chooseExitTile(gameObject.tile, world);
-        gameObject.unitOrderTrait.addTask(new TaskGroup(new MoveTask(world as any, exitTile, false, { allowOutOfBoundsTarget: true }), new CallbackTask((obj) => {
-            // A loaned plane can leave with passengers after five refused passes.
-            // Discard them without entering the death or survivor paths.
-            if (obj.name === world.rules.general.paradrop.paradropPlane && obj.transportTrait) {
-                for (const man of obj.transportTrait.units.splice(0)) {
-                    man.team?.liberateMember(man, true);
-                    man.owner.removeOwnedObject(man);
-                    man.dispose();
-                }
-            }
-            world.unspawnObject(obj);
-        })).setCancellable(false));
+        gameObject.unitOrderTrait.addTask(new TaskGroup(new MoveTask(world as any, exitTile, false, { allowOutOfBoundsTarget: true }), CallbackTask.from(new FinishFlight(world))).setCancellable(false));
     }
     private chooseExitTile(tile: any, world: World): any {
         const mapSize = world.map.tiles.getMapSize();
@@ -55,5 +44,22 @@ export class UnlandableTrait {
     }
     debugGetState(): { enabled: boolean } {
         return { enabled: this.enabled };
+    }
+}
+
+export class FinishFlight {
+    constructor(private readonly world: any) {}
+    run(obj: any): void {
+        const { world } = this;
+        // A loaned plane can leave with passengers after five refused passes.
+        // Discard them without entering the death or survivor paths.
+        if (obj.name === world.rules.general.paradrop.paradropPlane && obj.transportTrait) {
+            for (const man of obj.transportTrait.units.splice(0)) {
+                man.team?.liberateMember(man, true);
+                man.owner.removeOwnedObject(man);
+                man.dispose();
+            }
+        }
+        world.unspawnObject(obj);
     }
 }

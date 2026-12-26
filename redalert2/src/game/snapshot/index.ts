@@ -2,11 +2,11 @@ import AppLogger from '@/util/logger';
 import type { Game } from '../Game';
 import { QuadTree } from '@/util/QuadTree';
 import { classes, classIds } from './classes';
-import { afterRestore, bindCallbacks, taskCallback, bindings, omit, packGraphs, restoreGraphs, references } from './hooks';
+import { afterRestore, bindings, omit, packGraphs, restoreGraphs, references } from './hooks';
 
 const loggerPrototype = Object.getPrototypeOf(AppLogger.get('move'));
 const VERSION = 1;
-type Value = string | number | boolean | null | ['ref' | 'taskCallback', number] | ['path' | 'logger', string]
+type Value = string | number | boolean | null | ['ref', number] | ['path' | 'logger', string]
     | ['undefined' | '-0' | 'NaN' | 'Infinity' | '-Infinity'];
 interface Row {
     type: string;
@@ -18,6 +18,7 @@ interface Row {
     offset?: number;
     length?: number;
     countAttached?: boolean;
+    holes?: string;
 }
 
 export interface Snapshot {
@@ -28,6 +29,18 @@ export interface Snapshot {
     objects: Row[];
     weapons: string[];
     projectiles: string[];
+    warheads: string[];
+    landTypes: number[];
+    ruleSections: string[];
+    artSections: string[];
+}
+
+function isIndex(key: string) {
+    return /^(0|[1-9]\d*)$/.test(key) && Number(key) < 0xffffffff;
+}
+
+function ruleNames(cache?: Map<string, { name: string }>) {
+    return Array.from(cache?.values() ?? [], rule => rule.name);
 }
 
 export function encode(game: Game): Snapshot {
@@ -36,7 +49,6 @@ export function encode(game: Game): Snapshot {
     const ids = new Map<object, number>();
     const pending: { value: any; path: string }[] = [];
     const objects: Row[] = [];
-    const callbacks = new Map<Function, any>();
     const configs = new Set<object>();
     const tags = new Set((game.triggers as any)?.tagInstances?.values());
 
@@ -47,7 +59,6 @@ export function encode(game: Game): Snapshot {
             if (!Number.isFinite(value)) return [Number.isNaN(value) ? 'NaN' : value > 0 ? 'Infinity' : '-Infinity'];
         }
         if (value === null || ['number', 'string', 'boolean'].includes(typeof value)) return value;
-        if (callbacks.has(value)) return ['taskCallback', ids.get(callbacks.get(value))!];
         if (typeof value !== 'object') throw Error('Unsupported ' + typeof value + ' at ' + path);
         if (Object.getPrototypeOf(value) === loggerPrototype) return ['logger', value.context.name];
         const external = paths.get(value);
@@ -63,7 +74,6 @@ export function encode(game: Game): Snapshot {
 
     pack(game, 'game');
     for (const { value, path } of pending) {
-        bindCallbacks(value, callbacks);
         const anchor = anchors.get(value);
         const type = classIds.get(Object.getPrototypeOf(value));
         if (!type) throw Error('Unknown class at ' + path + ' (' + value.constructor?.name + ')');
@@ -97,6 +107,9 @@ export function encode(game: Game): Snapshot {
             row.items = Array.from(value, (item, i) => pack(item, path + '.' + i));
         } else if (Array.isArray(value)) {
             row.length = value.length;
+            // Account for sparse slots in the payload without turning holes into undefined.
+            const holes = value.length - Object.keys(value).filter(key => isIndex(key)).length;
+            if (holes) row.holes = '.'.repeat(holes);
         }
         const preserved = keep.get(value);
         for (const key of Reflect.ownKeys(value)) {
@@ -116,8 +129,13 @@ export function encode(game: Game): Snapshot {
         }
     }
     return {
-        weapons: Array.from((game.rules as any).cachedWeaponRules?.keys() ?? []),
-        projectiles: Array.from((game.rules as any).cachedProjectileRules?.keys() ?? []),
+        weapons: ruleNames((game.rules as any).cachedWeaponRules),
+        projectiles: ruleNames((game.rules as any).cachedProjectileRules),
+        warheads: ruleNames(game.rules.warheadRules),
+        landTypes: Array.from((game.rules as any).landRules?.keys() ?? []),
+        // Synthesized projectile, land and debris sections also have positional paths.
+        ruleSections: Array.from((game.rules.getIni?.() as any)?.sections?.keys() ?? []),
+        artSections: Array.from(game.art?.getIni?.()?.sections?.keys() ?? []),
         version: VERSION, gameOpts: JSON.parse(JSON.stringify(game.gameOpts)),
         tick: game.currentTick, hash: game.getHash(), objects,
     };
@@ -136,11 +154,15 @@ export function restore(game: Game, snapshot: Snapshot): void {
     const { anchors, keep } = bindings(game);
     const fresh = reverse(anchors);
     // Replay lazy rule lookups in their original insertion order before indexing paths.
+    for (const name of snapshot.ruleSections) game.rules.getIni().getOrCreateSection(name);
+    for (const name of snapshot.artSections) game.art.getIni().getOrCreateSection(name);
+    for (const type of snapshot.landTypes) game.rules.getLandRules(type);
+    for (const name of snapshot.warheads) game.rules.getWarhead(name);
     for (const name of snapshot.weapons) game.rules.getWeapon(name);
     for (const name of snapshot.projectiles) game.rules.getProjectile(name);
     const paths = reverse(references(game));
     const getKey = game.map?.technosByTile?.config.getKey;
-    const objects = snapshot.objects.map(({ type, anchor, length, bytes }) => {
+    const objects = snapshot.objects.map(({ type, anchor, length, bytes, fields, holes }) => {
         if (anchor) {
             const target = fresh.get(anchor);
             if (!target || classIds.get(Object.getPrototypeOf(target)) !== type) {
@@ -150,7 +172,13 @@ export function restore(game: Game, snapshot: Snapshot): void {
         }
         const ctor = classes.get(type);
         if (!ctor) throw Error('Unknown snapshot class ' + type);
-        if (ctor === Array) return new Array(length);
+        if (ctor === Array) {
+            const keys = Object.keys(fields ?? {}).filter(isIndex);
+            if (typeof holes !== 'undefined' && typeof holes !== 'string' ||
+                length !== keys.length + (holes?.length ?? 0) || keys.some(key => Number(key) >= length!) ||
+                Object.hasOwn(fields ?? {}, 'length')) throw Error('Invalid snapshot array');
+            return new Array(length);
+        }
         if (ctor === Map) return new Map();
         if (ctor === Set) return new Set();
         if (ctor === ArrayBuffer) {
@@ -169,7 +197,6 @@ export function restore(game: Game, snapshot: Snapshot): void {
             case 'ref':
                 if (objects[value[1]] !== undefined) return objects[value[1]];
                 break;
-            case 'taskCallback': return taskCallback(objects[value[1]], game);
             case 'logger': return AppLogger.get(value[1]);
             case 'path':
                 if (paths.has(value[1])) return paths.get(value[1]);
@@ -186,7 +213,11 @@ export function restore(game: Game, snapshot: Snapshot): void {
     snapshot.objects.forEach(({ type, buffer, offset, length }, i) => {
         if (objects[i] !== undefined) return;
         const View = classes.get(type) as Uint8ArrayConstructor;
-        objects[i] = new View(unpack(buffer!), offset, length);
+        if (!Array.isArray(buffer) || buffer[0] !== 'ref' || !Number.isInteger(buffer[1]) ||
+            !(objects[buffer[1]] instanceof ArrayBuffer) || !Number.isInteger(offset) || !Number.isInteger(length)) {
+            throw Error('Invalid snapshot view buffer');
+        }
+        objects[i] = new View(objects[buffer[1]], offset, length);
     });
     snapshot.objects.forEach(({ fields, items, countAttached }, i) => {
         const target = objects[i];
@@ -217,7 +248,7 @@ export function restore(game: Game, snapshot: Snapshot): void {
             get: () => target.attached.size, enumerable: true, configurable: true,
         });
     });
-    for (const value of objects) afterRestore(value, getKey);
+    for (const value of objects) afterRestore(value, getKey, game.art);
     restoreGraphs(game.map?.terrain);
     const hash = game.getHash();
     if (hash !== snapshot.hash || game.currentTick !== snapshot.tick) {
@@ -232,7 +263,20 @@ export async function compress(snapshot: Snapshot): Promise<Uint8Array> {
     return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-export async function decompress(bytes: Uint8Array): Promise<Snapshot> {
+export async function decompress(bytes: Uint8Array, limit = 64 * 1024 * 1024): Promise<Snapshot> {
     const stream = new Blob([bytes.slice().buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return JSON.parse(await new Response(stream).text());
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let remaining = Number.isSafeInteger(limit) ? Math.min(limit, 64 * 1024 * 1024) : 0;
+    let text = '';
+    for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return JSON.parse(text + decoder.decode());
+        remaining -= value.byteLength;
+        if (remaining < 0) {
+            await reader.cancel();
+            throw Error('Snapshot decompression limit exceeded');
+        }
+        text += decoder.decode(value, { stream: true });
+    }
 }

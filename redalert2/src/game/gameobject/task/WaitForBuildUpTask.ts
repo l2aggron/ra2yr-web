@@ -5,8 +5,14 @@ import { WaitMinutesTask } from "@/game/gameobject/task/system/WaitMinutesTask";
 export class WaitForBuildUpTask extends TaskGroup {
     public cancellable: boolean = false;
     constructor(buildTime: number, game: any) {
-        super(new WaitMinutesTask(buildTime), new CallbackTask((building) => {
-            building.setBuildStatus(BuildStatus.Ready, game);
-        }));
+        super(new WaitMinutesTask(buildTime), CallbackTask.from(new FinishBuildUp(game)));
+    }
+}
+
+export class FinishBuildUp {
+    constructor(private readonly game: any) {}
+    run(building: any): void {
+        const { game } = this;
+        building.setBuildStatus(BuildStatus.Ready, game);
     }
 }
