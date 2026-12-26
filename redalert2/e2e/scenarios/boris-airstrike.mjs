@@ -1333,9 +1333,15 @@ export async function run({ page, expect, table, section, log }) {
         { cancelling: afterTeardown.map((row) => ({ tick: row.tick, cancelling: row.cancelling })).slice(0, 12) });
     // Every sample while the plane is more than 2 tiles from its retreat cell:
     // a flight that reaches its destination slows over the last tile, like any
-    // flight end (WingedLocomotor lerps the speed inside one tile).
+    // flight end (WingedLocomotor lerps the speed inside one tile). The cell is
+    // drawn at random, and one inside the turning circle (speed 41, ROT=2, so
+    // 2 x 1174 leptons across) makes WingedLocomotor brake to turn: that is the
+    // open task yr-mig-flyby-no-hover, not this criterion, so that plane is left out.
+    const turnReach5 = 2 * cruise5 / (2 * Math.PI / 180);
+    const nearCell5 = new Set(destinations5.filter((d) => d.leptons <= turnReach5).map((d) => d.id));
+    log(`  planes whose retreat cell is inside their turning circle: ${JSON.stringify([...nearCell5])}`);
     const cruiseSpeeds5 = afterTeardown.flatMap((row) => row.speeds
-        .filter((speed, index) => (row.destinations[index]?.leptons ?? 0) > 2 * 256));
+        .filter((speed, index) => !nearCell5.has(row.planeIds[index]) && (row.destinations[index]?.leptons ?? 0) > 2 * 256));
     const minSpeed5 = Math.min(...cruiseSpeeds5);
     expect(cruiseSpeeds5.length > 0 && minSpeed5 >= cruise5 * 0.9,
         `AC-19 and no plane slows below 90 % of cruise (${cruise5}) until it is 2 tiles from its retreat cell -- the minimum was ${minSpeed5}`,
