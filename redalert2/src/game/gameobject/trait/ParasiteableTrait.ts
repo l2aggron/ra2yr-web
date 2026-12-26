@@ -125,8 +125,9 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
         const weapon = this.parasiteWeapon;
         this.damageTickCooldown = this.parasite.rules.organic
             ? getRockingTicks()
-            // The raw Weapon.ROF, no house term and no draw (asm:958113-958117).
-            : Math.trunc(weapon.rules.rof);
+            // The raw Weapon.ROF, no house term and no draw, and the next hit comes
+            // exactly ROF frames later (asm:958099-958117). This tick is the first.
+            : Math.max(0, Math.trunc(weapon.rules.rof) - 1);
         let damage = weapon.rules.damage;
         if (this.parasite.veteranTrait) {
             damage *= this.parasite.veteranTrait.getVeteranDamageMultiplier();

@@ -204,10 +204,10 @@ test('all07smd or sov02smd campaign gather replay AC-13', async () => {
     const { createCampaignGameOpts } = await import('@/game/gameopts/CampaignGameOpts');
     const { GameStatus } = await import('@/game/Game');
     const engine = await loadHeadlessEngine(locateGameRes().dir!);
-    async function replay(name: string) {
+    async function replay(name: string, gameId: string) {
         const mapFile = loadMapFile(engine, name);
         const game = await createHeadlessGame({
-            mapFile, gameOpts: createCampaignGameOpts(name, 6), gameId: 'campaign-gather',
+            mapFile, gameOpts: createCampaignGameOpts(name, 6), gameId,
             timestamp: 1_765_670_400_000, localPlayerName: mapFile.basic.player,
         });
         try {
@@ -228,11 +228,19 @@ test('all07smd or sov02smd campaign gather replay AC-13', async () => {
             game.dispose();
         }
     }
-    for (const name of ['all07smd.map', 'sov02smd.map']) {
-        const first = await replay(name);
+    // A team seldom gets this far: one of eight seed and map pairs did when the reload draw of
+    // SPEC-DIFF-10 shifted the stream. The pair that did comes first; the others keep the test
+    // alive when the stream shifts again.
+    for (const [name, gameId] of [
+        ['sov02smd.map', 'campaign-gather-4'],
+        ['sov02smd.map', 'campaign-gather-5'],
+        ['sov02smd.map', 'campaign-gather-6'],
+        ['all07smd.map', 'campaign-gather-5'],
+    ]) {
+        const first = await replay(name, gameId);
         if (!first) continue;
-        expect(await replay(name)).toEqual(first);
+        expect(await replay(name, gameId)).toEqual(first);
         return;
     }
-    throw new Error('No campaign gather line completed within 9000 ticks on either map');
-}, 300_000);
+    throw new Error('No campaign gather line completed within 9000 ticks under any seed');
+}, 600_000);

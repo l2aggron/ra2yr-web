@@ -109,5 +109,5 @@ test('the damage period of a riding drone is the raw ROF, whatever its jump drew
         warhead: { rules: {}, computeDamage: (damage: number) => damage, inflictDamage: () => hits.push(tick) },
     });
     for (; tick < 31; tick++) trait[NotifyTick.onTick](target, {});
-    expect(hits).toEqual([0, 15, 30]);
+    expect(hits).toEqual([0, 14, 28]);
 });
