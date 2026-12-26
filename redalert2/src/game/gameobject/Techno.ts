@@ -4,7 +4,7 @@ import { VeteranLevel } from '@/game/gameobject/unit/VeteranLevel';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { AirstrikeTargetMark } from '@/game/gameobject/trait/AirstrikeTargetMark';
 import { pushHashDouble } from '@/util/math';
-import type { Team } from '@/game/team/Team';
+import type { Team, TeamTile } from '@/game/team/Team';
 export class Techno extends GameObject {
     // Techno +0x3D5. Only reinforcements outside the usable area start with it clear.
     inPlayfield = true;
@@ -57,6 +57,8 @@ export class Techno extends GameObject {
     recruitableB = true;
     /** +0x689: the member has reached its team (SPEC-TEAM-45). */
     teamInitiated = false;
+    /** Techno +0x218, SetFocus at the end of action 14, consumed by action 8. */
+    transportReturnCell?: TeamTile;
     [key: string]: any;
     get primaryWeapon() {
         return this.armedTrait?.primaryWeapon;
@@ -127,6 +129,7 @@ export class Techno extends GameObject {
         }
         // Campaign only. Ordinary Area Guard keeps the existing hash stream.
         if (guardArea?.housePost) out.push(0x500200);
+        if (this.transportReturnCell) out.push(0x218, this.transportReturnCell.rx, this.transportReturnCell.ry);
         if (this.awaitingHouseExit) out.push(0x73aaa1);
         out.push(this.purchaseValue, this.lastFireTick);
         const suppression = this.suppressionTimer;
@@ -150,6 +153,7 @@ export class Techno extends GameObject {
             guardMode: this.guardMode,
             guardArea: guardArea ? [guardArea.tile?.rx ?? -1, guardArea.tile?.ry ?? -1, !!guardArea.onBridge] : null,
             ...(guardArea?.housePost ? { housePost: true } : {}),
+            ...(this.transportReturnCell ? { transportReturnCell: [this.transportReturnCell.rx, this.transportReturnCell.ry] } : {}),
             ...(this.awaitingHouseExit ? { awaitingHouseExit: true } : {}),
             purchaseValue: this.purchaseValue,
             lastFireTick: this.lastFireTick,

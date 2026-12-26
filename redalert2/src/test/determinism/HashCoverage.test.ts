@@ -1665,6 +1665,7 @@ function placed<T extends object>(obj: T, owner?: string): T {
 
 /** The Techno fields every techno row starts from (Techno.ts), fresh per instance. */
 const technoFields = () => ({
+    transportReturnCell: tile(10, 12),
     guardMode: true,
     guardArea: { tile: tile(3, 4), onBridge: false },
     purchaseValue: 800,
@@ -1674,6 +1675,9 @@ const technoFields = () => ({
 });
 
 const technoCases: FieldCase[] = [
+    { field: 'transportReturnCell rx', stateKey: 'fields.transportReturnCell', mutate: (t) => (t.transportReturnCell = tile(11, 12)) },
+    { field: 'transportReturnCell ry', stateKey: 'fields.transportReturnCell', mutate: (t) => (t.transportReturnCell = tile(10, 13)) },
+    { field: 'transportReturnCell (absent)', stateKey: 'fields.transportReturnCell', mutate: (t) => (t.transportReturnCell = undefined) },
     { field: 'owner name', stateKey: 'owner', mutate: (t) => (t.owner = house('Russians')) },
     { field: 'owner (absent)', stateKey: 'owner', mutate: (t) => (t.owner = undefined) },
     { field: 'guardMode', stateKey: 'fields.guardMode', mutate: (t) => flip(t, 'guardMode') },

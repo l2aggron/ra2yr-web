@@ -23,6 +23,10 @@ import AppLogger from '@/util/logger';
 import { expect, test } from 'bun:test';
 import { Prng } from '../Prng';
 import { encode, restore, compress, decompress } from './index';
+import { centre, MTNK, setup, tank, teamType } from '@/test/game/teamFakes';
+import { DeployOnlyTask } from '../team/scriptTransport';
+import { scriptActions } from '../team/scriptActions';
+import { Techno } from '../gameobject/Techno';
 import { TeamData } from '../team/TeamData';
 import { WeaponTargeting } from '../WeaponTargeting';
 import { EventDispatcher } from '@/util/event';
@@ -157,6 +161,20 @@ test('fixture trigger count follows restored attachments', () => {
     tag.attached.add(2);
     expect(tag.instanceCount).toBe(2);
     expect(source.triggers.tagInstances.get(1).instanceCount).toBe(1);
+});
+
+test('fixture AC-12 line 14 saves the same return cell across a restore', () => {
+    const source = fixture(), fresh = fixture();
+    const { team, owner, game } = setup(teamType([MTNK(1)], { transportsReturnOnUnload: true }));
+    const carrier = tank(owner, { x: centre(10), y: centre(10), passengers: 1 });
+    team.addMember(carrier);
+    scriptActions[14]?.(team, { action: 14, argument: 0 }, false);
+    source.world.home = game.tileAt(10, 10);
+    source.world.deploy = new DeployOnlyTask(source);
+    source.world.carrier = Object.assign(Object.create(Techno.prototype), { transportReturnCell: carrier.transportReturnCell });
+    restore(fresh, JSON.parse(JSON.stringify(encode(source))));
+    expect(fresh.world.deploy).toBeInstanceOf(DeployOnlyTask);
+    expect(fresh.world.carrier.transportReturnCell).toBe(fresh.world.home);
 });
 
 test('fixture team allocator keeps old types and allocates new ones', () => {

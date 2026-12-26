@@ -88,6 +88,8 @@ export interface TeamMember {
         techLevel: number;
         /** TechnoType+0x404 `DeploysInto` (a BuildingType there; the name here, empty for none). */
         deploysInto: string;
+        isSimpleDeployer?: boolean;
+        deployer?: boolean;
         /** TechnoType+0x678: the `Speed` byte (TechnoRules.iniSpeedToByte). */
         speedByte: number;
         /** TechnoType+0xCCE `Naval`. */
@@ -134,6 +136,8 @@ export interface TeamMember {
     zone?: ZoneType;
     /** The locomotor's Is_Moving (+0x674, its vtable +0x10). */
     moveTrait?: { isMoving(): boolean };
+    deployerTrait?: { isDeployed(): boolean };
+    transportReturnCell?: TeamTile;
     transportTrait?: { units: readonly any[] };
     /** +0x425 IsCrashing. */
     isCrashing?: boolean;

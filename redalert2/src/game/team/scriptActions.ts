@@ -5,9 +5,7 @@ import { cellObject } from "./cellObject";
 import { findEnemyStructure } from "./enemyStructure";
 import { ObjectType } from "@/engine/type/ObjectType";
 import type { Game } from "@/game/Game";
-import { EvacuateTransportTask } from "@/game/gameobject/task/EvacuateTransportTask";
-import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
-import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
+import { boardTransport, deployMembers, unload } from "./scriptTransport";
 import { applyMapMission, canHoldHunt } from "@/game/gameobject/task/StandingMissionTask";
 import type { Task } from "@/game/gameobject/task/system/Task";
 import { X87Chop } from "@/game/math/X87Chop";
@@ -127,63 +125,6 @@ function moveToWaypoint(team: Team, line: ScriptLine, firstCall: boolean): void 
         team.assignMissionTarget(team.game.map.getTileAtWaypoint(line.argument));
     }
     team.updateMembers();
-}
-
-function clearMemberTarget(member: TeamMember): void {
-    const attack = member.attackTrait;
-    if (attack?.currentTarget) {
-        attack.dropTarget(member, attack.currentTarget.obj);
-    }
-}
-
-/** SetDestination(0): the moves go, the mission that LiberateMember gave (Area Guard, Harvest) stays. */
-function clearDestination(member: TeamMember): void {
-    const orders = member.unitOrderTrait;
-    for (const task of orders?.getTasks() ?? []) {
-        if (!(task instanceof MoveTask)) continue;
-        if (task.status === TaskStatus.NotStarted) orders!.removeTask(task);
-        else task.cancel();
-    }
-}
-
-/** Action 8, 0x6EF110 (c:622028-622194, SPEC-TEAM-110, -111). */
-function unload(team: Team, line: ScriptLine): void {
-    const stray = team.stray();
-    const members = [...team.members];
-    const game = team.game as unknown as Game;
-    let loaded = false;
-    for (const member of members) {
-        if (!team.memberView(member).live) continue;
-        if (!member.teamInitiated) team.gatherAtZone(member, stray);
-        const view = team.memberView(member);
-        if (!view.live || (!member.teamInitiated && member.type !== ObjectType.Aircraft)) continue;
-        if (!member.transportTrait?.units.length) continue;
-        loaded = true;
-        // Cell::IsBridge at c:622088 is 0x47C520 (asm:211669-211699). It walks
-        // the cell list at +0xE4 and returns the first building (WhatAmI == 6).
-        const tile = team.targetTile(member);
-        if (tile && team.game.map.tileOccupation.getGroundObjectsOnTile(tile).some(obj => obj.type === ObjectType.Building)) continue;
-        if ((view.queuedMission ?? view.mission) === Mission.Unload) continue;
-        team.applyIdleOrder(member, "guard");
-        clearMemberTarget(member);
-        // DeployOrder.process uses the soft evacuation task for a player's Unload.
-        member.unitOrderTrait?.addTask(new EvacuateTransportTask(game, true));
-    }
-    if (loaded) return;
-
-    const airTransport = team.type.taskForce?.entries.some(({ type, typeName }) =>
-        type === ObjectType.Aircraft && game.rules.getObject(typeName, type).passengers > 0);
-    for (const member of members) {
-        const transport = (member.rules.passengers ?? 0) > 0 && (!airTransport || member.type === ObjectType.Aircraft);
-        const release = transport ? team.type.transportsReturnOnUnload || line.argument === 2 : line.argument === 1;
-        if (!release && line.argument !== 3) continue;
-        team.liberateMember(member);
-        clearMemberTarget(member);
-        // ceiling: only action 14 (row 3.3, c:620684-620693) stores a return cell
-        // at +0x218. Even with TransportsReturnOnUnload the destination is empty here.
-        clearDestination(member);
-    }
-    team.stepCompleted = true;
 }
 
 /**
@@ -339,6 +280,10 @@ export const scriptActions: readonly (ScriptAction | undefined)[] = Object.freez
                 return flagResult;
             case 8:
                 return unload;
+            case 9:
+                return deployMembers;
+            case 14:
+                return boardTransport;
             case 11:
                 return assignNewMission;
             case 12:
