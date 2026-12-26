@@ -593,14 +593,14 @@ export class SoundHandler {
      */
     private playGeneticMutatorActivateSound(event: any): void {
         const sound = this.game.rules.audioVisual.geneticMutatorActivateSound;
-        this.playTargetCellSound(event, sound, onDeck);
+        this.playTargetCellSound(event, sound, true);
     }
     private playTargetCellSound(event: any, sound: string | undefined, onDeck: boolean): void {
         if (!sound) {
             return;
         }
         const tile = event.atTile;
-        const z = deckElevationOnTile(this.game.map.tileOccupation, tile) ?? tile.z;
+        const z = (onDeck ? deckElevationOnTile(this.game.map.tileOccupation, tile) : undefined) ?? tile.z;
         this.worldSound.playEffect(sound, Coords.tile3dToWorld(tile.rx + 0.5, tile.ry + 0.5, z), event.owner);
     }
     /**
@@ -624,12 +624,7 @@ export class SoundHandler {
                 onDeck = true;
                 break;
         }
-        if (!sound) {
-            return;
-        }
-        const tile = event.atTile;
-        const z = (onDeck ? deckElevationOnTile(this.game.map.tileOccupation, tile) : undefined) ?? tile.z;
-        this.worldSound.playEffect(sound, Coords.tile3dToWorld(tile.rx + 0.5, tile.ry + 0.5, z), event.owner);
+        this.playTargetCellSound(event, sound, onDeck);
     }
     /**
      * Retail InfantryClass::Mission_Enter 0x519630: an infantryman entering a Grinding building

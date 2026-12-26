@@ -22,6 +22,7 @@ import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 const AUDIO_VISUAL = {
     psychicDominatorActivateSound: 'PsychicDominatorActivate',
     psychicRevealActivateSound: 'PsychicRevealActivate',
+    geneticMutatorActivateSound: 'GeneticMutatorActivate',
     enterGrinderSound: 'GrinderGrinding',
     enterBioReactorSound: 'BioReactorEnter',
 };
@@ -68,6 +69,11 @@ describe('super weapon launch sounds', () => {
         expect(world[0].key).toBe('ForceShieldStarting');
         expect(world[0].position).toEqual(Coords.tile3dToWorld(6.5, 7.5, 4));
         expect(world[0].position).not.toEqual(cellCentre);
+    });
+    test('the Genetic Mutator plays at the deck height on a bridge cell', () => {
+        const { handler, world } = setup(4);
+        launch(handler, SuperWeaponType.GeneticConverter, false);
+        expect(world).toEqual([{ key: 'GeneticMutatorActivate', position: Coords.tile3dToWorld(6.5, 7.5, 4) }]);
     });
     test('SPEC-SND-4: the fade uses SpecialSound at the launch position', () => {
         const { handler, world } = setup(4);
