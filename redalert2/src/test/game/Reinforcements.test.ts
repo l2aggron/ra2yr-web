@@ -50,6 +50,7 @@ function scene() {
         return obj;
     };
     game.spawnObject = (obj: any, cell: unknown) => {
+        obj.inPlayfield = game.map.isWithinBounds(cell); // As Game.doSpawnObject does.
         tags.push(obj.tag);
         obj.tile = cell;
         obj.isSpawned = true;
