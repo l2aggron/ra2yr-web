@@ -450,6 +450,9 @@ export class ObjectArt {
         }
         return defaultOffset;
     }
+    get shadowIndex(): number {
+        return this.art.getNumber("ShadowIndex", 0);
+    }
     get hasShadow(): boolean {
         return this.art.getBool("Shadow", ObjectArt.getDefaultShadow(this.type)) && !this.rules.noShadow;
     }

@@ -1,3 +1,5 @@
+import { AirborneShadow } from "./unit/AirborneShadow";
+import type { BridgeTileOccupation } from "@/game/map/bridgeLevel";
 import { cloakOpacity } from "@/engine/renderable/entity/plugin/ObjectCloakPlugin";
 import { CloakVisualLevel } from "@/game/gameobject/trait/CloakableTrait";
 import { Coords } from "@/game/Coords";
@@ -38,6 +40,8 @@ interface GameObject {
     yaw: number;
     roll: number;
     isDestroyed: boolean;
+    isSpawned: boolean;
+    isCrashing: boolean;
     deathType: DeathType;
     moveTrait: {
         velocity: THREE.Vector3;
@@ -83,7 +87,8 @@ interface VxlBuilder {
     setOpacity(opacity: number): void;
     setPalette(palette: Palette): void;
     dispose(): void;
-    getSection(name: string): THREE.Object3D | undefined;
+    setShadow(enabled: boolean): void;
+    getSection(name: string): THREE.Mesh | undefined;
 }
 interface PipOverlay {
     create3DObject(): void;
@@ -120,6 +125,7 @@ export class Aircraft {
     private useSpriteBatching: boolean;
     private pipOverlay?: PipOverlay;
     private rotorSpeeds: number[] = [];
+    private airborneShadow?: AirborneShadow;
     private vxlBuilders: VxlBuilder[] = [];
     private rotorSectionNames?: Set<string>;
     private highlightAnimRunner: HighlightAnimRunner;
@@ -142,7 +148,7 @@ export class Aircraft {
     private rotors?: THREE.Object3D[];
     private placeholder?: DebugRenderable;
     private renderableManager?: RenderableManager;
-    constructor(gameObject: GameObject, rules: Rules, voxels: Voxels, voxelAnims: VoxelAnims, palette: Palette, lighting: Lighting, debugFrame: DebugFrame, gameSpeed: GameSpeed, selectionModel: SelectionModel, vxlBuilderFactory: VxlBuilderFactory, useSpriteBatching: boolean, pipOverlay?: PipOverlay) {
+    constructor(gameObject: GameObject, rules: Rules, voxels: Voxels, voxelAnims: VoxelAnims, palette: Palette, lighting: Lighting, debugFrame: DebugFrame, gameSpeed: GameSpeed, selectionModel: SelectionModel, vxlBuilderFactory: VxlBuilderFactory, useSpriteBatching: boolean, pipOverlay?: PipOverlay, private tileOccupation?: BridgeTileOccupation) {
         this.gameObject = gameObject;
         this.rules = rules;
         this.voxels = voxels;
@@ -274,6 +280,7 @@ export class Aircraft {
             this.placeholder?.setPalette(this.palette as any);
         }
         this.updateVxlRotation();
+        this.airborneShadow?.update(this.posObj, this.getPosition().y, this.gameObject.yaw, this.tileOccupation);
     }
     private updateVxlRotation(): void {
         const { pitch, yaw, roll } = this.gameObject;
@@ -305,6 +312,7 @@ export class Aircraft {
         posObj.matrixAutoUpdate = false;
         posObj.add(tiltObj);
         target.add(posObj);
+        this.airborneShadow?.update(posObj, this.getPosition().y, this.gameObject.yaw, this.tileOccupation);
     }
     private createMainObject(): THREE.Object3D {
         const imageName = this.objectArt.imageName.toLowerCase();
@@ -327,6 +335,7 @@ export class Aircraft {
         const vxlBuilder = this.vxlBuilderFactory.create(voxel, hvaFile, palettes, this.palette);
         this.vxlBuilders.push(vxlBuilder);
         const builtObject = vxlBuilder.build();
+        this.airborneShadow = new AirborneShadow(this.gameObject, true, vxlBuilder, voxel.sections, this.vxlBuilders);
         if (this.objectArt.rotors) {
             this.rotors = this.objectArt.rotors.map((rotorConfig: any) => {
                 const section = vxlBuilder.getSection(rotorConfig.name);
@@ -365,6 +374,7 @@ export class Aircraft {
         }
     }
     dispose(): void {
+        this.airborneShadow?.dispose();
         this.plugins.forEach((plugin) => plugin.dispose());
         this.pipOverlay?.dispose();
         this.vxlBuilders.forEach((builder) => builder.dispose());

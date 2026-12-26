@@ -294,7 +294,7 @@ export class RenderableFactory {
                 }
             }
             else if (entity.isAircraft()) {
-                renderable = new Aircraft(entity as any, this.rules as any, this.voxels as any, this.voxelAnims as any, palette, this.lighting as any, this.debugWireframes as any, this.gameSpeed, selectionModel, this.vxlBuilderFactory as any, this.useSpriteBatching, pipOverlay);
+                renderable = new Aircraft(entity as any, this.rules as any, this.voxels as any, this.voxelAnims as any, palette, this.lighting as any, this.debugWireframes as any, this.gameSpeed, selectionModel, this.vxlBuilderFactory as any, this.useSpriteBatching, pipOverlay, this.getDeckNeighbourhood()?.tileOccupation);
             }
             else {
                 throw new Error("Unhandled game object type " + entity.type);

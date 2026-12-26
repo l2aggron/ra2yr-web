@@ -1,3 +1,4 @@
+import { AirborneShadow } from "./unit/AirborneShadow";
 import { cloakOpacity } from "@/engine/renderable/entity/plugin/ObjectCloakPlugin";
 import { CloakVisualLevel } from "@/game/gameobject/trait/CloakableTrait";
 import * as LiangBarsky from "liang-barsky";
@@ -82,6 +83,8 @@ interface GameObjectInterface extends TintedObject {
     isMoving: boolean;
     isFiring: boolean;
     isDestroyed: boolean;
+    isSpawned: boolean;
+    isCrashing: boolean;
     position: {
         worldPosition: any;
     };
@@ -205,6 +208,7 @@ export class Vehicle {
     dirWrapObj?: any;
     mainObj?: any;
     rockingTiltObj?: any;
+    private airborneShadow?: AirborneShadow;
     bodyVxlBuilder?: any;
     turretVxlBuilders: any[] = [];
     barrelVxlBuilders: any[] = [];
@@ -415,7 +419,8 @@ export class Vehicle {
             this.shpRenderable?.setOpacity(t),
                 this.shpRenderable?.setFlat(!!u),
                 this.vxlBuilders.forEach((e) => {
-                    e.setOpacity(t), e.setShadow(!u);
+                    e.setOpacity(t);
+                    if (!this.airborneShadow) e.setShadow(!u);
                 }),
                 this.placeholder?.setOpacity(t);
         }
@@ -533,6 +538,8 @@ export class Vehicle {
                     (this.shpAnimRunner.tick(i),
                         this.updateShapeFrame(e, y, d));
         }
+        this.airborneShadow?.update(this.posObj, this.getPosition().y, this.lastDirection ?? this.gameObject.direction,
+            this.deckNeighbourhood?.tileOccupation, !!u);
     }
     updateVxlRotation(e: number, t: boolean) {
         const r_tilt = this.gameObject.tilterTrait?.tilt ?? {
@@ -774,6 +781,8 @@ export class Vehicle {
             e.add(i);
         let a = (this.posObj = new THREE.Object3D());
         (a.matrixAutoUpdate = !1), a.add(e), t.add(a);
+        this.airborneShadow?.update(a, this.getPosition().y, this.gameObject.direction,
+            this.deckNeighbourhood?.tileOccupation, !!this.gameObject.submergibleTrait?.isSubmerged());
     }
     updateBridgeRenderOrder() {
         // Airborne units (aircraft) fly OVER a high bridge and must render above its
@@ -827,6 +836,9 @@ export class Vehicle {
                     this.vxlBuilderFactory.create(r, s, this.paletteRemaps, this.palette));
                 this.vxlBuilders.push(i);
                 s = this.mainVxl = i.build();
+                if (!this.objectRules.naval && r.sections) {
+                    this.airborneShadow = new AirborneShadow(this.gameObject, false, i, r.sections, this.vxlBuilders);
+                }
                 n.add(s),
                     this.objectArt.rotors &&
                         (this.rotors = this.objectArt.rotors.map((e) => {
@@ -1114,6 +1126,7 @@ export class Vehicle {
         }
     }
     dispose() {
+        this.airborneShadow?.dispose();
         this.plugins.forEach((e) => e.dispose()),
             this.pipOverlay?.dispose(),
             this.shpRenderable?.dispose(),
