@@ -1826,6 +1826,44 @@ input[type="range"]:focus {
     background-repeat: repeat-y;
 }
 
+#ra2web-root .campaign-loading {
+    position: absolute;
+    width: 800px;
+    height: 600px;
+    font-weight: bold;
+    white-space: pre-line;
+}
+
+#ra2web-root .campaign-loading > div {
+    position: absolute;
+}
+
+#ra2web-root .campaign-loading .mission-objectives {
+    background: rgba(0, 0, 0, 0.623529);
+}
+
+#ra2web-root .campaign-briefing {
+    position: absolute;
+    inset: 0;
+}
+
+#ra2web-root .campaign-briefing > div {
+    position: absolute;
+    left: calc(100% * 61 / 533);
+    width: calc(100% * 301 / 533);
+    top: 4%;
+    font-weight: bold;
+}
+
+#ra2web-root .campaign-briefing > div:last-child {
+    top: calc(100% * 45 / 369);
+    height: calc(100% * 265 / 369);
+    overflow-y: auto;
+    white-space: pre-line;
+    pointer-events: auto;
+    font-weight: normal;
+}
+
 #ra2web-root .loading-screen .special-unit-name {
     position: absolute;
     top: 94px;

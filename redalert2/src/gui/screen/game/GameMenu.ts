@@ -82,8 +82,20 @@ export class GameMenu {
             this._onCancel.dispatch(this);
         }
     }
+    private get campaign() {
+        // ReplayScreen shares this menu but has no local player.
+        return this.localPlayer && !this.localPlayer.isObserver ? this.game.gameOpts?.campaign : undefined;
+    }
+    openBriefing(): void {
+        if (!this.controller || !this.campaign) return;
+        this._onOpen.dispatch(this);
+        this.controller.goToScreen(ScreenType.Briefing, {
+            scenario: this.campaign.scenario,
+            onCancel: () => this.close(),
+        });
+    }
     openDiplo(): void {
-        if (!this.controller)
+        if (!this.controller || this.campaign)
             return;
         this._onOpen.dispatch(this);
         this.controller.goToScreen(ScreenType.Diplo, {
@@ -142,6 +154,6 @@ export class GameMenu {
     }
     private bindHudEvents(hud: any): void {
         hud.onOptButtonClick.subscribe(() => this.open());
-        hud.onDiploButtonClick.subscribe(() => this.openDiplo());
+        hud.onDiploButtonClick.subscribe(() => this.campaign ? this.openBriefing() : this.openDiplo());
     }
 }

@@ -220,13 +220,13 @@ export class GameScreen extends RootScreen {
             this.handleMapLoadError(error, gameOpts.mapName);
             return;
         }
-        const loadingScreenType =
+        const loadingScreenType = gameOpts.campaign ? LoadingScreenType.Campaign :
             isSinglePlayer
                 ? LoadingScreenType.SinglePlayer
                 : isLanGame
                     ? LoadingScreenType.Lan
                     : LoadingScreenType.MultiPlayer;
-        const loadingScreenApi = this.loadingScreenApiFactory.create(loadingScreenType, this.lanMatchSession);
+        const loadingScreenApi = this.loadingScreenApiFactory.create(loadingScreenType, this.lanMatchSession, gameOpts.campaign);
         this.loadingScreenApi = loadingScreenApi;
         this.disposables.add(loadingScreenApi, () => this.loadingScreenApi = undefined);
         this.disposables.add(() => this.gameLoader.clearStaticCaches());
@@ -358,6 +358,12 @@ export class GameScreen extends RootScreen {
             }
         };
         if (isSinglePlayer) {
+            if (gameOpts.campaign) {
+                loadingScreenApi.onLoadProgress(100);
+                // Give the overlay a paint before onGameStart removes it.
+                await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+                if (cancellationToken.isCancelled()) return;
+            }
             startGameHandler();
             DevToolsApi.registerCommand('reset', async () => {
                 await this.onLeave();
@@ -676,7 +682,7 @@ export class GameScreen extends RootScreen {
             commandBarButtonList.buttons.push(CommandBarButtonType.BugReport);
         }
         const useYuriArt = !localPlayer.isObserver && localPlayer.country?.side === SideType.Yuri;
-        this.hudFactory = new HudFactory(hudSide, this.viewport.value, sidebarModel, messageList, chatHistory, game.debugText, this.runtimeVars.debugText, localPlayer.isObserver ? undefined : localPlayer, game.getCombatants(), game.stalemateDetectTrait, game.countdownTimer, cameoFilenames, this.jsxRenderer, this.strings, commandBarButtonList.buttons, this.runtimeVars.persistentHoverTags, useYuriArt);
+        this.hudFactory = new HudFactory(hudSide, this.viewport.value, sidebarModel, messageList, chatHistory, game.debugText, this.runtimeVars.debugText, localPlayer.isObserver ? undefined : localPlayer, game.getCombatants(), game.stalemateDetectTrait, game.countdownTimer, cameoFilenames, this.jsxRenderer, this.strings, commandBarButtonList.buttons, this.runtimeVars.persistentHoverTags, useYuriArt, !!game.gameOpts.campaign && !localPlayer.isObserver);
         this.disposables.add(() => this.hudFactory = undefined);
         const hud = this.hudFactory.create();
         this.hud = hud;

@@ -5,11 +5,14 @@ import { MpLoadingScreenApi } from './MpLoadingScreenApi';
 import { ReplayLoadingScreenApi } from './ReplayLoadingScreenApi';
 import { SpLoadingScreenApi } from './SpLoadingScreenApi';
 import { LoadingScreenApi } from './LoadingScreenApi';
+import type { CampaignOpts } from '@/game/gameopts/GameOpts';
+import { CampaignLoadingScreenApi } from './CampaignLoadingScreenApi';
 export enum LoadingScreenType {
     SinglePlayer = 0,
     MultiPlayer = 1,
     Replay = 2,
-    Lan = 3
+    Lan = 3,
+    Campaign = 4
 }
 interface Rules {
     getMultiplayerCountries(): any[];
@@ -42,9 +45,12 @@ interface GservCon {
 }
 export class LoadingScreenApiFactory {
     constructor(private rules: Rules, private strings: Strings, private uiScene: UiScene, private jsxRenderer: JsxRenderer, private gameResConfig: GameResConfig, private gservCon: GservCon) { }
-    create(type: LoadingScreenType, lanMatchSession?: LanMatchSession): LoadingScreenApi {
+    create(type: LoadingScreenType, lanMatchSession?: LanMatchSession, campaign?: CampaignOpts): LoadingScreenApi {
         const { rules, strings, uiScene, jsxRenderer, gameResConfig, gservCon, } = this;
         switch (type) {
+            case LoadingScreenType.Campaign:
+                if (!campaign) throw new Error('Missing campaign options.');
+                return new CampaignLoadingScreenApi(campaign, rules, strings, uiScene, jsxRenderer);
             case LoadingScreenType.SinglePlayer:
                 return new SpLoadingScreenApi(rules, strings, uiScene, jsxRenderer, gameResConfig);
             case LoadingScreenType.MultiPlayer:

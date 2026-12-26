@@ -37,6 +37,7 @@ interface SidebarModel {
     };
     selectTab(id: any): void;
 }
+import { diploTooltip } from '@/game/campaign/MissionInfo';
 export class Hud extends UiObject {
     private sideType: SideType;
     private useYuriArt: boolean = false;
@@ -93,7 +94,7 @@ export class Hud extends UiObject {
     private menuContentContainer?: any;
     private menuContentContainerInner?: any;
     private menuContent?: any;
-    constructor(sideType: SideType, viewport: Viewport, images: Map<string, any>, palettes: Map<string, any>, cameoFilenames: string[], sidebarModel: SidebarModel, messageList: any, chatHistory: any, debugTextValue: any, debugTextEnabled: any, localPlayer: any, players: any, stalemateDetectTrait: any, countdownTimer: any, jsxRenderer: any, strings: any, commandBarButtonTypes: CommandBarButtonType[], persistentHoverTags: any, useYuriArt: boolean = false) {
+    constructor(sideType: SideType, viewport: Viewport, images: Map<string, any>, palettes: Map<string, any>, cameoFilenames: string[], sidebarModel: SidebarModel, messageList: any, chatHistory: any, debugTextValue: any, debugTextEnabled: any, localPlayer: any, players: any, stalemateDetectTrait: any, countdownTimer: any, jsxRenderer: any, strings: any, commandBarButtonTypes: CommandBarButtonType[], persistentHoverTags: any, useYuriArt: boolean = false, private campaign = false) {
         super(new THREE.Object3D(), new HtmlContainer());
         this.sideType = sideType;
         this.useYuriArt = useYuriArt;
@@ -365,7 +366,7 @@ export class Hud extends UiObject {
             x: diploButtonOffset.x,
             y: creditsImg.height + diploButtonOffset.y,
             onClick: () => this._onDiploButtonClick.dispatch(this, undefined),
-            tooltip: this.strings.get("Tip:DiplomacyButton"),
+            tooltip: this.strings.get(diploTooltip(this.campaign)),
         }), jsx.jsx(SidebarIconButton, {
             image: aggregatedImageData.file,
             palette: sidebarPalette,
