@@ -20,6 +20,12 @@ const SCENARIO_FILE_NAME = /^[A-Za-z0-9_-]+\.map$/i;
 const DIFFICULTY_NAMES = ['easy', 'normal', 'hard'] as const;
 const DEFAULT_DIFFICULTY: CampaignDifficulty = 1;
 
+export function campaignEntry(battles: IniFile, id: string, difficulty: CampaignDifficulty): MissionEntry | undefined {
+    const campaign = readCampaigns(battles).find(entry => entry.id.toUpperCase() === id.toUpperCase());
+    if (!campaign || !SCENARIO_FILE_NAME.test(campaign.scenario)) return undefined;
+    return { campaignId: campaign.id, scenario: campaign.scenario, speed: MISSION_DEFAULT_SPEED, difficulty };
+}
+
 export interface MissionEntry extends CampaignOpts {
     speed: number;
     timestamp?: number;
@@ -40,10 +46,9 @@ export function parseMissionEntry(search: string, loadBattles?: () => IniFile): 
     if (scenario === null) {
         const id = params.get('campaign');
         if (id === null) return undefined;
-        const campaign = loadBattles && readCampaigns(loadBattles()).find(entry =>
-            entry.id.toUpperCase() === id.toUpperCase());
+        const campaign = loadBattles && campaignEntry(loadBattles(), id, DEFAULT_DIFFICULTY);
         if (!campaign) throw new Error(`Unknown campaign "${id}"`);
-        campaignId = campaign.id;
+        campaignId = campaign.campaignId;
         scenario = campaign.scenario;
     }
     if (!SCENARIO_FILE_NAME.test(scenario)) {

@@ -233,7 +233,7 @@ export class SkirmishScreen extends MainMenuScreen {
                 label: this.strings.get('GUI:Back'),
                 tooltip: this.strings.get('STT:SkirmishButtonBack'),
                 isBottom: true,
-                onClick: () => this.controller?.goToScreen(MainMenuScreenType.Home),
+                onClick: () => this.controller?.goToScreen(MainMenuScreenType.SinglePlayer),
             },
         ], true);
     }
@@ -325,7 +325,7 @@ export class SkirmishScreen extends MainMenuScreen {
 
     private handleError(error: any, message: string): void {
         this.errorHandler.handle(error, message, () => {
-            this.controller?.goToScreen(MainMenuScreenType.Home);
+            this.controller?.goToScreen(MainMenuScreenType.SinglePlayer);
         });
     }
 

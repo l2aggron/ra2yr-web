@@ -11,7 +11,7 @@
 //
 // Nothing here decides the outcome: the tap only observes `game.onEnd`, the
 // `PlayerDefeated` event and the `defeated` flags the engine itself sets.
-import { click, toMenu, toSkirmish } from './browser.mjs';
+import { openSkirmish, toMenu, toSkirmish } from './browser.mjs';
 import { EventType } from './game.mjs';
 import { NO_TEAM_ID } from '../../src/game/gameopts/constants.ts';
 
@@ -34,7 +34,7 @@ export const matchTick = (page) => page.evaluate(() =>
 export async function toMatch(page, log, {
     map = null, player = 0, bot = 1, difficulty, playerStart = 0, botStart = 1,
 } = {}) {
-    await click(page, 'Skirmish');
+    await openSkirmish(page);
     await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
     await page.waitForTimeout(3000);
     const countries = await page.evaluate(() =>

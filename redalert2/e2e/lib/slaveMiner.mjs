@@ -9,7 +9,7 @@
 // drift apart the moment one of them was tuned.
 
 import { ObjectType, LandType, orFail } from './game.mjs';
-import { toMenu, toSkirmish, click } from './browser.mjs';
+import { toMenu, toSkirmish, openSkirmish } from './browser.mjs';
 import { OreSpread } from '../../src/game/map/OreSpread.ts';
 import { OverlayTibType } from '../../src/engine/type/OverlayTibType.ts';
 
@@ -80,7 +80,7 @@ export const SCENE_START_POS = 0;
  * with them.
  */
 export async function toYuriSkirmish(page, log, { map = SCENE_MAP, startPos = SCENE_START_POS } = {}) {
-    await click(page, 'Skirmish');
+    await openSkirmish(page);
     await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
     await page.waitForTimeout(3000);
     const countries = await page.evaluate(() =>

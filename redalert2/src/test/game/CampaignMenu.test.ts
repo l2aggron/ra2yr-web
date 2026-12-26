@@ -1,0 +1,172 @@
+import { expect, test, mock } from 'bun:test';
+import { IniFile } from '@/data/IniFile';
+import { Strings } from '@/data/Strings';
+import { MainMenuScreenType as Menu } from '@/gui/screen/ScreenType';
+
+const strings = new Strings({ 'GUI:SinglePlayer': 'Solo', 'GUI:Back': 'Back' });
+function sidebar() {
+    return {
+        buttons: [] as any[], goToScreen: mock(() => {}), showSidebarButtons() {}, toggleMainVideo() {},
+        showVersion() {}, setMainComponent() {}, hideSidebarButtons() {},
+        setSidebarButtons(buttons: any[]) { this.buttons = buttons; },
+    };
+}
+
+test('fixture AC-1 AC-2 first button and slots in both shells', async () => {
+    const { HomeScreen } = await import('@/gui/screen/mainMenu/main/HomeScreen');
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    try {
+        for (const search of ['', '?shell']) {
+            Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { search } } });
+            const screen = new HomeScreen(strings, {} as any, '');
+            const menu = sidebar();
+            screen.setController(menu as any);
+            screen.onEnter();
+            expect(menu.buttons.map(b => b.label)[0]).toBe('Solo');
+            expect(menu.buttons.length).toBeLessThanOrEqual(9);
+            expect(menu.buttons.some(b => ['Skirmish', 'Load Game'].includes(b.label))).toBe(false);
+            menu.buttons[0].onClick();
+            expect(menu.goToScreen).toHaveBeenCalledWith(Menu.SinglePlayer);
+        }
+    } finally {
+        if (previous) Object.defineProperty(globalThis, 'window', previous);
+        else Reflect.deleteProperty(globalThis, 'window');
+    }
+});
+
+test('fixture AC-3 AC-4 single player routes in order', async () => {
+    const { SinglePlayerScreen } = await import('@/gui/screen/mainMenu/main/SinglePlayerScreen');
+    const screen = new SinglePlayerScreen(strings);
+    const menu = sidebar();
+    screen.setController(menu);
+    screen.onEnter();
+    expect(menu.buttons.map(b => b.label)).toEqual(['New Campaign', 'Load Saved Game', 'Skirmish', 'Main Menu']);
+    expect(menu.buttons[3].isBottom).toBe(true);
+    for (const button of menu.buttons) button.onClick();
+    expect(menu.goToScreen.mock.calls).toEqual([[Menu.CampaignSelect], [Menu.LoadGame], [Menu.Skirmish], [Menu.Home]]);
+});
+
+test('fixture AC-15 lobby and load Back', async () => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    if (!previous) Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { search: '' } } });
+    try {
+        const { SkirmishScreen } = await import('@/gui/screen/mainMenu/lobby/SkirmishScreen');
+        const { LoadGameScreen } = await import('@/gui/screen/mainMenu/loadGame/LoadGameScreen');
+        for (const [prototype, method] of [[SkirmishScreen.prototype, 'refreshSidebarButtons'], [LoadGameScreen.prototype, 'updateSidebarButtons']] as const) {
+            const controller = sidebar();
+            const screen = Object.assign(Object.create(prototype), { controller, strings });
+            screen[method]();
+            controller.buttons.find(b => b.label === 'Back').onClick();
+            expect(controller.goToScreen).toHaveBeenCalledWith(Menu.SinglePlayer);
+        }
+    } finally {
+        if (!previous) Reflect.deleteProperty(globalThis, 'window');
+    }
+});
+
+async function campaign() {
+    const { CampaignSelectScreen } = await import('@/gui/screen/mainMenu/main/CampaignSelectScreen');
+    const menu = sidebar();
+    const createGame = mock((..._args: any[]) => {});
+    const alert = mock(() => {});
+    const play = mock(() => {});
+    const frames = [mock(() => {}), mock(() => {})];
+    let value: string | undefined;
+    let view: any;
+    let controls: any;
+    const renderer = { render(tree: any) {
+        const [, ally, soviet, html] = tree.props.children;
+        ally.ref({ setFrame: frames[0] });
+        soviet.ref({ setFrame: frames[1] });
+        view = html.props.props;
+        controls = html.props.component(view).props.children;
+        return [{}];
+    }};
+    const battles = new IniFile('[Battles]\n1=ALL1\n2=SOV1\n[ALL1]\nScenario=a.map\n[SOV1]\nScenario=b.map');
+    let tick: (() => void) | undefined;
+    let elapsed = 0;
+    let period = 0;
+    const advance = (ms: number) => {
+        elapsed += ms;
+        while (tick && elapsed >= period) {
+            elapsed -= period;
+            tick();
+        }
+    };
+    const screen = new CampaignSelectScreen(strings, renderer as any, { createGame } as any,
+        { getItem: () => value, setItem: (_: string, v: string) => { value = v; return true; } },
+        { alert } as any, { play } as any, () => battles, (callback, ms) => {
+            tick = callback;
+            period = ms;
+            elapsed = 0;
+            return () => { tick = undefined; };
+        });
+    screen.setController(menu);
+    screen.onEnter();
+    const emblem = (index: number) => controls[0][index].props.children[0].props;
+    const slider = () => controls[2].props.children[0].props;
+    return { emblem, slider, advance, screen, menu, createGame, alert, play, frames, battles, view: () => view };
+}
+
+test('fixture AC-5 AC-6 AC-7 AC-8 both emblems use the selected difficulty at speed 6', async () => {
+    for (const [id, scenario, difficulty] of [['ALL1', 'A.MAP', 2], ['SOV1', 'B.MAP', 0]] as const) {
+        const c = await campaign();
+        c.slider().onChange({ target: { valueAsNumber: difficulty } });
+        c.emblem(id === 'ALL1' ? 0 : 1).onClick();
+        expect(c.createGame.mock.calls[0][4]).toMatchObject({ gameSpeed: 6, campaign: { campaignId: id, scenario, difficulty } });
+    }
+});
+
+test('fixture missing entry alerts without starting', async () => {
+    const c = await campaign();
+    c.battles.getSection('Battles')!.set('1', 'SOV1');
+    c.view().onSelect('ALL1');
+    expect(c.alert).toHaveBeenCalledTimes(1);
+    expect(c.createGame).not.toHaveBeenCalled();
+});
+
+test('fixture missing scenario cannot start a game', async () => {
+    const c = await campaign();
+    c.battles.getSection('ALL1')!.set('Scenario', '');
+    c.view().onSelect('ALL1');
+    expect(c.createGame).not.toHaveBeenCalled();
+    expect(c.alert).toHaveBeenCalledTimes(1);
+});
+
+test('fixture AC-9 AC-10 AC-14 labels, saved slider and Back', async () => {
+    const c = await campaign();
+    expect(c.slider().value).toBe(1);
+    expect([0, 1, 2].map(c.slider().getLabel)).toEqual(['Easy', 'Normal', 'Hard']);
+    c.slider().onChange({ target: { valueAsNumber: 2 } });
+    c.menu.buttons.find(b => b.label === 'Back').onClick();
+    expect(c.menu.goToScreen).toHaveBeenCalledWith(Menu.SinglePlayer);
+    await c.screen.onLeave();
+    c.screen.onEnter();
+    expect(c.slider().value).toBe(2);
+});
+
+test('fixture AC-11 AC-12 AC-13 advance the menu clock, loop, cancel and reset', async () => {
+    const c = await campaign();
+    for (const [index, sound] of [[0, 'AlliedCampaignSelect'], [1, 'SovietCampaignSelect']] as const) {
+        c.emblem(index).onPointerEnter();
+        c.advance(99);
+        expect(c.frames[index]).not.toHaveBeenCalledWith(1);
+        c.advance(1);
+        expect(c.frames[index]).toHaveBeenLastCalledWith(1);
+        c.advance(399);
+        expect(c.frames[index]).toHaveBeenLastCalledWith(4);
+        expect(c.play).toHaveBeenCalledTimes(index);
+        c.emblem(index).onPointerLeave();
+        c.advance(500);
+        expect(c.frames[index]).toHaveBeenLastCalledWith(0);
+        expect(c.play).toHaveBeenCalledTimes(index);
+        c.emblem(index).onPointerEnter();
+        c.advance(500);
+        expect(c.frames[index]).toHaveBeenLastCalledWith(0);
+        c.advance(600);
+        expect(c.frames[index]).toHaveBeenLastCalledWith(1);
+        expect(c.play).toHaveBeenCalledTimes(index + 1);
+        expect(c.play).toHaveBeenLastCalledWith(sound, expect.anything());
+        c.emblem(index).onPointerLeave();
+    }
+});

@@ -39,37 +39,13 @@ export class HomeScreen implements Screen {
     }
     onEnter(): void {
         console.log('[HomeScreen] Entering home screen');
-        // The native (iOS) build ships a focused menu: Skirmish, Load Game,
-        // LAN and Options. The other entries stay available in web builds
-        // (and their underlying systems remain in the bundle — saves are
-        // built on the replay machinery).
+        // The native shell exposes Single Player, LAN and Options.
         const nativeShell = isNativeShell();
         const buttons: SidebarButton[] = [
             {
-                label: 'Skirmish',
-                tooltip: 'Play a single-player skirmish against the AI',
-                onClick: async () => {
-                    console.log('[HomeScreen] Skirmish clicked');
-                    try {
-                        if (this.controller) {
-                            this.controller.goToScreen(MainMenuScreenType.Skirmish);
-                        }
-                    }
-                    catch (error) {
-                        console.error('[HomeScreen] Failed to navigate to Skirmish:', error);
-                        await this.messageBoxApi.alert('Skirmish - Under Development\n\nThe basic framework is in place, but the following components still need work:\n• Game rules system\n• Map loader\n• AI opponent system\n• Game mode manager', this.strings.get('GUI:OK') || 'OK');
-                    }
-                }
-            },
-            {
-                label: 'Load Game',
-                tooltip: 'Continue a saved skirmish match',
-                onClick: () => {
-                    console.log('[HomeScreen] Load Game clicked');
-                    if (this.controller) {
-                        this.controller.pushScreen(MainMenuScreenType.LoadGame);
-                    }
-                }
+                label: this.strings.has('GUI:SinglePlayer') ? this.strings.get('GUI:SinglePlayer') : 'Single Player',
+                tooltip: this.strings.has('STT:MainButtonSinglePlayer') ? this.strings.get('STT:MainButtonSinglePlayer') : 'Play a single player game',
+                onClick: () => this.controller?.goToScreen(MainMenuScreenType.SinglePlayer),
             },
             ...(!nativeShell
                 ? [

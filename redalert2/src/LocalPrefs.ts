@@ -1,4 +1,5 @@
 export enum StorageKey {
+    CampDifficulty = "_r_campDifficulty",
     GameRes = "_r_gameRes",
     Options = "_r_opts_v3",
     Mixer = "_r_mixer_v3",

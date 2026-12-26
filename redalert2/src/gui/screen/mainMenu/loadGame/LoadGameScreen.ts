@@ -63,7 +63,7 @@ export class LoadGameScreen extends MainMenuScreen {
         }
         catch (error: any) {
             this.errorHandler.handle(error, this.strings.get('GUI:ReplayListError'), () => {
-                this.controller?.goToScreen(MainMenuScreenType.Home);
+                this.controller?.goToScreen(MainMenuScreenType.SinglePlayer);
             });
             return;
         }
@@ -117,7 +117,7 @@ export class LoadGameScreen extends MainMenuScreen {
                 label: this.strings.get('GUI:Back'),
                 isBottom: true,
                 onClick: () => {
-                    this.controller?.goToScreen(MainMenuScreenType.Home);
+                    this.controller?.goToScreen(MainMenuScreenType.SinglePlayer);
                 },
             },
         ]);

@@ -561,7 +561,7 @@ export const click = (page, label) =>
 
 /** The audio-permission OK is gated on a trusted gesture -- a synthetic click
  *  does not satisfy it, so this one goes through the real mouse. */
-async function dismissAudioPrompt(page) {
+export async function dismissAudioPrompt(page) {
     const okPoint = await page.evaluate(() => {
         const element = [...document.querySelectorAll('*')]
             .filter((node) => !node.children.length && /^OK$/i.test((node.textContent ?? '').trim()))
@@ -576,8 +576,18 @@ async function dismissAudioPrompt(page) {
     }
 }
 
-const atMenu = (page, timeout) => page.waitForFunction(
-    () => /Skirmish/i.test(document.getElementById('ra2web-root')?.innerText ?? ''), null, { timeout });
+export const atMenu = (page, timeout) => page.waitForFunction(
+    () => /Single Player/i.test(document.getElementById('ra2web-root')?.innerText ?? ''), null, { timeout });
+
+export async function openSinglePlayer(page) {
+    if (!await click(page, 'Single Player')) throw new Error('Single Player button missing');
+    await page.getByText(/^New Campaign$/i).last().waitFor({ state: 'visible' });
+}
+
+export async function openSkirmish(page) {
+    await openSinglePlayer(page);
+    if (!await click(page, 'Skirmish')) throw new Error('Skirmish button missing');
+}
 
 const mb = (bytes) => (bytes / 1048576).toFixed(0);
 
@@ -617,7 +627,7 @@ export async function waitForShell(page, timeout) {
                 ui: document.getElementById('ra2web-root')?.innerText ?? '',
                 seed: window.__ra2seed ?? null,
             })).catch(() => null);
-            if (state && /Skirmish|OK/.test(state.ui)) return;
+            if (state && /Single Player|OK/.test(state.ui)) return;
             seed = state?.seed ?? seed;
             const seeding = !!seed && !seed.done;
             // Any change counts, not just growth: the seed reloads the page once
@@ -815,7 +825,7 @@ export async function frameGame(page, zoom = config.zoom) {
  */
 export async function toSkirmish(page, { speed = config.gameSpeed, frame = true, map = null, startPos = config.startPos } = {}) {
     if (map) await setLobbyMap(page, map);
-    await click(page, 'Skirmish');
+    await openSkirmish(page);
     await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
     await page.waitForTimeout(3000);
     // Say which side this run played. The index goes in before the lobby exists
@@ -898,7 +908,7 @@ export async function toMission(page, { mission, speed = config.gameSpeed, diffi
             ui: document.getElementById('ra2web-root')?.innerText ?? '',
         })).catch(() => null);
         if (state?.game) break;
-        if (state && /Skirmish/i.test(state.ui)) {
+        if (state && /Single Player/i.test(state.ui)) {
             throw new Error(`the mission entry for "${mission}" fell back to the main menu: ${state.ui.replace(/\n+/g, ' | ').slice(0, 300)}`);
         }
         if (state && /(^|\n)\s*OK\s*($|\n)/.test(state.ui)) await dismissAudioPrompt(page);

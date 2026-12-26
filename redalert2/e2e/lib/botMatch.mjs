@@ -15,7 +15,7 @@
 //     `ReturnOreTask.prototype.onTick` to read, never to write.
 //
 // The verdicts drawn from the tap live in `botVerdicts.mjs` (pure, unit-tested).
-import { click, toMenu, setLobbyMap, setLobbySpeed, setLobbySuperWeapons, gameSpeedState } from './browser.mjs';
+import { openSkirmish, toMenu, setLobbyMap, setLobbySpeed, setLobbySuperWeapons, gameSpeedState } from './browser.mjs';
 import { EventType, revealMap, revealCast, frameCast } from './game.mjs';
 import { config } from './config.mjs';
 import { OrderType } from '../../src/game/order/OrderType.ts';
@@ -24,7 +24,7 @@ import { IsoCoords } from '../../src/engine/IsoCoords.ts';
 import { NO_TEAM_ID, OBS_COUNTRY_ID } from '../../src/game/gameopts/constants.ts';
 
 const openLobby = async (page) => {
-    await click(page, 'Skirmish');
+    await openSkirmish(page);
     await page.waitForFunction(() => !!window.__ra2debug?.skirmishLobby, null, { timeout: 120_000 });
     await page.waitForTimeout(3000);
 };

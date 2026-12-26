@@ -229,6 +229,14 @@ export class MainMenuRootScreen extends RootScreen {
             }
             screen = new screenClass(this.rootController, this.strings, this.jsxRenderer, rules, mapFileLoader, mapList, gameModes, this.localPrefs, this.messageBoxApi, mapDir, this.config.iceServers, this.config.signallingUrl);
         }
+        else if (screenType === MainMenuScreenType.SinglePlayer) {
+            screen = new screenClass(this.strings);
+        }
+        else if (screenType === MainMenuScreenType.CampaignSelect) {
+            const { Engine } = await import('../../../engine/Engine.js');
+            screen = new screenClass(this.strings, this.jsxRenderer, this.rootController, this.localPrefs,
+                this.messageBoxApi, this.sound, () => Engine.getIni('battlemd.ini'));
+        }
         else if (screenType === MainMenuScreenType.Home) {
             screen = new screenClass(this.strings, this.messageBoxApi, this.appVersion, false, false, this.fullScreen);
         }

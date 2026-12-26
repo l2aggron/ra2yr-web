@@ -311,6 +311,8 @@ export class Gui {
         console.log('[Gui] Video source:', videoSrc);
         const subScreens = new Map<MainMenuScreenType, any>();
         subScreens.set(MainMenuScreenType.Home, HomeScreen);
+        subScreens.set(MainMenuScreenType.SinglePlayer, (await import('./gui/screen/mainMenu/main/SinglePlayerScreen.js')).SinglePlayerScreen);
+        subScreens.set(MainMenuScreenType.CampaignSelect, (await import('./gui/screen/mainMenu/main/CampaignSelectScreen.js')).CampaignSelectScreen);
         subScreens.set(MainMenuScreenType.OptionsStorage, StorageScreen);
         const { SkirmishScreen } = await import('./gui/screen/mainMenu/lobby/SkirmishScreen.js');
         subScreens.set(MainMenuScreenType.Skirmish, SkirmishScreen);
