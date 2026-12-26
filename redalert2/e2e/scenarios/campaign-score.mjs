@@ -20,17 +20,19 @@ export async function run({ page, config, expect, log }) {
         return debug?.worldScene && debug.helpers && debug.game?.currentTick > 0;
     }, null, { timeout });
     const mission = await page.evaluate(async () => {
-        const start = performance.now();
         const { Engine } = await import('/src/engine/Engine.ts');
         const { IniFile } = await import('/src/data/IniFile.ts');
         const { ObjectType } = await import('/src/engine/type/ObjectType.ts');
         const { game, gameScreen } = window.__ra2debug;
+        // The clock starts when the loading screen goes; the first frames come later.
+        const lead = gameScreen.missionTimer.elapsed();
+        const start = performance.now() - lead;
         const map = new IniFile(Engine.vfs.openFile('all01umd.map'));
         const ranking = map.getSection('Ranking');
         const get = key => gameScreen.strings.get(key);
         const home = game.map.getStartViewLocation();
         return {
-            start, tick: game.currentTick, speed: game.gameOpts.gameSpeed, scenario: game.gameOpts.campaign.scenario,
+            start, lead, tick: game.currentTick, speed: game.gameOpts.gameSpeed, scenario: game.gameOpts.campaign.scenario,
             anchor: { rx: home.x, ry: home.y }, infantry: ObjectType.Infantry,
             title: get(ranking.getString('UnderParTitle')), message: get(ranking.getString('UnderParMessage')),
             parLabel: get('GUI:ParTime'), yourLabel: get('GUI:YourTime'),
@@ -104,6 +106,8 @@ export async function run({ page, config, expect, log }) {
     const { stop, kills } = await page.evaluate(() => ({ stop: window.__clockStop, kills: window.__missionKills }));
     expect(stop - win.now > 1000, 'AC-4 the clock runs through the savour delay', stop - win.now);
     const seconds = Math.floor((stop - mission.start - (resume.now - pause.now)) / 960);
+    log(`AC-5 the clock led the first sample by ${Math.round(mission.lead)} ms`);
+    expect(mission.lead < 5000, 'AC-5 the clock starts with the mission', mission.lead);
     log(`AC-5 speed 6, ticks ${mission.tick} to ${win.tick}, pause at ${pause.tick}, expected ${seconds} score seconds`);
     await page.locator('.mission-score').waitFor({ state: 'visible', timeout });
     // The in-game caption needs a running game, and it ended.
