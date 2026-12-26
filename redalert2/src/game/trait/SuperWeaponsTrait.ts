@@ -42,21 +42,16 @@ export class SuperWeaponsTrait {
         }
         this.effects = this.effects.filter((e) => e.status !== EffectStatus.Finished);
     }
-    [NotifyPower.onPowerLow](e: any, t: any) {
-        e.superWeaponsTrait
-            ?.getAll()
-            ?.filter((e: any) => e.rules.isPowered)
-            .forEach((e: any) => {
-            this.updateTimer(e, false);
-        });
+    [NotifyPower.onPowerLow](owner: any, game: any) {
+        this.updatePower(owner, false);
     }
-    [NotifyPower.onPowerRestore](e: any, t: any) {
-        e.superWeaponsTrait
-            ?.getAll()
-            ?.filter((e: any) => e.rules.isPowered)
-            .forEach((e: any) => {
-            this.updateTimer(e, true);
-        });
+    [NotifyPower.onPowerRestore](owner: any, game: any) {
+        this.updatePower(owner, true);
+    }
+    private updatePower(owner: any, powered: boolean) {
+        for (const weapon of owner.superWeaponsTrait?.getAll() ?? []) {
+            if (!weapon.oneTimeOnly) this.updateTimer(weapon, powered, true);
+        }
     }
     [NotifyPower.onPowerChange](e: any, t: any) { }
     [NotifyWarpChange.onChange](e: any, t: any) {
@@ -65,18 +60,22 @@ export class SuperWeaponsTrait {
             this.updateTimer(i, !e.owner.powerTrait.isLowPower());
         }
     }
-    private updateTimer(e: any, t: boolean) {
-        const i = this.superWeaponHasValidBuilding(e);
-        if (t && i) {
-            e.resumeTimer();
+    private updateTimer(weapon: any, powered: boolean, powerChanged = false) {
+        const buildings = [...weapon.owner.buildings].filter(building =>
+            building.superWeaponTrait?.getSuperWeapon(building) === weapon);
+        // UpdateSuperWeaponsOwned calls Lose (0x6CB7B0). The sidebar reads this same list.
+        // ceiling: no house-wide sweep on BuildingClass::Dtor (c:53011), sub_451690
+        // (c:69136,69147) or HouseClass::Update_TogglePower (c:210789).
+        if (powerChanged && !buildings.length) {
+            weapon.owner.superWeaponsTrait.remove(weapon.name);
+            return;
         }
-        else {
-            e.pauseTimer();
+        if (powerChanged && !weapon.rules.isPowered) return;
+        if (powered && buildings.some(building => !weapon.rules.isPowered || !building.warpedOutTrait.isActive())) {
+            weapon.resumeTimer();
+        } else {
+            weapon.pauseTimer();
         }
-    }
-    private superWeaponHasValidBuilding(t: any) {
-        return [...t.owner.buildings].find((e: any) => !(e.superWeaponTrait?.getSuperWeapon(e) !== t ||
-            (e.warpedOutTrait.isActive() && t.rules.isPowered)));
     }
     hasActiveEffect(type: SuperWeaponType): boolean {
         return this.effects.some(effect => effect.type === type && effect.status !== EffectStatus.Finished);

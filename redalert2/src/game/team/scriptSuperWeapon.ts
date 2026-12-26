@@ -34,7 +34,10 @@ export function scriptSuperWeapon(team: Team, line: ScriptLine): void {
         return;
     }
     const power = house.powerTrait;
-    if (!weapon.canFire() || power.power < power.drain) {
+    const output = power.getBlackoutDuration() > 0 ? 0 : power.power;
+    // ceiling: at full power retail completes even if a warp holds a ready weapon.
+    // canFire waits for release unless action 129 restarted the held timer.
+    if (!weapon.canFire() || output < power.drain) {
         // A stopped timer keeps chargeTicks. Waiting writes nothing, including +128.
         if (weapon.chargeTicks / weapon.rechargeTicks > 1 - game.rules.general.aiMinorSuperReadyPercent) {
             team.stepCompleted = true;
