@@ -67,7 +67,8 @@ export class RadBeamFx {
     private createLineGeometry(sourcePos: THREE.Vector3, targetPos: THREE.Vector3, amplitude: number): THREE.BufferGeometry {
         const points: number[] = [];
         const distance = targetPos.clone().sub(sourcePos).length() / Coords.LEPTONS_PER_TILE;
-        const segments = 15 * distance;
+        // At least one step: a beam of no length gave 0 / 0 and a geometry of NaN.
+        const segments = Math.max(1, 15 * distance);
         const tempVec = new THREE.Vector3();
         for (let i = 0; i <= segments; i++) {
             const t = i / segments;
