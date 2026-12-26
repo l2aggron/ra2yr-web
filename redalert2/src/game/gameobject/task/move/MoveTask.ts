@@ -496,7 +496,7 @@ export class MoveTask extends Task {
         return true;
     }
     onTick(unit: Unit): boolean {
-        // A trigger or the Chronosphere teleported the unit: teleportUnitToTile ended this move.
+        // MoveTrait drops the locomotor while a task other than a move is in front.
         if (!unit.moveTrait.locomotor) return true;
         // A moving unit replans from its waypoint. Do not latch entry on a step that ends outside.
         if (unit.inPlayfield === false && this.game.map.isWithinBounds(unit.tile) &&
@@ -666,8 +666,10 @@ export class MoveTask extends Task {
                         if (crate) {
                             if (this.game.crateGeneratorTrait.peekInsideCrate(crate, this.game) === PowerupType.Unit) {
                                 this.game.crateGeneratorTrait.pickupCrate(unit, crate, this.game);
-                                // Its event 49 can destroy or teleport the picker.
-                                if (unit.isDestroyed || !unit.moveTrait.locomotor) return true;
+                                // Its event 49 can destroy or teleport the picker. A teleport has emptied the
+                                // order queue; true would tick the orphaned parent task once more.
+                                if (unit.isDestroyed) return true;
+                                if (!unit.moveTrait.locomotor) return false;
                                 const spawnedUnit = this.game.map
                                     .getGroundObjectsOnTile(node.tile)
                                     .find((obj) => obj.isUnit() && !obj.onBridge);
@@ -1057,6 +1059,7 @@ export class MoveTask extends Task {
                     if (unit.isDestroyed) {
                         return true;
                     }
+                    if (!unit.moveTrait.locomotor) return false; // event 49 teleported it, see above
                 }
             }
             if (done) {

@@ -312,12 +312,28 @@ for (const fate of ["destroyed", "teleported"]) {
             } },
         };
         const task = Object.assign(new MoveTask(game, node.tile as any, false), { path: [node] });
-        expect(task.onTick(unit)).toBe(true);
+        // A teleport has emptied the order queue. True would tick the orphaned parent (a dock order) once more.
+        expect(task.onTick(unit)).toBe(fate === "destroyed");
         expect(occupySingleTile).not.toHaveBeenCalled();
     });
 }
 
-test("a move ends when its unit was teleported between ticks", () => {
+test("AC-8 a crate that the trigger destroyed leaves its slot", () => {
+    const { game, trait, crate, unit } = setup(8);
+    Object.assign(trait, { crates: [{ obj: crate, powerup: { type: P.Reveal }, ticksLeft: 1 }] });
+    game.triggers.raiseCratePickup.mockImplementation(() => { crate.isSpawned = false; });
+    expect(trait.pickupCrate(unit, crate, game)).toBeUndefined();
+    expect(trait.debugGetState().crates).toEqual([]);
+});
+
+test("a skirmish Unit crate with no unit draws over its own data too", () => {
+    const { game, trait, unit } = setup(0);
+    Object.assign(trait, { grantUnitPowerup: () => false });
+    expect(trait.grantPowerup(unit, { type: P.Unit, data: undefined }, {}, game)).toBe(P.Money);
+    expect(game.generateRandomInt).toHaveBeenCalledWith(0, 900);
+});
+
+test("a move without a locomotor ends", () => {
     const task = new MoveTask({ map: {} } as any, {} as any, false);
     expect(task.onTick({ moveTrait: { locomotor: undefined, moveState: MoveState.Idle, isDisabled: () => false } } as any)).toBe(true);
 });

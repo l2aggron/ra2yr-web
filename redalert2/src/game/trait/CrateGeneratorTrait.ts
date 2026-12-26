@@ -238,7 +238,11 @@ export class CrateGeneratorTrait implements NotifyTick {
         if (crateObject.rules.crateTrigger) {
             gameState.triggers.raiseCratePickup(unit);
             // The trigger can also move the picker onto this crate, which takes it in a nested call.
-            if (unit.isDestroyed || !crateObject.isSpawned) return undefined;
+            if (unit.isDestroyed) return undefined;
+            if (!crateObject.isSpawned) {
+                this.crates = this.crates.filter(crate => crate.obj !== crateObject);
+                return undefined;
+            }
         }
         const slot = this.crates.find(crate => crate.obj === crateObject);
         const solo = this.usesCampaignImage(crateObject, slot, gameState);
