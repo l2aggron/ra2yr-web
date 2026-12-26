@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import * as THREE from 'three';
-import '@/setupThreeGlobal';
 
+// three.meshline is a UMD bundle that takes THREE from `window` or the global scope.
+(globalThis as any).THREE ??= THREE;
+(globalThis as any).window ??= globalThis;
 const { RadBeamFx } = await import('@/engine/renderable/fx/RadBeamFx');
 
 /** The numbers of the beam's position attribute, at its start and after it has swelled. */
