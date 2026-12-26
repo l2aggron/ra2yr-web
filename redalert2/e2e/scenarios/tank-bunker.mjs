@@ -772,6 +772,28 @@ export async function run({ page, config, expect, table, section, log }) {
         { muzzleFlashArt: muzzle.muzzleFlashArt, anims: muzzle.muzzleAnims,
             peak: watched.muzzleAnimsPeak });
 
+    // The MCV stood on the pad, so the dig-in sent it off, and the nearest cell
+    // off the pad can be the very cell the tank is released to. It is driven
+    // aside, so the exit check below measures the bunker's choice alone.
+    section('the pad was cleared for the tank (dig-in AC-1)');
+    const mcv = await page.evaluate(([rx, ry]) => {
+        const debug = window.__ra2debug;
+        const unit = debug.localPlayer.getOwnedObjects()
+            .find((object) => object.isUnit?.() && object.isSpawned && object.rules.deploysInto);
+        return { id: unit.id, name: unit.name, tile: `${unit.tile.rx},${unit.tile.ry}`,
+            onPad: unit.tile.rx >= rx && unit.tile.rx <= rx + 1 && unit.tile.ry >= ry && unit.tile.ry <= ry + 1 };
+    }, [bunkerWest.tile.rx, bunkerWest.tile.ry]);
+    expect(!mcv.onPad, 'the MCV that stood on the pad is off all four of its cells', mcv);
+    const aside = at(-1, -2);
+    await orderUnits(page, [mcv.id], OrderType.Move, aside.rx, aside.ry);
+    const mcvAside = await sample(page, (id) => {
+        const unit = window.__ra2debug.localPlayer.getOwnedObjects().find((object) => object.id === id);
+        return { tile: `${unit.tile.rx},${unit.tile.ry}`, moving: unit.moveTrait.isMoving() };
+    }, { every: POLL_MS, times: 60, arg: mcv.id,
+        until: (row) => row.tile === `${aside.rx},${aside.ry}` && !row.moving });
+    expect(mcvAside.at(-1).tile !== spot.exitWanted && !mcvAside.at(-1).moving,
+        'the exit cell is free before the release', { mcv: mcvAside.at(-1), exit: spot.exitWanted });
+
     // ---------------------------------------------------------- the undeploy
     await caption(page,
         'tank-bunker · undeploy: closing pair plays once, tank drives out · AC-2, SPEC-TBNK-40');
