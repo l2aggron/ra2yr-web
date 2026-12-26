@@ -28,7 +28,6 @@ export class GameMenu {
     private _onQuit = new EventDispatcher<GameMenu, void>();
     private _onObserve = new EventDispatcher<GameMenu, void>();
     private _onCancel = new EventDispatcher<GameMenu, void>();
-    private _onSave = new EventDispatcher<GameMenu, void>();
     private _onToggleAlliance = new EventDispatcher<GameMenu, any>();
     private _onSendMessage = new EventDispatcher<GameMenu, any>();
     private disposables = new CompositeDisposable();
@@ -47,9 +46,6 @@ export class GameMenu {
     }
     get onCancel() {
         return this._onCancel.asEvent();
-    }
-    get onSave() {
-        return this._onSave.asEvent();
     }
     get onToggleAlliance() {
         return this._onToggleAlliance.asEvent();
@@ -97,13 +93,7 @@ export class GameMenu {
             },
             canSave: this.saveOptions?.enabled,
             onLoad: this.loadSlot ? () => this.showSaves(false) : undefined,
-            onSave: this.saveOptions ? () => this.showSaves(true) : this.isSinglePlayer
-                ? () => {
-                    this.controller!.close();
-                    this._onCancel.dispatch(this);
-                    this._onSave.dispatch(this);
-                }
-                : undefined
+            onSave: this.saveOptions ? () => this.showSaves(true) : undefined,
         });
     }
     close(): void {

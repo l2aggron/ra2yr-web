@@ -1,3 +1,6 @@
+import { DummyBot } from '../bot/DummyBot';
+import { BuiltInBotAdapter } from '../ai/thirdpartbot/builtIn/BuiltInBotAdapter';
+import { BuiltInBot } from '../ai/thirdpartbot/builtIn/bot/bot';
 import { BOT_DOCTRINES, OPENING_BOOKS, COUNTRY_FLAVOR } from '../ai/thirdpartbot/builtIn/bot/strategy/doctrines';
 import { BOT_PERSONALITIES, EASY_BOT_PROFILE, NORMAL_BOT_PROFILE, BRUTAL_BOT_PROFILE } from '../ai/thirdpartbot/builtIn/botProfiles';
 import { BUILDING_NAME_TO_RULES, COLLECTOR_RULES } from '../ai/thirdpartbot/builtIn/bot/logic/building/buildingRules';
@@ -22,11 +25,20 @@ export function isScreenEvent(owner: any, key: string, value: unknown) {
     );
 }
 
+export function canSnapshot(game: any): boolean {
+    for (const adapter of game.botManager?.bots?.values() ?? []) {
+        if (adapter instanceof DummyBot) continue;
+        if (!(adapter instanceof BuiltInBotAdapter) || !((adapter as any).innerBot instanceof BuiltInBot)) return false;
+    }
+    return true;
+}
+
 // ceiling: restore after start and before screen attachment. Uploaded bots
 // have opaque state and must use replay saves.
 // All subscriptions below are installed by GameFactory, Game.init and Game.start.
 // Keep their owners and the dispatcher instances that the unsubscribe closures use.
 export function bindings(game: any) {
+    if (!canSnapshot(game)) throw Error('Cannot snapshot an uploaded bot');
     const anchors = new Map<any, string>();
     const keep = new Map<any, Set<string>>();
     function anchor(path: string, value: any, ...fields: string[]) {
@@ -59,9 +71,8 @@ export function bindings(game: any) {
     let index = 0;
     for (const adapter of game.botManager?.bots?.values() ?? []) {
         const path = 'bots.' + index++;
-        const bot = adapter.innerBot;
-        if (!bot) throw Error('Cannot snapshot an uploaded bot');
         anchor(path, adapter);
+        const bot = adapter.innerBot ?? adapter;
         // The debug list can still point at obsolete grids after a bounds
         // change. The fresh list already references the anchored grids.
         anchor(path + '.inner', bot, '_debugGridCaches');
@@ -125,6 +136,7 @@ export function references(game: any) {
         for (const [key, table] of Object.entries(tables)) add(table, 'botTables/' + key);
         let index = 0;
         for (const adapter of game.botManager.bots.values()) {
+            if (adapter instanceof DummyBot) continue;
             paths.set(adapter.innerBot.logStatus, 'botLog/' + index++);
         }
     }

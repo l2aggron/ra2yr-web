@@ -1,7 +1,8 @@
 import { StorageQuotaError } from '@/data/vfs/StorageQuotaError';
 import { STATE_VERSION } from '@/game/snapshot/stateVersion';
+import { Replay } from '@/network/gamestate/Replay';
 import type { ReplayManager } from '../ReplayManager';
-import { writeSave, type SaveHeader } from './SaveFile';
+import { writeSave, type CampaignHeader } from './SaveFile';
 import { SaveStorage } from './SaveStorage';
 
 export function campaignStorage() {
@@ -10,12 +11,16 @@ export function campaignStorage() {
 
 type Confirm = (key: string) => Promise<boolean>;
 
-export async function saveSlot(store: SaveStorage, description: string,
-    capture: (name: string) => Promise<Uint8Array>, confirm: Confirm, slot?: string) {
+export async function saveSlot(store: SaveStorage | undefined, description: string,
+    capture: (name: string) => Promise<Uint8Array | void>, confirm: Confirm, slot?: string) {
     if (!description.trim()) return 'TXT_MUSTENTER_DESCRIPTION';
     if (slot && !await confirm('TXT_CONFIRM_SAVE')) return;
     try {
-        await store.write(slot ?? SaveStorage.newName(), await capture(description));
+        const bytes = await capture(description);
+        if (bytes) {
+            if (!store) throw Error('Missing save directory');
+            await store.write(slot ?? SaveStorage.newName(), bytes);
+        }
         return 'TXT_GAME_WAS_SAVED';
     } catch (error) {
         if (error instanceof StorageQuotaError) return 'TXT_DISKFULL';
@@ -66,7 +71,7 @@ export function recordGame(snapshot: boolean, startFile: boolean) {
     return !snapshot && !startFile;
 }
 
-type Start = Omit<SaveHeader, 'kind' | 'savedAt' | 'tick' | 'stateVersion'>;
+type Start = Omit<CampaignHeader, 'kind' | 'savedAt' | 'tick' | 'stateVersion'>;
 
 export async function autoSave(store: SaveStorage, input: Start, loaded: boolean) {
     if (loaded) return;
@@ -99,11 +104,17 @@ export async function loadSlot(store: SaveStorage | undefined, row: Slot, manage
         const file = await store.read(row.id);
         if (file.status === 'obsolete') return { error: 'TXT_OBSOLETE_SAVEGAME' };
         if (file.status === 'bad') throw Error(file.reason);
-        const { gameId, timestamp, entry, dataDigest, kind } = file.header;
-        if (kind === 'start') return { start: { gameId, timestamp, entry } };
+        const { gameId, timestamp, dataDigest } = file.header;
+        if (file.header.kind === 'start') return { start: { gameId, timestamp, entry: file.header.entry } };
         const body = await file.readBody();
-        if (!body) throw Error('Missing campaign snapshot');
-        return { snapshot: { gameId, timestamp, entry, dataDigest, speed: body.ui.speed, ...body } };
+        if (!body) throw Error('Missing snapshot');
+        const state = { gameId, timestamp, dataDigest, speed: body.ui.speed, ui: body.ui, snapshot: body.snapshot };
+        if (file.header.kind === 'skirmish') {
+            const replay = new Replay();
+            replay.unserialize(body.replay!);
+            return { replay, playerName: file.header.gameOpts.humanPlayers[0].name, snapshot: state };
+        }
+        return { snapshot: { ...state, entry: file.header.entry } };
     } catch (error) {
         console.warn('[LoadGame]', error);
         return { error: 'TXT_ERROR_LOADING_GAME' };

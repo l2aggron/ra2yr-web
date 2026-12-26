@@ -13,10 +13,15 @@ export interface CampaignInput {
 
 export type CampaignSave = CampaignInput & { snapshot: Snapshot };
 
-/** The caller owns the fresh game and attaches the screen only after this returns. */
-export function resumeCampaign(game: Game, save: CampaignSave): void {
+export function resumeSnapshot(game: Game, save: { snapshot: Snapshot; speed: number }): void {
     game.start();
     restore(game, save.snapshot);
+    game.speed.value = game.desiredSpeed.value = save.speed;
+}
+
+/** The caller owns the fresh game and attaches the screen only after this returns. */
+export function resumeCampaign(game: Game, save: CampaignSave): void {
+    resumeSnapshot(game, save);
     const expected = save.entry;
     const actual = game.gameOpts.campaign;
     const globals = actual?.carryOver?.globals;
@@ -29,12 +34,15 @@ export function resumeCampaign(game: Game, save: CampaignSave): void {
         wanted?.some((value, index) => value !== globals?.[index])) {
         throw new Error('Snapshot differs from campaign input');
     }
-    game.speed.value = game.desiredSpeed.value = save.speed;
 }
 
-export function captureCampaign(game: Game, input: CampaignInput, queue: ActionQueue, turn: () => void): CampaignSave {
+export function pauseForSave(game: Game, queue: ActionQueue, turn: () => void) {
     const ready = () => game.speed.value === Number.EPSILON && !queue.getLast();
     if (!ready()) turn();
     if (!ready()) throw new Error('Campaign must pause and finish pending actions before saving');
+}
+
+export function captureCampaign(game: Game, input: CampaignInput, queue: ActionQueue, turn: () => void): CampaignSave {
+    pauseForSave(game, queue, turn);
     return { ...input, snapshot: encode(game) };
 }

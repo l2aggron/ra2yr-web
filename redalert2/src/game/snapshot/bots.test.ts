@@ -18,6 +18,25 @@ import { NORMAL_BOT_PROFILE } from '../ai/thirdpartbot/builtIn/botProfiles';
 import { Circle, Quadtree } from '@timohausmann/quadtree-ts';
 import { encode, restore } from './index';
 
+import { DummyBot } from '../bot/DummyBot';
+import * as hooks from './hooks';
+
+test('AC-70 dummy restores into the fresh bot, unknown adapters need replay', () => {
+    const a = fixture(), b = fixture();
+    for (const game of [a, b]) {
+        delete game.bot;
+        game.botManager.bots.set('cpu', new DummyBot('cpu', 'Americans'));
+    }
+    const fresh = b.botManager.bots.get('cpu');
+    Object.assign(a.botManager.bots.get('cpu'), { tickRatio: 4, botState: 1, enemyPlayers: ['human'] });
+    restore(b, JSON.parse(JSON.stringify(encode(a))));
+    expect(b.botManager.bots.get('cpu')).toBe(fresh);
+    expect(fresh).toMatchObject({ tickRatio: 4, botState: 1, enemyPlayers: ['human'] });
+    expect(hooks.canSnapshot(b)).toBe(true);
+    b.botManager.bots.set('cpu', {});
+    expect(hooks.canSnapshot(b)).toBe(false);
+});
+
 function fixture(): any {
     const queue = new ActionQueue();
     const botManager = new BotManager(null, queue, null, null, null);

@@ -62,7 +62,7 @@ function fixture() {
     const dialog = new SaveScreen(strings, renderer, boxes, replays);
     const menu = new LoadGameScreen(controller, strings, renderer, boxes, replays);
     for (const screen of [dialog, menu]) screen.setController(controller);
-    const enter = (saving = false) => dialog.onEnter({ inGame: true, save: saving ? save : undefined,
+    const enter = (saving = false, options = save) => dialog.onEnter({ inGame: true, save: saving ? options : undefined,
         load: value => navigation.push(value), back() {} });
     const view = () => form.component(form.props).props.children;
     return { enter, menu, alerts, questions, navigation, replays, legacy, replay, row, store, list, open, write, log,
@@ -167,7 +167,7 @@ test('save flow missing file delete succeeds', async () => {
 
 
 
-test('save flow campaign menu AC-41 AC-42 and skirmish', async () => {
+test('save flow campaign menu AC-41 AC-42 and skirmish AC-73', async () => {
     const { SoundHandler } = await import('./SoundHandler');
     spyOn(SoundHandler.prototype, 'init').mockImplementation(() => {});
     const home = new GameMenuHomeScreen(strings, { isAvailable: () => false } as any);
@@ -197,11 +197,21 @@ test('save flow campaign menu AC-41 AC-42 and skirmish', async () => {
     screen.chronoEffect = { isActive: () => true };
     expect(open().disabled).toBeTrue();
     game.gameOpts = {};
-    expect(open()).toBeDefined();
+    expect(buttons.some(b => b.label === 'GUI:SaveGame')).toBeTrue();
+    expect(open().disabled).toBeTrue();
+    screen.chronoEffect = undefined;
+    expect(open().disabled).toBeFalse();
+    expect(buttons.some(b => b.label === 'GUI:LoadGame')).toBeTrue();
+    game.resultFlagTick = 0;
+    expect(open().disabled).toBeTrue();
+    screen.isSinglePlayer = false;
+    expect(open()).toBeUndefined();
     expect(buttons.some(b => b.label === 'GUI:LoadGame')).toBeFalse();
 });
 
-test('save flow AC-54 AC-56 snapshot starts and ends without start file or replay', async () => {
+for (const skirmish of [false, true]) test(skirmish
+    ? 'AC-71 skirmish resumes recording without catch-up or start file'
+    : 'save flow AC-54 AC-56 snapshot starts and ends without start file or replay', async () => {
     const { encode } = await import('@/game/snapshot');
     const { CompositeDisposable } = await import('@/util/disposable/CompositeDisposable');
     const { MapSupport } = await import('@/engine/MapSupport');
@@ -211,6 +221,8 @@ test('save flow AC-54 AC-56 snapshot starts and ends without start file or repla
     const campaign = { scenario: 'test.map', difficulty: 1 };
     const game: any = { id: 'test', startTimestamp: 1000, rules: {}, gameOpts: { campaign, gameSpeed: 6 }, currentTick: 5,
         speed: { value: 6 }, desiredSpeed: { value: 6 }, getHash() { return this.currentTick; } };
+    if (skirmish) game.gameOpts = { gameSpeed: 6, mapName: 'custom.map', mapOfficial: false,
+        humanPlayers: [{ name: 'Commander' }], aiPlayers: [] };
     const snapshot = encode(game);
     Object.assign(game, { start() {}, getPlayerByName() { return {}; } });
     const f = fixture();
@@ -233,6 +245,29 @@ test('save flow AC-54 AC-56 snapshot starts and ends without start file or repla
     const location = window.location;
     Object.assign(window, { location: { search: '?movies=0' } });
     try {
+        if (skirmish) {
+            const { Replay } = await import('@/network/gamestate/Replay');
+            const prefix = Object.assign(new Replay(), {
+                gameId: game.id, gameTimestamp: 1, gameOpts: game.gameOpts, finishedTick: 5,
+                hashCheckpoints: [{ tick: 3, hash: 9 }],
+            });
+            const ui = { speed: 4, tab: 1 };
+            game.currentTick = 0;
+            await screen.onEnter({ loaded: { replay: prefix, playerName: 'Commander',
+                snapshot: { snapshot, dataDigest: '00000001', speed: ui.speed, ui } } });
+            expect(game.currentTick).toBe(5);
+            expect(screen.playerName).toBe('Commander');
+            expect(screen.onGameStart.mock.calls[0][6]).toBe(ui);
+            expect(screen.gameTurnMgr.resumeActionsByTick).toBeUndefined();
+            expect(start).not.toHaveBeenCalled();
+            const replay = screen.onGameStart.mock.calls[0][5];
+            expect(replay.hashCheckpoints).toEqual(prefix.hashCheckpoints);
+            expect(replay.hashCheckpoints).not.toBe(prefix.hashCheckpoints);
+            screen.gameResult = { isVictory: true };
+            await screen.onGameEnd(game, undefined, {}, replay);
+            expect(screen.saveReplay).toHaveBeenCalledWith(replay);
+            return;
+        }
         await screen.onEnter({ campaignSave: { entry: { ...campaign, speed: 6 }, snapshot,
             dataDigest: '00000001', speed: 6, ui: {} } });
         expect(screen.onGameStart).toHaveBeenCalled();
@@ -315,4 +350,24 @@ test('save flow another tab removed a legacy file during deletion', async () => 
     await f.click(1);
     expect(f.alerts).toEqual([]);
     expect(f.rows()).toEqual([]);
+});
+
+test('AC-70 uploaded bot saves a named replay from the dialog', async () => {
+    const { ThirdPartyBotAdapter } = await import('@/game/ai/thirdpartbot/ThirdPartyBotAdapter');
+    const { Replay } = await import('@/network/gamestate/Replay');
+    const f = fixture();
+    const screen = Object.assign(Object.create(GameScreen.prototype), {
+        isSinglePlayer: true, gameAnimationLoop: {}, replay: Object.assign(new Replay(), f.replay),
+        replayManager: { saveReplay: mock(async () => 'saved') },
+    });
+    const game = { currentTick: 123, gameOpts: f.replay.gameOpts, speed: { value: Number.EPSILON },
+        botManager: { bots: new Map() } };
+    const options = screen.saveMenuOptions(game, { getLast() {} });
+    game.botManager.bots.set('ai', Object.create(ThirdPartyBotAdapter.prototype));
+    await f.enter(true, options);
+    f.input().onChange({ target: { value: 'My match' } });
+    await f.click();
+    expect(screen.replayManager.saveReplay).toHaveBeenCalledWith(
+        expect.objectContaining({ name: '[SAVE] My match', finishedTick: 123 }), true);
+    expect(f.write).not.toHaveBeenCalled();
 });

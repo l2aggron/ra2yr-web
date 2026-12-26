@@ -37,6 +37,11 @@ export interface ReplayHeader {
     gameOptsSerialized: string;
 }
 
+// The replay stores whole seconds. The skirmish lobby seeds GameFactory in milliseconds.
+export function skirmishTimestamp(replay: Pick<Replay, 'gameTimestamp'>) {
+    return replay.gameTimestamp * 1000;
+}
+
 export class Replay {
     public static readonly extension = '.ra2replay';
 
@@ -59,6 +64,15 @@ export class Replay {
 
     public static sanitizeFileName(filename: string): string {
         return filename.replace(/[<>:"/\\|?*]/g, '_');
+    }
+
+    copyHistory(source: Replay): void {
+        this.gameId = source.gameId;
+        this.gameTimestamp = source.gameTimestamp;
+        this.gameOpts = source.gameOpts;
+        this.actionRecords = source.actionRecords.map(record => ({ ...record }));
+        this.eventRecords = source.eventRecords.map(record => ({ ...record }));
+        this.hashCheckpoints = [...source.hashCheckpoints];
     }
 
     finish(currentTick: number): void {

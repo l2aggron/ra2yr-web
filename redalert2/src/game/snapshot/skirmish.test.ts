@@ -1,3 +1,15 @@
+import '@/game/GameFactory';
+import { listSlots, loadSlot } from '@/gui/save/SaveActions';
+import { SaveStorage } from '@/gui/save/SaveStorage';
+import { writeSave, readHeader } from '@/gui/save/SaveFile';
+import { STATE_VERSION } from './stateVersion';
+import { Replay, skirmishTimestamp } from '@/network/gamestate/Replay';
+import { ReplayTurnManager } from '@/network/gamestate/ReplayTurnManager';
+import { ReplayRecorder } from '@/network/gamestate/ReplayRecorder';
+import { ActionFactory } from '../action/ActionFactory';
+import { ActionFactoryReg } from '../action/ActionFactoryReg';
+import { ActionType } from '../action/ActionType';
+import { OrderType } from '../order/OrderType';
 import { SoloPlayTurnManager } from '@/network/gamestate/SoloPlayTurnManager';
 import { expect, test } from 'bun:test';
 import { encode, restore, compress, decompress } from './index';
@@ -13,17 +25,22 @@ import {
     locateGameRes,
     type HeadlessEngine,
 } from '@/test/support/headlessGame';
-// Run each save in a separate process with SKIRMISH_TICK=300, 1500, 4500 or 9000.
+import { EventType } from '../event/EventType';
+
+// One save per process. Set SKIRMISH_TICK=300, 1500, 4500 or 9000,
+// SKIRMISH_CASE=dummy, effects or replay, or SKIRMISH_SIZE=1.
+const dummy = process.env.SKIRMISH_CASE === 'dummy';
+const effects = process.env.SKIRMISH_CASE === 'effects';
 const tick = Number(process.env.SKIRMISH_TICK ?? 300);
 const large = process.env.SKIRMISH_SIZE === '1';
 const res = locateGameRes();
 const MAP_NAME = large ? 'xmp27t8.map' : 'xeb5.map';
 const BATTLE_MODE_ID = 1;
-const SEED_GAME_ID = 'determinism-double-run';
+const SEED_GAME_ID = process.env.SKIRMISH_CASE === 'replay' ? '0' : 'determinism-double-run';
 const SEED_TIMESTAMP = 1_765_670_400_000;
 const SCRIPTED_PLAYER = 'Scripted';
 
-async function start(engine: HeadlessEngine) {
+async function start(engine: HeadlessEngine, recording?: Replay, playback?: Replay) {
     const mapFile = loadMapFile(engine, MAP_NAME);
     // Engine.rules, not Engine.getRules(): the getter prints the whole IniFile.
     const rules = new Rules(Engine.rules!);
@@ -39,10 +56,10 @@ async function start(engine: HeadlessEngine) {
         credits: 10000,
         unitCount: 0,
         shortGame: true,
-        superWeapons: false,
+        superWeapons: effects,
         buildOffAlly: false,
         mcvRepacks: true,
-        cratesAppear: false,
+        cratesAppear: effects,
         destroyableBridges: true,
         multiEngineer: false,
         noDogEngiKills: false,
@@ -56,37 +73,110 @@ async function start(engine: HeadlessEngine) {
             { name: SCRIPTED_PLAYER, countryId: countryId('Americans'), colorId: 0, startPos: 0, teamId: NO_TEAM_ID },
         ],
         aiPlayers: Array.from({ length: large ? 7 : 3 }, (_, i) => ({
-            difficulty: AiDifficulty.Brutal,
+            difficulty: dummy && !i ? AiDifficulty.Medium : AiDifficulty.Brutal,
             countryId: countryId(['Russians', 'YuriCountry', 'Americans'][i % 3]),
             colorId: i + 1, startPos: i + 1, teamId: NO_TEAM_ID,
         })),
     };
     const game = await createHeadlessGame({
-        mapFile, gameOpts, gameId: SEED_GAME_ID, timestamp: SEED_TIMESTAMP, localPlayerName: SCRIPTED_PLAYER,
+        mapFile, gameOpts: playback?.gameOpts ?? gameOpts, gameId: playback?.gameId ?? SEED_GAME_ID,
+        timestamp: playback ? skirmishTimestamp(playback) : SEED_TIMESTAMP, localPlayerName: SCRIPTED_PLAYER,
     });
-    const turns = new SoloPlayTurnManager(game, game.getPlayerByName(SCRIPTED_PLAYER), new ActionQueue());
+    const queue = new ActionQueue(), actionFactory = new ActionFactory();
+    new ActionFactoryReg().register(actionFactory, game, SCRIPTED_PLAYER);
+    const player = game.getPlayerByName(SCRIPTED_PLAYER);
+    const turns = new SoloPlayTurnManager(game, player, queue, undefined,
+        recording && new ReplayRecorder(game, recording));
     turns.init();
     game.start();
-    return { game, turns, dispose() { turns.dispose(); game.dispose(); } };
+    return { game, turns, queue, player, actionFactory, dispose() { turns.dispose(); game.dispose(); } };
 }
 
-test.skipIf(!res.dir)(large ? 'AC-68/69 largest stock Battle map' : 'AC-61/62/63 skirmish at ' + tick, async () => {
+function saveFile(game: Awaited<ReturnType<typeof start>>['game'], replay: Replay) {
+    const save = game.currentTick;
+    const snapshot = encode(game);
+    Object.assign(replay, { gameId: SEED_GAME_ID, gameTimestamp: SEED_TIMESTAMP / 1000, gameOpts: game.gameOpts });
+    replay.finish(save);
+    return writeSave({
+        kind: 'skirmish', gameOpts: game.gameOpts, gameId: SEED_GAME_ID, timestamp: SEED_TIMESTAMP,
+        name: 'Seven bots', savedAt: SEED_TIMESTAMP, tick: save,
+        engineVersion: 'test', stateVersion: STATE_VERSION, dataDigest: '00000000',
+    }, { snapshot, replay: replay.serialize(), ui: { speed: 4, timerMs: 0, camera: { x: 0, y: 0 }, zoom: 1, tab: 0, inputLocked: false } });
+}
+
+test.skipIf(!res.dir || process.env.SKIRMISH_CASE !== 'replay')('AC-71 replay from tick zero', async () => {
     const engine = await loadHeadlessEngine(res.dir!);
-    const a = await start(engine);
+    const prefix = new Replay();
+    const a = await start(engine, prefix);
+    const continued = new Replay();
+    const b = await start(engine, continued);
+    try {
+        Object.assign(prefix, { gameId: SEED_GAME_ID, gameTimestamp: SEED_TIMESTAMP / 1000, gameOpts: a.game.gameOpts });
+        const select = a.actionFactory.create(ActionType.SelectUnits);
+        select.unitIds = a.player.getOwnedObjects().map((obj: any) => obj.id);
+        a.queue.push(select);
+        const deploy = a.actionFactory.create(ActionType.OrderUnits);
+        deploy.orderType = OrderType.DeploySelected;
+        a.queue.push(deploy);
+        for (let i = 0; i < 320; i++) a.turns.doGameTurn(0);
+        prefix.finish(a.game.currentTick);
+        const store = new SaveStorage();
+        await store.write(SaveStorage.newName(), await saveFile(a.game, prefix));
+        const [row] = await listSlots(store);
+        const loaded = await loadSlot(store, row, undefined!);
+        if (!loaded.snapshot || !loaded.replay) throw Error('Missing skirmish data');
+        restore(b.game, loaded.snapshot.snapshot);
+        continued.copyHistory(loaded.replay);
+        expect(b.turns.isResuming()).toBeFalse();
+        b.game.onEnd.subscribe(() => continued.finish(b.game.currentTick));
+        for (let i = 0; i < 300; i++) b.turns.doGameTurn(0);
+        b.queue.push(b.actionFactory.create(ActionType.ObserveGame));
+        for (let i = 0; !continued.finishedTick && i < 500; i++) b.turns.doGameTurn(0);
+        expect(continued.finishedTick).toBeGreaterThan(620);
+        const final = new Replay();
+        final.unserialize(continued.serialize());
+        expect(final.actionRecords.map(action => action.tick)).toEqual([0, 0, 620]);
+        expect(final.hashCheckpoints.map(cp => cp.tick)).toEqual([300, 600]);
+        const c = await start(engine, undefined, final);
+        try {
+            const playback = new ReplayTurnManager(c.game, final, c.actionFactory);
+            playback.init();
+            try {
+                for (let i = 0; i <= final.finishedTick; i++) playback.doGameTurn(0);
+                expect(playback.isFinished()).toBeTrue();
+            } finally { playback.dispose(); }
+            expect(c.game.currentTick).toBe(b.game.currentTick);
+            expect(c.game.getHash()).toBe(b.game.getHash());
+            console.log(JSON.stringify({ tick: c.game.currentTick, hash: c.game.getHash() }));
+        } finally { c.dispose(); }
+    } finally { b.dispose(); a.dispose(); }
+}, 600_000);
+
+test.skipIf(!res.dir || process.env.SKIRMISH_CASE === 'replay')(large ? 'AC-68/69 largest stock Battle map' : 'AC-61/62/63 skirmish at ' + (effects ? 9000 : tick), async () => {
+    const engine = await loadHeadlessEngine(res.dir!);
+    const replay = new Replay();
+    const a = await start(engine, large ? replay : undefined);
     try {
         expect(a.game.botManager.bots.size).toBe(large ? 7 : 3);
-        const save = large ? 9000 : tick;
+        const save = large || effects ? 9000 : tick;
+        const launches: number[] = [], pickups: number[] = [];
+        if (effects) a.game.events.subscribe((event: any) => {
+            if (event.type === EventType.SuperWeaponActivate) launches.push(a.game.currentTick);
+            if (event.type === EventType.CratePickup) pickups.push(a.game.currentTick);
+        });
         for (let i = 0; i < save; i++) a.turns.doGameTurn(0);
         expect(a.game.currentTick).toBe(save);
         const before = performance.now();
-        const bytes = await compress(encode(a.game));
-        const ms = performance.now() - before;
         if (large) {
-            console.log({ save, ms, bytes: bytes.length });
+            const bytes = await saveFile(a.game, replay);
+            const ms = performance.now() - before;
+            console.log(JSON.stringify({ save, ms, bytes: bytes.length }));
+            expect((await readHeader(new Blob([bytes]))).status).toBe('ok');
             expect(ms).toBeLessThanOrEqual(4000);
             expect(bytes.length).toBeLessThanOrEqual(12_000_000);
             return;
         }
+        const bytes = await compress(encode(a.game));
         const b = await start(engine);
         try {
             const file = await decompress(bytes);
@@ -97,6 +187,10 @@ test.skipIf(!res.dir)(large ? 'AC-68/69 largest stock Battle map' : 'AC-61/62/63
                 b.turns.doGameTurn(0);
                 expect(a.game.currentTick).toBe(save + i);
                 expect(b.game.getHash()).toBe(a.game.getHash());
+            }
+            if (effects) {
+                console.log(JSON.stringify({ save, launches, pickups }));
+                expect(launches.length + pickups.length).toBeGreaterThan(0);
             }
             expect(JSON.stringify(encode(b.game)) === JSON.stringify(encode(a.game))).toBe(true);
         } finally {

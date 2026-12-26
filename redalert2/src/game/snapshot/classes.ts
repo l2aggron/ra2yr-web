@@ -14,6 +14,7 @@ import { SellObjectAction } from '@/game/action/SellObjectAction';
 import { ToggleAllianceAction } from '@/game/action/ToggleAllianceAction';
 import { ToggleRepairAction } from '@/game/action/ToggleRepairAction';
 import { UpdateQueueAction } from '@/game/action/UpdateQueueAction';
+import { DummyBot } from '../bot/DummyBot';
 import { BuiltInBot } from '@/game/ai/thirdpartbot/builtIn/bot/bot';
 import { AiTriggerDatabase } from '@/game/ai/thirdpartbot/builtIn/bot/logic/ai-ini/aiTriggerDb';
 import { MatchAwarenessImpl } from '@/game/ai/thirdpartbot/builtIn/bot/logic/awareness';
@@ -536,6 +537,7 @@ export const classes = new Map<string, Function>([
     ['BasicIncrementalGridCache', BasicIncrementalGridCache],
     ['BatchableAction', BatchableAction],
     ['BuildSpaceCache', BuildSpaceCache],
+    ['DummyBot', DummyBot],
     ['BuiltInBot', BuiltInBot],
     ['BuiltInBotAdapter', BuiltInBotAdapter],
     ['Circle', Circle],

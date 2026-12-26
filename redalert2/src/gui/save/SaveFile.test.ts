@@ -106,3 +106,33 @@ describe('R2SV', () => {
         await expect(file.writeSave(header, invalid as file.SaveBody)).rejects.toThrow(error);
     });
 });
+
+test('AC-71 skirmish replay stays in the body and matches the header', async () => {
+    const { Replay } = await import('@/network/gamestate/Replay');
+    const { entry: _, ...common } = header;
+    const player = { countryId: -2, colorId: -2, startPos: -2, teamId: -2 };
+    const gameOpts = {
+        gameMode: 1, gameSpeed: 6, credits: 10000, unitCount: 0, shortGame: true, superWeapons: true,
+        buildOffAlly: false, mcvRepacks: true, cratesAppear: true, destroyableBridges: true,
+        multiEngineer: false, noDogEngiKills: false, mapName: 'test.map', mapTitle: 'Test',
+        mapDigest: '', mapSizeBytes: 55, maxSlots: 2, mapOfficial: false,
+        humanPlayers: [{ ...player, name: 'human' }], aiPlayers: [undefined, { ...player, difficulty: 1 }],
+    };
+    const skirmish = { ...common, kind: 'skirmish' as const, gameOpts };
+    const replay = Object.assign(new Replay(), { gameId: header.gameId, gameTimestamp: 1, finishedTick: 5, gameOpts });
+    const data = { ...body, snapshot: { ...body.snapshot, gameOpts }, replay: replay.serialize() };
+    const blob = new Blob([await file.writeSave(skirmish, data)]);
+    const loaded = await file.readHeader(blob);
+    if (loaded.status !== 'ok') throw Error(loaded.status);
+    expect(loaded.header).not.toHaveProperty('replay');
+    expect((await loaded.readBody())?.replay).toBe(data.replay);
+    for (const change of [{ aiPlayers: [{ ...player, difficulty: 1, startPos: 8 }] },
+        { aiPlayers: [{ ...player, difficulty: 0, extra: true }] },
+        { extra: true }, { mapName: '../test.map' }, { gameSpeed: 7 },
+        { humanPlayers: [{ ...player, name: 'human', extra: true }] },
+        { aiPlayers: [{ ...player, difficulty: 5 }] }]) {
+        expect((await file.readHeader(raw({ ...skirmish, entry: undefined, gameOpts: { ...gameOpts, ...change } }))).status).toBe('bad');
+    }
+    replay.finish(6);
+    await expect(file.writeSave(skirmish, { ...data, replay: replay.serialize() })).rejects.toThrow();
+});

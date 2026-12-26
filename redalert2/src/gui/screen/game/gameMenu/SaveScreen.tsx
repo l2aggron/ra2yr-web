@@ -11,7 +11,8 @@ import { GameMenuScreen } from '../GameMenuScreen';
 
 export interface SaveOptions {
     mission: string;
-    capture(name: string): Promise<Uint8Array>;
+    replayOnly?: boolean;
+    capture(name: string): Promise<Uint8Array | void>;
     enabled(): boolean;
 }
 
@@ -93,7 +94,7 @@ export class SaveScreen extends GameMenuScreen {
         const submit = () => run(async () => {
             if (save) {
                 if (!save.enabled()) return;
-                const store = await campaignStorage();
+                const store = save.replayOnly ? undefined : await campaignStorage();
                 let showing = false;
                 let message;
                 try {
@@ -163,7 +164,7 @@ export class SaveScreen extends GameMenuScreen {
             const replays = save ? undefined : this.replays;
             let rows: Slot[];
             try {
-                rows = await listSlots(await campaignStorage(), replays);
+                rows = save?.replayOnly ? [] : await listSlots(await campaignStorage(), replays);
                 listErrorShown = false;
             } catch (error) {
                 console.warn('[SaveScreen] Cannot list saves', error);

@@ -46,14 +46,14 @@ export function disposeSnapshotGame(game: { dispose(): void }): void {
 
 export class GameLoader {
     constructor(private appVersion: string, private workerHostApi: any, private cdnResourceLoader: any, private appResourceLoader: any, private rules: any, private gameModes: any, private sound: any, private iniLogger: any, private actionLogger: any, private speedCheat: any, private gameResConfig: any, private vxlGeometryPool: any, private buildingImageDataCache: any, private debugBotIndex: any, private devMode: boolean) { }
-    async load(gameId: string, timestamp: number, gameOptions: any, mapFile: any, playerName: string, isSinglePlayer: boolean, loadingScreenApi: any, cancellationToken?: any, snapshotLoad = false, campaignMap?: Uint8Array): Promise<any> {
+    async load(gameId: string, timestamp: number, gameOptions: any, mapFile: any, playerName: string, isSinglePlayer: boolean, loadingScreenApi: any, cancellationToken?: any, snapshotLoad = false, saveMap?: Uint8Array): Promise<any> {
         const loadingPlayerInfos = this.resolveLoadingPlayerInfos(gameId, timestamp, gameOptions);
         loadingScreenApi.start(loadingPlayerInfos, gameOptions.mapTitle, playerName);
         const pending: PendingSnapshot | undefined = snapshotLoad ? {} : undefined;
         try {
             this.workerHostApi?.warmUpPool?.();
             return await this.doLoad(gameId, timestamp, gameOptions, mapFile, playerName, isSinglePlayer, loadingScreenApi, cancellationToken,
-                campaignMap, pending);
+                saveMap, pending);
         }
         catch (error) {
             if (pending?.game) disposeSnapshotGame(pending.game);
@@ -74,7 +74,7 @@ export class GameLoader {
             countryId: generatedCountries.get(player) ?? player.countryId,
         }));
     }
-    private async doLoad(gameId: string, timestamp: number, gameOptions: any, mapFile: any, playerName: string, isSinglePlayer: boolean, loadingScreenApi: any, cancellationToken?: any, campaignMap?: Uint8Array, pending?: PendingSnapshot): Promise<any> {
+    private async doLoad(gameId: string, timestamp: number, gameOptions: any, mapFile: any, playerName: string, isSinglePlayer: boolean, loadingScreenApi: any, cancellationToken?: any, saveMap?: Uint8Array, pending?: PendingSnapshot): Promise<any> {
         if (!Engine.vfs) {
             throw new Error('Virtual File System not initialized');
         }
@@ -96,7 +96,7 @@ export class GameLoader {
         if (!this.devMode && botsLib.version !== this.appVersion) {
             throw new Error(`Bot library version mismatch. Expected ${this.appVersion}, but got ${botsLib.version}`);
         }
-        const { game, theater, dataDigest } = await this.createGame(gameId, timestamp, gameOptions, mapFile, isSinglePlayer, botsLib, campaignMap, pending);
+        const { game, theater, dataDigest } = await this.createGame(gameId, timestamp, gameOptions, mapFile, isSinglePlayer, botsLib, saveMap, pending);
         if (pending) pending.game = game;
         let hudSide = SideType.GDI;
         let localPlayer: any;
@@ -270,7 +270,7 @@ export class GameLoader {
             onProgress?.(100);
         }
     }
-    private async createGame(gameId: string, timestamp: number, gameOptions: any, mapFile: any, isSinglePlayer: boolean, botsLib: any, campaignMap?: Uint8Array, pending?: PendingSnapshot): Promise<{
+    private async createGame(gameId: string, timestamp: number, gameOptions: any, mapFile: any, isSinglePlayer: boolean, botsLib: any, saveMap?: Uint8Array, pending?: PendingSnapshot): Promise<{
         game: any;
         theater: any;
         dataDigest?: string;
@@ -291,8 +291,8 @@ export class GameLoader {
         const theaterSettings = Engine.getTheaterSettings(activeEngine, mapFile.theaterType);
         const theaterIni = Engine.getTheaterIni(activeEngine, mapFile.theaterType);
         const rules = Engine.getRules(), art = Engine.getArt(), ai = Engine.getAi();
-        const data = gameOptions.campaign && campaignMap
-            ? campaignData(campaignMap, rules, art, ai, rulesIni, mixinRulesInis, theaterIni)
+        const data = saveMap
+            ? campaignData(saveMap, rules, art, ai, rulesIni, mixinRulesInis, theaterIni)
             : undefined;
         const tileSets = new TileSets(theaterIni);
         tileSets.loadTileData(Engine.getTileData(), theaterSettings.extension);

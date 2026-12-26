@@ -52,7 +52,7 @@ for (const reason of ['result', 'chrono', 'leaving']) {
         screen.gameAnimationLoop = reason === 'leaving' ? undefined : {};
         screen.chronoEffect = { isActive: () => reason === 'chrono' };
         const game = { localResult: reason === 'result' ? 'win' : undefined };
-        expect(() => screen.captureCampaignSave(game, {})).toThrow('Cannot save campaign');
+        expect(() => screen.pauseForCapture(game, {})).toThrow('Cannot save game');
     });
 }
 

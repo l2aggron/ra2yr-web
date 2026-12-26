@@ -16,6 +16,7 @@ import { EvaSpecs } from '@/engine/sound/EvaSpecs';
 import { HudFactory } from '@/gui/screen/game/HudFactory';
 import { Minimap } from '@/gui/screen/game/component/Minimap';
 import { SideType } from '@/game/SideType';
+import { skirmishTimestamp } from '@/network/gamestate/Replay';
 import { ReplayTurnManager } from '@/network/gamestate/ReplayTurnManager';
 import { ActionFactory } from '@/game/action/ActionFactory';
 import { ActionFactoryReg } from '@/game/action/ActionFactoryReg';
@@ -266,7 +267,9 @@ export class ReplayScreen extends RootScreen {
                 return;
             }
             const mapFile = new MapFile(mapFileData);
-            gameData = await this.gameLoader.load(gameId, gameTimestamp, gameOpts, mapFile, undefined, gameOpts.humanPlayers.length === 1, loadingScreenApi);
+            const solo = gameOpts.humanPlayers.length === 1;
+            const timestamp = solo ? skirmishTimestamp(params.replay) : gameTimestamp;
+            gameData = await this.gameLoader.load(gameId, timestamp, gameOpts, mapFile, undefined, solo, loadingScreenApi);
         }
         catch (error: any) {
             let message: string;

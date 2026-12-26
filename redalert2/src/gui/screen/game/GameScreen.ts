@@ -27,7 +27,7 @@ import { EvaSpecs, VoxType } from '@/engine/sound/EvaSpecs';
 import { SideType } from '@/game/SideType';
 import { HudFactory } from '@/gui/screen/game/HudFactory';
 import { Minimap } from '@/gui/screen/game/component/Minimap';
-import { Replay } from '@/network/gamestate/Replay';
+import { Replay, skirmishTimestamp } from '@/network/gamestate/Replay';
 import { ReplayRecorder } from '@/network/gamestate/ReplayRecorder';
 import { SoloPlayTurnManager } from '@/network/gamestate/SoloPlayTurnManager';
 import { LanDesyncInfo, LanLagDialogEvent, LanLockstepTurnManager } from '@/network/lan/LanLockstepTurnManager';
@@ -73,7 +73,9 @@ import { readMissionInfo } from '@/game/campaign/MissionInfo';
 import { campaignStorage, canSave, recordGame, tryAutoSave } from '@/gui/save/SaveActions';
 import { readHeader, writeSave } from '@/gui/save/SaveFile';
 import { STATE_VERSION } from '@/game/snapshot/stateVersion';
-import { captureCampaign, resumeCampaign, type CampaignSave } from '@/game/snapshot/loadCampaign';
+import { encode, type Snapshot } from '@/game/snapshot';
+import { canSnapshot } from '@/game/snapshot/hooks';
+import { pauseForSave, resumeSnapshot, resumeCampaign, type CampaignSave } from '@/game/snapshot/loadCampaign';
 import { createCampaignGameOpts, startMission, type MissionEntry } from '@/game/gameopts/CampaignGameOpts';
 import type { MapBasic } from '@/data/map/MapBasic';
 import { disposeSnapshotGame } from './GameLoader';
@@ -127,8 +129,8 @@ export class GameScreen extends RootScreen {
     private playerName = '';
     private returnTo?: any;
     private debugMapFile?: any;
-    /** CRC of the map and the rules data this campaign started from; a save carries it. */
-    private campaignDigest?: string;
+    /** CRC of the map and the rules data this game started from; a save carries it. */
+    private saveDigest?: string;
     private pausedAtSpeed?: number;
     private missionBasic?: MapBasic;
     private radar?: RadarTransmission;
@@ -173,11 +175,11 @@ export class GameScreen extends RootScreen {
             if (loaded?.replay) {
                 const { replay, playerName } = loaded;
                 return await this.enterGame({
-                    create: true, gameId: replay.gameId, timestamp: replay.gameTimestamp * 1000,
+                    create: true, gameId: replay.gameId, timestamp: skirmishTimestamp(replay),
                     playerName, gameOpts: replay.gameOpts, singlePlayer: true, tournament: false,
                     mapTransfer: false, createPrivateGame: false, gservUrl: '', resumeReplay: replay,
                     returnTo: new MainMenuRoute(MainMenuScreenType.Home, {}),
-                });
+                }, loaded.snapshot);
             }
             const save = loaded?.snapshot ?? params.campaignSave;
             const input = save ?? loaded.start;
@@ -194,7 +196,7 @@ export class GameScreen extends RootScreen {
             this.handleError(error, this.strings.get('TXT_ERROR_LOADING_GAME'));
         }
     }
-    private async enterGame(params: any, save?: CampaignSave & { dataDigest: string; ui: UiState }): Promise<void> {
+    private async enterGame(params: any, save?: (CampaignSave | { snapshot: Snapshot; speed: number }) & { dataDigest: string; ui: UiState }): Promise<void> {
         this.gameEndHandled = false;
         this.pausedAtSpeed = undefined;
         this.evaPaused = false;
@@ -254,14 +256,14 @@ export class GameScreen extends RootScreen {
             this.runtimeVars.cheatsEnabled.value = false;
         }
         let mapFile: any;
-        let campaignMap: Uint8Array | undefined;
+        let saveMap: Uint8Array | undefined;
         try {
             const mapFileData = await this.transferAndLoadMapFile(params, gameOpts.mapName, gameOpts.mapDigest, cancellationToken);
             if (!gameOpts.mapOfficial) {
                 this.debugMapFile = mapFileData;
                 this.disposables.add(() => this.debugMapFile = undefined);
             }
-            if (campaign && !params.resumeReplay) campaignMap = mapFileData.getBytes();
+            if (isSinglePlayer) saveMap = mapFileData.getBytes();
             mapFile = new MapFile(mapFileData);
             this.missionBasic = gameOpts.campaign ? mapFile.basic : undefined;
             this.ranking = gameOpts.campaign ? readRanking(mapFile) : undefined;
@@ -273,7 +275,7 @@ export class GameScreen extends RootScreen {
             }
         }
         catch (error) {
-            if (save || params.startFile) throw error;
+            if (campaign && (save || params.startFile)) throw error;
             this.handleMapLoadError(error, gameOpts.mapName);
             return;
         }
@@ -305,7 +307,7 @@ export class GameScreen extends RootScreen {
         }
         let gameLoadResult: any;
         try {
-            gameLoadResult = await this.gameLoader.load(gameId, timestamp, gameOpts, mapFile, playerName, this.isSinglePlayer, loadingScreenApi, cancellationToken, !!save, campaignMap);
+            gameLoadResult = await this.gameLoader.load(gameId, timestamp, gameOpts, mapFile, playerName, this.isSinglePlayer, loadingScreenApi, cancellationToken, !!save, saveMap);
         }
         catch (error) {
             console.error('[GameScreen] Failed to load game', {
@@ -332,12 +334,17 @@ export class GameScreen extends RootScreen {
         this.game = game;
         this.disposables.add(save ? () => disposeSnapshotGame(game) : game,
             () => this.game = undefined, () => Engine.unloadTheater(theater.type));
-        this.campaignDigest = gameLoadResult.dataDigest;
+        this.saveDigest = gameLoadResult.dataDigest;
         if (save) {
             // ceiling: Only the loaded map gives us the digest. Unlike retail, a mismatch here
             // returns to the menu after the previous mission or score has closed.
-            if (!this.campaignDigest || this.campaignDigest !== save.dataDigest) throw Error('Campaign data changed');
-            resumeCampaign(game, save);
+            if (!this.saveDigest || this.saveDigest !== save.dataDigest) throw Error(campaign ? 'Campaign data changed' : 'Skirmish data changed');
+            if ('entry' in save) resumeCampaign(game, save);
+            else {
+                resumeSnapshot(game, save);
+                if (game.isCampaign || JSON.stringify(game.gameOpts) !== JSON.stringify(gameOpts))
+                    throw Error('Snapshot differs from skirmish input');
+            }
         }
         let localPlayer: any;
         // A campaign plays the house that the map names, so its name replaces
@@ -377,7 +384,7 @@ export class GameScreen extends RootScreen {
         const resumeReplay = this.isSinglePlayer ? params.resumeReplay : undefined;
         let replay: Replay | undefined;
         let replayRecorder: ReplayRecorder | undefined;
-        if (recordGame(!!save, !!params.startFile)) {
+        if (recordGame(!!save && !!campaign, !!params.startFile)) {
             replay = this.replay = new Replay();
             replay.gameId = gameId;
             replay.gameTimestamp = Math.floor(timestamp / 1000);
@@ -390,15 +397,14 @@ export class GameScreen extends RootScreen {
             replay.name = Replay.sanitizeFileName(`${playerNames} - ${mapTitle}`);
             this.disposables.add(() => this.replay = undefined);
             if (resumeReplay) {
-                replay.actionRecords = resumeReplay.actionRecords.map((record: any) => ({ ...record }));
-                replay.hashCheckpoints = [...(resumeReplay.hashCheckpoints ?? [])];
+                replay.copyHistory(resumeReplay);
                 replay.name = resumeReplay.name?.replace(/^\[SAVE\] /, '') ?? replay.name;
             }
             replayRecorder = this.replayRecorderInstance = new ReplayRecorder(game, replay);
             this.disposables.add(() => this.replayRecorderInstance = undefined);
         }
         if (this.isSinglePlayer) {
-            this.gameTurnMgr = new SoloPlayTurnManager(game, localPlayer, actionQueue, this.actionLogger, replayRecorder, resumeReplay
+            this.gameTurnMgr = new SoloPlayTurnManager(game, localPlayer, actionQueue, this.actionLogger, replayRecorder, !save && resumeReplay
                 ? { records: resumeReplay.actionRecords, untilTick: resumeReplay.finishedTick, actionFactory }
                 : undefined);
         }
@@ -876,7 +882,7 @@ export class GameScreen extends RootScreen {
     private onGameStart(localPlayer: any, game: any, uiInitResult: any, actionQueue: any, actionFactory: any, replay: any, restored?: UiState): void {
         this.localPrefs.removeItem(StorageKey.LastConnection);
         this.loadingScreenApi?.dispose();
-        this.missionTimer = game.gameOpts.campaign && !restored ? new MissionTimer() : undefined;
+        this.missionTimer = this.isSinglePlayer && !restored ? new MissionTimer() : undefined;
         this.music?.play(MusicType.Normal);
         // YR's evamd.ini adds the Yuri voice column; the side picks whose EVA
         // speaks (observers hear the Allied one).
@@ -1362,7 +1368,7 @@ export class GameScreen extends RootScreen {
         this.initChronoScreenEffect(game, eva);
         this.uiScene.add(hud);
         const menu = this.menu = new GameMenu(this.gameMenuSubScreens, game, localPlayer, chatHistory, this.gservCon, this.isSinglePlayer, this.isTournament);
-        if (this.isSinglePlayer && game.gameOpts.campaign) {
+        if (this.isSinglePlayer) {
             menu.loadSlot = loaded => {
                 this.gameEndHandled = true;
                 if (this.evaPaused) {
@@ -1371,11 +1377,7 @@ export class GameScreen extends RootScreen {
                 }
                 this.controller.goToScreen(ScreenType.Game, { loaded });
             };
-            menu.saveOptions = {
-                mission: this.missionName(game),
-                enabled: () => this.canSaveCampaign(game),
-                capture: name => this.snapshotFile(game, actionQueue, name),
-            };
+            menu.saveOptions = this.saveMenuOptions(game, actionQueue);
         }
         menu.blocked = () => this.gameEndHandled || !!this.moviePlayer?.active || !!this.gameTurnMgr?.moviePlaying;
         menu.init(hud);
@@ -1661,12 +1663,6 @@ export class GameScreen extends RootScreen {
                 this.mixer.setMuted(ChannelType.Ambient, false);
             }
         });
-        menu.onSave.subscribe(() => {
-            this.saveGame(game).catch((error: any) => {
-                console.error('[GameScreen] Failed to save game', error);
-                this.toastApi?.push?.(this.strings.get('GUI:SaveReplayError'));
-            });
-        });
     }
     private async loadCampaignFile(bytes: Uint8Array, fault?: 'invalid-reference') {
         try {
@@ -1676,6 +1672,7 @@ export class GameScreen extends RootScreen {
                 this.handleError(Error('Obsolete campaign save'), this.strings.get('TXT_OBSOLETE_SAVEGAME'));
                 return;
             }
+            if (file.header.kind === 'skirmish') throw Error('Expected campaign save');
             const { gameId, timestamp, entry, dataDigest } = file.header;
             if (file.header.kind === 'start') {
                 startMission(this.controller, { ...entry, gameId, timestamp });
@@ -1708,59 +1705,69 @@ export class GameScreen extends RootScreen {
             gameId: game.id, timestamp: game.startTimestamp,
             entry: { ...game.gameOpts.campaign, speed: game.gameOpts.gameSpeed },
             name: this.missionName(game), engineVersion: this.engineVersion,
-            dataDigest: this.campaignDigest ?? '00000000',
+            dataDigest: this.saveDigest ?? '00000000',
         };
         await tryAutoSave(campaignStorage, input, loaded);
     }
 
-    private async snapshotFile(game: any, queue: ActionQueue, name: string) {
-        if (!this.campaignDigest) throw Error('Missing campaign digest');
-        const { snapshot, ui, ...input } = this.captureCampaignSave(game, queue);
-        return writeSave({
-            ...input, kind: 'snapshot', name, savedAt: Date.now(),
-            tick: snapshot.tick, engineVersion: this.engineVersion, stateVersion: STATE_VERSION,
-            dataDigest: this.campaignDigest,
-        }, { snapshot, ui });
-    }
-
-    private canSaveCampaign(game: any) {
-        return canSave(game.localResult, this.gameEndHandled, !!this.chronoEffect?.isActive(), !!this.gameAnimationLoop);
-    }
-
-    private captureCampaignSave(game: any, queue: ActionQueue) {
-        if (!this.canSaveCampaign(game)) throw Error('Cannot save campaign');
-        const input = {
-            gameId: game.id, timestamp: game.startTimestamp,
-            entry: { ...game.gameOpts.campaign, speed: game.gameOpts.gameSpeed },
-            speed: this.pausedAtSpeed ?? game.speed.value,
+    private saveMenuOptions(game: any, queue: ActionQueue) {
+        // The menu exists before game.start creates the bots.
+        return {
+            mission: game.gameOpts.campaign ? this.missionName(game) :
+                (game.gameOpts.mapTitle || game.gameOpts.mapName || 'Skirmish').slice(0, 80),
+            enabled: () => this.canSaveGame(game),
+            get replayOnly() { return !canSnapshot(game); },
+            capture: async (name: string) => {
+                if (canSnapshot(game)) return this.snapshotFile(game, queue, name);
+                this.pauseForCapture(game, queue);
+                const save = this.replayAtTick(game.currentTick);
+                save.name = Replay.sanitizeFileName('[SAVE] ' + name);
+                await this.replayManager.saveReplay(save, true);
+            },
         };
-        const { snapshot, speed, ...header } = captureCampaign(game, input, queue, () => this.gameTurnMgr.doGameTurn(0));
-        // The final turn can start a chrono effect or decide the mission.
-        if (!this.canSaveCampaign(game) || !this.saveCamera || !this.missionTimer) throw Error('Cannot save campaign');
+    }
+
+    private canSaveGame(game: any) {
+        return canSave(game.localResult ?? game.resultFlagTick, this.gameEndHandled, !!this.chronoEffect?.isActive(), !!this.gameAnimationLoop);
+    }
+
+    private pauseForCapture(game: any, queue: ActionQueue) {
+        if (!this.canSaveGame(game)) throw Error('Cannot save game');
+        pauseForSave(game, queue, () => this.gameTurnMgr.doGameTurn(0));
+        // The last turn can start a chrono effect or decide the match.
+        if (!this.canSaveGame(game)) throw Error('Cannot save game');
+    }
+
+    private replayAtTick(tick: number) {
+        if (!this.replay) throw Error('Missing replay');
+        const save = new Replay();
+        save.copyHistory(this.replay);
+        save.engineVersion = this.replay.engineVersion;
+        save.modHash = this.replay.modHash;
+        save.name = this.replay.name;
+        save.timestamp = Date.now();
+        save.finish(tick);
+        return save;
+    }
+
+    private async snapshotFile(game: any, queue: ActionQueue, name: string) {
+        if (!this.saveDigest || !this.saveCamera || !this.missionTimer) throw Error('Missing save data');
+        const speed = this.pausedAtSpeed ?? game.speed.value;
+        this.pauseForCapture(game, queue);
+        const snapshot = encode(game);
         const ui = capture(this.missionTimer, this.saveCamera, this.activeWorldScene.cameraZoom,
             this.sidebarModel, this.playerUi.worldInteraction, speed);
-        return { ...header, snapshot, ui };
-    }
-    private async saveGame(game: any): Promise<void> {
-        const replay = this.replay;
-        if (game.gameOpts.campaign || !replay || !this.isSinglePlayer || !this.replayManager) {
-            return;
+        const header = {
+            gameId: game.id, timestamp: game.startTimestamp, name, savedAt: Date.now(),
+            tick: snapshot.tick, engineVersion: this.engineVersion, stateVersion: STATE_VERSION,
+            dataDigest: this.saveDigest,
+        };
+        if (game.gameOpts.campaign) {
+            const entry = { ...game.gameOpts.campaign, speed: game.gameOpts.gameSpeed };
+            return writeSave({ ...header, kind: 'snapshot', entry }, { snapshot, ui });
         }
-        const save = new Replay();
-        save.gameId = replay.gameId;
-        save.gameTimestamp = replay.gameTimestamp;
-        save.gameOpts = replay.gameOpts;
-        save.engineVersion = replay.engineVersion;
-        save.modHash = replay.modHash;
-        save.timestamp = Date.now();
-        save.actionRecords = replay.actionRecords.map((record: any) => ({ ...record }));
-        save.hashCheckpoints = [...replay.hashCheckpoints];
-        save.finish(game.currentTick);
-        const mapTitle = replay.gameOpts?.mapTitle ?? replay.gameOpts?.mapName ?? 'Skirmish';
-        const minutes = Math.floor(game.currentTick / (15 * 60));
-        save.name = Replay.sanitizeFileName(`[SAVE] ${mapTitle} - ${minutes}min`);
-        await this.replayManager.saveReplay(save, true);
-        this.toastApi?.push?.('Game saved');
+        const replay = this.replayAtTick(snapshot.tick).serialize();
+        return writeSave({ ...header, kind: 'skirmish', gameOpts: game.gameOpts }, { snapshot, ui, replay });
     }
     // Retail Flag_To_Win 0x4FC9E0 prints TXT_VICTORIOUS and plays
     // EVA_YouAreVictorious when it flags the result (c:213709-213714); in a
