@@ -19,6 +19,8 @@ interface Row {
     length?: number;
     countAttached?: boolean;
     holes?: string;
+    // Column-major triples: last update, raw distance, live distance.
+    distances?: (number | null)[];
 }
 
 export interface Snapshot {
@@ -60,10 +62,10 @@ export function encode(game: Game): Snapshot {
             if (!Number.isFinite(value)) return [Number.isNaN(value) ? 'NaN' : value > 0 ? 'Infinity' : '-Infinity'];
         }
         if (value === null || ['number', 'string', 'boolean'].includes(typeof value)) return value;
-        if (typeof value !== 'object') throw Error('Unsupported ' + typeof value + ' at ' + path);
-        if (Object.getPrototypeOf(value) === loggerPrototype) return ['logger', value.context.name];
         const external = paths.get(value);
         if (external) return ['path', external];
+        if (typeof value !== 'object') throw Error('Unsupported ' + typeof value + ' at ' + path);
+        if (Object.getPrototypeOf(value) === loggerPrototype) return ['logger', value.context.name];
         let id = ids.get(value);
         if (id === undefined) {
             id = pending.length;
@@ -80,6 +82,14 @@ export function encode(game: Game): Snapshot {
         if (!type) throw Error('Unknown class at ' + path + ' (' + value.constructor?.name + ')');
         const row: Row = { type, anchor };
         objects.push(row);
+        if (anchor?.endsWith('.distance')) {
+            row.distances = [];
+            for (const column of value.cells) {
+                for (const cell of column) {
+                    row.distances.push(cell.lastUpdatedTick, cell.value.rawValue, cell.value.liveValue);
+                }
+            }
+        }
         if (value instanceof ArrayBuffer) {
             const bytes = new Uint8Array(value);
             let binary = '';
@@ -236,8 +246,21 @@ export function restore(game: Game, snapshot: Snapshot): void {
         }
         for (const key in fields) unpack(fields[key]);
     });
-    snapshot.objects.forEach(({ fields, items, countAttached }, i) => {
+    snapshot.objects.forEach(({ fields, items, countAttached, distances, anchor }, i) => {
         const target = objects[i];
+        if (anchor?.endsWith('.distance')) {
+            if (!Array.isArray(distances) || distances.length !== 3 * target.width * target.height) {
+                throw Error('Invalid build space grid');
+            }
+            let offset = 0;
+            for (const column of target.cells) {
+                for (const cell of column) {
+                    cell.lastUpdatedTick = distances[offset++];
+                    cell.value.rawValue = distances[offset++];
+                    cell.value.liveValue = distances[offset++];
+                }
+            }
+        }
         const preserved = keep.get(target);
         if (preserved) {
             for (const key of Object.keys(target)) {

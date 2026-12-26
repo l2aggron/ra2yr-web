@@ -73,12 +73,51 @@ export class AttackMission extends Mission<AttackFailReason> {
         private targetIntent: TargetIntent = null,
         // Approach lane (Generals-style Center/Flank/Backdoor pathing).
         lane: AttackLane = "center",
-        // Called once, on the Preparing -> Attacking transition.
-        private onLaunch?: () => void,
+        private feedback?: {
+            factory: AttackMissionFactory;
+            triggerDb?: AiTriggerDatabase | null;
+            triggerEntry: AiTriggerEntry | null;
+            missionController: MissionController;
+            matchAwareness: MatchAwareness;
+            game: GameApi;
+        },
     ) {
         super(uniqueName, logger);
         this.squad = new CombatSquad(rallyArea, attackArea, radius, true, lane);
         this.requestedUnitCount = composition.maximumUnits;
+    }
+
+    protected override onFinish(unitIds: number[], reason: AttackFailReason) {
+        if (!this.feedback) return;
+        const { triggerDb, triggerEntry, missionController, matchAwareness, game } = this.feedback;
+        const { logger, composition } = this;
+        const squadName = this.getUniqueName();
+        logger(
+            `Attack ${squadName} (${JSON.stringify(composition)}) with ${
+                unitIds.length
+            } units finished with reason: ${reason}`,
+        );
+        // Retail-style trigger feedback: only COMBAT outcomes count.
+        // Cleared the area = success; wiped or repelled = failure.
+        // Assembly hiccups (UnableToAcquireUnits — production was
+        // busy) and forced disbands (recalls, stuck pathing) are not
+        // verdicts on the composition: the retail -50 was benching
+        // expensive teams the bot never actually fielded.
+        if (triggerDb && triggerEntry) {
+            if (reason === AttackFailReason.NoTargets) {
+                triggerDb.reportOutcome(triggerEntry, true);
+            } else if (reason === AttackFailReason.OutOfUnits || reason === AttackFailReason.Repelled) {
+                triggerDb.reportOutcome(triggerEntry, false);
+            }
+        }
+        missionController.addMission(
+            new RetreatMission(
+                "retreat-from-" + squadName + game.getCurrentTick(),
+                matchAwareness.getMainRallyPoint(),
+                unitIds,
+                logger,
+            ),
+        );
     }
 
     private launch(currentTick: number): void {
@@ -91,7 +130,7 @@ export class AttackMission extends Mission<AttackFailReason> {
         // the disband test on its very first Attacking update and dissolved
         // before moving a single tile — the "bots turtle" symptom.
         this.lastTargetSeenAt = currentTick;
-        this.onLaunch?.();
+        this.feedback?.factory.recordLaunch(currentTick);
     }
 
     _onAiUpdate(context: MissionContext): MissionAction {
@@ -420,6 +459,11 @@ const ATTACK_MISSION_INITIAL_PRIORITY = 1;
 const TICKS_PER_SECOND = 15;
 
 export class AttackMissionFactory {
+    recordLaunch(tick: number) {
+        this.lastLaunchAt = tick;
+        this.waveIndex++;
+    }
+
     private readonly visibleTargetCooldownTicks: number;
     private readonly baseAttackCooldownTicks: number;
     private readonly firstAttackAllowedTick: number;
@@ -723,38 +767,8 @@ export class AttackMissionFactory {
                 this.launchTimeoutTicks,
                 intent,
                 lane,
-                () => {
-                    this.lastLaunchAt = game.getCurrentTick();
-                    this.waveIndex++;
-                },
-            ).withOnFinish((unitIds, reason) => {
-                logger(
-                    `Attack ${squadName} (${JSON.stringify(composition)}) with ${
-                        unitIds.length
-                    } units finished with reason: ${reason}`,
-                );
-                // Retail-style trigger feedback: only COMBAT outcomes count.
-                // Cleared the area = success; wiped or repelled = failure.
-                // Assembly hiccups (UnableToAcquireUnits — production was
-                // busy) and forced disbands (recalls, stuck pathing) are not
-                // verdicts on the composition: the retail -50 was benching
-                // expensive teams the bot never actually fielded.
-                if (triggerDb && triggerEntry) {
-                    if (reason === AttackFailReason.NoTargets) {
-                        triggerDb.reportOutcome(triggerEntry, true);
-                    } else if (reason === AttackFailReason.OutOfUnits || reason === AttackFailReason.Repelled) {
-                        triggerDb.reportOutcome(triggerEntry, false);
-                    }
-                }
-                missionController.addMission(
-                    new RetreatMission(
-                        "retreat-from-" + squadName + game.getCurrentTick(),
-                        matchAwareness.getMainRallyPoint(),
-                        unitIds,
-                        logger,
-                    ),
-                );
-            }),
+                { factory: this, triggerDb, triggerEntry, missionController, matchAwareness, game },
+            ),
         );
         if (tryAttack) {
             this.lastAttackAt = game.getCurrentTick();

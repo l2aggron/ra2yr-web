@@ -1,3 +1,6 @@
+import { BOT_DOCTRINES, OPENING_BOOKS, COUNTRY_FLAVOR } from '../ai/thirdpartbot/builtIn/bot/strategy/doctrines';
+import { BOT_PERSONALITIES, EASY_BOT_PROFILE, NORMAL_BOT_PROFILE, BRUTAL_BOT_PROFILE } from '../ai/thirdpartbot/builtIn/botProfiles';
+import { BUILDING_NAME_TO_RULES, COLLECTOR_RULES } from '../ai/thirdpartbot/builtIn/bot/logic/building/buildingRules';
 import { DeployerTrait } from '../gameobject/trait/DeployerTrait';
 import { resolveDeployingAnimArt } from '../art/animDuration';
 import { Graph, GraphNode } from '@/util/Graph';
@@ -19,8 +22,8 @@ export function isScreenEvent(owner: any, key: string, value: unknown) {
     );
 }
 
-// ceiling: restore before screen attachment. A skirmish needs bot state
-// and its own subscription hooks before it can use these bindings.
+// ceiling: restore after start and before screen attachment. Uploaded bots
+// have opaque state and must use replay saves.
 // All subscriptions below are installed by GameFactory, Game.init and Game.start.
 // Keep their owners and the dispatcher instances that the unsubscribe closures use.
 export function bindings(game: any) {
@@ -45,6 +48,36 @@ export function bindings(game: any) {
     anchor('events', game.events, 'dispatchersByType');
     anchor('triggers', game.triggers, 'disposables', 'cellView');
     anchor('botManager', game.botManager, 'disposables', 'botDebugIndex', 'actionLogger');
+    anchor('botManager.queue', game.botManager?.actionQueue);
+    anchor('botManager.api', game.botManager?.gameApi);
+    anchor('botManager.mapApi', game.botManager?.gameApi?.mapApi);
+    anchor('botManager.rulesApi', game.botManager?.gameApi?.rulesApi);
+    // The bounds listener retains PlayerData.startLocation. Scouting
+    // excludes that spawn by identity when it rebuilds the queue.
+    game.botManager?.gameApi?.mapApi?.cachedStartingLocations?.forEach((point: object, i: number) =>
+        anchor('botManager.spawn.' + i, point));
+    let index = 0;
+    for (const adapter of game.botManager?.bots?.values() ?? []) {
+        const path = 'bots.' + index++;
+        const bot = adapter.innerBot;
+        if (!bot) throw Error('Cannot snapshot an uploaded bot');
+        anchor(path, adapter);
+        // The debug list can still point at obsolete grids after a bounds
+        // change. The fresh list already references the anchored grids.
+        anchor(path + '.inner', bot, '_debugGridCaches');
+        for (const key of ['actionsApi', 'productionApi', 'logger']) anchor(path + '.' + key, bot[key]);
+        const awareness = bot.matchAwareness;
+        // The bounds listener closes over awareness. Grid callbacks use the
+        // fresh API and grid owners. ceiling: debug heatmap extrema restart.
+        anchor(path + '.awareness', awareness);
+        anchor(path + '.sectors', awareness?.sectorCache);
+        anchor(path + '.grid', awareness?.sectorCache?.gridCache);
+        anchor(path + '.space', awareness?.buildSpaceCache);
+        anchor(path + '.distance', awareness?.buildSpaceCache?.distanceTransformCache, 'cells');
+        // Keep the fresh comparator. Serialize _nodes and _leaf directly:
+        // reinserting equal priorities can change the next dequeue.
+        anchor(path + '.heap', awareness?.scoutingManager?.scoutingQueue?._heap);
+    }
     anchor('map', game.map);
     anchor('terrain', game.map?.terrain);
     anchor('bridges', game.map?.bridges);
@@ -85,6 +118,16 @@ export function references(game: any) {
     add(game.engine, 'engine');
     add(game.map?.mapFile, 'mapFile');
     add(game.map?.tiles?.tileSets, 'tileSets');
+    if (game.botManager?.bots?.size) {
+        // ROLLED_THIS_MATCH is startup-only. rulesCache repopulates per RulesApi.
+        const tables = { BOT_DOCTRINES, OPENING_BOOKS, COUNTRY_FLAVOR, BOT_PERSONALITIES,
+            EASY_BOT_PROFILE, NORMAL_BOT_PROFILE, BRUTAL_BOT_PROFILE, BUILDING_NAME_TO_RULES, COLLECTOR_RULES };
+        for (const [key, table] of Object.entries(tables)) add(table, 'botTables/' + key);
+        let index = 0;
+        for (const adapter of game.botManager.bots.values()) {
+            paths.set(adapter.innerBot.logStatus, 'botLog/' + index++);
+        }
+    }
     for (const [value, path] of paths) {
         if (ArrayBuffer.isView(value)) continue;
         let i = 0;

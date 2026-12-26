@@ -36,8 +36,13 @@ export class EngineerMission extends Mission {
         private captureTargetId: number,
         private escortLevel: number,
         logger: DebugLogger,
+        private factory?: EngineerMissionFactory,
     ) {
         super(uniqueName, logger);
+    }
+
+    protected override onFinish(_unitIds: number[], reason: unknown) {
+        this.factory?.recordResult(this.captureTargetId, reason);
     }
 
     get targetId() {
@@ -174,17 +179,13 @@ export class EngineerMissionFactory {
             }
             const escortLevel = (this.lostEngineerCounts[techBuildingId] ?? 0) + 1;
             missionController.addMission(
-                new EngineerMission("capture-" + techBuildingId, 100, techBuildingId, escortLevel, logger).withOnFinish(
-                    (unitIds, reason) => {
-                        if (reason === LOST_ENGINEER) {
-                            this.lostEngineerCounts[techBuildingId] =
-                                (this.lostEngineerCounts[techBuildingId] ?? 0) + 1;
-                        } else if (reason === NO_PATH) {
-                            this.noPathCounts[techBuildingId] = (this.noPathCounts[techBuildingId] ?? 0) + 1;
-                        }
-                    },
-                ),
+                new EngineerMission("capture-" + techBuildingId, 100, techBuildingId, escortLevel, logger, this),
             );
         });
+    }
+
+    recordResult(id: number, reason: unknown) {
+        if (reason === LOST_ENGINEER) this.lostEngineerCounts[id] = (this.lostEngineerCounts[id] ?? 0) + 1;
+        if (reason === NO_PATH) this.noPathCounts[id] = (this.noPathCounts[id] ?? 0) + 1;
     }
 }

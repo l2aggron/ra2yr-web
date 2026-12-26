@@ -36,7 +36,7 @@ export abstract class Mission<FailureReasons = undefined> {
     private centerOfMass: Vector2 | null = null;
     private maxDistanceToCenterOfMass: number | null = null;
 
-    private onFinish: (unitIds: number[], reason: FailureReasons) => void = () => {};
+    protected onFinish(_unitIds: number[], _reason: FailureReasons): void {}
 
     constructor(
         private uniqueName: string,
@@ -146,14 +146,6 @@ export abstract class Mission<FailureReasons = undefined> {
     endMission(reason: FailureReasons): void {
         this.onFinish(this.unitIds, reason);
         this.active = false;
-    }
-
-    /**
-     * Declare a callback that is executed when the mission is disbanded for whatever reason.
-     */
-    withOnFinish(onFinish: (unitIds: number[], reason: FailureReasons) => void): Mission<FailureReasons> {
-        this.onFinish = onFinish;
-        return this;
     }
 
     abstract getGlobalDebugText(): string | undefined;

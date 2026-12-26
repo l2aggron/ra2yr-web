@@ -118,16 +118,15 @@ export class BuiltInBot extends Bot {
         console.log(
             `[BuiltInBot] "${this.name}" rolled personality "${personality.id}" doctrine "${doctrine.doctrine.id}" opening "${doctrine.opening.id}" (difficulty "${this.profile.id}", country ${myPlayer.country.name})`,
         );
-        this.missionController = new MissionController((message, sayInGame) => this.logBotStatus(message, sayInGame));
+        this.missionController = new MissionController(this.logStatus);
 
         // TODO: Strategy should have an onGameStart call which sets up the initial missions.
         this.missionController.addMission(
-            new BaseBuildingMission(QueueType.Structures, (message, sayInGame) =>
-                this.logBotStatus(message, sayInGame),
+            new BaseBuildingMission(QueueType.Structures, this.logStatus,
             config),
         );
         this.missionController.addMission(
-            new BaseBuildingMission(QueueType.Armory, (message, sayInGame) => this.logBotStatus(message, sayInGame),
+            new BaseBuildingMission(QueueType.Armory, this.logStatus,
             config),
         );
 
@@ -136,7 +135,7 @@ export class BuiltInBot extends Bot {
             myPlayer,
             null,
             myPlayer.startLocation,
-            (message, sayInGame) => this.logBotStatus(message, sayInGame),
+            this.logStatus,
             config.aggressionThreatFactor,
         );
 
@@ -217,11 +216,9 @@ export class BuiltInBot extends Bot {
             this.botUpdateCount++;
             if (this.botUpdateCount % this.missionUpdateDivisor === 0) {
                 this.missionController.onAiUpdate(fullContext);
-                this.strategy = this.strategy.onAiUpdate(fullContext, this.missionController, (message, sayInGame) =>
-                    this.logBotStatus(message, sayInGame),
+                this.strategy = this.strategy.onAiUpdate(fullContext, this.missionController, this.logStatus,
                 );
-                this.superweaponOfficer?.onAiUpdate(fullContext, this.missionController, (message, sayInGame) =>
-                    this.logBotStatus(message, sayInGame),
+                this.superweaponOfficer?.onAiUpdate(fullContext, this.missionController, this.logStatus,
                 );
                 this.maybeRecallDefenders(fullContext);
                 this.maybeSendToRepair(fullContext);
@@ -232,8 +229,7 @@ export class BuiltInBot extends Bot {
             const unitTypeRequests = this.missionController.getRequestedUnitTypes();
 
             // Queue-controller logic.
-            this.queueController.onAiUpdate(fullContext, threatCache, unitTypeRequests, (message) =>
-                this.logBotStatus(message),
+            this.queueController.onAiUpdate(fullContext, threatCache, unitTypeRequests, this.logStatus,
             );
         }
     }
@@ -512,6 +508,8 @@ export class BuiltInBot extends Bot {
     private getHumanTimestamp(game: GameApi) {
         return formatTimeDuration(game.getCurrentTick() / NATURAL_TICK_RATE);
     }
+
+    private readonly logStatus = (message: string, sayInGame?: boolean) => this.logBotStatus(message, sayInGame);
 
     private logBotStatus(message: string, sayInGame: boolean = false) {
         if (!this.enableLogging) {
