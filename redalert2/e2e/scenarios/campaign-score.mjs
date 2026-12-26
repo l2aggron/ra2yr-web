@@ -71,6 +71,8 @@ export async function run({ page, config, expect, log }) {
     const body = page.locator('.campaign-briefing > div:last-child');
     await body.waitFor({ state: 'visible', timeout: 15_000 });
     const clock = () => page.evaluate(() => ({ now: performance.now(), tick: window.__ra2debug.game.currentTick }));
+    // The turn that opened the menu may still finish.
+    await page.waitForTimeout(250);
     const pause = await clock();
     await page.waitForTimeout(3000);
     const resume = await clock();
