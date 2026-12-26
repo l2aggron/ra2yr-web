@@ -88,15 +88,20 @@ export async function run({ page, config, expect, log }) {
         const hide = gameScreen.hideGameResult.bind(gameScreen);
         gameScreen.hideGameResult = () => {
             window.__clockStop ??= performance.now();
+            window.__missionKills = game.getAllPlayers().filter(p => p.isInPlayerControl)
+                .reduce((sum, p) => sum + p.getMissionKills(), 0);
             hide();
         };
-        for (const victim of window.__e2eCast.victims) game.destroyObject(victim, { player: localPlayer });
+        // The base of the player may shoot a victim first; that is a kill of the player too.
+        for (const victim of window.__e2eCast.victims) {
+            if (!victim.isDestroyed) game.destroyObject(victim, { player: localPlayer });
+        }
         const now = performance.now();
         game.flagToWin();
         return { now, tick: game.currentTick };
     });
     await page.waitForFunction(() => window.__clockStop, null, { timeout });
-    const stop = await page.evaluate(() => window.__clockStop);
+    const { stop, kills } = await page.evaluate(() => ({ stop: window.__clockStop, kills: window.__missionKills }));
     expect(stop - win.now > 1000, 'AC-4 the clock runs through the savour delay', stop - win.now);
     const seconds = Math.floor((stop - mission.start - (resume.now - pause.now)) / 960);
     log(`AC-5 speed 6, ticks ${mission.tick} to ${win.tick}, pause at ${pause.tick}, expected ${seconds} score seconds`);
@@ -106,7 +111,7 @@ export async function run({ page, config, expect, log }) {
         const label = document.createElement('div');
         label.id = 'score-test-caption';
         label.style.cssText = 'position:fixed;top:0;left:0;z-index:2147483647;background:black;color:white;font:16px sans-serif;pointer-events:none';
-        label.textContent = 'Mission score AC-15 | Rank, message, three kills, par and active time';
+        label.textContent = 'Mission score AC-15 | Rank, message, kills, par and active time';
         document.body.append(label);
     });
     await page.waitForFunction(({ title, message, heads, parLabel, yourLabel }) => {
@@ -115,7 +120,7 @@ export async function run({ page, config, expect, log }) {
             text('heads') === heads && text('par-label') === parLabel && text('your-label') === yourLabel;
     }, mission, { timeout });
     const text = name => page.locator('.mission-score .' + name).textContent();
-    expect(await text('kills') === '3', 'AC-8 three kills');
+    expect(kills >= 3 && await text('kills') === String(kills), 'AC-8 kills of the houses under control', kills);
     expect(await text('par-time') === '00:20:00', 'AC-15 normal par time');
     const actual = (await text('your-time')).split(':').reduce((n, part) => n * 60 + Number(part), 0);
     expect(Math.abs(actual - seconds) <= 1, 'AC-5 active time within one second', { actual, seconds });
