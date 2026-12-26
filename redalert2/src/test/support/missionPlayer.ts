@@ -28,7 +28,7 @@ const antiAir = ['HTK', 'LUNR', 'APOC'];
 const defences = ['NAFLAK', 'NAFLAK', 'NALASR', 'NAFLAK', 'NAFLAK', 'NALASR',
     'NAFLAK', 'NAFLAK', 'NALASR', 'NAFLAK', 'NAFLAK', 'NALASR'];
 
-function* sites(anchor: any, first: number, last: number) {
+export function* sites(anchor: any, first: number, last: number) {
     for (let r = first; r <= last; r++) {
         for (let dx = -r; dx <= r; dx++) {
             for (let dy = -r; dy <= r; dy++) {
@@ -51,6 +51,10 @@ const byId = (a: any, b: any) => a.id - b.id;
 const id = (o: any) => o.id;
 // Math.hypot differs in its last bits between V8 and JSC, and one tie then changes the whole game. sqrt does not.
 const distance = (a: any, b: any) => Math.sqrt((a.tile.rx - b.tile.rx) ** 2 + (a.tile.ry - b.tile.ry) ** 2);
+
+export function orderAttack(actions: Pick<ActionsApi, 'orderUnits'>, ids: number[], target: number) {
+    actions.orderUnits(ids, OrderType.Attack, target);
+}
 
 // ceiling: a fixed opening and attack schedule for sov06lmd on Normal. Call before each turn.
 export function missionPlayer(game: any, name: string, factory: ActionFactory, queue: ActionQueue, goal: 'win' | 'lose') {
@@ -116,7 +120,7 @@ export function missionPlayer(game: any, name: string, factory: ActionFactory, q
         if (!yard && tick < 3000) {
             const mind = threats.find(o => o.name === 'MIND' && o.tile.rx > 100);
             if (tick >= 900 && mind) {
-                actions.orderUnits(units.filter((o: any) => o.name === 'LUNR').map(id), OrderType.Attack, mind.id);
+                orderAttack(actions, units.filter((o: any) => o.name === 'LUNR').map(id), mind.id);
             }
             const mcv = has('SMCV');
             if (mcv && tick >= 1500 && tick % 150 === 0) deploy(mcv);
@@ -263,7 +267,7 @@ export function missionPlayer(game: any, name: string, factory: ActionFactory, q
             groups.get(best)!.push(unit.id);
         }
         for (const [enemy, ids] of groups) {
-            if (enemy !== rally && enemy !== scout) actions.orderUnits(ids, OrderType.Attack, enemy.id);
+            if (enemy !== rally && enemy !== scout) orderAttack(actions, ids, enemy.id);
             else actions.orderUnits(ids, OrderType.Move, enemy.tile.rx, enemy.tile.ry);
         }
     };
