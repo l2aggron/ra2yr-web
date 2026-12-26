@@ -9,12 +9,12 @@ export class TilterTrait {
         this.tilt = { pitch: 0, yaw: 0 };
     }
     [NotifySpawn.onSpawn](target: any): void {
-        this.tilt = this.computeTilt(target.tile.rampType);
+        this.tilt = TilterTrait.computeTilt(target.tile.rampType);
     }
     [NotifyTileChange.onTileChange](target: any): void {
-        this.tilt = this.computeTilt(target.tile.rampType);
+        this.tilt = TilterTrait.computeTilt(target.tile.rampType);
     }
-    private computeTilt(rampType: number): {
+    static computeTilt(rampType: number): {
         pitch: number;
         yaw: number;
     } {

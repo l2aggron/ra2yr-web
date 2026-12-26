@@ -4,6 +4,8 @@ import { Coords } from "@/game/Coords";
 import { ObjectArt } from "@/game/art/ObjectArt";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 
+import { CloakState } from "@/game/gameobject/trait/CloakableTrait";
+
 const texture = new THREE.Texture();
 mock.module("@/engine/gfx/TextureUtils", () => ({
     TextureUtils: { textureFromPalettes: () => texture, textureFromPalette: () => texture },
@@ -11,6 +13,8 @@ mock.module("@/engine/gfx/TextureUtils", () => ({
 const { VxlBuilderFactory } = await import("@/engine/renderable/builder/VxlBuilderFactory");
 const { AirborneShadow } = await import("@/engine/renderable/entity/unit/AirborneShadow");
 
+const { Vehicle } = await import("@/engine/renderable/entity/Vehicle");
+const { Aircraft } = await import("@/engine/renderable/entity/Aircraft");
 const sections = ["prop", "tail", "body"].map(name => ({
     name, geometry: new THREE.BoxGeometry(), transfMatrix: new THREE.Matrix4(),
     scaleHvaMatrix: (m: THREE.Matrix4) => m.clone(),
@@ -27,17 +31,17 @@ function stage(batch: boolean, aircraft = false, consideredAircraft = true, noSh
     const art = Object.create(ObjectArt.prototype);
     art.art = { getNumber: (key: string, def: number) => key === "ShadowIndex" && consideredAircraft ? 2 : def };
     const unit = { rules: { consideredAircraft, noShadow }, art, zone: ZoneType.Air,
-        tile: { rx: 1, ry: 2, z: 1 }, isSpawned: true, isCrashing: false, isDestroyed: false };
+        tile: { rx: 1, ry: 2, z: 1, rampType: 0 }, isSpawned: true, isCrashing: false, isDestroyed: false };
     const shadow = new AirborneShadow(unit, aircraft, body, sections, [body]);
     let deck = false;
     function update(yaw = 0, submerged = false) {
-        shadow.update(root, root.position.y, yaw, { getBridgeOnTile: () => deck ? { tileElevation: 4 } : undefined }, submerged);
+        shadow.update(root, root.position, yaw, { getBridgeOnTile: () => deck ? { tileElevation: 4 } : undefined }, submerged);
         root.updateMatrixWorld(true);
         const casters: THREE.Mesh[] = [];
         root.traverseVisible(o => { if (o.castShadow) casters.push(o as THREE.Mesh); });
         return casters;
     }
-    return { root, unit, body, shadow, update, bridge: () => { deck = true; } };
+    return { factory, palette, root, unit, body, shadow, update, bridge: () => { deck = true; } };
 }
 
 for (const batch of [false, true]) {
@@ -54,8 +58,13 @@ for (const batch of [false, true]) {
         check(70, 3, 55);
         s.bridge();
         check(70, 7, 55);
-        const before = s.update()[0].matrixWorld.clone();
-        expect(s.update(90)[0].matrixWorld.equals(before)).toBe(false);
+        const wrap = new THREE.Group();
+        s.root.add(wrap);
+        const body = s.body.getSection("body")!;
+        wrap.add(body.parent!.parent!);
+        wrap.rotation.y = Math.PI / 2;
+        const yaw = s.update(90)[0].getWorldQuaternion(new THREE.Quaternion());
+        expect(yaw.angleTo(body.getWorldQuaternion(new THREE.Quaternion()))).toBeCloseTo(0);
     });
     test(`AC-2 SCHP section two and aircraft default zero hold frame zero (batch=${batch})`, () => {
         for (const considered of [true, false]) {
@@ -86,21 +95,90 @@ for (const batch of [false, true]) {
         s.shadow.dispose();
         expect(s.root.getObjectById(caster.id)).toBeUndefined();
     });
+    test("AC-8 ramp height and tilt except on deck, batch=" + batch, () => {
+        for (const considered of [true, false]) {
+            const s = stage(batch, false, considered);
+            s.unit.tile.rampType = 1;
+            s.root.position.set(320, 900, 640);
+            const caster = s.update(45)[0];
+            expect(caster.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(Coords.tileHeightToWorld(1.25));
+            const expected = new THREE.Object3D();
+            expected.rotation.set(THREE.MathUtils.degToRad(25), -Math.PI / 2, 0, "YXZ");
+            expected.rotateY(3 * Math.PI / 4);
+            expect(caster.quaternion.angleTo(expected.quaternion)).toBeCloseTo(0);
+            s.bridge();
+            expect(s.update()[0].getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(Coords.tileHeightToWorld(5));
+            expect(caster.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0);
+        }
+    });
+    test("AC-9 crash keeps the projected section until destruction, batch=" + batch, () => {
+        const s = stage(batch);
+        const caster = s.update()[0];
+        s.unit.isCrashing = true;
+        expect(s.update().map(m => m.id)).toEqual([caster.id]);
+        s.unit.isDestroyed = true;
+        expect(s.update()).toHaveLength(0);
+    });
+    test("AC-11 cloak transitions suppress both shadows, batch=" + batch, () => {
+        const s = stage(batch);
+        let state = CloakState.Uncloaked;
+        Object.assign(s.unit, { cloakableTrait: {
+            getCloakState: () => state, isCloaked: () => state === CloakState.Cloaked,
+        } });
+        expect(s.update()).toHaveLength(1);
+        for (state of [CloakState.Cloaking, CloakState.Cloaked, CloakState.Uncloaking])
+            expect(s.update()).toHaveLength(0);
+        state = CloakState.Uncloaked;
+        expect(s.update()).toHaveLength(1);
+    });
     test(`AC-1 special states retain the original shadow path (batch=${batch})`, () => {
         const s = stage(batch);
         expect(s.update()).toHaveLength(1);
         expect(s.update(0, true)).toHaveLength(0);
-        s.unit.isCrashing = true;
-        expect(s.update()).toHaveLength(3);
-        s.unit.isCrashing = false;
-        Object.assign(s.unit, { cloakableTrait: { isCloaked: () => true } });
-        expect(s.update()).toHaveLength(3);
-        Object.assign(s.unit, { cloakableTrait: undefined, limboData: {} });
+        Object.assign(s.unit, { limboData: {} });
         expect(s.update()).toHaveLength(3);
         Object.assign(s.unit, { limboData: undefined });
         expect(s.update()).toHaveLength(1);
     });
     test(`AC-5 NoShadow suppresses every section (batch=${batch})`, () => {
         expect(stage(batch, false, true, true).update()).toHaveLength(0);
+    });
+    test("AC-10 Vehicle switches SCHP section 2 to SCHD section 0 and back, batch=" + batch, () => {
+        const s = stage(batch);
+        const alternate = sections.map(section => ({ ...section, geometry: new THREE.BoxGeometry() }));
+        let deployed = false;
+        const vehicle = Object.assign(Object.create(Vehicle.prototype), {
+            gameObject: Object.assign(s.unit, { zone: ZoneType.Ground, deployerTrait: { isDeployed: () => deployed } }),
+            objectRules: { isSimpleDeployer: true, unloadingClass: "SCHD" },
+            objectArt: { imageName: "SCHP", isVoxel: true, noHva: true },
+            rules: { hasObject: () => true, getObject: () => ({ imageName: "SCHD" }) },
+            art: { getObject: () => ({ shadowIndex: 0 }) },
+            voxels: new Map([["schp.vxl", { sections }], ["schd.vxl", { sections: alternate }]]),
+            vxlBuilders: [], vxlBuilderFactory: s.factory, paletteRemaps: [s.palette], palette: s.palette,
+        });
+        const root = vehicle.createMainObject();
+        for (deployed of [false, true, false]) {
+            vehicle.updateBodyVxl();
+            vehicle.airborneShadow.update(root, root.position, 0);
+            const casters: THREE.Mesh[] = [];
+            root.traverseVisible((o: THREE.Mesh) => { if (o.castShadow) casters.push(o); });
+            expect(casters).toHaveLength(1);
+            expect(casters[0].geometry).toBe(deployed ? alternate[0].geometry : sections[2].geometry);
+        }
+    });
+    test("AC-1 Aircraft updates the caster after changing altitude and terrain, batch=" + batch, () => {
+        const s = stage(batch, true, false);
+        const unit = Object.assign(s.unit, { owner: {}, warpedOutTrait: { isActive: () => false }, yaw: 0, pitch: 0, roll: 0 });
+        unit.art = { imageName: "ORCA", shadowIndex: 0 };
+        const plane = new Aircraft(unit as any, { colors: new Map([[0, {}]]), audioVisual: { extraAircraftLight: 0 } } as any,
+            new Map([["orca.vxl", { sections }]]), new Map(), { ...s.palette, clone() { return this; }, remap() { return this; } },
+            { compute: () => new THREE.Vector3() } as any, { value: false }, {}, {}, s.factory as any, batch);
+        plane.create3DObject();
+        plane.setPosition({ x: 0, y: 1200, z: 0 });
+        unit.tile.z = 4;
+        plane.update(16);
+        const caster = plane.get3DObject()!.getObjectByName("airborne_shadow")!;
+        expect(caster.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(Coords.tileHeightToWorld(4));
+        plane.dispose();
     });
 }

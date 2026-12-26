@@ -1,11 +1,12 @@
 import { toSkirmish } from '../lib/browser.mjs';
 import {
-    ObjectType, OrderType, spawnCast, orderUnitsAtTile, revealCast, frameCast, markAction, caption,
+    ObjectType, OrderType, spawnCast, orderUnits, orderUnitsAtTile, revealCast, frameCast, markAction, caption,
 } from '../lib/game.mjs';
+import { rampHeightAt } from '../../src/game/theater/rampHeights.ts';
 import { Coords } from '../../src/game/Coords.ts';
 import { ZoneType } from '../../src/game/gameobject/unit/ZoneType.ts';
 
-export const description = 'AC-6 Siege Chopper casts one shadow on level ground, a cliff top and a high bridge';
+export const description = 'AC-6/8/10 Siege Chopper shadow over ground, cliff, bridge, ramp and after deployment';
 export const boot = 'menu';
 export const consoleFilter = /error|uncaught/i;
 
@@ -15,8 +16,10 @@ const route = page => page.evaluate(() => {
     const at = (t, x, y) => map.tiles.getByMapCoords(t.rx + x, t.ry + y);
     const distance = (a, b) => Math.max(Math.abs(a.rx - b.rx), Math.abs(a.ry - b.ry));
     const deck = t => t && map.tileOccupation.getBridgeOnTile(t)?.isHighBridge?.() && t.onBridgeLandType !== undefined;
-    const clear = t => t && !t.rampType && [0, 1, 4, 6].includes(t.landType)
+    const open = t => t && [0, 1, 4, 6].includes(t.landType)
         && !map.tileOccupation.getObjectsOnTile(t).length;
+    const clear = t => open(t) && !t.rampType;
+    const ramps = tiles.filter(t => open(t) && t.rampType >= 1 && t.rampType <= 4 && !deck(t));
     const neighbours = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     const spans = tiles.filter(t => deck(t) && neighbours.every(([x, y]) => deck(at(t, x, y))));
     const middle = {
@@ -42,15 +45,18 @@ const route = page => page.evaluate(() => {
             return true;
         });
         if (!flat) continue;
+        const ramp = ramps.filter(t => distance(t, bridge) <= 14)
+            .sort((a, b) => distance(a, flat) - distance(b, flat))[0];
+        if (!ramp) continue;
         const start = neighbours.map(([x, y]) => at(flat, 2 * x, 2 * y))
             .sort((a, b) => distance(a, bridge) - distance(b, bridge))[0];
-        return [start, flat, cliff, bridge].map(({ rx, ry, z }) => ({ rx, ry, z }));
+        return [start, flat, cliff, bridge, ramp].map(({ rx, ry, z, rampType }) => ({ rx, ry, z, rampType }));
     }
-    throw new Error('No open approach to a cliff and high bridge on Meat Grinder');
+    throw new Error('No open approach to a cliff, ramp and high bridge on Meat Grinder');
 });
 
 // Render twice in the same JS turn so no animation or simulation step enters the difference.
-const measure = (page, bridge) => page.evaluate(([overBridge, level, tileSize]) => {
+const measure = (page, bridge, ramp) => page.evaluate(([overBridge, level, tileSize, rise]) => {
     const debug = window.__ra2debug;
     const { scene, camera, viewport: vp, meshBatchManager } = debug.worldScene;
     const three = debug.renderer.renderer;
@@ -61,7 +67,7 @@ const measure = (page, bridge) => page.evaluate(([overBridge, level, tileSize]) 
     root.traverseVisible(o => { if (o.isMesh && o.castShadow) casters.push(o); });
     const deck = debug.game.map.tileOccupation.getBridgeOnTile(unit.tile);
     if (!!deck?.isHighBridge?.() !== overBridge) throw new Error('Unexpected surface under the chopper');
-    const ground = (unit.tile.z + (deck?.tileElevation ?? 0)) * level;
+    const ground = (unit.tile.z + (deck?.tileElevation ?? rise)) * level;
     const ratio = debug.renderer.pixelRatio ?? three.getPixelRatio();
     const width = Math.round(vp.width * ratio);
     const top = Math.round(vp.y * ratio);
@@ -126,7 +132,7 @@ const measure = (page, bridge) => page.evaluate(([overBridge, level, tileSize]) 
         if (distance > 1.5) outside++;
     }
     return { casters: casters.length, dark, under, outside, tile, centroid: Math.hypot(dx, dy) / dark };
-}, [bridge, Coords.tileHeightToWorld(1), Coords.LEPTONS_PER_TILE]);
+}, [bridge, Coords.tileHeightToWorld(1), Coords.LEPTONS_PER_TILE, rampHeightAt(0.5, 0.5, ramp)]);
 
 export async function run({ page, expect, config, log }) {
     const previous = await page.evaluate(() => {
@@ -142,21 +148,36 @@ export async function run({ page, expect, config, log }) {
         const reveal = await revealCast(page, ['chopper'], { extraTiles: targets });
         expect(reveal.clear, 'The entire flight is out of the shroud', reveal);
         const frame = await frameCast(page, ['chopper'], { extraTiles: targets, padding: 0.48, maxZoom: 1.25 });
-        expect(frame.visible && !frame.shrouded.length, 'The chopper and all three surfaces are in frame', frame);
+        expect(frame.visible && !frame.shrouded.length, 'The chopper and all four surfaces are in frame', frame);
         await markAction(page);
-        for (const [i, place] of ['flat ground', 'cliff top', 'high bridge deck'].entries()) {
-            const target = targets[i];
-            await caption(page, 'AC-6 | Siege Chopper hovering over ' + place + '\nOne shadow directly below the hull');
+        const [flat, cliff, bridge, ramp] = targets;
+        for (const [ac, place, target, deploy] of [
+            ['AC-6', 'flat ground', flat],
+            ['AC-6', 'cliff top', cliff],
+            ['AC-6', 'high bridge deck', bridge],
+            ['AC-8', 'ramp', ramp],
+            ['AC-10', 'flat ground', flat, true],
+        ]) {
+            const action = deploy ? 'deploying on ' : 'hovering over ';
+            await caption(page, ac + ' | Siege Chopper ' + action + place + '\nOne shadow directly below the hull');
             await orderUnitsAtTile(page, [chopper[0]], OrderType.Move, target);
             await page.waitForFunction(([t, air]) => {
                 const u = window.__e2eCast.chopper;
                 return u.zone === air && !u.isMoving && u.tile.rx === t.rx && u.tile.ry === t.ry && u.tileElevation > 3;
             }, [target, ZoneType.Air], { timeout: 20000 });
+            if (deploy) {
+                await orderUnits(page, [chopper[0]], OrderType.DeploySelected);
+                await page.waitForFunction(([t, ground]) => {
+                    const u = window.__e2eCast.chopper;
+                    return u.deployerTrait.isDeployed() && u.zone === ground && u.tile.rx === t.rx && u.tile.ry === t.ry;
+                }, [target, ZoneType.Ground], { timeout: 20000 });
+                await caption(page, 'AC-10 | Deployed Siege Chopper on flat ground\nOne shadow from the SCHD hull');
+            }
             await page.waitForTimeout(1000);
-            const result = await measure(page, i === 2);
-            log(place + ' ' + JSON.stringify({ target, ...result }));
+            const result = await measure(page, target === bridge, target.rampType);
+            log(ac + ' ' + place + ' ' + JSON.stringify({ target, ...result }));
             expect(result.casters === 1 && result.under >= 8 && result.centroid < 1 && result.outside === 0,
-                'AC-6 one shadow directly below the chopper on ' + place, result);
+                ac + ' one shadow directly below the chopper on ' + place, result);
             await page.waitForTimeout(800);
         }
     } finally {

@@ -16,7 +16,7 @@ export const SHADOW_CAMERA_FAR = 3000 * Coords.ISO_WORLD_SCALE;
 //
 // The window is (tallest ground caster, high bridge deck) = (3.16, 4.00), and
 // 3.5 sits in it with +0.34 above the caster and -0.50 below the deck. The
-// tallest caster on the roster is CARRIER at 3.16 tile-heights, then SCHD 2.87,
+// tallest caster on the roster is CARRIER at 3.16 tile-heights, then
 // VLAD 2.76, DRED 2.64, BFRT 2.29, AMCV 1.88, HTNK 1.15 (census:
 // `e2e/scenarios/mcv-shadow-reach.mjs`, act 3) -- so a value of 3, which is
 // what round 1 of yr-bridge-shadows wrote, would clip the CARRIER even once

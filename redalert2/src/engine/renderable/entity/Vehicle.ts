@@ -84,7 +84,6 @@ interface GameObjectInterface extends TintedObject {
     isFiring: boolean;
     isDestroyed: boolean;
     isSpawned: boolean;
-    isCrashing: boolean;
     position: {
         worldPosition: any;
     };
@@ -95,7 +94,7 @@ interface GameObjectInterface extends TintedObject {
         isActive(): boolean;
     };
     cloakableTrait?: {
-        isCloaked(): boolean;
+        getCloakState(): import("@/game/gameobject/trait/CloakableTrait").CloakState;
         getVisualLevel(): CloakVisualLevel;
     };
     submergibleTrait?: {
@@ -538,7 +537,7 @@ export class Vehicle {
                     (this.shpAnimRunner.tick(i),
                         this.updateShapeFrame(e, y, d));
         }
-        this.airborneShadow?.update(this.posObj, this.getPosition().y, this.lastDirection ?? this.gameObject.direction,
+        this.airborneShadow?.update(this.posObj, this.getPosition(), this.lastDirection ?? this.gameObject.direction,
             this.deckNeighbourhood?.tileOccupation, !!u);
     }
     updateVxlRotation(e: number, t: boolean) {
@@ -781,7 +780,7 @@ export class Vehicle {
             e.add(i);
         let a = (this.posObj = new THREE.Object3D());
         (a.matrixAutoUpdate = !1), a.add(e), t.add(a);
-        this.airborneShadow?.update(a, this.getPosition().y, this.gameObject.direction,
+        this.airborneShadow?.update(a, this.getPosition(), this.gameObject.direction,
             this.deckNeighbourhood?.tileOccupation, !!this.gameObject.submergibleTrait?.isSubmerged());
     }
     updateBridgeRenderOrder() {
@@ -875,6 +874,9 @@ export class Vehicle {
                     this.vxlBuilders.push(e);
                     var g = (this.harvesterAltVxl = e.build());
                     (g.visible = !1), n.add(g);
+                    if (deployedVoxelClass && !this.gameObject.harvesterTrait) {
+                        this.airborneShadow?.setDeployedBody(g, e, a.sections, deployedVoxelClass.shadowIndex ?? 0);
+                    }
                 }
                 else
                     console.warn(`<${this.gameObject.name}>: Couldn't find UnloadingClass image "${altBodyImageName}.vxl"`);

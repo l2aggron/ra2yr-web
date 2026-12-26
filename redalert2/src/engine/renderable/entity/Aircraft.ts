@@ -32,7 +32,7 @@ interface GameObject {
         isActive(): boolean;
     };
     cloakableTrait?: {
-        isCloaked(): boolean;
+        getCloakState(): import("@/game/gameobject/trait/CloakableTrait").CloakState;
         getVisualLevel(): CloakVisualLevel;
     };
     zone: ZoneType;
@@ -41,7 +41,6 @@ interface GameObject {
     roll: number;
     isDestroyed: boolean;
     isSpawned: boolean;
-    isCrashing: boolean;
     deathType: DeathType;
     moveTrait: {
         velocity: THREE.Vector3;
@@ -280,7 +279,7 @@ export class Aircraft {
             this.placeholder?.setPalette(this.palette as any);
         }
         this.updateVxlRotation();
-        this.airborneShadow?.update(this.posObj, this.getPosition().y, this.gameObject.yaw, this.tileOccupation);
+        this.airborneShadow?.update(this.posObj, this.getPosition(), this.gameObject.yaw, this.tileOccupation);
     }
     private updateVxlRotation(): void {
         const { pitch, yaw, roll } = this.gameObject;
@@ -312,7 +311,7 @@ export class Aircraft {
         posObj.matrixAutoUpdate = false;
         posObj.add(tiltObj);
         target.add(posObj);
-        this.airborneShadow?.update(posObj, this.getPosition().y, this.gameObject.yaw, this.tileOccupation);
+        this.airborneShadow?.update(posObj, this.getPosition(), this.gameObject.yaw, this.tileOccupation);
     }
     private createMainObject(): THREE.Object3D {
         const imageName = this.objectArt.imageName.toLowerCase();

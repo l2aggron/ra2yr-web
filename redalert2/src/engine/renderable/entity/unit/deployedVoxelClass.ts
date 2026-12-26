@@ -15,7 +15,7 @@ interface RulesLookup {
  * toggles visibility every tick, since a deploy can start or end mid-game.
  */
 interface ArtLookup {
-    getObject(name: string, type: ObjectType.ObjectType): { turretOffset?: number };
+    getObject(name: string, type: ObjectType.ObjectType): { turretOffset?: number; shadowIndex?: number };
 }
 
 export interface DeployedVoxelClass {
@@ -23,6 +23,7 @@ export interface DeployedVoxelClass {
     imageName: string;
     /** The DEPLOYED art entry's own TurretOffset, not the deployer's. */
     turretOffset?: number;
+    shadowIndex?: number;
 }
 
 /**
@@ -41,9 +42,11 @@ export function getDeployedVoxelClass(objectRules: { unloadingClass: string; isS
     if (!imageName) {
         return undefined;
     }
+    const entry = art?.getObject(objectRules.unloadingClass, ObjectType.ObjectType.Vehicle);
     return {
         imageName,
-        turretOffset: art?.getObject(objectRules.unloadingClass, ObjectType.ObjectType.Vehicle)?.turretOffset,
+        turretOffset: entry?.turretOffset,
+        shadowIndex: entry?.shadowIndex,
     };
 }
 

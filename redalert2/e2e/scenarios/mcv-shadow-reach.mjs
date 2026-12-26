@@ -1449,9 +1449,8 @@ export async function run({ page, config, expect, table, section, log }) {
         })), ['name', 'topTileH', 'marginToReach']);
     expect(tallestTileH <= SHADOW_REACH_TILE_HEIGHTS,
         `AC-8: the tallest GROUND caster on the roster (${tallest.name}) fits under the reach.`
-        + ' Aircraft are excluded: they are measured parked here, and in flight they sit FlightLevel'
-        + ' above the ground, where their on-screen shadow is the separate blob (unit/BlobShadow.ts)'
-        + ' and not this shadow-map path at all',
+        + ' Aircraft are measured parked and excluded from this ground census.'
+        + ' Their projected voxel section follows the surface at every flight altitude.',
         { tallest: tallest.name, tileHeights: Number(tallestTileH.toFixed(2)),
             reach: SHADOW_REACH_TILE_HEIGHTS, aircraftExcluded: airCasting.length });
     expect(SHADOW_REACH_TILE_HEIGHTS < 4,
