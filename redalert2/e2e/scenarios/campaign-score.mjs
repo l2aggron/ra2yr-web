@@ -83,13 +83,22 @@ export async function run({ page, config, expect, log }) {
     const framed = await frameCast(page, ['victims']);
     expect(reveal.clear && framed.visible, 'AC-8 victims visible and clear');
     const win = await page.evaluate(() => {
-        const { game, localPlayer } = window.__ra2debug;
+        const { game, localPlayer, gameScreen } = window.__ra2debug;
+        // The clock stops after the savour delay and the EVA line, just before the result text goes.
+        const hide = gameScreen.hideGameResult.bind(gameScreen);
+        gameScreen.hideGameResult = () => {
+            window.__clockStop ??= performance.now();
+            hide();
+        };
         for (const victim of window.__e2eCast.victims) game.destroyObject(victim, { player: localPlayer });
         const now = performance.now();
         game.flagToWin();
         return { now, tick: game.currentTick };
     });
-    const seconds = Math.floor((win.now - mission.start - (resume.now - pause.now)) / 960);
+    await page.waitForFunction(() => window.__clockStop, null, { timeout });
+    const stop = await page.evaluate(() => window.__clockStop);
+    expect(stop - win.now > 1000, 'AC-4 the clock runs through the savour delay', stop - win.now);
+    const seconds = Math.floor((stop - mission.start - (resume.now - pause.now)) / 960);
     log(`AC-5 speed 6, ticks ${mission.tick} to ${win.tick}, pause at ${pause.tick}, expected ${seconds} score seconds`);
     await page.locator('.mission-score').waitFor({ state: 'visible', timeout });
     await caption(page, 'Mission score AC-15 | Rank, message, three kills, par and active time');

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { IniFile } from '@/data/IniFile';
+import { SoundKey } from '@/engine/sound/SoundKey';
 import { SideType } from '@/game/SideType';
 import { readRanking, missionScore, MissionTimer, scoreArt, animation } from '@/gui/screen/mainMenu/score/MissionScore';
 import { MainMenuScreenType } from '@/gui/screen/ScreenType';
@@ -32,22 +33,30 @@ test('fixture AC-3 difficulty selects par', () => {
 test('fixture AC-4 retail ticks and uncapped hours', () => {
     expect([959, 960, 360001 * 960].map(ms => score(ms).yourTime)).toEqual(['00:00:00', '00:00:01', '100:00:01']);
 });
-test('fixture AC-5 menu and briefing pause and the win freezes time', () => {
+test('fixture AC-5 menu, briefing and chrono screen pause and the win freezes time', () => {
     let now = 100;
     const timer = new MissionTimer(() => now);
     now += 500;
-    timer.pause();
+    timer.pause('menu');
     now += 3000;
-    timer.resume();
+    timer.resume('menu');
     now += 460;
-    timer.pause();
-    now += 3000;
-    timer.resume();
+    // The menu opens and closes while the chrono screen holds the game.
+    timer.pause('chrono');
+    now += 1000;
+    timer.pause('menu');
+    now += 1000;
+    timer.resume('menu');
+    now += 1000;
+    expect(timer.elapsed()).toBe(960);
+    timer.resume('chrono');
+    now += 40;
     timer.stop();
     now += 2000;
-    timer.resume();
+    timer.pause('menu');
+    timer.resume('menu');
     now += 500;
-    expect(timer.elapsed()).toBe(960);
+    expect(timer.elapsed()).toBe(1000);
 });
 test('fixture AC-6 below and equal including fractions', () => {
     for (const ms of [0, 960, 1919]) expect(score(ms)).toMatchObject({ title: 'A', message: 'thanks' });
@@ -100,4 +109,34 @@ test('fixture AC-13,14 resize retains values, elapsed time and Continue', async 
     buttons[0].onClick();
     expect(routes).toEqual([MainMenuScreenType.Home]);
     await screen.onLeave();
+});
+test('fixture AC-12,14 the clock drives emblem and text, and leaving stops sound and timer', async () => {
+    let now = 0, tick = () => {}, cancelled = 0, stopped = 0, loops = 0, typed = 0;
+    const frames: number[] = [];
+    let lines: any[] = [], button: any;
+    const screen = new MissionScoreScreen({ get: (key: string) => key }, { render: (node: any) => {
+        const [, emblem, view] = node.props.children;
+        emblem.ref.current = { setFrame: (frame: number) => frames.push(frame) };
+        view.props.innerRef({ applyOptions: (fn: any) => { const o: any = {}; fn(o); lines = o.lines; } });
+        return [node];
+    } }, { play: (key: any) => {
+        if (key === SoundKey.MessageCharTyped) typed++;
+        else loops++;
+        return { stop: () => stopped++ };
+    } } as any, () => now, update => { tick = update; return () => cancelled++; });
+    screen.setController({
+        toggleMainVideo() {}, setSidebarButtons([b]: any) { button = b; }, showSidebarButtons() {},
+        hideSidebarButtons() {}, setMainComponent() {}, goToScreen() {},
+    } as any);
+    await screen.onEnter({ score: score(960), side: SideType.GDI });
+    now = 105;
+    tick();
+    expect(frames).toEqual([1]);
+    expect(lines.find(line => line.id === 'heads').text).toBe('GUI');
+    expect(typed).toBe(1);
+    button.onClick();
+    await screen.onLeave();
+    // A resize during the slide-out leaves and enters again.
+    await screen.onEnter();
+    expect([loops, stopped, cancelled]).toEqual([1, 1, 1]);
 });

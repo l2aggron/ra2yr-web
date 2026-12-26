@@ -40,6 +40,7 @@ function schedule(update: () => void) {
 export class MissionScoreScreen extends MainMenuScreen {
     private params!: Params;
     private opened = 0;
+    private closed = false;
     private cancel?: () => void;
     private loop?: ReturnType<Sound['play']>;
 
@@ -55,7 +56,10 @@ export class MissionScoreScreen extends MainMenuScreen {
         if (params) {
             this.params = params;
             this.opened = this.now();
+            this.closed = false;
         }
+        // A resize during the slide-out after Continue must not start the sound and the timer again.
+        if (this.closed) return;
         const { side, score, onContinue } = this.params;
         const get = (key: string) => this.strings.get(key);
         this.title = get('GUI:StandaloneScore');
@@ -63,7 +67,11 @@ export class MissionScoreScreen extends MainMenuScreen {
         this.controller.setSidebarButtons([{
             label: get('GUI:Continue'), tooltip: get('STT:StandScoreButtonReturn'),
             isBottom: true,
-            onClick: () => onContinue ? onContinue() : this.controller.goToScreen(MainMenuScreenType.Home),
+            onClick: () => {
+                this.closed = true;
+                if (onContinue) onContinue();
+                else this.controller.goToScreen(MainMenuScreenType.Home);
+            },
         }]);
         this.controller.showSidebarButtons();
 

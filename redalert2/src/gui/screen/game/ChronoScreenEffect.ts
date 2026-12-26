@@ -158,7 +158,7 @@ export class ChronoScreenEffect {
 /**
  * The pause pair of the effect: SetScenarioClassTimer(0) / ProcessIntroTimer. The EVA pause pair runs in every
  * mode (retail calls 0x406F00 unconditionally); the game speed pause only in single player (retail GameMode 0/5).
- * ceiling: the retail mission timer 0x614 and the cursor hide are not ported; a speed of EPSILON stops the
+ * ceiling: the retail cursor hide is not ported; a speed of EPSILON stops the
  * tick-driven timers anyway.
  * `kick` runs one game turn after the speed is restored: the turn manager applies desiredSpeed only inside a turn,
  * and at a speed of EPSILON the game loop never runs a turn again (the menu cancel path does the same).

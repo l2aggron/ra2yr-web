@@ -1313,8 +1313,14 @@ export class GameScreen extends RootScreen {
             eva,
             sound: this.sound,
             mixer: this.mixer,
-            pauseGame: pause.pause,
-            resumeGame: pause.resume,
+            pauseGame: () => {
+                this.missionTimer?.pause('chrono');
+                pause.pause();
+            },
+            resumeGame: () => {
+                this.missionTimer?.resume('chrono');
+                pause.resume();
+            },
         });
         this.chronoEffect = effect;
         const onFrame = (timeMs: number) => effect.update(timeMs);
@@ -1334,7 +1340,7 @@ export class GameScreen extends RootScreen {
     }
     private initGameMenuEvents(menu: any, eva: any, game: any, localPlayer: any, actionQueue: any, actionFactory: any): void {
         menu.onOpen.subscribe(() => {
-            this.missionTimer?.pause();
+            this.missionTimer?.pause('menu');
             this.pointer.unlock();
             this.playerUi.worldInteraction.setEnabled(false);
             if (this.isSinglePlayer) {
@@ -1457,7 +1463,7 @@ export class GameScreen extends RootScreen {
             this.logGame(game, false);
         });
         menu.onCancel.subscribe(() => {
-            this.missionTimer?.resume();
+            this.missionTimer?.resume('menu');
             this.chronoEffect?.setHeld(false);
             if (this.evaPaused) {
                 eva.resume();
@@ -1508,7 +1514,6 @@ export class GameScreen extends RootScreen {
     // 0x4FCBD0 for a winner defeated during the savour (c:213761-213812): the
     // old popup goes and the Defeat popup with EVA_YouHaveLost comes.
     private onResultFlagged(game: any, localPlayer: any, eva: any): void {
-        this.missionTimer?.stop();
         try {
             if (this.gameResult) {
                 this.hideGameResult();
@@ -1576,7 +1581,6 @@ export class GameScreen extends RootScreen {
         }
     }
     private async onGameEnd(game: any, localPlayer: any, eva: any, replay: any): Promise<void> {
-        this.missionTimer?.stop();
         if (this.gameEndHandled) {
             return;
         }
@@ -1634,6 +1638,8 @@ export class GameScreen extends RootScreen {
             }
 
             await this.waitForEva(eva, 2000);
+            // Retail stops the clock in the win routine 0x685670, after the savour delay and the EVA line.
+            this.missionTimer?.stop();
 
             this.hideGameResult();
 
