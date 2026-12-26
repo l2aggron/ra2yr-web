@@ -141,6 +141,21 @@ test('idle rejects a spontaneous win link and either result', () => {
     }
 });
 
+test('Parliament idle must lose and cannot reach the treaty', () => {
+    expect(() => runner.checkIdle([], new Map(), undefined, 'lose')).toThrow('Idle result');
+    expect(() => runner.checkIdle([], new Map(), 'win', 'lose')).toThrow('Idle result');
+    const path = paths.all06umd.win;
+    expect(() => runner.checkIdle(path, new Map([['0CD2E62C', 1]]), 'lose', 'lose')).toThrow('0CD2E62C');
+    runner.checkIdle(path, new Map(), 'lose', 'lose');
+});
+
+test('defence clears only units within the radius', () => {
+    const { player, victims, destroyed } = fixture();
+    victims[0].tile.rx = 3;
+    player.clear({ kind: 'clear', house: 'YuriCountry', scope: 'units', at: [1, 1], radius: 1 });
+    expect(destroyed).toEqual([1]);
+});
+
 test('a destroyed transport did not evacuate', () => {
     expect(runner.departed({ isSpawned: false, isDestroyed: true })).toBe(false);
     expect(runner.departed({ isSpawned: false, isDestroyed: false })).toBe(true);
@@ -171,11 +186,11 @@ test('staging excludes off-map and disconnected tiles', () => {
 test('only a live mission transport can bridge disconnected regions', () => {
     const map = { isWithinBounds: (tile: any) => tile.rx > 0,
         tiles: {
-            getAll: () => [{ rx: 1, ry: 1, landType: 3 }, { rx: 5, ry: 1, landType: 3 }],
+            getAll: () => [{ rx: 2, ry: 1, landType: 2 }, { rx: 6, ry: 1, landType: 2 }, { rx: 5, ry: 1, landType: 3 }],
             getByMapCoords: (rx: number, ry: number) => ({ rx, ry }),
         },
         terrain: { getIslandIdMap: (speed: number) => ({ get: (tile: any) =>
-            speed === 3 ? (tile.rx === 3 ? 1 : tile.rx) : tile.rx === 2 || tile.rx === 6 ? tile.rx : undefined }) } };
+            speed === 3 ? (tile.rx === 3 || tile.rx === 5 ? 2 : tile.rx) : tile.rx === 2 || tile.rx === 6 ? tile.rx : undefined }) } };
     const craft = { name: 'SAPC', tile: { rx: 3 }, isSpawned: true, isDestroyed: false, transportTrait: {},
         isUnit: () => true, rules: { speedType: 3 } };
     expect(runner.staging(map, [craft], 1, 'SAPC')({ rx: 0 })).toBe(false);
@@ -245,6 +260,7 @@ for (const [name, reason] of Object.entries(pending)) {
 
 if (map && paths[map]) {
     const path = paths[map];
+    const timeout = map === 'all06umd' ? 600000 : 120000;
     let winTick = 0;
     const cases = ['win', 'lose', ...(map === 'all04dmd' ? ['pathB'] as const : [])] as const;
     for (const variant of cases) {
@@ -259,6 +275,12 @@ if (map && paths[map]) {
                 checkEnablers(report.fired);
                 if (variant === 'win') winTick = report.tick;
                 console.info(map, variant, JSON.stringify(report));
+                if (map === 'all06umd' && goal === 'win') {
+                    expect(report.fired.has('048BB6BC')).toBe(false);
+                    expect(report.unreachable).toEqual([]);
+                    expect(report.locks).toEqual([true, false, true, false]);
+                    expect(report.kills.at(-1)?.target).toBe('INIT');
+                }
                 if (map === 'sov01umd' && goal === 'win') {
                     expect(report.landed).toBe(10);
                 }
@@ -274,8 +296,8 @@ if (map && paths[map]) {
                     if (prev?.id === step.id) expect(step.tick - prev.tick).toBeGreaterThanOrEqual(9);
                 }
                 expect(report.result).toBe(goal);
-                expect(report.steps.map(s => s.level)).toEqual(steps.flatMap(({ prepare, action }) => {
-                    const level = !action ? 0 : action.kind === 'attack' || action.kind === 'move' || action.kind === 'capture' ? 2 : 1;
+                expect(report.steps.map(s => s.level)).toEqual(steps.flatMap(({ prepare, action, defend }) => {
+                    const level = defend ? 1 : !action ? 0 : action.kind === 'attack' || action.kind === 'move' || action.kind === 'capture' ? 2 : 1;
                     return [...[prepare].flat().flatMap(order => order ? [order.kind === 'attack' ? 2 : 1] : []), level];
                 }));
                 for (const step of report.steps) {
@@ -290,25 +312,27 @@ if (map && paths[map]) {
                 game.dispose();
                 Bun.gc(true);
             }
-        }, 120000);
+        }, timeout);
     }
     test(map + ' idle control', async () => {
         expect(winTick).toBeGreaterThan(0);
         const game = await openMission(map);
         try {
             const idle = Math.ceil(winTick * 1.2);
-            const report = runMission(game, [...path.win, ...path.pathB ?? []], 'win', path.limitTicks, idle);
+            const report = runMission(game, [...path.win, ...path.pathB ?? []], 'win', path.limitTicks, idle, path.idleResult);
             console.info(map, 'control ticks', idle, 'end', report.tick);
-            expect(report.result).toBeUndefined();
+            expect(report.result).toBe(path.idleResult);
+            if (map === 'all06umd') expect(report.fired.has('048BB6BC')).toBe(true);
         } finally {
             game.dispose();
             Bun.gc(true);
         }
-    }, 240000);
+    }, Math.max(timeout, 240000));
     test(map + ' AC-2/3 disabled link', async () => {
         const game = await openMission(map);
         try {
-            const link = path.win.find(step => step.action)!.id;
+            // Wave 5 re-enables its own death check. Mutate the initially enabled L3 gate instead.
+            const link = map === 'all06umd' ? '09ADDB1C' : path.win.find(step => step.action)!.id;
             game.triggers.setTriggerEnabled(link, false);
             expect(() => {
                 try {
@@ -322,7 +346,7 @@ if (map && paths[map]) {
             game.dispose();
             Bun.gc(true);
         }
-    }, 120000);
+    }, timeout);
 }
 
 if (map === 'sov07tmd') {

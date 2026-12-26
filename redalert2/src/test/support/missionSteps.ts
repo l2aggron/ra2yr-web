@@ -1,7 +1,9 @@
 type Targets = { house: string; names: string[]; at?: [number, number] };
 type Destroy = Targets & { kind: 'destroy'; enemy?: string; expected: number; cells?: [number, number][]; spareOne?: true };
 export type Attack = Targets & { kind: 'attack'; unit: string; infantry?: true; transport?: 'SAPC'; distance?: number; count?: number };
-export type Clear = { kind: 'clear'; house: string; scope?: 'units' | 'buildings'; spare?: string };
+type Defence = { house: string; at: [number, number]; radius: number };
+export type Clear = { kind: 'clear'; house: string; scope?: 'units' | 'buildings' | 'land'; spare?: string } &
+    (Defence | { at?: never; radius?: never });
 export type Move = { kind: 'move'; house?: string; unit: string; at: [number, number] };
 export type Capture = { kind: 'capture'; house: string; names: string[] };
 export type Action = Capture | Clear | Move | { kind: 'sacrifice'; scope: 'all' | 'units' | 'buildings'; enemy: string } | Destroy | Attack;
@@ -14,7 +16,7 @@ export type Step = {
     automatic?: true;
     sale?: string;
     opening?: true;
-    waitForDrop?: true;
+    defend?: Defence;
     action?: Action;
     prepare?: Preparation | Preparation[];
     // The evacuation cutscenes in Tomb Raided B and Romanov run through victory.
@@ -99,9 +101,21 @@ const romanov: Step[] = [
     { opening: true, id: '0CCC3B6C', after: 2055, from: '0972D7DC', within: 2070 },
 ];
 
-export const pending: Record<string, string> = {
-    all06umd: 'Guards destroy Parliament during idle play (script-enter-building)',
-};
+export const pending: Record<string, string> = {};
+
+const london: Step[] = [
+    { opening: true, id: '09AD534C', after: 106, within: 120 },
+    ...timers('09AD534C', [
+        ['09AD6A2C', 10], ['048E961C', 11], ['070A410C', 12],
+    ], true),
+    { opening: true, id: '09ADDB1C', within: 2000 },
+    ...timers('09ADDB1C', [['0BDAF1CC', 10]], true),
+    ...timers('070A410C', [['09A5D20C', 28]], true),
+    ...timers('0BDAF1CC', [['0713041C', 7], ['08F6F03C', 1]], true),
+    ...timers('09A5D20C', [['09A5D3DC', 10]], true),
+];
+// At nine cells Parliament falls before wave four.
+const defend: Defence = { house: 'YuriCountry', at: [91, 114], radius: 10 };
 
 function timers(from: string | undefined, chain: [string, number][], opening = false): Step[] {
     return chain.map(([id, seconds], i) => ({
@@ -131,7 +145,7 @@ const timeLapse: Step[] = [
     ], true),
 ];
 
-export const paths: Record<string, { win: Step[]; lose: Step[]; pathB?: Step[]; limitTicks?: number }> = {
+export const paths: Record<string, { win: Step[]; lose: Step[]; pathB?: Step[]; limitTicks?: number; idleResult?: 'lose' }> = {
     all01umd: {
         limitTicks: 6000,
         win: [
@@ -158,15 +172,46 @@ export const paths: Record<string, { win: Step[]; lose: Step[]; pathB?: Step[]; 
         lose: [...timeLapse, { id: '08A3E03C', within: 30,
             action: { kind: 'destroy', expected: 1, house: 'Americans', enemy: 'YuriCountry', names: ['CATIME01'], at: [91, 105] } }],
     },
+    all06umd: {
+        limitTicks: 34000,
+        idleResult: 'lose',
+        win: [
+            ...london,
+            ...timers('08F6F03C', [['0BF330EC', 1130], ['0BF31EFC', 20]])
+                .map(step => ({ ...step, automatic: true as const })),
+            ...timers('0BF31EFC', [
+                ['06C160CC', 160], ['095ECF3C', 100], ['095EB2AC', 120], ['095EB0DC', 120],
+            ]).map(step => ({ ...step, automatic: true as const, defend })),
+            { id: '0CD2E62C', within: 2000, action: { kind: 'clear', house: 'YuriCountry', scope: 'units' } },
+            ...timers('0CD2E62C', [
+                ['0CD2F42C', 6], ['0E2F6B1C', 20], ['0B913B6C', 27], ['0957813C', 30], ['06C2AAFC', 1],
+            ]),
+            { id: '07A07B8C', sale: 'YuriCountry', within: 100,
+                action: { kind: 'destroy', house: 'YuriCountry', names: ['YACNST', 'YABRCK', 'YAWEAP', 'NACLON', 'YAYARD'], expected: 5 } },
+            ...timers('07A07B8C', [['07A0745C', 3]]),
+            { id: '06C3694C', within: 1000,
+                prepare: { kind: 'clear', house: 'YuriCountry', scope: 'land', spare: 'INIT' },
+                action: { kind: 'attack', house: 'YuriCountry', names: ['INIT'], unit: 'JUMPJET', infantry: true, count: 32 } },
+            ...timers('06C3694C', [['0BD7E82C', 5]]),
+        ],
+        lose: [
+            ...london,
+            ...timers('08F6F03C', [['0BF330EC', 1130], ['0BF31EFC', 20]]),
+            { id: '08F91C4C', within: 30, action: { kind: 'destroy', house: 'Neutral', enemy: 'YuriCountry',
+                names: ['CALOND04'], at: [91, 114], expected: 1 } },
+            ...timers('08F91C4C', [['048BB6BC', 1], ['0BD7FB3C', 2]]),
+        ],
+    },
     all07smd: {
         win: [
             ...brain,
-            { id: '07CA72BC', waitForDrop: true, within: 1600,
+            // The landing island is 17 water cells from the mainland. Fly from reachable land.
+            { id: '07CA72BC', within: 1600,
                 prepare: [
                     { kind: 'clear', house: 'Yuri2', scope: 'units' },
                     { kind: 'clear', house: 'YuriCountry', scope: 'units', spare: 'LTNK' },
                 ],
-                action: { kind: 'attack', house: 'YuriCountry', names: ['LTNK'], unit: 'GGI', infantry: true, count: 32 } },
+                action: { kind: 'attack', house: 'YuriCountry', names: ['LTNK'], unit: 'JUMPJET', infantry: true, count: 32 } },
             { id: '06B9B43C', after: 150, from: '07CA72BC', within: 160 },
         ],
         lose: [...brain, { id: '08ED7A3C', after: 45, from: '0BB2E0FC', within: 100, action: { kind: 'sacrifice', scope: 'all', enemy: 'YuriCountry' } }],

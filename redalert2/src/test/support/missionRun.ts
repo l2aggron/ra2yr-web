@@ -8,14 +8,13 @@ import { ActionFactoryReg } from '@/game/action/ActionFactoryReg';
 import { ActionQueue } from '@/game/action/ActionQueue';
 import { ActionsApi } from '@/game/api/ActionsApi';
 import { EventType } from '@/game/event/EventType';
-import { activeUnitInfantryCount, ownedBuildingCount } from '@/game/trigger/triggerHouse';
+import { activeUnitInfantryCount, ownedBuildingCount, ownedUnitCount, ownedNavyCount, ownedInfantryCount } from '@/game/trigger/triggerHouse';
 import { SoloPlayTurnManager } from '@/network/gamestate/SoloPlayTurnManager';
 import { orderAttack, sites } from './missionPlayer';
 import type { Action, Attack, Capture, Clear, Move, Step } from './missionSteps';
 import '@/game/gameobject/trait/HarvesterTrait';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from './headlessGame';
-import { LandType } from '@/game/type/LandType';
 import { SpeedType } from '@/game/type/SpeedType';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
 import { AttackTask } from '@/game/gameobject/task/AttackTask';
@@ -53,6 +52,10 @@ export function perform(player: PlayerOrders, action: Action): (() => boolean) |
 }
 
 interface Kill { tick: number; target: string; shooter: number; weapon: string }
+
+function landCount(owner: any, rules: any) {
+    return ownedUnitCount(owner, rules) - ownedNavyCount(owner) + ownedInfantryCount(owner);
+}
 
 export function orders(game: any, actions: Pick<ActionsApi, 'orderUnits'>, kills: Kill[], scout: (target: any, timeout?: number) => void, unreachable = new Set<string>()): PlayerOrders {
     const local = game.localPlayer;
@@ -128,15 +131,16 @@ export function orders(game: any, actions: Pick<ActionsApi, 'orderUnits'>, kills
             actions.orderUnits([mover.id], OrderType.Move, rx, ry);
             return () => mover.isSpawned && mover.tile.rx === rx && mover.tile.ry === ry;
         },
-        clear({ house, scope, spare }) {
+        clear({ house, scope, spare, at, radius }) {
             const owner = enemy(house);
             const kill = damage(shooter(local));
             let spared = false;
             for (const o of owner.getOwnedObjects().sort(byId)) {
                 if (!o.isSpawned || o.isDestroyed || !game.map.isWithinBounds(o.tile) || o.rules.immune) continue;
-                const eligible = o.isBuilding() ? scope !== 'units' :
+                const eligible = o.isBuilding() ? scope !== 'units' && scope !== 'land' :
                     scope !== 'buildings' && (o.isVehicle() || o.isInfantry());
-                if (!eligible) continue;
+                if (!eligible || (scope === 'land' && o.rules.naval)) continue;
+                if (at && (o.tile.rx - at[0]) ** 2 + (o.tile.ry - at[1]) ** 2 > radius ** 2) continue;
                 if (!spared && o.name === spare) {
                     spared = true;
                     continue;
@@ -160,7 +164,8 @@ export function orders(game: any, actions: Pick<ActionsApi, 'orderUnits'>, kills
             }
         },
         destroy(raid) {
-            const owner = raid.enemy && raid.house === local.name ? local : enemy(raid.house);
+            // Enemy attacks can also hit allied objectives such as Neutral's Parliament.
+            const owner = raid.enemy ? game.getPlayerByName(raid.house) : enemy(raid.house);
             const kill = damage(shooter(raid.enemy ? enemy(raid.enemy) : local));
             const list = targets(raid, owner).filter((o: any) => !raid.cells ||
                 raid.cells.some(([x, y]) => o.tile.rx === x && o.tile.ry === y));
@@ -231,22 +236,17 @@ export function staging(map: any, owned: any[], speed: SpeedType, transport?: At
     const islands = map.terrain.getIslandIdMap(speed, speed === SpeedType.Foot, false);
     const regions = new Set(owned.filter(o => o.isSpawned && !o.isDestroyed && !o.tileElevation && o.isUnit() && o.rules.speedType === speed &&
         map.isWithinBounds(o.tile)).map(o => islands.get(o.tile, !!o.onBridge)));
-    // ceiling: a shared shore permits staging. A live run must drive and unload the craft.
+    // ceiling: shared movement cells permit staging. A live run must drive and unload the craft.
     if (transport === 'SAPC' && (speed === SpeedType.Foot || speed === SpeedType.Track)) {
         for (const craft of owned) {
             if (craft.name !== transport || !craft.isSpawned || craft.isDestroyed || !craft.transportTrait ||
                 !map.isWithinBounds(craft.tile)) continue;
-            const water = map.terrain.getIslandIdMap(craft.rules.speedType, false, false);
-            const origin = water.get(craft.tile, false);
+            const movement = map.terrain.getIslandIdMap(craft.rules.speedType, false, false);
+            const origin = movement.get(craft.tile, !!craft.onBridge);
             if (origin === undefined) continue;
             for (const tile of map.tiles.getAll()) {
-                if (tile.landType === LandType.Beach && map.isWithinBounds(tile) && water.get(tile, false) === origin) {
+                if (map.isWithinBounds(tile) && movement.get(tile, false) === origin) {
                     regions.add(islands.get(tile, false));
-                    // Track and foot graphs can end on the land cell beside a beach.
-                    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-                        const land = map.tiles.getByMapCoords(tile.rx + dx, tile.ry + dy);
-                        if (land && map.isWithinBounds(land)) regions.add(islands.get(land, false));
-                    }
                 }
             }
         }
@@ -276,8 +276,8 @@ export function checkResultTick(flag: number | undefined, last: number) {
     if (flag !== last) throw Error('Result tick ' + flag + ', final link ' + last);
 }
 
-export function checkIdle(path: Step[], fired: Map<string, number>, result?: string) {
-    if (result) throw Error('Idle result ' + result);
+export function checkIdle(path: Step[], fired: Map<string, number>, result?: string, expected?: 'lose') {
+    if (result !== expected) throw Error('Idle result ' + result);
     for (const step of path) {
         if (!step.opening && !step.automatic && fired.has(step.id)) throw Error('Idle fired ' + step.id + ' at ' + fired.get(step.id));
     }
@@ -295,6 +295,8 @@ function missing(game: any, instance: any) {
             case 13: current = (game.currentTick - timer.start) + '/' + timer.duration; break;
             case 36: current = game.triggers.getLocalVariable(n); break;
             case 48: current = targets.map((o: any) => [o.name, o.owner?.name, 'alive=' + !o.isDestroyed, o.healthTrait.health]); break;
+            case 17: current = [...house.buildings].filter(o => o.factoryTrait).map(describe); break;
+            case 56: current = landCount(valueHouse, game.rules); break;
             case 58: {
                 const power = conditions[index].targetPlayer?.powerTrait;
                 current = power && [power.power, power.drain, power.getBlackoutDuration()];
@@ -310,7 +312,7 @@ function missing(game: any, instance: any) {
         ' disabled=' + disabled + ' ' + events.join(', '));
 }
 
-export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitTicks = 4000, idleTicks = 0) {
+export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitTicks = 4000, idleTicks = 0, idleResult?: 'lose') {
     const factory = new ActionFactory();
     const name = game.localPlayer.name;
     new ActionFactoryReg().register(factory, game, name);
@@ -320,7 +322,7 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
     const actions = new ActionsApi(game, factory, input, { name, getDebugMode: () => false });
     const drops: any[] = [];
     let landed = 0;
-    if (path.some(step => step.action?.kind === 'capture' || step.waitForDrop)) {
+    if (path.some(step => step.action?.kind === 'capture')) {
         game.events.subscribe(EventType.ObjectSpawn, ({ gameObject: obj }: any) => {
             if (obj.owner === game.localPlayer && (obj.rules?.engineer || obj.isInfantry()) && obj.tileElevation > 0) drops.push(obj);
         });
@@ -377,7 +379,8 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
     turns.init();
     try {
         let opened = false;
-        for (const { id, within, after, from, opening, waitForDrop, prepare, action, evacuation } of path) {
+        let nextDefence = 0;
+        for (const { id, within, after, from, opening, defend, prepare, action, evacuation } of path) {
             if (!opening && !opened) {
                 const unlocked = () => locks.includes(true) && locks.at(-1) === false;
                 advance(unlocked, limitTicks);
@@ -386,22 +389,29 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
                 if (idleTicks) {
                     const end = game.currentTick + idleTicks;
                     advance(() => false, end);
-                    checkIdle(path, fired, game.localResult);
-                    if (game.currentTick !== end) throw Error('Short control ' + game.currentTick);
+                    checkIdle(path, fired, game.localResult, idleResult);
+                    if (idleResult ? game.status !== GameStatus.Ended : game.currentTick !== end) throw Error('Short control ' + game.currentTick);
                     return { steps, fired, links: [], locks, kills, landed, unreachable: [...unreachable].sort(), boarded: [], result: game.localResult, tick: game.currentTick };
                 }
             }
             const instance = manager.triggerInstances.get(id);
             if (!instance && !fired.has(id)) throw Error('Missing trigger definition ' + id);
             const deadline = game.currentTick + within;
-            if (waitForDrop) {
-                const ready = () => !game.localPlayer.getOwnedObjects().some((o: any) =>
-                    o.name === 'PDPLANE' && o.isSpawned && game.map.isWithinBounds(o.tile)) &&
-                    drops.every(o => o.isDestroyed || !o.isSpawned || o.tileElevation === 0) &&
-                    drops.some(o => o.isSpawned && !o.isDestroyed && o.tileElevation === 0 &&
-                    game.map.isWithinBounds(o.tile));
-                advance(ready, deadline);
-                if (!ready()) throw Error('No landed paratroopers by ' + game.currentTick + ' drops=' + drops.length);
+            if (defend) {
+                if (!opened || fired.has(id)) throw Error('Unexpected defence state ' + id);
+                // Keep the same cadence when the next wave arrives between patrols.
+                let first = true;
+                advance(() => {
+                    if (fired.has(id)) return true;
+                    if (game.currentTick >= nextDefence && game.status !== GameStatus.Ended) {
+                        if (locks.at(-1)) throw Error('Input locked during defence ' + id);
+                        if (first) steps.push({ id, tick: game.currentTick, level: 1 });
+                        first = false;
+                        player.clear({ kind: 'clear', scope: 'units', ...defend });
+                        nextDefence = game.currentTick + 45;
+                    }
+                    return false;
+                }, deadline);
             }
             for (const order of [prepare, action].flat()) {
                 if (!order) continue;
@@ -425,7 +435,7 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
                     // A preparation may reserve one target for an ordered weapon kill.
                     const owner = game.getPlayerByName(order.house);
                     const remaining = order.spare ? 1 : 0;
-                    const cleared = () =>
+                    const cleared = () => order.scope === 'land' ? landCount(owner, game.rules) === remaining :
                         (order.scope === 'units' || ownedBuildingCount(owner, game.rules) === remaining) &&
                         (order.scope === 'buildings' || activeUnitInfantryCount(owner, game.rules) ===
                             (order.scope === 'units' ? remaining : 0));
@@ -470,7 +480,7 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
                 advance(evacuated, deadline);
                 if (!evacuated()) throw Error('Missing evacuation ' + evacuation + ' after ' + id);
             }
-            if (!action) steps.push({ id, tick: fired.get(id)!, level: 0 });
+            if (!action && !defend) steps.push({ id, tick: fired.get(id)!, level: 0 });
         }
         if (!opened || locks.at(-1) !== !!path.at(-1)?.finalLock || locks.some((locked, i) => locked !== (i % 2 === 0))) {
             throw Error('Unpaired input locks ' + locks);
