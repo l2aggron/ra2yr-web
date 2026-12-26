@@ -88,6 +88,13 @@ test('1.7 AC-5', () => {
     expect(s.game.teams).toHaveLength(0);
     expect(s.game.teamData.teamTypes).toHaveLength(1);
 });
+test('1.7 AC-6 reinforcements outside the limits keep the mark clear', () => {
+    const s = scene();
+    s.game.map.isWithinBounds = () => false;
+    s.fire();
+    expect(s.placed.map(unit => unit.inPlayfield)).toEqual(Array(5).fill(false));
+});
+
 test('1.7 AC-6', () => {
     const s = scene();
     s.fire();

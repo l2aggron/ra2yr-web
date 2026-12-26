@@ -377,6 +377,10 @@ export class Terrain {
             TileDirection.Top,
             TileDirection.TopRight
         ];
+        // Reverse links would test the blocked start again. Only the entered cell matters (c:683810).
+        if (forcePassable) {
+            directions.push(TileDirection.Right, TileDirection.BottomRight, TileDirection.Bottom, TileDirection.BottomLeft);
+        }
         if (forcePassable || this.getPassableSpeed(tile, speedType, onBridge, false, ignoredBlockers, false, crushesAllWalls, allowOffMap)) {
             const nodeId = this.getNodeId(tile, false);
             if (!graph.hasNode(nodeId)) {

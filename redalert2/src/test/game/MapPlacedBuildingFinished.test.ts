@@ -34,6 +34,7 @@ const placeFromMap = () => {
     const neutral = { country: { name: 'Neutral' }, isNeutral: true, isObserver: false, isAi: false };
     const game: any = {
         isCampaign: false,
+        startingBuildings: new Map(),
         playerList: { getAll: () => [neutral] },
         map: { getTags: () => [], tiles: { getByMapCoords: () => ({}) } },
         validateMapObjectRulesAndArt: () => true,

@@ -1,4 +1,4 @@
-import { allowOffMap } from '@/game/gameobject/allowOffMap';
+import { allowOffMap, hasScriptedExit } from '@/game/gameobject/allowOffMap';
 import { Mission } from "@/game/type/Mission";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { Infantry } from "@/game/gameobject/Infantry";
@@ -203,11 +203,14 @@ export class MoveTask extends Task {
                 ? unit.position.getTileOffset()
                 : unit.position.computeSubCellOffset(0));
     }
+    private canTargetTile(unit: Unit): boolean {
+        const map = this.game.map;
+        return !!this.options?.allowOutOfBoundsTarget || map.mapBounds.isWithinBounds(this.targetTile) ||
+            (unit.rules.movementZone === MovementZone.Fly ? hasScriptedExit(unit, map) : allowOffMap(unit, map));
+    }
     private computePath(unit: Unit, locomotor: Locomotor): void {
         let path: PathNode[];
-        if (!this.options?.allowOutOfBoundsTarget &&
-            !this.game.map.mapBounds.isWithinBounds(this.targetTile) &&
-            (unit.rules.movementZone === MovementZone.Fly || !allowOffMap(unit, this.game.map))) {
+        if (!this.canTargetTile(unit)) {
             path = [];
         }
         else if (unit.rules.movementZone === MovementZone.Fly) {
@@ -1219,9 +1222,8 @@ export class MoveTask extends Task {
     getTargetLinesConfig(unit: Unit): TargetLinesConfig {
         if (!this.path) {
             const locomotor = new LocomotorFactory(this.game).create(unit);
-            if ((this.options?.allowOutOfBoundsTarget ||
-                this.game.map.mapBounds.isWithinBounds(this.targetTile) || allowOffMap(unit, this.game.map)) &&
-                unit.rules.movementZone !== MovementZone.Fly &&
+            // Air previews use computePath too. Only ground orders cache a cancellation plan.
+            if (unit.rules.movementZone !== MovementZone.Fly && this.canTargetTile(unit) &&
                 !(locomotor as any).ignoresTerrain &&
                 unit.unitOrderTrait.getCurrentTask()?.isCancelling()) {
                 if (!this.groundPathPlan) {

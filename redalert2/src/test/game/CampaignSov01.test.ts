@@ -35,6 +35,15 @@ async function play() {
 
     run(1500);
     out.introUnlocked = !locked;
+    // Script line 20 transfers the transports to house 15 before they leave.
+    const ships = new Map<number, any>();
+    const trackShip = (unit: any) => {
+        if (unit.owner === hero && ['DRED', 'HYD', 'SQD', 'SUB', 'SAPC'].includes(unit.name)) {
+            ships.set(unit.id, unit);
+        }
+    };
+    army().forEach(trackShip);
+    const stopTracking = game.events.subscribe(EventType.ObjectSpawn, (e: any) => trackShip(e.gameObject));
     const defences = game.world.getAllObjects().filter((o: any) => o.tag === DEFENCE_TAG || o.tag?.id === DEFENCE_TAG);
     out.defences = defences.length;
     // A vehicle that a house kills without a shooter raises no event 48 (c:636326-636356).
@@ -44,7 +53,15 @@ async function play() {
     out.landingUnlocked = runUntil(() => !locked, 4000);
     out.boris = army().filter((o: any) => o.name === 'BORIS').length;
     run(1500);
-    out.fleetLeft = army().filter((o: any) => ['DRED', 'HYD', 'SQD', 'SUB', 'SAPC'].includes(o.name)).length;
+    stopTracking();
+    out.fleetIds = [...ships.keys()];
+    expect(out.fleetIds.length).toBeGreaterThan(0);
+    expect([...ships.values()].some(o => o.name === 'SAPC')).toBe(true);
+    expect([...ships.values()].some(o => o.name !== 'SAPC')).toBe(true);
+    for (const [id, ship] of ships) {
+        expect(game.world.hasObjectId(id)).toBe(false);
+        expect(ship.isDestroyed).toBe(false);
+    }
 
     enable('SP3.2_Audio_EnoughPower');
     run(600);
@@ -67,7 +84,6 @@ test.skipIf(!res.dir)('campaign AC-19, map parts AC-14 AC-15 AC-23: SOV01 runs t
     expect(first).toMatchObject({
         introUnlocked: true, defences: 7, landingLocked: true, landingUnlocked: true, boris: 1, part3Unlocked: true, harvesters: 1,
     });
-    expect(first.fleetLeft).toBe(0);
     expect(first.part2).toBeGreaterThan(0.9);
     expect(first.part3).toBeGreaterThan(0.9);
     for (const name of ['NACNST', 'NAHAND', 'NAWEAP', 'NAREFN', 'NAYARD', 'NAPOWR', 'NALASR']) expect(first.base).toContain(name);

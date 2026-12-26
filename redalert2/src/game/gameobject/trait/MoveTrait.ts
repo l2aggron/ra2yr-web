@@ -232,6 +232,9 @@ export class MoveTrait {
         });
         gameObject.position.tileElevation = gameObject.tileElevation;
         gameObject.position.tile = targetTile;
+        if (gameObject.inPlayfield === false && gameState.map.isWithinBounds(targetTile)) {
+            gameObject.inPlayfield = true;
+        }
         gameObject.position.subCell = gameObject.position.desiredSubCell;
         this.handleTileChange(oldTile, bridge, true, gameState, true);
         if (!preserveMovement) {

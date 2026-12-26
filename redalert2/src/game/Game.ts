@@ -763,6 +763,7 @@ export class Game {
             throw new Error(`Object ${obj.name}#${obj.id} has no limboData attached`);
         }
         obj.limboData = undefined;
+        if (obj.isTechno()) obj.inPlayfield = this.map.isWithinBounds(tile);
         this.doSpawnObject(obj, tile, !!limboData.keepRendered);
         const selection = this.getUnitSelection();
         if (limboData.selected && !skipSelection) {

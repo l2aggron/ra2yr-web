@@ -3,6 +3,9 @@ import '@/game/gameobject/trait/HarvesterTrait';
 import { ConstructionWorker } from '@/game/ConstructionWorker';
 import { TileOccupation } from '@/game/map/TileOccupation';
 import { LandType } from '@/game/type/LandType';
+import { Terrain } from '@/game/map/Terrain';
+import { TileCollection } from '@/game/map/TileCollection';
+import { MovementZone } from '@/game/type/MovementZone';
 import { TerrainType } from '@/engine/type/TerrainType';
 import { FreeUnitTrait } from '@/game/gameobject/trait/FreeUnitTrait';
 import { Game } from '@/game/Game';
@@ -30,7 +33,7 @@ function fixture() {
     const other = { name: 'Army', country: { id: 4 }, getOwnedObjects: () => objects.filter(o => o.owner === other) };
     const tile = (rx: number, ry: number) => ({ rx, ry });
     const map = {
-        tiles: { getByMapCoords: tile }, getTags: () => [],
+        isWithinBounds: () => true, tiles: { getByMapCoords: tile }, getTags: () => [],
         getTileAtWaypoint: (id: number) => id === 478 ? tile(20, 20) : undefined,
         getGroundObjectsOnTile: (t: any) => objects.filter(o => o.tile.rx === t.rx && o.tile.ry === t.ry),
         mapBounds: { isWithinBounds: () => true },
@@ -472,7 +475,50 @@ test('map parts AC-20 include a passenger outside the world list', () => {
     expect(passenger.inPlayfield).toBe(false);
 });
 
-function edgePath(team?: object, outsideTarget = false) {
+test('map parts AC-20 teleport sets the mark on entry and keeps it on exit', () => {
+    const { game, add, fire } = fixture();
+    const tank = add('tank');
+    tank.inPlayfield = false;
+    const outside = tank.tile;
+    game.map.isWithinBounds = (tile: any) => tile !== outside;
+    fire(128);
+    expect(tank.inPlayfield).toBe(true);
+    tank.moveTrait.teleportUnitToTile(outside, undefined, tank.tile, false, game);
+    expect(tank.inPlayfield).toBe(true);
+});
+
+test('map parts AC-20 unlimbo recomputes the mark in both directions', () => {
+    const { game, create, tile } = placementFixture();
+    game.map.isWithinBounds = (cell: any) => cell === tile;
+    for (const inside of [true, false]) {
+        const tank = create('tank', 'MTNK');
+        tank.inPlayfield = !inside;
+        tank.limboData = {};
+        game.unlimboObject(tank, inside ? tile : tank.tile);
+        expect(tank.inPlayfield).toBe(inside);
+    }
+});
+
+test('map parts AC-21 a forced start can return through each of eight neighbours', () => {
+    const cells = Array.from({ length: 9 }, (_, id) => ({
+        id: String(id), rx: 10 + id % 3, ry: 10 + Math.floor(id / 3), z: 0,
+    }));
+    const tiles = {
+        forEach: cells.forEach.bind(cells),
+        getByMapCoords: (x: number, y: number) => cells.find(t => t.rx === x && t.ry === y),
+        getNeighbourTile: TileCollection.prototype.getNeighbourTile,
+    };
+    const event = { subscribe() {} };
+    const start = cells[4];
+    const terrain = new Terrain(tiles as any, undefined, { onLocalResize: event } as any,
+        { onChange: event, getBridgeOnTile: () => undefined } as any, {} as any);
+    terrain.getPassableSpeed = tile => tile.id === start.id ? 0 : 1;
+    const lengths = cells.filter(t => t !== start).map(end =>
+        terrain.computePath(SpeedType.Track, false, start as any, false, end as any, false).length);
+    expect(lengths).toEqual(Array(8).fill(2));
+});
+
+function edgePath(team?: object, outsideTarget = false, movementZone?: MovementZone, inPlayfield = true) {
     const tile = { z: 0 };
     const map = {
         mapBounds: { isWithinBounds: () => false },
@@ -482,7 +528,7 @@ function edgePath(team?: object, outsideTarget = false) {
         getGroundObjectsOnTile: () => [],
         terrain: { computePath: (...args: any[]) => args[6].allowOffMap ? [{ tile }] : [] },
     };
-    const unit = { team, tile: {}, moveTrait: {}, inPlayfield: true, rules: { speedType: SpeedType.Track },
+    const unit = { team, tile: {}, moveTrait: {}, inPlayfield, rules: { movementZone, speedType: SpeedType.Track },
         isInfantry: () => false, isVehicle: () => true };
     const task = new MoveTask({ map } as any, tile as any, false);
     if (!outsideTarget) return task['computeGroundPath'](unit as any).path.length;
@@ -498,6 +544,15 @@ test('map parts AC-21 a running team drives to an outside waypoint', () => {
 test('map parts AC-21 accept the outside tile as the move target', () => {
     expect(edgePath({ isRunning: true, cursor: 0,
         type: { script: { lines: [{ action: 3, argument: 7 }] } } }, true)).toBe(1);
+});
+
+test('map parts AC-21 Fly follows the outside waypoint on line 3', () => {
+    expect(edgePath({ isRunning: true, cursor: 0,
+        type: { script: { lines: [{ action: 3, argument: 7 }] } } }, true, MovementZone.Fly)).toBe(2);
+});
+
+test('map parts AC-22 Fly needs a script to target an outside cell even before entry', () => {
+    expect(edgePath(undefined, true, MovementZone.Fly, false)).toBe(0);
 });
 
 test('map parts AC-22 the same cell stops a drive without a team', () => {
