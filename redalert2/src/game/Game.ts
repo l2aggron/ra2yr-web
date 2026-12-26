@@ -1029,6 +1029,10 @@ export class Game {
                 this.assetHandOver = previous;
             }
             this.events.dispatch(new ObjectOwnerChangeEvent(obj, oldOwner));
+            // The forced deselect of the old owner, kept for every peer: event 33 reads this history.
+            if (oldOwner.previousSelection?.includes(obj.id)) {
+                oldOwner.previousSelection = oldOwner.previousSelection.filter((id: number) => id !== obj.id);
+            }
             if (oldOwner === this.localPlayer && obj.owner !== this.localPlayer) {
                 this.unitSelection.removeFromSelection([obj]);
                 this.unitSelection.removeUnitsFromGroup([obj]);

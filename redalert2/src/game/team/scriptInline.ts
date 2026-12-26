@@ -5,6 +5,8 @@ import { TriggerCameraPanEvent } from "@/game/event/TriggerScreenEvents";
 import type { GameObject } from "@/game/gameobject/GameObject";
 import type { Infantry } from "@/game/gameobject/Infantry";
 import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
+import { NotifySell } from "@/game/gameobject/trait/interface/NotifySell";
+import { LocomotorType } from "@/game/type/LocomotorType";
 import { TurnTask } from "@/game/gameobject/task/TurnTask";
 import { VeteranAbility } from "@/game/gameobject/unit/VeteranAbility";
 import { queueScatter } from "@/game/gameobject/unit/scatterContent";
@@ -34,9 +36,18 @@ function removeMembers(team: Team, game: Game): void {
         for (const plane of object.airSpawnTrait?.releaseDocked() ?? []) remove(plane);
         const cargo = object.transportTrait?.units;
         if (cargo) {
-            for (const passenger of [...cargo]) remove(passenger);
+            // CleanupAll(0) registers a kill with no killer for each man aboard (c:639254-639266), and that raises
+            // the loss counter (c:636262). The team members themselves leave without it.
+            for (const passenger of [...cargo]) {
+                if (!removed.has(passenger)) passenger.owner?.addUnitsLost(passenger.type, 1);
+                remove(passenger);
+            }
             cargo.length = 0;
         }
+        // UnInit announces the expired pointer (c:419766): a parasite inside comes out as at a sale
+        // (0x62A260), and a shot in flight forgets its shooter.
+        object.parasiteableTrait?.[NotifySell.onSell](member, game);
+        game.expireBulletOwners(member);
         if (member.isSpawned) {
             game.unspawnObject(member);
         } else {
@@ -85,8 +96,10 @@ export const inlineAction: ScriptAction = (team, { action, argument }, firstCall
                 if (member.type === ObjectType.Infantry) {
                     queueScatter(game, member as unknown as GameObject);
                 } else {
-                    // ceiling: a busy vehicle finishes earlier tasks first. The entry checks
-                    // at c:686593-686650 do not establish when retail interrupts its mission.
+                    // UnitClass::Scatter leaves a hover vehicle and one with a destination (c:686655, 686666).
+                    const unit = member as any;
+                    if (unit.rules.locomotor === LocomotorType.Hover || team.memberView(member).navCom) continue;
+                    // ceiling: a vehicle busy with another task finishes it first.
                     member.unitOrderTrait?.addTask(new ScatterTask(game));
                 }
             }
@@ -112,13 +125,14 @@ export const inlineAction: ScriptAction = (team, { action, argument }, firstCall
 /**
  * 0x6EDCA0, c:621023-621067: a member that stands starts to turn to `argument << 13`. The line completes on the
  * first call that finds nobody on the move; it does not wait for the turns.
+ * A member that waits behind a blocker is on the move: Drive +0x10 is "has a destination" (0x4AFB80, c:147631).
  */
 export const faceMembers: ScriptAction = (team, { argument }) => {
     const direction = (360 - (argument & 7) * 45) % 360;
     let moving = false;
     for (const member of team.members) {
         const object = member as any;
-        if (object.moveTrait?.isMoving()) {
+        if (object.moveTrait && !object.moveTrait.isIdle()) {
             moving = true;
         } else if (object.direction !== direction) {
             // ceiling: the port's infantry has no turn rate, so a man faces the way at once.
