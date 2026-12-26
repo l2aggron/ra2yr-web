@@ -245,7 +245,7 @@ export class CrateGeneratorTrait implements NotifyTick {
         const tile = crateObject.tile;
         gameState.unspawnObject(crateObject);
         crateObject.dispose();
-        const soloMoney = !slot && gameState.isCampaign && crateObject.value === 0 ? gameState.rules.crateRules.soloCrateMoney : undefined;
+        const soloMoney = gameState.isCampaign && (slot ? slot.powerup.solo : crateObject.value === 0) ? gameState.rules.crateRules.soloCrateMoney : undefined;
         const powerupType = this.grantPowerup(unit, powerup, tile, gameState, soloMoney);
         if (powerupType !== undefined) {
             unit.owner.cratesPickedUp++;
@@ -382,7 +382,7 @@ export class CrateGeneratorTrait implements NotifyTick {
         }
     }
     private grantMoneyPowerup(powerup: any, player: any, gameState: any, soloMoney?: number): boolean {
-        const amount = soloMoney ?? Math.floor(powerup.data * (0.55 + 2 * gameState.generateRandom() * 0.45));
+        const amount = soloMoney ?? gameState.generateRandomInt(Math.trunc(powerup.data), Math.trunc(powerup.data) + 900);
         player.credits = Math.max(0, player.credits + amount);
         return true;
     }

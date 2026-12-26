@@ -14,7 +14,7 @@ export class CreateCrateExecutor extends TriggerExecutor {
             const type = cratePowerupType(cratePowerups[typeId]);
             const powerup = game.rules.powerups.powerups.find((p: any) => p.type === type);
             if (powerup) {
-                game.crateGeneratorTrait.spawnCrateAt(tile, typeId === 0 ? { ...powerup, data: 5000 } : powerup, game);
+                game.crateGeneratorTrait.spawnCrateAt(tile, typeId === 0 ? { ...powerup, solo: true } : powerup, game);
             }
         }
         else {

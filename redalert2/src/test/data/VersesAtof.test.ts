@@ -168,18 +168,17 @@ describe('[Powerups] (retail RulesClass::ReadPowerupsSection 0x673E80)', () => {
 });
 
 describe('crate consumers read the number', () => {
-    test('AC-13: a Money crate with no data field grants 0 credits', () => {
+    test('AC-13: a Money crate with no data field starts its sum at 0 credits', () => {
         const trait = new CrateGeneratorTrait(false) as any;
         const player = { credits: 100 };
-        const gameState = { generateRandom: () => 0.5 };
+        const gameState = { generateRandomInt: (min: number, max: number) => { expect(max - min).toBe(900); return min; } };
         expect(trait.grantMoneyPowerup(powerup('Money', '20,MONEY,yes'), player, gameState)).toBe(true);
         expect(player.credits).toBe(100);
-        // 2000 x (0.55 + 2 x 0.5 x 0.45) = 2000
         expect(trait.grantMoneyPowerup(powerup('Money', '20,MONEY,yes,2000'), player, gameState)).toBe(true);
         expect(player.credits).toBe(2100);
     });
 
-    test('AC-14: the trigger-made Money crate carries the number 5000', () => {
+    test('AC-14: the trigger-made Money crate keeps its own sum and is marked for the campaign sum', () => {
         let spawned: any;
         const game = {
             map: { getTileAtWaypoint: () => ({ rx: 1, ry: 1 }) },
@@ -188,6 +187,7 @@ describe('crate consumers read the number', () => {
         };
         new CreateCrateExecutor({ params: [0, '0', 0, 0, 0, 0, '1'] }, { name: 'T' }).execute(game);
         expect(spawned.type).toBe(PowerupType.Money);
-        expect(spawned.data).toBe(5000);
+        expect(spawned.data).toBe(2000);
+        expect(spawned.solo).toBe(true);
     });
 });

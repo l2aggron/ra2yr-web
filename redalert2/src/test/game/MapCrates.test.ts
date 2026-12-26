@@ -76,8 +76,9 @@ for (const [index, type] of [P.Money, P.Money, P.Reveal, P.Reveal, P.Reveal, und
         expect(trait.peekInsideCrate(crate, game)).toBeUndefined();
         expect(game.generateRandomInt).not.toHaveBeenCalled();
         expect(pickup()).toBe(type);
-        expect(game.generateRandomInt).toHaveBeenCalledTimes(1);
-        expect(game.generateRandomInt).toHaveBeenCalledWith(1, 6);
+        // A Money result draws once more, for its sum.
+        expect(game.generateRandomInt).toHaveBeenCalledTimes(type === P.Money ? 2 : 1);
+        expect(game.generateRandomInt.mock.calls[0]).toEqual([1, 6]);
         expect(crate.dispose).toHaveBeenCalledTimes(1);
     });
 }
@@ -93,8 +94,22 @@ test("AC-4 wood overrides silver and the campaign sum is exact", () => {
 test("AC-4 a numbered money crate pays the ordinary sum in a campaign", () => {
     const { game, pickup, owner } = setup(6);
     game.isCampaign = true;
+    game.generateRandomInt.mockReturnValue(2450);
     expect(pickup()).toBe(P.Money);
-    expect(owner.credits).toBe(1100);
+    expect(owner.credits).toBe(2450);
+    expect(game.generateRandomInt).toHaveBeenCalledTimes(1);
+    expect(game.generateRandomInt).toHaveBeenCalledWith(2000, 2900);
+});
+
+test("AC-4 a money crate of trigger action 108 pays the campaign sum in a campaign only", () => {
+    for (const campaign of [true, false]) {
+        const { game, trait, unit, owner } = setup(0);
+        game.isCampaign = campaign;
+        game.generateRandomInt.mockReturnValue(2450);
+        const slot = trait.spawnCrateAt({ rampType: 0 }, { type: P.Money, data: 2000, solo: true }, game);
+        trait.pickupCrate(unit, slot, game);
+        expect(owner.credits).toBe(campaign ? 4321 : 2450);
+    }
 });
 
 test("AC-4 separate images select silver, wood and water, water wins ties", () => {
