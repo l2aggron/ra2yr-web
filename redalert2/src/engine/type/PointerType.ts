@@ -65,10 +65,8 @@ export enum PointerType {
     Beacon = 435,
     // Yuri's Revenge cursors. They live past RA2's 450-frame mouse.shp, in YR's
     // own 517-frame conqmd.mix/mouse.sha; frames come from the MouseCursor
-    // table of retail gamemd.exe (86 entries at VA 0x82D028). Every block's
-    // start is listed even where nothing maps to it, because
-    // Pointer.setPointerType derives a cursor's last frame from the next larger
-    // value in this enum.
+    // table of retail gamemd.exe (86 entries at VA 0x82D028). CursorTable
+    // supplies the frame counts, animation intervals and hotspots.
     ForceShield = 450,
     NoForceShield = 460,
     GeneticMutator = 470,

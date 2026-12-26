@@ -211,7 +211,7 @@ export class WorldInteraction {
             mode.enter();
             this.mapHoverHandler.update(this.pointer.getPosition(), true);
             const hover = this.getCurrentHover();
-            if (hover) {
+            if (hover || this.isMinimapHover) {
                 mode.hover(hover, this.isMinimapHover);
             }
         }

@@ -3,6 +3,7 @@ import { clamp } from "../util/math";
 import { CompositeDisposable } from "../util/disposable/CompositeDisposable";
 import { PointerSprite } from "./PointerSprite";
 import { PointerEvents } from "./PointerEvents";
+import { cursorForFrame, hotspotOffset } from "../engine/type/CursorTable";
 import { PointerType } from "../engine/type/PointerType";
 import { SimpleRunner } from "../engine/animation/SimpleRunner";
 import { Animation } from "../engine/Animation";
@@ -290,31 +291,18 @@ export class Pointer {
             this.pointerType = type;
             this.pointerSubFrame = subFrame;
             this.sprite.setAnimationRunner(undefined);
-            if ([
-                PointerType.Scroll,
-                PointerType.NoScroll,
-                PointerType.Pan,
-            ].includes(type)) {
-                this.sprite.setFrame(type + subFrame);
-            }
-            else {
-                const startFrame = type;
-                const endFrame = (Object.keys(PointerType)
-                    .map(Number)
-                    .find((value) => !Number.isNaN(value) && type < value) ??
-                    this.sprite.getFrameCount()) - 1;
-                this.sprite.setFrame(startFrame);
-                if (startFrame < endFrame) {
-                    const runner = new SimpleRunner();
-                    const animProps = new AnimProps(new IniSection("dummy"), this.sprite.getFrameCount());
-                    animProps.loopCount = -1;
-                    animProps.start = startFrame;
-                    animProps.loopStart = startFrame;
-                    animProps.loopEnd = endFrame;
-                    const animation = new Animation(animProps, new BoxedVar(1.5));
-                    runner.animation = animation;
-                    this.sprite.setAnimationRunner(runner);
-                }
+            const { frame, count, interval } = cursorForFrame(type + subFrame);
+            this.sprite.setFrame(frame);
+            if (interval && count > 1) {
+                const runner = new SimpleRunner();
+                const props = new AnimProps(new IniSection("dummy"), this.sprite.getFrameCount());
+                props.loopCount = -1;
+                props.start = props.loopStart = frame;
+                props.loopEnd = frame + count - 1;
+                // Timer__GetTicks is timeGetTime() >> 4, independent of game speed.
+                props.rate = 1000 / (16 * interval);
+                runner.animation = new Animation(props, new BoxedVar(1));
+                this.sprite.setAnimationRunner(runner);
             }
             this.updateSpritePosition();
         }
@@ -322,17 +310,11 @@ export class Pointer {
     private updateSpritePosition(): void {
         const position = { ...this.position };
         const size = this.sprite.getSize();
-        const halfWidth = Math.floor(size.width / 2);
-        const halfHeight = Math.floor(size.height / 2);
-        if (this.pointerType > PointerType.Mini) {
-            position.x -= halfWidth;
-            position.y -= halfHeight;
-        }
-        if ([
-            PointerType.Scroll,
-            PointerType.NoScroll,
-            PointerType.Pan,
-        ].includes(this.pointerType)) {
+        const { hotX, hotY } = cursorForFrame(this.pointerType + this.pointerSubFrame);
+        position.x -= hotspotOffset(hotX, size.width);
+        position.y -= hotspotOffset(hotY, size.height);
+        // A pan drag can reach any edge with a centred cursor.
+        if (this.pointerType === PointerType.Pan) {
             position.x = clamp(position.x, 0, this.canvasMetrics.width - 1 - size.width);
             position.y = clamp(position.y, 0, this.canvasMetrics.height - 1 - size.height);
         }

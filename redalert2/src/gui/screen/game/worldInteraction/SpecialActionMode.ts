@@ -1,3 +1,4 @@
+import { cursorForFrame } from '@/engine/type/CursorTable';
 import { PointerType } from '@/engine/type/PointerType';
 import { EventDispatcher } from '@/util/event';
 import { SuperWeaponType } from '@/game/type/SuperWeaponType';
@@ -47,10 +48,17 @@ export class SpecialActionMode {
     enter(): void {
         this.eva.play('EVA_SelectTarget');
     }
-    hover(hover: any): void {
+    hover(hover: any, minimap = false): void {
         const tile = hover?.tile;
         const pointerType = this.pointerSwType !== undefined ? pointerTypeBySuperWeapon.get(this.pointerSwType) : undefined;
-        this.pointer.setPointerType(tile && pointerType !== undefined ? pointerType : PointerType.Default);
+        if (pointerType !== undefined && (tile || minimap)) {
+            const mini = cursorForFrame(pointerType).miniFrame;
+            // RA2's mouse.shp ends at frame 449 and has no superweapon minis.
+            const useMini = minimap && mini !== -1 && mini < this.pointer.getSprite().getFrameCount();
+            this.pointer.setPointerType(useMini ? mini : pointerType);
+        } else {
+            this.pointer.setPointerType(PointerType.Default);
+        }
         this.updateRangeIndicator(tile);
     }
     /**

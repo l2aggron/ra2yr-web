@@ -1,15 +1,113 @@
+import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { PointerType } from '@/engine/type/PointerType';
 
-// Task yr-superweapon-cursors, SPEC-CUR-2/3/5: the PointerType enum is not a
-// list of names, it is retail's cursor block table. This test reads that table
-// out of the retail binary and pins the enum to it, so a renumbering or a
-// missing block boundary fails here instead of animating one cursor into the
-// next one's art.
-//
+import { cursorTable } from '@/engine/type/CursorTable';
+import { Pointer } from '@/gui/Pointer';
+import { PointerSprite } from '@/gui/PointerSprite';
+import { WorldInteraction } from '@/gui/screen/game/worldInteraction/WorldInteraction';
+import { SpecialActionMode } from '@/gui/screen/game/worldInteraction/SpecialActionMode';
+import { SuperWeaponType } from '@/game/type/SuperWeaponType';
+import { BoxedVar } from '@/util/BoxedVar';
+
+function harness(frames = 517) {
+    const sprite = new PointerSprite({} as HTMLCanvasElement, { width: 31, height: 25 }, frames);
+    const pointer = new Pointer({} as any, sprite, {} as Document, {} as HTMLCanvasElement,
+        { width: 800, height: 600 } as any, new BoxedVar(true));
+    Object.assign(pointer.getPosition(), { x: 100, y: 100 });
+    return { pointer, sprite };
+}
+
+test('Interval zero and single-frame minis hold the first frame', () => {
+    const { pointer, sprite } = harness();
+    for (const frame of [191, 199, 204, 209, 214, 219, 224, 229, 234, 239, 249, 259, 269, 299, 329, 339, 346, 357, 369,
+        0, 1, 41, 52, 88, 99, 119, 149, 190, 345, 356, 384, 431, 432, 433, 434, 512, 513, 514, 515, 516]) {
+        pointer.setPointerType(frame);
+        sprite.update(100);
+        sprite.update(164);
+        expect(sprite.getFrame()).toBe(frame);
+        expect(sprite.getAnimationRunner()).toBeUndefined();
+    }
+});
+
+test('64 ms steps wrap at Count or MiniCount and only a switch restarts', () => {
+    const { pointer, sprite } = harness();
+    for (const [first, count] of [[18,13], [31,10], [53,5], [58,5], [68,5], [78,10], [89,10], [110,9],
+        [120,9], [129,10], [139,10], [150,20], [170,20], [279,20], [309,10], [319,10], [394,10],
+        [404,9], [413,9], [422,9], [435,15], [450,10], [460,10], [470,10], [480,8], [488,8], [496,8],
+        [504,8], [42,10], [63,5], [73,5], [100,10]]) {
+        pointer.setPointerType(first);
+        expect(sprite.getFrame()).toBe(first);
+        sprite.update(100);
+        for (let step = 1; step <= count; step++) {
+            sprite.update(100 + step * 64 - 1);
+            expect(sprite.getFrame()).toBe(first + step - 1);
+            pointer.setPointerType(first);
+            sprite.update(100 + step * 64);
+            expect(sprite.getFrame()).toBe(first + step % count);
+        }
+    }
+});
+
+test('armed minimap hover with or without a tile, then off the map', () => {
+    const { pointer, sprite } = harness();
+    const sw = SuperWeaponType;
+    for (const [type, frame] of [[sw.MultiMissile, 513], [sw.LightningStorm, 514], [sw.IronCurtain, 346],
+        [sw.ChronoSphere, 357], [sw.ChronoWarp, 357], [sw.ParaDrop, 516], [sw.AmerParaDrop, 516],
+        [sw.ForceShield, 450], [sw.GeneticConverter, 470], [sw.PsychicDominator, 516],
+        [sw.PsychicReveal, 515], [sw.SpyPlane, 512]]) {
+        const mode = new SpecialActionMode(new Map(), { type }, {}, pointer, {});
+        mode.hover({ tile: {} }, true);
+        expect(sprite.getFrame()).toBe(frame);
+        mode.hover(undefined, true);
+        expect(sprite.getFrame()).toBe(frame);
+        mode.hover(undefined, false);
+        expect(sprite.getFrame()).toBe(PointerType.Default);
+    }
+});
+
+test('the RA2 sheet has no superweapon minis, so the full cursor stays', () => {
+    const { pointer, sprite } = harness(450);
+    new SpecialActionMode(new Map(), { type: SuperWeaponType.MultiMissile }, {}, pointer, {}).hover({ tile: {} }, true);
+    expect(sprite.getFrame()).toBe(319);
+});
+
+test('arming while already over a tileless minimap selects the mini immediately', () => {
+    const { pointer, sprite } = harness();
+    const interaction = Object.assign(Object.create(WorldInteraction.prototype), {
+        pointer, isMinimapHover: true,
+        unitSelectionHandler: { cancelBoxSelect() {}, deselectAll() {} },
+        mapHoverHandler: { update() {} },
+    });
+    interaction.setMode(new SpecialActionMode(new Map(), { type: SuperWeaponType.MultiMissile }, {}, pointer, { play() {} }));
+    expect(sprite.getFrame()).toBe(513);
+});
+
+test('scroll hotspots follow direction and centred pan stays visible', () => {
+    const { pointer, sprite } = harness();
+    const offsets = [[15,0], [31,0], [31,12], [31,25], [15,25], [0,25], [0,12], [0,0]];
+    for (const type of [PointerType.Scroll, PointerType.NoScroll]) {
+        offsets.forEach(([x, y], i) => {
+            pointer.setPointerType(type, i);
+            expect(sprite.getFrame()).toBe(type + i);
+            expect(sprite.getPosition()).toEqual({ x: 100 - x, y: 100 - y });
+            expect(sprite.getAnimationRunner()).toBeUndefined();
+        });
+    }
+    pointer.setPointerType(PointerType.Mini);
+    expect(sprite.getPosition()).toEqual({ x: 100, y: 100 });
+    pointer.setPointerType(PointerType.Pan);
+    expect(sprite.getPosition()).toEqual({ x: 85, y: 88 });
+    Object.assign(pointer.getPosition(), { x: 0, y: 0 });
+    pointer.setPointerType(PointerType.Pan, 8);
+    expect(sprite.getPosition()).toEqual({ x: 0, y: 0 });
+    expect(sprite.getFrame()).toBe(393);
+});
+
+// SPEC-CUR-2/4/6/7/8.
 // The table is `MouseCursor MouseClass_Cursors[86]` at VA 0x82D028
 // (`struct MouseCursor` = {Frame, Count, Interval, MiniFrame, MiniCount, HotX,
 // HotY}, 28 bytes; the reader is MouseClass::SetCursor 0x5BDC80). ImageBase is
@@ -69,11 +167,10 @@ function readTable(file: string): CursorRecord[] {
     return rows;
 }
 
-/** Frames in YR's mouse.sha, which Pointer.setPointerType falls back to for the
- *  last block (`?? this.sprite.getFrameCount()`). */
+/** Frames in YR's mouse.sha. */
 const SHEET_FRAMES = 517;
 
-/** Pointer.setPointerType's own rule: a block ends one before the next member. */
+/** Independent check of contiguous superweapon art. */
 function blockLength(type: PointerType): number {
     const next = Object.keys(PointerType).map(Number)
         .filter((value) => !Number.isNaN(value) && value > type)
@@ -116,6 +213,7 @@ const rows: CursorRecord[] = exePath ? readTable(exePath) : [];
 describe.skipIf(!exePath)('retail MouseCursor table vs PointerType', () => {
 
     test('the table is 86 well-formed records at 0x42D028', () => {
+        expect(cursorTable).toEqual(rows);
         expect(rows).toHaveLength(RECORD_COUNT);
         expect(rows[0]).toEqual({ frame: 0, count: 1, interval: 0, miniFrame: 1, miniCount: 1, hotX: 0, hotY: 0 });
         // Every frame index is inside YR's 517-frame mouse.sha, and the mini
@@ -159,10 +257,6 @@ describe.skipIf(!exePath)('retail MouseCursor table vs PointerType', () => {
         }
     });
 
-    // Correction to kflow/specs/cursors.md, which claims Interval is 4 for
-    // EVERY animated cursor: 19 of the 86 rows have Count > 1 and Interval 0,
-    // among them IronCurtain, Chronosphere and ParaDrop. Interval is only ever
-    // 0 or 4, and a row with Interval 4 always has Count > 1.
     test('Interval is only ever 0 or 4, and 19 multi-frame rows carry 0', () => {
         expect(new Set(rows.map((row) => row.interval))).toEqual(new Set([0, 4]));
         expect(rows.filter((row) => row.interval === 4).every((row) => row.count > 1)).toBe(true);

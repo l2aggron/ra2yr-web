@@ -1,14 +1,4 @@
-// Every superweapon shows its OWN cursor block, and the RA2 order cursors still
-// show theirs (task yr-superweapon-cursors, AC-1/AC-2; SPEC-CUR-1/2/3/9).
-//
-// PointerType is not a list of names, it is the cursor sheet's block table:
-// Pointer.setPointerType (Pointer.ts:157-190) takes the enum value as the FIRST
-// frame and the next larger member minus one as the last, then loops that range
-// through Animation at 15 * 1.5 = 22.5 frames/s of WALL clock -- independent of
-// the game speed. A missing boundary therefore does not throw, it animates one
-// cursor into the next one's art, which no unit test on the mapping can see.
-// This scenario watches the frames go round.
-//
+// SPEC-CUR-1..4/6/8/9. Sample the drawn frames against retail counts and wall time.
 // The five Yuri's Revenge superweapons live past RA2's 450-frame mouse.shp, in
 // YR's 517-frame mouse.sha (SPEC-CUR-1), so the sheet's frame count is asserted
 // first: on the RA2 sheet frames 450..516 do not exist at all.
@@ -31,45 +21,49 @@ import { lockPointer } from '../lib/layout.mjs';
 import { PointerType } from '../../src/engine/type/PointerType.ts';
 
 export const description =
-    'Every superweapon animates its own cursor block and the RA2 order cursors keep theirs, '
+    'Every superweapon shows its retail cursor and the RA2 order cursors keep theirs, '
     + 'with the pointer locked and the sheet 517 frames deep (AC-1/AC-2)';
 
 /** YR's mouse.sha; the RA2 mouse.shp is 450 (SPEC-CUR-1). */
 const SHEET_FRAMES = 517;
 
-/** How long an armed cursor is watched: 1.6 s of wall clock is ~36 cursor
- *  frames at 22.5 frames/s, enough for the longest block (Storm, 20 frames) to
- *  come round at least once. */
+/** Storm, the longest loop, lasts 20 * 64 ms. */
 const CURSOR_MS = 1600;
 /** An order cursor is not asserted frame by frame, only that it holds. */
 const ORDER_MS = 500;
 /** Candidate spots for "bare ground"; which one is bare depends on the map. */
 const GROUND_POINTS = [[0.42, 0.44], [0.56, 0.44], [0.42, 0.58], [0.58, 0.58], [0.5, 0.4]];
 
-/**
- * The superweapons, named as rulesmd's [SuperWeaponTypes] names them, with the
- * cursor block each must show. `start` is the literal from the retail
- * MouseCursor table (kflow/specs/cursors.md); the END comes from the enum the
- * way Pointer.setPointerType derives it, so a renumbering shows up here.
- */
+/** Expected first frames and counts from 0x82D028, independent of the runtime table. */
 const SUPERWEAPONS = [
-    { special: 'ForceShieldSpecial', label: 'Force Shield', type: PointerType.ForceShield, start: 450 },
-    { special: 'GeneticConverterSpecial', label: 'Genetic Mutator', type: PointerType.GeneticMutator, start: 470 },
-    { special: 'PsychicDominatorSpecial', label: 'Psychic Dominator', type: PointerType.PsychicDominator, start: 488 },
-    { special: 'PsychicRevealSpecial', label: 'Psychic Reveal', type: PointerType.PsychicReveal, start: 496 },
-    { special: 'SpyPlaneSpecial', label: 'Spy Plane', type: PointerType.SpyPlane, start: 504 },
-    { special: 'LightningStormSpecial', label: 'Lightning Storm', type: PointerType.Storm, start: 279 },
-    { special: 'NukeSpecial', label: 'Nuclear Missile', type: PointerType.Nuke, start: 319 },
-    { special: 'IronCurtainSpecial', label: 'Iron Curtain', type: PointerType.Iron, start: 346 },
-    { special: 'ChronoSphereSpecial', label: 'Chronosphere', type: PointerType.Chrono, start: 357 },
+    { special: 'ForceShieldSpecial', label: 'Force Shield', type: PointerType.ForceShield, start: 450, count: 10 },
+    { special: 'GeneticConverterSpecial', label: 'Genetic Mutator', type: PointerType.GeneticMutator, start: 470, count: 10 },
+    { special: 'PsychicDominatorSpecial', label: 'Psychic Dominator', type: PointerType.PsychicDominator, start: 488, count: 8 },
+    { special: 'PsychicRevealSpecial', label: 'Psychic Reveal', type: PointerType.PsychicReveal, start: 496, count: 8 },
+    { special: 'SpyPlaneSpecial', label: 'Spy Plane', type: PointerType.SpyPlane, start: 504, count: 8 },
+    { special: 'LightningStormSpecial', label: 'Lightning Storm', type: PointerType.Storm, start: 279, count: 20 },
+    { special: 'NukeSpecial', label: 'Nuclear Missile', type: PointerType.Nuke, start: 319, count: 10, minimap: 513 },
+    { special: 'IronCurtainSpecial', label: 'Iron Curtain', type: PointerType.Iron, start: 346, count: 1, minimap: 346 },
+    { special: 'ChronoSphereSpecial', label: 'Chronosphere', type: PointerType.Chrono, start: 357, count: 1 },
+    { special: 'ParaDropSpecial', label: 'ParaDrop', type: PointerType.Para, start: 259, count: 1 },
 ];
 
-/** Pointer.setPointerType's own rule: the block ends one before the next member. */
-function blockEnd(type) {
-    const next = Object.keys(PointerType).map(Number)
-        .filter((value) => !Number.isNaN(value) && value > type)
-        .sort((a, b) => a - b)[0] ?? SHEET_FRAMES;
-    return next - 1;
+// The skirmish starts without radar. Open its cover and project the live minimap centre.
+async function hoverMinimap(page) {
+    await page.evaluate(() => window.__ra2debug.localPlayer.radarTrait.setDisabled(false));
+    await page.waitForFunction(() => {
+        const map = window.__ra2debug.worldInteraction.minimapHandler.minimap;
+        return map.wrapperObj && map.get3DObject().parent?.visible;
+    });
+    const [fx, fy] = await page.evaluate(() => {
+        const { worldInteraction, gameScreen } = window.__ra2debug;
+        const { wrapperObj, size } = worldInteraction.minimapHandler.minimap;
+        const centre = wrapperObj.position.clone().set(size.width / 2, size.height / 2, 0);
+        const point = wrapperObj.localToWorld(centre).project(gameScreen.uiScene.camera);
+        return [(point.x + 1) / 2, (1 - point.y) / 2];
+    });
+    await hoverAt(page, fx, fy);
+    await page.waitForFunction(() => window.__ra2debug.worldInteraction.isMinimapHover);
 }
 
 /** What the drawn cursor is, right now. `pointerType` is a private field only
@@ -90,13 +84,7 @@ const readCursor = () => {
  * Record the cursor for `duration` ms from INSIDE the page, once per animation
  * frame, and bring the whole series back in one call.
  *
- * The harness's `sample` loop is a bridge round trip per reading, and the
- * cursor advances every 44 ms (22.5 frames/s): measured with `sample(every:
- * 20)`, the round trip stretched the period past one cursor frame often enough
- * that a run skipped one -- 479 followed by 471 -- which is indistinguishable
- * from an animation that jumped. requestAnimationFrame runs at the renderer's
- * own ~60 Hz, so no frame can pass unseen, and the assertions below can say
- * "steps by one or wraps" and mean it.
+ * Sample on renderer frames to avoid a bridge round trip per reading.
  */
 const recordCursor = (page, duration) => page.evaluate((ms) => new Promise((resolve) => {
     const debug = window.__ra2debug;
@@ -214,7 +202,7 @@ async function hoverGround(page, fractions) {
 export async function run({ page, config, expect, table, section, log }) {
     const multiplier = await page.evaluate(() => window.__ra2debug.game.speed.value);
     log(`  game speed ${config.gameSpeed} (E2E_GAME_SPEED; x${multiplier} = ${multiplier * 15} ticks/s);`
-        + ` cursor frames advance on WALL clock at 15 * 1.5 = 22.5 frames/s`);
+        + ` cursor frames advance on WALL clock at 64 ms per animated frame`);
 
     // --- 1. the mode the game actually runs in -------------------------------
     section('the pointer lock: the game draws its own cursor sprite only under it');
@@ -312,13 +300,6 @@ export async function run({ page, config, expect, table, section, log }) {
         const types = [...new Set(rows.map((row) => row.type))];
         const ticks = rows.at(-1).tick - rows[0].tick;
         const steps = frames.slice(1).filter((frame, i) => frame !== frames[i]).length;
-        // Legal moves inside a block: stay, step +1, or land back on the FIRST
-        // frame -- the loop's wrap, and equally a restart, which is what
-        // Pointer.setPointerType does whenever the type changes and changes
-        // back (a hover frame that resolved no tile shows Default for a frame
-        // and rearms the animation at `first`; measured on Iron Curtain,
-        // 348 -> 346 about 100 ms after arming, and counted as `restarts`).
-        // Anything else means the animation left its own art.
         const transitions = frames.slice(1)
             .map((frame, i) => ({ delta: frame - frames[i], frame }))
             .filter(({ delta, frame }) => delta !== 0 && delta !== 1 && frame !== first)
@@ -347,12 +328,12 @@ export async function run({ page, config, expect, table, section, log }) {
     const startedAt = Date.now();
     for (const [index, weapon] of SUPERWEAPONS.entries()) {
         const first = weapon.type;
-        const last = blockEnd(weapon.type);
+        const last = first + weapon.count - 1;
         expect(first === weapon.start,
             `${weapon.label}: the enum still starts its block at the retail frame ${weapon.start}`,
             { enum: first, retail: weapon.start });
         section(`${weapon.label} (${weapon.special}): AC-1, frames ${first}..${last}`);
-        await caption(page, `superweapon-cursors\n${weapon.label} armed · AC-1 · frames ${first}..${last}`);
+        await caption(page, `superweapon-cursors\n${weapon.label} armed · ${first === last ? `still frame ${first}` : `frames ${first}..${last} at 64 ms`}`);
         // A slightly different spot per weapon, so the hover really CHANGES and
         // WorldInteraction.handleMapHoverChange re-enters the mode's hover().
         const { tile } = await hoverAt(page, 0.46 + (index % 3) * 0.03, 0.46 + (index % 4) * 0.02);
@@ -377,9 +358,22 @@ export async function run({ page, config, expect, table, section, log }) {
         expect(watched.transitions.length === 0,
             `${weapon.label}: the animation steps by one and only ever returns to ${first}, never past ${last}`,
             { badTransitions: watched.transitions, frames: watched.frames.join(' ') });
-        expect(watched.row.wraps > 0,
-            `${weapon.label}: the block loops -- ${last} is followed by ${first}`,
-            { wraps: watched.row.wraps, restarts: watched.row.restarts, frames: watched.frames.join(' ') });
+        if (first === last) {
+            expect(watched.frames.every(frame => frame === first),
+                `${weapon.label}: Interval zero holds frame ${first}`, watched.row);
+        } else {
+            const elapsed = (watched.rows.at(-1).t - watched.rows[0].t) * 1000;
+            const steps = watched.frames.slice(1).filter((frame, i) => frame !== watched.frames[i]).length;
+            // Sampling starts partway through a frame, so either adjacent integer is valid.
+            expect(watched.row.wraps > 0 && watched.row.restarts === 0 && Math.abs(steps - elapsed / 64) <= 1,
+                `${weapon.label}: loops at 64 ms per frame`, { elapsed, steps, ...watched.row });
+        }
+        if (weapon.minimap !== undefined) {
+            await caption(page, `superweapon-cursors\n${weapon.label} over the minimap · frame ${weapon.minimap}`);
+            await hoverMinimap(page);
+            const mini = await watch(`${weapon.label} minimap`, weapon.minimap, weapon.minimap, weapon.minimap, ORDER_MS);
+            expect(mini.row.pass, `${weapon.label}: minimap holds frame ${weapon.minimap}`, mini.row);
+        }
         expect(await dropMode(page), `${weapon.label}: the mode is dropped before the next one`);
     }
 
@@ -391,7 +385,7 @@ export async function run({ page, config, expect, table, section, log }) {
     const ground = await hoverGround(page, GROUND_POINTS);
     log(`  bare ground ${JSON.stringify(ground)}`);
     const move = await watch('Move (ground)', PointerType.Move, PointerType.Move,
-        blockEnd(PointerType.Move), ORDER_MS);
+        40, ORDER_MS);
     expect(move.types.length === 1 && move.types[0] === PointerType.Move,
         'ground under a selected vehicle gives Move 31', { types: move.types, frames: move.frames.join(' ') });
 
@@ -401,7 +395,7 @@ export async function run({ page, config, expect, table, section, log }) {
     const attackType = await page.evaluate(() => window.__ra2debug.gameScreen.pointer.pointerType);
     const attackIsRange = attackType === PointerType.AttackRange;
     const attack = await watch(attackIsRange ? 'AttackRange (enemy)' : 'AttackNoRange (enemy)',
-        attackType, attackType, blockEnd(attackType), ORDER_MS);
+        attackType, attackType, attackType + 4, ORDER_MS);
     log(`  the enemy showed ${attackIsRange ? 'AttackRange 53' : 'AttackNoRange 58'} (${attackType})`);
     expect([PointerType.AttackRange, PointerType.AttackNoRange].includes(attackType)
         && attack.types.length === 1 && attack.types[0] === attackType,
@@ -418,14 +412,14 @@ export async function run({ page, config, expect, table, section, log }) {
     const plantAt = await hoverObject(page, plant.id, 'the power plant');
     log(`  power plant hovered ${JSON.stringify(plantAt)}`);
     const sell = await watch('Sell (own building)', PointerType.Sell, PointerType.Sell,
-        blockEnd(PointerType.Sell), ORDER_MS);
+        138, ORDER_MS);
     expect(sell.types.length === 1 && sell.types[0] === PointerType.Sell,
         'an own building in sell mode gives Sell 129', { types: sell.types, frames: sell.frames.join(' ') });
 
     await caption(page, 'superweapon-cursors\nNoSell over bare ground · SPEC-CUR-9 · frame 149');
     await hoverGround(page, GROUND_POINTS);
     const noSell = await watch('NoSell (ground)', PointerType.NoSell, PointerType.NoSell,
-        blockEnd(PointerType.NoSell), ORDER_MS);
+        149, ORDER_MS);
     expect(noSell.types.length === 1 && noSell.types[0] === PointerType.NoSell,
         'bare ground in sell mode gives NoSell 149', { types: noSell.types, frames: noSell.frames.join(' ') });
 
@@ -438,7 +432,7 @@ export async function run({ page, config, expect, table, section, log }) {
     }), 'repair mode is the current world-interaction mode');
     await hoverObject(page, plant.id, 'the power plant');
     const repair = await watch('Repair (damaged building)', PointerType.SideRepair,
-        PointerType.SideRepair, blockEnd(PointerType.SideRepair), ORDER_MS);
+        PointerType.SideRepair, 189, ORDER_MS);
     expect(repair.types.length === 1 && repair.types[0] === PointerType.SideRepair,
         'a damaged own building in repair mode gives 170 (retail EngineerRepair 0x22)',
         { types: repair.types, frames: repair.frames.join(' ') });
@@ -446,7 +440,7 @@ export async function run({ page, config, expect, table, section, log }) {
     await caption(page, 'superweapon-cursors\nNoRepair over bare ground · SPEC-CUR-9 · frame 190');
     await hoverGround(page, GROUND_POINTS);
     const noRepair = await watch('NoRepair (ground)', PointerType.NoRepair,
-        PointerType.NoRepair, blockEnd(PointerType.NoRepair), ORDER_MS);
+        PointerType.NoRepair, 190, ORDER_MS);
     expect(noRepair.types.length === 1 && noRepair.types[0] === PointerType.NoRepair,
         'bare ground in repair mode gives NoRepair 190', { types: noRepair.types, frames: noRepair.frames.join(' ') });
     expect(await dropMode(page), 'the repair mode is dropped');
