@@ -313,11 +313,6 @@ export class Pointer {
         const { hotX, hotY } = cursorForFrame(this.pointerType + this.pointerSubFrame);
         position.x -= hotspotOffset(hotX, size.width);
         position.y -= hotspotOffset(hotY, size.height);
-        // A pan drag can reach any edge with a centred cursor.
-        if (this.pointerType === PointerType.Pan) {
-            position.x = clamp(position.x, 0, this.canvasMetrics.width - 1 - size.width);
-            position.y = clamp(position.y, 0, this.canvasMetrics.height - 1 - size.height);
-        }
         this.sprite.setPosition(position.x, position.y);
     }
     dispose(): void {

@@ -45,9 +45,7 @@ describe('SpecialActionMode cursors', () => {
         expect(cursorFor(SuperWeaponType.ChronoSphere)).toBe(PointerType.Chrono);
     });
 
-    // Pointer.setPointerType derives a cursor's last frame from the next larger
-    // PointerType value, so every YR block needs the following block's start to
-    // exist or the animation runs past its own art.
+    // CursorTable carries the lengths; the members still mark the start of each block.
     test('every YR cursor block is bounded by the next block', () => {
         expect(PointerType.NoForceShield).toBe(460); // ends ForceShield at 459
         expect(PointerType.GeneticMutator).toBe(470); // ends NoForceShield at 469

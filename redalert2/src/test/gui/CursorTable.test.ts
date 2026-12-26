@@ -86,7 +86,7 @@ test('arming while already over a tileless minimap selects the mini immediately'
     expect(sprite.getFrame()).toBe(513);
 });
 
-test('scroll hotspots follow direction and centred pan stays visible', () => {
+test('scroll hotspots follow direction and pan is centred at the edge too', () => {
     const { pointer, sprite } = harness();
     const offsets = [[15,0], [31,0], [31,12], [31,25], [15,25], [0,25], [0,12], [0,0]];
     for (const type of [PointerType.Scroll, PointerType.NoScroll]) {
@@ -103,7 +103,7 @@ test('scroll hotspots follow direction and centred pan stays visible', () => {
     expect(sprite.getPosition()).toEqual({ x: 85, y: 88 });
     Object.assign(pointer.getPosition(), { x: 0, y: 0 });
     pointer.setPointerType(PointerType.Pan, 8);
-    expect(sprite.getPosition()).toEqual({ x: 0, y: 0 });
+    expect(sprite.getPosition()).toEqual({ x: -15, y: -12 });
     expect(sprite.getFrame()).toBe(393);
 });
 
