@@ -40,6 +40,8 @@ function fixture(vehicle = false) {
     factory.computeWarFactoryDefaultRallyCoords = () => tile(12);
     factory.usesDoorMission = () => false;
     const building = { owner: house, tile: tile(10), rules: { weaponsFactory: vehicle, factory: factory.type },
+        // No foundation exits in this fixture. Use the fixed radial exit above.
+        getFoundation: () => ({ width: 1, height: 1 }), art: { art: { getString: () => '0x0' } },
         factoryTrait: factory, warpedOutTrait: { isActive: () => false },
         rallyTrait: { getRallyPoint: () => rally.tile, findRallyPointforUnit: () => tile(11),
             findRallyNodeForUnit: () => rally } };

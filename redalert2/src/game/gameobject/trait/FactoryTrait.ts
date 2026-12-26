@@ -30,9 +30,8 @@ import { TaskGroup } from "@/game/gameobject/task/system/TaskGroup";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { Mission } from "@/game/type/Mission";
 import { fnv32a } from '@/util/math';
-export function freeInfantrySubCell(occupied: number[]): number | undefined {
-    return Infantry.SUB_CELLS.find(sc => !occupied.includes(sc));
-}
+import { doors, findExit, freeInfantrySubCell } from "@/game/gameobject/unit/exitSearch";
+export { freeInfantrySubCell };
 
 export enum FactoryStatus {
     Idle = 0,
@@ -420,12 +419,19 @@ export class FactoryTrait {
         if (unit.isInfantry()) {
             unit.position.subCell = Infantry.SUB_CELLS[0];
         }
-        let rallyPoint = this.computeInternalRallyPoint(building, this.type, building.rallyTrait.getRallyPoint(), world.map);
-        if (this.type !== FactoryType.UnitType) {
+        const infantry = (this.type === FactoryType.InfantryType || this.isCloningVats) && !unit.rules.consideredAircraft;
+        const placement = infantry ? findExit(world, building, unit) : undefined;
+        const rally = building.rallyTrait.getRallyPoint();
+        let rallyPoint = placement?.exit ?? this.computeInternalRallyPoint(building, this.type, rally, world.map);
+        // ceiling: retail refuses release when the exit search fails. Keep the radial search until queues support refusal.
+        if (!placement && this.type !== FactoryType.UnitType) {
             rallyPoint = building.rallyTrait.findRallyPointforUnit(unit, rallyPoint, world.map, false, building.tile.z);
         }
         let spawnTile: any;
-        if (this.type === FactoryType.NavalUnitType) {
+        if (placement) {
+            spawnTile = placement.start;
+        }
+        else if (this.type === FactoryType.NavalUnitType) {
             spawnTile = rallyPoint;
         }
         else {
@@ -436,10 +442,13 @@ export class FactoryTrait {
             rallyPoint = spawnTile;
         }
         let rallyNode: any;
-        if (building.rallyTrait.getRallyPoint() !== rallyPoint) {
+        if (rally !== rallyPoint && (!infantry || rally !== this.computeDefaultRallyPoint(building, this.type, world.map))) {
             rallyNode = building.rallyTrait.findRallyNodeForUnit(unit, world.map);
         }
-        if (unit.isInfantry()) {
+        if (placement) {
+            unit.position.subCell = placement.subCell;
+        }
+        else if (unit.isInfantry()) {
             const occupiedSubCells = world.map.tileOccupation
                 .getObjectsOnTileByLayer(rallyNode?.tile ?? rallyPoint, unit.rules.consideredAircraft ? LayerType.Air : LayerType.Ground)
                 .filter((obj: any) => obj.isInfantry() && obj.moveTrait.moveState !== MoveState.Moving)
@@ -448,6 +457,16 @@ export class FactoryTrait {
         }
         unit.direction = 270;
         world.spawnObject(unit, spawnTile);
+        if (placement) {
+            // MoveTask.onStart otherwise copies the spawn offset to every waypoint.
+            unit.moveTrait.lastTargetOffset = unit.position.computeSubCellOffset(placement.subCell);
+            const offset = unit.position.computeSubCellOffset(0);
+            if ([...doors(building)].some(([x, y]) => x === placement.x && y === placement.y)) {
+                offset.x += building.rules.exitCoord.x;
+                offset.y += building.rules.exitCoord.z;
+            }
+            unit.position.setTileOffset(offset);
+        }
         world.traits.filter(NotifyProduceUnit).forEach((trait: any) => {
             trait[NotifyProduceUnit.onProduce](unit, world, building);
         });
@@ -599,16 +618,11 @@ export class FactoryTrait {
         rx: number;
         ry: number;
     } {
-        const foundation = building.getFoundation();
-        let { rx, ry } = this.computeBarracksDefaultExitCoords(building);
-        if (foundation.width <= 2 || foundation.height <= 2 || building.rules.gdiBarracks) {
-            ry += 1;
-        }
-        else if (building.rules.nodBarracks) {
-            rx += foundation.width <= 2 ? 1 : 0;
-            ry += foundation.height <= 2 ? 1 : 0;
-        }
-        return { rx, ry };
+        const door = doors(building).next().value;
+        if (door) return { rx: building.tile.rx + door[0], ry: building.tile.ry + door[1] };
+        const { rx, ry } = this.computeBarracksDefaultExitCoords(building);
+        const { width, height } = building.getFoundation();
+        return { rx, ry: width <= 2 || height <= 2 ? ry + 1 : ry };
     }
     computeWarFactoryExitCoords(building: any): {
         rx: number;

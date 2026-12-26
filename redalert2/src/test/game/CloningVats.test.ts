@@ -6,6 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { IniFile } from '@/data/IniFile';
 import { ObjectType } from '@/engine/type/ObjectType';
+import { ObjectPosition } from '@/game/gameobject/ObjectPosition';
 import { Game } from '@/game/Game';
 import { FactoryTrait } from '@/game/gameobject/trait/FactoryTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
@@ -223,7 +224,7 @@ function scene(opts: SceneOpts = {}) {
     const tileAt = (rx: number, ry: number) => {
         const key = rx + ',' + ry;
         if (!tiles.has(key)) {
-            tiles.set(key, { rx, ry, z: 0 });
+            tiles.set(key, { rx, ry, z: 0, rampType: 0 });
         }
         return tiles.get(key);
     };
@@ -239,21 +240,26 @@ function scene(opts: SceneOpts = {}) {
             isInfantry: () => type === ObjectType.Infantry,
             isAircraft: () => false,
             direction: 0,
-            position: { subCell: undefined },
+            position: new ObjectPosition(world.map.tiles, world.map.tileOccupation),
+            moveTrait: { locomotor: {}, isMoving: () => false },
             unitOrderTrait: {
                 addTask: () => undefined,
-                addTaskNext: () => undefined,
+                addTaskNext(task: any) { this.getCurrentTask = () => task; },
                 getCurrentTask: () => undefined,
             },
         }),
     };
     world.changeObjectOwner = (unit: any, player: any) => { unit.owner = player; };
     world.sellTrait = { computePurchaseValue: () => 0 };
+    world.isAlliedWithObject = () => true;
     world.map = {
+        isWithinBounds: () => true,
+        terrain: { getPassableSpeed: () => 1, findObstacles: () => [] },
+        getGroundObjectsOnTile: () => [],
         tiles: { getByMapCoords: tileAt },
         tileOccupation: { getObjectsOnTileByLayer: () => [], getBridgeOnTile: () => undefined },
     };
-    world.spawnObject = (unit: any, tile: any) => { spawned.push({ unit, tile }); };
+    world.spawnObject = (unit: any, tile: any) => { unit.position.tile = unit.tile = tile; spawned.push({ unit, tile }); };
     world.traits = { filter: () => [] };
     world.events = { dispatch: () => undefined };
     // A war factory polls its door mission (Mission_Unload) in the delivery tick.
@@ -289,6 +295,7 @@ function scene(opts: SceneOpts = {}) {
             owner: player,
             isSpawned: true,
             tile: tileAt(rx, ry),
+            art: { art: { getString: () => foundation.width + 'x' + foundation.height } },
             getFoundation: () => foundation,
             warpedOutTrait: { isActive: () => false },
         };
@@ -394,7 +401,7 @@ describe('a barracks broadcasts every infantry to the house Cloning Vats', () =>
         const cases: { name: string; door: [number, number] }[] = [
             { name: 'GAPILE', door: [11, 21] },
             { name: 'NAHAND', door: [11, 21] },
-            { name: 'YABRCK', door: [11, 22] },
+            { name: 'YABRCK', door: [11, 21] },
         ];
         for (const { name, door } of cases) {
             const { spawned, tick, tileAt, barracks } = scene({ barracks: name, vats: 1 });
@@ -431,4 +438,51 @@ describe('retail has no Cloneable key (AC-6)', () => {
         // ceiling: a source-text grep as a unit test; a lint rule over src/game
         // would assert the same absence without the per-run I/O.
     }, 60_000);
+});
+
+describe('barracks door (SPEC-PROD-46..48)', () => {
+    for (const [name, x, y, dx, dy] of [
+        ['GAPILE', 1, 2, 64, 192], ['NAHAND', 2, 2, 128, 128],
+        ['YABRCK', 2, 1, 64, 192], ['NACLON', 2, 1, 128, 128],
+    ] as const) {
+        test(name + ' AC-1/2/3/6: start at ExitCoord and walk to the free door slot', () => {
+            const { world, barracks, tileAt, tick, spawned } = scene({ barracks: name });
+            const door = tileAt(10 + x, 20 + y);
+            const factory = barracks.factoryTrait;
+            barracks.rallyTrait.getRallyPoint = () => factory.computeDefaultRallyPoint(barracks, factory.type, world.map);
+            barracks.rallyTrait.findRallyNodeForUnit = () => ({ tile: door });
+            tick();
+            const { unit, tile } = spawned[0];
+            const task = unit.unitOrderTrait.getCurrentTask();
+            expect(task.targetTile).toBe(door);
+            expect(tile).toBe(tileAt(11, 21));
+            expect(task.rallyPoint).toBeUndefined();
+            expect(unit.direction).toBe(270);
+            // Supply only the path. MoveTask.onStart computes the destination in leptons.
+            task.path = [{ tile: door }];
+            task.onStart(unit);
+            expect(unit.position.getTileOffset()).toMatchObject({ x: dx, y: dy });
+            expect(task.destinationLeptons).toMatchObject({ x: door.rx * 256 + 192, y: door.ry * 256 + 64 });
+        });
+    }
+
+    for (const custom of [false, true]) {
+        test('AC-4/5/6/7: full door, player rally=' + custom, () => {
+            const { world, barracks, tileAt, tick, spawned } = scene();
+            const door = tileAt(11, 22);
+            const rally = { tile: custom ? tileAt(18, 25) : door };
+            barracks.rallyTrait.getRallyPoint = () => rally.tile;
+            barracks.rallyTrait.findRallyNodeForUnit = () => rally;
+            world.map.getGroundObjectsOnTile = (tile: any) => tile !== door ? [] : [2, 4, 3].map(subCell => ({
+                type: ObjectType.Infantry, tile, position: { subCell }, moveTrait: { isMoving: () => false },
+            }));
+            tick();
+            const { unit, tile } = spawned[0];
+            const task = unit.unitOrderTrait.getCurrentTask();
+            expect(task.targetTile).toBe(tileAt(10, 22));
+            expect(tile).toBe(tileAt(10, 21));
+            expect(unit.position.getTileOffset()).toMatchObject({ x: 128, y: 128 });
+            expect(task.rallyPoint).toBe(custom ? rally : undefined);
+        });
+    }
 });
