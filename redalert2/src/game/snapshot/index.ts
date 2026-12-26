@@ -5,7 +5,7 @@ import { classes, classIds } from './classes';
 import { afterRestore, bindings, isScreenEvent, omit, packGraphs, restoreGraphs, references } from './hooks';
 
 const loggerPrototype = Object.getPrototypeOf(AppLogger.get('move'));
-const VERSION = 1;
+export const VERSION = 1;
 type Value = string | number | boolean | null | ['ref', number] | ['path' | 'logger', string]
     | ['undefined' | '-0' | 'NaN' | 'Infinity' | '-Infinity'];
 interface Row {
@@ -273,15 +273,15 @@ export function restore(game: Game, snapshot: Snapshot): void {
     }
 }
 
-export async function compress(snapshot: Snapshot): Promise<Uint8Array> {
+export async function compress(snapshot: unknown): Promise<Uint8Array> {
     const stream = new Blob([JSON.stringify(snapshot)]).stream().pipeThrough(new CompressionStream('gzip'));
     return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-export async function decompress(bytes: Uint8Array, limit = 64 * 1024 * 1024): Promise<Snapshot> {
+export async function decompress<T = Snapshot>(bytes: Uint8Array, limit = 64 * 1024 * 1024): Promise<T> {
     const stream = new Blob([bytes.slice().buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
     const reader = stream.getReader();
-    const decoder = new TextDecoder();
+    const decoder = new TextDecoder('utf-8', { fatal: true });
     let remaining = Number.isSafeInteger(limit) ? Math.min(limit, 64 * 1024 * 1024) : 0;
     let text = '';
     for (;;) {

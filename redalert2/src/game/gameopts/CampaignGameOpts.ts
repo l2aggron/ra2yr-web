@@ -14,10 +14,26 @@ export const MISSION_DEFAULT_SPEED = 6;
 const CAMPAIGN_GAME_MODE_ID = 1;
 
 /** A scenario file name: letters, digits, `_` and `-`, ending in `.map`. */
-const SCENARIO_FILE_NAME = /^[A-Za-z0-9_-]+\.map$/i;
+export const SCENARIO_FILE_NAME = /^[A-Za-z0-9_-]+\.map$/i;
 
 /** The slider names of the URL, in slider order (0 Easy, 1 Normal, 2 Hard). */
 const DIFFICULTY_NAMES = ['easy', 'normal', 'hard'] as const;
+export function validTimestamp(value: unknown): value is number {
+    return typeof value === 'number' && value >= 0 && value % 1000 === 0 && value / 1000 <= 0xFFFFFFFF;
+}
+
+export function validGameId(value: unknown): value is string {
+    return typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value);
+}
+
+export function validSpeed(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 6;
+}
+
+export function validDifficulty(value: unknown): value is CampaignDifficulty {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < DIFFICULTY_NAMES.length;
+}
+
 const DEFAULT_DIFFICULTY: CampaignDifficulty = 1;
 
 export function campaignEntry(battles: IniFile, id: string, difficulty: CampaignDifficulty): MissionEntry | undefined {
@@ -64,10 +80,10 @@ export function parseMissionEntry(search: string, loadBattles?: () => IniFile): 
     return {
         scenario,
         ...(campaignId ? { campaignId } : {}),
-        ...(timestamp % 1000 === 0 && timestamp / 1000 <= 0xFFFFFFFF ? { timestamp } : {}),
-        ...(gameId && /^[A-Za-z0-9_-]+$/.test(gameId) ? { gameId } : {}),
-        speed: Number.isInteger(speed) && speed >= 0 && speed <= 6 ? speed : MISSION_DEFAULT_SPEED,
-        difficulty: named < 0 ? DEFAULT_DIFFICULTY : (named as CampaignDifficulty),
+        ...(validTimestamp(timestamp) ? { timestamp } : {}),
+        ...(validGameId(gameId) ? { gameId } : {}),
+        speed: validSpeed(speed) ? speed : MISSION_DEFAULT_SPEED,
+        difficulty: validDifficulty(named) ? named : DEFAULT_DIFFICULTY,
     };
 }
 

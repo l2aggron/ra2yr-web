@@ -68,8 +68,9 @@ import { MoviePlayer, actionMovies, MovieHold } from './MoviePlayer';
 import { readMovieList } from '@/game/campaign/Movies';
 import { finishCampaign } from '@/game/campaign/CampaignOutcome';
 import { nextScenario } from '@/game/campaign/MissionProgression';
-import { compress, decompress } from '@/game/snapshot';
-import { captureCampaign, resumeCampaign, type CampaignInput, type CampaignSave } from '@/game/snapshot/loadCampaign';
+import { readHeader, writeSave } from '@/gui/save/SaveFile';
+import { STATE_VERSION } from '@/game/snapshot/stateVersion';
+import { captureCampaign, resumeCampaign, type CampaignSave } from '@/game/snapshot/loadCampaign';
 import { createCampaignGameOpts, startMission, type MissionEntry } from '@/game/gameopts/CampaignGameOpts';
 import type { MapBasic } from '@/data/map/MapBasic';
 import { disposeSnapshotGame } from './GameLoader';
@@ -123,9 +124,8 @@ export class GameScreen extends RootScreen {
     private playerName = '';
     private returnTo?: any;
     private debugMapFile?: any;
-    // ceiling: only bytes produced by this debug session have trusted input.
-    // Replace this association with the verified file header in the storage step.
-    private readonly debugSaves = new WeakMap<Uint8Array, { input: CampaignInput; original: Uint8Array }>();
+    /** CRC of the map and the rules data this campaign started from; a save carries it. */
+    private campaignDigest?: string;
     private pausedAtSpeed?: number;
     private missionBasic?: MapBasic;
     private radar?: RadarTransmission;
@@ -161,7 +161,7 @@ export class GameScreen extends RootScreen {
         return !this.isSinglePlayer && !this.isLanGame;
     }
     async onEnter(params: any): Promise<void> {
-        const save: CampaignSave | undefined = params.campaignSave;
+        const save: (CampaignSave & { dataDigest: string }) | undefined = params.campaignSave;
         if (!save) return this.enterGame(params);
         try {
             const { speed, ...campaign } = save.entry;
@@ -177,7 +177,7 @@ export class GameScreen extends RootScreen {
             this.handleError(error, this.strings.get('TXT_ERROR_LOADING_GAME'));
         }
     }
-    private async enterGame(params: any, save?: CampaignSave): Promise<void> {
+    private async enterGame(params: any, save?: CampaignSave & { dataDigest: string }): Promise<void> {
         this.gameEndHandled = false;
         this.pausedAtSpeed = undefined;
         this.evaPaused = false;
@@ -237,12 +237,14 @@ export class GameScreen extends RootScreen {
             this.runtimeVars.cheatsEnabled.value = false;
         }
         let mapFile: any;
+        let campaignMap: Uint8Array | undefined;
         try {
             const mapFileData = await this.transferAndLoadMapFile(params, gameOpts.mapName, gameOpts.mapDigest, cancellationToken);
             if (!gameOpts.mapOfficial) {
                 this.debugMapFile = mapFileData;
                 this.disposables.add(() => this.debugMapFile = undefined);
             }
+            if (campaign && !params.resumeReplay) campaignMap = mapFileData.getBytes();
             mapFile = new MapFile(mapFileData);
             this.missionBasic = gameOpts.campaign ? mapFile.basic : undefined;
             this.ranking = gameOpts.campaign ? readRanking(mapFile) : undefined;
@@ -286,7 +288,7 @@ export class GameScreen extends RootScreen {
         }
         let gameLoadResult: any;
         try {
-            gameLoadResult = await this.gameLoader.load(gameId, timestamp, gameOpts, mapFile, playerName, this.isSinglePlayer, loadingScreenApi, cancellationToken, !!save);
+            gameLoadResult = await this.gameLoader.load(gameId, timestamp, gameOpts, mapFile, playerName, this.isSinglePlayer, loadingScreenApi, cancellationToken, !!save, campaignMap);
         }
         catch (error) {
             console.error('[GameScreen] Failed to load game', {
@@ -313,7 +315,11 @@ export class GameScreen extends RootScreen {
         this.game = game;
         this.disposables.add(save ? () => disposeSnapshotGame(game) : game,
             () => this.game = undefined, () => Engine.unloadTheater(theater.type));
-        if (save) resumeCampaign(game, save);
+        this.campaignDigest = gameLoadResult.dataDigest;
+        if (save) {
+            if (!this.campaignDigest || this.campaignDigest !== save.dataDigest) throw Error('Campaign data changed');
+            resumeCampaign(game, save);
+        }
         let localPlayer: any;
         // A campaign plays the house that the map names, so its name replaces
         // the lobby name for the rest of the session (orders, replay, stats).
@@ -905,29 +911,15 @@ export class GameScreen extends RootScreen {
         debugRoot.unitSelection = game.getUnitSelection();
         if (this.isSinglePlayer && game.gameOpts.campaign) {
             debugRoot.saveCampaign = async () => {
-                const { snapshot, ...input } = this.captureCampaignSave(game, actionQueue);
-                const bytes = await compress(snapshot);
-                this.debugSaves.set(bytes, { input, original: bytes.slice() });
-                return bytes;
+                if (!this.campaignDigest) throw Error('Missing campaign digest');
+                const { snapshot, speed, ...input } = this.captureCampaignSave(game, actionQueue);
+                return writeSave({
+                    ...input, kind: 'snapshot', name: input.entry.scenario, savedAt: Date.now(),
+                    tick: snapshot.tick, engineVersion: this.engineVersion, stateVersion: STATE_VERSION,
+                    dataDigest: this.campaignDigest,
+                }, { snapshot, ui: { speed } });
             };
-            debugRoot.loadCampaign = async (bytes: Uint8Array, fault?: 'invalid-reference') => {
-                try {
-                    const record = this.debugSaves.get(bytes);
-                    if (!record || record.original.length !== bytes.length ||
-                        record.original.some((byte, i) => byte !== bytes[i])) {
-                        throw new Error('Unknown or modified campaign save');
-                    }
-                    const { input } = record;
-                    const snapshot = await decompress(record.original);
-                    // AC-27 exercises restore after the debug bridge verifies the original bytes.
-                    if (fault === 'invalid-reference') {
-                        (snapshot.objects[snapshot.objects.length - 1].fields ??= {}).broken = ['ref', snapshot.objects.length];
-                    }
-                    await this.controller.goToScreenBlocking(ScreenType.Game, { campaignSave: { ...input, snapshot } });
-                } catch (error) {
-                    this.handleError(error, this.strings.get('TXT_ERROR_LOADING_GAME'));
-                }
-            };
+            debugRoot.loadCampaign = (bytes: Uint8Array, fault?: 'invalid-reference') => this.loadCampaignFile(bytes, fault);
         }
         if (this.lanMatchSession) {
             const updateLanMatchDebugState = (snapshot: any) => {
@@ -1640,6 +1632,34 @@ export class GameScreen extends RootScreen {
             });
         });
     }
+    private async loadCampaignFile(bytes: Uint8Array, fault?: 'invalid-reference') {
+        try {
+            const file = await readHeader(new Blob([bytes.slice()]));
+            if (file.status === 'bad') throw Error(file.reason);
+            if (file.status === 'obsolete') {
+                this.handleError(Error('Obsolete campaign save'), this.strings.get('TXT_OBSOLETE_SAVEGAME'));
+                return;
+            }
+            const { gameId, timestamp, entry, dataDigest } = file.header;
+            if (file.header.kind === 'start') {
+                startMission(this.controller, { ...entry, gameId, timestamp });
+                return;
+            }
+            const body = await file.readBody();
+            if (!body) throw Error('Missing campaign snapshot');
+            const { snapshot, ui } = body;
+            // AC-27 injects a broken edge after decoding so restore exercises its cleanup path.
+            if (fault === 'invalid-reference') {
+                (snapshot.objects[snapshot.objects.length - 1].fields ??= {}).broken = ['ref', snapshot.objects.length];
+            }
+            await this.controller.goToScreenBlocking(ScreenType.Game, {
+                campaignSave: { gameId, timestamp, entry, dataDigest, speed: ui.speed, snapshot },
+            });
+        } catch (error) {
+            this.handleError(error, this.strings.get('TXT_ERROR_LOADING_GAME'));
+        }
+    }
+
     private captureCampaignSave(game: any, queue: ActionQueue): CampaignSave {
         const input = {
             gameId: game.id, timestamp: game.startTimestamp,

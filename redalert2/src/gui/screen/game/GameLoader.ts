@@ -4,6 +4,7 @@ import { Palette } from '@/data/Palette';
 import { OperationCanceledError } from '@puzzl/core/lib/async/cancellation';
 import { getDeployedVoxelClass } from '@/engine/renderable/entity/unit/deployedVoxelClass';
 import { ResourceType, theaterSpecificResources } from '@/engine/resourceConfigs';
+import { campaignData } from '@/gui/save/CampaignData';
 import { Engine } from '@/engine/Engine';
 import { TheaterType } from '@/engine/TheaterType';
 import { ObjectArt } from '@/game/art/ObjectArt';
@@ -45,14 +46,14 @@ export function disposeSnapshotGame(game: { dispose(): void }): void {
 
 export class GameLoader {
     constructor(private appVersion: string, private workerHostApi: any, private cdnResourceLoader: any, private appResourceLoader: any, private rules: any, private gameModes: any, private sound: any, private iniLogger: any, private actionLogger: any, private speedCheat: any, private gameResConfig: any, private vxlGeometryPool: any, private buildingImageDataCache: any, private debugBotIndex: any, private devMode: boolean) { }
-    async load(gameId: string, timestamp: number, gameOptions: any, mapFile: any, playerName: string, isSinglePlayer: boolean, loadingScreenApi: any, cancellationToken?: any, snapshotLoad = false): Promise<any> {
+    async load(gameId: string, timestamp: number, gameOptions: any, mapFile: any, playerName: string, isSinglePlayer: boolean, loadingScreenApi: any, cancellationToken?: any, snapshotLoad = false, campaignMap?: Uint8Array): Promise<any> {
         const loadingPlayerInfos = this.resolveLoadingPlayerInfos(gameId, timestamp, gameOptions);
         loadingScreenApi.start(loadingPlayerInfos, gameOptions.mapTitle, playerName);
         const pending: PendingSnapshot | undefined = snapshotLoad ? {} : undefined;
         try {
             this.workerHostApi?.warmUpPool?.();
             return await this.doLoad(gameId, timestamp, gameOptions, mapFile, playerName, isSinglePlayer, loadingScreenApi, cancellationToken,
-                pending);
+                campaignMap, pending);
         }
         catch (error) {
             if (pending?.game) disposeSnapshotGame(pending.game);
@@ -73,7 +74,7 @@ export class GameLoader {
             countryId: generatedCountries.get(player) ?? player.countryId,
         }));
     }
-    private async doLoad(gameId: string, timestamp: number, gameOptions: any, mapFile: any, playerName: string, isSinglePlayer: boolean, loadingScreenApi: any, cancellationToken?: any, pending?: PendingSnapshot): Promise<any> {
+    private async doLoad(gameId: string, timestamp: number, gameOptions: any, mapFile: any, playerName: string, isSinglePlayer: boolean, loadingScreenApi: any, cancellationToken?: any, campaignMap?: Uint8Array, pending?: PendingSnapshot): Promise<any> {
         if (!Engine.vfs) {
             throw new Error('Virtual File System not initialized');
         }
@@ -95,7 +96,7 @@ export class GameLoader {
         if (!this.devMode && botsLib.version !== this.appVersion) {
             throw new Error(`Bot library version mismatch. Expected ${this.appVersion}, but got ${botsLib.version}`);
         }
-        const { game, theater } = await this.createGame(gameId, timestamp, gameOptions, mapFile, isSinglePlayer, botsLib, pending);
+        const { game, theater, dataDigest } = await this.createGame(gameId, timestamp, gameOptions, mapFile, isSinglePlayer, botsLib, campaignMap, pending);
         if (pending) pending.game = game;
         let hudSide = SideType.GDI;
         let localPlayer: any;
@@ -178,7 +179,7 @@ export class GameLoader {
         cancellationToken?.throwIfCancelled();
         loadingScreenApi.onLoadProgress(95);
         await sleep(1);
-        return { game, theater, hudSide, cameoFilenames, localPlayer };
+        return { game, theater, dataDigest, hudSide, cameoFilenames, localPlayer };
     }
     private collectCameoFileNames(game: any): string[] {
         const filenames: string[] = [];
@@ -269,9 +270,10 @@ export class GameLoader {
             onProgress?.(100);
         }
     }
-    private async createGame(gameId: string, timestamp: number, gameOptions: any, mapFile: any, isSinglePlayer: boolean, botsLib: any, pending?: PendingSnapshot): Promise<{
+    private async createGame(gameId: string, timestamp: number, gameOptions: any, mapFile: any, isSinglePlayer: boolean, botsLib: any, campaignMap?: Uint8Array, pending?: PendingSnapshot): Promise<{
         game: any;
         theater: any;
+        dataDigest?: string;
     }> {
         // Retail reads no mp mode ini in a campaign (GameMode 0): the mode
         // override files are session data (SPEC-HSCN-12).
@@ -288,10 +290,14 @@ export class GameLoader {
         const activeEngine = Engine.getActiveEngine();
         const theaterSettings = Engine.getTheaterSettings(activeEngine, mapFile.theaterType);
         const theaterIni = Engine.getTheaterIni(activeEngine, mapFile.theaterType);
+        const rules = Engine.getRules(), art = Engine.getArt(), ai = Engine.getAi();
+        const data = gameOptions.campaign && campaignMap
+            ? campaignData(campaignMap, rules, art, ai, rulesIni, mixinRulesInis, theaterIni)
+            : undefined;
         const tileSets = new TileSets(theaterIni);
         tileSets.loadTileData(Engine.getTileData(), theaterSettings.extension);
-        const game = GameFactory.create(mapFile, tileSets, Engine.getRules(), Engine.getArt(), Engine.getAi(), rulesIni, mixinRulesInis, gameId, timestamp, gameOptions, this.gameModes, isSinglePlayer, botsLib, this.iniLogger, this.speedCheat, this.debugBotIndex, this.actionLogger);
-        return { game, theater };
+        const game = GameFactory.create(mapFile, tileSets, data?.rules ?? rules, data?.art ?? art, data?.ai ?? ai, rulesIni, mixinRulesInis, gameId, timestamp, gameOptions, this.gameModes, isSinglePlayer, botsLib, this.iniLogger, this.speedCheat, this.debugBotIndex, this.actionLogger);
+        return { game, theater, dataDigest: data?.dataDigest };
     }
     private async loadBotsLib(): Promise<any> {
         try {

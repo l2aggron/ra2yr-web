@@ -1,5 +1,8 @@
 import '@/game/gameobject/trait/HarvesterTrait';
 import { expect, spyOn, test } from 'bun:test';
+import { locateGameRes, loadHeadlessEngine, loadMapFile } from '@/test/support/headlessGame';
+import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
+import { BoxedVar } from '@/util/BoxedVar';
 import { Engine } from '@/engine/Engine';
 import { MapSupport } from '@/engine/MapSupport';
 import { ChannelType } from '@/engine/sound/ChannelType';
@@ -22,6 +25,61 @@ function screenFixture() {
     });
 }
 
+test.skipIf(!locateGameRes().dir)('all01umd campaign digest survives two factory loads on one engine', async () => {
+    const engine = await loadHeadlessEngine(locateGameRes().dir!);
+    const name = 'all01umd.map';
+    const loader = Object.assign(Object.create(GameLoader.prototype), {
+        gameModes: Engine.getMpModes(), speedCheat: new BoxedVar(false), iniLogger: console,
+    });
+    async function load() {
+        const map = loadMapFile(engine, name);
+        const result = await loader.createGame('test', 1000, createCampaignGameOpts(name, 6), map,
+            true, {}, engine.vfs.openFile(name).getBytes());
+        try {
+            expect(result.dataDigest).toMatch(/^[0-9a-f]{8}$/);
+            return result.dataDigest;
+        } finally {
+            result.game.dispose();
+            Engine.unloadTheater(map.theaterType);
+        }
+    }
+    expect(await load()).toBe(await load());
+}, 120000);
+
+test('fixture copied campaign bytes supply mission input and the AC-27 fault reaches restore', async () => {
+    const screen = screenFixture();
+    const { writeSave } = await import('@/gui/save/SaveFile');
+    const { STATE_VERSION } = await import('@/game/snapshot/stateVersion');
+    const { resumeCampaign } = await import('@/game/snapshot/loadCampaign');
+    const entry = { scenario: 'test.map', difficulty: 1 as const, speed: 6 };
+    const game: any = {
+        rules: {}, gameOpts: { campaign: { scenario: entry.scenario, difficulty: 1 } }, currentTick: 5,
+        speed: { value: 4 }, desiredSpeed: { value: 4 }, getHash() { return this.currentTick; }, start() {},
+    };
+    const bytes = await writeSave({ kind: 'snapshot', name: 'test', savedAt: 1, gameId: 'test', timestamp: 1000,
+        tick: 5, entry, engineVersion: 'test', stateVersion: STATE_VERSION, dataDigest: '00000000' },
+        { snapshot: encode(game), ui: { speed: 4 } });
+    let input: any;
+    screen.controller = { goToScreenBlocking(_type: ScreenType, params: any) { input = params.campaignSave; } };
+    await screen.loadCampaignFile(bytes.slice());
+    expect(input).toMatchObject({ entry, gameId: 'test', timestamp: 1000, speed: 4, dataDigest: '00000000' });
+    resumeCampaign(game, input);
+    await screen.loadCampaignFile(bytes.slice(), 'invalid-reference');
+    expect(() => resumeCampaign(game, input)).toThrow(/Invalid snapshot value ref/);
+});
+
+test('fixture obsolete bytes fail before navigating to a game', async () => {
+    const screen = screenFixture();
+    const { writeSave } = await import('@/gui/save/SaveFile');
+    const bytes = await writeSave({ kind: 'start', name: '', savedAt: 1, gameId: 'test', timestamp: 0, tick: 0,
+        entry: { scenario: 'test.map', difficulty: 0, speed: 6 }, engineVersion: 'test',
+        stateVersion: 0, dataDigest: '00000000' });
+    const shown: string[] = [];
+    screen.handleError = (_error: Error, key: string) => shown.push(key);
+    await screen.loadCampaignFile(bytes);
+    expect(shown).toEqual(['TXT_OBSOLETE_SAVEGAME']);
+});
+
 test('fixture leaving a paused menu restores shared channels', async () => {
     const screen = screenFixture(), calls: unknown[] = [];
     screen.mixer = { setMuted: (...args: unknown[]) => calls.push(args) };
@@ -31,7 +89,7 @@ test('fixture leaving a paused menu restores shared channels', async () => {
     expect(screen.pausedAtSpeed).toBeUndefined();
 });
 
-for (const stage of ['map', 'factory', 'loader', 'restore', 'loadUi']) {
+for (const stage of ['map', 'factory', 'loader', 'digest', 'restore', 'loadUi']) {
     test('fixture AC-27 campaign failure at ' + stage, async () => {
         const screen = screenFixture();
         const campaign = { scenario: 'test.map', difficulty: 1 };
@@ -61,10 +119,13 @@ for (const stage of ['map', 'factory', 'loader', 'restore', 'loadUi']) {
             args[args.length - 1].theater = theater;
             return { game, theater };
         };
-        if (stage === 'restore' || stage === 'loadUi') {
-            loader.load = () => ({ game, theater, localPlayer: { name: 'Player' } });
+        if (stage === 'digest' || stage === 'restore' || stage === 'loadUi') {
+            loader.load = () => ({ game, theater, dataDigest: '00000001', localPlayer: { name: 'Player' } });
         }
-        screen.transferAndLoadMapFile = () => { if (stage === 'map') throw failure; };
+        screen.transferAndLoadMapFile = () => {
+            if (stage === 'map') throw failure;
+            return Object.create({ getBytes: () => new Uint8Array() });
+        };
         screen.loadUi = () => { throw failure; };
         let shown: unknown[] = [], menu: ScreenType | undefined, transition: Promise<void> | undefined;
         screen.errorHandler = { handle(error: Error, message: string, dismiss: () => void) {
@@ -83,9 +144,9 @@ for (const stage of ['map', 'factory', 'loader', 'restore', 'loadUi']) {
         const unload = spyOn(Engine, 'unloadTheater').mockImplementation(() => {});
         const errors = spyOn(console, 'error').mockImplementation(() => {});
         try {
-            await screen.onEnter({ campaignSave: { entry: { ...campaign, speed: 6 }, snapshot, speed: 4 } });
+            await screen.onEnter({ campaignSave: { entry: { ...campaign, speed: 6 }, snapshot, dataDigest: stage === 'digest' ? '00000000' : '00000001', speed: 4 } });
             await transition;
-            expect(shown).toEqual([stage === 'restore' ? 'Invalid snapshot value ref,999999' : stage, 'TXT_ERROR_LOADING_GAME']);
+            expect(shown).toEqual([stage === 'digest' ? 'Campaign data changed' : stage === 'restore' ? 'Invalid snapshot value ref,999999' : stage, 'TXT_ERROR_LOADING_GAME']);
             expect(menu).toBe(ScreenType.MainMenuRoot);
             const created = stage !== 'map' && stage !== 'factory';
             expect(disposed).toBe(Number(created));
