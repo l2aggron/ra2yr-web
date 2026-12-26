@@ -28,17 +28,37 @@ test('AC-1 move orders an owned unit and checks arrival', () => {
     expect(arrived?.()).toBe(true);
 });
 
+test('AC-1 clear respects the event counter and spares one named target', () => {
+    const victims = ['INIT', 'INIT', 'YACNST'].map((name, id) => ({
+        name, id, isSpawned: true, rules: {}, isBuilding: () => id === 2,
+        isVehicle: () => false, isInfantry: () => id !== 2,
+    }));
+    const destroyed: number[] = [];
+    const player = orders({
+        localPlayer: { getOwnedObjects: () => [{ isUnit: () => true, rules: { primary: 'gun' } }] },
+        alliances: { areAllied: () => false },
+        getPlayerByName: () => ({ getOwnedObjects: () => victims }),
+        destroyObject: (o: { id: number }) => destroyed.push(o.id),
+    }, { orderUnits() {} }, [], () => {});
+    player.clear({ kind: 'clear', house: 'YuriCountry', scope: 'units', spare: 'INIT' });
+    expect(destroyed).toEqual([1]);
+    player.clear({ kind: 'clear', house: 'YuriCountry', scope: 'buildings' });
+    expect(destroyed).toEqual([1, 2]);
+});
+
 if (map) {
     const path = paths[map];
     for (const goal of ['win', 'lose'] as const) {
         test(map + ' AC-4..8 ' + goal, async () => {
             const game = await openMission(map);
             try {
-                const report = runMission(game, path[goal], goal);
+                const report = runMission(game, path[goal], goal, path.limitTicks);
                 console.info(map, goal, JSON.stringify(report));
                 expect(report.result).toBe(goal);
-                expect(report.steps.map(s => s.level)).toEqual(path[goal].flatMap(s => s.prepare ? [1, 2] :
-                    !s.action ? 0 : s.action.kind === 'attack' || s.action.kind === 'move' ? 2 : 1));
+                expect(report.steps.map(s => s.level)).toEqual(path[goal].flatMap(({ prepare, action }) => {
+                    const level = !action ? 0 : action.kind === 'attack' || action.kind === 'move' ? 2 : 1;
+                    return prepare ? [1, level] : [level];
+                }));
                 for (const step of report.steps) {
                     // AnyEvent and zero-delay welcome actions can fire on the very first turn.
                     expect(step.tick).toBeGreaterThan(step.level === 0 ? -1 : 0);
@@ -60,7 +80,7 @@ if (map) {
             game.triggers.setTriggerEnabled(link, false);
             expect(() => {
                 try {
-                    runMission(game, path.win, 'win');
+                    runMission(game, path.win, 'win', path.limitTicks);
                 } catch (error) {
                     console.info('mutation', String(error));
                     throw error;

@@ -55,7 +55,8 @@ export function orders(game: any, actions: Pick<ActionsApi, 'orderUnits'>, kills
         if (house === local || game.alliances.areAllied(local, house)) throw Error('Friendly target ' + name);
         return house;
     };
-    const targets = ({ house, names, at }: Raid) => [...enemy(house).buildings].filter(o =>
+    const targets = ({ house, names, at }: Raid) => enemy(house).getOwnedObjects().filter((o: any) =>
+        o.isSpawned && (o.isBuilding() || o.isVehicle() || o.isInfantry()) &&
         names.includes(o.name) && !o.rules.immune && (!at || o.tile.rx === at[0] && o.tile.ry === at[1])).sort(byId);
     const shooter = (house: any) => {
         const unit = house.getOwnedObjects().sort(byId).find((o: any) => o.isUnit() && o.rules.primary);
@@ -70,12 +71,20 @@ export function orders(game: any, actions: Pick<ActionsApi, 'orderUnits'>, kills
             actions.orderUnits([mover.id], OrderType.Move, rx, ry);
             return () => mover.isSpawned && mover.tile.rx === rx && mover.tile.ry === ry;
         },
-        clear({ house, spare }) {
+        clear({ house, scope, spare }) {
             const owner = enemy(house);
             const killer = shooter(local);
+            let spared = false;
             for (const o of owner.getOwnedObjects().sort(byId)) {
-                if (o.isSpawned && !o.isDestroyed && !o.rules.immune && o.name !== spare &&
-                    (o.isBuilding() || o.isVehicle() || o.isInfantry())) game.destroyObject(o, killer);
+                if (!o.isSpawned || o.isDestroyed || o.rules.immune) continue;
+                const eligible = o.isBuilding() ? scope !== 'units' :
+                    scope !== 'buildings' && (o.isVehicle() || o.isInfantry());
+                if (!eligible) continue;
+                if (!spared && o.name === spare) {
+                    spared = true;
+                    continue;
+                }
+                game.destroyObject(o, killer);
             }
         },
         sacrifice(name) {
@@ -136,6 +145,7 @@ function missing(game: any, instance: any) {
         const n = Number(event.params[1]);
         let current;
         switch (event.type) {
+            case 9: current = activeUnitInfantryCount(valueHouse, game.rules); break;
             case 10: current = ownedBuildingCount(valueHouse, game.rules); break;
             case 11: current = [ownedBuildingCount(valueHouse, game.rules), activeUnitInfantryCount(valueHouse, game.rules)]; break;
             case 13: current = (game.currentTick - timer.start) + '/' + timer.duration; break;
@@ -213,8 +223,11 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
                     // Event 11 counts active vehicles and infantry plus significant buildings.
                     // A preparation leaves one building for the ordered weapon kill.
                     const owner = game.getPlayerByName(order.house);
-                    const cleared = () => ownedBuildingCount(owner, game.rules) === (order.spare ? 1 : 0) &&
-                        activeUnitInfantryCount(owner, game.rules) === 0;
+                    const remaining = order.spare ? 1 : 0;
+                    const cleared = () =>
+                        (order.scope === 'units' || ownedBuildingCount(owner, game.rules) === remaining) &&
+                        (order.scope === 'buildings' || activeUnitInfantryCount(owner, game.rules) ===
+                            (order.scope === 'units' ? remaining : 0));
                     advance(() => {
                         if (fired.has(id)) return true;
                         if (!cleared()) {
