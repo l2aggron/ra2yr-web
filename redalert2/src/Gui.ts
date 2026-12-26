@@ -376,6 +376,9 @@ export class Gui {
         window.dispatchEvent(new CustomEvent('CdApiReady', { detail: clientApi }));
         (window as any).CdApi = clientApi;
         const gameMenuSubScreens = new Map<number, any>();
+        const { SaveScreen } = await import('./gui/screen/game/gameMenu/SaveScreen.js');
+        gameMenuSubScreens.set((await import('./gui/screen/game/gameMenu/ScreenType.js')).ScreenType.Saves,
+            new SaveScreen(this.strings, this.jsxRenderer!, this.messageBoxApi!, replayManager));
         gameMenuSubScreens.set((await import('./gui/screen/game/gameMenu/ScreenType.js')).ScreenType.Home, new (await import('./gui/screen/game/gameMenu/GameMenuHomeScreen.js')).GameMenuHomeScreen(this.strings, this.fullScreen!));
         gameMenuSubScreens.set((await import('./gui/screen/game/gameMenu/ScreenType.js')).ScreenType.Diplo, new (await import('./gui/screen/game/gameMenu/DiploScreen.js')).DiploScreen(this.strings, this.jsxRenderer!, this.renderer!, Engine.getMpModes() as any, tauntsEnabled, mutedPlayers));
         gameMenuSubScreens.set((await import('./gui/screen/game/gameMenu/ScreenType.js')).ScreenType.Briefing, new (await import('./gui/screen/game/gameMenu/BriefingScreen.js')).BriefingScreen(this.strings, this.jsxRenderer!));

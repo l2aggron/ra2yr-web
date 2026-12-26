@@ -3,9 +3,73 @@ import { atMenu } from '../lib/browser.mjs';
 import { caption, frameCast, markAction, OrderType, revealCast, spawnCast, spawnOnTile } from '../lib/game.mjs';
 
 export const boot = 'menu';
-export const description = 'Campaign save | ALL1 speed 6 | AC-20, AC-22 through AC-31, AC-33, AC-34, AC-36';
+export const description = 'Campaign save | ALL1 speed 6 | AC-20, AC-22 through AC-31, AC-33, AC-34, AC-36, AC-37, AC-40, AC-43, AC-55';
 
-export async function run({ page, config, expect, log }) {
+export async function saveMenu(page, expect, timeout) {
+    const labels = await page.evaluate(() => {
+        const { strings } = window.__ra2debug.gameScreen;
+        return Object.fromEntries(['SaveGame', 'LoadGame', 'DeleteGame', 'Back', 'AbortMission', 'Restart',
+            'SinglePlayer', 'LoadSavedGame', 'Continue', 'Leave', 'Quit'].map(key => [key, strings.get('GUI:' + key)]));
+    });
+    const click = key => page.getByText(labels[key], { exact: true }).last().click({ timeout });
+    const answer = () => page.locator('.message-box .dialog-button').first().click({ timeout });
+    const rows = page.locator('.campaign-saves [data-save-id]');
+    const open = async () => {
+        await page.evaluate(() => window.__ra2debug.gameScreen.menu.open());
+        await page.waitForFunction(() => window.__ra2debug.game.speed.value === Number.EPSILON, null, { timeout });
+    };
+    const save = async name => {
+        await click('SaveGame');
+        const input = page.locator('.campaign-saves input');
+        const mission = await input.inputValue({ timeout });
+        expect(mission.length > 0 && !/\.map$/i.test(mission) &&
+            await rows.getByText('[' + mission + ']', { exact: true }).count() > 0,
+            'AC-37 AC-55 default mission name matches the start save');
+        await input.fill(name);
+        await click('SaveGame');
+        await answer();
+        await rows.first().getByText(name, { exact: true }).waitFor({ timeout });
+        expect(!!await rows.first().locator('.replay-time').textContent(), 'AC-40 newest first with date and time');
+        return rows.first().getAttribute('data-save-id');
+    };
+    return { click, answer, rows, open, save };
+}
+
+export async function withSaveCleanup(page, run) {
+    // Menu boot uses a persistent profile. Preserve prior files across the mission navigation.
+    const before = await page.evaluate(async () => {
+        const { campaignStorage } = await import('/src/gui/save/SaveActions.ts');
+        const store = await campaignStorage();
+        const ids = [], starts = [];
+        if (store.dir) for await (const id of store.dir.keys()) {
+            ids.push(id);
+            if (/^auto-all0[123]umd[.]map[.]ra2save$/i.test(id)) {
+                const file = await (await store.dir.getFileHandle(id)).getFile();
+                starts.push([id, Array.from(new Uint8Array(await file.arrayBuffer()))]);
+            }
+        }
+        return { ids, starts };
+    });
+    try {
+        await run();
+    } finally {
+        await page.evaluate(async ({ ids, starts }) => {
+            const { campaignStorage } = await import('/src/gui/save/SaveActions.ts');
+            const store = await campaignStorage();
+            for (const row of await store.list()) {
+                if (!ids.includes(row.name) && (row.header.name.startsWith('Test campaign save ') ||
+                    /^auto-all0[123]umd[.]map[.]ra2save$/i.test(row.name))) await store.delete(row.name);
+            }
+            for (const [id, bytes] of starts) await store.write(id, new Uint8Array(bytes));
+        }, before);
+    }
+}
+
+export async function run(context) {
+    return withSaveCleanup(context.page, () => exercise(context));
+}
+
+async function exercise({ page, config, expect, log }) {
     await page.goto(pageUrl('?campaign=ALL1&speed=6&movies=0'), { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__ra2debug?.game ||
         [...document.querySelectorAll('.dialog-button')].some(b => /^OK$/i.test(b.textContent.trim())),
@@ -69,10 +133,8 @@ export async function run({ page, config, expect, log }) {
         d.unitSelection.deselectAll();
         d.unitSelection.addToSelection(unit);
         d.unitSelection.createGroup(7);
-        d.gameScreen.missionTimer.pause('menu');
+        d.gameScreen.menu.open();
         window.__campaignRate = 1000 / d.gameScreen.gameTurnMgr.getTurnMillis();
-        d.gameScreen.pausedAtSpeed = d.game.desiredSpeed.value;
-        d.game.desiredSpeed.value = Number.EPSILON;
         d.gameScreen.gameTurnMgr.doGameTurn(0);
         window.__campaignView = () => {
             const { gameScreen, worldScene, localPlayer, unitSelection } = window.__ra2debug;
@@ -107,13 +169,19 @@ export async function run({ page, config, expect, log }) {
         return { tick, hash, view, after: d.game.getHash(), bytes: window.__campaignBytes.byteLength };
     });
     expect(saved.bytes > 0 && saved.hash === saved.after, 'AC-20 AC-22 live save preserves hash');
+    const menu = await saveMenu(page, expect, config.bootTimeoutMs);
+    await caption(page, 'ALL1 | AC-37 AC-40 AC-55 | Save from the paused mission');
+    const manual = await menu.save('Test campaign save ALL01');
+    expect(await page.evaluate(() => window.__ra2debug.game.currentTick) === saved.tick, 'AC-22 paused during save');
+    await menu.click('Back');
+    await page.getByText(await page.evaluate(() => window.__ra2debug.gameScreen.strings.get('GUI:ResumeMission')),
+        { exact: true }).last().waitFor();
     await caption(page, 'ALL1 | AC-25 | Run the original for 600 ticks (10 game seconds)');
     const original = await page.evaluate(() => {
         const { game, gameScreen } = window.__ra2debug;
-        gameScreen.missionTimer.resume('menu');
-        game.desiredSpeed.value = gameScreen.pausedAtSpeed;
-        gameScreen.pausedAtSpeed = undefined;
-        for (let i = 0; i < 600; i++) gameScreen.gameTurnMgr.doGameTurn(0);
+        const target = game.currentTick + 600;
+        gameScreen.menu.close();
+        for (let i = 0; i < 600 && game.currentTick < target; i++) gameScreen.gameTurnMgr.doGameTurn(0);
         gameScreen.gameTurnMgr.setMoviePlaying('campaign-save', true);
         return { tick: game.currentTick, hash: game.getHash() };
     });
@@ -123,10 +191,26 @@ export async function run({ page, config, expect, log }) {
     await page.waitForTimeout(3000);
     await page.evaluate(() => window.__ra2debug.gameScreen.gameTurnMgr.setMoviePlaying('campaign-save', false));
     await caption(page, 'ALL1 | AC-23 AC-24 | Load and check tick, hash and elapsed time before rendering');
-    const loaded = await page.evaluate(async ([id, plant, barracks, yard]) => {
-        const start = performance.now();
-        await window.__ra2debug.loadCampaign(window.__campaignBytes);
-        const ms = performance.now() - start;
+    await menu.open();
+    await menu.click('LoadGame');
+    await page.locator('[data-save-id="' + manual + '"]').click();
+    await menu.click('LoadGame');
+    // Intercept only the completion so a browser frame cannot advance the restored game.
+    await page.evaluate(() => {
+        const { controller } = window.__ra2debug.gameScreen;
+        const enter = controller.goToScreenBlocking;
+        controller.goToScreenBlocking = async function (...args) {
+            controller.goToScreenBlocking = enter;
+            const start = performance.now();
+            await enter.apply(this, args);
+            window.__ra2debug.gameScreen.gameTurnMgr.setMoviePlaying('campaign-save', true);
+            window.__loadMs = performance.now() - start;
+        };
+    });
+    await menu.answer();
+    await page.waitForFunction(() => window.__loadMs, null, { timeout: config.bootTimeoutMs });
+    const loaded = await page.evaluate(([id, plant, barracks, yard]) => {
+        const ms = window.__loadMs;
         const { game, gameScreen, localPlayer } = window.__ra2debug;
         // Keep rendering captions while the scenario owns the simulation clock.
         gameScreen.gameTurnMgr.setMoviePlaying('campaign-save', true);
@@ -198,6 +282,18 @@ export async function run({ page, config, expect, log }) {
     });
     expect(rate === a.rate, 'AC-34 after menu close ' + rate + ' ticks/s');
 
+    await caption(page, 'ALL1 | AC-43 | Delete the manual save and keep the mission start');
+    await menu.open();
+    await menu.click('LoadGame');
+    const row = page.locator('[data-save-id="' + manual + '"]');
+    await row.click();
+    await menu.click('DeleteGame');
+    await menu.answer();
+    await row.waitFor({ state: 'detached' });
+    await menu.rows.first().waitFor();
+    expect(await row.count() === 0 && await page.locator('[data-save-id="auto-all01umd.map.ra2save" i]').count() === 1,
+        'AC-43 the start save remains');
+    await page.evaluate(() => window.__ra2debug.gameScreen.menu.close());
     await caption(page, 'ALL1 | AC-27 | Load a damaged save and return to the main menu');
     await page.waitForTimeout(1000);
     const { message, errors } = await page.evaluate(async () => {

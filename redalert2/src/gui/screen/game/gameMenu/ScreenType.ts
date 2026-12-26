@@ -6,5 +6,6 @@ export enum ScreenType {
     Options = 4,
     OptionsSound = 5,
     OptionsKeyboard = 6,
-    Briefing = 7
+    Briefing = 7,
+    Saves = 8
 }

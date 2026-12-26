@@ -140,3 +140,19 @@ test('fixture AC-12,14 the clock drives emblem and text, and leaving stops sound
     await screen.onEnter();
     expect([loops, stopped, cancelled]).toEqual([1, 1, 1]);
 });
+
+test('fixture campaign result opens Load without advancing the campaign', async () => {
+    let buttons: any[], route: MainMenuScreenType | undefined, continued = false;
+    const screen = new MissionScoreScreen({ get: (key: string) => key }, { render: (node: any) => [node] },
+        undefined, () => 0, () => () => {});
+    screen.setController({
+        goToScreen(target: MainMenuScreenType) { route = target; },
+        toggleMainVideo() {}, setSidebarButtons(b: any[]) { buttons = b; }, showSidebarButtons() {},
+        hideSidebarButtons() {}, setMainComponent() {},
+    });
+    await screen.onEnter({ score: score(960), side: SideType.GDI, allowLoad: true, onContinue: () => continued = true });
+    buttons!.find(b => b.label === 'GUI:LoadGame').onClick();
+    expect(route).toBe(MainMenuScreenType.LoadGame);
+    expect(continued).toBeFalse();
+    await screen.onLeave();
+});

@@ -10,6 +10,8 @@ interface GameMenuHomeParams {
     onRestart?: () => void;
     onQuit?: () => void;
     onObserve?: () => void;
+    onLoad?: () => void;
+    canSave?: () => boolean;
     onSave?: () => void;
     observeAllowed?: boolean;
 }
@@ -51,10 +53,11 @@ export class GameMenuHomeScreen extends GameMenuScreen {
                     this.controller?.pushScreen?.(ScreenType.Options);
                 },
             },
+            ...(params.onLoad ? [{ label: strings.get('GUI:LoadGame'), onClick: params.onLoad }] : []),
             ...(params.onSave
                 ? [{
-                    label: strings.get("GUI:SaveGame") || "Save Game",
-                    tooltip: "Save this match to continue it later",
+                    label: strings.get("GUI:SaveGame"),
+                    disabled: params.canSave && !params.canSave(),
                     onClick: params.onSave,
                 }]
                 : []),

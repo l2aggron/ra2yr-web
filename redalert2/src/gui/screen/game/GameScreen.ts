@@ -69,6 +69,8 @@ import { MoviePlayer, actionMovies, MovieHold } from './MoviePlayer';
 import { readMovieList } from '@/game/campaign/Movies';
 import { finishCampaign } from '@/game/campaign/CampaignOutcome';
 import { nextScenario } from '@/game/campaign/MissionProgression';
+import { readMissionInfo } from '@/game/campaign/MissionInfo';
+import { campaignStorage, canSave, loadSlot, recordGame, tryAutoSave } from '@/gui/save/SaveActions';
 import { readHeader, writeSave } from '@/gui/save/SaveFile';
 import { STATE_VERSION } from '@/game/snapshot/stateVersion';
 import { captureCampaign, resumeCampaign, type CampaignSave } from '@/game/snapshot/loadCampaign';
@@ -163,15 +165,32 @@ export class GameScreen extends RootScreen {
         return !this.isSinglePlayer && !this.isLanGame;
     }
     async onEnter(params: any): Promise<void> {
-        const save: (CampaignSave & { dataDigest: string; ui: UiState }) | undefined = params.campaignSave;
-        if (!save) return this.enterGame(params);
+        if (!params.slot && !params.campaignSave) return this.enterGame(params);
+        // RootController has already awaited onLeave, including the previous turn manager.
+        this.isSinglePlayer = true;
         try {
-            const { speed, ...campaign } = save.entry;
+            const loaded = params.slot && await loadSlot(await campaignStorage(), params.slot, this.replayManager);
+            if (loaded?.error) {
+                this.handleError(Error(loaded.error), this.strings.get(loaded.error));
+                return;
+            }
+            if (loaded?.replay) {
+                const { replay, playerName } = loaded;
+                return await this.enterGame({
+                    create: true, gameId: replay.gameId, timestamp: replay.gameTimestamp * 1000,
+                    playerName, gameOpts: replay.gameOpts, singlePlayer: true, tournament: false,
+                    mapTransfer: false, createPrivateGame: false, gservUrl: '', resumeReplay: replay,
+                    returnTo: new MainMenuRoute(MainMenuScreenType.Home, {}),
+                });
+            }
+            const save = loaded?.snapshot ?? params.campaignSave;
+            const input = save ?? loaded.start;
+            const { speed, ...campaign } = input.entry;
             const gameOpts = createCampaignGameOpts(campaign.scenario, speed, campaign.difficulty);
             gameOpts.campaign = campaign;
             await this.enterGame({
                 create: true, singlePlayer: true, playerName: 'Player', gameOpts,
-                gameId: save.gameId, timestamp: save.timestamp,
+                gameId: input.gameId, timestamp: input.timestamp, startFile: !!loaded?.start,
             }, save);
         } catch (error) {
             if (error instanceof OperationCanceledError) return;
@@ -252,13 +271,13 @@ export class GameScreen extends RootScreen {
             this.ranking = gameOpts.campaign ? readRanking(mapFile) : undefined;
             const mapSupportError = MapSupport.check(mapFile, this.strings, Boolean(gameOpts.campaign));
             if (mapSupportError) {
-                if (save) throw mapSupportError;
+                if (save || params.startFile) throw mapSupportError;
                 this.handleError(mapSupportError, mapSupportError);
                 return;
             }
         }
         catch (error) {
-            if (save) throw error;
+            if (save || params.startFile) throw error;
             this.handleMapLoadError(error, gameOpts.mapName);
             return;
         }
@@ -266,7 +285,7 @@ export class GameScreen extends RootScreen {
         this.movies = enableMovies ? readMovieList(Engine.getIni(Engine.getFileNameVariant('art.ini'))) : undefined;
         this.moviePlayer = enableMovies ? new MoviePlayer(this.mixer) : undefined;
         if (campaign) {
-            const intro = !save && this.movies?.before(mapFile.basic, !!params.resumeReplay);
+            const intro = !save && !params.startFile && this.movies?.before(mapFile.basic, !!params.resumeReplay);
             if (intro) {
                 this.music?.stopPlaying();
                 await this.moviePlayer!.play(intro);
@@ -302,7 +321,7 @@ export class GameScreen extends RootScreen {
                 gameOpts,
                 error,
             });
-            if (save) throw error;
+            if (save || params.startFile) throw error;
             this.handleGameLoadError(error, params, gameOpts);
             return;
         }
@@ -346,7 +365,7 @@ export class GameScreen extends RootScreen {
             uiInitResult = this.loadUi(game, theater, localPlayer, hudSide, cameoFilenames);
         }
         catch (error) {
-            if (save) throw error;
+            if (save || params.startFile) throw error;
             const errorMessage = error.message?.match(/memory|allocation/i)
                 ? this.strings.get('TS:GameInitOom')
                 : this.strings.get('TS:GameInitError') +
@@ -360,7 +379,7 @@ export class GameScreen extends RootScreen {
         const resumeReplay = this.isSinglePlayer ? params.resumeReplay : undefined;
         let replay: Replay | undefined;
         let replayRecorder: ReplayRecorder | undefined;
-        if (!save) {
+        if (recordGame(!!save, !!params.startFile)) {
             replay = this.replay = new Replay();
             replay.gameId = gameId;
             replay.gameTimestamp = Math.floor(timestamp / 1000);
@@ -418,9 +437,12 @@ export class GameScreen extends RootScreen {
             if (save || game.status !== GameStatus.Started) {
                 try {
                     this.onGameStart(localPlayer, game, uiInitResult, actionQueue, actionFactory, replay, save?.ui);
+                    if (campaign && !params.resumeReplay) {
+                        void this.saveStart(game, !!save || !!params.startFile);
+                    }
                 }
                 catch (error) {
-                    if (save) throw error;
+                    if (save || params.startFile) throw error;
                     const errorMessage = error.message?.match(/memory|allocation/i)
                         ? this.strings.get('TS:GameInitOom')
                         : this.strings.get('TS:GameInitError') +
@@ -912,15 +934,7 @@ export class GameScreen extends RootScreen {
         debugRoot.actionsApi = actionsApi;
         debugRoot.unitSelection = game.getUnitSelection();
         if (this.isSinglePlayer && game.gameOpts.campaign) {
-            debugRoot.saveCampaign = async () => {
-                if (!this.campaignDigest) throw Error('Missing campaign digest');
-                const { snapshot, ui, ...input } = this.captureCampaignSave(game, actionQueue);
-                return writeSave({
-                    ...input, kind: 'snapshot', name: input.entry.scenario, savedAt: Date.now(),
-                    tick: snapshot.tick, engineVersion: this.engineVersion, stateVersion: STATE_VERSION,
-                    dataDigest: this.campaignDigest,
-                }, { snapshot, ui });
-            };
+            debugRoot.saveCampaign = () => this.snapshotFile(game, actionQueue, game.gameOpts.campaign.scenario);
             debugRoot.loadCampaign = (bytes: Uint8Array, fault?: 'invalid-reference') => this.loadCampaignFile(bytes, fault);
         }
         if (this.lanMatchSession) {
@@ -1350,6 +1364,23 @@ export class GameScreen extends RootScreen {
         this.initChronoScreenEffect(game, eva);
         this.uiScene.add(hud);
         const menu = this.menu = new GameMenu(this.gameMenuSubScreens, game, localPlayer, chatHistory, this.gservCon, this.isSinglePlayer, this.isTournament);
+        if (this.isSinglePlayer) {
+            menu.loadSlot = slot => {
+                this.gameEndHandled = true;
+                if (this.evaPaused) {
+                    eva.resume();
+                    this.evaPaused = false;
+                }
+                this.controller.goToScreen(ScreenType.Game, { slot });
+            };
+            if (game.gameOpts.campaign) {
+                menu.saveOptions = {
+                    mission: this.missionName(game),
+                    enabled: () => this.canSaveCampaign(game),
+                    capture: name => this.snapshotFile(game, actionQueue, name),
+                };
+            }
+        }
         menu.blocked = () => this.gameEndHandled || !!this.moviePlayer?.active || !!this.gameTurnMgr?.moviePlaying;
         menu.init(hud);
         this.initGameMenuEvents(menu, eva, game, localPlayer, actionQueue, actionFactory);
@@ -1669,10 +1700,39 @@ export class GameScreen extends RootScreen {
         }
     }
 
+    private missionName(game: any) {
+        const scenario = game.gameOpts.campaign.scenario;
+        const info = readMissionInfo(Engine.getIni('missionmd.ini'), scenario);
+        const key = [info?.uiName, info?.message].find(k => k && this.strings.has(k));
+        return (key ? this.strings.get(key) : scenario).slice(0, 80);
+    }
+
+    private async saveStart(game: any, loaded: boolean) {
+        const input = {
+            gameId: game.id, timestamp: game.startTimestamp,
+            entry: { ...game.gameOpts.campaign, speed: game.gameOpts.gameSpeed },
+            name: this.missionName(game), engineVersion: this.engineVersion,
+            dataDigest: this.campaignDigest ?? '00000000',
+        };
+        await tryAutoSave(campaignStorage, input, loaded);
+    }
+
+    private async snapshotFile(game: any, queue: ActionQueue, name: string) {
+        if (!this.campaignDigest) throw Error('Missing campaign digest');
+        const { snapshot, ui, ...input } = this.captureCampaignSave(game, queue);
+        return writeSave({
+            ...input, kind: 'snapshot', name, savedAt: Date.now(),
+            tick: snapshot.tick, engineVersion: this.engineVersion, stateVersion: STATE_VERSION,
+            dataDigest: this.campaignDigest,
+        }, { snapshot, ui });
+    }
+
+    private canSaveCampaign(game: any) {
+        return canSave(game.localResult, this.gameEndHandled, !!this.chronoEffect?.isActive(), !!this.gameAnimationLoop);
+    }
+
     private captureCampaignSave(game: any, queue: ActionQueue) {
-        const unavailable = () => game.localResult !== undefined || this.gameEndHandled ||
-            this.chronoEffect?.isActive() || !this.gameAnimationLoop;
-        if (unavailable()) throw Error('Cannot save campaign');
+        if (!this.canSaveCampaign(game)) throw Error('Cannot save campaign');
         const input = {
             gameId: game.id, timestamp: game.startTimestamp,
             entry: { ...game.gameOpts.campaign, speed: game.gameOpts.gameSpeed },
@@ -1680,14 +1740,14 @@ export class GameScreen extends RootScreen {
         };
         const { snapshot, speed, ...header } = captureCampaign(game, input, queue, () => this.gameTurnMgr.doGameTurn(0));
         // The final turn can start a chrono effect or decide the mission.
-        if (unavailable() || !this.saveCamera || !this.missionTimer) throw Error('Cannot save campaign');
+        if (!this.canSaveCampaign(game) || !this.saveCamera || !this.missionTimer) throw Error('Cannot save campaign');
         const ui = capture(this.missionTimer, this.saveCamera, this.activeWorldScene.cameraZoom,
             this.sidebarModel, this.playerUi.worldInteraction, speed);
         return { ...header, snapshot, ui };
     }
     private async saveGame(game: any): Promise<void> {
         const replay = this.replay;
-        if (!replay || !this.isSinglePlayer || !this.replayManager) {
+        if (game.gameOpts.campaign || !replay || !this.isSinglePlayer || !this.replayManager) {
             return;
         }
         const save = new Replay();
@@ -1860,7 +1920,7 @@ export class GameScreen extends RootScreen {
                         score: onContinue => open(new MainMenuRoute(MainMenuScreenType.MissionScore, {
                             score: missionScore(this.ranking!, game.gameOpts.campaign.difficulty,
                                 this.missionTimer!.elapsed(), game.getAllPlayers()),
-                            side: localPlayer.country.side, onContinue,
+                            side: localPlayer.country.side, onContinue, allowLoad: true,
                         })),
                         askReplay: () => this.askReplay(),
                         menu: () => open(home),

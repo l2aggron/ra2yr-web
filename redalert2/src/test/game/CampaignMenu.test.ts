@@ -54,13 +54,18 @@ test('fixture AC-15 lobby and load Back', async () => {
     try {
         const { SkirmishScreen } = await import('@/gui/screen/mainMenu/lobby/SkirmishScreen');
         const { LoadGameScreen } = await import('@/gui/screen/mainMenu/loadGame/LoadGameScreen');
-        for (const [prototype, method] of [[SkirmishScreen.prototype, 'refreshSidebarButtons'], [LoadGameScreen.prototype, 'updateSidebarButtons']] as const) {
-            const controller = sidebar();
-            const screen = Object.assign(Object.create(prototype), { controller, strings });
-            screen[method]();
-            controller.buttons.find(b => b.label === 'Back').onClick();
-            expect(controller.goToScreen).toHaveBeenCalledWith(Menu.SinglePlayer);
-        }
+        const lobby = sidebar();
+        Object.assign(Object.create(SkirmishScreen.prototype), { controller: lobby, strings }).refreshSidebarButtons();
+        lobby.buttons.find(b => b.label === 'Back').onClick();
+        expect(lobby.goToScreen).toHaveBeenCalledWith(Menu.SinglePlayer);
+
+        const controller = sidebar();
+        const screen = new LoadGameScreen({}, strings, { render: () => [{}] }, {}, { loadList: async () => [] });
+        screen.setController(controller);
+        await screen.onEnter();
+        controller.buttons.find(b => b.label === 'Back').onClick();
+        expect(controller.goToScreen).toHaveBeenCalledWith(Menu.SinglePlayer);
+        await screen.onLeave();
     } finally {
         if (!previous) Reflect.deleteProperty(globalThis, 'window');
     }

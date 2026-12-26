@@ -195,10 +195,8 @@ export class MainMenuRootScreen extends RootScreen {
             screen = new screenClass(this.strings, this.jsxRenderer, (this as any).wolService);
         }
         else if (screenType === MainMenuScreenType.LoadGame) {
-            const { ErrorHandler } = await import('../../../ErrorHandler.js');
-            const errorHandler = new ErrorHandler(this.messageBoxApi, this.strings);
-            const replayManager = (this as any).replayManager;
-            screen = new screenClass(this.rootController, this.strings, this.jsxRenderer, errorHandler, this.messageBoxApi, replayManager);
+            screen = new screenClass(this.rootController, this.strings, this.jsxRenderer,
+                this.messageBoxApi, (this as any).replayManager);
         }
         else if (screenType === MainMenuScreenType.ReplaySelection) {
             const { ErrorHandler } = await import('../../../ErrorHandler.js');

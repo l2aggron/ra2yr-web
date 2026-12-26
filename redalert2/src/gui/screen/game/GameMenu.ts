@@ -15,6 +15,14 @@ export function quitRoute(singlePlayer: boolean, observer: boolean, returnTo?: M
 }
 
 export class GameMenu {
+    saveOptions?: import('./gameMenu/SaveScreen').SaveOptions;
+    loadSlot?: (slot: import('@/gui/save/SaveActions').Slot) => void;
+    private showSaves(saving: boolean) {
+        this.controller?.pushScreen(ScreenType.Saves, {
+            save: saving ? this.saveOptions : undefined, load: this.loadSlot,
+            inGame: true, back: () => this.controller?.popScreen(),
+        });
+    }
     private _onOpen = new EventDispatcher<GameMenu, void>();
     private _onRestart = new EventDispatcher<GameMenu, MissionEntry>();
     private _onQuit = new EventDispatcher<GameMenu, void>();
@@ -87,7 +95,9 @@ export class GameMenu {
                 this.controller!.close();
                 this._onCancel.dispatch(this);
             },
-            onSave: this.isSinglePlayer
+            canSave: this.saveOptions?.enabled,
+            onLoad: this.loadSlot ? () => this.showSaves(false) : undefined,
+            onSave: this.saveOptions ? () => this.showSaves(true) : this.isSinglePlayer
                 ? () => {
                     this.controller!.close();
                     this._onCancel.dispatch(this);

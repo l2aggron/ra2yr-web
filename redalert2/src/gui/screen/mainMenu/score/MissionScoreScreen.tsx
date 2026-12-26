@@ -16,6 +16,7 @@ interface Params {
     side: SideType;
     score: ReturnType<typeof missionScore>;
     /** Campaigns also supply this callback for the final PostScore movie. */
+    allowLoad?: boolean;
     onContinue?: () => void;
 }
 
@@ -72,7 +73,10 @@ export class MissionScoreScreen extends MainMenuScreen {
                 if (onContinue) onContinue();
                 else this.controller.goToScreen(MainMenuScreenType.Home);
             },
-        }]);
+        }, ...(this.params.allowLoad ? [{
+            label: get('GUI:LoadGame'),
+            onClick: () => this.controller.goToScreen(MainMenuScreenType.LoadGame, { result: this.params }),
+        }] : [])]);
         this.controller.showSidebarButtons();
 
         const lines: Line[] = [
