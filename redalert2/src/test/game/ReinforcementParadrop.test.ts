@@ -238,13 +238,15 @@ test('1.7c AC-22 hash coverage of plane orders', () => {
 
 const res = locateGameRes();
 let engine: ReturnType<typeof loadHeadlessEngine>;
-async function campaign(name: string, id: string) {
+async function campaign(name: string, id: string, clear?: string) {
     const mapFile: any = loadMapFile(await (engine ??= loadHeadlessEngine(res.dir!)), name);
     const game = await createHeadlessGame({
         mapFile, gameOpts: createCampaignGameOpts(name, 6), gameId: 'reinforcement-paradrop',
         timestamp: 1_765_670_400_000, localPlayerName: mapFile.basic.player,
     });
     game.start();
+    // At the start of the map the defences near the drop still stand; the mission drops the men after their fall.
+    for (const o of game.getWorld().getAllObjects().filter((o: any) => o.name === clear)) game.destroyObject(o, undefined, true);
     const before = new Set(game.teams);
     game.triggers.forceTrigger(id, game);
     const teams = game.teams.filter((t: any) => !before.has(t));
@@ -256,7 +258,7 @@ for (const [map, ac, trigger, type, count] of [
     ['sov01umd', 21, '06A25F3C', 'SENGINEER', 6],
 ] as const) {
     test.skipIf(!res.dir)(map + ' 1.7c AC-' + ac, async () => {
-        const { game, units } = await campaign(map + '.map', trigger);
+        const { game, units } = await campaign(map + '.map', trigger, ac === 21 ? 'GAPILL' : undefined);
         const men = units.filter((o: any) => o.name === type);
         expect(men).toHaveLength(count);
         const team = men[0].team;
@@ -269,8 +271,11 @@ for (const [map, ac, trigger, type, count] of [
         }
         const dropped = new Set();
         const landed = new Set();
+        // The map clears local 54 as soon as it is set (090AB04C).
+        let local54 = false;
         for (let i = 0; i < 4000 && landed.size < count; i++) {
             game.update();
+            local54 ||= game.triggers.getLocalVariable('54');
             for (const man of men) {
                 if (!man.isSpawned) continue;
                 if (man.stance === StanceType.Paradrop) dropped.add(man);
@@ -281,7 +286,7 @@ for (const [map, ac, trigger, type, count] of [
         if (ac === 19) {
             expect(team.members).toHaveLength(count);
             expect(men.every((o: any) => o.team === team && o.isSpawned && !o.moveTrait.isMoving())).toBe(true);
-            expect(game.triggers.getLocalVariable('54')).toBe(true);
+            expect(local54).toBe(true);
         }
     }, 120000);
 }
