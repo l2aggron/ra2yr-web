@@ -228,7 +228,13 @@ export const spawnCast = (page, cast, { anchor = null, merge = false, freeze = [
         const player = houses[house];
         if (!player) throw new Error(`no ${house} house in this skirmish`);
         const rules = game.rules.getObject(unitName, type);
-        const unit = game.createUnitForPlayer(rules, player);
+        let unit;
+        if (rules.type === 2 /* ObjectType.Building */) { // as in spawnOnTile
+            unit = game.createObject(rules.type, rules.name);
+            game.changeObjectOwner(unit, player);
+        } else {
+            unit = game.createUnitForPlayer(rules, player);
+        }
         const tile = game.map.tiles.getByMapCoords(origin.rx + dx, origin.ry + dy);
         if (!tile) throw new Error(`no tile at +${dx},${dy} from the anchor ${origin.rx},${origin.ry}`);
         game.spawnObject(unit, tile);

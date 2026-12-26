@@ -1,7 +1,7 @@
 import { ObjectType, spawnCast, revealCast, frameCast, castAttack, markAction, caption } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 
-export const description = 'Grand Cannon barrel recoils 64 leptons and returns in 46 ticks';
+export const description = 'Grand Cannon barrel recoils 8 model units (48 leptons) and returns in 46 ticks';
 
 export async function run({ page, config, expect, log }) {
     const speed = await gameSpeedState(page);
@@ -53,8 +53,8 @@ export async function run({ page, config, expect, log }) {
         cast.frames = [];
         game.update = function (...args) {
             const result = tick.apply(this, args);
-            const age = game.currentTick - gun.lastFireTick;
-            if (gun.lastFireTick >= 0 && age <= 46) {
+            const age = game.currentTick - 1 - gun.lastFireTick;
+            if (gun.lastFireTick >= 0 && age >= 1 && age <= 46) {
                 probe.updateTurretRecoil();
                 cast.samples.push({ age, z: probe.barrel.position.z });
             }
@@ -62,8 +62,8 @@ export async function run({ page, config, expect, log }) {
         };
         view.update = function (...args) {
             const result = draw.apply(this, args);
-            const age = game.currentTick - gun.lastFireTick;
-            if (gun.lastFireTick >= 0 && age <= 46) cast.frames.push({ age, z: view.barrel.position.z });
+            const age = game.currentTick - 1 - gun.lastFireTick;
+            if (gun.lastFireTick >= 0 && age >= 1 && age <= 46) cast.frames.push({ age, z: view.barrel.position.z });
             return result;
         };
         cast.restore = () => { game.update = tick; view.update = draw; };
@@ -77,7 +77,7 @@ export async function run({ page, config, expect, log }) {
             return { samples, frames };
         });
         log(JSON.stringify({ samples, frames }));
-        expect(Math.max(...samples.map(s => s.z)) === 64, 'Peak travel is 64 leptons', samples);
+        expect(Math.abs(Math.max(...samples.map(s => s.z)) - 48.27) < 0.01, 'Peak travel is 8 model units, 48.27 leptons', samples);
         expect(samples.length === 46 && samples.every(({ age, z }, i) =>
             age === i + 1 && (age === 46 ? z === 0 : z > 0)), 'First return to rest at tick 46', samples);
         expect(frames.some(f => f.z > 0) && frames.every(f => f.z === samples[f.age - 1]?.z),

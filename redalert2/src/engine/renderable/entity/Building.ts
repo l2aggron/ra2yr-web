@@ -1187,7 +1187,9 @@ export class Building {
         if (!this.currentTick || this.gameObject.lastFireTick < 0) return;
         // ceiling: a new shot restarts at zero. Retail continues from the current
         // offset during recovery. No stock weapon reloads that fast.
-        const age = this.currentTick() - this.gameObject.lastFireTick;
+        // currentTick already counts the tick just run. Retail updates the recoil before the mission that
+        // fires (asm:1315789-1315792), so the frame of the shot shows no travel.
+        const age = this.currentTick() - 1 - this.gameObject.lastFireTick;
         const r = this.objectRules;
         if (this.barrel) {
             this.setRecoil(this.barrel, recoilOffset(age, r.barrelTravel, r.barrelCompressFrames, r.barrelHoldFrames, r.barrelRecoverFrames));
@@ -1197,7 +1199,7 @@ export class Building {
         }
     }
     private setRecoil(mesh: THREE.Object3D, offset: number) {
-        const z = offset * 8;
+        const z = offset * mesh.scale.z; // one voxel model unit in leptons (VxlBuilder)
         if (mesh.position.z === z) return;
         mesh.position.z = z;
         mesh.updateMatrix();
