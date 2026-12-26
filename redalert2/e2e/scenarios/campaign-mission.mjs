@@ -168,6 +168,11 @@ export async function run({ page, config, log, expect, missionErrors }) {
                     ?? object.position.worldPosition).clone().project(scene.camera));
                 const middle = values => (Math.min(...values) + Math.max(...values)) / 2;
                 const zoom = scene.cameraZoom.getZoom(), pan = scene.cameraPan.getPan();
+                // A flyer or a unit at the rim can still miss the margin the check below asks for: zoom out by that much.
+                const half = values => (Math.max(...values) - Math.min(...values)) / 2;
+                const fit = Math.min((1 - 2 * 96 / scene.viewport.width) / half(at.map(p => p.x)),
+                    (1 - 2 * 96 / scene.viewport.height) / half(at.map(p => p.y)));
+                if (fit < 1) scene.cameraZoom.setZoom(zoom * fit);
                 scene.cameraPan.setPan({
                     x: Math.round(pan.x + middle(at.map(p => p.x)) * scene.viewport.width / 2 / zoom),
                     y: Math.round(pan.y - middle(at.map(p => p.y)) * scene.viewport.height / 2 / zoom),
