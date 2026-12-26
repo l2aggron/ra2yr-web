@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -305,7 +305,7 @@
     "PlayerRadarTrait": "977f240c4bb48bc108ea8e1f",
     "PlayerResignedEvent": "d96e42826010e219359e116d",
     "PlayerSharedDetectDisguiseTrait": "02ac05f363338e924847ef72",
-    "PlayerSuperWeaponsTrait": "8ec6aa148ab0b0f5a7eafaae",
+    "PlayerSuperWeaponsTrait": "bfde098d02010deb00990a68",
     "PowerChangeEvent": "b3d02e6fb76c1b2b278fafda",
     "PowerLowEvent": "8c32c50a216780ff5f5dda9a",
     "PowerRestoreEvent": "19f85ce1baf1175f33cfe7f3",

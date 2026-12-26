@@ -275,6 +275,10 @@ export class TechnoRules extends ObjectRules {
     declare isHuman: boolean;
     declare organic: boolean;
     declare occupier: boolean;
+    declare vehicleThief: boolean;
+    declare isTemple: boolean;
+    declare isPlug: boolean;
+    declare hoverPad: boolean;
     declare engineer: boolean;
     declare ivan: boolean;
     declare civilian: boolean;
@@ -724,6 +728,10 @@ export class TechnoRules extends ObjectRules {
         // other type ctors 0; the ini key overrides (asm 1357578-1357586).
         this.organic = this.ini.getBool("Organic", this.type === ObjectType.Infantry);
         this.occupier = this.ini.getBool("Occupier");
+        this.vehicleThief = this.ini.getBool("VehicleThief");
+        this.isTemple = this.ini.getBool("IsTemple");
+        this.isPlug = this.ini.getBool("IsPlug");
+        this.hoverPad = this.ini.getBool("HoverPad");
         this.engineer = this.ini.getBool("Engineer");
         this.ivan = this.ini.getBool("Ivan");
         this.civilian = this.ini.getBool("Civilian");

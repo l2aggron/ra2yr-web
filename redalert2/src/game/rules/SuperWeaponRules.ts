@@ -1,6 +1,7 @@
 import { X87Chop } from "@/game/math/X87Chop";
 import { SuperWeaponType } from '../type/SuperWeaponType';
 export class SuperWeaponRules {
+    public aiDefendAgainst: boolean;
     public index: number;
     public disableableFromShell: boolean;
     public isPowered: boolean;
@@ -25,6 +26,7 @@ export class SuperWeaponRules {
         this.index = index;
     }
     readIni(ini: any): this {
+        this.aiDefendAgainst = ini.getBool("AIDefendAgainst");
         this.disableableFromShell = ini.getBool("DisableableFromShell");
         this.isPowered = ini.getBool("IsPowered", true);
         this.name = ini.name;

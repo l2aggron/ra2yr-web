@@ -1,6 +1,9 @@
 import { fnv32a, pushHashString } from '@/util/math';
 export class SuperWeaponsTrait {
     readonly rechargeTimes = new Map<string, number>();
+    // ceiling: +21752 has no mission writer in the port. Keep the priority for restored state.
+    declare shieldTarget?: { rx: number; ry: number };
+    declare shieldEvent?: { tile: { rx: number; ry: number }; tick: number };
     declare superWeaponTarget?: { rx: number; ry: number };
     private superWeapons: Map<string, any>;
     constructor() {
@@ -50,6 +53,8 @@ export class SuperWeaponsTrait {
             out.push(this.rechargeTimes.get(name)!);
         }
         if (this.superWeaponTarget) out.push(this.superWeaponTarget.rx, this.superWeaponTarget.ry);
+        if (this.shieldTarget) out.push(21752, this.shieldTarget.rx, this.shieldTarget.ry);
+        if (this.shieldEvent) out.push(21748, this.shieldEvent.tile.rx, this.shieldEvent.tile.ry, this.shieldEvent.tick);
         return fnv32a(out);
     }
     debugGetState(): {

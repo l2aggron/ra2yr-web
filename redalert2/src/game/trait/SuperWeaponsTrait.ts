@@ -8,6 +8,7 @@ import { SuperWeaponActivateEvent } from "@/game/event/SuperWeaponActivateEvent"
 import { ParadropEffect } from "@/game/superweapon/ParadropEffect";
 import { NukeEffect } from "@/game/superweapon/NukeEffect";
 import { LightningStormEffect } from "@/game/superweapon/LightningStormEffect";
+import { recordShieldEvents } from '../house/superWeaponTarget';
 import { IronCurtainEffect } from "@/game/superweapon/IronCurtainEffect";
 import { ChronoSphereEffect } from "@/game/superweapon/ChronoSphereEffect";
 import { PsychicDominatorEffect } from "@/game/superweapon/PsychicDominatorEffect";
@@ -100,6 +101,7 @@ export class SuperWeaponsTrait {
                 a.resetTimer();
             }
             this.activateEffect(a.rules, e, i, r, s);
+            if (i.isCampaign && a.rules.aiDefendAgainst) recordShieldEvents(i, r);
         }
     }
     private activateEffect(e: any, i: any, r: any, s: any, a: any, n: boolean = false) {

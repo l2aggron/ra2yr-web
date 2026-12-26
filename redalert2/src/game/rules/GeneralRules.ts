@@ -35,7 +35,18 @@ const prereqCategoryMap = new Map<PrereqCategory, string>([
     [PrereqCategory.Tech, 'PrerequisiteTech'],
     [PrereqCategory.Proc, 'PrerequisiteProc']
 ]);
+// The vector data pointers start at Rules int 1126, stride 7 (asm:1074914-1075124).
+const ionClasses = [
+    'ConYard', 'WarFactory', 'Power', 'TechCenter', 'Engineer', 'Thief', 'Harvester',
+    'MCV', 'APC', 'BaseDefense', 'Plug', 'Helipad', 'Temple',
+] as const;
+export type IonClass = typeof ionClasses[number];
+
 export class GeneralRules {
+    public ionValues = new Map<IonClass, number[]>();
+    public aiSuperDefenseProbability: number[] = [];
+    public aiSuperDefenseFrames = 0;
+    public aiSuperDefenseDistance = 0;
     // ceiling: stock rules supply these lists and the switch. Trace constructor defaults for mods.
     public teamDelays = [2000, 2500, 3500];
     public totalAITeamCap = [30, 30, 30];
@@ -259,6 +270,12 @@ export class GeneralRules {
         const probability = ini.getNumberArray('FillEarliestTeamProbability');
         if (probability.length) this.fillEarliestTeamProbability = probability.map(Math.trunc);
         this.placementDelay = ini.getDouble('PlacementDelay', this.placementDelay);
+        for (const key of ionClasses) {
+            this.ionValues.set(key, ini.getNumberArray('AIIonCannon' + key + 'Value').map(Math.trunc));
+        }
+        this.aiSuperDefenseProbability = ini.getNumberArray('AISuperDefenseProbability').map(Math.trunc);
+        this.aiSuperDefenseFrames = ini.getNumber('AISuperDefenseFrames');
+        this.aiSuperDefenseDistance = Math.trunc(ini.getDouble('AISuperDefenseDistance') * 256);
         this.aiCaptureNormal = ini.getNumberArray('AICaptureNormal').map(Math.trunc);
         this.aiCaptureWounded = ini.getNumberArray('AICaptureWounded').map(Math.trunc);
         this.aiCaptureLowPower = ini.getNumberArray('AICaptureLowPower').map(Math.trunc);

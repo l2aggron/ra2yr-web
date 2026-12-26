@@ -29,6 +29,7 @@ function fixture(type = SW.MultiMissile) {
         map: { getTileAtWaypoint: (rx: number) => rx > 0 ? { rx, ry: 7 } : undefined },
         traits: { get: () => ({ activateSuperWeapon: (...args: any[]) => calls.push(args), hasActiveEffect: () => false }) },
         isCampaign: true, currentTick: 0, generateRandomInt: () => 1,
+        world: { getAllObjects: () => [] }, getLimboObjects: () => [],
         getAllPlayers: () => [house], getCombatants: () => [house],
     };
     function act(line: string) {
@@ -311,10 +312,14 @@ test('fixture AC-11 snapshot restores pending time, target and tech overrides', 
     delete house.powerTrait;
     const root: any = { gameOpts: {}, currentTick: 0, rules: game.rules, house, techLevels: game.techLevels,
         getHash() { return this.house.superWeaponsTrait.getHash() ^ this.house.production.getHash(); } };
+    const beforeShield = sw.getHash();
+    sw.shieldEvent = { tile: { rx: 4, ry: 5 }, tick: 17 };
+    expect(sw.getHash()).not.toBe(beforeShield);
     const snapshot = encode(root);
     root.house = undefined;
     root.techLevels = undefined;
     restore(root, snapshot);
+    expect(root.house.superWeaponsTrait.shieldEvent).toEqual({ tile: { rx: 4, ry: 5 }, tick: 17 });
     expect(root.house.superWeaponsTrait.superWeaponTarget.rx).toBe(364);
     expect(new SuperWeapon('special', {}, root.house).chargeTicks).toBe(4500);
     expect(root.house.production.techLevels.get(type)).toBe(3);
