@@ -49,6 +49,7 @@ export async function run({ page, config, expect, table }) {
             });
         };
         debug.worldScene.onCameraUpdate.subscribe(sample);
+        window.__e2eCast.laserSeen = () => rows.some(row => row.age >= 15);
         window.__e2eCast.finishLaser = () => {
             debug.worldScene.onCameraUpdate.unsubscribe(sample);
             off();
@@ -60,7 +61,8 @@ export async function run({ page, config, expect, table }) {
     let result;
     try {
         await castAttack(page, 'attacker', 'victim');
-        await page.waitForTimeout(2000);
+        // Counted in ticks: on a busy machine two seconds passed before the turret had turned (2026-12-26).
+        await page.waitForFunction(() => window.__e2eCast.laserSeen(), null, { timeout: 90000 });
     } finally {
         result = await page.evaluate(() => window.__e2eCast.finishLaser());
     }
