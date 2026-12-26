@@ -120,8 +120,15 @@ describe('resolveDeployingAnimArt: the production glue between TechnoRules.deplo
         const schpdepl = deployingAnimArt(6);
         const art = { getAnimation: (name: string) => ({ art: name === 'SCHPDEPL' ? schpdepl : undefined }) };
         const resolved = resolveDeployingAnimArt('SCHPDEPL', art as any);
-        expect(resolved).toBe(schpdepl);
         expect(getDeployTransitionTicks(resolved!, 1)).toBe(45);
+    });
+
+    test('SCHPDEPL without End uses its 11 colour frames: 90 ticks to deploy, 81 to undeploy', () => {
+        const section = new IniSection('SCHPDEPL');
+        section.set('Rate', '100');
+        const resolved = resolveDeployingAnimArt('SCHPDEPL', { getAnimation: () => ({ art: section }) } as any);
+        expect(getDeployTransitionTicks(resolved!, 1)).toBe(90);
+        expect(getDeployTransitionTicks(resolved!, 2)).toBe(81);
     });
 
     test('no DeployingAnim key never touches the art registry', () => {

@@ -88,6 +88,15 @@ export interface DeployAnimArt {
     getNumber(key: string, defaultValue: number): number;
 }
 
+/**
+ * Retail's `End` for an art section that declares none: the colour half of its
+ * SHP. The only stock [Vehicle] DeployingAnim is SCHPDEPL, 22 frames with
+ * Shadow=yes (kflow/sources/retail-anim-shadow-half-census.md).
+ * ceiling: a mod's animation without End= still gets ASSUMED_ANIM_FRAMES; feed
+ * SHP lengths into the simulation's art if one needs it.
+ */
+const STOCK_DEPLOY_ANIM_END: Record<string, number> = { SCHPDEPL: 11 };
+
 interface AnimRegistry {
     getAnimation(name: string): { art: DeployAnimArt };
 }
@@ -99,7 +108,11 @@ interface AnimRegistry {
  * section, which DeployerTrait then feeds to getDeployTransitionTicks.
  */
 export const resolveDeployingAnimArt = (deployingAnimName: string | undefined, art: AnimRegistry): DeployAnimArt | undefined => {
-    return deployingAnimName ? art.getAnimation(deployingAnimName).art : undefined;
+    if (!deployingAnimName) return undefined;
+    const section = art.getAnimation(deployingAnimName).art;
+    const stockEnd = STOCK_DEPLOY_ANIM_END[deployingAnimName];
+    if (stockEnd === undefined) return section;
+    return { getNumber: (key, fallback) => section.getNumber(key, key === "End" ? stockEnd : fallback) };
 };
 
 /**

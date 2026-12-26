@@ -1,3 +1,4 @@
+import { GameSpeed } from "@/game/GameSpeed";
 import { WithPosition } from "@/engine/renderable/WithPosition";
 import { AnimProps } from "@/engine/AnimProps";
 import { Animation, AnimationState } from "@/engine/Animation";
@@ -116,21 +117,37 @@ export class Anim {
     getPosition(): THREE.Vector3 {
         return this.withPosition.getPosition();
     }
+    /** Drive an attached animation from simulation time without ticking its runner. */
+    setTransitionFrame(elapsedTicks: number, reverse: boolean): void {
+        const props = this.animation?.props;
+        if (!props) return;
+        // Retail 0x421EA0 starts reverse playback at End - 1. Without End,
+        // frameCount already excludes the shadow half of the SHP.
+        const last = Math.min(props.frameCount, props.art.getNumber("End", props.frameCount)) - 1;
+        // ceiling: the simulation assumes 60 frames without End. Hold the
+        // endpoint until it finishes, pending SHP lengths in simulation art.
+        const step = Math.floor(elapsedTicks * props.rate / GameSpeed.BASE_TICKS_PER_SECOND);
+        const frame = reverse ? Math.max(props.start, last - step) : Math.min(last, props.start + step);
+        this.mainObj?.setFrame(frame);
+    }
+    playStartSound(): void {
+        const sound = this.objectArt.startSound ?? this.objectArt.report;
+        if (sound && !this.soundHandle &&
+            this.animation?.getState() === AnimationState.NOT_STARTED) {
+            // Retail plays the sound at the anim's own coordinates (AnimClass
+            // update, gamemd 0x423AC0: vtable +0x48 GetCoords ->
+            // StartAudioController). `withPosition` is local to whatever the
+            // anim hangs under (an infantry's posWrap, a building), so the
+            // world position comes from the scene graph. getWorldPosition
+            // rebuilds matrixWorld from each ancestor's .matrix, so a parent
+            // with matrixAutoUpdate off must keep its .matrix current.
+            const worldPosition = this.target!.getWorldPosition(new THREE.Vector3());
+            this.soundHandle = this.worldSound?.playEffect(sound, worldPosition, undefined, 1, 0.25);
+        }
+    }
     update(deltaTime: number): void {
         if (this.animationRunner && this.animation && this.mainObj) {
-            const sound = this.objectArt.startSound ?? this.objectArt.report;
-            if (sound && !this.soundHandle &&
-                this.animation.getState() === AnimationState.NOT_STARTED) {
-                // Retail plays the sound at the anim's own coordinates (AnimClass
-                // update, gamemd 0x423AC0: vtable +0x48 GetCoords ->
-                // StartAudioController). `withPosition` is local to whatever the
-                // anim hangs under (an infantry's posWrap, a building), so the
-                // world position comes from the scene graph. getWorldPosition
-                // rebuilds matrixWorld from each ancestor's .matrix, so a parent
-                // with matrixAutoUpdate off must keep its .matrix current.
-                const worldPosition = this.target!.getWorldPosition(new THREE.Vector3());
-                this.soundHandle = this.worldSound?.playEffect(sound, worldPosition, undefined, 1, 0.25);
-            }
+            this.playStartSound();
             this.animationRunner.tick(deltaTime);
             const obj = this.mainObj.get3DObject();
             if (obj) {

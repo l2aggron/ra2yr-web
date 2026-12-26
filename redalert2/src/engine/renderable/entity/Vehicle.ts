@@ -1,3 +1,5 @@
+import type { Anim } from "./Anim";
+import type { DeployerTrait } from "@/game/gameobject/trait/DeployerTrait";
 import { AirborneShadow } from "./unit/AirborneShadow";
 import { cloakOpacity } from "@/engine/renderable/entity/plugin/ObjectCloakPlugin";
 import { CloakVisualLevel } from "@/game/gameobject/trait/CloakableTrait";
@@ -128,9 +130,7 @@ interface GameObjectInterface extends TintedObject {
     turretNo: number;
     veteranLevel: any;
     harvesterTrait?: any;
-    deployerTrait?: {
-        isDeployed(): boolean;
-    };
+    deployerTrait?: Pick<DeployerTrait, "isDeployed" | "getDeployTransition">;
     airSpawnTrait?: {
         availableSpawns: number;
     };
@@ -208,6 +208,9 @@ export class Vehicle {
     mainObj?: any;
     rockingTiltObj?: any;
     private airborneShadow?: AirborneShadow;
+    private deployAnim?: Anim;
+    // undefined before the first update, null between transitions.
+    private lastDeployReverse?: boolean | null;
     bodyVxlBuilder?: any;
     turretVxlBuilders: any[] = [];
     barrelVxlBuilders: any[] = [];
@@ -537,8 +540,45 @@ export class Vehicle {
                     (this.shpAnimRunner.tick(i),
                         this.updateShapeFrame(e, y, d));
         }
+        if (this.gameObject.deployerTrait && this.posObj && this.renderableManager) {
+            this.updateDeployAnim();
+        }
         this.airborneShadow?.update(this.posObj, this.getPosition(), this.lastDirection ?? this.gameObject.direction,
-            this.deckNeighbourhood?.tileOccupation, !!u);
+            this.deckNeighbourhood?.tileOccupation, !!u || !!this.deployAnim);
+    }
+    private updateDeployAnim(): void {
+        const transition = this.gameObject.deployerTrait!.getDeployTransition();
+        if (!transition || this.gameObject.isDestroyed || !this.gameObject.isSpawned) {
+            this.removeDeployAnim();
+        } else {
+            const { reverse, elapsedTicks } = transition;
+            // A new order can arrive between renders of the two transitions.
+            if (this.lastDeployReverse !== reverse) this.removeDeployAnim();
+            if (!this.deployAnim) {
+                const anim: Anim = this.renderableManager.createAnim(this.objectRules.deployingAnim, undefined, true);
+                anim.remapColor(this.gameObject.owner.color);
+                anim.setExtraLight(this.shpExtraLight);
+                anim.setBridgeBucket(this.lastBridgeRenderOrder ?? 0);
+                anim.create3DObject();
+                this.posObj.add(anim.get3DObject()!);
+                // MeshBatchManager traverses visible ancestors. The projected
+                // shadow is a sibling and is suppressed separately above.
+                this.mainObj.visible = false;
+                this.deployAnim = anim;
+                // ceiling: a first update at tick 0 or 1 is indistinguishable
+                // from a fresh order without an explicit restore signal.
+                if (this.lastDeployReverse !== undefined || elapsedTicks <= 1) anim.playStartSound();
+            }
+            this.deployAnim.setTransitionFrame(elapsedTicks, reverse);
+        }
+        this.lastDeployReverse = transition?.reverse ?? null;
+    }
+    private removeDeployAnim(): void {
+        if (!this.deployAnim) return;
+        this.deployAnim.get3DObject()!.removeFromParent();
+        this.deployAnim.dispose();
+        this.deployAnim = undefined;
+        this.mainObj.visible = true;
     }
     updateVxlRotation(e: number, t: boolean) {
         const r_tilt = this.gameObject.tilterTrait?.tilt ?? {
@@ -1069,6 +1109,7 @@ export class Vehicle {
                 (this.ambientSound = this.worldSound?.playEffect(this.objectRules.ambientSound, this.gameObject));
     }
     onRemove(t) {
+        this.removeDeployAnim();
         if (((this.renderableManager = void 0),
             this.plugins.forEach((e) => e.onRemove(t)),
             this.ambientSound?.stop(),
@@ -1128,6 +1169,7 @@ export class Vehicle {
         }
     }
     dispose() {
+        this.removeDeployAnim();
         this.airborneShadow?.dispose();
         this.plugins.forEach((e) => e.dispose()),
             this.pipOverlay?.dispose(),
