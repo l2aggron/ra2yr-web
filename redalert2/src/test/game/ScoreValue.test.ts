@@ -472,7 +472,7 @@ describe('the final score of the dialog (SPEC-END-13, row 47)', () => {
     test('AC-8: the quit path of the game screen sets the final score before it opens the score screen', () => {
         // GameScreen has no unit seam (it needs the whole client); the source order is the check.
         const src = readFileSync(join(import.meta.dir, '../../gui/screen/game/GameScreen.ts'), 'utf8');
-        const quit = src.slice(src.indexOf('menu.onQuit.subscribe'), src.indexOf('menu.onObserve.subscribe'));
+        const quit = src.slice(src.indexOf('const leaveGame = async'), src.indexOf('menu.onObserve.subscribe'));
         const finalize = quit.indexOf('game.finalizeScores();');
         expect(finalize).toBeGreaterThan(-1);
         expect(finalize).toBeLessThan(quit.indexOf('MainMenuScreenType.Score'));

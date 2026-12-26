@@ -154,11 +154,11 @@ test('fixture AC-14 movie blocks the menu and briefing until playback ends', () 
     const menu = new GameMenu(new Map(), { gameOpts: { campaign: {} } }, {}, {});
     let opened = 0;
     Object.assign(menu, { controller: { goToScreen: () => opened++ } });
-    menu.movieActive = () => true;
+    menu.blocked = () => true;
     menu.open();
     menu.openBriefing();
     expect(opened).toBe(0);
-    menu.movieActive = () => false;
+    menu.blocked = () => false;
     menu.openBriefing();
     expect(opened).toBe(1);
 });

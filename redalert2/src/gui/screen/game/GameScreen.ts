@@ -1279,13 +1279,13 @@ export class GameScreen extends RootScreen {
         this.initChronoScreenEffect(game, eva);
         this.uiScene.add(hud);
         const menu = this.menu = new GameMenu(this.gameMenuSubScreens, game, localPlayer, chatHistory, this.gservCon, this.isSinglePlayer, this.isTournament);
+        menu.blocked = () => this.gameEndHandled || !!this.moviePlayer?.active;
         menu.init(hud);
         this.initGameMenuEvents(menu, eva, game, localPlayer, actionQueue, actionFactory);
         const turns = this.gameTurnMgr;
         const player = this.moviePlayer;
         const movies = this.movies;
         if (turns instanceof SoloPlayTurnManager && player && movies) {
-            menu.movieActive = () => player.active;
             this.disposables.add(game.events.subscribe(EventType.TriggerMovie, actionMovies({
                 player, turns, eva,
                 movieAt: movies.movieAt,

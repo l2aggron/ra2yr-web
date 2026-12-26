@@ -44,6 +44,18 @@ test('AC-4 AC-6 AC-7 Restart dispatches the original entry without termination',
     expect(menus.quitRoute(true, false, undefined, entry)).toEqual({ kind: 'restart', entry, playTermination: false });
 });
 
+test('AC-6 the menu stays shut while the game is being left', () => {
+    const menu = new menus.GameMenu(new Map(), { gameOpts: { campaign } }, { isObserver: false }, {}, undefined, true);
+    let opened = 0;
+    (menu as any).controller = { goToScreen: () => opened++ };
+    menu.blocked = () => true;
+    menu.open();
+    expect(opened).toBe(0);
+    menu.blocked = undefined;
+    menu.open();
+    expect(opened).toBe(1);
+});
+
 test('AC-5 skirmish and observers omit Restart, network keeps Observe', () => {
     expect(dialog(false, true, true).labels).toEqual(['GUI:Leave', 'GUI:ResumeMission']);
     expect(dialog(false, false).labels).toEqual(['GUI:Quit', 'GUI:Observe', 'GUI:ResumeMission']);

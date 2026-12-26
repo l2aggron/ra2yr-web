@@ -59,9 +59,10 @@ export class GameMenu {
         this.disposables.add(controller, () => (this.controller = undefined));
         this.bindHudEvents(hud);
     }
-    movieActive?: () => boolean;
+    /** A movie is playing or the game is being left: the menu stays shut. */
+    blocked?: () => boolean;
     open(): void {
-        if (this.movieActive?.() || !this.controller)
+        if (this.blocked?.() || !this.controller)
             return;
         this._onOpen.dispatch(this);
         this.controller.goToScreen(ScreenType.Home, {
@@ -108,7 +109,7 @@ export class GameMenu {
         return this.localPlayer && !this.localPlayer.isObserver ? this.game.gameOpts?.campaign : undefined;
     }
     openBriefing(): void {
-        if (this.movieActive?.() || !this.controller || !this.campaign) return;
+        if (this.blocked?.() || !this.controller || !this.campaign) return;
         this._onOpen.dispatch(this);
         this.controller.goToScreen(ScreenType.Briefing, {
             scenario: this.campaign.scenario,
@@ -116,7 +117,7 @@ export class GameMenu {
         });
     }
     openDiplo(): void {
-        if (this.movieActive?.() || !this.controller || this.campaign)
+        if (this.blocked?.() || !this.controller || this.campaign)
             return;
         this._onOpen.dispatch(this);
         this.controller.goToScreen(ScreenType.Diplo, {
