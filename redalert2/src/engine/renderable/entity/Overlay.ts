@@ -1,5 +1,4 @@
 import { ShpFile } from "@/data/ShpFile";
-import { advanceOverlay } from "@/engine/renderable/entity/map/MapSpriteBatchLayer";
 import { Coords } from "@/game/Coords";
 import { WithPosition } from "@/engine/renderable/WithPosition";
 import { DebugUtils } from "@/engine/gfx/DebugUtils";
@@ -318,8 +317,6 @@ export class Overlay {
             }
             else {
                 const body = mainRenderable.getShapeMesh() as THREE.Mesh;
-                advanceOverlay(body.position, this.camera as THREE.Camera, this.gameObject);
-                body.updateMatrix();
                 const shadow = mainRenderable.getShadowMesh() as THREE.Mesh | undefined;
                 const order = this.objectArt.flat ? OVERLAY_LAYER_RENDER_ORDER : 0;
                 body.renderOrder = order;

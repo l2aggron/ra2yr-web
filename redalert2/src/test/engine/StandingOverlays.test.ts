@@ -5,6 +5,7 @@ import { Palette } from '@/data/Palette';
 import { IsoCoords } from '@/engine/IsoCoords';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { Coords } from '@/game/Coords';
+import { MathUtils } from '@/engine/gfx/MathUtils';
 import { OverlayRules } from '@/game/rules/OverlayRules';
 import { ObjectArt } from '@/game/art/ObjectArt';
 import { wallTypes } from '@/game/map/wallTypes';
@@ -116,25 +117,19 @@ describe('standing overlays', () => {
         expect(layer.hasObject(obj)).toBe(false);
     });
 
-    for (const batched of [false, true]) {
-        test('SPEC-MISC-10 only fence and crate advance, by 7/15 of a cell step, batched=' + batched, () => {
-            const map = layers();
-            const positions = [wall, rock, fence, crate].map(source => {
-                const layer = batched ? map.standingOverlayLayer : undefined;
-                const { obj, view } = draw(source, layer);
-                const pos = layer ? (layer as any).batchShpSpecsByObject.get(obj).main.position.clone()
-                    : (view as any).mainRenderable.getShapeMesh().getWorldPosition(new THREE.Vector3());
-                return pos.applyMatrix4(camera.matrixWorldInverse);
-            });
-            const depth = (x: number) => new THREE.Vector3(x, 0, 0).applyMatrix4(camera.matrixWorldInverse).z;
-            const cellStep = depth(Coords.LEPTONS_PER_TILE) - depth(0);
-            for (const [index, pos] of positions.entries()) {
-                expect(pos.x).toBeCloseTo(positions[0].x);
-                expect(pos.y).toBeCloseTo(positions[0].y);
-                expect(pos.z - positions[0].z).toBeCloseTo(index < 2 ? 0 : cellStep * 7 / 15);
-            }
-        });
-    }
+    test('SPEC-MISC-10 a fence stands 7 rows nearer than a soldier on its cell, within one row', () => {
+        const depth = (x: number, z: number) => new THREE.Vector3(x, 0, z).applyMatrix4(camera.matrixWorldInverse).z;
+        const tile = Coords.LEPTONS_PER_TILE;
+        const row = (depth(tile, 0) - depth(0, 0)) / 15;
+        const map = layers();
+        const { obj } = draw(fence, map.standingOverlayLayer);
+        const at = (map.standingOverlayLayer as any).batchShpSpecsByObject.get(obj).main.position;
+        // Infantry.createMainObject lifts the body by 15 px along the view ray.
+        const lifted = new THREE.Object3D();
+        MathUtils.translateTowardsCamera(lifted, camera, 15 * Coords.ISO_WORLD_SCALE);
+        const soldier = depth(tile / 2, tile / 2) + lifted.position.applyMatrix4(camera.matrixWorldInverse).z - depth(0, 0);
+        expect(Math.abs((depth(at.x, at.z) - soldier) / row - 7)).toBeLessThan(1);
+    });
 
     test('AC-3 standalone ore stays below units', () => {
         const mesh = (source: typeof wall) => (draw(source).view as any).mainRenderable.getShapeMesh();

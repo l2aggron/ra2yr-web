@@ -16,6 +16,8 @@ export async function run({ page, config, expect, table }) {
     const join = [1, 0];
     const behind = offsets.map(([x, y]) => [x - 1, y]);
     const front = offsets.map(([x, y]) => [x + 1, y + 1]);
+    // On the next cell, close to the edge he shares with the overlay: the tight case of "in front".
+    const near = offsets.map(([x, y]) => [x, y + 1]);
     const anchor = await page.evaluate(cells => {
         const { game, localPlayer } = window.__ra2debug;
         const { map } = game;
@@ -29,7 +31,7 @@ export async function run({ page, config, expect, table }) {
             }));
         if (!start) throw new Error('No clear level row for the overlays');
         return { rx: start.rx, ry: start.ry };
-    }, [...offsets, ...ore, ...behind, ...front, join]);
+    }, [...offsets, ...ore, ...behind, ...front, ...near, join]);
     const cell = ([x, y]) => ({ rx: anchor.rx + x, ry: anchor.ry + y });
     const extraTiles = [...offsets, ...ore, join].map(cell);
     for (const [i, name] of names.entries()) {
@@ -39,14 +41,15 @@ export async function run({ page, config, expect, table }) {
     const patch = await spawnOverlays(page, 'TIB01', ore.map(cell));
     expect(patch.every(n => n === 1), 'AC-9 Place the ore patch', patch);
     const gi = coords => ['E1', ObjectType.Infantry, ...coords];
-    await spawnCast(page, { behind: behind.map(gi), front: front.map(gi), miner: gi(ore[0]) },
-        { anchor, freeze: ['behind', 'front', 'miner'] });
+    await spawnCast(page, { behind: behind.map(gi), front: front.map(gi), near: near.map(gi), miner: gi(ore[0]) },
+        { anchor, freeze: ['behind', 'front', 'near', 'miner'] });
     await page.evaluate(patchCells => {
         const cast = window.__e2eCast;
         // Place the rear GI near the shared corner inside his own 256-lepton cell.
         // The short crate must overlap his boots. No GI enters the crate cell.
         for (const unit of cast.behind) unit.position.setTileOffset({ x: 252, y: 64 });
         for (const unit of cast.front) unit.position.setTileOffset({ x: 32, y: 32 });
+        for (const unit of cast.near) unit.position.setTileOffset({ x: 192, y: 4 });
         for (const { rx, ry } of patchCells) {
             const tile = cast.game.map.tiles.getByMapCoords(rx, ry);
             cast.game.map.getGroundObjectsOnTile(tile).find(o => o.name === 'TIB01').value = 10;
@@ -56,7 +59,7 @@ export async function run({ page, config, expect, table }) {
     const revealed = await revealCast(page, null, { extraTiles });
     const framed = await frameCast(page, null, { extraTiles, maxZoom: 2 });
     expect(revealed.clear && framed.visible && !framed.shrouded.length,
-        'AC-4 AC-5 AC-6 AC-9 All nine GIs and all overlays are visible', { revealed, framed });
+        'AC-4 AC-5 AC-6 AC-9 All thirteen GIs and all overlays are visible', { revealed, framed });
     await markAction(page, { caption: 'AC-4 AC-5 AC-6: Wall, fence, rock and crate cover the rear GI only.\nAC-9: Ore stays under the GI on the right.' });
     await page.screenshot({ path: path.join(config.outDir, 'standing-overlays.png') });
 
@@ -83,12 +86,12 @@ export async function run({ page, config, expect, table }) {
                 for (const batch of [layer, flat]) {
                     for (const child of batch.children) if (child.name.endsWith('_shadow')) show(child, false);
                 }
-                const groups = [cast.behind, cast.front, [cast.miner]];
+                const groups = [cast.behind, cast.front, cast.near, [cast.miner]];
                 const body = unit => debug.renderableManager.getRenderableByGameObject(unit).shpRenderable.getShapeMesh();
                 const rows = [];
                 for (const [g, units] of groups.entries()) {
                     // Isolate each row so the front GI cannot mask the rear GI.
-                    const active = g === 2 ? flat : layer;
+                    const active = g === 3 ? flat : layer;
                     show(layer, true);
                     show(flat, true);
                     for (const group of groups) for (const unit of group) show(body(unit), false);
@@ -114,7 +117,7 @@ export async function run({ page, config, expect, table }) {
                     const mask = i => differs(solo, ground, i);
                     for (const [k, [cx, cy]] of points.entries()) {
                         const radius = width * 256 * Math.SQRT2 * camera.zoom / (camera.right - camera.left) * 1.5;
-                        let pixels = 0, overlap = 0, lost = 0, edge = 0, replaced = 0;
+                        let pixels = 0, overlap = 0, lost = 0, edge = 0, replaced = 0, kept = 0;
                         for (let y = Math.max(1, Math.floor(cy - radius)); y < Math.min(height - 1, cy + radius); y++) {
                             for (let x = Math.max(1, Math.floor(cx - radius)); x < Math.min(width - 1, cx + radius); x++) {
                                 const i = 4 * (x + y * width);
@@ -122,7 +125,11 @@ export async function run({ page, config, expect, table }) {
                                 pixels++;
                                 if (!differs(overlay, ground, i)) continue;
                                 overlap++;
-                                if (!differs(both, solo, i)) continue;
+                                if (!differs(both, solo, i)) {
+                                    // The GI shows through where the overlay has a pixel of its own.
+                                    if (differs(overlay, solo, i)) kept++;
+                                    continue;
+                                }
                                 if (!differs(both, overlay, i)) replaced++;
                                 // A fully replaced pixel counts even on the contour. Only a
                                 // partially covered boundary sample can be antialiasing.
@@ -131,8 +138,8 @@ export async function run({ page, config, expect, table }) {
                                 else lost++;
                             }
                         }
-                        rows.push({ name: g === 2 ? 'TIB01' : labels[k], side: ['behind', 'front', 'on'][g],
-                            pixels, overlap, lost, edge, replaced });
+                        rows.push({ name: g === 3 ? 'TIB01' : labels[k], side: ['behind', 'front', 'near', 'on'][g],
+                            pixels, overlap, lost, edge, replaced, kept });
                     }
                 }
                 resolve(rows);
@@ -146,11 +153,11 @@ export async function run({ page, config, expect, table }) {
             }
         };
     }), names);
-    table('GI pixels covered by the overlay', rows, ['name', 'side', 'pixels', 'overlap', 'lost', 'edge', 'replaced']);
+    table('GI pixels covered by the overlay', rows, ['name', 'side', 'pixels', 'overlap', 'lost', 'edge', 'replaced', 'kept']);
     for (const row of rows) {
         const rear = row.side === 'behind';
         const ac = row.name === 'TIB01' ? 'AC-9' : row.name !== 'GAWALL' ? 'AC-6' : rear ? 'AC-4' : 'AC-5';
-        expect(row.pixels > 0 && row.overlap > 0 && (rear ? row.replaced > 0 : row.lost === 0),
+        expect(row.pixels > 0 && row.overlap > 0 && (rear ? row.replaced > 0 && row.kept === 0 : row.lost === 0),
             ac + ' ' + row.name + ' ' + row.side + ' GI pixel loss', row);
     }
 

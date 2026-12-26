@@ -63,7 +63,7 @@ export const SHADOW_SLOT_OFFSET = 0.5;
  * Slot offset of a map sprite layer's baked shadow batch: 0.25, so the terrain
  * batch (0.25) draws before the ground receiver (bucket 0 + SHADOW_SLOT_OFFSET)
  * and, writing depth 0.05 above the receiver, hides it under a tree shadow. The
- * overlay batch lands at -0.75, before every unit.
+ * standing overlays do the same; the flat overlay batch lands at -0.75, before every unit.
  */
 export const SHADOW_BATCH_SLOT_OFFSET = 0.25;
 /**

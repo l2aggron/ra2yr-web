@@ -7,26 +7,6 @@ import { ShadowRenderable } from "@/engine/renderable/ShadowRenderable";
 import { drawInCasterSlot, SHADOW_BATCH_SLOT_OFFSET } from "@/engine/renderable/entity/unit/bridgeRenderOrder";
 import { isNotNullOrUndefined } from "@/util/typeGuard";
 import * as THREE from "three";
-import { MathUtils as EngineMathUtils } from "@/engine/gfx/MathUtils";
-import { ObjectType } from "@/engine/type/ObjectType";
-
-// ZAdjust counts screen rows of the ground: a cell step toward the viewer is 15 rows and moves
-// the depth by 15 rows / tan(pitch). Infantry draws at -10 (dword_825500, asm:500290), a fence or a
-// crate at -15 - 2, so the fence is 7 rows nearer than a soldier on its cell.
-// ceiling: a wall and a rock (-2) are 8 rows farther than that soldier in retail and level with him
-// here; it can show only for a soldier less than half a cell behind one.
-// translateTowardsCamera applies the remaining cos(camera.rotation.y) scale.
-const OVERLAY_ADVANCE_ROWS = 7;
-export function advanceOverlay(position: THREE.Vector3, camera: THREE.Camera, obj: {
-    rules: { wall: boolean; isARock: boolean }; art: { flat: boolean };
-}): void {
-    if (obj.art.flat || obj.rules.wall || obj.rules.isARock)
-        return;
-    const shift = new THREE.Object3D();
-    EngineMathUtils.translateTowardsCamera(shift, camera, OVERLAY_ADVANCE_ROWS * Coords.ISO_WORLD_SCALE / Math.tan(-camera.rotation.x));
-    position.add(shift.position);
-}
-
 interface BatchShpSpec {
     shpFile: any;
     frameNo: number;
@@ -175,11 +155,6 @@ export class MapSpriteBatchLayer {
             availableBuilder = newBuilder;
         }
         const mainSpec = this.buildBatchShpSpec(obj, this.aggregatedImageData);
-        const groundPosition = mainSpec.position;
-        if (obj.rules.type === ObjectType.Overlay && !this.meshNoDepth) {
-            mainSpec.position = groundPosition.clone();
-            advanceOverlay(mainSpec.position, this.camera, obj);
-        }
         availableBuilder.add(mainSpec as any);
         let shadowSpec: BatchShpSpec | undefined;
         if (obj.art.hasShadow) {
@@ -194,7 +169,7 @@ export class MapSpriteBatchLayer {
                 this.get3DObject()!.add(shadowMesh);
                 shadowBuilder = newShadowBuilder;
             }
-            shadowSpec = this.buildShadowBatchShpSpec({ ...mainSpec, position: groundPosition }, this.aggregatedImageData);
+            shadowSpec = this.buildShadowBatchShpSpec(mainSpec, this.aggregatedImageData);
             shadowBuilder.add(shadowSpec as any);
         }
         this.batchShpSpecsByObject.set(obj, { main: mainSpec, shadow: shadowSpec });
