@@ -1,4 +1,5 @@
 import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
+import { LocomotorType } from "@/game/type/LocomotorType";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { passesScatterContentFilter, scattersFromCrushWarning } from "@/game/gameobject/unit/crush";
 import type { Task } from "@/game/gameobject/task/system/Task";
@@ -16,9 +17,13 @@ export function factoryGroundObjects(game: Game, tile: Tile): GameObject[] {
 /** 0x449540 forces ScatterContent on the ground list, bypassing the mission and house filters. */
 export function forceScatterCell(game: Game, tile: Tile, awayFrom?: { x: number; y: number }): void {
     for (const obj of factoryGroundObjects(game, tile)) {
-        if (obj.isInfantry() || obj.isVehicle()) {
-            queueScatter(game, obj, awayFrom);
+        if (obj.isInfantry()) {
+            // Both force flags set: InfantryClass::Scatter 0x51D0D0 undeploys the man first (c:239716).
+            if (obj.deployerTrait?.isDeployed()) obj.deployerTrait.setDeployed(false);
         }
+        // UnitClass::Scatter 0x743A50 returns at once for a hovercraft (c:686655).
+        else if (!obj.isVehicle() || obj.rules.locomotor === LocomotorType.Hover) continue;
+        queueScatter(game, obj, awayFrom);
     }
 }
 

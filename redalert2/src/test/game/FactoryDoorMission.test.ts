@@ -14,6 +14,7 @@ import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { ProductionQueue, QueueStatus, QueueType } from '@/game/player/production/ProductionQueue';
 import { MissionControlRules } from '@/game/rules/MissionControlRules';
 import { FactoryType, TechnoRules } from '@/game/rules/TechnoRules';
+import { LocomotorType } from '@/game/type/LocomotorType';
 import { Mission } from '@/game/type/Mission';
 
 // Task yr-factory-door-holds-next-delivery (yr-port 5.5e).
@@ -458,6 +459,22 @@ describe('SPEC-PROD-54 gate clearance', () => {
             expect(obj.tasks[0]).toBeInstanceOf(ScatterTask);
             expect(obj.tasks[0].options?.awayFrom).toEqual(i >= 2 ? { x: 3712, y: 5504 } : undefined);
         });
+    });
+
+    test('AC-2 AC-3: deployed infantry stands up and goes, a hovercraft stays', () => {
+        const s = delivery();
+        const gi = s.stand(s.gate, ObjectType.Infantry);
+        const beside = s.stand(s.tileAt(15, 21), ObjectType.Infantry);
+        const stood: any[] = [];
+        for (const man of [gi, beside]) {
+            man.deployerTrait = { isDeployed: () => !stood.includes(man), setDeployed: (on: boolean) => { if (!on) stood.push(man); } };
+        }
+        const robot = s.stand(s.tileAt(14, 22));
+        robot.rules.locomotor = LocomotorType.Hover;
+        s.poll();
+        expect(stood).toEqual([gi, beside]);
+        expect(s.queued).toEqual([gi, beside]);
+        expect(robot.tasks).toHaveLength(0);
     });
 
     test('AC-4 AC-6: bridge, reservation, invisible or destroyed unit and decals leave the gate empty', () => {
