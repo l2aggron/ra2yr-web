@@ -253,6 +253,15 @@ describe('UpdateMembers 0x6EBAD0 (SPEC-TEAM-84..87)', () => {
             .toEqual({ focus: [18, 11], same: true, calls: [] });
     });
 
+    test('5.9e the move of a member may stop only inside the stray, or it would be sent again for ever', () => {
+        const { team, owner } = regroupTeam();
+        const leader = member(team, owner, 10, 10);
+        building(owner, 20, 10);
+        stop(team);
+        // CloseEnough is 576 leptons, Stray 512.
+        expect((leader.unitOrderTrait.tasks[0] as any).options.closeEnoughTiles).toBe(2);
+    });
+
     test('1.6b-2c AC-18 under Aggressive=yes, a member outside the stray that has a target gets no new task', () => {
         function run(target: boolean) {
             const { team, owner } = regroupTeam({ aggressive: true });

@@ -1395,7 +1395,13 @@ export class Team {
         }
         obj.unitOrderTrait?.clearOrders();
         obj.unitOrderTrait?.cancelAllTasks();
-        obj.unitOrderTrait?.addTask(new MoveTask(this.game as unknown as Game, tile as Tile, false));
+        // A blocked walker stops inside CloseEnough (2.25 cells, c:707019), and a member counts as
+        // arrived inside Stray (2.0 cells). Between the two he would stop and be sent again for ever,
+        // so the smaller one is his limit.
+        // ceiling: retail keeps CloseEnough here; its path search avoids a standing friend, ours may not.
+        const { closeEnoughLeptons } = this.game.rules.general;
+        const closeEnoughTiles = Math.min(closeEnoughLeptons, this.stray()) / Coords.LEPTONS_PER_TILE;
+        obj.unitOrderTrait?.addTask(new MoveTask(this.game as unknown as Game, tile as Tile, false, { closeEnoughTiles }));
     }
 
     /**
