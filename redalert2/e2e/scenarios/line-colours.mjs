@@ -89,4 +89,6 @@ export async function run({ page, config, expect, section }) {
     });
     expect(sample.hits > 0 && sample.rgb.every((v, i) => Math.abs(v - sample.owner[i]) <= 3),
         'AC-5: a lit rally dash matches the owner within 3 per channel', sample);
+    // Hold the line on screen: the check alone takes less than a second of the recording.
+    await page.waitForTimeout(2500);
 }
