@@ -114,10 +114,11 @@ for (const mode of ['idle', 'guard', 'area guard', 'attack-move']) {
             if (mode === 'attack-move') boris.unitOrderTrait.addTask(new AttackMoveTask(game, destination, false));
             const attack = boris.attackTrait;
             const scans = spyOn(attack, 'scanTechnosAround');
-            const choices = spyOn(attack, 'selectWeaponFromList');
+            const targeting = boris.secondaryWeapon.targeting;
+            expect(targeting.canTarget(building, building.tile, game, false, true)).toBe(false);
+            expect(targeting.canTarget(building, building.tile, game, true, false)).toBe(true);
             for (let i = 0; i < 90; i++) game.update();
             expect(scans.mock.results.some(r => r.value.includes(building))).toBe(true);
-            expect(choices.mock.calls.some(([, obj]) => obj === building)).toBe(false);
             expect(boris.airstrikeTrait.getTarget()).toBeUndefined();
             expect(building.healthTrait.health).toBe(100);
         } finally { game.dispose(); }
