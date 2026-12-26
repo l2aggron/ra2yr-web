@@ -211,6 +211,9 @@ test('all07smd or sov02smd campaign gather replay AC-13', async () => {
         });
         try {
             game.start();
+            // Base building shifts the draws of sov02smd: the attack falls to a house that runs
+            // out of credits and never gathers. This test is about the gather step alone.
+            game.houseProduction!.nodes.clear();
             for (let tick = 1; tick <= 9000 && game.status !== GameStatus.Ended; tick++) {
                 game.update();
                 for (const team of game.teams) {
