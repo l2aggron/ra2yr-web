@@ -302,6 +302,12 @@ export class GameApi {
             throw new Error(`Player "${playerName}" doesn't exist`);
         return this.game.sellTrait.computePurchaseValue(rules, player);
     }
+    getRepairDelay(playerName: string): number {
+        const player = this.game.getPlayerByName(playerName);
+        if (!player)
+            throw new Error(`Player "${playerName}" doesn't exist`);
+        return this.game.rules.difficulty[player.difficultyIndex].repairDelay;
+    }
     getGeneralRules(): any {
         return this.game.rules.general;
     }

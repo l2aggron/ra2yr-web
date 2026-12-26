@@ -160,6 +160,7 @@ class Base {
                     [{ rx: rect.x, ry: rect.y, id: `${rect.x},${rect.y}` }],
             },
             rulesApi: {
+                ai: { creditReserve: 100 },
                 vehicleRules: { get: (name: string) => (VEHICLES.has(name) ? rules(name) : undefined) },
                 buildingRules: {
                     get: (name: string) => (ini.getSection(name) && !VEHICLES.has(name) ? rules(name) : undefined),

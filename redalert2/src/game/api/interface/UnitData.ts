@@ -1,3 +1,4 @@
+import type { BuildStatus } from '@/game/gameobject/BuildStatus';
 import { GameObjectData } from './GameObjectData';
 
 export interface UnitData extends GameObjectData {
@@ -13,7 +14,7 @@ export interface UnitData extends GameObjectData {
     direction: number;
     onBridge?: boolean;
     zone?: any;
-    buildStatus?: string;
+    buildStatus?: BuildStatus;
     factory?: {
         deliveringUnit?: string;
         status: string;

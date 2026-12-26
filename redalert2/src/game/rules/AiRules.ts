@@ -11,6 +11,9 @@ export class AiRules {
     // With it set and more than one human, a skirmish computer house takes
     // the next stronger difficulty section (SPEC-DIFF-4).
     public compEasyBonus: boolean = true;
+    // [AI] CreditReserve, Rules+0x1758: a computer house starts no repair with
+    // less money. The constructor default is 1000 (asm:1062898), stock is 100.
+    public creditReserve = 1000;
     // [AI] PatrolScan, Rules+0x1150, in minutes.
     public patrolScan = .016;
     /**
@@ -25,6 +28,7 @@ export class AiRules {
         this.buildPower = ini.getArray("BuildPower");
         this.buildRefinery = ini.getArray("BuildRefinery");
         this.buildTech = ini.getArray("BuildTech");
+        this.creditReserve = ini.getNumber("CreditReserve", this.creditReserve);
         this.patrolScan = ini.getDouble("PatrolScan", this.patrolScan);
         this.compEasyBonus = ini.getBool("CompEasyBonus", this.compEasyBonus);
         return this;

@@ -58,6 +58,7 @@ const typed = (type: ObjectType) => ({
     get: (name: string) => (ini.getSection(name) && (TYPES[name] ?? ObjectType.Building) === type ? rules(name) : undefined),
 });
 const rulesApi = () => ({
+    ai: { creditReserve: 100 },
     aircraftRules: typed(ObjectType.Aircraft),
     buildingRules: typed(ObjectType.Building),
     infantryRules: typed(ObjectType.Infantry),

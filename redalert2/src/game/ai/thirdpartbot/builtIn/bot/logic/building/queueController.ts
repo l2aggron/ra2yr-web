@@ -10,6 +10,7 @@ import {
     TechnoRules,
     Vector2,
 } from "../../../game-api";
+import { BuildStatus } from "@/game/gameobject/BuildStatus";
 import { GlobalThreat } from "../threat/threat";
 import {
     BUILDING_NAME_TO_RULES,
@@ -113,15 +114,6 @@ type RefineryHold = {
     holdsUnits: boolean;
 };
 
-// Retail [AI] CreditReserve=100: don't wrench-repair below this bank
-// (conyard exempt — always worth repairing). Check cadence per difficulty
-// from retail RepairDelay (.02/.02/.05 min): easy bases smolder longer.
-const REPAIR_CREDIT_FLOOR = 100;
-const REPAIR_CHECK_INTERVAL_BY_DIFFICULTY: Record<string, number> = {
-    brutal: 18,
-    normal: 18,
-    easy: 45,
-};
 const PLACEMENT_FAILURE_RETRY_THRESHOLD = 3;
 const PLACEMENT_FAILURE_CANCEL_THRESHOLD = 10;
 
@@ -148,7 +140,8 @@ export class QueueController {
      * last update that saw the item in the queue.
      */
     private inProductionRequests: Map<QueueType, UnitRequest> = new Map();
-    private lastRepairCheckAt = 0;
+    private nextRepairAt = 0;
+    private previousUpdateAt?: number;
     private placementFailures: Map<string, number> = new Map();
     private config?: EffectiveBotConfig;
     private lastCensusAt = -CENSUS_INTERVAL_TICKS;
@@ -299,23 +292,38 @@ export class QueueController {
         // growing and attack squads can assemble from free units instantly.
         this.updateBackgroundProduction(context, threatCache, logger);
 
-        // Repair with retail economics: $100 floor (conyard exempt) and a
-        // per-difficulty cadence.
-        const repairInterval = REPAIR_CHECK_INTERVAL_BY_DIFFICULTY[this.config?.difficultyId ?? "normal"] ?? 30;
-        if (playerData.credits > 0 && game.getCurrentTick() > this.lastRepairCheckAt + repairInterval) {
-            game.getVisibleUnits(playerData.name, "self", (r) => r.repairable).forEach((unitId) => {
-                const unit = game.getUnitData(unitId);
-                if (!unit || !unit.hitPoints || !unit.maxHitPoints || unit.hasWrenchRepair) {
-                    return;
-                }
-                if (playerData.credits <= REPAIR_CREDIT_FLOOR && !(unit.rules as any).constructionYard) {
-                    return;
-                }
-                if (unit.hitPoints < unit.maxHitPoints) {
-                    actionsApi.toggleRepairWrench(unitId);
-                }
-            });
-            this.lastRepairCheckAt = game.getCurrentTick();
+        // SPEC-BOT-29: catch up on elapsed frames, but never bank idle updates.
+        const now = game.getCurrentTick();
+        const previous = this.previousUpdateAt ?? now;
+        this.previousUpdateAt = now;
+        const reserve = game.rulesApi.ai.creditReserve;
+        if (now < this.nextRepairAt || playerData.credits < reserve) {
+            return;
+        }
+        // One pass in owned order: a queued wrench is not visible until later.
+        const buildings = game.getVisibleUnits(playerData.name, "self",
+            // Retail CanRepair (asm:143108-143126) refuses ClickRepairable=no, and so
+            // does the wrench order: picking one would hold the timer for good.
+            (r) => r.type === ObjectType.Building && r.repairable && r.clickRepairable);
+        for (const id of buildings) {
+            const unit = game.getUnitData(id);
+            if (!unit?.hitPoints || !unit.maxHitPoints || unit.hitPoints >= unit.maxHitPoints || unit.hasWrenchRepair ||
+                // Retail skips missions 0x12 and 0x13, construction and sale.
+                unit.buildStatus !== BuildStatus.Ready) {
+                continue;
+            }
+            if (game.getPlayerData(playerData.name).credits < reserve) {
+                break;
+            }
+            actionsApi.toggleRepairWrench(id);
+            const delay = game.getRepairDelay(playerData.name);
+            const gap = game.generateRandomInt(Math.trunc(delay * 225), Math.trunc(delay * 1800));
+            // The house clears the flag after the buildings have run in the frame
+            // the timer ends, so the next start is one frame later.
+            this.nextRepairAt = Math.max(this.nextRepairAt, previous) + gap + 1;
+            if (this.nextRepairAt > now) {
+                break;
+            }
         }
     }
 

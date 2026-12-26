@@ -88,6 +88,7 @@ function run(scene: Scene): { queued: string[]; reserve: number | undefined } {
         getEnemyUnitsGlobal: () => [],
         generateRandomInt: (min: number) => min,
         rulesApi: {
+            ai: { creditReserve: 100 },
             vehicleRules: { get: (name: string) => (TYPES[name] === ObjectType.Vehicle ? rules(name) : undefined) },
             buildingRules: { get: (name: string) => (ini.getSection(name) && !TYPES[name] ? rules(name) : undefined) },
         },
