@@ -3,6 +3,8 @@ import '@/game/gameobject/trait/HarvesterTrait';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { Weapon } from '@/game/Weapon';
 import { WeaponType } from '@/game/WeaponType';
+import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
+import { ParasiteableTrait } from '@/game/gameobject/trait/ParasiteableTrait';
 import { calculateGlobalThreat } from '@/game/ai/thirdpartbot/builtIn/bot/logic/threat/threatCalculator';
 
 // Stop at the map boundary after arming the timer, as in BerserkFireGates.
@@ -83,4 +85,29 @@ test('AC-4: bot threat reads the base rate without consuming the next shot draw'
     expect(shot()).toBe(12);
     expect(threat()).toBe(2);
     expect(draws).toEqual([[0, 2]]);
+});
+
+test('a spark weapon reloads in its raw ROF and a spawner shot takes no draw', () => {
+    const spark = setup(2);
+    spark.rules.useSparkParticles = true;
+    expect(spark.shot()).toBe(14);
+    const spawner = setup(2);
+    spawner.rules.spawner = true;
+    expect(spawner.shot()).toBe(10);
+    expect([...spark.draws, ...spawner.draws]).toEqual([]);
+});
+
+test('the damage period of a riding drone is the raw ROF, whatever its jump drew', () => {
+    const { weapon, shot, rules } = setup(2);
+    expect(shot()).toBe(12);
+    const hits: number[] = [];
+    let tick = 0;
+    const target: any = { isCrashing: false, isDestroyed: true, moveTrait: { setDisabled() {} } };
+    const trait = new ParasiteableTrait(target);
+    trait.infest({ rules: { organic: false }, isDestroyed: false, owner: {} }, {
+        rules, getCooldownTicks: () => weapon.getCooldownTicks(),
+        warhead: { rules: {}, computeDamage: (damage: number) => damage, inflictDamage: () => hits.push(tick) },
+    });
+    for (; tick < 31; tick++) trait[NotifyTick.onTick](target, {});
+    expect(hits).toEqual([0, 15, 30]);
 });

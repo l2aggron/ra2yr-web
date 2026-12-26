@@ -8,7 +8,8 @@
 // (Warhead=PsychGasCreate, CellSpread=3, Psychedelic=yes), when the weapon is
 // ready; the next pass comes Random(0,2) + 14 ticks later. A shot therefore
 // comes on the first pass at least ROF ticks after the last one: the gap is
-// ROF to ROF + 15 (the refused pass before it is at most ROF - 1 ticks after
+// ROF to ROF + 17: the reload itself draws 0 to 2 ticks (SPEC-DIFF-10), and the
+// pass adds up to 15 (the refused pass before it is at most ROF - 1 ticks after
 // the shot, the next pass at most 16 later). Deployed is never set, so the
 // drone takes a move order and drives off.
 //
@@ -40,7 +41,7 @@ import {
 import { gameSpeedState } from '../lib/browser.mjs';
 
 export const description =
-    'Chaos Drone deploy: ChaosAttack gas on its own cell every ROF to ROF+15 ticks berserks enemies within 3 cells, '
+    'Chaos Drone deploy: ChaosAttack gas on its own cell every ROF to ROF+17 ticks berserks enemies within 3 cells, '
     + 'never its own house or a unit 6 cells off; the drone is never deployed and drives off on a move order';
 
 const CORRIDOR = 10;
@@ -169,8 +170,9 @@ export async function run({ page, config, expect, section, log }) {
     log(`  cast ${JSON.stringify(cast)}`);
     expect(cast.weapons[0] === 'ChaosAttack', 'the drone\'s Primary is ChaosAttack', cast.weapons);
     expect(Number.isInteger(cast.rof) && cast.rof > 0, 'the drone\'s Primary has a positive ROF', cast);
+    const ROF_DRAW_MAX = 2;
     const GAP_MIN = cast.rof;
-    const GAP_MAX = cast.rof + PASS_MAX - 1;
+    const GAP_MAX = cast.rof + ROF_DRAW_MAX + PASS_MAX - 1;
     log(`  live [ChaosAttack] ROF ${cast.iniRof}, effective ${cast.rof}: shot gaps must be ${GAP_MIN} to ${GAP_MAX} ticks`);
 
     const destination = { rx: corridor.rx, ry: corridor.ry };

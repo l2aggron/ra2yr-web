@@ -332,18 +332,16 @@ export class Weapon {
         // Retail returns the raw Weapon.ROF for an IsSonic weapon (WeaponType
         // +0x130, asm:1320135-1320137 -> loc_6FD1FA asm:1320339). The return
         // comes before every step below: house, promotion, occupy and bunker
-        // (SPEC-DIFF-5, SPEC-DIFF-15).
-        if (this.rules.isSonic) {
+        // (SPEC-DIFF-5, SPEC-DIFF-15). A UseSparkParticles weapon takes it too:
+        // the shot creates its spark system (asm:1323196) before it asks for
+        // the ROF (asm:1323318), so the system is always live here.
+        if (this.rules.isSonic || this.rules.useSparkParticles) {
             // Retail stores ROF as an integer dword (fild [edi+0B0h]).
             return Math.trunc(this.rules.rof);
         }
-        // ceiling: retail takes the same early return in three more cases
-        // (asm:1320138-1320159): UseSparkParticles with the techno's spark
-        // particle system live, UseFireParticles with its fire particle system
-        // live, IsRailgun with its railgun particle system live. Our engine
-        // keeps no per-techno "particle system live" state, so these weapons
-        // take the house term. Upgrade path: track those three systems on the
-        // techno and return the raw ROF while one is live (SPEC-DIFF-5).
+        // ceiling: UseFireParticles and IsRailgun take the same return
+        // (asm:1320138-1320159) and no stock weapon sets them. Upgrade path:
+        // parse both keys and add them to the test above.
         const product = X87Chop.mul(this.rules.rof, this.gameObject.owner.rofMultiplier);
         let rateOfFire = Math.trunc(engine ? X87Chop.add(product, engine.generateRandomInt(0, 2)) : product);
         // Step 2, the promotion (asm:1320225-1320269): fild; fmul
@@ -409,9 +407,9 @@ export class Weapon {
     expireCooldown(): void {
         this.cooldownTicks = 0;
     }
-    // ceiling: AttackTask cancels a burst and DeployerTrait resets the other
-    // weapon without firing. Keep both draw-free until their retail timer
-    // writes are traced, then mirror those writes here.
+    // Without a generator there is no draw: AttackTask cancels a burst and
+    // DeployerTrait resets the other weapon, and retail calls GetROF for
+    // neither (SPEC-DIFF-10).
     resetCooldown(engine?: Pick<GameEngine, "generateRandomInt">): void {
         this.cooldownTicks = this.calculateRof(engine);
     }
@@ -507,7 +505,8 @@ export class Weapon {
             }
         }
         else {
-            this.resetBursts(engine);
+            // A spawner's shot returns before GetROF (asm:1321705-1321803).
+            this.resetBursts(this.rules.spawner ? undefined : engine);
         }
         // Retail TechnoClass::FireWeapon 0x6FDD50
         // (out/TechnoClass_Fire_0x6FDD50.c:690-697): `rof = GetROF(); if

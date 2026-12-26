@@ -105,6 +105,10 @@ const UC_PARA_ROF = 15;
 const occupyRof = (rof, occupants) =>
     Math.trunc(Math.trunc(rof / occupants) / Math.fround(1.2));
 
+/** The mean reload over the draws 0, 1 and 2 that retail adds before the divisions (SPEC-DIFF-10). */
+const meanOccupyRof = (rof, occupants) =>
+    [0, 1, 2].reduce((sum, draw) => sum + occupyRof(rof + draw, occupants), 0) / 3;
+
 /** 4x4 garrisonables with CanOccupyFire=yes; the first whose art loads is used. */
 const BLOCK_CANDIDATES = ['CACITY01', 'CACITY04', 'CANEWY01', 'CAWASH04',
     'CALA04', 'CARUS01', 'CASEAT02', 'CAEGYP02', 'CAWA2A'];
@@ -1226,6 +1230,8 @@ export async function run({ page, expect, table, section, log }) {
     section('the rate of fire by occupant count (SPEC-GAR-6)');
     const wantedOne = occupyRof(UC_PARA_ROF, oneMan.occupants);
     const wantedMany = occupyRof(UC_PARA_ROF, fullHouse.occupants);
+    const meanOne = meanOccupyRof(UC_PARA_ROF, oneMan.occupants);
+    const meanMany = meanOccupyRof(UC_PARA_ROF, fullHouse.occupants);
     expect(oneMan.rof === wantedOne,
         `with ${oneMan.occupants} occupant the cooldown is trunc(trunc(15/${oneMan.occupants})/1.2f) = ${wantedOne} ticks`,
         { measured: oneMan.rof, wanted: wantedOne, weaponOwnRof: UC_PARA_ROF });
@@ -1241,18 +1247,18 @@ export async function run({ page, expect, table, section, log }) {
     // window's two edges cost up to one shot either way and one shot out of
     // twenty-five is 4% of the average.
     const wantedShots = (ticks, cooldown) => ticks / cooldown;
-    expect(Math.abs(oneMan.shots - wantedShots(oneMan.ticks, wantedOne)) <= 1.5,
+    expect(Math.abs(oneMan.shots - wantedShots(oneMan.ticks, meanOne)) <= 1.5,
         `and one man really got off ${oneMan.shots} shots in ${oneMan.ticks} ticks, `
-        + `the ${Math.round(wantedShots(oneMan.ticks, wantedOne))} a ${wantedOne}-tick cooldown allows`,
-        { shots: oneMan.shots, wanted: wantedShots(oneMan.ticks, wantedOne),
-            ticksPerShot: oneMan.perShot, cooldown: wantedOne });
-    expect(Math.abs(fullHouse.shots - wantedShots(fullHouse.ticks, wantedMany)) <= 1.5,
+        + `the ${Math.round(wantedShots(oneMan.ticks, meanOne))} a mean ${meanOne.toFixed(1)}-tick cooldown allows`,
+        { shots: oneMan.shots, wanted: wantedShots(oneMan.ticks, meanOne),
+            ticksPerShot: oneMan.perShot, cooldown: meanOne });
+    expect(Math.abs(fullHouse.shots - wantedShots(fullHouse.ticks, meanMany)) <= 1.5,
         `and ${fullHouse.occupants} men got off ${fullHouse.shots} in ${fullHouse.ticks} ticks, `
-        + `the ${Math.round(wantedShots(fullHouse.ticks, wantedMany))} a ${wantedMany}-tick cooldown allows`,
-        { shots: fullHouse.shots, wanted: wantedShots(fullHouse.ticks, wantedMany),
-            ticksPerShot: fullHouse.perShot, cooldown: wantedMany });
+        + `the ${Math.round(wantedShots(fullHouse.ticks, meanMany))} a mean ${meanMany.toFixed(1)}-tick cooldown allows`,
+        { shots: fullHouse.shots, wanted: wantedShots(fullHouse.ticks, meanMany),
+            ticksPerShot: fullHouse.perShot, cooldown: meanMany });
     const speedUp = Number((oneMan.perShot / fullHouse.perShot).toFixed(2));
-    const wantedSpeedUp = Number((wantedOne / wantedMany).toFixed(2));
+    const wantedSpeedUp = Number((meanOne / meanMany).toFixed(2));
     expect(Math.abs(speedUp - wantedSpeedUp) <= 0.6,
         `so a full garrison fires ${speedUp}x as often as a single man, where the engine `
         + 'before yr-garrison-combat-modifiers fired 1.0x -- nothing divided by the head count',
