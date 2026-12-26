@@ -854,6 +854,13 @@ export class Game {
             }
         }
     }
+    /** The death of an object in limbo: no crew, no escape of its own passengers, no death weapon from inside. */
+    destroySilentlyInLimbo(obj: any, killer?: any): void {
+        if (obj.armedTrait) {
+            obj.armedTrait.deathWeapon = undefined;
+        }
+        this.destroyObject(obj, killer, true);
+    }
     destroyObject(obj: any, killer?: any, silent: boolean = false, skipEvents: boolean = false) {
         if (obj.isDestroyed) {
             throw new Error(`Object with ID "${obj.id}" is already destroyed`);
@@ -1667,7 +1674,7 @@ function technosMapFirst(players: any[]): any[] {
  *   pilot leaves. Here every non-building takes that branch.
  */
 function hitPlacedAsset(game: Game, obj: any, c4Warhead: Warhead | null, damage?: number): void {
-    if (obj.absorbTrait) destroyAbsorbedContents(game, obj);
+    if (obj.absorbTrait) obj.absorbTrait.destroyAbsorbedContents(game);
     if (!c4Warhead) {
         game.destroyObject(obj, undefined, true);
         return;
@@ -1694,24 +1701,6 @@ function defeatWarhead(game: Game, player: any): Warhead | null {
     catch (e) {
         console.error(`[Game] removeAllPlayerAssets: C4Warhead unavailable, the objects of "${player.name}" are destroyed without the hit`, e);
         return null;
-    }
-}
-/**
- * Retail kills the contents of a Bio Reactor that the defeat hit destroys.
- * The death 0x4415F0 sets building+0x6E0 under IgnoreDefenses
- * (asm:117746-117750), and EjectCrew 0x442D90 then kills each absorbed
- * object instead of releasing it (c:58286-58300). That loop tests no owner,
- * so a man of a living house dies too. The port destroys each man as it
- * destroys any object in limbo, and empties the list first, so the
- * reactor's own death (AbsorbTrait.releaseAll) puts nobody on the map.
- */
-function destroyAbsorbedContents(game: Game, reactor: any): void {
-    const units = reactor.absorbTrait.units;
-    reactor.absorbTrait.units = [];
-    for (const unit of units) {
-        if (!unit.isDestroyed) {
-            destroySilentlyInLimbo(game, unit);
-        }
     }
 }
 /**
@@ -1748,12 +1737,5 @@ function destroyDefeatedInLimbo(game: Game, obj: any, technos: any[], civilian: 
             break;
         }
     }
-    destroySilentlyInLimbo(game, obj);
-}
-/** The death of an object in limbo: no crew, no escape of its own passengers, no death weapon from inside. */
-function destroySilentlyInLimbo(game: Game, obj: any): void {
-    if (obj.armedTrait) {
-        obj.armedTrait.deathWeapon = undefined;
-    }
-    game.destroyObject(obj, undefined, true);
+    game.destroySilentlyInLimbo(obj);
 }

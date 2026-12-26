@@ -1,3 +1,4 @@
+import type { Game } from '@/game/Game';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
 import { RadialTileFinder } from '@/game/map/tileFinder/RadialTileFinder';
@@ -15,10 +16,10 @@ import { fnv32a } from '@/util/math';
  * passengers are read for is BuildingClass::GetPowerOutput @0x44E7B0, which
  * pays Type->ExtraPower per passenger.
  *
- * Nothing consumes the men: BuildingClass::GetActionOnObject @0x447210 offers
+ * BuildingClass::GetActionOnObject @0x447210 offers
  * the deploy order while any are inside, and all three release paths
  * (Mission_Unload @0x44D880, Mission_Selling @0x449C30, the destruction/crew
- * ejection @0x442D90) put them back on the map with their own owner, health
+ * ejection @0x442D90 without NoCrew) put them back on the map with their own owner, health
  * and veterancy.
  */
 export class AbsorbTrait {
@@ -27,6 +28,17 @@ export class AbsorbTrait {
 
     constructor(building: any) {
         this.building = building;
+    }
+
+    /** EjectCrew @0x442D90 under IgnoreDefenses. Empty the list before death callbacks can release anyone. */
+    destroyAbsorbedContents(game: Game, killer?: any): void {
+        const units = this.units;
+        this.units = [];
+        for (const unit of units) {
+            if (!unit.isDestroyed) {
+                game.destroySilentlyInLimbo(unit, killer);
+            }
+        }
     }
 
     isOccupied(): boolean {
@@ -90,8 +102,7 @@ export class AbsorbTrait {
     }
 
     [NotifyDestroy.onDestroy](building: any, context: any): void {
-        // Retail @0x442D90 ejects the absorbed men along with the crew: the
-        // reactor blowing up does not take its batteries with it.
+        // Ordinary destruction ejects the absorbed men along with the crew.
         this.releaseAll(context);
     }
 

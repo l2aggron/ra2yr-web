@@ -26,6 +26,10 @@ export class C4ChargeTrait {
                 }
                 else {
                     target.deathType = DeathType.Demolish;
+                    // C4 sets IgnoreDefenses, so EjectCrew sees NoCrew (0x43FB20, 0x4415F0).
+                    if (target.isBuilding()) {
+                        target.absorbTrait?.destroyAbsorbedContents(context, this.attackerInfo);
+                    }
                     context.destroyObject(target, this.attackerInfo, true);
                 }
             }

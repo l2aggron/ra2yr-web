@@ -12,6 +12,9 @@ import { TechnoRules } from '@/game/rules/TechnoRules';
 import { HealthTrait } from '@/game/gameobject/trait/HealthTrait';
 import { PoweredTrait } from '@/game/gameobject/trait/PoweredTrait';
 import { PowerTrait } from '@/game/player/trait/PowerTrait';
+import { C4ChargeTrait } from '@/game/gameobject/trait/C4ChargeTrait';
+import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
+import { NotifyTargetDestroy } from '@/game/trait/interface/NotifyTargetDestroy';
 import { AbsorbTrait } from '@/game/gameobject/trait/AbsorbTrait';
 import { ObjectPosition } from '@/game/gameobject/ObjectPosition';
 import { NotifyDestroy } from '@/game/gameobject/trait/interface/NotifyDestroy';
@@ -638,11 +641,70 @@ const veteranRules: any = {
     veteranSight: 1,
 };
 
-describe('AC-5: every ending hands the men back alive', () => {
+describe('SPEC-BIOR-39: C4 on a loaded reactor', () => {
+    function chargedReactor() {
+        const s = scenario();
+        const men = [s.owner, s.ally].map(owner => {
+            const man = s.makeMan('E2', 60, VeteranLevel.None, owner);
+            new AbsorbIntoBuildingTask(s.game, s.building).onEnter(man);
+            return man;
+        });
+        const player = house('Allies');
+        const attacker = { player, obj: { owner: player, traits: new Traits() } };
+        const charge = new C4ChargeTrait();
+        charge.setCharge(1, attacker);
+        function detonate(protectedByCurtain = false) {
+            s.building.invulnerableTrait = { isActive: () => protectedByCurtain };
+            charge[NotifyTick.onTick](s.building, s.game);
+            expect(charge.hasCharge()).toBe(false);
+        }
+        return { ...s, men, attacker, detonate };
+    }
+
+    test('AC-1: C4 kills all passengers without putting them on the map', () => {
+        const s = chargedReactor();
+        for (const man of s.men) man.onSpawn = () => { throw new Error('Passenger escaped'); };
+        s.detonate();
+        expect(s.building.isDestroyed).toBe(true);
+        expect(s.building.absorbTrait.getPassengerCount()).toBe(0);
+        for (const man of s.men) {
+            expect(man.isDestroyed).toBe(true);
+            expect(s.world.hasObjectId(man.id)).toBe(false);
+        }
+    });
+
+    test('AC-2: the planter receives the same credit as for an ordinary infantry kill', () => {
+        const s = chargedReactor();
+        const victims: number[] = [];
+        s.attacker.obj.traits.add({
+            [NotifyTargetDestroy.onDestroy](_killer: any, victim: any) {
+                if (victim.isInfantry()) victims.push(victim.id);
+            },
+        });
+        const ordinary = s.makeMan('E2', 60, VeteranLevel.None);
+        s.game.destroyObject(ordinary, s.attacker);
+        expect(victims).toEqual([ordinary.id]);
+        s.detonate();
+        expect(victims).toEqual([ordinary.id, ...s.men.map(man => man.id)]);
+    });
+
+    test('AC-5: the Iron Curtain leaves the passengers inside when C4 expires', () => {
+        const s = chargedReactor();
+        s.detonate(true);
+        expect(s.building.isDestroyed).toBe(false);
+        expect(s.building.absorbTrait.units).toEqual(s.men);
+        for (const man of s.men) {
+            expect(man.isDestroyed).toBe(false);
+            expect(man.isSpawned).toBe(false);
+        }
+    });
+});
+
+describe('AC-5: deploy, sale and ordinary destruction release the men alive', () => {
     const cases: [string, (game: any, building: any) => void][] = [
         ['deployed', (game, building) => building.absorbTrait.release(game)],
-        ['sold', (game, building) => game.unspawnObject(building)],
-        ['destroyed', (game, building) => game.destroyObject(building, undefined, true)],
+        ['AC-4 sold', (game, building) => game.unspawnObject(building)],
+        ['AC-3 destroyed by ordinary damage', (game, building) => game.destroyObject(building)],
     ];
 
     for (const [label, ending] of cases) {
