@@ -265,6 +265,7 @@ async function campaign(name: string, id: string, clear?: string) {
     // At the start of the map the defences near the drop still stand; the mission drops the men after their fall.
     for (const o of game.getWorld().getAllObjects().filter((o: any) => o.name === clear)) game.destroyObject(o, undefined, true);
     const before = new Set(game.teams);
+    game.triggers.setTriggerEnabled(id, true);
     game.triggers.forceTrigger(id, game);
     const teams = game.teams.filter((t: any) => !before.has(t));
     return { game, teams, units: teams.flatMap((t: any) => t.members) };

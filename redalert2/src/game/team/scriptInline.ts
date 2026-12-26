@@ -15,10 +15,23 @@ import type { ScriptAction } from "./scriptActions";
 /** Limbo then UnInit (c:617988-618002). A passenger may also be in the team list. */
 function removeMembers(team: Team, game: Game): void {
     const removed = new Set<TeamMember>();
+    function detach(member: TeamMember): void {
+        // Limbo data has no back pointer. A host can belong to another house.
+        for (const player of game.getAllPlayers()) {
+            for (const host of player.getOwnedObjects(true)) {
+                if (host.parasiteableTrait?.getParasite() === member) {
+                    host.parasiteableTrait.uninfest();
+                    return;
+                }
+                if (host.garrisonTrait?.drop(member, game) || host.transportTrait?.drop?.(member)) return;
+            }
+        }
+    }
     function remove(member: TeamMember): void {
         if (removed.has(member)) return;
         removed.add(member);
         const object = member as unknown as GameObject;
+        for (const plane of object.airSpawnTrait?.releaseDocked() ?? []) remove(plane);
         const cargo = object.transportTrait?.units;
         if (cargo) {
             for (const passenger of [...cargo]) remove(passenger);
@@ -28,6 +41,7 @@ function removeMembers(team: Team, game: Game): void {
             game.unspawnObject(member);
         } else {
             // Passengers left the world on boarding but still belong to a house.
+            detach(member);
             member.team?.liberateMember(member, true);
             object.owner?.removeOwnedObject(object);
         }
@@ -71,6 +85,8 @@ export const inlineAction: ScriptAction = (team, { action, argument }, firstCall
                 if (member.type === ObjectType.Infantry) {
                     queueScatter(game, member as unknown as GameObject);
                 } else {
+                    // ceiling: a busy vehicle finishes earlier tasks first. The entry checks
+                    // at c:686593-686650 do not establish when retail interrupts its mission.
                     member.unitOrderTrait?.addTask(new ScatterTask(game));
                 }
             }
@@ -107,7 +123,7 @@ export const faceMembers: ScriptAction = (team, { argument }) => {
         } else if (object.direction !== direction) {
             // ceiling: the port's infantry has no turn rate, so a man faces the way at once.
             if (member.type === ObjectType.Infantry) object.direction = direction;
-            else if (!(object.unitOrderTrait.getCurrentTask() instanceof TurnTask)) {
+            else if (!object.unitOrderTrait.getTasks().some((task: unknown) => task instanceof TurnTask)) {
                 object.unitOrderTrait.addTask(new TurnTask(direction));
             }
         }

@@ -227,6 +227,7 @@ describe.skipIf(!res.dir)('sov06lmd', () => {
             if (obj.name === 'DISK') tags.push(obj.tag);
             spawn(obj, tile);
         };
+        game.triggers.setTriggerEnabled('079E07EC', true);
         game.triggers.forceTrigger('079E07EC', game);
         const team = game.teams.find((t: Team) => t.type.id === '08F7BDEC');
         const tag = team.tag;
@@ -416,6 +417,7 @@ test('1.7b AC-15', () => {
 });
 test.skipIf(!res.dir)('1.7b AC-27 all01umd', async () => {
     const { game } = await mission('all01umd.map');
+    game.triggers.setTriggerEnabled('0B16029C', true);
     game.triggers.forceTrigger('0B16029C', game);
     const transports = game.teams.flatMap((t: Team) => t.members).filter((u: any) => u.name === 'YHVR');
     expect(transports.filter((u: any) => u.isSpawned)).toHaveLength(1);
@@ -431,6 +433,7 @@ test.skipIf(!res.dir)('1.7b AC-27 all01umd', async () => {
 test.skipIf(!res.dir)('1.7b AC-28 all01umd hover 3 lands its cargo', async () => {
     const { game } = await mission('all01umd.map');
     // Create_Hover_3 starts at 37 and has one Move (38) before Unload (8,2).
+    game.triggers.setTriggerEnabled('0B16029C', true);
     game.triggers.forceTrigger('0B16029C', game);
     const team = game.teams.find((t: Team) => t.type.id === '0A7F16AC')!;
     const carrier = team.members.find((u: any) => u.name === 'YHVR')!;

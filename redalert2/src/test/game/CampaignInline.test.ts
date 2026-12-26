@@ -1,6 +1,12 @@
 import '@/game/gameobject/trait/HarvesterTrait';
 import { expect, test } from 'bun:test';
 import { Game } from '@/game/Game';
+import { AirSpawnTrait } from '@/game/gameobject/trait/AirSpawnTrait';
+import { NotifyUnspawn } from '@/game/gameobject/trait/interface/NotifyUnspawn';
+import { NotifySpawn } from '@/game/gameobject/trait/interface/NotifySpawn';
+import { ParasiteableTrait } from '@/game/gameobject/trait/ParasiteableTrait';
+import { TransportTrait } from '@/game/gameobject/trait/TransportTrait';
+import { GarrisonTrait } from '@/game/gameobject/trait/GarrisonTrait';
 import { PanicTrait } from '@/game/gameobject/trait/PanicTrait';
 import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
 import { TriggerCameraPanEvent } from '@/game/event/TriggerScreenEvents';
@@ -76,6 +82,62 @@ test('campaign AC-9 delete releases the loaded team without a death or loss', ()
     expect([carrier.isSpawned, carrier.isDestroyed, man.isDestroyed]).toEqual([false, false, false]);
 });
 
+test('campaign AC-9 docked aircraft leave quietly while airborne aircraft crash', () => {
+    const { team, game, carrier, owner } = pair();
+    const trait = new AirSpawnTrait();
+    const docked = tank(owner);
+    const flying = tank(owner);
+    let crashes = 0;
+    Object.assign(flying, { crashableTrait: { crash() { crashes++; } } });
+    const planes = [docked, flying];
+    Object.assign(carrier, { airSpawnTrait: trait, isUnit: () => true });
+    Object.assign(carrier.rules, { spawnsNumber: 2 });
+    const removed: number[] = [];
+    const deaths: number[] = [];
+    Object.assign(owner, { removeOwnedObject(obj: any) { removed.push(obj.id); } });
+    Object.assign(game, {
+        rules: { getObject: () => ({}) }, createUnitForPlayer: () => planes.shift(),
+        unspawnObject: Game.prototype.unspawnObject,
+        doUnspawnObject(obj: any) { obj.airSpawnTrait?.[NotifyUnspawn.onUnspawn](obj, game); },
+        destroyObject(obj: any) { deaths.push(obj.id); },
+    });
+    trait[NotifySpawn.onSpawn](carrier, game);
+    Object.assign(docked, { position: {} });
+    docked.isSpawned = false;
+    (trait as any).storage.pop();
+    flying.limboData = undefined;
+    run(team, 37);
+    expect(deaths).toEqual([]);
+    expect(removed).toContain(docked.id);
+    expect([trait.availableSpawns, crashes]).toEqual([0, 1]);
+});
+
+for (const kind of ['parasite', 'garrison', 'transport']) {
+    test('campaign AC-9 release from a surviving ' + kind + ' host before leaving the house', () => {
+        const { team, game, man, carrier, owner } = pair();
+        const other = house('other');
+        game.players.push(other);
+        const host = tank(other);
+        const passenger = kind === 'parasite' ? carrier : man;
+        passenger.isSpawned = false;
+        passenger.limboData = {};
+        const parasite = new ParasiteableTrait(host);
+        const garrison = new GarrisonTrait(host as any, 0, 5, {} as any);
+        const transport = new TransportTrait(host as any);
+        Object.assign(host, { parasiteableTrait: parasite, garrisonTrait: garrison, transportTrait: transport });
+        if (kind === 'parasite') parasite.infest(passenger, { warhead: { rules: {} } });
+        if (kind === 'garrison') (garrison as any).units.push(passenger);
+        if (kind === 'transport') transport.units.push(passenger as any);
+        const held = () => parasite.isInfested() || garrison.isOccupied() || !!transport.units.length;
+        expect(held()).toBe(true);
+        let released = false;
+        Object.assign(owner, { removeOwnedObject(obj: any) { if (obj === passenger) released = !held(); } });
+        Object.assign(game, { unspawnObject: Game.prototype.unspawnObject, doUnspawnObject() {} });
+        run(team, 37);
+        expect(released).toBe(true);
+    });
+}
+
 test('campaign AC-11 scatter orders both members', () => {
     const { team, carrier, man } = pair();
     run(team, 21);
@@ -114,7 +176,7 @@ test('campaign AC-14 pan once at the zone with no extra hash state', () => {
     expect(hash()).toEqual(before);
 });
 
-for (const action of [19, 20, 21, 34, 37, 41, 50]) {
+for (const action of [19, 20, 21, 34, 37, 41, 43, 50]) {
     test('campaign AC-16 empty team completes line ' + action, () => {
         const { team } = setup(teamType([MTNK(1)]));
         expect(run(team, action)).toBe(true);
@@ -127,16 +189,17 @@ test('campaign AC-10 facing starts turns and completes when nobody moves', () =>
     let moving = true;
     Object.assign(carrier, {
         direction: 0, moveTrait: { isMoving: () => moving },
-        unitOrderTrait: { getCurrentTask: () => tasks[0], addTask: (task: any) => tasks.push(task) },
+        unitOrderTrait: { getTasks: () => [...tasks], getCurrentTask: () => tasks[0], addTask: (task: any) => tasks.push(task) },
     });
     Object.assign(man, { direction: 0 });
     expect(run(team, 42, 2)).toBe(false);
     expect([man.direction, tasks.length]).toEqual([270, 0]);
+    tasks.push({ direction: 90 });
     moving = false;
     expect(run(team, 42, 2, false)).toBe(true);
     expect(run(team, 42, 2, false)).toBe(true);
     // One turn only, to the third eighth clockwise from north.
-    expect(tasks.map(task => task.direction)).toEqual([270]);
+    expect(tasks.map(task => task.direction)).toEqual([90, 270]);
 });
 
 test('campaign AC-15 the load wait ends when every transport is full', () => {

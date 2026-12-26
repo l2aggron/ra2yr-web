@@ -401,6 +401,7 @@ export class Player {
             score: this.score,
             cheerCooldownTicks: this.cheerCooldownTicks,
             limitedUnitsBuiltByName: [...this.limitedUnitsBuiltByName],
+            ...(this.previousSelection.length ? { previousSelection: [...this.previousSelection] } : {}),
             ...(this.productionBegun ? { productionBegun: true } : {}),
             ...(this.aiTriggersActive ? { aiTriggersActive: true } : {}),
         };

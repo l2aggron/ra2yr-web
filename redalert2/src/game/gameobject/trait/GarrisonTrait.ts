@@ -30,6 +30,15 @@ export class GarrisonTrait {
         this.maxOccupants = maxOccupants;
         this.combatDamage = combatDamage;
     }
+    /** Remove one occupant in limbo without running the evacuation mission. */
+    drop(unit: Unit, game: any): boolean {
+        const index = this.units.indexOf(unit);
+        if (index === -1) return false;
+        this.units.splice(index, 1);
+        if (!this.units.length) this.firingOccupantIndex = 0;
+        this.updateOccupantWeapons(game);
+        return true;
+    }
     isOccupied(): boolean {
         return this.units.length > 0;
     }

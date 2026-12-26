@@ -952,6 +952,30 @@ export class Game {
         }
         obj.dispose();
     }
+    clearShroudedSelections(): void {
+        const hidden = (player: Player, unit: any) => {
+            if (!unit.isTechno() || unit.owner === player) return false;
+            const shroud = this.mapShroudTrait.getPlayerShroud(player);
+            const tiles = this.map.tileOccupation.calculateTilesForGameObject(unit.tile, unit);
+            return tiles.every((tile: any) => shroud.isShrouded(tile, unit.tileElevation));
+        };
+        // Event 33 history is hashed. Every peer must apply the same visibility
+        // check even when its local selection has already changed.
+        for (const player of this.getCombatants()) {
+            if (player.previousSelection.length !== 1) continue;
+            const [id] = player.previousSelection;
+            if (this.world.hasObjectId(id) && hidden(player, this.getObjectById(id))) {
+                player.previousSelection = [];
+            }
+        }
+        if (this.localPlayer && !this.localPlayer.isObserver && !this.localPlayer.defeated) {
+            const selected = this.unitSelection.getSelectedUnits();
+            if (selected.length === 1 && hidden(this.localPlayer, selected[0])) {
+                this.unitSelection.deselectAll();
+                this.unitSelection.cleanupUnit(selected[0]);
+            }
+        }
+    }
     getObjectById(id: number) {
         return this.world.getObjectById(id);
     }
@@ -1061,21 +1085,7 @@ export class Game {
         this.traits.filter(NotifyTick).forEach((trait: NotifyTick) => {
             trait[NotifyTick.onTick](this);
         });
-        if (this.localPlayer && !this.localPlayer.isObserver && !this.localPlayer.defeated) {
-            const selectedUnits = this.unitSelection.getSelectedUnits();
-            if (selectedUnits.length === 1) {
-                const unit = selectedUnits[0];
-                if (unit.isTechno() && unit.owner !== this.localPlayer) {
-                    const shroud = this.mapShroudTrait.getPlayerShroud(this.localPlayer);
-                    const tiles = this.map.tileOccupation.calculateTilesForGameObject(unit.tile, unit);
-                    const isVisible = tiles.find((tile: any) => !shroud.isShrouded(tile, unit.tileElevation));
-                    if (!isVisible) {
-                        this.unitSelection.deselectAll();
-                        this.unitSelection.cleanupUnit(unit);
-                    }
-                }
-            }
-        }
+        this.clearShroudedSelections();
         for (const entry of this.afterTickCallbacks) {
             entry.action.run();
         }

@@ -77,6 +77,14 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
         this.spawns.push(spawn);
         this.storage.push(spawn);
     }
+    /** SpawnManager 0x6B7100 (c:576742-576772). Docked aircraft get UnInit
+     * directly. Flying aircraft still crash via +988 (c:279835, 184613). */
+    releaseDocked(): any[] {
+        const docked = this.storage;
+        this.storage = [];
+        this.spawns = this.spawns.filter(spawn => !docked.includes(spawn));
+        return docked.filter(spawn => !spawn.isDestroyed);
+    }
     private destroySpawns(gameObject: any, world: any, damageSource?: any, warhead?: any): void {
         for (const spawn of this.spawns) {
             if (!spawn.isDestroyed) {

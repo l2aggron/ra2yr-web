@@ -1,5 +1,6 @@
 import '@/game/gameobject/trait/HarvesterTrait';
 import { expect, test } from 'bun:test';
+import { Game } from '@/game/Game';
 import { Player } from '@/game/Player';
 import { PowerTrait } from '@/game/player/trait/PowerTrait';
 import { TriggerConditionFactory } from '@/game/trigger/TriggerConditionFactory';
@@ -50,6 +51,34 @@ test('campaign AC-3 AC-4 AC-5 selection raises once per new id in input order, i
     run(0);
     run(1, 0);
     expect(h.fired.map(([id]) => id)).toEqual(['1', '0', '1']);
+});
+
+test('campaign AC-3 shroud clears selection history for every issuer before the next click', () => {
+    const player = new Player('A', { id: 0, isPassive: () => false } as any);
+    const unit = { id: 7, isTechno: () => true, owner: {} };
+    let raises = 0;
+    const game = {
+        getCombatants: () => [player], world: { hasObjectId: () => true },
+        getObjectById: () => unit, triggers: { raiseSelected() { raises++; } },
+        mapShroudTrait: { getPlayerShroud: () => ({ isShrouded: () => true }) },
+        map: { tileOccupation: { calculateTilesForGameObject: () => [{}] } },
+    };
+    const select = new SelectUnitsAction(game, new OrderActionContext());
+    select.player = player;
+    select.unitIds = [7];
+    select.process();
+    select.process();
+    expect(raises).toBe(1);
+    Game.prototype.clearShroudedSelections.call(game as any);
+    select.process();
+    expect(raises).toBe(2);
+});
+
+test('campaign AC-3 debug fields expose nonempty selection history', () => {
+    const player = new Player('A', { id: 0, isPassive: () => false } as any);
+    expect(player.debugGetFields()).not.toHaveProperty('previousSelection');
+    player.previousSelection = [3, 7];
+    expect(player.debugGetFields().previousSelection).toEqual([3, 7]);
 });
 
 test('campaign AC-6 disabled force target runs only after enable', () => {

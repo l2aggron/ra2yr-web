@@ -561,7 +561,7 @@ describe('the action table and the inline actions 5, 6, 49 (SPEC-TEAM-29..33)', 
         // Row 1.7b adds Unload (SPEC-TEAM-110, -111), row 1.6e the inline 7, 12, 23, 38, 39 and 40 (SPEC-TEAM-34, -35).
         const filled = scriptActions.map((handler, id) => (handler ? id : -1)).filter((id) => id !== -1);
         expect({ count: SCRIPT_ACTION_COUNT, length: scriptActions.length, frozen: Object.isFrozen(scriptActions), filled })
-            .toEqual({ count: 65, length: 65, frozen: true, filled: [0, 1, 3, 5, 6, 7, 8, 11, 12, 16, 19, 20, 21, 23, 34, 37, 38, 39, 40, 41, 46, 49, 50] });
+            .toEqual({ count: 65, length: 65, frozen: true, filled: [0, 1, 3, 5, 6, 7, 8, 11, 12, 16, 19, 20, 21, 23, 34, 37, 38, 39, 40, 41, 42, 43, 46, 49, 50] });
     });
 });
 
