@@ -18,6 +18,7 @@ import { aircraftIdleMission, idleOrder, infantryIdleMission, vehicleIdleMission
 import { SCRIPT_ACTION_COUNT, scriptActions } from "@/game/team/scriptActions";
 import { GarrisonBuildingTask } from "@/game/gameobject/task/GarrisonBuildingTask";
 import { AbsorbIntoBuildingTask } from "@/game/gameobject/task/AbsorbIntoBuildingTask";
+import { EnterBunkerTask } from "@/game/gameobject/task/EnterBunkerTask";
 import type { TaskForceEntry, TeamType } from "@/game/team/TeamTypes";
 import { actionHouse, houseOfType, type TriggerHouse } from "@/game/trigger/triggerHouse";
 import { LandType } from "@/game/type/LandType";
@@ -137,8 +138,8 @@ export interface TeamMember {
     /** ZoneType.Air is IsInAir (vtable +0x54) of the port. */
     zone?: ZoneType;
     /** The locomotor's Is_Moving (+0x674, its vtable +0x10). */
-    moveTrait?: { isMoving(): boolean };
-    deployerTrait?: { isDeployed(): boolean };
+    moveTrait?: { isMoving(): boolean; isDisabled?(): boolean };
+    deployerTrait?: { isDeployed(): boolean; setDeployed?(deployed: boolean): void };
     transportReturnCell?: TeamTile;
     transportTrait?: { units: readonly any[] };
     /** +0x425 IsCrashing. */
@@ -985,8 +986,10 @@ export class Team {
         const oldTeam = obj.team;
         const ok = (obj.recruitableB || !this.type.autocreate || exempt)
             && !obj.drainTrait?.isActive()
+            // Line 61 opens radio contact immediately (c:185574), even
+            // while the port still has a cancelling scan ahead of entry.
             && !obj.unitOrderTrait?.getTasks().some(task => isLive(task) &&
-                (task instanceof AbsorbIntoBuildingTask || task instanceof GarrisonBuildingTask))
+                (task instanceof EnterBunkerTask || task instanceof AbsorbIntoBuildingTask || task instanceof GarrisonBuildingTask))
             && (!oldTeam || oldTeam.type.priority < this.type.priority)
             // GetWeapon(0)->WeaponType of an aircraft with Ammo 0; -1 (unlimited) passes.
             && (obj.type !== ObjectType.Aircraft || !obj.primaryWeapon || obj.ammo !== 0)

@@ -4,7 +4,7 @@ import { AbsorbIntoBuildingTask } from "@/game/gameobject/task/AbsorbIntoBuildin
 import { EnterBunkerTask } from "@/game/gameobject/task/EnterBunkerTask";
 import { EnterRecyclerTask } from "@/game/gameobject/task/EnterRecyclerTask";
 import { GarrisonBuildingTask } from "@/game/gameobject/task/GarrisonBuildingTask";
-import { coordsOf, distance3, isLive, type Team, type TeamMember } from "./Team";
+import { coordsOf, distance3, isHumanControlled, isLive, type Team, type TeamMember } from "./Team";
 import type { ScriptLine } from "./TeamTypes";
 
 // Retail reserves a bunker by radio before the next search. A live
@@ -67,6 +67,15 @@ export function enterBuilding(team: Team, { action }: ScriptLine): void {
             best = task;
         }
         if (!best) continue;
+        // Infantry SetDestination refuses deployed sequences only under
+        // human control (c:238084-238090). Use the same step as MoveAside.
+        if (member.type === ObjectType.Infantry && member.deployerTrait?.isDeployed() &&
+            !isHumanControlled(team.owner, team.game.isCampaign)) {
+            member.deployerTrait.setDeployed?.(false);
+        }
+        // ceiling: EnterBuildingTask cannot wait for movement to resume.
+        // Keep the member and its order if entry would abort on tick one.
+        if (member.moveTrait?.isDisabled?.()) continue;
         team.liberateMember(member, true);
         contacts?.add(best.target);
         const current = orders.getTasks().find(isLive);

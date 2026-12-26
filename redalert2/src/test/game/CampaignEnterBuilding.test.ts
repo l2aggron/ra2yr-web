@@ -10,6 +10,8 @@ import { GarrisonBuildingTask } from '@/game/gameobject/task/GarrisonBuildingTas
 import { MoveOutsideTask } from '@/game/gameobject/task/move/MoveOutsideTask';
 import { StandingMissionTask } from '@/game/gameobject/task/StandingMission';
 import { Mission } from '@/game/type/Mission';
+import { AttackTask } from '@/game/gameobject/task/AttackTask';
+import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { createTeam } from '@/game/team/Team';
 import { scriptActions } from '@/game/team/scriptActions';
 import { building, centre, E1, fakeGame, house, inf, jet, MTNK, ORCA, tank, teamType } from './teamFakes';
@@ -58,6 +60,98 @@ function scene() {
 }
 
 const task = (u: ReturnType<typeof inf>) => u.unitOrderTrait.tasks[0] as any;
+
+for (const [action, Entry] of [[61, EnterBunkerTask], [62, AbsorbIntoBuildingTask], [63, GarrisonBuildingTask]] as const) {
+    test(`entry regression AC-6,10 line ${action} blocks recruitment behind a cancelling scan`, () => {
+        const { add, place, own, ally, game, team, run } = scene();
+        const u = add(action === 61 ? tank : inf);
+        const target = place(11, own, action);
+        const enemy = place(12, ally);
+        const scan = new AttackTask(game, { obj: enemy }, u.primaryWeapon, { passive: true });
+        scan.status = TaskStatus.Running;
+        u.unitOrderTrait.tasks.splice(0, 1, scan);
+        u.attackTrait.currentTarget = { obj: enemy };
+        game.rules.missionControl = () => ({ recruitable: true, zombie: false, noThreat: false, paralyzed: false });
+        const other = createTeam(game, teamType([E1(1), MTNK(1)]), own)!;
+        run(action);
+        expect(u.team).toBeUndefined();
+        expect(u.attackTrait.currentTarget).toBeUndefined();
+        const queue = u.unitOrderTrait.getTasks();
+        expect(queue.map(t => t.status)).toEqual([TaskStatus.Cancelling, TaskStatus.NotStarted]);
+        expect(queue[0] === scan).toBe(true);
+        expect(queue[1]).toBeInstanceOf(Entry);
+        expect((queue[1] as InstanceType<typeof Entry>).target === target).toBe(true);
+        expect(other.canJoin(u)).toBe(false);
+        u.unitOrderTrait.cancelAllTasks();
+        expect(other.canJoin(u)).toBe(true);
+    });
+}
+
+test('entry regression AC-3 an earlier call holds the nearer bunker', () => {
+    const { add, place, own, run } = scene();
+    const near = place(11, own, 61), far = place(12, own, 61);
+    const first = add(tank);
+    run(61);
+    const second = add(tank);
+    run(61);
+    expect(task(first).target === near && task(second).target === far).toBe(true);
+});
+
+for (const action of [62, 63]) {
+    test(`entry regression AC-7 line ${action} keeps the order without a building`, () => {
+        const { add, run, team } = scene();
+        const u = add(), old = task(u);
+        run(action);
+        expect(u.team === team && task(u) === old).toBe(true);
+    });
+}
+
+for (const reason of ['engineer', 'zero refund']) {
+    test(`entry regression line 60 keeps ${reason} in the team`, () => {
+        const { add, place, own, game, run, team } = scene();
+        const u = add(), old = task(u);
+        place(11, own, 60);
+        if (reason === 'engineer') Object.assign(u.rules, { engineer: true });
+        else Object.assign(game, { sellTrait: { computeRefundValue: () => 0 } });
+        run(60);
+        expect(u.team === team && task(u) === old).toBe(true);
+    });
+}
+
+test('entry regression line 63 undeploys a GI only once it has a destination', () => {
+    const { add, place, own, run } = scene();
+    const u = add();
+    let deployed = true;
+    Object.assign(u, { deployerTrait: { isDeployed: () => deployed, setDeployed(value: boolean) { deployed = value; } } });
+    Object.assign(u.moveTrait!, { isDisabled: () => deployed });
+    run(63);
+    expect(deployed).toBe(true);
+    place(11, own, 63);
+    run(63);
+    expect(deployed).toBe(false);
+    expect(u.team).toBeUndefined();
+    expect(task(u)).toBeInstanceOf(GarrisonBuildingTask);
+});
+
+test('entry regression line 63 leaves a human-controlled GI deployed', () => {
+    const { add, place, own, run, team } = scene();
+    const u = add(), old = task(u);
+    Object.assign(own, { isAi: false });
+    Object.assign(u, { deployerTrait: { isDeployed: () => true, setDeployed() { throw new Error('undeploy'); } } });
+    Object.assign(u.moveTrait!, { isDisabled: () => true });
+    place(11, own, 63);
+    run(63);
+    expect(u.team === team && task(u) === old).toBe(true);
+});
+
+test('entry regression line 63 keeps a member that still cannot move', () => {
+    const { add, place, own, run, team } = scene();
+    const u = add(), old = task(u);
+    Object.assign(u.moveTrait!, { isDisabled: () => true });
+    place(11, own, 63);
+    run(63);
+    expect(u.team === team && task(u) === old).toBe(true);
+});
 
 test('entry AC-1,6,9 grinder skips ally, uses 3D and later equal distance, replaces Sleep quietly', () => {
     const { add, place, own, ally, run, team } = scene();
