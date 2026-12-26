@@ -322,7 +322,9 @@ const beamFrame = () => new Promise((resolve, reject) => {
                 }
             }
             if (b.y > a.y) {
-                flare = near(b, i => bytes[i] >= 245 && bytes[i + 1] <= 10 && bytes[i + 2] <= 10
+                // The beam's last quarter lies over the flare at alpha 64/256. On an
+                // orange roll, up to (255,110,30), that leaves green 28 on pure red.
+                flare = near(b, i => bytes[i] >= 245 && bytes[i + 1] <= 30 && bytes[i + 2] <= 10
                     && (bytes[i] > background[i] || bytes[i + 1] < background[i + 1] || bytes[i + 2] < background[i + 2]));
             }
         }
@@ -844,7 +846,7 @@ export async function run({ page, expect, table, section, log }) {
          * stops the framing arithmetic from sitting on the knife edge.
          */
         let framed = null;
-        for (const slack of [0, 1, 2, 3]) {
+        for (const slack of [0, 1, 2, 3, 4, 5]) {
             const tiles = extraTiles.map((tile) => tile);
             for (const { lane } of frameLanes) {
                 const near = laneTileInward(lane, 0);
