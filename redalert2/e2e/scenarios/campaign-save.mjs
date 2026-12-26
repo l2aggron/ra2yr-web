@@ -34,8 +34,21 @@ export async function saveMenu(page, expect, timeout) {
         expect(await rows.getByText('[' + mission + ']', { exact: true }).count() === 0,
             'AC-55 the save dialog hides the start save');
         await input.fill(name);
+        await page.evaluate(() => {
+            const screen = window.__ra2debug.gameScreen;
+            const capture = screen.snapshotFile;
+            window.__savingVisible = false;
+            screen.snapshotFile = function (...args) {
+                screen.snapshotFile = capture;
+                const text = screen.strings.get('TXT_SAVING_GAME');
+                window.__savingVisible = [...document.querySelectorAll('.message-box-content')]
+                    .some(node => node.getClientRects().length && node.textContent.includes(text));
+                return capture.apply(this, args);
+            };
+        });
         await click('SaveGame');
         await answer();
+        expect(await page.evaluate(() => window.__savingVisible), 'Saving message visible at capture');
         await rows.first().getByText(name, { exact: true }).waitFor({ timeout });
         expect(!!await rows.first().locator('.replay-time').textContent(), 'AC-40 newest first with date and time');
         return rows.first().getAttribute('data-save-id');
@@ -203,13 +216,17 @@ async function exercise({ page, config, expect, log }) {
     await menu.click('LoadGame');
     await page.locator('[data-save-id="' + manual + '"]').click();
     await menu.click('LoadGame');
-    // Intercept only the completion so a browser frame cannot advance the restored game.
+    // Time the file read too. It now runs between confirmation and navigation.
+    await page.locator('.message-box .dialog-button').first().waitFor({ timeout: config.bootTimeoutMs });
     await page.evaluate(() => {
         const { controller } = window.__ra2debug.gameScreen;
         const enter = controller.goToScreenBlocking;
+        let start;
+        document.querySelector('.message-box .dialog-button').addEventListener('click', () => {
+            start = performance.now();
+        }, { capture: true, once: true });
         controller.goToScreenBlocking = async function (...args) {
             controller.goToScreenBlocking = enter;
-            const start = performance.now();
             await enter.apply(this, args);
             window.__ra2debug.gameScreen.gameTurnMgr.setMoviePlaying('campaign-save', true);
             window.__loadMs = performance.now() - start;

@@ -79,11 +79,8 @@ async function exercise({ page, config, expect, log }) {
     expect(start.count === 2 && start.entry.carryOver.globals.includes(49), 'AC-55 one start per mission with entry globals');
     await menu.click('Back');
     await menu.click('LoadGame');
-    const selectManual = async () => {
-        await page.locator('[data-save-id="' + manual + '"]').click();
-        await menu.click('LoadGame');
-    };
-    await selectManual();
+    const manualRow = page.locator('[data-save-id="' + manual + '"]');
+    await manualRow.dblclick();
     await menu.answer();
     const restored = await loaded('all02umd.map', 'AC-52');
     expect(restored.global49 && restored.global48 && !restored.recording, 'AC-52 AC-54 snapshot globals without a recorder');
@@ -121,7 +118,9 @@ async function exercise({ page, config, expect, log }) {
         url.searchParams.delete('movies');
         history.replaceState(null, '', url);
     });
-    await selectManual();
+    // No result is pending at the main menu. Load proceeds without a question.
+    await manualRow.click();
+    await menu.click('LoadGame');
     const replay = await loaded('all02umd.map', 'AC-51');
     expect(replay.global48 && !replay.recording, 'AC-54 no replay recorder after main menu load');
     expect(await page.evaluate(() => {

@@ -4,24 +4,18 @@ import type { ReplayManager } from '../ReplayManager';
 import { writeSave, type SaveHeader } from './SaveFile';
 import { SaveStorage } from './SaveStorage';
 
-// Keep the memory fallback alive across screen transitions.
-let storage: Promise<SaveStorage> | undefined;
 export function campaignStorage() {
-    return storage ??= SaveStorage.open().catch(error => {
-        storage = undefined;
-        throw error;
-    });
+    return SaveStorage.open();
 }
 
 type Confirm = (key: string) => Promise<boolean>;
 
 export async function saveSlot(store: SaveStorage, description: string,
     capture: (name: string) => Promise<Uint8Array>, confirm: Confirm, slot?: string) {
-    const name = description.trim();
-    if (!name) return 'TXT_MUSTENTER_DESCRIPTION';
+    if (!description.trim()) return 'TXT_MUSTENTER_DESCRIPTION';
     if (slot && !await confirm('TXT_CONFIRM_SAVE')) return;
     try {
-        await store.write(slot ?? SaveStorage.newName(), await capture(name));
+        await store.write(slot ?? SaveStorage.newName(), await capture(description));
         return 'TXT_GAME_WAS_SAVED';
     } catch (error) {
         if (error instanceof StorageQuotaError) return 'TXT_DISKFULL';
@@ -48,8 +42,8 @@ export interface Slot {
     legacy?: Legacy;
 }
 
-export async function listSlots(store: SaveStorage, manager?: ReplayManager) {
-    const rows: Slot[] = (await store.list()).map(({ name, header, status }) => ({
+export async function listSlots(store: SaveStorage | undefined, manager?: ReplayManager) {
+    const rows: Slot[] = (await store?.list() ?? []).map(({ name, header, status }) => ({
         id: name, name: header.name, start: header.kind === 'start', obsolete: status === 'obsolete',
         timestamp: header.savedAt, time: new Date(header.savedAt).toLocaleString(),
     }));
@@ -82,6 +76,7 @@ export async function autoSave(store: SaveStorage, input: Start, loaded: boolean
 
 export async function tryAutoSave(open: () => Promise<SaveStorage>, input: Start, loaded: boolean,
     warn: (error: unknown) => void = error => console.warn('[GameScreen] Campaign autosave failed', error)) {
+    if (loaded) return;
     try {
         await autoSave(await open(), input, loaded);
     } catch (error) {
@@ -89,7 +84,9 @@ export async function tryAutoSave(open: () => Promise<SaveStorage>, input: Start
     }
 }
 
-export async function loadSlot(store: SaveStorage, row: Slot, manager: ReplayManager) {
+export type LoadedGame = Exclude<Awaited<ReturnType<typeof loadSlot>>, { error: string }>;
+
+export async function loadSlot(store: SaveStorage | undefined, row: Slot, manager: ReplayManager) {
     try {
         if (row.legacy) {
             const replay = await manager.loadReplay(row.legacy);
@@ -98,6 +95,7 @@ export async function loadSlot(store: SaveStorage, row: Slot, manager: ReplayMan
             if (!playerName) throw Error('Save has no human player');
             return { replay, playerName };
         }
+        if (!store) throw Error('Missing save directory');
         const file = await store.read(row.id);
         if (file.status === 'obsolete') return { error: 'TXT_OBSOLETE_SAVEGAME' };
         if (file.status === 'bad') throw Error(file.reason);

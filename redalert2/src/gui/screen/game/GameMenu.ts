@@ -16,7 +16,7 @@ export function quitRoute(singlePlayer: boolean, observer: boolean, returnTo?: M
 
 export class GameMenu {
     saveOptions?: import('./gameMenu/SaveScreen').SaveOptions;
-    loadSlot?: (slot: import('@/gui/save/SaveActions').Slot) => void;
+    loadSlot?: (loaded: import('@/gui/save/SaveActions').LoadedGame) => void;
     private showSaves(saving: boolean) {
         this.controller?.pushScreen(ScreenType.Saves, {
             save: saving ? this.saveOptions : undefined, load: this.loadSlot,

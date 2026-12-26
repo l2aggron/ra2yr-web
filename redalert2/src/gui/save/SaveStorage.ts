@@ -10,17 +10,13 @@ export class SaveStorage {
 
     static async open() {
         const { Engine } = await import('@/engine/Engine');
-        try {
-            const mod = Engine.getActiveMod();
-            if (!mod) return new SaveStorage(await Engine.getOrCreateDir('saves'));
-            const root = await Engine.getModDir();
-            const dir = await root?.getDirectoryHandle(mod, { create: true });
-            return new SaveStorage(await dir?.getDirectoryHandle('saves', { create: true }));
-        } catch (error) {
-            if (error instanceof Error && error.name === 'QuotaExceededError') throw new StorageQuotaError(undefined, error);
-            console.error('[SaveStorage] Cannot open persistent storage', error);
-            return new SaveStorage();
-        }
+        const mod = Engine.getActiveMod();
+        const root = mod ? await Engine.getModDir() : undefined;
+        const dir = mod ? await root?.getDirectoryHandle(mod, { create: true }) : undefined;
+        const saves = mod ? await dir?.getDirectoryHandle('saves', { create: true })
+            : await Engine.getOrCreateDir('saves');
+        if (!saves) throw Error('Missing save directory');
+        return new SaveStorage(saves);
     }
 
     static newName(scenario?: string) {
@@ -53,8 +49,15 @@ export class SaveStorage {
 
     async delete(name: string) {
         if (!filename.test(name)) throw Error('Invalid save filename');
-        if (this.dir) await this.dir.removeEntry(name);
-        else this.memory.delete(name);
+        if (!this.dir) {
+            this.memory.delete(name);
+            return;
+        }
+        try {
+            await this.dir.removeEntry(name);
+        } catch (error) {
+            if (!(error instanceof Error && error.name === 'NotFoundError')) throw error;
+        }
     }
 
     async write(name: string, bytes: Uint8Array) {

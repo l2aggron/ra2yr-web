@@ -6,7 +6,7 @@ import type { MessageBoxApi } from '@/gui/component/MessageBoxApi';
 import type { ReplayManager } from '@/gui/ReplayManager';
 import { HtmlView } from '@/gui/jsx/HtmlView';
 import { jsx, type JsxElement } from '@/gui/jsx/jsx';
-import { campaignStorage, deleteSlot, listSlots, saveSlot, type Slot } from '@/gui/save/SaveActions';
+import { campaignStorage, deleteSlot, listSlots, loadSlot, saveSlot, type LoadedGame, type Slot } from '@/gui/save/SaveActions';
 import { GameMenuScreen } from '../GameMenuScreen';
 
 export interface SaveOptions {
@@ -17,7 +17,8 @@ export interface SaveOptions {
 
 interface Params {
     save?: SaveOptions;
-    load?(slot: Slot): void;
+    confirmLoad?: boolean;
+    load?(loaded: LoadedGame): void;
     back(): void;
     inGame?: boolean;
 }
@@ -29,7 +30,7 @@ interface Props {
     description?: string;
     select(row?: Slot): void;
     edit(name: string): void;
-    submit(): void;
+    submit(): Promise<void>;
 }
 
 function SaveList({ strings, rows, selected, description, select, edit, submit }: Props) {
@@ -39,7 +40,7 @@ function SaveList({ strings, rows, selected, description, select, edit, submit }
         <List title={strings.get(saving ? 'GUI:SaveMissionMenu' : 'GUI:LoadMissionMenu')} className="replay-list">
             {saving && <ListItem selected={!selected} onClick={() => select()}>{strings.get('TXT_EMPTY_SLOT')}</ListItem>}
             {rows.map(row => <ListItem key={row.id} selected={selected === row} data-save-id={row.id}
-                onClick={() => select(row)} onDoubleClick={() => { select(row); submit(); }}
+                onClick={() => select(row)} onDoubleClick={() => { select(row); return submit(); }}
                 style={{ display: 'flex', gap: 8 }}>
                 {row.obsolete && <span>{strings.get('TXT_OBSOLETE_SAVEGAME')}</span>}
                 <span className="replay-name" style={{ flex: 1, minWidth: 0, whiteSpace: 'nowrap',
@@ -48,7 +49,7 @@ function SaveList({ strings, rows, selected, description, select, edit, submit }
             </ListItem>)}
         </List>
         {saving && <label className="field">{strings.get('GUI:Description')}
-            <input type="text" maxLength={80} key={selected?.id ?? ''} defaultValue={description}
+            <input type="text" maxLength={80} value={description}
                 onChange={event => edit(event.target.value)} onKeyDown={event => {
                     event.stopPropagation();
                     if (event.key === 'Enter') submit();
@@ -65,12 +66,12 @@ export class SaveScreen extends GameMenuScreen {
         super();
     }
 
-    async onEnter({ save, load, back, inGame }: Params) {
+    async onEnter({ save, load, back, inGame, confirmLoad }: Params) {
         const { strings, boxes, controller } = this;
         if (inGame) controller.toggleContentAreaVisibility(true);
         let selected: Slot | undefined;
         let description = save?.mission;
-        let busy = false, closed = false;
+        let busy = false, closed = false, listErrorShown = false;
         this.close = () => { closed = true; };
         const confirm = async (key: string) => await boxes.confirm(strings.get(key),
             strings.get('TXT_YES'), strings.get('TXT_NO')) && !closed;
@@ -84,6 +85,7 @@ export class SaveScreen extends GameMenuScreen {
                 console.error('[SaveScreen]', error);
                 if (!closed) await alert(error instanceof StorageQuotaError ? 'TXT_DISKFULL' :
                     save ? 'TXT_ERROR_SAVING_GAME' : 'TXT_ERROR_LOADING_GAME');
+                if (!closed) await refresh(false);
             } finally {
                 busy = false;
             }
@@ -91,21 +93,50 @@ export class SaveScreen extends GameMenuScreen {
         const submit = () => run(async () => {
             if (save) {
                 if (!save.enabled()) return;
-                const message = await saveSlot(await campaignStorage(), description!, save.capture, confirm, selected?.id);
+                const store = await campaignStorage();
+                let showing = false;
+                let message;
+                try {
+                    message = await saveSlot(store, description!, async name => {
+                        boxes.show(strings.get('TXT_SAVING_GAME'), []);
+                        showing = true;
+                        // Let the browser paint the message before capture blocks the UI thread.
+                        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+                        if (closed) throw Error('Save dialog closed');
+                        return save.capture(name);
+                    }, confirm, selected?.id);
+                } finally {
+                    if (showing) boxes.destroy();
+                }
                 if (message && !closed) await alert(message);
-                if (message === 'TXT_GAME_WAS_SAVED') await refresh();
+                if (message === 'TXT_GAME_WAS_SAVED' || message === 'TXT_DISKFULL') await refresh(false);
             } else if (selected) {
-                if (selected.obsolete) return alert('TXT_OBSOLETE_SAVEGAME');
                 const row = selected;
-                if (!inGame || await confirm('GUI:LoadGame')) load?.(row);
+                if (row.obsolete) {
+                    await alert('TXT_OBSOLETE_SAVEGAME');
+                    return refresh(false);
+                }
+                if ((inGame || confirmLoad) && !await confirm('GUI:LoadGame')) return;
+                const loaded = await loadSlot(row.legacy ? undefined : await campaignStorage(), row, this.replays);
+                if (closed) return;
+                if (loaded.error !== undefined) {
+                    await alert(loaded.error);
+                    return refresh(false);
+                }
+                load?.(loaded);
             }
         });
         const remove = () => run(async () => {
             const row = selected;
             if (!row) return;
             await deleteSlot(confirm, async () => {
-                if (row.legacy) await this.replays.deleteReplay(row.legacy);
-                else await (await campaignStorage()).delete(row.id);
+                if (row.legacy) {
+                    try {
+                        await this.replays.deleteReplay(row.legacy);
+                    } catch (error) {
+                        if (!(error instanceof Error && error.name === 'NotFoundError')) throw error;
+                    }
+                } else await (await campaignStorage()).delete(row.id);
                 await refresh();
             });
         });
@@ -126,14 +157,31 @@ export class SaveScreen extends GameMenuScreen {
             form.applyOptions((props: Props) => Object.assign(props, { selected, description }));
             buttons();
         };
-        const refresh = async () => {
+        const refresh = async (reportError = true) => {
+            if (closed) return;
             // The next start of a mission overwrites its start file, so a manual save must not go there.
-            const rows = (await listSlots(await campaignStorage(), save ? undefined : this.replays))
-                .filter(row => !save || !row.start);
+            const replays = save ? undefined : this.replays;
+            let rows: Slot[];
+            try {
+                rows = await listSlots(await campaignStorage(), replays);
+                listErrorShown = false;
+            } catch (error) {
+                console.warn('[SaveScreen] Cannot list saves', error);
+                if (!closed && reportError && !listErrorShown) {
+                    await alert(save ? 'TXT_ERROR_SAVING_GAME' : 'TXT_ERROR_LOADING_GAME');
+                }
+                listErrorShown = true;
+                rows = await listSlots(undefined, replays);
+            }
+            if (save) rows = rows.filter(row => !row.start);
             if (closed) return;
             selected = save ? undefined : rows[0];
             description = save?.mission;
-            const props: Props = { strings, rows, selected, description, select, submit, edit: name => description = name };
+            const props: Props = { strings, rows, selected, description, select, submit, edit: name => {
+                if (busy || closed) return;
+                description = name;
+                form.applyOptions((props: Props) => props.description = name);
+            } };
             controller.setMainComponent(this.renderer.render(jsx(HtmlView, {
                 width: '100%', height: '100%', component: SaveList, props, innerRef: (ref: any) => form = ref,
             }))[0]);

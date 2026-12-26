@@ -17,7 +17,7 @@ export class SinglePlayerScreen extends MainMenuScreen {
             label: menuText(this.strings, 'GUI:' + name, label),
             tooltip: menuText(this.strings, 'STT:SingleButton' + (target === Menu.Home ? 'Back' : name), tooltip),
             isBottom: target === Menu.Home,
-            onClick: () => this.controller.goToScreen(target),
+            onClick: () => this.controller.goToScreen(target, target === Menu.LoadGame ? {} : undefined),
         });
         this.controller.toggleMainVideo(true);
         this.controller.setSidebarButtons([

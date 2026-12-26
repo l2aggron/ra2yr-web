@@ -70,7 +70,7 @@ import { readMovieList } from '@/game/campaign/Movies';
 import { finishCampaign } from '@/game/campaign/CampaignOutcome';
 import { nextScenario } from '@/game/campaign/MissionProgression';
 import { readMissionInfo } from '@/game/campaign/MissionInfo';
-import { campaignStorage, canSave, loadSlot, recordGame, tryAutoSave } from '@/gui/save/SaveActions';
+import { campaignStorage, canSave, recordGame, tryAutoSave } from '@/gui/save/SaveActions';
 import { readHeader, writeSave } from '@/gui/save/SaveFile';
 import { STATE_VERSION } from '@/game/snapshot/stateVersion';
 import { captureCampaign, resumeCampaign, type CampaignSave } from '@/game/snapshot/loadCampaign';
@@ -165,15 +165,11 @@ export class GameScreen extends RootScreen {
         return !this.isSinglePlayer && !this.isLanGame;
     }
     async onEnter(params: any): Promise<void> {
-        if (!params.slot && !params.campaignSave) return this.enterGame(params);
+        if (!params.loaded && !params.campaignSave) return this.enterGame(params);
         // RootController has already awaited onLeave, including the previous turn manager.
         this.isSinglePlayer = true;
         try {
-            const loaded = params.slot && await loadSlot(await campaignStorage(), params.slot, this.replayManager);
-            if (loaded?.error) {
-                this.handleError(Error(loaded.error), this.strings.get(loaded.error));
-                return;
-            }
+            const loaded = params.loaded;
             if (loaded?.replay) {
                 const { replay, playerName } = loaded;
                 return await this.enterGame({
@@ -338,6 +334,8 @@ export class GameScreen extends RootScreen {
             () => this.game = undefined, () => Engine.unloadTheater(theater.type));
         this.campaignDigest = gameLoadResult.dataDigest;
         if (save) {
+            // ceiling: Only the loaded map gives us the digest. Unlike retail, a mismatch here
+            // returns to the menu after the previous mission or score has closed.
             if (!this.campaignDigest || this.campaignDigest !== save.dataDigest) throw Error('Campaign data changed');
             resumeCampaign(game, save);
         }
@@ -1364,22 +1362,20 @@ export class GameScreen extends RootScreen {
         this.initChronoScreenEffect(game, eva);
         this.uiScene.add(hud);
         const menu = this.menu = new GameMenu(this.gameMenuSubScreens, game, localPlayer, chatHistory, this.gservCon, this.isSinglePlayer, this.isTournament);
-        if (this.isSinglePlayer) {
-            menu.loadSlot = slot => {
+        if (this.isSinglePlayer && game.gameOpts.campaign) {
+            menu.loadSlot = loaded => {
                 this.gameEndHandled = true;
                 if (this.evaPaused) {
                     eva.resume();
                     this.evaPaused = false;
                 }
-                this.controller.goToScreen(ScreenType.Game, { slot });
+                this.controller.goToScreen(ScreenType.Game, { loaded });
             };
-            if (game.gameOpts.campaign) {
-                menu.saveOptions = {
-                    mission: this.missionName(game),
-                    enabled: () => this.canSaveCampaign(game),
-                    capture: name => this.snapshotFile(game, actionQueue, name),
-                };
-            }
+            menu.saveOptions = {
+                mission: this.missionName(game),
+                enabled: () => this.canSaveCampaign(game),
+                capture: name => this.snapshotFile(game, actionQueue, name),
+            };
         }
         menu.blocked = () => this.gameEndHandled || !!this.moviePlayer?.active || !!this.gameTurnMgr?.moviePlaying;
         menu.init(hud);
