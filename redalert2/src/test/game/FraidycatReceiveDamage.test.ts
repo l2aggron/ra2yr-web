@@ -90,7 +90,7 @@ function fakeGame(o: { playerScatter?: boolean; roll?: number; blocked?: [number
             tiles,
             mapBounds: { isWithinBounds: () => true },
             tileOccupation: { getBridgeOnTile: () => undefined },
-            terrain: { findObstacles: ({ tile }: any) => (blocked.has(tile) ? [{ obj: { name: 'blocker' } }] : []) },
+            terrain: { getPassableSpeed: () => 1, findObstacles: ({ tile }: any) => (blocked.has(tile) ? [{ obj: { name: 'blocker' } }] : []) },
         },
     };
     return game;

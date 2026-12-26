@@ -15,6 +15,7 @@ import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { TurnTask } from '@/game/gameobject/task/TurnTask';
 
 import { AttackTask } from '@/game/gameobject/task/AttackTask';
+import { ScatterPositionHelper } from '@/game/gameobject/unit/ScatterPositionHelper';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { MoveOrder } from '@/game/order/MoveOrder';
 import { OccupyOrder } from '@/game/order/OccupyOrder';
@@ -188,18 +189,49 @@ world('AC-4 turns south at the centre before raising walls', async () => {
     expect(tank.direction).toBe(180);
 });
 
-world('AC-4 retries the drive when a vehicle takes the centre', async () => {
-    const { game, tank, task, human, spawn, trait, until } = await setup();
-    until(() => task.children.some(child => child instanceof MoveTask));
-    const blocker = spawn(ObjectType.Vehicle, 'MTNK', human, 1, 1);
-    blocker.moveTrait.setDisabled(true);
-    // End the blocked move short of its destination, without cancelling the entry.
-    until(() => task.children[0] instanceof MoveTask && task.children[0].isRunning());
-    task.children[0].cancel();
-    until(() => task.getSimulationFields()[0] !== 3);
-    expect(task.getSimulationFields()[0]).toBe(1);
-    expect(trait.areWallsUp()).toBe(false);
-    game.unspawnObject(blocker);
+for (const allied of [false, true]) {
+    world(`AC-4 retries the drive when ${allied ? "an ally's" : 'an own'} vehicle takes the centre`, async () => {
+        const { game, tank, bunker, task, human, ai, spawn, trait, until } = await setup();
+        if (allied) { game.alliances.makeAlly(human, ai); game.alliances.makeAlly(ai, human); }
+        until(() => task.children.some(child => child instanceof MoveTask));
+        const blocker = spawn(ObjectType.Vehicle, 'MTNK', allied ? ai : human, 1, 1);
+        blocker.moveTrait.setDisabled(true);
+        until(() => task.getSimulationFields()[0] === 1);
+        expect(game.map.tileOccupation.isTileOccupiedBy(tank.tile, bunker)).toBe(true);
+        expect(trait.entrant === tank).toBe(true);
+        expect(trait.areWallsUp()).toBe(false);
+        game.unspawnObject(blocker);
+        until(() => trait.getUnit() === tank);
+    });
+}
+
+for (let roll = 0; roll <= 2; roll++) {
+    world(`AC-1 a vehicle flees by retail's roll ${roll} of 0-2 and never into a cell it cannot drive on`, async () => {
+        const { game, bunker, human, spawn } = await setup();
+        const unit = spawn(ObjectType.Vehicle, 'MTNK', human, 1, 0);
+        const excludedTiles = game.map.tileOccupation.calculateTilesForGameObject(bunker.tile, bunker);
+        const shore = new Set([[2, -1], [2, 0], [2, 1]].map(([x, y]) => game.map.tiles.getByMapCoords(bunker.tile.rx + x, bunker.tile.ry + y)));
+        const terrain: any = game.map.terrain;
+        const passable = terrain.getPassableSpeed;
+        terrain.getPassableSpeed = function (tile: any, ...rest: any[]) { return shore.has(tile) ? 0 : passable.call(this, tile, ...rest); };
+        const ranges: number[][] = [];
+        const { x, z } = bunker.position.worldPosition;
+        const found = new ScatterPositionHelper(game).findFleePosition(unit, { x, y: z },
+            { generateRandomInt: (min: number, max: number) => { ranges.push([min, max]); return roll; } }, { excludedTiles });
+        expect(ranges).toEqual([[0, 2]]);
+        expect(found).toBeDefined();
+        expect(shore.has(found!.tile) || excludedTiles.includes(found!.tile)).toBe(false);
+    });
+}
+
+world('AC-1 a hovercraft is not asked to leave, and still holds the entrant', async () => {
+    const { game, human, spawn, trait, tank, until } = await setup();
+    const hover = spawn(ObjectType.Vehicle, 'ROBO', human, 1, 0);
+    const tile = hover.tile;
+    for (let i = 0; i < 60; i++) game.update();
+    expect(hover.tile === tile && hover.unitOrderTrait.getTasks().length === 0).toBe(true);
+    expect(trait.entrant === tank && !trait.areWallsUp()).toBe(true);
+    game.unspawnObject(hover);
     until(() => trait.getUnit() === tank);
 });
 

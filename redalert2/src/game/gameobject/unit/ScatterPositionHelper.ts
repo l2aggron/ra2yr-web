@@ -17,6 +17,7 @@ interface Game {
                 tile: any;
                 onBridge: any;
             }, unit: any): any[];
+            getPassableSpeed(tile: any, speedType: any, isInfantry: boolean, onBridge: boolean): number;
         };
     };
 }
@@ -25,6 +26,8 @@ interface Unit {
     onBridge?: boolean;
 }
 interface FleeingUnit {
+    isInfantry(): boolean;
+    rules: { speedType: any };
     position: {
         worldPosition: {
             x: number;
@@ -75,7 +78,8 @@ export class ScatterPositionHelper {
         return found;
     }
     /**
-     * Retail InfantryClass::Scatter 0x51D0D0 given a coordinate
+     * Retail InfantryClass::Scatter 0x51D0D0 (vehicles: UnitClass::Scatter
+     * 0x743A50) given a coordinate
      * (asm:506282-506636): one `Random::Range(0, 4)` draw, then the eight
      * neighbours of the infantryman's cell, clockwise through the adjacency
      * table 0x89F688 from `fleeFacing8` (the octant away from `awayFrom`, plus
@@ -92,7 +96,9 @@ export class ScatterPositionHelper {
      * runs. Reading ClimbCheck adds both at this place.
      */
     findFleePosition(unit: Unit & FleeingUnit, awayFrom: { x: number; y: number }, rng: { generateRandomInt(min: number, max: number): number }, options: FindFreeMovePositionOptions = {}): MovePosition | undefined {
-        const roll = rng.generateRandomInt(0, 4);
+        // UnitClass::Scatter draws 0-2 and subtracts 1 (asm:1436714-1436724), so its
+        // roll is one step further in fleeFacing8's infantry scale.
+        const roll = unit.isInfantry() ? rng.generateRandomInt(0, 4) : rng.generateRandomInt(0, 2) + 1;
         const world = unit.position.worldPosition;
         const start = fleeFacing8({ x: world.x, y: world.z }, awayFrom, roll);
         const map = this.game.map;
@@ -103,7 +109,8 @@ export class ScatterPositionHelper {
             if (!tile || !map.mapBounds.isWithinBounds(tile))
                 continue;
             const position = this.eligiblePosition(unit, unitBridge, tile, options);
-            if (position && this.isFree(unit, position, new Set(), undefined))
+            if (position && map.terrain.getPassableSpeed(tile, unit.rules.speedType, unit.isInfantry(), !!position.onBridge) > 0 &&
+                this.isFree(unit, position, new Set(), undefined))
                 return position;
         }
         return undefined;

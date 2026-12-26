@@ -7,6 +7,7 @@ import { queueScatter } from "@/game/gameobject/unit/scatterContent";
 import type { Tile } from "@/game/map/Tile";
 import { TurnTask } from "./TurnTask";
 import { WaitTicksTask } from "./system/WaitTicksTask";
+import { LocomotorType } from "@/game/type/LocomotorType";
 import { SpeedType } from "@/game/type/SpeedType";
 
 /**
@@ -83,7 +84,8 @@ export class EnterBunkerTask extends EnterBuildingTask {
                 const excludedTiles = this.foundation();
                 const { x, z } = this.target.position.worldPosition;
                 for (const obj of this.bystanders(unit, excludedTiles)) {
-                    if (obj.moveTrait && obj.unitOrderTrait && !obj.moveTrait.isDisabled() && obj.moveTrait.isIdle() &&
+                    // Retail's UnitClass::Scatter returns at once for a hovercraft (asm:1436447-1436452).
+                    if (obj.moveTrait && obj.unitOrderTrait && obj.rules.locomotor !== LocomotorType.Hover && !obj.moveTrait.isDisabled() && obj.moveTrait.isIdle() &&
                         !obj.unitOrderTrait.getTasks().some(hasLiveMove)) {
                         queueScatter(this.game, obj, { x, y: z }, { excludedTiles });
                     }
@@ -105,6 +107,8 @@ export class EnterBunkerTask extends EnterBuildingTask {
                     return new MoveTask(this.game, spot.tile, false, {
                         targetOffset: spot.offset,
                         closeEnoughTiles: 0,
+                        // A blocked centre must end the drive here, not at a free cell off the pad.
+                        strictCloseEnough: true,
                         ignoredBlockers: [this.target],
                     });
                 }
