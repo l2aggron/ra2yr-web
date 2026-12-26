@@ -18,7 +18,7 @@ function expectedRows(hex, width, supportBeam) {
 }
 
 export async function run({ page, expect, log }) {
-    const speed = await toSkirmish(page, { speed: 6, startPos: 0, map: process.env.E2E_MAP ?? 'bayopigs.map' });
+    const speed = await toSkirmish(page, { speed: 6, startPos: 1, map: process.env.E2E_MAP ?? 'bayopigs.map' });
     expect(speed.ticksPerSecond === 60, 'Speed 6 runs at 60 ticks per second', speed);
     const { x, y, house } = await page.evaluate(() => {
         const { game, localPlayer } = window.__ra2debug;
