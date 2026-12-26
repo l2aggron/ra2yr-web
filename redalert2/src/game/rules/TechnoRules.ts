@@ -155,6 +155,7 @@ export class TechnoRules extends ObjectRules {
     // counter by the [General] amount -- so N buildings heal N steps.
     declare infantryGainSelfHeal: number;
     declare unitsGainSelfHeal: number;
+    declare targetLaser: boolean;
     declare landTargeting: LandTargeting;
     declare navalTargeting: NavalTargeting;
     declare tooBigToFitUnderBridge: boolean;
@@ -545,6 +546,7 @@ export class TechnoRules extends ObjectRules {
         this.weeder = this.ini.getBool("Weeder");
         this.infantryGainSelfHeal = this.ini.getNumber("InfantryGainSelfHeal");
         this.unitsGainSelfHeal = this.ini.getNumber("UnitsGainSelfHeal");
+        this.targetLaser = this.ini.getBool("TargetLaser");
         this.landTargeting = this.ini.getEnumNumeric("LandTargeting", LandTargeting, LandTargeting.LandOk);
         this.navalTargeting = this.ini.getEnumNumeric("NavalTargeting", NavalTargeting, NavalTargeting.UnderwaterNever);
         this.tooBigToFitUnderBridge = this.ini.getBool("TooBigToFitUnderBridge", this.type === ObjectType.Building);

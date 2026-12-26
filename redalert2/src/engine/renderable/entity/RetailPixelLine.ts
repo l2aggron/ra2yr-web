@@ -1,3 +1,5 @@
+import { MeshLineMaterial } from "three.meshline";
+import { getMeshLineResolution } from "@/engine/renderable/fx/MeshLineResolution";
 import * as THREE from "three";
 import { Coords } from "@/game/Coords";
 
@@ -34,4 +36,30 @@ export function capShiftWorld(camera: THREE.Camera): THREE.Vector3 {
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(rotation);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(rotation);
     return up.sub(right).multiplyScalar(CAP_OFFSET_RETAIL_PX * RETAIL_PX_CAMERA_UNITS);
+}
+
+export const TARGET_PALETTE_INDEX = 8;
+// The meshline fragment shader writes its colour with no <colorspace_fragment>
+// (three.meshline meshline_frag: `gl_FragColor = c`), so the uniform's raw
+// components reach the sRGB canvas unencoded. Store the palette bytes as-is
+// (no sRGB -> linear conversion) so the line's on-screen bytes are the
+// palette bytes; the caps go through MeshBasicMaterial, which encodes.
+export function createLineMaterial(camera: THREE.OrthographicCamera, hex: number): MeshLineMaterial {
+    return new MeshLineMaterial({
+        color: new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace),
+        lineWidth: meshLineWidthFor(camera.zoom),
+        resolution: getMeshLineResolution(camera),
+        sizeAttenuation: 0,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+    });
+}
+export function createHeadMaterial(hex: number): THREE.MeshBasicMaterial {
+    return new THREE.MeshBasicMaterial({
+        color: new THREE.Color(hex),
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+    });
 }

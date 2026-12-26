@@ -1,3 +1,4 @@
+import type { TargetLaserLines } from '@/engine/renderable/entity/TargetLaserLines';
 import { rectContainsPoint } from '@/util/geometry';
 import { PointerType } from '@/engine/type/PointerType';
 import { ActionFilter } from './DefaultActionHandler';
@@ -91,13 +92,14 @@ export class WorldInteraction {
     private lastKeyMods?: KeyboardEvent;
     private hasFaultyCtrlLeftClick = false;
     public chatTypingHandler?: any;
-    constructor(private readonly worldScene: any, private readonly pointer: any, private readonly pointerEvents: any, private readonly cameraPanHandler: any, private readonly mapScrollHandler: any, private readonly mapHoverHandler: any, private readonly tooltipHandler: any, public readonly entityIntersectHelper: any, public readonly unitSelectionHandler: any, public readonly defaultActionHandler: any, public readonly keyboardHandler: any, public readonly arrowScrollHandler: any, public readonly customScrollHandler: any, public readonly minimapHandler: any, private readonly cameraZoom: any, private readonly document: Document, private readonly renderer: any, public readonly targetLines: any, private readonly rightClickMove: any, private readonly rightClickScroll: any, private readonly battleControlApi: any) { }
+    constructor(private readonly worldScene: any, private readonly pointer: any, private readonly pointerEvents: any, private readonly cameraPanHandler: any, private readonly mapScrollHandler: any, private readonly mapHoverHandler: any, private readonly tooltipHandler: any, public readonly entityIntersectHelper: any, public readonly unitSelectionHandler: any, public readonly defaultActionHandler: any, public readonly keyboardHandler: any, public readonly arrowScrollHandler: any, public readonly customScrollHandler: any, public readonly minimapHandler: any, private readonly cameraZoom: any, private readonly document: Document, private readonly renderer: any, public readonly targetLines: any, private readonly rightClickMove: any, private readonly rightClickScroll: any, private readonly battleControlApi: any, private readonly targetLaserLines?: TargetLaserLines) { }
     init(): void {
         if (this.initialized) {
             return;
         }
         this.setupHandlers();
         this.worldScene.add(this.targetLines);
+        if (this.targetLaserLines) this.worldScene.add(this.targetLaserLines);
         this.initialized = true;
         this.hasFaultyCtrlLeftClick = isMacFirefox();
         this.battleControlApi?._setWorldInteraction(this);
@@ -162,6 +164,10 @@ export class WorldInteraction {
         this.keyboardHandler.dispose();
         this.worldScene.remove(this.targetLines);
         this.targetLines.dispose?.();
+        if (this.targetLaserLines) {
+            this.worldScene.remove(this.targetLaserLines);
+            this.targetLaserLines.dispose();
+        }
         this.tooltipHandler.dispose();
     }
     setEnabled(enabled: boolean, reason?: "movie"): void {

@@ -3,6 +3,7 @@ import { MapTileIntersectHelper } from '@/engine/util/MapTileIntersectHelper';
 import { RaycastHelper } from '@/engine/util/RaycastHelper';
 import { WorldViewportHelper } from '@/engine/util/WorldViewportHelper';
 import type { Palette } from '@/data/Palette';
+import { TargetLaserLines } from '@/engine/renderable/entity/TargetLaserLines';
 import { TargetLines } from '@/engine/renderable/entity/TargetLines';
 import { MapPanningHelper } from '@/engine/util/MapPanningHelper';
 import { DefaultActionHandler } from './DefaultActionHandler';
@@ -39,11 +40,13 @@ export class WorldInteractionFactory {
         const customScrollHandler = new CustomScrollHandler(mapScrollHandler);
         const minimapHandler = new MinimapHandler(this.minimap, map, shroud, worldScene, new MapPanningHelper(map));
         const targetLines = new TargetLines(this.localPlayer, this.unitSelection, worldScene.camera, this.debugPaths, this.generalOptions.targetLines, this.game, this.ovlPalette);
-        const worldInteraction = new WorldInteraction(worldScene, pointer, pointer.pointerEvents, new CameraPanHandler(worldScene.cameraPan, pointer, this.generalOptions.scrollRate, this.freeCamera, worldScene), mapScrollHandler, mapHoverHandler, tooltipHandler, entityIntersectHelper, unitSelectionHandler, defaultActionHandler, keyboardHandler, arrowScrollHandler, customScrollHandler, minimapHandler, worldScene.cameraZoom, this.document, renderer, targetLines, this.generalOptions.rightClickMove, this.generalOptions.rightClickScroll, this.battleControlApi);
+        const targetLaserLines = new TargetLaserLines(this.localPlayer, worldScene.camera, this.game, this.ovlPalette);
+        const worldInteraction = new WorldInteraction(worldScene, pointer, pointer.pointerEvents, new CameraPanHandler(worldScene.cameraPan, pointer, this.generalOptions.scrollRate, this.freeCamera, worldScene), mapScrollHandler, mapHoverHandler, tooltipHandler, entityIntersectHelper, unitSelectionHandler, defaultActionHandler, keyboardHandler, arrowScrollHandler, customScrollHandler, minimapHandler, worldScene.cameraZoom, this.document, renderer, targetLines, this.generalOptions.rightClickMove, this.generalOptions.rightClickScroll, this.battleControlApi, targetLaserLines);
         const debugRoot = ((window as any).__ra2debug ??= {});
         debugRoot.entityIntersectHelper = entityIntersectHelper;
         debugRoot.mapTileIntersectHelper = mapTileIntersectHelper;
         debugRoot.targetLines = targetLines;
+        debugRoot.targetLaserLines = targetLaserLines;
         return worldInteraction;
     }
 }

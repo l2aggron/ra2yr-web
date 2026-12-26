@@ -3,13 +3,12 @@ import { MeshLine, MeshLineMaterial } from "three.meshline";
 import { Coords } from "@/game/Coords";
 import type { Palette } from "@/data/Palette";
 import { getMeshLineResolution } from "@/engine/renderable/fx/MeshLineResolution";
-import { CAP_CAMERA_UNITS, capShiftWorld, meshLineWidthFor } from "@/engine/renderable/entity/RetailPixelLine";
+import { createLineMaterial, createHeadMaterial, TARGET_PALETTE_INDEX, CAP_CAMERA_UNITS, capShiftWorld, meshLineWidthFor } from "@/engine/renderable/entity/RetailPixelLine";
 import { cloneConfig, configsAreEqual, configHasTarget } from "@/game/gameobject/task/system/TargetLinesConfig";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 // Retail FootClass::DrawActionLines 0x4DC060: a solid line, colour THEATER_PAL
 // index 8 toward a Target and index 3 toward a destination, shown while a
 // global 25-frame timer (FrameTimer::Init25 0x70D150) runs.
-const TARGET_PALETTE_INDEX = 8;
 const DESTINATION_PALETTE_INDEX = 3;
 const SHOW_TICKS = 25;
 interface LineObjects {
@@ -39,30 +38,6 @@ export class TargetLines {
         this.lineHeadGeometry = new THREE.PlaneGeometry(CAP_CAMERA_UNITS, CAP_CAMERA_UNITS);
         this.capShift = capShiftWorld(camera);
     }
-    // The meshline fragment shader writes its colour with no <colorspace_fragment>
-    // (three.meshline meshline_frag: `gl_FragColor = c`), so the uniform's raw
-    // components reach the sRGB canvas unencoded. Store the palette bytes as-is
-    // (no sRGB -> linear conversion) so the line's on-screen bytes are the
-    // palette bytes; the caps go through MeshBasicMaterial, which encodes.
-    private createLineMaterial(paletteIndex: number): MeshLineMaterial {
-        return new MeshLineMaterial({
-            color: new THREE.Color().setHex(this.palette.getColorAsHex(paletteIndex), THREE.LinearSRGBColorSpace),
-            lineWidth: meshLineWidthFor(this.camera.zoom),
-            resolution: getMeshLineResolution(this.camera),
-            sizeAttenuation: 0,
-            transparent: true,
-            depthTest: false,
-            depthWrite: false,
-        });
-    }
-    private createHeadMaterial(paletteIndex: number): THREE.MeshBasicMaterial {
-        return new THREE.MeshBasicMaterial({
-            color: new THREE.Color(this.palette.getColorAsHex(paletteIndex)),
-            transparent: true,
-            depthTest: false,
-            depthWrite: false,
-        });
-    }
     create3DObject(): void {
         if (this.obj) {
             return;
@@ -70,10 +45,10 @@ export class TargetLines {
         this.obj = new THREE.Object3D();
         this.obj.name = "target_lines";
         this.obj.matrixAutoUpdate = false;
-        this.attackLineMaterial = this.createLineMaterial(TARGET_PALETTE_INDEX);
-        this.moveLineMaterial = this.createLineMaterial(DESTINATION_PALETTE_INDEX);
-        this.attackLineHeadMaterial = this.createHeadMaterial(TARGET_PALETTE_INDEX);
-        this.moveLineHeadMaterial = this.createHeadMaterial(DESTINATION_PALETTE_INDEX);
+        this.attackLineMaterial = createLineMaterial(this.camera, this.palette.getColorAsHex(TARGET_PALETTE_INDEX));
+        this.moveLineMaterial = createLineMaterial(this.camera, this.palette.getColorAsHex(DESTINATION_PALETTE_INDEX));
+        this.attackLineHeadMaterial = createHeadMaterial(this.palette.getColorAsHex(TARGET_PALETTE_INDEX));
+        this.moveLineHeadMaterial = createHeadMaterial(this.palette.getColorAsHex(DESTINATION_PALETTE_INDEX));
         this.cameraHash = this.computeCameraHash();
     }
     private computeCameraHash(): string {
