@@ -1,0 +1,259 @@
+"""Sent over stdin so the checkout can still be on the previous snapshot."""
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import zlib
+from contextlib import contextmanager
+
+WIN = os.name == "nt"
+if WIN:
+    import _winapi
+    try:
+        import ctypes as ct
+    except ImportError as exc:
+        print(f"Job memory unavailable: {exc}", file=sys.stderr)
+        ct = None
+else:
+    import fcntl
+
+
+def alive(pid):
+    if WIN:
+        try:
+            handle = _winapi.OpenProcess(0x100000, False, pid)
+        except OSError as exc:
+            return exc.winerror == 5
+        try:
+            return _winapi.WaitForSingleObject(handle, 0) == 258
+        finally:
+            _winapi.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@contextmanager
+def checkout_lock(path, owner):
+    if not WIN:
+        with path.open("a") as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield False
+                return
+            yield True
+        return
+    if path.exists():
+        pid = owner.read_text().strip() if owner.exists() else ""
+        if time.time() - path.stat().st_mtime > 7200 or (pid.isdecimal() and not alive(int(pid))):
+            path.rmdir()
+            owner.unlink(missing_ok=True)
+    try:
+        path.mkdir()
+    except FileExistsError:
+        yield False
+        return
+    try:
+        owner.write_text(str(os.getpid()))
+        yield True
+    finally:
+        owner.unlink(missing_ok=True)
+        path.rmdir()
+
+
+if WIN and ct:
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = ct.c_void_p
+
+
+class Job:
+    def __init__(self):
+        # JOBOBJECT_EXTENDED_LIMIT_INFORMATION on Win64. LimitFlags is at byte 16.
+        self.info = (ct.c_ulonglong * 18)()
+        self.info[2] = 0x2000
+        self.handle = ct.c_void_p(kernel.CreateJobObjectW(None, None))
+        if not self.handle or not kernel.SetInformationJobObject(self.handle, 9, self.info, ct.sizeof(self.info)):
+            raise ct.WinError(ct.get_last_error())
+
+    def peak(self):
+        if kernel.QueryInformationJobObject(self.handle, 9, self.info, ct.sizeof(self.info), None):
+            return self.info[-1] / 2**20
+
+
+def rss(group):
+    total = 0
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = stat.read_text(errors="replace").rsplit(")", 1)[1].split()
+            if int(fields[2]) == group:
+                total += int(fields[21])
+        except OSError:
+            continue  # A process can exit during enumeration.
+    return total * os.sysconf("SC_PAGE_SIZE") / 2**20
+
+
+def main(packet, stdin, stdout):
+    root = Path(packet["checkout"]).expanduser().resolve()
+    base = root / ".git/test-chunks"
+    folder = base / packet["run"]
+    folder.mkdir(parents=True, exist_ok=True)
+    state = folder / f"{packet['attempt']}.json"
+    query = packet["mode"] == "query"
+    data = dict(state="cancelled" if query else "accepted", pid=os.getpid())
+
+    speak = threading.Lock()  # a BEAT must not land inside another line
+
+    def emit(line):
+        try:
+            with speak:
+                print(line, file=stdout, flush=True)
+        except OSError:
+            return  # A disconnected client will query the durable result.
+
+    try:
+        with state.open("x") as stream:
+            json.dump(data, stream)
+    except FileExistsError:
+        if not query:
+            emit("REFUSED")
+            return 1
+        data = json.loads(state.read_text())
+        if data["state"] in ("accepted", "started"):
+            if alive(data["pid"]):
+                data["state"] = "running"
+            else:
+                data["state"] = "lost" if data["state"] == "started" else "never-started"
+    if query:
+        emit("RESULT " + json.dumps(data))
+        return 0
+
+    def save(status, **values):
+        text = json.dumps(dict(state=status, pid=os.getpid(), **values))
+        tmp = state.with_suffix(".tmp")
+        tmp.write_text(text)
+        os.replace(tmp, state)
+        return text
+
+    last = time.monotonic()
+    stopped = threading.Event()
+
+    def listen():
+        nonlocal last
+        # Avoid leaving a daemon holding Python's buffered stdin lock on exit.
+        while getattr(stdin, "raw", stdin).read(1):
+            last = time.monotonic()
+        last = 0
+
+    def beats():
+        while not stopped.wait(packet.get("interval", 10)):
+            emit("BEAT")
+
+    for target in (listen, beats):
+        threading.Thread(target=target, daemon=True).start()
+    bun = packet["bun"]
+    if isinstance(bun, str):
+        bun = [os.path.expandvars(os.path.expanduser(bun))]
+    log = state.with_suffix(".log")
+    peak = 0
+
+    def child(args, cwd, measure=False):
+        nonlocal peak
+        job = Job() if WIN and ct and measure else None
+        with log.open("wb") as out, subprocess.Popen(
+                args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                start_new_session=not WIN) as proc:
+            try:
+                if job and not kernel.AssignProcessToJobObject(job.handle, ct.c_void_p(proc._handle)):
+                    proc.kill()
+                    raise ct.WinError(ct.get_last_error())
+                sample = 0
+                while proc.poll() is None:
+                    now = time.monotonic()
+                    if not last or now - last > packet.get("timeout", 45):
+                        if WIN:
+                            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+                            proc.kill()
+                        else:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        raise TimeoutError
+                    if measure and not WIN and now >= sample:
+                        peak = max(peak, rss(proc.pid))
+                        sample = now + 1
+                    time.sleep(.05)
+                if job:
+                    peak = job.peak()
+                return proc.returncode
+            finally:
+                if job:
+                    kernel.CloseHandle(job.handle)
+
+    def defer(reason):
+        save("deferred")
+        emit("DEFERRED " + reason)
+        return 75
+
+    try:
+        with checkout_lock(root / packet["lock"], base / "lock-owner") as held:
+            if not held:
+                return defer("checkout locked")
+            for old in base.iterdir():
+                if (old != folder and old.is_dir() and not old.is_symlink() and not old.is_junction()
+                        and time.time() - old.stat().st_mtime > 259200):
+                    shutil.rmtree(old)
+            cwd = root / "redalert2"
+            for args, where in [(["git", "checkout", "-q", "-f", "--detach", packet["sha"]], root),
+                                (["git", "clean", "-fdq"], root), (bun + ["install", "--frozen-lockfile"], cwd)]:
+                try:
+                    if not child(args, where):
+                        continue
+                    reason = log.read_bytes()[-1000:].decode(errors="replace")
+                except TimeoutError:
+                    raise
+                except OSError as exc:
+                    reason = str(exc)
+                if "hermes guard: BLOCKED" in reason:
+                    return defer("hermes guard")
+                emit("RESULT " + save("setup-failed", reason=reason))
+                return 1
+            xml, timings = state.with_suffix(".xml"), state.with_suffix(".timings.json")
+            args = packet.get("command") or [
+                "test", "--timeout", "400000", f"--parallel={packet['workers']}", f"--timings={timings}",
+                "--update-timings", "--reporter=junit", f"--reporter-outfile={xml}",
+                *("./" + f for f in packet["files"])]
+            if not WIN:
+                cores = sorted(os.sched_getaffinity(0))
+                os.sched_setaffinity(0, cores[:-1] or cores)
+                os.nice(19)
+            save("started")
+            emit("STARTED")
+            start = time.monotonic()
+            code = child(bun + args, cwd, True)
+            seconds = time.monotonic() - start
+            output = log.read_bytes()
+            if code == 75 and b"hermes guard: BLOCKED" in output:
+                return defer("hermes guard")
+            result = save("done", code=code, seconds=seconds, peak_mb=peak or None,
+                          junit=xml.read_text(encoding="utf8") if xml.exists() else "",
+                          timings=json.loads(timings.read_bytes()) if timings.exists() else {},
+                          output=base64.b64encode(zlib.compress(output)).decode())
+        emit("RESULT " + result)
+        return 0
+    except TimeoutError:
+        save("lost")
+        return 1
+    finally:
+        stopped.set()
+
+
+if "p" in globals():
+    sys.exit(main(p, sys.stdin.buffer, sys.stdout))
