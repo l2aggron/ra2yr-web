@@ -43,7 +43,7 @@ function fixture(vehicle = false) {
         // No foundation exits in this fixture. Use the fixed radial exit above.
         getFoundation: () => ({ width: 1, height: 1 }), art: { art: { getString: () => '0x0' } },
         factoryTrait: factory, warpedOutTrait: { isActive: () => false },
-        rallyTrait: { getRallyPoint: () => rally.tile, findRallyPointforUnit: () => tile(11),
+        rallyTrait: { getRallyPoint: () => rally.tile, findRallyPointforUnit: () => tile(11), findValidRallyPoint: (_b: any, t: any) => t,
             findRallyNodeForUnit: () => rally } };
     const game: any = { isCampaign: true, currentTick: 0, getAllPlayers: () => [house],
         generateRandomInt: (lo: number, hi: number) => { calls.push([lo, hi]); return hi === 255 ? 64 : 512; },

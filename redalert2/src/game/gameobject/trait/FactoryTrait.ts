@@ -442,7 +442,9 @@ export class FactoryTrait {
             rallyPoint = spawnTile;
         }
         let rallyNode: any;
-        if (rally !== rallyPoint && (!infantry || rally !== this.computeDefaultRallyPoint(building, this.type, world.map))) {
+        // The trait stores the default door only after findValidRallyPoint moved it off water.
+        const unsetRally = infantry && rally === building.rallyTrait.findValidRallyPoint(building, this.computeDefaultRallyPoint(building, this.type, world.map), world.map);
+        if (rally !== rallyPoint && !unsetRally) {
             rallyNode = building.rallyTrait.findRallyNodeForUnit(unit, world.map);
         }
         if (placement) {

@@ -66,7 +66,7 @@ export async function run({ page, config, expect, section }) {
                 const man = window.__e2eCast.man = factory.deliveringUnit;
                 return [man.tile.rx - b.tile.rx, man.tile.ry - b.tile.ry];
             }, [name, type]);
-            expect(start[0] === (fourth ? 0 : 1) && start[1] === 1, 'AC-2 ' + name + ' #' + i + ' spawn cell', start);
+            expect(start[0] === (fourth ? 0 : 1) && start[1] === 1, (fourth ? 'AC-4 ' : 'AC-2 ') + name + ' #' + i + ' spawn cell', start);
             await page.waitForFunction(key => {
                 const { man, [key]: b } = window.__e2eCast;
                 return !b.factoryTrait.deliveringUnit && man.unitOrderTrait.isIdle() && !man.moveTrait.isMoving();

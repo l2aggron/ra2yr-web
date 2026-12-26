@@ -100,6 +100,8 @@ export function findExit(game: Game, b: Building, man: any, given?: Tile, exits?
     for (const [x, y] of candidates(b, given)) {
         const exit = map.tiles.getByMapCoords(rx + x, ry + y);
         if (!exit || !map.isWithinBounds(exit)) continue;
+        // ceiling: retail leaves the height to +0x1AC. A man cannot walk to a cell a cliff away, and he would hold the queue.
+        if (Math.abs(exit.z - b.tile.z) >= 4) continue;
         const key = `${exit.rx},${exit.ry}`;
         const reserved = exits?.get(key) ?? [];
         const subCell = exitSubCell(game, exit, man, reserved);

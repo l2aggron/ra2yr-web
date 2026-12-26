@@ -304,6 +304,7 @@ function scene(opts: SceneOpts = {}) {
         building.rallyTrait = {
             getRallyPoint: () => tileAt(rx, ry + foundation.height + 3),
             findRallyPointforUnit: (_unit: any, rallyPoint: any) => rallyPoint,
+            findValidRallyPoint: (_building: any, tile: any) => tile,
             findRallyNodeForUnit: () => undefined,
         };
         player.buildings.add(building);
@@ -485,4 +486,35 @@ describe('barracks door (SPEC-PROD-46..48)', () => {
             expect(task.rallyPoint).toBe(custom ? rally : undefined);
         });
     }
+
+    test('AC-6: a door on water stores the default rally on land, and it is still no rally', () => {
+        const { world, barracks, tileAt, tick, spawned } = scene();
+        const door = tileAt(11, 22), land = tileAt(12, 23);
+        barracks.rallyTrait.getRallyPoint = () => land;
+        barracks.rallyTrait.findValidRallyPoint = (_b: any, tile: any) => tile === door ? land : tile;
+        barracks.rallyTrait.findRallyNodeForUnit = () => ({ tile: land });
+        world.map.terrain.getPassableSpeed = (tile: any) => tile === door ? 0 : 1;
+        tick();
+        const task = spawned[0].unit.unitOrderTrait.getCurrentTask();
+        expect(task.targetTile).toBe(tileAt(10, 22));
+        expect(task.rallyPoint).toBeUndefined();
+    });
+
+    test('AC-7: free door, then the player rally', () => {
+        const { barracks, tileAt, tick, spawned } = scene();
+        const rally = { tile: tileAt(18, 25) };
+        barracks.rallyTrait.getRallyPoint = () => rally.tile;
+        barracks.rallyTrait.findRallyNodeForUnit = () => rally;
+        tick();
+        const task = spawned[0].unit.unitOrderTrait.getCurrentTask();
+        expect(task.targetTile).toBe(tileAt(11, 22));
+        expect(task.rallyPoint).toBe(rally);
+    });
+
+    test('AC-4: a door a cliff below the barracks is no exit', () => {
+        const { tileAt, tick, spawned } = scene();
+        tileAt(11, 22).z = -4;
+        tick();
+        expect(spawned[0].unit.unitOrderTrait.getCurrentTask().targetTile).toBe(tileAt(10, 22));
+    });
 });
