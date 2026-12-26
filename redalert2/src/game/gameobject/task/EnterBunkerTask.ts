@@ -1,6 +1,11 @@
 import { EnterBuildingTask } from "@/game/gameobject/task/EnterBuildingTask";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { Task } from "@/game/gameobject/task/system/Task";
+import { BuildStatus } from "@/game/gameobject/BuildStatus";
+import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
+import { ScatterTask } from "./ScatterTask";
+import { TurnTask } from "./TurnTask";
+import { WaitTicksTask } from "./system/WaitTicksTask";
 import { SpeedType } from "@/game/type/SpeedType";
 
 /**
@@ -14,7 +19,10 @@ import { SpeedType } from "@/game/type/SpeedType";
  * or has an entrant on its radio link.
  */
 export function canEnterBunker(unit: any, building: any): boolean {
+    const entrant = building.tankBunkerTrait?.entrant;
     return !!building.tankBunkerTrait &&
+        building.isSpawned !== false && building.buildStatus !== BuildStatus.BuildDown &&
+        (!entrant || entrant === unit) &&
         !building.isDestroyed &&
         !building.tankBunkerTrait.isOccupied() &&
         // Own house only - allies are not in Owner->Bunkers.
@@ -26,36 +34,79 @@ export function canEnterBunker(unit: any, building: any): boolean {
         !unit.parasiteableTrait?.isInfested();
 }
 
+const REPAIR_INTERVAL = 15;
+
 export class EnterBunkerTask extends EnterBuildingTask {
-    private parkAttempted: boolean = false;
+    private phase = 0;
+    private stopTick = 0;
     private entered: boolean = false;
     isAllowed(e: any): boolean {
-        return canEnterBunker(e, this.target);
+        return canEnterBunker(e, this.target) &&
+            (this.phase === 0 || this.target.tankBunkerTrait.entrant === e);
     }
-    /**
-     * Retail BuildingClass::UpdateBunker @0x458E50 waits for the tank to come to
-     * a stop anywhere on the foundation (states 0-1) and only then force-tracks
-     * it onto the bunker's own coordinate (state 2, tracks 67..70 picked by
-     * facing) before the halves rise in state 4. Without that leg the tank jumps
-     * up to a whole cell inwards the instant it touches the first foundation
-     * cell - measured at 229x128 leptons on a 2x2 [NATBNK] - which is what made
-     * the drive-in read as a jump rather than an entry.
-     */
-    protected createParkingTask(e: any): Task | undefined {
-        if (this.parkAttempted) {
-            return undefined;
+    private bystanders(unit: any): Set<any> {
+        const map = this.game.map;
+        const others = new Set();
+        for (const tile of map.tileOccupation.calculateTilesForGameObject(this.target.tile, this.target)) {
+            for (const obj of map.getObjectsOnTile(tile)) {
+                if (obj !== unit && obj !== this.target) others.add(obj);
+            }
         }
-        this.parkAttempted = true;
-        const spot = this.target.tankBunkerTrait?.getParkingSpot(this.game);
-        if (!spot ||
-            (e.tile === spot.tile && e.position.getTileOffset().equals(spot.offset))) {
-            return undefined;
+        return others;
+    }
+
+    protected createParkingTask(unit: any): Task | undefined {
+        const bunker = this.target.tankBunkerTrait;
+        const tick = this.game.currentTick;
+        // ceiling: the first Repair poll is aligned to the stop until retail's initial phase is measured.
+        if (this.phase === 0) {
+            if (unit.moveTrait.isMoving()) return new WaitTicksTask(0);
+            bunker.claim(unit, this);
+            this.stopTick = tick;
         }
-        return new MoveTask(this.game, spot.tile, false, {
-            targetOffset: spot.offset,
-            closeEnoughTiles: 0,
-            ignoredBlockers: [this.target],
-        });
+        // A blocking turn or drive may have spanned several Repair polls.
+        const elapsed = (tick - this.stopTick) % REPAIR_INTERVAL;
+        if (elapsed) return new WaitTicksTask(REPAIR_INTERVAL - elapsed - 1);
+        switch (this.phase) {
+            case 0:
+                for (const obj of this.bystanders(unit)) {
+                    if (obj.moveTrait && obj.unitOrderTrait && !obj.moveTrait.isDisabled()) {
+                        obj.unitOrderTrait.addTask(new ScatterTask(this.game));
+                    }
+                }
+                this.phase = 1;
+                break;
+            case 1: {
+                if (this.bystanders(unit).size) break;
+                const delta = this.target.position.getMapPosition().sub(unit.position.getMapPosition());
+                this.phase = 2;
+                if (delta.x || delta.y) return new TurnTask(FacingUtil.fromMapCoords(delta));
+                break;
+            }
+            case 2: {
+                const spot = bunker.getParkingSpot(this.game);
+                this.phase = 3;
+                if (spot && (unit.tile !== spot.tile || !unit.position.getTileOffset().equals(spot.offset))) {
+                    return new MoveTask(this.game, spot.tile, false, {
+                        targetOffset: spot.offset,
+                        closeEnoughTiles: 0,
+                        ignoredBlockers: [this.target],
+                    });
+                }
+                break;
+            }
+            case 3:
+                if (unit.moveTrait.isMoving()) break;
+                this.phase = 4;
+                return new TurnTask(180);
+            case 4:
+                bunker.raiseWalls();
+                this.phase = 5;
+                break;
+            case 5:
+                return undefined;
+        }
+        return new WaitTicksTask(REPAIR_INTERVAL - 1);
     }
     onEnter(e: any): void {
         this.game.limboObject(e, {
@@ -78,6 +129,7 @@ export class EnterBunkerTask extends EnterBuildingTask {
         // task never reports done, and a bunkered occupant keeps its task queue
         // (limboData.keepRendered leaves it in the world), so the task would
         // outlive the stay and swallow the exit move queued on release.
+        if (this.phase && !this.target.isSpawned) return true;
         return super.onTick(e) || this.entered;
     }
 }

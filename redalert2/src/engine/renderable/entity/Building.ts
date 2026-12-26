@@ -468,7 +468,7 @@ export class Building {
                 this.setAnimation(this.initialAnimType, i),
                 this.plugins.forEach((e) => e.update(i)),
                 this.pipOverlay?.update(i);
-            // Tank bunker: occupancy alone drives the SPECIAL pairs. Retail
+            // Tank bunker: the wall state drives the SPECIAL pairs. Retail
             // changes no main-building frame for it, so this stays off the
             // garrison occupied-frame path below.
             this.objectRules.bunker &&
@@ -1304,7 +1304,7 @@ export class Building {
         applyArtDepth(renderable.get3DObject(), this.camera, depth, renderable.getShadowMesh?.());
     }
     /**
-     * Tank bunker occupancy → which of the four SPECIAL slots are shown. The
+     * Tank bunker wall state → which of the four SPECIAL slots are shown. The
      * open pair holds its LoopCount=-1 tail while manned; the closing pair runs
      * once on release and is then hidden.
      */
@@ -1316,7 +1316,7 @@ export class Building {
         const closeObj = specials[BUNKER_CLOSE_INDICES[0]];
         const closeFinished = !!closeObj &&
             this.animations.get(closeObj).getState() === f.AnimationState.STOPPED;
-        const { phase, changed } = bunkerPhaseTransition(this.bunkerAnimPhase, !!this.gameObject.tankBunkerTrait?.isOccupied(), closeFinished);
+        const { phase, changed } = bunkerPhaseTransition(this.bunkerAnimPhase, !!this.gameObject.tankBunkerTrait?.areWallsUp(), closeFinished);
         if (!changed) {
             return;
         }

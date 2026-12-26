@@ -1,3 +1,5 @@
+import { BuildStatus } from '@/game/gameobject/BuildStatus';
+import type { EnterBunkerTask } from '@/game/gameobject/task/EnterBunkerTask';
 import { NotifyWarpChange } from './interface/NotifyWarpChange';
 import { NotifyTick } from './interface/NotifyTick';
 import { NotifyDestroy } from './interface/NotifyDestroy';
@@ -20,6 +22,28 @@ import { fnv32a } from '@/util/math';
 export class TankBunkerTrait {
     private building: any;
     private unit: any;
+    private entry?: { unit: any; task: EnterBunkerTask; wallsUp: boolean };
+
+    claim(unit: any, task: EnterBunkerTask): void {
+        this.entry = { unit, task, wallsUp: false };
+    }
+
+    get entrant(): any {
+        if (!this.entry) return;
+        const { unit, task } = this.entry;
+        if (unit.isSpawned && !unit.isDestroyed && this.building.isSpawned &&
+            !this.building.isDestroyed && this.building.buildStatus !== BuildStatus.BuildDown &&
+            unit.owner === this.building.owner && task.isRunning() &&
+            unit.unitOrderTrait.getCurrentTask() === task) return unit;
+    }
+
+    raiseWalls(): void {
+        if (this.entry) this.entry.wallsUp = true;
+    }
+
+    areWallsUp(): boolean {
+        return this.isOccupied() || (!!this.entry?.wallsUp && !!this.entrant);
+    }
 
     constructor(building: any) {
         this.building = building;
@@ -34,6 +58,7 @@ export class TankBunkerTrait {
     }
 
     store(unit: any, game: any): void {
+        this.entry = undefined;
         this.unit = unit;
         unit.limboData.bunker = this.building;
         const building = this.building;
@@ -65,6 +90,7 @@ export class TankBunkerTrait {
     }
 
     [NotifyTick.onTick](building: any, game: any): void {
+        if (this.entry && !this.entrant) this.entry = undefined;
         if (!this.unit) return;
         this.syncWeapons(game);
         // Limbo skips the vehicle's own ticks. The building owns the attack order.
@@ -194,6 +220,7 @@ export class TankBunkerTrait {
     }
 
     [NotifyUnspawn.onUnspawn](building: any, context: any): void {
+        this.entry = undefined;
         // Selling or undeploying an occupied bunker frees the tank first.
         if (this.unit && !building.isDestroyed) {
             this.release(context);
@@ -210,6 +237,7 @@ export class TankBunkerTrait {
     }
 
     dispose(): void {
+        this.entry = undefined;
         this.building = undefined;
         this.unit = undefined;
     }

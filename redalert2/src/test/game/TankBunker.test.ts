@@ -8,7 +8,6 @@ import { Coords } from '@/game/Coords';
 import { ObjectPosition } from '@/game/gameobject/ObjectPosition';
 import { EnterBunkerTask } from '@/game/gameobject/task/EnterBunkerTask';
 import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
-import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
 import { TankBunkerTrait } from '@/game/gameobject/trait/TankBunkerTrait';
 import { Building } from '@/game/gameobject/Building';
 import { BuildingAnimArtProps } from '@/engine/renderable/entity/building/BuildingAnimArtProps';
@@ -408,51 +407,6 @@ describe('AC-5: the tank drives into and out of the bunker instead of teleportin
         expect(spot.tile.ry).toBe(5);
         expect(spot.offset.x).toBe(0);
         expect(spot.offset.y).toBe(0);
-    });
-
-    test('a tank standing on the foundation is driven onto the bunker coordinate first', () => {
-        const { game, unit, building } = scenario();
-        const task: any = new EnterBunkerTask(game, building);
-        // Where the live run stopped it: the first foundation cell it touched.
-        unit.position.tile = fakeTile(4, 4);
-
-        const parking = task.createParkingTask(unit);
-
-        expect(parking).toBeInstanceOf(MoveTask);
-        expect(parking.targetTile.rx).toBe(5);
-        expect(parking.targetTile.ry).toBe(5);
-        // The move has to end ON the bunker coordinate, not on the cell centre,
-        // or the last half cell is still a jump.
-        expect(parking.options.targetOffset.x).toBe(0);
-        expect(parking.options.targetOffset.y).toBe(0);
-        expect(parking.options.ignoredBlockers).toEqual([building]);
-        // Only ever attempted once: a second one would loop the entry forever
-        // when the drive cannot finish.
-        expect(task.createParkingTask(unit)).toBeUndefined();
-    });
-
-    test('the enter task holds off storing the tank until the drive-in ends, then finishes', () => {
-        const { game, unit, building } = scenario();
-        const task: any = new EnterBunkerTask(game, building);
-        task.status = 1;
-        // canEnterBunker needs a real armed turret unit; this test is about the
-        // order of the drive-in and the store, so the gate is stubbed and the
-        // scenario unit stays weaponless (Weapon.factory wants full rules).
-        task.isAllowed = () => true;
-        unit.position.tile = fakeTile(4, 4);
-
-        expect(task.onTick(unit)).toBe(false);
-        expect(task.children.length).toBe(1);
-        expect(building.tankBunkerTrait.isOccupied()).toBe(false);
-
-        // The drive finishes; the runner only ticks the parent again once its
-        // blocking child is done. That tick stores the tank AND reports done:
-        // a bunkered occupant keeps its task list, so a task that never
-        // finishes outlives the stay and the exit move queued by release()
-        // never starts.
-        task.children.length = 0;
-        expect(task.onTick(unit)).toBe(true);
-        expect(building.tankBunkerTrait.isOccupied()).toBe(true);
     });
 
     test('release starts the tank exactly where it was drawn and drives it out', () => {

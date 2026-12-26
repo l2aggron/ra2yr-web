@@ -13,7 +13,7 @@
 //
 // Discharges the live half of the checks on kflow/tasks/.../yr-tank-bunker-visuals
 // (the bunker stays open through an engagement; a walled-in bunker still gets
-// its tank out; the dug-in tank keeps its approach facing) and re-runs the
+// its tank out; the dug-in tank faces south) and re-runs the
 // buildup claim of yr-buildup-anim-defects live.
 //
 // Acceptance criteria discharged: AC-1 (the occupant has a live, visible,
@@ -154,6 +154,7 @@ const stageProbe = ([bunkerKey]) => {
         mainDepth: viewDepth(renderable.mainObj?.get3DObject()),
         animType: renderable.currentAnimType,
         phase: renderable.bunkerAnimPhase,
+        wallsUp: bunker.tankBunkerTrait.areWallsUp(),
         occupied: !!bunker.tankBunkerTrait?.isOccupied(),
         attackState: bunker.attackTrait?.attackState ?? null,
         bunkerHp: bunker.healthTrait.getHitPoints(),
@@ -402,6 +403,19 @@ const movingPolls = (rows) => {
 async function driveIn(page, unitKey, bunkerKey, log) {
     const ids = await page.evaluate(([unit, bunker]) => {
         const cast = window.__e2eCast;
+        // A 100 ms browser poll can skip several simulation ticks.
+        const trait = cast[bunker].tankBunkerTrait;
+        const game = window.__ra2debug.game;
+        const timing = {};
+        for (const method of ['raiseWalls', 'store']) {
+            const original = trait[method];
+            trait[method] = function (...args) {
+                timing[method] = game.currentTick;
+                delete trait[method];
+                return original.apply(this, args);
+            };
+        }
+        window.__e2eEntryTiming = timing;
         return [cast[unit].id, cast[bunker].id];
     }, [unitKey, bunkerKey]);
     await orderUnits(page, [ids[0]], OrderType.Occupy, ids[1]);
@@ -416,7 +430,8 @@ async function driveIn(page, unitKey, bunkerKey, log) {
         bunkers.push(bunkerRow);
         if (bunkerRow.occupied) {
             log(`  ${unitKey} stored in ${bunkerKey} after ${seconds}s (${poll + 1} polls)`);
-            return { units, bunkers, stored: true };
+            const timing = await page.evaluate(() => window.__e2eEntryTiming);
+            return { units, bunkers, stored: true, timing };
         }
     }
     log(`  ${unitKey} never reached ${bunkerKey} in ${ENTRY_POLLS} polls`);
@@ -668,24 +683,19 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(stored.occupantBodyIs === 'mainObj' && stored.occupantBodyVisible === true,
         'the body (mainObj) of the stored occupant is itself visible (AC-1)',
         { body: stored.occupantBodyIs, bodyVisible: stored.occupantBodyVisible });
-    // The wiki claim: the halves rise once the tank is ON the pad, not while it
-    // is still driving up to it. Every poll before the storing one is the
-    // approach, and none of them may show a half.
-    const beforeStore = westEntry.bunkers.slice(0, -1);
-    expect(beforeStore.every((row) => row.specialVisible.every((visible) => visible === false)),
-        'no half is raised while the tank is still driving up: the walls rise only once it is stored',
-        { polls: beforeStore.length,
-            raisedAt: beforeStore.filter((row) => row.specialVisible.some(Boolean)).map((row) => row.t) });
-    // and then they climb, from the start of the anim to the LoopCount=-1 hold
-    // frame -- the same series the second entry re-asserts below.
-    expect(stored.specialFrames[OPEN_FRONT] <= 2,
-        'the opening pair starts near frame 0 at the moment of the store (AC-2)',
-        { atStore: stored.specialFrames[OPEN_FRONT] });
-
-    // The approach facing, kept for the comparison against the southern entry.
-    // Only the stored value is asserted on: the tank is still turning on the
-    // last poll before the store, so "the facing of the last sample" is a
-    // number that moves between runs.
+    function checkRise(entry) {
+        const { raiseWalls, store } = entry.timing;
+        expect(store - raiseWalls === 15, 'the walls rise 15 ticks before storage', entry.timing);
+        const opening = entry.bunkers.find(row => row.phase === 1);
+        expect(opening && !opening.occupied && opening.wallsUp &&
+            opening.specialVisible[OPEN_FRONT] && opening.specialVisible[OPEN_BACK],
+            'both halves open while the tank is still on the map', { opening });
+        expect(opening.specialFrames[OPEN_FRONT] <= 2,
+            'the opening pair starts near frame 0 (AC-2)', { frame: opening.specialFrames[OPEN_FRONT] });
+        expect(entry.bunkers.filter(row => !row.wallsUp).every(row => !row.specialVisible.some(Boolean)),
+            'all halves stay hidden before the rise', entry.timing);
+    }
+    checkRise(westEntry);
     const westStoredFacing = stored.occupantFacing;
     log(`  facing along the western approach: ${westMoving.map((row) => row.facing).join(' -> ')} `
         + `=> ${westStoredFacing} dug in`);
@@ -693,9 +703,6 @@ export async function run({ page, config, expect, table, section, log }) {
     // ------------------------------------------------------- the engagement
     await caption(page,
         'tank-bunker · occupied: tank between the halves, bunker holds open under fire · AC-1 AC-2 AC-3');
-    // The opening pair is still climbing to its LoopCount=-1 hold frame right
-    // after the store; the engagement is about what the SHOTS do to it, so it
-    // starts once the halves have settled.
     const holdFrame = await waitForHoldFrame(page, 'bunker', log);
     const targetBefore = await page.evaluate(targetProbe, ['target']);
     await caption(page, 'tank-bunker | turret tracks the plant and fires within 11.25 degrees | turret AC-1 AC-2');
@@ -741,12 +748,9 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(Object.keys(watched.openFrames).length === 1 && `${holdFrame}` in watched.openFrames,
         'the open halves hold their one frame on every rendered frame: the shots never restart them',
         { holdFrame, framesSeen: watched.openFrames });
-    // The other half of the climb the store began: frame <= 2 there, the hold
-    // frame here, so the first entry's rise is measured end to end, not just
-    // the second one's.
     expect(holdFrame >= 9,
         'the first entry climbed from frame 0 to the hold frame 9 (AC-2)',
-        { holdFrame, atStore: stored.specialFrames[OPEN_FRONT] });
+        { holdFrame });
     // AC-1 per rendered frame: nothing hides or detaches the dug-in tank while
     // it shoots -- a 200 ms poll would not see a frame of it.
     expect(watched.framesWithNoOccupant === 0
@@ -834,9 +838,7 @@ export async function run({ page, config, expect, table, section, log }) {
     const reopening = await sample(page, stageProbe, { every: POLL_MS, times: 12, arg: ['bunker'] });
     const openSeries = reopening.map((row) => row.specialFrames[OPEN_FRONT]);
     log(`  the opening pair replays ${southStored.specialFrames[OPEN_FRONT]} -> ${openSeries.join(' -> ')}`);
-    expect(southStored.specialFrames[OPEN_FRONT] <= 2,
-        'the opening pair restarts near frame 0 rather than resuming the hold frame it was left on',
-        { atStore: southStored.specialFrames[OPEN_FRONT] });
+    checkRise(southEntry);
     expect(Math.max(...openSeries) >= 9, 'and climbs back to its hold frame',
         { series: openSeries });
 
@@ -845,20 +847,9 @@ export async function run({ page, config, expect, table, section, log }) {
         + `=> ${southStored.occupantFacing} dug in`);
     log(`  dug in: west entry ${westStoredFacing}, south entry ${southStored.occupantFacing} `
         + '(0 = north, 90 = west, 180 = south, 270 = east)');
-    // Measured, against the expectation that two approaches would leave two
-    // facings: they do not. The last driven leg is always the same hop from the
-    // foundation's top-left cell onto the bunker coordinate, so both entries end
-    // south-east whichever side the tank came from. That is a divergence from
-    // retail, which turns the dug-in tank to face south (0x8000) in
-    // UpdateBunker's states 1 and 3 -- a turn this engine does not have, because
-    // it needs the track system. Asserted so the divergence cannot vanish
-    // unnoticed: implementing the turn turns this line red on purpose.
-    expect(southStored.occupantFacing === westStoredFacing,
-        'both approaches end on the same facing: the parking leg, not the approach, sets it',
-        { west: westStoredFacing, south: southStored.occupantFacing });
-    expect(westStoredFacing !== 180,
-        'and it is not retail\'s fixed south: the two dug-in turns of UpdateBunker are not implemented',
-        { dugIn: westStoredFacing, retailSouth: 180 });
+    expect(westStoredFacing === 180, 'the western entrant faces south', { westStoredFacing });
+    expect(southStored.occupantFacing === 180, 'the southern entrant faces south',
+        { south: southStored.occupantFacing });
 
     // ---------------------------------------------------- the walled bunker
     await caption(page,
