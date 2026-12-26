@@ -2,7 +2,7 @@
 import { ObjectType, LandType, spawnCast, revealCast, frameCast, markAction, caption } from '../lib/game.mjs';
 import { gameSpeedState } from '../lib/browser.mjs';
 
-export const description = 'Screen actions at speed 6 ? camera jump, flashing power plant, theme and crater removal';
+export const description = 'Screen actions at speed 6 - camera jump, flashing power plant, theme and crater removal';
 
 export async function run({ page, expect, log }) {
     const speed = await gameSpeedState(page);
@@ -35,7 +35,7 @@ export async function run({ page, expect, log }) {
     const frame = await frameCast(page, null, { padding: 0.55, maxZoom: 1 });
     expect(reveal.clear, 'Plant and crater out of shroud', reveal);
     expect(frame.visible, 'Plant and crater in view', frame);
-    await markAction(page, { caption: 'AC-1, AC-2 ? Jump to the power plant during a camera pan' });
+    await markAction(page, { caption: 'AC-1, AC-2 - Jump to the power plant during a camera pan' });
     const jump = await page.evaluate(async at => {
         const { TriggerExecutorFactory } = await import('/src/game/trigger/TriggerExecutorFactory.ts');
         const { game, localPlayer, worldScene } = window.__ra2debug;
@@ -61,7 +61,7 @@ export async function run({ page, expect, log }) {
     }, anchor);
     expect([jump.next, jump.later].every(p => p.x === anchor.pan.x && p.y === anchor.pan.y),
         'AC-1 AC-2 camera reaches the waypoint and stays there', { jump, anchor });
-    await caption(page, 'AC-3, AC-5 ? Flash the power plant for 120 ticks and queue DefendTheBase');
+    await caption(page, 'AC-3, AC-5 - Flash the power plant for 120 ticks and queue DefendTheBase');
     const start = await page.evaluate(() => {
         const { game, plant } = window.__e2eCast;
         window.__fireScreen(131, plant.name, 120);
@@ -77,7 +77,7 @@ export async function run({ page, expect, log }) {
     });
     expect(track.flash === 0, 'AC-3 flash expired', track);
     expect(track.playing && track.name && track.name === track.wanted, 'AC-5 DefendTheBase playing', track);
-    await caption(page, 'AC-6 ? Remove the crater next to the power plant');
+    await caption(page, 'AC-6 - Remove the crater next to the power plant');
     const result = await page.evaluate(() => {
         const { game, crater } = window.__e2eCast;
         const before = game.world.getAllObjects().includes(crater);
