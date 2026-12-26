@@ -2,7 +2,7 @@ import { MovePositionHelper } from '@/game/gameobject/unit/MovePositionHelper';
 import { RandomTileFinder } from '@/game/map/tileFinder/RandomTileFinder';
 import { fleeFacing8 } from '@/game/gameobject/unit/crush';
 /** Retail's adjacency table 0x89F688 as (rx, ry): N, NE, E, SE, S, SW, W, NW. */
-const ADJACENT_CELLS: readonly [number, number][] = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
+export const ADJACENT_CELLS: readonly [number, number][] = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
 interface Game {
     map: {
         tiles: {

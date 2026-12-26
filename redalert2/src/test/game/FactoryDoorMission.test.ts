@@ -5,7 +5,8 @@ import '@/game/gameobject/trait/HarvesterTrait';
 import { IniFile } from '@/data/IniFile';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
-import { FactoryStatus, FactoryTrait } from '@/game/gameobject/trait/FactoryTrait';
+import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
+import { FactoryDoorStage, FactoryStatus, FactoryTrait } from '@/game/gameobject/trait/FactoryTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { ExitFactoryTask, isOnContactWarFactoryCell } from '@/game/gameobject/task/move/ExitFactoryTask';
 import { TaskRunner } from '@/game/gameobject/task/system/TaskRunner';
@@ -72,6 +73,7 @@ function scene(opts: SceneOpts = {}) {
     const draws: { tick: number; min: number; max: number }[] = [];
     const spawned: { unit: any; tile: any; tick: number }[] = [];
     const units: any[] = [];
+    const ground = new Map<any, any[]>();
     const unload = new MissionControlRules();
     // Any other mission polls far slower, so reading the wrong record shows.
     const other = new MissionControlRules();
@@ -85,6 +87,7 @@ function scene(opts: SceneOpts = {}) {
         rules: { missionControl: (mission: Mission) => mission === Mission.Unload ? unload : other },
         map: {
             tiles: { getByMapCoords: tileAt },
+            getGroundObjectsOnTile: (tile: any) => ground.get(tile) ?? [],
             tileOccupation: {
                 isTileOccupiedBy: (tile: any, building: any) => onFootprint(tile, building),
                 getObjectsOnTileByLayer: () => [],
@@ -186,7 +189,7 @@ function scene(opts: SceneOpts = {}) {
     const clear = (unit: any) => {
         unit.tile = tileAt(unit.tile.rx + 8, unit.tile.ry);
     };
-    return { world, queue, factories, spawned, draws, step, stepUntil, clear, tileAt };
+    return { world, queue, factories, spawned, draws, step, stepUntil, clear, tileAt, ground };
 }
 
 /** Delivers the first unit and returns its spawn tick. */
@@ -389,5 +392,111 @@ describe('the factory link protects a held vehicle (yr-factory-held-unit-chronos
         expect(isOnContactWarFactoryCell(first.unit, s.world.map)).toBe(true);
         first.unit.tile = s.tileAt(first.tile.rx + 40, first.tile.ry);
         expect(isOnContactWarFactoryCell(first.unit, s.world.map)).toBe(false);
+    });
+});
+
+describe('SPEC-PROD-54 gate clearance', () => {
+    function delivery() {
+        const s = scene();
+        const first = deliverFirst(s);
+        const gate = s.tileAt(14, 21);
+        const factory = s.factories[0].factoryTrait;
+        const queued: any[] = [];
+        const stand = (tile = gate, type = ObjectType.Vehicle) => {
+            const tasks: any[] = [];
+            const obj: any = {
+                tile, type, tasks, rules: {}, owner: s.factories[0].owner,
+                isVehicle: () => type === ObjectType.Vehicle,
+                isInfantry: () => type === ObjectType.Infantry,
+                isOverlay: () => type === ObjectType.Overlay,
+                isSmudge: () => type === ObjectType.Smudge,
+                unitOrderTrait: {
+                    getTasks: () => tasks,
+                    addTask: (task: any) => { queued.push(obj); tasks.push(task); },
+                    addTaskNext: (task: any) => tasks.splice(1, 0, task),
+                    canResume: () => true,
+                },
+            };
+            s.ground.set(tile, [...s.world.map.getGroundObjectsOnTile(tile), obj]);
+            return obj;
+        };
+        const poll = () => {
+            const next = s.world.currentTick + POLL_BASE;
+            s.stepUntil(() => s.world.currentTick === next);
+            return factory.debugGetState().doorStage;
+        };
+        return { ...s, first, stand, queued, gate, poll };
+    }
+
+    test('AC-1 AC-5: a blocker skipped mid-step holds past DeployTime until the first empty poll', () => {
+        const s = delivery();
+        const stuck = s.stand();
+        stuck.tasks.push({ isRunning: () => false });
+        stuck.moveTrait = { isMoving: () => true };
+        for (let i = 0; i < 4; i++) expect(s.poll()).toBe(FactoryDoorStage.ClearExit);
+        expect(s.first.unit.moves).toHaveLength(0);
+        s.clear(stuck);
+        expect(s.poll()).toBe(FactoryDoorStage.Release);
+        expect(s.first.unit.moves).toHaveLength(0);
+        expect(s.poll()).toBe(FactoryDoorStage.AwaitClear);
+        expect(s.first.unit.moves).toHaveLength(1);
+    });
+
+    test('AC-2 AC-3: both houses on the gate, then all eight neighbours clockwise from north', () => {
+        const s = delivery();
+        const tank = s.stand();
+        tank.owner = { name: 'enemy' };
+        const gi = s.stand(s.gate, ObjectType.Infantry);
+        const ring = [[14, 20], [15, 20], [15, 21], [15, 22], [14, 22], [13, 22], [13, 21], [13, 20]]
+            .map(([x, y]) => s.stand(s.tileAt(x, y)));
+        s.stand(s.tileAt(15, 21)).onBridge = true;
+        s.poll();
+        const expected = [tank, gi, ...ring];
+        expect(s.queued).toHaveLength(expected.length);
+        expected.forEach((obj, i) => {
+            expect(s.queued[i]).toBe(obj);
+            expect(obj.tasks[0]).toBeInstanceOf(ScatterTask);
+            expect(obj.tasks[0].options?.awayFrom).toEqual(i >= 2 ? { x: 3712, y: 5504 } : undefined);
+        });
+    });
+
+    test('AC-4 AC-6: bridge, reservation, invisible or destroyed unit and decals leave the gate empty', () => {
+        const s = delivery();
+        s.stand().onBridge = true;
+        s.stand().tile = s.tileAt(16, 21);
+        s.stand().rules.invisibleInGame = true;
+        s.stand().isDestroyed = true;
+        s.stand(s.gate, ObjectType.Overlay);
+        s.stand(s.gate, ObjectType.Smudge);
+        s.stand(s.tileAt(15, 22));
+        expect(s.poll()).toBe(FactoryDoorStage.Release);
+        expect(s.queued).toHaveLength(0);
+    });
+
+    test('AC-7: each blocked poll draws once after queueing scatters', () => {
+        const s = delivery();
+        const blocker = s.stand(s.gate, ObjectType.Terrain);
+        const neighbour = s.stand(s.tileAt(15, 22));
+        // Mark the enqueue with a distinct draw. Real ScatterTask draws later on start.
+        neighbour.unitOrderTrait.addTask = () => s.world.generateRandomInt(0, 4);
+        s.poll();
+        s.poll();
+        expect(s.draws.map(d => [d.tick - s.first.tick, d.min, d.max])).toEqual([
+            [0, 0, 2], [14, 0, 4], [14, 0, 2], [28, 0, 4], [28, 0, 2],
+        ]);
+        expect(blocker.tasks).toHaveLength(0);
+    });
+
+    test('AC-8: a running order restarts behind the scatter', () => {
+        const s = delivery();
+        const tank = s.stand();
+        const resumed = {};
+        let cancelled = false;
+        const order = { isRunning: () => true, cancellable: true, duplicate: () => resumed, cancel: () => { cancelled = true; } };
+        tank.tasks.push(order);
+        s.poll();
+        expect(cancelled).toBe(true);
+        expect(tank.tasks[1]).toBeInstanceOf(ScatterTask);
+        expect(tank.tasks[2]).toBe(resumed);
     });
 });

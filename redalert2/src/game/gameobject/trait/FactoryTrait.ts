@@ -20,6 +20,9 @@ import { NotifyProduceUnit } from "@/game/trait/interface/NotifyProduceUnit";
 import { Vector2 } from "@/game/math/Vector2";
 import { NotifyOwnerChange } from "@/game/gameobject/trait/interface/NotifyOwnerChange";
 import { NotifyDestroy } from "@/game/gameobject/trait/interface/NotifyDestroy";
+import { ADJACENT_CELLS } from "@/game/gameobject/unit/ScatterPositionHelper";
+import { tileCenterLeptons } from "@/game/gameobject/unit/crush";
+import { factoryGroundObjects, forceScatterCell } from "@/game/gameobject/unit/scatterContent";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { WaitMinutesTask } from "@/game/gameobject/task/system/WaitMinutesTask";
 import { CallbackTask } from "@/game/gameobject/task/system/CallbackTask";
@@ -311,13 +314,23 @@ export class FactoryTrait {
                 this.doorTimerEndTick = now + Math.trunc((building.rules.deployTime ?? 0) * 900);
                 this.doorStage = FactoryDoorStage.ClearExit;
                 break;
-            case FactoryDoorStage.ClearExit:
-                // ceiling: retail's 0x449540 checks the cell (x+w-1, y+h) and
-                // pushes an object off it before stage 2; the port passes this
-                // stage in one poll, and its exit cell is (x+w, y+h/2).
-                // Upgrade: yr-port row 5.5cn.
-                this.doorStage = FactoryDoorStage.Release;
+            case FactoryDoorStage.ClearExit: {
+                // Retail 0x449540 takes FoundationOutside[10] minus one column,
+                // (4, 1) on the 5x3 foundation of all three war factories.
+                const { rx, ry } = building.tile;
+                const gate = world.map.tiles.getByMapCoords(rx + building.getFoundation().width - 1, ry + 1);
+                if (!gate || !factoryGroundObjects(world, gate).some(obj => obj !== building)) {
+                    this.doorStage = FactoryDoorStage.Release;
+                    break;
+                }
+                forceScatterCell(world, gate);
+                const center = tileCenterLeptons(gate);
+                for (const [dx, dy] of ADJACENT_CELLS) {
+                    const tile = world.map.tiles.getByMapCoords(gate.rx + dx, gate.ry + dy);
+                    if (tile) forceScatterCell(world, tile, center);
+                }
                 break;
+            }
             case FactoryDoorStage.Release:
                 if (now >= this.doorTimerEndTick) {
                     const unit = this.deliveringUnit;

@@ -6,6 +6,22 @@ import type { Game } from "@/game/Game";
 import type { Tile } from "@/game/map/Tile";
 import type { GameObject } from "@/game/gameobject/GameObject";
 
+/** Ground occupants of a factory gate or its neighbours, excluding reservations. */
+export function factoryGroundObjects(game: Game, tile: Tile): GameObject[] {
+    return game.map.getGroundObjectsOnTile(tile).filter((obj: GameObject) =>
+        obj.tile === tile && !obj.onBridge && !obj.isDestroyed && !obj.rules.invisibleInGame &&
+        !obj.isOverlay() && !obj.isSmudge());
+}
+
+/** 0x449540 forces ScatterContent on the ground list, bypassing the mission and house filters. */
+export function forceScatterCell(game: Game, tile: Tile, awayFrom?: { x: number; y: number }): void {
+    for (const obj of factoryGroundObjects(game, tile)) {
+        if (obj.isInfantry() || obj.isVehicle()) {
+            queueScatter(game, obj, awayFrom);
+        }
+    }
+}
+
 /**
  * Retail CellClass::ScatterContent (0x481670, RA2YR_ReSource gamemd.exe.c:
  * 103508-103610) as AircraftClass::Mission_Attack (0x417FE0) calls it after
