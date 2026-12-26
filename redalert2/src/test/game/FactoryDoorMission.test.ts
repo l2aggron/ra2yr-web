@@ -359,3 +359,22 @@ describe('a sale stops the delivery at the door (SPEC-PROD-45)', () => {
         expect(first.unit.tasks.length).toBe(0);
     });
 });
+
+describe('the hand-off goes only to the same building type (yr-factory-handoff-same-type)', () => {
+    for (const [name, taker] of [['GAWEAP', 1], ['NAWEAP', 0]] as const) test(`AC-1: beside a GAWEAP with its door open an idle ${name} ${taker ? 'takes' : 'leaves'} the Ready vehicle`, () => {
+        const s = scene({ factories: 2, items: 2 });
+        s.factories[0].name = 'GAWEAP';
+        s.factories[1].name = name;
+        const first = deliverFirst(s);
+        s.queue.status = QueueStatus.Ready;
+        s.stepUntil(() => first.unit.moves.length > 0);
+        s.stepUntil(() => s.world.currentTick === first.unit.moves[0].tick + 15);
+        s.clear(first.unit);
+        s.stepUntil(() => s.spawned.length > 1);
+        const at = s.factories.findIndex((f: any) => {
+            const { rx, ry } = s.spawned[1].tile;
+            return rx >= f.tile.rx && rx < f.tile.rx + FOUNDATION.width && ry >= f.tile.ry && ry < f.tile.ry + FOUNDATION.height;
+        });
+        expect(at).toBe(taker);
+    });
+});

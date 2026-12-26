@@ -193,6 +193,7 @@ export class FactoryTrait {
             if ((primaryFactory?.warpedOutTrait.isActive() ||
                 primaryFactory === building ||
                 (primaryFactory?.factoryTrait?.isDoorMissionRunning() &&
+                    primaryFactory.name === building.name &&
                     primaryFactory.factoryTrait.type === FactoryType.UnitType)) &&
                 this.type !== FactoryType.BuildingType) {
                 const queue = building.owner.production.getQueueForFactory(this.type);
