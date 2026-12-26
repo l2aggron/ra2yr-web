@@ -1,6 +1,7 @@
 import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
 import { GameMenuController } from '@/gui/screen/game/gameMenu/GameMenuController';
-import { ScreenType } from '@/gui/screen/game/gameMenu/ScreenType';
+import type { Pointer } from '@/gui/Pointer';
+import { needsOsCursor, ScreenType } from '@/gui/screen/game/gameMenu/ScreenType';
 import { EventDispatcher } from '@/util/event';
 import { replayEntry } from '@/game/campaign/CampaignOutcome';
 import type { MissionEntry } from '@/game/gameopts/CampaignGameOpts';
@@ -54,6 +55,16 @@ export class GameMenu {
         return this._onSendMessage.asEvent();
     }
     constructor(private screens: Map<number, any>, private game: any, private localPlayer: any, private chatHistory: any, private gservCon?: any, private isSinglePlayer: boolean = false, private isTournament: boolean = false) { }
+    bindPointer(pointer: Pick<Pointer, 'lock' | 'unlock'>): void {
+        const controller = this.controller!;
+        // lock() does nothing while the browser holds the lock and asks again after Esc or a focus change ended it.
+        controller.onScreenChange.subscribe(screen => {
+            if (controller.isClosing || screen === undefined) return;
+            if (needsOsCursor(screen)) pointer.unlock();
+            else pointer.lock();
+        });
+        this.onCancel.subscribe(() => pointer.lock());
+    }
     init(hud: any): void {
         const controller = this.controller = new GameMenuController(hud);
         for (const [screenType, screen] of this.screens) {

@@ -34,9 +34,18 @@ export class GameMenuController extends Controller {
         this.setMainComponent();
         return await super.popScreen(result);
     }
+    private closing = false;
+    get isClosing(): boolean {
+        return this.closing;
+    }
     async close(): Promise<void> {
-        while (this.getCurrentScreen() || this.screenStack.length) {
-            await this.popScreen();
+        this.closing = true;
+        try {
+            while (this.getCurrentScreen() || this.screenStack.length) {
+                await this.popScreen();
+            }
+        } finally {
+            this.closing = false;
         }
     }
     setHud(hud: Hud): void {
@@ -69,6 +78,7 @@ export class GameMenuController extends Controller {
         }
         this.hud.setMenuContentComponent(this.mainContentComponent);
         this.hud.toggleMenuContentVisibility(this.contentAreaVisible);
+        this._onScreenChange.dispatch(this, this.getCurrentScreenType());
     }
     destroy(): void {
         super.destroy();

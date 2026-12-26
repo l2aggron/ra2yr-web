@@ -1509,11 +1509,11 @@ export class GameScreen extends RootScreen {
             () => this.chronoEffect = undefined,
         );
     }
-    private initGameMenuEvents(menu: any, eva: any, game: any, localPlayer: any, actionQueue: any, actionFactory: any): void {
+    private initGameMenuEvents(menu: GameMenu, eva: any, game: any, localPlayer: any, actionQueue: any, actionFactory: any): void {
+        menu.bindPointer(this.pointer);
         menu.onOpen.subscribe(() => {
             this.radar?.setHeld('menu', true);
             this.missionTimer?.pause('menu');
-            this.pointer.unlock();
             this.playerUi.worldInteraction.setEnabled(false);
             if (this.isSinglePlayer) {
                 // Hold the chrono screen clock while the menu is open (SPEC-TRIG-103).
@@ -1653,7 +1653,6 @@ export class GameScreen extends RootScreen {
                 eva.resume();
                 this.evaPaused = false;
             }
-            this.pointer.lock();
             this.playerUi.worldInteraction.setEnabled(true);
             if (this.isSinglePlayer && this.pausedAtSpeed) {
                 game.desiredSpeed.value = this.pausedAtSpeed;

@@ -452,9 +452,9 @@ export class ReplayScreen extends RootScreen {
         this.disposables.add(bindScriptedView(game, worldScene, playerUi.worldInteraction, () => this.sidebarModel!, this.music));
         this.disposables.add(this.playerUi, () => (this.playerUi = undefined));
     }
-    private initGameMenuEvents(menu: GameMenuType): void {
+    private initGameMenuEvents(menu: GameMenu): void {
+        menu.bindPointer(this.pointer);
         menu.onOpen.subscribe(() => {
-            this.pointer.unlock();
             this.playerUi!.worldInteraction.setEnabled(false);
         });
         menu.onQuit.subscribe(async () => {
@@ -463,7 +463,6 @@ export class ReplayScreen extends RootScreen {
             this.leaveAction();
         });
         menu.onCancel.subscribe(() => {
-            this.pointer.lock();
             this.playerUi!.worldInteraction.setEnabled(true);
         });
     }

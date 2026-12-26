@@ -9,3 +9,7 @@ export enum ScreenType {
     Briefing = 7,
     Saves = 8
 }
+
+export function needsOsCursor(screen: number): boolean {
+    return screen !== ScreenType.Home && screen !== ScreenType.QuitConfirm;
+}
