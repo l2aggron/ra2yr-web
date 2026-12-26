@@ -35,7 +35,7 @@ export class CampaignSelectScreen extends MainMenuScreen {
 
     onEnter(): void {
         const saved = this.prefs.getItem(StorageKey.CampDifficulty);
-        this.difficulty = saved === '2' ? 2 : saved === '0' ? 0 : 1;
+        if (saved === '0' || saved === '1' || saved === '2') this.difficulty = Number(saved) as CampaignDifficulty;
         const labels = ['Easy', 'Normal', 'Hard'].map(name => menuText(this.strings, 'TXT_' + name.toUpperCase(), name));
         const props: CampaignProps = {
             strings: this.strings,
@@ -97,6 +97,8 @@ export class CampaignSelectScreen extends MainMenuScreen {
 
     async onLeave(): Promise<void> {
         this.hover();
+        // Remove the emblems first: a hover during the slide-out has no sprite to animate.
+        this.controller.setMainComponent();
         this.sprites.clear();
         await this.controller.hideSidebarButtons();
     }

@@ -37,8 +37,8 @@ export function CampaignView({ strings, difficulty, getLabel, onDifficulty, onHo
             </React.Fragment>;
         })}
         <style>{`
-            .campaign-slider input[type=range] { width: 100%; margin: 0; pointer-events: auto; }
-            .campaign-slider input[type=text] { position: absolute; top: ${py(27)}px; left: ${px(66)}px;
+            #ra2web-root .campaign-slider input[type=range] { width: 100%; margin: 0; pointer-events: auto; }
+            #ra2web-root .campaign-slider input[type=text] { position: absolute; top: ${py(27)}px; left: ${px(66)}px;
                 width: ${px(75)}px; background: transparent; border: none; color: inherit; text-align: center; }
         `}</style>
         <div className="campaign-slider" style={{ position: 'absolute', left: px(137), top: py(140), width: px(140) }}>

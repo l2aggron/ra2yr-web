@@ -3,7 +3,9 @@ import { IniFile } from '@/data/IniFile';
 import { Strings } from '@/data/Strings';
 import { MainMenuScreenType as Menu } from '@/gui/screen/ScreenType';
 
-const strings = new Strings({ 'GUI:SinglePlayer': 'Solo', 'GUI:Back': 'Back' });
+const strings = new Strings({ 'GUI:SinglePlayer': 'Solo', 'GUI:Back': 'Back',
+    'GUI:NewCampaign': 'k-campaign', 'GUI:LoadSavedGame': 'k-load', 'GUI:Skirmish': 'k-skirmish', 'GUI:MainMenu': 'k-main',
+    TXT_EASY: 'k-easy', TXT_NORMAL: 'k-normal', TXT_HARD: 'k-hard' });
 function sidebar() {
     return {
         buttons: [] as any[], goToScreen: mock(() => {}), showSidebarButtons() {}, toggleMainVideo() {},
@@ -40,7 +42,7 @@ test('fixture AC-3 AC-4 single player routes in order', async () => {
     const menu = sidebar();
     screen.setController(menu);
     screen.onEnter();
-    expect(menu.buttons.map(b => b.label)).toEqual(['New Campaign', 'Load Saved Game', 'Skirmish', 'Main Menu']);
+    expect(menu.buttons.map(b => b.label)).toEqual(['k-campaign', 'k-load', 'k-skirmish', 'k-main']);
     expect(menu.buttons[3].isBottom).toBe(true);
     for (const button of menu.buttons) button.onClick();
     expect(menu.goToScreen.mock.calls).toEqual([[Menu.CampaignSelect], [Menu.LoadGame], [Menu.Skirmish], [Menu.Home]]);
@@ -133,10 +135,24 @@ test('fixture missing scenario cannot start a game', async () => {
     expect(c.alert).toHaveBeenCalledTimes(1);
 });
 
+test('fixture AC-13 leaving removes the emblems before the slide-out ends', async () => {
+    const c = await campaign();
+    const order: string[] = [];
+    c.menu.setMainComponent = () => { order.push('component'); };
+    c.menu.hideSidebarButtons = () => { order.push('sidebar'); };
+    c.emblem(0).onPointerEnter();
+    await c.screen.onLeave();
+    expect(order).toEqual(['component', 'sidebar']);
+    c.screen.onEnter();
+    c.emblem(1).onPointerEnter();
+    c.advance(100);
+    expect(c.frames[1]).toHaveBeenLastCalledWith(1);
+});
+
 test('fixture AC-9 AC-10 AC-14 labels, saved slider and Back', async () => {
     const c = await campaign();
     expect(c.slider().value).toBe(1);
-    expect([0, 1, 2].map(c.slider().getLabel)).toEqual(['Easy', 'Normal', 'Hard']);
+    expect([0, 1, 2].map(c.slider().getLabel)).toEqual(['k-easy', 'k-normal', 'k-hard']);
     c.slider().onChange({ target: { valueAsNumber: 2 } });
     c.menu.buttons.find(b => b.label === 'Back').onClick();
     expect(c.menu.goToScreen).toHaveBeenCalledWith(Menu.SinglePlayer);
