@@ -237,7 +237,8 @@ export class CrateGeneratorTrait implements NotifyTick {
         if (!gameState.isCampaign && unit.owner.country?.isPassive()) return undefined;
         if (crateObject.rules.crateTrigger) {
             gameState.triggers.raiseCratePickup(unit);
-            if (unit.isDestroyed) return undefined;
+            // The trigger can also move the picker onto this crate, which takes it in a nested call.
+            if (unit.isDestroyed || !crateObject.isSpawned) return undefined;
         }
         const slot = this.crates.find(crate => crate.obj === crateObject);
         const solo = this.usesCampaignImage(crateObject, slot, gameState);
@@ -326,7 +327,10 @@ export class CrateGeneratorTrait implements NotifyTick {
         if (gameState.isCampaign && powerup.type !== PowerupType.Unit) return undefined;
         const moneyPowerup = gameState.rules.powerups.powerups.find((p: any) => p.type === PowerupType.Money && p.probShares > 0);
         if (moneyPowerup) {
-            return this.grantPowerup(unit, moneyPowerup, tile, gameState, soloMoney);
+            // Retail loads the data once, before the switch, so a failed Unit crate draws over the Unit entry's
+            // own data (asm:220912-220915, 221458-221491). Stock gives none: 0 to 900.
+            const money = powerup.type === PowerupType.Unit ? { ...moneyPowerup, data: powerup.data || 0 } : moneyPowerup;
+            return this.grantPowerup(unit, money, tile, gameState, soloMoney);
         }
         return undefined;
     }
@@ -523,17 +527,18 @@ export class CrateGeneratorTrait implements NotifyTick {
     getHash(): number {
         const out = [this.crates.length];
         for (const crate of this.crates) {
-            out.push(crate.obj?.id ?? -1, crate.powerup?.type ?? -1);
+            out.push(crate.obj?.id ?? -1, crate.powerup?.type ?? -1, crate.powerup?.solo ? 1 : 0);
             pushHashDouble(out, crate.powerup?.data);
             pushHashDouble(out, crate.ticksLeft);
         }
         return fnv32a(out);
     }
-    debugGetState(): { crates: Array<{ obj: number; powerupType: number; powerupData: number | null; ticksLeft: number }> } {
+    debugGetState(): { crates: Array<{ obj: number; powerupType: number; solo: boolean; powerupData: number | null; ticksLeft: number }> } {
         return {
             crates: this.crates.map((crate) => ({
                 obj: crate.obj?.id ?? -1,
                 powerupType: crate.powerup?.type ?? -1,
+                solo: !!crate.powerup?.solo,
                 powerupData: crate.powerup?.data ?? null,
                 ticksLeft: crate.ticksLeft,
             })),

@@ -1,5 +1,5 @@
 {
-  "version": 13,
+  "version": 14,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -111,7 +111,7 @@
     "CrashDockedUnit": "aafc0a0acc4853fb8bcaeca8",
     "CrashableTrait": "ea7ec34135d0dbf0b136a140",
     "CrateBonuses": "1a1c0d0b1e7de4712f0b3254",
-    "CrateGeneratorTrait": "bf9a5b6aa5613edc4327ef18",
+    "CrateGeneratorTrait": "88bde10a0f8cc8306363deb4",
     "CratePickupEvent": "9e3dce91af624e6be5b2b5fb",
     "CreditsBelowCondition": "e137634cc840faf2ce21bd45",
     "CreditsExceedCondition": "0d813b93656caa6fe7ab32a7",

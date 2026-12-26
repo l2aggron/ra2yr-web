@@ -496,6 +496,8 @@ export class MoveTask extends Task {
         return true;
     }
     onTick(unit: Unit): boolean {
+        // A trigger or the Chronosphere teleported the unit: teleportUnitToTile ended this move.
+        if (!unit.moveTrait.locomotor) return true;
         // A moving unit replans from its waypoint. Do not latch entry on a step that ends outside.
         if (unit.inPlayfield === false && this.game.map.isWithinBounds(unit.tile) &&
             (unit.moveTrait.moveState !== MoveState.Moving || !unit.moveTrait.currentWaypoint ||
@@ -664,6 +666,8 @@ export class MoveTask extends Task {
                         if (crate) {
                             if (this.game.crateGeneratorTrait.peekInsideCrate(crate, this.game) === PowerupType.Unit) {
                                 this.game.crateGeneratorTrait.pickupCrate(unit, crate, this.game);
+                                // Its event 49 can destroy or teleport the picker.
+                                if (unit.isDestroyed || !unit.moveTrait.locomotor) return true;
                                 const spawnedUnit = this.game.map
                                     .getGroundObjectsOnTile(node.tile)
                                     .find((obj) => obj.isUnit() && !obj.onBridge);

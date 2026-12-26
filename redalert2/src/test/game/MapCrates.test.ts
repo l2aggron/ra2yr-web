@@ -5,6 +5,8 @@ import { CrateRules } from "@/game/rules/CrateRules";
 import { PowerupsRules } from "@/game/rules/PowerupsRules";
 import { CrateGeneratorTrait } from "@/game/trait/CrateGeneratorTrait";
 import { NotifyTick } from "@/game/trait/interface/NotifyTick";
+import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
+import { MoveState } from "@/game/gameobject/trait/MoveTrait";
 import { PowerupType as P } from "@/game/type/PowerupType";
 
 import { Game } from "@/game/Game";
@@ -12,7 +14,7 @@ import { CreateCrateExecutor } from "@/game/trigger/executor/CreateCrateExecutor
 
 function setup(value: number, name = "CRATE", replace = false) {
     const trait = new CrateGeneratorTrait(replace);
-    const crate = { value, name, rules: { crateTrigger: true }, tile: {}, dispose: mock(() => {}) };
+    const crate = { value, name, isSpawned: true, rules: { crateTrigger: true }, tile: {}, dispose: mock(() => {}) };
     const owner = { credits: 0, cratesPickedUp: 0, country: { isPassive: () => false }, isCombatant: () => true };
     const unit = { owner, isDestroyed: false };
     const crateRules = new CrateRules().readIni(new IniSection("CrateRules").fromJson({
@@ -232,6 +234,42 @@ test("AC-4 action 108 number zero uses the campaign image in preview and pickup"
         .toEqual([P.Reveal, P.Reveal]);
 });
 
+test("AC-8 a trigger that takes the crate leaves nothing for the outer pickup", () => {
+    const { game, trait, crate, unit, owner, pickup } = setup(8);
+    let nested = false;
+    game.unspawnObject.mockImplementation(() => { crate.isSpawned = false; });
+    game.triggers.raiseCratePickup.mockImplementation(() => {
+        if (nested) return;
+        nested = true;
+        expect(trait.pickupCrate(unit, crate, game)).toBe(P.Reveal);
+    });
+    expect(pickup()).toBeUndefined();
+    expect(game.unspawnObject).toHaveBeenCalledTimes(1);
+    expect(owner.cratesPickedUp).toBe(1);
+});
+
+for (const [solo, credits] of [[true, 4321], [false, 450]] as const) {
+    test(`AC-9 a campaign Unit crate with no unit pays ${solo ? "the solo sum" : "the draw over its own data"}`, () => {
+        const { game, trait, unit, owner } = setup(0);
+        game.isCampaign = true;
+        Object.assign(trait, { grantUnitPowerup: () => false });
+        game.generateRandomInt.mockReturnValue(450);
+        expect(trait.grantPowerup(unit, { type: P.Unit, data: undefined }, {}, game, solo ? 4321 : undefined)).toBe(P.Money);
+        expect(owner.credits).toBe(credits);
+        if (!solo) expect(game.generateRandomInt).toHaveBeenCalledWith(0, 900);
+    });
+}
+
+test("the solo mark of a slot is in the hash and the debug state", () => {
+    const { trait, crate } = setup(0);
+    const slot = { obj: crate, powerup: { type: P.Money, data: 2000, solo: false }, ticksLeft: 1 };
+    Object.assign(trait, { crates: [slot] });
+    const plain = trait.getHash();
+    slot.powerup.solo = true;
+    expect(trait.getHash()).not.toBe(plain);
+    expect(trait.debugGetState().crates[0]).toMatchObject({ solo: true });
+});
+
 for (const type of [P.Armor, P.Firepower, P.Speed, P.Veteran]) {
     test(`campaign repeated ${P[type]} gives no money`, () => {
         const { trait, game, unit, owner } = setup(0);
@@ -253,4 +291,33 @@ test("a campaign Unit crate skips FreeMCV and pays money if there is no unit", (
         vehicleRules: new Map() });
     expect(trait.grantPowerup(unit, { type: P.Unit }, {}, game)).toBe(P.Money);
     expect(owned).not.toHaveBeenCalled();
+});
+
+for (const fate of ["destroyed", "teleported"]) {
+    test(`AC-8 a picker ${fate} by event 49 on a Unit crate ends its move and reserves no cell`, () => {
+        const node = { tile: { rx: 1, ry: 0 } };
+        const crate = { isOverlay: () => true, isUnit: () => false, rules: { crate: true } };
+        const occupySingleTile = mock(() => {});
+        const unit: any = {
+            isDestroyed: false, isInfantry: () => false, isVehicle: () => true, rules: {}, tile: { rx: 0, ry: 0 },
+            moveTrait: { locomotor: {}, moveState: MoveState.PlanMove, currentWaypoint: node, reservedPathNodes: [],
+                velocity: { length: () => 0 }, isDisabled: () => false },
+        };
+        const game: any = {
+            map: { terrain: { getPassableSpeed: () => 1, findObstacles: () => [] }, isWithinBounds: () => true,
+                getGroundObjectsOnTile: () => [crate], tileOccupation: { occupySingleTile } },
+            crateGeneratorTrait: { peekInsideCrate: () => P.Unit, pickupCrate: () => {
+                if (fate === "destroyed") unit.isDestroyed = true;
+                else Object.assign(unit.moveTrait, { locomotor: undefined, moveState: MoveState.Idle });
+            } },
+        };
+        const task = Object.assign(new MoveTask(game, node.tile as any, false), { path: [node] });
+        expect(task.onTick(unit)).toBe(true);
+        expect(occupySingleTile).not.toHaveBeenCalled();
+    });
+}
+
+test("a move ends when its unit was teleported between ticks", () => {
+    const task = new MoveTask({ map: {} } as any, {} as any, false);
+    expect(task.onTick({ moveTrait: { locomotor: undefined, moveState: MoveState.Idle, isDisabled: () => false } } as any)).toBe(true);
 });

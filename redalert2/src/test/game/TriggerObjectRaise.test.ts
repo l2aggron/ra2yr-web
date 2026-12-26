@@ -320,6 +320,23 @@ describe('AC-7..AC-12 the death, capture, entry and crate raises', () => {
     });
 });
 
+describe('SPEC-CRATE-4 event 50 waits for the raise of 49', () => {
+    for (const dies of [true, false]) {
+        test(`the picker ${dies ? 'dies: no 50' : 'lives: one 50'}`, () => {
+            const unit = techno('unit', 'W-tag', true);
+            const { h, seen } = watched([unit]);
+            const raise = h.manager.raiseEvent.bind(h.manager);
+            h.manager.raiseEvent = (...args: any[]) => {
+                if (args[1] === 49 && dies) unit.isDestroyed = true;
+                return (raise as any)(...args);
+            };
+            h.manager.raiseCratePickup(unit);
+            expect(seen).toContainEqual(['W-tag', 49, unit]);
+            expect(h.manager.pendingGameEvents.filter((e: any) => e.type === EventType.CratePickup)).toHaveLength(dies ? 0 : 1);
+        });
+    }
+});
+
 describe('AC-13, AC-14 the event in a raise of its own kind', () => {
     test('1.4b-2b-1 AC-13 each of 6, 7, 29, 38-43, 48, 49 holds in a raise of its kind with no call of its check', () => {
         for (const kind of [6, 7, 29, 38, 39, 40, 41, 42, 43, 48, 49]) {

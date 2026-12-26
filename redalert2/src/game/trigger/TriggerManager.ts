@@ -863,8 +863,12 @@ export class TriggerManager {
             }
         }
     }
+    // ceiling: a team join of this very tick is still queued (tagChanged), so its tag misses the raise.
+    // Upgrade path: apply tag changes inline.
     raiseCratePickup(source: MapObject): void {
         this.raiseGameEvent({ type: EventType.CratePickup, source }, this.context);
+        // Retail leaves before it sets the flag when 49 killed the picker (asm:220609-220616).
+        if ((source as { isDestroyed?: boolean }).isDestroyed) return;
         // Scenario+0x34BE survives until the logic pass, without a second object raise.
         this.pendingGameEvents.push({ type: EventType.CratePickup });
     }
