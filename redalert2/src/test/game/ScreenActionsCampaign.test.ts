@@ -73,3 +73,24 @@ for (const [mapName, counts] of [
         }
     }, 30000);
 }
+
+test.skipIf(!dir)('AC-11 a mission with FreeRadar=yes starts with radar, one without it does not', async () => {
+    const seen = new Set<boolean>();
+    for (const map of ['sov01umd.map', 'all01umd.map', 'sov03umd.map', 'all02umd.map']) {
+        const mapFile = loadMapFile(await loadHeadlessEngine(dir!), map) as any;
+        const game = await createHeadlessGame({
+            mapFile, gameOpts: createCampaignGameOpts(map), gameId: '0', timestamp: 1000, localPlayerName: mapFile.basic.player,
+        });
+        try {
+            game.start();
+            const human = game.getCombatants().find((p: any) => !p.isAi) as any;
+            const powered = [...human.buildings].some((b: any) => b.rules.radar);
+            if (powered) continue;
+            seen.add(mapFile.basic.freeRadar);
+            expect([map, !human.radarTrait.isDisabled()]).toEqual([map, mapFile.basic.freeRadar]);
+        } finally {
+            game.dispose();
+        }
+    }
+    expect(seen.size).toBe(2);
+}, 120000);

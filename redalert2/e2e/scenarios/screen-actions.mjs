@@ -30,7 +30,7 @@ export async function run({ page, expect, log }) {
         const site = game.map.tiles.getByMapCoords(at.rx, at.ry);
         const [plant] = game.getConstructionWorker(localPlayer).placeAt('GAPOWR', site, true);
         window.__e2eCast = { game, plant };
-        const crater = game.createObject(kind, 'CR1');
+        const crater = game.createObject(kind, 'CRATER01');
         game.spawnObject(crater, game.map.tiles.getByMapCoords(at.rx + 4, at.ry));
         window.__e2eCast.crater = crater;
     }, [ObjectType.Smudge, anchor]);

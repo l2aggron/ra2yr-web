@@ -320,3 +320,29 @@ for (const replace of [true, false]) test('small screen AC-5 restore gain after 
         music.dispose();
     }
 });
+
+test('small screen AC-11 FreeRadar: radar with no building and no power, off only in an outage or a storm', () => {
+    const radar = new RadarTrait();
+    const player = { radarTrait: new PlayerRadar(), powerTrait: { level: 0 }, buildings: [] };
+    const enemy = {};
+    const basic = { freeRadar: false };
+    const game = { currentTick: 100, map: { mapFile: { basic } }, traits: { get: () => radar }, getAllPlayers: () => [player],
+        getCombatants: () => [player], alliances: { areAllied: () => false }, events: { dispatch() {} } };
+    const on = () => !player.radarTrait.isDisabled();
+    radar.startFreeRadar(game);
+    expect(on()).toBe(false);
+    basic.freeRadar = true;
+    radar.startFreeRadar(game);
+    expect(on()).toBe(true);
+    radar[NotifyPower.onPowerLow](player, game);
+    expect(on()).toBe(true);
+    fire(game, 139, '60', 0, player);
+    expect(on()).toBe(false);
+    game.currentTick = 159;
+    radar.updateOutages(game);
+    expect(on()).toBe(true);
+    radar[NotifySuperWeaponActivate.onActivate](SuperWeaponType.LightningStorm, enemy, game);
+    expect(on()).toBe(false);
+    radar[NotifySuperWeaponDeactivate.onDeactivate](SuperWeaponType.LightningStorm, enemy, game);
+    expect(on()).toBe(true);
+});

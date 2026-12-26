@@ -268,6 +268,7 @@ export class Game {
         this.currentTick = 0;
         this.currentTime = 0;
         this.botManager.init(this);
+        this.traits.find(RadarTrait)?.startFreeRadar(this);
         this.triggers.init(this);
     }
     // Retail MPGameModeClass::AllyTeams (0x5D74A0) allies every pair of

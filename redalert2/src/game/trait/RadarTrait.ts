@@ -99,14 +99,22 @@ export class RadarTrait {
         }
     }
 
+    /** No building raises the first check on a map with FreeRadar, so the start of the game does. */
+    startFreeRadar(game: any): void {
+        if (!game.map?.mapFile?.basic?.freeRadar) return;
+        for (const player of game.getCombatants()) this.updateRadarForPlayer(player, game);
+    }
+
     private updateRadarForPlayer(player: any, game: any): void {
         if (!player.radarTrait)
             return;
         const wasDisabled = player.radarTrait.isDisabled();
         const shouldDisable = player.radarTrait.outageEndTick > game.currentTick ||
-            ![...player.buildings].find((building: any) => building.rules.radar && !building.warpedOutTrait.isActive()) ||
-            player.powerTrait.level === PowerLevel.Low ||
-            [...this.activeLightningStrikes.entries()].some(([strikePlayer, count]) => count && strikePlayer !== player && !game.alliances.areAllied(strikePlayer, player));
+            [...this.activeLightningStrikes.entries()].some(([strikePlayer, count]) => count && strikePlayer !== player && !game.alliances.areAllied(strikePlayer, player)) ||
+            // FreeRadar skips the power and the building checks, not the outage (0x508DF0, c:222860-222869).
+            !game.map?.mapFile?.basic?.freeRadar && (
+                player.powerTrait.level === PowerLevel.Low ||
+                ![...player.buildings].find((building: any) => building.rules.radar && !building.warpedOutTrait.isActive()));
         player.radarTrait.setDisabled(shouldDisable);
         if (wasDisabled !== shouldDisable) {
             game.events.dispatch(new RadarOnOffEvent(player, !shouldDisable));
