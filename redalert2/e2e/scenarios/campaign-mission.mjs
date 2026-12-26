@@ -1,0 +1,183 @@
+// E2E_MISSION=all03umd E2E_GAME_SPEED=6 bun run e2e campaign-mission
+import path from 'node:path';
+import { caption, frameCast, markAction, revealCast } from '../lib/game.mjs';
+import { beforeMission as collectErrors } from '../lib/moonMission.mjs';
+import { paths } from '../../src/test/support/missionSteps.ts';
+
+export const description = 'AC-9/10 | From campaign input lock to the mission score at speed 6';
+export const boot = 'mission';
+const map = (process.env.E2E_MISSION || 'all03umd').toLowerCase().replace(/\.map$/, '');
+export const mission = map + '.map';
+export const gameId = 'seed1';
+export const timestamp = 1765670400000;
+export const difficulty = 'normal';
+
+export function beforeMission(page) {
+    const errors = collectErrors(page);
+    // toMission lets the renderer settle for eight seconds. Gate the very first
+    // turn synchronously when GameScreen publishes itself, before the loop starts.
+    const ready = page.addInitScript(() => {
+        const debug = window.__ra2debug ??= {};
+        Object.defineProperty(debug, 'gameScreen', {
+            configurable: true,
+            set(screen) {
+                Object.defineProperty(debug, 'gameScreen', { value: screen, writable: true, configurable: true });
+                const turns = screen.gameTurnMgr;
+                window.__missionTurn = turns.doGameTurn.bind(turns);
+                turns.doGameTurn = () => true;
+            },
+        });
+    });
+    return { errors, ready };
+}
+
+// Use the same retail files as the page. Keep only the timing evidence across disposal.
+async function baseline(win, limit) {
+    const { openMission, runMission } = await import('../../src/test/support/missionRun.ts');
+    const game = await openMission(map);
+    try {
+        const { links, lockTicks, tick, kills } = runMission(game, win, 'win', limit);
+        return { links, unlock: lockTicks[1], tick, kills };
+    } finally {
+        game.dispose();
+        Bun.gc(true);
+    }
+}
+
+export async function run({ page, config, log, expect, missionErrors }) {
+    const { ready, errors } = missionErrors;
+    await ready;
+    if (!Object.hasOwn(paths, map)) throw Error('Unknown E2E_MISSION ' + map);
+    const { win, limitTicks = 4000 } = paths[map];
+    const reference = await baseline(win, limitTicks);
+    const label = (ac, id, text) => map + ' | ' + id + ' | AC-' + ac + ' | Speed 6\n' + text;
+    // ceiling: the harness can trim the lead but cannot pause Playwright video between shots.
+    const shot = name => page.screenshot({ path: path.join(config.outDir, map + '-' + name + '.png') });
+    const settings = await page.evaluate(async ({ map, attacks }) => {
+        const { livePump, walkMission } = await import('/src/test/support/missionWalk.ts');
+        const { paths } = await import('/src/test/support/missionSteps.ts');
+        const debug = window.__ra2debug;
+        const { game, gameScreen, actionsApi } = debug;
+        const { worldInteraction } = gameScreen.playerUi;
+        const { win, limitTicks } = paths[map];
+        const state = window.__missionState = { hold: 'start', links: [], locks: [], tick: game.currentTick };
+        const ids = new Set(win.map(step => step.id));
+        const walk = walkMission(game, actionsApi, win, 'win', limitTicks, 0, undefined, {
+            lock(locked, tick) {
+                state.locks.push({ locked, tick, ui: worldInteraction.isInputLocked() });
+                if (state.locks.length === 1) state.hold = 'opening';
+            },
+            link(id, tick) {
+                if (!ids.has(id)) return;
+                state.links.push([id, tick]);
+                if (!state.attack) game.debugText.value = map + ' | ' + id +
+                    (state.locks.length < 2 ? ' | AC-9 | Opening' : ' | AC-10 | Mission progress');
+            },
+            attack(id, target, units) {
+                if (--attacks) return;
+                state.attack = { id, name: target.name, tick: game.currentTick };
+                window.__e2eCast = { target, units };
+                state.hold = 'attack';
+            },
+        });
+        const pump = livePump(game, walk);
+        const step = error => {
+            try {
+                const report = pump(error);
+                if (report) state.end = { result: report.result, kills: report.kills };
+            } catch (failure) {
+                state.error = String(failure);
+            }
+        };
+        window.addEventListener('error', event => step(Error(event.message)));
+        window.addEventListener('unhandledrejection', event => step(Error(String(event.reason))));
+        // Resume after each turn, even the last one in a frame or the mission.
+        // actionsApi writes to the very queue the next call drains for mouse orders.
+        gameScreen.gameTurnMgr.doGameTurn = stamp => {
+            if (state.error || state.hold) return true;
+            const advanced = window.__missionTurn(stamp);
+            state.tick = game.currentTick;
+            step();
+            if (state.attack && !state.impact && window.__e2eCast.target.isDestroyed) {
+                state.impact = state.tick;
+                state.hold = 'impact';
+            }
+            return advanced;
+        };
+        step();
+        return { speed: game.gameOpts.gameSpeed, difficulty: game.gameOpts.campaign.difficulty,
+            rate: game.speed.value * 15, tick: game.currentTick };
+    }, { map, attacks: reference.kills.length });
+    expect(Number(config.gameSpeed) === 6 && settings.speed === 6 && settings.difficulty === 1,
+        'AC-9 speed 6 and normal difficulty', settings);
+    expect(settings.tick === 0, 'AC-9 attached before tick zero', settings.tick);
+    const time = tick => tick + ' ticks (' + (tick / settings.rate).toFixed(2) + ' s at speed 6)';
+    const release = () => page.evaluate(() => { window.__missionState.hold = null; });
+    const read = () => page.evaluate(() => window.__missionState);
+    await markAction(page, { caption: label(9, win[0].id, 'Opening with player input locked') });
+    await release();
+    // Allow four times the nominal path duration for slow rendering, plus movies and score transitions.
+    const deadline = Date.now() + 120000 + 4000 * limitTicks / settings.rate;
+    let state = await read();
+    let clear = false, visible = false;
+    while (!state.error && !state.end && !errors.length && Date.now() < deadline) {
+        if (state.hold === 'opening') {
+            await page.waitForTimeout(350);
+            await shot('opening');
+            await release();
+        } else if (state.hold === 'attack') {
+            const { id, name, tick } = state.attack;
+            log('Last attack ' + id + ' at ' + time(tick));
+            await caption(page, label(10, id, 'Final attack on ' + name));
+            // Scouting in the walk already required natural visibility before the order.
+            // ceiling: revealCast also clears the surrounding tiles for the recording.
+            clear = (await revealCast(page)).clear;
+            visible = (await frameCast(page)).visible;
+            await page.waitForTimeout(4000);
+            await shot('attack');
+            await release();
+        } else if (state.hold === 'impact') {
+            log('Target destroyed at ' + time(state.impact));
+            await caption(page, label(10, state.attack.id, state.attack.name + ' destroyed'));
+            await page.waitForTimeout(4000);
+            await release();
+        }
+        await page.waitForTimeout(250);
+        state = await read();
+    }
+    log(map + ' stopped at ' + time(state.tick) + ', headless ' + time(reference.tick));
+    const [lock, open] = state.locks;
+    if (open) log('Input opened at ' + time(open.tick));
+    expect(!state.error && state.end, 'AC-10 walk completed', state.error ?? errors[0] ?? time(state.tick));
+    expect(lock?.locked && lock.ui, 'AC-9 player input locked', lock);
+    expect(open?.locked === false && open.ui === false && lock?.tick < open.tick, 'AC-9 player input reopened', open);
+    // Both probes run in the turn itself. Rendering can delay a frame but cannot cost a tick.
+    expect(open?.tick === reference.unlock, 'AC-9 input opens at ' + time(reference.unlock), open);
+    for (const [index, [id, tick]] of reference.links.entries()) {
+        const actual = state.links[index];
+        expect(actual?.[0] === id && actual[1] === tick, 'AC-10 link ' + id + ' at ' + time(tick), actual);
+    }
+    expect(clear, 'AC-10 final attack out of shroud');
+    expect(visible, 'AC-10 final attack inside viewport');
+    const kill = state.end?.kills.at(-1);
+    expect(kill?.weapon && kill.target === state.attack?.name && kill.tick >= state.attack.tick,
+        'AC-10 ordered weapon killed the final target', kill);
+    expect(state.end?.result === 'win', 'AC-10 ended in victory', state.end);
+    const score = page.locator('.mission-score');
+    if (state.end && !errors.length) {
+        await score.waitFor({ state: 'visible', timeout: 60000 }).catch(error => log(String(error)));
+    }
+    const shown = await score.isVisible();
+    expect(shown, 'AC-10 mission score opened');
+    if (shown) {
+        await page.evaluate(text => {
+            const line = document.createElement('div');
+            line.style.cssText = 'position:fixed;top:0;left:0;z-index:2147483647;background:black;color:white;font:16px sans-serif;white-space:pre';
+            line.textContent = text;
+            document.body.append(line);
+        }, label(10, win.at(-1).id, 'Victory and mission score'));
+        await page.waitForTimeout(3000);
+        await shot('score');
+    }
+    expect(errors.length === 0, 'AC-10 no page errors', errors.join(' | '));
+}
