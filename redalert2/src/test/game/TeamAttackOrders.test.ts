@@ -590,6 +590,42 @@ function entrySquad(own = true) {
     return { ...s, b, garrison, health };
 }
 
+for (const mission of [Mission.Enter, Mission.Capture, Mission.Sabotage]) {
+    for (const occupier of [false, true]) {
+        test('entry AC-14 keep ' + Mission[mission] + ', occupier=' + occupier, () => {
+            const { team, orders, unit } = entrySquad();
+            Object.assign(unit.rules, { occupier });
+            const task = fakeTask(TaskStatus.Running, mission);
+            orders.tasks.push(task);
+            team.coordinateAttack();
+            expect(orders.calls).toEqual([]);
+            expect(orders.tasks[0]).toBe(task);
+            task.status = TaskStatus.Finished;
+            team.coordinateAttack();
+            expect(orders.tasks.some(t => t instanceof GarrisonBuildingTask)).toBe(occupier);
+        });
+    }
+}
+
+for (const restart of [false, true]) {
+    test('entry SPEC-TEAM-94 change target while walking, restart=' + restart, () => {
+        const { team, orders, enemy, attacks } = entrySquad();
+        team.coordinateAttack();
+        const entry = orders.tasks[0];
+        entry.status = TaskStatus.Running;
+        if (restart) {
+            team.restartLine = true;
+            team['step']();
+            expect(team.missionTarget).toBeUndefined();
+        }
+        const next = building(enemy, 24, 10);
+        team.assignMissionTarget(next);
+        expect(entry.status).not.toBe(TaskStatus.Running);
+        team.coordinateAttack();
+        expect(attacks()[0]?.obj === next).toBe(true);
+    });
+}
+
 for (const own of [true, false]) {
     test('entry AC-1,2,7 one order until limbo, own=' + own, () => {
         const { team, orders, unit, b } = entrySquad(own);
@@ -674,7 +710,7 @@ test('entry AC-6 red health and human control each block entry', () => {
     game.isCampaign = true;
     owner.isInPlayerControl = true;
     team.coordinateAttack();
-    expect(orders.tasks.length).toBe(0);
+    expect((orders.tasks[0] as any)?.options.force).toBe(true);
     owner.isInPlayerControl = false;
     team.coordinateAttack();
     expect(orders.tasks[0]).toBeInstanceOf(GarrisonBuildingTask);
@@ -698,7 +734,10 @@ test.skipIf(!gameRes.dir)('entry AC-3 real weapons accept only the exceptional a
     const { game, owner, near } = await battle();
     try {
         const coil = game.createObject(ObjectType.Building, 'TESLA');
-        game.changeObjectOwner(coil, owner);
+        const ally = game.getCombatants().find((p: any) => !p.isAi);
+        game.alliances.makeAlly(owner, ally);
+        game.alliances.makeAlly(ally, owner);
+        game.changeObjectOwner(coil, ally);
         game.spawnObject(coil, near(game, owner, 9, 5));
         const unit = game.createUnitForPlayer(game.rules.getObject('SHK', ObjectType.Infantry), owner);
         game.spawnObject(unit, near(game, owner, 5, 5));
@@ -711,6 +750,8 @@ test.skipIf(!gameRes.dir)('entry AC-3 real weapons accept only the exceptional a
         game.spawnObject(gi, near(game, owner, 6, 5));
         Object.assign(gi, { team: { focus: coil }, berserkTrait: { isActive: () => true } });
         expect(gi.attackTrait.selectWeaponVersus(gi, target, game, false, false, true)?.rules.name).toBe('M60');
+        expect(unit.attackTrait.selectWeaponVersus(unit, target, game, false, true, true)).toBeUndefined();
+        expect(gi.attackTrait.selectWeaponVersus(gi, target, game, false, true, true)).toBeUndefined();
         unit.team = gi.team = undefined;
     } finally {
         game.dispose();

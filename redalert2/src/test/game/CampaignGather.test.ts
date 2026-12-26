@@ -156,13 +156,14 @@ for (const id of [47, 58]) test('AC-10 missing structure ' + id, () => {
     expect(s.team.stepCompleted).toBe(true);
 });
 
-test('AC-11 attack own structure on the waypoint level', () => {
+test('AC-11 select own structure on the waypoint level, without fire', () => {
     const s = scene();
     Object.assign(s.cell, { onBridgeLandType: 0 });
     const plant = building(s.own, 40, 20);
     plant.onBridge = true;
     expect(s.run(59, 7)).toBe(plant);
-    expect(s.leader.unitOrderTrait.tasks.some(t => t instanceof AttackTask)).toBe(true);
+    // Line 59 selects an own structure, but a computer house never fires at an ally (SPEC-TEAM-156).
+    expect(s.leader.unitOrderTrait.tasks.some(t => t instanceof AttackTask)).toBe(false);
 });
 
 test('AC-12 no attack on tank', () => {

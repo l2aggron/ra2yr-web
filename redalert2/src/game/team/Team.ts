@@ -1426,7 +1426,8 @@ export class Team {
      *    - TarCom: an object target matches the current target's object; a cell target matches a
      *      current target with no object whose cell is that cell. Its `dropTarget` passes that
      *      target's (empty) object, which is what AttackTrait's gate compares.
-     *    - NavCom: the port's NavCom is a cell (`navCom`). A cell target matches that cell; an
+     *    - NavCom: a live garrison entry matches the building. For moves (`navCom`),
+     *      a cell target matches the destination cell and an
      *      object target matches the cell the object stands on (`targetTile`), the cell a move
      *      to the object heads for.
      * 2. The Focus (+0x40) takes the new target WHEN it equals the old +0x3C or is empty
@@ -1457,7 +1458,10 @@ export class Team {
                 const tarCom = matches(current);
                 removePendingAttacks(member, matches);
                 const nav = navCom(member);
-                const navMatch = !!nav && !!oldTile && sameCell(nav, oldTile);
+                // An entry order sets NavCom to the building itself (SPEC-TEAM-94).
+                const navMatch = (!!nav && !!oldTile && sameCell(nav, oldTile)) ||
+                    (oldObject && member.unitOrderTrait?.getTasks().some(task =>
+                        task instanceof GarrisonBuildingTask && isLive(task) && task.target === old));
                 if (tarCom || navMatch) {
                     this.queueGuard(member);
                     if (tarCom) {
@@ -1570,13 +1574,16 @@ export class Team {
         const { mission, tarCom } = attackState(member);
         // ceiling: add the Infiltrate branch with action 15 and the Unload exemption with
         // DeployToFire and the AI deployment test of 0x736D50.
-        const keep = mission === Mission.Attack ||
-            mission === Mission.Enter || mission === Mission.Capture || mission === Mission.Sabotage;
         const orders = member.unitOrderTrait;
-        // Coordinate_Attack preserves Capture (c:619361-619389). Entry tasks
-        // have no TarCom. Once the task ends, reconsider the building.
-        if (orders?.getTasks().some(task => task instanceof GarrisonBuildingTask &&
-            isLive(task) && task.target === obj)) return;
+        // Coordinate_Attack skips missions 7, 8 and 17 (c:619370-619373).
+        // A finished task can still report its mission until it leaves the queue.
+        if (orders?.getTasks().some(task => {
+            if (!isLive(task)) return false;
+            const order = task.getMission();
+            return task instanceof MoveToDockTask || order === Mission.Enter ||
+                order === Mission.Capture || order === Mission.Sabotage;
+        })) return;
+        const keep = mission === Mission.Attack;
         if (keep && validTarget(tarCom) && tarCom?.obj !== obj) return;
 
         const attack = member.attackTrait;
@@ -1589,12 +1596,14 @@ export class Team {
             orders.addTask(new GarrisonBuildingTask(this.game, obj));
             return;
         }
-        // TechnoClass::AI, c:630460-630491. The secondary warhead flag
+        // TechnoClass::AI, c:630455-630491. The secondary warhead flag
         // at +344 is ElectricAssault (Tesla Trooper charging a coil).
         const secondary = member.secondaryWeapon as { warhead?: { rules: { electricAssault?: boolean } } } | undefined;
         const charge = obj?.type === ObjectType.Building && (obj as any).rules.overpowerable &&
             secondary?.warhead?.rules.electricAssault;
-        if (obj && this.game.isAlliedWithObject(member, obj) && !member.berserkTrait?.isActive() && !charge) {
+        const allied = obj && this.game.isAlliedWithObject(member, obj);
+        const humanAlly = allied && member.owner && isHumanControlled(member.owner, this.game.isCampaign);
+        if (allied && !humanAlly && !member.berserkTrait?.isActive() && !charge) {
             if (attack?.currentTarget?.obj === obj) {
                 attack.dropTarget(member, obj);
                 this.applyIdleOrder(member, "guard");
@@ -1604,7 +1613,7 @@ export class Team {
             return;
         }
         if (keep && validTarget(tarCom)) return;
-        const force = !obj;
+        const force = !obj || !!humanAlly;
         const weapon = attack?.selectWeaponVersus(member, target, this.game, force, false, true);
         if (!attack || !weapon) {
             if (!keep) this.queueGuard(member);
