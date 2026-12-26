@@ -148,6 +148,21 @@ export async function run({ page, config, log, expect, missionErrors }) {
                 window.__ra2debug.game.events.dispatch(new TriggerCameraPanEvent(window.__e2eCast.target.tile));
             });
             const framed = await frameCast(page);
+            // The rectangle's centre is off the cast's when a corner is empty: centre on the drawn objects.
+            await page.waitForTimeout(250);
+            framed.pan = await page.evaluate(() => {
+                const { worldScene: scene, renderableManager } = window.__ra2debug;
+                const { target, units } = window.__e2eCast;
+                const at = [target, ...units].map(object => (renderableManager.getRenderableByGameObject(object)?.getPosition?.()
+                    ?? object.position.worldPosition).clone().project(scene.camera));
+                const middle = values => (Math.min(...values) + Math.max(...values)) / 2;
+                const zoom = scene.cameraZoom.getZoom(), pan = scene.cameraPan.getPan();
+                scene.cameraPan.setPan({
+                    x: Math.round(pan.x + middle(at.map(p => p.x)) * scene.viewport.width / 2 / zoom),
+                    y: Math.round(pan.y - middle(at.map(p => p.y)) * scene.viewport.height / 2 / zoom),
+                });
+                return scene.cameraPan.getPan();
+            });
             await page.waitForTimeout(4000);
             await shot('attack');
             // framed.visible judges the tile rectangle around the cast, whose empty corners can leave the
