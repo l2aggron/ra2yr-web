@@ -56,6 +56,8 @@ export async function run({ page, config, expect, table }) {
             option.value = previous;
             return { rows, colour: debug.theater.ovlPalette.getColorAsHex(8) };
         };
+        // `freeze` stops both, and the yard is out of range until the tank has driven a little.
+        attacker.moveTrait.setDisabled(false);
         attacker.attackTrait.setDisabled(false);
     }, EventType.WeaponFire);
     let result;
