@@ -1,7 +1,7 @@
 import { jsx } from '@/gui/jsx/jsx';
 import { HtmlView } from '@/gui/jsx/HtmlView';
 import { ReplaySel } from '@/gui/screen/replay/ReplaySel';
-import { Replay } from '@/network/gamestate/Replay';
+import { Replay, replayTimestamp } from '@/network/gamestate/Replay';
 import { ScreenType } from '@/gui/screen/ScreenType';
 import { KeepReplayBox } from '@/gui/screen/replay/KeepReplayBox';
 import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
@@ -449,7 +449,7 @@ export class ReplaySelScreen extends MainMenuScreen {
                 color: string;
             }> | undefined;
             if (gameOpts) {
-                const randomGen = GameOptRandomGen.factory(header.gameId, header.gameTimestamp);
+                const randomGen = GameOptRandomGen.factory(header.gameId, replayTimestamp(header, gameOpts.humanPlayers.length));
                 const generatedColors = randomGen.generateColors(gameOpts as any);
                 const availableColors = this.getAvailablePlayerColors();
                 players = gameOpts.humanPlayers

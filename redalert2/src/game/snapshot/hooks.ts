@@ -1,3 +1,4 @@
+import { AiDifficulty } from '../gameopts/GameOpts';
 import { DummyBot } from '../bot/DummyBot';
 import { BuiltInBotAdapter } from '../ai/thirdpartbot/builtIn/BuiltInBotAdapter';
 import { BuiltInBot } from '../ai/thirdpartbot/builtIn/bot/bot';
@@ -26,6 +27,10 @@ export function isScreenEvent(owner: any, key: string, value: unknown) {
 }
 
 export function canSnapshot(game: any): boolean {
+    // A Custom slot can resolve to a different adapter after an upload.
+    for (const ai of game.gameOpts?.aiPlayers ?? []) {
+        if (ai?.difficulty === AiDifficulty.Custom) return false;
+    }
     for (const adapter of game.botManager?.bots?.values() ?? []) {
         if (adapter instanceof DummyBot) continue;
         if (!(adapter instanceof BuiltInBotAdapter) || !((adapter as any).innerBot instanceof BuiltInBot)) return false;

@@ -42,6 +42,10 @@ export function skirmishTimestamp(replay: Pick<Replay, 'gameTimestamp'>) {
     return replay.gameTimestamp * 1000;
 }
 
+export function replayTimestamp(replay: Pick<Replay, 'gameTimestamp'>, humanCount: number) {
+    return humanCount === 1 ? skirmishTimestamp(replay) : replay.gameTimestamp;
+}
+
 export class Replay {
     public static readonly extension = '.ra2replay';
 

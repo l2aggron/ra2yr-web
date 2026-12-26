@@ -16,7 +16,7 @@ import { EvaSpecs } from '@/engine/sound/EvaSpecs';
 import { HudFactory } from '@/gui/screen/game/HudFactory';
 import { Minimap } from '@/gui/screen/game/component/Minimap';
 import { SideType } from '@/game/SideType';
-import { skirmishTimestamp } from '@/network/gamestate/Replay';
+import { replayTimestamp } from '@/network/gamestate/Replay';
 import { ReplayTurnManager } from '@/network/gamestate/ReplayTurnManager';
 import { ActionFactory } from '@/game/action/ActionFactory';
 import { ActionFactoryReg } from '@/game/action/ActionFactoryReg';
@@ -236,7 +236,7 @@ export class ReplayScreen extends RootScreen {
         this.pointer.lock();
         this.pointer.setVisible(false);
         await this.music?.play(MusicType.Loading);
-        const { gameId, gameTimestamp, gameOpts, engineVersion, modHash } = params.replay;
+        const { gameId, gameOpts, engineVersion, modHash } = params.replay;
         let errorMessage: string | undefined;
         if (engineVersion !== this.engineVersion) {
             errorMessage = this.strings.get("GUI:ReplayVersionMismatch", engineVersion);
@@ -268,7 +268,7 @@ export class ReplayScreen extends RootScreen {
             }
             const mapFile = new MapFile(mapFileData);
             const solo = gameOpts.humanPlayers.length === 1;
-            const timestamp = solo ? skirmishTimestamp(params.replay) : gameTimestamp;
+            const timestamp = replayTimestamp(params.replay, gameOpts.humanPlayers.length);
             gameData = await this.gameLoader.load(gameId, timestamp, gameOpts, mapFile, undefined, solo, loadingScreenApi);
         }
         catch (error: any) {

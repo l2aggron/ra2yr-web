@@ -15,13 +15,14 @@ export class ObserverUi {
         return this._onPlayerChange.asEvent();
     }
     constructor(private game: any, private player: any, private sidebarModel: any, private replay: any, private renderer: any, private worldScene: any, private sound: any, private worldInteractionFactory: any, private gameMenu: any, private runtimeVars: any, private strings: any, private renderableManager: any, private messageBoxApi: any, private discordUrl?: string) { }
-    init(hud: any): void {
+    init(hud: any, restore?: () => void): void {
         this.worldInteraction = this.worldInteractionFactory.create();
         this.worldInteraction.init();
         this.disposables.add(this.worldInteraction);
         this.initKeyboardCommands(this.worldInteraction);
         this.initGameEventListeners();
         this.initHudEventListeners(hud);
+        restore?.();
     }
     handleHudChange(hud: any): void {
         this.initHudEventListeners(hud);

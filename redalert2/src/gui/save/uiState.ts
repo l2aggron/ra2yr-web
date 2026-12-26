@@ -28,7 +28,7 @@ export function apply(state: UiState,
     scene: { cameraZoom: Pick<CameraZoom, 'setZoom'>; cameraPan: Pick<CameraPan, 'setPan'> },
     sidebar: Pick<SidebarModel, 'activeTabId' | 'powerGenerated' | 'powerDrained'>,
     interaction: Pick<WorldInteraction, 'setInputLocked'>,
-    player: { powerTrait: Pick<Player['powerTrait'], 'power' | 'drain'> },
+    player: { powerTrait?: Pick<Player['powerTrait'], 'power' | 'drain'> },
     sound: SoundHandler): void {
     // WorldView recomputes the limits synchronously. setPan clamps its argument in place.
     scene.cameraZoom.setZoom(state.zoom);
@@ -36,6 +36,7 @@ export function apply(state: UiState,
     // An empty tab can still be active when the house has no production.
     sidebar.activeTabId = state.tab;
     interaction.setInputLocked(state.inputLocked);
+    if (!player?.powerTrait) return;
     sidebar.powerGenerated = player.powerTrait.power;
     sidebar.powerDrained = player.powerTrait.drain;
     sound.seedQueueStatuses();

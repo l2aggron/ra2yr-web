@@ -16,7 +16,8 @@ import { encode, restore, compress, decompress } from './index';
 import { Engine } from '@/engine/Engine';
 import { ActionQueue } from '@/game/action/ActionQueue';
 import { AiDifficulty, type GameOpts } from '@/game/gameopts/GameOpts';
-import { NO_TEAM_ID } from '@/game/gameopts/constants';
+import { MapDigest } from '@/engine/MapDigest';
+import { RANDOM_COLOR_ID, RANDOM_COUNTRY_ID, RANDOM_START_POS, NO_TEAM_ID } from '@/game/gameopts/constants';
 import { Rules } from '@/game/rules/Rules';
 import {
     createHeadlessGame,
@@ -45,8 +46,8 @@ const SEED_GAME_ID = process.env.SKIRMISH_CASE === 'replay' ? '0' : 'determinism
 const SEED_TIMESTAMP = 1_765_670_400_000;
 const SCRIPTED_PLAYER = 'Scripted';
 
-async function start(engine: HeadlessEngine, recording?: Replay, playback?: Replay) {
-    const mapFile = loadMapFile(engine, MAP_NAME);
+async function start(engine: HeadlessEngine, recording?: Replay, playback?: Replay, lobby = false) {
+    const mapFile = loadMapFile(engine, lobby ? 'xmp27t8.map' : MAP_NAME);
     // Engine.rules, not Engine.getRules(): the getter prints the whole IniFile.
     const rules = new Rules(Engine.rules!);
     const countries = rules.getMultiplayerCountries().map((country) => country.name);
@@ -83,6 +84,18 @@ async function start(engine: HeadlessEngine, recording?: Replay, playback?: Repl
             colorId: i + 1, startPos: i + 1, teamId: NO_TEAM_ID,
         })),
     };
+    if (lobby) {
+        const file = engine.vfs.openFile('xmp27t8.map');
+        const seat = { countryId: RANDOM_COUNTRY_ID, colorId: RANDOM_COLOR_ID, startPos: RANDOM_START_POS, teamId: NO_TEAM_ID };
+        const slots = [AiDifficulty.Easy, AiDifficulty.Normal, AiDifficulty.Brutal, AiDifficulty.Medium];
+        Object.assign(gameOpts, {
+            hostTeams: false, maxSlots: 8, mapName: 'xmp27t8.map',
+            mapDigest: MapDigest.compute(file), mapSizeBytes: file.getSize(),
+            humanPlayers: [{ ...seat, name: SCRIPTED_PLAYER }],
+            aiPlayers: Array.from({ length: 8 }, (_, i) => i && i <= slots.length
+                ? { ...seat, difficulty: slots[i - 1], customBotId: undefined } : undefined),
+        });
+    }
     const game = await createHeadlessGame({
         mapFile, gameOpts: playback?.gameOpts ?? gameOpts, gameId: playback?.gameId ?? SEED_GAME_ID,
         timestamp: playback ? skirmishTimestamp(playback) : SEED_TIMESTAMP, localPlayerName: SCRIPTED_PLAYER,
@@ -262,3 +275,32 @@ test.skipIf(!res.dir || process.env.SKIRMISH_CASE === 'replay')(large ? 'AC-68/6
         a.dispose();
     }
 }, 600_000);
+
+test.skipIf(!res.dir || !!process.env.SKIRMISH_CASE || !!phase || large)('AC-70 lobby snapshot through GameScreen', async () => {
+    (globalThis as any).window ??= globalThis;
+    (globalThis as any).THREE ??= await import('three');
+    const { GameScreen } = await import('@/gui/screen/game/GameScreen');
+    const replay = new Replay();
+    const match = await start(await loadHeadlessEngine(res.dir!), replay, undefined, true);
+    try {
+        const { game, queue } = match;
+        match.turns.doGameTurn(0);
+        expect(game.botManager.bots.size).toBe(4);
+        Object.assign(replay, { gameId: game.id, gameTimestamp: SEED_TIMESTAMP / 1000, gameOpts: game.gameOpts });
+        const pausedAtSpeed = game.speed.value;
+        game.speed.value = Number.EPSILON;
+        const screen = Object.assign(Object.create(GameScreen.prototype), {
+            replay, gameAnimationLoop: {}, engineVersion: 'test', pausedAtSpeed, saveDigest: '00000000',
+            missionTimer: { elapsed: () => 100 }, saveCamera: () => ({ x: 0, y: 0 }),
+            activeWorldScene: { cameraZoom: { getZoom: () => 1 } }, sidebarModel: { activeTabId: 0 },
+            playerUi: { worldInteraction: { isInputLocked: () => false } },
+        });
+        const bytes = await screen.snapshotFile(game, queue, 'Lobby');
+        const result = await readHeader(new Blob([bytes]));
+        if (result.status !== 'ok' || result.header.kind !== 'skirmish') throw Error('Expected skirmish');
+        expect(result.header.gameOpts).toEqual(JSON.parse(JSON.stringify(game.gameOpts)));
+        expect((await result.readBody())?.snapshot.tick).toBe(game.currentTick);
+    } finally {
+        match.dispose();
+    }
+}, 120000);

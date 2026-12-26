@@ -352,7 +352,9 @@ test('save flow another tab removed a legacy file during deletion', async () => 
     expect(f.rows()).toEqual([]);
 });
 
-test('AC-70 uploaded bot saves a named replay from the dialog', async () => {
+for (const kind of ['uploaded', 'missing', 'deleted']) test('AC-70 named replay for ' + kind + ' bot', async () => {
+    const { BotFactory } = await import('@/game/bot/BotFactory');
+    const { AiDifficulty } = await import('@/game/gameopts/GameOpts');
     const { ThirdPartyBotAdapter } = await import('@/game/ai/thirdpartbot/ThirdPartyBotAdapter');
     const { Replay } = await import('@/network/gamestate/Replay');
     const f = fixture();
@@ -363,11 +365,57 @@ test('AC-70 uploaded bot saves a named replay from the dialog', async () => {
     const game = { currentTick: 123, gameOpts: f.replay.gameOpts, speed: { value: Number.EPSILON },
         botManager: { bots: new Map() } };
     const options = screen.saveMenuOptions(game, { getLast() {} });
-    game.botManager.bots.set('ai', Object.create(ThirdPartyBotAdapter.prototype));
+    if (kind === 'uploaded') {
+        game.botManager.bots.set('ai', Object.create(ThirdPartyBotAdapter.prototype));
+    } else {
+        const seat = { countryId: -2, colorId: -2, startPos: -2, teamId: -2 };
+        const ai = { ...seat, difficulty: AiDifficulty.Custom, customBotId: kind === 'deleted' ? 'deleted' : undefined };
+        Object.assign(game.gameOpts, { humanPlayers: [{ ...seat, name: 'Player' }], aiPlayers: [undefined, ai, ...Array(6).fill(undefined)] });
+        game.botManager.bots.set('ai', new BotFactory(undefined).create({
+            name: 'ai', isAi: true, aiDifficulty: ai.difficulty, customBotId: ai.customBotId, country: { name: 'Americans' },
+        }));
+    }
     await f.enter(true, options);
     f.input().onChange({ target: { value: 'My match' } });
     await f.click();
     expect(screen.replayManager.saveReplay).toHaveBeenCalledWith(
         expect.objectContaining({ name: '[SAVE] My match', finishedTick: 123 }), true);
     expect(f.write).not.toHaveBeenCalled();
+});
+
+test('observer restores zoom, camera and tab without a house', async () => {
+    const { ObserverUi } = await import('./ObserverUi');
+    const { apply } = await import('../../save/uiState');
+    const interaction = { init() {}, setInputLocked() {} };
+    const ui = Object.assign(Object.create(ObserverUi.prototype), {
+        worldInteractionFactory: { create: () => interaction }, disposables: { add() {} },
+        initKeyboardCommands() {}, initGameEventListeners() {}, initHudEventListeners() {},
+    });
+    const state = { camera: { x: 12, y: 34 }, tab: 2, zoom: 1.5, timerMs: 100, speed: 6, inputLocked: false };
+    const scene = { cameraZoom: { setZoom: mock() }, cameraPan: { setPan: mock() } };
+    const sidebar = { activeTabId: 0, powerGenerated: 0, powerDrained: 0 };
+    ui.init({}, () => apply(state, scene, sidebar, ui.worldInteraction, {} as any, {} as any));
+    expect(scene.cameraZoom.setZoom).toHaveBeenCalledWith(state.zoom);
+    expect(scene.cameraPan.setPan).toHaveBeenCalledWith(state.camera);
+    expect(sidebar.activeTabId).toBe(state.tab);
+});
+
+for (const humans of [1, 2]) test('replay colour seed for ' + humans + ' humans', async () => {
+    const { ReplaySelScreen } = await import('../replay/ReplaySelScreen');
+    const { Replay } = await import('@/network/gamestate/Replay');
+    const { GameOptRandomGen } = await import('@/game/gameopts/GameOptRandomGen');
+    const replay = Object.assign(new Replay(), { gameId: '123', gameTimestamp: 123, engineVersion: 'test',
+        modHash: '', gameOpts: { humanPlayers: Array.from({ length: humans }, (_, i) => ({
+            name: 'Player' + i, countryId: -2, colorId: -2, teamId: -2, startPos: -2,
+        })), aiPlayers: [] } });
+    replay.finish(123);
+    const serialized = replay.serialize();
+    const factory = spyOn(GameOptRandomGen, 'factory');
+    const screen = Object.assign(Object.create(ReplaySelScreen.prototype), {
+        replayManager: { loadSerializedReplay: async () => serialized }, engineVersion: 'test',
+        getAvailablePlayerColors: () => [],
+    });
+    screen.loadReplayDetails({});
+    await screen.replayDetailsTask.wait();
+    expect(factory).toHaveBeenCalledWith('123', humans === 1 ? 123000 : 123);
 });
