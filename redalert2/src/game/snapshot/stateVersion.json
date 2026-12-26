@@ -1,5 +1,5 @@
 {
-  "version": 7,
+  "version": 8,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -543,7 +543,7 @@
     "Weapon": "03e5041367c26bda8c812de0",
     "WeaponFireEvent": "a8b58cee9ba9211857ef9cbe",
     "WeaponInfo": "f91d1cba83e29ac4f834fa5a",
-    "WeaponTargeting": "36ff3ccd79ca09f2b3cd9f72",
+    "WeaponTargeting": "8871e86f267872192cecefae",
     "WingedLocomotor": "088e4fbe60fe1d5ce30f4622",
     "World": "46825cfd4f29eb540adea5be",
     "ZoneEntryCondition": "3f72c429b8aa3f5fd458398f",

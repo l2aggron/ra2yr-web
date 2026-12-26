@@ -6,6 +6,8 @@ import { NavalTargeting } from "@/game/type/NavalTargeting";
 import { SpeedType } from "@/game/type/SpeedType";
 import { WeaponType } from "@/game/WeaponType";
 interface GameObject {
+    team?: { focus?: unknown };
+    berserkTrait?: { isActive(): boolean };
     name: string;
     owner: any;
     rules: {
@@ -158,14 +160,14 @@ export class WeaponTargeting {
             this.targetChecks.push((target, context, alliances, forcefire, shift) => !(!shift || !target?.isBuilding() || target.name !== prismType || target.owner !== this.gameObject.owner));
         }
         else if (this.warheadRules.electricAssault) {
-            // Forced: own or allied building (SelectWeapon K, c:625765-771). Passive:
+            // Forced or team-directed: own or allied building (SelectWeapon K, c:625765-771). Passive:
             // own house only (retail searches 0x4D4FC0, 0x4D5070, 0x4D6AA0 compare owners).
             // Here `alliances` is the game and `shift` is the passive flag.
             this.targetChecks.push((target, context, alliances, forcefire, shift) => {
                 if (!target?.isBuilding() || !target.overpoweredTrait) {
                     return false;
                 }
-                if (forcefire) {
+                if (forcefire || (!shift && this.gameObject.team?.focus === target)) {
                     return !!alliances?.areFriendly(target, this.gameObject);
                 }
                 return !!shift && target.owner === this.gameObject.owner;
@@ -186,7 +188,8 @@ export class WeaponTargeting {
             else {
                 // EvaluateObject 0x6F7CA0: attacker->Owner->IsAlliedWith(targetObject)
                 // (c:628980), directed from the attacker's house.
-                this.targetChecks.push((target, context, alliances, forcefire) => !((!forcefire || this.warheadRules.mindControl) &&
+                this.targetChecks.push((target, context, alliances, forcefire, passive) => !((!forcefire || this.warheadRules.mindControl) &&
+                    (passive || this.gameObject.team?.focus !== target || !this.gameObject.berserkTrait?.isActive()) &&
                     target?.isTechno() &&
                     alliances?.isAlliedWithObject(this.gameObject, target)));
             }

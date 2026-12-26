@@ -16,6 +16,8 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import type { Tile } from "@/game/map/Tile";
 import { aircraftIdleMission, idleOrder, infantryIdleMission, vehicleIdleMission, type IdleChoice, type IdleOrder, type IdleRules, type IdleView } from "@/game/team/idleMission";
 import { SCRIPT_ACTION_COUNT, scriptActions } from "@/game/team/scriptActions";
+import { huntGarrison } from "./greatestThreat";
+import { prepareBuildingEntry } from "./scriptEnterBuilding";
 import { GarrisonBuildingTask } from "@/game/gameobject/task/GarrisonBuildingTask";
 import { AbsorbIntoBuildingTask } from "@/game/gameobject/task/AbsorbIntoBuildingTask";
 import { EnterBunkerTask } from "@/game/gameobject/task/EnterBunkerTask";
@@ -1570,10 +1572,39 @@ export class Team {
         // DeployToFire and the AI deployment test of 0x736D50.
         const keep = mission === Mission.Attack ||
             mission === Mission.Enter || mission === Mission.Capture || mission === Mission.Sabotage;
-        if (keep && validTarget(tarCom)) return;
+        const orders = member.unitOrderTrait;
+        // Coordinate_Attack preserves Capture (c:619361-619389). Entry tasks
+        // have no TarCom. Once the task ends, reconsider the building.
+        if (orders?.getTasks().some(task => task instanceof GarrisonBuildingTask &&
+            isLive(task) && task.target === obj)) return;
+        if (keep && validTarget(tarCom) && tarCom?.obj !== obj) return;
 
         const attack = member.attackTrait;
-        const force = !obj || this.game.isAlliedWithObject(member, obj);
+        // Infantry Mission_Attack 0x51F3E0 runs before weapon selection.
+        // ceiling: Engineer, Agent and C4 still need Infiltrate and Sabotage.
+        if (obj?.type === ObjectType.Building && huntGarrison(member, obj, this.game)) {
+            if (!orders || !prepareBuildingEntry(this, member)) return;
+            this.applyIdleOrder(member, "guard");
+            if (attack?.currentTarget) attack.dropTarget(member, attack.currentTarget.obj);
+            orders.addTask(new GarrisonBuildingTask(this.game, obj));
+            return;
+        }
+        // TechnoClass::AI, c:630460-630491. The secondary warhead flag
+        // at +344 is ElectricAssault (Tesla Trooper charging a coil).
+        const secondary = member.secondaryWeapon as { warhead?: { rules: { electricAssault?: boolean } } } | undefined;
+        const charge = obj?.type === ObjectType.Building && (obj as any).rules.overpowerable &&
+            secondary?.warhead?.rules.electricAssault;
+        if (obj && this.game.isAlliedWithObject(member, obj) && !member.berserkTrait?.isActive() && !charge) {
+            if (attack?.currentTarget?.obj === obj) {
+                attack.dropTarget(member, obj);
+                this.applyIdleOrder(member, "guard");
+            } else {
+                this.queueGuard(member);
+            }
+            return;
+        }
+        if (keep && validTarget(tarCom)) return;
+        const force = !obj;
         const weapon = attack?.selectWeaponVersus(member, target, this.game, force, false, true);
         if (!attack || !weapon) {
             if (!keep) this.queueGuard(member);
