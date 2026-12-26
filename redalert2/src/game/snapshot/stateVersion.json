@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 15,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -191,7 +191,7 @@
     "Float32Array": "68eb51a5eff2a21546aef92c",
     "Float64Array": "61fb4aad03c24138e5963349",
     "FootLocomotor": "502f8182bdf78532de2adc20",
-    "ForceShieldEffect": "a5e1906503896294ba52980b",
+    "ForceShieldEffect": "da98af2b40a95eefd39fc81e",
     "FreeUnitTrait": "d21a4f62ede73a73dc749798",
     "FullPowerCondition": "9568c5d532a4cda9374b5d7a",
     "Game": "515c74d3f85ae81b2def6848",
@@ -446,7 +446,7 @@
     "SuperWeaponEffect": "33bc5c3ccc8838d73e213ce9",
     "SuperWeaponReadyEvent": "47b72bf170c909a0fa490a00",
     "SuperWeaponTrait": "7d4750b9e7976febb5e21787",
-    "SuperWeaponsTrait": "ac3633135e60d98565afa62b",
+    "SuperWeaponsTrait": "6cf931ceb161873163bdf0f0",
     "SuperweaponOfficer": "1b5f78a551fbfec3a3987e2d",
     "TankBunkerTrait": "51816527d5b216cc8f577703",
     "Target": "09c32477dedadffae613e01b",

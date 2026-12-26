@@ -248,6 +248,9 @@ export class SoundHandler {
             case EventType.SuperWeaponReady:
                 this.handleSuperWeaponReadySound(event);
                 break;
+            case EventType.ForceShieldFade:
+                this.playTargetCellSound(event, event.superWeaponRules.specialSound, true);
+                break;
             case EventType.SuperWeaponActivate:
                 this.handleSuperWeaponActivateSound(event);
                 break;
@@ -590,6 +593,9 @@ export class SoundHandler {
      */
     private playGeneticMutatorActivateSound(event: any): void {
         const sound = this.game.rules.audioVisual.geneticMutatorActivateSound;
+        this.playTargetCellSound(event, sound, onDeck);
+    }
+    private playTargetCellSound(event: any, sound: string | undefined, onDeck: boolean): void {
         if (!sound) {
             return;
         }

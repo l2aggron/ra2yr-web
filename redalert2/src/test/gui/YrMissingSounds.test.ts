@@ -69,6 +69,14 @@ describe('super weapon launch sounds', () => {
         expect(world[0].position).toEqual(Coords.tile3dToWorld(6.5, 7.5, 4));
         expect(world[0].position).not.toEqual(cellCentre);
     });
+    test('SPEC-SND-4: the fade uses SpecialSound at the launch position', () => {
+        const { handler, world } = setup(4);
+        const superWeaponRules = { startSound: 'Start', specialSound: 'Fade' };
+        launch(handler, SuperWeaponType.ForceShield, false, superWeaponRules);
+        handler.handleGameEvent({ type: EventType.ForceShieldFade, atTile: tile, owner: {}, superWeaponRules });
+        expect(world.map(w => w.key)).toEqual(['Start', 'Fade']);
+        expect(world[1].position).toEqual(world[0].position);
+    });
     test('a Force Shield type without StartSound stays silent', () => {
         const { handler, world } = setup();
         launch(handler, SuperWeaponType.ForceShield, false, {});

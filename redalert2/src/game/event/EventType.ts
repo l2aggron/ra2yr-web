@@ -80,5 +80,6 @@ export enum EventType {
     TriggerMovie = 78,
     TriggerRadarMovie = 79,
     TriggerTheme = 80,
-    TechLevelChanged = 81
+    TechLevelChanged = 81,
+    ForceShieldFade = 82
 }

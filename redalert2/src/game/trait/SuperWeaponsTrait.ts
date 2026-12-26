@@ -159,7 +159,7 @@ export class SuperWeaponsTrait {
                     t.push(new PsychicRevealEffect(o, i, s));
                     break;
                 case SuperWeaponType.ForceShield:
-                    t.push(new ForceShieldEffect(o, i, s));
+                    t.push(new ForceShieldEffect(o, i, s, e));
                     break;
                 case SuperWeaponType.SpyPlane:
                     t.push(new SpyPlaneEffect(o, i, s));
@@ -176,7 +176,7 @@ export class SuperWeaponsTrait {
     }
     /**
      * SPEC-NET-HASHCOV-6, in debugGetState key order. An effect goes in as type, house name,
-     * tile rx, ry and status.
+     * tile rx, ry, status and, for Force Shield, the fade tick.
      * ceiling: the internals of each effect class (a nuke's flight, a storm's bolts) are not
      * folded. Upgrade path: a getHash per SuperWeaponEffect class.
      */
@@ -186,10 +186,11 @@ export class SuperWeaponsTrait {
             out.push(effect.type);
             pushHashString(out, effect.owner?.name);
             out.push(effect.tile?.rx ?? -1, effect.tile?.ry ?? -1, effect.status);
+            if (effect instanceof ForceShieldEffect) out.push(effect.fadeTick);
         }
         return fnv32a(out);
     }
-    debugGetState(): { effects: Array<{ type: number; owner: string | null; tileRx: number; tileRy: number; status: number }> } {
+    debugGetState(): { effects: Array<{ type: number; owner: string | null; tileRx: number; tileRy: number; status: number; fadeTick?: number }> } {
         return {
             effects: this.effects.map((effect) => ({
                 type: effect.type,
@@ -197,6 +198,7 @@ export class SuperWeaponsTrait {
                 tileRx: effect.tile?.rx ?? -1,
                 tileRy: effect.tile?.ry ?? -1,
                 status: effect.status,
+                ...(effect instanceof ForceShieldEffect ? { fadeTick: effect.fadeTick } : {}),
             })),
         };
     }

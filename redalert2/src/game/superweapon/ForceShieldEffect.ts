@@ -1,4 +1,8 @@
 import { SuperWeaponEffect } from "@/game/superweapon/SuperWeaponEffect";
+import { ForceShieldFadeEvent } from "@/game/event/ForceShieldFadeEvent";
+import type { Tile } from "@/game/map/Tile";
+import type { Player } from "@/game/Player";
+import type { SuperWeaponRules } from "@/game/rules/SuperWeaponRules";
 import { Game } from "@/game/Game";
 import { Coords } from "@/game/Coords";
 import { rampHeightAt } from "@/game/theater/rampHeights";
@@ -10,11 +14,27 @@ import { rampHeightAt } from "@/game/theater/rampHeights";
  * gets the shield for ForceShieldDuration.
  */
 export class ForceShieldEffect extends SuperWeaponEffect {
+    // ceiling: retail replaces the previous counter on relaunch. Each effect here plays its own cue.
+    fadeTick = -1;
+
+    constructor(type: number, owner: Player, tile: Tile, private readonly rules?: SuperWeaponRules) {
+        super(type, owner, tile);
+    }
+
+    onTick(game: Game): boolean {
+        if (this.fadeTick < 0 || !this.rules) return true;
+        if (game.currentTick < this.fadeTick) return false;
+        game.events.dispatch(new ForceShieldFadeEvent(this.rules, this.tile, this.owner));
+        return true;
+    }
+
     onStart(game: Game): void {
         const general = (game.rules as any).ini.getSection("General");
         const radius = Math.trunc(general?.getNumber("ForceShieldRadius", 4) ?? 4);
         const duration = general?.getNumber("ForceShieldDuration", 500) ?? 500;
         const blackout = general?.getNumber("ForceShieldBlackoutDuration", 1000) ?? 1000;
+        const delay = duration - (general?.getNumber("ForceShieldPlayFadeSoundTime", 75) ?? 75);
+        if (delay >= 0) this.fadeTick = game.currentTick + Math.max(1, delay);
         this.owner.powerTrait?.setBlackoutFor(blackout, game);
         // CellClass::GetCoords 0x480A30: the cell centre, its Z the floor height
         // there (0x47B3A0), so a slope counts; no bridge on this second read.
