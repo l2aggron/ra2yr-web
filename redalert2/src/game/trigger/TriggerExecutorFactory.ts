@@ -16,6 +16,12 @@ import { DetonateWarheadExecutor } from "@/game/trigger/executor/DetonateWarhead
 import { EvictOccupiersExecutor } from "@/game/trigger/executor/EvictOccupiersExecutor";
 import { MakeEnemyExecutor } from "@/game/trigger/executor/MakeEnemyExecutor";
 import { DestroyAllOfHouseExecutor } from "@/game/trigger/executor/DestroyAllOfHouseExecutor";
+import { DestroyBuildingsExecutor } from "./executor/DestroyBuildingsExecutor";
+import { DestroyLandUnitsExecutor } from "./executor/DestroyLandUnitsExecutor";
+import { DestroyNavalUnitsExecutor } from "./executor/DestroyNavalUnitsExecutor";
+import { BuildAtWaypointExecutor } from "./executor/BuildAtWaypointExecutor";
+import { MoveArmyExecutor } from "./executor/MoveArmyExecutor";
+import { RestoreStartingBuildingsExecutor } from "./executor/RestoreStartingBuildingsExecutor";
 import { HouseFlagExecutor } from "@/game/trigger/executor/HouseFlagExecutor";
 import { FireSaleExecutor } from "@/game/trigger/executor/FireSaleExecutor";
 import { ForceEndExecutor } from "@/game/trigger/executor/ForceEndExecutor";
@@ -58,6 +64,18 @@ import { SetBaseCentreExecutor, ClearBaseCentreExecutor } from './executor/BaseC
 export class TriggerExecutorFactory {
     create(e: any, t: any) {
         switch (e.type) {
+            case TriggerActionType.DestroyBuildings:
+                return new DestroyBuildingsExecutor(e, t);
+            case TriggerActionType.DestroyLandUnits:
+                return new DestroyLandUnitsExecutor(e, t);
+            case TriggerActionType.DestroyNavalUnits:
+                return new DestroyNavalUnitsExecutor(e, t);
+            case TriggerActionType.BuildAtWaypoint:
+                return new BuildAtWaypointExecutor(e, t);
+            case TriggerActionType.MoveArmy:
+                return new MoveArmyExecutor(e, t);
+            case TriggerActionType.RestoreStartingBuildings:
+                return new RestoreStartingBuildingsExecutor(e, t);
             case TriggerActionType.SetBaseCentre:
                 return new SetBaseCentreExecutor(e, t);
             case TriggerActionType.ClearBaseCentre:

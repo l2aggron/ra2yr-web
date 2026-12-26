@@ -77,6 +77,7 @@ export enum GameStatus {
 export class Game {
     public updatableObjects = new Set<any>();
     public constructionWorkers = new Map<any, ConstructionWorker>();
+    readonly startingBuildings = new Map<Player, { name: string, rx: number, ry: number }[]>();
     public currentTick = 0;
     public currentTime = 0;
     public countdownTimer = new CountdownTimer();
@@ -513,6 +514,10 @@ export class Game {
             else {
                 obj.poweredTrait?.setTurnedOn(techno.poweredOn);
                 obj.placeFinished();
+                // Action 130 needs the map line even after destruction or capture.
+                const lines = this.startingBuildings.get(owner) ?? [];
+                lines.push({ name, rx: techno.rx, ry: techno.ry });
+                this.startingBuildings.set(owner, lines);
             }
             this.changeObjectOwner(obj, owner);
             this.spawnObject(obj, tile);
@@ -1340,6 +1345,27 @@ export class Game {
             }
         });
     }
+    /** Actions 120..122 walk TechnoClass in creation order, including new crew. */
+    destroyHouseAssets(player: Player, matches: (obj: any) => boolean): void {
+        let warhead: Warhead | null | undefined;
+        let lastId = -1;
+        for (;;) {
+            // A passenger can leave limbo before its turn. World omits it.
+            const objects = technosMapFirst(this.getAllPlayers())
+                .filter(obj => obj.id > lastId)
+                .sort((a, b) => a.id - b.id);
+            if (!objects.length) return;
+            for (const obj of objects) {
+                lastId = obj.id;
+                if (obj.isDestroyed || !obj.isSpawned || obj.limboData || !obj.healthTrait.health) continue;
+                const owner = obj.mindControllableTrait?.getOriginalOwner() ?? obj.owner;
+                if (owner !== player || !matches(obj)) continue;
+                obj.mindControllerTrait?.releaseAll(this);
+                if (warhead === undefined) warhead = defeatWarhead(this, player);
+                hitPlacedAsset(this, obj, warhead);
+            }
+        }
+    }
     /**
      * Retail HouseClass::DestroyAll 0x4FC6D0 (asm:449234-449319), SPEC-END-19
      * to SPEC-END-21. The walk covers every techno in the game, limbo
@@ -1398,18 +1424,10 @@ export class Game {
                     destroyDefeatedInLimbo(this, obj, technos, civilian);
                 }
                 else {
-                    if (obj.absorbTrait) {
-                        destroyAbsorbedContents(this, obj);
-                    }
                     if (c4Warhead === undefined) {
                         c4Warhead = defeatWarhead(this, player);
                     }
-                    if (c4Warhead) {
-                        inflictDefeatDamage(this, obj, c4Warhead);
-                    }
-                    else {
-                        this.destroyObject(obj, undefined, true);
-                    }
+                    hitPlacedAsset(this, obj, c4Warhead);
                 }
             }
             if (!hits) {
@@ -1613,7 +1631,12 @@ function technosMapFirst(players: any[]): any[] {
  *   only (c:678985-678992, c:679022): the passengers die inside and no crew
  *   pilot leaves. Here every non-building takes that branch.
  */
-function inflictDefeatDamage(game: Game, obj: any, c4Warhead: Warhead): void {
+function hitPlacedAsset(game: Game, obj: any, c4Warhead: Warhead | null): void {
+    if (obj.absorbTrait) destroyAbsorbedContents(game, obj);
+    if (!c4Warhead) {
+        game.destroyObject(obj, undefined, true);
+        return;
+    }
     const health = obj.healthTrait;
     health.inflictDamage(health.getHitPoints(), undefined, game);
     // A damage trait can end the object before the death half runs.

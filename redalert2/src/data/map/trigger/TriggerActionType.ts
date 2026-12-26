@@ -71,7 +71,13 @@ export enum TriggerActionType {
     StopSoundsAt = 116,
     RadarMoviePause = 117,
     DestroyAllOfHouse = 119,
+    DestroyBuildings = 120,
+    DestroyLandUnits = 121,
+    DestroyNavalUnits = 122,
+    BuildAtWaypoint = 125,
     ChronoScreenEffect = 127,
+    MoveArmy = 128,
+    RestoreStartingBuildings = 130,
     SetBaseCentre = 137,
     ClearBaseCentre = 138
 }
