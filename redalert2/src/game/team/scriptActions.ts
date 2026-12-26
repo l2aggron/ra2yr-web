@@ -1,4 +1,5 @@
 import { gather, moveToStructure } from "./scriptGather";
+import { enterBuilding } from "./scriptEnterBuilding";
 import { faceMembers, inlineAction, waitUntilLoaded } from "./scriptInline";
 import { greatestThreat, quarryThreatFlags } from "./greatestThreat";
 import { cellObject } from "./cellObject";
@@ -315,6 +316,12 @@ export const scriptActions: readonly (ScriptAction | undefined)[] = Object.freez
                 return gather;
             case 49:
                 return registerSuccess;
+            case 60:
+            case 61:
+            case 62:
+            case 63:
+            case 64:
+                return enterBuilding;
             default:
                 return undefined;
         }

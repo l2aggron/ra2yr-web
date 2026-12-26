@@ -1,0 +1,82 @@
+import { ObjectType } from "@/engine/type/ObjectType";
+import type { Game } from "@/game/Game";
+import { AbsorbIntoBuildingTask } from "@/game/gameobject/task/AbsorbIntoBuildingTask";
+import { EnterBunkerTask } from "@/game/gameobject/task/EnterBunkerTask";
+import { EnterRecyclerTask } from "@/game/gameobject/task/EnterRecyclerTask";
+import { GarrisonBuildingTask } from "@/game/gameobject/task/GarrisonBuildingTask";
+import { coordsOf, distance3, isLive, type Team, type TeamMember } from "./Team";
+import type { ScriptLine } from "./TeamTypes";
+
+// Retail reserves a bunker by radio before the next search. A live
+// EnterBunkerTask holds that place even across calls by different teams.
+function bunkerContacts(team: Team) {
+    const contacts = new Set();
+    for (const house of team.game.getAllPlayers()) {
+        for (const tank of house.getOwnedObjectsByType(ObjectType.Vehicle)) {
+            for (const task of tank.unitOrderTrait?.getTasks() ?? []) {
+                if (task instanceof EnterBunkerTask && isLive(task)) contacts.add(task.target);
+            }
+        }
+    }
+    return contacts;
+}
+
+function entry(team: Team, action: number, member: TeamMember, building: any) {
+    switch (action) {
+        case 60:
+            if (building.rules.grinding) return new EnterRecyclerTask(team.game, building);
+            break;
+        case 61:
+            if (member.type === ObjectType.Vehicle && building.tankBunkerTrait)
+                return new EnterBunkerTask(team.game, building);
+            break;
+        case 62:
+            if (building.absorbTrait) return new AbsorbIntoBuildingTask(team.game, building);
+            break;
+        default:
+            if (building.garrisonTrait) return new GarrisonBuildingTask(team.game, building);
+    }
+}
+
+/** 0x4DFA70..0x4DFF40, dispatched at c:618117-618191. */
+export function enterBuilding(team: Team, { action }: ScriptLine): void {
+    const game = team.game as unknown as Game;
+    const contacts = action === 61 ? bunkerContacts(team) : undefined;
+    // ceiling: creation id stands for both retail vectors. A capture can
+    // append an older building to the house list later than its id suggests.
+    const buildings = action === 64
+        ? game.world.getAllObjects().filter(obj => obj.type === ObjectType.Building)
+        : [...team.owner.getOwnedObjectsByType(ObjectType.Building)];
+    buildings.sort((a, b) => b.id - a.id);
+    for (const member of [...team.members]) {
+        const orders = member.unitOrderTrait;
+        // ceiling: the port has no aircraft entry. Line 60 also skips units
+        // that EnterRecyclerTask would turn away at the door.
+        if (!orders || member.type === ObjectType.Aircraft) continue;
+        const origin = coordsOf(member);
+        let best: ReturnType<typeof entry>;
+        let distance = Infinity;
+        for (const building of buildings) {
+            if (contacts?.has(building)) continue;
+            const task = entry(team, action, member, building);
+            if (!task) continue;
+            const d = distance3(origin, coordsOf(building));
+            if (d >= distance) continue;
+            if (task instanceof GarrisonBuildingTask ? !task.canOccupyForScript(member) : !task.isAllowed(member)) continue;
+            distance = d;
+            best = task;
+        }
+        if (!best) continue;
+        team.liberateMember(member, true);
+        contacts?.add(best.target);
+        const current = orders.getTasks().find(isLive);
+        if ((current instanceof AbsorbIntoBuildingTask || current instanceof GarrisonBuildingTask) &&
+            current.constructor === best.constructor && current.target === best.target) continue;
+        team.applyIdleOrder(member, "guard");
+        if (member.attackTrait?.currentTarget) {
+            member.attackTrait.dropTarget(member, member.attackTrait.currentTarget.obj);
+        }
+        orders.addTask(best);
+    }
+    team.stepCompleted = true;
+}

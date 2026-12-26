@@ -16,6 +16,8 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import type { Tile } from "@/game/map/Tile";
 import { aircraftIdleMission, idleOrder, infantryIdleMission, vehicleIdleMission, type IdleChoice, type IdleOrder, type IdleRules, type IdleView } from "@/game/team/idleMission";
 import { SCRIPT_ACTION_COUNT, scriptActions } from "@/game/team/scriptActions";
+import { GarrisonBuildingTask } from "@/game/gameobject/task/GarrisonBuildingTask";
+import { AbsorbIntoBuildingTask } from "@/game/gameobject/task/AbsorbIntoBuildingTask";
 import type { TaskForceEntry, TeamType } from "@/game/team/TeamTypes";
 import { actionHouse, houseOfType, type TriggerHouse } from "@/game/trigger/triggerHouse";
 import { LandType } from "@/game/type/LandType";
@@ -588,7 +590,7 @@ export function canBeRecruited(obj: TeamMember, house: TeamHouse, game: TeamGame
 }
 
 /** A task that has not started or runs: it is, or will be, the member's order. */
-function isLive(task: TeamTask): boolean {
+export function isLive(task: TeamTask): boolean {
     return task.status === TaskStatus.NotStarted || task.status === TaskStatus.Running;
 }
 
@@ -955,9 +957,7 @@ export class Team {
      * unless it is -1 the `Recruitable` byte of that mission's [MissionControl] record (0x5B36E0,
      * c:362324-362331). `force` does not pass it, and the refusal has written the entry index.
      * The port's mission is `missionOf`.
-     * ceiling: 0x4E0080 (c:185588-185591) reads Foot +0x68F..+0x691, the "looks for a building"
-     * flags that only the searches 0x4DFB70, 0x4DFCB0, 0x4DFE00 set; the port has none of those
-     * writers, so the test always passes. Upgrade path: row 3.3 (script actions 62-64).
+     * Live entry tasks stand for +0x68F..+0x691 (0x4E0080, c:185588-185591).
      * BunkerLinkedItem +0x2E4 has no code here: a tank in a Tank Bunker is in limbo in the port
      * (EnterBunkerTask), and the limbo test refuses it (SPEC-TEAM-15).
      */
@@ -985,6 +985,8 @@ export class Team {
         const oldTeam = obj.team;
         const ok = (obj.recruitableB || !this.type.autocreate || exempt)
             && !obj.drainTrait?.isActive()
+            && !obj.unitOrderTrait?.getTasks().some(task => isLive(task) &&
+                (task instanceof AbsorbIntoBuildingTask || task instanceof GarrisonBuildingTask))
             && (!oldTeam || oldTeam.type.priority < this.type.priority)
             // GetWeapon(0)->WeaponType of an aircraft with Ammo 0; -1 (unlimited) passes.
             && (obj.type !== ObjectType.Aircraft || !obj.primaryWeapon || obj.ammo !== 0)
