@@ -6,9 +6,10 @@ export const boot = 'menu';
 export const description = 'AC-7 Prism beam widths and RGB rows at speed 6, solo tower, supported tower and Prism Tank';
 
 function expectedRows(hex, width, supportBeam) {
-    const normalize = rgb => rgb.map(c => Math.floor(240 * c / Math.hypot(...rgb)));
+    const normalize = rgb => rgb.map(c => 240 * c / Math.hypot(...rgb));
     const house = [hex >> 16, (hex >> 8) & 255, hex & 255];
-    const full = hex ? normalize(normalize(house).map(c => c < 96 ? 0 : c)) : [255, 255, 255];
+    const full = hex ? normalize(normalize(house).map(c => c < 96 ? 0 : c))
+        .map(c => Math.min(255, Math.trunc(c))) : [255, 255, 255];
     const center = supportBeam ? full : full.map(c => c >> 1);
     const factors = width === 11 ? [1, 2, 1, .5, .25, .125] : [1, .5, .25, .125];
     return Array.from({ length: width }, (_, i) => {
@@ -47,7 +48,7 @@ export async function run({ page, expect, log }) {
         throw new Error('No level 14 by 5 clearing for the prism range');
     });
     const place = async (key, name, dx, dy, owner = 'local') => {
-        const type = name === 'SREF' ? ObjectType.Vehicle : ObjectType.Building;
+        const type = name === 'SREF' || name === 'HTNK' ? ObjectType.Vehicle : ObjectType.Building;
         const result = await spawnOnTile(page, name, type, { rx: x + dx, ry: y + dy }, { house: owner });
         await addToCast(page, key, orFail(result, name).id);
     };
@@ -60,7 +61,7 @@ export async function run({ page, expect, log }) {
 
     async function watch() {
         await page.evaluate(() => {
-            const scene = window.__ra2debug.worldScene.scene;
+            const { scene, camera } = window.__ra2debug.worldScene;
             const seen = new Set();
             scene.traverse(o => { if (o.name === 'fx_laser') seen.add(o.uuid); });
             const beams = window.__prismBeams = [];
@@ -72,7 +73,7 @@ export async function run({ page, expect, log }) {
                     const u = o.material.uniforms;
                     const image = u.map.value?.image;
                     beams.push({
-                        tick: window.__ra2debug.game.currentTick, width: u.lineWidth.value,
+                        tick: window.__ra2debug.game.currentTick, width: u.lineWidth.value / (2 * camera.zoom),
                         mapped: u.useMap.value, tint: u.color.value.getHex(),
                         rows: image ? Array.from(image.data) : [],
                     });
@@ -82,8 +83,8 @@ export async function run({ page, expect, log }) {
             sample();
         });
     }
-    async function check(key, widths) {
-        await castAttack(page, key, 'target');
+    async function check(key, widths, target = 'target') {
+        await castAttack(page, key, target);
         await page.waitForFunction(n => window.__prismBeams.length >= n, widths.length, { timeout: 15000 });
         await castFreeze(page, key);
         const beams = await page.evaluate(() => {
@@ -92,7 +93,12 @@ export async function run({ page, expect, log }) {
             return result;
         });
         log(JSON.stringify(beams));
-        expect(beams.length === widths.length, 'One mesh per beam', beams);
+        if (target === 'rhino') {
+            expect(beams.filter(b => b.width === 5).length === 1 && beams.every(b => widths.includes(b.width)),
+                'One tank beam and 3 px fragments', beams);
+        } else {
+            expect(beams.length === widths.length, 'One mesh per beam', beams);
+        }
         for (const width of widths) {
             const beam = beams.find(b => b.width === width);
             const support = widths.length === 2 && width === 7;
@@ -124,4 +130,11 @@ export async function run({ page, expect, log }) {
     await watch();
     await place('tank', 'SREF', 7, 4);
     await check('tank', [5]);
+
+    await caption(page, 'A hit on a Rhino splits into 3 px fragments');
+    await place('rhino', 'HTNK', 3, 4, 'enemy');
+    await castFreeze(page, 'rhino');
+    await watch();
+    await page.evaluate(() => window.__e2eCast.tank.attackTrait.setDisabled(false));
+    await check('tank', [5, 3], 'rhino');
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MeshLine, MeshLineMaterial } from 'three.meshline';
 import { getMeshLineResolution } from '@/engine/renderable/fx/MeshLineResolution';
+import { meshLineWidthFor } from '@/engine/renderable/entity/RetailPixelLine';
 interface Container {
     remove(item: LaserFx): void;
 }
@@ -11,6 +12,7 @@ export class LaserFx {
     private color: THREE.Color;
     private durationSeconds: number;
     private width: number;
+    private zoom?: number;
     private endIntensity: number;
     private container?: Container;
     private lineMesh?: THREE.Mesh;
@@ -50,11 +52,19 @@ export class LaserFx {
         }
         this.timeLeft = Math.max(0, 1 - (timeMillis - this.firstUpdateMillis) / (1000 * this.durationSeconds));
         const material = this.lineMesh!.material as MeshLineMaterial;
+        if (this.rows && this.zoom !== (this.camera as THREE.OrthographicCamera).zoom) {
+            material.uniforms.lineWidth.value = this.lineWidth();
+        }
         material.uniforms.opacity.value = this.endIntensity + (1 - this.endIntensity) * this.timeLeft;
         if (this.isFinished()) {
             this.container!.remove(this);
             this.dispose();
         }
+    }
+    private lineWidth(): number {
+        if (!this.rows) return this.width;
+        this.zoom = (this.camera as THREE.OrthographicCamera).zoom;
+        return this.rows.length * meshLineWidthFor(this.zoom);
     }
     private createGeometry(): THREE.BufferGeometry {
         const meshLine = new MeshLine();
@@ -67,9 +77,6 @@ export class LaserFx {
     private createObject(): THREE.Mesh {
         const resolution = getMeshLineResolution(this.camera);
         if (this.rows) {
-            // MeshLine divides the half-width by resolution in clip space.
-            // One NDC unit spans half the viewport.
-            resolution.multiplyScalar(0.5);
             // MeshLine runs U along the beam and V across it.
             const data = new Uint8Array(this.rows.length * 4);
             this.rows.forEach((color, i) => data.set([color >> 16, color >> 8, color, 255], i * 4));
@@ -80,7 +87,7 @@ export class LaserFx {
         const material = new MeshLineMaterial({
             ...(this.texture && { map: this.texture, useMap: 1 }),
             color: this.texture ? new THREE.Color(0xffffff) : this.color.clone(),
-            lineWidth: this.rows?.length ?? this.width,
+            lineWidth: this.lineWidth(),
             resolution,
             transparent: true,
             sizeAttenuation: 0,

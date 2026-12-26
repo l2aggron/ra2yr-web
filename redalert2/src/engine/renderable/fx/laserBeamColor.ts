@@ -10,10 +10,10 @@ export function houseLaserColor(house: number): number {
     if (!house) return 0xffffff;
     const normalize = (channels: number[]) => {
         const length = Math.hypot(...channels);
-        return channels.map(value => Math.trunc(value * 240 / length));
+        return channels.map(value => value * 240 / length);
     };
     const bright = normalize(rgb(house)).map(value => value < 96 ? 0 : value);
-    return pack(normalize(bright));
+    return pack(normalize(bright).map(value => Math.min(255, Math.trunc(value))));
 }
 
 export function laserCrossSection(color: number, thickness: number, supported: boolean): number[] {
@@ -30,7 +30,7 @@ export function laserCrossSection(color: number, thickness: number, supported: b
 }
 
 interface LaserShot {
-    building: boolean;
+    firer: 'prism' | 'building' | 'unit' | undefined;
     supportBeam: boolean;
     damage: number;
     firepower: number;
@@ -40,8 +40,9 @@ export function laserBeamRows(houseColor: boolean, color: number, shot: LaserSho
     if (!houseColor) return undefined;
     // ceiling: takeDamageMultiplier clears the charge before rendering. A zero
     // support modifier would require a separate shot flag on the projectile.
-    const supported = shot.building && !shot.supportBeam && shot.damage > shot.firepower;
-    const thickness = supported ? 5 : shot.building || shot.supportBeam ? 3 : 2;
+    const tower = shot.firer === 'prism';
+    const supported = tower && !shot.supportBeam && shot.damage > shot.firepower;
+    const thickness = supported ? 5 : tower || shot.supportBeam ? 3 : shot.firer === 'unit' ? 2 : 1;
     return laserCrossSection(color, thickness, supported);
 }
 
