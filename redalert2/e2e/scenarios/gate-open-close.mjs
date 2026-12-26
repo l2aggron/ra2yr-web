@@ -53,7 +53,7 @@ const PENS = { own: 0, enemy: 6 };
 const GATE_ROW = 3;
 const CAST_MAX_ZOOM = 1.5;
 const POLL_MS = 200;
-/** Give up on scene A after this many game ticks without the door starting to close. */
+/** Give up on scene A after this many game ticks without the door finishing its close. */
 const SCENE_A_LIMIT_TICKS = 1500;
 /** How long scene B's AMCV is watched after its order. */
 const SCENE_B_TICKS = 600;
@@ -135,7 +135,8 @@ const installWatch = (page) => page.evaluate(() => {
         const trait = gate.gateTrait;
         if (!trait) throw new Error(`${gateKey} has no gateTrait`);
         const tickKey = Object.getOwnPropertySymbols(Object.getPrototypeOf(trait))
-            .find((symbol) => typeof trait[symbol] === 'function');
+            .find((symbol) => symbol.description === 'onTick');
+        if (!tickKey) throw new Error(`${gateKey} has no tick handler`);
         const original = trait[tickKey];
         const cells = game.map.tileOccupation.calculateTilesForGameObject(gate.tile, gate);
         const gateRow = gate.tile.ry;
@@ -187,6 +188,15 @@ const installWatch = (page) => page.evaluate(() => {
     };
     watch('own', 'ownGate', 'ownMover');
     watch('enemy', 'enemyGate', 'enemyMover');
+    // AC-8 samples the rendered sprite independently of the door timer.
+    const body = window.__ra2debug.renderableManager.getRenderableByGameObject(cast.ownGate).mainObj;
+    const frames = records.own.frames = [];
+    const sample = () => {
+        const frame = body.getFrame();
+        if (frames.at(-1) !== frame) frames.push(frame);
+        window.__gateFrameRequest = requestAnimationFrame(sample);
+    };
+    sample();
     window.__gateRecords = records;
     return Object.keys(records);
 });
@@ -276,7 +286,7 @@ export async function run({ page, config, expect, table, section, log }) {
     let snapshot = await readRecords(page);
     const orderTick = snapshot.tick;
     const timeline = [];
-    while (snapshot.own.closeStart === null && snapshot.tick - orderTick < SCENE_A_LIMIT_TICKS) {
+    while ((snapshot.own.closed === null || snapshot.own.frames.at(-1) !== 0) && snapshot.tick - orderTick < SCENE_A_LIMIT_TICKS) {
         await page.waitForTimeout(POLL_MS);
         snapshot = await readRecords(page);
         timeline.push({
@@ -303,6 +313,7 @@ export async function run({ page, config, expect, table, section, log }) {
 
     // Let the door finish closing and the AMCV settle before the AC-26 read.
     await page.waitForTimeout(1000);
+    await page.evaluate(() => cancelAnimationFrame(window.__gateFrameRequest));
     const afterA = await readRecords(page);
     log(`  own AMCV at ${afterA.ownMover} (destination ${ownTarget.rx},${ownTarget.ry}); `
         + `door closed at ${afterA.own.closed}, Guard again at ${afterA.own.guardAgain}`);
@@ -340,6 +351,12 @@ export async function run({ page, config, expect, table, section, log }) {
     expect(a.open !== null && a.enter !== null && a.open < a.enter,
         `AC-25: the gate was open (tick ${a.open}) before the AMCV entered a foundation cell (tick ${a.enter})`,
         { open: a.open, enter: a.enter, doorRun: a.open - a.request });
+    const frames = afterA.own.frames;
+    const peak = frames.indexOf(8); // GAGATE_A has nine stages.
+    log(`  drawn gate frames: ${frames.join(' -> ')}`);
+    expect(afterA.own.closed !== null && frames[0] === 0 && frames.at(-1) === 0 && peak > 1 && peak < frames.length - 2 &&
+        frames.every((frame, i) => !i || (i <= peak ? frame > frames[i - 1] : frame < frames[i - 1])),
+        '3.5c AC-8: the drawn gate opens from 0 to 8 and closes back to 0', { frames });
     const ownDone = afterA.ownMover === `${ownTarget.rx},${ownTarget.ry}`;
     const ownBeyond = a.crossedRow !== null && afterA.ownMover !== '-' && Number(afterA.ownMover.split(',')[1]) < at(own.gate).ry;
     expect(ownDone && ownBeyond, `AC-26: the own AMCV reached the far side (${afterA.ownMover}, destination ${ownTarget.rx},${ownTarget.ry})`,

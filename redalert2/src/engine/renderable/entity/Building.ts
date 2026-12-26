@@ -1,4 +1,5 @@
 import * as ShpBuilder from "@/engine/renderable/builder/ShpBuilder";
+import { gateFrame } from "@/engine/renderable/entity/building/gateFrame";
 import * as DamageType from "@/engine/renderable/entity/building/DamageType";
 import * as AnimationType from "@/engine/renderable/entity/building/AnimationType";
 import * as OverlayUtils from "@/engine/gfx/OverlayUtils";
@@ -210,7 +211,7 @@ export class Building {
     ambientSound: any;
     turretRotateSound: any;
     poweredSound: any;
-    constructor(e: any, t: any, i: any, r: any, s: any, a: any, n: any, o: any, l: any, c: any, h: any, u: any, d: any, g: any, p: any, m: any, f: any, y: any, T: any, v: any, b: any, S = A.AnimationType.IDLE) {
+    constructor(e: any, t: any, i: any, r: any, s: any, a: any, n: any, o: any, l: any, c: any, h: any, u: any, d: any, g: any, p: any, m: any, f: any, y: any, T: any, v: any, b: any, S = A.AnimationType.IDLE, private readonly currentTick?: () => number) {
         this.gameObject = e;
         this.selectionModel = t;
         this.rules = i;
@@ -722,6 +723,10 @@ export class Building {
                                     : this.gameObject.rules.notWorkingSound) &&
                                     !n &&
                                     (this.poweredSound = this.worldSound?.playEffect(u, this.gameObject, this.gameObject.owner, 0.25))));
+            // A door can move or stop without triggering updateImage above.
+            if (this.gameObject.gateTrait && !this.gameObject.isDestroyed && !c && !d && !g) {
+                this.updateMainObjFrame(false, this.computeDamageType(this.lastHealth));
+            }
             this.updateSpecialPowerAnims();
         }
     }
@@ -903,7 +908,10 @@ export class Building {
         props.start = props.end = props.loopStart = props.loopEnd = frame;
     }
     updateMainObjFrame(e, t) {
-        let i = e ? 2 : t;
+        const door = this.gameObject.gateTrait;
+        let i = door
+            ? gateFrame(door, door.getDoorProgress(this.currentTick?.() ?? 0), this.objectArt.gateStages, t !== p.DamageType.NORMAL)
+            : e ? 2 : t;
         var r;
         this.mainShpFile &&
             this.mainObj &&
@@ -1121,9 +1129,23 @@ export class Building {
         let n = new y.AnimProps(a, t);
         // AnimProps.frameCount is already the colour half of a shadowed strip,
         // which is what has to fit in BuildupTime.
-        (e.type !== A.AnimationType.BUILDUP &&
-            e.type !== A.AnimationType.UNBUILD) ||
-            (n.rate = buildupAnimRate(n.frameCount, this.rules.general.buildupTime));
+        if (e.type === A.AnimationType.BUILDUP || e.type === A.AnimationType.UNBUILD) {
+            if (this.gameObject.gateTrait) {
+                // Gates share the body SHP. Only the first strip builds and sells.
+                const count = this.objectArt.gateStages + 1;
+                if (count > n.frameCount) {
+                    console.warn(`Building ${this.objectRules.name} needs ${count} gate buildup frames, found ${n.frameCount}`);
+                }
+                n.frameCount = Math.min(count, n.frameCount);
+                n.start = n.loopStart = 0;
+                n.end = n.loopEnd = n.frameCount - 1;
+                n.reverse = e.type === A.AnimationType.BUILDUP;
+                const ticks = Math.max(1, Math.round(this.rules.general.buildupTime * 900 / count));
+                n.rate = y.AnimProps.defaultRate / ticks;
+            } else {
+                n.rate = buildupAnimRate(n.frameCount, this.rules.general.buildupTime);
+            }
+        }
         // A door is drawn by TechnoClass::DrawObject (0x705E00), which blits the
         // shadow half of whatever shape it gets; no art key gates it.
         const isDoor = A.isFactoryDoorAnim(e.type);

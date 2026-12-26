@@ -459,6 +459,9 @@ export class ObjectArt {
     get facings(): number {
         return this.art.getNumber("Facings", 8);
     }
+    get gateStages(): number {
+        return Math.max(1, Math.trunc(this.art.getNumber("GateStages", 9)));
+    }
     get walkFrames(): number {
         return this.art.getNumber("WalkFrames", 0);
     }

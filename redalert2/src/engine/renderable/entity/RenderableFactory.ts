@@ -266,7 +266,7 @@ export class RenderableFactory {
             if (entity.isBuilding()) {
                 const animPalette = this.theater.animPalette;
                 const isoPalette = this.theater.isoPalette;
-                renderable = new Building(entity, selectionModel, this.rules, this.art, this.imageFinder, this.theater, this.voxels, this.voxelAnims, palette, animPalette, isoPalette, this.camera, this.lighting, this.debugWireframes, this.gameSpeed, this.vxlBuilderFactory, this.useSpriteBatching, new ShpAggregator(), this.buildingImageDataCache, pipOverlay, this.worldSound, initialBuildingAnimType((entity as unknown as { buildStatus: BuildStatus }).buildStatus));
+                renderable = new Building(entity, selectionModel, this.rules, this.art, this.imageFinder, this.theater, this.voxels, this.voxelAnims, palette, animPalette, isoPalette, this.camera, this.lighting, this.debugWireframes, this.gameSpeed, this.vxlBuilderFactory, this.useSpriteBatching, new ShpAggregator(), this.buildingImageDataCache, pipOverlay, this.worldSound, initialBuildingAnimType((entity as unknown as { buildStatus: BuildStatus }).buildStatus), this.currentTick);
                 if (entity.psychicDetectorTrait) {
                     plugins.push(new PsychicDetectPlugin(entity, entity.psychicDetectorTrait, this.localPlayer, this.camera as any));
                 }
