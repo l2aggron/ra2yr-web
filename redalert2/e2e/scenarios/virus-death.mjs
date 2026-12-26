@@ -197,8 +197,11 @@ const paletteCheck = (page, name) => page.evaluate((wanted) => {
     remapped.remap(debug.localPlayer.color);
     const same = (a, b) => a.colors.length === b.colors.length && a.colors.every((c, i) => c.r === b.colors[i].r && c.g === b.colors[i].g && c.b === b.colors[i].b);
     const drawn = record.renderable.palette;
+    // The unit palette in the local player's colours: what retail's scheme +0x30C holds.
+    const unit = debug.renderableManager.renderableFactory.theater.getPalette(2 /* PaletteType.Unit */).clone();
+    unit.remap(debug.localPlayer.color);
     const sample = (p) => p.colors.slice(16, 20).map((c) => [c.r, c.g, c.b]);
-    return { drawn: true, equalsBase: same(drawn, base.palette), equalsRemapped: same(drawn, remapped),
+    return { drawn: true, equalsBase: same(drawn, base.palette), equalsRemapped: same(drawn, remapped), equalsUnit: same(drawn, unit), unitDiffers: !same(unit, remapped),
         remapDiffers: !same(base.palette, remapped), drawnSample: sample(drawn), baseSample: sample(base.palette) };
 }, name);
 
@@ -368,7 +371,7 @@ export async function run({ page, expect, section, log, table }) {
     const tint = await paletteCheck(page, 'GENDEATH');
     log(`  GENDEATH renders ${JSON.stringify(gendeath)}; palette ${JSON.stringify(tint)}; victim remap house ${mutated.remapHouse}`);
     expect(mutated.remapIsLocal, 'AC-10: the mutation recorded the firing house on the victim for the remap', mutated);
-    expect(tint.drawn && tint.remapDiffers && tint.equalsRemapped && !tint.equalsBase,
-        'AC-10: GENDEATH is drawn with its palette remapped to the firing house\'s colour', tint);
+    expect(tint.drawn && tint.unitDiffers && tint.equalsUnit && !tint.equalsRemapped,
+        'AC-10: GENDEATH is drawn with the unit palette in the firing house\'s colours, not with ANIM.PAL', tint);
     await page.waitForTimeout(1500);
 }
