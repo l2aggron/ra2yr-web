@@ -271,6 +271,7 @@ describe('Kills and Losses follow retail (SPEC-END-13)', () => {
         expect(red.getUnitsKilled()).toBe(2);
         kill(game, spawn(game, 'E1', civilian), red);
         expect(red.getUnitsKilled()).toBe(3);
+        expect(red.getMissionKills()).toBe(3);
         expect(red.getUnitsKilled(ObjectType.Infantry)).toBe(1);
     });
 
@@ -282,6 +283,7 @@ describe('Kills and Losses follow retail (SPEC-END-13)', () => {
         // is the house path, which counts the Loss of a DontScore type (house-path-score, 1.9j).
         game.destroyObject(rocket, { player: red, obj: spawn(game, 'MTNK', red) });
         expect(red.getUnitsKilled()).toBe(0);
+        expect(red.getMissionKills()).toBe(0);
         expect(blue.getUnitsLost()).toBe(0);
     });
 
@@ -291,6 +293,7 @@ describe('Kills and Losses follow retail (SPEC-END-13)', () => {
         expect(wall.rules.insignificant).toBe(true);
         kill(game, wall, red);
         expect(red.getUnitsKilled()).toBe(0);
+        expect(red.getMissionKills()).toBe(0);
         expect(blue.getUnitsLost()).toBe(0);
         kill(game, spawn(game, 'GAPOWR', blue), red);
         expect(red.getUnitsKilled(ObjectType.Building)).toBe(1);
@@ -302,6 +305,7 @@ describe('Kills and Losses follow retail (SPEC-END-13)', () => {
         kill(game, spawn(game, 'MTNK', red));
         expect(red.getUnitsLost()).toBe(1);
         expect(red.getUnitsKilled()).toBe(0);
+        expect(red.getMissionKills()).toBe(0);
         // Mind control: the unit belongs to blue now, red is the original owner.
         const tank = spawn(game, 'MTNK', red);
         const clone = yuri(game, blue);
@@ -317,7 +321,9 @@ describe('Kills and Losses follow retail (SPEC-END-13)', () => {
         const plant = spawn(game, 'GAPOWR', red);
         game.changeObjectOwner(plant, blue);
         expect(blue.getUnitsKilled(ObjectType.Building)).toBe(1);
+        expect(blue.getMissionKills()).toBe(0);
         expect(red.getUnitsKilled()).toBe(0);
+        expect(red.getMissionKills()).toBe(0);
         game.changeObjectOwner(plant, blue);
         expect(blue.getUnitsKilled()).toBe(1);
         // Mind control goes through the same owner change.
@@ -336,6 +342,7 @@ describe('Kills and Losses follow retail (SPEC-END-13)', () => {
         expect(tank.owner).toBe(red);
         spawn(game, 'E1', red);
         expect(red.getUnitsKilled()).toBe(0);
+        expect(red.getMissionKills()).toBe(0);
         expect(red.getUnitsLost()).toBe(0);
     });
 
@@ -355,5 +362,6 @@ describe('Kills and Losses follow retail (SPEC-END-13)', () => {
         kill(game, spawn(game, 'E1', civilian), red);
         expect(red.score).toBe(900);
         expect(red.getUnitsKilled()).toBe(3);
+        expect(red.getMissionKills()).toBe(3);
     });
 });

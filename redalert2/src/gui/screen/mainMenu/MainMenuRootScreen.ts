@@ -2,6 +2,7 @@ import { RootScreen } from '../RootScreen';
 import { MainMenu } from './component/MainMenu';
 import { MainMenuController } from './MainMenuController';
 import { MainMenuScreenType } from '../ScreenType';
+import { MissionScoreScreen } from './score/MissionScoreScreen';
 import { ScoreScreen } from './score/ScoreScreen';
 import { Strings } from '../../../data/Strings';
 import { ShpFile } from '../../../data/ShpFile';
@@ -102,6 +103,9 @@ export class MainMenuRootScreen extends RootScreen {
     async onEnter(params?: any): Promise<void> {
         console.log('[MainMenuRootScreen] Entering main menu root screen');
         const controller = this.createViewAndController();
+        if (!this.subScreens.has(MainMenuScreenType.MissionScore)) {
+            this.subScreens.set(MainMenuScreenType.MissionScore, MissionScoreScreen);
+        }
         if (!this.subScreens.has(MainMenuScreenType.Score)) {
             this.subScreens.set(MainMenuScreenType.Score, ScoreScreen as any);
         }
@@ -183,6 +187,9 @@ export class MainMenuRootScreen extends RootScreen {
             const fsAccessLib = browserFileSystemAccess;
             const sentry = undefined as any;
             screen = new screenClass(this.strings, this.jsxRenderer, mapFileLoader, errorHandler, this.messageBoxApi, this.localPrefs, mapList, gameModes, mapDir, fsAccessLib, sentry);
+        }
+        else if (screenType === MainMenuScreenType.MissionScore) {
+            screen = new screenClass(this.strings, this.jsxRenderer, this.sound);
         }
         else if (screenType === MainMenuScreenType.Score) {
             screen = new screenClass(this.strings, this.jsxRenderer, (this as any).wolService);

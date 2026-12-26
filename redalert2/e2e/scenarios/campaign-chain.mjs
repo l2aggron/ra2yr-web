@@ -47,7 +47,7 @@ export async function run({ page, config, expect, log }) {
     const first = await loaded('all01umd.map', 'AC-8');
     await markAction(page, { caption: 'Campaign chain AC-8 | Win ALL01 at speed 6 on Hard, then press Continue' });
     await page.evaluate(() => window.__ra2debug.game.flagToWin());
-    const score = page.locator('.score-wrapper');
+    const score = page.locator('.mission-score');
     await score.waitFor({ state: 'visible', timeout });
     expect(await score.isVisible(), 'AC-8 score before Continue');
     await page.getByText(first.labels[0], { exact: true }).last().click({ timeout });
@@ -59,7 +59,7 @@ export async function run({ page, config, expect, log }) {
     await page.evaluate(async () => {
         window.__chainScoreSeen = false;
         window.__chainObserver = new MutationObserver(() => {
-            if (document.querySelector('.score-wrapper')) window.__chainScoreSeen = true;
+            if (document.querySelector('.mission-score, .score-wrapper')) window.__chainScoreSeen = true;
         });
         window.__chainObserver.observe(document.body, { childList: true, subtree: true });
         const { TriggerInputLockEvent } = await import('/src/game/event/TriggerScreenEvents.ts');

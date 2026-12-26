@@ -61,6 +61,7 @@ import { RootRoute } from '@/gui/screen/RootRoute';
 import { ChatHistory } from '@/gui/chat/ChatHistory';
 import { PingMonitor } from '@/gui/screen/game/PingMonitor';
 import { SidebarModel } from '@/gui/screen/game/component/hud/viewmodel/SidebarModel';
+import { MissionTimer, missionScore, readRanking } from '../mainMenu/score/MissionScore';
 import { finishCampaign } from '@/game/campaign/CampaignOutcome';
 import { nextScenario } from '@/game/campaign/MissionProgression';
 import { startMission } from '@/game/gameopts/CampaignGameOpts';
@@ -117,6 +118,8 @@ export class GameScreen extends RootScreen {
     private debugMapFile?: any;
     private pausedAtSpeed?: number;
     private missionBasic?: MapBasic;
+    private ranking?: ReturnType<typeof readRanking>;
+    private missionTimer?: MissionTimer;
     private gameEndHandled = false;
     // The result shown when the game flagged it (SPEC-END-11, SPEC-END-22).
     private gameResult?: { isVictory: boolean; isObserver: boolean; popup?: any };
@@ -210,6 +213,7 @@ export class GameScreen extends RootScreen {
             }
             mapFile = new MapFile(mapFileData);
             this.missionBasic = gameOpts.campaign ? mapFile.basic : undefined;
+            this.ranking = gameOpts.campaign ? readRanking(mapFile) : undefined;
             const mapSupportError = MapSupport.check(mapFile, this.strings, Boolean(gameOpts.campaign));
             if (mapSupportError) {
                 this.handleError(mapSupportError, mapSupportError);
@@ -773,6 +777,8 @@ export class GameScreen extends RootScreen {
     private onGameStart(localPlayer: any, game: any, uiInitResult: any, actionQueue: any, actionFactory: any, replay: any): void {
         this.localPrefs.removeItem(StorageKey.LastConnection);
         this.loadingScreenApi?.dispose();
+        // ceiling: replay and resume start a new clock. Saves do not carry the timer.
+        this.missionTimer = game.gameOpts.campaign ? new MissionTimer() : undefined;
         this.music?.play(MusicType.Normal);
         // YR's evamd.ini adds the Yuri voice column; the side picks whose EVA
         // speaks (observers hear the Allied one).
@@ -1328,6 +1334,7 @@ export class GameScreen extends RootScreen {
     }
     private initGameMenuEvents(menu: any, eva: any, game: any, localPlayer: any, actionQueue: any, actionFactory: any): void {
         menu.onOpen.subscribe(() => {
+            this.missionTimer?.pause();
             this.pointer.unlock();
             this.playerUi.worldInteraction.setEnabled(false);
             if (this.isSinglePlayer) {
@@ -1450,6 +1457,7 @@ export class GameScreen extends RootScreen {
             this.logGame(game, false);
         });
         menu.onCancel.subscribe(() => {
+            this.missionTimer?.resume();
             this.chronoEffect?.setHeld(false);
             if (this.evaPaused) {
                 eva.resume();
@@ -1500,6 +1508,7 @@ export class GameScreen extends RootScreen {
     // 0x4FCBD0 for a winner defeated during the savour (c:213761-213812): the
     // old popup goes and the Defeat popup with EVA_YouHaveLost comes.
     private onResultFlagged(game: any, localPlayer: any, eva: any): void {
+        this.missionTimer?.stop();
         try {
             if (this.gameResult) {
                 this.hideGameResult();
@@ -1567,6 +1576,7 @@ export class GameScreen extends RootScreen {
         }
     }
     private async onGameEnd(game: any, localPlayer: any, eva: any, replay: any): Promise<void> {
+        this.missionTimer?.stop();
         if (this.gameEndHandled) {
             return;
         }
@@ -1634,8 +1644,10 @@ export class GameScreen extends RootScreen {
                     () => nextScenario(Engine.getIni('mapselmd.ini'), SideType[localPlayer.country.side],
                         game.gameOpts.campaign.scenario),
                     id => game.triggers.getGlobalVariable(id), {
-                        score: onContinue => open(new MainMenuRoute(MainMenuScreenType.Score, {
-                            game, localPlayer, singlePlayer: true, tournament: false, returnTo: home, onContinue,
+                        score: onContinue => open(new MainMenuRoute(MainMenuScreenType.MissionScore, {
+                            score: missionScore(this.ranking!, game.gameOpts.campaign.difficulty,
+                                this.missionTimer!.elapsed(), game.getAllPlayers()),
+                            side: localPlayer.country.side, onContinue,
                         })),
                         askReplay: () => this.askReplay(),
                         menu: () => open(home),

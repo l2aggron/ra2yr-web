@@ -982,7 +982,7 @@ export class Game {
                 // Retail SetOwningHouse 0x7014A0 (c:635198-635210): the new owner gains a Kill
                 // for a techno whose type is not DontScore.
                 if (obj.isTechno() && !obj.rules.dontScore) {
-                    newOwner.addUnitsKilled(obj.type, 1);
+                    newOwner.addUnitsKilled(obj.type, 1, true);
                 }
                 // Retail BuildingClass SetOwningHouse 0x44D5D0 (c:65946-65952): outside the map load
                 // (IKnowWhatImDoing) the new owner's last-built building index (+620) becomes the type index,

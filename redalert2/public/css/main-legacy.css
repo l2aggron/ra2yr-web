@@ -2560,6 +2560,38 @@ input[type="range"]:focus {
     padding: 0;
 }
 
+#ra2web-root .mission-score {
+    position: relative;
+    width: 632px;
+    height: 568px;
+    color: yellow;
+    line-height: 16px;
+}
+#ra2web-root .mission-score > div {
+    position: absolute;
+    height: 16px;
+    text-align: left;
+    white-space: nowrap;
+}
+#ra2web-root .mission-score .rank { left: 128px; top: 7px; width: 386px; }
+#ra2web-root .mission-score .message {
+    left: 128px;
+    top: 31px;
+    width: 386px;
+    height: 65px;
+    white-space: pre-wrap;
+}
+#ra2web-root .mission-score .heads { left: 128px; top: 113px; width: 165px; }
+#ra2web-root .mission-score .kills { left: 300px; top: 113px; width: 213px; }
+#ra2web-root .mission-score .par-label,
+#ra2web-root .mission-score .par-time { left: 188px; width: 83px; text-align: center; }
+#ra2web-root .mission-score .your-label,
+#ra2web-root .mission-score .your-time { left: 363px; width: 83px; text-align: center; }
+#ra2web-root .mission-score .par-label,
+#ra2web-root .mission-score .your-label { top: 382px; }
+#ra2web-root .mission-score .par-time,
+#ra2web-root .mission-score .your-time { top: 400px; }
+
 #ra2web-root .score-wrapper {
     margin: 86px;
     padding: 8px;

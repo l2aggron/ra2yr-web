@@ -82,6 +82,7 @@ export class Player {
     private limitedUnitsBuiltByName: Map<string, number> = new Map();
     private unitsBuiltByType: Map<ObjectType, number> = new Map();
     private scoredBuilt: number = 0;
+    private missionKills = 0;
     private unitsKilledByType: Map<ObjectType, number> = new Map();
     private unitsLostByType: Map<ObjectType, number> = new Map();
     /**
@@ -263,7 +264,12 @@ export class Player {
     getLimitedUnitsBuilt(name: string): number {
         return this.limitedUnitsBuiltByName.get(name) ?? 0;
     }
-    addUnitsKilled(type: ObjectType, count: number): void {
+    getMissionKills(): number {
+        return this.missionKills;
+    }
+    addUnitsKilled(type: ObjectType, count: number, capture = false): void {
+        // SetOwningHouse increments only the multiplayer totals (c:635198-635215).
+        if (!capture) this.missionKills += count;
         this.unitsKilledByType.set(type, (this.unitsKilledByType.get(type) ?? 0) + count);
     }
     getUnitsKilled(type?: ObjectType): number {
@@ -361,7 +367,7 @@ export class Player {
      * SPEC-NET-HASHCOV-7, in debugGetFields key order: defeated, resigned, dropped, score,
      * cheerCooldownTicks, then limitedUnitsBuiltByName as its size and per entry the name and
      * the count (BuildLimit reads it).
-     * Skipped: the score-screen counters (unitsBuiltByType, scoredBuilt, unitsKilledByType,
+     * Skipped: the score-screen counters (unitsBuiltByType, scoredBuilt, missionKills, unitsKilledByType,
      * unitsLostByType, buildingsCaptured, cratesPickedUp, finalScore), which only the score
      * screen and the diplomacy screen read, apart from the losses that events 15 and 16 read, and the
      * last-built indexes (justBuiltByType) that events 19-22 read: those conditions fold the value they
