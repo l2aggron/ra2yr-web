@@ -68,7 +68,7 @@ export class TemporalTrait {
             !isOnContactWarFactoryCell(target, world.map);
     }
     /**
-     * TemporalClass::Fire 0x71AF20 order: free the target's captured units,
+     * TemporalClass::Fire 0x71AF20 order: release spawns and captured units,
      * let go of the previous target, then the CanWarpTarget gate, then link
      * and take one RateDown frame off a gattling target. At the first link
      * (no other temporal holds the target) retail calls NotifyUnderAttack for a
@@ -77,6 +77,7 @@ export class TemporalTrait {
      * and the trigger code applies the building gates (SPEC-TRIG-124).
      */
     updateTarget(target: GameObject, weapon: any, world: World): void {
+        target.airSpawnTrait?.releaseForErase(target, world);
         target.mindControllerTrait?.releaseAll(world);
         if (this.currentTarget !== target) {
             this.releaseCurrentTarget(world);

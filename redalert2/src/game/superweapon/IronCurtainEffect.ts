@@ -1,3 +1,4 @@
+import { hitWithC4 } from "@/game/superweapon/hitWithC4";
 import { RadarTrait } from "@/game/trait/RadarTrait";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
 import { SuperWeaponEffect } from "@/game/superweapon/SuperWeaponEffect";
@@ -19,7 +20,7 @@ export class IronCurtainEffect extends SuperWeaponEffect {
                 }
                 if (object.rules.organic) {
                     if (!object.isDestroyed) {
-                        game.destroyObject(object, source);
+                        hitWithC4(game, object, source, object.isInfantry());
                     }
                 }
                 else {

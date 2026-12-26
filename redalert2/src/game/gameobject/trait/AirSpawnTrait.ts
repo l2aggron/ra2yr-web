@@ -85,6 +85,23 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
         this.spawns = this.spawns.filter(spawn => !docked.includes(spawn));
         return docked.filter(spawn => !spawn.isDestroyed);
     }
+    releaseForErase(gameObject: any, world: any): void {
+        this.removeMissileLaunches(world);
+        for (const spawn of this.releaseDocked()) {
+            spawn.owner.removeOwnedObject(spawn);
+            spawn.dispose();
+        }
+        // WingedLocomotor switches to Air at lift-off. Until then the plane leaves silently.
+        this.spawns = this.spawns.filter(spawn => {
+            if (spawn.isDestroyed || !spawn.isSpawned || spawn.zone !== ZoneType.Ground) return true;
+            world.unspawnObject(spawn);
+            spawn.dispose();
+            return false;
+        });
+        this.destroySpawns(gameObject, world);
+        this.nextRegenTicks = new Array(gameObject.rules.spawnsNumber).fill(0);
+        this.nextReloadTicks = undefined;
+    }
     private destroySpawns(gameObject: any, world: any, damageSource?: any, warhead?: any): void {
         for (const spawn of this.spawns) {
             if (!spawn.isDestroyed) {

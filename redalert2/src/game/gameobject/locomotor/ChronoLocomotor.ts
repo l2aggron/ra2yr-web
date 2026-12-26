@@ -23,13 +23,17 @@ export class ChronoLocomotor {
         this.distanceToWaypoint
             .copy(waypoint)
             .sub(unit.position.getMapPosition());
-        const distance = this.distanceToWaypoint.length();
-        const generalRules = this.game.rules.general;
-        if (generalRules.chronoTrigger) {
-            const delay = distance < generalRules.chronoRangeMinimum
-                ? generalRules.chronoMinimumDelay
-                : distance / generalRules.chronoDistanceFactor;
-            unit.warpedOutTrait.setTimed(delay, false, this.game);
+        const distance = Math.round(this.distanceToWaypoint.length());
+        const rules = this.game.rules.general;
+        if (!unit.rules.harvester) {
+            const frames = rules.chronoTrigger && distance >= rules.chronoRangeMinimum
+                ? Math.trunc(distance / rules.chronoDistanceFactor)
+                : 0;
+            const delay = Math.max(rules.chronoMinimumDelay, frames);
+            // Even setTimed(0) sends a warp-start notification.
+            if (delay > 0) {
+                unit.warpedOutTrait.setTimed(delay, false, this.game);
+            }
         }
         return {
             distance: new Vector3(this.distanceToWaypoint.x, 0, this.distanceToWaypoint.y),

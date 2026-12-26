@@ -1,3 +1,4 @@
+import { hitWithC4 } from "@/game/superweapon/hitWithC4";
 import { RadarTrait } from "@/game/trait/RadarTrait";
 import { DeathType } from "@/game/gameobject/common/DeathType";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
@@ -140,11 +141,18 @@ export class ChronoSphereEffect extends SuperWeaponEffect {
                         !this.objectsToTeleport.some(({ obj: e }) => e === t) &&
                         !(t.onBridge !== !!r && t.tile === g) &&
                         !(2 < Math.abs(t.tileElevation - d.tileElevation))) {
-                        if (t.isInfantry() &&
-                            t.stance !== StanceType.Paradrop) {
-                            t.deathType = DeathType.Crush;
+                        if (t.invulnerableTrait.isActive()) {
+                            if (!e) {
+                                hitWithC4(l, d, { player: this.owner }, true);
+                                e = true;
+                            }
+                            break;
                         }
-                        l.destroyObject(t, { player: this.owner, obj: d });
+                        // teleportUnitToTile restores the intended sub-cell after movement.
+                        if (o && t.isInfantry() && t.position.subCell !== d.position.desiredSubCell) {
+                            continue;
+                        }
+                        hitWithC4(l, t, { player: this.owner, obj: d }, true);
                     }
                 }
                 if (!e) {
