@@ -86,7 +86,7 @@ function fireAt(world: ReturnType<typeof mirageWorld>, weapon: Weapon) {
         map: { isWithinHardBounds: () => true },
         createProjectile: () => fakeProjectile,
         spawnObject() { },
-        generateRandomInt: () => 3,
+        generateRandomInt: (min: number) => min,
         mapShroudTrait: { getPlayerShroud: () => undefined },
         rules: { combatDamage: { incoming: 0 }, audioVisual: { gravity: 6 } },
     };

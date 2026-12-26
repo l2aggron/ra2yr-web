@@ -81,7 +81,7 @@ function scenario(options: { targetIsBuilding?: boolean; targetAt?: number } = {
         diskLaserTrait,
         createProjectile: () => { projectiles.push(game.currentTick); return fakeProjectile; },
         spawnObject() { },
-        generateRandomInt: () => 3,
+        generateRandomInt: (min: number) => min,
     };
     /** One game frame: the firer's own update is over, then the game-level traits tick. */
     const frame = (beforeLinks?: () => void) => {

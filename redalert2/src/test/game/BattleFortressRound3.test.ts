@@ -107,7 +107,7 @@ describe('passenger bonuses through effectSource (AC-2, AC-3)', () => {
             createProjectile: () => projectile,
             map: { isWithinHardBounds: () => false },
             events: { dispatch: () => undefined },
-            generateRandomInt: () => 3,
+            generateRandomInt: (min: number) => min,
         };
         weapon.fire({ obj: undefined, tile: {} }, engine, 1.2);
         expect(projectile.baseDamageMultiplier).toBeCloseTo(2.4);

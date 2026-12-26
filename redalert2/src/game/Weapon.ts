@@ -321,13 +321,14 @@ export class Weapon {
         return Weapon.computeSpeed(this.rules, this.projectileRules);
     }
     get rof(): number {
+        return this.calculateRof();
+    }
+    private calculateRof(engine?: Pick<GameEngine, "generateRandomInt">): number {
         // Retail TechnoClass::GetROF 0x6FCFA0, last shot of a burst
         // (gamemd.exe.asm:1320210-1320224): fild Weapon.ROF; fmul
-        // Owner.ROFMultiplier; RoundToInt, which truncates under the chop
-        // control word (SPEC-DIFF-5). The delays between the shots of a burst
-        // come from fire() and take no house term.
-        // ceiling: retail adds Random::Range(0, 2) before the RoundToInt; that
-        // term is queue row 5.4z yr-rof-last-burst-jitter.
+        // Owner.ROFMultiplier; fiadd Random::Range(0, 2); RoundToInt
+        // (SPEC-DIFF-5, SPEC-DIFF-10). Only a completed burst supplies
+        // the generator. Rate queries and non-shot resets leave it alone.
         // Retail returns the raw Weapon.ROF for an IsSonic weapon (WeaponType
         // +0x130, asm:1320135-1320137 -> loc_6FD1FA asm:1320339). The return
         // comes before every step below: house, promotion, occupy and bunker
@@ -343,7 +344,8 @@ export class Weapon {
         // keeps no per-techno "particle system live" state, so these weapons
         // take the house term. Upgrade path: track those three systems on the
         // techno and return the raw ROF while one is live (SPEC-DIFF-5).
-        let rateOfFire = Math.trunc(X87Chop.mul(this.rules.rof, this.gameObject.owner.rofMultiplier));
+        const product = X87Chop.mul(this.rules.rof, this.gameObject.owner.rofMultiplier);
+        let rateOfFire = Math.trunc(engine ? X87Chop.add(product, engine.generateRandomInt(0, 2)) : product);
         // Step 2, the promotion (asm:1320225-1320269): fild; fmul
         // Rules.VeteranROF (qword +0x690); RoundToInt, which truncates. A
         // veteran needs ROF in VeteranAbilities, an elite in either list.
@@ -407,8 +409,11 @@ export class Weapon {
     expireCooldown(): void {
         this.cooldownTicks = 0;
     }
-    resetCooldown(): void {
-        this.cooldownTicks = this.rof;
+    // ceiling: AttackTask cancels a burst and DeployerTrait resets the other
+    // weapon without firing. Keep both draw-free until their retail timer
+    // writes are traced, then mirror those writes here.
+    resetCooldown(engine?: Pick<GameEngine, "generateRandomInt">): void {
+        this.cooldownTicks = this.calculateRof(engine);
     }
     inheritBurst(previous: Weapon): void {
         this.cooldownTicks = previous.cooldownTicks;
@@ -420,10 +425,10 @@ export class Weapon {
     hasBurstsLeft(): boolean {
         return this.burstsLeft > 0;
     }
-    resetBursts(): void {
+    resetBursts(engine?: Pick<GameEngine, "generateRandomInt">): void {
         this.burstsLeft = 0;
         this.burstIndex = 0;
-        this.resetCooldown();
+        this.resetCooldown(engine);
         const ammo = weaponShooter(this.gameObject).ammoTrait;
         if (ammo && ammo.ammo > 0) {
             ammo.ammo--;
@@ -502,7 +507,7 @@ export class Weapon {
             }
         }
         else {
-            this.resetBursts();
+            this.resetBursts(engine);
         }
         // Retail TechnoClass::FireWeapon 0x6FDD50
         // (out/TechnoClass_Fire_0x6FDD50.c:690-697): `rof = GetROF(); if

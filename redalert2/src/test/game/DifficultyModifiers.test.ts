@@ -272,7 +272,7 @@ describe('AC-5: the last shot of a burst waits trunc(ROF x the house ROF multipl
         for (const [d, frames] of [[AiDifficulty.Brutal, 40], [AiDifficulty.Easy, 60], [AiDifficulty.Normal, 50]] as const) {
             const w = weapon(firer(bot(d)));
             expect(w.rof).toBe(frames);
-            w.resetCooldown();
+            w.resetCooldown({ generateRandomInt: () => 0 });
             expect(w.getCooldownTicks()).toBe(frames);
         }
     });
@@ -302,6 +302,7 @@ describe('AC-6: the damage of a shot includes the house FirePower multiplier', (
         const gameObject = firer(me);
         const projectile: any = { isAircraft: () => false };
         const engine: any = {
+            generateRandomInt: () => 0,
             map: { isWithinHardBounds: () => false },
             createProjectile: () => projectile,
             events: { dispatch: () => undefined },
@@ -325,6 +326,7 @@ describe('AC-6: the damage of a shot includes the house FirePower multiplier', (
         gameObject.crateBonuses.firepower = 1.5;
         const projectile: any = { isAircraft: () => false };
         const engine: any = {
+            generateRandomInt: () => 0,
             map: { isWithinHardBounds: () => false },
             createProjectile: () => projectile,
             events: { dispatch: () => undefined },
@@ -343,6 +345,7 @@ describe('AC-6: the damage of a shot includes the house FirePower multiplier', (
         gameObject.crateBonuses.firepower = 1.5;
         const projectile: any = { isAircraft: () => false };
         const engine: any = {
+            generateRandomInt: () => 0,
             map: { isWithinHardBounds: () => false },
             createProjectile: () => projectile,
             events: { dispatch: () => undefined },

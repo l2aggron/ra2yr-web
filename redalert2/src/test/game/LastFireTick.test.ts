@@ -61,7 +61,7 @@ function scenario(options: { diskLaser?: boolean; drain?: boolean; spawnFails?: 
         diskLaserTrait: { fire: () => diskLinks.push(game.currentTick) },
         createProjectile: () => { projectiles.push(game.currentTick); return fakeProjectile; },
         spawnObject() { },
-        generateRandomInt: () => 3,
+        generateRandomInt: (min: number) => min,
     };
     return { firer, weapon, target, game, projectiles, diskLinks, drains };
 }

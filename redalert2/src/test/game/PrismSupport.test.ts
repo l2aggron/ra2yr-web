@@ -39,6 +39,7 @@ function fakeGame(prism: any = prismRules()): any {
         fired,
         currentTick: 0,
         rules: { general: { prism } },
+        generateRandomInt: () => 0,
         createTarget: (obj: any, tile: any) => ({ obj, tile, getBridge: () => undefined, isBridge: () => false, getWorldCoords: () => obj?.position.worldPosition ?? new Vector3() }),
         createProjectile: (_name: string, from: any, _weapon: any, target: any) => {
             fired.push({ from, target });

@@ -146,7 +146,7 @@ describe('AC-1 a garrisoned building credits the occupant that fired', () => {
         const engine: any = {
             createProjectile: () => ({ isAircraft: () => true }),
             map: { isWithinHardBounds: () => false },
-            generateRandomInt: () => 3,
+            generateRandomInt: (min: number) => min,
         };
 
         expect(b.garrisonTrait.getFiringOccupant()).toBe(first);

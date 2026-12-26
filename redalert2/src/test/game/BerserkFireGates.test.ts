@@ -195,6 +195,7 @@ function firing(opts: { berserk: boolean; rof: number; burst?: number; burstDela
         createProjectile: () => ({ isAircraft: () => false }),
         generateRandomInt: (min: number, max: number) => {
             draws.push([min, max]);
+            if (min === 0 && max === 2) return 0;
             return rolls.length ? rolls.shift()! : min;
         },
     };
