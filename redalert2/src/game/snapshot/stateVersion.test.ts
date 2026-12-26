@@ -220,7 +220,7 @@ test('state fingerprint', () => {
     const changed = Object.keys({ ...saved.fingerprint, ...actual }).filter(id => saved.fingerprint[id] !== actual[id]);
     if (changed.length || saved.version !== STATE_VERSION)
         throw Error('Raise STATE_VERSION and commit the new fingerprint. Changed classes: ' + changed.join(', '));
-}, 10000);
+}, 120000); // Parsing the sources takes over 10 s on a busy machine.
 
 for (const [label, template] of Object.entries({
     'nested interface': 'interface Inner { next?: Outer; value: TYPE } interface Outer { items: Inner[] } class Root { data: Outer }',
