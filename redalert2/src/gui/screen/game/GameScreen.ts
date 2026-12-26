@@ -237,6 +237,7 @@ export class GameScreen extends RootScreen {
             if (intro) {
                 this.music?.stopPlaying();
                 await this.moviePlayer!.play(intro);
+                if (cancellationToken.isCancelled()) return;
             }
             // ceiling: all 14 YR maps leave Basic.Action empty (0x683AB0, c:534763).
             await this.music?.play(MusicType.Loading);

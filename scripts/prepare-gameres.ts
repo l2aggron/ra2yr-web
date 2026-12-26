@@ -1,6 +1,6 @@
 /**
  * Builds the game-resource tree the app ships from your own retail Red Alert 2
- * files â€” the offline equivalent of the engine's in-browser importer.
+ * files — the offline equivalent of the engine's in-browser importer.
  *
  *   RA2_RETAIL_DIR=/path/to/steam-retail bun scripts/prepare-gameres.ts
  *
@@ -12,7 +12,7 @@
  * ffmpeg on PATH converts music and videos. Without it the import warns
  * and continues. Use --movies-only to add missing mission clips without
  * changing the seed manifest or other assets.
- * No game assets are committed to this repo â€” this script exists so a fresh
+ * No game assets are committed to this repo — this script exists so a fresh
  * clone plus a legally-owned copy of the game can produce a working build.
  */
 import { execFileSync } from "node:child_process";
@@ -50,7 +50,7 @@ function retailFile(name: string): string {
         const path = join(RETAIL, candidate);
         if (existsSync(path)) return path;
     }
-    throw new Error(`"${name}" not found in ${RETAIL} â€” point RA2_RETAIL_DIR at your RA2 install`);
+    throw new Error(`"${name}" not found in ${RETAIL} — point RA2_RETAIL_DIR at your RA2 install`);
 }
 
 function openMix(path: string): MixFile {
@@ -107,7 +107,7 @@ const HAS_FFMPEG = (() => {
         execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
         return true;
     } catch (e) {
-        console.warn(`== No ffmpeg on PATH (${(e as Error).message}) â€” skipping music and videos.`);
+        console.warn(`== No ffmpeg on PATH (${(e as Error).message}) — skipping music and videos.`);
         console.warn("   The game plays without them. Install ffmpeg and re-run this script to add them.");
         return false;
     }
@@ -167,7 +167,7 @@ console.log("== Extracting English strings -> redalert2/public/general.csf");
 const langMix = openMix(retailFile("language.mix"));
 extractTo(langMix, "ra2.csf", join(ROOT, "redalert2", "public", "general.csf"));
 
-// Yuri's Revenge keeps its own title loop and splash art in langmd.mix â€” the
+// Yuri's Revenge keeps its own title loop and splash art in langmd.mix — the
 // video under the same name as the RA2 one, the splash under glslmd.shp/
 // glsmd.pal. This is a Yuri's Revenge port, so the expansion's art wins where
 // it exists; an RA2-only install still gets the RA2 originals below.
@@ -175,7 +175,7 @@ const langmdMix = (() => {
     try {
         return openMix(retailFile("langmd.mix"));
     } catch (e) {
-        console.warn(`   (no langmd.mix: ${(e as Error).message}) â€” menu art falls back to Red Alert 2`);
+        console.warn(`   (no langmd.mix: ${(e as Error).message}) — menu art falls back to Red Alert 2`);
         return undefined;
     }
 })();
@@ -243,7 +243,7 @@ for (const name of ["ra2md.mix", "langmd.mix", "multimd.mix", "expandmd01.mix"])
         copyFileSync(retailFile(name), join(OUT, name));
         console.log(`   ${name}`);
     } catch {
-        console.warn(`   (skip) ${name} not found â€” YR content unavailable`);
+        console.warn(`   (skip) ${name} not found — YR content unavailable`);
     }
 }
 
