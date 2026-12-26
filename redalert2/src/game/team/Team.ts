@@ -1927,10 +1927,8 @@ export class Team {
      * or a slot with no handler, runs nothing and never sets +0x80 (the default case,
      * c:618192-618193). A line sets +0x80 when it completes; only the next update reads it, so at
      * most one new line starts per update.
-     * ceiling: retail gives each member SetFocus(0), which writes Techno +0x218 (asm:1344337-1344344),
-     * except a transport (Passengers > 0) of a TeamType with `TransportsReturnOnUnload` (+0xF4). The
-     * port keeps only the house post of that field (`guardArea.housePost`), and clears it for every member.
-     * Upgrade path: a +0x218 field on the unit with its next ported reader (fork o).
+     * SetFocus(0) clears the return cell except on returning transports (c:617690-617705).
+     * ceiling: the port tracks house posts separately and clears them for all members.
      */
     private step(): void {
         let firstCall = false;
@@ -1939,6 +1937,9 @@ export class Team {
             firstCall = true;
             this.stepCompleted = false;
             for (const member of this.members) {
+                if (!this.type.transportsReturnOnUnload || (member.rules.passengers ?? 0) <= 0) {
+                    member.transportReturnCell = undefined;
+                }
                 if (member.guardArea?.housePost) member.guardArea = undefined;
             }
 

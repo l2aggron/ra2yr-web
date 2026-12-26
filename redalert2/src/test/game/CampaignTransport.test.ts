@@ -1,5 +1,6 @@
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { expect, test } from 'bun:test';
+import { DeployerTrait } from '@/game/gameobject/trait/DeployerTrait';
 import { Mission } from '@/game/type/Mission';
 import { MoveState } from '@/game/gameobject/trait/MoveTrait';
 import { EnterTransportTask } from '@/game/gameobject/task/EnterTransportTask';
@@ -86,6 +87,44 @@ test('AC-3/4 wait through radio contact, movement and refusal, then issue one En
     expect(team.stepCompleted).toBe(false);
 });
 
+test('AC-3 skip a refused passenger and finish when the next fills the last seat', () => {
+    const { team, first, a, b, join, run } = convoy();
+    join(first, b, a);
+    Object.assign(first.transportTrait, { unitFitsInside: (unit: FakeObject) => unit !== a });
+    run();
+    expect(a.unitOrderTrait.tasks).toHaveLength(0);
+    expect(b.unitOrderTrait.tasks[0]).toBeInstanceOf(EnterTransportTask);
+    expect(team.stepCompleted).toBe(false);
+    first.transportTrait.units.push(b);
+    b.isSpawned = false;
+    run();
+    expect(team.stepCompleted).toBe(true);
+    expect(a.isSpawned).toBe(true);
+});
+
+test('AC-7 a new line preserves the return cell only in the returning team', () => {
+    const { team, first, join, run, home, owner } = convoy();
+    join(first);
+    run();
+    (team as any).step();
+    expect(first.transportReturnCell).toBe(home);
+    const other = setup(teamType([MTNK(1)], { transportsReturnOnUnload: false }), owner).team;
+    team.liberateMember(first);
+    expect(other.addMember(first)).toBe(true);
+    other.stepCompleted = true;
+    (other as any).step();
+    expect(first.transportReturnCell).toBeUndefined();
+});
+
+test('AC-7 action 11 clears the return cell on a mission change', () => {
+    const { team, first, join, run, home } = convoy();
+    join(first);
+    run();
+    expect(first.transportReturnCell).toBe(home);
+    scriptActions[11]?.(team, { action: 11, argument: Mission.AreaGuard }, false);
+    expect(first.transportReturnCell).toBeUndefined();
+});
+
 test('AC-5/7 gather a straggler without waiting and return to the saved embarkation cell', () => {
     const { team, first, join, run, owner, home } = convoy();
     const far = inf(owner, { x: centre(50), y: centre(50) });
@@ -130,7 +169,7 @@ test('AC-8/9/10 scatter a blocker, retry, then wait for the deploying vehicle to
 });
 
 for (const infantry of [false, true]) {
-    test('AC-11 deploy once without waiting or toggling back ' + (infantry ? 'infantry' : 'vehicle'), () => {
+    test('AC-11 toggle once per Unload without waiting for ' + (infantry ? 'infantry' : 'vehicle'), () => {
         const { join, run, team, owner, a, game } = convoy();
         const unit = infantry ? a : tank(owner, at);
         let deployed = false;
@@ -154,6 +193,25 @@ for (const infantry of [false, true]) {
         expect(deployed).toBe(true);
         unit.unitOrderTrait.tasks.length = 0;
         run(9);
-        expect(unit.unitOrderTrait.tasks).toHaveLength(0);
+        const reverse = unit.unitOrderTrait.tasks[0];
+        expect(reverse?.getMission()).toBe(Mission.Unload);
+        (reverse as any).onTick(unit);
+        expect(deployed).toBe(false);
     });
 }
+
+test('AC-11 infantry with UndeployDelay zero receives Unload and stays deployed', () => {
+    const { join, run, team, a, game } = convoy();
+    Object.assign(a.rules, { deployer: true, undeployDelay: 0 });
+    Object.assign(game, { events: { dispatch() {} } });
+    const trait = new DeployerTrait(a as any);
+    Object.assign(a, { isVehicle: () => false, isInfantry: () => true, deployerTrait: trait });
+    trait.setDeployed(true);
+    join(a);
+    run(9);
+    expect(team.stepCompleted).toBe(true);
+    const task = a.unitOrderTrait.tasks[0];
+    expect(task?.getMission()).toBe(Mission.Unload);
+    (task as any).onTick(a);
+    expect(trait.isDeployed()).toBe(true);
+});

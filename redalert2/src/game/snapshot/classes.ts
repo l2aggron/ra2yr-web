@@ -90,7 +90,7 @@ import { Cylindrical } from '@/game/math/Cylindrical';
 import { Debris } from '@/game/gameobject/Debris';
 import { DebugActionFactory } from '@/game/action/factories/DebugActionFactory';
 import { DelayedKillTrait } from '@/game/gameobject/trait/DelayedKillTrait';
-import { DeployOnlyTask } from '../team/scriptTransport';
+import { ToggleDeploymentTask } from '../team/scriptTransport';
 import { DeployIntoTask } from '@/game/gameobject/task/morph/DeployIntoTask';
 import { DeployNotAllowedEvent } from '@/game/event/DeployNotAllowedEvent';
 import { DeployOrder } from '@/game/order/DeployOrder';
@@ -601,7 +601,7 @@ export const classes = new Map<string, Function>([
     ['Debris', Debris],
     ['DebugActionFactory', DebugActionFactory],
     ['DelayedKillTrait', DelayedKillTrait],
-    ['DeployOnlyTask', DeployOnlyTask],
+    ['ToggleDeploymentTask', ToggleDeploymentTask],
     ['DeployIntoTask', DeployIntoTask],
     ['DeployNotAllowedEvent', DeployNotAllowedEvent],
     ['DeployOrder', DeployOrder],

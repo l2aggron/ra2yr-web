@@ -48,10 +48,9 @@ export function boardTransport(team: Team): void {
         waiting = true;
         if (mission === Mission.Enter) continue;
         const enter = new EnterTransportTask(team.game, carrier);
-        // ceiling: retail queues Enter unconditionally. Retry a refused order next
-        // call without stopping the passenger. A permanently incompatible passenger
-        // can hold the line until the port supports its boarding rules.
-        if (!carrier.transportTrait || !enter.isAllowed(member)) return;
+        // ceiling: retail queues Enter without testing eligibility. Retry refused
+        // passengers on later calls, but let the next eligible member board now.
+        if (!carrier.transportTrait || !enter.isAllowed(member)) continue;
         team.applyIdleOrder(member, "guard");
         clearMemberTarget(member);
         member.unitOrderTrait?.addTask(enter);
@@ -62,14 +61,14 @@ export function boardTransport(team: Team): void {
     team.stepCompleted = true;
 }
 
-/** The script orders deployment only. A player toggle can also undeploy. */
-export class DeployOnlyTask extends Task {
+/** Action 9 queues Unload. The deployment state at execution decides the direction. */
+export class ToggleDeploymentTask extends Task {
     constructor(private readonly game: Game) { super(); }
 
     getMission(): Mission { return Mission.Unload; }
 
     onTick(unit: any): boolean {
-        if (!unit.deployerTrait.isDeployed()) new ToggleDeployment(this.game, unit).run();
+        new ToggleDeployment(this.game, unit).run();
         return true;
     }
 }
@@ -115,14 +114,16 @@ export function deployMembers(team: Team): void {
         else {
             const deployer = vehicle ? member.rules.isSimpleDeployer :
                 member.type === ObjectType.Infantry && member.rules.deployer;
-            if (!deployer || !member.deployerTrait || member.deployerTrait.isDeployed()) continue;
+            if (!deployer || !member.deployerTrait) continue;
         }
         if (mission === Mission.Unload) continue;
         const order = new DeployOrder(game, false);
         order.set(member, undefined);
         if (!order.isValid()) continue;
-        if (!order.isAllowed()) {
-            if (building) clearFoundation(team, member);
+        // Unload reaches the toggle even for deployed infantry with UndeployDelay.
+        // ceiling: canToggle also blocks delayed infantry during weapon cooldown.
+        if (building && !order.isAllowed()) {
+            clearFoundation(team, member);
             continue;
         }
         team.applyIdleOrder(member, "guard");
@@ -130,7 +131,7 @@ export function deployMembers(team: Team): void {
             clearMemberTarget(member);
             for (const task of order.process() ?? []) member.unitOrderTrait?.addTask(task);
         } else {
-            member.unitOrderTrait?.addTask(new DeployOnlyTask(game));
+            member.unitOrderTrait?.addTask(new ToggleDeploymentTask(game));
         }
     }
     if (!waiting) team.stepCompleted = true;

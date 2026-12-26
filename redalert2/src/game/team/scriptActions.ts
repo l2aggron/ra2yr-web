@@ -168,8 +168,7 @@ type MapMissionMember = TeamMember & { guardMode: boolean; unitOrderTrait: { add
  * the argument, or turning to it while the Stop cancels its old task, gets no second Stop.
  * SetTarget(0) and SetDestination(0) have no work: the member has neither a TarCom nor a NavCom
  * here.
- * ceiling: SetFocus(0) writes Techno +0x218, which the port has no field for (fork o). Upgrade
- * path: a +0x218 field on the unit with its first ported reader.
+ * SetFocus(0) clears the transport return cell even on a returning team (c:620921).
  * ceiling: a mission with no case in `applyMapMission` (Attack, Move, Harvest, Unload and the rest)
  * gives the member Guard. Upgrade path: a case in `applyMapMission` per mission a map needs.
  */
@@ -191,6 +190,7 @@ function assignNewMission(team: Team, line: ScriptLine): void {
             const standIn = standInMission(mission, member);
             const current = view.queuedMission ?? view.mission;
             if (!view.navCom && current !== standIn && !(mission === Mission.Guard && current === Mission.Unload)) {
+                member.transportReturnCell = undefined;
                 if (member.unitOrderTrait) {
                     team.applyIdleOrder(member, "guard");
                     applyMapMission(member as MapMissionMember, mission as Mission, team.game);

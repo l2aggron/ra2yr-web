@@ -24,7 +24,7 @@ import { expect, test } from 'bun:test';
 import { Prng } from '../Prng';
 import { encode, restore, compress, decompress } from './index';
 import { centre, MTNK, setup, tank, teamType } from '@/test/game/teamFakes';
-import { DeployOnlyTask } from '../team/scriptTransport';
+import { ToggleDeploymentTask } from '../team/scriptTransport';
 import { scriptActions } from '../team/scriptActions';
 import { Techno } from '../gameobject/Techno';
 import { TeamData } from '../team/TeamData';
@@ -170,10 +170,10 @@ test('fixture AC-12 line 14 saves the same return cell across a restore', () => 
     team.addMember(carrier);
     scriptActions[14]?.(team, { action: 14, argument: 0 }, false);
     source.world.home = game.tileAt(10, 10);
-    source.world.deploy = new DeployOnlyTask(source);
+    source.world.deploy = new ToggleDeploymentTask(source);
     source.world.carrier = Object.assign(Object.create(Techno.prototype), { transportReturnCell: carrier.transportReturnCell });
     restore(fresh, JSON.parse(JSON.stringify(encode(source))));
-    expect(fresh.world.deploy).toBeInstanceOf(DeployOnlyTask);
+    expect(fresh.world.deploy).toBeInstanceOf(ToggleDeploymentTask);
     expect(fresh.world.carrier.transportReturnCell).toBe(fresh.world.home);
 });
 
