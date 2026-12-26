@@ -17,6 +17,8 @@ export class ParadropMissionTask extends Task {
     private mission = Mission.ParadropApproach;
     private delay = 0;
     private passes = 5;
+    /** +0x2FC (dword 191) of the plane: [PDPLANE] Ammo, one less after each drop. Its parity picks the side. */
+    private ammo?: number;
     private destination?: Tile;
 
     constructor(private game: Game, private target: Tile) {
@@ -29,7 +31,7 @@ export class ParadropMissionTask extends Task {
     }
 
     getSimulationFields(): number[] {
-        return [this.mission, this.target.rx, this.target.ry, this.passes, this.delay,
+        return [this.mission, this.target.rx, this.target.ry, this.passes, this.delay, this.ammo ?? -1,
             this.destination?.rx ?? -1, this.destination?.ry ?? -1, this.children[0]?.status ?? -1];
     }
 
@@ -52,12 +54,14 @@ export class ParadropMissionTask extends Task {
     }
 
     onTick(plane: any): boolean {
+        this.ammo ??= plane.rules.ammo as number;
         if (!this.children.length) this.fly(plane);
         if (--this.delay > 0) return false;
         const { x, y } = plane.position.getMapPosition();
         const size = Coords.LEPTONS_PER_TILE;
         const dx = x - (this.target.rx + 0.5) * size;
         const dy = y - (this.target.ry + 0.5) * size;
+        const looked = this.mission;
         const inside = dx * dx + dy * dy <= this.game.rules.general.paradrop.paradropRadius ** 2;
         if (this.mission === Mission.ParadropApproach) {
             if (inside) {
@@ -75,16 +79,17 @@ export class ParadropMissionTask extends Task {
         } else if (this.game.map.isWithinBounds(plane.tile) && this.drop(plane, x, y)) {
             this.passes = 5;
         }
-        this.delay = this.mission === Mission.ParadropApproach ? 3 : 5;
+        // A new mission is looked at on the next frame: NextMission zeroes the mission timer (c:20253, c:362239).
+        this.delay = this.mission !== looked ? 1 : this.mission === Mission.ParadropApproach ? 3 : 5;
         return false;
     }
 
     private drop(plane: any, x: number, y: number): boolean {
         const units = plane.transportTrait.units;
         const man = units.at(-1);
-        // 0x415C60: "--*((_DWORD *)this + 191)", then "v4 & 1" selects
-        // -0x3FFF (left) or +0x3FFF (right). Port angles increase to the left.
-        const side = FacingUtil.toMapCoords(plane.direction + ((units.length - 1) & 1 ? 90 : -90));
+        // 0x415C60 takes one off Ammo first (c:20842) and gives it back on a refusal (c:20878). An odd rest
+        // selects -0x3FFF (left), an even one +0x3FFF (right). Port angles increase to the left.
+        const side = FacingUtil.toMapCoords(plane.direction + ((this.ammo! - 1) & 1 ? 90 : -90));
         const size = Coords.LEPTONS_PER_TILE;
         const tile = this.game.map.tiles.getByMapCoords(
             Math.floor((x + Math.round(side.x * 128)) / size),
@@ -94,6 +99,7 @@ export class ParadropMissionTask extends Task {
         const place = exitSubCell(this.game, tile, man, [], deck);
         if (place === undefined) return false;
         units.pop();
+        this.ammo!--;
         man.limboData = undefined;
         man.stance = StanceType.Paradrop;
         man.position.tileElevation = plane.tileElevation;

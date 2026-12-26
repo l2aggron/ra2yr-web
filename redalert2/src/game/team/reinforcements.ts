@@ -40,7 +40,7 @@ export function reinforce(game: Game, type: TeamType, waypoint?: number, chrono 
     }
     const naval = force.some(({ rules }) => rules.naval);
     const groups = force.map(({ count, rules }) => ({
-        count, rules, transport: !chrono && !type.droppod && type.full && rules.type === ObjectType.Vehicle &&
+        count, rules, transport: !type.droppod && type.full && rules.type === ObjectType.Vehicle &&
             rules.passengers > 0 && (!naval || rules.naval),
     })).filter(group => group.count > 0);
     const head = groups.filter(group => group.transport).at(-1) ?? groups.at(-1);
@@ -58,12 +58,14 @@ export function reinforce(game: Game, type: TeamType, waypoint?: number, chrono 
 
     const make = () => createMembers(game, type, owner, groups);
     if (chrono) {
-        const { team, cargo } = make();
-        for (const unit of cargo.reverse()) {
+        const { team, transports, cargo } = make();
+        for (const unit of loadCargo(transports, cargo).reverse()) {
             if (!chronoArrival(game, unit, origin)) {
-                team.liberateMember(unit, true);
-                owner.removeOwnedObject(unit);
-                unit.dispose();
+                for (const lost of [unit, ...(unit.transportTrait?.units.splice(0) ?? [])]) {
+                    team.liberateMember(lost, true);
+                    owner.removeOwnedObject(lost);
+                    lost.dispose();
+                }
             }
         }
         if (!team.members.length) return false;
@@ -122,19 +124,9 @@ export function reinforce(game: Game, type: TeamType, waypoint?: number, chrono 
         }
         return placed;
     }
-    // 0x4733A0 splices the whole chain without capacity checks.
-    // EvacuateTransportTask pops from the end, so append in creation order.
-    const carrier = transports.at(-1);
-    if (carrier) {
-        for (const passenger of cargo) {
-            passenger.limboData = { selected: false, inTransport: true };
-            carrier.transportTrait.units.push(passenger);
-        }
-    }
-
     // 0x65E010 uses one cell, newest first. The empty order queue gives Guard.
     // ceiling: spawnObject has no failed-Unlimbo result for the outside-map retry.
-    const units = carrier ? transports : cargo;
+    const units = loadCargo(transports, cargo);
     const facing = near ? 0 : reinforcementFacing(owner.edge);
     const deck = near && head.rules.speedType !== SpeedType.Float && tile.onBridgeLandType !== undefined
         ? game.map.tileOccupation.getBridgeOnTile(tile) : undefined;
@@ -186,6 +178,19 @@ function createMembers(game: Game, type: TeamType, owner: Player,
     return { team, transports, cargo };
 }
 
+/** 0x65DD30 puts the whole cargo into the newest transport. Returns the objects to place, oldest first. */
+function loadCargo(transports: any[], cargo: any[]): any[] {
+    // 0x4733A0 splices the whole chain without capacity checks.
+    // EvacuateTransportTask pops from the end, so append in creation order.
+    const carrier = transports.at(-1);
+    if (!carrier) return cargo;
+    for (const passenger of cargo) {
+        passenger.limboData = { selected: false, inTransport: true };
+        carrier.transportTrait.units.push(passenger);
+    }
+    return transports;
+}
+
 function transportStart(game: Game, type: TeamType, owner: Player): Tile | undefined {
     if (type.useTransportOrigin) return game.map.getTileAtWaypoint(type.transportWaypoint);
     // ceiling: north for an unset edge. One draw even on the south edge (0x4AA440).
@@ -198,9 +203,10 @@ function transportStart(game: Game, type: TeamType, owner: Player): Tile | undef
 /** 0x65EC30 installs Teleport over the unit's locomotor with a zero-length move. */
 function chronoArrival(game: Game, unit: any, origin: Tile): boolean {
     const infantry = unit.type === ObjectType.Infantry;
-    // +764 is the passenger count, zero for freshly created infantry.
-    const count = unit.transportTrait?.units.length ?? 0;
-    const from = infantry ? { rx: origin.rx + (count & 3) - 2, ry: origin.ry + ((count & 12) >> 2) - 1 } : origin;
+    // +0x2FC is Ammo, -1 for a type that declares none (c:236099-236102, c:505320-505321).
+    // ceiling: retail also takes one off the Ammo of the new unit.
+    const ammo = unit.rules.ammo as number;
+    const from = infantry ? { rx: origin.rx + (ammo & 3) - 2, ry: origin.ry + ((ammo & 12) >> 2) - 1 } : origin;
     const speed = unit.type === ObjectType.Aircraft ? SpeedType.Track : unit.rules.speedType;
     // ceiling: no failed-Unlimbo retry. A repeated search this tick picks the same cell.
     const tile = nearByLocation(game, from, speed);
