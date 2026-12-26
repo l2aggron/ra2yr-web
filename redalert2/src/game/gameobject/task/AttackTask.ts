@@ -2,6 +2,7 @@ import { Mission } from "@/game/type/Mission";
 import { Task } from "@/game/gameobject/task/system/Task";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { WaitMinutesTask } from "@/game/gameobject/task/system/WaitMinutesTask";
+import { StanceType } from "@/game/gameobject/infantry/StanceType";
 import { WeaponType } from "@/game/WeaponType";
 import { MoveInWeaponRangeTask } from "@/game/gameobject/task/move/MoveInWeaponRangeTask";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
@@ -751,8 +752,10 @@ export class AttackTask extends Task {
         if (obj.isInfantry() || obj.isVehicle()) {
             obj.isFiring = true;
         }
-        if (obj.art.fireUp) {
-            this.children.push(new WaitTicksTask(obj.art.fireUp).setCancellable(false));
+        const fireUp = obj.isInfantry() && this.weapon.type === WeaponType.Secondary
+            ? obj.art.getSecondaryShotFrame(obj.stance === StanceType.Prone) : obj.art.fireUp;
+        if (fireUp) {
+            this.children.push(new WaitTicksTask(fireUp).setCancellable(false));
             attackTrait.attackState = AttackState.FireUp;
             return false;
         }

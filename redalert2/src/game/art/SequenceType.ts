@@ -35,5 +35,7 @@ export enum SequenceType {
     Cheer = 33,
     Panic = 34,
     Shovel = 35,
-    Carry = 36
+    Carry = 36,
+    SecondaryFire = 37,
+    SecondaryProne = 38
 }

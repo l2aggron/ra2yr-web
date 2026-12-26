@@ -2,7 +2,7 @@ import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { SequenceType } from '../../art/SequenceType';
 import { StanceType } from './StanceType';
 import { InfDeathType } from './InfDeathType';
-export const getFireSequenceBy = (zone: ZoneType, stance: StanceType = StanceType.None): SequenceType => {
+export const getFireSequenceBy = (zone: ZoneType, stance: StanceType = StanceType.None, secondary?: readonly SequenceType[]): SequenceType => {
     if (stance === StanceType.Deployed) {
         return SequenceType.DeployedFire;
     }
@@ -11,6 +11,12 @@ export const getFireSequenceBy = (zone: ZoneType, stance: StanceType = StanceTyp
     }
     if (zone === ZoneType.Air) {
         return SequenceType.FireFly;
+    }
+    if (stance === StanceType.Prone && secondary?.includes(SequenceType.SecondaryProne)) {
+        return SequenceType.SecondaryProne;
+    }
+    if (secondary?.includes(SequenceType.SecondaryFire)) {
+        return SequenceType.SecondaryFire;
     }
     if (stance === StanceType.Prone) {
         return SequenceType.FireProne;
@@ -186,11 +192,11 @@ export interface HarvestSequenceState {
     isHarvesting: boolean;
     isCarrying: boolean;
 }
-export const findSequence = (zone: ZoneType, stance: StanceType, isMoving: boolean, isFiring: boolean, isPanic: boolean, availableSequences: SequenceType[], harvest?: HarvestSequenceState): SequenceType | undefined => {
+export const findSequence = (zone: ZoneType, stance: StanceType, isMoving: boolean, isFiring: boolean, isPanic: boolean, availableSequences: SequenceType[], harvest?: HarvestSequenceState, secondary = false): SequenceType | undefined => {
     const isAvailable = (seq: SequenceType) => availableSequences.indexOf(seq) !== -1;
     let sequence: SequenceType | undefined;
     if (isFiring) {
-        sequence = getFireSequenceBy(zone, stance);
+        sequence = getFireSequenceBy(zone, stance, secondary ? availableSequences : undefined);
         if (!isAvailable(sequence)) {
             sequence = getFireSequenceBy(zone);
             if (!isAvailable(sequence)) {

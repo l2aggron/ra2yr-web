@@ -862,13 +862,37 @@ export async function run({ page, expect, table, section, log }) {
     };
 
     await markAction(page, {
-        caption: `Boris airstrike -- AC-8, AC-21, AC-23 rookie strike: 2 MiGs bomb the painted building\nthe MiGs enter from the owner's map edge (${edge.edge}); they release at weapon Range (4 cells); no shroud on screen`,
+        caption: `Boris airstrike -- AC-8, AC-21, AC-23 rookie strike: 2 MiGs bomb the building\nSecondaryFire AC-8: Boris holds the laser pose (body frames 401-408)\nthe MiGs enter from the owner's map edge (${edge.edge}); they release at weapon Range (4 cells); no shroud on screen`,
     });
 
     // ------------------------------------------------------------- phase 1
     section('phase 1: rookie strike (AC-8, AC-11, AC-12; SPEC-AIR-6/8/9/10/17/18/20)');
-    const launched1 = await launch(page, 'targetA', log);
-    const strike1 = [...launched1, ...(await untilOver(page, 'targetA'))];
+    await page.evaluate(() => {
+        const { boris, targetA } = window.__e2eCast;
+        const air = window.__e2eAir;
+        air.bodyFrames = [];
+        const sample = () => {
+            if (boris.airstrikeTrait.getTarget() === targetA && !targetA.isDestroyed) {
+                const body = window.__ra2debug.renderableManager.getRenderableByGameObject(boris)?.shpRenderable;
+                air.bodyFrames.push(body?.getFrame() ?? -1);
+            }
+            air.bodyRequest = requestAnimationFrame(sample);
+        };
+        air.bodyRequest = requestAnimationFrame(sample);
+    });
+    let strike1, frames;
+    try {
+        const launched1 = await launch(page, 'targetA', log);
+        strike1 = [...launched1, ...(await untilOver(page, 'targetA'))];
+    } finally {
+        frames = await page.evaluate(() => {
+            cancelAnimationFrame(window.__e2eAir.bodyRequest);
+            return window.__e2eAir.bodyFrames;
+        });
+    }
+    expect(frames.length > 1 && frames.every(frame => frame >= 401 && frame <= 408),
+        'SecondaryFire AC-8: Boris holds body frame 401-408 while painting',
+        { samples: frames.length, frames: [...new Set(frames)] });
     table('  the rookie strike on targetA', strike1, COLUMNS);
     const log1 = await dropLog(page);
     log(`  sounds ${JSON.stringify(log1.sounds)}; spawns ${JSON.stringify(log1.spawns)}`);

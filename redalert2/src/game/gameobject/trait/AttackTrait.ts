@@ -2,6 +2,7 @@ import { fnv32a } from '@/util/math';
 import { ArmorType } from "@/game/type/ArmorType";
 import { X87Chop } from "@/game/math/X87Chop";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
+import { WeaponType } from "@/game/WeaponType";
 import { AttackTask } from "@/game/gameobject/task/AttackTask";
 import { HuntTask } from "@/game/gameobject/task/HuntTask";
 import { SideType } from "@/game/SideType";
@@ -89,6 +90,14 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
     }
     isIdle(): boolean {
         return this.attackState === AttackState.Idle;
+    }
+    // The current attack can be a child of an order or a separate opportunity shot.
+    isUsingSecondary(unit: any): boolean {
+        let task = this.opportunityFireTask ?? unit.unitOrderTrait.getCurrentTask();
+        while (task && !(task instanceof AttackTask)) {
+            task = task.children.find((child: any) => child.isRunning() || child.isCancelling());
+        }
+        return task?.getWeapon().type === WeaponType.Secondary;
     }
     isFiring(): boolean {
         return this.attackState === AttackState.Firing ||

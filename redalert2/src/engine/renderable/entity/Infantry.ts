@@ -186,7 +186,8 @@ export class Infantry {
     }
     update(deltaTime: number): void {
         this.plugins.forEach((plugin) => plugin.update(deltaTime));
-        const { zone, stance, isCrashing, isMoving, isFiring, isPanicked, owner, veteranLevel, } = this.gameObject;
+        const { zone, stance, isCrashing, isMoving, isPanicked, owner, veteranLevel, } = this.gameObject;
+        const isFiring = this.isFiringPose();
         this.pipOverlay?.update(deltaTime);
         this.updateBridgeRenderOrder();
         this.blobShadow?.update(deltaTime, undefined as any);
@@ -341,10 +342,13 @@ export class Infantry {
             this.disguiseChanged = false;
             if (!isCrashing) {
                 this.sequenceQueue = [];
-                if (!firingChanged || isFiring || disguiseChanged) {
+                const releasingLaser = this.gameObject.airstrikeTrait &&
+                    (this.currentSequenceParams?.type === SequenceType.SecondaryFire ||
+                     this.currentSequenceParams?.type === SequenceType.SecondaryProne);
+                if (!firingChanged || isFiring || disguiseChanged || releasingLaser) {
                     let sequence = this.findSequenceBy(zone, stance, isMoving, isFiring, isPanicked);
                     if (sequence !== undefined) {
-                        if (this.disguise && [SequenceType.FireUp, SequenceType.FireProne].includes(sequence)) {
+                        if (this.disguise && [SequenceType.FireUp, SequenceType.FireProne, SequenceType.SecondaryFire, SequenceType.SecondaryProne].includes(sequence)) {
                             sequence = SequenceType.Ready;
                         }
                         this.setAnimParams(sequence, deltaTime, !isFiring);
@@ -463,8 +467,17 @@ export class Infantry {
             }
             : undefined;
     }
+    isFiringPose(): boolean {
+        const unit = this.gameObject;
+        return unit.isFiring || (!!unit.airstrikeTrait?.getTarget() &&
+            unit.attackTrait.isEngagingTarget() && unit.attackTrait.isUsingSecondary(unit));
+    }
     findSequenceBy(zone: ZoneType, stance: StanceType, isMoving: boolean, isFiring: boolean, isPanicked: boolean): SequenceType | undefined {
-        const sequence = sequenceMap.findSequence(zone, stance, isMoving, isFiring, isPanicked, [...this.objectArt.sequences.keys()], this.computeHarvestState());
+        const secondary = isFiring && this.gameObject.attackTrait?.isUsingSecondary(this.gameObject);
+        const sequences = this.objectArt.sequences;
+        const available = [...sequences.keys()].filter(type =>
+            (type !== SequenceType.SecondaryFire && type !== SequenceType.SecondaryProne) || sequences.get(type).frameCount > 0);
+        const sequence = sequenceMap.findSequence(zone, stance, isMoving, isFiring, isPanicked, available, this.computeHarvestState(), secondary);
         if (sequence !== undefined)
             return sequence;
         console.warn(`Couldn't find a sequence for infantry "${this.gameObject.name}" ` +

@@ -537,6 +537,13 @@ export class ObjectArt {
     getAlternateFlh(index: number): FlhCoords {
         return new FlhCoords(this.art.getNumberArray(`AlternateFLH${index}`));
     }
+    getSecondaryShotFrame(prone: boolean): number {
+        if (prone && this.sequences.get(SequenceType.SecondaryProne)?.frameCount > 0) {
+            return this.art.getNumber("SecondaryProne", 0);
+        }
+        return this.sequences.get(SequenceType.SecondaryFire)?.frameCount > 0
+            ? this.art.getNumber("SecondaryFire", 0) : this.fireUp;
+    }
     get fireUp(): number {
         return this.art.getNumber("FireUp", 0) || this.art.getNumber("DelayedFireDelay", 0);
     }
