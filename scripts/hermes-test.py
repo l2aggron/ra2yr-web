@@ -121,7 +121,7 @@ def main(argv):
     subprocess.run(["git", "push", "-q", "--force", f"ssh://{HOST}/~/{CHECKOUT}", f"{sha}:refs/hermes-test/snap"],
                    check=True, env={**os.environ, "GIT_LFS_SKIP_PUSH": "1"})  # the host has no LFS; it gets pointers
     code, lines = run_host(host_script(sha, command))
-    log = os.path.join(tempfile.gettempdir(), f"hermes-test-{os.path.basename(os.getcwd())}.log")
+    log = os.path.join(tempfile.gettempdir(), f"hermes-test-{os.path.basename(os.getcwd())}{'-cmd' if command else ''}.log")
     with open(log, "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     if command:
