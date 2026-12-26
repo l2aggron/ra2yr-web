@@ -41,6 +41,7 @@ function scenario() {
     const map: any = {
         tiles,
         mapBounds: { isWithinBounds: () => true },
+        isWithinBounds: () => true,
         terrain: { getPassableSpeed: () => 1, findObstacles: () => [] },
         tileOccupation: {
             getBridgeOnTile: () => undefined,

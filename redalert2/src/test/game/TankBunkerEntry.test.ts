@@ -174,6 +174,7 @@ function scenario({ passable = true }: { passable?: boolean } = {}) {
     const map: any = {
         tiles,
         mapBounds: { isWithinBounds: () => true },
+        isWithinBounds: () => true,
         terrain: { getPassableSpeed: () => (passable ? 1 : 0), findObstacles: () => [] },
         tileOccupation: {
             getBridgeOnTile: () => undefined,

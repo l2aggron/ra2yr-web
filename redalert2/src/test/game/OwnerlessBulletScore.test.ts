@@ -317,6 +317,7 @@ function makeWorld(victimHitPoints = 5) {
         map: {
             tiles,
             mapBounds: { isWithinBounds: () => true, isWithinHardBounds: () => true },
+            isWithinBounds: () => true,
             isWithinHardBounds: () => true,
             tileOccupation,
             getObjectsOnTile: objectsOn,
