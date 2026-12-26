@@ -1,5 +1,5 @@
 {
-  "version": 10,
+  "version": 11,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -374,7 +374,7 @@
     "QuadraticBezierCurve": "ffd9ddb8c9d95ff433ac2942",
     "Quadtree": "6fe231bd361856a50b378b44",
     "Quaternion": "54df618e92ca23bd4b01b2d5",
-    "QueueController": "5631fe3acd4550b99d9e2525",
+    "QueueController": "d07c06292bbaf5e9b73776f9",
     "RadarEvent": "67cfc92e934b7abb66043b56",
     "RadarOnOffEvent": "294f13bdb8d030401742172f",
     "RadarTrait": "2f728a739c5e0dc043f296d7",
