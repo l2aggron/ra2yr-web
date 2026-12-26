@@ -316,6 +316,8 @@ const ownShadow = (page, options) => page.evaluate(({
     const render = (crop, groundOn) => {
         ground.visible = groundOn;
         for (const deck of decks) deck.visible = groundOn;
+        // Voxels are drawn from shared batches: without this a hidden unit still casts.
+        worldScene.meshBatchManager?.updateMeshes(camera);
         // Scissor the clear to this scene's rect: the app runs with
         // `autoClear = false` (`Renderer.ts:205-206`) and clears the canvas once
         // per frame for every scene, so an unscoped clear here wipes the HUD's
