@@ -2,6 +2,7 @@ import { NotifyTick } from './interface/NotifyTick';
 import { GameObject } from '@/game/gameobject/GameObject';
 import { World } from '@/game/World';
 import { PANIC_RUN_FRAMES, isFallingDown, isHumanHouse } from '@/game/gameobject/unit/crush';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { StanceType } from '@/game/gameobject/infantry/StanceType';
 import { queueScatter } from '@/game/gameobject/unit/scatterContent';
 import { X87Chop } from '@/game/math/X87Chop';
@@ -26,7 +27,17 @@ export class IdleActionTrait {
     private idle: boolean = false;
     [NotifyTick.onTick](gameObject: GameObject, world: World): void {
         this._actionDueThisTick = false;
-        const isIdle = !gameObject.unitOrderTrait.hasTasks();
+        let isIdle = !gameObject.unitOrderTrait.hasTasks();
+        if (isIdle && gameObject.isSpawned && !gameObject.isDestroyed && gameObject.isInfantry() &&
+            gameObject.zone === ZoneType.Ground && !gameObject.onBridge && !isFallingDown(gameObject)) {
+            // ceiling: add the LaserFence frame and FirestormWall shield exceptions when their rules exist.
+            const building = world.map.getGroundObjectsOnTile(gameObject.tile).find(obj => obj.isBuilding() && !obj.isDestroyed);
+            if (building && !building.rules.invisibleInGame && building !== gameObject.slaveOwnerMiner &&
+                !building.gateTrait?.isOpen()) {
+                queueScatter(world as any, gameObject);
+                isIdle = false;
+            }
+        }
         if (isIdle && !this.idle) {
             this.resetCooldown(world);
         }

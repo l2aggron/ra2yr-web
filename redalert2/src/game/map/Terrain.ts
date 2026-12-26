@@ -60,9 +60,11 @@ interface TileOccupation {
 interface NodeData {
     tile: Tile;
     onBridge?: Bridge;
+    gate?: GameObject;
     islandId?: number;
 }
 interface PathOptions {
+    gateStepCost?: (gate: GameObject) => number;
     allowOffMap?: boolean;
     maxExpandedNodes?: number;
     bestEffort?: boolean;
@@ -147,7 +149,7 @@ export class Terrain {
             return (object.isOverlay() && (object.isBridge() || object.isTiberium())) ||
                 this.isBlockerObject(object, tile, false, speedType, isInfantry) ||
                 this.isBlockerObject(object, tile, true, speedType, isInfantry) ||
-                (object.isBuilding() && object.rules.leaveRubble);
+                (object.isBuilding() && (object.rules.leaveRubble || object.rules.gate));
         });
         if (relevantTiles.length) {
             this.invalidateTiles(relevantTiles);
@@ -205,10 +207,7 @@ export class Terrain {
         const startNodeId = this.getNodeId(startTile, startOnBridge);
         const hasStartNode = graph.hasNode(startNodeId);
         if (!hasStartNode) {
-            graph.addNode(startNodeId, {
-                tile: startTile,
-                onBridge: this.tileOccupation.getBridgeOnTile(startTile)
-            });
+            graph.addNode(startNodeId, this.nodeData(startTile, this.tileOccupation.getBridgeOnTile(startTile)));
             this.updatePassability([startTile], speedType, onBridge, graph, ignoredBlockers, 1, crushesAllWalls, allowOffMap);
         }
         const endNodeId = this.getNodeId(endTile, endOnBridge);
@@ -256,7 +255,7 @@ export class Terrain {
                     // Graph.addNode on an EXISTING id replaces its data, wiping
                     // the island id while keeping edges — only add when absent.
                     if (!hasEndNode) {
-                        graph.addNode(endNodeId, { tile: endTile, onBridge: undefined });
+                        graph.addNode(endNodeId, this.nodeData(endTile));
                         addedEndNode = true;
                     }
                     maxExpandedNodes = Math.min(maxExpandedNodes, 500);
@@ -268,11 +267,18 @@ export class Terrain {
                 // Unreachable/unknown endpoint: "no path", never a crash.
                 return [];
             }
+            const { gateStepCost } = options;
             const pathFinder = new PathFinder(graph, {
                 bestEffort,
                 maxExpandedNodes,
                 excludedNodes: excludeTiles,
-                distance: calculateDistance,
+                distance: gateStepCost ? (from, to: GraphNode<NodeData>) => {
+                    const distance = calculateDistance(from, to);
+                    if (!to.data.gate) return distance;
+                    const cost = gateStepCost(to.data.gate);
+                    // Move 7 is forbidden except at the goal (c:36649-36660).
+                    return distance * (cost === Infinity && to.id === finalEndId ? 10000 : cost);
+                } : calculateDistance,
                 heuristic: calculateHeuristic
             });
             let path = pathFinder
@@ -384,7 +390,7 @@ export class Terrain {
         if (forcePassable || this.getPassableSpeed(tile, speedType, onBridge, false, ignoredBlockers, false, crushesAllWalls, allowOffMap)) {
             const nodeId = this.getNodeId(tile, false);
             if (!graph.hasNode(nodeId)) {
-                graph.addNode(nodeId, { tile, onBridge: undefined });
+                graph.addNode(nodeId, this.nodeData(tile));
             }
             for (const direction of directions) {
                 this.connectTiles(tile, undefined, direction, speedType, onBridge, graph, ignoredBlockers, crushesAllWalls, allowOffMap);
@@ -394,7 +400,7 @@ export class Terrain {
         if (bridge && (forcePassable || this.getPassableSpeed(tile, speedType, onBridge, true, ignoredBlockers, false, crushesAllWalls, allowOffMap))) {
             const nodeId = this.getNodeId(tile, true);
             if (!graph.hasNode(nodeId)) {
-                graph.addNode(nodeId, { tile, onBridge: bridge });
+                graph.addNode(nodeId, this.nodeData(tile, bridge));
             }
             for (const direction of directions) {
                 this.connectTiles(tile, bridge, direction, speedType, onBridge, graph, ignoredBlockers, crushesAllWalls, allowOffMap);
@@ -422,12 +428,16 @@ export class Terrain {
         }
         const neighborNodeId = this.getNodeId(neighborTile, !!neighborBridge);
         const neighborNode = graph.getNode(neighborNodeId) ??
-            graph.addNode(neighborNodeId, { tile: neighborTile, onBridge: neighborBridge });
+            graph.addNode(neighborNodeId, this.nodeData(neighborTile, neighborBridge));
         const currentNodeId = this.getNodeId(tile, !!bridge);
         const currentNode = graph.getNode(currentNodeId);
         if (currentNode) {
             currentNode.addLink(neighborNode);
         }
+    }
+    private nodeData(tile: Tile, onBridge?: Bridge): NodeData {
+        const gate = onBridge ? undefined : this.tileOccupation.getObjectsOnTile?.(tile).find(obj => obj.isBuilding() && obj.rules.gate);
+        return { tile, onBridge, gate };
     }
     private getNodeId(tile: Tile, onBridge: boolean): string {
         return tile.id + (onBridge ? "_bridge" : "");
@@ -647,7 +657,7 @@ export class Terrain {
                 // for a mover of any house; a gate that is not open stays a
                 // dynamic obstacle, which MoveTask asks to open for an ally.
                 // SPEC-GATE-10.
-                shouldInclude = !obj.gateTrait?.isOpen();
+                shouldInclude = !pathNode.onBridge && !obj.gateTrait?.isOpen();
             }
             if (shouldInclude) {
                 const obstacle: Obstacle = { obj, static: isStaticBlocker };

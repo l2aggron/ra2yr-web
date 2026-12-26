@@ -280,6 +280,12 @@ export class MoveTask extends Task {
             { tile: unit.tile, onBridge: unitBridge }
         ];
     }
+    private gateStepCost(unit: Unit, gate: Building): number {
+        if (gate.gateTrait?.isOpen() || this.game.isAlliedWithObject(gate, unit)) {
+            return 1;
+        }
+        return this.selectWeaponVsObstacle(unit, gate) ? 20 : Infinity;
+    }
     private computeGroundPath(unit: Unit): GroundPathPlan {
         const forceGroundLayer = Target.usesGroundLayerUnderBridge(unit);
         let startTile = unit.tile;
@@ -344,6 +350,7 @@ export class MoveTask extends Task {
         const offLimits = this.getOffLimitsCheck(unit);
         const hasExcludedNodes = forceGroundLayer || this.allObstaclesAreBlockers || !!allBlockedNodes.length || !!offLimits;
         const path = this.game.map.terrain.computePath(unit.rules.speedType, unit.isInfantry(), startTile, !!startBridge, this.targetTile, forceGroundLayer ? false : this.toBridge, {
+            gateStepCost: gate => this.gateStepCost(unit, gate as Building),
             maxExpandedNodes: this.allObstaclesAreBlockers
                 ? Math.min(300, this.options?.maxExpandedPathNodes ?? Number.POSITIVE_INFINITY)
                 : this.options?.maxExpandedPathNodes,
@@ -550,6 +557,21 @@ export class MoveTask extends Task {
             }
             unit.moveTrait.currentWaypoint = undefined;
             if (this.isCancelling() ? !this.cancelProcessed : this.hasReachedDestination(unit)) {
+                // A best-effort path can now end just short of an impassable gate.
+                // Keep the obstacle loop's replan on arrival (SPEC-GATE-10).
+                if (waypointIndex !== -1 && !this.isCancelling() && !unit.onBridge && unit.tile !== this.targetTile &&
+                    unit.zone === ZoneType.Ground && !(unit.moveTrait.locomotor as any).ignoresTerrain) {
+                    const ahead = map.tiles.getByMapCoords(
+                        unit.tile.rx + Math.sign(this.targetTile.rx - unit.tile.rx),
+                        unit.tile.ry + Math.sign(this.targetTile.ry - unit.tile.ry));
+                    const gate = ahead && map.getObjectsOnTile(ahead).find(obj => obj.isBuilding() && obj.rules.gate);
+                    if (gate && this.gateStepCost(unit, gate as Building) === Infinity) {
+                        this.blockedPathNodes.push({ node: { tile: ahead }, obj: gate });
+                        this.needsPathUpdate = true;
+                        unit.moveTrait.velocity.set(0, 0, 0);
+                        return false;
+                    }
+                }
                 const notCloseEnough = !this.isCancelling() &&
                     !this.isCloseEnoughToDest(unit, unit.tile, this.options?.closeEnoughTiles);
                 if (!notCloseEnough && this.canStopAtTile(unit, unit.tile, unit.onBridge)) {
@@ -818,12 +840,13 @@ export class MoveTask extends Task {
                                 const targetWaypoint = this.path![freeWaypointIndex];
                                 const forceGroundLayer = Target.usesGroundLayerUnderBridge(unit);
                                 alternatePath = map.terrain.computePath(unit.rules.speedType, unit.isInfantry(), unit.tile, forceGroundLayer ? false : unit.onBridge, targetWaypoint.tile, forceGroundLayer ? false : !!targetWaypoint.onBridge, {
+                                    gateStepCost: gate => this.gateStepCost(unit, gate as Building),
                                     maxExpandedNodes: 15,
                                     bestEffort: false,
                                     excludeTiles: (testNode) => (forceGroundLayer && !!testNode.onBridge) ||
                                         !!map.terrain
                                             .findObstacles(testNode, unit)
-                                            .filter((obstacle) => !ignoredBlockers?.includes(obstacle.obj)).length,
+                                            .some(({ obj }) => !ignoredBlockers?.includes(obj) && !(obj.isBuilding() && obj.rules.gate)),
                                     allowOffMap: allowOffMap(unit, this.game.map),
                                     crushesAllWalls: crushesAllWalls(unit.rules.movementZone),
                                     ignoredBlockers
@@ -926,10 +949,11 @@ export class MoveTask extends Task {
                                     const backtrackTarget = this.path![backtrackIndex];
                                     const forceGroundLayer = Target.usesGroundLayerUnderBridge(unit);
                                     const backtrackPath = map.terrain.computePath(unit.rules.speedType, unit.isInfantry(), unit.tile, forceGroundLayer ? false : unit.onBridge, backtrackTarget.tile, forceGroundLayer ? false : !!backtrackTarget.onBridge, {
+                                        gateStepCost: gate => this.gateStepCost(unit, gate as Building),
                                         maxExpandedNodes: 15,
                                         bestEffort: false,
                                         excludeTiles: (testNode) => (forceGroundLayer && !!testNode.onBridge) ||
-                                            !!map.terrain.findObstacles(testNode, unit).length ||
+                                            map.terrain.findObstacles(testNode, unit).some(({ obj }) => !(obj.isBuilding() && obj.rules.gate)) ||
                                             this.path!.findIndex((waypoint) => waypoint.tile === testNode.tile &&
                                                 waypoint.onBridge === testNode.onBridge) > backtrackIndex,
                                         allowOffMap: allowOffMap(unit, this.game.map),

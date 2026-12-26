@@ -93,13 +93,16 @@ export class PathFinder {
                 if (neighborState.closed) {
                     return;
                 }
+                const excluded = this.excludedNodes?.(neighbor.data);
+                const step = excluded ? 0 : this.distance(current.node, neighbor);
+                // An impassable edge must not enqueue an unreachable state. Otherwise
+                // it can expand to the goal with no parent and discard the best path.
+                if (step === Infinity) return;
                 if (neighborState.open === 0) {
                     openSet.push(neighborState);
                     neighborState.open = 1;
                 }
-                const tentativeDistance = this.excludedNodes?.(neighbor.data)
-                    ? Number.POSITIVE_INFINITY
-                    : current.distanceToSource + this.distance(current.node, neighbor);
+                const tentativeDistance = excluded ? Number.POSITIVE_INFINITY : current.distanceToSource + step;
                 if (tentativeDistance >= neighborState.distanceToSource) {
                     return;
                 }
