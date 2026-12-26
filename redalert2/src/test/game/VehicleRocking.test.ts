@@ -31,6 +31,20 @@ const vehicle = (weight: number, consideredAircraft = false): any =>
         rockingSeq: 0,
     });
 
+test('AC-2: the crush flag limits both forwards pivots but leaves sideways rocking alone', () => {
+    const peak = (facing: number, crushFlag: boolean) => {
+        const unit = vehicle(3.5);
+        unit.crushFlag = crushFlag;
+        unit.applyRockingSpeed(facing, 0.05);
+        return Math.max(...rockToLevel(unit));
+    };
+    for (const facing of [0, 180]) {
+        expect(peak(facing, false)).toBeGreaterThan(0.31415927);
+        expect(peak(facing, true)).toBe(0.31415927);
+    }
+    expect(peak(90, true)).toBe(peak(90, false));
+});
+
 /** Runs a rock to completion, returning the tilt seen on each tick. */
 function rockToLevel(self: any, limit = 500): number[] {
     const angles: number[] = [];

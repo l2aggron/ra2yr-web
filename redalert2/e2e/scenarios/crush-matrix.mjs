@@ -147,6 +147,7 @@ const installTaps = (page) => page.evaluate(([destroyType, fireType]) => {
                 spawned: !!unit.isSpawned,
                 // The forwards tilt of a vehicle (Vehicle.rocking): 180 is nose up, retail's -0.05.
                 rockFacing: unit.rocking?.facing ?? null,
+                rockAngle: unit.rocking?.angle ?? null,
                 live: live?.constructor.name ?? null,
                 // AutoCrushTrait's mark on its move (crush.ts AUTO_CRUSH_TARGET): the attacker's id.
                 crushOn: live?.autoCrushTarget?.id ?? null,
@@ -387,6 +388,10 @@ export async function run({ page, expect, section, log, table }) {
             + (tilt.length ? `, first ${tilt[0].tick - crushed.tick} ticks before` : ''));
         expect(tilt.length > 0, '5.3g AC-12: the BFRT rocking.facing is 180 within 60 ticks before the Rhino crush tick',
             { crushTick: crushed.tick, facings: snap.trace.bfrt.filter((r) => r.tick <= crushed.tick).slice(-8).map((r) => [r.tick - start, r.rockFacing]) });
+        // SPEC-CRUSH-45: the crush flag stops the nose at 0.31415927 rad (18 degrees); without it -0.05 climbs to about 0.6.
+        const peak = Math.max(...snap.trace.bfrt.filter((r) => r.rockFacing === 180).map((r) => r.rockAngle));
+        log(`  BFRT peak nose-up angle ${peak.toFixed(4)} rad`);
+        expect(peak > 0.3 && peak <= 0.31415928, 'SPEC-CRUSH-45: the nose of the BFRT stops at 0.31415927 rad over the Rhino', { peak });
         expect(!snap.trace.control.some((row) => row.rockFacing === 180),
             '5.3g AC-12 control: the BFRT on the clear lane never tilts nose up', snap.trace.control.filter((r) => r.rockFacing !== null).slice(0, 3));
         const stall = longestStall(snap.trace.bfrt, start, tBfrt);

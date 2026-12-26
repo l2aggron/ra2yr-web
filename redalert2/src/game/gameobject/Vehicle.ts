@@ -23,6 +23,7 @@ export const ROCKING_TICKS = 34;
 // of TechnoClass::UpdateBodyTilt (0x70B570) integrates that speed every logical
 // frame until the body swings back through level.
 export const ROCK_MAX_ANGLE = Math.PI / 4;
+const CRUSH_MAX_ANGLE = 0.31415927;
 const ROCK_BASE_SPEED = 0.04;
 const ROCK_DISTANCE_FALLOFF = 0.000025; // per lepton between the unit and the rock source
 const ROCK_MIN_SPEED = 0.01; // below this retail does not rock the unit at all
@@ -72,6 +73,7 @@ export class Vehicle extends Techno {
     public isSinker: boolean = false;
     public isFiring: boolean = false;
     public zone: ZoneType;
+    public crushFlag = false;
     public rocking?: RockingState;
     private rockingSeq: number = 0;
     public moveTrait!: MoveTrait;
@@ -171,9 +173,10 @@ export class Vehicle extends Techno {
     getHashFields(out: number[]): void {
         super.getHashFields(out);
         pushUnitHashFields(out, this);
+        out.push(this.crushFlag ? 1 : 0);
     }
     debugGetFields(): Record<string, unknown> {
-        return { ...super.debugGetFields(), ...unitHashFieldsState(this) };
+        return { ...super.debugGetFields(), ...unitHashFieldsState(this), crushFlag: this.crushFlag };
     }
     getUiName(): string {
         if (this.gunnerTrait) {
@@ -257,19 +260,21 @@ export class Vehicle extends Techno {
      * One logical frame of retail's TechnoClass::UpdateBodyTilt (0x70B570): the
      * tilt integrates the speed, the speed is pulled towards level hard (0.005)
      * once the body is on its way back and resisted gently (0.002) while it is
-     * still rising, the tilt saturates at +-PI/4, and the rock ends on the frame
+     * still rising, the tilt saturates at the current limit, and the rock ends on the frame
      * the body swings back through level.
      */
     private tickRocking(): void {
         const rocking = this.rocking!;
+        const maxAngle = this.crushFlag && (rocking.facing === 0 || rocking.facing === 180)
+            ? CRUSH_MAX_ANGLE : ROCK_MAX_ANGLE;
         const previousAngle = rocking.angle;
         rocking.angle += rocking.speed;
-        if (rocking.angle > ROCK_MAX_ANGLE && previousAngle < ROCK_MAX_ANGLE) {
-            rocking.angle = ROCK_MAX_ANGLE;
+        if (rocking.angle > maxAngle && previousAngle < maxAngle) {
+            rocking.angle = maxAngle;
             rocking.speed = 0;
         }
-        else if (rocking.angle < -ROCK_MAX_ANGLE && previousAngle > -ROCK_MAX_ANGLE) {
-            rocking.angle = -ROCK_MAX_ANGLE;
+        else if (rocking.angle < -maxAngle && previousAngle > -maxAngle) {
+            rocking.angle = -maxAngle;
             rocking.speed = 0;
         }
         if (previousAngle > ROCK_LEVEL_EPSILON) {

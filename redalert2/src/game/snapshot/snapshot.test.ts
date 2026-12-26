@@ -5,6 +5,7 @@ import { ProductionTrait } from '../trait/ProductionTrait';
 import { BoxedVar } from '@/util/BoxedVar';
 import { Rules } from '../rules/Rules';
 import { IniFile } from '@/data/IniFile';
+import { Vehicle } from '../gameobject/Vehicle';
 import { Infantry } from '../gameobject/Infantry';
 import { Projectile, ProjectileState } from '../gameobject/Projectile';
 import { AirSpawnTrait } from '../gameobject/trait/AirSpawnTrait';
@@ -81,6 +82,17 @@ test('fixture AC-1/3/7 text preserves cycles, order, anchors, static paths and n
     expect([...world.set]).toEqual([8, 3]);
     expect(world.values).toStrictEqual(a.world.values);
     expect(world.bytes).toStrictEqual(a.world.bytes);
+});
+
+test('AC-7: vehicle crush flag changes the hash and survives a snapshot', () => {
+    const a = fixture(), b = fixture();
+    const unit = a.world.unit = new Vehicle('BFRT', {} as any, {} as any);
+    const before = unit.getFieldsHash();
+    unit.crushFlag = true;
+    expect(unit.getFieldsHash()).not.toBe(before);
+    restore(b, encode(a));
+    expect(b.world.unit.debugGetFields().crushFlag).toBe(true);
+    expect(b.world.unit.getFieldsHash()).toBe(unit.getFieldsHash());
 });
 
 test('fixture AC-4 unknown prototype reports path', () => {

@@ -32,7 +32,7 @@ import type { Vehicle } from "@/game/gameobject/Vehicle";
 import type { Locomotor } from "@/game/gameobject/locomotor/Locomotor";
 import type { Weapon } from "@/game/gameobject/Weapon";
 import { Target } from "@/game/Target";
-import { crushesAllWalls, isCrushableBy, passesScatterContentFilter, scattersFromCrushWarning, tiltOnCrushApproach, tiltOnWallApproach, tiltsOnCrushApproach } from "@/game/gameobject/unit/crush";
+import { crushesAllWalls, isCrushableBy, passesScatterContentFilter, scattersFromCrushWarning, tiltOnCrushApproach, tiltOnWallApproach } from "@/game/gameobject/unit/crush";
 import { queueScatter } from "@/game/gameobject/unit/scatterContent";
 const VELOCITY_FACTOR = 1.5;
 const MAX_PLANNING_TICKS = 200;
@@ -967,7 +967,6 @@ export class MoveTask extends Task {
                 }
                 if (unit.crusher &&
                     unit.isVehicle() &&
-                    unit.rules.tiltsWhenCrushes &&
                     pathToCheck.some((node) => !node.onBridge &&
                         map
                             .getGroundObjectsOnTile(node.tile)
@@ -982,7 +981,7 @@ export class MoveTask extends Task {
                 // tile of a moving vehicle it cannot crush. Both arms write the
                 // same -0.05, so one write stands for either.
                 else if (unit.isVehicle() &&
-                    tiltsOnCrushApproach(unit) &&
+                    crushesAllWalls(unit.rules.movementZone) &&
                     pathToCheck.some((node) => !node.onBridge &&
                         map
                             .getGroundObjectsOnTile(node.tile)

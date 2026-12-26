@@ -1,5 +1,5 @@
 {
-  "version": 15,
+  "version": 16,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -531,7 +531,7 @@
     "Variable": "39f5aeb3071c47aadef9c4b0",
     "Vector2": "27af165487d4419cf11213d6",
     "Vector3": "9032551361f0f98dfaab3548",
-    "Vehicle": "c599081c366b8cc790da9dc9",
+    "Vehicle": "6bf12a92b6bda1840b3fb8dd",
     "VeteranTrait": "be196eedc83798f2ead9a740",
     "WaitForBuildUpTask": "2a0c1eba4eb21b82a4d2a083",
     "WaitMinutesTask": "c4dedb17b5a23ace8475b260",

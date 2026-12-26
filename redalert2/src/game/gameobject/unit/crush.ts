@@ -85,6 +85,7 @@ export function isCrushKill(killer: unknown): boolean {
 }
 
 interface ForwardsTilter {
+    crushFlag?: boolean;
     rocking?: { facing: number; speed: number };
     applyRockingSpeed(facing: number, speed: number): void;
 }
@@ -120,6 +121,7 @@ function writeForwardsTilt(vehicle: ForwardsTilter, speed: (current: number) => 
  */
 export const WALL_CRUSH_TILT_SPEED = 0.02;
 export function tiltOnWallCrush(vehicle: ForwardsTilter): void {
+    vehicle.crushFlag = false;
     writeForwardsTilt(vehicle, (current) => current + WALL_CRUSH_TILT_SPEED);
 }
 
@@ -131,8 +133,12 @@ export function tiltOnWallCrush(vehicle: ForwardsTilter): void {
  * reader of the key on the wall path.
  */
 export const WALL_APPROACH_TILT_SPEED = -0.05;
-export function tiltOnWallApproach(vehicle: ForwardsTilter): void {
-    writeForwardsTilt(vehicle, () => WALL_APPROACH_TILT_SPEED);
+interface ApproachingCrusher extends ForwardsTilter {
+    rules: { movementZone?: MovementZone; tiltsWhenCrushes?: boolean };
+}
+export function tiltOnWallApproach(vehicle: ApproachingCrusher): void {
+    if (crushesAllWalls(vehicle.rules.movementZone)) vehicle.crushFlag = true;
+    if (vehicle.rules.tiltsWhenCrushes) writeForwardsTilt(vehicle, () => WALL_APPROACH_TILT_SPEED);
 }
 
 /**
@@ -141,16 +147,12 @@ export function tiltOnWallApproach(vehicle: ForwardsTilter): void {
  * ground layer's first UnitClass) is set and the mover's MovementZone
  * (+0x5B4) is CrusherAll, `RockingForwardsPerFrame = -0.05`, nose up, only
  * WHEN its type states TiltsWhenCrushes (+0xD2B,
- * DriveLocomotionClass_ProcessCollision_0x4B0F20.c:522-528). The same branch
- * raises the crush-slowdown flag +0x6B5, which this engine does not model
- * (task yr-crush-slowdown).
+ * DriveLocomotionClass_ProcessCollision_0x4B0F20.c:522-528). The flag +0x6B5 is independent of the tilt.
  */
 export const CRUSH_APPROACH_TILT_SPEED = -0.05;
-export function tiltsOnCrushApproach(crusher: CrushObject & { rules: { tiltsWhenCrushes?: boolean } }): boolean {
-    return crusher.rules.movementZone === MovementZone.CrusherAll && !!crusher.rules.tiltsWhenCrushes;
-}
-export function tiltOnCrushApproach(vehicle: ForwardsTilter): void {
-    writeForwardsTilt(vehicle, () => CRUSH_APPROACH_TILT_SPEED);
+export function tiltOnCrushApproach(vehicle: ApproachingCrusher): void {
+    vehicle.crushFlag = true;
+    if (vehicle.rules.tiltsWhenCrushes) writeForwardsTilt(vehicle, () => CRUSH_APPROACH_TILT_SPEED);
 }
 
 interface ScatterCandidate {

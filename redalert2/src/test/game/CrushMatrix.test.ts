@@ -11,10 +11,12 @@ import { StanceType } from '@/game/gameobject/infantry/StanceType';
 import { DeathType } from '@/game/gameobject/common/DeathType';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { Terrain } from '@/game/map/Terrain';
+import { Vehicle } from '@/game/gameobject/Vehicle';
+import { DriveLocomotor } from '@/game/gameobject/locomotor/DriveLocomotor';
 import { MoveTrait } from '@/game/gameobject/trait/MoveTrait';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 import { EventType } from '@/game/event/EventType';
-import { CRUSH_RANGE_LEPTONS_SQ, WALL_CRUSH_TILT_SPEED, crushKiller, tiltOnWallApproach, isCrushKill, tileCenterLeptons } from '@/game/gameobject/unit/crush';
+import { CRUSH_RANGE_LEPTONS_SQ, WALL_CRUSH_TILT_SPEED, crushKiller, tiltOnCrushApproach, tiltOnWallApproach, isCrushKill, tileCenterLeptons } from '@/game/gameobject/unit/crush';
 import { Coords } from '@/game/Coords';
 import { Game } from '@/game/Game';
 import { TransportTrait } from '@/game/gameobject/trait/TransportTrait';
@@ -32,6 +34,7 @@ import { TransportTrait } from '@/game/gameobject/trait/TransportTrait';
 const RULES_INI = `
 [BFRT]
 Name=Battle Fortress
+Accelerates=false
 Strength=600
 Armor=heavy
 Speed=4
@@ -170,6 +173,7 @@ const CENTER = tileCenterLeptons(TILE);
 let nextId = 1;
 
 interface ActorOptions {
+    crushFlag?: boolean;
     owner?: string;
     stance?: StanceType;
     ironCurtained?: boolean;
@@ -186,6 +190,7 @@ function actor(rules: any, kind: 'vehicle' | 'infantry' | 'building' | 'overlay'
     const offset = options.offset ?? { x: 0, y: 0 };
     return {
         id: nextId++,
+        crushFlag: options.crushFlag ?? false,
         name: rules.name,
         rules,
         owner: options.owner ?? 'enemy',
@@ -267,6 +272,51 @@ function crushPass(crusherRules: any, victims: any[], crusherOptions: ActorOptio
     trait.handleTileChange(TILE, undefined, false, game);
     return { crusher, destroyed, killers };
 }
+
+test('AC-1: CrusherAll marks wall and vehicle approaches independently of tilt', () => {
+    for (const approach of [tiltOnWallApproach, tiltOnCrushApproach]) {
+        for (const tiltsWhenCrushes of [false, true]) {
+            const unit = actor({ ...BATTLE_FORTRESS, tiltsWhenCrushes }, 'vehicle');
+            approach(unit);
+            expect(unit.crushFlag).toBe(true);
+            expect(!!unit.rocking).toBe(tiltsWhenCrushes);
+        }
+    }
+});
+
+test('AC-3: crushing a wall clears the flag', () => {
+    const pass = crushPass(BATTLE_FORTRESS, [actor(SANDBAGS, 'overlay')], { crushFlag: true });
+    expect(pass.destroyed).toHaveLength(1);
+    expect(pass.crusher.crushFlag).toBe(false);
+});
+
+test('AC-4: crushing a vehicle leaves the approach flag set', () => {
+    const unit = actor(BATTLE_FORTRESS, 'vehicle');
+    tiltOnCrushApproach(unit);
+    const pass = crushPass(BATTLE_FORTRESS, [actor(RHINO, 'vehicle')], { crushFlag: unit.crushFlag });
+    expect(pass.destroyed).toHaveLength(1);
+    expect(pass.crusher.crushFlag).toBe(true);
+});
+
+test('AC-5: an Apocalypse Tank does not set the flag on a wall approach', () => {
+    const apoc = new Vehicle('APOC', { crusher: true, movementZone: MovementZone.Destroyer, tiltsWhenCrushes: true } as any, {} as any);
+    tiltOnWallApproach(apoc);
+    expect(apoc.crushFlag).toBe(false);
+    expect(apoc.rocking?.speed).toBe(0.05);
+});
+
+test('AC-6: only an accelerating crusher slows to 0.2', () => {
+    const fraction = (accelerates: boolean, from = 1) => {
+        const drive = new DriveLocomotor({ currentTick: 1 }) as any;
+        const rules = { ...BATTLE_FORTRESS, accelerates, speedByte: 1, deaccelerationFactor: 0.01, accelerationFactor: 0.03 };
+        drive.speedFraction = from;
+        drive.stepSpeedFraction({ rules, crushFlag: true }, undefined, true);
+        return drive.speedFraction;
+    };
+    expect(fraction(BATTLE_FORTRESS.accelerates)).toBe(1);
+    // The cap takes effect in one frame from either side, with no acceleration step.
+    expect([fraction(true), fraction(true, 0)]).toEqual([0.2, 0.2]);
+});
 
 const noopSubscribe = { subscribe: () => {} };
 

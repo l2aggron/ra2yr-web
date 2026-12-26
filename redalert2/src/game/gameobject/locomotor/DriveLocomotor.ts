@@ -16,6 +16,8 @@ import { rampHeightAt } from "@/game/theater/rampHeights";
 // (Drive) and dbl_7F1308 (Ship) hold the float 0.3 widened to a double.
 // Stop_Moving (0x4AFE00) caps the target with the same constant.
 const SLOWDOWN_FLOOR = Math.fround(0.3);
+// Speed fraction of a crusher under the crush flag. No stock type has both the flag and Accelerates=yes.
+const CRUSH_SPEED_CAP = 0.2;
 // Retail adds 4 levels to the cell level of a unit on a bridge (asm
 // 313662-313669, `and edx, 4`); bridgeLevel.ts holds the same 4 levels.
 const BRIDGE_LEVELS = 4;
@@ -267,8 +269,6 @@ export class DriveLocomotor {
      * ceiling: no sinking branch. Retail, outside SlowdownDistance with
      * Foot+0x3CD set: fraction = max(fraction - N * 0.0015, 0.1). Upgrade
      * path: port it with the sinking state.
-     * ceiling: no crush cap. Retail caps the target at 0.2 while Foot+0x6B5 is
-     * set. Upgrade path: task 5.5au.
      * ceiling: no UnitType+0xE0C gate. Retail skips the whole step for a
      * UnitClass whose type sets that byte. Upgrade path: name the flag first.
      * ceiling: no track gate. Retail skips the step on track numbers 0x40 and
@@ -285,6 +285,13 @@ export class DriveLocomotor {
         }
         this.speedFractionTick = now;
         if (!rules.accelerates) {
+            this.setSpeedFraction(this.speedTarget);
+            return;
+        }
+        // Foot+0x6B5 (c:148870-148881): the cap goes into the target and the fraction at once, past
+        // both the acceleration and the slowdown step.
+        if (unit.crushFlag) {
+            this.speedTarget = Math.min(this.speedTarget, CRUSH_SPEED_CAP);
             this.setSpeedFraction(this.speedTarget);
             return;
         }
