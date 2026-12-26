@@ -6,15 +6,16 @@ import { ScatterTask } from "@/game/gameobject/task/ScatterTask";
  * Retail's radio-contact gate (SuperClass::Launch 0x6CC390 case 4, and
  * TemporalClass::CanWarpTarget 0x71AE50): a vehicle in contact with a weapons
  * factory that stands on that factory's cell is left alone by the ChronoSphere
- * and the Chrono Legionnaire. The contact is modelled as a running
- * ExitFactoryTask - the only radio link a fresh vehicle holds with its factory.
+ * and the Chrono Legionnaire. KickOutUnit makes the contact as it puts the
+ * vehicle on the map (c:59441-59442), so it covers the wait for the door
+ * (FactoryDoorHoldTask) and the way out (ExitFactoryTask): the two tasks that
+ * name their factory.
  */
 export function isOnContactWarFactoryCell(unit: any, map: any): boolean {
     if (!unit.isVehicle?.()) {
         return false;
     }
-    const task = unit.unitOrderTrait?.getCurrentTask();
-    const factory = task instanceof ExitFactoryTask ? task.getFactory() : undefined;
+    const factory = unit.unitOrderTrait?.getCurrentTask()?.getFactory?.();
     return !!factory?.rules.weaponsFactory &&
         map.tileOccupation.isTileOccupiedBy(unit.tile, factory);
 }

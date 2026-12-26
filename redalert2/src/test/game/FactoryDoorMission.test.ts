@@ -7,7 +7,7 @@ import { ObjectType } from '@/engine/type/ObjectType';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
 import { FactoryStatus, FactoryTrait } from '@/game/gameobject/trait/FactoryTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
-import { ExitFactoryTask } from '@/game/gameobject/task/move/ExitFactoryTask';
+import { ExitFactoryTask, isOnContactWarFactoryCell } from '@/game/gameobject/task/move/ExitFactoryTask';
 import { TaskRunner } from '@/game/gameobject/task/system/TaskRunner';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { ProductionQueue, QueueStatus, QueueType } from '@/game/player/production/ProductionQueue';
@@ -376,5 +376,18 @@ describe('the hand-off goes only to the same building type (yr-factory-handoff-s
             return rx >= f.tile.rx && rx < f.tile.rx + FOUNDATION.width && ry >= f.tile.ry && ry < f.tile.ry + FOUNDATION.height;
         });
         expect(at).toBe(taker);
+    });
+});
+
+describe('the factory link protects a held vehicle (yr-factory-held-unit-chronoshift)', () => {
+    test('AC-1: from the delivery to the release the vehicle counts as in contact with its war factory', () => {
+        const s = scene();
+        const first = deliverFirst(s);
+        first.unit.isVehicle = () => true;
+        first.unit.tile = first.tile;
+        first.unit.unitOrderTrait.getCurrentTask = () => first.unit.tasks[0];
+        expect(isOnContactWarFactoryCell(first.unit, s.world.map)).toBe(true);
+        first.unit.tile = s.tileAt(first.tile.rx + 40, first.tile.ry);
+        expect(isOnContactWarFactoryCell(first.unit, s.world.map)).toBe(false);
     });
 });

@@ -63,6 +63,9 @@ class FactoryDoorHoldTask extends Task {
         super();
         this.cancellable = false;
     }
+    getFactory(): any {
+        return this.building;
+    }
     release(): void {
         this.released = true;
     }
