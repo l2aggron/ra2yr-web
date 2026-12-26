@@ -90,11 +90,16 @@ export async function run({ page, config, expect, table }) {
             };
         };
         const picture = ({ tick, width, height, bare, lit }) => {
-            const dots = [];
+            // The canvas is antialiased: a pixel that a dot covers in part is a mix of the ground and the colour.
+            const dots = [], solid = [];
+            const hex = debug.theater.ovlPalette.getColorAsHex(8);
+            const ink = [hex >> 16, (hex >> 8) & 255, hex & 255];
             let foreign = 0;
             for (let i = 0; i < lit.length; i += 4) {
                 if (lit[i] === bare[i] && lit[i + 1] === bare[i + 1] && lit[i + 2] === bare[i + 2]) continue;
-                if (((lit[i] << 16) | (lit[i + 1] << 8) | lit[i + 2]) !== debug.theater.ovlPalette.getColorAsHex(8)) foreign++;
+                if (ink.some((c, k) => lit[i + k] < Math.min(c, bare[i + k]) - 3 || lit[i + k] > Math.max(c, bare[i + k]) + 3)) foreign++;
+                const change = ink.reduce((sum, c, k) => sum + Math.abs(lit[i + k] - bare[i + k]), 0);
+                if (change > ink.reduce((sum, c, k) => sum + Math.abs(c - bare[i + k]), 0) / 2) solid.push(i / 4);
                 dots.push(i / 4);
             }
             const xs = dots.map(d => d % width), ys = dots.map(d => height - 1 - Math.floor(d / width));
@@ -110,7 +115,7 @@ export async function run({ page, config, expect, table }) {
             const canvas = document.createElement('canvas');
             canvas.width = w; canvas.height = h;
             canvas.getContext('2d').putImageData(image, 0, 0);
-            return { tick, dots, foreign, png: canvas.toDataURL('image/png').split(',')[1] };
+            return { tick, dots, solid, foreign, png: canvas.toDataURL('image/png').split(',')[1] };
         };
         window.__e2eCast.laserSeen = () => rows.some(row => row.age >= 15) && shots.size === 2;
         window.__e2eCast.finishLaser = () => {
@@ -152,12 +157,12 @@ export async function run({ page, config, expect, table }) {
         fs.writeFileSync(path.join(config.outDir, `target-laser-tick-${tick}.png`), Buffer.from(png, 'base64'));
     }
     const [one, two] = frames;
-    const shared = one.dots.filter(dot => two.dots.includes(dot)).length;
-    expect(frames.every(frame => frame.foreign === 0 && frame.dots.length > 20),
-        'AC-9 Every pixel that the line adds has the palette 8 colour',
-        frames.map(frame => ({ tick: frame.tick, pixels: frame.dots.length, foreign: frame.foreign })));
+    const shared = one.solid.filter(dot => two.solid.includes(dot)).length;
+    expect(frames.every(frame => frame.foreign === 0 && frame.solid.length > 20),
+        'AC-9 Every pixel that the line changes moves toward the palette 8 colour',
+        frames.map(frame => ({ tick: frame.tick, pixels: frame.dots.length, solid: frame.solid.length, foreign: frame.foreign })));
     // The two 3x3 caps stay; the dots between them take the other pixels.
     expect(shared <= 18, 'AC-8 The dots of the two phases share no pixel outside the caps',
-        { shared, pixels: frames.map(frame => frame.dots.length) });
+        { shared, solid: frames.map(frame => frame.solid.length) });
     await caption(page, 'AC-1 AC-5 AC-8 AC-9: The dotted line disappears 15 ticks after the last shot.');
 }
