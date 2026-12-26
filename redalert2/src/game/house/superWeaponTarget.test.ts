@@ -8,6 +8,7 @@ import { SuperWeaponRules } from '../rules/SuperWeaponRules';
 import { SuperWeaponsTrait } from '../player/trait/SuperWeaponsTrait';
 import { SuperWeaponsTrait as Effects } from '../trait/SuperWeaponsTrait';
 import { ZoneType } from '../gameobject/unit/ZoneType';
+import { recordShieldEvents } from './superWeaponTarget';
 import { fireSuperWeapons } from './fireSuperWeapons';
 
 const classes = [
@@ -51,7 +52,7 @@ function fixture() {
         houseProduction: { base: (h: any) => ({ tile: tile(h === enemy ? 20 : 10) }) },
     };
     function add(kind: string, x: number, rules = {}, owner: any = enemy) {
-        const obj: any = { id: objects.length, owner, rules, tile: tile(x), isSpawned: true, isTechno: () => true,
+        const obj: any = { id: objects.length, owner, rules, name: (rules as { name?: string }).name, tile: tile(x), isSpawned: true, isTechno: () => true,
             position: { getMapPosition: () => ({ x: obj.tile.rx * 256, y: obj.tile.ry * 256 }) },
             isBuilding: () => kind === 'b', isInfantry: () => kind === 'i', isVehicle: () => kind === 'v',
             isUnit: () => kind !== 'b', cloakableTrait: { isCloaked: () => !!obj.hidden } };
@@ -88,7 +89,7 @@ test('fixture AC-2,3 all owners in order, discard lower ties and keep equal maxi
     add('v', 4);
     add('i', 5);
     add('v', 6, {}, house).hidden = true;
-    add('b', 7).wallTrait = { wallType: 15 };
+    add('b', 7, { wall: true }).wallTrait = { wallType: 15 };
     add('b', 8, { power: 10 });
     const reserve = add('i', 9);
     reserve.isSpawned = false;
@@ -96,10 +97,10 @@ test('fixture AC-2,3 all owners in order, discard lower ties and keep equal maxi
     const last = add('b', 10, { power: 10 });
     add('b', -1, { power: 10 });
     expect(fire(SW.LightningStorm)).toEqual(last.tile);
-    expect(draws).toEqual([[0,10],[0,12],[0,12],[0,52],[0,1]]);
+    expect(draws).toEqual([[0,10],[0,12],[0,52],[0,1]]);
     game.traits.get = () => ({ hasActiveEffect: () => true });
     fire(SW.LightningStorm);
-    expect(draws).toHaveLength(5);
+    expect(draws).toHaveLength(4);
 });
 
 test('fixture AC-4,5 enemy gate and base fallback', () => {
@@ -119,6 +120,7 @@ for (const [type, kind, dx] of [[SW.GeneticConverter,'i',1],[SW.PsychicDominator
         const { house, add, fire, ally } = fixture();
         const a = add(kind, 6, {}, house);
         const b = add(kind, 20, {}, ally);
+        b.id = 100; // Newest centre, including immune infantry in the FootClass list.
         const airborne = add('i', 20);
         airborne.id = -4;
         airborne.zone = ZoneType.Air;
@@ -168,7 +170,9 @@ test('fixture AC-9 shield event, inclusive probability and strict expiry', () =>
     expect(fire(SW.ForceShield)).toEqual(tile(10));
     game.currentTick++;
     expect(fire(SW.ForceShield)).toBeUndefined();
-    house.buildings.add(add('b', 11, {}, house));
+    house.buildings.add(add('b', 9, { power: 10 }, house));
+    house.buildings.add(add('b', 11, { name: 'YARD' }, house));
+    house.buildings.add(add('b', 12, { name: 'YARD' }, house));
     launch(10);
     expect(fire(SW.ForceShield)).toEqual(tile(11));
     state.shieldTarget = tile(8);
@@ -184,4 +188,75 @@ test('fixture AC-1,3 ground, alive, zero ties and cloak override after bounds', 
     hidden.hidden = true;
     expect(fire(SW.MultiMissile)).toEqual(hidden.tile);
     expect(draws).toEqual([[0,0],[0,10],[0,0]]);
+});
+
+test('fixture AC-1 walls do not outrank plain tanks', () => {
+    const { add, fire } = fixture();
+    add('b', 7, { wall: true });
+    const tank = add('v', 8);
+    expect(fire(SW.MultiMissile)).toEqual(tank.tile);
+});
+
+test('fixture AC-3 only the cloaked building draws before selection', () => {
+    const { add, fire, draws } = fixture();
+    add('b', 7, { wall: true }).wallTrait = { wallType: 15 };
+    add('b', 8).hidden = true;
+    fire(SW.MultiMissile);
+    expect(draws).toEqual([[0,10],[0,0]]);
+});
+
+test('fixture AC-1 power precedes IsPlug', () => {
+    const { add, fire } = fixture();
+    add('b', 7, { power: 10, isPlug: true });
+    const defense = add('b', 8, { isBaseDefense: true });
+    expect(fire(SW.MultiMissile)).toEqual(defense.tile);
+});
+
+test('fixture AC-1 naval factory gets the ordinary building score', () => {
+    const { add, fire } = fixture();
+    add('b', 7, { factory: FactoryType.UnitType, naval: true });
+    const yard = add('b', 8, { factory: FactoryType.BuildingType });
+    expect(fire(SW.MultiMissile)).toEqual(yard.tile);
+});
+
+test('fixture AC-7 Dominator targets infantry alone', () => {
+    const { add, fire } = fixture();
+    const infantry = add('i', 7);
+    expect(fire(SW.PsychicDominator)).toEqual(infantry.tile);
+});
+
+test('fixture AC-7 ten infantry beat an isolated tank', () => {
+    const { add, fire, tile } = fixture();
+    for (let i = 0; i < 10; i++) add('i', 7 + i % 2);
+    add('v', 20);
+    expect(fire(SW.PsychicDominator)).toEqual(tile(8));
+});
+
+test('fixture AC-9 buildings without a yard use the base centre', () => {
+    const { game, house, add, tile, fire } = fixture();
+    house.buildings.add(add('b', 9, { power: 10 }, house));
+    game.generateRandomInt = () => 0;
+    recordShieldEvents(game, tile(11));
+    expect(fire(SW.ForceShield)).toEqual(tile(10));
+});
+
+test('fixture AC-9 shield events follow reverse house order', () => {
+    const { game, house, tile } = fixture();
+    const second = { ...house, superWeaponsTrait: new SuperWeaponsTrait() };
+    game.getAllPlayers = () => [house, second];
+    const recorded: unknown[] = [];
+    game.generateRandomInt = () => {
+        recorded.push(second.superWeaponsTrait.shieldEvent?.tile);
+        return 0;
+    };
+    recordShieldEvents(game, tile(11));
+    expect(recorded).toEqual([undefined, tile(10)]);
+    expect(house.superWeaponsTrait.shieldEvent.tile).toEqual(tile(10));
+});
+
+test('fixture AC-9 neutral houses skip the shield draw', () => {
+    const { game, house, tile, draws } = fixture();
+    house.isNeutral = true;
+    recordShieldEvents(game, tile(10));
+    expect(draws).toEqual([]);
 });

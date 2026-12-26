@@ -8,15 +8,16 @@ import { nearByLocation } from '../map/nearByLocation';
 import { SpeedType } from '../type/SpeedType';
 import { SuperWeaponType as SW } from '../type/SuperWeaponType';
 import { armyCells } from '../trigger/armyCells';
-import { coordsOf, distance3, isInLimbo, type TeamGame } from '../team/Team';
-import { greatestThreat } from '../team/greatestThreat';
+import { coordsOf, distance3, isInLimbo } from '../team/Team';
 
 // The Techno vector appends on construction. A world scan alone drops passengers,
 // and re-entry can change world order. Merge both hash lists and use creation ids.
 // ceiling: map classes still load in port order (SPEC-HSCN-16), as in greatestThreat.
 function technos(game: Game): any[] {
     return [...game.world.getAllObjects(), ...game.getLimboObjects()]
-        .filter(o => o.isTechno()).sort((a, b) => a.id - b.id);
+        // Retail walls are overlays outside the TechnoClass array.
+        .filter(o => o.isTechno() && !(o.isBuilding() && o.rules.wall))
+        .sort((a, b) => a.id - b.id);
 }
 
 function cell(game: Game, obj: any): Tile | undefined {
@@ -57,7 +58,8 @@ function strike(game: Game, house: Player) {
         const enemy = obj.owner === house.enemyHouse;
         const tile = cell(game, obj);
         let score = enemy && tile && game.map.isWithinBounds(tile) ? value(obj, game, house.difficultyIndex) : 0;
-        if (obj.cloakableTrait?.isCloaked() || (obj.isBuilding() && obj.wallTrait?.wallType === 15)) {
+        // ceiling: retail also draws on the frame an uncloaking building still has fade stage 15.
+        if (obj.cloakableTrait?.isCloaked()) {
             score = game.generateRandomInt(0, best + 10);
         }
         // vt+120 Ground layer (2), +144 alive, +129 out of limbo.
@@ -77,7 +79,7 @@ function cluster(game: Game, house: Player, mutator: boolean) {
     let best = 0;
     let target: Tile | undefined;
     for (const centre of technos(game).reverse()) {
-        if (isInLimbo(centre) || !(mutator ? centre.isInfantry() : centre.isVehicle())) continue;
+        if (isInLimbo(centre) || !(mutator ? centre.isInfantry() : centre.isUnit())) continue;
         let score = 0;
         const deck = mutator && !!centre.onBridge; // Dominator reads only Cell+228.
         for (let i = 0; i < (mutator ? 10 : 38); i++) {
@@ -109,19 +111,14 @@ export function recordShieldEvents(game: Game, target: Tile): void {
         const base = game.houseProduction?.base(house).tile;
         if (!base || distance3(coordsOf(base), coordsOf(target)) > rules.aiSuperDefenseDistance) continue;
         if (game.generateRandomInt(0, 99) > rules.aiSuperDefenseProbability[house.difficultyIndex]) continue;
-        const first = house.buildings.values().next().value;
+        // House+0x50 tracks [AI] BuildConst types in ownership order (asm:116508-116545).
+        const first = [...house.buildings].find(b => game.rules.ai.buildConst.includes(b.name));
         const tile = first ? cell(game, first) : base;
         if (tile) house.superWeaponsTrait.shieldEvent = { tile, tick: game.currentTick };
     }
 }
 
-// ceiling: action 35 does not occur in the 14 missions (actions-rest/facts.md).
-// Wire +21740 to that action when a mission writes it. Default 1 at c:207975.
-const modeFlags: Record<number, number> = {
-    2: 32, 3: 64, 4: 8, 5: 16, 6: 4096, 7: 8192, 9: 2048, 10: 32768, 11: 65536,
-};
-
-export function superWeaponTarget(game: Game, house: Player, type: SW, mode = 1) {
+export function superWeaponTarget(game: Game, house: Player, type: SW) {
     const state = house.superWeaponsTrait;
     if (type === SW.ForceShield) {
         if (state.shieldTarget) return state.shieldTarget;
@@ -134,15 +131,10 @@ export function superWeaponTarget(game: Game, house: Player, type: SW, mode = 1)
         return;
     }
     if (state.superWeaponTarget) return state.superWeaponTarget;
-    if (mode !== 1) {
-        const leader = game.teams.find(team => team.owner === house)?.fetchLeader();
-        if (!leader) return;
-        const target = greatestThreat(leader, game as unknown as TeamGame, modeFlags[mode] ?? 0, false);
-        return target && cell(game, target);
-    }
     if (type === SW.MultiMissile || type === SW.LightningStorm) return strike(game, house);
     const base = game.houseProduction?.base(house.enemyHouse ?? house).tile;
     if (!base) return;
     const start = nearByLocation(game, base, SpeedType.Foot, -1, 5, 5);
+    // ceiling: on failure retail adds (2,2) to the empty cell and fires at (2,2). We hold.
     if (start) return game.map.tiles.getByMapCoords(start.rx + 2, start.ry + 2);
 }

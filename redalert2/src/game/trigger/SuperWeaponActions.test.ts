@@ -203,7 +203,7 @@ for (const type of [SW.MultiMissile, SW.LightningStorm, SW.ParaDrop, SW.AmerPara
     });
 }
 
-for (const type of [SW.PsychicDominator, SW.GeneticConverter]) {
+for (const type of [SW.PsychicDominator, SW.GeneticConverter, SW.ForceShield]) {
     test('fixture AC-7 supplied cell skips ' + SW[type], () => {
         const { act, grant, game, calls } = fixture(type);
         const weapon = grant();
