@@ -296,7 +296,12 @@ export async function run({ page, expect, table, section, log }) {
     log(`  ${drops.length} drops, gaps in ticks ${gaps.join(',')}`);
     const death = burn.findIndex((row) => !row.alive);
     expect(death >= 0, 'the Mastermind burned to death', { lastHp: burn.at(-1).hp });
-    expect(drops.length >= 5, 'the hit points walked down in steps', { drops: drops.length });
+    // The burn starts at the fourth capture, so how much is left when sampling
+    // starts depends on the machine: expect every step down from that point
+    // (the last one kills and is never read alive), two at least for a cadence.
+    const wantedDrops = Math.max(2, Math.ceil((alive[0]?.hp ?? 0) / EXPECTED_DAMAGE) - 1);
+    log(`  sampling started at ${alive[0]?.hp} hp, so ${wantedDrops} steps are due`);
+    expect(drops.length >= wantedDrops, 'the hit points walked down in steps', { drops: drops.length, wantedDrops });
     expect(drops.every((drop) => Math.abs(drop.drop - EXPECTED_DAMAGE) <= HEAL_SLACK),
         `every step is OverloadDamage[1]=${EXPECTED_DAMAGE} (less SelfHealing slack)`, drops);
     expect(gaps.every((gap) => Math.abs(gap - (EXPECTED_FRAMES + 1)) <= 15),
