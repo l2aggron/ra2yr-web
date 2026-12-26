@@ -46,6 +46,16 @@ test.skipIf(!locateGameRes().dir)('all01umd campaign digest survives two factory
     expect(await load()).toBe(await load());
 }, 120000);
 
+for (const reason of ['result', 'chrono', 'leaving']) {
+    test('fixture screen refuses capture during ' + reason, () => {
+        const screen = screenFixture();
+        screen.gameAnimationLoop = reason === 'leaving' ? undefined : {};
+        screen.chronoEffect = { isActive: () => reason === 'chrono' };
+        const game = { localResult: reason === 'result' ? 'win' : undefined };
+        expect(() => screen.captureCampaignSave(game, {})).toThrow('Cannot save campaign');
+    });
+}
+
 test('fixture copied campaign bytes supply mission input and the AC-27 fault reaches restore', async () => {
     const screen = screenFixture();
     const { writeSave } = await import('@/gui/save/SaveFile');
@@ -58,11 +68,11 @@ test('fixture copied campaign bytes supply mission input and the AC-27 fault rea
     };
     const bytes = await writeSave({ kind: 'snapshot', name: 'test', savedAt: 1, gameId: 'test', timestamp: 1000,
         tick: 5, entry, engineVersion: 'test', stateVersion: STATE_VERSION, dataDigest: '00000000' },
-        { snapshot: encode(game), ui: { speed: 4 } });
+        { snapshot: encode(game), ui: { speed: 4, timerMs: 432.5, camera: { x: -2, y: 5 }, zoom: 1.5, tab: 2, inputLocked: true } });
     let input: any;
     screen.controller = { goToScreenBlocking(_type: ScreenType, params: any) { input = params.campaignSave; } };
     await screen.loadCampaignFile(bytes.slice());
-    expect(input).toMatchObject({ entry, gameId: 'test', timestamp: 1000, speed: 4, dataDigest: '00000000' });
+    expect(input).toMatchObject({ ui: { speed: 4, timerMs: 432.5, camera: { x: -2, y: 5 }, zoom: 1.5, tab: 2, inputLocked: true }, entry, gameId: 'test', timestamp: 1000, speed: 4, dataDigest: '00000000' });
     resumeCampaign(game, input);
     await screen.loadCampaignFile(bytes.slice(), 'invalid-reference');
     expect(() => resumeCampaign(game, input)).toThrow(/Invalid snapshot value ref/);

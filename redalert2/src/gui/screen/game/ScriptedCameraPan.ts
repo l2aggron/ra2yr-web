@@ -12,7 +12,7 @@ const rates = [0.0015, 0.003, 0.0075, 0.03, 0.06];
 export class ScriptedCameraPan {
     private progress = 0;
 
-    constructor(private start: Point, private target: Point, private speed: number, private startTick: number) {}
+    constructor(private start: Point, readonly target: Point, private speed: number, private startTick: number) {}
 
     get finished(): boolean {
         return this.progress === 1;
@@ -66,10 +66,12 @@ export function bindScriptedView(game: any, scene: any, interaction: WorldIntera
         sidebar().selectTab(index);
     });
     scene.onBeforeCameraUpdate.subscribe(update);
-    return () => {
+    const dispose = () => {
         scene.onBeforeCameraUpdate.unsubscribe(update);
         stopPan();
         stopTab();
         stopTheme();
     };
+    // Arrival clears only scriptedPanning. Action 46 owns a separate lock.
+    return Object.assign(dispose, { saveCamera: (): Point => pan ? { ...pan.target } : camera.getPan() });
 }

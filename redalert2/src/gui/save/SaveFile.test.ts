@@ -6,7 +6,7 @@ import { compress, VERSION, type Snapshot } from '@/game/snapshot';
 const entry = { scenario: 'test.map', speed: 6, difficulty: 1 as const, carryOver: { globals: [0, 49] } };
 const header = { kind: 'snapshot' as const, name: 'test', savedAt: 1, gameId: 'a-1', timestamp: 1000,
     tick: 5, entry, engineVersion: 'dev', stateVersion: STATE_VERSION, dataDigest: 'abcd1234' };
-const body = { snapshot: { tick: 5, version: VERSION, objects: [] } as unknown as Snapshot, ui: { speed: 4 } };
+const body = { snapshot: { tick: 5, version: VERSION, objects: [] } as unknown as Snapshot, ui: { speed: 4, timerMs: 432.5, camera: { x: -2, y: 5 }, zoom: 1.5, tab: 2, inputLocked: true } };
 
 function raw(change = {}, version = 1, length?: number) {
     const bytes = new TextEncoder().encode(JSON.stringify({ ...header, ...change }));
@@ -86,15 +86,23 @@ describe('R2SV', () => {
         }
     });
     for (const [field, invalid] of Object.entries({
-        speed: { ...body, ui: { speed: -1 } },
+        timerMs: { ...body, ui: { ...body.ui, timerMs: -1 } },
+        cameraX: { ...body, ui: { ...body.ui, camera: { x: Infinity, y: 1 } } },
+        cameraY: { ...body, ui: { ...body.ui, camera: { x: 1, y: NaN } } },
+        cameraExtra: { ...body, ui: { ...body.ui, camera: { x: 1, y: 2, z: 3 } } },
+        zoom: { ...body, ui: { ...body.ui, zoom: 0 } },
+        tab: { ...body, ui: { ...body.ui, tab: 4 } },
+        inputLocked: { ...body, ui: { ...body.ui, inputLocked: 1 } },
+        extra: { ...body, ui: { ...body.ui, extra: true } },
+        speed: { ...body, ui: { ...body.ui, speed: -1 } },
         tick: { ...body, snapshot: { ...body.snapshot, tick: 6 } },
         version: { ...body, snapshot: { ...body.snapshot, version: VERSION + 1 } },
     })) test('reject invalid ' + field, async () => {
-        const error = field === 'speed' ? 'speed' : 'snapshot';
+        const error = ['version', 'tick'].includes(field) ? 'snapshot' : 'screen';
         const blob = raw();
         const result = await file.readHeader(new Blob([blob.slice(0, -6), await compress(invalid)]));
         if (result.status !== 'ok') throw Error(result.status);
         await expect(result.readBody()).rejects.toThrow(error);
-        await expect(file.writeSave(header, invalid)).rejects.toThrow(error);
+        await expect(file.writeSave(header, invalid as file.SaveBody)).rejects.toThrow(error);
     });
 });

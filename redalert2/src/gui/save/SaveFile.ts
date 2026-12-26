@@ -1,3 +1,4 @@
+import type { UiState } from './uiState';
 import { SCENARIO_FILE_NAME, validDifficulty, validGameId, validSpeed, validTimestamp } from '@/game/gameopts/CampaignGameOpts';
 import { GameSpeed } from '@/game/GameSpeed';
 import { compress, decompress, VERSION, type Snapshot } from '@/game/snapshot';
@@ -22,7 +23,7 @@ export interface SaveHeader extends Omit<CampaignInput, 'speed'> {
 
 export interface SaveBody {
     snapshot: Snapshot;
-    ui: { speed: number };
+    ui: UiState;
 }
 
 export type SaveSummary = Pick<SaveHeader, 'kind' | 'name' | 'savedAt'> & {
@@ -99,9 +100,14 @@ async function readBody(blob: Blob, offset: number, header: SaveHeader) {
 function checkBody(body: SaveBody, header: SaveHeader) {
     if (!keys(body, ['snapshot', 'ui']) || body.snapshot?.version !== VERSION ||
         body.snapshot.tick !== header.tick || !Array.isArray(body.snapshot.objects)) throw Error('Invalid snapshot');
-    if (!keys(body.ui, ['speed']) ||
-        ![0, 1, 2, 3, 4, 5, 6].some(n => GameSpeed.computeGameSpeed(n) === body.ui.speed)) {
-        throw Error('Invalid saved speed');
+    const ui = body.ui;
+    if (!keys(ui, ['speed', 'timerMs', 'camera', 'zoom', 'tab', 'inputLocked']) ||
+        !Number.isFinite(ui.timerMs) || ui.timerMs < 0 ||
+        !keys(ui.camera, ['x', 'y']) || !Number.isFinite(ui.camera.x) || !Number.isFinite(ui.camera.y) ||
+        !Number.isFinite(ui.zoom) || ui.zoom <= 0 || ![0, 1, 2, 3].includes(ui.tab) ||
+        typeof ui.inputLocked !== 'boolean' ||
+        ![0, 1, 2, 3, 4, 5, 6].some(n => GameSpeed.computeGameSpeed(n) === ui.speed)) {
+        throw Error('Invalid saved screen state');
     }
 }
 

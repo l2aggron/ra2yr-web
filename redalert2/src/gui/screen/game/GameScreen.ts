@@ -1,3 +1,4 @@
+import { capture, apply, type UiState } from '@/gui/save/uiState';
 import { bindScriptedView } from "@/gui/screen/game/ScriptedCameraPan";
 import { powerFrameCap } from '@/engine/PowerState';
 import { RootScreen } from '@/gui/screen/RootScreen';
@@ -132,6 +133,7 @@ export class GameScreen extends RootScreen {
     private moviePlayer?: MoviePlayer;
     private movies?: ReturnType<typeof readMovieList>;
     private ranking?: ReturnType<typeof readRanking>;
+    private saveCamera?: () => UiState["camera"];
     private missionTimer?: MissionTimer;
     private gameEndHandled = false;
     // The result shown when the game flagged it (SPEC-END-11, SPEC-END-22).
@@ -161,7 +163,7 @@ export class GameScreen extends RootScreen {
         return !this.isSinglePlayer && !this.isLanGame;
     }
     async onEnter(params: any): Promise<void> {
-        const save: (CampaignSave & { dataDigest: string }) | undefined = params.campaignSave;
+        const save: (CampaignSave & { dataDigest: string; ui: UiState }) | undefined = params.campaignSave;
         if (!save) return this.enterGame(params);
         try {
             const { speed, ...campaign } = save.entry;
@@ -177,7 +179,7 @@ export class GameScreen extends RootScreen {
             this.handleError(error, this.strings.get('TXT_ERROR_LOADING_GAME'));
         }
     }
-    private async enterGame(params: any, save?: CampaignSave & { dataDigest: string }): Promise<void> {
+    private async enterGame(params: any, save?: CampaignSave & { dataDigest: string; ui: UiState }): Promise<void> {
         this.gameEndHandled = false;
         this.pausedAtSpeed = undefined;
         this.evaPaused = false;
@@ -415,7 +417,7 @@ export class GameScreen extends RootScreen {
         const startGameHandler = () => {
             if (save || game.status !== GameStatus.Started) {
                 try {
-                    this.onGameStart(localPlayer, game, uiInitResult, actionQueue, actionFactory, replay, !!save);
+                    this.onGameStart(localPlayer, game, uiInitResult, actionQueue, actionFactory, replay, save?.ui);
                 }
                 catch (error) {
                     if (save) throw error;
@@ -469,6 +471,7 @@ export class GameScreen extends RootScreen {
     }
 
     async onLeave(): Promise<void> {
+        this.saveCamera = undefined;
         if (this.pausedAtSpeed !== undefined) {
             this.mixer.setMuted(ChannelType.Effect, false);
             this.mixer.setMuted(ChannelType.Ambient, false);
@@ -850,11 +853,10 @@ export class GameScreen extends RootScreen {
         this.disposables.add(() => lockstepManager.onLocalDropped.unsubscribe(onLocalDropped));
         return lockstepManager;
     }
-    private onGameStart(localPlayer: any, game: any, uiInitResult: any, actionQueue: any, actionFactory: any, replay: any, restored: boolean): void {
+    private onGameStart(localPlayer: any, game: any, uiInitResult: any, actionQueue: any, actionFactory: any, replay: any, restored?: UiState): void {
         this.localPrefs.removeItem(StorageKey.LastConnection);
         this.loadingScreenApi?.dispose();
-        // ceiling: replay and resume start a new clock. Saves do not carry the timer.
-        this.missionTimer = game.gameOpts.campaign ? new MissionTimer() : undefined;
+        this.missionTimer = game.gameOpts.campaign && !restored ? new MissionTimer() : undefined;
         this.music?.play(MusicType.Normal);
         // YR's evamd.ini adds the Yuri voice column; the side picks whose EVA
         // speaks (observers hear the Allied one).
@@ -912,12 +914,12 @@ export class GameScreen extends RootScreen {
         if (this.isSinglePlayer && game.gameOpts.campaign) {
             debugRoot.saveCampaign = async () => {
                 if (!this.campaignDigest) throw Error('Missing campaign digest');
-                const { snapshot, speed, ...input } = this.captureCampaignSave(game, actionQueue);
+                const { snapshot, ui, ...input } = this.captureCampaignSave(game, actionQueue);
                 return writeSave({
                     ...input, kind: 'snapshot', name: input.entry.scenario, savedAt: Date.now(),
                     tick: snapshot.tick, engineVersion: this.engineVersion, stateVersion: STATE_VERSION,
                     dataDigest: this.campaignDigest,
-                }, { snapshot, ui: { speed } });
+                }, { snapshot, ui });
             };
             debugRoot.loadCampaign = (bytes: Uint8Array, fault?: 'invalid-reference') => this.loadCampaignFile(bytes, fault);
         }
@@ -1340,7 +1342,7 @@ export class GameScreen extends RootScreen {
         pingMonitor.monitor();
         this.disposables.add(pingMonitor);
     }
-    private initUi(localPlayer: any, game: any, replayRecorder: any, actionQueue: any, actionFactory: any, hud: any, eva: any, uiInitResult: any, restored: boolean): void {
+    private initUi(localPlayer: any, game: any, replayRecorder: any, actionQueue: any, actionFactory: any, hud: any, eva: any, uiInitResult: any, restored?: UiState): void {
         const { messageList, chatHistory } = uiInitResult;
         const soundHandler = new SoundHandler(game, uiInitResult.worldViewInitResult.worldSound, eva, this.sound, game.events, messageList, this.strings, localPlayer);
         soundHandler.init?.();
@@ -1355,9 +1357,10 @@ export class GameScreen extends RootScreen {
         const player = this.moviePlayer;
         const movies = this.movies;
         if (turns instanceof SoloPlayTurnManager && player && movies) {
+            const screen = this;
             const hold = new MovieHold({
                 turns, eva,
-                timer: this.missionTimer,
+                get timer() { return screen.missionTimer; },
                 chrono: this.chronoEffect,
                 menuOpen: () => !!this.pausedAtSpeed,
                 input: {
@@ -1408,10 +1411,16 @@ export class GameScreen extends RootScreen {
             const worldInteractionFactory = new A.WorldInteractionFactory(localPlayer, game, game.unitSelection, renderableManager, this.uiScene, worldScene, this.pointer, this.renderer, this.keyBinds, this.generalOptions, this.runtimeVars.freeCamera, this.runtimeVars.debugPaths, this.config.devMode, document, this.minimap, this.strings, textColor, game.debugText, this.battleControlApi, uiInitResult.worldViewInitResult.ovlPalette);
             this.playerUi = new CombatantUi(game, localPlayer, this.isSinglePlayer, actionQueue, actionFactory, this.sidebarModel, this.renderer, worldScene, soundHandler, messageList, this.sound, eva, worldInteractionFactory, menu, this.pointer, this.runtimeVars, this.speedCheat, this.strings, undefined, renderableManager, superWeaponFxHandler, beaconFxHandler, this.messageBoxApi, this.config.discordUrl);
         }
-        this.playerUi.init?.(hud, restored);
+        const scene = uiInitResult.worldViewInitResult.worldScene;
+        this.playerUi.init?.(hud, restored ? () => {
+            apply(restored, scene, this.sidebarModel, this.playerUi.worldInteraction, localPlayer, soundHandler);
+        } : undefined);
+        if (restored) this.missionTimer = new MissionTimer(undefined, restored.timerMs);
+        const scriptedView = bindScriptedView(game, scene, this.playerUi.worldInteraction,
+            () => this.playerUi.sidebarModel ?? this.sidebarModel, this.music);
+        this.saveCamera = scriptedView.saveCamera;
         this.disposables.add(
-            bindScriptedView(game, uiInitResult.worldViewInitResult.worldScene, this.playerUi.worldInteraction,
-                () => this.playerUi.sidebarModel ?? this.sidebarModel, this.music),
+            scriptedView,
             game.events.subscribe(EventType.TriggerInputLock, ({ locked }: { locked: boolean }) => {
                 this.playerUi.worldInteraction.setInputLocked(locked);
             }),
@@ -1653,20 +1662,28 @@ export class GameScreen extends RootScreen {
                 (snapshot.objects[snapshot.objects.length - 1].fields ??= {}).broken = ['ref', snapshot.objects.length];
             }
             await this.controller.goToScreenBlocking(ScreenType.Game, {
-                campaignSave: { gameId, timestamp, entry, dataDigest, speed: ui.speed, snapshot },
+                campaignSave: { gameId, timestamp, entry, dataDigest, speed: ui.speed, snapshot, ui },
             });
         } catch (error) {
             this.handleError(error, this.strings.get('TXT_ERROR_LOADING_GAME'));
         }
     }
 
-    private captureCampaignSave(game: any, queue: ActionQueue): CampaignSave {
+    private captureCampaignSave(game: any, queue: ActionQueue) {
+        const unavailable = () => game.localResult !== undefined || this.gameEndHandled ||
+            this.chronoEffect?.isActive() || !this.gameAnimationLoop;
+        if (unavailable()) throw Error('Cannot save campaign');
         const input = {
             gameId: game.id, timestamp: game.startTimestamp,
             entry: { ...game.gameOpts.campaign, speed: game.gameOpts.gameSpeed },
             speed: this.pausedAtSpeed ?? game.speed.value,
         };
-        return captureCampaign(game, input, queue, () => this.gameTurnMgr.doGameTurn(0));
+        const { snapshot, speed, ...header } = captureCampaign(game, input, queue, () => this.gameTurnMgr.doGameTurn(0));
+        // The final turn can start a chrono effect or decide the mission.
+        if (unavailable() || !this.saveCamera || !this.missionTimer) throw Error('Cannot save campaign');
+        const ui = capture(this.missionTimer, this.saveCamera, this.activeWorldScene.cameraZoom,
+            this.sidebarModel, this.playerUi.worldInteraction, speed);
+        return { ...header, snapshot, ui };
     }
     private async saveGame(game: any): Promise<void> {
         const replay = this.replay;

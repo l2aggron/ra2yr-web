@@ -32,6 +32,10 @@ export class WorldInteraction {
         this.pointer.setVisible(!block);
     }
 
+    isInputLocked(): boolean {
+        return this.inputLocked;
+    }
+
     setInputLocked(locked: boolean): void {
         if (this.inputLocked === locked) return;
         if (locked) {

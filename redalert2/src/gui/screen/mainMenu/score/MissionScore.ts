@@ -33,11 +33,10 @@ export function missionScore(ranking: ReturnType<typeof readRanking>, difficulty
 
 export class MissionTimer {
     private start?: number;
-    private total = 0;
     /** The menu, chrono screen and movies can hold the clock at the same time. */
     private holds = new Set<string>();
 
-    constructor(private now = () => performance.now()) {
+    constructor(private now = () => performance.now(), private total = 0) {
         this.start = this.now();
     }
     resume(reason: 'menu' | 'chrono' | 'movie') {

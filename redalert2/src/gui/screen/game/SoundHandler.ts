@@ -319,6 +319,11 @@ export class SoundHandler {
             }
         }
     }
+    seedQueueStatuses(): void {
+        for (const queue of this.player.production.getAllQueues()) {
+            this.lastQueueStatuses.set(queue.type, queue.status);
+        }
+    }
     /** Called by CombatantUi on production queue updates. */
     handleProductionQueueUpdate(queue: any): void {
         const previousStatus = this.lastQueueStatuses.get(queue.type);

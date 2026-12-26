@@ -50,6 +50,27 @@ function fixture() {
     return { pauses, world, canvas, calls, doc, key, game, sidebar, fire };
 }
 
+test("campaign screen AC-32 restores action 46 while a pan is in flight", async () => {
+    const { capture, apply } = await import("@/gui/save/uiState");
+    const { SoundHandler } = await import("@/gui/screen/game/SoundHandler");
+    const source = fixture();
+    source.fire(46);
+    source.world.setScriptedPanning(true);
+    const state = capture({ elapsed: () => 42 }, () => ({ x: 3, y: 2 }), { getZoom: () => 1 },
+        source.sidebar, source.world, 4);
+    const loaded = fixture();
+    const player = { powerTrait: { power: 0, drain: 0 }, production: { getAllQueues: () => [] } };
+    const sound = new SoundHandler(null, null, null, null, null, null, null, player);
+    apply(state, { cameraPan: { setPan() {} }, cameraZoom: { setZoom() {} } },
+        loaded.sidebar, loaded.world, player, sound);
+    expect(loaded.world.scriptedPanning).toBe(false);
+    loaded.key("Sell");
+    expect(loaded.calls).not.toContain("Sell");
+    loaded.fire(47);
+    loaded.key("Sell");
+    expect(loaded.calls).toContain("Sell");
+});
+
 test("1.9b AC-23 mouse buttons, HUD clicks, wheel, arrows and commands except Options", () => {
     const { world, canvas, calls, doc, key, fire } = fixture();
     world.currentMode = { cancel: () => calls.push("cancel") };
@@ -279,6 +300,7 @@ test("1.9b AC-26 bindScriptedView retargets from the current bridge pan and unsu
         game.currentTick = 20;
         frames.forEach(update => update());
         expect(position).toEqual({ x: -27, y: 214 });
+        expect(dispose.saveCamera()).toEqual({ x: -300, y: 450 });
         game.currentTick = 44;
         frames.forEach(update => update());
         expect(position).toEqual({ x: -300, y: 450 });

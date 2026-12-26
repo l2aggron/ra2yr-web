@@ -913,7 +913,7 @@ test.skipIf(!locateGameRes().dir)('all01umd campaign load continues for 600 tick
     const { STATE_VERSION } = await import('./stateVersion');
     const bytes = await writeSave({ kind: 'snapshot', name: 'test', savedAt: 1, gameId, timestamp,
         entry: save.entry, tick: save.snapshot.tick, engineVersion: 'test', stateVersion: STATE_VERSION,
-        dataDigest: '00000000' }, { snapshot: save.snapshot, ui: { speed: save.speed } });
+        dataDigest: '00000000' }, { snapshot: save.snapshot, ui: { speed: save.speed, timerMs: 0, camera: { x: 0, y: 0 }, zoom: 1, tab: 0, inputLocked: false } });
     const file = await readHeader(new Blob([bytes]));
     if (file.status !== 'ok') throw Error(file.status);
     const body = (await file.readBody())!;
