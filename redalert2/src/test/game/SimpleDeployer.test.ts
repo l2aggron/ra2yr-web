@@ -90,6 +90,7 @@ function buildAirborneScenario(opts: { isSimpleDeployer: boolean; deployToLand: 
             isWithinBounds: () => true,
             clampWithinBounds: (t: any) => t,
         },
+        rules: { audioVisual: { deployDir: 2 } },
         crateGeneratorTrait: { pickupCrate: () => undefined },
         events: { dispatch: (e: any) => dispatched.push(e) },
     };
@@ -414,6 +415,20 @@ describe('AC-12: starting an undeploy transition dispatches UnitDeployUndeployEv
         expect(played).toHaveLength(1);
         expect(played[0].name).toBe('SiegeUndeploySound');
     });
+});
+
+describe('SPEC-DEP-12: the descent turns the vehicle to DeployDir', () => {
+    for (const facing of [0, 90, 180, 271]) {
+        test('from facing ' + facing + ' it lands facing east (270 here) and no earlier tick turns a hovering one', () => {
+            const scenario = buildAirborneScenario({ isSimpleDeployer: true, deployToLand: true, jumpjetTurnRate: 45 });
+            scenario.gameObject.direction = facing;
+            idleTick(scenario);
+            expect(scenario.gameObject.direction).toBe(facing);
+            scenario.trait.toggleDeployed();
+            while (scenario.gameObject.zone === ZoneType.Air) idleTick(scenario);
+            expect(scenario.gameObject.direction).toBe(270);
+        });
+    }
 });
 
 describe('AC-18, AC-19: a move order mid-descent cancels the pending deploy', () => {

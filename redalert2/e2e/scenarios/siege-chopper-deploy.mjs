@@ -21,6 +21,12 @@ export async function run({ page, expect, config, log }) {
         throw new Error('No clear landing site near the starting units');
     });
     const { chopper } = await spawnCast(page, { chopper: ['SCHP', ObjectType.Vehicle, 0, 0] }, { anchor });
+    // It hovers like any chopper in play. The flight south leaves it a quarter turn off DeployDir.
+    await orderUnits(page, [chopper[0]], OrderType.Move, anchor.rx, anchor.ry + 2);
+    await page.waitForFunction(() => {
+        const unit = window.__e2eCast.chopper;
+        return unit.zone === 1 && !unit.unitOrderTrait.hasTasks() && unit.moveTrait.isIdle();
+    }, null, { timeout: 45000 });
     const reveal = await revealCast(page, ['chopper']);
     const frame = await frameCast(page, ['chopper']);
     expect(reveal.clear && frame.visible && !frame.shrouded.length, 'Chopper in frame', frame);
@@ -52,7 +58,7 @@ export async function run({ page, expect, config, log }) {
                     && color === expected && anim.shadowRenderable?.builder?.getFrame() === color + 11
                 : body !== alternate && alternate === state.deployed && shadow
                     && !v.get3DObject().getObjectByName('anim_SCHPDEPL');
-            samples.push({ tick: window.__ra2debug.game.currentTick, running, reverse, deployed: state.deployed, body, alternate, shadow, sprite, shade, color, ok });
+            samples.push({ tick: window.__ra2debug.game.currentTick, direction: unit.direction, running, reverse, deployed: state.deployed, body, alternate, shadow, sprite, shade, color, ok });
         };
         window.stopDeployProbe = () => { v.update = update; };
     });
@@ -60,7 +66,7 @@ export async function run({ page, expect, config, log }) {
         for (const reverse of [false, true]) {
             await caption(page, reverse
                 ? 'AC-2/6 | Fold on command\nThe gun retracts and the flight body returns'
-                : 'AC-1/3 | Deploy\nWatch the hull colour and the single shadow beneath it');
+                : 'AC-1/3 | Deploy\nIt turns south-east on the way down, then unfolds in its own colours');
             await page.evaluate(() => { window.deployFrames.length = 0; });
             await orderUnits(page, [chopper[0]], OrderType.DeploySelected);
             await page.waitForFunction(rev => {
@@ -77,6 +83,8 @@ export async function run({ page, expect, config, log }) {
             log(JSON.stringify(result));
             expect(result.first?.reverse === reverse && result.colors.length >= 8 && !result.bad,
                 'AC-3/4/7 every frame shows one body in the unit palette and its shadow through ' + (reverse ? 'undeploy' : 'deploy'), result);
+            if (!reverse) expect(result.first.direction === 270,
+                'SPEC-DEP-12 the chopper lands facing east, the side the animation is drawn from', result.first.direction);
             // The first sample can come a few ticks after the start, the last one after the end.
             expect(Math.abs(result.ticks - (reverse ? 81 : 90)) <= 8,
                 `SPEC-DEP-3 the transition runs for ${reverse ? 81 : 90} ticks`, result.ticks);

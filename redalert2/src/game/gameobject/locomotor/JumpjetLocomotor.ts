@@ -86,6 +86,7 @@ interface Game {
     map: GameMap;
     events: EventDispatcher;
     crateGeneratorTrait: CrateGeneratorTrait;
+    rules: { audioVisual: { deployDir: number } };
 }
 interface GameMap {
     tileOccupation: TileOccupation;
@@ -232,6 +233,15 @@ export class JumpjetLocomotor {
                 const tileHeight = gameObject.tile.z + (bridge?.tileElevation ?? 0);
                 targetHeight = Coords.tileHeightToWorld(tileHeight);
                 gameObject.moveTrait.jumpjetWobblePhase = 0;
+                // Retail Descending 0x54C550 aims an IsSimpleDeployer vehicle at
+                // DeployDir every frame; its DeployingAnim is drawn from that side.
+                // Facings count counter-clockwise here, DeployDir clockwise.
+                // ceiling: a turn the descent does not finish stops at the ground;
+                // [SCHP] needs 32 ticks for a half turn and descends for 50.
+                if (gameObject.isVehicle() && gameObject.rules.isSimpleDeployer) {
+                    const deployFacing = (360 - 45 * game.rules.audioVisual.deployDir) % 360;
+                    gameObject.direction = FacingUtil.tick(gameObject.direction, deployFacing, params.turnRate).facing;
+                }
             }
             else {
                 const maxObjectHeight = gameObject.tile.z +

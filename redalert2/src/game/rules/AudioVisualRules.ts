@@ -31,6 +31,8 @@ export class AudioVisualRules {
     // (AircraftClass_Mission_SpyPlaneApproach_0x4155F0). Retail rules.ini
     // omits SpyPlaneCameraFrames; the exe hardcodes 16 when the key is absent.
     public spyPlaneCameraFrames: number = 16;
+    /** [AudioVisual] DeployDir, 0..7 clockwise from north: the facing a simple deployer lands with (Rules+0x48, asm:1065260-1065272). */
+    public deployDir: number = 0;
     public spyPlaneCamera: string = '';
     private chronoBlast: string = '';
     private chronoBlastDest: string = '';
@@ -122,6 +124,7 @@ export class AudioVisualRules {
         this.airstrikeAttackVoice = str("AirstrikeAttackVoice");
         this.airstrikeAbortSound = str("AirstrikeAbortSound");
         this.spyPlaneCameraFrames = ini.getNumber("SpyPlaneCameraFrames", 16);
+        this.deployDir = ini.getNumber("DeployDir");
         this.spyPlaneCamera = str("SpyPlaneCamera");
         this.chronoBlast = str("ChronoBlast", "CHRONOFD");
         this.chronoBlastDest = str("ChronoBlastDest", "CHRONOTG");
