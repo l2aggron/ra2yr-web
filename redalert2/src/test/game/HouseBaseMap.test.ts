@@ -131,3 +131,22 @@ for (const [name, expected] of Object.entries(campaigns)) {
         }
     }, 60000);
 }
+
+test('3.4c AC-26 sov02smd BadGuy3 chooses GAPOWR before its first ATESLA', async () => {
+    const game = await fresh('sov02smd.map');
+    try {
+        const house = game.getPlayerByName('BadGuy3 House');
+        const hp = game.houseProduction;
+        const nodes = hp.nodes.get(house)!;
+        // Stage the two pillboxes independently of the mission trigger for production.
+        for (const { name, rx, ry } of nodes.slice(0, 2)) {
+            game.getConstructionWorker(house).placeAt(name, game.map.tiles.getByMapCoords(rx, ry)!, true);
+        }
+        expect(nodes.find(n => !hp.isNodeBuilt(house, n))?.name).toBe('ATESLA');
+        for (let i = 0; i < 17; i++) game.update();
+        expect(hp.choice(house, ObjectType.Building)?.name).toBe('GAPOWR');
+        expect(nodes[3].name).toBe('ATESLA');
+    } finally {
+        game.dispose();
+    }
+}, 60000);

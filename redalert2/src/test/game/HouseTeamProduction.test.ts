@@ -1,3 +1,5 @@
+import { SideType } from '@/game/SideType';
+import { PrereqCategory } from '@/game/rules/GeneralRules';
 import '@/game/gameobject/trait/HarvesterTrait';
 import { expect, test } from 'bun:test';
 import { ObjectType as O } from '@/engine/type/ObjectType';
@@ -705,3 +707,60 @@ test('3.4c AC-11,12,14 blocked centre refunds again without advancing the list',
     f.choose();
     expect(f.choice()).toBe('A');
 });
+
+function powerFixture(side = SideType.GDI) {
+    const f = baseFixture();
+    const { game, house, types } = f;
+    house.country.side = side;
+    house.powerTrait = { power: 99, drain: 25, getBlackoutDuration: () => 0, isDrained: () => false };
+    types[0].power = -75;
+    types[2].power = 100;
+    types[2].prerequisite = ['LAB', 'POWER'];
+    game.rules.general.prereqCategories = new Map([[PrereqCategory.Power, ['P1', 'P2']]]);
+    const keys = new Map([['GDIPowerPlant', 'C'], ['ThirdPowerPlant', 'Y'], ['NodRegularPower', 'R'], ['NodAdvancedPower', 'C']]);
+    game.rules.getIni = () => ({ getSection: (section: string) => section === 'General'
+        ? { getString: (key: string) => keys.get(key) } : undefined });
+    return f;
+}
+
+test('3.4c AC-23 insert before the first unmet node and choose only on the next pass', () => {
+    const { nodes, site, object, game, choose, choice, types } = powerFixture();
+    site.objects.push(object('building'));
+    types[1].power = -75;
+    choose();
+    expect(nodes).toEqual([{ name: 'A', rx: 10, ry: 20 }, { name: 'C', rx: 0, ry: 0 }, { name: 'B', rx: 15, ry: 20 }]);
+    expect(choice()).toBeUndefined();
+    game.currentTick = 8;
+    choose();
+    expect(choice()).toBe('C');
+});
+
+for (const skip of ['balance', 'yard', 'no drain', 'blackout', 'disc']) {
+    test('3.4c AC-23..24 choose directly with ' + skip, () => {
+        const { house, game, types, choose, choice, nodes } = powerFixture();
+        const power = house.powerTrait;
+        if (skip === 'balance') power.power = 100;
+        if (skip === 'yard') game.rules.ai.buildConst.push('A');
+        if (skip === 'no drain') {
+            power.power = 0;
+            types[0].power = 0;
+        }
+        if (skip === 'blackout') power.getBlackoutDuration = () => 1;
+        if (skip === 'disc') power.isDrained = () => true;
+        choose();
+        expect(choice()).toBe('A');
+        expect(nodes).toHaveLength(2);
+    });
+}
+
+for (const [side, owned, plant] of [
+    [SideType.GDI, [], 'C'], [SideType.Yuri, [], 'Y'],
+    [SideType.Nod, ['LAB'], 'R'], [SideType.Nod, ['P2'], 'R'], [SideType.Nod, ['LAB', 'P2'], 'C'],
+] as const) {
+    test('3.4c AC-25 plant for ' + side + ' with ' + owned.join(','), () => {
+        const { house, choose, nodes } = powerFixture(side);
+        for (const name of owned) house.buildings.add({ name });
+        choose();
+        expect(nodes[0].name).toBe(plant);
+    });
+}

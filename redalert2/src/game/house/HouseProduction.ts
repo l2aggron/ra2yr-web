@@ -18,7 +18,7 @@ import { SpeedType } from "@/game/type/SpeedType";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { SlaveMinerTrait } from "@/game/gameobject/trait/SlaveMinerTrait";
 import type { BaseNode } from "../MapHouses";
-import { isNodeBuilt, placeNode } from "./baseNodes";
+import { chooseNode, isNodeBuilt, placeNode } from "./baseNodes";
 import { HouseFactory } from "./HouseFactory";
 
 const kinds = [ObjectType.Vehicle, ObjectType.Infantry, ObjectType.Aircraft];
@@ -190,12 +190,14 @@ export class HouseProduction {
         if (this.game.currentTick % 8 !== 0) return;
         let open = this.choices.get(house);
         if (!open) this.choices.set(house, open = new Map());
-        if (this.nodes.has(house) && !open.has(ObjectType.Building)
+        const nodes = this.nodes.get(house);
+        if (nodes && !open.has(ObjectType.Building)
             && [...house.buildings].some(b => this.game.rules.ai.buildConst.includes(b.name))) {
             const node = this.firstUnbuilt(house);
-            // ceiling: 3.4c-2 inserts a power plant here. Naval refusal pruning and
-            // action 30 need the naval flag and plan centre (absent in the 14 maps).
-            if (node) open.set(ObjectType.Building, this.game.rules.getObject(node.name, ObjectType.Building) as TechnoRules);
+            // ceiling: naval refusal pruning and action 30 need the naval flag
+            // and plan centre (absent in the 14 maps).
+            const type = node && chooseNode(this.game, house, nodes, node);
+            if (type) open.set(ObjectType.Building, type);
         }
         for (const kind of kinds) {
             if (open.has(kind)) continue;

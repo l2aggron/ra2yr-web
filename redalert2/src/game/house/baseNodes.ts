@@ -1,4 +1,6 @@
 import { ObjectType } from '@/engine/type/ObjectType';
+import { SideType } from '../SideType';
+import { PrereqCategory } from '../rules/GeneralRules';
 import type { TechnoRules } from '../rules/TechnoRules';
 import type { Game } from '../Game';
 import type { Player } from '../Player';
@@ -7,6 +9,42 @@ import type { Tile } from '../map/Tile';
 import { canScatterForPlacement } from '../team/Team';
 import { queueScatter } from '../gameobject/unit/scatterContent';
 import type { HouseFactory } from './HouseFactory';
+
+// 0x505360 tests only the list of owned building types. Each group
+// requires one member, even when the normal production rules allow a unit.
+function plantFor(game: Game, house: Player): string {
+    const general = game.rules.getIni().getSection('General')!;
+    const side = Number(house.country?.side);
+    if (side === SideType.GDI) return general.getString('GDIPowerPlant');
+    if (side === SideType.Yuri) return general.getString('ThirdPowerPlant');
+
+    const advanced = general.getString('NodAdvancedPower');
+    const type = game.rules.getObject(advanced, ObjectType.Building) as TechnoRules;
+    const owned = new Set([...house.buildings].map(b => b.name));
+    const categories = game.rules.general.prereqCategories;
+    const ready = type.prerequisite.every(key => {
+        for (const [category, members] of categories) {
+            if (PrereqCategory[category].toUpperCase() === key.toUpperCase()) {
+                return members.some(name => owned.has(name));
+            }
+        }
+        return owned.has(key);
+    });
+    return ready ? advanced : general.getString('NodRegularPower');
+}
+
+// 0x4FE3E0 c 215424..215586. Insertion ends this building choice pass.
+export function chooseNode(game: Game, house: Player, nodes: BaseNode[], node: BaseNode): TechnoRules | undefined {
+    const type = game.rules.getObject(node.name, ObjectType.Building) as TechnoRules;
+    const power = house.powerTrait;
+    const drain = -type.power;
+    if (drain > 0 && !game.rules.ai.buildConst.includes(type.name)
+        && power.drain + drain > power.power && !power.getBlackoutDuration() && !power.isDrained()) {
+        nodes.splice(nodes.indexOf(node), 0, { name: plantFor(game, house), rx: 0, ry: 0 });
+        return undefined;
+    }
+    return type;
+}
 
 // 0x42E780 and 0x42E820. A wall accepts any building covering the cell.
 // ceiling: count upgrades on their host when a campaign uses upgrade nodes.
