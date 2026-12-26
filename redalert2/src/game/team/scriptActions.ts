@@ -1,3 +1,4 @@
+import { scriptSuperWeapon } from "./scriptSuperWeapon";
 import { gather, moveToStructure } from "./scriptGather";
 import { enterBuilding } from "./scriptEnterBuilding";
 import { faceMembers, inlineAction, waitUntilLoaded } from "./scriptInline";
@@ -316,6 +317,10 @@ export const scriptActions: readonly (ScriptAction | undefined)[] = Object.freez
                 return gather;
             case 49:
                 return registerSuccess;
+            case 55:
+            case 56:
+            case 57:
+                return scriptSuperWeapon;
             case 60:
             case 61:
             case 62:
