@@ -973,6 +973,9 @@ export class MoveTask extends Task {
                             .some((obj) => obj.isOverlay() && obj.rules.wall))) {
                     tiltOnWallApproach(unit as unknown as Vehicle);
                 }
+                // ceiling: one pass per plan. On a curve with a wall in its first cell and a vehicle in
+                // the second, the wall clears the crush flag and nothing sets it again; retail sets it
+                // per cell. Upgrade path: run the pass for each cell of a curve.
                 // The CrusherAll arm of the same ProcessCollision: a vehicle on
                 // the ground layer of a span tile that the mover can crush.
                 // Retail reaches GetUnit(0) only on entering a cell to crush its

@@ -525,7 +525,16 @@ describe('a CrusherAll mover over a Kremlin wall line (AC-10, AC-18)', () => {
         expect(stiffRules.tiltsWhenCrushes).toBe(false);
         const second = walledWorld();
         const stiff = spawnUnit(second.world, stiffRules, 'vehicle', 2, 2, { owner: 'me' });
+        // yr-crush-slowdown AC-1: the approach pass raises the crush flag without the tilt key.
+        const flags: boolean[] = [];
+        const destroyWall = second.world.game.destroyObject.bind(second.world.game);
+        second.world.game.destroyObject = (obj: any, killer: any) => { flags.push(flagSeen); destroyWall(obj, killer); };
+        let flagSeen = false;
+        let flag = false;
+        Object.defineProperty(stiff, 'crushFlag', { get: () => flag, set: (v: boolean) => { flag = v; flagSeen ||= v; } });
         drive(second.world, stiff, 8, 2);
+        expect(flags[0]).toBe(true);
+        expect(flag).toBe(false);
         expect(stiff.rockingWrites).toEqual([{ facing: 0, speed: 0.02 }]);
     });
 });
@@ -975,13 +984,20 @@ describe('the CrusherAll vehicle-approach tilt (yr-crush-retail-gaps AC-12, AC-1
         const crusher = spawnUnit(world, crusherRules, 'vehicle', 1, 0, { owner: 'me' });
         const rhino = spawnUnit(world, RHINO, 'vehicle', 5, 0);
         let writesBeforeCrush: any[] | undefined;
+        let flagBeforeCrush: boolean | undefined;
         const destroyObject = world.game.destroyObject.bind(world.game);
         world.game.destroyObject = (obj: any, killer: any) => {
-            if (obj === rhino) writesBeforeCrush = [...crusher.rockingWrites];
+            if (obj === rhino) {
+                writesBeforeCrush = [...crusher.rockingWrites];
+                flagBeforeCrush = !!crusher.crushFlag;
+            }
             destroyObject(obj, killer);
         };
         drive(world, crusher, 9, 0);
         expect(rhino.isDestroyed).toBe(true);
+        // yr-crush-slowdown AC-1, AC-4, AC-5: only CrusherAll raises the flag, with or without the tilt.
+        const crushesAll = crusherRules.movementZone === MovementZone.CrusherAll;
+        expect([flagBeforeCrush, !!crusher.crushFlag]).toEqual([crushesAll, crushesAll]);
         return writesBeforeCrush!;
     }
 

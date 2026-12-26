@@ -18,6 +18,7 @@ import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 import { EventType } from '@/game/event/EventType';
 import { CRUSH_RANGE_LEPTONS_SQ, WALL_CRUSH_TILT_SPEED, crushKiller, tiltOnCrushApproach, tiltOnWallApproach, isCrushKill, tileCenterLeptons } from '@/game/gameobject/unit/crush';
 import { Coords } from '@/game/Coords';
+import { Vector2 } from '@/game/math/Vector2';
 import { Game } from '@/game/Game';
 import { TransportTrait } from '@/game/gameobject/trait/TransportTrait';
 
@@ -316,6 +317,13 @@ test('AC-6: only an accelerating crusher slows to 0.2', () => {
     expect(fraction(BATTLE_FORTRESS.accelerates)).toBe(1);
     // The cap takes effect in one frame from either side, with no acceleration step.
     expect([fraction(true), fraction(true, 0)]).toEqual([0.2, 0.2]);
+    // Inside SlowdownDistance too, where the slowdown alone would hold 0.3.
+    const drive = new DriveLocomotor({ currentTick: 1 }) as any;
+    const near = { rules: { ...BATTLE_FORTRESS, accelerates: true, speedByte: 1, deaccelerationFactor: 1, accelerationFactor: 0.03, slowdownDistance: 500 },
+        crushFlag: true, position: { getMapPosition: () => new Vector2() } };
+    drive.speedFraction = 1;
+    drive.stepSpeedFraction(near, new Vector2(100, 0), false);
+    expect(drive.speedFraction).toBe(0.2);
 });
 
 const noopSubscribe = { subscribe: () => {} };
