@@ -101,7 +101,14 @@ export async function run({ page, config, expect, log }) {
     const seconds = Math.floor((stop - mission.start - (resume.now - pause.now)) / 960);
     log(`AC-5 speed 6, ticks ${mission.tick} to ${win.tick}, pause at ${pause.tick}, expected ${seconds} score seconds`);
     await page.locator('.mission-score').waitFor({ state: 'visible', timeout });
-    await caption(page, 'Mission score AC-15 | Rank, message, three kills, par and active time');
+    // The in-game caption needs a running game, and it ended.
+    await page.evaluate(() => {
+        const label = document.createElement('div');
+        label.id = 'score-test-caption';
+        label.style.cssText = 'position:fixed;top:0;left:0;z-index:2147483647;background:black;color:white;font:16px sans-serif;pointer-events:none';
+        label.textContent = 'Mission score AC-15 | Rank, message, three kills, par and active time';
+        document.body.append(label);
+    });
     await page.waitForFunction(({ title, message, heads, parLabel, yourLabel }) => {
         const text = name => document.querySelector('.mission-score .' + name)?.textContent;
         return text('rank') === title && text('message') === message && text('your-time')?.length === 8 &&
@@ -113,6 +120,7 @@ export async function run({ page, config, expect, log }) {
     const actual = (await text('your-time')).split(':').reduce((n, part) => n * 60 + Number(part), 0);
     expect(Math.abs(actual - seconds) <= 1, 'AC-5 active time within one second', { actual, seconds });
     await page.screenshot({ path: path.join(config.outDir, 'campaign-score.png') });
+    await page.evaluate(() => document.getElementById('score-test-caption').remove());
     await page.getByText(mission.next, { exact: true }).last().click({ timeout });
     await page.waitForFunction(() => {
         const game = window.__ra2debug?.game;
