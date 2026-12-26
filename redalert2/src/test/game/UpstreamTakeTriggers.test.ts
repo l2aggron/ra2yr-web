@@ -209,7 +209,7 @@ describe('AC-2 conditions read the game events from the second argument of check
         const h = harness([harnessTrigger({ id: 'TRIG', events: eventLine([TriggerEventType.PickupCrateAny, 0]) })]);
         h.step();
         expect(fireTicks(h, 'TRIG')).toEqual([]);
-        h.emit({ type: EventType.CratePickup, target: {} });
+        h.manager.raiseCratePickup({});
         h.step();
         expect(fireTicks(h, 'TRIG')).toEqual([1]);
         expect(h.instance('TRIG').finished).toBe(true);

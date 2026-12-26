@@ -312,6 +312,8 @@ describe('AC-7..AC-12 the death, capture, entry and crate raises', () => {
     test('1.4b-2b-1 AC-12 a tagged unit that picks up a crate raises 49 on its tag, with itself as the raise object', () => {
         const unit = techno('unit', 'W-tag', true);
         const { h, seen } = watched([unit]);
+        h.manager.raiseCratePickup(unit);
+        expect(seen).toContainEqual(['W-tag', 49, unit]);
         h.emit(new CratePickupEvent({}, unit.owner, unit, {}));
         h.step();
         expect(seen.filter(([id]) => id === 'W-tag').map(([, kind, object]) => [kind, object])).toEqual([[49, unit]]);

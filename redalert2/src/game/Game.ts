@@ -344,6 +344,7 @@ export class Game {
             if (!this.validateMapObjectRulesAndArt(overlayName, ObjectType.Overlay)) {
                 continue;
             }
+            if (!this.isCampaign && this.rules.getOverlay(overlayName).crate) continue;
             let overlayObj = this.createObject(ObjectType.Overlay, overlayName);
             overlayObj.overlayId = overlay.id;
             overlayObj.value = overlay.value;

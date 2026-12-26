@@ -262,6 +262,8 @@ export class TriggerManager {
         };
         this.buildTags(context, cellHolders);
         this.disposables.add(context.events.subscribe(event => {
+            // The grant notification is for effects. The pickup already raised 49 and queued 50.
+            if (event.type === EventType.CratePickup) return;
             // Keep the type at the top level for pendingFields (SPEC-TRIG-13).
             this.pendingGameEvents.push(this.executingTags.length
                 ? { type: event.type, event, executingTags: this.executingTags }
@@ -860,6 +862,11 @@ export class TriggerManager {
                 this.resetTimers(instance, this.context);
             }
         }
+    }
+    raiseCratePickup(source: MapObject): void {
+        this.raiseGameEvent({ type: EventType.CratePickup, source }, this.context);
+        // Scenario+0x34BE survives until the logic pass, without a second object raise.
+        this.pendingGameEvents.push({ type: EventType.CratePickup });
     }
     /** Successful selection, TechnoClass 0x6FBFA0 (c:631634-631638). */
     raiseSelected(object: MapObject): void {

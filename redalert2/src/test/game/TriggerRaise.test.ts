@@ -7,7 +7,6 @@
 import { beforeEach, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { TriggerEventType as E } from '@/data/map/trigger/TriggerEventType';
 import { TagRepeatType } from '@/data/map/tag/TagRepeatType';
-import { EventType } from '@/game/event/EventType';
 import {
     ATTACH_CELL, ATTACH_HOUSE, ATTACH_LOGIC, ATTACH_MAP, ATTACH_OBJECT, actionAttach, eventAttach, runLogicLoop,
 } from '@/game/trigger/triggerRaise';
@@ -37,8 +36,6 @@ function raises(tags: string[], gates: typeof openGates, fires: (tagId: string, 
 
 const kindsOf = (seen: Array<[string, number]>, tagId: string) => seen.filter(([id]) => id === tagId).map(([, kind]) => kind);
 
-/** A crate pickup as the game dispatches it; the conditions read only the type. */
-const cratePickup = () => ({ type: EventType.CratePickup });
 
 /** The number of check calls on INI event `eventIndex` in `tick`. */
 const checksAt = (calls: Array<[number, number, unknown]>, eventIndex: number, tick: number) =>
@@ -147,7 +144,7 @@ describe('AC-7 the raised-kind test of HasOccured', () => {
         const h = harness([trigger({ id: 'T', events: events([E.PickupCrateAny, 0]), repeat: TagRepeatType.Repeat })]);
         const calls = spyChecks(h, 'T');
         h.runTo(2);
-        h.emit(cratePickup());
+        h.manager.raiseCratePickup({});
         h.runTo(5);
         expect(calls).toEqual([[0, 3, true]]);
         // The tag is Persistent and 50 is a latch kind, so the hold of tick 3 set the mask bit (AC-8). The
@@ -174,7 +171,7 @@ describe('AC-8..AC-11 the fired mask of RegisterEvent', () => {
         const h = crateThenTimer(TagRepeatType.Repeat);
         h.runTo(4);
         expect(h.instance('T').mask).toBe(0);
-        h.emit(cratePickup());
+        h.manager.raiseCratePickup({});
         h.step();
         expect(h.instance('T').mask).toBe(0b10);
         expect(fireTicks(h, 'T')).toEqual([]);
@@ -184,7 +181,7 @@ describe('AC-8..AC-11 the fired mask of RegisterEvent', () => {
         const h = crateThenTimer(TagRepeatType.Repeat);
         const calls = spyChecks(h, 'T');
         h.runTo(4);
-        h.emit(cratePickup());
+        h.manager.raiseCratePickup({});
         h.runTo(65);
         expect(fireTicks(h, 'T')).toEqual([30, 60]);
         expect(calls.filter(([index]) => index === 0)).toEqual([[0, 5, true]]);
@@ -194,7 +191,7 @@ describe('AC-8..AC-11 the fired mask of RegisterEvent', () => {
     test('AC-10 Volatile [50, 13 v2] with a crate at tick 5 leaves the mask 0 and does not fire at tick 30', () => {
         const h = crateThenTimer(TagRepeatType.OnceAny);
         h.runTo(4);
-        h.emit(cratePickup());
+        h.manager.raiseCratePickup({});
         h.step();
         expect(h.instance('T').mask).toBe(0);
         h.runTo(40);

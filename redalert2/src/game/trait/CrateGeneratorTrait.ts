@@ -224,19 +224,26 @@ export class CrateGeneratorTrait implements NotifyTick {
         const draw = gameState.generateRandomInt(1, total);
         return cratePowerupType(cratePowerups[limits.findIndex(limit => limit >= draw)]);
     }
+    private usesCampaignImage(crate: any, slot: CrateInfo | undefined, gameState: any): boolean {
+        // ceiling: old action 108 saves store data: 5000 without solo. Only a save migration could identify them.
+        return gameState?.isCampaign && (slot ? slot.powerup.solo : crate.value === 0);
+    }
     peekInsideCrate(crateObject: any, gameState?: any): PowerupType | undefined {
         const slot = this.crates.find(crate => crate.obj === crateObject);
-        return slot ? slot.powerup.type : this.mapCrateType(crateObject, gameState);
+        return slot && !this.usesCampaignImage(crateObject, slot, gameState)
+            ? slot.powerup.type : this.mapCrateType(crateObject, gameState);
     }
     pickupCrate(unit: any, crateObject: any, gameState: any): PowerupType | undefined {
         if (!gameState.isCampaign && unit.owner.country?.isPassive()) return undefined;
-        const slot = this.crates.find(crate => crate.obj === crateObject);
-        let powerup;
-        if (slot) {
-            this.crates.splice(this.crates.indexOf(slot), 1);
-            powerup = slot.powerup;
+        if (crateObject.rules.crateTrigger) {
+            gameState.triggers.raiseCratePickup(unit);
+            if (unit.isDestroyed) return undefined;
         }
-        else {
+        const slot = this.crates.find(crate => crate.obj === crateObject);
+        const solo = this.usesCampaignImage(crateObject, slot, gameState);
+        if (slot) this.crates.splice(this.crates.indexOf(slot), 1);
+        let powerup = slot?.powerup;
+        if (!slot || solo) {
             const type = crateObject.value >= cratePowerups.length
                 ? this.drawMapCrate(gameState)
                 : this.mapCrateType(crateObject, gameState);
@@ -245,7 +252,7 @@ export class CrateGeneratorTrait implements NotifyTick {
         const tile = crateObject.tile;
         gameState.unspawnObject(crateObject);
         crateObject.dispose();
-        const soloMoney = gameState.isCampaign && (slot ? slot.powerup.solo : crateObject.value === 0) ? gameState.rules.crateRules.soloCrateMoney : undefined;
+        const soloMoney = solo ? gameState.rules.crateRules.soloCrateMoney : undefined;
         const powerupType = this.grantPowerup(unit, powerup, tile, gameState, soloMoney);
         if (powerupType !== undefined) {
             unit.owner.cratesPickedUp++;
@@ -316,6 +323,7 @@ export class CrateGeneratorTrait implements NotifyTick {
         if (success) {
             return powerup.type;
         }
+        if (gameState.isCampaign && powerup.type !== PowerupType.Unit) return undefined;
         const moneyPowerup = gameState.rules.powerups.powerups.find((p: any) => p.type === PowerupType.Money && p.probShares > 0);
         if (moneyPowerup) {
             return this.grantPowerup(unit, moneyPowerup, tile, gameState, soloMoney);
@@ -325,7 +333,7 @@ export class CrateGeneratorTrait implements NotifyTick {
     private grantUnitPowerup(unit: any, player: any, tile: any, gameState: any): boolean {
         let unitRule: any = null;
         const hasConstructionYard = [...player.buildings].some((building: any) => building.rules.constructionYard);
-        if (!hasConstructionYard && gameState.rules.crateRules.freeMCV) {
+        if (!gameState.isCampaign && !hasConstructionYard && gameState.rules.crateRules.freeMCV) {
             const baseUnits = gameState.rules.general.baseUnit;
             const hasBaseUnit = player.getOwnedObjects(true).some((obj: any) => baseUnits.includes(obj.name));
             if (!hasBaseUnit) {
@@ -382,7 +390,7 @@ export class CrateGeneratorTrait implements NotifyTick {
         }
     }
     private grantMoneyPowerup(powerup: any, player: any, gameState: any, soloMoney?: number): boolean {
-        const amount = soloMoney ?? gameState.generateRandomInt(Math.trunc(powerup.data), Math.trunc(powerup.data) + 900);
+        const amount = soloMoney || gameState.generateRandomInt(Math.trunc(powerup.data), Math.trunc(powerup.data) + 900);
         player.credits = Math.max(0, player.credits + amount);
         return true;
     }

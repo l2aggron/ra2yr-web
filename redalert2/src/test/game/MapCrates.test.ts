@@ -7,11 +7,14 @@ import { CrateGeneratorTrait } from "@/game/trait/CrateGeneratorTrait";
 import { NotifyTick } from "@/game/trait/interface/NotifyTick";
 import { PowerupType as P } from "@/game/type/PowerupType";
 
-function setup(value: number, name = "CRATE") {
-    const trait = new CrateGeneratorTrait(false);
-    const crate = { value, name, tile: {}, dispose: mock(() => {}) };
+import { Game } from "@/game/Game";
+import { CreateCrateExecutor } from "@/game/trigger/executor/CreateCrateExecutor";
+
+function setup(value: number, name = "CRATE", replace = false) {
+    const trait = new CrateGeneratorTrait(replace);
+    const crate = { value, name, rules: { crateTrigger: true }, tile: {}, dispose: mock(() => {}) };
     const owner = { credits: 0, cratesPickedUp: 0, country: { isPassive: () => false }, isCombatant: () => true };
-    const unit = { owner };
+    const unit = { owner, isDestroyed: false };
     const crateRules = new CrateRules().readIni(new IniSection("CrateRules").fromJson({
         CrateImg: "CRATE", WoodCrateImg: "CRATE", WaterCrateImg: "WCRATE",
         SilverCrate: "Reveal", WoodCrate: "Money", WaterCrate: "Darkness",
@@ -22,6 +25,7 @@ function setup(value: number, name = "CRATE") {
     });
     const game = {
         isCampaign: false,
+        triggers: { raiseCratePickup: mock((_unit: unknown) => {}) },
         rules: { crateRules, powerups: new PowerupsRules().readIni(section.entries as Map<string, string>),
             getIni: () => ({ getSection: () => section }), getOverlayId: () => 1 },
         generateRandomInt: mock((_min: number, _max: number) => 1),
@@ -31,7 +35,7 @@ function setup(value: number, name = "CRATE") {
         map: { mapBounds: { isWithinBounds: () => true }, getGroundObjectsOnTile: () => [],
             terrain: { getPassableSpeed: () => 1 }, getTileZone: () => 0 },
         createObject: () => ({ ...crate, dispose: mock(() => {}) }),
-        spawnObject: () => {},
+        spawnObject: mock((_obj: unknown) => {}),
         unspawnObject: mock((_obj: unknown) => {}),
     };
     return { game, trait, crate, unit, owner, pickup: () => trait.pickupCrate(unit, crate, game) };
@@ -66,6 +70,7 @@ for (const value of [13, 15, 16, 18]) {
         expect(crate.dispose).toHaveBeenCalledTimes(1);
         expect(owner.cratesPickedUp).toBe(0);
         expect(game.events.dispatch).not.toHaveBeenCalled();
+        expect(game.triggers.raiseCratePickup).toHaveBeenCalledTimes(1);
     });
 }
 
@@ -131,9 +136,12 @@ test("AC-5 passive house leaves a skirmish crate, campaign still consumes", () =
     owner.country.isPassive = () => true;
     expect(pickup()).toBeUndefined();
     expect(game.unspawnObject).not.toHaveBeenCalled();
+    expect(game.triggers.raiseCratePickup).not.toHaveBeenCalled();
     owner.isCombatant = () => false;
     game.isCampaign = true;
     expect(pickup()).toBeUndefined();
+    expect(game.triggers.raiseCratePickup).toHaveBeenCalledTimes(1);
+    expect(game.events.dispatch).not.toHaveBeenCalled();
     expect(crate.dispose).toHaveBeenCalledTimes(1);
     expect(owner.cratesPickedUp).toBe(0);
 });
@@ -146,4 +154,103 @@ test("AC-6 map crate remains collectible after the slot expires", () => {
     expect(slot.dispose).toHaveBeenCalledTimes(1);
     expect(crate.dispose).not.toHaveBeenCalled();
     expect(pickup()).toBe(P.Reveal);
+});
+
+for (const isCampaign of [false, true]) {
+    test(`AC-7 initial overlays, campaign=${isCampaign}`, () => {
+        const names = ["CRATE", "ROCK"];
+        const spawned: string[] = [];
+        const getOverlay = (name: string) => ({ crate: name === "CRATE" });
+        const game = {
+            isCampaign, rules: { getOverlayName: (id: number) => names[id], getOverlay },
+            validateMapObjectRulesAndArt: () => true,
+            createObject: (_: unknown, name: string) => ({
+                name, rules: getOverlay(name), isBridge: () => false, isTiberium: () => false,
+            }),
+            map: { tiles: { getByMapCoords: () => ({}) },
+                bridges: { findMapHighBridgeHeadTiles: () => [], findBridgeSpecsForHeadTiles: () => [] } },
+            spawnObject: (obj: { name: string }) => spawned.push(obj.name),
+        };
+        Game.prototype.createInitialMapOverlays.call(game as any, [{ id: 0 }, { id: 1 }], false);
+        expect(spawned).toEqual(isCampaign ? names : ["ROCK"]);
+    });
+
+    test(`replacement with crates enabled, campaign=${isCampaign}`, () => {
+        const { game, trait, unit } = setup(8, "CRATE", true);
+        game.isCampaign = isCampaign;
+        const tile = { rampType: 0 };
+        Object.assign(game.map, { tiles: { getMapSize: () => ({ width: 1, height: 1 }),
+            getByMapCoords: () => tile, getAll: () => [tile] } });
+        trait.init({ ...game, gameOpts: { humanPlayers: [] } });
+        game.generateRandomInt.mockReturnValue(0);
+        const slot = trait.spawnCrateAt(tile, { type: P.Reveal }, game);
+        expect(trait.pickupCrate(unit, slot, game)).toBe(P.Reveal);
+        expect(game.spawnObject).toHaveBeenCalledTimes(isCampaign ? 1 : 2);
+    });
+}
+
+test("AC-8 death in the trigger leaves the crate and skips the draw", () => {
+    const { game, pickup, unit, crate } = setup(255);
+    game.triggers.raiseCratePickup.mockImplementation(() => { unit.isDestroyed = true; });
+    expect(pickup()).toBeUndefined();
+    expect(game.generateRandomInt).not.toHaveBeenCalled();
+    expect(crate.dispose).not.toHaveBeenCalled();
+    expect(game.unspawnObject).not.toHaveBeenCalled();
+});
+
+test("AC-8 CrateTrigger=no still grants the bonus", () => {
+    const { game, pickup, crate } = setup(8);
+    crate.rules.crateTrigger = false;
+    expect(pickup()).toBe(P.Reveal);
+    expect(game.triggers.raiseCratePickup).not.toHaveBeenCalled();
+    expect(game.events.dispatch).toHaveBeenCalledTimes(1);
+});
+
+test("missing campaign keys use retail defaults", () => {
+    const rules = new CrateRules().readIni(new IniSection("CrateRules"));
+    expect([rules.soloCrateMoney, rules.silverCrate]).toEqual([2000, P.HealBase]);
+});
+
+test("AC-9 zero SoloCrateMoney draws the ordinary amount", () => {
+    const { game, owner, pickup } = setup(0);
+    game.isCampaign = true;
+    game.rules.crateRules.soloCrateMoney = 0;
+    game.generateRandomInt.mockReturnValue(2450);
+    expect(pickup()).toBe(P.Money);
+    expect(owner.credits).toBe(2450);
+});
+
+test("AC-4 action 108 number zero uses the campaign image in preview and pickup", () => {
+    const { game, trait, unit } = setup(0);
+    game.isCampaign = true;
+    game.rules.crateRules.woodCrate = P.Reveal;
+    Object.assign(game.map, { getTileAtWaypoint: () => ({ rampType: 0 }) });
+    new CreateCrateExecutor({ params: [0, "0", 0, 0, 0, 0, "1"] }, { name: "T" })
+        .execute({ ...game, crateGeneratorTrait: trait });
+    const slot = game.spawnObject.mock.calls[0][0];
+    expect([trait.peekInsideCrate(slot, game), trait.pickupCrate(unit, slot, game)])
+        .toEqual([P.Reveal, P.Reveal]);
+});
+
+for (const type of [P.Armor, P.Firepower, P.Speed, P.Veteran]) {
+    test(`campaign repeated ${P[type]} gives no money`, () => {
+        const { trait, game, unit, owner } = setup(0);
+        game.isCampaign = true;
+        Object.assign(unit, { crateBonuses: { armor: 2, speed: 2, firepower: 2 },
+            veteranTrait: { isMaxLevel: () => true } });
+        expect(trait.grantPowerup(unit, { type }, {}, game)).toBeUndefined();
+        expect(owner.credits).toBe(0);
+    });
+}
+
+test("a campaign Unit crate skips FreeMCV and pays money if there is no unit", () => {
+    const { game, trait, owner, unit } = setup(1);
+    game.isCampaign = true;
+    const owned = mock(() => []);
+    Object.assign(owner, { buildings: [], getOwnedObjects: owned });
+    Object.assign(game.rules.crateRules, { freeMCV: true });
+    Object.assign(game.rules, { general: { baseUnit: [] }, ai: { buildPower: [], buildRefinery: [] },
+        vehicleRules: new Map() });
+    expect(trait.grantPowerup(unit, { type: P.Unit }, {}, game)).toBe(P.Money);
+    expect(owned).not.toHaveBeenCalled();
 });
