@@ -6,7 +6,8 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import { OBS_COUNTRY_ID } from "@/game/gameopts/constants";
 import { GameSpeed } from "@/game/GameSpeed";
 import { RadialTileFinder } from "@/game/map/tileFinder/RadialTileFinder";
-import { PowerupType } from "@/game/type/PowerupType";
+import { atoi, strtok } from "@/data/IniSection";
+import { cratePowerups, cratePowerupType, PowerupType } from "@/game/type/PowerupType";
 import { SpeedType } from "@/game/type/SpeedType";
 import { NotifyTick } from "@/game/trait/interface/NotifyTick";
 import { SuperWeaponType } from "@/game/type/SuperWeaponType";
@@ -192,32 +193,74 @@ export class CrateGeneratorTrait implements NotifyTick {
         }
         return null;
     }
-    peekInsideCrate(crateObject: any): PowerupType | undefined {
-        return this.crates.find(crate => crate.obj === crateObject)?.powerup.type;
+    private mapCrateType(crate: any, gameState: any): PowerupType | undefined {
+        let type = cratePowerups[crate.value];
+        if (gameState?.isCampaign && crate.value === 0) {
+            const rules = gameState.rules.crateRules;
+            // Retail checks all three images in order, including when they coincide.
+            if (crate.name === rules.crateImg) type = rules.silverCrate;
+            if (crate.name === rules.woodCrateImg) type = rules.woodCrate;
+            if (crate.name === rules.waterCrateImg) type = rules.waterCrate;
+        }
+        return cratePowerupType(type);
+    }
+    private drawMapCrate(gameState: any): PowerupType | undefined {
+        const rules = gameState.rules;
+        // PowerupsRules omits unsupported entries from the generator's pool.
+        const section = rules.getIni?.().getSection("Powerups");
+        let total = 0;
+        const limits = cratePowerups.map(type => {
+            const entry = rules.powerups.powerups.find((p: any) => p.type === type);
+            if (entry) {
+                total += entry.probShares;
+            }
+            else if (section && UNSUPPORTED_POWERUP_TYPES.includes(type)) {
+                const [shares = ""] = strtok(section.getString(PowerupType[type]), ",");
+                total += atoi(shares.trim());
+            }
+            return total;
+        });
+        if (total <= 0) return undefined;
+        const draw = gameState.generateRandomInt(1, total);
+        return cratePowerupType(cratePowerups[limits.findIndex(limit => limit >= draw)]);
+    }
+    peekInsideCrate(crateObject: any, gameState?: any): PowerupType | undefined {
+        const slot = this.crates.find(crate => crate.obj === crateObject);
+        return slot ? slot.powerup.type : this.mapCrateType(crateObject, gameState);
     }
     pickupCrate(unit: any, crateObject: any, gameState: any): PowerupType | undefined {
-        const crateInfo = this.crates.find(crate => crate.obj === crateObject);
-        if (!crateInfo) {
-            return undefined;
+        if (!gameState.isCampaign && unit.owner.country?.isPassive()) return undefined;
+        const slot = this.crates.find(crate => crate.obj === crateObject);
+        let powerup;
+        if (slot) {
+            this.crates.splice(this.crates.indexOf(slot), 1);
+            powerup = slot.powerup;
         }
-        this.crates.splice(this.crates.indexOf(crateInfo), 1);
-        gameState.unspawnObject(crateInfo.obj);
-        crateInfo.obj.dispose();
-        const powerupType = this.grantPowerup(unit, crateInfo.powerup, crateInfo.obj.tile, gameState);
+        else {
+            const type = crateObject.value >= cratePowerups.length
+                ? this.drawMapCrate(gameState)
+                : this.mapCrateType(crateObject, gameState);
+            powerup = gameState.rules.powerups.powerups.find((p: any) => p.type === type);
+        }
+        const tile = crateObject.tile;
+        gameState.unspawnObject(crateObject);
+        crateObject.dispose();
+        const soloMoney = !slot && gameState.isCampaign && crateObject.value === 0 ? gameState.rules.crateRules.soloCrateMoney : undefined;
+        const powerupType = this.grantPowerup(unit, powerup, tile, gameState, soloMoney);
         if (powerupType !== undefined) {
             unit.owner.cratesPickedUp++;
             const powerupRule = gameState.rules.powerups.powerups.find((p: any) => p.type === powerupType);
-            gameState.events.dispatch(new CratePickupEvent(powerupRule, unit.owner, unit, crateInfo.obj.tile));
+            gameState.events.dispatch(new CratePickupEvent(powerupRule, unit.owner, unit, tile));
         }
-        if (this.randomCrateSpawn) {
+        if (this.randomCrateSpawn && !gameState.isCampaign) {
             this.spawnCrateAtRandom(this.allTiles, gameState);
         }
         return powerupType;
     }
-    grantPowerup(unit: any, powerup: any, tile: any, gameState: any): PowerupType | undefined {
+    grantPowerup(unit: any, powerup: any, tile: any, gameState: any, soloMoney?: number): PowerupType | undefined {
         const player = unit.owner;
         let success = false;
-        if (!player.isCombatant()) {
+        if (!player.isCombatant() || !powerup) {
             return undefined;
         }
         switch (powerup.type) {
@@ -225,7 +268,7 @@ export class CrateGeneratorTrait implements NotifyTick {
                 success = this.grantUnitPowerup(unit, player, tile, gameState);
                 break;
             case PowerupType.Money:
-                success = this.grantMoneyPowerup(powerup, player, gameState);
+                success = this.grantMoneyPowerup(powerup, player, gameState, soloMoney);
                 break;
             case PowerupType.HealBase:
                 success = this.grantHealBasePowerup(player, gameState);
@@ -275,7 +318,7 @@ export class CrateGeneratorTrait implements NotifyTick {
         }
         const moneyPowerup = gameState.rules.powerups.powerups.find((p: any) => p.type === PowerupType.Money && p.probShares > 0);
         if (moneyPowerup) {
-            return this.grantPowerup(unit, moneyPowerup, tile, gameState);
+            return this.grantPowerup(unit, moneyPowerup, tile, gameState, soloMoney);
         }
         return undefined;
     }
@@ -338,8 +381,8 @@ export class CrateGeneratorTrait implements NotifyTick {
             return false;
         }
     }
-    private grantMoneyPowerup(powerup: any, player: any, gameState: any): boolean {
-        const amount = Math.floor(powerup.data * (0.55 + 2 * gameState.generateRandom() * 0.45));
+    private grantMoneyPowerup(powerup: any, player: any, gameState: any, soloMoney?: number): boolean {
+        const amount = soloMoney ?? Math.floor(powerup.data * (0.55 + 2 * gameState.generateRandom() * 0.45));
         player.credits = Math.max(0, player.credits + amount);
         return true;
     }

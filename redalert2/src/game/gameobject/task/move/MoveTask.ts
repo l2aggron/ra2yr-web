@@ -662,7 +662,7 @@ export class MoveTask extends Task {
                             .getGroundObjectsOnTile(node.tile)
                             .find((obj) => obj.isOverlay() && obj.rules.crate);
                         if (crate) {
-                            if (this.game.crateGeneratorTrait.peekInsideCrate(crate) === PowerupType.Unit) {
+                            if (this.game.crateGeneratorTrait.peekInsideCrate(crate, this.game) === PowerupType.Unit) {
                                 this.game.crateGeneratorTrait.pickupCrate(unit, crate, this.game);
                                 const spawnedUnit = this.game.map
                                     .getGroundObjectsOnTile(node.tile)

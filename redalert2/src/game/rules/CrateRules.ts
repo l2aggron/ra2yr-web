@@ -1,3 +1,5 @@
+import { PowerupType } from "@/game/type/PowerupType";
+
 export class CrateRules {
     private crateMaximum: number = 0;
     private crateMinimum: number = 0;
@@ -7,6 +9,11 @@ export class CrateRules {
     private healCrateSound: string = '';
     public crateImg: string = '';
     public waterCrateImg: string = '';
+    public woodCrateImg = "";
+    public silverCrate = PowerupType.Money;
+    public woodCrate = PowerupType.Money;
+    public waterCrate = PowerupType.Money;
+    public soloCrateMoney = 5000;
     private freeMCV: boolean = false;
     readIni(ini: any): CrateRules {
         this.crateMaximum = ini.getNumber("CrateMaximum");
@@ -18,6 +25,11 @@ export class CrateRules {
         this.healCrateSound = ini.getString("HealCrateSound");
         this.crateImg = ini.getString("CrateImg");
         this.waterCrateImg = ini.getString("WaterCrateImg");
+        this.woodCrateImg = ini.getString("WoodCrateImg");
+        this.silverCrate = ini.getEnum("SilverCrate", PowerupType, PowerupType.Money, true);
+        this.woodCrate = ini.getEnum("WoodCrate", PowerupType, PowerupType.Money, true);
+        this.waterCrate = ini.getEnum("WaterCrate", PowerupType, PowerupType.Money, true);
+        this.soloCrateMoney = ini.getNumber("SoloCrateMoney", 5000);
         this.freeMCV = ini.getBool("FreeMCV");
         return this;
     }
