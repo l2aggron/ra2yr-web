@@ -70,8 +70,9 @@ for (const [ac, action, result] of [[8, 7, 'win'], [9, 23, 'lose']] as const) {
     test(`1.6e AC-${ac} AI team flags the local player to ${result} with the timer`, () => {
         const { game, team } = running(action);
         const calls: string[] = [];
-        game.flagToWin = () => calls.push('win');
-        game.flagToLose = () => calls.push('lose');
+        // No argument: Game keeps the savour timer (its default), as retail's second argument 0.
+        game.flagToWin = (...args: unknown[]) => calls.push(['win', ...args].join());
+        game.flagToLose = (...args: unknown[]) => calls.push(['lose', ...args].join());
         team.update();
         expect(calls).toEqual([result]);
     });
@@ -123,6 +124,24 @@ for (const count of [true, false]) {
         const { team, order } = empty(count, true, ['a', 'b', 'c']);
         team.update();
         expect(order).toEqual(count ? ['c', 'b', 'a'] : ['a', 'b', 'c']);
+    });
+}
+
+for (const [type, fires] of [['dying', true], ['other', false]] as const) {
+    test(`1.6e AC-22 a trigger with a house waits for its own TeamType (${type})`, () => {
+        const { game, team } = setup(teamType([E1(1)]));
+        (team.type as any).id = 'dying';
+        const house = { country: { id: 0 }, buildings: [] };
+        const h = harness([trigger({ id: 'exit', house: 'Americans', events: [{ ...events([23, 0])[0], params: [1, type] }] })],
+            { countries: ['Americans'], players: [house] } as any);
+        h.context.teams = game.teams;
+        expect(game.teams).toContain(team);
+        game.triggers = h.manager;
+        expect(h.manager.triggerInstances.get('exit').house).toBe(house);
+        Object.assign(team, { isHasBeen: true, needsCount: false, targetOffMap: true });
+        team.update();
+        expect(team.isDestroyed).toBe(true);
+        expect(h.fired.map(([id]) => id)).toEqual(fires ? ['exit'] : []);
     });
 }
 

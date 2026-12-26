@@ -32,6 +32,7 @@ import { RandomDelayCondition } from "@/game/trigger/condition/RandomDelayCondit
 import { SpiedByCondition } from "@/game/trigger/condition/SpiedByCondition";
 import { SpyEnteringAsHouseCondition } from "@/game/trigger/condition/SpyEnteringAsHouseCondition";
 import { SpyEnteringAsInfantryCondition } from "@/game/trigger/condition/SpyEnteringAsInfantryCondition";
+import { TeamLeavesMapCondition } from "@/game/trigger/condition/TeamLeavesMapCondition";
 import { TimerExpiredCondition } from "@/game/trigger/condition/TimerExpiredCondition";
 import { ZoneEntryCondition } from "@/game/trigger/condition/ZoneEntryCondition";
 export class TriggerConditionFactory {
@@ -48,7 +49,6 @@ export class TriggerConditionFactory {
             case TriggerEventType.DiscoveredByPlayer:
             case TriggerEventType.AttackedByAny:
             case TriggerEventType.DestroyedByAny:
-            case TriggerEventType.TeamLeavesMap:
             case TriggerEventType.DestroyedOrCaptured:
             case TriggerEventType.DestroyedBridge:
             case TriggerEventType.FirstDamagedCombat:
@@ -60,6 +60,8 @@ export class TriggerConditionFactory {
             case TriggerEventType.DestroyedOrCapturedOrInfiltrated:
             case TriggerEventType.PickupCrate:
                 return new PlainKindCondition(e, t);
+            case TriggerEventType.TeamLeavesMap:
+                return new TeamLeavesMapCondition(e, t);
             case TriggerEventType.TechnoTypeExists:
             case TriggerEventType.TechnoTypeNotExists:
                 return new TechnoTypeExistsCondition(e, t, e.type === TriggerEventType.TechnoTypeNotExists);

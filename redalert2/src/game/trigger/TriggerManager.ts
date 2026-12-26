@@ -169,8 +169,8 @@ export class TriggerManager {
     /**
      * Retail Scenario+0x34AA: a global or a local took a new value (0x689670 c:538958, 0x689910 c:539077).
      * It gates the raises 27, 28, 36, 37 of the logic loop, which clears it (0x55AFB0 c:291300, c:291366).
-     * Outside the hash: only trigger actions write a variable, they run inside `update`, and `update`
-     * clears the flag before it returns, so the flag is false whenever a hash is taken.
+     * Outside the hash: `update` clears the flag before it returns, and a write after it, by a script line
+     * (team/scriptActions.ts), sets the flag only with a new value of a variable, which the hash folds.
      */
     private variableChanged: boolean;
     constructor() {
@@ -697,10 +697,12 @@ export class TriggerManager {
             else if (eventKind !== kind && RAISED_KIND_ONLY.has(eventKind)) {
                 holds = false;
             }
+            else if (eventKind === kind && PLAIN_KINDS.has(kind)) {
+                // The site that raised the kind is its test (c:657637-657639, SPEC-TRIG-108).
+                holds = true;
+            }
             else {
-                // The site that raised a plain kind is its test (SPEC-TRIG-108).
-                const result = eventKind === kind && PLAIN_KINDS.has(kind)
-                    ? true : condition.check(context, events, instance.timer);
+                const result = condition.check(context, events, instance.timer);
                 holds = typeof result === "boolean" ? result : result.length > 0;
                 // HasOccured writes the flag itself (asm:1388575), so an event held by its mask bit does
                 // not set it: FLAG_KINDS_ALWAYS whatever the house, FLAG_KINDS_WITH_HOUSE only when the
@@ -968,7 +970,7 @@ export class TriggerManager {
      * targets (condition history, used as indices above), the tags (their chains and
      * flags are fixed at init; their `attached` sets are folded per instance above, and `holderTag` is
      * their inverse), the line flags of the cells (fixed by the map at init), the map list, the house lists and the zone cells of
-     * the tags (fixed at init), the names of the global variables (the rules) and the variable flag (false whenever a hash is taken, see
+     * the tags (fixed at init), the names of the global variables (the rules) and the variable flag (it follows the values, see
      * `variableChanged`). The overflight records (`OVERFLIGHT`) live only inside `update` and never reach the pending events.
      */
     getHash(): number {
