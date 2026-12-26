@@ -1,8 +1,10 @@
 import { GameMenuScreen } from '@/gui/screen/game/GameMenuScreen';
 interface Strings {
+    has(key: string): boolean;
     get(key: string, ...args: any[]): string;
 }
 interface QuitConfirmParams {
+    onRestart?: () => void;
     onQuit: () => void;
     onCancel: () => void;
     onObserve?: () => void;
@@ -31,7 +33,10 @@ export class QuitConfirmScreen extends GameMenuScreen {
     private initView(params: QuitConfirmParams): void {
         const strings = this.strings;
         const buttons: SidebarButton[] = [
-            { label: strings.get("GUI:Quit"), onClick: params.onQuit },
+            { label: strings.get(strings.has("GUI:Leave") ? "GUI:Leave" : "GUI:Quit"), onClick: params.onQuit },
+            ...(params.onRestart
+                ? [{ label: strings.get("GUI:Restart"), onClick: params.onRestart }]
+                : []),
             ...(params.observeAllowed
                 ? [{ label: strings.get("GUI:Observe"), onClick: params.onObserve! }]
                 : []),

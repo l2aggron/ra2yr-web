@@ -18,7 +18,7 @@ import { SoundHandler } from '@/gui/screen/game/SoundHandler';
 import { StorageKey } from '@/LocalPrefs';
 import { CombatantUi } from '@/gui/screen/game/CombatantUi';
 import { ObserverUi } from '@/gui/screen/game/ObserverUi';
-import { GameMenu } from '@/gui/screen/game/GameMenu';
+import { GameMenu, quitRoute } from '@/gui/screen/game/GameMenu';
 import { WorldView } from '@/gui/screen/game/WorldView';
 import { Eva } from '@/engine/sound/Eva';
 import { ChronoScreenEffect, chronoGamePause } from '@/gui/screen/game/ChronoScreenEffect';
@@ -66,7 +66,7 @@ import { MoviePlayer, actionMovies } from './MoviePlayer';
 import { readMovieList } from '@/game/campaign/Movies';
 import { finishCampaign } from '@/game/campaign/CampaignOutcome';
 import { nextScenario } from '@/game/campaign/MissionProgression';
-import { startMission } from '@/game/gameopts/CampaignGameOpts';
+import { startMission, type MissionEntry } from '@/game/gameopts/CampaignGameOpts';
 import type { MapBasic } from '@/data/map/MapBasic';
 import { Engine } from '@/engine/Engine';
 import * as A from '@/gui/screen/game/worldInteraction/WorldInteractionFactory';
@@ -1398,7 +1398,8 @@ export class GameScreen extends RootScreen {
                 }
             }
         });
-        menu.onQuit.subscribe(async () => {
+        const leaveGame = async (entry?: MissionEntry) => {
+            const destination = quitRoute(this.isSinglePlayer, localPlayer.isObserver, this.returnTo, entry);
             // A quit during the savour (result flagged, match still running)
             // owns the end path; onGameEnd must not run a second one.
             this.gameEndHandled = true;
@@ -1417,7 +1418,7 @@ export class GameScreen extends RootScreen {
                 eva.resume();
                 this.evaPaused = false;
             }
-            if (!localPlayer.isObserver) {
+            if (destination.playTermination) {
                 console.log('[Quit] play EVA_BattleControlTerminated');
                 // Retail passes INTERRUPT and the line's own priority (asm:1112947-1112950).
                 eva.play('EVA_BattleControlTerminated', VoxType.Interrupt);
@@ -1426,7 +1427,7 @@ export class GameScreen extends RootScreen {
             this.pointer.setVisible(false);
             this.playerUi.dispose();
             // A flagged result decides the match, so there is nothing to resign.
-            if (!localPlayer.isObserver && !this.isSinglePlayer && !this.lagState && !this.gameResult) {
+            if (!localPlayer.isObserver && destination.kind === 'score' && !this.lagState && !this.gameResult) {
                 actionQueue.push(actionFactory.create(ActionType.ResignGame));
                 if (this.gameTurnMgr instanceof LanLockstepTurnManager) {
                     // With k > 0 a sent turn may still be dropped with its sender: leave only once
@@ -1464,18 +1465,24 @@ export class GameScreen extends RootScreen {
                     finished: false
                 });
             }
+            if (destination.kind === 'restart') {
+                startMission(this.controller, destination.entry);
+                return;
+            }
             if (!localPlayer.isObserver) {
                 // A winner who quits during the savour is still a winner.
                 this.logGame(game, Boolean(this.gameResult?.isVictory));
             }
             console.log('[Quit] waiting before navigate');
             await sleep(2000);
-            console.log('[Quit] navigating to Score');
-            // Retail opens the same score dialog from the quit path (MPScore 0x5C98A0).
-            // ceiling: retail's quit (abort) path defeats the quitting house before its
-            // dialog; that path is unread here, so the port takes the defeat state the
-            // game holds at the quit, and a quitter not yet defeated gets the bonus.
-            // Upgrade path: read the abort path in the decompile and defeat the quitter first.
+            if (destination.kind === 'menu') {
+                this.controller?.goToScreen(ScreenType.MainMenuRoot, { route: destination.route });
+                return;
+            }
+            // Only network resignation reaches MPScore on quit. Event 19 exits
+            // single-player through 0x686570 without opening the score dialog.
+            // ceiling: if the resign has not executed, the bonus uses the current
+            // defeat state. Reconcile it with the network result when available.
             game.finalizeScores();
             this.controller?.goToScreen(ScreenType.MainMenuRoot, {
                 route: new MainMenuRoute(MainMenuScreenType.Score, {
@@ -1486,7 +1493,9 @@ export class GameScreen extends RootScreen {
                     returnTo: this.returnTo ?? new MainMenuRoute(MainMenuScreenType.Home, undefined)
                 })
             });
-        });
+        };
+        menu.onQuit.subscribe(() => leaveGame());
+        menu.onRestart.subscribe(leaveGame);
         menu.onObserve.subscribe(() => {
             this.chronoEffect?.setHeld(!!this.moviePlayer?.active);
             if (this.evaPaused) {

@@ -1,6 +1,10 @@
 import type { MapBasic } from '@/data/map/MapBasic';
 import type { MissionEntry } from '../gameopts/CampaignGameOpts';
-import type { GameOpts } from '../gameopts/GameOpts';
+import type { CampaignOpts, GameOpts } from '../gameopts/GameOpts';
+
+export function replayEntry(campaign: CampaignOpts, speed: number): MissionEntry {
+    return { ...campaign, speed };
+}
 
 type Outcome =
     | { kind: 'next'; scenario: string; showScore: boolean }
@@ -30,7 +34,7 @@ export async function finishCampaign(opts: GameOpts, won: boolean, basic: MapBas
     const movie = won ? basic.win : basic.lose;
     if (movie) await actions.play?.(movie);
     const result = campaignOutcome(won, basic, won && !basic.skipMapSelect ? next() : campaign.scenario);
-    const entry = { ...campaign, speed: opts.gameSpeed };
+    const entry = replayEntry(campaign, opts.gameSpeed);
     if (result.kind === 'askReplay') {
         if (await actions.askReplay()) actions.start(entry);
         else actions.menu();

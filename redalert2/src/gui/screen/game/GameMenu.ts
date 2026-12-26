@@ -2,8 +2,21 @@ import { CompositeDisposable } from '@/util/disposable/CompositeDisposable';
 import { GameMenuController } from '@/gui/screen/game/gameMenu/GameMenuController';
 import { ScreenType } from '@/gui/screen/game/gameMenu/ScreenType';
 import { EventDispatcher } from '@/util/event';
+import { replayEntry } from '@/game/campaign/CampaignOutcome';
+import type { MissionEntry } from '@/game/gameopts/CampaignGameOpts';
+import { MainMenuRoute } from '../mainMenu/MainMenuRoute';
+import { MainMenuScreenType } from '../ScreenType';
+
+export function quitRoute(singlePlayer: boolean, observer: boolean, returnTo?: MainMenuRoute, entry?: MissionEntry) {
+    if (!singlePlayer) return { kind: 'score', playTermination: !observer } as const;
+    if (entry) return { kind: 'restart', entry, playTermination: false } as const;
+    const route = returnTo ?? new MainMenuRoute(MainMenuScreenType.Home, undefined);
+    return { kind: 'menu', route, playTermination: !observer } as const;
+}
+
 export class GameMenu {
     private _onOpen = new EventDispatcher<GameMenu, void>();
+    private _onRestart = new EventDispatcher<GameMenu, MissionEntry>();
     private _onQuit = new EventDispatcher<GameMenu, void>();
     private _onObserve = new EventDispatcher<GameMenu, void>();
     private _onCancel = new EventDispatcher<GameMenu, void>();
@@ -14,6 +27,9 @@ export class GameMenu {
     private controller?: GameMenuController;
     get onOpen() {
         return this._onOpen.asEvent();
+    }
+    get onRestart() {
+        return this._onRestart.asEvent();
     }
     get onQuit() {
         return this._onQuit.asEvent();
@@ -54,6 +70,10 @@ export class GameMenu {
                 this.localPlayer === undefined ||
                 this.localPlayer.isObserver ||
                 this.localPlayer.defeated),
+            onRestart: this.isSinglePlayer && this.campaign ? () => {
+                this.controller!.close();
+                this._onRestart.dispatch(this, replayEntry(this.campaign, this.game.gameOpts.gameSpeed));
+            } : undefined,
             onQuit: async () => {
                 this.controller!.close();
                 this._onQuit.dispatch(this);

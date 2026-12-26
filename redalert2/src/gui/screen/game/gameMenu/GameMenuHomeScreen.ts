@@ -7,6 +7,7 @@ interface Strings {
 }
 interface GameMenuHomeParams {
     onCancel: () => void;
+    onRestart?: () => void;
     onQuit?: () => void;
     onObserve?: () => void;
     onSave?: () => void;
