@@ -22,6 +22,7 @@ import { NotifyElevationChange } from "@/game/trait/interface/NotifyElevationCha
 import { Target } from "@/game/Target";
 import { crushKiller, isCrushableBy, isCrushableOverlay, isFallingDown, tiltOnWallCrush, tileCenterLeptons, withinCrushRange } from "@/game/gameobject/unit/crush";
 interface GameObject {
+    inPlayfield?: boolean;
     rules: any;
     veteranTrait?: any;
     crateBonuses: any;
