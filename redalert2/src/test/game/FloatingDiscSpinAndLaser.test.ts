@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+import { LaserFx } from '@/engine/renderable/fx/LaserFx';
 import { describe, expect, test } from 'bun:test';
 // Game/TechnoRules sit in an import cycle; loading HarvesterTrait first gives
 // the order the app's own entry point produces.
@@ -9,7 +11,8 @@ import { WeaponRules } from '@/game/rules/WeaponRules';
 import { TurretTrait } from '@/game/gameobject/trait/TurretTrait';
 import { NotifyTick } from '@/game/gameobject/trait/interface/NotifyTick';
 import { NotifySpawn } from '@/game/gameobject/trait/interface/NotifySpawn';
-import { laserBeamColor } from '@/engine/renderable/fx/laserBeamColor';
+import * as laser from '@/engine/renderable/fx/laserBeamColor';
+const { laserBeamColor } = laser;
 
 // Task yr-disk-spin-and-laser. Two symptoms on the Yuri Floating Disc, one
 // cause each, neither of them the HVA animation path:
@@ -146,10 +149,61 @@ describe('[DiskLaser] beam (AC-2)', () => {
         expect(laserBeamColor(weaponRules(VULCAN_INI, 'Vulcan'), houseColor)).toBeUndefined();
     });
 
-    test('the stock IsLaser weapons keep the colours they had', () => {
-        // Prism is IsHouseColor; LaserFire2 declares the same red the renderer
-        // used to hardcode. Neither changes with the colour lookup.
-        expect(laserBeamColor(weaponRules(PRISM_SHOT_INI, 'PrismShot'), houseColor)).toBe(houseColor);
-        expect(laserBeamColor(weaponRules(LASER_FIRE2_INI, 'LaserFire2'), houseColor)).toBe(0xff0000);
+    const prism = weaponRules(PRISM_SHOT_INI, 'PrismShot');
+    test('AC-1 normalize twice and remove faint channels', () => {
+        expect(laser.houseLaserColor(0x000500)).toBe(0x00f000);
+        expect(laser.houseLaserColor(0x030401)).toBe(0x90c000);
+        expect(laser.houseLaserColor(0)).toBe(0xffffff);
     });
+    test('AC-2 PrismShot halves normalized channels', () => {
+        expect(laserBeamColor(prism, houseColor)).toBe(0x007800);
+    });
+    test('AC-3 support keeps full intensity', () => {
+        expect(laserBeamColor(prism, houseColor, true)).toBe(0x00f000);
+    });
+    const tower = { building: true, supportBeam: false, damage: 1.2, firepower: 1.2 };
+    test('AC-4 widths depend on support above house firepower and firer type', () => {
+        expect(laser.laserBeamRows(true, 0x780000, tower)?.length).toBe(7);
+        expect(laser.laserBeamRows(true, 0x780000, { ...tower, damage: 3 })?.length).toBe(11);
+        expect(laser.laserBeamRows(true, 0x780000, { ...tower, building: false, damage: 3 })?.length).toBe(5);
+        expect(laser.laserBeamRows(true, 0xf00000, { ...tower, supportBeam: true, damage: 3 })?.length).toBe(7);
+    });
+    test('AC-5 symmetric pairs, saturation and cutoff', () => {
+        expect(laser.laserCrossSection(0x402010, 3, false)).toEqual([
+            0x080402, 0x100804, 0x201008, 0x402010, 0x201008, 0x100804, 0x080402,
+        ]);
+        expect(laser.laserCrossSection(0x801f00, 5, true)).toEqual([
+            0x100300, 0x200700, 0x400f00, 0x801f00, 0xff3e00, 0x801f00,
+            0xff3e00, 0x801f00, 0x400f00, 0x200700, 0x100300,
+        ]);
+        expect(laser.laserCrossSection(0x1f0000, 2, false)).toEqual([0, 0x0f0000, 0x1f0000, 0x0f0000, 0]);
+    });
+    test('AC-6 LaserFire2 and DiskLaser retain solid colours', () => {
+        expect(laserBeamColor(weaponRules(LASER_FIRE2_INI, 'LaserFire2'), houseColor)).toBe(0xff0000);
+        expect(laser.laserBeamRows(false, 0xff0000, tower)).toBeUndefined();
+        expect(laser.laserBeamRows(false, 0xd800b8, tower)).toBeUndefined();
+    });
+});
+
+test('AC-5 one textured line fades and releases its cross-section', () => {
+    const camera = new THREE.Camera();
+    camera.userData.meshLineResolution = { width: 800, height: 600 };
+    const fx = new LaserFx(camera, new THREE.Vector3(), new THREE.Vector3(1, 0, 0),
+        new THREE.Color(0x402010), 1, 2, 0, [0x201008, 0x402010, 0x201008]);
+    fx.create3DObject();
+    const { uniforms } = fx.get3DObject()!.material as THREE.ShaderMaterial;
+    expect(uniforms.lineWidth.value).toBe(3);
+    // NDC spans two units per viewport.
+    expect(uniforms.lineWidth.value * 600 / (2 * uniforms.resolution.value.y)).toBe(3);
+    expect(uniforms.useMap.value).toBe(1);
+    const map = uniforms.map.value;
+    expect([...map.image.data]).toEqual([32, 16, 8, 255, 64, 32, 16, 255, 32, 16, 8, 255]);
+    expect(map.magFilter).toBe(THREE.NearestFilter);
+    let disposed = false;
+    map.addEventListener('dispose', () => disposed = true);
+    fx.update(1);
+    fx.update(501);
+    expect(uniforms.opacity.value).toBe(0.5);
+    fx.dispose();
+    expect(disposed).toBe(true);
 });

@@ -14,6 +14,7 @@ export class LaserFx {
     private endIntensity: number;
     private container?: Container;
     private lineMesh?: THREE.Mesh;
+    private texture?: THREE.DataTexture;
     private firstUpdateMillis?: number;
     private timeLeft: number = 1;
     /**
@@ -22,7 +23,7 @@ export class LaserFx {
      * endIntensity): a beam fades from full strength to `endIntensity` over its
      * duration and is then removed. Every caller here starts at 1.0 and fades.
      */
-    constructor(camera: THREE.Camera, sourcePos: THREE.Vector3, targetPos: THREE.Vector3, color: THREE.Color, durationSeconds: number, width: number, endIntensity: number = 0) {
+    constructor(camera: THREE.Camera, sourcePos: THREE.Vector3, targetPos: THREE.Vector3, color: THREE.Color, durationSeconds: number, width: number, endIntensity: number = 0, private readonly rows?: readonly number[]) {
         this.endIntensity = endIntensity;
         this.camera = camera;
         this.sourcePos = sourcePos;
@@ -64,10 +65,23 @@ export class LaserFx {
         return meshLine.geometry;
     }
     private createObject(): THREE.Mesh {
+        const resolution = getMeshLineResolution(this.camera);
+        if (this.rows) {
+            // MeshLine divides the half-width by resolution in clip space.
+            // One NDC unit spans half the viewport.
+            resolution.multiplyScalar(0.5);
+            // MeshLine runs U along the beam and V across it.
+            const data = new Uint8Array(this.rows.length * 4);
+            this.rows.forEach((color, i) => data.set([color >> 16, color >> 8, color, 255], i * 4));
+            this.texture = new THREE.DataTexture(data, 1, this.rows.length);
+            this.texture.minFilter = this.texture.magFilter = THREE.NearestFilter;
+            this.texture.needsUpdate = true;
+        }
         const material = new MeshLineMaterial({
-            color: this.color.clone(),
-            lineWidth: this.width,
-            resolution: getMeshLineResolution(this.camera),
+            ...(this.texture && { map: this.texture, useMap: 1 }),
+            color: this.texture ? new THREE.Color(0xffffff) : this.color.clone(),
+            lineWidth: this.rows?.length ?? this.width,
+            resolution,
             transparent: true,
             sizeAttenuation: 0,
             blending: THREE.AdditiveBlending
@@ -79,6 +93,7 @@ export class LaserFx {
     }
     dispose(): void {
         if (this.lineMesh) {
+            this.texture?.dispose();
             this.lineMesh.geometry.dispose();
             const material = this.lineMesh.material;
             if (Array.isArray(material)) {

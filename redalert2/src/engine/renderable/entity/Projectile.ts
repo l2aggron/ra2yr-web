@@ -3,7 +3,7 @@ import { ShpRenderable } from "@/engine/renderable/ShpRenderable";
 import { Projectile as GameProjectile, ProjectileState } from "@/game/gameobject/Projectile";
 import { Coords } from "@/game/Coords";
 import { LaserFx } from "@/engine/renderable/fx/LaserFx";
-import { laserBeamColor } from '@/engine/renderable/fx/laserBeamColor';
+import { laserBeamColor, laserBeamRows } from '@/engine/renderable/fx/laserBeamColor';
 import { laserBeamDurationTicks } from '@/engine/renderable/fx/laserBeamDuration';
 import { WeaponType } from "@/game/WeaponType";
 import { TeslaFx } from "@/engine/renderable/fx/TeslaFx";
@@ -330,7 +330,7 @@ export class Projectile {
                 });
             }
         }
-        const beamColor = laserBeamColor(weaponRules, this.gameObject.fromPlayer.color.asHex());
+        const beamColor = laserBeamColor(weaponRules, this.gameObject.fromPlayer.color.asHex(), isPrismSecondary);
         if (beamColor !== undefined) {
             const startPos = this.gameObject.position.worldPosition.clone();
             const offsetVector = new THREE.Vector3();
@@ -351,8 +351,14 @@ export class Projectile {
             const duration = laserBeamDurationTicks(weaponRules, isPrismSecondary, this.rules.general.prism) /
                 GameSpeed.BASE_TICKS_PER_SECOND /
                 this.gameSpeed.value;
-            const thickness = 2 * (this.gameObject.baseDamageMultiplier > 1 ? 2 : 1);
-            const laserFx = new LaserFx(this.camera, startPos, endPos, color, duration, thickness);
+            const damage = this.gameObject.baseDamageMultiplier;
+            const rows = laserBeamRows(weaponRules.isHouseColor, beamColor, {
+                building: !!this.gameObject.fromObject?.isBuilding(),
+                supportBeam: isPrismSecondary,
+                damage,
+                firepower: this.gameObject.fromPlayer.firepowerMultiplier,
+            });
+            const laserFx = new LaserFx(this.camera, startPos, endPos, color, duration, damage > 1 ? 4 : 2, 0, rows);
             renderableManager.addEffect(laserFx);
         }
         if (weaponRules.isElectricBolt) {

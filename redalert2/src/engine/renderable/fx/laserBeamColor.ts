@@ -1,3 +1,50 @@
+function rgb(color: number): number[] {
+    return [color >> 16, (color >> 8) & 255, color & 255];
+}
+
+function pack([r, g, b]: number[]): number {
+    return (r << 16) | (g << 8) | b;
+}
+
+export function houseLaserColor(house: number): number {
+    if (!house) return 0xffffff;
+    const normalize = (channels: number[]) => {
+        const length = Math.hypot(...channels);
+        return channels.map(value => Math.trunc(value * 240 / length));
+    };
+    const bright = normalize(rgb(house)).map(value => value < 96 ? 0 : value);
+    return pack(normalize(bright));
+}
+
+export function laserCrossSection(color: number, thickness: number, supported: boolean): number[] {
+    const rows = Array<number>(2 * thickness + 1).fill(0);
+    rows[thickness] = color;
+    const center = rgb(color);
+    for (let k = 1; k <= thickness; k++) {
+        const factor = 2 ** ((supported ? 2 : 0) - k);
+        const pair = center.map(value => Math.min(255, Math.trunc(value * factor)));
+        if (Math.max(...pair) < 8) break;
+        rows[thickness - k] = rows[thickness + k] = pack(pair);
+    }
+    return rows;
+}
+
+interface LaserShot {
+    building: boolean;
+    supportBeam: boolean;
+    damage: number;
+    firepower: number;
+}
+
+export function laserBeamRows(houseColor: boolean, color: number, shot: LaserShot): number[] | undefined {
+    if (!houseColor) return undefined;
+    // ceiling: takeDamageMultiplier clears the charge before rendering. A zero
+    // support modifier would require a separate shot flag on the projectile.
+    const supported = shot.building && !shot.supportBeam && shot.damage > shot.firepower;
+    const thickness = supported ? 5 : shot.building || shot.supportBeam ? 3 : 2;
+    return laserCrossSection(color, thickness, supported);
+}
+
 /**
  * The colour of the beam a weapon draws from the firer to its target, or
  * undefined when it draws none.
@@ -10,12 +57,14 @@
  * fallback for a weapon that declares neither, which is what every stock
  * IsLaser weapon that is not IsHouseColor declares anyway (255,0,0).
  */
-export function laserBeamColor(weaponRules: any, houseColorHex: number): number | undefined {
+export function laserBeamColor(weaponRules: any, houseColorHex: number, supportBeam = false): number | undefined {
     if (!(weaponRules.isLaser || weaponRules.diskLaser)) {
         return undefined;
     }
     if (weaponRules.isHouseColor) {
-        return houseColorHex;
+        if (weaponRules.diskLaser) return houseColorHex;
+        const color = houseLaserColor(houseColorHex);
+        return supportBeam ? color : (color & 0xfefefe) >> 1;
     }
     const inner: number[] = weaponRules.laserInnerColor;
     return inner?.length === 3 ? (inner[0] << 16) | (inner[1] << 8) | inner[2] : 0xff0000;
