@@ -116,6 +116,7 @@ export class GeneralRules {
     // the cell value for its other readers.
     public closeEnoughLeptons: number = 0x280;
     public stray: number = 0x200;
+    public aiSafeDistance = 8; // Rules+0xD74, asm:1062327,1074314-1074321
     public relaxedStray: number = 0x200;
     public maxWaypointPathLength!: number;
     // Retail [General] TrackedUphill / TrackedDownhill / WheeledUphill /
@@ -294,6 +295,7 @@ export class GeneralRules {
         this.closeEnough = ini.getDouble('CloseEnough');
         this.closeEnoughLeptons = Math.trunc(ini.getDouble('CloseEnough', 2.5) * 256);
         this.stray = Math.trunc(ini.getDouble('Stray', 2) * 256);
+        this.aiSafeDistance = Math.trunc(ini.getNumber('AISafeDistance', 8));
         this.relaxedStray = Math.trunc(ini.getDouble('RelaxedStray', 2) * 256);
         this.cMisl = new MissileRules('CMisl').readIni(ini);
         this.crew = new CrewRules().readIni(ini);

@@ -23,12 +23,12 @@ function hidden(game: Game, tile: Tile): boolean {
 /** 0x56DC20. Zone ids come from Terrain.getIslandIdMap for this speed. */
 export function nearByLocation(
     game: Game, origin: Cell, speed: SpeedType, zoneId = -1,
-    width = 1, height = 1, closeTo: Cell | null = null,
+    width = 1, height = 1, closeTo: Cell | null = null, walls = false,
 ): Tile | undefined {
     const map: GameMap = game.map;
     const size = map.tiles.getMapSize();
     const limit = Math.min(size.width + size.height, 32);
-    const islands = zoneId < 0 ? undefined : map.terrain.getIslandIdMap(speed, speed === SpeedType.Foot, false);
+    const islands = zoneId < 0 ? undefined : map.terrain.getIslandIdMap(speed, speed === SpeedType.Foot, walls);
     const visible: Tile[] = [], obscured: Tile[] = [];
     function clear(tile: Tile): boolean {
         if (!map.isWithinBounds(tile)) return false;
@@ -39,7 +39,7 @@ export function nearByLocation(
         // ceiling: use ground occupants and Terrain reservations for the retail occupation bits.
         if (map.getGroundObjectsOnTile(tile).some(o => o.isTechno() && !!o.onBridge === deck)) return false;
         // Retail speed 4 is Winged. The port numbers it 7.
-        return speed === SpeedType.Winged || map.terrain.getPassableSpeed(tile, speed, false, deck) > 0;
+        return speed === SpeedType.Winged || map.terrain.getPassableSpeed(tile, speed, false, deck, [], false, walls) > 0;
     }
     function visit(dx: number, dy: number): void {
         if (visible.length + obscured.length === 24) return;

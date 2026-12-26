@@ -1,3 +1,4 @@
+import { gather, moveToStructure } from "./scriptGather";
 import { faceMembers, inlineAction, waitUntilLoaded } from "./scriptInline";
 import { greatestThreat, quarryThreatFlags } from "./greatestThreat";
 import { cellObject } from "./cellObject";
@@ -24,7 +25,7 @@ import { Mission } from "@/game/type/Mission";
  * Retail calls 22 out-of-line handlers as (&line, first): ids 0, 1, 3, 8, 9, 10, 11, 14, 15, 16, 42,
  * 46, 47, 48, 51, 53, 54, 55, 56, 57, 58 and 59. This table holds 3 and 11 (row 1.6d, SPEC-TEAM-97,
  * -98), 1 and 46 (row 1.6d-2). Row 1.6d-3 adds 0, row 1.6d-4 adds 16, row 1.7b adds 8,
- * row 3.3 the rest. The other ids are inline in the switch;
+ * row 3.3b adds 47, 53, 54, 58 and 59 (SPEC-TEAM-122..133). The other ids are inline in the switch;
  * this table holds 5, 6, 7, 12, 23, 38, 39, 40 and 49. Row 3.3 adds the rest.
  * The default case (2, an id above 64, the -1 of the cursor -1) returns without setting +0x80
  * (c:618192-618193). A slot with no handler does the same: the line never completes. Stalling is
@@ -84,7 +85,11 @@ function attackOrFinish(team: Team): void {
 function attackWaypoint(team: Team, line: ScriptLine, firstCall: boolean): void {
     if (firstCall) {
         const tile = team.game.map.getTileAtWaypoint(line.argument);
-        team.assignMissionTarget(tile && (cellObject(team.game, tile, tile.onBridgeLandType !== undefined) ?? tile));
+        const object = tile && cellObject(team.game, tile, tile.onBridgeLandType !== undefined);
+        // 0x6ECA70 accepts only a building, even when the cell belongs to this house.
+        team.assignMissionTarget(line.action === 59
+            ? (object?.type === ObjectType.Building ? object : undefined)
+            : object ?? tile);
     }
     attackOrFinish(team);
 }
@@ -321,6 +326,7 @@ export const scriptActions: readonly (ScriptAction | undefined)[] = Object.freez
             case 0:
                 return attackQuarryType;
             case 1:
+            case 59:
                 return attackWaypoint;
             case 3:
                 return moveToWaypoint;
@@ -357,6 +363,12 @@ export const scriptActions: readonly (ScriptAction | undefined)[] = Object.freez
                 return waitUntilLoaded;
             case 46:
                 return attackEnemyStructure;
+            case 47:
+            case 58:
+                return moveToStructure;
+            case 53:
+            case 54:
+                return gather;
             case 49:
                 return registerSuccess;
             default:
