@@ -8,7 +8,8 @@
 //   AC-3  every controlled victim wears an `anim_MINDANIM` that follows it when
 //         it drives away, with the Mastermind NOT selected;
 //   AC-4  the rings are gone one second after the burn released the victims;
-//   AC-11 (sound) the overload cue fires exactly once for the whole burn;
+//   AC-11 (sound) the overload cue fires exactly once for the whole burn, and
+//         the game starts MasterMindOverloadDeathSound exactly once with it;
 //   AC-5  the permanently dominated unit wears `anim_MINDANIMR`, not MINDANIM;
 //   AC-10 (task yr-mind-control-retail-gaps) every ring sits MindControlRingOffset
 //         (140 leptons, CaptureUnit asm 191798-191815) above its victim, for
@@ -24,6 +25,8 @@ import {
     OrderType, EventType, ObjectType, sample, orFail, orderUnits, orderUnitsAtTile, selectUnits,
     markAction, caption, revealCast, frameCast,
 } from '../lib/game.mjs';
+import { installSoundLog, muteChannels, readSoundLog } from '../lib/audio.mjs';
+import { ChannelType } from '../../src/engine/sound/ChannelType.ts';
 
 export const description =
     'Mastermind holding five units: each victim wears a following MINDANIM ring with nothing selected, '
@@ -85,6 +88,9 @@ const probe = ([mindId, victimIds, permaId]) => {
 
 export async function run({ page, expect, table, section, log }) {
     section('setup');
+    // The recording is judged by ear for the overload voice: no music over it.
+    await installSoundLog(page);
+    await muteChannels(page, [ChannelType.Music, ChannelType.Ambient]);
     await page.evaluate((type) => { window.__e2eEventType = type; }, EventType.MindControlOverload);
     const setup = orFail(await page.evaluate(([victimCount, victimTypes, type]) => {
         const debug = window.__ra2debug;
@@ -178,7 +184,7 @@ export async function run({ page, expect, table, section, log }) {
     const framed = await frameCast(page, null, { extraTiles });
     expect(reveal.clear, 'every actor is out of the shroud', { shrouded: reveal.shrouded });
     expect(framed.visible, 'every actor is on screen', framed);
-    await markAction(page, { caption: 'Mastermind victims: rings and burn - AC-2 AC-3 AC-4 AC-5 AC-10' });
+    await markAction(page, { caption: 'Mastermind victims: rings and burn - AC-2 AC-3 AC-4 AC-5 AC-10\nListen: the overload voice plays once, at the first burn - AC-11' });
 
     section('acquisition (the Mastermind is NOT selected)');
     for (let attempt = 0; attempt < 40; attempt++) {
@@ -310,4 +316,8 @@ export async function run({ page, expect, table, section, log }) {
     log(`  overload cue events over the whole burn: ${cues}; sound key ${setup.overloadSound}`);
     expect(!!setup.overloadSound, '[AudioVisual] MasterMindOverloadDeathSound names a sound for SoundHandler to play', setup);
     expect(cues === 1, 'exactly one overload cue (SoundHandler plays MasterMindOverloadDeathSound once per episode, AC-11)', { cues });
+    const voices = (await readSoundLog(page))
+        .filter((entry) => entry.name?.toLowerCase() === setup.overloadSound?.toLowerCase());
+    log(`  overload voice starts: ${JSON.stringify(voices)}`);
+    expect(voices.length === 1 && voices[0].started, 'the game starts the overload voice exactly once (AC-11)', voices);
 }
