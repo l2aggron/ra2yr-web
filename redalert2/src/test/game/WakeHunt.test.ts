@@ -1,4 +1,7 @@
 import '@/game/GameFactory';
+import { AttackTask } from '@/game/gameobject/task/AttackTask';
+import { GatherOreTask } from '@/game/gameobject/task/harvester/GatherOreTask';
+import { BerserkTrait } from '@/game/gameobject/trait/BerserkTrait';
 import { Game } from '@/game/Game';
 import { GarrisonTrait } from '@/game/gameobject/trait/GarrisonTrait';
 import { expect, test } from 'bun:test';
@@ -145,6 +148,70 @@ function huntScene() {
     }
     return { house, game, foot, fire, visits };
 }
+
+for (const berserk of [false, true]) {
+    test(`3.2b repeat Hunt preserves the running attack and scan draws (berserk=${berserk})`, () => {
+        const { game, foot, fire } = huntScene();
+        let draws = 0;
+        game.generateRandomInt = () => draws++ % 3;
+        game.map = {};
+        game.rules.missionControl = () => ({ rate: 1 });
+        const unit = foot(1);
+        const target = { tile: {} };
+        const shot = new AttackTask(game, { obj: target }, {});
+        unit.attackTrait = {
+            cancelOpportunityFire() {}, setCurrentTarget() {}, isDisabled: () => false,
+            findGreatestThreat: () => ({ target, weapon: {} }), createAttackTask: () => shot,
+        };
+        if (berserk) {
+            unit.berserkTrait = new BerserkTrait(unit);
+            unit.berserkTrait.refresh(30, game);
+        } else fire();
+        const hunt = unit.unitOrderTrait.getCurrentTask();
+        hunt.status = TaskStatus.Running;
+        hunt.onTick(unit);
+        shot.status = TaskStatus.Running;
+        expect(hunt.children[0]).toBe(shot);
+        expect(draws).toBe(2);
+        fire();
+        expect(unit.unitOrderTrait.getCurrentTask()).toBe(hunt);
+        expect(hunt.status).toBe(TaskStatus.Running);
+        expect(hunt.children[0]).toBe(shot);
+        expect(shot.status).toBe(TaskStatus.Running);
+        hunt.onTick(unit);
+        expect(draws).toBe(2);
+    });
+}
+
+test('3.2b repeat Hunt replaces a waiting order', () => {
+    const { foot, fire } = huntScene();
+    const orders = foot(1).unitOrderTrait;
+    fire();
+    const first = orders.getCurrentTask();
+    orders.orders.push({ orderType: 1 });
+    fire();
+    expect(orders.orders).toHaveLength(0);
+    expect(orders.getCurrentTask()).not.toBe(first);
+    expect(orders.getCurrentTask()).toBeInstanceOf(HuntTask);
+});
+
+test('3.2b AC-2 release keeps an enslaved worker at the ore until its miner dies', () => {
+    const { game, foot, fire } = huntScene();
+    game.map = {};
+    game.rules.general = {};
+    const slave = foot(1);
+    slave.rules.slaved = true;
+    slave.slaveOwnerMiner = { isSpawned: true };
+    const work = new GatherOreTask(game);
+    slave.unitOrderTrait.cancelAllTasks();
+    slave.unitOrderTrait.addTask(work);
+    fire();
+    expect(slave.team).toBeUndefined();
+    expect(slave.unitOrderTrait.getCurrentTask()).toBe(work);
+    slave.slaveOwnerMiner.isDestroyed = true;
+    fire();
+    expect(slave.unitOrderTrait.getCurrentTask()).toBeInstanceOf(HuntTask);
+});
 
 test('3.2b AC-1/2/5/7 action 6 visits live Foot by descending initial id and current owner', () => {
     const { house, foot, fire, visits } = huntScene();

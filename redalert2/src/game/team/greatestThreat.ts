@@ -137,6 +137,7 @@ export function evaluateCandidate(leader: TeamMember, candidate: any, flags: num
         if (isCrossDeckShot(game.map.tileOccupation, {
             tile: leader.tile as any, onBridge: leader.onBridge, airborne: false,
         }, candidate)) return undefined;
+        if ("allToHunt" in owner && owner.allToHunt && owner.enemyHouse && candidate.owner !== owner.enemyHouse) return 1;
         return 100000 - distance3(coordsOf(leader), coordsOf(candidate));
     }
     if (!(flags & 0x18200) && attack.isFireIllegal(leader, game.createTarget(candidate, targetTile), game)) return undefined;

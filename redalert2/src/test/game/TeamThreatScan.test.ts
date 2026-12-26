@@ -5,6 +5,8 @@ import { ObjectType } from '@/engine/type/ObjectType';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { BuildStatus } from '@/game/gameobject/BuildStatus';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
+import { HuntTask } from '@/game/gameobject/task/HuntTask';
+import { queueAllToHunt } from '@/game/gameobject/task/StandingMissionTask';
 import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { movementRegion } from '@/game/map/movementRegion';
@@ -43,6 +45,45 @@ function scene(kind = tank, passive = false) {
     const plant = (x = 1) => building(enemy, x, 0);
     return { game, leader, ai, enemy, pick, plant, projectileRules, verses, rolls: () => rolls };
 }
+
+test('3.2b AC-8 greatestThreat switches from the near target to the distant house enemy', () => {
+    const { ai, enemy, game, pick } = scene();
+    const other = house('French');
+    game.getAllPlayers = () => [ai, enemy, other];
+    const near = tank(other, { x: centre(1), y: centre(0) });
+    const far = tank(enemy, { x: centre(20), y: centre(0) });
+    ai.enemyHouse = enemy;
+    expect(pick()).toBe(near.id);
+    Object.assign(ai, { allToHunt: true });
+    expect(pick()).toBe(far.id);
+});
+
+test('3.2b AC-8 unarmed engineer prefers the distant enemy building under the flag', () => {
+    const { ai, enemy, game, leader } = scene(inf);
+    const other = house('French');
+    game.getAllPlayers = () => [ai, enemy, other];
+    Object.assign(leader.rules, { engineer: true });
+    leader.primaryWeapon = undefined;
+    const near = building(other, 1, 0);
+    const far = building(enemy, 20, 0);
+    for (const plant of [near, far]) Object.assign(plant.rules, { capturable: true });
+    ai.enemyHouse = enemy;
+    const pick = () => greatestThreat(leader, game, 0, false, true)?.id;
+    expect(pick()).toBe(near.id);
+    Object.assign(ai, { allToHunt: true });
+    expect(pick()).toBe(far.id);
+});
+
+test('3.2b AC-2 Hunt follows the real team release and idle order', () => {
+    const { game, leader, team } = squad();
+    leader.unitOrderTrait.calls.length = 0;
+    leader.unitOrderTrait.addTask(fakeTask(TaskStatus.NotStarted, Mission.Attack));
+    queueAllToHunt(leader as any, game);
+    expect(team.members).not.toContain(leader);
+    expect(leader.team).toBeUndefined();
+    expect(leader.unitOrderTrait.calls).toEqual(['clear', 'cancel', 'clear', 'cancel']);
+    expect(leader.unitOrderTrait.getTasks()[0]).toBeInstanceOf(HuntTask);
+});
 
 test('1.6d-3 AC-1 quarry flags', () => {
     expect(Array.from({ length: 13 }, (_, q) => quarryThreatFlags(q)))

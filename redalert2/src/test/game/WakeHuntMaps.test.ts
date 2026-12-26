@@ -1,4 +1,5 @@
 import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
+import { isEnslaved } from '@/game/gameobject/unit/isEnslaved';
 import { describe, expect, test } from 'bun:test';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { HuntTask } from '@/game/gameobject/task/HuntTask';
@@ -41,13 +42,19 @@ describe.skipIf(!resources.dir)('3.2b ALL02', () => {
             const action = instance.trigger.actions.find((a: any) => a.type === 6);
             const house = actionHouse<any>(Number(action.params[1]), instance, game.getAllPlayers());
             const armed = house.getOwnedObjects().filter((unit: any) =>
-                unit.isSpawned && !unit.isBuilding() && unit.attackTrait && unit.healthTrait.health > 0);
+                unit.isSpawned && !unit.isBuilding() && !isEnslaved(unit) && unit.attackTrait && unit.healthTrait.health > 0);
             expect(armed.length).toBeGreaterThan(0);
+            const starts = armed.map((unit: any) => unit.tile);
             fire();
             expect(house.allToHunt).toBe(true);
             for (const unit of armed) {
                 expect(unit.unitOrderTrait.getTasks().some((task: any) => task instanceof HuntTask)).toBe(true);
             }
+            for (let tick = 0; tick < 300; tick++) game.update();
+            const moved = armed.filter((unit: any, i: number) =>
+                unit.isSpawned && !unit.isDestroyed && unit.owner === house &&
+                (unit.tile.rx !== starts[i].rx || unit.tile.ry !== starts[i].ry));
+            expect(moved.length).toBeGreaterThan(0);
             return game.getHash();
         }
         const first = await run();

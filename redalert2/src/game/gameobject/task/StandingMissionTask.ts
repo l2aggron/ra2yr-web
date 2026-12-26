@@ -1,3 +1,5 @@
+import { currentMission, type MissionCarrier } from "@/game/gameobject/unit/crush";
+import { isEnslaved } from "@/game/gameobject/unit/isEnslaved";
 import { ObjectType } from "@/engine/type/ObjectType";
 import { HuntTask } from "@/game/gameobject/task/HuntTask";
 import { StandingMissionTask } from "./StandingMission";
@@ -26,10 +28,22 @@ export function replaceMission(obj: OrderedUnit, mission: Mission, game: unknown
 }
 
 /** Foot orders in 0x501400 and UnloadUnits(1, 0) (c:74985-74990). */
-export function queueAllToHunt<T extends OrderedUnit & { type: ObjectType; team?: { liberateMember(unit: T): void } }>(
+export function queueAllToHunt<T extends OrderedUnit & MissionCarrier & {
+    type: ObjectType;
+    team?: { liberateMember(unit: T): void };
+    slaveOwnerMiner?: { isDestroyed?: boolean; isSpawned?: boolean };
+}>(
     obj: T, game: unknown,
 ): void {
     obj.team?.liberateMember(obj);
+    // ceiling: retail queues Hunt, then ProcessSlaves sends the slave back
+    // to ore (c:569879-569886, 569930-569943). Keep its work until the
+    // miner can restore it in that step.
+    if (isEnslaved(obj)) return;
+    // QueueMission leaves an existing Hunt and its burst alone (c:362265-362270).
+    // Read the pending orders as StandingMissionTask does.
+    const queue = obj.unitOrderTrait as unknown as { orders?: readonly unknown[] };
+    if (currentMission(obj) === Mission.Hunt && !queue.orders?.length) return;
     if (canHoldHunt(obj)) {
         replaceMission(obj, Mission.Hunt, game);
     } else if (obj.type === ObjectType.Vehicle) {

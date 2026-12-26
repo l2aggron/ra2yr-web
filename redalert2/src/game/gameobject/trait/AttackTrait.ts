@@ -1168,12 +1168,9 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * ceiling: VHPScan=Strong and DistributedFire stay as before: retail
      * applies neither inside 0x6F7CA0's score (DistributedFire works through
      * the two target vectors GreatestThreat clears when type+0x6B0 is set);
-     * neither path was read here. Nor is the `Owner+0x249` rule after VHPScan
-     * (gamemd.exe.asm:1312854-1312866), which sets the score to 1 for a
-     * candidate outside the shooter house's EnemyHouseIndex. The enemy itself
-     * now exists (Player.enemyHouse); the house flag +0x249 that switches the
-     * rule on and its writers were not read, so the rule stays out until they
-     * are (task yr-house-anger-nodes, Known gaps in kflow/specs/targeting.md).
+     * neither path was read here. After VHPScan, vhpThreatScore applies
+     * Owner+0x249 (gamemd.exe.asm:1312854-1312866). With allToHunt and
+     * an enemy house, a target outside that house scores 1.
      */
     autoTargetScore(candidate: any, shooter: any, weapon: any, distanceLeptons: number, game: any, coordsGiven: boolean = false): number {
         let score = this.vhpThreatScore(candidate, shooter, weapon, distanceLeptons, game, coordsGiven);
