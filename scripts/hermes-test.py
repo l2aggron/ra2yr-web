@@ -19,6 +19,8 @@ Git Bash and taskkill, so it cannot drive a Linux host. What this one does:
 The host holds these git-ignored files in the checkout, copied once by hand; a test that misses
 one is SKIPPED, so read the skip count: `gameres-export/` and the ini files and gamemd.exe of
 `kflow/sources/gamemd-decompile/cache/`. bun is under ~/.local/npm/bin.
+The host reserves CPU and 20% of its RAM (owner, 2026-12-26). Exit 75 means that its guard is busy:
+the run is postponed and says nothing about the code. This script does not retry.
 The run dies with this launcher: its ssh stdin closes, or its heartbeat stops for 45 s, and the
 host kills the process group.
 """
@@ -32,11 +34,28 @@ import threading
 
 HOST = "hermes-dev"
 CHECKOUT = "workspaces/ra2yr-web-test"
+GUARD = "hermes-worker-guard"
+BUSY = 75
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", HOST]
 
 
 def git(*args, env=None):
     return subprocess.run(["git", *args], check=True, capture_output=True, encoding="utf-8", env=env).stdout.strip()
+
+
+def postponed(why):
+    print(f"[hermes-test] POSTPONED, no verdict on the code; start it again later: {why}", file=sys.stderr)
+    return BUSY
+
+
+def preflight():
+    """Ask the guard of the host before the snapshot and the push. Return 0 or BUSY."""
+    asked = subprocess.run([*SSH, f"{GUARD} --check"], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8")
+    if asked.returncode == BUSY:
+        return postponed((asked.stdout + asked.stderr).strip())
+    if asked.returncode:
+        sys.exit(f"[hermes-test] the host guard did not answer (exit {asked.returncode}): {asked.stderr.strip()}")
+    return 0
 
 
 def snapshot():
@@ -151,6 +170,8 @@ def main(argv):
     command = argv[1:]
     # git push runs from the root so that a relative cwd does not matter.
     os.chdir(git("rev-parse", "--show-toplevel"))
+    if preflight():
+        return BUSY
     sha = snapshot()
     subprocess.run([*SSH, f"[ -d {CHECKOUT}/.git ] || git init -q {CHECKOUT}"], check=True, stdin=subprocess.DEVNULL)
     subprocess.run(["git", "push", "-q", "--force", f"ssh://{HOST}/~/{CHECKOUT}", f"{sha}:refs/hermes-test/snap"],
@@ -159,6 +180,8 @@ def main(argv):
     log = os.path.join(tempfile.gettempdir(), f"hermes-test-{os.path.basename(os.getcwd())}{'-cmd' if command else ''}.log")
     with open(log, "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
+    if code == BUSY:  # the guard wraps the programs on the host and waited in vain
+        return postponed(f"the host stopped the job, log {log}")
     if command:
         print("\n".join(lines))
         return code
