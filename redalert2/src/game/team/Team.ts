@@ -1547,10 +1547,15 @@ export class Team {
         const obj = this.focus && isTargetObject(this.focus) ? this.focus : undefined;
         const tile = this.targetTile(this.focus);
         const target = tile && this.game.createTarget(obj, tile);
-        if (this.game.currentTick % 8 === 4 && leader && leader.attackTrait?.isFireIllegal(leader, target, this.game) &&
-            // DefuseKit cannot fire at a building. Its fire error must not restart an entry.
-            !(obj?.type === ObjectType.Building && buildingEntryTask(leader, obj, this.game))) {
-            this.restartLine = true;
+        if (this.game.currentTick % 8 === 4 && leader && leader.attackTrait?.isFireIllegal(leader, target, this.game)) {
+            // ceiling: retail always restarts on error 5. Reissuing the same entry cancels the walk here.
+            // Actions 0 and 46 can pick another target once the building becomes allied.
+            const action = this.currentAction();
+            if (obj?.type !== ObjectType.Building ||
+                ((action === 0 || action === 46) && this.game.isAlliedWithObject(leader, obj)) ||
+                !buildingEntryTask(leader, obj, this.game)) {
+                this.restartLine = true;
+            }
         }
         if (!this.focus || !leader) {
             this.stepCompleted = true;

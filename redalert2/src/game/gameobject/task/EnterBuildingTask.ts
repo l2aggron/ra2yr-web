@@ -1,5 +1,6 @@
 import { Mission } from "@/game/type/Mission";
 import { WaitTicksTask } from "./system/WaitTicksTask";
+import { TaskStatus } from "./system/TaskStatus";
 import { Task } from "./system/Task";
 import { MoveOutsideTask } from "./move/MoveOutsideTask";
 import { MoveInsideTask } from "./move/MoveInsideTask";
@@ -21,6 +22,16 @@ export class EnterBuildingTask extends Task {
         super();
         this.game = game;
         this.target = target;
+    }
+    cancel(): void {
+        // A new order can arrive before TaskRunner starts the retry wait.
+        if (this.cancellable && this.isRunning()) {
+            for (let i = this.children.length - 1; i >= 0; i--) {
+                const child = this.children[i];
+                if (child.status === TaskStatus.NotStarted && child.cancellable) this.children.splice(i, 1);
+            }
+        }
+        super.cancel();
     }
     onTick(gameObject: any): boolean {
         if ((this.isCancelling() && (!this.movePerformed || this.children.length === 0)) ||
@@ -46,6 +57,8 @@ export class EnterBuildingTask extends Task {
                 this.children.push(parkingTask);
                 return false;
             }
+            // ceiling: retail raises event 1 before branching (c:237524-237528).
+            // Here an entrant that fails isAllowed leaves without an EnterObjectEvent.
             this.game.events.dispatch(new EnterObjectEvent(this.target, gameObject, this.playsEnterSound));
             if (this.onEnter(gameObject) === false) {
                 this.children.push(new MoveOutsideTask(this.game, this.target, this.lastOutsideTile));

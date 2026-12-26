@@ -6,6 +6,8 @@ import { AttackTask } from '@/game/gameobject/task/AttackTask';
 import { MoveToDockTask } from '@/game/gameobject/task/MoveToDockTask';
 import { MoveInWeaponRangeTask } from '@/game/gameobject/task/move/MoveInWeaponRangeTask';
 import { MoveTask } from '@/game/gameobject/task/move/MoveTask';
+import { TaskRunner } from '@/game/gameobject/task/system/TaskRunner';
+import { WaitTicksTask } from '@/game/gameobject/task/system/WaitTicksTask';
 import { TaskStatus } from '@/game/gameobject/task/system/TaskStatus';
 import { AttackTrait } from '@/game/gameobject/trait/AttackTrait';
 import { cellObject } from '@/game/team/cellObject';
@@ -29,12 +31,12 @@ import { PlantC4Task } from '@/game/gameobject/task/PlantC4Task';
 import { RepairOrder } from '@/game/order/RepairOrder';
 import { CaptureOrder } from '@/game/order/CaptureOrder';
 
-function squad(air = false, vehicle = false) {
+function squad(air = false, vehicle = false, count = 1) {
     const owner = house('ai');
     const enemy = house('enemy');
     const cell = { rx: 20, ry: 10 };
     const game = fakeGame([owner, enemy], { waypoints: { 7: cell } });
-    const team = createTeam(game, teamType([air ? ORCA(1) : vehicle ? MTNK(1) : E1(1)]), owner)!;
+    const team = createTeam(game, teamType([air ? ORCA(1) : vehicle ? MTNK(1) : E1(count)]), owner)!;
     const unit = (air ? jet : vehicle ? tank : inf)(owner, { x: centre(10), y: centre(10) });
     expect(team.addMember(unit)).toBe(true);
     unit.primaryWeapon = {};
@@ -786,8 +788,8 @@ test('entry AC-5 after loss of ownership a finished entry yields to attack', () 
     expect(attacks()[0]?.obj === b).toBe(true);
 });
 
-function specialist(role: string, side = 'enemy') {
-    const s = squad();
+function specialist(role: string, side = 'enemy', count = 1) {
+    const s = squad(false, false, count);
     const { game, team, owner, enemy, unit } = s;
     const b = building(side === 'own' ? owner : enemy, 20, 10);
     Object.assign(enemy, { isNeutral: side === 'neutral', isCombatant: () => side !== 'neutral' });
@@ -905,9 +907,71 @@ test('specialist AC-13,17 failed capture consumes the last engineer without a ca
 });
 test('specialist DefuseKit cannot restart a repair every eight ticks', () => {
     const { team, unit, game } = specialist('engineer', 'own');
+    team.type.script = new ScriptType('REPAIR');
+    team.type.script.lines = [{ action: 1, argument: 7 }];
+    team.cursor = 0;
+    Object.assign(team.missionTarget, { healthTrait: { health: 100, maxHealth: 100 } });
     unit.primaryWeapon = {};
     unit.attackTrait.illegal = true;
     game.currentTick = 4;
     team.coordinateAttack();
     expect(team.restartLine).toBe(false);
+});
+
+for (const count of [1, 2]) {
+    test('specialist line 46 moves on after capture by ' + (count === 1 ? 'an ally' : 'the first engineer'), () => {
+        const { team, unit, game, owner, enemy, b } = specialist('engineer', 'enemy', count);
+        const remaining = count === 1 ? unit : inf(owner, { x: centre(10), y: centre(10) });
+        if (count === 2) {
+            Object.assign(remaining.rules, { engineer: true });
+            expect(team.addMember(remaining)).toBe(true);
+        }
+        for (const member of [unit, remaining]) {
+            member.primaryWeapon = {};
+            member.attackTrait.illegal = true;
+        }
+        const next = building(enemy, 30, 10);
+        team.type.script = new ScriptType('CAPTURE');
+        team.type.script.lines = [{ action: 46, argument: (2 << 16) | 13 }];
+        team.stepCompleted = true;
+        game.currentTick = 4;
+        const step = () => (team as any).step();
+        step();
+        expect(team.focus === b).toBe(true);
+        expect(team.restartLine).toBe(false);
+        expect(remaining.unitOrderTrait.tasks[0]).toBeInstanceOf(CaptureBuildingTask);
+        const ally = house('ally');
+        game.isAlliedWithObject = (a, target) => a.owner === target.owner || target.owner === ally;
+        b.owner = count === 1 ? ally : owner;
+        if (count === 2) {
+            unit.isSpawned = false;
+            team.liberateMember(unit);
+        }
+        game.currentTick = 12;
+        step();
+        game.currentTick++;
+        step();
+        expect(team.focus === next).toBe(true);
+        expect(remaining.unitOrderTrait.tasks.some(task => task instanceof CaptureBuildingTask && task.target === next)).toBe(true);
+    });
+}
+
+test('specialist cancel before the retry wait starts ends entry on the next tick', () => {
+    const { game, unit, b, team } = specialist('engineer');
+    team.focus = b;
+    Object.assign(game.map, { mapBounds: { isWithinBounds: () => true } });
+    Object.assign(unit.moveTrait, { isDisabled: () => false });
+    Object.assign(game.map.tileOccupation, { isTileOccupiedBy: () => false });
+    Object.assign(game.rules, { missionControl: () => ({ rate: 0.015 }) });
+    const task = new CaptureBuildingTask(game, b);
+    const runner = new TaskRunner();
+    runner.startTask(task, unit);
+    runner.tickTask(task, unit);
+    task.children.length = 0; // The approach finished outside the foundation.
+    runner.tickTask(task, unit);
+    expect(task.children[0]).toBeInstanceOf(WaitTicksTask);
+    expect(task.children[0].status).toBe(TaskStatus.NotStarted);
+    task.cancel();
+    expect(runner.tickTask(task, unit)).toBe(true);
+    expect(task.status).toBe(TaskStatus.Cancelled);
 });
