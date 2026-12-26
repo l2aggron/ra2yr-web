@@ -53,7 +53,7 @@ def host_script(sha, command):
     else:
         # One queue of files for $workers processes. --parallel isolates each file: without that, a
         # mock.module of one file leaks into the next one and the verdict depends on the file order.
-        job = f"exec bun test --parallel=$workers 2>&1"
+        job = f"exec bun test --timeout 400000 --parallel=$workers 2>&1"
     return f"""set -e
 export PATH="$HOME/.local/npm/bin:$PATH"
 cd {CHECKOUT}

@@ -10,8 +10,9 @@ import { PriorityQueue } from '@datastructures-js/priority-queue';
 import { STATE_VERSION } from './stateVersion';
 
 const cache = new Map<string, ts.SourceFile>();
+// A checkout has CRLF on Windows and LF on Linux, and a token of a template literal can hold a line break.
 function source(path: string) {
-    if (!cache.has(path)) cache.set(path, ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true));
+    if (!cache.has(path)) cache.set(path, ts.createSourceFile(path, readFileSync(path, 'utf8').replace(/\r\n/g, '\n'), ts.ScriptTarget.Latest, true));
     return cache.get(path)!;
 }
 
