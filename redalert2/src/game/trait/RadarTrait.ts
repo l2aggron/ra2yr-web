@@ -1,3 +1,4 @@
+import { NotifyTick } from "@/game/trait/interface/NotifyTick";
 import { NotifyDestroy } from "@/game/trait/interface/NotifyDestroy";
 import { NotifyProduceUnit } from "@/game/trait/interface/NotifyProduceUnit";
 import { NotifySpawn } from "@/game/trait/interface/NotifySpawn";
@@ -73,11 +74,37 @@ export class RadarTrait {
             }
         }
     }
+    private nextOutageEnd = 0;
+
+    startOutage(player: any, game: any, ticks: number): void {
+        // 0x50BCD0 replaces both fields, even when the new duration is shorter.
+        const end = ticks > 0 ? game.currentTick + ticks : 0;
+        player.radarTrait.outageEndTick = end;
+        if (end && (!this.nextOutageEnd || end < this.nextOutageEnd)) this.nextOutageEnd = end;
+        this.updateRadarForPlayer(player, game);
+    }
+
+    [NotifyTick.onTick](game: any): void {
+        if (!this.nextOutageEnd || game.currentTick < this.nextOutageEnd) return;
+        this.nextOutageEnd = 0;
+        for (const player of game.getAllPlayers()) {
+            const end = player.radarTrait?.outageEndTick;
+            if (!end) continue;
+            if (game.currentTick >= end) {
+                player.radarTrait.outageEndTick = 0;
+                this.updateRadarForPlayer(player, game);
+            } else if (!this.nextOutageEnd || end < this.nextOutageEnd) {
+                this.nextOutageEnd = end;
+            }
+        }
+    }
+
     private updateRadarForPlayer(player: any, game: any): void {
         if (!player.radarTrait)
             return;
         const wasDisabled = player.radarTrait.isDisabled();
-        const shouldDisable = ![...player.buildings].find((building: any) => building.rules.radar && !building.warpedOutTrait.isActive()) ||
+        const shouldDisable = player.radarTrait.outageEndTick > game.currentTick ||
+            ![...player.buildings].find((building: any) => building.rules.radar && !building.warpedOutTrait.isActive()) ||
             player.powerTrait.level === PowerLevel.Low ||
             [...this.activeLightningStrikes.entries()].some(([strikePlayer, count]) => count && strikePlayer !== player && !game.alliances.areAllied(strikePlayer, player));
         player.radarTrait.setDisabled(shouldDisable);

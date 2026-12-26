@@ -376,6 +376,7 @@ import { TransportTrait } from '@/game/gameobject/trait/TransportTrait';
 import { TriggerAnimEvent } from '@/game/event/TriggerAnimEvent';
 import { TriggerCameoFlashEvent } from '@/game/event/TriggerScreenEvents';
 import { TriggerCameraPanEvent } from '@/game/event/TriggerScreenEvents';
+import { TriggerThemeEvent } from '@/game/event/TriggerScreenEvents';
 import { TriggerConditionFactory } from '@/game/trigger/TriggerConditionFactory';
 import { TriggerEvaEvent } from '@/game/event/TriggerEvaEvent';
 import { TriggerExecutorFactory } from '@/game/trigger/TriggerExecutorFactory';
@@ -893,6 +894,7 @@ export const classes = new Map<string, Function>([
     ['TriggerAnimEvent', TriggerAnimEvent],
     ['TriggerCameoFlashEvent', TriggerCameoFlashEvent],
     ['TriggerCameraPanEvent', TriggerCameraPanEvent],
+    ['TriggerThemeEvent', TriggerThemeEvent],
     ['TriggerConditionFactory', TriggerConditionFactory],
     ['TriggerEvaEvent', TriggerEvaEvent],
     ['TriggerExecutorFactory', TriggerExecutorFactory],

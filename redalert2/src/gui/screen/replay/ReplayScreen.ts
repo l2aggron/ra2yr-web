@@ -446,7 +446,7 @@ export class ReplayScreen extends RootScreen {
             this.minimap!.changeLocalPlayer(player);
         });
         this.playerUi.init(this.hud!);
-        this.disposables.add(bindScriptedView(game, worldScene, playerUi.worldInteraction, () => this.sidebarModel!));
+        this.disposables.add(bindScriptedView(game, worldScene, playerUi.worldInteraction, () => this.sidebarModel!, this.music));
         this.disposables.add(this.playerUi, () => (this.playerUi = undefined));
     }
     private initGameMenuEvents(menu: GameMenuType): void {

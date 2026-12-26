@@ -297,11 +297,14 @@ export class MapShroud {
             }
         }
     }
+    fullyRevealed = false;
     revealAll(): void {
+        this.fullyRevealed = true;
         this.tiles.fill(ShroudType.Explored);
         this._onChange.dispatch(this, { type: "clear" });
     }
     reset(): void {
+        this.fullyRevealed = false;
         this.tiles.fill(ShroudType.Unexplored);
         this._onChange.dispatch(this, { type: "cover" });
     }

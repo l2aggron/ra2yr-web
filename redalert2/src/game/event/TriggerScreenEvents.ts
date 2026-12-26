@@ -7,7 +7,12 @@ export class TriggerInputLockEvent {
 
 export class TriggerCameraPanEvent {
     readonly type = EventType.TriggerCameraPan;
-    constructor(readonly tile: { rx: number; ry: number; z: number }, readonly speed: number) {}
+    constructor(readonly tile: { rx: number; ry: number; z: number }, readonly speed?: number) {}
+}
+
+export class TriggerThemeEvent {
+    readonly type = EventType.TriggerTheme;
+    constructor(readonly section: string) {}
 }
 
 export class TriggerSidebarTabEvent {

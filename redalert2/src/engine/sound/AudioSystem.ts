@@ -18,6 +18,7 @@ interface AudioFile {
     asFile(): File;
 }
 interface MusicState {
+    gain: AudioParam;
     source: MediaElementAudioSourceNode;
     playing: boolean;
     onEnd?: () => void;
@@ -274,6 +275,8 @@ export class AudioSystem {
         this.stopMusic();
         const musicState = this.musicState ?? this.initMusicNode();
         const audioElement = musicState.source.mediaElement;
+        musicState.gain.cancelScheduledValues(0);
+        musicState.gain.value = 1;
         audioElement.loop = repeat;
         const objectUrl = URL.createObjectURL(file.asFile());
         audioElement.src = objectUrl;
@@ -299,7 +302,7 @@ export class AudioSystem {
         audioElement.src = SILENT_MP3;
         audioElement.loop = true;
         const sourceNode = audioContext.createMediaElementSource(audioElement);
-        this.musicState = { source: sourceNode, playing: false };
+        this.musicState = { source: sourceNode, playing: false, gain: gainNode.gain };
         sourceNode
             .connect(panNode)
             .connect(gainNode)
@@ -319,6 +322,21 @@ export class AudioSystem {
                 this.musicState.playing = false;
             }
         }
+    }
+    async fadeMusic(): Promise<void> {
+        if (!this.musicState || !this.audioContext) return;
+        const { gain } = this.musicState;
+        const now = this.audioContext.currentTime;
+        // ceiling: 0x4080C0 sets the mixer target to zero. The retail ramp duration is unknown.
+        const end = now + 0.5;
+        gain.setValueAtTime(gain.value, now);
+        gain.linearRampToValueAtTime(0, end);
+        const timer = this.audioContext.createConstantSource();
+        await new Promise<void>(resolve => {
+            timer.onended = () => resolve();
+            timer.start();
+            timer.stop(end);
+        });
     }
     stopMusic(): void {
         if (this.musicState && this.musicUrl) {

@@ -101,6 +101,12 @@ export class TriggerExecutorFactory {
             case TriggerActionType.EnableInput:
             case TriggerActionType.MoveCameraToWaypoint:
             case TriggerActionType.SwitchSidebarTab:
+            case TriggerActionType.RevealZone:
+            case TriggerActionType.PlayTheme:
+            case TriggerActionType.JumpToWaypoint:
+            case TriggerActionType.ClearSmudges:
+            case TriggerActionType.FlashBuildings:
+            case TriggerActionType.RadarOutage:
             case TriggerActionType.FlashCameo:
                 return new ScreenActionExecutor(e, t);
             case TriggerActionType.NoAction:

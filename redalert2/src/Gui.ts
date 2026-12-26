@@ -619,6 +619,7 @@ export class Gui {
                             return false;
                         }
                     },
+                    fadeMusic: () => this.audioSystem!.fadeMusic(),
                     stopMusic: () => this.audioSystem!.stopMusic(),
                     musicPlaying: () => this.audioSystem!.musicPlaying(),
                     pauseMusic: () => this.audioSystem!.pauseMusic(),

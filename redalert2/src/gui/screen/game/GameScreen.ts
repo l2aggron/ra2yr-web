@@ -1411,7 +1411,7 @@ export class GameScreen extends RootScreen {
         this.playerUi.init?.(hud, restored);
         this.disposables.add(
             bindScriptedView(game, uiInitResult.worldViewInitResult.worldScene, this.playerUi.worldInteraction,
-                () => this.playerUi.sidebarModel ?? this.sidebarModel),
+                () => this.playerUi.sidebarModel ?? this.sidebarModel, this.music),
             game.events.subscribe(EventType.TriggerInputLock, ({ locked }: { locked: boolean }) => {
                 this.playerUi.worldInteraction.setInputLocked(locked);
             }),

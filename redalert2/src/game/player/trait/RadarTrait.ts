@@ -1,5 +1,6 @@
 import { fnv32a } from '@/util/math';
 export class RadarTrait {
+    outageEndTick = 0;
     private disabled: boolean;
     private activeEvents: any[];
     constructor() {
@@ -18,12 +19,14 @@ export class RadarTrait {
         for (const event of this.activeEvents) {
             out.push(event.startTick, event.tile?.rx ?? -1, event.tile?.ry ?? -1, event.type);
         }
+        if (this.outageEndTick) out.push(this.outageEndTick);
         return fnv32a(out);
     }
-    debugGetState(): { disabled: boolean; activeEvents: number[][] } {
+    debugGetState(): { disabled: boolean; outageEndTick?: number; activeEvents: number[][] } {
         return {
             disabled: this.disabled,
             activeEvents: this.activeEvents.map((event) => [event.startTick, event.tile?.rx ?? -1, event.tile?.ry ?? -1, event.type]),
+            ...(this.outageEndTick && { outageEndTick: this.outageEndTick }),
         };
     }
 }

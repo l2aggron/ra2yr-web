@@ -1,7 +1,8 @@
 import { IsoCoords } from "@/engine/IsoCoords";
 import { MapPanningHelper } from "@/engine/util/MapPanningHelper";
 import { EventType } from "@/game/event/EventType";
-import type { TriggerCameraPanEvent, TriggerSidebarTabEvent } from "@/game/event/TriggerScreenEvents";
+import type { Music } from "@/engine/sound/Music";
+import type { TriggerThemeEvent, TriggerCameraPanEvent, TriggerSidebarTabEvent } from "@/game/event/TriggerScreenEvents";
 import type { WorldInteraction } from "./worldInteraction/WorldInteraction";
 import type { SidebarModel } from "./component/hud/viewmodel/SidebarModel";
 
@@ -28,7 +29,7 @@ export class ScriptedCameraPan {
 }
 
 /** Shared by the game and replay screens. The observer can change sidebar models. */
-export function bindScriptedView(game: any, scene: any, interaction: WorldInteraction, sidebar: () => SidebarModel) {
+export function bindScriptedView(game: any, scene: any, interaction: WorldInteraction, sidebar: () => SidebarModel, music?: Music) {
     const helper = new MapPanningHelper(game.map);
     const camera = scene.cameraPan;
     let pan: ScriptedCameraPan | undefined;
@@ -49,8 +50,17 @@ export function bindScriptedView(game: any, scene: any, interaction: WorldIntera
         const target = elevation
             ? helper.computeCameraPanFromScreen(IsoCoords.tile3dToScreen(tile.rx + 0.5, tile.ry + 0.5, tile.z + elevation))
             : helper.computeCameraPanFromTile(tile.rx, tile.ry);
+        if (speed === undefined) {
+            pan = undefined;
+            camera.setPan(target);
+            interaction.setScriptedPanning(false);
+            return;
+        }
         pan = new ScriptedCameraPan(camera.getPan(), target, speed, game.currentTick);
         interaction.setScriptedPanning(true);
+    });
+    const stopTheme = game.events.subscribe(EventType.TriggerTheme, ({ section }: TriggerThemeEvent) => {
+        void music?.queueSong(section);
     });
     const stopTab = game.events.subscribe(EventType.TriggerSidebarTab, ({ index }: TriggerSidebarTabEvent) => {
         sidebar().selectTab(index);
@@ -60,5 +70,6 @@ export function bindScriptedView(game: any, scene: any, interaction: WorldIntera
         scene.onBeforeCameraUpdate.unsubscribe(update);
         stopPan();
         stopTab();
+        stopTheme();
     };
 }

@@ -63,12 +63,12 @@ export type Region = (tile: Cell, onBridge: boolean) => boolean;
  * 0x56D230 / 0x56C510. The leader always queries the upper level, the target its actual level.
  * ceiling: full floods omit retail's partial update history and broken deck far-end substitution.
  */
-export function movementRegion(game: { map: RegionMap; rules: RegionRules }, zone: Zone, start: Cell, components?: Map<Cell, Region>): Region {
+export function movementRegion(game: { map: RegionMap; rules: RegionRules }, zone: Zone, start: Cell, components?: Map<Cell, Region>, useDeck = true): Region {
     const { map, rules } = game;
     const bridge = (tile: Cell) => map.tileOccupation.getBridgeOnTile(tile);
     const cellClass = (tile: Cell, deck: boolean) =>
         deck && map.isWithinBounds(tile) ? 0 : cellPassability(map, rules, tile);
-    const upper = !!bridge(start);
+    const upper = useDeck && !!bridge(start);
     // All impassable cells share a single number (c:303618-303629).
     if (!zoneAllows(zone, cellClass(start, upper))) {
         return (tile, onBridge) => !zoneAllows(zone, cellClass(tile, onBridge && !!bridge(tile)));
@@ -90,7 +90,7 @@ export function movementRegion(game: { map: RegionMap; rules: RegionRules }, zon
         seen.set(tile, open);
         if (open) queue.push({ tile, height, type });
     }
-    const z = (start.z ?? 0) + (bridge(start)?.tileElevation ?? 0);
+    const z = (start.z ?? 0) + (upper ? bridge(start)!.tileElevation : 0);
     visit(start, upper, z);
     for (let i = 0; i < queue.length; i++) {
         const { tile } = queue[i];
@@ -114,7 +114,11 @@ export function movementRegion(game: { map: RegionMap; rules: RegionRules }, zon
 
 const regions = new WeakMap<object, { version: number; zones: Map<Zone, Map<Cell, Region>> }>();
 
-export function cachedMovementRegion(game: { map: RegionMap; rules: RegionRules }, zone: Zone, start: Cell): Region {
+export function cachedMovementRegion(game: { map: RegionMap; rules: RegionRules }, zone: Zone, start: Cell, useDeck = true): Region {
+    // A bridge cache entry identifies the deck. Its ground may be in a different component.
+    if (!useDeck && game.map.tileOccupation.getBridgeOnTile(start)) {
+        return movementRegion(game, zone, start, undefined, false);
+    }
     const version = game.map.terrain?.movementRegionVersion;
     if (version === undefined) return movementRegion(game, zone, start);
     let cache = regions.get(game);

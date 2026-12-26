@@ -14,7 +14,9 @@ export enum TriggerActionType {
     ChangeHouse = 14,
     RevealMap = 16,
     RevealAroundWaypoint = 17,
+    RevealZone = 18,
     PlaySoundFx = 19,
+    PlayTheme = 20,
     PlaySpeech = 21,
     ForceTrigger = 22,
     TimerStart = 23,
@@ -67,11 +69,13 @@ export enum TriggerActionType {
     CreateCrate = 108,
     IronCurtainAt = 109,
     EvictOccupiers = 111,
+    JumpToWaypoint = 112,
     Cheer = 113,
     SwitchSidebarTab = 114,
     FlashCameo = 115,
     StopSoundsAt = 116,
     RadarMoviePause = 117,
+    ClearSmudges = 118,
     DestroyAllOfHouse = 119,
     DestroyBuildings = 120,
     DestroyLandUnits = 121,
@@ -80,6 +84,8 @@ export enum TriggerActionType {
     ChronoScreenEffect = 127,
     MoveArmy = 128,
     RestoreStartingBuildings = 130,
+    FlashBuildings = 131,
     SetBaseCentre = 137,
-    ClearBaseCentre = 138
+    ClearBaseCentre = 138,
+    RadarOutage = 139
 }
