@@ -43,7 +43,8 @@ export class BombClock {
             this.last = tick - (tick - this.next) % 46;
             this.next = this.last + 46;
         }
-        if (planted) this.next = tick + 1;
+        // A loaded save has charges and no planting that started the clock.
+        if (planted || this.next === Infinity) this.next = tick + 1;
         return this.last;
     }
 
@@ -108,11 +109,14 @@ export class TntFxPlugin {
         const frameChanged = startFrame !== this.lastStartFrame;
         this.bombAnim?.update(time);
         if (hasCharge) {
-            const check = this.clock.recheck(chargeChanged);
+            // A charge on the first update was planted before this view was built: its carrier
+            // left a transport, or a save was loaded. Only a planting restarts the clock.
+            const planted = chargeChanged && this.lastStartFrame !== undefined;
+            const check = this.clock.recheck(planted);
             const viewer = unbox<Player>(this.viewer);
             if (!viewer || viewer.isObserver) {
                 this.visible = true;
-            } else if (chargeChanged && this.clock.currentTick) {
+            } else if (planted && this.clock.currentTick) {
                 this.visible = false;
             } else if (check !== this.lastCheck || chargeChanged) {
                 this.visible = isBombVisible(this.gameObject, this.tntChargeTrait.getChargeOwner(),

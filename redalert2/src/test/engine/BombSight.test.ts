@@ -20,11 +20,12 @@ function engineer(owner: any, x = 0) {
 function scene(campaign?: any[]) {
     let tick = 0;
     const clock = new bombs.BombClock(() => tick, campaign);
-    return (viewer: any, owner = house()) => {
+    return (viewer: any, owner = house(), rebuilt = false) => {
         const root = new Object3D();
         let sounds = 0;
         let left = 1000;
-        const trait = { hasCharge: () => true, getChargeOwner: () => owner,
+        let charged = rebuilt;
+        const trait = { hasCharge: () => charged, getChargeOwner: () => owner,
             getTicksLeft: () => left, getInitialTicks: () => 1000 };
         const plugin = new bombs.TntFxPlugin({ position: { worldPosition: new Vector3() }, tntChargeTrait: trait },
             trait, 1, { get3DObject: () => root }, { findByObjectArt: () => ({ numImages: 8 }) },
@@ -34,6 +35,8 @@ function scene(campaign?: any[]) {
                     get3DObject: () => node, update() {}, dispose() {} };
             });
         plugin.onCreate();
+        if (!rebuilt) plugin.update(tick);
+        charged = true;
         return (at: number, remaining = left) => {
             tick = at;
             left = remaining;
@@ -114,4 +117,17 @@ test('AC-6 a detector entering limbo stops counting on recheck', () => {
     expect(mark(1)).toBe(1);
     detector.limboData = {};
     expect(mark(47)).toBe(0);
+});
+
+test('AC-4 a rebuilt view of a charged object is no planting', () => {
+    const viewer = house(), plant = scene(), enemy = plant(viewer), detector = engineer(viewer);
+    enemy(10);
+    expect(enemy(11)).toBe(1);
+    detector.position.worldPosition.x = 2000;
+    const own = plant(viewer, viewer, true);
+    expect(own(20)).toBe(1);
+    expect(enemy(21)).toBe(1);
+    expect(enemy(57)).toBe(0);
+    const loaded = scene()(viewer, viewer, true);
+    expect(loaded(5)).toBe(1);
 });
