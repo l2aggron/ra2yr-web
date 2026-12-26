@@ -414,6 +414,19 @@ describe('Floater halves the gravity the arc is flown at (AC-2)', () => {
     });
 });
 
+describe('an arcing shell with no horizontal distance to fly (SPEC-PROJ-24)', () => {
+    test('bursts at the aim point, above or level with the muzzle, never at a NaN height', () => {
+        for (const height of [0, 256]) {
+            const start = new Vector3(28800, 100, 31872);
+            const p = fakeProjectile({ arcing: true }, { start, aimPoint: new Vector3(28800, 100 + height, 31872) });
+            let burst: Vector3 | undefined;
+            p.detonate = () => { burst = p.position.worldPosition.clone(); };
+            p.update(fakeGame({ gravity: 6 }));
+            expect(burst).toEqual(new Vector3(28800, 100 + height, 31872));
+        }
+    });
+});
+
 describe('the fuse in flight: Ranged gates it, Dropping ignores it (AC-4, AC-5)', () => {
     /** Ticks a straight-line bullet until it detonates or the budget runs out. */
     function flyPast(rules: Record<string, any>) {

@@ -56,6 +56,7 @@ export async function playMoon(page, goal, { log, label, limitTicks, errors }) {
     const rows = [];
     let shown = 0;
     let last = await page.evaluate(() => window.__moon());
+    let moved = Date.now();
     while (!last.popup && last.tick < limitTicks) {
         try {
             if (last.at) await panTo(page, last.at);
@@ -73,7 +74,9 @@ export async function playMoon(page, goal, { log, label, limitTicks, errors }) {
         rows.push(last);
         await page.waitForTimeout(1500);
         const next = await page.evaluate(() => window.__moon());
-        if (next.tick === last.tick && !next.popup) throw new Error(`the game stands still at tick ${next.tick}: ${JSON.stringify(next)}, errors ${errors.join(' | ')}`);
+        // A loaded machine can hold one tick longer than a poll; only a long stop is a stall.
+        if (next.tick !== last.tick) moved = Date.now();
+        if (Date.now() - moved > 30000 && !next.popup) throw new Error(`the game stands still at tick ${next.tick}: ${JSON.stringify(next)}, errors ${errors.join(' | ')}`);
         last = next;
     }
     if (last.popup) {

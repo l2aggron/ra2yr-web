@@ -584,8 +584,11 @@ export class Projectile extends GameObject {
                 const totalDistance = Coords.vecWorldToGround(totalOffset).length();
                 const targetHeight = totalOffset.y;
                 const gravity = this.getGravity(game);
-                toAimPoint.y =
-                    (((targetHeight / totalDistance) * currentSpeed + ((gravity / 2) * totalDistance) / currentSpeed) * currentDistance) / currentSpeed -
+                // A target straight above or below the muzzle leaves no arc: the shell goes to the aim
+                // point at once. The arc formula divides by the distance and gave the blast a NaN height.
+                toAimPoint.y = totalDistance === 0
+                    ? this.aimPoint!.y - this.position.worldPosition.y
+                    : (((targetHeight / totalDistance) * currentSpeed + ((gravity / 2) * totalDistance) / currentSpeed) * currentDistance) / currentSpeed -
                         (gravity * (currentDistance / currentSpeed) * (currentDistance / currentSpeed)) / 2 +
                         this.initialSelfPosition!.y -
                         this.position.worldPosition.y;
