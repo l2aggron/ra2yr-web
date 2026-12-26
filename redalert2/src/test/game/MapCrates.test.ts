@@ -372,6 +372,13 @@ test("Retail AC-3 smudge alone permits placement", () => {
     const { game, trait } = setup(0);
     Object.assign(game.map, { getGroundObjectsOnTile: () => [{ isSmudge: () => true, isOverlay: () => false }] });
     expect(trait.canPlaceCrateOnTile(game, { rampType: 0 })).toBe(true);
+    const start = { rx: 4, ry: 4 };
+    Object.assign(game.map, { getTileAtWaypoint: () => start, getTileZone: () => ZoneType.Ground,
+        tiles: { getByMapCoords: (rx: number, ry: number) => rx === 4 && ry === 4 ? start : undefined },
+        terrain: { getPassableSpeed: () => 1 } });
+    new CreateCrateExecutor({ params: [0, "0", 0, 0, 0, 0, "1"] }, { name: "T" })
+        .execute({ ...game, crateGeneratorTrait: trait });
+    expect(game.spawnObject).toHaveBeenCalledWith(expect.anything(), start);
 });
 
 for (const [zone, speed] of [[ZoneType.Ground, SpeedType.Track], [ZoneType.Water, SpeedType.Float]]) {
@@ -439,14 +446,16 @@ test("Retail AC-5 foundation centre inside with corner outside", () => {
     expect(building.crateBonuses.armor).toBe(2);
 });
 
-test("Retail AC-6 strict rounded 3D radius", () => {
+test("Retail AC-6 strict 3D radius, the distance cut to a whole lepton", () => {
     const { add, grant } = area();
     const edge = add(3);
     const high = add(0);
-    high.position.worldPosition.y = 767.6;
+    high.position.worldPosition.y = 768;
+    const chopped = add(0);
+    chopped.position.worldPosition.y = 767.6;
     const inside = add(767 / 256);
     grant(P.Armor);
-    expect([edge, high, inside].map(o => o.crateBonuses.armor)).toEqual([1, 1, 2]);
+    expect([edge, high, chopped, inside].map(o => o.crateBonuses.armor)).toEqual([1, 1, 2, 2]);
 });
 
 test("Retail AC-8 airborne aircraft excluded", () => {

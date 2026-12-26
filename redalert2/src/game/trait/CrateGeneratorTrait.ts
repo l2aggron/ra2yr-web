@@ -528,7 +528,8 @@ export class CrateGeneratorTrait implements NotifyTick {
                 const offset = obj.getFoundationCenterOffset();
                 pos = { x: obj.tile.rx * scale + offset.x, y: pos.y, z: obj.tile.ry * scale + offset.y };
             }
-            return Math.round(center.distanceTo(pos)) < radius * scale;
+            // Retail's RoundToInt truncates (control word 0xE7F).
+            return Math.trunc(center.distanceTo(pos)) < radius * scale;
         }).sort((a: any, b: any) => a.id - b.id);
     }
     /**
