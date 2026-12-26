@@ -553,11 +553,11 @@ describe('the action table and the inline actions 5, 6, 49 (SPEC-TEAM-29..33)', 
         });
     });
 
-    test('1.6c AC-30 the scriptActions table holds 65 slots, handlers in 0, 1, 3, 5, 6, 8, 11, 16, 46 and 49 only', () => {
-        // Row 1.7b adds Unload (SPEC-TEAM-110, -111).
+    test('1.6c AC-30 the scriptActions table holds 65 slots, handlers for the ported actions only', () => {
+        // Row 1.7b adds Unload (SPEC-TEAM-110, -111), row 1.6e the inline 7, 12, 23, 38, 39 and 40 (SPEC-TEAM-34, -35).
         const filled = scriptActions.map((handler, id) => (handler ? id : -1)).filter((id) => id !== -1);
         expect({ count: SCRIPT_ACTION_COUNT, length: scriptActions.length, frozen: Object.isFrozen(scriptActions), filled })
-            .toEqual({ count: 65, length: 65, frozen: true, filled: [0, 1, 3, 5, 6, 8, 11, 16, 46, 49] });
+            .toEqual({ count: 65, length: 65, frozen: true, filled: [0, 1, 3, 5, 6, 7, 8, 11, 12, 16, 23, 38, 39, 40, 46, 49] });
     });
 });
 
