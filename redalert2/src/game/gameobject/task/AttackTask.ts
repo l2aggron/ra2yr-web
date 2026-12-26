@@ -3,6 +3,7 @@ import { Task } from "@/game/gameobject/task/system/Task";
 import { RangeHelper } from "@/game/gameobject/unit/RangeHelper";
 import { WaitMinutesTask } from "@/game/gameobject/task/system/WaitMinutesTask";
 import { StanceType } from "@/game/gameobject/infantry/StanceType";
+import { weaponShooter } from "@/game/Weapon";
 import { WeaponType } from "@/game/WeaponType";
 import { MoveInWeaponRangeTask } from "@/game/gameobject/task/move/MoveInWeaponRangeTask";
 import { FacingUtil } from "@/game/gameobject/unit/FacingUtil";
@@ -129,7 +130,7 @@ export class AttackTask extends Task {
         if (!obj.attackTrait) {
             throw new Error(`Object ${obj.name} has no attack trait`);
         }
-        if (obj.ammo === 0) {
+        if (weaponShooter(obj).ammo === 0) {
             this.cancel();
             return;
         }
@@ -273,6 +274,7 @@ export class AttackTask extends Task {
         return true;
     }
     onTick(obj: any): boolean {
+        const shooter = weaponShooter(obj);
         const attackTrait = obj.attackTrait;
         if ((obj.isInfantry() || obj.isVehicle()) && attackTrait.attackState !== AttackState.Firing) {
             obj.isFiring = false;
@@ -288,7 +290,7 @@ export class AttackTask extends Task {
         const prismCharging = attackTrait.attackState === AttackState.FireUp &&
             obj.prismTrait?.stage === PrismStage.Master;
         if (this.isCancelling() && (attackTrait.attackState !== AttackState.FireUp || prismCharging)) {
-            if (!obj.airSpawnTrait?.isLaunchingMissiles()) {
+            if (!shooter.airSpawnTrait?.isLaunchingMissiles()) {
                 moveTask?.cancel();
             }
             return true;
@@ -332,11 +334,11 @@ export class AttackTask extends Task {
                 }
             }
             if (this.weapon.rules.spawner &&
-                (obj.isVehicle() || obj.isAircraft()) &&
-                obj.parasiteableTrait?.isParalyzed()) {
+                (shooter.isVehicle() || shooter.isAircraft()) &&
+                shooter.parasiteableTrait?.isParalyzed()) {
                 return true;
             }
-            if (obj.ammo === 0) {
+            if (shooter.ammo === 0) {
                 if (obj.isAircraft() && (obj.rules.fighter || obj.rules.spawned)) {
                     moveTask?.cancel();
                 }
@@ -357,7 +359,7 @@ export class AttackTask extends Task {
             if (this.weapon.rules.fireOnce) {
                 return true;
             }
-            if (this.options.passive && obj.rules.distributedFire) {
+            if (this.options.passive && shooter.rules.distributedFire) {
                 return true;
             }
             // The renderer's muzzle flash is the Anim= of the weapon that fired
@@ -389,8 +391,8 @@ export class AttackTask extends Task {
         let isValidTarget = this.game.isValidTarget(targetObj) && !this.shouldDropTarget(targetObj);
         if (isValidTarget &&
             !this.options.passive &&
-            obj.drainTrait &&
-            !obj.drainTrait.isActive() &&
+            shooter.drainTrait &&
+            !shooter.drainTrait.isActive() &&
             !this.weapon.rules.drainWeapon &&
             targetObj?.isBuilding() &&
             targetObj.rules.drainable) {
@@ -523,7 +525,7 @@ export class AttackTask extends Task {
                     // weapon but the drain one (SPEC-DRAIN-37): only the cell
                     // test ends that link, so the "launch an approach" half
                     // does not apply to it.
-                    ((!moveTask && !obj.drainTrait?.isActive()) || this.weapon.rules.drainWeapon) &&
+                    ((!moveTask && !shooter.drainTrait?.isActive()) || this.weapon.rules.drainWeapon) &&
                     obj.tile !== hoverParkTile &&
                     !this.options.holdGround) ||
                 (obj.isAircraft() &&
@@ -720,14 +722,14 @@ export class AttackTask extends Task {
             return false;
         }
         if (this.weapon.warhead.rules.temporal &&
-            obj.temporalTrait.getTarget() === this.target.obj) {
+            shooter.temporalTrait.getTarget() === this.target.obj) {
             return false;
         }
         if (this.weapon.rules.suicide &&
             this.weapon.type !== WeaponType.DeathWeapon) {
-            this.game.destroyObject(obj, {
-                player: obj.owner,
-                obj: obj,
+            this.game.destroyObject(shooter, {
+                player: shooter.owner,
+                obj: shooter,
                 weapon: this.weapon,
             });
             return true;
@@ -842,7 +844,7 @@ export class AttackTask extends Task {
     }
     private aimingTurret(obj: any) {
         if (obj.isVehicle() || obj.isBuilding()) {
-            return obj.turretTrait ?? obj.tankBunkerTrait?.getUnit()?.turretTrait;
+            return obj.turretTrait ?? weaponShooter(obj).turretTrait;
         }
     }
     /**

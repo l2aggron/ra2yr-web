@@ -34,6 +34,7 @@ export class TankBunkerTrait {
 
     store(unit: any, game: any): void {
         this.unit = unit;
+        unit.limboData.bunker = this.building;
         const building = this.building;
         // The occupant stays rendered (limboData.keepRendered); park it on the
         // footprint centre so it is drawn inside the bunker, not on the tile it
@@ -61,8 +62,14 @@ export class TankBunkerTrait {
     [NotifyTick.onTick](building: any, game: any): void {
         if (!this.unit) return;
         this.syncWeapons(game);
-        // Limbo skips the vehicle's normal tick. Only its turret keeps moving.
-        if (!building.turretTrait) this.unit.turretTrait?.[NotifyTick.onTick](this.unit, game);
+        // Limbo skips the vehicle's own ticks. The building owns the attack order.
+        // ceiling: YTNK keeps its current pair until GattlingTrait can read that order.
+        const unit = this.unit;
+        if (!building.turretTrait) unit.turretTrait?.[NotifyTick.onTick](unit, game);
+        unit.temporalTrait?.[NotifyTick.onTick](unit, game);
+        unit.airSpawnTrait?.[NotifyTick.onTick](unit, game);
+        unit.airstrikeTrait?.[NotifyTick.onTick](unit, game);
+        unit.mindControllerTrait?.[NotifyTick.onTick](unit, game);
     }
 
     private syncWeapons(game: any): void {
@@ -73,9 +80,13 @@ export class TankBunkerTrait {
 
     private copyWeapon(source: Weapon | undefined, current: Weapon | undefined, type: WeaponType, game: any): Weapon | undefined {
         if (!source) return undefined;
-        if (source.name === current?.name) return current;
+        if (source.name === current?.name &&
+            source.flh.forward === current.flh.forward &&
+            source.flh.lateral === current.flh.lateral &&
+            source.flh.vertical === current.flh.vertical) return current;
         const weapon = Weapon.factory(source.name, type, this.building, game.rules, source.flh.clone());
-        weapon.setCooldownTicks(current?.getCooldownTicks() ?? 0);
+        weapon.effectSource = this.unit;
+        if (current) weapon.inheritBurst(current);
         // Retail applies all three [CombatDamage] Bunker* modifiers to the
         // dug-in vehicle. Here the bunker holds the weapons, so they ride on the
         // weapon instances: +BunkerWeaponRangeBonus whole cells on the in-range
@@ -117,8 +128,9 @@ export class TankBunkerTrait {
         if (!unit) {
             return;
         }
-        this.unit = undefined;
-        this.disarm();
+        this.clearOccupant();
+        unit.temporalTrait?.releaseCurrentTarget(game);
+        unit.mindControllerTrait?.releaseAll(game);
         const building = this.building;
         // Retail EmptyBunker @0x4595C0 (manual undeploy) and UnloadBunker
         // @0x4593A0 (death, sale, chrono-erase) put the tank back on the
@@ -131,7 +143,14 @@ export class TankBunkerTrait {
         // occupant: the bunker's death, its sale and its chrono-erase all
         // release it alive.
         const spot = this.getParkingSpot(game);
+        const turret = unit.turretTrait;
+        const facing = turret?.facing;
+        const desiredFacing = turret?.desiredFacing;
         game.unlimboObject(unit, spot?.tile ?? building.tile);
+        if (turret) {
+            turret.facing = facing;
+            turret.desiredFacing = desiredFacing;
+        }
         if (spot) {
             // Exactly where it was drawn while dug in, so the exit starts with
             // no jump at all.
@@ -145,7 +164,8 @@ export class TankBunkerTrait {
         unit.unitOrderTrait.addTask(new ScatterTask(game, exitTile ? { tile: exitTile, toBridge: false } : undefined, { ignoredBlockers: [building] }));
     }
 
-    private disarm(): void {
+    clearOccupant(): void {
+        this.unit = undefined;
         const building = this.building;
         if (building.armedTrait) {
             building.armedTrait.primaryWeapon = undefined;

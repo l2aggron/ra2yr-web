@@ -2,6 +2,7 @@ import { fnv32a } from '@/util/math';
 import { ArmorType } from "@/game/type/ArmorType";
 import { X87Chop } from "@/game/math/X87Chop";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
+import { weaponShooter } from "@/game/Weapon";
 import { WeaponType } from "@/game/WeaponType";
 import { AttackTask } from "@/game/gameobject/task/AttackTask";
 import { HuntTask } from "@/game/gameobject/task/HuntTask";
@@ -207,7 +208,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         }
         const { obj, tile } = target;
         const techno = !!obj?.isTechno();
-        if (techno && obj.rules.berserkFriendly && unit.berserkTrait?.isActive()) return true;
+        if (techno && obj.rules.berserkFriendly && weaponShooter(unit).berserkTrait?.isActive()) return true;
         const weapon = this.chosenWeapon(unit, obj, tile, game);
         if (!weapon || (obj?.cloakableTrait?.isCloaked() && !game.alliances.haveSharedIntel(unit.owner, obj.owner))) {
             return false;
@@ -219,7 +220,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         // ceiling: use the port's shared cooldown until it tracks the special timers
         // at c:632004-632011. A bomb weapon on a target that already carries a bomb gives 5 before rearm
         // in retail (c:631793-631801) and only after it here. WeaponTargeting.canTargetZone is TS-private.
-        if (this.isOnCooldown(unit) || unit.ammo === 0) {
+        if (this.isOnCooldown(unit) || weaponShooter(unit).ammo === 0) {
             return !weapon.targeting.canTargetZone(obj, tile);
         }
         if (warhead.parasite && (obj?.isVehicle() || obj?.isAircraft()) && obj.parasiteableTrait?.isInfested()) {
@@ -269,7 +270,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         // the target. EvaluateTarget 0x6F7CA0 (gamemd.exe.c:628897) drops such
         // a candidate, so the berserk hunt (findGreatestThreat) passes it over,
         // and the attack pass's re-ask ends an attack already under way.
-        if (t?.isTechno() && t.rules.berserkFriendly && e.berserkTrait?.isActive()) {
+        if (t?.isTechno() && t.rules.berserkFriendly && weaponShooter(e).berserkTrait?.isActive()) {
             return undefined;
         }
         const c = this.chosenWeapon(e, t, i, s, r);
@@ -321,12 +322,13 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         // as the Secondary - and nothing after it is asked. The AA test reads
         // the type's literal Weapon(1) (v4, c:625817: GetWeapon(1), no stage
         // shift), the elite table for an elite unit, not the stage's Secondary.
-        if (e.rules.isGattling) {
+        const shooter = weaponShooter(e);
+        if (shooter.rules.isGattling) {
             if (!techno || !isInAir(techno)) {
                 return 0;
             }
-            const weapon1 = (e.veteranLevel === VeteranLevel.Elite && e.rules.getEliteWeaponAtIndex(1)) ||
-                e.rules.getWeaponAtIndex(1);
+            const weapon1 = (shooter.veteranLevel === VeteranLevel.Elite && shooter.rules.getEliteWeaponAtIndex(1)) ||
+                shooter.rules.getWeaponAtIndex(1);
             return weapon1 && s.rules.getProjectile(s.rules.getWeapon(weapon1).projectile).isAntiAir ? 1 : 0;
         }
         // F (c:625731-743): an Airstrike Secondary designates a building whose
@@ -349,7 +351,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         // techno while DrainTarget (TechnoClass+0x1CC) is empty.
         if (secondary.rules.drainWeapon &&
             techno?.rules.drainable &&
-            !e.drainTrait?.isActive() &&
+            !shooter.drainTrait?.isActive() &&
             !s.areFriendly(techno, e)) {
             return 1;
         }
@@ -367,8 +369,8 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         // shooter is Naval (TechnoTypeClass+0xCCE).
         if (!techno &&
             (!t || t.isOverlay()) &&
-            e.rules.landTargeting === LandTargeting.LandSecondary &&
-            (i?.landType !== LandType.Water || (i.onBridgeLandType !== undefined && e.rules.naval))) {
+            shooter.rules.landTargeting === LandTargeting.LandSecondary &&
+            (i?.landType !== LandType.Water || (i.onBridgeLandType !== undefined && shooter.rules.naval))) {
             return 1;
         }
         if (!techno) {
@@ -386,11 +388,11 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         // O (c:625791-800): a techno on Water or Beach, off a bridge, not in
         // the air - SelectNavalTargeting 0x6F3820, its -1 read as the Primary.
         if (isOnNavalCell(techno)) {
-            return selectNavalTargeting(e, techno) === 1 ? 1 : 0;
+            return selectNavalTargeting(shooter, techno) === 1 ? 1 : 0;
         }
         const inAir = isInAir(techno);
         // P (c:625802-806): LandTargeting=2 at a techno that is not in the air.
-        if (!inAir && e.rules.landTargeting === LandTargeting.LandSecondary) {
+        if (!inAir && shooter.rules.landTargeting === LandTargeting.LandSecondary) {
             return 1;
         }
         // Q (c:625807-811): an AA Secondary at a techno in the air.
@@ -590,7 +592,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                             const { target: l, weapon: c } = o;
                             const task = this.createAttackTask(n, l, l.tile, c, {
                                 // A draining disc keeps its laser but stays over its building.
-                                holdGround: h || !a.guardMode || !!a.drainTrait?.isActive(),
+                                holdGround: h || !a.guardMode || !!weaponShooter(a).drainTrait?.isActive(),
                                 disallowTurning: h,
                                 leashTiles: r,
                                 passive: true,
@@ -762,13 +764,14 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         }
     }
     shouldPassiveAcquire(e: any): boolean {
+        const shooter = weaponShooter(e);
         if ((!e.owner.isCombatant() && e.rules.needsEngineer) ||
             !e.rules.canPassiveAquire ||
             !e.primaryWeapon ||
-            (e.ammoTrait && !e.ammoTrait.ammo && e.rules.manualReload)) {
+            (shooter.ammoTrait && !shooter.ammoTrait.ammo && shooter.rules.manualReload)) {
             return false;
         }
-        if (e.mindControllerTrait?.isAtCapacity()) {
+        if (shooter.mindControllerTrait?.isAtCapacity()) {
             return false;
         }
         const t = e.rules.opportunityFire ||
@@ -795,11 +798,12 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
      * capture does not answer at all.
      */
     shouldRetaliate(e: any, t: any, i: number, r: any, s: any): boolean {
+        const shooter = weaponShooter(e);
         if (i < 1 ||
             t.areFriendly(e, r) ||
             !e.rules.canRetaliate ||
             !e.primaryWeapon ||
-            (e.ammoTrait && !e.ammoTrait.ammo && e.rules.manualReload) ||
+            (shooter.ammoTrait && !shooter.ammoTrait.ammo && shooter.rules.manualReload) ||
             s.rules.temporal ||
             r.rules.missileSpawn ||
             !t.isValidTarget(r) ||
@@ -807,7 +811,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             ((r.isInfantry() || r.isVehicle()) &&
                 r.disguiseTrait &&
                 !e.rules.detectDisguise) ||
-            e.mindControllerTrait?.isAtCapacity()) {
+            shooter.mindControllerTrait?.isAtCapacity()) {
             return false;
         }
         const a = this.selectWeaponVersus(e, r, t, false);
@@ -884,7 +888,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             // (missionAllowsRetaliate), so with the HuntTask first this test
             // is not reached; it holds for the ticks before the hunt is first
             // (a cancelling task still ahead of it).
-            unit.berserkTrait?.isActive() ||
+            weaponShooter(unit).berserkTrait?.isActive() ||
             // The live order is an auto-crush move: AutoCrushTrait decides on
             // every hit (autoCrushVerdict). A hit it accepts re-queues the
             // move, and one it refuses overrides the move through

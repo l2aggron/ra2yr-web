@@ -20,10 +20,10 @@ export class TemporalTrait {
         this.gameObject = gameObject;
     }
     [NotifyTick.onTick](gameObject: GameObject, world: World): void {
-        gameObject.attackTrait &&
-            ((gameObject.attackTrait.currentTarget &&
-                !gameObject.warpedOutTrait.isActive()) ||
-                this.releaseCurrentTarget(world));
+        const attacker = gameObject.limboData?.bunker ?? gameObject;
+        if (attacker.attackTrait && (!attacker.attackTrait.currentTarget || attacker.warpedOutTrait.isActive())) {
+            this.releaseCurrentTarget(world);
+        }
         if (this.eraseTicks !== undefined) {
             for (const attacker of this.attackers) {
                 const weapon = attacker.temporalTrait.currentWeapon;

@@ -194,6 +194,11 @@ const ARCING_PROJECTILE_SPEED = 50;
 const AIRCRAFT_BURST_COUNT_HIGH_ROT = 5;
 const AIRCRAFT_BURST_COUNT_MEDIUM = 2;
 const AIRCRAFT_BURST_COUNT_LOW = 1;
+/** The bunker owns orders and bullets. Its occupant supplies the firing traits. */
+export function weaponShooter(owner: any): any {
+    return owner.tankBunkerTrait?.getUnit?.() ?? owner;
+}
+
 export class Weapon {
     static readonly NUKE_PAYLOAD_NAME = "NukePayload";
     public readonly type: WeaponType;
@@ -215,7 +220,7 @@ export class Weapon {
     // weapons it hands the bunker and left undefined everywhere else - retail's
     // divide runs only while BunkerLinkedItem is set.
     public bunkerRofMultiplier?: number;
-    // Open-topped gunner: the passenger whose traits carry the shot's effect
+    // The passenger or dug-in tank whose traits carry the shot's effect
     // (mind control, temporal, airstrike). Shots and kill credit stay with gameObject.
     public effectSource?: any;
     static factory(weaponName: string, weaponType: WeaponType, gameObject: GameObject, rulesEngine: RulesEngine, flh?: FlhCoords): Weapon {
@@ -226,7 +231,7 @@ export class Weapon {
         }
         const warhead = new Warhead(rulesEngine.getWarhead(warheadName));
         const projectileRules = rulesEngine.getProjectile(weaponRules.projectile);
-        const targeting = new WeaponTargeting(weaponType, projectileRules as any, weaponRules as any, warhead.rules, gameObject as any, rulesEngine.general as any);
+        const targeting = new WeaponTargeting(weaponType, projectileRules as any, weaponRules as any, warhead.rules, weaponShooter(gameObject), rulesEngine.general as any);
         return new this(weaponType, gameObject, weaponRules, warhead, projectileRules, flh || new FlhCoords(), targeting);
     }
     static findSpecialWarheadName(weaponRules: WeaponRules, gameObject: GameObject, rulesEngine: RulesEngine): string {
@@ -279,8 +284,9 @@ export class Weapon {
         this.projectileRules = projectileRules;
         this.flh = flh;
         this.targeting = targeting;
+        const firer = weaponShooter(gameObject);
         this.distributedFireAngle =
-            gameObject.rules.distributedFire && gameObject.rules.radialFireSegments ? -90 : 0;
+            firer.rules.distributedFire && firer.rules.radialFireSegments ? -90 : 0;
     }
     get name(): string {
         return this.rules.name;
@@ -348,10 +354,7 @@ export class Weapon {
         // A gunner fires "as-is": the passenger's promotion, not the transport's.
         // A Tank Bunker holds the dug-in tank's weapons on the building, while
         // retail runs GetROF on the tank, so the tank's promotion counts.
-        const bunkeredTank = this.bunkerRofMultiplier !== undefined
-            ? this.gameObject.tankBunkerTrait?.getUnit()
-            : undefined;
-        const veteranSource = this.effectSource ?? bunkeredTank ?? this.gameObject;
+        const veteranSource = this.effectSource ?? weaponShooter(this.gameObject);
         const veteranRof = veteranSource.veteranTrait?.getVeteranRofMultiplier() ?? 1;
         if (veteranRof !== 1) {
             rateOfFire = Math.trunc(X87Chop.mul(rateOfFire, veteranRof));
@@ -411,6 +414,13 @@ export class Weapon {
     resetCooldown(): void {
         this.cooldownTicks = this.rof;
     }
+    inheritBurst(previous: Weapon): void {
+        this.cooldownTicks = previous.cooldownTicks;
+        this.burstsLeft = Math.min(previous.burstsLeft, Math.max(0, this.rules.burst - 1));
+        this.burstIndex = previous.burstIndex;
+        this.useBurstDelay = previous.useBurstDelay;
+        this.lateralMuzzleMult = previous.lateralMuzzleMult;
+    }
     hasBurstsLeft(): boolean {
         return this.burstsLeft > 0;
     }
@@ -418,8 +428,9 @@ export class Weapon {
         this.burstsLeft = 0;
         this.burstIndex = 0;
         this.resetCooldown();
-        if (this.gameObject.ammoTrait && this.gameObject.ammoTrait.ammo > 0) {
-            this.gameObject.ammoTrait.ammo--;
+        const ammo = weaponShooter(this.gameObject).ammoTrait;
+        if (ammo && ammo.ammo > 0) {
+            ammo.ammo--;
         }
     }
     tick(): void {
@@ -432,11 +443,12 @@ export class Weapon {
     }
     fire(target: Target, engine: GameEngine, damageMultiplier: number = 1): void {
         const gameObject = this.gameObject;
+        const firer = weaponShooter(gameObject);
         if (this.rules.drainWeapon) {
             // Floating Disc: the "shot" only establishes the drain link (DrainTrait);
             // no projectile, no damage.
-            if (target.obj && gameObject.drainTrait) {
-                gameObject.drainTrait.startDrain(target.obj, this, engine);
+            if (target.obj && firer.drainTrait) {
+                firer.drainTrait.startDrain(target.obj, this, engine);
             }
             return;
         }
@@ -447,9 +459,9 @@ export class Weapon {
         gameObject.garrisonTrait?.advanceFiringOccupant();
         let spawnedProjectile: GameObject | null = null;
         let availableSpawns = 0;
-        if (gameObject.airSpawnTrait && this.rules.spawner) {
-            spawnedProjectile = gameObject.airSpawnTrait.prepareLaunch(gameObject, target, engine);
-            availableSpawns = gameObject.airSpawnTrait.availableSpawns;
+        if (firer.airSpawnTrait && this.rules.spawner) {
+            spawnedProjectile = firer.airSpawnTrait.prepareLaunch(firer, target, engine);
+            availableSpawns = firer.airSpawnTrait.availableSpawns;
             if (!spawnedProjectile) {
                 return;
             }
@@ -488,8 +500,8 @@ export class Weapon {
             }
             else {
                 this.cooldownTicks =
-                    this.useBurstDelay && gameObject.rules.burstDelay?.[this.burstIndex] !== undefined
-                        ? gameObject.rules.burstDelay[this.burstIndex]
+                    this.useBurstDelay && firer.rules.burstDelay?.[this.burstIndex] !== undefined
+                        ? firer.rules.burstDelay[this.burstIndex]
                         : engine.generateRandomInt(3, 5);
             }
         }
@@ -508,7 +520,7 @@ export class Weapon {
         // in-burst delay (rof) are halved as "the delay the shot sets"; whether
         // retail's spawner launch spacing goes through GetROF is unread.
         // Upgrade path: read the spawn manager's launch timer and exempt it here.
-        const shooter = this.effectSource ?? gameObject;
+        const shooter = this.effectSource ?? firer;
         if (!this.rules.diskLaser && shooter.berserkTrait?.isActive()) {
             this.cooldownTicks = Math.trunc(this.cooldownTicks / 2);
         }
@@ -559,8 +571,8 @@ export class Weapon {
         projectile.position.tileElevation = gameObject.position.tileElevation;
         const muzzleFacing = this.getMuzzleFacing() + this.distributedFireAngle;
         const position3D = this.getFlhOffset(this.lateralMuzzleMult);
-        if (gameObject.rules.radialFireSegments && gameObject.rules.distributedFire) {
-            const segmentAngle = Math.floor(180 / gameObject.rules.radialFireSegments);
+        if (firer.rules.radialFireSegments && firer.rules.distributedFire) {
+            const segmentAngle = Math.floor(180 / firer.rules.radialFireSegments);
             this.distributedFireAngle =
                 ((this.distributedFireAngle + segmentAngle + 90) % 180) - 90;
         }
@@ -588,12 +600,13 @@ export class Weapon {
         // (gamemd.exe.asm:1323781-1323782); the DiskLaser, drain, failed-spawn
         // and off-map returns above leave it alone.
         gameObject.lastFireTick = engine.currentTick;
+        if (firer !== gameObject) firer.lastFireTick = engine.currentTick;
         // Retail UnitClass::Fire 0x741340 (asm:1432622-1432637), after the bullet: a type with
         // DisguiseWhenStill (+0xD32) starts DisguiseBlinkTimer for this weapon's
         // DisguiseFakeBlinkTime and keeps its disguise (SPEC-DIS-26). UnitClass only, so a
         // vehicle; the DiskLaser and the early returns above launch no bullet and start nothing.
-        if (gameObject.isVehicle() && gameObject.rules.disguiseWhenStill) {
-            gameObject.disguiseTrait?.startFakeBlink(this.rules.disguiseFakeBlinkTime, engine.currentTick);
+        if (firer.isVehicle() && firer.rules.disguiseWhenStill) {
+            firer.disguiseTrait?.startFakeBlink(this.rules.disguiseFakeBlinkTime, engine.currentTick);
         }
         this.afterShot(target, engine);
     }
@@ -607,7 +620,7 @@ export class Weapon {
             }
         }
         if (this.rules.decloakToFire) {
-            gameObject.cloakableTrait?.uncloak(engine);
+            weaponShooter(gameObject).cloakableTrait?.uncloak(engine);
         }
         // Retail AircraftClass::Mission_Attack 0x417FE0 runs
         // CellClass::ScatterContent 0x481670 on the cell of the target's
@@ -739,7 +752,7 @@ export class Weapon {
     }
     private muzzleSource(): GameObject {
         const owner = this.gameObject;
-        return owner.turretTrait ? owner : owner.tankBunkerTrait?.getUnit?.() ?? owner;
+        return owner.turretTrait ? owner : weaponShooter(owner);
     }
     getMuzzleFacing(): number {
         const gameObject = this.muzzleSource();

@@ -908,6 +908,8 @@ export class Game {
         if (obj.healthTrait) {
             obj.healthTrait.health = 0;
         }
+        // ClearBunker (0x459470) precedes the occupant's death weapon.
+        obj.limboData?.bunker?.tankBunkerTrait.clearOccupant();
         obj.onDestroy(this, killer, silent);
         this.traits.filter(NotifyDestroy).forEach((trait: NotifyDestroy) => {
             trait[NotifyDestroy.onDestroy](obj, this, killer);

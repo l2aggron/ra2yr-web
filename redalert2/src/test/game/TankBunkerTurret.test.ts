@@ -56,7 +56,7 @@ async function fight(name = 'HTNK', elite = false, dx = 4, dy = 0, mode?: number
     tank.direction = 225;
     if (tank.turretTrait) tank.turretTrait.facing = tank.turretTrait.desiredFacing = 225;
     if (elite) tank.veteranTrait.promote(2, game);
-    if (name === "FV" && mode !== undefined) tank.armedTrait.selectSpecialWeapon(mode);
+    if (name === 'FV' && mode !== undefined) tank.armedTrait.selectSpecialWeapon(mode);
     game.limboObject(tank, { keepRendered: true, inTankBunker: true });
     bunker.tankBunkerTrait.store(tank, game);
     const target = mode === undefined ? spawn(ObjectType.Building, 'GAPOWR', ai, dx, dy)
@@ -161,7 +161,9 @@ world('AC-8 release restores idle return to the hull', async () => {
     game.unspawnObject(target);
     for (let i = 0; i < 100; i++) game.update();
     expect(tank.turretTrait.facing).not.toBe(tank.direction);
+    const before = tank.turretTrait.facing;
     bunker.tankBunkerTrait.release(game);
+    expect(tank.turretTrait.facing).toBe(before);
     for (let i = 0; i < 150; i++) game.update();
     expect(tank.turretTrait.facing).toBe(tank.direction);
 });
@@ -208,7 +210,7 @@ world('AC-8 preserves aim and the last shot through release', async () => {
     bunker.tankBunkerTrait.release(game);
     expect(tank.lastFireTick).toBe(fired);
     expect(turret.desiredFacing).toBe(desiredFacing);
-    while (game.currentTick < fired + 40) {
+    while (game.currentTick < fired + 41) {
         game.update();
         expect(turret.facing).toBe(facing);
     }
@@ -227,29 +229,56 @@ world('AC-6 keeps a burst across promotion', async () => {
     expect(bunker.primaryWeapon.debugGetState().burstsLeft).toBe(old.burstsLeft);
 });
 
+world('AC-6 caps a longer burst and retains the second shot index', async () => {
+    const { game, tank, bunker, shoot, shots } = await fight('FV');
+    const gun = bunker.primaryWeapon;
+    // Extend only this copy so replacement restores the stock two-shot burst.
+    gun.rules = Object.create(gun.rules, { burst: { value: 6 } });
+    shoot();
+    shots.length = 0;
+    shoot();
+    expect(gun.debugGetState().burstIndex).toBe(1);
+    tank.primaryWeapon.flh = tank.primaryWeapon.flh.clone();
+    tank.primaryWeapon.flh.lateral++;
+    game.update();
+    const state = bunker.primaryWeapon.debugGetState();
+    expect(state.burstIndex).toBe(1);
+    expect(state.burstsLeft).toBe(1);
+});
+
 world('AC-6 refreshes FLH alone', async () => {
     const { game, bunker, tank } = await fight();
+    tank.primaryWeapon.flh = tank.primaryWeapon.flh.clone();
     tank.primaryWeapon.flh.forward++;
     game.update();
     expect(bunker.primaryWeapon.flh).toEqual(tank.primaryWeapon.flh);
 });
 
 world('YTNK fires from the bunker', async () => {
-    (await fight('YTNK')).shoot();
+    const { tank, bunker, shoot } = await fight('YTNK');
+    shoot();
+    expect(tank.lastFireTick).toBe(bunker.lastFireTick);
 });
 
 for (let mode = 0; mode < 17; mode++) {
-    world('FV mode ' + mode, async () => {
+    world('FV Weapon' + (mode + 1), async () => {
         const { game, bunker, tank, target, shots } = await fight('FV', false, 2, 0, mode);
         const hp = target.healthTrait.getHitPoints();
         const gun = tank.primaryWeapon;
         expect(gun.name).toBe(tank.rules.getWeaponAtIndex(mode));
+        // The shot must work independently of the building's own eraser.
+        if (gun.warhead.rules.temporal) delete bunker.temporalTrait;
         for (let i = 0; i < 200; i++) game.update();
         if (gun.rules.suicide) {
             expect(tank.isDestroyed).toBe(true);
             expect(bunker.isDestroyed).toBe(false);
             expect(bunker.tankBunkerTrait.isOccupied()).toBe(false);
             expect(bunker.primaryWeapon).toBeUndefined();
+            expect(bunker.secondaryWeapon).toBeUndefined();
+        }
+        else {
+            expect(shots.length).toBeGreaterThan(0);
+            expect(tank.lastFireTick).toBe(bunker.lastFireTick);
         }
         if (gun.warhead.rules.mindControl) expect(target.owner === tank.owner).toBe(true);
         else if (gun.warhead.rules.temporal) expect(target.isDestroyed).toBe(true);
@@ -269,6 +298,7 @@ for (const death of [false, true]) {
             const linked = () => capture ? target.owner === tank.owner : target.warpedOutTrait.isActive();
             for (let i = 0; i < 60 && !linked(); i++) game.update();
             expect(linked()).toBe(true);
+            if (!capture) expect(tank.temporalTrait.getTarget() === target).toBe(true);
             if (death) game.destroyObject(tank);
             else bunker.tankBunkerTrait.release(game);
             expect(linked()).toBe(false);

@@ -139,9 +139,13 @@ export class Projectile extends GameObject {
             this.ownerExpired = true;
         }
     }
-    /** The object whose traits carry the warhead's effect: a gunner's passenger, else the shooter. */
+    /** A shot in flight cannot re-establish a link after its vehicle leaves the bunker. */
     get effectSource(): any {
-        return this.fromWeapon?.effectSource ?? this.fromObject;
+        const source = this.fromWeapon?.effectSource;
+        if (source && this.fromObject?.tankBunkerTrait && this.fromObject.tankBunkerTrait.getUnit() !== source) {
+            return undefined;
+        }
+        return source ?? this.fromObject;
     }
     set fromObject(value: any) {
         this._fromObject = value;
@@ -1019,7 +1023,7 @@ export class Projectile extends GameObject {
             // and has no owner or alliance test, so a force-fired Magnetron
             // lifts your own tanks (and parked aircraft) too.
             shouldDetonate = false;
-            const lifter = this.fromObject;
+            const lifter = this.fromObject?.tankBunkerTrait ? this.effectSource : this.fromObject;
             if (lifter && !lifter.isDestroyed) {
                 // Retail releases the firer's CURRENT victim before it even
                 // tests the new target for capture (`if (firer->LocomotorTarget)
@@ -1125,7 +1129,8 @@ export class Projectile extends GameObject {
         }
         if (warhead.rules.temporal) {
             shouldDetonate = false;
-            if (this.fromObject &&
+            const eraser = this.effectSource;
+            if (eraser && !eraser.isDestroyed && this.fromObject &&
                 !this.fromObject.isDestroyed &&
                 targetObj?.isTechno() &&
                 warhead.canDamage(targetObj, detonationTile, detonationZone)) {
@@ -1138,17 +1143,17 @@ export class Projectile extends GameObject {
                         obj: this.fromObject,
                     }, game);
                 }
-                this.effectSource.temporalTrait.updateTarget(targetObj, weapon, game);
+                eraser.temporalTrait.updateTarget(targetObj, weapon, game);
             }
         }
         if (warhead.rules.makesDisguise) {
             shouldDetonate = false;
-            if (this.fromObject &&
-                !this.fromObject.isDestroyed &&
-                (this.fromObject.isInfantry() || this.fromObject.isVehicle()) &&
+            const firer = this.fromObject?.tankBunkerTrait ? this.effectSource : this.fromObject;
+            if (firer && !firer.isDestroyed &&
+                (firer.isInfantry() || firer.isVehicle()) &&
                 targetObj?.isUnit() &&
-                targetObj.type === this.fromObject.type) {
-                this.fromObject.disguiseTrait?.disguiseAs(targetObj, this.fromObject, game);
+                targetObj.type === firer.type) {
+                firer.disguiseTrait?.disguiseAs(targetObj, firer, game);
             }
         }
         if (warhead.rules.electricAssault) {
