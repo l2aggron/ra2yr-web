@@ -30,6 +30,9 @@ interface Laser {
     material: MeshLineMaterial;
     from: THREE.Vector3;
     to: THREE.Vector3;
+    /** The screen axis the dots step along, and the way they run on it. */
+    major: "x" | "y";
+    step: number;
 }
 
 export class TargetLaserLines {
@@ -81,7 +84,7 @@ export class TargetLaserLines {
         for (const child of root.children) child.renderOrder = 1000000;
         this.root.add(root);
         return { tick: this.game.currentTick, root, mesh, material,
-            from: new THREE.Vector3(), to: new THREE.Vector3() };
+            from: new THREE.Vector3(), to: new THREE.Vector3(), major: "x", step: 1 };
     }
 
     update(_now: number): void {
@@ -104,22 +107,32 @@ export class TargetLaserLines {
                 from.copy(start);
                 to.copy(end);
                 mesh.setPoints([...from.toArray(), ...to.toArray()]);
-                // MeshLine divides by point count, so its two end vertices stop at 0.5.
-                const counters = mesh.geometry.getAttribute("counters");
-                counters.setX(2, 1);
-                counters.setX(3, 1);
-                counters.needsUpdate = true;
                 root.children[1].position.copy(from).add(this.shift);
                 root.children[2].position.copy(to).add(this.shift);
                 const delta = end.clone().sub(start).applyQuaternion(this.camera.quaternion.clone().invert());
                 const n = Math.max(1, Math.max(Math.abs(delta.x), Math.abs(delta.y)) / RETAIL_PX_CAMERA_UNITS);
+                laser.major = Math.abs(delta.x) >= Math.abs(delta.y) ? "x" : "y";
+                laser.step = Math.sign(delta[laser.major]) || 1;
+                // Retail steps one pixel along the major axis, so equal counters must run across that
+                // axis, not across the line: shift each side by its own offset (the shader puts side 1
+                // half a retail pixel along (-dir.y, dir.x)). MeshLine's own end counter is 0.5, not 1.
+                const length = Math.hypot(delta.x, delta.y) || 1;
+                const skew = 0.5 * laser.step * (laser.major === "x" ? -delta.y : delta.x) / length / n;
+                const counters = mesh.geometry.getAttribute("counters");
+                [skew, -skew, 1 + skew, 1 - skew].forEach((value, i) => counters.setX(i, value));
+                counters.needsUpdate = true;
+                material.visibility = 2;
                 material.dashArray = 2 / n;
                 material.dashRatio = 0.5;
                 root.visible = true;
             }
-            material.dashOffset = tick % 2 === 0 ? material.dashArray / 2 : 0;
+            const resolution = getMeshLineResolution(this.camera);
+            // Retail starts on a whole pixel. Without this the pixel centres can fall on the edges of the dots.
+            const ndc = from.clone().project(this.camera)[laser.major];
+            const column = (ndc + 1) / 2 * resolution[laser.major] / this.camera.zoom * laser.step;
+            material.dashOffset = ((tick + 1) % 2 + column - Math.floor(column)) * material.dashArray / 2;
             material.lineWidth = meshLineWidthFor(this.camera.zoom);
-            material.uniforms.resolution.value.copy(getMeshLineResolution(this.camera));
+            material.uniforms.resolution.value.copy(resolution);
         }
     }
 

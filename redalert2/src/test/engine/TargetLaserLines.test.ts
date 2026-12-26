@@ -145,9 +145,13 @@ test('AC-7 AC-8 shader alternates at retail pixel centres along either major axi
                 const start = unit.position.worldPosition.clone().add(new THREE.Vector3(0, 0, -24));
                 const delta = to.clone().project(camera).sub(start.project(camera));
                 const n = Math.max(Math.abs(delta.x * 400), Math.abs(delta.y * 300)) / zoom;
+                const major = Math.abs(delta.x * 400) > Math.abs(delta.y * 300) ? 'x' : 'y';
+                const column = (start[major] + 1) * (major === 'x' ? 400 : 300) / zoom * Math.sign(delta[major]);
+                const shift = column - Math.floor(column);
                 const counters = line.geometry.getAttribute('counters');
-                for (let i = 0; i + 0.5 < n; i++) {
-                    const v = THREE.MathUtils.lerp(counters.getX(0), counters.getX(2), (i + 0.5) / n);
+                for (let i = 1; i + 0.5 < n; i++) {
+                    const at = (side: number) => (counters.getX(side) + counters.getX(side + 1)) / 2;
+                    const v = THREE.MathUtils.lerp(at(0), at(2), (i + 0.5 - shift) / n);
                     const period = u.dashArray.value;
                     const alpha = Math.ceil((v + u.dashOffset.value) % period - period * u.dashRatio.value);
                     expect(alpha > 0).toBe((i + tick) % 2 === 0);
@@ -171,5 +175,46 @@ test('AC-9 raw line bytes and both 3x3 sRGB caps match overlay palette index 8',
         const px = (camera.top - camera.bottom) / 600;
         expect(size.width / px).toBeCloseTo(3);
         expect(size.height / px).toBeCloseTo(3);
+    }
+});
+
+test('AC-7 AC-8 every drawn pixel column of a 2:1 line alternates, wherever the start sits in its pixel', () => {
+    const { fire, visible, unit, camera, root, to } = setup();
+    unit.art.turretOffset = 0;
+    fire();
+    const px = (p: THREE.Vector3) => {
+        const ndc = p.clone().project(camera);
+        return new THREE.Vector2((ndc.x + 1) * 400, (ndc.y + 1) * 300);
+    };
+    const fromPx = (x: number, y: number) => new THREE.Vector3(x / 400 - 1, y / 300 - 1, 0).unproject(camera);
+    for (const [dx, dy] of [[40, 20], [-40, 20], [40, -20], [20, 40]]) for (const sub of [0.1, 0.25, 0.5, 0.8]) for (const tick of [100, 101]) {
+        unit.position.worldPosition.copy(fromPx(400 + sub, 300 + sub / 2));
+        to.copy(fromPx(400 + sub + dx, 300 + sub / 2 + dy));
+        visible(tick);
+        const line = root.children[0].children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+        const u = line.material.uniforms;
+        const c = line.geometry.getAttribute('counters');
+        const start = px(unit.position.worldPosition);
+        const dir = px(to).sub(start);
+        const length = dir.length();
+        dir.normalize();
+        const major = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+        const minor = major === 'x' ? 'y' : 'x';
+        const step = Math.sign(dir[major]);
+        const lit: boolean[] = [];
+        for (let i = 1; i < 38; i++) {
+            const pixel = new THREE.Vector2();
+            pixel[major] = Math.floor(start[major]) + i * step + 0.5;
+            pixel[minor] = Math.floor(start[minor] + (pixel[major] - start[major]) * dir[minor] / dir[major]) + 0.5;
+            const off = pixel.sub(start);
+            const along = off.dot(dir) / length;
+            // The shader puts side 1 half a pixel along (-dir.y, dir.x) and side -1 opposite.
+            const across = off.x * -dir.y + off.y * dir.x + 0.5;
+            const v = THREE.MathUtils.lerp(THREE.MathUtils.lerp(c.getX(1), c.getX(0), across), THREE.MathUtils.lerp(c.getX(3), c.getX(2), across), along);
+            expect(v).toBeLessThanOrEqual(u.visibility.value);
+            const period = u.dashArray.value;
+            lit.push(Math.ceil(THREE.MathUtils.euclideanModulo(v + u.dashOffset.value, period) - period * u.dashRatio.value) > 0);
+        }
+        expect(lit).toEqual(lit.map((_, i) => (i + 1 + tick) % 2 === 0));
     }
 });

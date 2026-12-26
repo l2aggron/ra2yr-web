@@ -74,7 +74,7 @@ export async function run({ page, config, expect, table }) {
         'AC-5 No selection or Target Lines option is needed', up);
     expect(new Set(up.map(row => row.tick % 2)).size === 2 &&
         up.every(row => row.dashed === 1 && row.period > 0 &&
-            row.dashOffset === (row.tick % 2 ? 0 : row.period / 2)),
+            Math.floor(row.dashOffset / (row.period / 2)) === (row.tick + 1) % 2),
         'AC-8 Only even ticks shift the dash by one pixel', up);
     expect(up.length > 0 && up.every(row => row.colour === colour &&
         row.caps.length === 2 && row.caps.every(cap => cap === colour)),
