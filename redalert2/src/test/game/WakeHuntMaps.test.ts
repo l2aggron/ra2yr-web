@@ -1,3 +1,4 @@
+import '@/game/gameobject/trait/HarvesterTrait'; // settles the MoveTask import cycle
 import { describe, expect, test } from 'bun:test';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { HuntTask } from '@/game/gameobject/task/HuntTask';

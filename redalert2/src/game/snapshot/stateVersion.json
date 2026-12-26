@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "f861160de399c66775131838",
@@ -296,7 +296,7 @@
     "PlaceBuildingActionFactory": "2ae823f47d38d0cfae50e01d",
     "PlainKindCondition": "d99f22933a2571da803c7495",
     "PlantC4Task": "0940adb732a92d7a3ac7278c",
-    "Player": "640a8f9b20ede5ca9f00ebe1",
+    "Player": "f203c074332c77592a3dbd9a",
     "PlayerDefeatedEvent": "72499c3c1425b19e7f0d67d4",
     "PlayerDroppedEvent": "945de73bf27a758b9518af89",
     "PlayerList": "1eb49563222f9504e4561c51",
