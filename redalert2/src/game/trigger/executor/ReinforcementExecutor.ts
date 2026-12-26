@@ -11,6 +11,11 @@ export class ReinforcementExecutor extends TriggerExecutor {
             console.warn(`${this.getDebugName()} Unknown TeamType "${id}"`);
             return;
         }
+        if (this.action.type === TriggerActionType.ReinforcementByChrono) {
+            const waypoint = this.action.params[6];
+            reinforce(game, type, waypoint >= 0 ? waypoint : undefined, true);
+            return;
+        }
         const atWaypoint = this.action.type === TriggerActionType.ReinforcementAtWaypoint;
         if (atWaypoint && !(this.action.params[6] >= 0)) return;
         reinforce(game, type, atWaypoint ? this.action.params[6] : undefined);

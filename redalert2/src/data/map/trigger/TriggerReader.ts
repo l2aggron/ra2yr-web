@@ -126,6 +126,11 @@ export class TriggerReader {
             if (typeof raw !== 'string')
                 continue;
             const parts = raw.split(',');
+            // The final chrono action can omit its waypoint altogether.
+            const last = 1 + (Number(parts[0]) - 1) * 8;
+            if (parts.length === last + 7 && Number(parts[last]) === TriggerActionType.ReinforcementByChrono) {
+                parts.push('');
+            }
             if (parts.length < 9) {
                 console.warn(`Invalid action ${triggerId}=${raw}. Skipping.`);
             }
@@ -153,7 +158,9 @@ export class TriggerReader {
                                     params[4] || '0',
                                     params[5] || '0',
                                     // SPEC-TRIG-135, 0x6DD5B0 reads these three P7 values with atoi.
-                                    code === 5 || code === 9 || code === 11
+                                    type === TriggerActionType.ReinforcementByChrono && (!params[6] || params[6] === '-1')
+                                        ? -1
+                                        : code === 5 || code === 9 || code === 11
                                         ? parseInt(params[6], 10) || 0
                                         : params[6] ? this.readAZActionParam(params[6]) : 0,
                                 ],

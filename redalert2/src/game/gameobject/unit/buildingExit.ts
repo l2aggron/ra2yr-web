@@ -103,14 +103,14 @@ class GuardExitTask extends ExitFactoryTask {
     getMission(): Mission { return Mission.AreaGuard; }
 }
 
-function exitSubCell(game: Game, exit: Tile, man: any, reserved: number[]): number | undefined {
+export function exitSubCell(game: Game, exit: Tile, man: any, reserved: number[] = [], deck = false): number | undefined {
     const map = game.map;
-    if (!map.terrain.getPassableSpeed(exit, man.rules.speedType, true, false)) return;
-    const obstacles = map.terrain.findObstacles({ tile: exit, onBridge: undefined }, man);
+    if (!map.terrain.getPassableSpeed(exit, man.rules.speedType, true, deck)) return;
+    const obstacles = map.terrain.findObstacles({ tile: exit, onBridge: deck ? map.tileOccupation.getBridgeOnTile(exit) : undefined }, man);
     if (obstacles.some(({ obj }) => !obj.isInfantry() && !obj.isTerrain())) return;
     const occupied = reserved.slice();
     for (const obj of map.getGroundObjectsOnTile(exit)) {
-        if (obj.type === ObjectType.Infantry && !obj.onBridge) {
+        if (obj.type === ObjectType.Infantry && !!obj.onBridge === deck) {
             // Infantry of a house that the man's house is not allied with closes the cell (c:239326-239338).
             if (!game.isAlliedWithObject(man, obj)) return;
             // A man who walks in from another cell holds only the place he heads for.

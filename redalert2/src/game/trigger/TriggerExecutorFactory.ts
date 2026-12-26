@@ -68,6 +68,7 @@ export class TriggerExecutorFactory {
                 return new CreateTeamExecutor(e, t);
             case TriggerActionType.DestroyTeam:
                 return new DestroyTeamExecutor(e, t);
+            case TriggerActionType.ReinforcementByChrono:
             case TriggerActionType.ReinforcementAtWaypoint:
             case TriggerActionType.Reinforcement:
                 return new ReinforcementExecutor(e, t);

@@ -41,31 +41,8 @@ export class ParadropEffect extends SuperWeaponEffect {
         this.passengerRules = e.rules.getObject(this.paradropSquad.inf, ObjectType.Infantry);
         this.passengerCount = this.paradropSquad.num;
     }
-    computeFlightPath(e: Vector2, t: Vector2, i: any): {
-        fromTile: any;
-        toTile: any;
-    } {
-        if (t.equals(e))
-            throw new Error("Source and destination must be different");
-        let r = e.clone().sub(t);
-        const radiusInTiles = i.rules.general.paradrop.paradropRadius / Coords.LEPTONS_PER_TILE;
-        const endPoint = t
-            .clone()
-            .add(r.clone().setLength(r.length() + 2 * radiusInTiles))
-            .floor();
-        let pathTiles = bresenham(t.x, t.y, endPoint.x, endPoint.y)
-            .map((e: any) => i.map.tiles.getByMapCoords(e.x, e.y) ??
-            i.map.tiles.getPlaceholderTile(e.x, e.y));
-        while (pathTiles.length) {
-            const firstTile = pathTiles[0];
-            const worldCoords = Coords.tileToWorld(firstTile.rx + 0.5, firstTile.ry + 0.5);
-            if (i.map.isWithinHardBounds(new Vector2(worldCoords.x, worldCoords.y)))
-                break;
-            pathTiles.shift();
-        }
-        if (!pathTiles.length)
-            throw new Error("No valid paradrop path found");
-        return { fromTile: pathTiles[0], toTile: pathTiles[pathTiles.length - 1] };
+    computeFlightPath(target: Vector2, from: Vector2, game: any) {
+        return paradropFlightPath(target, from, game);
     }
     onTick(gameState: any): boolean {
         if (this.state === ParadropState.Spawning) {
@@ -190,4 +167,31 @@ export class ParadropEffect extends SuperWeaponEffect {
         }
         return null;
     }
+}
+
+export function paradropFlightPath(e: Vector2, t: Vector2, i: any): {
+    fromTile: any;
+    toTile: any;
+} {
+    if (t.equals(e))
+        throw new Error("Source and destination must be different");
+    let r = e.clone().sub(t);
+    const radiusInTiles = i.rules.general.paradrop.paradropRadius / Coords.LEPTONS_PER_TILE;
+    const endPoint = t
+        .clone()
+        .add(r.clone().setLength(r.length() + 2 * radiusInTiles))
+        .floor();
+    let pathTiles = bresenham(t.x, t.y, endPoint.x, endPoint.y)
+        .map((e: any) => i.map.tiles.getByMapCoords(e.x, e.y) ??
+        i.map.tiles.getPlaceholderTile(e.x, e.y));
+    while (pathTiles.length) {
+        const firstTile = pathTiles[0];
+        const worldCoords = Coords.tileToWorld(firstTile.rx + 0.5, firstTile.ry + 0.5);
+        if (i.map.isWithinHardBounds(new Vector2(worldCoords.x, worldCoords.y)))
+            break;
+        pathTiles.shift();
+    }
+    if (!pathTiles.length)
+        throw new Error("No valid paradrop path found");
+    return { fromTile: pathTiles[0], toTile: pathTiles[pathTiles.length - 1] };
 }

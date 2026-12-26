@@ -62,7 +62,9 @@ export class TransportTrait {
         if (isCrushKill(context)) {
             this.destroyPassengersUncredited(world);
         }
-        else if (forceDestroy || hasDeathWeapon || gameObject.zone === ZoneType.Air || isParasite) {
+        // CrashableTrait sets the ground zone before a plane dies on impact.
+        else if (forceDestroy || hasDeathWeapon || gameObject.zone === ZoneType.Air || isParasite ||
+            (gameObject.isAircraft?.() && gameObject.name === world.rules.general.paradrop.paradropPlane)) {
             for (const unit of this.units) {
                 if (hasDeathWeapon && unit.armedTrait) {
                     unit.armedTrait.deathWeapon = undefined;

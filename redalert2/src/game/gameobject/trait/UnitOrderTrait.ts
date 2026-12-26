@@ -21,6 +21,7 @@ interface GameObject {
     unitOrderTrait: UnitOrderTrait;
 }
 interface Task {
+    getSimulationFields?(): number[];
     isCancelling(): boolean;
     cancel(): void;
     status: TaskStatus;
@@ -297,8 +298,7 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
      * SPEC-NET-HASHCOV-2: the order types, the queued count, the task statuses and the
      * waypoint count (-1 with no path). Skipped: targetLinesTask and targetLinesConfig
      * (UI); taskRunner (no state of its own); currentWaypoint (one of the path's waypoints).
-     * ceiling: task internals are not folded, only each task's status; upgrade path: a
-     * getHash per task class.
+     * ceiling: only tasks with getSimulationFields expose more than their status.
      */
     getHash(): number {
         const out: number[] = [this.orders.length];
@@ -308,15 +308,19 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
         out.push(this.queuedOrders.size, this.tasks.length);
         for (const task of this.tasks) {
             out.push(task.status);
+            if (task.getSimulationFields) out.push(...task.getSimulationFields());
         }
         out.push(this.waypointPath ? this.waypointPath.waypoints.length : -1);
         return fnv32a(out);
     }
-    debugGetState(): { orders: number[]; queuedOrders: number; tasks: number[]; waypoints: number } {
+    debugGetState(): { orders: number[]; queuedOrders: number; tasks: number[]; taskFields?: number[][]; waypoints: number } {
         return {
             orders: this.orders.map((order) => Number(order.orderType)),
             queuedOrders: this.queuedOrders.size,
-            tasks: this.tasks.map((task) => task.status),
+            tasks: this.tasks.map(task => task.status),
+            ...(this.tasks.some(task => task.getSimulationFields) && {
+                taskFields: this.tasks.map(task => task.getSimulationFields?.() ?? []),
+            }),
             waypoints: this.waypointPath ? this.waypointPath.waypoints.length : -1,
         };
     }
