@@ -1,3 +1,4 @@
+import '@/game/gameobject/trait/HarvesterTrait';
 import { describe, expect, test } from 'bun:test';
 import { Engine } from '@/engine/Engine';
 import { IniFile } from '@/data/IniFile';
