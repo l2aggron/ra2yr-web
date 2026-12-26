@@ -355,3 +355,13 @@ test('1.6d-6 AC-12 the entry order ends when its building is gone before the uni
     task.children.length = 0; // MoveInsideTask failed: no cell of the target is left
     expect(task.onTick(unit)).toBe(true);
 });
+
+test('Hunt refuses a non-capturable target returned by the weapon scan', () => {
+    const { unit, game, orders, b } = infantry();
+    unit.rules.engineer = true;
+    b.rules.capturable = false;
+    unit.attackTrait.findGreatestThreat = () => ({ target: b });
+    applyMapMission(unit, Mission.Hunt, game);
+    orders.tasks.shift().onTick(unit);
+    expect(orders.tasks.some((t: unknown) => t instanceof CaptureBuildingTask)).toBe(false);
+});

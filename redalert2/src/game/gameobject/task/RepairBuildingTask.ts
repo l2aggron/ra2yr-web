@@ -11,7 +11,7 @@ export class RepairBuildingTask extends EnterBuildingTask {
     }
     isAllowed(e: any): boolean {
         return this.target.cabHutTrait
-            ? this.target.cabHutTrait.canRepairBridge()
+            ? !!this.target.cabHutTrait.findClosestBridgeBounds()
             : e.rules.engineer &&
                 !this.target.isDestroyed &&
                 this.target.rules.repairable &&

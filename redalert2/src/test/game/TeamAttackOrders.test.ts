@@ -22,6 +22,13 @@ import { GarrisonBuildingTask } from '@/game/gameobject/task/GarrisonBuildingTas
 import { GarrisonTrait } from '@/game/gameobject/trait/GarrisonTrait';
 import { BuildingGarrisonEvent } from '@/game/event/BuildingGarrisonEvent';
 
+import { CaptureBuildingTask } from '@/game/gameobject/task/CaptureBuildingTask';
+import { RepairBuildingTask } from '@/game/gameobject/task/RepairBuildingTask';
+import { InfiltrateBuildingTask } from '@/game/gameobject/task/InfiltrateBuildingTask';
+import { PlantC4Task } from '@/game/gameobject/task/PlantC4Task';
+import { RepairOrder } from '@/game/order/RepairOrder';
+import { CaptureOrder } from '@/game/order/CaptureOrder';
+
 function squad(air = false, vehicle = false) {
     const owner = house('ai');
     const enemy = house('enemy');
@@ -777,4 +784,130 @@ test('entry AC-5 after loss of ownership a finished entry yields to attack', () 
     b.owner = enemy;
     team.coordinateAttack();
     expect(attacks()[0]?.obj === b).toBe(true);
+});
+
+function specialist(role: string, side = 'enemy') {
+    const s = squad();
+    const { game, team, owner, enemy, unit } = s;
+    const b = building(side === 'own' ? owner : enemy, 20, 10);
+    Object.assign(enemy, { isNeutral: side === 'neutral', isCombatant: () => side !== 'neutral' });
+    Object.assign(owner, { buildingsCaptured: 0, isCombatant: () => true });
+    if (side === 'ally') game.isAlliedWithObject = () => true;
+    const events: unknown[] = [];
+    Object.assign(game, {
+        areFriendly: game.isAlliedWithObject,
+        gameOpts: { multiEngineer: false },
+        unspawnObject: (u: any) => u.isSpawned = false,
+        events: { dispatch: (e: unknown) => events.push(e) },
+        traits: { get: () => ({ addEventForPlayer() {} }) },
+    });
+    Object.assign(unit.rules, { [role]: true });
+    Object.assign(unit, { c4: role === 'veteran', isInfantry: () => true });
+    if (role === 'engineer' || role === 'agent') unit.primaryWeapon = undefined;
+    Object.assign(b.rules, { capturable: true, spyable: true, repairable: true });
+    Object.assign(b, { healthTrait: { health: 70 }, c4ChargeTrait: {}, buildStatus: BuildStatus.Ready });
+    team.missionTarget = b;
+    return { ...s, b, events };
+}
+
+for (const [role, side, Task] of [
+    ['engineer', 'enemy', CaptureBuildingTask], ['engineer', 'neutral', CaptureBuildingTask],
+    ['engineer', 'own', RepairBuildingTask], ['engineer', 'ally', RepairBuildingTask],
+    ['agent', 'enemy', InfiltrateBuildingTask], ['c4', 'enemy', PlantC4Task],
+    ['veteran', 'enemy', PlantC4Task],
+] as const) {
+    test('specialist AC-1,2,6,8,11,12 ' + role + ' ' + side, () => {
+        const { team, orders, b, enemy } = specialist(role, side);
+        team.coordinateAttack();
+        const task = orders.tasks[0];
+        expect(task).toBeInstanceOf(Task);
+        expect((task as any).target === b).toBe(true);
+        task.status = TaskStatus.Running;
+        for (let i = 0; i < 20; i++) team.coordinateAttack();
+        expect(orders.tasks.length).toBe(1);
+        expect(orders.tasks[0] === task).toBe(true);
+        team.assignMissionTarget(building(enemy, 24, 10));
+        expect(task.status).not.toBe(TaskStatus.Running);
+    });
+}
+for (const side of ['own', 'ally']) {
+    for (const role of ['agent', 'c4']) {
+        test('specialist AC-7,9 ' + role + ' ' + side, () => {
+            const { team, orders } = specialist(role, side);
+            team.coordinateAttack();
+            expect(orders.tasks.length).toBe(0);
+        });
+    }
+}
+for (const side of ['ally', 'enemy']) {
+    test('specialist AC-5 hut ' + side, () => {
+        const { team, orders, b } = specialist('engineer', side);
+        Object.assign(b, { cabHutTrait: {} });
+        team.coordinateAttack();
+        expect(orders.tasks[0]).toBeInstanceOf(RepairBuildingTask);
+    });
+}
+test('specialist AC-10 C4 before guest', () => {
+    const { team, orders, unit, b } = entrySquad(false);
+    Object.assign(unit.rules, { c4: true });
+    Object.assign(b, { c4ChargeTrait: {} });
+    team.coordinateAttack();
+    expect(orders.tasks[0]).toBeInstanceOf(PlantC4Task);
+});
+test('specialist AC-14 bomber remains able after planting', () => {
+    const { team, game, unit, orders, b } = specialist('c4');
+    Object.assign(game.rules, { combatDamage: { c4Delay: 0.03 } });
+    let delay = 0;
+    Object.assign(b, { c4ChargeTrait: { setCharge: (ticks: number) => delay = ticks } });
+    team.coordinateAttack();
+    const task = orders.tasks[0] as PlantC4Task;
+    expect(task).toBeInstanceOf(PlantC4Task);
+    expect(task.onEnter(unit)).toBe(false);
+    expect(delay).toBe(27);
+    task.status = TaskStatus.Finished;
+    team.coordinateAttack();
+    expect(team.stepCompleted).toBe(false);
+});
+test('specialist AC-15 human engineer', () => {
+    const { team, owner, orders } = specialist('engineer');
+    owner.isAi = false;
+    team.coordinateAttack();
+    expect(orders.tasks.some(t => t instanceof CaptureBuildingTask)).toBe(false);
+});
+test('specialist AC-16 intact bridge consumes a scripted engineer only', () => {
+    const { game, unit, b } = specialist('engineer');
+    Object.assign(b, { cabHutTrait: { canRepairBridge: () => false, findClosestBridgeBounds: () => ({}), repairBridge() {} } });
+    unit.owner!.isAi = false;
+    expect(new RepairOrder(game).set(unit, { obj: b }).isAllowed()).toBe(false);
+    unit.owner!.isAi = true;
+    const task = new RepairBuildingTask(game, b);
+    expect(task.isAllowed(unit)).toBe(true);
+    task.onEnter(unit);
+    expect(unit.isSpawned).toBe(false);
+});
+test('specialist AC-13,17 failed capture consumes the last engineer without a capture event', () => {
+    const { game, team, unit, b, enemy, orders, events } = specialist('engineer');
+    Object.assign(b.rules, { capturable: false });
+    unit.owner!.isAi = false;
+    expect(new CaptureOrder(game).set(unit, { obj: b }).isValid()).toBe(false);
+    unit.owner!.isAi = true;
+    team.coordinateAttack();
+    const task = orders.tasks[0] as CaptureBuildingTask;
+    expect(task).toBeInstanceOf(CaptureBuildingTask);
+    expect(task.isAllowed(unit)).toBe(true);
+    task.onEnter(unit);
+    expect(unit.isSpawned).toBe(false);
+    expect(b.owner === enemy).toBe(true);
+    expect((unit.owner as any).buildingsCaptured).toBe(0);
+    expect(events).toEqual([]);
+    team.coordinateAttack();
+    expect(team.stepCompleted).toBe(true);
+});
+test('specialist DefuseKit cannot restart a repair every eight ticks', () => {
+    const { team, unit, game } = specialist('engineer', 'own');
+    unit.primaryWeapon = {};
+    unit.attackTrait.illegal = true;
+    game.currentTick = 4;
+    team.coordinateAttack();
+    expect(team.restartLine).toBe(false);
 });

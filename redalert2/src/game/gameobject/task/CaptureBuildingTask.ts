@@ -13,7 +13,6 @@ export class CaptureBuildingTask extends EnterBuildingTask {
     }
     isAllowed(e: any): boolean {
         return (e.rules.engineer &&
-            this.target.rules.capturable &&
             !this.target.isDestroyed &&
             this.target.buildStatus !== BuildStatus.BuildDown &&
             !this.game.areFriendly(e, this.target));
@@ -35,6 +34,8 @@ export class CaptureBuildingTask extends EnterBuildingTask {
                 return;
             }
         }
+        // Scripted entry consumes the engineer even when ownership cannot change.
+        if (!this.target.rules.capturable) return;
         t.owner.buildingsCaptured++;
         const oldOwner = this.target.owner;
         this.game.changeObjectOwner(this.target, t.owner);

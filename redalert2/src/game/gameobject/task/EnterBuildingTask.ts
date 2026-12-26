@@ -1,4 +1,5 @@
 import { Mission } from "@/game/type/Mission";
+import { WaitTicksTask } from "./system/WaitTicksTask";
 import { Task } from "./system/Task";
 import { MoveOutsideTask } from "./move/MoveOutsideTask";
 import { MoveInsideTask } from "./move/MoveInsideTask";
@@ -58,7 +59,16 @@ export class EnterBuildingTask extends Task {
             this.preventOpportunityFire = true;
         }
         else {
-            // The approach is over and the unit is not inside: the building is gone, or no path leads in.
+            // A team immediately replaces a failed approach. On a disconnected island
+            // keep this order until the next mission poll to avoid repeated path searches.
+            if (gameObject.team?.focus === this.target && this.target.isSpawned && !this.isCancelling()) {
+                const mission = this.getMission() === Mission.Sabotage ? Mission.Sabotage : Mission.Capture;
+                const ticks = Math.trunc(this.game.rules.missionControl(mission).rate * 900);
+                // The wait completes in n + 1 ticks. Reissuing and starting the move take two more.
+                this.children.push(new WaitTicksTask(Math.max(0, ticks - 3)));
+                this.aborted = true;
+                return false;
+            }
             return true;
         }
         return false;

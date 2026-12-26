@@ -16,8 +16,8 @@ import { ZoneType } from "@/game/gameobject/unit/ZoneType";
 import type { Tile } from "@/game/map/Tile";
 import { aircraftIdleMission, idleOrder, infantryIdleMission, vehicleIdleMission, type IdleChoice, type IdleOrder, type IdleRules, type IdleView } from "@/game/team/idleMission";
 import { SCRIPT_ACTION_COUNT, scriptActions } from "@/game/team/scriptActions";
-import { huntGarrison } from "./greatestThreat";
-import { prepareBuildingEntry } from "./scriptEnterBuilding";
+import { EnterBuildingTask } from "@/game/gameobject/task/EnterBuildingTask";
+import { buildingEntryTask, prepareBuildingEntry } from "./scriptEnterBuilding";
 import { GarrisonBuildingTask } from "@/game/gameobject/task/GarrisonBuildingTask";
 import { AbsorbIntoBuildingTask } from "@/game/gameobject/task/AbsorbIntoBuildingTask";
 import { EnterBunkerTask } from "@/game/gameobject/task/EnterBunkerTask";
@@ -110,6 +110,7 @@ export interface TeamMember {
         harvester?: boolean;
         /** InfantryType+0xEC3 `Engineer` (EnterIdleMode, SPEC-TEAM-77). */
         engineer?: boolean;
+        agent?: boolean;
         occupier?: boolean;
         /** AircraftType+0x3E8 `Dock` (EnterIdleMode, SPEC-TEAM-78). */
         dock?: readonly string[];
@@ -1461,7 +1462,7 @@ export class Team {
                 // An entry order sets NavCom to the building itself (SPEC-TEAM-94).
                 const navMatch = (!!nav && !!oldTile && sameCell(nav, oldTile)) ||
                     (oldObject && member.unitOrderTrait?.getTasks().some(task =>
-                        task instanceof GarrisonBuildingTask && isLive(task) && task.target === old));
+                        task instanceof EnterBuildingTask && isLive(task) && task.target === old));
                 if (tarCom || navMatch) {
                     this.queueGuard(member);
                     if (tarCom) {
@@ -1546,7 +1547,9 @@ export class Team {
         const obj = this.focus && isTargetObject(this.focus) ? this.focus : undefined;
         const tile = this.targetTile(this.focus);
         const target = tile && this.game.createTarget(obj, tile);
-        if (this.game.currentTick % 8 === 4 && leader && leader.attackTrait?.isFireIllegal(leader, target, this.game)) {
+        if (this.game.currentTick % 8 === 4 && leader && leader.attackTrait?.isFireIllegal(leader, target, this.game) &&
+            // DefuseKit cannot fire at a building. Its fire error must not restart an entry.
+            !(obj?.type === ObjectType.Building && buildingEntryTask(leader, obj, this.game))) {
             this.restartLine = true;
         }
         if (!this.focus || !leader) {
@@ -1588,12 +1591,12 @@ export class Team {
 
         const attack = member.attackTrait;
         // Infantry Mission_Attack 0x51F3E0 runs before weapon selection.
-        // ceiling: Engineer, Agent and C4 still need Infiltrate and Sabotage.
-        if (obj?.type === ObjectType.Building && huntGarrison(member, obj, this.game)) {
+        const entry = obj?.type === ObjectType.Building && buildingEntryTask(member, obj, this.game);
+        if (entry) {
             if (!orders || !prepareBuildingEntry(this, member)) return;
             this.applyIdleOrder(member, "guard");
             if (attack?.currentTarget) attack.dropTarget(member, attack.currentTarget.obj);
-            orders.addTask(new GarrisonBuildingTask(this.game, obj));
+            orders.addTask(entry);
             return;
         }
         // TechnoClass::AI, c:630455-630491. The secondary warhead flag

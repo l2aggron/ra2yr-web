@@ -1,10 +1,15 @@
 import { ObjectType } from "@/engine/type/ObjectType";
+import { huntGarrison } from "./greatestThreat";
+import { CaptureBuildingTask } from "@/game/gameobject/task/CaptureBuildingTask";
+import { RepairBuildingTask } from "@/game/gameobject/task/RepairBuildingTask";
+import { InfiltrateBuildingTask } from "@/game/gameobject/task/InfiltrateBuildingTask";
+import { PlantC4Task } from "@/game/gameobject/task/PlantC4Task";
 import type { Game } from "@/game/Game";
 import { AbsorbIntoBuildingTask } from "@/game/gameobject/task/AbsorbIntoBuildingTask";
 import { EnterBunkerTask } from "@/game/gameobject/task/EnterBunkerTask";
 import { EnterRecyclerTask } from "@/game/gameobject/task/EnterRecyclerTask";
 import { GarrisonBuildingTask } from "@/game/gameobject/task/GarrisonBuildingTask";
-import { coordsOf, distance3, isHumanControlled, isLive, type Team, type TeamMember } from "./Team";
+import { coordsOf, distance3, isHumanControlled, isLive, type Team, type TeamGame, type TeamMember } from "./Team";
 import type { ScriptLine } from "./TeamTypes";
 
 // Retail reserves a bunker by radio before the next search. A live
@@ -80,6 +85,26 @@ export function enterBuilding(team: Team, { action }: ScriptLine): void {
         orders.addTask(best);
     }
     team.stepCompleted = true;
+}
+
+/** Infantry Mission_Attack (0x51F3E0). Entry checks run at the door. */
+export function buildingEntryTask(member: TeamMember, building: any, game: TeamGame) {
+    if (member.type !== ObjectType.Infantry) return;
+    const allied = game.isAlliedWithObject(member, building);
+    // ceiling: without CanC4 the bomber can still fire instead of entering and leaving.
+    if ((member.c4 || member.rules.c4) && building.c4ChargeTrait && !building.rules.invisibleInGame && !allied)
+        return new PlantC4Task(game, building);
+    if (isHumanControlled(member.owner!, game.isCampaign)) return;
+    if (huntGarrison(member, building, game)) return new GarrisonBuildingTask(game, building);
+    if (member.rules.engineer) {
+        // ceiling: repair at the door still requires Repairable and mutual friendship for combatants.
+        if (building.cabHutTrait || allied || (building.garrisonTrait && !building.owner.isCombatant()))
+            return new RepairBuildingTask(game, building);
+        return new CaptureBuildingTask(game, building);
+    }
+    // ceiling: Enter (7) stands for Capture (8). A non-Spyable building turns the spy away.
+    // Allied spies and bombers wait in place instead of approaching the building.
+    if (member.rules.agent && !allied) return new InfiltrateBuildingTask(game, building);
 }
 
 export function prepareBuildingEntry(team: Team, member: TeamMember): boolean {

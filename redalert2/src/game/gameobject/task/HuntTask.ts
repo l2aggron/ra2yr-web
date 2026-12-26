@@ -112,7 +112,7 @@ export class HuntTask extends Task {
                 next = new GarrisonBuildingTask(game, target);
             } else if (!force && infantry && rules.engineer && !unit.c4 && !rules.c4) {
                 const capture = new CaptureBuildingTask(game, target);
-                if (capture.isAllowed(unit)) next = capture;
+                if (target.rules.capturable && capture.isAllowed(unit)) next = capture;
             } else if (!force && infantry && (unit.c4 || rules.c4) && building &&
                 target.c4ChargeTrait && (!game.areFriendly(target, unit) || target.cabHutTrait)) {
                 next = new PlantC4Task(game, target);

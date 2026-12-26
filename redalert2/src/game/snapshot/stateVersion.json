@@ -1,5 +1,5 @@
 {
-  "version": 8,
+  "version": 9,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -455,7 +455,7 @@
     "TaskForce": "9daaec95db0ca17f63d664f7",
     "TaskGroup": "d6897b703db5578eb15b07b3",
     "TaskRunner": "589d8a27aca7f0404b9862cf",
-    "Team": "47d9c280fe0e6eb03792dfd0",
+    "Team": "96ee70edf27ed973f67a1a61",
     "TeamData": "7d1d6602d25a691097027d2d",
     "TeamLeavesMapCondition": "2f6675b8ee409b7ab76983ea",
     "TeamType": "db6e3a915ad32eee8e4f7163",
