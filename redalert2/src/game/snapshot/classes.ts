@@ -190,6 +190,7 @@ import { LocalVariableCondition } from '@/game/trigger/condition/LocalVariableCo
 import { Locomotor } from '@/game/gameobject/locomotor/Locomotor';
 import { LocomotorFactory } from '@/game/gameobject/locomotor/LocomotorFactory';
 import { LosHelper } from '@/game/gameobject/unit/LosHelper';
+import { FullPowerCondition } from '@/game/trigger/condition/FullPowerCondition';
 import { LowPowerCondition } from '@/game/trigger/condition/LowPowerCondition';
 import { MagnetizedTrait } from '@/game/gameobject/trait/MagnetizedTrait';
 import { MapApi } from '@/game/api/MapApi';
@@ -701,6 +702,7 @@ export const classes = new Map<string, Function>([
     ['Locomotor', Locomotor],
     ['LocomotorFactory', LocomotorFactory],
     ['LosHelper', LosHelper],
+    ['FullPowerCondition', FullPowerCondition],
     ['LowPowerCondition', LowPowerCondition],
     ['MagnetizedTrait', MagnetizedTrait],
     ['MapApi', MapApi],

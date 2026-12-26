@@ -457,12 +457,12 @@ test('fixture afterTick queued after the drain runs on the restored next tick', 
     a.world.player = { production: {}, buildings: [{ helipadTrait: {}, dockTrait: { numberOfDocks: 3 } }] };
     function tick(game: any, trigger: () => void) {
         Object.assign(game, {
-            afterTick: Game.prototype.afterTick, isCampaign: true, teams: [], updatableObjects: [],
+            clearShroudedSelections() {}, afterTick: Game.prototype.afterTick, isCampaign: true, teams: [], updatableObjects: [],
             botManager: { update() {} }, traits: new Traits(), playerList: { getCombatants: () => [] },
             triggers: { update: trigger }, countdownTimer: { update() {} },
         });
         Game.prototype.update.call(game);
-        for (const key of ['afterTick', 'botManager', 'playerList', 'triggers', 'countdownTimer']) delete game[key];
+        for (const key of ['clearShroudedSelections', 'afterTick', 'botManager', 'playerList', 'triggers', 'countdownTimer']) delete game[key];
     }
     tick(a, () => (ProductionTrait.prototype as any).updateAircraftQueueMaxSize(a.world.player, a));
     restore(b, encode(a));
