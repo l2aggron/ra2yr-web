@@ -2,7 +2,7 @@ import { QueueType, ProductionQueue } from './ProductionQueue';
 import { BuildCat, FactoryType } from '../../rules/TechnoRules';
 import { ObjectType } from '@/engine/type/ObjectType';
 import { EventDispatcher } from '@/util/event';
-import { fnv32a, pushHashDouble } from '@/util/math';
+import { fnv32a, pushHashDouble, pushHashString } from '@/util/math';
 import { PrereqCategory } from '@/game/rules/GeneralRules';
 import { SideType } from '@/game/SideType';
 const PREREQ_MAP = new Map()
@@ -12,7 +12,13 @@ const PREREQ_MAP = new Map()
     .set("RADAR", PrereqCategory.Radar)
     .set("TECH", PrereqCategory.Tech)
     .set("PROC", PrereqCategory.Proc);
+export function productionTechLevel(production: Production, type: { techLevel: number }): number {
+    return production.techLevels?.get(type) ?? type.techLevel;
+}
+
 export class Production {
+    // The map is shared by this game's production instances, never the rules.
+    declare techLevels?: Map<any, number>;
     private player: any;
     /** The highest TechLevel the house may build: a campaign house's own `TechLevel=` (house+0x1D4), else the mp dialog value. */
     public readonly maxTechLevel: number;
@@ -126,9 +132,10 @@ export class Production {
         if (this.hasPrerequisiteOverride(object) || this.hasSecretLabFor(object)) {
             return !(object.buildLimit === 0 && !this.player.isAi);
         }
+        const level = productionTechLevel(this, object);
         return (object.isAvailableTo(this.player.country) &&
-            object.techLevel !== -1 &&
-            object.techLevel <= this.maxTechLevel &&
+            level !== -1 &&
+            level <= this.maxTechLevel &&
             !(object.buildLimit === 0 && !this.player.isAi) &&
             !this.isSuperWeaponBuildingBanned(object) &&
             this.hasFactoryFor(object) &&
@@ -315,6 +322,13 @@ export class Production {
         }
         out.push(this.veteranTypes.size, ...this.veteranTypes);
         out.push(this.stolenTech.size, ...this.stolenTech);
+        if (this.techLevels) {
+            for (const [type, level] of [...this.techLevels].sort(([a], [b]) =>
+                a.type - b.type || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+                out.push(type.type, level);
+                pushHashString(out, type.name);
+            }
+        }
         return fnv32a(out);
     }
     debugGetState() {

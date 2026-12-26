@@ -63,9 +63,17 @@ import { WinnerLoserExecutor } from "@/game/trigger/executor/WinnerLoserExecutor
 import { ScreenActionExecutor } from './executor/ScreenActionExecutor';
 import { FlashTeamExecutor } from './executor/FlashTeamExecutor';
 import { SetBaseCentreExecutor, ClearBaseCentreExecutor } from './executor/BaseCentreExecutor';
+import { SuperWeaponActionExecutor, SetTechLevelExecutor } from './executor/SuperWeaponActionExecutor';
 export class TriggerExecutorFactory {
     create(e: any, t: any) {
         switch (e.type) {
+            case TriggerActionType.SetTechLevel:
+                return new SetTechLevelExecutor(e, t);
+            case TriggerActionType.SetSuperWeaponCharge:
+            case TriggerActionType.SetSuperWeaponTime:
+            case TriggerActionType.SetSuperWeaponTarget:
+            case TriggerActionType.ClearSuperWeaponTarget:
+                return new SuperWeaponActionExecutor(e, t);
             case TriggerActionType.AllToHunt:
                 return new AllToHuntExecutor(e, t);
             case TriggerActionType.DestroyBuildings:

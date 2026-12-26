@@ -79,6 +79,9 @@ export class SuperWeaponsTrait {
         return [...t.owner.buildings].find((e: any) => !(e.superWeaponTrait?.getSuperWeapon(e) !== t ||
             (e.warpedOutTrait.isActive() && t.rules.isPowered)));
     }
+    hasActiveEffect(type: SuperWeaponType): boolean {
+        return this.effects.some(effect => effect.type === type && effect.status !== EffectStatus.Finished);
+    }
     private addEffect(e: SuperWeaponEffect) {
         this.effects.push(e);
     }

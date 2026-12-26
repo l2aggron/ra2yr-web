@@ -1,3 +1,4 @@
+import { fireSuperWeapons } from '../house/fireSuperWeapons';
 import { fnv32a } from '@/util/math';
 import { AllianceStatus } from '@/game/Alliances';
 import type { Player } from '@/game/Player';
@@ -28,8 +29,8 @@ const AI_TIMER_ROLL_MAX = 7;
  * ceiling: a defeated house runs no step here; whether retail still runs
  * HouseClass::AI for one was not read. Its enemy cannot matter, it owns
  * nothing that targets.
- * ceiling: the other readers of +0x5600 - TeamType targets, the AI
- * superweapon targets, the AI base planning, the Hunter-Seeker, and the
+ * ceiling: the other readers of +0x5600 - TeamType targets, automatic
+ * superweapon targeting, the AI base planning, the Hunter-Seeker, and the
  * `+0x249` rule in CanAutoTargetObject @0x6F7CA0 - are not modelled
  * (kflow/specs/targeting.md, Known gaps).
  */
@@ -49,6 +50,7 @@ export class HouseAngerTrait {
                 continue;
             }
             this.aiStep(house, game);
+            if (game.isCampaign) fireSuperWeapons(house, game);
             this.nextStepTick.set(house,
                 game.currentTick + AI_TIMER_BASE + game.generateRandomInt(AI_TIMER_ROLL_MIN, AI_TIMER_ROLL_MAX));
         }

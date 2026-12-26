@@ -9,6 +9,8 @@ export class IqRules {
     // constructor default 5, stock 5. A skirmish computer house gets this IQ
     // (AssignSessionHouses, asm:1115326-1115332).
     public maxIqLevels: number = 5;
+    // Rules+0x1438 (asm:1062756-1062758, 1079812-1079820).
+    public superWeapons = 4;
     // Retail Rules+0x144C, `Scatter` (reader asm:1079851-1079859), constructor
     // default 3, stock 2. CellClass::ScatterContent (0x481670) lets an
     // occupant whose house IQ is at least this scatter.
@@ -29,6 +31,7 @@ export class IqRules {
     public harvester = 3;
     readIni(ini: any): this {
         this.maxIqLevels = ini.getNumber("MaxIQLevels", this.maxIqLevels);
+        this.superWeapons = Math.trunc(ini.getNumber("SuperWeapons", this.superWeapons));
         this.harvester = Math.trunc(ini.getNumber("Harvester", this.harvester));
         this.production = Math.trunc(ini.getNumber("Production", this.production));
         this.scatter = ini.getNumber("Scatter", this.scatter);

@@ -1,5 +1,7 @@
-import { fnv32a } from '@/util/math';
+import { fnv32a, pushHashString } from '@/util/math';
 export class SuperWeaponsTrait {
+    readonly rechargeTimes = new Map<string, number>();
+    declare superWeaponTarget?: { rx: number; ry: number };
     private superWeapons: Map<string, any>;
     constructor() {
         this.superWeapons = new Map();
@@ -39,6 +41,12 @@ export class SuperWeaponsTrait {
                 superWeapon.oneTimeOnly ? 1 : 0,
             );
         }
+        // Empty fields append nothing to legacy skirmish hashes.
+        for (const name of [...this.rechargeTimes.keys()].sort()) {
+            pushHashString(out, name);
+            out.push(this.rechargeTimes.get(name)!);
+        }
+        if (this.superWeaponTarget) out.push(this.superWeaponTarget.rx, this.superWeaponTarget.ry);
         return fnv32a(out);
     }
     debugGetState(): {

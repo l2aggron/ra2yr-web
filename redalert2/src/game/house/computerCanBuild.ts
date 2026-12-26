@@ -1,3 +1,4 @@
+import { productionTechLevel } from '@/game/player/production/Production';
 import type { Player } from "@/game/Player";
 import type { TechnoRules } from "@/game/rules/TechnoRules";
 
@@ -11,6 +12,7 @@ export function computerCanBuild(house: Player, type: TechnoRules): boolean {
     }
     // ceiling: trace the house masks (+0x2C4..+0x2D0) that widen RequiredHouses.
     const production = house.production!;
-    return type.techLevel !== -1 && production.meetsStolenTech(type)
-        && type.isAvailableTo(house.country!) && type.techLevel <= production.maxTechLevel;
+    const level = productionTechLevel(production, type);
+    return level !== -1 && production.meetsStolenTech(type)
+        && type.isAvailableTo(house.country!) && level <= production.maxTechLevel;
 }

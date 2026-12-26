@@ -127,6 +127,8 @@ export class Game {
     public teamData?: TeamData;
     declare aiTriggers?: import("./team/AiTriggerSelection").AiTriggerSelection;
     declare houseProduction?: HouseProduction;
+    // Action 106. Shared and hashed through the houses' production state.
+    declare techLevels?: Map<any, number>;
     // The live teams in creation order, retail's TeamClass vector (game/team/Team.ts, SPEC-TEAM-44).
     public teams: Team[] = [];
     public localPlayer: any;

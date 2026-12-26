@@ -1,5 +1,6 @@
 import { ObjectType } from "@/engine/type/ObjectType";
 import type { Game } from "@/game/Game";
+import { productionTechLevel } from '@/game/player/production/Production';
 import type { Player } from "@/game/Player";
 import type { TechnoRules } from "@/game/rules/TechnoRules";
 import { SideType } from "@/game/SideType";
@@ -55,7 +56,7 @@ export function chooseHarvester(house: Player, game: Game, noOre: boolean): Tech
         const target = refinery(game, parent, side)
             ? (general.harvestersPerRefinery[d] ?? 0) * destinations : cap;
         if (house.iq < rules.iq.harvester || noOre || isHumanControlled(house, game.isCampaign)) return;
-        if (gatherers >= target || (own.techLevel >>> 0) > (house.production!.maxTechLevel >>> 0)) return;
+        if (gatherers >= target || (productionTechLevel(house.production!, own) >>> 0) > (house.production!.maxTechLevel >>> 0)) return;
         return own;
     }
     if (gatherers >= cap) return;
