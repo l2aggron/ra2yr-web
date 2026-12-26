@@ -110,6 +110,23 @@ def summarize(lines):
     return files == want
 
 
+def rerun_killed(sha, code, lines):
+    """Run each file whose worker the host killed once more, alone. Return (exit code, all lines).
+
+    The mission tests take gigabytes, and three at once can exceed the memory of the host. A killed
+    worker is no verdict on the code; only the run of the file alone is one. Real failures stay red.
+    """
+    killed = [m[1] for line in lines if (m := re.match(r"\u2717 (\S+) \(worker crashed: SIGKILL\)", line))]
+    failed = sum(int(m[1]) for line in lines if (m := re.fullmatch(r"\s*(\d+) fail", line)))
+    for name in killed:
+        print(f"[hermes-test] the host killed the worker of {name}; it runs again alone")
+        again, extra = run_host(host_script(sha, ["bash", "-c", f"bun test --timeout 400000 {shlex.quote('./' + name)} 2>&1"]))
+        print("  " + "  ".join(line.strip() for line in extra if re.fullmatch(r"\s*\d+ (pass|fail)", line)), f"(exit {again})")
+        lines = lines + extra
+        failed -= again == 0
+    return (0 if killed and failed == 0 else code), lines
+
+
 def main(argv):
     if argv and argv[0] != "--":
         sys.exit(__doc__)
@@ -121,13 +138,16 @@ def main(argv):
     subprocess.run(["git", "push", "-q", "--force", f"ssh://{HOST}/~/{CHECKOUT}", f"{sha}:refs/hermes-test/snap"],
                    check=True, env={**os.environ, "GIT_LFS_SKIP_PUSH": "1"})  # the host has no LFS; it gets pointers
     code, lines = run_host(host_script(sha, command))
+    first = lines
+    if not command:
+        code, lines = rerun_killed(sha, code, lines)
     log = os.path.join(tempfile.gettempdir(), f"hermes-test-{os.path.basename(os.getcwd())}{'-cmd' if command else ''}.log")
     with open(log, "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     if command:
         print("\n".join(lines))
         return code
-    complete = summarize(lines)
+    complete = summarize(first)
     if code or not complete:
         start = 0  # the first line after the previous verdict: the output of the current test
         for i, line in enumerate(lines):
