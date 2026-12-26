@@ -98,8 +98,10 @@ export async function run({ page, config, log, expect, missionErrors }) {
             const advanced = window.__missionTurn(stamp);
             state.tick = game.currentTick;
             step();
-            if (state.attack && !state.impact && window.__e2eCast.target.isDestroyed) {
-                state.impact = state.tick;
+            if (state.attack && !state.impact && window.__e2eCast.target.isDestroyed) state.impact = state.tick;
+            // Half a second of play shows the explosion before the hold.
+            if (state.impact && !state.shown && !state.end && state.tick >= state.impact + 30) {
+                state.shown = true;
                 state.hold = 'impact';
             }
             return advanced;
@@ -132,14 +134,22 @@ export async function run({ page, config, log, expect, missionErrors }) {
             // Scouting in the walk already required natural visibility before the order.
             // ceiling: revealCast also clears the surrounding tiles for the recording.
             clear = (await revealCast(page)).clear;
-            visible = (await frameCast(page)).visible;
+            // A scripted camera glide writes the pan on every render, even while the turns are held.
+            // An instant pan event replaces it, as a later trigger would.
+            await page.evaluate(async () => {
+                const { TriggerCameraPanEvent } = await import('/src/game/event/TriggerScreenEvents.ts');
+                window.__ra2debug.game.events.dispatch(new TriggerCameraPanEvent(window.__e2eCast.target.tile));
+            });
+            const framed = await frameCast(page);
             await page.waitForTimeout(4000);
             await shot('attack');
+            const kept = await page.evaluate(() => window.__ra2debug.worldScene.cameraPan.getPan());
+            visible = framed.visible && kept.x === framed.pan.x && kept.y === framed.pan.y;
             await release();
         } else if (state.hold === 'impact') {
             log('Target destroyed at ' + time(state.impact));
             await caption(page, label(10, state.attack.id, state.attack.name + ' destroyed'));
-            await page.waitForTimeout(4000);
+            await page.waitForTimeout(1500);
             await release();
         }
         await page.waitForTimeout(250);
