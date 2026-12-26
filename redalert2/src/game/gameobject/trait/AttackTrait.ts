@@ -1201,6 +1201,9 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                 }
             }
         }
+        // EvaluateTarget, asm:1312855-1312870, before quarry bonuses.
+        const house = shooter.owner;
+        if (score !== -Infinity && house?.allToHunt && house.enemyHouse && candidate.owner !== house.enemyHouse) return 1;
         return score;
     }
     updateDistributedFireHistory(e: {

@@ -1,3 +1,4 @@
+import { ObjectType } from "@/engine/type/ObjectType";
 import { HuntTask } from "@/game/gameobject/task/HuntTask";
 import { StandingMissionTask } from "./StandingMission";
 import type { Task } from "./system/Task";
@@ -10,6 +11,35 @@ interface MapMissionObject {
     guardMode: boolean;
     attackTrait?: unknown;
     unitOrderTrait: { addTask(task: Task): void };
+}
+
+type OrderedUnit = MapMissionObject & {
+    unitOrderTrait: { clearOrders(): void; cancelAllTasks(): void };
+};
+
+/** Stop before a replacement mission, shared by script 11 and trigger 6. */
+export function replaceMission(obj: OrderedUnit, mission: Mission, game: unknown): void {
+    obj.unitOrderTrait.clearOrders();
+    obj.unitOrderTrait.cancelAllTasks();
+    obj.guardMode = false;
+    applyMapMission(obj, mission, game);
+}
+
+/** Foot orders in 0x501400 and UnloadUnits(1, 0) (c:74985-74990). */
+export function queueAllToHunt<T extends OrderedUnit & { type: ObjectType; team?: { liberateMember(unit: T): void } }>(
+    obj: T, game: unknown,
+): void {
+    obj.team?.liberateMember(obj);
+    if (canHoldHunt(obj)) {
+        replaceMission(obj, Mission.Hunt, game);
+    } else if (obj.type === ObjectType.Vehicle) {
+        // A miner without DeploysInto falls through to Foot Hunt (c:683606-683608).
+        // HuntTask already marches campaign AI to the human base (c:178174-178184).
+        replaceMission(obj, Mission.Guard, game);
+        obj.unitOrderTrait.addTask(new HuntTask(game));
+    }
+    // ceiling: other unarmed types outside canHoldHunt keep their work.
+    // Read their Hunt handlers before extending the vehicle case to them.
 }
 
 export function canHoldHunt(obj: Pick<MapMissionObject, "attackTrait" | "rules">): boolean {

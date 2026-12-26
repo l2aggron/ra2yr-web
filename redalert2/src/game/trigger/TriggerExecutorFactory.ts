@@ -13,6 +13,8 @@ import { DestroyObjectExecutor } from "@/game/trigger/executor/DestroyObjectExec
 import { DestroyTagExecutor } from "@/game/trigger/executor/DestroyTagExecutor";
 import { DestroyTriggerExecutor } from "@/game/trigger/executor/DestroyTriggerExecutor";
 import { DetonateWarheadExecutor } from "@/game/trigger/executor/DetonateWarheadExecutor";
+import { AllToHuntExecutor } from './executor/AllToHuntExecutor';
+import { WakeupSelfExecutor } from './executor/WakeupSelfExecutor';
 import { EvictOccupiersExecutor } from "@/game/trigger/executor/EvictOccupiersExecutor";
 import { MakeEnemyExecutor } from "@/game/trigger/executor/MakeEnemyExecutor";
 import { DestroyAllOfHouseExecutor } from "@/game/trigger/executor/DestroyAllOfHouseExecutor";
@@ -64,6 +66,8 @@ import { SetBaseCentreExecutor, ClearBaseCentreExecutor } from './executor/BaseC
 export class TriggerExecutorFactory {
     create(e: any, t: any) {
         switch (e.type) {
+            case TriggerActionType.AllToHunt:
+                return new AllToHuntExecutor(e, t);
             case TriggerActionType.DestroyBuildings:
                 return new DestroyBuildingsExecutor(e, t);
             case TriggerActionType.DestroyLandUnits:
@@ -209,6 +213,8 @@ export class TriggerExecutorFactory {
                 return new CreateCrateExecutor(e, t);
             case TriggerActionType.IronCurtainAt:
                 return new IronCurtainExecutor(e, t);
+            case TriggerActionType.WakeupSelf:
+                return new WakeupSelfExecutor(e, t);
             case TriggerActionType.EvictOccupiers:
                 return new EvictOccupiersExecutor(e, t);
             case TriggerActionType.Cheer:

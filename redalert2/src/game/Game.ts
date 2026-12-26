@@ -57,7 +57,7 @@ import { NotifyObjectTraitAdd } from "./trait/interface/NotifyObjectTraitAdd";
 import { RadarOnOffEvent } from "./event/RadarOnOffEvent";
 // Last: it reaches the move tasks, which must not load before the traits above (AppBootImports.test.ts).
 import { updateComputerHouses, type HouseProduction } from "./house/HouseProduction";
-import { applyMapMission } from "./gameobject/task/StandingMissionTask";
+import { applyMapMission, queueAllToHunt } from "./gameobject/task/StandingMissionTask";
 /**
  * One deferred call of `Game.afterTick`. The hash reads `kind` and `subjectId` only.
  * The action affects later checkpoints through the fields it writes.
@@ -1346,6 +1346,30 @@ export class Game {
             }
         });
     }
+    /** Action 6, HouseClass 0x501400. */
+    allToHunt(house: Player): void {
+        const objects = technosMapFirst(this.getAllPlayers()).sort((a, b) => b.id - a.id);
+        let warhead: Warhead | null | undefined;
+        for (const obj of objects) {
+            if (obj.isDestroyed || !obj.isSpawned || obj.limboData || obj.owner !== house) continue;
+            if (house.isAi && obj.rules.insignificant && obj.mindControllableTrait?.isPermanent()) {
+                if (warhead === undefined) warhead = defeatWarhead(this, house);
+                hitPlacedAsset(this, obj, warhead, obj.rules.strength);
+            } else if (!obj.isBuilding()) {
+                queueAllToHunt(obj, this);
+            } else if (obj.garrisonTrait?.units.length) {
+                const occupants = obj.garrisonTrait.units.slice().reverse();
+                // UnloadUnits(1, 0) kills trapped occupants and hunts with survivors.
+                obj.garrisonTrait.evacuate(this, false);
+                for (const unit of occupants) {
+                    if (!unit.isDestroyed && unit.isSpawned && !unit.limboData) {
+                        queueAllToHunt(unit, this);
+                    }
+                }
+            }
+        }
+        house.allToHunt = true;
+    }
     /** Actions 120..122 walk TechnoClass in creation order, including new crew. */
     destroyHouseAssets(player: Player, matches: (obj: any) => boolean): void {
         let warhead: Warhead | null | undefined;
@@ -1632,14 +1656,14 @@ function technosMapFirst(players: any[]): any[] {
  *   only (c:678985-678992, c:679022): the passengers die inside and no crew
  *   pilot leaves. Here every non-building takes that branch.
  */
-function hitPlacedAsset(game: Game, obj: any, c4Warhead: Warhead | null): void {
+function hitPlacedAsset(game: Game, obj: any, c4Warhead: Warhead | null, damage?: number): void {
     if (obj.absorbTrait) destroyAbsorbedContents(game, obj);
     if (!c4Warhead) {
         game.destroyObject(obj, undefined, true);
         return;
     }
     const health = obj.healthTrait;
-    health.inflictDamage(health.getHitPoints(), undefined, game);
+    health.inflictDamage(damage ?? health.getHitPoints(), undefined, game);
     // A damage trait can end the object before the death half runs.
     if (!obj.isDestroyed) {
         c4Warhead.killTarget(obj, undefined, game as any, false, !obj.isBuilding());

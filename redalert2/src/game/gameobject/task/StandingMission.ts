@@ -49,9 +49,8 @@ interface StandingUnit {
  * whole queue (UnitOrderTrait onBeforeTeleport), and an owner change is the port's Stop; retail
  * FootClass::SetOwningHouse 0x4DBED0 (c:182866-182905) writes no mission. Upgrade path: a
  * mission field on the unit, once more than the queue must read it.
- * ceiling: nothing wakes a Sleep or Harmless unit but an order, a scatter or a move: the trigger
- * actions 81 "Wakeup self" and 6 "All to Hunt" are not ported. Upgrade path: row 3.2
- * (actions-rest) ends this task when it ports them.
+ * Action 81 ends Sleep and Harmless on the holders of the firing tag (SPEC-TRIG-161).
+ * Sticky and orders behind the standing task stay in the queue.
  * ceiling: a Sticky infantryman runs no idle action (IdleActionTrait reads "no task"); retail
  * runs ProcessIdleAction from Mission_Guard, which Sticky shares. Upgrade path: IdleActionTrait
  * reads `currentMission`.

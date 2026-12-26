@@ -6,7 +6,7 @@ import { findEnemyStructure } from "./enemyStructure";
 import { ObjectType } from "@/engine/type/ObjectType";
 import type { Game } from "@/game/Game";
 import { boardTransport, deployMembers, unload } from "./scriptTransport";
-import { applyMapMission, canHoldHunt } from "@/game/gameobject/task/StandingMissionTask";
+import { replaceMission, canHoldHunt } from "@/game/gameobject/task/StandingMissionTask";
 import type { Task } from "@/game/gameobject/task/system/Task";
 import { X87Chop } from "@/game/math/X87Chop";
 import { isTargetObject, sameTarget, type Team, type TeamMember } from "@/game/team/Team";
@@ -161,8 +161,8 @@ type MapMissionMember = TeamMember & { guardMode: boolean; unitOrderTrait: { add
  *   Unload (16), gets SetFocus(0), QueueMission(argument), SetTarget(0) and SetDestination(0)
  *   (c:620904-620925). Else it gets Move with the zone and then the zone's cell as its destination
  *   (c:620930-620945): `sendTo` the zone's cell.
- * The port's QueueMission(argument) is the "guard" order of `Team.applyIdleOrder` (the Stop with
- * `guardMode` off), then `applyMapMission` (fork n). Both reads of the mission (vtable +0x184) take
+ * The port's `replaceMission` issues Stop with `guardMode` off, then `applyMapMission`
+ * (fork n). Both reads of the mission (vtable +0x184) take
  * the pending switch first: `queuedMissionOf ?? idleMissionOf` (`memberView`). "The mission is not
  * the argument" compares that with `standInMission`, so a member already on the port's order for
  * the argument, or turning to it while the Stop cancels its old task, gets no second Stop.
@@ -192,8 +192,7 @@ function assignNewMission(team: Team, line: ScriptLine): void {
             if (!view.navCom && current !== standIn && !(mission === Mission.Guard && current === Mission.Unload)) {
                 member.transportReturnCell = undefined;
                 if (member.unitOrderTrait) {
-                    team.applyIdleOrder(member, "guard");
-                    applyMapMission(member as MapMissionMember, mission as Mission, team.game);
+                    replaceMission(member as MapMissionMember, mission as Mission, team.game);
                 }
             }
         }

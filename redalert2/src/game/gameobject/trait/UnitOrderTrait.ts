@@ -1,4 +1,5 @@
 import { fnv32a } from '@/util/math';
+import type { StandingMissionTask } from "@/game/gameobject/task/StandingMission";
 import { TaskRunner } from "@/game/gameobject/task/system/TaskRunner";
 import { TaskStatus } from "@/game/gameobject/task/system/TaskStatus";
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
@@ -190,6 +191,13 @@ export class UnitOrderTrait implements NotifyTick, NotifyOwnerChange, NotifyTele
         return this.orders.length === 0 &&
             this.tasks.length > 0 &&
             this.tasks.every(task => task instanceof AttackTask && !task.isCancelling());
+    }
+    /** Action 81 ends only the current standing mission. A standing task has no
+     * children or cleanup, so Guard can take effect before the next tick. */
+    endStandingMission(task: StandingMissionTask): void {
+        if (this.tasks[0] !== task) return;
+        this.tasks.shift();
+        task.status = TaskStatus.Cancelled;
     }
     getCurrentTask(): Task | undefined {
         return this.tasks[0];

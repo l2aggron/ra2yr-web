@@ -66,6 +66,8 @@ export class Player {
     // SPEC-HSCN-73. ceiling: campaign factory AI (c:68167) and the AI trigger driver
     // (c:623445) will read these orders when row 3.4 supplies those readers.
     public productionBegun = false;
+    // Action 6 sets HouseClass+0x249.
+    public allToHunt = false;
     public aiTriggersActive = false;
     public defeated: boolean = false;
     public resigned: boolean = false;
@@ -386,6 +388,7 @@ export class Player {
         }
         if (this.previousSelection.length) out.push(0x1f3, this.previousSelection.length, ...this.previousSelection);
         if (this.productionBegun) out.push(0x1ee);
+        if (this.allToHunt) out.push(0x249);
         if (this.aiTriggersActive) out.push(0x1f2);
     }
     private getFieldsHash(): number {
@@ -403,6 +406,7 @@ export class Player {
             limitedUnitsBuiltByName: [...this.limitedUnitsBuiltByName],
             ...(this.previousSelection.length ? { previousSelection: [...this.previousSelection] } : {}),
             ...(this.productionBegun ? { productionBegun: true } : {}),
+            ...(this.allToHunt ? { allToHunt: true } : {}),
             ...(this.aiTriggersActive ? { aiTriggersActive: true } : {}),
         };
     }
