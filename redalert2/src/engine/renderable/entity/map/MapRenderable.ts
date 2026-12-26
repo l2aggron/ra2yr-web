@@ -33,7 +33,11 @@ export class MapRenderable {
     private mapBounds: any;
     private shroudLayer: any;
     public terrainLayer: any;
-    public overlayLayer: any;
+    public overlayLayer!: MapSpriteBatchLayer;
+    public standingOverlayLayer!: MapSpriteBatchLayer;
+    getOverlayLayer(obj: { rules: unknown }): MapSpriteBatchLayer {
+        return this.standingOverlayLayer.shouldBeBatched(obj) ? this.standingOverlayLayer : this.overlayLayer;
+    }
     public smudgeLayer: any;
     private deckRevision = new DeckRevision();
     private detachDeckRevision?: () => void;
@@ -86,11 +90,20 @@ export class MapRenderable {
         const shpAggregator = new ShpAggregator();
         this.terrainLayer = new MapSpriteBatchLayer("map_terrain_layer", [...this.rules.terrainRules.values()].filter((rule: any) => !rule.isAnimated && this.art.hasObject(rule.name, rule.type)), () => false as any, this.theater, this.art, this.imageFinder, this.camera, this.lighting, shpAggregator);
         this.addObject(this.terrainLayer);
-        this.overlayLayer = new MapSpriteBatchLayer("map_overlay_layer", [...this.rules.overlayRules.values()].filter((rule: any) => this.art.hasObject(rule.name, rule.type) &&
-            !BridgeOverlayTypes.isBridge(this.rules.getOverlayId(rule.name))), (rule: any) => rule.rules.wall, this.theater, this.art, this.imageFinder, this.camera, this.lighting, shpAggregator);
+        const flat = [], standing = [];
+        for (const rule of this.rules.overlayRules.values()) {
+            if (!this.art.hasObject(rule.name, rule.type) || BridgeOverlayTypes.isBridge(this.rules.getOverlayId(rule.name)))
+                continue;
+            (this.art.getObject(rule.name, rule.type).flat ? flat : standing).push(rule);
+        }
+        const overlayLayer = (name: string, rules: any[]) => new MapSpriteBatchLayer(name, rules,
+            obj => obj.rules.wall, this.theater, this.art, this.imageFinder, this.camera, this.lighting, shpAggregator);
+        this.overlayLayer = overlayLayer("map_overlay_layer", flat);
         this.overlayLayer.meshRenderOrder = OVERLAY_LAYER_RENDER_ORDER;
         this.overlayLayer.meshNoDepth = true;
         this.addObject(this.overlayLayer);
+        this.standingOverlayLayer = overlayLayer("map_standing_overlay_layer", standing);
+        this.addObject(this.standingOverlayLayer);
         this.smudgeLayer = new MapSpriteBatchLayer("map_smudge_layer", [...this.rules.smudgeRules.values()].filter((rule: any) => this.art.hasObject(rule.name, rule.type)), () => false as any, this.theater, this.art, this.imageFinder, this.camera, this.lighting, shpAggregator);
         // Above the overlay layer (-1): craters and scorch marks sit ON
         // pavement. Distinct values keep the two layers' order deterministic
@@ -189,6 +202,7 @@ export class MapRenderable {
         this.tileLayer.updateLighting(lightingData);
         this.terrainLayer.updateLighting();
         this.overlayLayer.updateLighting();
+        this.standingOverlayLayer.updateLighting();
         this.smudgeLayer.updateLighting();
     }
     dispose() {
@@ -198,6 +212,7 @@ export class MapRenderable {
         this.debugLayer.dispose();
         this.terrainLayer.dispose();
         this.overlayLayer.dispose();
+        this.standingOverlayLayer.dispose();
         this.smudgeLayer.dispose();
         this.shroudLayer?.dispose();
         this.mapBounds.dispose();

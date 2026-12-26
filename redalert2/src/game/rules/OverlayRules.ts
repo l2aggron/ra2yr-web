@@ -7,6 +7,7 @@ export class OverlayRules extends ObjectRules {
     public chainReaction!: boolean;
     public crate!: boolean;
     public crateTrigger!: boolean;
+    public drawFlat!: boolean;
     public isARock!: boolean;
     public isRubble!: boolean;
     public isVeinholeMonster!: boolean;
@@ -32,6 +33,7 @@ export class OverlayRules extends ObjectRules {
         this.chainReaction = this.ini.getBool("ChainReaction");
         this.crate = this.ini.getBool("Crate");
         this.crateTrigger = this.ini.getBool("CrateTrigger");
+        this.drawFlat = this.ini.getBool("DrawFlat", true);
         const isARock = this.ini.getBool("IsARock");
         this.isARock = isARock;
         this.isRubble = this.ini.getBool("IsRubble");

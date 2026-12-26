@@ -1,4 +1,5 @@
 import { ShpFile } from "@/data/ShpFile";
+import { advanceOverlay } from "@/engine/renderable/entity/map/MapSpriteBatchLayer";
 import { Coords } from "@/game/Coords";
 import { WithPosition } from "@/engine/renderable/WithPosition";
 import { DebugUtils } from "@/engine/gfx/DebugUtils";
@@ -315,6 +316,27 @@ export class Overlay {
                     this.prepareHighBridgeShadow(shadowMesh, renderOrder);
                 }
             }
+            else {
+                const body = mainRenderable.getShapeMesh() as THREE.Mesh;
+                advanceOverlay(body.position, this.camera as THREE.Camera, this.gameObject);
+                body.updateMatrix();
+                const shadow = mainRenderable.getShadowMesh() as THREE.Mesh | undefined;
+                const order = this.objectArt.flat ? OVERLAY_LAYER_RENDER_ORDER : 0;
+                body.renderOrder = order;
+                if (shadow) {
+                    drawInCasterSlot(shadow, order, order, {
+                        slotOffset: SHADOW_BATCH_SLOT_OFFSET,
+                        depthWrite: !this.objectArt.flat,
+                    });
+                }
+                if (this.objectArt.flat) {
+                    for (const mesh of shadow ? [body, shadow] : [body]) {
+                        const material = mesh.material as THREE.Material;
+                        material.depthTest = false;
+                        material.depthWrite = false;
+                    }
+                }
+            }
             container.updateMatrix();
             parent.add(container);
         }
@@ -413,11 +435,14 @@ export class Overlay {
         if (hasShadow && this.gameObject.isHighBridge()) {
             renderable.setShadowOffsetShift(highBridgeShadowShift(this.gameObject.value));
         }
-        renderable.setBatched(this.useSpriteBatching);
-        if (this.useSpriteBatching) {
+        // Standalone flat sprites need their own depth-free materials.
+        const batched = this.useSpriteBatching && (this.gameObject.isBridge() || !this.objectArt.flat);
+        renderable.setBatched(batched);
+        if (batched) {
             renderable.setBatchPalettes([this.palette]);
         }
-        renderable.setFlat(this.objectArt.flat);
+        // Bridge decks keep their upright, depth-free geometry outside both map layers.
+        renderable.setFlat(!this.gameObject.isBridge() && this.objectArt.flat);
         renderable.setExtraLight(this.extraLight);
         return renderable;
     }

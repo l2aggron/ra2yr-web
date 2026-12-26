@@ -97,7 +97,7 @@ interface Art {
 }
 interface MapRenderable {
     terrainLayer?: any;
-    overlayLayer?: any;
+    getOverlayLayer(obj: any): any;
     smudgeLayer?: any;
     /** The map object the layer is built over (MapRenderable.ts:61). */
     getGameObject?(): any;
@@ -317,7 +317,7 @@ export class RenderableFactory {
             return new Terrain(entity, this.mapRenderable?.terrainLayer, this.imageFinder as any, palette, this.camera, this.lighting, this.debugWireframes, this.gameSpeed, this.useSpriteBatching) as any;
         }
         if (entity.isOverlay()) {
-            return new Overlay(entity as any, this.rules as any, this.art, this.imageFinder as any, palette, this.camera, this.lighting as any, this.debugWireframes as any, this.bridgeImageCache, this.mapRenderable?.overlayLayer, this.useSpriteBatching) as any;
+            return new Overlay(entity as any, this.rules as any, this.art, this.imageFinder as any, palette, this.camera, this.lighting as any, this.debugWireframes as any, this.bridgeImageCache, this.mapRenderable?.getOverlayLayer(entity), this.useSpriteBatching) as any;
         }
         if (entity.isProjectile()) {
             const projectile = new Projectile(entity, this.rules, this.imageFinder, this.voxels, this.voxelAnims, this.theater, palette, this.palettes.get("palette.pal"), this.camera, this.gameSpeed, this.lighting, this.lightingDirector, this.vxlBuilderFactory, this.useSpriteBatching, this.useMeshInstancing, this.getDeckNeighbourhood());

@@ -361,10 +361,8 @@ export class ObjectArt {
             flat = true;
         }
         if (this.rules instanceof OverlayRules) {
-            const overlayRules = this.rules as any;
-            if (overlayRules.wall || overlayRules.crate || overlayRules.isARock) {
-                flat = true;
-            }
+            const { wall, tiberium, drawFlat } = this.rules;
+            flat = !wall && (tiberium || drawFlat);
         }
         this.flat = flat;
     }

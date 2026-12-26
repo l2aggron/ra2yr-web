@@ -1,0 +1,186 @@
+import path from 'node:path';
+import { ObjectType, spawnCast, spawnOverlays, frameCast, revealCast, markAction, caption } from '../lib/game.mjs';
+import { gameSpeedState } from '../lib/browser.mjs';
+import { TheaterType } from '../../src/engine/TheaterType.ts';
+
+export const description = 'Standing overlays hide the GI behind them and leave the GI in front visible';
+
+export async function run({ page, config, expect, table }) {
+    const speed = await gameSpeedState(page);
+    expect(config.gameSpeed === 6 && speed.speed === 4, 'Game speed 6 runs at 60 ticks per second', speed);
+    const theater = await page.evaluate(() => window.__ra2debug.game.map.getTheaterType());
+    const rock = theater === TheaterType.Snow ? 'SROCK01' : theater === TheaterType.Lunar ? 'LUNRK1' : 'TROCK01';
+    const names = ['GAWALL', 'FENCE01', rock, 'CRATE'];
+    const offsets = names.map((_, i) => [3 * i, -3 * i]);
+    const ore = [[12, -12], [11, -12], [12, -11], [13, -12], [12, -13]];
+    const join = [1, 0];
+    const behind = offsets.map(([x, y]) => [x - 1, y]);
+    const front = offsets.map(([x, y]) => [x + 1, y + 1]);
+    const anchor = await page.evaluate(cells => {
+        const { game, localPlayer } = window.__ra2debug;
+        const { map } = game;
+        const base = localPlayer.getOwnedObjects().find(o => o.isUnit?.() && o.isSpawned).tile;
+        const distance = t => (t.rx + 6 - base.rx) ** 2 + (t.ry - 6 - base.ry) ** 2;
+        const start = [...map.tiles.getAll()].sort((a, b) => distance(a) - distance(b) || a.rx - b.rx || a.ry - b.ry)
+            .find(t => cells.every(([x, y]) => {
+                const tile = map.tiles.getByMapCoords(t.rx + x, t.ry + y);
+                return tile && map.mapBounds.isWithinBounds(tile) && !tile.rampType && tile.landType === 0 &&
+                    tile.z === t.z && !map.tileOccupation.getObjectsOnTile(tile).length;
+            }));
+        if (!start) throw new Error('No clear level row for the overlays');
+        return { rx: start.rx, ry: start.ry };
+    }, [...offsets, ...ore, ...behind, ...front, join]);
+    const cell = ([x, y]) => ({ rx: anchor.rx + x, ry: anchor.ry + y });
+    const extraTiles = [...offsets, ...ore, join].map(cell);
+    for (const [i, name] of names.entries()) {
+        const [count] = await spawnOverlays(page, name, [cell(offsets[i])]);
+        expect(count === 1, 'AC-4 AC-6 Place ' + name, count);
+    }
+    const patch = await spawnOverlays(page, 'TIB01', ore.map(cell));
+    expect(patch.every(n => n === 1), 'AC-9 Place the ore patch', patch);
+    const gi = coords => ['E1', ObjectType.Infantry, ...coords];
+    await spawnCast(page, { behind: behind.map(gi), front: front.map(gi), miner: gi(ore[0]) },
+        { anchor, freeze: ['behind', 'front', 'miner'] });
+    await page.evaluate(patchCells => {
+        const cast = window.__e2eCast;
+        // Place the rear GI near the shared corner inside his own 256-lepton cell.
+        // The short crate must overlap his boots. No GI enters the crate cell.
+        for (const unit of cast.behind) unit.position.setTileOffset({ x: 252, y: 64 });
+        for (const unit of cast.front) unit.position.setTileOffset({ x: 32, y: 32 });
+        for (const { rx, ry } of patchCells) {
+            const tile = cast.game.map.tiles.getByMapCoords(rx, ry);
+            cast.game.map.getGroundObjectsOnTile(tile).find(o => o.name === 'TIB01').value = 10;
+        }
+        window.__ra2debug.unitSelection.deselectAll();
+    }, ore.map(cell));
+    const revealed = await revealCast(page, null, { extraTiles });
+    const framed = await frameCast(page, null, { extraTiles, maxZoom: 2 });
+    expect(revealed.clear && framed.visible && !framed.shrouded.length,
+        'AC-4 AC-5 AC-6 AC-9 All nine GIs and all overlays are visible', { revealed, framed });
+    await markAction(page, { caption: 'AC-4 AC-5 AC-6: Wall, fence, rock and crate cover the rear GI only.\nAC-9: Ore stays under the GI on the right.' });
+    await page.screenshot({ path: path.join(config.outDir, 'standing-overlays.png') });
+
+    const rows = await page.evaluate(labels => new Promise((resolve, reject) => {
+        const debug = window.__ra2debug;
+        const world = debug.worldScene;
+        const { scene, camera } = world;
+        const cast = window.__e2eCast;
+        const before = scene.onBeforeRender;
+        scene.onBeforeRender = function (renderer, ...args) {
+            scene.onBeforeRender = before;
+            const saved = new Map();
+            const show = (obj, visible) => {
+                if (!saved.has(obj)) saved.set(obj, obj.visible);
+                obj.visible = visible;
+            };
+            try {
+                const gl = renderer.getContext();
+                const glSamples = gl.getParameter(gl.SAMPLES) > 1;
+                const [vx, vy, width, height] = gl.getParameter(gl.VIEWPORT);
+                const layer = scene.getObjectByName('map_standing_overlay_layer');
+                const flat = scene.getObjectByName('map_overlay_layer');
+                // A shadow darkening the ground is not a colour sprite covering a GI.
+                for (const batch of [layer, flat]) {
+                    for (const child of batch.children) if (child.name.endsWith('_shadow')) show(child, false);
+                }
+                const groups = [cast.behind, cast.front, [cast.miner]];
+                const body = unit => debug.renderableManager.getRenderableByGameObject(unit).shpRenderable.getShapeMesh();
+                const rows = [];
+                for (const [g, units] of groups.entries()) {
+                    // Isolate each row so the front GI cannot mask the rear GI.
+                    const active = g === 2 ? flat : layer;
+                    show(layer, true);
+                    show(flat, true);
+                    for (const group of groups) for (const unit of group) show(body(unit), false);
+                    const points = units.map(u => {
+                        const p = u.position.worldPosition.clone().project(camera);
+                        return [(1 + p.x) * width / 2, (1 + p.y) * height / 2];
+                    });
+                    const read = (withUnits, withOverlays) => {
+                        show(active, withOverlays);
+                        for (const unit of units) show(body(unit), withUnits);
+                        world.meshBatchManager?.updateMeshes(camera);
+                        renderer.clearDepth();
+                        renderer.render(scene, camera);
+                        const bytes = new Uint8Array(width * height * 4);
+                        gl.readPixels(vx, vy, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+                        return bytes;
+                    };
+                    const ground = read(false, false);
+                    const solo = read(true, false);
+                    const overlay = read(false, true);
+                    const both = read(true, true);
+                    const differs = (a, b, i) => a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2];
+                    const mask = i => differs(solo, ground, i);
+                    for (const [k, [cx, cy]] of points.entries()) {
+                        const radius = width * 256 * Math.SQRT2 * camera.zoom / (camera.right - camera.left) * 1.5;
+                        let pixels = 0, overlap = 0, lost = 0, edge = 0, replaced = 0;
+                        for (let y = Math.max(1, Math.floor(cy - radius)); y < Math.min(height - 1, cy + radius); y++) {
+                            for (let x = Math.max(1, Math.floor(cx - radius)); x < Math.min(width - 1, cx + radius); x++) {
+                                const i = 4 * (x + y * width);
+                                if (!mask(i)) continue;
+                                pixels++;
+                                if (!differs(overlay, ground, i)) continue;
+                                overlap++;
+                                if (!differs(both, solo, i)) continue;
+                                if (!differs(both, overlay, i)) replaced++;
+                                // A fully replaced pixel counts even on the contour. Only a
+                                // partially covered boundary sample can be antialiasing.
+                                if (glSamples && differs(both, overlay, i) &&
+                                    [4, -4, 4 * width, -4 * width].some(d => !mask(i + d))) edge++;
+                                else lost++;
+                            }
+                        }
+                        rows.push({ name: g === 2 ? 'TIB01' : labels[k], side: ['behind', 'front', 'on'][g],
+                            pixels, overlap, lost, edge, replaced });
+                    }
+                }
+                resolve(rows);
+            } catch (error) {
+                reject(error);
+            } finally {
+                for (const [obj, visible] of saved) obj.visible = visible;
+                world.meshBatchManager?.updateMeshes(camera);
+                renderer.clearDepth();
+                before.call(this, renderer, ...args);
+            }
+        };
+    }), names);
+    table('GI pixels covered by the overlay', rows, ['name', 'side', 'pixels', 'overlap', 'lost', 'edge', 'replaced']);
+    for (const row of rows) {
+        const rear = row.side === 'behind';
+        const ac = row.name === 'TIB01' ? 'AC-9' : row.name !== 'GAWALL' ? 'AC-6' : rear ? 'AC-4' : 'AC-5';
+        expect(row.pixels > 0 && row.overlap > 0 && (rear ? row.replaced > 0 : row.lost === 0),
+            ac + ' ' + row.name + ' ' + row.side + ' GI pixel loss', row);
+    }
+
+    await caption(page, 'AC-7: Watch the wall take damage, join its neighbour and disappear.');
+    const frames = await page.evaluate(async ({ rx, ry }) => {
+        const { game, renderableManager } = window.__ra2debug;
+        const tile = game.map.tiles.getByMapCoords(rx, ry);
+        const wall = game.map.getGroundObjectsOnTile(tile).find(o => o.name === 'GAWALL');
+        const layer = renderableManager.getRenderableByGameObject(wall).mapOverlayLayer;
+        const frame = () => layer.batchShpSpecsByObject.get(wall).main.frameNo;
+        const hold = async () => {
+            const end = game.currentTick + 45;
+            while (game.currentTick < end) await new Promise(requestAnimationFrame);
+        };
+        const initial = frame();
+        wall.healthTrait.health = 30;
+        await hold();
+        const damaged = frame();
+        const neighbour = game.createObject(4, 'GAWALL');
+        neighbour.overlayId = wall.overlayId;
+        neighbour.value = 0;
+        game.spawnObject(neighbour, game.map.tiles.getByMapCoords(rx + 1, ry));
+        // Map overlays normally arrive with the connection bits already set.
+        neighbour.wallTrait.connectWall(neighbour, game.map);
+        await hold();
+        const joined = frame();
+        game.unspawnObject(wall);
+        await hold();
+        return { initial, damaged, joined, removed: !layer.hasObject(wall) };
+    }, anchor);
+    expect(frames.damaged === frames.initial + 16 && frames.joined === frames.damaged + 2 && frames.removed,
+        'AC-7 The standing batch updates both wall frames and drops the removed wall', frames);
+}
