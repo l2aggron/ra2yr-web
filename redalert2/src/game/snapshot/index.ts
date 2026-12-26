@@ -2,7 +2,7 @@ import AppLogger from '@/util/logger';
 import type { Game } from '../Game';
 import { QuadTree } from '@/util/QuadTree';
 import { classes, classIds } from './classes';
-import { afterRestore, bindings, omit, packGraphs, restoreGraphs, references } from './hooks';
+import { afterRestore, bindings, isScreenEvent, omit, packGraphs, restoreGraphs, references } from './hooks';
 
 const loggerPrototype = Object.getPrototypeOf(AppLogger.get('move'));
 const VERSION = 1;
@@ -50,6 +50,7 @@ export function encode(game: Game): Snapshot {
     const pending: { value: any; path: string }[] = [];
     const objects: Row[] = [];
     const configs = new Set<object>();
+    const screenEvents = new Set<object>();
     const tags = new Set((game.triggers as any)?.tagInstances?.values());
 
     function pack(value: any, path: string): Value {
@@ -123,6 +124,11 @@ export function encode(game: Game): Snapshot {
             }
             if (!('value' in descriptor)) throw Error('Unsupported accessor at ' + path + '.' + key);
             if (anchor && typeof descriptor.value === 'function') continue;
+            if (isScreenEvent(value, key, descriptor.value)) screenEvents.add(descriptor.value);
+            if (key === 'listeners' && screenEvents.has(value) && descriptor.value instanceof Set) {
+                (row.fields ??= Object.create(null))[key] = pack(new Set(), path + '.' + key);
+                continue;
+            }
             (row.fields ??= Object.create(null))[key] = pack(
                 value === game.map?.terrain && key === 'passabilityGraphs'
                     ? packGraphs(descriptor.value) : descriptor.value, path + '.' + key);

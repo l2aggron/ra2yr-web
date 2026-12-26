@@ -21,6 +21,7 @@ import { MoveResult } from '../gameobject/trait/MoveTrait';
 import { Box2 } from '../math/Box2';
 import AppLogger from '@/util/logger';
 import { expect, test } from 'bun:test';
+import { locateGameRes } from '@/test/support/headlessGame';
 import { Prng } from '../Prng';
 import { encode, restore, compress, decompress } from './index';
 import { centre, MTNK, setup, tank, teamType } from '@/test/game/teamFakes';
@@ -678,3 +679,106 @@ test('fixture queued order resets guard after the five tick wait', () => {
     reset.onTick(b.world.unit);
     expect(resets).toBe(1);
 });
+
+for (const [type, field] of [['ObjectPosition', '_onPositionChange'], ['MapShroud', '_onChange']]) {
+    test('fixture screen listener on ' + type + ' stays live only in the source', () => {
+        const a = fixture(), b = fixture();
+        a.owner = Object.create(classes.get(type)!.prototype);
+        const event = a.owner[field] = new EventDispatcher();
+        let calls = 0;
+        event.subscribe(() => calls++);
+        const hash = a.getHash();
+        const snapshot = encode(a);
+        expect(a.getHash()).toBe(hash);
+        event.dispatch(a.owner);
+        expect(calls).toBe(1);
+        restore(b, snapshot);
+        const restored = b.owner[field];
+        expect(restored.listeners.size).toBe(0);
+        restored.subscribe(() => calls++);
+        restored.dispatch(b.owner);
+        expect(calls).toBe(2);
+    });
+}
+
+test('fixture screen and simulation subscriptions use the fresh anchors', () => {
+    function setup() {
+        const game = fixture();
+        game.map = { mapBounds: {}, tileOccupation: {} };
+        game.events = { dispatchersByType: new Map([['destroy', new EventDispatcher()]]) };
+        game.desiredSpeed = new BoxedVar(6);
+        game.traits = new Traits();
+        const lighting = Object.create(classes.get('MapLightingTrait')!.prototype);
+        const radiation = Object.create(classes.get('MapRadiationTrait')!.prototype);
+        game.traits.add(lighting);
+        game.traits.add(radiation);
+        game.playerList = new Traits();
+        game.constructionWorkers = new Map();
+        const production = { queues: new Map(), _onQueueUpdate: new EventDispatcher() };
+        game.playerList.add({ production });
+        const screen = [
+            game._onEnd = new EventDispatcher(), game._onResultFlagged = new EventDispatcher(),
+            game.world._onObjectSpawned = new EventDispatcher(), game.world._onObjectRemoved = new EventDispatcher(),
+            lighting._onChange = new EventDispatcher(), radiation._onChange = new EventDispatcher(),
+            production._onQueueUpdate,
+            game.desiredSpeed._onChange,
+        ];
+        game.map.mapBounds._onLocalResize = new EventDispatcher();
+        game.map.tileOccupation._onChange = new EventDispatcher();
+        game.events.dispatcher = new EventDispatcher();
+        const mixed = () => [
+            game.map.mapBounds._onLocalResize, game.map.tileOccupation._onChange,
+            game.events.dispatcher, game.events.dispatchersByType.get('destroy'),
+        ];
+        const counts = mixed().map(() => 0);
+        mixed().forEach((event, i) => event.subscribe(() => counts[i]++));
+        return { game, events: () => [...screen, ...mixed()], counts };
+    }
+    const a = setup(), b = setup();
+    let live = 0, fresh = 0;
+    for (const event of a.events()) event.subscribe(() => live++);
+    const hash = a.game.getHash();
+    const snapshot = encode(a.game);
+    expect(a.game.getHash()).toBe(hash);
+    for (const event of a.events()) event.dispatch(a.game);
+    expect(live).toBe(a.events().length);
+    restore(b.game, snapshot);
+    for (const event of b.events()) {
+        event.subscribe(() => fresh++);
+        event.dispatch(b.game);
+    }
+    expect(fresh).toBe(b.events().length);
+    expect(live).toBe(a.events().length);
+    expect(b.counts).toEqual([1, 1, 1, 1]);
+});
+
+test('fixture screen exclusions reject an unanchored simulation queue listener by path', () => {
+    const game = fixture();
+    game.queue = Object.create(classes.get('ProductionQueue')!.prototype);
+    game.queue._onUpdate = new EventDispatcher();
+    game.queue._onUpdate.subscribe(() => {});
+    expect(() => encode(game)).toThrow('Unsupported function at game.queue._onUpdate.listeners.0');
+});
+
+test.skipIf(!locateGameRes().dir)('all01umd screen subscription preserves the campaign hash at tick 909', async () => {
+    const { createHeadlessGame, loadHeadlessEngine, loadMapFile } = await import('@/test/support/headlessGame');
+    const { createCampaignGameOpts } = await import('../gameopts/CampaignGameOpts');
+    const name = 'all01umd.map';
+    const engine = await loadHeadlessEngine(locateGameRes().dir!);
+    const mapFile = loadMapFile(engine, name);
+    const game = await createHeadlessGame({
+        mapFile, gameOpts: createCampaignGameOpts(name, 6), gameId: '0', timestamp: 1000,
+        localPlayerName: (mapFile as any).basic.player,
+    });
+    game.start();
+    for (let i = game.currentTick; i < 909; i++) game.update();
+    expect(game.currentTick).toBe(909);
+    const position = [...game.updatableObjects].find(obj => obj.position?.onPositionChange).position;
+    let calls = 0;
+    position.onPositionChange.subscribe(() => calls++);
+    const hash = game.getHash();
+    expect(encode(game).hash).toBe(hash);
+    expect(game.getHash()).toBe(hash);
+    position._onPositionChange.dispatch(position, { tileChanged: false });
+    expect(calls).toBe(1);
+}, 120000);

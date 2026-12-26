@@ -7,8 +7,19 @@ import { ProductionTrait } from '../trait/ProductionTrait';
 import { Traits } from '../Traits';
 import { WeaponTargeting } from '../WeaponTargeting';
 import { Terrain } from '../map/Terrain';
+import { MapShroud } from '../map/MapShroud';
+import { ObjectPosition } from '../gameobject/ObjectPosition';
 
-// ceiling: campaign play before screen attachment. A skirmish needs bot state
+// Only these record fields have exclusively screen listeners. Mixed dispatchers
+// belong to anchors and retain the fresh game's simulation subscriptions.
+export function isScreenEvent(owner: any, key: string, value: unknown) {
+    return value instanceof EventDispatcher && (
+        (key === '_onPositionChange' && owner instanceof ObjectPosition) ||
+        (key === '_onChange' && owner instanceof MapShroud)
+    );
+}
+
+// ceiling: restore before screen attachment. A skirmish needs bot state
 // and its own subscription hooks before it can use these bindings.
 // All subscriptions below are installed by GameFactory, Game.init and Game.start.
 // Keep their owners and the dispatcher instances that the unsubscribe closures use.
