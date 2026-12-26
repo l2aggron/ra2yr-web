@@ -40,6 +40,9 @@ export class SuperWeaponsTrait {
                 superWeapon.isGift ? 1 : 0,
                 superWeapon.oneTimeOnly ? 1 : 0,
             );
+            if (superWeapon.readyWhileHeld || superWeapon.runningWhileHeld) {
+                out.push((superWeapon.readyWhileHeld ? 1 : 0) | (superWeapon.runningWhileHeld ? 2 : 0));
+            }
         }
         // Empty fields append nothing to legacy skirmish hashes.
         for (const name of [...this.rechargeTimes.keys()].sort()) {

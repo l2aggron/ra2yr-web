@@ -25,7 +25,6 @@ import { SelectNextUnitCmd } from '@/gui/screen/game/worldInteraction/keyboard/c
 import { SetCameraLocationCmd } from '@/gui/screen/game/worldInteraction/keyboard/command/SetCameraLocationCmd';
 import { GoToCameraLocationCmd } from '@/gui/screen/game/worldInteraction/keyboard/command/GoToCameraLocationCmd';
 import { SpecialActionMode } from '@/gui/screen/game/worldInteraction/SpecialActionMode';
-import { SuperWeaponStatus } from '@/game/SuperWeapon';
 import { CenterViewCmd } from '@/gui/screen/game/worldInteraction/keyboard/command/CenterViewCmd';
 import { FollowUnitCmd } from '@/gui/screen/game/worldInteraction/keyboard/command/FollowUnitCmd';
 import { PendingPlacementHandler } from '@/gui/screen/game/worldInteraction/PendingPlacementHandler';
@@ -206,6 +205,9 @@ export class CombatantUi {
             if (event.source.owner === this.player) {
                 this.sidebarModel.updateAvailableObjects(this.game.art);
             }
+        }), this.game.events.subscribe(EventType.TechLevelChanged, () => {
+            this.sidebarModel.updateAvailableObjects(this.game.art);
+            evaAnnouncer.schedule();
         }), this.game.events.subscribe(EventType.ObjectOwnerChange, (event: any) => {
             if (ownerChangeAffectsAvailableObjects(event.target, event.prevOwner, this.player, this.game.rules.general)) {
                 this.sidebarModel.updateAvailableObjects(this.game.art);
@@ -442,8 +444,8 @@ export class CombatantUi {
             return;
         }
         this.sound.play(SoundKey.GenericClick, ChannelType.Ui);
-        if (this.player.superWeaponsTrait?.getAll().find((superWeapon: any) => superWeapon.rules === event.target.rules)?.status !==
-            SuperWeaponStatus.Ready) {
+        const weapon = this.player.superWeaponsTrait?.getAll().find((sw: any) => sw.rules === event.target.rules);
+        if (!weapon?.canFire()) {
             return;
         }
         if (event.target.rules.type !== undefined) {

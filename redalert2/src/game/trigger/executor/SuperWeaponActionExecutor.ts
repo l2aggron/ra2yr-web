@@ -1,5 +1,6 @@
 import { TriggerActionType as Action } from '@/data/map/trigger/TriggerActionType';
 import { ObjectType } from '@/engine/type/ObjectType';
+import { EventType } from '@/game/event/EventType';
 import type { Game } from '@/game/Game';
 import type { Player } from '@/game/Player';
 import { TriggerExecutor } from '../TriggerExecutor';
@@ -51,6 +52,7 @@ export class SetTechLevelExecutor extends TriggerExecutor {
             for (const house of game.getAllPlayers()) {
                 if (house.production) house.production.techLevels = levels;
             }
+            game.events.dispatch({ type: EventType.TechLevelChanged });
             return;
         }
     }

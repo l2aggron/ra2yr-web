@@ -1,7 +1,54 @@
 import '@/game/gameobject/trait/HarvesterTrait';
 import { describe, expect, test } from 'bun:test';
-import { affectsAvailableObjects, createCoalescedAvailabilityAnnouncer, ownerChangeAffectsAvailableObjects } from '@/gui/screen/game/CombatantUi';
+import { SidebarItemTargetType } from '@/gui/screen/game/component/hud/viewmodel/SidebarModel';
+import { SuperWeapon } from '@/game/SuperWeapon';
+import { GameEventBus } from '@/game/GameEventBus';
+import { EventType } from '@/game/event/EventType';
+import { CombatantUi, affectsAvailableObjects, createCoalescedAvailabilityAnnouncer, ownerChangeAffectsAvailableObjects } from '@/gui/screen/game/CombatantUi';
 import { SoundHandler } from '@/gui/screen/game/SoundHandler';
+
+test('action 129 allows a sidebar launch while a ready weapon remains held', () => {
+    const rules = { rechargeTime: 1, type: 0 };
+    const weapon = new SuperWeapon('special', rules, {});
+    weapon.chargeTicks = 1;
+    weapon.update({ events: new GameEventBus() });
+    weapon.pauseTimer();
+    const launches: unknown[] = [];
+    const ui = Object.assign(Object.create(CombatantUi.prototype), {
+        worldInteraction: { isEnabled: () => true },
+        sound: { play() {} },
+        player: { superWeaponsTrait: { getAll: () => [weapon] } },
+        activateSpecialMode: (target: unknown) => launches.push(target),
+    });
+    const click = () => ui.handleSidebarSlotClick({ button: 0, target: { rules, type: SidebarItemTargetType.Special } });
+    click();
+    expect(launches).toHaveLength(0);
+    weapon.setCharge(70);
+    click();
+    expect(launches).toEqual([rules]);
+});
+
+test('action 106 refreshes the sidebar and schedules EVA with the new availability', async () => {
+    const events = new GameEventBus();
+    const signal = { subscribe() {}, unsubscribe() {} };
+    const available: string[] = [];
+    const sidebar: string[][] = [];
+    const eva: string[][] = [];
+    const ui = Object.assign(Object.create(CombatantUi.prototype), {
+        game: { events, getWorld: () => ({ onObjectSpawned: signal, onObjectRemoved: signal }) },
+        renderer: { onFrame: signal },
+        disposables: { add() {} },
+        player: { production: { onQueueUpdate: signal, getAvailableObjects: () => [...available] } },
+        sidebarModel: { updateAvailableObjects: () => sidebar.push([...available]) },
+        soundHandler: { handleAvailableObjectsUpdate: (types: string[]) => eva.push(types) },
+    });
+    ui.initGameEventListeners();
+    available.push('ORCA');
+    events.dispatch({ type: EventType.TechLevelChanged });
+    expect(sidebar).toEqual([[], ['ORCA']]);
+    await Promise.resolve();
+    expect(eva).toEqual([[], ['ORCA']]);
+});
 
 // Task yr-sidebar-refresh-proc-alternate. Retail rulesmd.ini [General]
 // PrerequisiteProcAlternate=SMIN: the packed Slave Miner satisfies a PROC

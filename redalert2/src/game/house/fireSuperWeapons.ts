@@ -1,6 +1,6 @@
 import type { Game } from '../Game';
 import type { Player } from '../Player';
-import { SuperWeaponStatus, type SuperWeapon } from '../SuperWeapon';
+import type { SuperWeapon } from '../SuperWeapon';
 import { SuperWeaponsTrait } from '../trait/SuperWeaponsTrait';
 import { SuperWeaponType as SW } from '../type/SuperWeaponType';
 
@@ -14,7 +14,7 @@ export function fireSuperWeapons(house: Player, game: Game): void {
     const weapons: SuperWeapon[] = house.superWeaponsTrait.getAll();
     weapons.sort((a, b) => a.rules.index - b.rules.index);
     for (const weapon of weapons) {
-        if (weapon.status !== SuperWeaponStatus.Ready) continue;
+        if (!weapon.canFire()) continue;
         const type = weapon.rules.type;
         switch (type) {
             case SW.LightningStorm:

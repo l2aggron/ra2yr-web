@@ -1,4 +1,7 @@
 import '@/game/gameobject/trait/HarvesterTrait';
+import { IniFile } from '@/data/IniFile';
+import { IqRules } from '../rules/IqRules';
+import { EventType } from '../event/EventType';
 import { expect, test } from 'bun:test';
 import { TriggerReader } from '@/data/map/trigger/TriggerReader';
 import { TriggerExecutorFactory } from './TriggerExecutorFactory';
@@ -21,6 +24,7 @@ function fixture(type = SW.MultiMissile) {
         buildings: [], enemyHouse: {}, powerTrait: { isLowPower: () => false } };
     const calls: any[] = [];
     const game: any = {
+        events: { dispatch() {} },
         rules: { superWeaponRules: new Map([[rule.name, rule]]), iq: { superWeapons: 4 } },
         map: { getTileAtWaypoint: (rx: number) => rx > 0 ? { rx, ry: 7 } : undefined },
         traits: { get: () => ({ activateSuperWeapon: (...args: any[]) => calls.push(args), hasActiveEffect: () => false }) },
@@ -34,8 +38,8 @@ function fixture(type = SW.MultiMissile) {
         const executor: any = new TriggerExecutorFactory().create(action, {});
         executor.execute(game, [], { house });
     }
-    function grant() {
-        const weapon = new SuperWeapon(rule.name, rule, house);
+    function grant(oneTime = false) {
+        const weapon = new SuperWeapon(rule.name, rule, house, oneTime);
         house.superWeaponsTrait.add(weapon);
         return weapon;
     }
@@ -61,13 +65,91 @@ test('fixture AC-1..4 duration survives replacement and charge uses the new base
     }
     w.pauseTimer();
     act('129,11,0,0,0,0,0,100');
+    const events: any[] = [];
+    const game = { events: { dispatch: (event: any) => events.push(event) } };
+    expect(w.status).toBe(SuperWeaponStatus.Paused);
+    w.pauseTimer();
+    w.update(game);
+    w.update(game);
+    expect(w.chargeTicks).toBe(0);
+    expect(events).toHaveLength(0);
+    w.resumeTimer();
     expect(w.status).toBe(SuperWeaponStatus.Charging);
-    w.update({ events: { dispatch() {} } });
+    w.update(game);
+    expect(events.map(e => e.type)).toEqual([EventType.SuperWeaponReady]);
     expect(w.status).toBe(SuperWeaponStatus.Ready);
     w.resetTimer();
     expect(w.chargeTicks).toBe(203);
     house.superWeaponsTrait.remove(w.name);
     expect(grant().chargeTicks).toBe(203);
+});
+
+test('fixture AC-7 ordinary hold freezes a partial charge and resumes at the same tick', () => {
+    const { grant, game } = fixture();
+    const w = grant();
+    w.update(game);
+    const left = w.chargeTicks;
+    w.pauseTimer();
+    w.update(game);
+    expect(w.chargeTicks).toBe(left);
+    w.resumeTimer();
+    w.update(game);
+    expect(w.chargeTicks).toBe(left - 1);
+});
+
+for (const mode of ['held', 'ready', 'one-time']) {
+    test('fixture AC-7 ' + mode + ' weapon launches after 129 at 70 percent', () => {
+        const { grant, game, act, house } = fixture(SW.LightningStorm);
+        const w = grant(mode === 'one-time');
+        if (!w.oneTimeOnly) {
+            w.chargeTicks = 1;
+            w.update(game);
+        }
+        const effects = new Effects();
+        game.traits = { get: () => effects, filter: () => [] };
+        const events: any[] = [];
+        game.events.dispatch = (e: any) => events.push(e);
+        act('135,0,364,0,0,0,0,NA');
+        if (mode === 'held') w.pauseTimer();
+        act('129,11,0,0,0,0,0,70');
+        expect(w.status).toBe(mode === 'held' ? SuperWeaponStatus.Paused : SuperWeaponStatus.Ready);
+        expect(w.chargeTicks).toBeGreaterThan(0);
+        new HouseAngerTrait()[NotifyTick.onTick](game);
+        expect(events[0]?.atTile.rx).toBe(364);
+        expect(house.superWeaponsTrait.has(w.name)).toBe(!w.oneTimeOnly);
+    });
+}
+
+test('fixture AC-7 IQ SuperWeapons comes from the ini and gates the AI', () => {
+    const { grant, game, act, house, calls } = fixture();
+    game.rules.iq = new IqRules().readIni(new IniFile('[IQ]\nSuperWeapons=5').sections.get('IQ'));
+    expect(game.rules.iq.superWeapons).toBe(5);
+    grant(true);
+    act('135,0,364,0,0,0,0,NA');
+    const ai = new HouseAngerTrait();
+    ai[NotifyTick.onTick](game);
+    expect(calls).toHaveLength(0);
+    house.iq = 5;
+    game.currentTick += 106;
+    ai[NotifyTick.onTick](game);
+    expect(calls).toHaveLength(1);
+});
+
+test('fixture AC-11 hash distinguishes equal held timers by running and ready flags', () => {
+    const { grant, house, game } = fixture();
+    const w = grant();
+    w.pauseTimer();
+    const hash = () => house.superWeaponsTrait.getHash();
+    const stopped = hash();
+    w.setCharge(0);
+    expect(hash()).not.toBe(stopped);
+    const running = hash();
+    w.resumeTimer();
+    w.chargeTicks = 1;
+    w.update(game);
+    w.pauseTimer();
+    w.setCharge(0);
+    expect(hash()).not.toBe(running);
 });
 
 test('fixture AC-5,6,11 waypoint replacement, missing waypoint and clear', () => {
@@ -88,8 +170,8 @@ for (const type of [SW.MultiMissile, SW.LightningStorm, SW.ParaDrop, SW.AmerPara
     test('fixture AC-7,8,13 due AI step ' + SW[type], () => {
         const { house, game, grant, calls } = fixture(type);
         const w = grant();
-        w.chargeTicks = 0;
-        w.resumeTimer();
+        w.chargeTicks = 1;
+        w.update(game);
         const ai = new HouseAngerTrait();
         const tick = () => ai[NotifyTick.onTick](game);
         tick();
@@ -124,8 +206,8 @@ for (const type of [SW.PsychicDominator, SW.GeneticConverter]) {
     test('fixture AC-7 supplied cell skips ' + SW[type], () => {
         const { act, grant, game, calls } = fixture(type);
         const weapon = grant();
-        weapon.chargeTicks = 0;
-        weapon.resumeTimer();
+        weapon.chargeTicks = 1;
+        weapon.update(game);
         act('135,0,364,0,0,0,0,NA');
         new HouseAngerTrait()[NotifyTick.onTick](game);
         expect(calls).toHaveLength(0);
@@ -136,8 +218,8 @@ for (const type of [SW.PsychicDominator, SW.GeneticConverter]) {
 test('fixture AC-7 power loss stops a ready nuke until power returns', () => {
     const { act, grant, house, game, calls } = fixture();
     const weapon = grant();
-    weapon.chargeTicks = 0;
-    weapon.resumeTimer();
+    weapon.chargeTicks = 1;
+    weapon.update(game);
     house.buildings.push({ superWeaponTrait: { getSuperWeapon: () => weapon },
         warpedOutTrait: { isActive: () => false } });
     const effects = new Effects();
@@ -191,6 +273,8 @@ test('fixture AC-9..11 production level is local to the game and leaves the dige
     const prod = house.production = fresh();
     const other = fresh();
     game.getAllPlayers = () => [house, { production: other }];
+    const events: EventType[] = [];
+    game.events.dispatch = (e: any) => events.push(e.type);
     const hash = prod.getHash();
     for (const type of types) {
         act('106,9,' + type.name.toLowerCase() + ',0,0,0,0,3');
@@ -200,6 +284,8 @@ test('fixture AC-9..11 production level is local to the game and leaves the dige
         expect(prod.isAvailableForProduction(type)).toBe(true);
         expect(other.isAvailableForProduction(type)).toBe(true);
     }
+    expect(events).toHaveLength(types.length);
+    expect(events).toEqual(types.map(() => EventType.TechLevelChanged));
     const next = fixture();
     next.game.rules = game.rules;
     next.house.production = fresh(next.house, next.game.rules);
