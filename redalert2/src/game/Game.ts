@@ -268,7 +268,7 @@ export class Game {
         this.currentTick = 0;
         this.currentTime = 0;
         this.botManager.init(this);
-        this.traits.find(RadarTrait)?.startFreeRadar(this);
+        for (const radar of this.traits.filter(RadarTrait)) radar.startFreeRadar(this);
         this.triggers.init(this);
     }
     // Retail MPGameModeClass::AllyTeams (0x5D74A0) allies every pair of
@@ -1104,7 +1104,7 @@ export class Game {
         this.afterTickCallbacks.length = 0;
         this.triggers.update(this);
         this.countdownTimer.update(this);
-        this.traits.find(RadarTrait)?.updateOutages(this);
+        for (const radar of this.traits.filter(RadarTrait)) radar.updateOutages(this);
         // Retail updates the teams after the logic tags and before the objects (LogicClass::Update
         // 0x55AFB0, asm:613941-614012); the port's tag loop runs at the end of the tick, so the teams
         // follow it here (SPEC-TEAM-44).
