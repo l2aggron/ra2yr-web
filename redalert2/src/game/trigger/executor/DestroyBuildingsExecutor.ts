@@ -7,6 +7,6 @@ export class DestroyBuildingsExecutor extends TriggerExecutor {
     execute(game: Game, _targets: unknown[], houses: TriggerHouses<Player>): void {
         const house = actionHouse(Number(this.action.params[1]), houses, game.getAllPlayers());
         if (!house) return;
-        game.destroyHouseAssets(house, obj => obj.isBuilding());
+        game.destroyHouseAssets(house, obj => obj.isBuilding() && !obj.wallTrait);
     }
 }

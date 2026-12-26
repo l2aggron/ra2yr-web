@@ -13,12 +13,21 @@ export class RestoreStartingBuildingsExecutor extends TriggerExecutor {
             const { name, rx, ry } = lines[i];
             const tile = game.map.tiles.getByMapCoords(rx, ry);
             if (!tile) continue;
-            const building = game.map.getGroundObjectsOnTile(tile).find((obj: any) => obj.isBuilding());
+            const occupants = game.map.getGroundObjectsOnTile(tile);
+            const building = occupants.find((obj: any) => obj.isBuilding() && !obj.isDestroyed);
             if (building?.owner === house && building.name === name) {
                 // 0x50D320 sends negative Strength. Use the normal heal notifications.
                 const health = building.healthTrait;
                 health.healBy(health.getMaxHitPoints(), undefined, game);
             } else {
+                // LeaveRubble already ran owner removal and unspawn notifications in destroyObject.
+                const rubble = occupants.find((obj: any) => obj.isBuilding() && obj.isDestroyed &&
+                    obj.rules.leaveRubble && obj.owner === house && obj.name === name);
+                if (rubble) {
+                    game.map.tileOccupation.unoccupyTileRange(rubble.tile, rubble);
+                    game.map.technosByTile.remove(rubble);
+                    game.world.removeObject(rubble);
+                }
                 placeMapBuilding(game, house, name, tile);
             }
         }

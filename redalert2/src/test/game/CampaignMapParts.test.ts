@@ -1,5 +1,10 @@
 import { expect, spyOn, test } from 'bun:test';
 import '@/game/gameobject/trait/HarvesterTrait';
+import { ConstructionWorker } from '@/game/ConstructionWorker';
+import { TileOccupation } from '@/game/map/TileOccupation';
+import { LandType } from '@/game/type/LandType';
+import { TerrainType } from '@/engine/type/TerrainType';
+import { FreeUnitTrait } from '@/game/gameobject/trait/FreeUnitTrait';
 import { Game } from '@/game/Game';
 import { Traits } from '@/game/Traits';
 import { Warhead } from '@/game/Warhead';
@@ -80,7 +85,7 @@ function fixture() {
         const executor: any = new TriggerExecutorFactory().create(action, {});
         executor.execute(game, [], { house, eventHouse: other });
     }
-    return { game, house, other, objects, events, updates, add, fire };
+    return { game, house, other, objects, events, updates, add, make, fire };
 }
 
 test('map parts AC-1..5 reverse creation order, skip cargo and clear old orders', () => {
@@ -239,3 +244,167 @@ test('map parts AC-11 test limbo at the turn of each object and visit new surviv
         expect(ids).toEqual([1,2,3,4]);
     } finally { kill.mockRestore(); }
 });
+
+function placementFixture() {
+    const base = fixture();
+    const { game, house, objects, make } = base;
+    const cells = Array.from({ length: 25 }, (_, i) => ({
+        rx: 19 + i % 5, ry: 19 + Math.floor(i / 5), z: 0, rampType: 0,
+        terrainType: TerrainType.Clear, landType: LandType.Clear,
+    }));
+    const tiles = {
+        getAll: () => cells,
+        getByMapCoords: (x: number, y: number) => cells.find(t => t.rx === x && t.ry === y),
+        getInRectangle: (pos: any, size: any) => cells.filter(t =>
+            t.rx >= pos.rx && t.rx < pos.rx + size.width && t.ry >= pos.ry && t.ry < pos.ry + size.height),
+    };
+    const occupation = new TileOccupation(tiles);
+    const tile = tiles.getByMapCoords(20, 20)!;
+    Object.assign(game.map, {
+        tiles, tileOccupation: occupation, isWithinBounds: () => true, getTileAtWaypoint: () => tile,
+        getGroundObjectsOnTile: occupation.getGroundObjectsOnTile.bind(occupation),
+        getObjectsOnTile: occupation.getObjectsOnTile.bind(occupation),
+    });
+    game.map.technosByTile.remove = () => {};
+    game.map.terrain.invalidateTiles = () => {};
+    game.unitSelection = { cleanupUnit() {} };
+    game.world.removeObject = (o: any) => objects.splice(objects.indexOf(o), 1);
+    game.events.subscribe = () => () => {};
+    game.mapShroudTrait = { getPlayerShroud: () => undefined };
+    Object.assign(house, { removeOwnedObject() {}, addUnitsLost() {} });
+    Object.assign(game.rules, {
+        getBuilding: () => ({}), getLandRules: (land: LandType) => ({ buildable: land === LandType.Clear }),
+        hasObject: (name: string, type: ObjectType) => name === 'HARV' && type === ObjectType.Vehicle,
+        getObject: (name: string) => ({ name }),
+    });
+    const worker = new ConstructionWorker(house as any, game.rules, game.art, game.map, game);
+    game.getConstructionWorker = () => worker;
+    const single = { width: 1, height: 1 };
+    game.art.getObject = () => ({ foundation: { width: 2, height: 2 } });
+    function create(kind: string, name: string) {
+        const o = make(kind, name);
+        o.getFoundation = () => o.isBuilding() && !o.wallTrait ? game.art.getObject().foundation : single;
+        o.isSmudge = () => false;
+        o.onDestroy = o.onUnspawn = () => {};
+        if (name === 'NAREFN') {
+            o.rules.freeUnit = 'HARV';
+            o.traits.add(new FreeUnitTrait());
+        }
+        return o;
+    }
+    game.createObject = (_: ObjectType, name: string) => create('building', name);
+    game.createUnitForPlayer = (rules: any, owner: any) => Object.assign(create('tank', rules.name), { owner });
+    return { ...base, create, tile, occupation };
+}
+
+test('map parts AC-9 replace LeaveRubble remains at the starting cell', () => {
+    const { game, house, fire, tile, objects, occupation, create } = placementFixture();
+    const old = create('building', 'HOUSE');
+    old.rules.leaveRubble = true;
+    game.spawnObject(old, tile);
+    game.destroyObject(old, undefined, true);
+    expect(occupation.isTileOccupiedBy(tile, old)).toBe(true);
+    game.startingBuildings.set(house, [{ name: old.name, rx: 20, ry: 20 }]);
+    fire(130);
+    expect(objects.map(o => o.name)).toEqual(['HOUSE']);
+    expect(objects[0]).not.toBe(old);
+    expect(occupation.getGroundObjectsOnTile(tile)).toEqual([objects[0]]);
+});
+
+for (const wall of [false, true]) {
+    test('map parts AC-6 clear foundation before placement over ' + (wall ? 'wall' : 'ore'), () => {
+        const { game, fire, objects, create } = placementFixture();
+        const cell = game.map.tiles.getByMapCoords(21, 21);
+        const o = create('building', wall ? 'NAWALL' : 'ORE');
+        if (wall) {
+            o.rules.wall = true;
+            o.wallTrait = {};
+        } else {
+            o.isOverlay = o.isTiberium = () => true;
+            o.isBuilding = o.isTechno = o.isBridge = () => false;
+        }
+        game.spawnObject(o, cell);
+        expect(cell.landType).toBe(wall ? LandType.Wall : LandType.Tiberium);
+        fire(125, 'NAPOWR');
+        expect(objects.map(obj => obj.name)).toEqual(['NAPOWR']);
+        expect(cell.landType).toBe(LandType.Clear);
+    });
+}
+
+for (const action of [125, 130]) {
+    test('map parts AC-6..9 NAREFN supplies one harvester for ' + action, () => {
+        const { game, fire, house, objects } = placementFixture();
+        game.startingBuildings.set(house, [{ name: 'NAREFN', rx: 20, ry: 20 }]);
+        fire(action, action === 125 ? 'NAREFN' : '3');
+        expect(objects.map(o => o.name)).toEqual(['NAREFN', 'HARV']);
+        expect(objects[1].owner).toBe(house);
+        fire(130);
+        expect(objects).toHaveLength(2);
+    });
+}
+
+test('map parts AC-10 action 120 spares a placed wall', () => {
+    const { add, fire } = fixture();
+    const wall = add('building');
+    wall.wallTrait = {};
+    const plant = add('building');
+    const hits: number[] = [];
+    const kill = spyOn(Warhead.prototype, 'killTarget').mockImplementation((o: any) => { hits.push(o.id); });
+    try {
+        fire(120);
+        expect(hits).toEqual([plant.id]);
+    } finally { kill.mockRestore(); }
+});
+
+test('sov06lmd AC-6..9 build NAREFN over ore and restore it from rubble', async () => {
+    const { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } =
+        await import('@/test/support/headlessGame');
+    const { createCampaignGameOpts } = await import('@/game/gameopts/CampaignGameOpts');
+    const name = 'sov06lmd.map';
+    const mapFile = loadMapFile(await loadHeadlessEngine(locateGameRes().dir!), name);
+    const game = await createHeadlessGame({
+        mapFile, gameOpts: createCampaignGameOpts(name, 6), localPlayerName: mapFile.basic.player,
+        gameId: 'campaign-map-parts-test', timestamp: 1765670400000,
+    });
+    try {
+        game.start();
+        const house = game.getPlayerByName('Russians');
+        const worker = game.getConstructionWorker(house);
+        const options = { normalizedTile: true, ignoreShroud: true, ignoreAdjacent: true };
+        const tile = game.map.tiles.getAll().find((t: any) => {
+            if (!worker.canPlaceAt('NAREFN', t, options)) return false;
+            const area = game.map.tiles.getInRectangle({ rx: t.rx - 1, ry: t.ry - 1 }, { width: 5, height: 5 });
+            return area.length === 25 && area.every((c: any) => c.landType === LandType.Clear &&
+                c.z === t.z && game.map.isWithinBounds(c) && !game.map.getGroundObjectsOnTile(c).length);
+        });
+        expect(tile).toBeDefined();
+        const ore = game.createObject(ObjectType.Overlay, 'TIB01');
+        ore.overlayId = 102;
+        ore.value = 5;
+        game.spawnObject(ore, tile);
+        expect(tile.landType).toBe(LandType.Tiberium);
+        const miners = () => house.getOwnedObjects().filter((o: any) => o.name === 'HARV').length;
+        const before = miners();
+        const fire = (type: number, value: string) => {
+            const action = { type, params: [0, value, 0, 0, 0, 0, 478] };
+            const executor: any = new TriggerExecutorFactory().create(action, {});
+            executor.execute(game, [], { house, eventHouse: house });
+        };
+        const waypoint = spyOn(game.map, 'getTileAtWaypoint').mockReturnValue(tile);
+        try { fire(125, 'NAREFN'); } finally { waypoint.mockRestore(); }
+        const refinery = () => game.map.getGroundObjectsOnTile(tile).find((o: any) => o.name === 'NAREFN');
+        const first = refinery();
+        expect(first.owner).toBe(house);
+        expect(ore.isDestroyed).toBe(true);
+        expect(miners()).toBe(before + 1);
+        // Give only this instance LeaveRubble so the same cell exercises both actions.
+        first.rules = Object.assign(Object.create(first.rules), { leaveRubble: true });
+        game.destroyObject(first, undefined, true);
+        expect(refinery()).toBe(first);
+        game.startingBuildings.set(house, [{ name: 'NAREFN', rx: tile.rx, ry: tile.ry }]);
+        fire(130, '8997');
+        expect(game.world.hasObjectId(first.id)).toBe(false);
+        expect(refinery().owner).toBe(house);
+        expect(miners()).toBe(before + 2);
+    } finally { game.dispose(); }
+}, 120000);
