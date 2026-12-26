@@ -35,7 +35,7 @@ export async function run({ page, expect, log }) {
         window.__e2eCast.crater = crater;
     }, [ObjectType.Smudge, anchor]);
     const reveal = await revealCast(page);
-    const frame = await frameCast(page, null, { padding: 0.55, maxZoom: 1 });
+    const frame = await frameCast(page, null, { padding: 0.55 });
     expect(reveal.clear, 'Plant and crater out of shroud', reveal);
     expect(frame.visible, 'Plant and crater in view', frame);
     await markAction(page, { caption: 'AC-1, AC-2 - Jump to the power plant during a camera pan' });
