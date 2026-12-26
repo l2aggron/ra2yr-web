@@ -20,6 +20,7 @@ import { MoveSoundFxPlugin } from "@/engine/renderable/entity/plugin/MoveSoundFx
 import { VehicleDisguisePlugin } from "@/engine/renderable/entity/plugin/VehicleDisguisePlugin";
 import { ChronoSparkleFxPlugin } from "@/engine/renderable/entity/plugin/ChronoSparkleFxPlugin";
 import { TntFxPlugin } from "@/engine/renderable/entity/plugin/TntFxPlugin";
+import { DesignatorBeamPlugin } from "@/engine/renderable/entity/plugin/DesignatorBeamPlugin";
 import { MindControlLinkPlugin } from "@/engine/renderable/entity/plugin/MindControlLinkPlugin";
 import { DrainLinkPlugin } from "@/engine/renderable/entity/plugin/DrainLinkPlugin";
 import { MindControlRingPlugin } from "@/engine/renderable/entity/plugin/MindControlRingPlugin";
@@ -47,6 +48,7 @@ interface GameEntity {
         locomotor: LocomotorType;
     };
     type: string;
+    airstrikeTrait?: any;
     mindControllerTrait?: any;
     mindControllableTrait?: any;
     drainTrait?: any;
@@ -255,6 +257,9 @@ export class RenderableFactory {
             plugins.push(new ChronoSparkleFxPlugin(entity, this.rules.audioVisual.chronoSparkle1));
             if (entity.mindControllerTrait || entity.openToppedTrait) {
                 plugins.push(new MindControlLinkPlugin(entity, this.unitSelection));
+            }
+            if (entity.isUnit() && entity.airstrikeTrait) {
+                plugins.push(new DesignatorBeamPlugin(entity as any, this.camera as any));
             }
             if (entity.drainTrait) {
                 plugins.push(new DrainLinkPlugin(entity, this.rules.combatDamage.drainAnimationType));

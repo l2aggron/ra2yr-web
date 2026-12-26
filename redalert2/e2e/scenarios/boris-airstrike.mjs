@@ -239,6 +239,62 @@ const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, f
 }, [EventType.TriggerSoundFx, EventType.ObjectSpawn, EventType.InflictDamage, EventType.WeaponFire,
     TARGET_TYPE, MISSILE_TYPE]);
 
+// Read the same frame as the moving beam, before WebGL discards the buffer.
+const beamFrame = () => new Promise((resolve, reject) => {
+    const { scene, camera } = window.__ra2debug.worldScene;
+    const previous = scene.onAfterRender;
+    const timeout = setTimeout(() => {
+        scene.onAfterRender = previous;
+        reject(new Error('No world frame for the designation beam'));
+    }, 3000);
+    scene.onAfterRender = function (renderer, ...args) {
+        scene.onAfterRender = previous;
+        clearTimeout(timeout);
+        previous.call(this, renderer, ...args);
+        const beams = [];
+        scene.traverseVisible(obj => {
+            if (obj.name === 'fx_designator') beams.push(obj);
+        });
+        if (beams.length !== 1) return resolve({ count: beams.length });
+        const mesh = beams[0];
+        const gl = renderer.getContext();
+        const [x, y, width, height] = gl.getParameter(gl.VIEWPORT);
+        const pos = mesh.geometry.attributes.position;
+        // Midpoints of the first and last core edges.
+        const endpoint = i => {
+            const vertex = j => mesh.position.clone().fromBufferAttribute(pos, j);
+            const p = vertex(i).lerp(vertex(i + 1), 0.5).applyMatrix4(mesh.matrixWorld).project(camera);
+            return { x: (p.x + 1) * width / 2, y: (p.y + 1) * height / 2 };
+        };
+        const a = endpoint(4), b = endpoint(42);
+        const framed = [a, b].every(p => p.x >= 0 && p.x < width && p.y >= 0 && p.y < height);
+        let red = 0;
+        if (framed) {
+            const bytes = new Uint8Array(width * height * 4);
+            gl.readPixels(x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+            // Skip both sprites. Match the current core colour so a red
+            // target tint or a UI line cannot stand in for the beam.
+            const color = mesh.geometry.attributes.color;
+            for (let k = 4; k < 16; k++) {
+                const t = k / 20;
+                const cx = Math.floor(a.x + t * (b.x - a.x));
+                const cy = Math.floor(a.y + t * (b.y - a.y));
+                const i = 4 + 12 * Math.floor(t * 4);
+                const rgb = [color.getX(i), color.getY(i), color.getZ(i)];
+                let hit = false;
+                for (let dy = -1; dy <= 1; dy++) {
+                    for (let dx = -1; dx <= 1; dx++) {
+                        const offset = 4 * ((cy + dy) * width + cx + dx);
+                        if (bytes[offset] >= 40 && rgb.every((c, j) => Math.abs(bytes[offset + j] - c * 255) <= 3)) hit = true;
+                    }
+                }
+                if (hit) red++;
+            }
+        }
+        resolve({ count: 1, framed, a, b, red });
+    };
+});
+
 /** Everything the strike, its target and the renderer say at one instant. */
 const strikeProbe = ([targetKey, missileType]) => {
     const debug = window.__ra2debug;
@@ -890,6 +946,10 @@ export async function run({ page, expect, table, section, log }) {
     let strike1, frames;
     try {
         const launched1 = await launch(page, 'targetA', log);
+        await caption(page, 'Designation AC-7: red beam from Boris to the marked building');
+        const painting = await page.evaluate(beamFrame);
+        expect(painting.count === 1 && painting.framed && painting.red >= 3,
+            'AC-7 one beam with both ends framed and matching red pixels between them', painting);
         strike1 = [...launched1, ...(await untilOver(page, 'targetA'))];
     } finally {
         frames = await page.evaluate(() => {
@@ -976,6 +1036,12 @@ export async function run({ page, expect, table, section, log }) {
     log(`  recharge: dissolve ${ready2[ready2.length - 1].dissolve}, ready at tick ${ready2[ready2.length - 1].tick}`);
     await ensureTarget('targetA', targetA, tilesA);
     await castSelect(page, ['boris', 'targetA']);
+    // Keep this disposable target alive through all eight Maverick3 hits.
+    await page.evaluate(() => {
+        const health = window.__e2eCast.targetA.healthTrait;
+        health.maxHitPoints = 10000;
+        health.health = 100;
+    });
     const launched2 = await launch(page, 'targetA', log);
     const strike2 = [...launched2, ...(await untilOver(page, 'targetA'))];
     table('  the elite strike on targetA', strike2, COLUMNS);
@@ -996,6 +1062,17 @@ export async function run({ page, expect, table, section, log }) {
         'the elite strike ends and re-stamps the clock', { dissolve: last2.dissolve, previous: last1.dissolve });
     expect(log2.sounds.some((sound) => sound.soundId === 'MIGMove'), 'MIGMove played again', { sounds: log2.sounds });
     reportTimings('elite strike', log, log2, strike2, ELITE_RECHARGE);
+
+    await caption(page, 'Designation AC-4: all four MiGs spent their ammo, the beam stays');
+    const held = await page.evaluate(beamFrame);
+    const spent = new Set(strike2.flatMap(row => row.planeIds.filter((id, i) => row.ammo[i] === 0)));
+    expect(spent.size === 4 && last2.targetAlive && last2.strikeTarget === (await castIds(page)).targetA
+        && held.count === 1 && held.framed && held.red >= 3,
+        'AC-4 the surviving building still has its beam after the team leaves', { spent: [...spent], held, last2 });
+    await page.evaluate(() => {
+        const { game, targetA } = window.__e2eCast;
+        if (!targetA.isDestroyed) game.destroyObject(targetA, undefined, true);
+    });
 
     } else log('  phase 2 skipped (E2E_AIR_PHASES)');
 
@@ -1103,6 +1180,9 @@ export async function run({ page, expect, table, section, log }) {
         every: POLL_MS, times: STRIKE_POLLS, arg: ['targetA', MISSILE_TYPE],
         until: (row) => row.planes === 0,
     });
+    await caption(page, 'Designation AC-4: Boris died, the beam disappears');
+    const dead = await page.evaluate(beamFrame);
+    expect(dead.count === 0, 'AC-4 no beam after Boris dies', dead);
     const strike4 = [...launched4, ...after4];
     table('  the strike after Boris is gone', strike4, COLUMNS);
     const log4 = await dropLog(page);
@@ -1228,6 +1308,9 @@ export async function run({ page, expect, table, section, log }) {
         every: POLL_MS, times: STRIKE_POLLS, arg: ['targetA', MISSILE_TYPE],
         until: (row, rows) => rows.length > 2 && row.planes === 0,
     });
+    await caption(page, 'Designation AC-4: moving Boris clears the target and beam');
+    const cleared = await page.evaluate(beamFrame);
+    expect(cleared.count === 0, 'AC-4 no beam after the target clears', cleared);
     const after5 = [...turn5, ...egress5];
     const strike5 = [...launched5, ...approach5, ...after5];
     table('  the strike after the channel broke', strike5, COLUMNS_BREAK);
