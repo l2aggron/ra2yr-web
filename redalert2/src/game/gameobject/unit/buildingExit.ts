@@ -158,7 +158,6 @@ export function kickOut(game: Game, b: Building, man: any, origin: Tile, exits: 
         man.position.subCell = subCell;
         man.direction = FacingUtil.fromMapCoords(new Vector2(x + 0.5 - width / 2, y + 0.5 - height / 2));
         man.zone = getZoneType(start.landType);
-        man.inPlayfield = map.isWithinBounds(start);
         // ceiling: spawnObject cannot report a failed Unlimbo or apply ExitCoord.
         game.spawnObject(man, start);
         if (direct) return true;

@@ -139,7 +139,6 @@ export function reinforce(game: Game, type: TeamType, waypoint?: number, chrono 
             unit.position.tileElevation = deck.tileElevation;
         }
         unit.zone = getZoneType(deck ? tile.onBridgeLandType : tile.landType);
-        unit.inPlayfield = game.map.isWithinBounds(tile);
         game.spawnObject(unit, tile);
     }
     return announce(game, owner, origin);
@@ -224,7 +223,6 @@ function chronoArrival(game: Game, unit: any, origin: Tile): boolean {
     }
     unit.zone = getZoneType(deck ? tile.onBridgeLandType : tile.landType);
     unit.direction = 0;
-    unit.inPlayfield = true;
     game.spawnObject(unit, tile);
     unit.warpedOutTrait.setTimed(game.rules.general.chronoMinimumDelay, false, game);
     game.events.dispatch(new ObjectTeleportEvent(unit, true, tile));

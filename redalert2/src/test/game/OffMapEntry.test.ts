@@ -150,10 +150,10 @@ mission('1.7 AC-20 entry rejects a remaining route that goes back outside', asyn
     expect(move['path']!.every(node => map.isWithinBounds(node.tile))).toBe(true);
 }, timeout);
 
-mission('1.7 AC-21 ordinary spawns start in the playfield', async () => {
+mission('1.7 AC-21 a spawn takes the playfield flag from its cell (Unlimbo 0x6F6CA0, c:628158)', async () => {
     const outside = await setup(1);
     expect(outside.map.isWithinBounds(outside.start)).toBe(false);
-    expect(outside.unit.inPlayfield).toBe(true);
+    expect(outside.unit.inPlayfield).toBe(false);
     const { unit } = await setup(0);
     expect(unit.inPlayfield).toBe(true);
 }, timeout);
@@ -164,4 +164,20 @@ mission('1.7 AC-22 the state hash includes the entry flag', async () => {
     const outside = game.getHash();
     unit.inPlayfield = true;
     expect(game.getHash()).not.toBe(outside);
+}, timeout);
+
+mission('sov04dmd conscripts that the map places outside walk in', async () => {
+    const name = 'sov04dmd.map';
+    const mapFile = loadMapFile(await (engine ??= loadHeadlessEngine(dir!)), name);
+    const game = await createHeadlessGame({
+        mapFile, gameOpts: createCampaignGameOpts(name, 6), gameId: 'off-map-entry',
+        timestamp: 1765670400000, localPlayerName: mapFile.basic.player!,
+    });
+    game.start();
+    const outside = game.localPlayer!.getOwnedObjects().filter((o: any) => o.isUnit() && !game.map.isWithinBounds(o.tile));
+    expect(outside.map((o: any) => o.tile.rx + ',' + o.tile.ry).sort()).toEqual(['75,151', '75,160', '77,161', '79,161', '81,160']);
+    expect(outside.every((o: any) => o.inPlayfield === false)).toBe(true);
+    for (let i = 0; i < 700 && outside.some((o: any) => !o.inPlayfield); i++) game.update();
+    expect(outside.filter((o: any) => !game.map.isWithinBounds(o.tile)).map((o: any) => o.tile.rx + ',' + o.tile.ry)).toEqual([]);
+    game.dispose();
 }, timeout);

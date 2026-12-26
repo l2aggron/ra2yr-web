@@ -767,7 +767,6 @@ export class Game {
             throw new Error(`Object ${obj.name}#${obj.id} has no limboData attached`);
         }
         obj.limboData = undefined;
-        if (obj.isTechno()) obj.inPlayfield = this.map.isWithinBounds(tile);
         this.doSpawnObject(obj, tile, !!limboData.keepRendered);
         const selection = this.getUnitSelection();
         if (limboData.selected && !skipSelection) {
@@ -779,6 +778,9 @@ export class Game {
     }
     private doSpawnObject(obj: any, tile: any, alreadyInWorld: boolean = false) {
         obj.position.tile = tile;
+        // Every Unlimbo reads the flag from the cell (0x6F6CA0, c:628158; SPEC-HSCN-72). A unit that
+        // the map places outside the limits may walk in.
+        if (obj.isTechno()) obj.inPlayfield = this.map.isWithinBounds(tile);
         if (obj.isBuilding()) {
             const center = obj.art.foundationCenter;
             const centerX = tile.rx + center.x;
