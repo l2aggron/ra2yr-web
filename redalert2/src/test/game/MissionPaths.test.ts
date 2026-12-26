@@ -9,9 +9,9 @@ if (map && !Object.hasOwn(paths, map)) throw Error('Unknown mission ' + map);
 
 test('AC-1 steps see only player operations', () => {
     const player = orders({ localPlayer: {} }, { orderUnits() {} }, [], () => {});
-    expect(Object.getOwnPropertyNames(player).sort()).toEqual(['attack', 'clear', 'destroy', 'move', 'sacrifice']);
+    expect(Object.getOwnPropertyNames(player).sort()).toEqual(['attack', 'capture', 'clear', 'destroy', 'move', 'sacrifice']);
     const calls: string[] = [];
-    perform({ move: () => () => false, clear: () => {}, destroy: () => calls.push('destroy'), attack: () => calls.push('attack'),
+    perform({ capture: () => () => false, move: () => () => false, clear: () => {}, destroy: () => calls.push('destroy'), attack: () => calls.push('attack'),
         sacrifice: () => calls.push('sacrifice') }, { kind: 'sacrifice', enemy: 'Americans' });
     expect(calls).toEqual(['sacrifice']);
 });
@@ -70,12 +70,19 @@ if (map) {
             try {
                 const report = runMission(game, steps, goal, path.limitTicks);
                 console.info(map, variant, JSON.stringify(report));
+                if (map === 'sov01umd' && goal === 'win') {
+                    expect(report.landed).toBe(10);
+                }
                 if (map === 'all04dmd' && goal === 'win') {
                     expect(report.boarded).toContain('EINS:SHAD');
                 }
+                if (map === 'sov03umd' && goal === 'win') {
+                    expect(report.kills.at(-1)?.target).toBe('INIT');
+                    expect(game.map.isWithinBounds(game.map.tiles.getByMapCoords(63, 47))).toBe(true);
+                }
                 expect(report.result).toBe(goal);
                 expect(report.steps.map(s => s.level)).toEqual(steps.flatMap(({ prepare, action }) => {
-                    const level = !action ? 0 : action.kind === 'attack' || action.kind === 'move' ? 2 : 1;
+                    const level = !action ? 0 : action.kind === 'attack' || action.kind === 'move' || action.kind === 'capture' ? 2 : 1;
                     return [...[prepare].flat().flatMap(order => order ? [order.kind === 'attack' ? 2 : 1] : []), level];
                 }));
                 for (const step of report.steps) {

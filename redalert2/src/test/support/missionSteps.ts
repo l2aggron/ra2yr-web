@@ -3,7 +3,8 @@ type Destroy = Targets & { kind: 'destroy'; spareOne?: true };
 export type Attack = Targets & { kind: 'attack'; unit: string; distance?: number; count?: number };
 export type Clear = { kind: 'clear'; house: string; scope?: 'units' | 'buildings'; spare?: string };
 export type Move = { kind: 'move'; house?: string; unit: string; at: [number, number] };
-export type Action = Clear | Move | { kind: 'sacrifice'; enemy: string } | Destroy | Attack;
+export type Capture = { kind: 'capture'; house: string; names: string[] };
+export type Action = Capture | Clear | Move | { kind: 'sacrifice'; enemy: string } | Destroy | Attack;
 type Preparation = Destroy | Clear | Attack;
 export type Step = {
     id: string;
@@ -13,6 +14,7 @@ export type Step = {
     prepare?: Preparation | Preparation[];
     // The evacuation cutscenes in Tomb Raided B and Romanov run through victory.
     finalLock?: true;
+    repeatLock?: true;
     evacuation?: string;
 };
 
@@ -133,15 +135,61 @@ export const paths: Record<string, { win: Step[]; lose: Step[]; pathB?: Step[]; 
             { id: '0921D45C', within: 100, action: { kind: 'sacrifice', enemy: 'YuriCountry' } },
         ],
     },
+    sov01umd: {
+        limitTicks: 13000,
+        win: [
+            { opening: true, id: '0D0E418C', within: 1500 },
+            { id: '0B752F3C', within: 50,
+                prepare: { kind: 'destroy', house: 'Alliance', names: ['GTGCAN'] },
+                action: { kind: 'destroy', house: 'Americans', names: ['CARRIER', 'DEST'] } },
+            { id: '0D17F50C', within: 3000 },
+            { id: '0D17FAAC', within: 1200 },
+            { id: '0B8A231C', within: 500 },
+            { id: '094A4E1C', within: 50,
+                action: { kind: 'destroy', house: 'Confederation', names: ['GAPILL'] } },
+            { id: '0DECD98C', within: 20 },
+            { id: '06AF616C', within: 420 },
+            // Let the paradrop land before the time jump moves the army.
+            { id: '08FC09DC', within: 850 },
+            { id: '0BDE024C', within: 500, action: { kind: 'capture', house: 'Alliance',
+                names: ['GAPOWRA', 'GAPOWRB', 'GAPOWRD', 'GAPOWRE'] } },
+            { id: '0951864C', within: 20 },
+            { id: '0BDE0ADC', within: 20 },
+            { id: '0BDE287C', within: 110 },
+            { id: '0952ED0C', within: 50 },
+            { id: '0C4A628C', within: 80 },
+            { id: '0961762C', within: 20 },
+            // SP3.7 repeats the camera lock from SP3.2a before SP3.8 releases it.
+            { id: '0952E0FC', within: 370, repeatLock: true },
+            { id: '0952F87C', within: 940 },
+            { id: '0BDE333C', within: 1820 },
+            { id: '0BDCD47C', within: 1000 },
+            { id: '09040ADC', within: 950 },
+            { id: '0C47F71C', within: 500,
+                action: { kind: 'attack', house: 'YuriCountry', names: ['YAPPPT'], at: [39, 69], unit: 'APOC' } },
+            { id: '06B600EC', within: 80 },
+        ],
+        lose: [
+            { opening: true, id: '0D0E418C', within: 1500 },
+            { id: '095180BC', within: 50,
+                action: { kind: 'destroy', house: 'Neutral', names: ['CATIME01'], at: [142, 96] } },
+            { id: '06B602BC', within: 240 },
+        ],
+    },
     sov03umd: {
+        limitTicks: 6500,
         win: [
             ...brothers,
+            { id: '09A29C5C', within: 50,
+                action: { kind: 'destroy', house: 'BadGuy1', names: ['NAPSYB'], at: [47, 94] } },
+            { id: '0F189D9C', within: 3500 },
+            { id: '0CC121AC', within: 160 },
             { id: '0995432C', within: 50,
                 action: { kind: 'destroy', house: 'YuriCountry', names: ['YAPPET'], at: [61, 20] } },
             { id: '043F3B9C', within: 160 },
             { id: '092C8A9C', within: 500,
-                prepare: { kind: 'clear', house: 'YuriCountry', scope: 'units', spare: 'LTNK' },
-                action: { kind: 'attack', house: 'YuriCountry', names: ['LTNK'], unit: 'APOC' } },
+                prepare: { kind: 'clear', house: 'YuriCountry', scope: 'units', spare: 'INIT' },
+                action: { kind: 'attack', house: 'YuriCountry', names: ['INIT'], unit: 'APOC' } },
             { id: '0BF382DC', within: 55 },
         ],
         lose: [...brothers, { id: '0BEC10EC', within: 100, action: { kind: 'sacrifice', enemy: 'YuriCountry' } }],

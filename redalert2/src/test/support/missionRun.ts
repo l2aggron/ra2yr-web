@@ -11,7 +11,7 @@ import { EventType } from '@/game/event/EventType';
 import { activeUnitInfantryCount, ownedBuildingCount } from '@/game/trigger/triggerHouse';
 import { SoloPlayTurnManager } from '@/network/gamestate/SoloPlayTurnManager';
 import { orderAttack, sites } from './missionPlayer';
-import type { Action, Attack, Clear, Move, Step } from './missionSteps';
+import type { Action, Attack, Capture, Clear, Move, Step } from './missionSteps';
 import '@/game/gameobject/trait/HarvesterTrait';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from './headlessGame';
@@ -29,6 +29,7 @@ export async function openMission(map: string) {
 
 type Raid = Extract<Action, { kind: 'attack' | 'destroy' }>;
 interface PlayerOrders {
+    capture(action: Capture): () => boolean;
     move(action: Move): () => boolean;
     clear(action: Clear): void;
     destroy(action: Extract<Action, { kind: 'destroy' }>): void;
@@ -38,6 +39,7 @@ interface PlayerOrders {
 
 export function perform(player: PlayerOrders, action: Action): (() => boolean) | undefined {
     switch (action.kind) {
+        case 'capture': return player.capture(action);
         case 'move': return player.move(action);
         case 'clear': player.clear(action); break;
         case 'destroy': player.destroy(action); break;
@@ -65,6 +67,30 @@ export function orders(game: any, actions: Pick<ActionsApi, 'orderUnits'>, kills
         return { player: house, obj: unit };
     };
     return {
+        capture({ house, names }) {
+            const rules = game.rules.getObject('SENGINEER', ObjectType.Infantry);
+            const buildings = names.map(name => {
+                const list = targets({ kind: 'destroy', house, names: [name] });
+                if (list.length !== 1 || !list[0].isBuilding()) throw Error('Expected one building ' + name);
+                const building = list[0];
+                const ids: number[] = [];
+                for (const { rx, ry } of sites(building, 1, 5)) {
+                    const tile = game.map.tiles.getByMapCoords(rx, ry);
+                    if (!tile || game.map.getObjectsOnTile(tile).length ||
+                        !game.map.terrain.getPassableSpeed(tile, rules.speedType, false, false)) continue;
+                    const engineer = game.createUnitForPlayer(rules, local);
+                    game.spawnObject(engineer, tile);
+                    ids.push(engineer.id);
+                    // Send escorts with the same capture order in case a defender shoots the first engineer.
+                    if (ids.length === 3) break;
+                }
+                if (!ids.length) throw Error('No engineer position for ' + name);
+                scout(building);
+                actions.orderUnits(ids, OrderType.Capture, building.id);
+                return building;
+            });
+            return () => buildings.every(building => building.owner === local);
+        },
         move({ unit, house, at: [rx, ry] }) {
             const owner = house ? game.getPlayerByName(house) : local;
             if (!controlsHouse(local, owner, true)) throw Error('Uncontrolled house ' + house);
@@ -154,6 +180,11 @@ function missing(game: any, instance: any) {
             case 13: current = (game.currentTick - timer.start) + '/' + timer.duration; break;
             case 36: current = game.triggers.getLocalVariable(n); break;
             case 48: current = targets.map((o: any) => [o.name, o.owner?.name, 'alive=' + !o.isDestroyed, o.healthTrait.health]); break;
+            case 58: {
+                const power = conditions[index].targetPlayer?.powerTrait;
+                current = power && [power.power, power.drain, power.getBlackoutDuration()];
+                break;
+            }
             case 57: current = [...house.buildings].filter(o => o.rules.index === n).length; break;
             // ceiling: other event families expose only the fired bit until a path uses them.
             default: current = Boolean(instance.mask & (1 << index));
@@ -172,12 +203,23 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
     const turns = new SoloPlayTurnManager(game, game.localPlayer, input);
     const kills: Kill[] = [];
     const actions = new ActionsApi(game, factory, input, { name, getDebugMode: () => false });
+    const drops: any[] = [];
+    let landed = 0;
+    if (path.some(step => step.action?.kind === 'capture')) {
+        game.events.subscribe(EventType.ObjectSpawn, ({ gameObject: obj }: any) => {
+            if (obj.owner === game.localPlayer && obj.rules?.engineer && obj.tileElevation > 0) drops.push(obj);
+        });
+    }
     const boarded = new Map<string, any>();
     game.events.subscribe(EventType.EnterObject, ({ source, target }: any) => {
         if (target.transportTrait) boarded.set(source.name + ':' + target.name, target);
     });
     const locks: boolean[] = [];
-    game.events.subscribe(EventType.TriggerInputLock, (e: any) => locks.push(e.locked));
+    let executing: string | undefined;
+    game.events.subscribe(EventType.TriggerInputLock, (e: any) => {
+        if (e.locked && locks.at(-1) && path.some(step => step.id === executing && step.repeatLock)) return;
+        locks.push(e.locked);
+    });
     // Observe the action walk itself. A volatile trigger disappears and a persistent
     // trigger can fire more than once, so polling the instance list loses evidence.
     const manager = game.triggers;
@@ -186,7 +228,13 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
     manager.executeActions = function(instance: any, ...args: any[]) {
         const id = instance.trigger.id;
         if (!fired.has(id)) fired.set(id, game.currentTick);
-        return execute.call(this, instance, ...args);
+        const previous = executing;
+        executing = id;
+        try {
+            return execute.call(this, instance, ...args);
+        } finally {
+            executing = previous;
+        }
     };
     const steps: { id: string; tick: number; level: number }[] = [];
     const advance = (done: () => boolean, until: number) => {
@@ -219,13 +267,15 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
             for (const order of [prepare, action].flat()) {
                 if (!order) continue;
                 if (!opened || locks.at(-1) || fired.has(id)) throw Error('Unexpected input or trigger state ' + id);
+                if (order.kind === 'capture') landed = drops.filter(o => o.isSpawned && o.tileElevation === 0).length;
                 const before = kills.length;
                 const arrived = perform(player, order);
-                steps.push({ id, tick: game.currentTick, level: order.kind === 'attack' || order.kind === 'move' ? 2 : 1 });
+                steps.push({ id, tick: game.currentTick, level: order.kind === 'attack' || order.kind === 'move' || order.kind === 'capture' ? 2 : 1 });
                 if (arrived) {
                     // Entering the tagged perimeter can fire the link before the destination.
-                    advance(() => arrived() || fired.has(id), deadline);
-                    if (!arrived() && !fired.has(id)) throw missing(game, instance);
+                    const complete = () => arrived() || (order.kind === 'move' && fired.has(id));
+                    advance(complete, deadline);
+                    if (!complete()) throw missing(game, instance);
                 }
                 if (order.kind === 'attack') {
                     advance(() => kills.length > before || fired.has(id), deadline);
@@ -270,7 +320,7 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
         if (path.some(({ id }, i) => sequence[i] !== id)) throw Error('Out of order ' + sequence);
         advance(() => game.status === GameStatus.Ended, limitTicks);
         if (game.localResult !== goal || game.status !== GameStatus.Ended) throw Error('Result ' + game.localResult);
-        return { steps, links, locks, kills, boarded: [...boarded.keys()], result: game.localResult, tick: game.currentTick };
+        return { steps, links, locks, kills, landed, boarded: [...boarded.keys()], result: game.localResult, tick: game.currentTick };
     } finally {
         manager.executeActions = execute;
         turns.dispose();
