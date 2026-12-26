@@ -84,12 +84,12 @@ test('without audio the cut is the video-only command it always was', () => {
     const args = cutArgs({ raw: 'r', target: 't', plan });
     expect(args).not.toContain('-map');
     expect(args).not.toContain('-c:a');
-    expect(args.join(' ')).toBe('-v error -y -sseof -4.0 -i r -t 3.0 -c:v libvpx -crf 10 -b:v 2M t');
+    expect(args.join(' ')).toBe('-v error -y -sseof -4.0 -i r -t 3.0 -c:v libvpx -deadline good -cpu-used 4 -threads 4 -crf 10 -b:v 2M t');
 });
 
 test('a deck clip re-encodes both streams from a start second', () => {
     expect(clipArgs({ source: 's', target: 't', fromS: 1.5, lengthS: 4 }).join(' '))
-        .toBe('-v error -y -ss 1.500 -i s -t 4.000 -c:v libvpx -crf 10 -b:v 2M -c:a libopus -b:a 128k t');
+        .toBe('-v error -y -ss 1.500 -i s -t 4.000 -c:v libvpx -deadline good -cpu-used 4 -threads 4 -crf 10 -b:v 2M -c:a libopus -b:a 128k t');
 });
 
 test('AC-24: levels find a burst over silence, its onset and its peak', () => {

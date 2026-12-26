@@ -24,6 +24,9 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
+// libvpx defaults to one thread at its slowest speed: 46 s for a 12 s clip, 2.3 s with these flags.
+const VIDEO_CODEC = ['-c:v', 'libvpx', '-deadline', 'good', '-cpu-used', '4', '-threads', '4', '-crf', '10', '-b:v', '2M'];
+
 /** The name the page calls to hand Node a recorder event. */
 export const AUDIO_BINDING = '__e2eAudioEvent';
 /** MediaRecorder timeslice: the most a context close can cost. */
@@ -527,7 +530,7 @@ export function cutArgs({ raw, target, plan, crop = null, audio = null }) {
         if (audio.seek < 0) filters.push(`adelay=${Math.round((-audio.seek / tempo) * 1000)}:all=1`);
         if (filters.length) args.push('-af', filters.join(','));
     }
-    args.push('-c:v', 'libvpx', '-crf', '10', '-b:v', '2M');
+    args.push(...VIDEO_CODEC);
     if (audio) args.push('-c:a', 'libopus', '-b:a', '128k');
     args.push(target);
     return args;
@@ -548,7 +551,7 @@ export function phasesInCut(phases, plan) {
 /** The ffmpeg argument list for a clip [fromS, fromS + lengthS] of a cut file. */
 export function clipArgs({ source, target, fromS, lengthS }) {
     return ['-v', 'error', '-y', '-ss', fromS.toFixed(3), '-i', source, '-t', lengthS.toFixed(3),
-        '-c:v', 'libvpx', '-crf', '10', '-b:v', '2M', '-c:a', 'libopus', '-b:a', '128k', target];
+        ...VIDEO_CODEC, '-c:a', 'libopus', '-b:a', '128k', target];
 }
 
 const SILENCE_DB = -120;
