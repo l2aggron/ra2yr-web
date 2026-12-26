@@ -17,6 +17,8 @@ import { nearByLocation } from "@/game/map/nearByLocation";
 import { SpeedType } from "@/game/type/SpeedType";
 import { MoveTask } from "@/game/gameobject/task/move/MoveTask";
 import { SlaveMinerTrait } from "@/game/gameobject/trait/SlaveMinerTrait";
+import type { BaseNode } from "../MapHouses";
+import { isNodeBuilt, placeNode } from "./baseNodes";
 import { HouseFactory } from "./HouseFactory";
 
 const kinds = [ObjectType.Vehicle, ObjectType.Infantry, ObjectType.Aircraft];
@@ -36,6 +38,7 @@ export function updateComputerHouses(game: Game): void {
 
 function kindOf(factory: FactoryType): ObjectType | undefined {
     switch (factory) {
+        case FactoryType.BuildingType: return ObjectType.Building;
         case FactoryType.UnitType:
         case FactoryType.NavalUnitType: return ObjectType.Vehicle;
         case FactoryType.InfantryType: return ObjectType.Infantry;
@@ -51,6 +54,27 @@ export class HouseProduction {
     private readonly items = new Map<Building, HouseFactory>();
 
     constructor(private readonly game: Game) {}
+
+    readonly nodes = new Map<Player, BaseNode[]>();
+
+    setNodes(house: Player, nodes: BaseNode[]): void {
+        // ceiling: implement numeric placeholders and WallTower selection for maps using them.
+        const known = nodes.filter(node => {
+            if (this.game.rules.hasObject(node.name, ObjectType.Building)) return true;
+            console.warn(`Unknown base node ${node.name} for ${house.name} at ${node.rx},${node.ry}`);
+            return false;
+        });
+        if (known.length) this.nodes.set(house, known);
+    }
+
+    isNodeBuilt(house: Player, node: BaseNode): boolean {
+        return isNodeBuilt(this.game, house, node);
+    }
+
+    // 0x42EB50. Campaign scans ignore the placed byte and the attempt counter.
+    private firstUnbuilt(house: Player, name?: string): BaseNode | undefined {
+        return this.nodes.get(house)?.find(n => (!name || n.name === name) && !this.isNodeBuilt(house, n));
+    }
 
     private readonly centres = new Map<Player, BaseCentre>();
     private readonly overrides = new Map<Player, Tile>();
@@ -166,6 +190,13 @@ export class HouseProduction {
         if (this.game.currentTick % 8 !== 0) return;
         let open = this.choices.get(house);
         if (!open) this.choices.set(house, open = new Map());
+        if (this.nodes.has(house) && !open.has(ObjectType.Building)
+            && [...house.buildings].some(b => this.game.rules.ai.buildConst.includes(b.name))) {
+            const node = this.firstUnbuilt(house);
+            // ceiling: 3.4c-2 inserts a power plant here. Naval refusal pruning and
+            // action 30 need the naval flag and plan centre (absent in the 14 maps).
+            if (node) open.set(ObjectType.Building, this.game.rules.getObject(node.name, ObjectType.Building) as TechnoRules);
+        }
         for (const kind of kinds) {
             if (open.has(kind)) continue;
             const harvester = kind === ObjectType.Vehicle
@@ -247,7 +278,9 @@ export class HouseProduction {
             // ceiling: Delivering approximates the radio link until the port models its release frame.
             const busy = kind === ObjectType.Infantry && trait.status === FactoryStatus.Delivering;
             if (!busy) this.choices.get(house)?.delete(kind);
-            const answer = busy ? "blocked" : trait.deliver(building, item, this.game, true);
+            const answer = kind === ObjectType.Building
+                ? placeNode(this.game, house, item, this.nodes.get(house), this.firstUnbuilt(house, item.rules.name), this.base(house).tile)
+                : busy ? "blocked" : trait.deliver(building, item, this.game, true);
             if (answer === "blocked") {
                 item.retryAt = now + Math.trunc(this.game.rules.general.placementDelay * 900);
                 return;
@@ -284,7 +317,10 @@ export class HouseProduction {
                 centre: this.centreState(house),
                 noOre: this.noOre.has(house),
                 latched: this.latched.has(house),
-                choices: kinds.map(kind => this.choice(house, kind)?.index ?? -1),
+                nodes: (this.nodes.get(house) ?? []).map(n => [
+                    this.game.rules.getObject(n.name, ObjectType.Building).index, n.rx, n.ry,
+                ]),
+                choices: [ObjectType.Building, ...kinds].map(kind => this.choice(house, kind)?.index ?? -1),
             })),
             items: [...this.items].map(([building, item]) => ({
                 building: building.id, kind: item.rules.type, index: item.rules.index,
@@ -297,7 +333,10 @@ export class HouseProduction {
     pushHash(out: number[]): void {
         const { houses, items } = this.debugState();
         out.push(houses.length);
-        for (const h of houses) out.push(+h.latched, +h.noOre, ...h.choices, ...h.centre);
+        for (const h of houses) {
+            out.push(+h.latched, +h.noOre, ...h.choices, ...h.centre, h.nodes.length);
+            for (const node of h.nodes) out.push(...node);
+        }
         out.push(items.length);
         for (const i of items) out.push(i.building, i.kind, i.index, i.stage, i.rate, i.timerStart,
             i.price, i.balance, +i.onHold, i.retryAt);

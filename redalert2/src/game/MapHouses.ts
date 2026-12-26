@@ -96,7 +96,30 @@ export function findHouseColor(colors: Map<string, Color>, name: string): Color 
 }
 
 /** The fields of a house section that HouseClass::ReadFromINI 0x500B40 reads and the port keeps. */
+export interface BaseNode {
+    name: string;
+    rx: number;
+    ry: number;
+}
+
+// 0x42EBE0 reads numbered keys in order, independent of section order.
+function readNodes(section?: IniSection): BaseNode[] {
+    const count = readInt(section, 'NodeCount', 0);
+    const nodes: BaseNode[] = [];
+    if (!section || count <= 0) return nodes;
+    // Bound work by the supplied keys even for a malformed, very large count.
+    const keys = [...section.entries.keys()].filter(key => /^\d+$/.test(key)
+        && Number(key) < count && key === String(Number(key)).padStart(3, '0'));
+    for (const key of keys.sort((a, b) => Number(a) - Number(b))) {
+        const [name, x, y] = strtok(section.getString(key) ?? '', ',');
+        if (name && x && y) nodes.push({ name: name.trim(), rx: atoi(x), ry: atoi(y) });
+    }
+    return nodes;
+}
+
 export interface MapHouseFields {
+    percentBuilt: number;
+    baseNodes: BaseNode[];
     /** Percent chance to try AI triggers (house+0x565C). */
     ratioAITriggerTeam: number;
     /** `TechLevel` (house+0x1D4); undefined when the key is absent. */
@@ -135,8 +158,7 @@ function campaignDelta(slider: CampaignDifficulty, easy: number, hard: number): 
 /**
  * The house section keys of 0x500B40 (c:216958-217165), in the port's shape.
  * ceiling: `UIName`, `RatioTeamAircraft`,
- * `RatioTeamInfantry`, `RatioTeamUnits`, `PercentBuilt`, `NodeCount` and the
- * base nodes are not read; their readers are the AI rows (queue 1.6, 3.x).
+ * `RatioTeamInfantry` and `RatioTeamUnits` await their AI readers.
  */
 export function readMapHouse(
     section: IniSection | undefined,
@@ -159,5 +181,7 @@ export function readMapHouse(
         edge: parseHouseEdge(section?.getString('Edge') ?? ''),
         color: findHouseColor(colors, section?.getString('Color') ?? ''),
         allyNames: strtok(section?.getString('Allies') ?? '', ','),
+        percentBuilt: readInt(section, 'PercentBuilt', 0),
+        baseNodes: readNodes(section),
     };
 }

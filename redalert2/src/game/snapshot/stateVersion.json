@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -228,7 +228,7 @@
     "HospitalTrait": "849c9003a456f3e1f4aaa74a",
     "HouseAngerTrait": "9ea257a1070b3bf000fdd8b9",
     "HouseFactory": "b064bca3ac5f30f57b71f197",
-    "HouseProduction": "4761d74993b220996d5a1222",
+    "HouseProduction": "a2e80d1cde97e867156c7169",
     "HouseSelfHealTrait": "92ad9dfcb971a3c4b23c6eb5",
     "HoverBobTrait": "848a0b3a757da39a946d6413",
     "HoverHeading": "b79d1601c029fdbb91031d6f",

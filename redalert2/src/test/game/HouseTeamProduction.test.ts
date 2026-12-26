@@ -20,6 +20,10 @@ import { Engine } from '@/engine/Engine';
 import { AiDifficulty, type GameOpts } from '@/game/gameopts/GameOpts';
 import { NO_TEAM_ID } from '@/game/gameopts/constants';
 
+import { IniFile } from '@/data/IniFile';
+import { readMapHouse } from '@/game/MapHouses';
+import { ScatterTask } from '@/game/gameobject/task/ScatterTask';
+
 function fixture(kind = O.Infantry) {
     const draws: number[] = [], exits: number[] = [], free: any[] = [];
     const types = ['A', 'B', 'C'].map((name, index): any => ({
@@ -478,3 +482,182 @@ function skirmishOpts(): GameOpts {
         aiPlayers: [{ difficulty: AiDifficulty.Brutal, countryId: countries.indexOf('Russians'), colorId: 1, startPos: 1, teamId: NO_TEAM_ID }, undefined, undefined],
     };
 }
+
+// Campaign base nodes use the same debit, timer and factory lifecycle as team production.
+function baseFixture() {
+    const f = fixture(O.Building);
+    const { game, house, hp, b, types } = f;
+    b.factoryTrait = new FactoryTrait(F.BuildingType);
+    game.rules.ai = { buildConst: ['TEST'] };
+    const cells = new Map<number, any>();
+    function cell(rx: number, ry: number) {
+        const key = rx * 512 + ry;
+        if (!cells.has(key)) cells.set(key, { rx, ry, objects: [] });
+        return cells.get(key);
+    }
+    const site = cell(10, 20);
+    const other = cell(11, 21);
+    const centre = cell(30, 40);
+    hp.setCentre(house, centre);
+    game.map = { tiles: { getByMapCoords: cell }, getGroundObjectsOnTile: (tile: any) => tile.objects };
+    game.art = { getObject: () => ({ foundation: { width: 2, height: 2 } }) };
+    game.alliances = { isAlliedWith: (from: any, to: any) => from.friend && to === house };
+    const placements: any[] = [];
+    const worker = {
+        canPlaceAt: () => true,
+        placeAt(name: string, tile: any, normalized: boolean, price: number) {
+            placements.push([name, tile.rx, tile.ry, normalized, price]);
+            tile.objects.push(object('building', house, name, tile));
+            return tile.objects;
+        },
+    };
+    game.getConstructionWorker = () => worker;
+    const tasks: any[] = [];
+    function object(kind: string, owner = house, name = 'A', tile = site) {
+        return { owner, name, tile, isBuilding: () => kind === 'building', isOverlay: () => kind === 'overlay',
+            isTerrain: () => kind === 'tree', isSmudge: () => false, isTechno: () => kind === 'unit',
+            unitOrderTrait: { getTasks: () => tasks, addTask: (task: any) => tasks.push(task) } };
+    }
+    types[0].techLevel = -1;
+    const nodes = types.slice(0, 2).map((t, i) => ({ name: t.name, rx: 10 + 5 * i, ry: 20 }));
+    hp.setNodes(house, nodes);
+    function build(now = 0) {
+        game.currentTick = now;
+        f.choose();
+        for (let i = 1; i <= 110; i++) f.tick(now + i);
+    }
+    return { ...f, site, other, centre, object, tasks, placements, worker, build, nodes: hp.nodes.get(house)! };
+}
+
+test('3.4c AC-1 read numbered keys in order up to NodeCount', () => {
+    const section = new IniFile('[H]\nNodeCount=2\n001=B,2,3\n000=A,1,2\n002=C,3,4\n').getSection('H');
+    expect(readMapHouse(section, new Map([['Red', {} as any]]), 5, 1, 0, 0).baseNodes).toEqual([
+        { name: 'A', rx: 1, ry: 2 }, { name: 'B', rx: 2, ry: 3 },
+    ]);
+});
+
+test('3.4c AC-2..3,6,7,16 yard and cadence gate the choice, production gates the start', () => {
+    const f = baseFixture();
+    f.house.buildings.clear();
+    f.choose();
+    expect(f.choice()).toBeUndefined();
+    const withoutYard = f.draws.splice(0);
+    f.house.buildings.add(f.b);
+    f.game.currentTick = 7;
+    f.choose();
+    expect(f.choice()).toBeUndefined();
+    f.house.productionBegun = false;
+    f.house.credits = 11;
+    f.game.currentTick = 8;
+    f.choose();
+    expect(f.choice()).toBe('A');
+    expect(f.draws).toEqual(withoutYard);
+    f.tick(9);
+    expect(f.hp.item(f.b)).toBeUndefined();
+    f.house.productionBegun = true;
+    f.tick(10);
+    expect(f.hp.item(f.b)?.rules.name).toBe('A');
+});
+
+for (const [kind, next] of [['owner', 'A'], ['type', 'A'], ['corner', 'A'], ['exact', 'B'],
+    ['wall', 'B'], ['other wall', 'A'], ['covered wall', 'B']]) {
+    test('3.4c AC-4..5 ' + kind, () => {
+        const f = baseFixture();
+        f.types[0].wall = kind.includes('wall');
+        f.site.objects.push(f.object(kind === 'wall' || kind === 'other wall' ? 'overlay' : 'building',
+            kind === 'owner' || f.types[0].wall ? {} : f.house,
+            ['type', 'other wall', 'covered wall'].includes(kind) ? 'C' : 'A', kind === 'corner' ? f.other : f.site));
+        f.choose();
+        expect(f.choice()).toBe(next);
+    });
+}
+
+test('3.4c AC-8,15 exact placement and two losses', () => {
+    const f = baseFixture();
+    for (const tick of [0, 112, 224]) {
+        f.site.objects.length = 0;
+        f.build(tick);
+        expect(f.placements.at(-1)).toEqual(['A', 10, 20, true, 101]);
+    }
+    expect(f.placements).toHaveLength(3);
+});
+
+test('3.4c AC-9..10 scatter allies and retry beyond the failure limit', () => {
+    const f = baseFixture();
+    f.other.objects.push(f.object('unit', { friend: true }, 'U', f.other));
+    f.build();
+    expect(f.tasks[0]).toBeInstanceOf(ScatterTask);
+    expect(f.choice()).toBeUndefined();
+    for (let i = 1; i <= 128; i++) {
+        expect(f.hp.item(f.b)?.retryAt).toBe(110 + 45 * i);
+        f.tick(110 + 45 * i);
+    }
+    f.other.objects.length = 0;
+    f.tick(110 + 45 * 129 - 1);
+    expect(f.placements).toHaveLength(0);
+    f.tick(110 + 45 * 129);
+    expect(f.placements).toHaveLength(1);
+    expect(f.house.credits).toBe(399);
+});
+
+for (const kind of ['overlay', 'tree', 'building', 'unit', 'unlimbo']) {
+    test('3.4c AC-11..12,14 refund, clear matching cells and retry at centre after ' + kind, () => {
+        const f = baseFixture();
+        f.nodes[1].rx = 10;
+        if (kind === 'unlimbo') f.worker.canPlaceAt = () => false;
+        else f.other.objects.push(f.object(kind, {}));
+        f.build();
+        expect(f.house.credits).toBe(500);
+        expect(f.hp.item(f.b)).toBeUndefined();
+        expect(f.nodes.map(n => [n.rx, n.ry])).toEqual([[0, 0], [0, 0]]);
+        f.worker.canPlaceAt = () => true;
+        f.build(112);
+        expect(f.placements).toEqual([['A', 30, 40, true, 101]]);
+        expect([f.nodes[0].rx, f.nodes[0].ry]).toEqual([30, 40]);
+    });
+}
+
+for (const flag of ['wall', 'gate']) {
+    test('3.4c AC-13 delete refused ' + flag, () => {
+        const f = baseFixture();
+        f.types[0][flag] = true;
+        f.site.objects.push(f.object('tree'));
+        f.build();
+        expect(f.nodes.map(n => n.name)).toEqual(['B']);
+        expect(f.house.credits).toBe(500);
+    });
+}
+
+test('3.4c AC-18 changed cell changes campaign hash', () => {
+    const f = baseFixture();
+    const hash = () => Game.prototype.getFieldsHash.call(f.game);
+    const before = hash();
+    f.nodes[1].ry++;
+    expect(hash()).not.toBe(before);
+});
+
+test('3.4c AC-3,8 second yard resolves the next unbuilt node of the same type', () => {
+    const f = baseFixture();
+    f.nodes.push({ name: 'A', rx: 25, ry: 20 });
+    const second = f.factory();
+    second.factoryTrait = new FactoryTrait(F.BuildingType);
+    f.choose();
+    for (let tick = 1; tick <= 110; tick++) {
+        f.tick(tick);
+        f.hp.updateBuilding(second);
+    }
+    expect(f.placements).toEqual([['A', 10, 20, true, 101], ['A', 25, 20, true, 101]]);
+});
+
+test('3.4c AC-11,12,14 blocked centre refunds again without advancing the list', () => {
+    const f = baseFixture();
+    f.other.objects.push(f.object('tree'));
+    f.centre.objects.push(f.object('building', {}, 'C', f.centre));
+    f.build();
+    f.build(112);
+    expect(f.house.credits).toBe(500);
+    expect(f.placements).toHaveLength(0);
+    f.game.currentTick = 224;
+    f.choose();
+    expect(f.choice()).toBe('A');
+});

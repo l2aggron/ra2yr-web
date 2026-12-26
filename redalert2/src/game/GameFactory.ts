@@ -235,6 +235,7 @@ export class GameFactory {
      * `Multiplay=no` and stays the human house.
      */
     private static createCampaignHouses(game: Game, mapFile: GameCreationOptions, playerFactory: PlayerFactory, rules: Rules, slider: CampaignDifficulty, lines: AiTriggerType[]): void {
+        const production = new HouseProduction(game);
         const ratios: number[] = [];
         const mapHouseNames = mapFile.houseNames ?? [];
         // No [Houses] value: one house per HouseType, the type its own.
@@ -266,6 +267,7 @@ export class GameFactory {
             // A campaign house has no session IQ (the skirmish MaxIQLevels of
             // PlayerFactory): it takes its section's `IQ=`.
             ratios.push(fields.ratioAITriggerTeam);
+            production.setNodes(player, fields.baseNodes);
             player.iq = fields.iq;
             player.edge = fields.edge;
             // ScenarioClass::ReadMapINI sets IsInPlayerControl on the player
@@ -277,7 +279,7 @@ export class GameFactory {
         });
         this.allyCampaignHouses(game);
         game.aiTriggers = new AiTriggerSelection(game, lines, slider, !!mapFile.basic?.ignoreGlobalAITriggers, ratios);
-        game.houseProduction = new HouseProduction(game);
+        game.houseProduction = production;
     }
     /**
      * Each house's `Allies=` (0x500B40 via ReSource

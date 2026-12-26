@@ -9,10 +9,10 @@ export class SellTrait {
         this.game = game;
         this.generalRules = generalRules;
     }
-    sell(target: any): void {
+    sell(target: any, allowZeroRefund = false): void {
         if (!target.isBuilding() || !target.rules.unsellable) {
             let refundValue = this.computeRefundValue(target);
-            if (refundValue) {
+            if (refundValue || allowZeroRefund) {
                 if (target.rules.wall) {
                     refundValue = 0;
                 }

@@ -6,7 +6,10 @@ export class SellBuildingExecutor extends TriggerExecutor {
             if (target instanceof GameObject &&
                 target.isBuilding() &&
                 !target.isDestroyed) {
-                trigger.sellTrait.sell(target);
+                // all01umd action 60 sells YAPPET even though its map price is zero.
+                // ceiling: inferred from the replacement node. Trace other sale paths
+                // before extending zero-refund sales beyond campaign action 60.
+                trigger.sellTrait.sell(target, trigger.isCampaign);
             }
         }
     }
