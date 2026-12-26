@@ -10,7 +10,7 @@ import { EventType } from '@/game/event/EventType';
 import { activeUnitInfantryCount, ownedBuildingCount } from '@/game/trigger/triggerHouse';
 import { SoloPlayTurnManager } from '@/network/gamestate/SoloPlayTurnManager';
 import { orderAttack, sites } from './missionPlayer';
-import type { Action, Attack, Step } from './missionSteps';
+import type { Action, Attack, Clear, Move, Step } from './missionSteps';
 import '@/game/gameobject/trait/HarvesterTrait';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from './headlessGame';
@@ -26,18 +26,22 @@ export async function openMission(map: string) {
     return game;
 }
 
-type Raid = Exclude<Action, { kind: 'sacrifice' }>;
+type Raid = Extract<Action, { kind: 'attack' | 'destroy' }>;
 interface PlayerOrders {
+    move(action: Move): () => boolean;
+    clear(action: Clear): void;
     destroy(action: Raid): void;
     attack(action: Attack): void;
     sacrifice(enemy: string): void;
 }
 
-export function perform(player: PlayerOrders, action: Action) {
+export function perform(player: PlayerOrders, action: Action): (() => boolean) | undefined {
     switch (action.kind) {
-        case 'destroy': return player.destroy(action);
-        case 'attack': return player.attack(action);
-        case 'sacrifice': return player.sacrifice(action.enemy);
+        case 'move': return player.move(action);
+        case 'clear': player.clear(action); break;
+        case 'destroy': player.destroy(action); break;
+        case 'attack': player.attack(action); break;
+        case 'sacrifice': player.sacrifice(action.enemy); break;
     }
 }
 
@@ -59,6 +63,21 @@ export function orders(game: any, actions: Pick<ActionsApi, 'orderUnits'>, kills
         return { player: house, obj: unit };
     };
     return {
+        move({ unit, at: [rx, ry] }) {
+            const mover = local.getOwnedObjects().sort(byId).find((o: any) =>
+                o.name === unit && o.isUnit() && o.isSpawned);
+            if (!mover) throw Error('No mover ' + unit);
+            actions.orderUnits([mover.id], OrderType.Move, rx, ry);
+            return () => mover.isSpawned && mover.tile.rx === rx && mover.tile.ry === ry;
+        },
+        clear({ house, spare }) {
+            const owner = enemy(house);
+            const killer = shooter(local);
+            for (const o of owner.getOwnedObjects().sort(byId)) {
+                if (o.isSpawned && !o.isDestroyed && !o.rules.immune && o.name !== spare &&
+                    (o.isBuilding() || o.isVehicle() || o.isInfantry())) game.destroyObject(o, killer);
+            }
+        },
         sacrifice(name) {
             const killer = shooter(enemy(name));
             // Re-sample after destruction releases crews and passengers.
@@ -117,6 +136,7 @@ function missing(game: any, instance: any) {
         const n = Number(event.params[1]);
         let current;
         switch (event.type) {
+            case 10: current = ownedBuildingCount(valueHouse, game.rules); break;
             case 11: current = [ownedBuildingCount(valueHouse, game.rules), activeUnitInfantryCount(valueHouse, game.rules)]; break;
             case 13: current = (game.currentTick - timer.start) + '/' + timer.duration; break;
             case 36: current = game.triggers.getLocalVariable(n); break;
@@ -168,24 +188,51 @@ export function runMission(game: any, path: Step[], goal: 'win' | 'lose', limitT
     });
     turns.init();
     try {
-        advance(() => locks.includes(true) && locks.at(-1) === false, limitTicks);
-        if (!locks.includes(true) || locks.at(-1) !== false) throw Error('Opening input lock ' + locks);
-        for (const { id, within, prepare, action } of path) {
+        let opened = false;
+        for (const { id, within, opening, prepare, action } of path) {
+            if (!opening && !opened) {
+                const unlocked = () => locks.includes(true) && locks.at(-1) === false;
+                advance(unlocked, limitTicks);
+                if (!unlocked()) throw Error('Opening input lock ' + locks);
+                opened = true;
+            }
             const instance = manager.triggerInstances.get(id);
             if (!instance && !fired.has(id)) throw Error('Missing trigger definition ' + id);
             const before = kills.length;
+            const deadline = game.currentTick + within;
             for (const order of [prepare, action]) {
                 if (!order) continue;
-                if (locks.at(-1) || fired.has(id)) throw Error('Unexpected input or trigger state ' + id);
-                perform(player, order);
-                steps.push({ id, tick: game.currentTick, level: order.kind === 'attack' ? 2 : 1 });
+                if (!opened || locks.at(-1) || fired.has(id)) throw Error('Unexpected input or trigger state ' + id);
+                const arrived = perform(player, order);
+                steps.push({ id, tick: game.currentTick, level: order.kind === 'attack' || order.kind === 'move' ? 2 : 1 });
+                if (arrived) {
+                    advance(arrived, deadline);
+                    if (!arrived()) throw missing(game, instance);
+                }
+                if (order.kind === 'clear') {
+                    // Event 11 counts active vehicles and infantry plus significant buildings.
+                    // A preparation leaves one building for the ordered weapon kill.
+                    const owner = game.getPlayerByName(order.house);
+                    const cleared = () => ownedBuildingCount(owner, game.rules) === (order.spare ? 1 : 0) &&
+                        activeUnitInfantryCount(owner, game.rules) === 0;
+                    advance(() => {
+                        if (fired.has(id)) return true;
+                        if (!cleared()) {
+                            if (locks.at(-1)) throw Error('Input locked during clear ' + id);
+                            perform(player, order);
+                        }
+                        // Keep sampling for new production until the event's next eight-tick poll.
+                        return order === prepare && cleared();
+                    }, deadline);
+                    if (!cleared()) throw missing(game, instance);
+                }
             }
-            advance(() => fired.has(id), game.currentTick + within);
+            advance(() => fired.has(id), deadline);
             if (!fired.has(id)) throw missing(game, instance);
             if (!action) steps.push({ id, tick: fired.get(id)!, level: 0 });
             if (action?.kind === 'attack' && kills.length === before) throw Error('No ordered weapon kill for ' + id);
         }
-        if (locks.at(-1) || locks.some((locked, i) => locked !== (i % 2 === 0))) {
+        if (!opened || locks.at(-1) || locks.some((locked, i) => locked !== (i % 2 === 0))) {
             throw Error('Unpaired input locks ' + locks);
         }
         const links = path.map(({ id }) => [id, fired.get(id)!] as const);

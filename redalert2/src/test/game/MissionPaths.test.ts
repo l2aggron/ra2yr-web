@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { openMission, runMission, perform, orders } from '@/test/support/missionRun';
+import { OrderType } from '@/game/order/OrderType';
 import { paths } from '@/test/support/missionSteps';
 
 // MISSION_MAP=all03umd bun test src/test/game/MissionPaths.test.ts --parallel=1
@@ -8,11 +9,23 @@ if (map && !Object.hasOwn(paths, map)) throw Error('Unknown mission ' + map);
 
 test('AC-1 steps see only player operations', () => {
     const player = orders({ localPlayer: {} }, { orderUnits() {} }, [], () => {});
-    expect(Object.getOwnPropertyNames(player).sort()).toEqual(['attack', 'destroy', 'sacrifice']);
+    expect(Object.getOwnPropertyNames(player).sort()).toEqual(['attack', 'clear', 'destroy', 'move', 'sacrifice']);
     const calls: string[] = [];
-    perform({ destroy: () => calls.push('destroy'), attack: () => calls.push('attack'),
+    perform({ move: () => () => false, clear: () => {}, destroy: () => calls.push('destroy'), attack: () => calls.push('attack'),
         sacrifice: () => calls.push('sacrifice') }, { kind: 'sacrifice', enemy: 'Americans' });
     expect(calls).toEqual(['sacrifice']);
+});
+
+test('AC-1 move orders an owned unit and checks arrival', () => {
+    const unit = { id: 7, name: 'HTNK', isSpawned: true, isUnit: () => true, tile: { rx: 1, ry: 2 } };
+    const calls: unknown[][] = [];
+    const player = orders({ localPlayer: { getOwnedObjects: () => [unit] } },
+        { orderUnits(...args) { calls.push(args); } }, [], () => {});
+    const arrived = perform(player, { kind: 'move', unit: 'HTNK', at: [3, 4] });
+    expect(calls).toEqual([[[7], OrderType.Move, 3, 4]]);
+    expect(arrived?.()).toBe(false);
+    unit.tile = { rx: 3, ry: 4 };
+    expect(arrived?.()).toBe(true);
 });
 
 if (map) {
@@ -25,8 +38,11 @@ if (map) {
                 console.info(map, goal, JSON.stringify(report));
                 expect(report.result).toBe(goal);
                 expect(report.steps.map(s => s.level)).toEqual(path[goal].flatMap(s => s.prepare ? [1, 2] :
-                    !s.action ? 0 : s.action.kind === 'attack' ? 2 : 1));
-                for (const step of report.steps) expect(step.tick).toBeGreaterThan(0);
+                    !s.action ? 0 : s.action.kind === 'attack' || s.action.kind === 'move' ? 2 : 1));
+                for (const step of report.steps) {
+                    // AnyEvent and zero-delay welcome actions can fire on the very first turn.
+                    expect(step.tick).toBeGreaterThan(step.level === 0 ? -1 : 0);
+                }
                 if (goal === 'win') {
                     expect(report.kills.at(-1)?.weapon).toBeTruthy();
                     expect(report.steps.filter(s => s.level).at(-1)?.level).toBe(2);
@@ -40,7 +56,7 @@ if (map) {
     test(map + ' AC-2/3 disabled link', async () => {
         const game = await openMission(map);
         try {
-            const link = path.win[0].id;
+            const link = path.win.find(step => step.action)!.id;
             game.triggers.setTriggerEnabled(link, false);
             expect(() => {
                 try {
@@ -50,6 +66,20 @@ if (map) {
                     throw error;
                 }
             }).toThrow(new RegExp(link + '.*disabled=true.*event.*current='));
+        } finally {
+            game.dispose();
+            Bun.gc(true);
+        }
+    }, 120000);
+}
+
+if (map === 'sov07tmd') {
+    test('AC-2 a stalled briefing names the first missing link', async () => {
+        const game = await openMission(map);
+        try {
+            game.triggers.setTriggerEnabled('0947BC0C', false);
+            expect(() => runMission(game, paths[map].win, 'win', 1000))
+                .toThrow(/0947BC0C Briefing Begin.*disabled=true.*event 36.*current=/);
         } finally {
             game.dispose();
             Bun.gc(true);
