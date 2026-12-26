@@ -23,7 +23,8 @@ export class ChronoLocomotor {
         this.distanceToWaypoint
             .copy(waypoint)
             .sub(unit.position.getMapPosition());
-        const distance = Math.round(this.distanceToWaypoint.length());
+        // Retail RoundToInt (0x7C5F00) truncates: the game runs the x87 in chop mode.
+        const distance = Math.trunc(this.distanceToWaypoint.length());
         const rules = this.game.rules.general;
         if (!unit.rules.harvester) {
             const frames = rules.chronoTrigger && distance >= rules.chronoRangeMinimum

@@ -85,21 +85,26 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
         this.spawns = this.spawns.filter(spawn => !docked.includes(spawn));
         return docked.filter(spawn => !spawn.isDestroyed);
     }
+    /**
+     * SpawnManager 0x6B7100, the release of each Legionnaire shot. Only the slots it empties
+     * get a timer of 0. A slot that already waits for a new aircraft (state 7) is skipped
+     * (c:576745) and keeps its timer. An aircraft on its way (state 2 and up) crashes, before
+     * lift-off too: the silent state 1 belongs to missiles (c:577283).
+     */
     releaseForErase(gameObject: any, world: any): void {
+        const living = this.spawns.filter(spawn => !spawn.isDestroyed).length;
         this.removeMissileLaunches(world);
         for (const spawn of this.releaseDocked()) {
             spawn.owner.removeOwnedObject(spawn);
             spawn.dispose();
         }
-        // WingedLocomotor switches to Air at lift-off. Until then the plane leaves silently.
-        this.spawns = this.spawns.filter(spawn => {
-            if (spawn.isDestroyed || !spawn.isSpawned || spawn.zone !== ZoneType.Ground) return true;
-            world.unspawnObject(spawn);
-            spawn.dispose();
-            return false;
-        });
         this.destroySpawns(gameObject, world);
-        this.nextRegenTicks = new Array(gameObject.rules.spawnsNumber).fill(0);
+        const slots = gameObject.rules.spawnsNumber;
+        const waiting = Math.max(0, slots - living);
+        this.nextRegenTicks.length = waiting;
+        for (let i = waiting; i < slots; i++) {
+            this.nextRegenTicks[i] = 0;
+        }
         this.nextReloadTicks = undefined;
     }
     private destroySpawns(gameObject: any, world: any, damageSource?: any, warhead?: any): void {

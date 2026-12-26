@@ -21,7 +21,8 @@ function hop(distance: number, chronoTrigger = true, harvester = false) {
 }
 
 test('AC-1 integer quotient with a floor', () => {
-    expect([256, 1000, 1007.8].map(d => hop(d))).toEqual([[16], [20], [21]]);
+    // The distance is chopped (RoundToInt under the x87 chop mode): 1007.8 is 1007, so 20.
+    expect([256, 1000, 1007.8].map(d => hop(d))).toEqual([[16], [20], [20]]);
 });
 test('AC-2 trigger off still sets the minimum', () => expect(hop(1500, false)).toEqual([16]));
 test('AC-3 Chrono Miner sends no warp notification', () => expect(hop(1500, true, true)).toEqual([]));
@@ -53,7 +54,7 @@ function arena(objects: any[], verses = 0) {
         map: { tiles: { getByMapCoords: (x: number, y: number) => x === 5 && y === 5 ? tile : undefined },
             mapBounds: { isWithinBounds: () => true }, terrain: { getPassableSpeed: () => 1 },
             tileOccupation: { getBridgeOnTile: () => undefined }, getGroundObjectsOnTile: () => objects },
-        destroyObject(o: any, source: any) { o.killer = source.player; o.isSpawned = false; },
+        destroyObject(o: any, source: any) { o.killer = source?.player ?? 'nobody'; o.isSpawned = false; },
     };
     return game;
 }
@@ -78,19 +79,31 @@ function arrive(d: any, ...others: any[]) {
 test('AC-5 arrival hits vehicle and infantry with C4 through zero Verses', () => {
     const d = unit(), car = unit(), man = unit(2);
     arrive(d, car, man);
-    expect([car.hit, man.hit, man.infDeathType, car.killer, man.killer]).toEqual([100, 100, 4, owner, owner]);
+    // Retail names neither an attacker nor a house, so nobody is credited or angered.
+    expect([car.hit, man.hit, man.infDeathType, car.killer, man.killer]).toEqual([100, 100, 4, 'nobody', 'nobody']);
     expect(d.killer).toBeUndefined();
     expect(d.moved).toBe(true);
 });
 test('AC-6 curtain kills the arriver before teleport and thaw', () => {
     const d = unit(1), shield = unit(2, true);
     arrive(d, shield);
-    expect([d.killer, d.infDeathType, shield.killer, d.moved, d.unfrozen]).toEqual([owner, 4, undefined, undefined, undefined]);
+    expect([d.killer, d.infDeathType, shield.killer, d.moved, d.unfrozen]).toEqual(['nobody', 4, undefined, undefined, undefined]);
+});
+test('AC-6 a curtained building kills the arriver instead of a move to a free cell', () => {
+    const d = unit(), shield = unit(undefined, true);
+    Object.assign(shield, { isUnit: () => false, isBuilding: () => true, isVehicle: () => false });
+    arrive(d, shield);
+    expect([d.killer, shield.killer, d.moved, d.unfrozen]).toEqual(['nobody', undefined, undefined, undefined]);
+});
+test('AC-6 the occupants after a curtained one are still hit', () => {
+    const d = unit(), car = unit();
+    arrive(d, unit(undefined, true), car);
+    expect([d.killer, d.hit, car.killer]).toEqual(['nobody', 100, 'nobody']);
 });
 test('AC-7 infantry collide only on the arrival sub-cell', () => {
     const same = unit(1), other = unit(2);
     arrive(unit(1), same, other);
-    expect(same.killer).toBe(owner);
+    expect(same.killer).toBe('nobody');
     expect(other.killer).toBeUndefined();
 });
 
@@ -133,6 +146,18 @@ test('AC-9 a surviving carrier refills on its first live tick', () => {
     air[NotifyTick.onTick](target, world);
     expect([planes.length, air.availableSpawns]).toEqual([4, 2]);
 });
+test('AC-9 an aircraft lost before the shot keeps its own regeneration timer', () => {
+    const { target, planes, air, world, gun, fire } = carrier();
+    planes[0].isDestroyed = true;
+    (air as any).storage.shift();
+    air[NotifyTick.onTick](target, world);
+    fire();
+    gun.releaseCurrentTarget(world);
+    air[NotifyTick.onTick](target, world);
+    expect(air.availableSpawns).toBe(1);
+    for (let i = 0; i < 88; i++) air[NotifyTick.onTick](target, world);
+    expect(air.availableSpawns).toBe(2);
+});
 test('AC-10 a refused shot still clears the deck before mind control', () => {
     const { target, fire, gun } = carrier(true);
     fire();
@@ -140,7 +165,7 @@ test('AC-10 a refused shot still clears the deck before mind control', () => {
     expect(gun.getTarget()).toBeUndefined();
 });
 
-test('AC-8 aircraft before lift-off and missiles on the rack vanish without crashing', () => {
+test('AC-8 a launched aircraft crashes even before lift-off, a missile on the rack vanishes', () => {
     const { target, air, world, fire } = carrier(true);
     const plane = air.prepareLaunch(target, {}, world);
     const missile = air.prepareLaunch(target, {}, world);
@@ -150,6 +175,6 @@ test('AC-8 aircraft before lift-off and missiles on the rack vanish without cras
     const gone: any[] = [];
     world.unspawnObject = (obj: any) => gone.push(obj);
     fire();
-    expect(gone).toHaveLength(2);
-    expect([plane.disposed, plane.crashed, missile.disposed, air.isLaunchingMissiles()]).toEqual([true, undefined, true, false]);
+    expect(gone).toEqual([missile]);
+    expect([plane.disposed, plane.crashed, missile.disposed, air.isLaunchingMissiles()]).toEqual([undefined, true, true, false]);
 });

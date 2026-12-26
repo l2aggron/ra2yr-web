@@ -2,7 +2,7 @@ import type { Game } from "@/game/Game";
 import type { Player } from "@/game/Player";
 import { Warhead } from "@/game/Warhead";
 
-export function hitWithC4(game: Game, target: any, source: { player: Player; obj?: any }, ignoreDefenses: boolean): void {
+export function hitWithC4(game: Game, target: any, source: { player: Player; obj?: any } | undefined, ignoreDefenses: boolean): void {
     let warhead: Warhead;
     try {
         warhead = new Warhead(game.rules.getWarhead(game.rules.combatDamage.c4Warhead));

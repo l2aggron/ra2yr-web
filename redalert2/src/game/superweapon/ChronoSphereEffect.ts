@@ -105,7 +105,13 @@ export class ChronoSphereEffect extends SuperWeaponEffect {
                     n = SpeedType.Wheel;
                 }
                 var u = l.map.mapBounds.isWithinBounds(g);
-                if (!(h || (l.map.terrain.getPassableSpeed(g, n, o, !!r) && u))) {
+                // Retail 0x718260 tests the curtain on every object of the cell, a building too,
+                // before it looks for a free cell. Its hits name no attacker and no house.
+                if (!r && a?.invulnerableTrait.isActive()) {
+                    hitWithC4(l, d, undefined, true);
+                    e = true;
+                }
+                if (!e && !(h || (l.map.terrain.getPassableSpeed(g, n, o, !!r) && u))) {
                     let t = false;
                     if (!c &&
                         (0 <
@@ -143,16 +149,16 @@ export class ChronoSphereEffect extends SuperWeaponEffect {
                         !(2 < Math.abs(t.tileElevation - d.tileElevation))) {
                         if (t.invulnerableTrait.isActive()) {
                             if (!e) {
-                                hitWithC4(l, d, { player: this.owner }, true);
+                                hitWithC4(l, d, undefined, true);
                                 e = true;
                             }
-                            break;
+                            continue;
                         }
                         // teleportUnitToTile restores the intended sub-cell after movement.
                         if (o && t.isInfantry() && t.position.subCell !== d.position.desiredSubCell) {
                             continue;
                         }
-                        hitWithC4(l, t, { player: this.owner, obj: d }, true);
+                        hitWithC4(l, t, undefined, true);
                     }
                 }
                 if (!e) {
