@@ -70,6 +70,13 @@ test('AC-1 line 54 east and south-west', () => {
     expect(s.draws).toEqual([]);
 });
 
+test('AC-1 line 54 uses the retail bearing near a cell boundary', () => {
+    const s = scene();
+    s.bases.set(s.enemy, { rx: 50, ry: 22 });
+    Object.assign(s.game.rules.general, { aiSafeDistance: 8 });
+    expect(s.run(54)).toMatchObject({ rx: 28, ry: 20 });
+});
+
 test('AC-2 AC-6 one high byte draw in ten calls', () => {
     const s = scene();
     s.own.enemyHouse = undefined;
@@ -133,6 +140,16 @@ for (const id of [47, 58]) test('AC-8 AC-9 head or leader, zone and selector ' +
     }
 });
 
+for (const id of [47, 58]) test('AC-10 missing member zone ' + id, () => {
+    const s = scene();
+    building(id === 47 ? s.enemy : s.own, 40, 20);
+    Object.assign(s.game.map.terrain, {
+        getIslandIdMap: () => ({ get: (tile: typeof s.cell) => tile.ry === 40 ? undefined : 1 }),
+    });
+    expect(s.run(id, 13)).toBeUndefined();
+    expect(s.team.stepCompleted).toBe(true);
+});
+
 for (const id of [47, 58]) test('AC-10 missing structure ' + id, () => {
     const s = scene();
     s.run(id, 13);
@@ -168,6 +185,18 @@ test('AC-1 equal centres use the zero bearing', () => {
     expect(s.run(54)).toMatchObject({ rx: 25, ry: 20 });
 });
 
+function countsForReplay(action: number | undefined, hasTarget: boolean) {
+    return action === 59 || (hasTarget && action !== undefined && [47, 53, 54, 58].includes(action));
+}
+
+test('AC-13 replay excludes targetless gather and approach completions', () => {
+    for (const action of [47, 53, 54, 58]) {
+        expect(countsForReplay(action, false)).toBe(false);
+        expect(countsForReplay(action, true)).toBe(true);
+    }
+    expect(countsForReplay(59, false)).toBe(true);
+});
+
 // AC-13 runs on the helper laptop. Stop at the first completed gather or approach.
 test('all07smd or sov02umd campaign gather replay AC-13', async () => {
     const { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } = await import('@/test/support/headlessGame');
@@ -186,7 +215,7 @@ test('all07smd or sov02umd campaign gather replay AC-13', async () => {
                 game.update();
                 for (const team of game.teams) {
                     const action = team.type.script?.lines[team.cursor]?.action;
-                    if (team.isRunning && team.stepCompleted && [47, 53, 54, 58, 59].includes(action)) {
+                    if (team.isRunning && team.stepCompleted && countsForReplay(action, !!team.missionTarget)) {
                         return { action, tick, hash: game.getHash() };
                     }
                 }

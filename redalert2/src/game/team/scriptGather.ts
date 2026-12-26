@@ -3,7 +3,8 @@ import type { Game } from "@/game/Game";
 import type { Player } from "@/game/Player";
 import { crushesAllWalls } from "@/game/gameobject/unit/crush";
 import { nearByLocation } from "@/game/map/nearByLocation";
-import { GameMath } from "@/game/math/GameMath";
+import { retailAtan2 } from "@/game/math/RetailAtan";
+import { retailCos, retailSin } from "@/game/math/RetailSin";
 import { X87Chop } from "@/game/math/X87Chop";
 import { SpeedType } from "@/game/type/SpeedType";
 import { coordsOf, distance3, type Team, type TeamHouse, type TeamMember, type TeamTargetObject } from "./Team";
@@ -21,8 +22,8 @@ type Point = { x: number; y: number };
 const empty = { x: 0, y: 0 };
 
 function bearing(from: Point, to: Point): number {
-    // ceiling: GameMath approximates the retail transcendentals. Chop each arithmetic step.
-    const angle = from.x === to.x && from.y === to.y ? 0 : GameMath.atan2(from.y - to.y, to.x - from.x);
+    // 0x4CAE30 returns zero for coincident centres.
+    const angle = retailAtan2(from.y - to.y, to.x - from.x);
     return Math.trunc(X87Chop.mul(X87Chop.sub(angle, Math.PI / 2), -10430.06004058427));
 }
 
@@ -53,8 +54,8 @@ export function gather(team: Team, line: ScriptLine, first: boolean): void {
         }
         const angle = X87Chop.mul(((facing << 16) >> 16) - 0x3fff, -0.00009587672516830327);
         const radius = game.rules.general.aiSafeDistance << 8;
-        const y = Math.trunc(X87Chop.sub(origin.y, X87Chop.mul(GameMath.sin(angle), radius)));
-        const x = Math.trunc(X87Chop.add(origin.x, X87Chop.mul(GameMath.cos(angle), radius)));
+        const y = Math.trunc(X87Chop.sub(origin.y, X87Chop.mul(retailSin(angle), radius)));
+        const x = Math.trunc(X87Chop.add(origin.x, X87Chop.mul(retailCos(angle), radius)));
         const cell = { rx: Math.trunc(x / 256), ry: Math.trunc(y / 256) };
         team.assignMissionTarget(nearByLocation(game, cell, leader.rules.speedType!, -1, 3, 3));
     }
@@ -101,6 +102,9 @@ function approach(team: Team, member: TeamMember, building: TeamTargetObject) {
     const walls = crushesAllWalls(member.rules.movementZone);
     const islands = game.map.terrain.getIslandIdMap(speed, speed === SpeedType.Foot, walls);
     const zone = islands.get(tile, !!member.onBridge);
+    // ceiling: 0x56D230 reads a zone even on blocked ground. Until Terrain maps
+    // those cells and distinguishes a missing bridge region (-1), fail the search.
+    if (zone === undefined) return;
     return nearByLocation(game, location(building), speed, zone, 1, 1, null, walls);
 }
 
