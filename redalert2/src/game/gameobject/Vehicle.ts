@@ -173,7 +173,10 @@ export class Vehicle extends Techno {
     getHashFields(out: number[]): void {
         super.getHashFields(out);
         pushUnitHashFields(out, this);
-        out.push(this.crushFlag ? 1 : 0);
+        // Last and only when set, so a game with no such crush keeps its hash (skirmish pin 597318738).
+        if (this.crushFlag) {
+            out.push(1);
+        }
     }
     debugGetFields(): Record<string, unknown> {
         return { ...super.debugGetFields(), ...unitHashFieldsState(this), crushFlag: this.crushFlag };
