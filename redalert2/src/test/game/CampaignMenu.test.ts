@@ -45,7 +45,8 @@ test('fixture AC-3 AC-4 single player routes in order', async () => {
     expect(menu.buttons.map(b => b.label)).toEqual(['k-campaign', 'k-load', 'k-skirmish', 'k-main']);
     expect(menu.buttons[3].isBottom).toBe(true);
     for (const button of menu.buttons) button.onClick();
-    expect(menu.goToScreen.mock.calls).toEqual([[Menu.CampaignSelect], [Menu.LoadGame], [Menu.Skirmish], [Menu.Home]]);
+    expect(menu.goToScreen.mock.calls).toEqual([[Menu.CampaignSelect, undefined], [Menu.LoadGame, {}],
+        [Menu.Skirmish, undefined], [Menu.Home, undefined]]);
 });
 
 test('fixture AC-15 lobby and load Back', async () => {
@@ -60,7 +61,7 @@ test('fixture AC-15 lobby and load Back', async () => {
         expect(lobby.goToScreen).toHaveBeenCalledWith(Menu.SinglePlayer);
 
         const controller = sidebar();
-        const screen = new LoadGameScreen({}, strings, { render: () => [{}] }, {}, { loadList: async () => [] });
+        const screen = new LoadGameScreen({}, strings, { render: () => [{}] }, { alert: async () => {} }, { loadList: async () => [] });
         screen.setController(controller);
         await screen.onEnter();
         controller.buttons.find(b => b.label === 'Back').onClick();

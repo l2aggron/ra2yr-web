@@ -123,7 +123,7 @@ export class SaveScreen extends GameMenuScreen {
                     await alert(loaded.error);
                     return refresh(false);
                 }
-                load?.(loaded);
+                load?.(loaded as LoadedGame);
             }
         });
         const remove = () => run(async () => {
