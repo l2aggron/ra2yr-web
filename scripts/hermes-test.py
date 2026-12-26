@@ -12,7 +12,9 @@ Git Bash and taskkill, so it cannot drive a Linux host. What this one does:
 2. Pushes the snapshot to one checkout on the host. A flock lets one run in at a time.
 3. Installs dependencies when bun.lock changed, then runs at nice 19 on all cores but one,
    which stays free for the services of that machine (owner, 2026-12-25).
-4. Prints the failures and the counts. Exit 0 only when bun exits 0 AND it ran every test file.
+4. Runs a file again alone when the host killed its worker, then the typecheck.
+5. Prints the failures, the counts and the number of typecheck errors (compare it with the baseline
+   by eye). Exit 0 only when bun exits 0 AND it ran every test file.
 
 The host holds these git-ignored files in the checkout, copied once by hand; a test that misses
 one is SKIPPED, so read the skip count: `gameres-export/` and the ini files and gamemd.exe of
@@ -53,7 +55,16 @@ def host_script(sha, command):
     else:
         # One queue of files for $workers processes. --parallel isolates each file: without that, a
         # mock.module of one file leaks into the next one and the verdict depends on the file order.
-        job = f"exec bun test --timeout 400000 --parallel=$workers 2>&1"
+        # The files whose worker the host killed run again alone, and the typecheck runs, under
+        # the same lock: each of them alone would wait for every run queued behind this one.
+        job = r"""out=$(mktemp); trap 'rm -f "$out"' EXIT
+bun test --timeout 400000 --parallel=$workers 2>&1 | tee "$out"; rc=${PIPESTATUS[0]}
+for f in $(sed -nE 's/^\S+ (\S+) \(worker crashed: SIGKILL\)\r?$/\1/p' "$out" | sort -u); do
+  echo "[hermes-test] alone $f"; again=0; bun test --timeout 400000 "./$f" 2>&1 || again=$?
+  echo "[hermes-test] alone exit $again"
+done
+echo "[hermes-test] typecheck"; bun run typecheck:entry 2>&1 | grep -E "error TS[0-9]+" || true
+exit $rc"""
     return f"""set -e
 export PATH="$HOME/.local/npm/bin:$PATH"
 cd {CHECKOUT}
@@ -110,21 +121,28 @@ def summarize(lines):
     return files == want
 
 
-def rerun_killed(sha, code, lines):
-    """Run each file whose worker the host killed once more, alone. Return (exit code, all lines).
+def judge(code, lines):
+    """Split the output of a suite. Return (exit code, lines of the suite, typecheck errors).
 
     The mission tests take gigabytes, and three at once can exceed the memory of the host. A killed
     worker is no verdict on the code; only the run of the file alone is one. Real failures stay red.
     """
-    killed = [m[1] for line in lines if (m := re.match(r"\u2717 (\S+) \(worker crashed: SIGKILL\)", line))]
-    failed = sum(int(m[1]) for line in lines if (m := re.fullmatch(r"\s*(\d+) fail", line)))
-    for name in killed:
-        print(f"[hermes-test] the host killed the worker of {name}; it runs again alone")
-        again, extra = run_host(host_script(sha, ["bash", "-c", f"bun test --timeout 400000 {shlex.quote('./' + name)} 2>&1"]))
-        print("  " + "  ".join(line.strip() for line in extra if re.fullmatch(r"\s*\d+ (pass|fail)", line)), f"(exit {again})")
-        lines = lines + extra
-        failed -= again == 0
-    return (0 if killed and failed == 0 else code), lines
+    marks = [i for i, line in enumerate(lines) if re.match(r"\[hermes-test\] (alone \S+$|typecheck$)", line)]
+    suite = lines[:marks[0]] if marks else lines
+    failed = sum(int(m[1]) for line in suite if (m := re.fullmatch(r"\s*(\d+) fail", line)))
+    alone = 0
+    types = None
+    for start, end in zip(marks, marks[1:] + [len(lines)]):
+        part = lines[start:end]
+        if part[0].endswith("typecheck"):
+            types = sum("error TS" in line for line in part)
+            continue
+        alone += 1
+        ok = "[hermes-test] alone exit 0" in part
+        failed -= ok
+        print(f"[hermes-test] the host killed the worker of {part[0].split()[-1]}; alone it is",
+              "  ".join(line.strip() for line in part if re.fullmatch(r"\s*\d+ (pass|fail)", line)), "" if ok else "RED")
+    return (0 if alone and failed == 0 else code), suite, types
 
 
 def main(argv):
@@ -138,16 +156,15 @@ def main(argv):
     subprocess.run(["git", "push", "-q", "--force", f"ssh://{HOST}/~/{CHECKOUT}", f"{sha}:refs/hermes-test/snap"],
                    check=True, env={**os.environ, "GIT_LFS_SKIP_PUSH": "1"})  # the host has no LFS; it gets pointers
     code, lines = run_host(host_script(sha, command))
-    first = lines
-    if not command:
-        code, lines = rerun_killed(sha, code, lines)
     log = os.path.join(tempfile.gettempdir(), f"hermes-test-{os.path.basename(os.getcwd())}{'-cmd' if command else ''}.log")
     with open(log, "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")
     if command:
         print("\n".join(lines))
         return code
-    complete = summarize(first)
+    code, suite, types = judge(code, lines)
+    complete = summarize(suite)
+    print(f"typecheck errors: {types}")
     if code or not complete:
         start = 0  # the first line after the previous verdict: the output of the current test
         for i, line in enumerate(lines):
