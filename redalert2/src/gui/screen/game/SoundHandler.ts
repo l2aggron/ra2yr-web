@@ -127,7 +127,7 @@ export class SoundHandler {
     private weaponLoopHandles = new Map<any, { handle: any; soundName: string }>();
     // Report -> is it a Loop/Ambient spec. getSoundSpec() is not memoised and
     // console.warn()s for every report with no sound.ini section (e.g.
-    // GuardianGIDeployedAttack, SILENCER, JUMPJET1), so resolving it per shot
+    // SILENCER, JUMPJET1), so resolving it per shot
     // on the hottest event in the game is a real cost on device.
     private loopingReportCache = new Map<string, boolean>();
     // sound.ini caps GattlingGunAttackLoop1/2/3 at Limit=2 each; anything past

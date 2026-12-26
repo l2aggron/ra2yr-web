@@ -28,6 +28,7 @@ export enum SoundControl {
 }
 export class SoundSpecs {
     private ini: any;
+    /** Keyed by the lower-case name: retail matches with __strcmpi (VocClass::FindIndex 0x7514D0). */
     private specs: Map<string, SoundSpec>;
     private defaults: any;
     constructor(ini: any) {
@@ -52,7 +53,7 @@ export class SoundSpecs {
                     if (soundName) {
                         let soundSection = this.ini.getSection(soundName);
                         if (soundSection) {
-                            this.specs.set(soundName as string, new SoundSpec().read(soundSection, this.defaults));
+                            this.specs.set((soundName as string).toLowerCase(), new SoundSpec().read(soundSection, this.defaults));
                         }
                         else {
                             console.warn(`Missing sound section [${soundName}]`);
@@ -69,7 +70,7 @@ export class SoundSpecs {
         }
     }
     getSpec(name: string): SoundSpec | undefined {
-        return this.specs.get(name);
+        return this.specs.get(name.toLowerCase());
     }
     getAll(): SoundSpec[] {
         return [...this.specs.values()];
