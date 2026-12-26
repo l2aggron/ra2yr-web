@@ -132,6 +132,11 @@ export async function run({ page, expect, log }) {
     await check('tank', [5]);
 
     await caption(page, 'A hit on a Rhino splits into 3 px fragments');
+    // A frozen tower takes new targets again, and both would shoot the Rhino before the tank does.
+    await page.evaluate(() => {
+        const { game, tower, support } = window.__e2eCast;
+        for (const building of [tower, support]) game.unspawnObject(building);
+    });
     await place('rhino', 'HTNK', 3, 4, 'enemy');
     await castFreeze(page, 'rhino');
     await watch();
