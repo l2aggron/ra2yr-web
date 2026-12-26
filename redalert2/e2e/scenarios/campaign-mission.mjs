@@ -76,7 +76,8 @@ export async function run({ page, config, log, expect, missionErrors }) {
             attack(id, target, units) {
                 if (--attacks) return;
                 state.attack = { id, name: target.name, tick: game.currentTick };
-                window.__e2eCast = { target, units };
+                // Some of the staged units can fall before the last order.
+                window.__e2eCast = { target, units: units.filter(unit => unit.isSpawned && !unit.isDestroyed) };
                 state.hold = 'attack';
             },
         });
