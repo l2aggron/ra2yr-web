@@ -18,19 +18,25 @@ def run(name):
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf8", errors="replace",
     )
     summary = []
+    unreachable = set()
     for line in result.stdout.splitlines():
         parts = line.split(" ", 2)
         if len(parts) == 3 and parts[0] == name:
             if parts[1] in ("win", "lose", "pathB"):
-                summary.append(f"{parts[1]}={json.loads(parts[2])['tick']}")
+                report = json.loads(parts[2])
+                unreachable.update(report['unreachable'])
+                summary.append(f"{parts[1]}={report['tick']}")
             elif parts[1] == "control":
-                summary.append(parts[2])
+                summary.append('control ' + parts[2])
         if line.startswith("mutation Error: Missing "):
             summary.append("mutation=" + line.split()[3])
-    if result.returncode:
+    complete = all(any(item.startswith(prefix) for item in summary)
+                   for prefix in ('win=', 'lose=', 'control ', 'mutation='))
+    failed = result.returncode or not complete
+    if failed:
         print(result.stdout, file=sys.stderr, flush=True)
-    print(name, *summary, "FAIL" if result.returncode else "PASS", flush=True)
-    return result.returncode
+    print(name, *summary, f"unreachable={len(unreachable)}", "FAIL" if failed else "PASS", flush=True)
+    return failed
 
 
 def main():
@@ -39,8 +45,10 @@ def main():
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
-    source = 'import { missionMaps } from "./src/test/support/missionSteps"; console.log(JSON.stringify(missionMaps))'
-    maps = json.loads(subprocess.check_output([*BUN, "-e", source], cwd=ROOT))
+    source = 'import { missionMaps, pending } from "./src/test/support/missionSteps"; console.log(JSON.stringify([missionMaps, pending]))'
+    maps, pending = json.loads(subprocess.check_output([*BUN, "-e", source], cwd=ROOT))
+    for name, reason in pending.items():
+        print(name, 'PENDING', reason, flush=True)
     with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(run, maps))
     return int(not maps or any(results))

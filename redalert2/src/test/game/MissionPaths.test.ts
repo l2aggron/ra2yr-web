@@ -2,11 +2,11 @@ import { expect, test } from 'bun:test';
 import { openMission, runMission, perform, orders } from '@/test/support/missionRun';
 import { OrderType } from '@/game/order/OrderType';
 import * as runner from '@/test/support/missionRun';
-import { paths, missionMaps } from '@/test/support/missionSteps';
+import { paths, missionMaps, pending } from '@/test/support/missionSteps';
 
 // MISSION_MAP=all03umd bun test src/test/game/MissionPaths.test.ts --parallel=1
 const map = process.env.MISSION_MAP;
-if (map && !Object.hasOwn(paths, map)) throw Error('Unknown mission ' + map);
+if (map && !Object.hasOwn(paths, map) && !Object.hasOwn(pending, map)) throw Error('Unknown mission ' + map);
 
 test('AC-1 steps see only player operations', () => {
     const player = orders({ localPlayer: {} }, { orderUnits() {} }, [], () => {});
@@ -44,13 +44,13 @@ test('AC-1 move only selects a controlled campaign house', () => {
 
 test('AC-1 clear respects the event counter and spares one named target', () => {
     const victims = ['INIT', 'INIT', 'YACNST'].map((name, id) => ({
-        name, id, tile: { rx: id }, isSpawned: true, rules: {}, isBuilding: () => id === 2,
-        isVehicle: () => false, isInfantry: () => id !== 2,
+        name, id, isAircraft: () => false, tile: { rx: id, ry: 0 }, isSpawned: true, rules: {}, isBuilding: () => id === 2,
+        isUnit: () => id !== 2, isVehicle: () => false, isInfantry: () => id !== 2,
     }));
     const destroyed: number[] = [];
     const player = orders({
         localPlayer: { getOwnedObjects: () => [{ isUnit: () => true, rules: { primary: 'gun' } }] },
-        map: { isWithinBounds: () => true },
+        map: { ...reachMap, isWithinBounds: () => true },
         alliances: { areAllied: () => false },
         getPlayerByName: () => ({ getOwnedObjects: () => victims }),
         destroyObject: (o: { id: number }) => destroyed.push(o.id),
@@ -61,20 +61,26 @@ test('AC-1 clear respects the event counter and spares one named target', () => 
     expect(destroyed).toEqual([1, 2]);
 });
 
+const reachMap = {
+    tiles: { getByMapCoords: (rx: number, ry: number) => ({ rx, ry }) },
+    terrain: { getIslandIdMap: () => ({ get: (tile: any) => tile.rx === 1 ? 1 : 2 }) },
+};
+
 function fixture() {
+    const unreachable = new Set<string>();
     const victims = ['A', 'A', 'B'].map((name, id) => ({
-        name, id, tile: { rx: id }, isSpawned: true, rules: { primary: 'gun' },
+        name, id, isAircraft: () => false, tile: { rx: id, ry: 0 }, isSpawned: true, rules: { primary: 'gun' },
         isBuilding: () => id === 2, isUnit: () => id !== 2, isInfantry: () => id !== 2, isVehicle: () => false,
     }));
     const destroyed: number[] = [];
     const player = orders({
         localPlayer: { getOwnedObjects: () => victims },
-        map: { isWithinBounds: (tile: any) => tile.rx > 0 },
+        map: { ...reachMap, isWithinBounds: (tile: any) => tile.rx > 0 },
         alliances: { areAllied: () => false },
         getPlayerByName: () => ({ getOwnedObjects: () => victims }),
         destroyObject: (o: any) => { destroyed.push(o.id); o.isSpawned = false; },
-    }, { orderUnits() {} }, [], () => {});
-    return { player, victims, destroyed };
+    }, { orderUnits() {} }, [], () => {}, unreachable);
+    return { player, victims, destroyed, unreachable };
 }
 
 test('clear waits for the reinforcement to enter', () => {
@@ -99,6 +105,20 @@ for (const [expected, names] of [[3, ['A', 'B']], [2, ['A', 'B', 'C']]] as const
         expect(destroyed).toEqual([]);
     });
 }
+
+test('sacrifice waits for off-map troops', () => {
+    const { player, destroyed } = fixture();
+    player.sacrifice({ kind: 'sacrifice', enemy: 'enemy', scope: 'all' });
+    expect(destroyed).toEqual([1, 2]);
+});
+
+test('clear records a remote building but still destroys it', () => {
+    const { player, victims, destroyed, unreachable } = fixture();
+    victims[2].tile.rx = 8;
+    player.clear({ kind: 'clear', house: 'enemy', scope: 'buildings' });
+    expect([...unreachable]).toEqual(['B@8,0']);
+    expect(destroyed).toEqual([2]);
+});
 
 test('event 10 leaves the infantry alive', () => {
     const { player, destroyed } = fixture();
@@ -150,18 +170,80 @@ test('staging excludes off-map and disconnected tiles', () => {
 
 test('only a live mission transport can bridge disconnected regions', () => {
     const map = { isWithinBounds: (tile: any) => tile.rx > 0,
-        terrain: { getIslandIdMap: () => ({ get: () => 2 }) } };
+        tiles: {
+            getAll: () => [{ rx: 1, ry: 1, landType: 3 }, { rx: 5, ry: 1, landType: 3 }],
+            getByMapCoords: (rx: number, ry: number) => ({ rx, ry }),
+        },
+        terrain: { getIslandIdMap: (speed: number) => ({ get: (tile: any) =>
+            speed === 3 ? (tile.rx === 3 ? 1 : tile.rx) : tile.rx === 2 || tile.rx === 6 ? tile.rx : undefined }) } };
     const craft = { name: 'SAPC', tile: { rx: 3 }, isSpawned: true, isDestroyed: false, transportTrait: {},
         isUnit: () => true, rules: { speedType: 3 } };
     expect(runner.staging(map, [craft], 1, 'SAPC')({ rx: 0 })).toBe(false);
-    expect(runner.staging(map, [craft], 1, 'SAPC')({ rx: 1 })).toBe(true);
+    expect(runner.staging(map, [craft], 1, 'SAPC')({ rx: 2 })).toBe(true);
+    expect(runner.staging(map, [craft], 1, 'SAPC')({ rx: 6 })).toBe(false);
     craft.isDestroyed = true;
-    expect(runner.staging(map, [craft], 1, 'SAPC')({ rx: 1 })).toBe(false);
+    expect(runner.staging(map, [craft], 1, 'SAPC')({ rx: 2 })).toBe(false);
+});
+
+test('opening bounds and last carriers are explicit', () => {
+    expect(paths.all03umd.win.find(s => s.id === '091654CC')?.after).toBe(270);
+    expect(paths.sov06lmd.win.find(s => s.id === '09231BFC')?.after).toBe(1785);
+    for (const id of ['0B752F3C', '094A4E1C']) {
+        expect(paths.sov01umd.win.find(s => s.id === id)?.action).toMatchObject({ expected: 1 });
+    }
+});
+
+// Check map data before running. Volatile trigger instances disappear when they fire.
+function timerGuard(steps: typeof paths[string]['win'], instances: Map<string, any>) {
+    const ids = new Set(steps.map(s => s.id));
+    const enablers = new Map<string, string>();
+    for (const [id, instance] of instances) {
+        const timers = instance.conditions.filter(({ event }: any) => [13, 14, 47].includes(event.type));
+        if (!timers.length) continue;
+        const step = steps.find(s => s.id === id);
+        if (!step) {
+            for (const action of instance.trigger.actions) {
+                if (action.type === 53 && ids.has(action.params[1])) enablers.set(id, action.params[1]);
+            }
+            continue;
+        }
+        for (const { event } of timers) {
+            // Event 14 uses TimerSet on the starting link. Event 47 uses scenario time and strict >.
+            const source = event.type === 14
+                ? instances.get(step.from!)?.trigger.actions.find((a: any) => a.type === 27)
+                : event;
+            const ticks = Number(source?.params[1]) * 15 + (event.type === 47 ? 1 : 0);
+            if (!Number.isFinite(ticks) || step.after !== ticks || (event.type === 47 && step.from)) {
+                throw Error(id + ' event ' + event.type + ' expected after=' + ticks + ', got ' + step.after);
+            }
+        }
+    }
+    return (fired: Map<string, number>) => {
+        // Alternate paths may have other enablers. Check those that ran on this path.
+        for (const [id, target] of enablers) {
+            if (fired.has(id) && fired.get(id)! <= fired.get(target)!) {
+                throw Error('Unlisted timer ' + id + ' enables ' + target);
+            }
+        }
+    };
+}
+
+test('timer guard rejects a shortened map timer and an omitted enabling timer', () => {
+    const timer = { conditions: [{ event: { type: 13, params: [0, 4] } }],
+        trigger: { actions: [{ type: 53, params: [0, 'end'] }] }, timer: { duration: 15 } };
+    const instances = new Map([['start', timer]]);
+    expect(() => timerGuard([{ id: 'start', after: 15, within: 60 }], instances)).toThrow('expected after=60');
+    const check = timerGuard([{ id: 'end', within: 100 }], instances);
+    expect(() => check(new Map([['start', 60], ['end', 61]]))).toThrow('Unlisted timer start enables end');
 });
 
 if (!map) for (const name of missionMaps) test.skip(name + ' requires MISSION_MAP', () => {});
 
-if (map) {
+for (const [name, reason] of Object.entries(pending)) {
+    if (!map || name === map) test.skip(name + ' PENDING ' + reason, () => {});
+}
+
+if (map && paths[map]) {
     const path = paths[map];
     let winTick = 0;
     const cases = ['win', 'lose', ...(map === 'all04dmd' ? ['pathB'] as const : [])] as const;
@@ -171,13 +253,10 @@ if (map) {
         test(map + ' AC-4..8 ' + variant, async () => {
             const game = await openMission(map);
             try {
-                const timers = steps.flatMap(step => {
-                    const instance = (game.triggers as any).triggerInstances.get(step.id);
-                    return step.after === undefined && instance?.conditions.some((c: any) => c.event.type === 13)
-                        ? [[step.id, instance.timer.duration, instance.disabled]] : [];
-                });
-                expect(timers, 'timers missing a lower bound').toEqual([]);
+                const instances = (game.triggers as any).triggerInstances;
+                const checkEnablers = timerGuard(steps, instances);
                 const report = runMission(game, steps, goal, path.limitTicks);
+                checkEnablers(report.fired);
                 if (variant === 'win') winTick = report.tick;
                 console.info(map, variant, JSON.stringify(report));
                 if (map === 'sov01umd' && goal === 'win') {
@@ -189,6 +268,10 @@ if (map) {
                 if (map === 'sov03umd' && goal === 'win') {
                     expect(report.kills.at(-1)?.target).toBe('INIT');
                     expect(game.map.isWithinBounds(game.map.tiles.getByMapCoords(63, 47))).toBe(true);
+                }
+                for (const [i, step] of report.steps.entries()) {
+                    const prev = report.steps[i - 1];
+                    if (prev?.id === step.id) expect(step.tick - prev.tick).toBeGreaterThanOrEqual(9);
                 }
                 expect(report.result).toBe(goal);
                 expect(report.steps.map(s => s.level)).toEqual(steps.flatMap(({ prepare, action }) => {
@@ -260,9 +343,31 @@ if (map === 'all03umd') {
     test('AC-2 omitted silo attack reports the live target before WeWin', async () => {
         const game = await openMission(map);
         try {
-            const [, win] = paths[map].win;
+            const win = paths[map].win.at(-1)!;
             expect(() => runMission(game, [{ id: '0C61D62C', within: 1 }, win], 'win'))
                 .toThrow(/0C61D62C Nuke_Gone.*event 48.*current=.*NAMISL.*alive=true/);
+        } finally {
+            game.dispose();
+            Bun.gc(true);
+        }
+    }, 120000);
+}
+
+test('Time Lapse requires the rebuilt dominator after engineer captures', () => {
+    const path = paths.all01umd;
+    expect(path?.win.find(s => s.id === '096E0AAC')?.action).toMatchObject({ kind: 'capture', house: 'PowerHouse' });
+    expect(path.win.find(s => s.id === '0BD6117C')?.action).toMatchObject({ kind: 'attack', at: [46, 69], names: ['YAPPPT'] });
+    expect(path.lose.at(-1)?.action).toMatchObject({ kind: 'destroy', at: [91, 105], names: ['CATIME01'] });
+});
+
+if (map === 'all01umd') {
+    test('Check_New_Dom waits for the rebuilt dominator to be destroyed', async () => {
+        const game = await openMission(map);
+        try {
+            const path = paths[map].win.map(step => step.id === '0BD6117C'
+                ? { ...step, action: undefined, within: 100 } : step);
+            expect(() => runMission(game, path, 'win', 6000))
+                .toThrow(/0BD6117C Check_New_Dom.*disabled=false.*event 61.*YAPPPT.*current=false/);
         } finally {
             game.dispose();
             Bun.gc(true);
