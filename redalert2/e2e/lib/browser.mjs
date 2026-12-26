@@ -402,9 +402,10 @@ function audioForCut(audio, plan, rawAudio, log) {
  * had to be killed over CDP (closeContext) leaves Playwright's encoder still
  * writing the recording for a while, and an immediate rename then threw EBUSY
  * out of the runner (measured 2026-12-14, yr-sounds). Gives up with a log line
- * rather than a throw: a lost recording must not take the verdict with it.
+ * rather than a throw: a lost recording must not take the verdict with it. A
+ * 45-minute mission left 244 MB that stayed locked past 60 s (2026-12-26).
  */
-async function renameWhenFree(from, to, log, waitMs = 60_000) {
+async function renameWhenFree(from, to, log, waitMs = 600_000) {
     const started = Date.now();
     for (;;) {
         try {
