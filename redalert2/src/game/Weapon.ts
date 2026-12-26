@@ -157,6 +157,7 @@ interface WeaponRules {
     decloakToFire?: boolean;
     disguiseFakeBlinkTime: number;
     isSonic?: boolean;
+    useSparkParticles?: boolean;
 }
 interface ProjectileRules {
     name: string;
