@@ -178,6 +178,8 @@ const buildingProbe = ([key, activeType, lowPowerType]) => {
 
 /** What the world scene actually holds, by 3D-object name. */
 const sceneProbe = ([names]) => {
+    const screenHex = ({ r, g, b }) => [r, g, b]
+        .map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
     const scene = window.__ra2debug.worldScene.scene;
     const found = Object.fromEntries(names.map((name) => [name, { total: 0, visible: 0, colors: [] }]));
     scene.traverse((object) => {
@@ -191,7 +193,7 @@ const sceneProbe = ([names]) => {
         }
         if (visible) bag.visible++;
         const color = object.material?.uniforms?.color?.value ?? object.material?.color;
-        if (color?.getHexString) bag.colors.push(color.getHexString());
+        if (color?.isColor) bag.colors.push(screenHex(color));
     });
     return found;
 };

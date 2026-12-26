@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { meshLineColor } from '@/engine/renderable/fx/MeshLineColor';
 import { MeshLine, MeshLineMaterial } from 'three.meshline';
 import { getMeshLineResolution } from '@/engine/renderable/fx/MeshLineResolution';
 import { meshLineWidthFor } from '@/engine/renderable/entity/RetailPixelLine';
@@ -86,7 +87,7 @@ export class LaserFx {
         }
         const material = new MeshLineMaterial({
             ...(this.texture && { map: this.texture, useMap: 1 }),
-            color: this.texture ? new THREE.Color(0xffffff) : this.color.clone(),
+            color: this.texture ? new THREE.Color(0xffffff) : meshLineColor(this.color),
             lineWidth: this.lineWidth(),
             resolution,
             transparent: true,

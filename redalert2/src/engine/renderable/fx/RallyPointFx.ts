@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { meshLineColor } from '@/engine/renderable/fx/MeshLineColor';
 import { MeshLine, MeshLineMaterial } from 'three.meshline';
 import { Coords } from '@/game/Coords';
 import { getMeshLineResolution } from '@/engine/renderable/fx/MeshLineResolution';
@@ -81,7 +82,7 @@ export class RallyPointFx {
             }
             const lineMat = this.lineMesh?.material as MeshLineMaterial | undefined;
             if (lineMat && (lineMat as any).isMeshLineMaterial) {
-                lineMat.uniforms.color.value = this.color.clone();
+                lineMat.uniforms.color.value = meshLineColor(this.color);
             }
             const distance = this.sourcePos.distanceTo(this.targetPos);
             [this.lineMesh, this.shadowLineMesh].forEach((mesh) => {
@@ -109,7 +110,7 @@ export class RallyPointFx {
     private createLineMesh(): THREE.Mesh {
         const sourcePos = this.sourcePos.clone();
         const targetPos = this.targetPos.clone();
-        const mesh = new THREE.Mesh(this.createLineGeometry(sourcePos, targetPos), this.createLineMaterial(this.color.clone(), sourcePos.distanceTo(targetPos)));
+        const mesh = new THREE.Mesh(this.createLineGeometry(sourcePos, targetPos), this.createLineMaterial(this.color, sourcePos.distanceTo(targetPos)));
         if (this.renderOrder) {
             mesh.renderOrder = this.renderOrder;
         }
@@ -137,7 +138,7 @@ export class RallyPointFx {
     }
     private createLineMaterial(color: THREE.Color, distance: number): MeshLineMaterial {
         return new MeshLineMaterial({
-            color: color,
+            color: meshLineColor(color),
             lineWidth: 2,
             resolution: this.computeResolution(this.camera),
             transparent: true,

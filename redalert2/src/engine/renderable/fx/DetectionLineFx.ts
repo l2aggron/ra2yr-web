@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { meshLineColor } from '@/engine/renderable/fx/MeshLineColor';
 import { MeshLine, MeshLineMaterial } from 'three.meshline';
 import { Coords } from '@/game/Coords';
 import { getMeshLineResolution } from '@/engine/renderable/fx/MeshLineResolution';
@@ -38,7 +39,7 @@ export class DetectionLineFx {
         this.cameraHash = this.camera.top + "_" + this.camera.right;
         this.computedColor = color.clone();
         this.lineHeadMaterial = new THREE.MeshBasicMaterial({
-            color: 0xffffff,
+            color,
             transparent: true,
             depthTest: false,
             depthWrite: false,
@@ -87,13 +88,13 @@ export class DetectionLineFx {
         material.uniforms.dashOffset.value -= (material.uniforms.dashArray.value / 50) * deltaTime;
         const pulseValue = Math.sin(((timeMillis % 1000) / 1000) * Math.PI);
         const currentColor = this.computedColor.copy(this.color).lerp(whiteColor, pulseValue);
-        material.uniforms.color.value = currentColor.clone();
+        material.uniforms.color.value = meshLineColor(currentColor);
         this.lineHeadMaterial.color.set(currentColor);
     }
     private createLineMesh(): THREE.Mesh {
         const sourcePos = this.sourcePos.clone();
         const targetPos = this.targetPos.clone();
-        const mesh = new THREE.Mesh(this.createLineGeometry(sourcePos, targetPos), this.createLineMaterial(this.color.clone(), sourcePos.distanceTo(targetPos)));
+        const mesh = new THREE.Mesh(this.createLineGeometry(sourcePos, targetPos), this.createLineMaterial(this.color, sourcePos.distanceTo(targetPos)));
         mesh.renderOrder = this.renderOrder;
         return mesh;
     }
@@ -108,7 +109,7 @@ export class DetectionLineFx {
     }
     private createLineMaterial(color: THREE.Color, distance: number): MeshLineMaterial {
         return new MeshLineMaterial({
-            color: color,
+            color: meshLineColor(color),
             lineWidth: 1,
             resolution: this.computeResolution(this.camera),
             transparent: true,

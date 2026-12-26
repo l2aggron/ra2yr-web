@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { meshLineColor } from '@/engine/renderable/fx/MeshLineColor';
 import { MeshLine, MeshLineMaterial } from 'three.meshline';
 import { Coords } from '@/game/Coords';
 import { getMeshLineResolution } from '@/engine/renderable/fx/MeshLineResolution';
@@ -98,12 +99,12 @@ export class WaypointLine {
         }
         if (this.linePath.color !== this.lastColor) {
             this.lastColor = this.linePath.color;
-            (this.fgLineMesh!.material as any).uniforms.color.value = new THREE.Color(this.linePath.color);
+            (this.fgLineMesh!.material as any).uniforms.color.value = meshLineColor(new THREE.Color(this.linePath.color));
             this.lineHeadMaterial.color.set(this.linePath.color);
         }
         if (this.linePath.bgColor !== this.lastBgColor) {
             this.lastBgColor = this.linePath.bgColor;
-            (this.bgLineMesh!.material as any).uniforms.color.value = new THREE.Color(this.linePath.bgColor);
+            (this.bgLineMesh!.material as any).uniforms.color.value = meshLineColor(new THREE.Color(this.linePath.bgColor));
             this.lineHeadBgMaterial.color.set(this.linePath.bgColor);
         }
         [this.fgLineMesh!].forEach((mesh) => {
@@ -165,7 +166,7 @@ export class WaypointLine {
     }
     private createFgLineMaterial(color: THREE.Color, lineLength: number): MeshLineMaterial {
         return new MeshLineMaterial({
-            color: color,
+            color: meshLineColor(color),
             lineWidth: 2,
             resolution: this.computeResolution(this.camera),
             transparent: true,
@@ -176,7 +177,7 @@ export class WaypointLine {
     }
     private createBgLineMaterial(color: THREE.Color): MeshLineMaterial {
         return new MeshLineMaterial({
-            color: color,
+            color: meshLineColor(color),
             lineWidth: 4,
             resolution: this.computeResolution(this.camera),
             transparent: true,

@@ -29,6 +29,8 @@ const FLH_HEIGHT = 75;
 
 /** Record the disc's facing and every fx_laser mesh on each rendered frame. */
 const startWatch = (page) => page.evaluate(() => {
+    const screenHex = ({ r, g, b }) => [r, g, b]
+        .map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
     const debug = window.__ra2debug;
     const game = debug.game;
     const disc = window.__e2eCast.disc;
@@ -67,7 +69,7 @@ const startWatch = (page) => page.evaluate(() => {
                 record = {
                     firstSeen: tick, firstVisible: null, lastVisible: null,
                     from: [p[0], p[2]], to: [p[p.length - 3], p[p.length - 1]],
-                    color: object.material.uniforms.color.value.getHexString(),
+                    color: screenHex(object.material.uniforms.color.value),
                     discAt: [disc.position.worldPosition.x, disc.position.worldPosition.z],
                 };
                 seen.meshes.set(object.uuid, record);
