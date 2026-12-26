@@ -15,7 +15,7 @@ import { animation, missionScore, scoreArt } from './MissionScore';
 interface Params {
     side: SideType;
     score: ReturnType<typeof missionScore>;
-    /** Absent after the last mission of a campaign: Continue then opens the main menu. */
+    /** Campaigns also supply this callback for the final PostScore movie. */
     onContinue?: () => void;
 }
 

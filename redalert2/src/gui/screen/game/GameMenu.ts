@@ -43,8 +43,9 @@ export class GameMenu {
         this.disposables.add(controller, () => (this.controller = undefined));
         this.bindHudEvents(hud);
     }
+    movieActive?: () => boolean;
     open(): void {
-        if (!this.controller)
+        if (this.movieActive?.() || !this.controller)
             return;
         this._onOpen.dispatch(this);
         this.controller.goToScreen(ScreenType.Home, {
@@ -87,7 +88,7 @@ export class GameMenu {
         return this.localPlayer && !this.localPlayer.isObserver ? this.game.gameOpts?.campaign : undefined;
     }
     openBriefing(): void {
-        if (!this.controller || !this.campaign) return;
+        if (this.movieActive?.() || !this.controller || !this.campaign) return;
         this._onOpen.dispatch(this);
         this.controller.goToScreen(ScreenType.Briefing, {
             scenario: this.campaign.scenario,
@@ -95,7 +96,7 @@ export class GameMenu {
         });
     }
     openDiplo(): void {
-        if (!this.controller || this.campaign)
+        if (this.movieActive?.() || !this.controller || this.campaign)
             return;
         this._onOpen.dispatch(this);
         this.controller.goToScreen(ScreenType.Diplo, {

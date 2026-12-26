@@ -7,6 +7,7 @@ export enum TriggerActionType {
     DestroyTeam = 5,
     Reinforcement = 7,
     FireSale = 9,
+    PlayMovie = 10,
     TextTrigger = 11,
     DestroyTrigger = 12,
     ChangeHouse = 14,

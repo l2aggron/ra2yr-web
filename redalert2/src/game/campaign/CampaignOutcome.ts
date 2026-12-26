@@ -15,6 +15,7 @@ export function campaignOutcome(won: boolean, basic: MapBasic, next: string): Ou
 }
 
 interface CampaignActions {
+    play?(name: string): Promise<void>;
     score(onContinue?: () => void): void;
     askReplay(): Promise<boolean>;
     menu(): void;
@@ -26,7 +27,8 @@ export async function finishCampaign(opts: GameOpts, won: boolean, basic: MapBas
     const campaign = opts.campaign;
     if (!campaign) return false;
 
-    // ceiling: play Win or Lose here when row 2.3 adds movies.
+    const movie = won ? basic.win : basic.lose;
+    if (movie) await actions.play?.(movie);
     const result = campaignOutcome(won, basic, won && !basic.skipMapSelect ? next() : campaign.scenario);
     const entry = { ...campaign, speed: opts.gameSpeed };
     if (result.kind === 'askReplay') {
@@ -35,7 +37,7 @@ export async function finishCampaign(opts: GameOpts, won: boolean, basic: MapBas
         return true;
     }
 
-    let onContinue: (() => void) | undefined;
+    let advance = () => actions.menu();
     if (result.kind === 'next') {
         // Snapshot before leaving GameScreen disposes the triggers.
         const globals: number[] = [];
@@ -44,12 +46,15 @@ export async function finishCampaign(opts: GameOpts, won: boolean, basic: MapBas
         }
         // ceiling: all 14 YR maps have [Basic] CarryOverMoney=0. Apply the
         // multiplier and CarryOverCap here for maps that transfer credits.
-        onContinue = () => actions.start({ ...entry, scenario: result.scenario, carryOver: { globals } });
+        advance = () => actions.start({ ...entry, scenario: result.scenario, carryOver: { globals } });
     }
-    // ceiling: row 2.4 replaces the shared score. Row 2.3 adds PostScore,
-    // PreMapSelect and FinalMovie before the final credits and menu.
+    // ceiling: FinalMovie is empty in both YR campaigns. Credits remain absent.
+    const onContinue = async () => {
+        if (basic.postScore) await actions.play?.(basic.postScore);
+        if (basic.preMapSelect) await actions.play?.(basic.preMapSelect);
+        advance();
+    };
     if (result.showScore) actions.score(onContinue);
-    else if (onContinue) onContinue();
-    else actions.menu();
+    else await onContinue();
     return true;
 }

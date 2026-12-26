@@ -67,9 +67,9 @@ test('fixture AC-8,14 Continue carries the winning globals and settings', async 
 
 test('fixture AC-9 a final win has no next mission, SkipScore acts at once', async () => {
     for (const [flags, expected] of [
-        [{ endOfGame: true }, ['score']],
+        [{ endOfGame: true }, ['score', 'menu']],
         [{ endOfGame: true, skipScore: true }, ['menu']],
-        [{ oneTimeOnly: true }, ['score']],
+        [{ oneTimeOnly: true }, ['score', 'menu']],
     ] as const) {
         const f = fixture(false, Object.assign(new MapBasic(), flags));
         await f.finish(true);

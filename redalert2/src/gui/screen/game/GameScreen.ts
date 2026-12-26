@@ -62,6 +62,8 @@ import { ChatHistory } from '@/gui/chat/ChatHistory';
 import { PingMonitor } from '@/gui/screen/game/PingMonitor';
 import { SidebarModel } from '@/gui/screen/game/component/hud/viewmodel/SidebarModel';
 import { MissionTimer, missionScore, readRanking } from '../mainMenu/score/MissionScore';
+import { MoviePlayer } from './MoviePlayer';
+import { readMovieList } from '@/game/campaign/Movies';
 import { finishCampaign } from '@/game/campaign/CampaignOutcome';
 import { nextScenario } from '@/game/campaign/MissionProgression';
 import { startMission } from '@/game/gameopts/CampaignGameOpts';
@@ -118,6 +120,8 @@ export class GameScreen extends RootScreen {
     private debugMapFile?: any;
     private pausedAtSpeed?: number;
     private missionBasic?: MapBasic;
+    private moviePlayer?: MoviePlayer;
+    private movies?: ReturnType<typeof readMovieList>;
     private ranking?: ReturnType<typeof readRanking>;
     private missionTimer?: MissionTimer;
     private gameEndHandled = false;
@@ -154,7 +158,8 @@ export class GameScreen extends RootScreen {
         inGameViewportActive.value = true;
         this.pointer.lock();
         this.pointer.setVisible(false);
-        await this.music?.play(MusicType.Loading);
+        const campaign = params.create && params.singlePlayer && params.gameOpts?.campaign;
+        if (!campaign) await this.music?.play(MusicType.Loading);
         const cancellationTokenSource = new CancellationTokenSource();
         this.disposables.add(() => cancellationTokenSource.cancel());
         const cancellationToken = cancellationTokenSource.token;
@@ -223,6 +228,18 @@ export class GameScreen extends RootScreen {
         catch (error) {
             this.handleMapLoadError(error, gameOpts.mapName);
             return;
+        }
+        const enableMovies = isSinglePlayer && new URLSearchParams(window.location.search).get('movies') !== '0';
+        this.movies = enableMovies ? readMovieList(Engine.getIni(Engine.getFileNameVariant('art.ini'))) : undefined;
+        this.moviePlayer = enableMovies ? new MoviePlayer(this.mixer) : undefined;
+        if (campaign) {
+            const intro = this.movies?.before(mapFile.basic, !!params.resumeReplay);
+            if (intro) {
+                this.music?.stopPlaying();
+                await this.moviePlayer!.play(intro);
+            }
+            // ceiling: all 14 YR maps leave Basic.Action empty (0x683AB0, c:534763).
+            await this.music?.play(MusicType.Loading);
         }
         const loadingScreenType = gameOpts.campaign ? LoadingScreenType.Campaign :
             isSinglePlayer
@@ -1262,6 +1279,32 @@ export class GameScreen extends RootScreen {
         const menu = this.menu = new GameMenu(this.gameMenuSubScreens, game, localPlayer, chatHistory, this.gservCon, this.isSinglePlayer, this.isTournament);
         menu.init(hud);
         this.initGameMenuEvents(menu, eva, game, localPlayer, actionQueue, actionFactory);
+        const turns = this.gameTurnMgr;
+        const player = this.moviePlayer;
+        const movies = this.movies;
+        if (turns instanceof SoloPlayTurnManager && player && movies) {
+            menu.movieActive = () => player.active;
+            const timer = this.missionTimer;
+            const chrono = this.chronoEffect;
+            let playing = 0;
+            this.disposables.add(game.events.subscribe(EventType.TriggerMovie, ({ index }: { index: number }) => {
+                const name = movies.movieAt(index);
+                if (!name || turns.isResuming()) return;
+                if (!playing++) {
+                    turns.moviePlaying = true;
+                    timer?.pause('movie');
+                    chrono?.setHeld(true);
+                    eva.pause();
+                }
+                void player.play(name).finally(() => {
+                    if (--playing) return;
+                    eva.resume();
+                    chrono?.setHeld(!!this.pausedAtSpeed);
+                    timer?.resume('movie');
+                    turns.moviePlaying = false;
+                });
+            }));
+        }
         this.disposables.add(menu, () => this.menu = undefined);
         if (localPlayer.isObserver) {
             const worldScene = uiInitResult.worldViewInitResult.worldScene;
@@ -1452,7 +1495,7 @@ export class GameScreen extends RootScreen {
             });
         });
         menu.onObserve.subscribe(() => {
-            this.chronoEffect?.setHeld(false);
+            this.chronoEffect?.setHeld(!!this.moviePlayer?.active);
             if (this.evaPaused) {
                 eva.resume();
                 this.evaPaused = false;
@@ -1464,7 +1507,7 @@ export class GameScreen extends RootScreen {
         });
         menu.onCancel.subscribe(() => {
             this.missionTimer?.resume('menu');
-            this.chronoEffect?.setHeld(false);
+            this.chronoEffect?.setHeld(!!this.moviePlayer?.active);
             if (this.evaPaused) {
                 eva.resume();
                 this.evaPaused = false;
@@ -1646,10 +1689,16 @@ export class GameScreen extends RootScreen {
             if (this.missionBasic && localPlayer) {
                 const home = new MainMenuRoute(MainMenuScreenType.Home, undefined);
                 const open = (route: MainMenuRoute) => this.controller.goToScreen(ScreenType.MainMenuRoot, { route });
+                // Continue can run after the score route has disposed this screen.
+                const player = this.moviePlayer;
+                const movies = this.movies;
                 if (await finishCampaign(game.gameOpts, isVictory, this.missionBasic,
                     () => nextScenario(Engine.getIni('mapselmd.ini'), SideType[localPlayer.country.side],
                         game.gameOpts.campaign.scenario),
                     id => game.triggers.getGlobalVariable(id), {
+                        play: async name => {
+                            if (movies?.hasMovie(name)) await player?.play(name);
+                        },
                         score: onContinue => open(new MainMenuRoute(MainMenuScreenType.MissionScore, {
                             score: missionScore(this.ranking!, game.gameOpts.campaign.difficulty,
                                 this.missionTimer!.elapsed(), game.getAllPlayers()),

@@ -1,0 +1,58 @@
+import type { IniFile } from '@/data/IniFile';
+import type { MapBasic } from '@/data/map/MapBasic';
+
+// 0x674550 builds the list in file order. 0x5BF390 indexes it from zero.
+export function readMovieList(art: IniFile) {
+    const unique = new Map<string, string>();
+    for (const name of art.getSection('Movies')?.entries.values() ?? []) {
+        if (typeof name === 'string' && name && !unique.has(name.toLowerCase())) {
+            unique.set(name.toLowerCase(), name);
+        }
+    }
+    const names = [...unique.values()];
+    const hasMovie = (name: string) => unique.has(name.toLowerCase());
+    return {
+        names, hasMovie,
+        movieAt: (index: number): string | undefined => names[index],
+        before({ intro, brief }: Pick<MapBasic, 'intro' | 'brief'>, resume: boolean) {
+            if (resume) return;
+            if (hasMovie(intro)) return intro;
+            if (hasMovie(brief)) return brief;
+        },
+    };
+}
+
+export function neededMovies(list: ReturnType<typeof readMovieList>, maps: Iterable<IniFile>): string[] {
+    const needed = new Set<string>();
+    for (const map of maps) {
+        const basic = map.getSection('Basic');
+        for (const key of ['Intro', 'Brief', 'Win', 'Lose', 'Action', 'PostScore', 'PreMapSelect']) {
+            const name = basic?.getString(key);
+            if (name && list.hasMovie(name)) needed.add(name.toLowerCase());
+        }
+        for (const raw of map.getSection('Actions')?.entries.values() ?? []) {
+            if (typeof raw !== 'string') continue;
+            const fields = raw.split(',');
+            for (let i = 1; i < fields.length && i <= Number(fields[0]) * 8; i += 8) {
+                if (![10, 100, 117].includes(Number(fields[i]))) continue;
+                const name = list.movieAt(Number(fields[i + 2]));
+                if (name) needed.add(name.toLowerCase());
+            }
+        }
+    }
+    return list.names.map(name => name.toLowerCase()).filter(name =>
+        needed.has(name) && /^[a-z0-9_-]+$/.test(name));
+}
+
+export function seedEntry(name: string): boolean {
+    return name !== 'movies' && name !== '.DS_Store' && name !== 'manifest.json';
+}
+
+export function importMovies(ffmpeg: boolean, convert: () => void, warn = (message: string) => console.warn(message)) {
+    if (!ffmpeg) return warn('Skipping mission movies: no ffmpeg');
+    try {
+        convert();
+    } catch (error) {
+        warn('Skipping mission movies: ' + error);
+    }
+}

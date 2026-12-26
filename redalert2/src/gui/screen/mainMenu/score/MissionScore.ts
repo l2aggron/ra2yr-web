@@ -34,16 +34,16 @@ export function missionScore(ranking: ReturnType<typeof readRanking>, difficulty
 export class MissionTimer {
     private start?: number;
     private total = 0;
-    /** The menu and the chrono screen can hold the clock at the same time. */
+    /** The menu, chrono screen and movies can hold the clock at the same time. */
     private holds = new Set<string>();
 
     constructor(private now = () => performance.now()) {
         this.start = this.now();
     }
-    resume(reason: 'menu' | 'chrono') {
+    resume(reason: 'menu' | 'chrono' | 'movie') {
         if (this.holds.delete(reason) && !this.holds.size) this.start = this.now();
     }
-    pause(reason: 'menu' | 'chrono' | 'end') {
+    pause(reason: 'menu' | 'chrono' | 'movie' | 'end') {
         this.total = this.elapsed();
         this.start = undefined;
         this.holds.add(reason);

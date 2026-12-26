@@ -36,7 +36,26 @@ const serveGameResDev = (): Plugin => ({
                 next();
                 return;
             }
-            res.setHeader('Content-Type', filePath.endsWith('.json') ? 'application/json' : 'application/octet-stream');
+            if (filePath.endsWith('.webm')) {
+                const size = fs.statSync(filePath).size;
+                res.setHeader('Content-Type', 'video/webm');
+                res.setHeader('Accept-Ranges', 'bytes');
+                const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+                if (range) {
+                    const start = Number(range[1]);
+                    const end = Math.min(Number(range[2] || size - 1), size - 1);
+                    if (start > end) {
+                        res.writeHead(416, { 'Content-Range': 'bytes */' + size }).end();
+                        return;
+                    }
+                    res.writeHead(206, {
+                        'Content-Range': "bytes " + start + "-" + end + "/" + size,
+                        'Content-Length': end - start + 1,
+                    });
+                    fs.createReadStream(filePath, { start, end }).pipe(res);
+                    return;
+                }
+            } else res.setHeader('Content-Type', filePath.endsWith('.json') ? 'application/json' : 'application/octet-stream');
             res.setHeader('Content-Length', fs.statSync(filePath).size);
             fs.createReadStream(filePath).pipe(res);
         });

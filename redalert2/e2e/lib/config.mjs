@@ -227,7 +227,8 @@ export const config = {
 };
 
 export const pageUrl = (query = '?shell=1', host = config.host) =>
-    `http://${host}:${config.port}/${query}`;
+    `http://${host}:${config.port}/${query}` +
+    (/^\?.*\b(campaign|mission)=/.test(query) && !query.includes('movies=') ? '&movies=0' : '');
 
 /** Hosts the probe tries, in order, when E2E_HOST was not set explicitly. */
 export const hostCandidates = () =>

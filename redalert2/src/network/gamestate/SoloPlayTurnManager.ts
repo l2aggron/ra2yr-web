@@ -12,6 +12,8 @@ export interface SoloResumeData {
 
 export class SoloPlayTurnManager {
     private gameTurnMillis = 1000 / GameSpeed.BASE_TICKS_PER_SECOND;
+    // A local movie consumes frame slots without changing speed or recording input.
+    moviePlaying = false;
     private errorState = false;
     private gameSpeedChanged = false;
     private resumeActionsByTick?: Map<number, ActionRecord[]>;
@@ -106,6 +108,7 @@ export class SoloPlayTurnManager {
             return true;
         }
 
+        if (this.moviePlaying) return true;
         const tick = this.game.currentTick;
         if (this.game.status !== GameStatus.Ended) {
             let actions = this.inputActions.dequeueAll();

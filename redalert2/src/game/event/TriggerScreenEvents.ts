@@ -19,3 +19,8 @@ export class TriggerCameoFlashEvent {
     readonly type = EventType.TriggerCameoFlash;
     constructor(readonly name: string, readonly duration: number) {}
 }
+
+export class TriggerMovieEvent {
+    readonly type = EventType.TriggerMovie;
+    constructor(readonly index: number) {}
+}

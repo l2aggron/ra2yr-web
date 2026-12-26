@@ -1,22 +1,22 @@
 /**
  * Builds the game-resource tree the app ships from your own retail Red Alert 2
- * files — the offline equivalent of the engine's in-browser importer.
+ * files â€” the offline equivalent of the engine's in-browser importer.
  *
  *   RA2_RETAIL_DIR=/path/to/steam-retail bun scripts/prepare-gameres.ts
  *
  * Produces:
  *   gameres-export/            ra2.mix, language.mix, multi.mix, maps*.mix, music/*.mp3,
- *                              ra2ts_l.webm (menu video), glsl.png (splash)
+ *                              ra2ts_l.webm (menu video), movies/md/*.webm, glsl.png (splash)
  *   redalert2/public/general.csf   English in-game strings (from language.mix)
  *
- * ffmpeg on PATH converts the music and the menu video. Without it the import
- * still completes and the game still plays — it just has no soundtrack and no
- * intro clip, and says so. Install it and re-run to get them.
- * No game assets are committed to this repo — this script exists so a fresh
+ * ffmpeg on PATH converts music and videos. Without it the import warns
+ * and continues. Use --movies-only to add missing mission clips without
+ * changing the seed manifest or other assets.
+ * No game assets are committed to this repo â€” this script exists so a fresh
  * clone plus a legally-owned copy of the game can produce a working build.
  */
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { join } from "node:path";
 import { MixFile } from "../redalert2/src/data/MixFile";
@@ -26,6 +26,8 @@ import { IniFile } from "../redalert2/src/data/IniFile";
 import { VirtualFile } from "../redalert2/src/data/vfs/VirtualFile";
 import { ImageUtils } from "../redalert2/src/engine/gfx/ImageUtils";
 import { mixDatabase } from "../redalert2/src/engine/mixDatabase";
+import { readCampaigns } from "../redalert2/src/game/campaign/CampaignList";
+import { importMovies, neededMovies, readMovieList, seedEntry } from "../redalert2/src/game/campaign/Movies";
 import { detectRetailDir } from "./detect-retail";
 
 const RETAIL = detectRetailDir() ?? "";
@@ -40,7 +42,7 @@ if (!RETAIL) {
 }
 console.log(`== Retail install: ${RETAIL}`);
 const ROOT = join(import.meta.dir, "..");
-const OUT = join(ROOT, "gameres-export");
+const OUT = process.env.RA2_GAMERES_DIR || join(ROOT, "gameres-export");
 const TMP = join(OUT, ".tmp");
 
 function retailFile(name: string): string {
@@ -48,7 +50,7 @@ function retailFile(name: string): string {
         const path = join(RETAIL, candidate);
         if (existsSync(path)) return path;
     }
-    throw new Error(`"${name}" not found in ${RETAIL} — point RA2_RETAIL_DIR at your RA2 install`);
+    throw new Error(`"${name}" not found in ${RETAIL} â€” point RA2_RETAIL_DIR at your RA2 install`);
 }
 
 function openMix(path: string): MixFile {
@@ -100,6 +102,57 @@ function encodePng(width: number, height: number, rgba: Uint8Array): Uint8Array 
 }
 // --------------------------------------------------------------------------
 
+const HAS_FFMPEG = (() => {
+    try {
+        execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
+        return true;
+    } catch (e) {
+        console.warn(`== No ffmpeg on PATH (${(e as Error).message}) â€” skipping music and videos.`);
+        console.warn("   The game plays without them. Install ffmpeg and re-run this script to add them.");
+        return false;
+    }
+})();
+
+function missionMovies(): string[] {
+    const local = new MixFile(openMix(retailFile("ra2md.mix")).openFile("localmd.mix").stream);
+    const patch = readdirSync(RETAIL).find(name => name.toLowerCase() === "expandmd01.mix");
+    const expansion = patch && openMix(join(RETAIL, patch));
+    const maps = openMix(retailFile("mapsmd03.mix"));
+    const ini = (name: string, fallback: MixFile) =>
+        new IniFile((expansion && expansion.containsFile(name) ? expansion : fallback).openFile(name));
+    const campaigns = readCampaigns(ini("battlemd.ini", local));
+    return neededMovies(readMovieList(ini("artmd.ini", local)),
+        campaigns.map(entry => ini(entry.scenario.toLowerCase(), maps)));
+}
+
+function convertMovies(): void {
+    const archive = retailFile("movmd03.mix");
+    const dir = join(OUT, "movies", "md");
+    const pending = missionMovies().filter(name => !existsSync(join(dir, name + ".webm")));
+    console.log("== Mission movies to convert: " + pending.length);
+    if (!pending.length) return;
+    mkdirSync(dir, { recursive: true });
+    const mix = openMix(archive);
+    for (const name of pending) {
+        const input = join(dir, name + ".bik");
+        const temp = join(dir, name + ".tmp.webm");
+        try {
+            extractTo(mix, name + ".bik", input);
+            execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", input, "-map", "0:v:0", "-map", "0:a:0",
+                "-c:v", "libvpx", "-b:v", "1M", "-cpu-used", "4", "-c:a", "libvorbis", temp]);
+            renameSync(temp, join(dir, name + ".webm"));
+        } catch (error) {
+            console.warn("Skipping movie " + name, error);
+        } finally {
+            rmSync(input, { force: true });
+            rmSync(temp, { force: true });
+        }
+    }
+}
+
+importMovies(HAS_FFMPEG, convertMovies);
+if (process.argv.includes("--movies-only")) process.exit(0);
+
 mkdirSync(OUT, { recursive: true });
 mkdirSync(join(OUT, "music"), { recursive: true });
 mkdirSync(TMP, { recursive: true });
@@ -114,7 +167,7 @@ console.log("== Extracting English strings -> redalert2/public/general.csf");
 const langMix = openMix(retailFile("language.mix"));
 extractTo(langMix, "ra2.csf", join(ROOT, "redalert2", "public", "general.csf"));
 
-// Yuri's Revenge keeps its own title loop and splash art in langmd.mix — the
+// Yuri's Revenge keeps its own title loop and splash art in langmd.mix â€” the
 // video under the same name as the RA2 one, the splash under glslmd.shp/
 // glsmd.pal. This is a Yuri's Revenge port, so the expansion's art wins where
 // it exists; an RA2-only install still gets the RA2 originals below.
@@ -122,23 +175,8 @@ const langmdMix = (() => {
     try {
         return openMix(retailFile("langmd.mix"));
     } catch (e) {
-        console.warn(`   (no langmd.mix: ${(e as Error).message}) — menu art falls back to Red Alert 2`);
+        console.warn(`   (no langmd.mix: ${(e as Error).message}) â€” menu art falls back to Red Alert 2`);
         return undefined;
-    }
-})();
-
-// ffmpeg is the one prerequisite a player can legitimately not have, and the
-// two things it produces — the soundtrack and the intro clip — are the only
-// parts of the import that are not load-bearing. Aborting the whole asset tree
-// over them would be the wrong trade, so it is checked once and skipped loudly.
-const HAS_FFMPEG = (() => {
-    try {
-        execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
-        return true;
-    } catch (e) {
-        console.warn(`== No ffmpeg on PATH (${(e as Error).message}) — skipping music and the menu video.`);
-        console.warn("   The game plays without them. Install ffmpeg and re-run this script to add them.");
-        return false;
     }
 })();
 
@@ -205,7 +243,7 @@ for (const name of ["ra2md.mix", "langmd.mix", "multimd.mix", "expandmd01.mix"])
         copyFileSync(retailFile(name), join(OUT, name));
         console.log(`   ${name}`);
     } catch {
-        console.warn(`   (skip) ${name} not found — YR content unavailable`);
+        console.warn(`   (skip) ${name} not found â€” YR content unavailable`);
     }
 }
 
@@ -289,7 +327,7 @@ console.log("== Writing manifest.json");
 const manifestFiles: { path: string; size: number }[] = [];
 const walk = (dir: string, prefix: string) => {
     for (const name of readdirSync(dir).sort()) {
-        if (name === ".DS_Store" || name === "manifest.json") continue;
+        if (!seedEntry(name)) continue;
         const full = join(dir, name);
         if (statSync(full).isDirectory()) walk(full, `${prefix}${name}/`);
         else manifestFiles.push({ path: `${prefix}${name}`, size: statSync(full).size });

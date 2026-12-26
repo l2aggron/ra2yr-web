@@ -1,6 +1,6 @@
 import { TriggerActionType } from "@/data/map/trigger/TriggerActionType";
 import { ObjectType } from "@/engine/type/ObjectType";
-import { TriggerInputLockEvent, TriggerCameraPanEvent, TriggerSidebarTabEvent, TriggerCameoFlashEvent } from "@/game/event/TriggerScreenEvents";
+import { TriggerMovieEvent, TriggerInputLockEvent, TriggerCameraPanEvent, TriggerSidebarTabEvent, TriggerCameoFlashEvent } from "@/game/event/TriggerScreenEvents";
 import { TriggerExecutor } from "../TriggerExecutor";
 
 const technoTypes = [ObjectType.Building, ObjectType.Infantry, ObjectType.Vehicle, ObjectType.Aircraft];
@@ -10,6 +10,9 @@ export class ScreenActionExecutor extends TriggerExecutor {
         const { type, params } = this.action;
         const value = Number(params[1]);
         switch (type) {
+            case TriggerActionType.PlayMovie:
+                game.events.dispatch(new TriggerMovieEvent(value));
+                break;
             case TriggerActionType.DisableInput:
             case TriggerActionType.EnableInput:
                 game.events.dispatch(new TriggerInputLockEvent(type === TriggerActionType.DisableInput));

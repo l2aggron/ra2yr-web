@@ -72,6 +72,7 @@ export class TriggerExecutorFactory {
             case TriggerActionType.ReinforcementAtWaypoint:
             case TriggerActionType.Reinforcement:
                 return new ReinforcementExecutor(e, t);
+            case TriggerActionType.PlayMovie:
             case TriggerActionType.DisableInput:
             case TriggerActionType.EnableInput:
             case TriggerActionType.MoveCameraToWaypoint:
