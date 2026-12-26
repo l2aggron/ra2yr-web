@@ -32,8 +32,11 @@ export async function run({ page, config, expect, log }) {
         const { game } = window.__ra2debug;
         const home = game.map.getStartViewLocation();
         const rules = game.rules.getObject('ENGINEER', ObjectType.Infantry);
-        for (let dy = -8; dy <= 8; dy++) {
-            for (let dx = -8; dx <= 8; dx++) {
+        // The nearest rings first: ALL1 has no such patch within 8 cells of HomeCell.
+        for (let ring = 0; ring <= 60; ring++) {
+            for (let n = 0; n < Math.max(1, 8 * ring); n++) {
+                const side = Math.floor(n / (2 * ring || 1)), step = n % (2 * ring || 1) - ring;
+                const [dx, dy] = [[step, -ring], [ring, step], [-step, ring], [-ring, -step]][side];
                 const rx = home.x + dx, ry = home.y + dy;
                 // Keep the movement lane clear beside a power plant, barracks and construction yard.
                 const clear = Array.from({ length: 40 }, (_, n) => n).every(n => {
