@@ -298,7 +298,15 @@ export class Minimap extends UiObject {
         mesh.frustumCulled = false;
         return mesh;
     }
-    transmissionActive = false;
+    private transmission = false;
+
+    get transmissionActive() { return this.transmission; }
+
+    set transmissionActive(active: boolean) {
+        this.transmission = active;
+        if (active) this.queuedHoverUv = undefined;
+    }
+
     setupListeners(mesh: THREE.Mesh): void {
         const pointerEvents = (this as any).pointerEvents;
         if (!pointerEvents) {
@@ -315,7 +323,9 @@ export class Minimap extends UiObject {
                     this._onClick.dispatch(this, tile);
                 }
             }
-        }), pointerEvents.addEventListener(mesh, "mouseover", () => this._onMouseOver.dispatch(this)), pointerEvents.addEventListener(mesh, "mousemove", (event: PointerEvent) => this.queuedHoverUv = event.intersection.uv), pointerEvents.addEventListener(mesh, "mouseout", () => this._onMouseOut.dispatch(this)));
+        }), pointerEvents.addEventListener(mesh, "mouseover", () => this._onMouseOver.dispatch(this)), pointerEvents.addEventListener(mesh, "mousemove", (event: PointerEvent) => {
+            if (!this.transmissionActive) this.queuedHoverUv = event.intersection.uv;
+        }), pointerEvents.addEventListener(mesh, "mouseout", () => this._onMouseOut.dispatch(this)));
     }
     computeIntersectionTile(uv: {
         x: number;

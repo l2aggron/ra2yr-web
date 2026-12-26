@@ -17,12 +17,14 @@ export class RadarVideo implements RadarClip {
         video.src = '/gameres/movies/md/' + encodeURIComponent(name.toLowerCase()) + '.webm';
     }
 
+    get position() { return this.video.currentTime; }
     get ready() { return this.video.readyState >= this.video.HAVE_CURRENT_DATA; }
     get ended() { return this.video.ended; }
 
     play(volume: number) {
         if (!this.mesh) {
             const texture = new THREE.VideoTexture(this.video);
+            texture.colorSpace = THREE.SRGBColorSpace;
             texture.flipY = false;
             const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
             this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(140, 110), material);

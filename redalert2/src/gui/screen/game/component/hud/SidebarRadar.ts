@@ -91,6 +91,7 @@ export class SidebarRadar extends UiComponent<SidebarRadarProps> {
         }
         this.minimap = minimap;
         if (minimap) {
+            minimap.setVisible(true);
             minimap.setFitSize(this.getMinimapAvailSpace());
             this.minimapContainer.add(minimap);
             minimap.setZIndex((this.props.zIndex || 0) + 1);

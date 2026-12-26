@@ -21,6 +21,9 @@ interface MusicSpecs {
 interface AudioSystem {
     playMusicFile(file: any, repeat: boolean, onEnded?: () => void): Promise<boolean>;
     stopMusic(): void;
+    musicPlaying(): boolean;
+    pauseMusic(): void;
+    resumeMusic(): void;
 }
 interface AudioFiles {
     get(filename: string): Promise<any>;
@@ -113,6 +116,16 @@ export class Music {
                 console.warn(`No music spec found for type "${type}"`);
             }
         }
+    }
+    musicPlaying(): boolean {
+        return this.audioSystem.musicPlaying();
+    }
+    /** Holds the track at its position (a radar movie); `resumeMusic` goes on from there. */
+    pauseMusic(): void {
+        this.audioSystem.pauseMusic();
+    }
+    resumeMusic(): void {
+        this.audioSystem.resumeMusic();
     }
     stopPlaying(): void {
         this.audioSystem.stopMusic();

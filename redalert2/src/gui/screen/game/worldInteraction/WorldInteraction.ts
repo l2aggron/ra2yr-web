@@ -166,6 +166,7 @@ export class WorldInteraction {
         }
         this.enabled = enabled;
         // Menus need their buttons. A movie must also swallow clicks on the HUD.
+        if (!enabled && reason === "movie") this.document.dispatchEvent(new Event("mouseup"));
         this.capturePointer(enabled ? this.inputLocked : reason === "movie");
         if (enabled) {
             this.setupHandlers();

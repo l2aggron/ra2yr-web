@@ -61,14 +61,14 @@ function rig(open = false, music = false) {
     const turns = new SoloPlayTurnManager({}, {}, { dequeueAll: () => [] });
     const hold = new MovieHold({ turns, eva, chrono, menuOpen: () => false });
     const state = { open, music };
-    const clips: { ended: boolean; failed: boolean; ready: boolean }[] = [];
+    const clips: { position: number; ended: boolean; failed: boolean; ready: boolean }[] = [];
     const radar = new RadarTransmission({
         eva, mixer, hold, available: () => state.open,
         audio: { musicPlaying: () => state.music, pauseMusic: () => log.push('pause'), resumeMusic: () => log.push('resume') },
         loop: key => { log.push(key === SoundKey.MovieOn ? 'on' : 'off'); return { stop: () => log.push('stop') }; },
         warn: name => log.push('missing ' + name),
         load(name) {
-            const clip = { ended: false, failed: name === 'missing', ready: true,
+            const clip = { position: 0, ended: false, failed: name === 'missing', ready: true,
                 play: (volume: number) => log.push(name + ' ' + volume), pause: () => log.push('held'),
                 dispose: () => log.push('dispose ' + name) };
             clips.push(clip);
@@ -265,6 +265,7 @@ test('radar AC-27,30 the video keeps one texture through a pause and releases it
     const clip = Object.assign(Object.create(RadarVideo.prototype), { video, generation: 0 }) as InstanceType<typeof RadarVideo>;
     clip.play(0.3);
     const mesh = clip.mesh!;
+    expect(mesh.material.map!.colorSpace).toBe('srgb');
     const released: string[] = [];
     mesh.material.map!.addEventListener('dispose', () => released.push('texture'));
     mesh.material.addEventListener('dispose', () => released.push('material'));
@@ -275,4 +276,132 @@ test('radar AC-27,30 the video keeps one texture through a pause and releases it
     clip.dispose();
     expect(released.sort()).toEqual(['geometry', 'material', 'texture']);
     expect(clip.mesh).toBeUndefined();
+});
+
+test('radar stalled 117 counts only unheld time since progress', () => {
+    const r = rig(true);
+    r.begin(true);
+    r.at(2049);
+    r.clips[0].position = 1;
+    r.at(6049);
+    r.at(7049);
+    r.radar.setHeld('menu', true);
+    r.at(17049);
+    r.radar.setHeld('menu', false);
+    r.at(18049);
+    r.at(22048);
+    expect(r.turns.moviePlaying).toBe(true);
+    r.at(22049);
+    expect(r.turns.moviePlaying).toBe(false);
+    expect(r.log.slice(-4)).toEqual(['missing first', 'dispose first', 'resume', 'off']);
+    expect(r.radar.phase).toBe('closing');
+});
+
+test('radar idle deadline skips to ready', () => {
+    const r = rig();
+    r.at(0);
+    r.radar.enqueue('slow', true);
+    r.clips[0].ready = false;
+    r.radar.enqueue('next', false);
+    r.at(10000);
+    r.at(14999);
+    expect(r.log).toEqual([]);
+    r.at(15000);
+    expect(r.log).toEqual(['missing slow', 'dispose slow']);
+    expect(r.radar.phase).toBe('eva');
+});
+
+for (const next of [true, false]) test('radar static deadline with successor=' + next, () => {
+    const r = rig(true);
+    r.begin();
+    r.at(2049);
+    r.radar.enqueue('slow', true);
+    r.clips[1].ready = false;
+    if (next) r.radar.enqueue('next', false);
+    r.clips[0].ended = true;
+    r.at(2100);
+    r.at(2548);
+    r.at(7547);
+    expect(r.log).not.toContain('missing slow');
+    r.at(7548);
+    expect(r.log).toContain('missing slow');
+    expect(r.radar.phase).toBe(next ? 'movie' : 'closing');
+    expect(r.log.at(-1)).toBe(next ? 'next 0.3' : 'off');
+    expect(r.log.includes('resume')).toBe(!next);
+});
+
+test('radar error releases the movie before displaying the dialog', async () => {
+    const globals = globalThis as any;
+    const previousWindow = globals.window;
+    globals.window ??= {};
+    const previous = globals.THREE;
+    globals.THREE = await import('three');
+    const { GameScreen } = await import('@/gui/screen/game/GameScreen').finally(() => {
+        if (!previousWindow) delete globals.window;
+        if (previous === undefined) delete globals.THREE;
+        else globals.THREE = previous;
+    });
+    const calls: string[] = [];
+    const screen = Object.assign(Object.create(GameScreen.prototype), {
+        radar: { dispose: () => calls.push('dispose') },
+        pointer: { unlock() {} },
+        errorHandler: { handle: () => calls.push('dialog') },
+    });
+    screen.handleError(new Error(), 'failed');
+    expect(calls).toEqual(['dispose', 'dialog']);
+});
+
+test('radar rebuilt HUD restores the shared minimap', async () => {
+    const { SidebarRadar } = await import('@/gui/screen/game/component/hud/SidebarRadar');
+    const sidebar = Object.assign(Object.create(SidebarRadar.prototype), {
+        minimapContainer: { add() {} }, props: { image: { width: 168, height: 110 } },
+    });
+    let visible = false;
+    sidebar.setMinimap({ setVisible(value: boolean) { visible = value; }, setFitSize() {}, setZIndex() {} });
+    expect(visible).toBe(true);
+});
+
+test('radar blocks minimap drag during transmission', async () => {
+    const { Minimap } = await import('@/gui/screen/game/component/Minimap');
+    let move!: () => void;
+    const map = Object.assign(Object.create(Minimap.prototype), {
+        disposables: { add() {} },
+        pointerEvents: { addEventListener(_: unknown, type: string, callback: Function) {
+            if (type === 'mousemove') move = () => callback({ intersection: { uv: 1 } });
+        } },
+    });
+    map.setupListeners({});
+    move();
+    expect(map.queuedHoverUv).toBe(1);
+    map.transmissionActive = true;
+    expect(map.queuedHoverUv).toBeUndefined();
+    move();
+    expect(map.queuedHoverUv).toBeUndefined();
+});
+
+test('radar movie releases pressed HUD buttons before capture', async () => {
+    const { WorldInteraction } = await import('@/gui/screen/game/worldInteraction/WorldInteraction');
+    const calls: string[] = [];
+    const world = Object.assign(Object.create(WorldInteraction.prototype), {
+        enabled: true, document: { dispatchEvent: (event: Event) => calls.push(event.type) },
+        capturePointer: (active: boolean) => calls.push('capture ' + active),
+        teardownHandlers() {}, cancelMouseUp() {}, cancelKeyUp() {}, pointer: { setPointerType() {} },
+    });
+    world.setEnabled(false, 'movie');
+    expect(calls).toEqual(['mouseup', 'capture true']);
+});
+
+test('radar late rejection leaves replacement music playing', async () => {
+    const { AudioSystem } = await import('@/engine/sound/AudioSystem');
+    const system = new AudioSystem(new Mixer());
+    let reject!: () => void;
+    const media = { paused: false, play: () => new Promise<void>((_, fail) => { reject = () => fail(new Error('old')); }) };
+    const state = { source: { mediaElement: media }, playing: false };
+    Object.assign(system, { musicState: state, musicUrl: 'blob:old' });
+    const pending = (system as any).playOrResumeMusic();
+    Object.assign(system, { musicUrl: 'blob:new' });
+    state.playing = true;
+    reject();
+    await pending;
+    expect(system.musicPlaying()).toBe(true);
 });

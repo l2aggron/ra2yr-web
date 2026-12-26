@@ -32,7 +32,7 @@ export async function run({ page, config, expect, log }) {
             new TriggerExecutorFactory().create({ type, params: [0, String(index)] }, {}).execute(game);
             return tick;
         };
-        const audio = screen.sound.audioSystem;
+        const audio = window.__ra2debug.audioSystem;
         trace.music = () => audio.musicState?.source.mediaElement;
         trace.sample = () => {
             const { phase, frame, movie } = screen.radar;
@@ -55,7 +55,7 @@ export async function run({ page, config, expect, log }) {
         return game.gameOpts.gameSpeed;
     });
     expect(speed === 6, 'ALL1 speed 6');
-    await page.waitForFunction(() => window.radarTest.music()?.currentTime > 0, null, { timeout });
+    await page.waitForFunction(() => window.radarTest.music()?.currentTime > 0, null, { timeout: 60000 });
     await markAction(page, { lead: 0, caption: 'Radar AC-8 AC-15 | Open a closed cover and queue a second movie' });
     await page.evaluate(() => {
         window.radarTest.fire(100, 2);

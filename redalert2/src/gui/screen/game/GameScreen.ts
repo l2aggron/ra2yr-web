@@ -550,6 +550,7 @@ export class GameScreen extends RootScreen {
         if (this.gameTurnMgr) {
             this.gameTurnMgr.setErrorState();
         }
+        this.radar?.dispose();
         this.playerUi?.worldInteraction?.setInputLocked(false);
         this.pointer.unlock();
         const cleanup = () => {
@@ -1302,7 +1303,7 @@ export class GameScreen extends RootScreen {
                 },
             });
             const radar = this.radar = new RadarTransmission({
-                eva, hold, mixer: this.mixer, audio: this.sound.audioSystem,
+                eva, hold, mixer: this.mixer, audio: this.music ?? { musicPlaying: () => false, pauseMusic() {}, resumeMusic() {} },
                 available: () => !!this.sidebarModel?.radarEnabled,
                 loop: key => this.sound.play(key, ChannelType.Effect),
                 load: name => new RadarVideo(name),

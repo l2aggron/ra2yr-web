@@ -6,6 +6,7 @@ import { SoundKey } from '@/engine/sound/SoundKey';
 import { movieVolume, type MovieHold } from './MoviePlayer';
 
 export interface RadarClip {
+    readonly position: number;
     readonly ready: boolean;
     readonly failed: boolean;
     readonly ended: boolean;
@@ -37,6 +38,7 @@ export class RadarTransmission {
     private holds = new Set<string>();
     private loop?: { stop(): void };
     private elapsed = 0;
+    private progress?: { position?: number; since: number };
     private last?: number;
     private startFrame = 0;
     private closingDown = false;
@@ -75,8 +77,7 @@ export class RadarTransmission {
         this.last = timeMs;
         const { eva, mixer, audio, available } = this.deps;
         if (this.phase === 'idle') {
-            while (this.queue[0]?.clip.failed) this.drop();
-            if (!this.queue[0]?.clip.ready) return;
+            if (!this.headReady()) return;
             this.frame = available() ? 32 : 0;
             this.phase = 'eva';
             eva.clearQueues();
@@ -104,15 +105,13 @@ export class RadarTransmission {
         }
         if (this.phase === 'movie') {
             const { clip } = this.queue[0];
-            if (!clip.failed && !clip.ended) return;
+            const stalled = !clip.failed && !clip.ended && this.expired(clip.position);
+            if (!clip.failed && !clip.ended && !stalled) return;
             this.releaseGame();
-            this.drop();
+            this.drop(stalled);
             while (this.queue[0]?.clip.failed) this.drop();
             if (this.queue.length) this.move('static', 25);
-            else {
-                this.releaseAudio();
-                this.move('closing', available() ? 25 : 32);
-            }
+            else this.close();
         }
         // RadarClass 0x656CB0, four ticks of timeGetTime() >> 4 per step.
         const steps = Math.floor(this.elapsed / 64);
@@ -124,10 +123,13 @@ export class RadarTransmission {
             this.phase = 'idle';
             return;
         }
+        if (!this.headReady()) {
+            if (!this.queue.length) this.close();
+            return;
+        }
         const { clip, pauses } = this.queue[0];
-        if (!clip.ready && !clip.failed) return;
         this.phase = 'movie';
-        if (clip.failed) return;
+        this.progress = { position: clip.position, since: this.elapsed };
         if (pauses) {
             this.simulationPaused = true;
             this.deps.hold.set(owner, true);
@@ -145,9 +147,38 @@ export class RadarTransmission {
         this.loop = this.deps.loop(phase === 'closing' ? SoundKey.MovieOff : SoundKey.MovieOn);
     }
 
-    private drop() {
+    // Port safeguard: elapsed advances only on unheld updates.
+    private expired(position?: number) {
+        if (!this.progress || this.progress.position !== position) {
+            this.progress = { position, since: this.elapsed };
+        }
+        return this.elapsed - this.progress.since >= 5000;
+    }
+
+    private headReady() {
+        while (this.queue.length) {
+            const { clip } = this.queue[0];
+            if (!clip.failed) {
+                if (clip.ready) {
+                    this.progress = undefined;
+                    return true;
+                }
+                if (!this.expired()) return false;
+            }
+            this.drop(true);
+        }
+        return false;
+    }
+
+    private close() {
+        this.releaseAudio();
+        this.move('closing', this.deps.available() ? 25 : 32);
+    }
+
+    private drop(failed = false) {
+        this.progress = undefined;
         const { clip, name } = this.queue.shift()!;
-        if (clip.failed) this.deps.warn(name);
+        if (failed || clip.failed) this.deps.warn(name);
         clip.dispose();
     }
 

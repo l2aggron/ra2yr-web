@@ -619,7 +619,10 @@ export class Gui {
                             return false;
                         }
                     },
-                    stopMusic: () => this.audioSystem!.stopMusic()
+                    stopMusic: () => this.audioSystem!.stopMusic(),
+                    musicPlaying: () => this.audioSystem!.musicPlaying(),
+                    pauseMusic: () => this.audioSystem!.pauseMusic(),
+                    resumeMusic: () => this.audioSystem!.resumeMusic()
                 };
                 this.music = new Music(musicAudioSystemAdapter, Engine.getThemes(), musicSpecs);
                 const musicOptions = this.localPrefs.getItem(StorageKey.MusicOpts);

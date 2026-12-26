@@ -308,11 +308,13 @@ export class AudioSystem {
     }
     private async playOrResumeMusic(): Promise<void> {
         if (!this.musicPaused && this.musicState && !this.musicPlaying()) {
+            const url = this.musicUrl;
             this.musicState.playing = true;
             try {
                 await this.musicState.source.mediaElement.play();
             }
             catch (error) {
+                if (url !== this.musicUrl) return;
                 console.error(error);
                 this.musicState.playing = false;
             }
