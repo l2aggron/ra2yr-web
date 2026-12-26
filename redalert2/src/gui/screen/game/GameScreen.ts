@@ -72,6 +72,7 @@ import { compress, decompress } from '@/game/snapshot';
 import { captureCampaign, resumeCampaign, type CampaignInput, type CampaignSave } from '@/game/snapshot/loadCampaign';
 import { createCampaignGameOpts, startMission, type MissionEntry } from '@/game/gameopts/CampaignGameOpts';
 import type { MapBasic } from '@/data/map/MapBasic';
+import { disposeSnapshotGame } from './GameLoader';
 import { Engine } from '@/engine/Engine';
 import * as A from '@/gui/screen/game/worldInteraction/WorldInteractionFactory';
 import { ChatMessageFormat } from '@/gui/chat/ChatMessageFormat';
@@ -303,14 +304,15 @@ export class GameScreen extends RootScreen {
         }
         if (cancellationToken.isCancelled()) {
             if (save) {
-                gameLoadResult.game.dispose();
+                disposeSnapshotGame(gameLoadResult.game);
                 Engine.unloadTheater(gameLoadResult.theater.type);
             }
             return;
         }
         const { game, theater, hudSide, cameoFilenames } = gameLoadResult;
         this.game = game;
-        this.disposables.add(game, () => this.game = undefined, () => Engine.unloadTheater(theater.type));
+        this.disposables.add(save ? () => disposeSnapshotGame(game) : game,
+            () => this.game = undefined, () => Engine.unloadTheater(theater.type));
         if (save) resumeCampaign(game, save);
         let localPlayer: any;
         // A campaign plays the house that the map names, so its name replaces
@@ -461,6 +463,11 @@ export class GameScreen extends RootScreen {
     }
 
     async onLeave(): Promise<void> {
+        if (this.pausedAtSpeed !== undefined) {
+            this.mixer.setMuted(ChannelType.Effect, false);
+            this.mixer.setMuted(ChannelType.Ambient, false);
+            this.pausedAtSpeed = undefined;
+        }
         this.radar?.dispose();
         inGameViewportActive.value = false;
         this.pointer.unlock();
@@ -903,7 +910,7 @@ export class GameScreen extends RootScreen {
                 this.debugSaves.set(bytes, { input, original: bytes.slice() });
                 return bytes;
             };
-            debugRoot.loadCampaign = async (bytes: Uint8Array) => {
+            debugRoot.loadCampaign = async (bytes: Uint8Array, fault?: 'invalid-reference') => {
                 try {
                     const record = this.debugSaves.get(bytes);
                     if (!record || record.original.length !== bytes.length ||
@@ -912,6 +919,10 @@ export class GameScreen extends RootScreen {
                     }
                     const { input } = record;
                     const snapshot = await decompress(record.original);
+                    // AC-27 exercises restore after the debug bridge verifies the original bytes.
+                    if (fault === 'invalid-reference') {
+                        (snapshot.objects[snapshot.objects.length - 1].fields ??= {}).broken = ['ref', snapshot.objects.length];
+                    }
                     await this.controller.goToScreenBlocking(ScreenType.Game, { campaignSave: { ...input, snapshot } });
                 } catch (error) {
                     this.handleError(error, this.strings.get('TXT_ERROR_LOADING_GAME'));

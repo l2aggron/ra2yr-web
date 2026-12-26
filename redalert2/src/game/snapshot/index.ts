@@ -201,7 +201,7 @@ export function restore(game: Game, snapshot: Snapshot): void {
         if (!Array.isArray(value)) return value;
         switch (value[0]) {
             case 'ref':
-                if (objects[value[1]] !== undefined) return objects[value[1]];
+                if (Number.isInteger(value[1]) && objects[value[1]] !== undefined) return objects[value[1]];
                 break;
             case 'logger': return AppLogger.get(value[1]);
             case 'path':
@@ -225,6 +225,17 @@ export function restore(game: Game, snapshot: Snapshot): void {
         }
         objects[i] = new View(objects[buffer[1]], offset, length);
     });
+    // Resolve every edge before touching anchors. Repeat lookups during wiring
+    // to avoid retaining a second copy of all the fields of a campaign map.
+    snapshot.objects.forEach(({ fields, items }, i) => {
+        const target = objects[i];
+        if (items !== undefined) {
+            if (!Array.isArray(items) || !(target instanceof Map || target instanceof Set) ||
+                (target instanceof Map && items.length % 2)) throw Error('Unexpected collection entries');
+            for (const item of items) unpack(item);
+        }
+        for (const key in fields) unpack(fields[key]);
+    });
     snapshot.objects.forEach(({ fields, items, countAttached }, i) => {
         const target = objects[i];
         const preserved = keep.get(target);
@@ -238,11 +249,9 @@ export function restore(game: Game, snapshot: Snapshot): void {
             if (target instanceof Map) {
                 target.clear();
                 for (let j = 0; j < items.length; j += 2) target.set(unpack(items[j]), unpack(items[j + 1]));
-            } else if (target instanceof Set) {
+            } else {
                 target.clear();
                 for (const item of items) target.add(unpack(item));
-            } else {
-                throw Error('Unexpected collection entries');
             }
         }
         for (const key in fields) {

@@ -109,6 +109,22 @@ test('fixture AC-6/8 save preserves the complete random stream', () => {
     }
 });
 
+for (const kind of ['ref', 'path']) test('fixture late invalid ' + kind + ' leaves fresh game intact', () => {
+    const fresh = fixture(), snapshot = encode(fixture());
+    fresh.currentTick = 0;
+    const hash = fresh.getHash(), world = fresh.world;
+    fresh.dispose = () => {
+        if (fresh.world !== world) throw Error('Lost fresh world');
+        fresh.world.map.clear();
+    };
+    if (kind === 'ref') (snapshot.objects[snapshot.objects.length - 1].fields ??= {}).broken = ['ref', 999999];
+    else snapshot.objects.slice().reverse().find(row => row.items)!.items![0] = ['path', 'missing'];
+    expect(() => restore(fresh, snapshot)).toThrow(/Invalid snapshot value/);
+    expect(fresh.getHash()).toBe(hash);
+    fresh.dispose();
+    expect(world.map.size).toBe(0);
+});
+
 test('fixture refuses mutated version and hash', () => {
     const snapshot = encode(fixture());
     expect(() => restore(fixture(), { ...snapshot, version: 0 })).toThrow(/version/i);
@@ -844,18 +860,45 @@ for (const state of ['paused', 'pending pause', 'queued', 'blocked']) {
     });
 }
 
-test.skipIf(!locateGameRes().dir)('all01umd campaign load continues for 600 ticks at speed 6', async () => {
+async function campaignFactory() {
     const { createHeadlessGame, loadHeadlessEngine, loadMapFile } = await import('@/test/support/headlessGame');
     const { createCampaignGameOpts } = await import('../gameopts/CampaignGameOpts');
     const engine = await loadHeadlessEngine(locateGameRes().dir!);
     const { gameId, timestamp, entry: { scenario, speed, difficulty } } = campaignInput;
-    const make = () => {
+    return () => {
         const mapFile = loadMapFile(engine, scenario);
         return createHeadlessGame({
             gameId, timestamp, mapFile, gameOpts: createCampaignGameOpts(scenario, speed, difficulty),
             localPlayerName: (mapFile as any).basic.player,
         });
     };
+}
+
+for (const kind of ['ref', 'path']) {
+    test.skipIf(!locateGameRes().dir)('all01umd rejects late ' + kind + ' before overlay', async () => {
+        const make = await campaignFactory();
+        const source = await make();
+        source.start();
+        source.update();
+        const snapshot = encode(source);
+        source.dispose();
+        const fields = snapshot.objects[snapshot.objects.length - 1].fields ??= {};
+        fields.broken = kind === 'ref' ? ['ref', 999999] : ['path', 'missing'];
+        const fresh = await make();
+        fresh.start();
+        const hash = fresh.getHash();
+        try {
+            expect(() => restore(fresh, snapshot)).toThrow(/Invalid snapshot value/);
+            expect(fresh.getHash()).toBe(hash);
+        } finally {
+            fresh.dispose();
+        }
+    }, 120000);
+}
+
+test.skipIf(!locateGameRes().dir)('all01umd campaign load continues for 600 ticks at speed 6', async () => {
+    const make = await campaignFactory();
+    const { gameId, timestamp, entry: { scenario, speed, difficulty } } = campaignInput;
     const source = await make();
     source.start();
     for (let i = 0; i < 909; i++) source.update();

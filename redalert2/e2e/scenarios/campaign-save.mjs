@@ -1,8 +1,9 @@
 import { pageUrl } from '../lib/config.mjs';
+import { atMenu } from '../lib/browser.mjs';
 import { caption, frameCast, markAction, OrderType, revealCast, spawnCast } from '../lib/game.mjs';
 
 export const boot = 'menu';
-export const description = 'Campaign save | ALL1 speed 6 | AC-20, AC-22 through AC-26';
+export const description = 'Campaign save | ALL1 speed 6 | AC-20, AC-22 through AC-27';
 
 export async function run({ page, config, expect, log }) {
     await page.goto(pageUrl('?campaign=ALL1&speed=6&movies=0'), { waitUntil: 'domcontentloaded' });
@@ -89,7 +90,6 @@ export async function run({ page, config, expect, log }) {
     const loaded = await page.evaluate(async id => {
         const start = performance.now();
         await window.__ra2debug.loadCampaign(window.__campaignBytes);
-        delete window.__campaignBytes;
         const ms = performance.now() - start;
         const { game, gameScreen, localPlayer } = window.__ra2debug;
         // Keep rendering captions while the scenario owns the simulation clock.
@@ -136,4 +136,26 @@ export async function run({ page, config, expect, log }) {
     log('Move took ' + result.ticks + ' ticks (' + result.ticks / 60 + ' s)');
     expect(result.reached, 'AC-26 restored engineer reaches the order destination');
     await frame([dest]);
+
+    await caption(page, 'ALL1 | AC-27 | Load a damaged save and return to the main menu');
+    await page.waitForTimeout(1000);
+    const { message, errors } = await page.evaluate(async () => {
+        const debug = window.__ra2debug;
+        const expected = debug.gameScreen.strings.get('TXT_ERROR_LOADING_GAME');
+        // The restore itself must fail, not the byte check in front of it.
+        const errors = [], log = console.error;
+        console.error = (...args) => { errors.push(args.map(String).join(' ')); log(...args); };
+        try {
+            await debug.loadCampaign(window.__campaignBytes, 'invalid-reference');
+        } finally {
+            console.error = log;
+            delete window.__campaignBytes;
+        }
+        return { message: expected, errors };
+    });
+    expect(errors.some(e => e.includes('Invalid snapshot value ref')), 'AC-27 the restore refuses the bad reference');
+    await page.getByText(message, { exact: true }).waitFor({ state: 'visible', timeout: config.bootTimeoutMs });
+    await ok.click();
+    await atMenu(page, config.bootTimeoutMs);
+    expect(await page.evaluate(() => !window.__ra2debug?.game), 'AC-27 damaged save returns to menu without a game');
 }

@@ -29,22 +29,34 @@ import { GameOptRandomGen } from '@/game/gameopts/GameOptRandomGen';
 import { DebugRenderable } from '@/engine/renderable/DebugRenderable';
 import { MixinRules } from '@/game/ini/MixinRules';
 import { isNotNullOrUndefined } from '@/util/typeGuard';
+interface PendingSnapshot {
+    game?: { dispose(): void };
+    theater?: { type: TheaterType };
+}
+
+// CompositeDisposable stops on a throw. Keep the original load error and finish teardown.
+export function disposeSnapshotGame(game: { dispose(): void }): void {
+    try {
+        game.dispose();
+    } catch (error) {
+        console.error('[Campaign snapshot] Failed to dispose game during teardown', error);
+    }
+}
+
 export class GameLoader {
     constructor(private appVersion: string, private workerHostApi: any, private cdnResourceLoader: any, private appResourceLoader: any, private rules: any, private gameModes: any, private sound: any, private iniLogger: any, private actionLogger: any, private speedCheat: any, private gameResConfig: any, private vxlGeometryPool: any, private buildingImageDataCache: any, private debugBotIndex: any, private devMode: boolean) { }
     async load(gameId: string, timestamp: number, gameOptions: any, mapFile: any, playerName: string, isSinglePlayer: boolean, loadingScreenApi: any, cancellationToken?: any, snapshotLoad = false): Promise<any> {
         const loadingPlayerInfos = this.resolveLoadingPlayerInfos(gameId, timestamp, gameOptions);
         loadingScreenApi.start(loadingPlayerInfos, gameOptions.mapTitle, playerName);
-        let pending: { game: any; theater: any } | undefined;
+        const pending: PendingSnapshot | undefined = snapshotLoad ? {} : undefined;
         try {
             this.workerHostApi?.warmUpPool?.();
             return await this.doLoad(gameId, timestamp, gameOptions, mapFile, playerName, isSinglePlayer, loadingScreenApi, cancellationToken,
-                snapshotLoad ? (game, theater) => { pending = { game, theater }; } : undefined);
+                pending);
         }
         catch (error) {
-            if (pending) {
-                pending.game.dispose();
-                Engine.unloadTheater(pending.theater.type);
-            }
+            if (pending?.game) disposeSnapshotGame(pending.game);
+            if (pending?.theater) Engine.unloadTheater(pending.theater.type);
             throw error;
         }
         finally {
@@ -61,7 +73,7 @@ export class GameLoader {
             countryId: generatedCountries.get(player) ?? player.countryId,
         }));
     }
-    private async doLoad(gameId: string, timestamp: number, gameOptions: any, mapFile: any, playerName: string, isSinglePlayer: boolean, loadingScreenApi: any, cancellationToken?: any, onCreated?: (game: any, theater: any) => void): Promise<any> {
+    private async doLoad(gameId: string, timestamp: number, gameOptions: any, mapFile: any, playerName: string, isSinglePlayer: boolean, loadingScreenApi: any, cancellationToken?: any, pending?: PendingSnapshot): Promise<any> {
         if (!Engine.vfs) {
             throw new Error('Virtual File System not initialized');
         }
@@ -83,8 +95,8 @@ export class GameLoader {
         if (!this.devMode && botsLib.version !== this.appVersion) {
             throw new Error(`Bot library version mismatch. Expected ${this.appVersion}, but got ${botsLib.version}`);
         }
-        const { game, theater } = await this.createGame(gameId, timestamp, gameOptions, mapFile, isSinglePlayer, botsLib);
-        onCreated?.(game, theater);
+        const { game, theater } = await this.createGame(gameId, timestamp, gameOptions, mapFile, isSinglePlayer, botsLib, pending);
+        if (pending) pending.game = game;
         let hudSide = SideType.GDI;
         let localPlayer: any;
         if (gameOptions.campaign) {
@@ -257,7 +269,7 @@ export class GameLoader {
             onProgress?.(100);
         }
     }
-    private async createGame(gameId: string, timestamp: number, gameOptions: any, mapFile: any, isSinglePlayer: boolean, botsLib: any): Promise<{
+    private async createGame(gameId: string, timestamp: number, gameOptions: any, mapFile: any, isSinglePlayer: boolean, botsLib: any, pending?: PendingSnapshot): Promise<{
         game: any;
         theater: any;
     }> {
@@ -271,6 +283,7 @@ export class GameLoader {
             .filter(isNotNullOrUndefined)
             .map(fileName => Engine.getIni(fileName));
         const theater = await Engine.loadTheater(mapFile.theaterType);
+        if (pending) pending.theater = theater;
         ObjectArt.inSnowTheater = mapFile.theaterType === TheaterType.Snow;
         const activeEngine = Engine.getActiveEngine();
         const theaterSettings = Engine.getTheaterSettings(activeEngine, mapFile.theaterType);
