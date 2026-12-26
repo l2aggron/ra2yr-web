@@ -22,9 +22,17 @@ export async function saveMenu(page, expect, timeout) {
         await click('SaveGame');
         const input = page.locator('.campaign-saves input');
         const mission = await input.inputValue({ timeout });
-        expect(mission.length > 0 && !/\.map$/i.test(mission) &&
-            await rows.getByText('[' + mission + ']', { exact: true }).count() > 0,
+        const start = await page.evaluate(async () => {
+            const { campaignStorage } = await import('/src/gui/save/SaveActions.ts');
+            const { scenario } = window.__ra2debug.game.gameOpts.campaign;
+            return (await (await campaignStorage()).list()).find(row => row.header.kind === 'start' &&
+                row.header.entry.scenario === scenario)?.header.name;
+        });
+        expect(mission.length > 0 && !/\.map$/i.test(mission) && start === mission,
             'AC-37 AC-55 default mission name matches the start save');
+        // The next start of the mission overwrites that file, so the save dialog must not offer it.
+        expect(await rows.getByText('[' + mission + ']', { exact: true }).count() === 0,
+            'AC-55 the save dialog hides the start save');
         await input.fill(name);
         await click('SaveGame');
         await answer();
