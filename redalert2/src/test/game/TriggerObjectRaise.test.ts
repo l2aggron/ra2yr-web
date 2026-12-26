@@ -132,6 +132,26 @@ describe('mission-hangs ownership raises', () => {
         });
     }
 
+    test('AC-3 a team copy of the busy tag is raised: the busy byte belongs to one tag object', () => {
+        const [a, b] = ['a', 'b'].map(id => techno(id, 'none'));
+        const h = harness([trigger({ id: 'A', events: events([29, 0]), repeat: TagRepeatType.Repeat })], { objects: [a, b] });
+        const copies = [a, b].map(obj => {
+            const copy = h.manager.createTeamTag('A-tag');
+            obj.tag = copy;
+            h.manager.tagChanged(obj, undefined, copy);
+            return copy;
+        });
+        h.step();
+        const fired: number[] = [];
+        h.manager.executorFactory.create = (_: any, t: any) => ({ execute() {
+            fired.push(copies.indexOf(t.tag));
+            h.emit(new ObjectOwnerChangeEvent(b, houseB));
+        } });
+        h.emit(new ObjectOwnerChangeEvent(a, houseB));
+        h.runTo(5);
+        expect(fired).toEqual([0, 1]);
+    });
+
     test('AC-3 another tag and AC-4 an external change each receive 48 and 29', () => {
         const a = techno('a', 'A-tag'), b = techno('b', 'B-tag');
         const h = harness([trigger({ id: 'A', events: events([29, 0]), repeat: TagRepeatType.Repeat }),

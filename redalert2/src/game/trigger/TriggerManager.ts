@@ -262,8 +262,7 @@ export class TriggerManager {
         };
         this.buildTags(context, cellHolders);
         this.disposables.add(context.events.subscribe(event => {
-            // Keep the type at the top level for pendingFields. The path belongs to the
-            // snapshot, but does not contribute to the world hash (SPEC-TRIG-13).
+            // Keep the type at the top level for pendingFields (SPEC-TRIG-13).
             this.pendingGameEvents.push(this.executingTags.length
                 ? { type: event.type, event, executingTags: this.executingTags }
                 : event);
@@ -799,7 +798,7 @@ export class TriggerManager {
                 continue;
             }
             const semiPersistent = persistence === TagRepeatType.OnceAll;
-            // RaiseEvent alone sets the busy byte +0x35 (c:614538). A forced trigger (0x7265C0) leaves it clear.
+            // RaiseEvent alone sets the busy byte +0x35 (c:614537). A forced trigger (0x7265C0) leaves it clear.
             const previous = this.executingTags;
             this.executingTags = [...previous, tag.tag];
             try {
@@ -992,6 +991,7 @@ export class TriggerManager {
      * their inverse), the line flags of the cells (fixed by the map at init), the map list, the house lists and the zone cells of
      * the tags (fixed at init), the names of the global variables (the rules) and the variable flag (it follows the values, see
      * `variableChanged`). The overflight records (`OVERFLIGHT`) live only inside `update` and never reach the pending events.
+     * The busy tags saved with a pending event are skipped too: they follow from the raises of the last tick.
      */
     getHash(): number {
         const out: number[] = [this.triggerInstances.size];
