@@ -21,6 +21,8 @@ export class GameMenuController extends Controller {
         this.contentAreaVisible = false;
     }
     async goToScreenBlocking(screenType: any, params?: any): Promise<any> {
+        // Unwind as one close: the screens underneath are not shown on the way.
+        if (this.getCurrentScreen()) await this.close();
         return super.goToScreenBlocking(screenType, params);
     }
     goToScreen(screenType: any, params?: any): void {

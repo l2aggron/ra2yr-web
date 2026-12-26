@@ -210,8 +210,7 @@ export class Pointer {
         // not stack another, and one disposable removes it.
         const requestLock = (): void => {
             if (this.userLockMode) {
-                this.pointerLock
-                    .request(this.lockOptions())
+                this.requestWanted()
                     .catch((error) => {
                     console.warn("Couldn't acquire pointer lock.", error);
                     this.canvas.addEventListener("click", requestLock, { once: true });
@@ -258,11 +257,17 @@ export class Pointer {
         this.canvas.addEventListener("click", handleClick, { once: true });
         this.disposables.add(() => this.canvas.removeEventListener("click", handleClick));
     }
+    /** unlock() cannot cancel a request that is still pending, so a lock granted after it is given back here. */
+    private async requestWanted(): Promise<void> {
+        await this.pointerLock.request(this.lockOptions());
+        if (!this.userLockMode) {
+            await this.pointerLock.exit();
+        }
+    }
     lock(): void {
         this.userLockMode = true;
         if (this.userPermissionGranted) {
-            this.pointerLock
-                .request(this.lockOptions())
+            this.requestWanted()
                 .catch((error) => {
                 console.warn("Couldn't reacquire pointer lock. Will attempt to require lock on next click", error);
                 this.userPermissionGranted = false;

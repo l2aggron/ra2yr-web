@@ -198,3 +198,43 @@ test('a left click on the canvas under a locked sidebar button reaches its label
     }
     expect(clicks).toBe(1);
 });
+
+test('AC-2 a lock granted after the game asked to unlock is given back', async () => {
+    const { Pointer } = await import('@/gui/Pointer');
+    const doc: any = new EventTarget();
+    const canvas: any = new EventTarget();
+    const change = (element: any) => {
+        doc.pointerLockElement = element;
+        doc.dispatchEvent(new Event('pointerlockchange'));
+    };
+    let grant = () => change(canvas);
+    canvas.requestPointerLock = async () => queueMicrotask(() => grant());
+    doc.exitPointerLock = () => change(null);
+    const lock = new PointerLock(canvas, doc);
+    const pointer = new Pointer(lock, { setVisible() {} } as any, doc, canvas, {} as any, { value: true } as any);
+    pointer.init();
+    pointer.lock();
+    canvas.dispatchEvent(new Event('click'));
+    await Bun.sleep(0);
+    pointer.unlock();
+    await Bun.sleep(0);
+    for (const ask of [() => pointer.lock(), () => { pointer.lock(); canvas.dispatchEvent(new Event('click')); }]) {
+        let late!: () => void;
+        grant = () => { late = () => change(canvas); };
+        ask();
+        await Bun.sleep(0);
+        pointer.unlock();
+        late();
+        await Bun.sleep(0);
+        expect(lock.isActive()).toBe(false);
+    }
+});
+
+test('AC-2 a dialog that replaces Options does not take the lock on the way', async () => {
+    const { controller, calls } = await setup();
+    await controller.pushScreen(S.Home);
+    await controller.pushScreen(S.Options);
+    await controller.goToScreenBlocking(S.ConnectionInfo);
+    expect(controller.getCurrentScreenType()).toBe(S.ConnectionInfo);
+    expect(calls).toEqual(['unlock']);
+});
