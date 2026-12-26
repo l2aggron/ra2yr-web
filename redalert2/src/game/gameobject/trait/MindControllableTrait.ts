@@ -1,3 +1,4 @@
+import { MindControlReleaseEvent } from '@/game/event/MindControlReleaseEvent';
 import { fnv32a, pushHashString } from '@/util/math';
 import { NotifyTick } from './interface/NotifyTick';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
@@ -73,6 +74,8 @@ export class MindControllableTrait {
     }
     restore(world: World): void {
         if (this.prevOwner) {
+            // FreeUnit 0x471FF0 plays the cue before restoring ownership.
+            world.events.dispatch(new MindControlReleaseEvent(this.gameObject));
             world.changeObjectOwner(this.gameObject, this.prevOwner);
             // Retail CaptureManagerClass::FreeUnit calls DecideUnitFate after
             // the owner is restored, with the controller's house still the

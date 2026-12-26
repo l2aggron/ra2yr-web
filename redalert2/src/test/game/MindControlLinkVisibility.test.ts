@@ -239,6 +239,7 @@ describe('MindControlAttackLineFrames (retail node LinkDrawTimer)', () => {
         victim.mindControllableTrait = trait;
         const world: any = {
             rules: { combatDamage: { mindControlAttackLineFrames: frames } },
+            events: { dispatch: () => undefined },
             changeObjectOwner: (obj: any, owner: any) => { obj.owner = owner; },
         };
         trait.controlBy({ name: 'MIND', owner: { name: 'yuri' } } as any, world);

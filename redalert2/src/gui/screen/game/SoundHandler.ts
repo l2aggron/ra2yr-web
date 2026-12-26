@@ -263,6 +263,12 @@ export class SoundHandler {
             case EventType.WarheadDetonate:
                 this.handleWarheadDetonateSound(event);
                 break;
+            case EventType.MindControlCapture:
+                this.handleMindControlCaptureSound(event);
+                break;
+            case EventType.MindControlRelease:
+                this.handleMindControlReleaseSound(event);
+                break;
             case EventType.MindControlOverload:
                 this.handleMindControlOverloadSound(event);
                 break;
@@ -676,6 +682,18 @@ export class SoundHandler {
             if (report.length) {
                 this.worldSound.playEffect(report[Math.floor(Math.random() * report.length)], at, owner);
             }
+        }
+    }
+    private handleMindControlCaptureSound(event: any): void {
+        const sound = this.game.rules.audioVisual.yuriMindControlSound;
+        if (sound && (event.controller.owner === this.player || event.prevOwner === this.player)) {
+            this.worldSound.playEffect(sound, event.target.position.worldPosition, event.target.owner);
+        }
+    }
+    private handleMindControlReleaseSound(event: any): void {
+        const sound = event.target.rules.mindClearedSound ?? this.game.rules.audioVisual.mindClearedSound;
+        if (sound) {
+            this.worldSound.playEffect(sound, event.target.position.worldPosition, event.target.owner);
         }
     }
     /** Retail: VocClass::PlayAt(Rules->MasterMindOverloadDeathSound) at the controller. */

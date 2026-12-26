@@ -49,7 +49,7 @@ function fakeVictim() {
     return victim;
 }
 
-const world: any = { changeObjectOwner: () => undefined };
+const world: any = { events: { dispatch: () => undefined }, changeObjectOwner: () => undefined };
 const controller: any = { name: 'MIND', owner: { name: 'Yuri' } };
 
 function plugged(victim: any) {

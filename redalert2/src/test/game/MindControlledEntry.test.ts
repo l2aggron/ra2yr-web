@@ -23,7 +23,7 @@ import { MovementZone } from '@/game/type/MovementZone';
 const yuri = { name: 'Yuri', credits: 0, isAi: false, isNeutral: false };
 const allies = { name: 'Allies', credits: 0, isAi: false, isNeutral: false };
 
-const world: any = { changeObjectOwner: (obj: any, owner: any) => { obj.owner = owner; } };
+const world: any = { events: { dispatch: () => undefined }, changeObjectOwner: (obj: any, owner: any) => { obj.owner = owner; } };
 
 function unit(kind: 'infantry' | 'vehicle', owner: any = allies): any {
     const obj: any = {

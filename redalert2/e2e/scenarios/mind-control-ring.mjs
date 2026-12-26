@@ -1,5 +1,7 @@
 // Grouped live scenario for the Mastermind victim mark and burn
 // (task yr-mastermind-links-overload).
+// mind-control-capture-sound AC-1 and AC-5: hear YuriMindControl on each
+// weapon capture and MindCleared on each release.
 //
 // One scene: a [MIND] holding five enemy vehicles plus one unit that is
 // permanently dominated. Discharges:
@@ -184,7 +186,7 @@ export async function run({ page, expect, table, section, log }) {
     const framed = await frameCast(page, null, { extraTiles });
     expect(reveal.clear, 'every actor is out of the shroud', { shrouded: reveal.shrouded });
     expect(framed.visible, 'every actor is on screen', framed);
-    await markAction(page, { caption: 'Mastermind victims: rings and burn - AC-2 AC-3 AC-4 AC-5 AC-10\nListen: the overload voice plays once, at the first burn - AC-11' });
+    await markAction(page, { caption: 'Mastermind victims: rings and burn - AC-2 AC-3 AC-4 AC-5 AC-10\nListen for each weapon capture (AC-1) and one overload voice (AC-11)' });
 
     section('acquisition (the Mastermind is NOT selected)');
     for (let attempt = 0; attempt < 40; attempt++) {
@@ -273,7 +275,7 @@ export async function run({ page, expect, table, section, log }) {
     const framedAfter = await frameCast(page, null, { extraTiles });
     expect(revealAfter.clear && framedAfter.visible, 'the whole cast stayed on screen and out of the shroud through the drive',
         { shrouded: revealAfter.shrouded, visible: framedAfter.visible });
-    await caption(page, 'Mastermind burning: 50 hit points per 61 ticks - AC-2');
+    await caption(page, 'Mastermind burning: 50 hit points per 61 ticks - AC-2\nListen for release sounds when it dies - AC-5');
     await selectUnits(page, [setup.mindId]);
 
     section('AC-2: the burn');
@@ -316,7 +318,13 @@ export async function run({ page, expect, table, section, log }) {
     log(`  overload cue events over the whole burn: ${cues}; sound key ${setup.overloadSound}`);
     expect(!!setup.overloadSound, '[AudioVisual] MasterMindOverloadDeathSound names a sound for SoundHandler to play', setup);
     expect(cues === 1, 'exactly one overload cue (SoundHandler plays MasterMindOverloadDeathSound once per episode, AC-11)', { cues });
-    const voices = (await readSoundLog(page))
+    const sounds = await readSoundLog(page);
+    const starts = (name) => sounds.filter((entry) => entry.started && entry.name?.toLowerCase() === name.toLowerCase());
+    const captures = starts('YuriMindControl');
+    const releases = starts('MindCleared');
+    expect(captures.length === VICTIMS - forced, 'one YuriMindControl per weapon capture (AC-1)', { captures, forced });
+    expect(releases.length === VICTIMS, 'one MindCleared per released victim (AC-5)', { releases });
+    const voices = sounds
         .filter((entry) => entry.name?.toLowerCase() === setup.overloadSound?.toLowerCase());
     log(`  overload voice starts: ${JSON.stringify(voices)}`);
     expect(voices.length === 1 && voices[0].started, 'the game starts the overload voice exactly once (AC-11)', voices);

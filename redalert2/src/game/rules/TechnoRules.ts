@@ -416,6 +416,7 @@ export class TechnoRules extends ObjectRules {
     declare lightBlueTint: number;
     declare ambientSound?: string;
     declare createSound?: string;
+    declare mindClearedSound?: string;
     declare deploySound?: string;
     declare undeploySound?: string;
     declare voiceSelect?: string;
@@ -944,6 +945,7 @@ export class TechnoRules extends ObjectRules {
         this.lightBlueTint = this.ini.getDouble("LightBlueTint", 1);
         this.ambientSound = this.ini.getString("AmbientSound") || undefined;
         this.createSound = this.ini.getString("CreateSound") || undefined;
+        this.mindClearedSound = this.ini.getString("MindClearedSound") || undefined;
         this.deploySound = this.ini.getString("DeploySound") || undefined;
         this.undeploySound = this.ini.getString("UndeploySound") || undefined;
         this.voiceSelect = this.ini.getString("VoiceSelect") || undefined;

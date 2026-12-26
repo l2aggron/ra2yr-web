@@ -171,6 +171,7 @@ function world(rolls: number[], general: any = stockGeneral()) {
             }
             return rolls.shift();
         },
+        events: { dispatch: () => undefined },
         changeObjectOwner: (obj: any, owner: any) => {
             const old = obj.owner;
             obj.owner = owner;

@@ -1,3 +1,4 @@
+import { MindControlCaptureEvent } from '@/game/event/MindControlCaptureEvent';
 import { RadarTrait } from "@/game/trait/RadarTrait";
 import { GameObject } from './GameObject';
 import { ObjectType } from '@/engine/type/ObjectType';
@@ -1013,7 +1014,12 @@ export class Projectile extends GameObject {
                 warhead.versesAgainst(targetObj) !== 0 &&
                 warhead.canDamage(targetObj, detonationTile, detonationZone) &&
                 !targetObj.invulnerableTrait.isActive()) {
+                // Warhead__ApplyDamage 0x4692BD-0x46930D plays the cue only after a successful capture.
+                const prevOwner = targetObj.owner;
                 controller.mindControllerTrait.control(targetObj, game);
+                if (targetObj.mindControllableTrait.getController() === controller) {
+                    game.events.dispatch(new MindControlCaptureEvent(targetObj, controller, prevOwner));
+                }
             }
         }
         if (warhead.rules.isLocomotor) {

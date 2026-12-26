@@ -51,6 +51,8 @@ export class AudioVisualRules {
     private idleActionFrequency: number = 0;
     private impactLandSound?: string;
     private impactWaterSound?: string;
+    public yuriMindControlSound: string = '';
+    public mindClearedSound: string = '';
     public masterMindOverloadDeathSound: string = '';
     /** [AudioVisual] DiskLaserChargeUp: plays as a DiskLaser link takes its first ring step (DiskLaserClass::Update 0x4A7340, Rules+0x28C). */
     public diskLaserChargeUp: string = '';
@@ -143,6 +145,8 @@ export class AudioVisualRules {
         this.idleActionFrequency = ini.getDouble("IdleActionFrequency");
         this.impactLandSound = ini.getString("ImpactLandSound") || undefined;
         this.impactWaterSound = ini.getString("ImpactWaterSound") || undefined;
+        this.yuriMindControlSound = str("YuriMindControlSound");
+        this.mindClearedSound = str("MindClearedSound");
         this.masterMindOverloadDeathSound = str("MasterMindOverloadDeathSound");
         this.diskLaserChargeUp = str("DiskLaserChargeUp");
         this.geneticMutatorActivateSound = str("GeneticMutatorActivateSound");
