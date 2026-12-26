@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "fingerprint": {
     "AbsorbIntoBuildingTask": "11d7c68279431989549d4698",
     "AbsorbTrait": "81b0ba0b104b6f88720faa64",
@@ -160,7 +160,7 @@
     "EngineerMission": "107390f25ccec25680b8b7dc",
     "EngineerMissionFactory": "68e006ceebff93e9876f188f",
     "EnterBuildingTask": "7b7db5df8350b8eb0fe186ab",
-    "EnterBunkerTask": "cf896f5ba883be2aa61b7fab",
+    "EnterBunkerTask": "62cfc6902003495aa1b06787",
     "EnterHospitalTask": "8dcec01838412fdf89ea2237",
     "EnterObjectEvent": "a4c68112eb0e686a758ab8df",
     "EnterRecyclerTask": "881032d030c3b3b81f91634d",
@@ -448,7 +448,7 @@
     "SuperWeaponTrait": "7d4750b9e7976febb5e21787",
     "SuperWeaponsTrait": "ac3633135e60d98565afa62b",
     "SuperweaponOfficer": "1b5f78a551fbfec3a3987e2d",
-    "TankBunkerTrait": "792e412bc9d82e931e8cf9dd",
+    "TankBunkerTrait": "1e33bd93fea397aeda571681",
     "Target": "09c32477dedadffae613e01b",
     "TargetUtil": "0a3ed7e049c12ebdabb5af25",
     "Task": "835ced23a4cb94523089373c",
