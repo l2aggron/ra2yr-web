@@ -1,5 +1,6 @@
 import * as ShpBuilder from "@/engine/renderable/builder/ShpBuilder";
 import { X87Chop } from "@/game/math/X87Chop";
+import { recoilOffset } from "@/engine/renderable/entity/building/recoilOffset";
 import { gateFrame } from "@/engine/renderable/entity/building/gateFrame";
 import * as DamageType from "@/engine/renderable/entity/building/DamageType";
 import * as AnimationType from "@/engine/renderable/entity/building/AnimationType";
@@ -186,6 +187,8 @@ export class Building {
     turretBuilders: any;
     turret: any;
     turretRot: any;
+    private turretBody?: THREE.Object3D;
+    private barrel?: THREE.Object3D;
     rubbleObj: any;
     rangeCircle: any;
     rangeCircleWrapper: any;
@@ -695,6 +698,7 @@ export class Building {
                         h === p.DamageType.DESTROYED &&
                         this.objectRules.explosion?.length &&
                         this.createExplosionAnims(this.renderableManager)),
+                this.objectRules.turretRecoil && this.updateTurretRecoil(),
                 this.gameObject.turretTrait &&
                     ((h = this.gameObject.turretTrait.facing) !==
                         this.lastTurretFacing &&
@@ -1179,6 +1183,25 @@ export class Building {
             i.setFlat(true),
             i);
     }
+    private updateTurretRecoil() {
+        if (!this.currentTick || this.gameObject.lastFireTick < 0) return;
+        // ceiling: a new shot restarts at zero. Retail continues from the current
+        // offset during recovery. No stock weapon reloads that fast.
+        const age = this.currentTick() - this.gameObject.lastFireTick;
+        const r = this.objectRules;
+        if (this.barrel) {
+            this.setRecoil(this.barrel, recoilOffset(age, r.barrelTravel, r.barrelCompressFrames, r.barrelHoldFrames, r.barrelRecoverFrames));
+        }
+        if (this.turretBody) {
+            this.setRecoil(this.turretBody, recoilOffset(age, r.turretTravel, r.turretCompressFrames, r.turretHoldFrames, r.turretRecoverFrames));
+        }
+    }
+    private setRecoil(mesh: THREE.Object3D, offset: number) {
+        const z = offset * 8;
+        if (mesh.position.z === z) return;
+        mesh.position.z = z;
+        mesh.updateMatrix();
+    }
     createTurretObject(i, e) {
         this.turretBuilders = [];
         let r = new THREE.Object3D();
@@ -1201,7 +1224,7 @@ export class Building {
                     : void 0;
                 let e = this.vxlBuilderFactory.create(c, h, this.paletteRemaps, this.palette);
                 this.turretBuilders.push(e),
-                    (o = e.build()),
+                    (o = this.turretBody = e.build()),
                     // traverse, not children: VxlBuilder.build() puts the section
                     // meshes under a rotation container, so the direct children
                     // are that container and clearing castShadow on it does
@@ -1219,7 +1242,7 @@ export class Building {
                         : void 0;
                     let e = this.vxlBuilderFactory.create(h, u, this.paletteRemaps, this.palette);
                     this.turretBuilders.push(e);
-                    let t = e.build();
+                    let t = this.barrel = e.build();
                     t.traverse((e) => (e.castShadow = false)),
                         s.add(t);
                 }

@@ -192,6 +192,15 @@ export class TechnoRules extends ObjectRules {
     // Retail YR TurretSpins=yes (TechnoTypeClass+0xD21): the turret never aims,
     // it rotates forever. [DISK] is one big turret driven by this flag.
     declare turretSpins: boolean;
+    declare turretRecoil: boolean;
+    declare turretTravel: number;
+    declare turretCompressFrames: number;
+    declare turretHoldFrames: number;
+    declare turretRecoverFrames: number;
+    declare barrelTravel: number;
+    declare barrelCompressFrames: number;
+    declare barrelHoldFrames: number;
+    declare barrelRecoverFrames: number;
     declare turretCount: number;
     declare turretAnim: string;
     declare turretAnimIsVoxel: boolean;
@@ -576,6 +585,15 @@ export class TechnoRules extends ObjectRules {
         this.bunkerable = this.ini.getBool("Bunkerable", this.type === ObjectType.Vehicle);
         this.turret = this.ini.getBool("Turret");
         this.turretSpins = this.ini.getBool("TurretSpins");
+        this.turretRecoil = this.ini.getBool("TurretRecoil");
+        this.turretTravel = this.ini.getNumber("TurretTravel", 2);
+        this.turretCompressFrames = this.ini.getNumber("TurretCompressFrames", 1);
+        this.turretHoldFrames = this.ini.getNumber("TurretHoldFrames", 1);
+        this.turretRecoverFrames = this.ini.getNumber("TurretRecoverFrames", 1);
+        this.barrelTravel = this.ini.getNumber("BarrelTravel", 2);
+        this.barrelCompressFrames = this.ini.getNumber("BarrelCompressFrames", 1);
+        this.barrelHoldFrames = this.ini.getNumber("BarrelHoldFrames", 1);
+        this.barrelRecoverFrames = this.ini.getNumber("BarrelRecoverFrames", 1);
         this.turretCount = this.ini.getNumber("TurretCount", this.turret ? 1 : 0);
         this.turretAnim = this.ini.getString("TurretAnim");
         this.turretAnimIsVoxel = this.ini.getBool("TurretAnimIsVoxel");
