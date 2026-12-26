@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 // Weapon / trait modules sit in an import cycle; HarvesterTrait first gives the app's load order.
 import '@/game/gameobject/trait/HarvesterTrait';
 import { AttackState, AttackTrait } from '@/game/gameobject/trait/AttackTrait';
+import { ArmorType } from '@/game/type/ArmorType';
 import { AttackTask } from '@/game/gameobject/task/AttackTask';
 import { IniFile } from '@/data/IniFile';
 import { ObjectType } from '@/engine/type/ObjectType';
@@ -1782,8 +1783,8 @@ describe('Organic: the InfantryTypeClass default, overridden by the ini key', ()
 
 describe('yr-chrono-commando-attack-heavy-armor: a 1% Verses weapon fires on an order, never on a passive scan', () => {
     // rulesmd.ini:26381-26384: "A 1% means no retaliate, no passive aquire"; 0% also forbids
-    // force fire. checkArmor's threshold is 0 on an order and 1 on a passive scan, and the
-    // double 1% (0.01, so 100 x Verses = 1) clears the first and not the second.
+    // force fire. checkArmor's threshold is 0 on an order and the float 0.02 on a passive
+    // scan (SPEC-WSEL-31), and the double 1% clears the first and not the second.
     test('AC-1: stock [CCOMAND] ordered at a heavy [HTK] chooses ChronoMP5 (branch N: FakeC4WH does 0% to heavy)', () => {
         const commando = techno('CCOMAND', 'infantry', { owner: RED });
         expect(slotOf(commando, htk())).toBe(0);
@@ -1795,4 +1796,12 @@ describe('yr-chrono-commando-attack-heavy-armor: a 1% Verses weapon fires on an 
     test('AC-1 control: stock [GHOST] (MP5, HollowPoint 1% to heavy) ordered at [HTK] chooses MP5', () => {
         expect(choose(techno('GHOST', 'infantry', { owner: RED }), htk())).toBe('MP5');
     });
+    for (const [verses, passive, order] of [[0, false, false], [0.01, false, true], [0.015, false, true], [0.02, true, true]] as const) {
+        test(`SPEC-WSEL-31: Verses ${verses} on a passive scan ${passive}, on an order ${order}`, () => {
+            const warhead = { name: 'W', verses: new Map([[ArmorType.Heavy, verses]]) };
+            const trait = Object.create(AttackTrait.prototype);
+            expect(trait.checkArmor(warhead, ArmorType.Heavy, true)).toBe(passive);
+            expect(trait.checkArmor(warhead, ArmorType.Heavy, false)).toBe(order);
+        });
+    }
 });

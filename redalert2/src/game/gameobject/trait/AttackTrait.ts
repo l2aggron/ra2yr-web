@@ -506,7 +506,10 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
             console.warn(`Unhandled ArmorType ${ArmorType[t]} in warhead ${e.name} verses`);
             return false;
         }
-        return !(100 * r <= (i ? 1 : 0));
+        // Retail EvaluateTarget 0x6F7CA0 drops a scan candidate at Verses <= the
+        // float 0.02 (asm:1311934-1311938, flt_7F4E38). The table holds doubles, so
+        // `2%` is just above it and `1%` below. An order refuses 0 only.
+        return r > (i ? Math.fround(0.02) : 0);
     }
     createAttackTask(e: any, t: any, i: any, r: any, s: any): AttackTask {
         return new AttackTask(e, e.createTarget(t, i), r, s);
