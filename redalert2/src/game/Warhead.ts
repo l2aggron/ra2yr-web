@@ -741,10 +741,6 @@ export class Warhead {
         const weapon = weaponInfo?.weapon ?? this.createDummyWeaponInfo() as any;
         const sourceObj = weaponInfo?.obj;
         const sourcePlayer = weaponInfo?.player;
-        // A suicide IFV's death weapon spares only the bunker it fired from.
-        const firingBunker = weapon.type === WeaponType.DeathWeapon && weapon.rules.suicide
-            ? (sourceObj as any)?.limboData?.bunker
-            : undefined;
         const cellSpread = customSpread ? customSpread / Coords.LEPTONS_PER_TILE : this.rules.cellSpread;
         const percentAtMax = this.rules.percentAtMax;
         const processedObjects = new Set<GameObject>();
@@ -775,7 +771,7 @@ export class Warhead {
                 this.reduceTiberium(currentTile, Math.trunc(baseDamage / 10), gameWorld);
             }
             for (const obj of gameWorld.map.getObjectsOnTile(currentTile)) {
-                if (obj === firingBunker || (processedObjects.has(obj) && !obj.isBuilding()))
+                if (processedObjects.has(obj) && !obj.isBuilding())
                     continue;
                 // The deck's own overlay belongs to the on-deck chain; every
                 // other overlay (walls, ore, low-bridge heads) stands on the

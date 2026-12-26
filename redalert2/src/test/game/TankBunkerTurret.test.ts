@@ -271,10 +271,10 @@ for (let mode = 0; mode < 17; mode++) {
         for (let i = 0; i < 200; i++) game.update();
         if (gun.rules.suicide) {
             expect(tank.isDestroyed).toBe(true);
-            expect(bunker.isDestroyed).toBe(false);
-            expect(bunker.tankBunkerTrait.isOccupied()).toBe(false);
-            expect(bunker.primaryWeapon).toBeUndefined();
-            expect(bunker.secondaryWeapon).toBeUndefined();
+            // The link is gone before the blast, so the bunker takes it as any building:
+            // 150 % against steel in each of its four cells, more than its 1000 points.
+            expect(bunker.isDestroyed).toBe(true);
+            expect(game.getWorld().getAllObjects().some((o: any) => o === tank)).toBe(false);
         }
         else {
             expect(shots.length).toBeGreaterThan(0);
