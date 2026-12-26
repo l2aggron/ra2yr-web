@@ -92,7 +92,9 @@ export class AirSpawnTrait implements NotifyDestroy, NotifyOwnerChange, NotifySp
      * lift-off too: the silent state 1 belongs to missiles (c:577283).
      */
     releaseForErase(gameObject: any, world: any): void {
-        const living = this.spawns.filter(spawn => !spawn.isDestroyed).length;
+        // An aircraft that is shot down but still falling has already left its slot.
+        this.spawns = this.spawns.filter(spawn => !spawn.isDestroyed && !spawn.isCrashing);
+        const living = this.spawns.length;
         this.removeMissileLaunches(world);
         for (const spawn of this.releaseDocked()) {
             spawn.owner.removeOwnedObject(spawn);

@@ -158,6 +158,15 @@ test('AC-9 an aircraft lost before the shot keeps its own regeneration timer', (
     for (let i = 0; i < 88; i++) air[NotifyTick.onTick](target, world);
     expect(air.availableSpawns).toBe(2);
 });
+test('AC-9 an aircraft shot down but still falling is a lost one, and keeps its killer', () => {
+    const { target, planes, air, world, gun, fire } = carrier();
+    Object.assign(air.prepareLaunch(target, {}, world), { isSpawned: true, isCrashing: true });
+    fire();
+    expect(planes[0].crashed).toBeUndefined();
+    gun.releaseCurrentTarget(world);
+    air[NotifyTick.onTick](target, world);
+    expect(air.availableSpawns).toBe(1);
+});
 test('AC-10 a refused shot still clears the deck before mind control', () => {
     const { target, fire, gun } = carrier(true);
     fire();
