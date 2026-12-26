@@ -56,6 +56,7 @@ export class WeaponRules {
     public report!: string[];
     public revealOnFire!: boolean;
     public rof!: number;
+    public migAttackCursor!: boolean;
     public sabotageCursor!: boolean;
     public spawner!: boolean;
     public iniSpeed!: number;
@@ -111,6 +112,7 @@ export class WeaponRules {
         this.report = this.rules.getArray("Report");
         this.revealOnFire = this.rules.getBool("RevealOnFire", true);
         this.rof = this.rules.getNumber("ROF");
+        this.migAttackCursor = this.rules.getBool("MigAttackCursor");
         this.sabotageCursor = this.rules.getBool("SabotageCursor");
         this.spawner = this.rules.getBool("Spawner");
         const speed = this.rules.getNumber("Speed");

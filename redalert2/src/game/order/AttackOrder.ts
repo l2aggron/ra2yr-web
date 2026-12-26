@@ -44,6 +44,12 @@ export class AttackOrder extends Order {
         if (weapon?.rules.sabotageCursor) {
             return PointerType.C4;
         }
+        const target = this.target.obj;
+        if (weapon?.rules.migAttackCursor && target?.isBuilding() &&
+            target.rules.canC4 && !target.rules.invisibleInGame) {
+            // Infantry action 71 uses MouseCursor row 84 at any range.
+            return isMini ? PointerType.PsychicRevealMini : PointerType.PsychicReveal;
+        }
         if (this.ivanBombAllowed &&
             this.sourceObject.rules.ivan &&
             weapon?.warhead.rules.ivanBomb) {

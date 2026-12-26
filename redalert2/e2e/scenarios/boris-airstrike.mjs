@@ -65,6 +65,8 @@ import {
     spawnCast, spawnOnTile, castSelect, orderUnits,
     sample, markAction, caption, revealCast, frameCast, revealMap, shroudOnScreen,
 } from '../lib/game.mjs';
+import { hoverOnObject, pointerType } from '../lib/cursor.mjs';
+import { PointerType } from '../../src/engine/type/PointerType.ts';
 
 export const description =
     "Boris airstrike: two MiGs from the owner's edge bomb the painted building, four when elite, re-pointed on retarget, sent home when the laser drops";
@@ -775,7 +777,7 @@ export async function run({ page, expect, table, section, log }) {
     const expectNoShroudOnScreen = (when) => expect(stage.screen.onScreen > 0 && stage.screen.shrouded === 0,
         `AC-23 no tile on screen is shrouded ${when} (${stage.screen.onScreen} tiles on screen)`, stage.screen);
     expectNoShroudOnScreen('before the action starts');
-    await castSelect(page, ['boris', 'targetA']);
+    await castSelect(page, 'boris');
 
     /**
      * Put `key` back if a strike destroyed it: on its own tile first (free
@@ -862,10 +864,15 @@ export async function run({ page, expect, table, section, log }) {
     };
 
     await markAction(page, {
-        caption: `Boris airstrike -- AC-8, AC-21, AC-23 rookie strike: 2 MiGs bomb the building\nSecondaryFire AC-8: Boris holds the laser pose (body frames 401-408)\nthe MiGs enter from the owner's map edge (${edge.edge}); they release at weapon Range (4 cells); no shroud on screen`,
+        caption: `Boris airstrike -- MiG cursor AC-2, AC-8, AC-21, AC-23 rookie strike: 2 MiGs bomb the building\nSecondaryFire AC-8: Boris holds the laser pose (body frames 401-408)\nthe MiGs enter from the owner's map edge (${edge.edge}); they release at weapon Range (4 cells); no shroud on screen`,
     });
 
     // ------------------------------------------------------------- phase 1
+    const hover = await hoverOnObject(page, targetA.id);
+    const pointer = await pointerType(page);
+    expect(hover.found && pointer === PointerType.PsychicReveal,
+        'MiG cursor AC-2 Boris points at the enemy building with row 84', { hover, pointer });
+    await castSelect(page, ['boris', 'targetA']);
     section('phase 1: rookie strike (AC-8, AC-11, AC-12; SPEC-AIR-6/8/9/10/17/18/20)');
     await page.evaluate(() => {
         const { boris, targetA } = window.__e2eCast;

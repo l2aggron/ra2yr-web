@@ -1054,8 +1054,7 @@ export class Projectile extends GameObject {
                 !caller.isDestroyed &&
                 caller.airstrikeTrait &&
                 targetObj?.isBuilding() &&
-                !targetObj.isDestroyed &&
-                !game.areFriendly(targetObj, caller)) {
+                !targetObj.isDestroyed) {
                 // Warhead::ApplyDamage (@0x469753) gates the call on the
                 // airstrike's own readiness before starting the mission.
                 if (caller.airstrikeTrait.canStartMission(caller, targetObj, game)) {

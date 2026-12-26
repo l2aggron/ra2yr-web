@@ -333,12 +333,10 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         // type has CanC4 (BuildingTypeClass+0x1577, gamemd.exe.asm:164732),
         // unless it is both ResourceGatherer and ResourceDestination (a
         // deployed Slave Miner); anything else gets the Primary, and nothing
-        // after F is asked. Retail has no friendliness test here; ours keeps
-        // `!areFriendly` until row 5.5az settles who may designate whom.
+        // after F is asked. The acquiring mission checks the house.
         if (secondary.warhead.rules.airstrike) {
             return techno?.isBuilding() &&
                 techno.rules.canC4 &&
-                !s.areFriendly(techno, e) &&
                 !(techno.rules.resourceGatherer && techno.rules.resourceDestination)
                 ? 1
                 : 0;
@@ -1010,6 +1008,11 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
         // candidates in creation order, as retail's own lists keep them (see
         // findGreatestThreat).
         for (const d of this.scanTechnosAround(e, c, i)) {
+            // EvaluateTarget 0x6F7CA0 checks the shooter's house before SelectWeapon.
+            // Other weapon pairs can provide friendly support (e.g. ElectricAssault).
+            if (e.secondaryWeapon?.warhead.rules.airstrike && d.isBuilding() && i.isAlliedWithObject(e, d)) {
+                continue;
+            }
             const u = this.selectWeaponFromList(e, d, d.tile, l, i, false, true, true);
             if (u &&
                 this.canPassiveAcquire(d, i) &&
