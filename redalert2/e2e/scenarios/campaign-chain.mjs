@@ -56,12 +56,15 @@ export async function run({ page, config, expect, log }) {
     await caption(page, 'Campaign chain AC-8 | ALL02 loaded at speed 6 on Hard');
     await page.waitForTimeout(1200);
     await caption(page, 'Campaign chain AC-10 AC-11 | Lose ALL02 and expect the replay question without a score');
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
         window.__chainScoreSeen = false;
         window.__chainObserver = new MutationObserver(() => {
             if (document.querySelector('.score-wrapper')) window.__chainScoreSeen = true;
         });
         window.__chainObserver.observe(document.body, { childList: true, subtree: true });
+        const { TriggerInputLockEvent } = await import('/src/game/event/TriggerScreenEvents.ts');
+        // As trigger action 46: a loss under a scripted lock must still take the answer.
+        window.__ra2debug.game.events.dispatch(new TriggerInputLockEvent(true));
         window.__ra2debug.game.flagToLose();
     });
     const [, question, yes, no] = second.labels;

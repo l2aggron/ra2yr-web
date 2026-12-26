@@ -1631,13 +1631,7 @@ export class GameScreen extends RootScreen {
                         score: onContinue => open(new MainMenuRoute(MainMenuScreenType.Score, {
                             game, localPlayer, singlePlayer: true, tournament: false, returnTo: home, onContinue,
                         })),
-                        askReplay: () => {
-                            this.pointer.unlock();
-                            this.pointer.setVisible(true);
-                            this.uiAnimationLoop.start();
-                            return this.messageBoxApi.confirm(this.strings.get('TXT_TO_REPLAY'),
-                                this.strings.get('TXT_YES'), this.strings.get('TXT_NO'));
-                        },
+                        askReplay: () => this.askReplay(),
                         menu: () => open(home),
                         start: entry => startMission(this.controller, entry),
                     })) return;
@@ -1662,6 +1656,16 @@ export class GameScreen extends RootScreen {
                 route: new MainMenuRoute(MainMenuScreenType.Home, undefined)
             });
         }
+    }
+    private askReplay(): Promise<boolean> {
+        // The world still listens here. A scripted input lock would eat the clicks on the
+        // answers, and the menu key would mute the sound that the next mission starts with.
+        this.playerUi?.worldInteraction?.setEnabled(false);
+        this.pointer.unlock();
+        this.pointer.setVisible(true);
+        this.uiAnimationLoop.start();
+        return this.messageBoxApi.confirm(this.strings.get('TXT_TO_REPLAY'),
+            this.strings.get('TXT_YES'), this.strings.get('TXT_NO'));
     }
     private logGame(game: any, won: boolean): void {
         (window as any).gtag?.('event', 'game_finish', {

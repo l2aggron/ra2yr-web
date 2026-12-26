@@ -40,7 +40,7 @@ test('fixture AC-7..10 score and terminal flags', () => {
     expect(campaignOutcome(true, basic, 'b')).toEqual({ kind: 'next', scenario: 'direct', showScore: false });
 });
 
-function fixture(answer = false) {
+function fixture(answer = false, basic = new MapBasic()) {
     const opts = createCampaignGameOpts('a.map', 4, 2);
     const campaign = { ...opts.campaign!, campaignId: 'A', carryOver: { globals: [3] } };
     opts.campaign = campaign;
@@ -52,7 +52,7 @@ function fixture(answer = false) {
         menu: () => { actions.push('menu'); },
         start: (entry: unknown) => { actions.push(entry); },
     };
-    const finish = (won: boolean) => finishCampaign(opts, won, new MapBasic(), () => 'b.map',
+    const finish = (won: boolean) => finishCampaign(opts, won, basic, () => 'b.map',
         id => [0, 49, 50].includes(Number(id)), ui);
     return { opts, campaign, actions, finish, proceed: () => proceed?.() };
 }
@@ -63,6 +63,22 @@ test('fixture AC-8,14 Continue carries the winning globals and settings', async 
     expect(f.actions).toEqual(['score']);
     f.proceed();
     expect(f.actions[1]).toEqual({ ...f.campaign, scenario: 'b.map', speed: 4, carryOver: { globals: [0, 49] } });
+});
+
+test('fixture AC-9 a final win has no next mission, SkipScore acts at once', async () => {
+    for (const [flags, expected] of [
+        [{ endOfGame: true }, ['score']],
+        [{ endOfGame: true, skipScore: true }, ['menu']],
+        [{ oneTimeOnly: true }, ['score']],
+    ] as const) {
+        const f = fixture(false, Object.assign(new MapBasic(), flags));
+        await f.finish(true);
+        f.proceed();
+        expect(f.actions).toEqual([...expected]);
+    }
+    const f = fixture(false, Object.assign(new MapBasic(), { skipScore: true }));
+    await f.finish(true);
+    expect(f.actions).toEqual([expect.objectContaining({ scenario: 'b.map' })]);
 });
 
 test('fixture AC-10..12,15 yes reuses incoming globals and settings', async () => {

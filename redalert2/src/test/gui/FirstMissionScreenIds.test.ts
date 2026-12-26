@@ -190,21 +190,46 @@ test("1.9b AC-23 lock releases planning before filtering key commands", () => {
     }
 });
 
-test("1.9b AC-25 error dialog can receive OK while the mission had input locked", async () => {
-    const { world, doc, fire } = fixture();
+async function loadGameScreen() {
     // GameScreen loads shader-particle-engine, which expects browser globals.
     const globals = globalThis as any;
     const { window, THREE } = globals;
-    const { GameScreen } = await (async () => {
-        try {
-            globals.window ??= globals;
-            globals.THREE ??= await import("three");
-            return await import("@/gui/screen/game/GameScreen");
-        } finally {
-            if (window === undefined) delete globals.window;
-            if (THREE === undefined) delete globals.THREE;
-        }
-    })();
+    try {
+        globals.window ??= globals;
+        globals.THREE ??= await import("three");
+        return (await import("@/gui/screen/game/GameScreen")).GameScreen;
+    } finally {
+        if (window === undefined) delete globals.window;
+        if (THREE === undefined) delete globals.THREE;
+    }
+}
+
+test("2.1 AC-11 the replay question takes clicks and stops the world input while the mission had input locked", async () => {
+    const { world, doc, fire } = fixture();
+    const GameScreen = await loadGameScreen();
+    const screen = Object.create(GameScreen.prototype);
+    screen.playerUi = { worldInteraction: world };
+    screen.pointer = { unlock() {}, setVisible() {} };
+    screen.uiAnimationLoop = { start() {} };
+    screen.strings = { get: (id: string) => id };
+    let asked: string[] = [];
+    screen.messageBoxApi = { confirm: async (...texts: string[]) => {
+        asked = texts;
+        let answered = false;
+        doc.addEventListener("click", () => answered = true);
+        doc.dispatchEvent(new Event("click"));
+        return answered;
+    }};
+    fire(46);
+    expect(await screen.askReplay()).toBe(true);
+    expect(asked).toEqual(["TXT_TO_REPLAY", "TXT_YES", "TXT_NO"]);
+    // Off, so the key listener of the menu is gone too.
+    expect(world.isEnabled()).toBe(false);
+});
+
+test("1.9b AC-25 error dialog can receive OK while the mission had input locked", async () => {
+    const { world, doc, fire } = fixture();
+    const GameScreen = await loadGameScreen();
     const screen = Object.create(GameScreen.prototype);
     screen.playerUi = { worldInteraction: world };
     screen.pointer = { unlock() {} };
