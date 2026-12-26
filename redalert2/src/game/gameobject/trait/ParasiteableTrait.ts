@@ -199,7 +199,7 @@ export class ParasiteableTrait implements NotifyTick, NotifyHeal, NotifyDamage, 
     // 0x62A4A0:40-53): no ReceiveDamage, no RegisterDestruction, no attacker, so no
     // kill credit, no DieSound and no death weapon. `destroyedByUnInit` is the
     // marker that keeps the DieSound silent, and the death weapon is disarmed
-    // before the destroy (see TransportTrait.destroyPassengersUncredited).
+    // before the destroy (see TransportTrait.removePassenger).
     // ceiling: the destroy still counts the drone as a loss for its owner; retail's
     // UnInit without RegisterDestruction probably does not (inferred, not read).
     private killUncredited(gameState: any): void {
