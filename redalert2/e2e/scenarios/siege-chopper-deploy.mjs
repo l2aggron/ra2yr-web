@@ -48,7 +48,7 @@ export async function run({ page, expect, config, log }) {
             const expected = reverse ? Math.max(0, 10 - step) : Math.min(10, step);
             const color = anim?.getFrame();
             const ok = running
-                ? !visible.has(v.mainObj) && !body && !alternate && !shadow && sprite && shade
+                ? v.deployAnim?.palette.hash === v.palette.hash && !visible.has(v.mainObj) && !body && !alternate && !shadow && sprite && shade
                     && color === expected && anim.shadowRenderable?.builder?.getFrame() === color + 11
                 : body !== alternate && alternate === state.deployed && shadow
                     && !v.get3DObject().getObjectByName('anim_SCHPDEPL');
@@ -76,7 +76,7 @@ export async function run({ page, expect, config, log }) {
             });
             log(JSON.stringify(result));
             expect(result.first?.reverse === reverse && result.colors.length >= 8 && !result.bad,
-                'AC-3/7 every frame shows one body and its shadow through ' + (reverse ? 'undeploy' : 'deploy'), result);
+                'AC-3/4/7 every frame shows one body in the unit palette and its shadow through ' + (reverse ? 'undeploy' : 'deploy'), result);
             // The first sample can come a few ticks after the start, the last one after the end.
             expect(Math.abs(result.ticks - (reverse ? 81 : 90)) <= 8,
                 `SPEC-DEP-3 the transition runs for ${reverse ? 81 : 90} ticks`, result.ticks);

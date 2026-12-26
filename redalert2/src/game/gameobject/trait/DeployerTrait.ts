@@ -151,7 +151,7 @@ export class DeployerTrait implements NotifyTick {
         const anim = this.gameObject.art.deployingAnim;
         if (!anim || this.transitionTicksRemaining <= 0) return;
         const total = getDeployTransitionTicks(anim, this.undeploying ? 2 : 1);
-        return { reverse: this.undeploying, elapsedTicks: total - this.transitionTicksRemaining };
+        return { reverse: this.undeploying, elapsedTicks: Math.max(0, total - this.transitionTicksRemaining) };
     }
     /** Latched "land first" - a deploy is pending and waiting to reach the ground. */
     isDescending(): boolean {

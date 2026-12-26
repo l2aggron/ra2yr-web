@@ -47,8 +47,10 @@ function stage() {
     posObj.add(mainObj);
     posObj.position.set(100, 0, 450);
     const airborneShadow = new AirborneShadow(unit, false, { getSection: () => normal }, [{ name: 'body' }], []);
-    const sounds: unknown[][] = [], remaps: unknown[] = [];
-    const palette = { clone: () => palette, remap: (color: unknown) => remaps.push(color) };
+    const sounds: unknown[][] = [];
+    const palette = { name: 'anim', clone: () => palette, remap() {} };
+    // Vehicle.palette is unit*.pal, already remapped to the owner.
+    const unitPalette = { name: 'unit copy' };
     const createAnim = (name: string) => new Anim(name, {
         art, startSound: 'SeigeChopperDeploy', paletteType: 'unit', flat: false,
         translucent: false, translucency: 0, getDrawOffset: () => ({ x: 0, y: 0 }),
@@ -58,7 +60,7 @@ function stage() {
     undefined, { playEffect(...args) { sounds.push(args); return { isLoop: false, stop() {} }; } });
     const vehicle = Object.assign(Object.create(Vehicle.prototype), {
         gameObject: unit, objectRules: unit.rules, objectArt: unit.art, plugins: [], vxlBuilders: [],
-        posObj, mainObj, mainVxl, harvesterAltVxl: deployed, airborneShadow, lastOwnerColor: unit.owner.color,
+        palette: { name: 'unit', clone: () => unitPalette }, posObj, mainObj, mainVxl, harvesterAltVxl: deployed, airborneShadow, lastOwnerColor: unit.owner.color,
         lastElevation: 0, lastLightTile: unit.tile, highlightAnimRunner: { shouldUpdate: () => false },
         updateVxlRotation() {}, updateRocking() {}, updateSquidGrab() {}, updateBridgeRenderOrder() {},
         getPosition: () => posObj.position, renderableManager: { createAnim }, lastRobotOffline: false,
@@ -70,12 +72,12 @@ function stage() {
         return list;
     };
     const frames = () => builders.map(b => b.getFrame());
-    return { trait, step, vehicle, unit, posObj, normal, deployed, sounds, remaps, visible, frames };
+    return { trait, step, vehicle, unit, posObj, normal, deployed, sounds, unitPalette, visible, frames };
 }
 
 for (const reverse of [false, true]) {
     test(reverse ? 'AC-2/3/5/7 fold' : 'AC-1/3/4/5/7 deploy', () => {
-        const { trait, vehicle, step, posObj, normal, deployed, sounds, remaps, visible, frames } = stage();
+        const { trait, vehicle, step, posObj, normal, deployed, sounds, unitPalette, visible, frames } = stage();
         trait.setDeployed(reverse);
         vehicle.update(0);
         const shadow = posObj.getObjectByName('airborne_shadow')!;
@@ -86,7 +88,8 @@ for (const reverse of [false, true]) {
         const anim = posObj.getObjectByName('anim_SCHPDEPL');
         expect(anim).toBeDefined();
         expect(anim!.getWorldPosition(new THREE.Vector3())).toEqual(posObj.position);
-        expect(remaps).toEqual(['blue']);
+        // Retail draws it in the owner's unit palette (anim+0xD4), not in anim.pal.
+        expect((vehicle as any).deployAnim.palette).toBe(unitPalette);
         expect(visible()).toHaveLength(2);
         expect(visible().every(o => o.parent!.parent!.parent === anim)).toBe(true);
         expect(frames()).toEqual(reverse ? [10, 21] : [0, 11]);
@@ -115,6 +118,18 @@ test('AC-9 first update after restore seeks to tick 27 without replaying sound',
     expect(frames()).toEqual([3, 14]);
     expect(sounds).toHaveLength(0);
 });
+
+for (const [reverse, expected] of [[false, [0, 11]], [true, [10, 21]]] as const) {
+    test('a save with the old 522-tick transition holds the first frame, reverse=' + reverse, () => {
+        const { trait, vehicle, step, frames } = stage();
+        if (reverse) trait.setDeployed(true);
+        trait.toggleDeployed();
+        (trait as any).transitionTicksRemaining = 522;
+        step(1);
+        vehicle.update(300);
+        expect(frames()).toEqual([...expected]);
+    });
+}
 
 for (const destroyed of [true, false]) {
     test('AC-8 remove transition on ' + (destroyed ? 'death' : 'despawn'), () => {

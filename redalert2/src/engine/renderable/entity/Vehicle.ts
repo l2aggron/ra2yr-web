@@ -556,8 +556,9 @@ export class Vehicle {
             if (this.lastDeployReverse !== reverse) this.removeDeployAnim();
             if (!this.deployAnim) {
                 const anim: Anim = this.renderableManager.createAnim(this.objectRules.deployingAnim, undefined, true);
-                anim.remapColor(this.gameObject.owner.color);
-                anim.setExtraLight(this.shpExtraLight);
+                // Retail 0x739AC0 gives the animation the owner's unit palette
+                // (anim+0xD4) and leaves it at full light (anim+0xFC = 1000).
+                anim.palette = this.palette.clone();
                 anim.setBridgeBucket(this.lastBridgeRenderOrder ?? 0);
                 anim.create3DObject();
                 this.posObj.add(anim.get3DObject()!);
