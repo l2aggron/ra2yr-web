@@ -1,4 +1,5 @@
 import * as ShpBuilder from "@/engine/renderable/builder/ShpBuilder";
+import { X87Chop } from "@/game/math/X87Chop";
 import { gateFrame } from "@/engine/renderable/entity/building/gateFrame";
 import * as DamageType from "@/engine/renderable/entity/building/DamageType";
 import * as AnimationType from "@/engine/renderable/entity/building/AnimationType";
@@ -128,6 +129,7 @@ const l = new Map()
     1,
 ]);
 const warnedMissingSlots = new Set<string>();
+const warnedGateFrames = new Set<string>();
 export class Building {
     static lampTextures = new Map();
     gameObject: any;
@@ -912,16 +914,18 @@ export class Building {
         let i = door
             ? gateFrame(door, door.getDoorProgress(this.currentTick?.() ?? 0), this.objectArt.gateStages, t !== p.DamageType.NORMAL)
             : e ? 2 : t;
-        var r;
-        this.mainShpFile &&
-            this.mainObj &&
-            ((r = this.shpFrameInfos.get(this.mainShpFile).frameCount),
-                i >= r &&
-                    (console.warn(`Building ${this.objectRules.name} has damage frame ` +
-                        i +
-                        ` (occupied=${e}, damageType=${p.DamageType[t]}) out of bounds`),
-                        (i = p.DamageType.NORMAL)),
-                this.mainObj.setFrame(i));
+        if (!this.mainShpFile || !this.mainObj)
+            return;
+        if (i >= this.shpFrameInfos.get(this.mainShpFile).frameCount) {
+            const name = this.objectRules.name;
+            if (!door || !warnedGateFrames.has(name)) {
+                if (door)
+                    warnedGateFrames.add(name);
+                console.warn(`Building ${name} has damage frame ${i} (occupied=${e}, damageType=${p.DamageType[t]}) out of bounds`);
+            }
+            i = p.DamageType.NORMAL;
+        }
+        this.mainObj.setFrame(i);
     }
     updateWallImage(e, t) {
         var i;
@@ -1140,7 +1144,7 @@ export class Building {
                 n.start = n.loopStart = 0;
                 n.end = n.loopEnd = n.frameCount - 1;
                 n.reverse = e.type === A.AnimationType.BUILDUP;
-                const ticks = Math.max(1, Math.round(this.rules.general.buildupTime * 900 / count));
+                const ticks = Math.max(1, Math.trunc(X87Chop.div(X87Chop.mul(this.rules.general.buildupTime, 900), count)));
                 n.rate = y.AnimProps.defaultRate / ticks;
             } else {
                 n.rate = buildupAnimRate(n.frameCount, this.rules.general.buildupTime);

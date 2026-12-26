@@ -3,6 +3,7 @@ import { NotifyBuildStatus } from "@/game/gameobject/trait/interface/NotifyBuild
 import { NotifyTick } from "@/game/gameobject/trait/interface/NotifyTick";
 import { GateDoorEvent } from "@/game/event/GateDoorEvent";
 import { ZoneType } from "@/game/gameobject/unit/ZoneType";
+import { X87Chop } from "@/game/math/X87Chop";
 import { Mission } from "@/game/type/Mission";
 import { fnv32a } from "@/util/math";
 
@@ -150,7 +151,8 @@ export class GateTrait implements NotifyTick, NotifyBuildStatus {
         if (!this.doorMoving || !this.doorDuration) {
             return 1;
         }
-        return (this.doorDuration - timerRemaining(this.doorStart, this.doorTimeLeft, tick)) / this.doorDuration;
+        const remaining = timerRemaining(this.doorStart, this.doorTimeLeft, tick);
+        return X87Chop.div(this.doorDuration - remaining, this.doorDuration);
     }
 
     /** 0x4A5150: a still door, a zero duration, or no time left. */
