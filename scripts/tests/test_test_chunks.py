@@ -101,6 +101,27 @@ class Suite(unittest.TestCase):
         self.assertEqual(host.queries, [2, 3, 3])
         self.assertEqual(self.drive(Host(*[{"state": "lost"}] * 3)), 1)
 
+    def test_deferrals_are_no_retries(self):
+        host = Host(*[{"state": "deferred"}] * 5)
+        self.assertEqual(self.drive(host), 0)
+        self.assertEqual(len(host.jobs), 6)
+        self.assertNotIn("lost", self.log.getvalue())
+        self.assertIn("RETRIES\nsrc/a.test.ts 1 skip", self.log.getvalue())  # nothing between them
+
+    def test_host_that_never_starts_is_retired(self):
+        self.assertEqual(self.drive(Host(*[{"state": "never-started"}] * 9)), 3)
+        self.assertIn("RETIRED", self.log.getvalue())
+
+    def test_typecheck_that_never_ran_is_no_green(self):
+        self.assertEqual(self.drive(Host(*[{"state": "lost"}] * 3), [], True), 1)
+
+    def test_memory_failure_does_not_hide_a_neighbour(self):
+        r = result([B, C], 1, "src\\b.test.ts:\n✗ src\\b.test.ts (worker crashed: SIGKILL)\n"
+                   "src\\c.test.ts:\n(pass) x\n# Unhandled error between tests\nerror: boom", B)
+        verdicts = c.judge([B, C], r)
+        self.assertEqual((verdicts[B].kind, verdicts[C].kind, verdicts[C].fail), ("memory", "red", 1))
+        self.assertEqual(self.drive(Host(r), [B, C]), 1)
+
     def test_exhausted_attempts_do_not_seed_history(self):
         self.assertEqual(self.drive(Host(*[{"state": "lost"}] * 3)), 1)
         self.assertEqual(self.history[A]["x"]["s"], 40)
@@ -147,6 +168,8 @@ class Suite(unittest.TestCase):
             host.request("run", 4)
         host.call = lambda *args: (0, ['{"admit":true,"job_commit_budget_bytes":1048576000,"pool_cpu":8}'])
         self.assertEqual(host.budget(), (1000, 4))
+        host.call = lambda *args: (0, ["a line of ssh"])
+        self.assertIsNone(host.budget())
         host = c.Remote("hermes", "sha", "run")
         host.call = lambda *args: (0, ["READY MemAvailable=8965 MiB / 14683 MiB (...)", "8"])
         self.assertEqual(host.budget(), (8965 - .2 * 14683, 7))
@@ -264,3 +287,16 @@ subprocess.Popen = local
             fcntl.flock(self.enterContext(lock.open("w")), fcntl.LOCK_EX)
         call(4)
         self.assertEqual(call(4, "query")["state"], "deferred")
+        base = root / ".git/test-chunks"
+        with subprocess.Popen([sys.executable, "-c", "pass"]) as gone:
+            gone.wait()
+        if os.name == "nt":
+            (base / "lock-owner").write_text(str(gone.pid))  # its runner was killed with the job object
+            self.assertEqual(call(6)["state"], "done")
+            self.assertFalse(lock.exists())
+        else:
+            # The runner died alone: its test must be gone before the attempt counts as lost.
+            with subprocess.Popen(["sleep", "30"], start_new_session=True) as orphan:
+                (base / "test/7.json").write_text(json.dumps(dict(state="started", pid=gone.pid, group=orphan.pid)))
+                self.assertEqual(call(7, "query")["state"], "lost")
+                self.assertEqual(orphan.wait(timeout=3), -9)

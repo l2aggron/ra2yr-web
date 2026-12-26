@@ -3,6 +3,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -22,6 +23,10 @@ if WIN:
         ct = None
 else:
     import fcntl
+
+
+# The wrapper of bun on hermes writes these before bun starts.
+REFUSAL = re.compile("hermes guard: (BLOCKED|.*refusing new work)")
 
 
 def alive(pid):
@@ -131,6 +136,11 @@ def main(packet, stdin, stdout):
             if alive(data["pid"]):
                 data["state"] = "running"
             else:
+                if data.get("group") and not WIN:
+                    try:  # The kernel killed the runner alone; on Windows the job objects end the tree.
+                        os.killpg(data["group"], signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass  # The test ended with its runner.
                 data["state"] = "lost" if data["state"] == "started" else "never-started"
     if query:
         emit("RESULT " + json.dumps(data))
@@ -162,6 +172,8 @@ def main(packet, stdin, stdout):
     bun = packet["bun"]
     if isinstance(bun, str):
         bun = [os.path.expandvars(os.path.expanduser(bun))]
+        if not WIN:  # a test starts `bun` by name
+            os.environ["PATH"] = os.path.dirname(bun[0]) + os.pathsep + os.environ["PATH"]
     log = state.with_suffix(".log")
     peak = 0
 
@@ -172,6 +184,8 @@ def main(packet, stdin, stdout):
                 args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                 start_new_session=not WIN) as proc:
             try:
+                if measure:
+                    save("started", group=proc.pid)
                 if job and not kernel.AssignProcessToJobObject(job.handle, ct.c_void_p(proc._handle)):
                     proc.kill()
                     raise ct.WinError(ct.get_last_error())
@@ -221,7 +235,7 @@ def main(packet, stdin, stdout):
                     raise
                 except OSError as exc:
                     reason = str(exc)
-                if "hermes guard: BLOCKED" in reason:
+                if REFUSAL.search(reason):
                     return defer("hermes guard")
                 emit("RESULT " + save("setup-failed", reason=reason))
                 return 1
@@ -240,7 +254,7 @@ def main(packet, stdin, stdout):
             code = child(bun + args, cwd, True)
             seconds = time.monotonic() - start
             output = log.read_bytes()
-            if code == 75 and b"hermes guard: BLOCKED" in output:
+            if code == 75 and REFUSAL.search(output.decode(errors="replace")):
                 return defer("hermes guard")
             result = save("done", code=code, seconds=seconds, peak_mb=peak or None,
                           junit=xml.read_text(encoding="utf8") if xml.exists() else "",

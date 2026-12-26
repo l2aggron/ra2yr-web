@@ -67,6 +67,9 @@ def judge(files, result):
                                             suite.find(".//testcase[@name='(worker crashed)']") is not None)
         if memory or (suite is None and result["code"]):
             fail = max(1, fail)
+        # Such an error has no testcase, and a crash beside it would explain the exit code.
+        if "# Unhandled error" in parts.get(f, ""):
+            fail = max(1, fail)
         if fail and "out of memory" in parts.get(f, "").lower():
             memory = True
         verdicts[f] = Verdict(max(0, tests - skip - fail), skip, fail, "memory" if memory else "red" if fail else "ok")
@@ -120,6 +123,13 @@ def pick(pending, host, budget, history, heavy, raised):
     return max(choices, key=lambda chunk: chunk.seconds, default=None)
 
 
+def kill(proc):
+    """End the whole tree: `git push` has an ssh child that keeps the pipe open and the reader blocked."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdin=subprocess.DEVNULL, capture_output=True)
+    proc.kill()
+
+
 def save(path, history):
     tmp = path.with_suffix("." + uuid.uuid4().hex)
     tmp.write_text(json.dumps(history, indent=2))
@@ -142,13 +152,14 @@ class Remote:
     def close(self):
         self.stop.set()
         if self.proc and self.proc.poll() is None:
-            self.proc.kill()
+            kill(self.proc)
 
     def call(self, args, packet=None, silence=60):
         # Read in another thread: a half-open SSH connection can block even readline forever.
         lines = queue.Queue()
         with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              env={**os.environ, "GIT_LFS_SKIP_PUSH": "1"}) as proc:
+                              env={**os.environ, "GIT_LFS_SKIP_PUSH": "1",
+                                   "GIT_SSH_COMMAND": " ".join(self.ssh[:-1])}) as proc:
             self.proc = proc
 
             def read():
@@ -190,7 +201,7 @@ class Remote:
             finally:
                 finished.set()
                 if proc.poll() is None:
-                    proc.kill()
+                    kill(proc)
             return -1, log
 
     def budget(self):
@@ -199,12 +210,15 @@ class Remote:
         code, lines = self.call([*self.ssh, cmd])
         if code:
             return None
-        if self.windows:
-            data = json.loads(lines[-1])
-            if data["admit"]:
-                return data["job_commit_budget_bytes"] / 2**20, max(1, min(4, int(data["pool_cpu"])))
-        elif match := re.search(r"READY MemAvailable=(\d+) MiB / (\d+) MiB", "\n".join(lines)):
-            return min(10240, int(match[1]) - .2 * int(match[2])), max(1, int(lines[-1]) - 1)
+        try:
+            if self.windows:
+                data = json.loads(lines[-1])
+                if data["admit"]:
+                    return data["job_commit_budget_bytes"] / 2**20, max(1, min(4, int(data["pool_cpu"])))
+            elif match := re.search(r"READY MemAvailable=(\d+) MiB / (\d+) MiB", "\n".join(lines)):
+                return min(10240, int(match[1]) - .2 * int(match[2])), max(1, int(lines[-1]) - 1)
+        except (ValueError, KeyError, IndexError) as exc:
+            print(self.target, "guard answer not understood:", repr(exc), lines[-1:], flush=True)
         return None
 
     def request(self, mode, attempt, **job):
@@ -309,6 +323,8 @@ def schedule(hosts, files, heavy, history, folder, path, full, wait, clock=time.
                 if peak and alone:
                     record.update(mb=peak, single=True)
                 elif peak and not record.get("single"):
+                    # ceiling: a share, not a bound. Two unequal files get the same number; the guard's limit
+                    # catches a batch that is too big, and its files run again alone.
                     record["mb"] = min(record.get("mb") or peak, peak / chunk.workers)
                 if v.kind == "memory" and f not in raised:
                     raised[f] = min(8000, max(3500, old * 1.5, budget * 1.2 if alone else 0))
@@ -382,13 +398,13 @@ def schedule(hosts, files, heavy, history, folder, path, full, wait, clock=time.
                     raise ValueError(status)
                 del flight[name]
                 lock.notify_all()
-                setups = setups + 1 if status == "setup-failed" else 0
+                setups = setups + 1 if status in ("setup-failed", "cancelled", "never-started") else 0
                 if setups:
-                    print(name, "setup-failed", result.get("reason", ""))
-                    if setups == 2:
+                    print(name, status, result.get("reason", ""), flush=True)
+                    if setups == (2 if status == "setup-failed" else 5):
                         print("RETIRED", name, flush=True)
                         return
-            if status in ("deferred", "setup-failed"):
+            if setups or status == "deferred":
                 pause(20)
 
     def guarded(name, host):
@@ -460,6 +476,7 @@ def main():
         return 0
     if args.wait <= 0:
         parser.error("--wait must be positive")
+    sys.stdout.reconfigure(encoding="utf-8")  # an excerpt of a failure holds characters that cp1252 lacks
     os.chdir(git("rev-parse", "--show-toplevel"))
     sha = helper.snapshot()
     files = {f.removeprefix("redalert2/") for f in git("ls-tree", "-rz", "--name-only", sha, "--",
