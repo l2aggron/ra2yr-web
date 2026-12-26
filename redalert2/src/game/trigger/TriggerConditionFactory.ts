@@ -48,6 +48,7 @@ export class TriggerConditionFactory {
             case TriggerEventType.DiscoveredByPlayer:
             case TriggerEventType.AttackedByAny:
             case TriggerEventType.DestroyedByAny:
+            case TriggerEventType.TeamLeavesMap:
             case TriggerEventType.DestroyedOrCaptured:
             case TriggerEventType.DestroyedBridge:
             case TriggerEventType.FirstDamagedCombat:

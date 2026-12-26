@@ -17,14 +17,14 @@ import { Mission } from "@/game/type/Mission";
  * The action table of the script stepper: the switch of TeamClass::Update 0x6E9140
  * (c:617728-618193) on the action id of the current line (yr-port 1.6c, SPEC-TEAM-29; actions 3 and
  * 11 since 1.6d, 1 and 46 since 1.6d-2, 0 since 1.6d-3, 16 since 1.6d-4, 8 since 1.7b).
- * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-29..33, -97..111. `c:N` is a line of
+ * Spec: kflow/specs/teams-scripts.md SPEC-TEAM-29..35, -97..111. `c:N` is a line of
  * kflow/sources/gamemd-decompile/RA2YR_ReSource/decompile-results/gamemd.exe.c.
  *
  * Retail calls 22 out-of-line handlers as (&line, first): ids 0, 1, 3, 8, 9, 10, 11, 14, 15, 16, 42,
  * 46, 47, 48, 51, 53, 54, 55, 56, 57, 58 and 59. This table holds 3 and 11 (row 1.6d, SPEC-TEAM-97,
  * -98), 1 and 46 (row 1.6d-2). Row 1.6d-3 adds 0, row 1.6d-4 adds 16, row 1.7b adds 8,
  * row 3.3 the rest. The other ids are inline in the switch;
- * this table holds 5, 6 and 49. Row 1.6e adds 7, 12, 23, 38, 39 and 40; row 3.3 the rest.
+ * this table holds 5, 6, 7, 12, 23, 38, 39, 40 and 49. Row 3.3 adds the rest.
  * The default case (2, an id above 64, the -1 of the cursor -1) returns without setting +0x80
  * (c:618192-618193). A slot with no handler does the same: the line never completes. Stalling is
  * the safe reading; skipping a line could reach a `49` early.
@@ -296,6 +296,23 @@ function registerSuccess(team: Team): void {
     team.isSuccess = true;
 }
 
+/** Inline scenario actions (SPEC-TEAM-34, -35). The result flags use the local house. */
+function flagResult(team: Team, line: ScriptLine): void {
+    if (line.action === 7) team.game.flagToWin();
+    else team.game.flagToLose();
+    team.stepCompleted = true;
+}
+
+function setGlobal(team: Team, line: ScriptLine): void {
+    team.game.triggers.toggleGlobalVariable(String(line.argument), line.action === 12);
+    team.stepCompleted = true;
+}
+
+function setLocal(team: Team, line: ScriptLine): void {
+    team.game.triggers.toggleLocalVariable(String(line.argument), line.action === 39);
+    team.stepCompleted = true;
+}
+
 /** The 65 slots, by action id; an empty slot never completes its line. */
 export const scriptActions: readonly (ScriptAction | undefined)[] = Object.freeze(
     Array.from({ length: SCRIPT_ACTION_COUNT }, (_, id): ScriptAction | undefined => {
@@ -310,10 +327,19 @@ export const scriptActions: readonly (ScriptAction | undefined)[] = Object.freez
                 return guardArea;
             case 6:
                 return jumpToLine;
+            case 7:
+            case 23:
+                return flagResult;
             case 8:
                 return unload;
             case 11:
                 return assignNewMission;
+            case 12:
+            case 38:
+                return setGlobal;
+            case 39:
+            case 40:
+                return setLocal;
             case 16:
                 return patrolToWaypoint;
             case 46:

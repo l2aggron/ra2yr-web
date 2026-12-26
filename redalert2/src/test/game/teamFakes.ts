@@ -394,7 +394,12 @@ export function fakeGame(players: FakeHouse[], f: { isCampaign?: boolean; teamTy
         },
         tagChanges: [],
         releasedTags: [],
+        flagToWin() {},
+        flagToLose() {},
         triggers: {
+            toggleGlobalVariable() {},
+            toggleLocalVariable() {},
+            raiseTeamLeavesMap() {},
             createTeamTag: id => TAGS.find(tag => tag.id === id),
             tagChanged: (object, from, to) => game.tagChanges.push([object, from, to]),
             releaseTeamTag: tag => game.releasedTags.push(tag),

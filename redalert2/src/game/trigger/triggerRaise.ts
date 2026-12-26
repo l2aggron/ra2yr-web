@@ -128,9 +128,9 @@ export function runLogicLoop<T>(tags: readonly T[], gates: LogicGates, raise: (t
  * The kinds that hold with no test in a raise of their own kind: HasOccured 0x71E940 has no case of
  * its own for them after the raised-kind test (c:657506-657543), so they reach the last step and return
  * true (c:657637-657639, SPEC-TRIG-25, -108; for 31 the `default: return 1` at c:657772-657776, SPEC-TRIG-118).
- * The site that raises them is the test.
+ * The site that raises them is the test. Kind 23 also sets the flag with a house (c:657734).
  */
-export const PLAIN_KINDS: ReadonlySet<number> = new Set([4, 6, 7, 29, 31, 38, 39, 40, 41, 42, 43, 48, 49]);
+export const PLAIN_KINDS: ReadonlySet<number> = new Set([4, 6, 7, 23, 29, 31, 38, 39, 40, 41, 42, 43, 48, 49]);
 
 /** The bridge spec of the port (Bridges.ts `BridgeSpec`) as the bridge raise reads it: the head cells and the height. */
 export interface BridgeStripSpec {

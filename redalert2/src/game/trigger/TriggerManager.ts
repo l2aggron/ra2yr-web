@@ -66,6 +66,7 @@ interface MapTag {
  * A map tag at run time, as retail TagClass (constructor asm:1278531-1278545; SPEC-TRIG-91..93).
  */
 interface TagInstance {
+    executing?: boolean;
     tag: MapTag;
     /**
      * The trigger chain in raise order (retail Tag+0x28, link Trigger+0x28). The constructor inserts
@@ -110,8 +111,9 @@ export class TriggerManager {
     private conditionFactory: TriggerConditionFactory;
     private executorFactory: TriggerExecutorFactory;
     private pendingGameEvents: any[];
-    private globalVariables: Map<string, Variable>;
-    private localVariables: Map<string, Variable>;
+    // MapFile and trigger conditions use numeric slots. Script lines pass decimal strings.
+    private globalVariables: Map<number, Variable>;
+    private localVariables: Map<number, Variable>;
     private campaignDifficulty: CampaignDifficulty | undefined;
     /** The houses in house order (the live player list), for the event-house index in the hash. */
     private players: readonly Player[];
@@ -236,7 +238,7 @@ export class TriggerManager {
             targets.push(tile);
         }
         for (const [id, variable] of context.map.getVariables()) {
-            this.localVariables.set(id, variable.clone());
+            this.localVariables.set(Number(id), variable.clone());
         }
         for (const trigger of context.map.getTriggers()) {
             this.definitions.set(trigger.id, trigger);
@@ -695,12 +697,10 @@ export class TriggerManager {
             else if (eventKind !== kind && RAISED_KIND_ONLY.has(eventKind)) {
                 holds = false;
             }
-            else if (eventKind === kind && PLAIN_KINDS.has(kind)) {
-                // The site that raised the kind is its test (c:657637-657639, SPEC-TRIG-108).
-                holds = true;
-            }
             else {
-                const result = condition.check(context, events, instance.timer);
+                // The site that raised a plain kind is its test (SPEC-TRIG-108).
+                const result = eventKind === kind && PLAIN_KINDS.has(kind)
+                    ? true : condition.check(context, events, instance.timer);
                 holds = typeof result === "boolean" ? result : result.length > 0;
                 // HasOccured writes the flag itself (asm:1388575), so an event held by its mask bit does
                 // not set it: FLAG_KINDS_ALWAYS whatever the house, FLAG_KINDS_WITH_HOUSE only when the
@@ -732,6 +732,17 @@ export class TriggerManager {
         }
         return true;
     }
+    /** TeamClass::Update (c:617646-617656) and the strength count (c:618447-618454). */
+    raiseTeamLeavesMap(direction: "forward" | "reverse"): void {
+        // ceiling: retail retries the same index after a forward fire, which can loop forever
+        // on a persistent tag. Visit each original tag once. Finished triggers skip the walk.
+        const tags = this.logicTags.slice();
+        if (direction === "reverse") tags.reverse();
+        for (const tag of tags) {
+            this.raiseEvent(tag, TriggerEventType.TeamLeavesMap, [], this.context);
+        }
+    }
+
     /**
      * RaiseEvent 0x6E53A0 (c:614530-614600): walks every enabled, unfinished trigger of the chain with the
      * raised kind (RegisterEvent returns 0 for a disabled or destroyed trigger, c:664614-664615) and, for
@@ -747,13 +758,14 @@ export class TriggerManager {
      * and no detach comes before the end of the chain. Returns true when a trigger fired, which ends the
      * kinds of this tag in the logic loop.
      * Each fire takes its targets from the holders at that point (action 14, c:611292-611308).
-     * Not modelled: ArmageddonMode and the tag's executing byte (+0x35, c:614534-614537), which guard
-     * a raise that starts inside a raise; no port action raises a tag.
+     * A nested raise skips the tag executing actions (+0x35, c:614534-614537).
+     * ceiling: ArmageddonMode is not modelled.
      * ceiling: retail hands the actions the raise object and cell (FireActions c:614542), and the logic loop
      * passes no object and the empty cell 0xABCCD8; what each action reads of them was not read, so the port
      * hands them the holders of the tag at the fire. Upgrade path: hand each executor the raise object and cell.
      */
     private raiseEvent(tag: TagInstance, kind: number, events: any[], context: GameContext, object?: MapObject, cell?: TagHolder): boolean {
+        if (tag.executing) return false;
         let fired = false;
         let destroyTag = false;
         let detach = false;
@@ -767,7 +779,12 @@ export class TriggerManager {
                 continue;
             }
             const semiPersistent = persistence === TagRepeatType.OnceAll;
-            this.executeActions(instance, [...tag.attached], context);
+            tag.executing = true;
+            try {
+                this.executeActions(instance, [...tag.attached], context);
+            } finally {
+                tag.executing = false;
+            }
             fired = true;
             if (persistence !== TagRepeatType.Repeat) {
                 instance.finished = true;
@@ -854,7 +871,7 @@ export class TriggerManager {
     }
     /** An index past the 50 slots reads false (0x689760 c:538994). */
     getGlobalVariable(id: string): boolean {
-        return inSlots(id, GLOBAL_VARIABLE_COUNT) && !!this.globalVariables.get(id)?.value;
+        return inSlots(id, GLOBAL_VARIABLE_COUNT) && !!this.globalVariables.get(Number(id))?.value;
     }
     /**
      * An index past the 50 slots changes nothing (0x689670 c:538952). A set to the value held (an unset
@@ -865,9 +882,9 @@ export class TriggerManager {
         if (!inSlots(id, GLOBAL_VARIABLE_COUNT) || this.getGlobalVariable(id) === value) {
             return;
         }
-        const variable = this.globalVariables.get(id);
+        const variable = this.globalVariables.get(Number(id));
         if (variable === undefined) {
-            this.globalVariables.set(id, new Variable(this.globalVariableNames[Number(id)] ?? "", value));
+            this.globalVariables.set(Number(id), new Variable(this.globalVariableNames[Number(id)] ?? "", value));
         }
         else {
             variable.value = value;
@@ -876,7 +893,7 @@ export class TriggerManager {
         this.resetTimersOnVariable(id, GLOBAL_VARIABLE_KINDS);
     }
     getLocalVariable(id: string): boolean {
-        return inSlots(id, LOCAL_VARIABLE_COUNT) && !!this.localVariables.get(id)?.value;
+        return inSlots(id, LOCAL_VARIABLE_COUNT) && !!this.localVariables.get(Number(id))?.value;
     }
     /**
      * An index past the 100 slots changes nothing (0x689910 c:539071). A set to the value held changes
@@ -887,9 +904,9 @@ export class TriggerManager {
         if (!inSlots(id, LOCAL_VARIABLE_COUNT) || this.getLocalVariable(id) === value) {
             return;
         }
-        const variable = this.localVariables.get(id);
+        const variable = this.localVariables.get(Number(id));
         if (variable === undefined) {
-            this.localVariables.set(id, new Variable("No name", value));
+            this.localVariables.set(Number(id), new Variable("No name", value));
         }
         else {
             variable.value = value;
@@ -989,13 +1006,13 @@ export class TriggerManager {
      */
     debugGetState(): {
         instances: Array<Record<string, unknown>>;
-        globalVariables: Array<{ id: string; value: boolean }>;
-        localVariables: Array<{ id: string; value: boolean }>;
+        globalVariables: Array<{ id: number; value: boolean }>;
+        localVariables: Array<{ id: number; value: boolean }>;
         pendingEvents: number[];
         discovered?: number[];
         teamTags: Array<{ id: string; instances: Array<Record<string, unknown>> }>;
     } {
-        const variables = (map: Map<string, Variable>) => [...map].map(([id, variable]) => ({ id, value: !!variable.value }));
+        const variables = (map: Map<number, Variable>) => [...map].map(([id, variable]) => ({ id, value: !!variable.value }));
         const state = (id: string, instance: TriggerInstance) => ({
             id,
             disabled: instance.disabled,

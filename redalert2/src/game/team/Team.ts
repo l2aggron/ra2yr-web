@@ -295,7 +295,12 @@ export interface TeamGame {
         /** GetMissionControl 0x5B3A00: the [MissionControl] record of a mission (SPEC-TEAM-67, -79). */
         missionControl(mission: Mission): { noThreat: boolean; recruitable: boolean; zombie: boolean; paralyzed: boolean };
     };
+    flagToWin(): void;
+    flagToLose(): void;
     triggers: {
+        toggleGlobalVariable(id: string, value: boolean): void;
+        toggleLocalVariable(id: string, value: boolean): void;
+        raiseTeamLeavesMap(direction: "forward" | "reverse"): void;
         createTeamTag(id: string): { id: string } | undefined;
         tagChanged(object: TeamMember, from: unknown, to: unknown): void;
         releaseTeamTag(tag: { id: string }): void;
@@ -857,8 +862,6 @@ export class Team {
     /**
      * +0x82: the team target is a cell outside the usable map. AssignMissionTarget writes it for a
      * cell target, and an object or no target leaves it (c:617488-617504, SPEC-TEAM-95).
-     * ceiling: its only reader, the trigger walk for event 23 when the team dies (c:617646-617656,
-     * c:618447-618454), is not ported. Upgrade path: row 1.6f.
      */
     targetOffMap = false;
     /** +0x83: suspended; the update returns while the suspend timer has time left (SPEC-TEAM-25). */
@@ -1166,8 +1169,6 @@ export class Team {
 
     /**
      * The count 0x6EA3E0 (c:618407-618460). Returns false when it destroyed the team.
-     * ceiling: on that destruction retail first walks the triggers for event 23 when +0x82
-     * (`targetOffMap`) is on (c:618447-618454). The walk is not ported. Upgrade path: row 1.6f.
      */
     countStrength(): boolean {
         const wasUnder = this.isUnderStrength;
@@ -1196,6 +1197,7 @@ export class Team {
             this.isFullStrength = false;
             this.zone = undefined;
             if (this.isHasBeen) {
+                if (this.targetOffMap) this.game.triggers.raiseTeamLeavesMap("reverse");
                 this.destroy();
                 return false;
             }
@@ -1858,8 +1860,6 @@ export class Team {
      * write sites (the Chronosphere path asm:1050163, the 0x7195xx path asm:1364350, asm:1364659);
      * the port's trait is also set by ChronoLocomotor, which may not match retail. Upgrade path: read
      * the writers in full and give the member the flag they write.
-     * ceiling: the trigger walk for event 23 that the dissolve makes while +0x82 (`targetOffMap`)
-     * is on (c:617646-617656) is not ported. Upgrade path: row 1.6f.
      */
     update(): void {
         if (this.isSuspended) {
@@ -1893,6 +1893,7 @@ export class Team {
         if (this.members.length === 0) {
             const age = (this.game.currentTick - this.creationTick) | 0;
             if (this.isHasBeen || (!this.game.isCampaign && age > this.game.rules.general.dissolveUnfilledTeamDelay)) {
+                if (this.targetOffMap) this.game.triggers.raiseTeamLeavesMap("forward");
                 this.destroy();
                 return;
             }

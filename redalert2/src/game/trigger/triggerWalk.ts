@@ -36,15 +36,14 @@ export const FLAG_KINDS_ALWAYS: ReadonlySet<number> = new Set([
  * writes the flag for them inside `if (a3)` (c:657639), where `a3` is the trigger's own house
  * (FindOwner, c:664627): 19, 20, 21, 22 build (c:657686, c:657691, c:657698), 32 (c:657710),
  * 57 (c:657719), 23 team leaves the map (c:657734). With no house retail goes to LABEL_122 and the
- * event holds without the flag (c:657740-657776, SPEC-TRIG-26). Kind 23 is not implemented and is
- * listed by number.
+ * event holds without the flag (c:657740-657776, SPEC-TRIG-26).
  */
 export const FLAG_KINDS_WITH_HOUSE: ReadonlySet<number> = new Set([
     TriggerEventType.BuildBuilding,
     TriggerEventType.BuildUnit,
     TriggerEventType.BuildInfantry,
     TriggerEventType.BuildAircraft,
-    23,
+    TriggerEventType.TeamLeavesMap,
     TriggerEventType.BuildingExists,
     TriggerEventType.BuildingNotExists,
 ]);
