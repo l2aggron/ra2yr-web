@@ -1,7 +1,8 @@
 import { EventDispatcher } from "../../util/event";
 export class Mixer {
     private volumes: Map<number, number> = new Map();
-    private mutes: Map<number, boolean> = new Map();
+    /** Who holds each channel muted: the hidden tab and a movie can overlap on Master. */
+    private mutes: Map<number, Set<string>> = new Map();
     private _onVolumeChange = new EventDispatcher<[
         Mixer,
         number
@@ -18,12 +19,15 @@ export class Mixer {
     getVolume(channel: number): number {
         return this.volumes.get(channel) ?? 1;
     }
-    setMuted(channel: number, muted: boolean): void {
-        this.mutes.set(channel, muted);
+    setMuted(channel: number, muted: boolean, owner = 'app'): void {
+        const owners = this.mutes.get(channel) ?? new Set<string>();
+        if (muted) owners.add(owner);
+        else owners.delete(owner);
+        this.mutes.set(channel, owners);
         this._onVolumeChange.dispatch(this as any, channel);
     }
     isMuted(channel: number): boolean {
-        return !!this.mutes.get(channel);
+        return !!this.mutes.get(channel)?.size;
     }
     serialize(): string {
         return [...this.volumes.entries()]

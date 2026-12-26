@@ -62,7 +62,7 @@ import { ChatHistory } from '@/gui/chat/ChatHistory';
 import { PingMonitor } from '@/gui/screen/game/PingMonitor';
 import { SidebarModel } from '@/gui/screen/game/component/hud/viewmodel/SidebarModel';
 import { MissionTimer, missionScore, readRanking } from '../mainMenu/score/MissionScore';
-import { MoviePlayer } from './MoviePlayer';
+import { MoviePlayer, actionMovies } from './MoviePlayer';
 import { readMovieList } from '@/game/campaign/Movies';
 import { finishCampaign } from '@/game/campaign/CampaignOutcome';
 import { nextScenario } from '@/game/campaign/MissionProgression';
@@ -153,6 +153,7 @@ export class GameScreen extends RootScreen {
     }
     async onEnter(params: any): Promise<void> {
         this.gameEndHandled = false;
+        this.pausedAtSpeed = undefined;
         this.evaPaused = false;
         this.gameResult = undefined;
         inGameViewportActive.value = true;
@@ -1285,26 +1286,17 @@ export class GameScreen extends RootScreen {
         const movies = this.movies;
         if (turns instanceof SoloPlayTurnManager && player && movies) {
             menu.movieActive = () => player.active;
-            const timer = this.missionTimer;
-            const chrono = this.chronoEffect;
-            let playing = 0;
-            this.disposables.add(game.events.subscribe(EventType.TriggerMovie, ({ index }: { index: number }) => {
-                const name = movies.movieAt(index);
-                if (!name || turns.isResuming()) return;
-                if (!playing++) {
-                    turns.moviePlaying = true;
-                    timer?.pause('movie');
-                    chrono?.setHeld(true);
-                    eva.pause();
-                }
-                void player.play(name).finally(() => {
-                    if (--playing) return;
-                    eva.resume();
-                    chrono?.setHeld(!!this.pausedAtSpeed);
-                    timer?.resume('movie');
-                    turns.moviePlaying = false;
-                });
-            }));
+            this.disposables.add(game.events.subscribe(EventType.TriggerMovie, actionMovies({
+                player, turns, eva,
+                movieAt: movies.movieAt,
+                timer: this.missionTimer,
+                chrono: this.chronoEffect,
+                menuOpen: () => !!this.pausedAtSpeed,
+                input: {
+                    isEnabled: () => !!this.playerUi?.worldInteraction?.isEnabled(),
+                    setEnabled: enabled => this.playerUi?.worldInteraction?.setEnabled(enabled),
+                },
+            })));
         }
         this.disposables.add(menu, () => this.menu = undefined);
         if (localPlayer.isObserver) {

@@ -7,7 +7,7 @@ import { finishCampaign } from '@/game/campaign/CampaignOutcome';
 import { createCampaignGameOpts } from '@/game/gameopts/CampaignGameOpts';
 import { Mixer } from '@/engine/sound/Mixer';
 import { ChannelType } from '@/engine/sound/ChannelType';
-import { playWithSound } from '@/gui/screen/game/MoviePlayer';
+import { playWithSound, actionMovies } from '@/gui/screen/game/MoviePlayer';
 import { ScreenActionExecutor } from '@/game/trigger/executor/ScreenActionExecutor';
 import { TriggerExecutorFactory } from '@/game/trigger/TriggerExecutorFactory';
 import { EventType } from '@/game/event/EventType';
@@ -84,6 +84,49 @@ test('fixture AC-13,16 mute and restore after playback failure', async () => {
     }, () => observed.push('warn'));
     expect(observed).toEqual([0.4, true, 'warn']);
     expect(mixer.isMuted(ChannelType.Master)).toBe(false);
+});
+
+test('fixture AC-16 a tab switch during a movie neither unmutes the game nor leaves it muted', async () => {
+    const mixer = new Mixer();
+    // The tab is hidden when the movie starts and comes back while it plays.
+    mixer.setMuted(ChannelType.Master, true);
+    await playWithSound(mixer, async () => {
+        mixer.setMuted(ChannelType.Master, false);
+        expect(mixer.isMuted(ChannelType.Master)).toBe(true);
+    }, () => {});
+    expect(mixer.isMuted(ChannelType.Master)).toBe(false);
+});
+
+test('fixture AC-8,14 action 10 holds everything once and a resumed save plays nothing', async () => {
+    const log: string[] = [];
+    const ends: (() => void)[] = [];
+    let resuming = true;
+    const turns = { moviePlaying: false, isResuming: () => resuming };
+    const onMovie = actionMovies({
+        player: { play: name => { log.push(name); return new Promise<void>(resolve => ends.push(resolve)); } },
+        movieAt: list.movieAt, turns, menuOpen: () => false,
+        timer: { pause: () => log.push('timer-'), resume: () => log.push('timer+') },
+        chrono: { setHeld: held => log.push('chrono ' + held) },
+        eva: { pause: () => log.push('eva-'), resume: () => log.push('eva+') },
+        input: { isEnabled: () => true, setEnabled: on => log.push('input ' + on) },
+    });
+    onMovie({ index: 0 });
+    expect(log).toEqual([]);
+    resuming = false;
+    onMovie({ index: 99 });
+    expect(log).toEqual([]);
+    onMovie({ index: 0 });
+    onMovie({ index: 1 });
+    expect(turns.moviePlaying).toBe(true);
+    ends[0]();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(turns.moviePlaying).toBe(true);
+    ends[1]();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(turns.moviePlaying).toBe(false);
+    expect(log).toEqual(['timer-', 'chrono true', 'eva-', 'input false', 'First', 'Second',
+        'input true', 'eva+', 'chrono false', 'timer+']);
 });
 
 test('fixture AC-15 action 10 emits the index', () => {
