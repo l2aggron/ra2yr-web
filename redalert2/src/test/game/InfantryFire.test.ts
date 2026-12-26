@@ -59,7 +59,7 @@ function shot(name: string, type: WeaponType) {
     const runner = new TaskRunner();
     runner.tickTask(task, unit);
     const tick = () => { game.currentTick++; runner.tickTask(task, unit); };
-    return { pose, tick, end: () => task.onEnd(unit), art, delay() {
+    return { view, pose, tick, end: () => task.onEnd(unit), art, delay() {
         while (fired < 0 && game.currentTick < 12) tick();
         return fired;
     } };
@@ -91,6 +91,27 @@ for (const [name, primary, secondary] of [['Brute', 6 + 1, 7 + 1], ['Boris', 3 +
             .toEqual([primary, secondary]);
     });
 }
+test('AC-5 a prone secondary shot waits SecondaryProne, or FireUp when that pose is missing', () => {
+    const boris = shot('Boris', WeaponType.Secondary).art, brute = shot('Brute', WeaponType.Secondary).art;
+    expect([boris.getSecondaryShotFrame(true), brute.getSecondaryShotFrame(true)]).toEqual([0, 6]);
+});
+test('AC-7 update() ends the laser pose that a new renderable started while Boris painted', () => {
+    const flare = shot('Boris', WeaponType.Secondary);
+    const view = flare.view;
+    Object.assign(view.gameObject, { isFiring: false, isMoving: false, isPanicked: false, isCrashing: false, isDestroyed: false,
+        zone: Zone.Ground, stance: Stance.None, direction: 0, veteranLevel: 0, owner: { color: {} }, name: "Boris",
+        tile: { z: 0 }, tileElevation: 0, invulnerableTrait: { isActive: () => false }, isBuilding: () => false, isUnit: () => true, isTechno: () => true, isAircraft: () => false, warpedOutTrait: { isActive: () => false }, idleActionTrait: { actionDueThisTick: () => false } });
+    Object.assign(view, { plugins: [], sequenceQueue: [], updateBridgeRenderOrder() {}, updateBaseLight() {}, applyObjectTint() {},
+        extraLight: { copy() {} }, highlightAnimRunner: { shouldUpdate: () => false }, palette: { remap() {} } });
+    const played: S[] = [];
+    view.setAnimParams = (type: S) => { played.push(type); view.currentSequenceParams = { type }; };
+    flare.tick();
+    view.update(0);
+    expect(played.at(-1)).toBe(S.SecondaryFire);
+    flare.end();
+    view.update(1);
+    expect(played.at(-1)).toBe(S.Ready);
+});
 test('AC-7 only the designator holds its pose between shots and releases it on end', () => {
     const flare = shot('Boris', WeaponType.Secondary);
     flare.tick();

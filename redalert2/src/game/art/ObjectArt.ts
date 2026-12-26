@@ -538,11 +538,10 @@ export class ObjectArt {
         return new FlhCoords(this.art.getNumberArray(`AlternateFLH${index}`));
     }
     getSecondaryShotFrame(prone: boolean): number {
-        if (prone && this.sequences.get(SequenceType.SecondaryProne)?.frameCount > 0) {
-            return this.art.getNumber("SecondaryProne", 0);
-        }
-        return this.sequences.get(SequenceType.SecondaryFire)?.frameCount > 0
-            ? this.art.getNumber("SecondaryFire", 0) : this.fireUp;
+        // The pose falls back from SecondaryProne to SecondaryFire; the shot frame does not (c:242121-242129).
+        const pose = prone ? SequenceType.SecondaryProne : SequenceType.SecondaryFire;
+        return this.sequences.get(pose)?.frameCount > 0
+            ? this.art.getNumber(SequenceType[pose], 0) : this.fireUp;
     }
     get fireUp(): number {
         return this.art.getNumber("FireUp", 0) || this.art.getNumber("DelayedFireDelay", 0);
