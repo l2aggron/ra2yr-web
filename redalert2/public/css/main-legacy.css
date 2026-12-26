@@ -2204,6 +2204,24 @@ input[type="range"]:focus {
     height: 300px;
 }
 
+#ra2web-root .replay-sel-form.campaign-saves .replay-list {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+}
+
+#ra2web-root .campaign-saves .field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+#ra2web-root .campaign-saves .field input {
+    flex: 1;
+    min-width: 0;
+}
+
 #ra2web-root .replay-sel-form .replay-list .replay-name {
     width: 70%;
     text-overflow: ellipsis;
