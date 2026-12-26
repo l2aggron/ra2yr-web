@@ -14,7 +14,7 @@
 // one camera; splitting them would cost four boots to observe one
 // `AirstrikeTrait`. The planes spawn on the owner's map edge (SPEC-AIR-9), so
 // the stage is laid out toward that edge: the targets sit 15 and 21 tiles in
-// from the first lane tile the camera can pan to, Boris between them within
+// from the first lane tile the camera can pan to, Boris beside them within
 // [Flare] Range=12, and the frame holds Boris, both targets AND that first
 // pannable lane tile, so the planes are on camera from the tick they reach the
 // visible map.
@@ -242,23 +242,51 @@ const installLog = (page) => page.evaluate(([soundType, spawnType, damageType, f
 // Read the same frame as the moving beam, before WebGL discards the buffer.
 const beamFrame = () => new Promise((resolve, reject) => {
     const { scene, camera } = window.__ra2debug.worldScene;
-    const previous = scene.onAfterRender;
+    const previous = scene.onBeforeRender;
     const timeout = setTimeout(() => {
-        scene.onAfterRender = previous;
+        scene.onBeforeRender = previous;
         reject(new Error('No world frame for the designation beam'));
     }, 3000);
-    scene.onAfterRender = function (renderer, ...args) {
-        scene.onAfterRender = previous;
+    scene.onBeforeRender = function (renderer, ...args) {
+        scene.onBeforeRender = previous;
         clearTimeout(timeout);
-        previous.call(this, renderer, ...args);
         const beams = [];
         scene.traverseVisible(obj => {
             if (obj.name === 'fx_designator') beams.push(obj);
         });
-        if (beams.length !== 1) return resolve({ count: beams.length });
+        if (beams.length !== 1) {
+            previous.call(this, renderer, ...args);
+            return resolve({ count: beams.length });
+        }
         const mesh = beams[0];
         const gl = renderer.getContext();
         const [x, y, width, height] = gl.getParameter(gl.VIEWPORT);
+        const read = () => {
+            const bytes = new Uint8Array(width * height * 4);
+            gl.readPixels(x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+            return bytes;
+        };
+        // Render the baseline inside the same world draw. The outer draw
+        // then leaves the visible beam on screen. Renderer.autoClear is off.
+        let background;
+        try {
+            mesh.visible = false;
+            renderer.render(scene, camera);
+            background = read();
+        } finally {
+            mesh.visible = true;
+            renderer.clearDepth();
+        }
+        previous.call(this, renderer, ...args);
+        const after = scene.onAfterRender;
+        scene.onAfterRender = function (...params) {
+            scene.onAfterRender = after;
+            after.apply(this, params);
+            resolve(measure(mesh, width, height, background, read()));
+        };
+    };
+
+    function measure(mesh, width, height, background, bytes) {
         const pos = mesh.geometry.attributes.position;
         // Midpoints of the first and last core edges.
         const endpoint = i => {
@@ -268,31 +296,38 @@ const beamFrame = () => new Promise((resolve, reject) => {
         };
         const a = endpoint(4), b = endpoint(42);
         const framed = [a, b].every(p => p.x >= 0 && p.x < width && p.y >= 0 && p.y < height);
-        let red = 0;
-        if (framed) {
-            const bytes = new Uint8Array(width * height * 4);
-            gl.readPixels(x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
-            // Skip both sprites. Match the current core colour so a red
-            // target tint or a UI line cannot stand in for the beam.
-            const color = mesh.geometry.attributes.color;
-            for (let k = 4; k < 16; k++) {
-                const t = k / 20;
-                const cx = Math.floor(a.x + t * (b.x - a.x));
-                const cy = Math.floor(a.y + t * (b.y - a.y));
-                const i = 4 + 12 * Math.floor(t * 4);
-                const rgb = [color.getX(i), color.getY(i), color.getZ(i)];
-                let hit = false;
-                for (let dy = -1; dy <= 1; dy++) {
-                    for (let dx = -1; dx <= 1; dx++) {
-                        const offset = 4 * ((cy + dy) * width + cx + dx);
-                        if (bytes[offset] >= 40 && rgb.every((c, j) => Math.abs(bytes[offset + j] - c * 255) <= 3)) hit = true;
-                    }
+        const red = [0, 0, 0];
+        let flare = 0;
+        const color = mesh.geometry.attributes.color;
+        const near = (p, matches) => {
+            let hits = 0;
+            for (let y = Math.floor(p.y) - 1; y <= Math.floor(p.y) + 1; y++) {
+                for (let x = Math.floor(p.x) - 1; x <= Math.floor(p.x) + 1; x++) {
+                    if (x >= 0 && y >= 0 && x < width && y < height && matches(4 * (y * width + x))) hits++;
                 }
-                if (hit) red++;
+            }
+            return hits;
+        };
+        if (framed) {
+            for (let q = 0; q < 3; q++) {
+                const i = 4 + 12 * q;
+                const source = Math.round(color.getX(i) * 255);
+                for (let k = 1; k <= 5; k++) {
+                    const t = (q + k / 6) / 4;
+                    const p = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+                    if (near(p, offset => {
+                        const gap = Math.abs(source - background[offset]);
+                        return gap > 0 && gap - Math.abs(source - bytes[offset]) >= gap * color.getW(i) / 2;
+                    })) red[q]++;
+                }
+            }
+            if (b.y > a.y) {
+                flare = near(b, i => bytes[i] >= 245 && bytes[i + 1] <= 10 && bytes[i + 2] <= 10
+                    && (bytes[i] > background[i] || bytes[i + 1] < background[i + 1] || bytes[i + 2] < background[i + 2]));
             }
         }
-        resolve({ count: 1, framed, a, b, red });
-    };
+        return { count: 1, framed, a, b, red, flare };
+    }
 });
 
 /** Everything the strike, its target and the renderer say at one instant. */
@@ -720,7 +755,7 @@ export async function run({ page, expect, table, section, log }) {
     // targets on one lane 9 tiles along the edge from the MCV, 15 and 21 tiles
     // in from the edge of the pannable map (the local size; the hard-bounds
     // border beyond it, where the team spawns, is 6-7 tiles wide on this map
-    // and the camera can never show it), Boris between them 5 tiles aside
+    // and the camera can never show it), Boris 7 tiles to the side
     // (inside [Flare] Range=12 of both), so a retarget is a visible turn and
     // the whole visible flight -- 15 tiles of run-in, the release, the egress
     // past the second building -- fits one frame. Along the edge the stage is laid toward the map's centre
@@ -738,7 +773,10 @@ export async function run({ page, expect, table, section, log }) {
     const at = (deep, along) => laneIsColumn
         ? { rx: anchor.rx + along * anchor.sx, ry: laneEdge.entry.ry + inward * deep }
         : { rx: laneEdge.entry.rx + inward * deep, ry: anchor.ry + along * anchor.sy };
-    const borisTile = at(18, 4);
+    // Larger rx + ry projects lower. Put Boris below target A for the
+    // phase 1 flare check regardless of which edge the planes enter on.
+    const alongSign = laneIsColumn ? anchor.sx : anchor.sy;
+    const borisTile = at(18 + 2 * inward, 9 + 7 * alongSign);
     log(`  cast anchor tile ${anchor.rx},${anchor.ry}; stage toward the ${edge.edge} edge (pannable from ${laneEdge.entry.rx},${laneEdge.entry.ry} on the lane), along it toward the centre (${anchor.sx},${anchor.sy})`);
     // Boris first: `spawnCast` creates the page-side cast the targets join.
     const cast = await spawnCast(page, {
@@ -948,8 +986,10 @@ export async function run({ page, expect, table, section, log }) {
         const launched1 = await launch(page, 'targetA', log);
         await caption(page, 'Designation AC-7: red beam from Boris to the marked building');
         const painting = await page.evaluate(beamFrame);
-        expect(painting.count === 1 && painting.framed && painting.red >= 3,
-            'AC-7 one beam with both ends framed and matching red pixels between them', painting);
+        expect(painting.count === 1 && painting.framed && painting.red.every(n => n >= 3),
+            'AC-7 both ends framed and at least half the predicted red change along each of the first three quarters', painting);
+        expect(painting.b?.y > painting.a?.y && painting.flare >= 2,
+            'AC-6 target A is above Boris and the flare adds red pixels over the building', painting);
         strike1 = [...launched1, ...(await untilOver(page, 'targetA'))];
     } finally {
         frames = await page.evaluate(() => {
@@ -1067,7 +1107,7 @@ export async function run({ page, expect, table, section, log }) {
     const held = await page.evaluate(beamFrame);
     const spent = new Set(strike2.flatMap(row => row.planeIds.filter((id, i) => row.ammo[i] === 0)));
     expect(spent.size === 4 && last2.targetAlive && last2.strikeTarget === (await castIds(page)).targetA
-        && held.count === 1 && held.framed && held.red >= 3,
+        && held.count === 1 && held.framed && held.red.every(n => n >= 3) && (held.b.y <= held.a.y || held.flare >= 2),
         'AC-4 the surviving building still has its beam after the team leaves', { spent: [...spent], held, last2 });
     await page.evaluate(() => {
         const { game, targetA } = window.__e2eCast;
@@ -1234,12 +1274,12 @@ export async function run({ page, expect, table, section, log }) {
     // camera would jump to a tighter box in the middle of the recording.
     await ensureTarget('targetA', targetA, tilesA);
     await ensureTarget('targetB', targetB, tilesB);
-    // One tile further along the edge, toward the map centre: the Move order is
+    // One tile along the edge toward the target lane: the Move order is
     // what drops Boris' target and breaks the laser channel. The tile is inside
     // the box that was framed at the start, so re-staging with it in the extra
     // tiles recomputes the SAME zoom and pan -- the camera does not move, and
     // `clear`/`visible` are re-asserted for the tile Boris will stand on.
-    const moveTile = at(18, 5);
+    const moveTile = at(18 + 2 * inward, 9 + 6 * alongSign);
     stage = await stageCamera([moveTile]);
     expect(stage.revealed.clear, "Boris' destination tile is out of the shroud with everyone else", stage.revealed);
     expect(stage.framed.visible, "and the frame still holds the whole cast plus that tile", stage.framed);

@@ -7,20 +7,20 @@ import { DesignatorBeamPlugin } from "@/engine/renderable/entity/plugin/Designat
 const V = THREE.Vector3;
 const pixel = Coords.ISO_WORLD_SCALE * Coords.COS_ISO_CAMERA_BETA;
 const camera = new THREE.OrthographicCamera(-400 * pixel, 400 * pixel, 300 * pixel, -300 * pixel);
-function draw(end = new V(800, -15, 0)) {
-    const fx = new DesignatorBeamFx(camera);
+function draw(end = new V(785, 0, 0), view = camera) {
+    const fx = new DesignatorBeamFx(view);
     fx.create3DObject();
     fx.updateEndpoints(new V(), end);
     fx.update(0, 255);
     return fx;
 }
 
-test("AC-1 opaque three retail pixels across each quarter", () => {
+test("AC-1 three retail pixels across each quarter", () => {
     for (const [zoom, ratio] of [[1, 1], [1.27, 1], [1.27, 2]]) {
         camera.zoom = zoom;
         camera.updateProjectionMatrix();
         for (const vertical of [false, true]) {
-            const mesh = draw(vertical ? new V(800, 785, 0) : undefined).get3DObject();
+            const mesh = draw(vertical ? new V(785, 800, 0) : undefined).get3DObject();
             expect(mesh.material.blending).toBe(THREE.NormalBlending);
             expect(mesh.material.opacity).toBe(1);
             expect(mesh.material.vertexColors).toBe(true);
@@ -38,28 +38,50 @@ test("AC-1 opaque three retail pixels across each quarter", () => {
     }
 });
 
-test("AC-2 flat quarters with byte-scaled core and flanks", () => {
-    const { position, color } = draw().get3DObject().geometry.attributes;
-    for (const [i, core] of [255, 191, 127, 64].entries()) {
+test("AC-1 depth bias advances both ends by 32 rows without screen displacement", () => {
+    const view = camera.clone();
+    view.rotation.set(-Coords.ISO_CAMERA_ALPHA, Coords.ISO_CAMERA_BETA, 0, "YXZ");
+    view.translateZ(1500);
+    view.updateMatrixWorld();
+    const pos = draw(undefined, view).get3DObject().geometry.attributes.position;
+    for (const i of [4, 42]) {
+        const origin = new V(i === 4 ? 0 : 800, 0, 0);
+        const actual = new V().fromBufferAttribute(pos, i).lerp(new V().fromBufferAttribute(pos, i + 1), 0.5);
+        expect(actual.clone().sub(origin).dot(view.getWorldDirection(new V()))).toBeCloseTo(-32 * pixel * Math.sqrt(3));
+        const shift = actual.project(view).sub(origin.project(view));
+        expect(shift.x).toBeCloseTo(0, 6);
+        expect(shift.y).toBeCloseTo(0, 6);
+    }
+});
+
+test("AC-2 flat quarters blend unscaled colour by core and flank alpha", () => {
+    const mesh = draw().get3DObject();
+    expect(mesh.material.transparent).toBe(true);
+    expect(mesh.material.depthTest).toBe(true);
+    expect(mesh.material.depthWrite).toBe(false);
+    const { position, color } = mesh.geometry.attributes;
+    expect(color.itemSize).toBe(4);
+    for (const [i, core] of [255, 192, 128, 64].entries()) {
         const flank = 100 - 25 * i;
         for (let j = 0; j < 12; j++) {
             const index = i * 12 + j;
             expect(position.getX(index)).toBe(200 * (i + Number(j % 4 >= 2)));
-            expect(Math.round(color.getX(index) * 255)).toBe(([flank, core, flank][j >> 2] * 255) >> 8);
+            expect(color.getX(index)).toBe(1);
+            expect(color.getW(index)).toBe([flank, core, flank][j >> 2] / 256);
         }
     }
 });
 
-test("AC-3 frame roll including overflow", () => {
-    expect([190, 255, 256, 270].map(beamColor)).toEqual([
-        [190, 0, 0], [255, 0, 0], [255, 219, 36], [255, 73, 66],
+test("AC-3 frame roll from red to orange", () => {
+    expect([190, 255, 256, 260, 270].map(beamColor)).toEqual([
+        [190, 0, 0], [255, 0, 0], [255, 0, 0], [255, 31, 8], [255, 110, 30],
     ]);
     const fx = draw();
     for (const roll of [190, 270]) {
         fx.update(0, roll);
         const c = fx.get3DObject().geometry.attributes.color;
         expect([c.getX(4), c.getY(4), c.getZ(4)].map(x => Math.round(x * 255)))
-            .toEqual(beamColor(roll).map(x => x * 255 >> 8));
+            .toEqual(beamColor(roll));
     }
 });
 
@@ -68,16 +90,24 @@ test("AC-5 jitter steps every 128 ms in x and height only", () => {
     for (let i = 0; i < 100; i++) {
         const p = jitterTarget(target, i * 128);
         expect(jitterTarget(target, i * 128 + 127)).toEqual(p);
-        expect(p.x).toBeCloseTo(1 + 15 * Math.sin(0.37 * i));
-        expect(p.y).toBeCloseTo(2 + 15 * Math.cos(i));
+        expect(p.x).toBeCloseTo(1 + 15 * Math.cos(0.37 * i));
+        expect(p.y).toBeCloseTo(2 + 15 * Math.sin(i));
         expect(p.z).toBe(3);
     }
 });
 
 test("AC-6 only above, red four by four without corners", () => {
     for (const y of [-1, 0, 1]) {
-        const g = draw(new V(800, y - 15, 0)).get3DObject().geometry;
-        expect(g.drawRange.count).toBe(y > 0 ? 90 : 72);
+        const mesh = draw(new V(785, y, 0)).get3DObject();
+        const flare = mesh.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+        expect(flare).toBeDefined();
+        expect(flare.visible).toBe(y > 0);
+        expect(flare.material.depthTest).toBe(false);
+        expect(flare.material.depthWrite).toBe(false);
+        expect(flare.renderOrder).toBeGreaterThan(999995);
+        expect(flare.renderOrder).toBeLessThan(mesh.renderOrder);
+        expect(mesh.renderOrder).toBeLessThan(999999);
+        const g = flare.geometry;
         if (y <= 0) continue;
         const { position, color } = g.attributes;
         for (let i = 48; i < 60; i++) {
@@ -85,6 +115,7 @@ test("AC-6 only above, red four by four without corners", () => {
             expect(Math.abs(position.getX(i) - 800) / pixel).toBeCloseTo(row === 1 ? 2 : 1);
             expect((position.getY(i) - y) / pixel).toBeCloseTo([-2, -1, 1, 2][row + Number(i % 4 >= 2)]);
             expect([color.getX(i), color.getY(i), color.getZ(i)]).toEqual([1, 0, 0]);
+            expect(color.getW(i)).toBe(1);
         }
     }
 });
@@ -115,8 +146,9 @@ test("AC-1/4 muzzle to centre persists through spent ammo, cleared on teardown",
         beam.update(0);
         const pos = beam.get3DObject().geometry.attributes.position;
         const middle = (i: number) => new V().fromBufferAttribute(pos, i).lerp(new V().fromBufferAttribute(pos, i + 1), 0.5);
-        expect(middle(4).distanceTo(new V(6, 7, 9))).toBeLessThan(0.001);
-        expect(middle(42).distanceTo(new V(801, 19, 0))).toBeLessThan(0.001);
+        const bias = 32 * pixel * Math.sqrt(3);
+        expect(middle(4).distanceTo(new V(6, 7, 9 + bias))).toBeLessThan(0.001);
+        expect(middle(42).distanceTo(new V(816, 4, bias))).toBeLessThan(0.001);
         if (reason === "clear") target = undefined;
         if (reason === "death") source.isDestroyed = true;
         if (reason === "unspawn") source.isSpawned = false;
