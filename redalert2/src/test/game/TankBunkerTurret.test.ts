@@ -9,6 +9,7 @@ import { Rules } from '@/game/rules/Rules';
 import { createHeadlessGame, loadHeadlessEngine, loadMapFile, locateGameRes } from '@/test/support/headlessGame';
 import { AttackState } from '@/game/gameobject/trait/AttackTrait';
 import { encode, restore } from '@/game/snapshot';
+import { ZoneType } from '@/game/gameobject/unit/ZoneType';
 import { FacingUtil } from '@/game/gameobject/unit/FacingUtil';
 import { Vector2 } from '@/game/math/Vector2';
 
@@ -81,8 +82,50 @@ async function fight(name = 'HTNK', elite = false, dx = 4, dy = 0, mode?: number
         expect(shots.length).toBeGreaterThan(0);
         return shots[0];
     }
-    return { game, tank, bunker, target, task, bearing, shots, shoot, observe };
+    return { game, tank, bunker, target, task, bearing, shots, shoot, observe, spawn };
 }
+
+world('captured bunker targets by its current house', async () => {
+    const { game, tank, bunker, target } = await fight('HTNK', false, 4, 0, 0);
+    game.changeObjectOwner(bunker, target.owner);
+    expect(tank.owner !== bunker.owner).toBe(true);
+    const gun = bunker.primaryWeapon;
+    // Only this candidate competes for the shot, regardless of nearby starting units.
+    bunker.attackTrait.scanTechnosAround = () => [target];
+    const check = () => [
+        gun.targeting.canTarget(target, target.tile, game),
+        bunker.attackTrait.scanForTarget(bunker, gun, game).target === target,
+    ];
+    const friendly = check();
+    game.changeObjectOwner(target, tank.owner);
+    expect([friendly, check()]).toEqual([[false, false], [true, true]]);
+});
+
+world('warping the bunker releases FV Weapon11 immediately', async () => {
+    const { game, tank, bunker, target } = await fight('FV', false, 2, 0, 10);
+    for (let i = 0; i < 60 && !target.warpedOutTrait.isActive(); i++) game.update();
+    expect(tank.temporalTrait.getTarget() === target).toBe(true);
+    bunker.warpedOutTrait.setActive(true, true, game);
+    expect(target.warpedOutTrait.isActive()).toBe(false);
+    expect(tank.temporalTrait.getTarget()).toBeUndefined();
+    for (let i = 0; i < 200; i++) game.update();
+    expect(target.isDestroyed).toBe(false);
+});
+
+world('FV AirRangeBonus extends both bunker scan and weapon range', async () => {
+    const { game, tank, bunker, target, spawn } = await fight('FV');
+    const plane = spawn(ObjectType.Aircraft, 'ORCA', target.owner, 20, 0);
+    game.changeObjectOwner(target, tank.owner);
+    plane.zone = ZoneType.Air;
+    const gun = bunker.primaryWeapon;
+    const scan = () => bunker.attackTrait.scanForTarget(bunker, gun, game).target === plane;
+    tank.rules.airRangeBonus = 0;
+    expect(scan()).toBe(false);
+    tank.rules.airRangeBonus = 12;
+    expect(scan()).toBe(true);
+    gun.rangeBonus = 0;
+    expect(scan()).toBe(false);
+});
 
 world('AC-1 turns by ROT each tick without turning the building', async () => {
     const { game, tank, bunker, bearing, shoot } = await fight();

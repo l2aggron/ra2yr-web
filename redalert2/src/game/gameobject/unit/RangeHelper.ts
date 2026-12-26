@@ -1,3 +1,4 @@
+import { weaponShooter } from '@/game/WeaponTargeting';
 import { Coords } from '@/game/Coords';
 import * as MathUtil from '@/util/math';
 import { ZoneType } from './ZoneType';
@@ -244,7 +245,7 @@ export class RangeHelper {
             hasPosition(shooter) && shooter.isTechno() &&
             hasPosition(target) && target.isUnit() &&
             target.zone === ZoneType.Air) {
-            rangeBonus += shooter.rules.airRangeBonus;
+            rangeBonus += weaponShooter(shooter).rules.airRangeBonus;
         }
         return {
             minRange: weapon.minRange,

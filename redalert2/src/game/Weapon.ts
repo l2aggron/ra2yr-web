@@ -5,7 +5,8 @@ import * as geometry from "@/game/math/geometry";
 import { ObjectRules } from "@/game/rules/ObjectRules";
 import { Coords } from "@/game/Coords";
 import { ObjectType } from "@/engine/type/ObjectType";
-import { WeaponTargeting } from "@/game/WeaponTargeting";
+export { weaponShooter } from "@/game/WeaponTargeting";
+import { WeaponTargeting, weaponShooter } from "@/game/WeaponTargeting";
 import { WeaponType } from "@/game/WeaponType";
 import { Vector2 } from "@/game/math/Vector2";
 import { Vector3 } from "@/game/math/Vector3";
@@ -194,11 +195,6 @@ const ARCING_PROJECTILE_SPEED = 50;
 const AIRCRAFT_BURST_COUNT_HIGH_ROT = 5;
 const AIRCRAFT_BURST_COUNT_MEDIUM = 2;
 const AIRCRAFT_BURST_COUNT_LOW = 1;
-/** The bunker owns orders and bullets. Its occupant supplies the firing traits. */
-export function weaponShooter(owner: any): any {
-    return owner.tankBunkerTrait?.getUnit?.() ?? owner;
-}
-
 export class Weapon {
     static readonly NUKE_PAYLOAD_NAME = "NukePayload";
     public readonly type: WeaponType;
@@ -231,7 +227,7 @@ export class Weapon {
         }
         const warhead = new Warhead(rulesEngine.getWarhead(warheadName));
         const projectileRules = rulesEngine.getProjectile(weaponRules.projectile);
-        const targeting = new WeaponTargeting(weaponType, projectileRules as any, weaponRules as any, warhead.rules, weaponShooter(gameObject), rulesEngine.general as any);
+        const targeting = new WeaponTargeting(weaponType, projectileRules as any, weaponRules as any, warhead.rules, weaponShooter(gameObject), rulesEngine.general as any, gameObject as any);
         return new this(weaponType, gameObject, weaponRules, warhead, projectileRules, flh || new FlhCoords(), targeting);
     }
     static findSpecialWarheadName(weaponRules: WeaponRules, gameObject: GameObject, rulesEngine: RulesEngine): string {

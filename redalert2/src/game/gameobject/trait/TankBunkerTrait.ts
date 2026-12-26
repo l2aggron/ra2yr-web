@@ -1,3 +1,4 @@
+import { NotifyWarpChange } from './interface/NotifyWarpChange';
 import { NotifyTick } from './interface/NotifyTick';
 import { NotifyDestroy } from './interface/NotifyDestroy';
 import { NotifyUnspawn } from './interface/NotifyUnspawn';
@@ -59,6 +60,10 @@ export class TankBunkerTrait {
         building.attackTrait.setDisabled(false);
     }
 
+    [NotifyWarpChange.onChange](building: any, game: any, isWarping: boolean): void {
+        if (isWarping) this.unit?.temporalTrait?.releaseCurrentTarget(game);
+    }
+
     [NotifyTick.onTick](building: any, game: any): void {
         if (!this.unit) return;
         this.syncWeapons(game);
@@ -67,6 +72,8 @@ export class TankBunkerTrait {
         const unit = this.unit;
         if (!building.turretTrait) unit.turretTrait?.[NotifyTick.onTick](unit, game);
         unit.temporalTrait?.[NotifyTick.onTick](unit, game);
+        // ceiling: modded spawners regenerate here and refill on release.
+        // Preserve the spawn roster across unlimbo to avoid the second refill.
         unit.airSpawnTrait?.[NotifyTick.onTick](unit, game);
         unit.airstrikeTrait?.[NotifyTick.onTick](unit, game);
         unit.mindControllerTrait?.[NotifyTick.onTick](unit, game);

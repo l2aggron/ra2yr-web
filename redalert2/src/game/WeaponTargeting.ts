@@ -5,6 +5,10 @@ import { LandType } from "@/game/type/LandType";
 import { NavalTargeting } from "@/game/type/NavalTargeting";
 import { SpeedType } from "@/game/type/SpeedType";
 import { WeaponType } from "@/game/WeaponType";
+/** The bunker owns orders and bullets. Its occupant supplies the firing traits. */
+export function weaponShooter(owner: any): any {
+    return owner.tankBunkerTrait?.getUnit?.() ?? owner;
+}
 interface GameObject {
     team?: { focus?: unknown };
     berserkTrait?: { isActive(): boolean };
@@ -148,7 +152,7 @@ export function selectNavalTargeting(shooter: { rules: { navalTargeting: NavalTa
 type TargetCheckFunction = (target?: GameObject, context?: GameContext, alliances?: AllianceSystem, forcefire?: boolean, shift?: boolean) => boolean;
 export class WeaponTargeting {
     private targetChecks: TargetCheckFunction[] = [];
-    constructor(private weaponType: WeaponType, private projectileRules: ProjectileRules, private weaponRules: WeaponRules, private warheadRules: WarheadRules, private gameObject: GameObject, private generalRules: GeneralRules) {
+    constructor(private weaponType: WeaponType, private projectileRules: ProjectileRules, private weaponRules: WeaponRules, private warheadRules: WarheadRules, private gameObject: GameObject, private generalRules: GeneralRules, private holder: GameObject = gameObject) {
         this.initConditions();
     }
     private initConditions(): void {
@@ -157,7 +161,7 @@ export class WeaponTargeting {
         }
         const prismType = this.generalRules.prism.type;
         if (this.gameObject.name === prismType && this.weaponType === WeaponType.Secondary) {
-            this.targetChecks.push((target, context, alliances, forcefire, shift) => !(!shift || !target?.isBuilding() || target.name !== prismType || target.owner !== this.gameObject.owner));
+            this.targetChecks.push((target, context, alliances, forcefire, shift) => !(!shift || !target?.isBuilding() || target.name !== prismType || target.owner !== this.holder.owner));
         }
         else if (this.warheadRules.electricAssault) {
             // Forced or team-directed: own or allied building (SelectWeapon K, c:625765-771). Passive:
@@ -168,15 +172,15 @@ export class WeaponTargeting {
                     return false;
                 }
                 if (forcefire || (!shift && this.gameObject.team?.focus === target)) {
-                    return !!alliances?.areFriendly(target, this.gameObject);
+                    return !!alliances?.areFriendly(target, this.holder);
                 }
-                return !!shift && target.owner === this.gameObject.owner;
+                return !!shift && target.owner === this.holder.owner;
             });
         }
         else if (this.weaponRules.damage < 0) {
-            this.targetChecks.push((target, context, alliances) => !!(target !== this.gameObject &&
+            this.targetChecks.push((target, context, alliances) => !!(target !== this.gameObject && target !== this.holder &&
                 target?.isUnit() &&
-                alliances?.areFriendly(target, this.gameObject) &&
+                alliances?.areFriendly(target, this.holder) &&
                 target.healthTrait && target.healthTrait.health < 100 &&
                 this.gameObject.isAircraft() === target.isAircraft()));
         }
@@ -191,11 +195,11 @@ export class WeaponTargeting {
                 this.targetChecks.push((target, context, alliances, forcefire, passive) => !((!forcefire || this.warheadRules.mindControl) &&
                     (passive || this.gameObject.team?.focus !== target || !this.gameObject.berserkTrait?.isActive()) &&
                     target?.isTechno() &&
-                    alliances?.isAlliedWithObject(this.gameObject, target)));
+                    alliances?.isAlliedWithObject(this.holder, target)));
             }
             this.targetChecks.push((target, context, alliances) => !(target?.isTechno() &&
                 target.cloakableTrait?.isCloaked() &&
-                !alliances?.alliances.haveSharedIntel(this.gameObject.owner, target.owner)));
+                !alliances?.alliances.haveSharedIntel(this.holder.owner, target.owner)));
             if (this.weaponRules.limboLaunch) {
                 this.targetChecks.push((target, context, alliances, forcefire, shift) => !(shift && target &&
                     (target.isVehicle() || target.isAircraft()) &&

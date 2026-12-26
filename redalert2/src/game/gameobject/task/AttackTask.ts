@@ -447,6 +447,8 @@ export class AttackTask extends Task {
         if (!isValidTarget) {
             this.targetLinesConfig.isAttack = false;
         }
+        // ceiling: a modded dug-in Magnetron drops its victim next tick.
+        // Read the vehicle's victim here and the bunker's order in MagnetizedTrait.shouldLetGo.
         if (isValidTarget && targetObj && obj.magnetronVictim === targetObj) {
             // Channelling, not a one-shot: retail's TechnoClass::GetFireError
             // 0x6FC0B0 returns FireError::REARM(3) at its very top when

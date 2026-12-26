@@ -1005,7 +1005,7 @@ export class AttackTrait implements NotifyTick, NotifyDamage, NotifyTeleport {
                 1 +
                 3 +
                 i.rules.elevationModel.bonusCap +
-                (t.projectileRules.isAntiAir ? e.rules.airRangeBonus : 0);
+                (t.projectileRules.isAntiAir ? weaponShooter(e).rules.airRangeBonus : 0);
         // ceiling: candidates come in QuadTree traversal order, so of two equal
         // int scores the one met first here wins, not retail's. The order is
         // deterministic but not retail's; the upgrade path is to walk the
