@@ -1,6 +1,6 @@
 import { unbox, BoxedVar } from "@/util/BoxedVar";
 import type { Player } from "@/game/Player";
-import { absorberPipFrames, garrisonPipFrames, garrisonPipsKey } from "@/engine/renderable/entity/occupantPips";
+import { AMMO_IMAGE, selectionPips, type Pip, type PipSource } from "@/engine/renderable/entity/occupantPips";
 import { PERSON_EMPTY_PIP } from "@/game/type/PipIndex";
 import { buildingSelectionBoxSegments } from '@/engine/renderable/entity/buildingSelectionBox';
 import { TextureAtlas } from '../../gfx/TextureAtlas';
@@ -9,7 +9,6 @@ import { SpriteUtils } from '../../gfx/SpriteUtils';
 import { Coords } from '../../../game/Coords';
 import { TextureUtils } from '../../gfx/TextureUtils';
 import { SelectionLevel } from '../../../game/gameobject/selection/SelectionLevel';
-import { PipColor } from '../../../game/type/PipColor';
 import { CompositeDisposable } from '../../../util/disposable/CompositeDisposable';
 import { OverlayUtils } from '../../gfx/OverlayUtils';
 import { RallyPointFx } from '../fx/RallyPointFx';
@@ -63,7 +62,7 @@ interface UnitHealthBarResult {
     healthBarWrapper: THREE.Object3D;
     selectionBox: THREE.Mesh;
 }
-interface GameObject {
+interface GameObject extends PipSource {
     isBuilding(): boolean;
     isUnit(): boolean;
     isVehicle(): boolean;
@@ -94,28 +93,14 @@ interface GameObject {
             height: number;
         };
     };
-    rules: {
+    rules: PipSource["rules"] & {
         consideredAircraft: boolean;
         missileSpawn: boolean;
         factory?: string;
-        storage?: number;
-        passengers?: number;
-        spawnsNumber?: number;
-        maxNumberOccupants?: number;
-        size: number;
-        pip: PipColor;
     };
     healthTrait: {
         health: number;
         level: HealthLevel;
-    };
-    garrisonTrait?: {
-        units: ReadonlyArray<{ rules: { occupyPip: number } }>;
-    };
-    absorbTrait?: {
-        units: {
-            length: number;
-        };
     };
     rallyTrait?: {
         getRallyPoint(): {
@@ -126,16 +111,6 @@ interface GameObject {
     };
     autoRepairTrait?: {
         isDisabled(): boolean;
-    };
-    harvesterTrait?: {
-        gems: number;
-        ore: number;
-    };
-    transportTrait?: {
-        units: GameObject[];
-    };
-    airSpawnTrait?: {
-        availableSpawns: number;
     };
 }
 interface SelectionModel {
@@ -161,7 +136,6 @@ export class PipOverlay {
     private static pipBrdFile: any;
     private static pipsFile: any;
     private static pips2File: any;
-    private paradropRules: any;
     private audioVisualRules: any;
     private gameObject: GameObject;
     private viewer: Player | BoxedVar<Player> | undefined;
@@ -187,7 +161,7 @@ export class PipOverlay {
     private lastHealth?: number;
     private lastOwner?: any;
     private lastOwnerColorHex?: number;
-    private lastPipsDataKey?: any;
+    private lastPipsDataKey: Pip[] = [];
     private lastControlGroup?: number;
     private lastRallyPoint?: any;
     private lastRepairState?: boolean;
@@ -234,7 +208,6 @@ export class PipOverlay {
     }, debugTextEnabled: {
         value: boolean;
     }, animFactory: AnimFactory, useSpriteBatching: boolean, useMeshInstancing: boolean) {
-        this.paradropRules = paradropRules;
         this.audioVisualRules = audioVisualRules;
         this.gameObject = gameObject;
         this.viewer = viewer;
@@ -277,12 +250,6 @@ export class PipOverlay {
                 rootObj.add(this.healthBar);
                 this.selectionBox = this.createBuildingSelectionBox(this.gameObject) as any;
                 rootObj.add(this.selectionBox);
-                const occupationInfo = this.createBuildingOccupationInfo(this.gameObject);
-                if (occupationInfo) {
-                    rootObj.add(occupationInfo);
-                    this.pipsSprite = occupationInfo;
-                }
-                this.lastPipsDataKey = this.computePipsDataKey(this.gameObject);
             }
             else {
                 const { healthBarWrapper, selectionBox } = this.createUnitHealthBar(this.gameObject);
@@ -542,82 +509,41 @@ export class PipOverlay {
      * MaxNumberOccupants; an absorber (the Bio Reactor, [YAPOWR]
      * PipScale=Passengers) counts its passengers against Passengers.
      */
-    private createBuildingOccupationInfo(gameObject: GameObject): THREE.Mesh | undefined {
-        const holder = gameObject.garrisonTrait ?? gameObject.absorbTrait;
-        if (holder?.units.length && !this.objectIsOpaqueToViewer()) {
-            const occupiedSlots = holder.units.length;
-            const garrison = gameObject.garrisonTrait;
-            const maxSlots = garrison
-                ? gameObject.rules.maxNumberOccupants!
-                : gameObject.rules.passengers!;
-            // Garrison: one frame per slot from each occupant's OccupyPip.
-            // Absorber (SPEC-BIOR-21): occupied 7, empty 6.
-            const frames = garrison
-                ? garrisonPipFrames(garrison.units, maxSlots)
-                : absorberPipFrames(occupiedSlots, maxSlots);
-            const geometries: THREE.BufferGeometry[] = [];
-            const spacing = 4 * Coords.ISO_WORLD_SCALE;
-            for (let i = 1; i <= maxSlots; i++) {
-                let frame = frames[i - 1];
-                if (frame >= PipOverlay.pipsFile.numImages) {
-                    console.warn(`[PipOverlay] pips.shp has no frame ${frame} (${gameObject.name}); drawing the empty slot`);
-                    frame = PERSON_EMPTY_PIP;
-                    frames[i - 1] = frame;
-                }
-                const image = PipOverlay.pipsFile.getImage(frame);
-                const geometry = PipOverlay.geometries.get(image)!.clone();
-                const xOffset = spacing * i + spacing / 2;
-                geometry.applyMatrix4(new THREE.Matrix4().makeTranslation(xOffset, 0, gameObject.art.foundation.height * Coords.getWorldTileSize()));
-                geometries.push(geometry);
+    private createPipsSprite(row: Pip[]): THREE.Mesh {
+        const object = this.gameObject;
+        const building = object.isBuilding();
+        const file = building ? PipOverlay.pipsFile : PipOverlay.pips2File;
+        const geometries: THREE.BufferGeometry[] = [];
+        const frames: number[] = [];
+        const spacing = 4 * Coords.ISO_WORLD_SCALE;
+        const left = building ? 0 : -Math.floor(PipOverlay.pipBrdFile.getImage(object.isInfantry() ? 1 : 0).width / 2);
+        for (const pip of row) {
+            let { frame, slot } = pip;
+            if (building && frame >= file.numImages) {
+                console.warn(`[PipOverlay] pips.shp has no frame ${frame} (${object.name}); drawing the empty slot`);
+                frame = PERSON_EMPTY_PIP;
             }
-            const mergedGeometry = BufferGeometryUtils.mergeBufferGeometries(geometries);
-            const mesh = this.useSpriteBatching
-                ? new BatchedMesh(mergedGeometry, PipOverlay.material!, BatchMode.Merging)
-                : new THREE.Mesh(mergedGeometry, PipOverlay.material!);
-            mesh.matrixAutoUpdate = false;
-            mesh.renderOrder = 999999;
-            // e2e probe: the pips.shp frame drawn in each slot (occupant-pips.mjs).
-            mesh.userData.pipFrames = frames;
-            return mesh;
-        }
-    }
-    private createPipsSprite(pipColors: PipColor[], totalSlots: number, isAircraft = false): THREE.Mesh | undefined {
-        if (!this.objectIsOpaqueToViewer()) {
-            const geometries: THREE.BufferGeometry[] = [];
-            const pipWidth = PipOverlay.pips2File.getImage(isAircraft ? 12 : 0).width;
-            const emptyPipImage = PipOverlay.pips2File.getImage(isAircraft ? 13 : 0);
-            for (let i = 0; i < totalSlots; i++) {
-                let pipImage: any;
-                if (i < pipColors.length) {
-                    const color = pipColors[i];
-                    let imageIndex = isAircraft ? 12 : 3;
-                    if (color === PipColor.Blue) {
-                        imageIndex = 5;
-                    }
-                    else if (color === PipColor.Red) {
-                        imageIndex = 4;
-                    }
-                    else if (color === PipColor.Yellow) {
-                        imageIndex = 2;
-                    }
-                    pipImage = PipOverlay.pips2File.getImage(imageIndex);
-                }
-                else {
-                    pipImage = emptyPipImage;
-                }
-                const geometry = PipOverlay.geometries.get(pipImage)!.clone();
-                const xOffset = pipWidth * i + pipWidth / 2;
-                const screenOffset = Coords.screenDistanceToWorld(-Math.floor(PipOverlay.pipBrdFile.getImage(this.gameObject.isInfantry() ? 1 : 0).width / 2) + xOffset, Math.floor(emptyPipImage.height / 2) + 3);
-                geometry.applyMatrix4(new THREE.Matrix4().makeTranslation(screenOffset.x, 0, screenOffset.y));
-                geometries.push(geometry);
+            frames.push(frame);
+            const geometry = PipOverlay.geometries.get(file.getImage(frame))!.clone();
+            if (building) {
+                geometry.translate(spacing * (slot + 1.5), 0, object.art.foundation.height * Coords.getWorldTileSize());
+            } else {
+                const ammo = frame === AMMO_IMAGE;
+                const width = file.getImage(ammo ? AMMO_IMAGE : 0).width;
+                const offset = Coords.screenDistanceToWorld(left + width * (slot + 0.5),
+                    Math.floor(file.getImage(0).height / 2) + (ammo ? 0 : 3));
+                geometry.translate(offset.x, 0, offset.y);
             }
-            const mergedGeometry = BufferGeometryUtils.mergeBufferGeometries(geometries);
-            const mesh = this.useSpriteBatching
-                ? new BatchedMesh(mergedGeometry, PipOverlay.material!, BatchMode.Merging)
-                : new THREE.Mesh(mergedGeometry, PipOverlay.material!);
-            mesh.renderOrder = 999996;
-            return mesh;
+            geometries.push(geometry);
         }
+        const merged = BufferGeometryUtils.mergeBufferGeometries(geometries);
+        const mesh = this.useSpriteBatching
+            ? new BatchedMesh(merged, PipOverlay.material!, BatchMode.Merging)
+            : new THREE.Mesh(merged, PipOverlay.material!);
+        mesh.matrixAutoUpdate = false;
+        mesh.renderOrder = building ? 999999 : 999996;
+        mesh.userData.pipFrames = frames;
+        return mesh;
     }
     private createControlGroupTexture(color: any): THREE.Texture {
         const canvas = document.createElement('canvas');
@@ -780,14 +706,12 @@ export class PipOverlay {
             this.invalidatedElements[0] = undefined;
             this.updateHealthBarSprite(selectionLevel);
         }
-        const pipsDataKey = this.computePipsDataKey(gameObject);
-        if (this.lastPipsDataKey !== pipsDataKey || this.lastOwner !== gameObject.owner) {
-            this.lastPipsDataKey = pipsDataKey;
-            this.invalidatedElements[1] = true;
-        }
-        if (this.invalidatedElements[1] && selectionLevel >= SELECTION_LEVEL_MAP[1]) {
-            this.invalidatedElements[1] = undefined;
-            this.updatePipsSprite();
+        if (selectionLevel >= SELECTION_LEVEL_MAP[1]) {
+            const key = this.computePipsDataKey(gameObject);
+            if (this.lastPipsDataKey !== key) {
+                this.lastPipsDataKey = key;
+                this.updatePipsSprite(key);
+            }
         }
         const controlGroup = this.selectionModel.getControlGroupNumber();
         if (this.lastControlGroup !== controlGroup) {
@@ -1006,80 +930,22 @@ export class PipOverlay {
             this.rootObj!.add(sprite);
         }
     }
-    private updatePipsSprite(): void {
+    private updatePipsSprite(row: Pip[]): void {
         if (this.pipsSprite) {
             this.rootObj!.remove(this.pipsSprite);
+            this.pipsSprite.geometry.dispose();
             this.pipsSprite = undefined;
         }
-        const gameObject = this.gameObject;
-        let sprite: THREE.Mesh | undefined;
-        if (gameObject.isBuilding()) {
-            sprite = this.createBuildingOccupationInfo(gameObject);
-        }
-        else if (gameObject.isVehicle()) {
-            const pipColors: PipColor[] = [];
-            let totalSlots: number | undefined;
-            if (gameObject.harvesterTrait && gameObject.rules.storage! > 0) {
-                totalSlots = 5;
-                const storage = gameObject.rules.storage!;
-                const gemPips = Math.floor((gameObject.harvesterTrait.gems / storage) * totalSlots);
-                const orePips = Math.floor((gameObject.harvesterTrait.ore / storage) * totalSlots);
-                pipColors.push(...new Array(gemPips).fill(PipColor.Blue), ...new Array(orePips).fill(PipColor.Yellow));
-            }
-            else if (gameObject.transportTrait && gameObject.rules.passengers! > 0) {
-                totalSlots = gameObject.rules.passengers;
-                gameObject.transportTrait.units.forEach(unit => {
-                    let vehiclePips = 0;
-                    if (unit.isVehicle()) {
-                        pipColors.push(PipColor.Blue);
-                        vehiclePips++;
-                    }
-                    pipColors.push(...new Array(unit.rules.size - vehiclePips).fill(unit.isVehicle() ? PipColor.Red : unit.rules.pip));
-                });
-            }
-            else if (gameObject.airSpawnTrait) {
-                pipColors.push(...new Array(gameObject.airSpawnTrait.availableSpawns).fill(PipColor.Yellow));
-                totalSlots = gameObject.rules.spawnsNumber;
-            }
-            if (totalSlots) {
-                sprite = this.createPipsSprite(pipColors, totalSlots);
-            }
-        }
-        else if (gameObject.isAircraft() &&
-            gameObject.ammo &&
-            gameObject.name !== this.paradropRules.paradropPlane &&
-            !gameObject.rules.missileSpawn) {
-            sprite = this.createPipsSprite(new Array(gameObject.ammo).fill(PipColor.Green), gameObject.ammo, true);
-        }
-        if (sprite) {
-            sprite.updateMatrix();
-            this.rootObj!.add(sprite);
-            this.pipsSprite = sprite;
+        if (row.length) {
+            this.pipsSprite = this.createPipsSprite(row);
+            this.rootObj!.add(this.pipsSprite);
         }
     }
-    private computePipsDataKey(gameObject: GameObject): any {
-        if (gameObject.isBuilding()) {
-            const garrison = gameObject.garrisonTrait;
-            if (garrison) {
-                return garrisonPipsKey(garrison.units, gameObject.rules.maxNumberOccupants!);
-            }
-            return gameObject.absorbTrait?.units.length;
-        }
-        else if (gameObject.isVehicle()) {
-            if (gameObject.harvesterTrait) {
-                return `${gameObject.harvesterTrait.ore}_${gameObject.harvesterTrait.gems}`;
-            }
-            else if (gameObject.transportTrait) {
-                return gameObject.transportTrait.units.length;
-            }
-            else if (gameObject.airSpawnTrait) {
-                return gameObject.airSpawnTrait.availableSpawns;
-            }
-        }
-        else if (gameObject.isAircraft()) {
-            return gameObject.ammo;
-        }
-        return undefined;
+    private computePipsDataKey(gameObject: GameObject): Pip[] {
+        const row = selectionPips(gameObject, this.objectIsOpaqueToViewer());
+        const last = this.lastPipsDataKey;
+        return row.length === last.length && row.every((pip, i) =>
+            pip.frame === last[i].frame && pip.slot === last[i].slot) ? last : row;
     }
     private updateHealthBarSprite(selectionLevel: SelectionLevel): void {
         if (this.healthBar) {
@@ -1100,6 +966,7 @@ export class PipOverlay {
         return this.rootObj;
     }
     dispose(): void {
+        this.pipsSprite?.geometry.dispose();
         this.disposables.dispose();
         this.repairWrench?.dispose();
         this.flyHelper?.dispose();

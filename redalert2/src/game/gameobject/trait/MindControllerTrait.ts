@@ -59,11 +59,7 @@ export class MindControllerTrait {
         if (!overload?.count.length) {
             return;
         }
-        const controlled = this.targets.length;
-        let tier = overload.count.findIndex((count: number) => controlled <= count);
-        if (tier === -1) {
-            tier = overload.count.length - 1;
-        }
+        const tier = this.overloadTier(overload.count);
         this.overloadTimer = overload.frames[tier] ?? 0;
         const damage = overload.damage[tier] ?? 0;
         if (damage < 1) {
@@ -126,6 +122,23 @@ export class MindControllerTrait {
     }
     debugGetState(): { overloadTimer: number; targets: number[]; diedOfOverload: boolean } {
         return { overloadTimer: this.overloadTimer, targets: this.targets.map((target) => target.id), diedOfOverload: this.diedOfOverload };
+    }
+    get capacity(): number {
+        return this.maxCapacity;
+    }
+    get controlledCount(): number {
+        return this.targets.length;
+    }
+    get overloadFlash(): boolean {
+        if (!this.infiniteMindControl || !this.overloadSoundPlayed) return false;
+        const overload = this.gameObject.armedTrait.rules.combatDamage.mindControlOverload;
+        // ceiling: a mid-countdown tier change uses the current reload until the next hit.
+        const elapsed = overload.frames[this.overloadTier(overload.count)] - this.overloadTimer;
+        return elapsed >= 0 && elapsed < 10;
+    }
+    private overloadTier(counts: number[]): number {
+        const tier = counts.findIndex(count => this.controlledCount <= count);
+        return tier < 0 ? counts.length - 1 : tier;
     }
     isActive(): boolean {
         return this.targets.length > 0;

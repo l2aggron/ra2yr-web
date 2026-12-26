@@ -32,6 +32,14 @@ export enum FactoryType {
     NavalUnitType = 4,
     AircraftType = 5
 }
+export enum PipScale {
+    None = "None",
+    Passengers = "Passengers",
+    MindControl = "MindControl",
+    Tiberium = "Tiberium",
+    Ammo = "Ammo",
+}
+
 export class TechnoRules extends ObjectRules {
     static readonly MAX_SIGHT = 11;
     /**
@@ -321,6 +329,9 @@ export class TechnoRules extends ObjectRules {
     declare sensorsSight: number;
     declare burstDelay: (number | undefined)[];
     declare vhpScan: VhpScan;
+    declare pipScale: PipScale;
+    declare pipWrap: number;
+    declare pipsDrawForAll: boolean;
     declare pip: PipColor;
     declare occupyPip: PipIndex;
     declare passengers: number;
@@ -794,6 +805,9 @@ export class TechnoRules extends ObjectRules {
         this.sensorsSight = this.ini.getNumber("SensorsSight");
         this.burstDelay = this.parseBurstDelay();
         this.vhpScan = this.ini.getEnum("VHPScan", VhpScan, VhpScan.None, true);
+        this.pipScale = this.ini.getEnum("PipScale", PipScale, PipScale.None, true);
+        this.pipWrap = this.ini.getNumber("PipWrap");
+        this.pipsDrawForAll = this.ini.getBool("PipsDrawForAll");
         this.pip = this.ini.getEnum("Pip", PipColor, PipColor.Green, true);
         // InfantryTypeClass ctor 0x5236A0 stores 7 in +0xE00, but the default is looked up
         // in the pip table by position (asm:197395), where slot 7 is PersonWhite: a
