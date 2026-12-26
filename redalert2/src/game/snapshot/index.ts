@@ -273,16 +273,20 @@ export function restore(game: Game, snapshot: Snapshot): void {
     }
 }
 
+const MAX_JSON_BYTES = 256 * 1024 * 1024;
+
 export async function compress(snapshot: unknown): Promise<Uint8Array> {
-    const stream = new Blob([JSON.stringify(snapshot)]).stream().pipeThrough(new CompressionStream('gzip'));
+    const json = new Blob([JSON.stringify(snapshot)]);
+    if (json.size > MAX_JSON_BYTES) throw Error('Snapshot JSON limit exceeded');
+    const stream = json.stream().pipeThrough(new CompressionStream('gzip'));
     return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-export async function decompress<T = Snapshot>(bytes: Uint8Array, limit = 64 * 1024 * 1024): Promise<T> {
+export async function decompress<T = Snapshot>(bytes: Uint8Array, limit = MAX_JSON_BYTES): Promise<T> {
     const stream = new Blob([bytes.slice().buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
     const reader = stream.getReader();
     const decoder = new TextDecoder('utf-8', { fatal: true });
-    let remaining = Number.isSafeInteger(limit) ? Math.min(limit, 64 * 1024 * 1024) : 0;
+    let remaining = Number.isSafeInteger(limit) ? Math.min(limit, MAX_JSON_BYTES) : 0;
     let text = '';
     for (;;) {
         const { value, done } = await reader.read();

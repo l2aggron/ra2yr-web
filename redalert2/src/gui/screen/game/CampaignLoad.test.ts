@@ -68,7 +68,7 @@ test('fixture copied campaign bytes supply mission input and the AC-27 fault rea
     expect(() => resumeCampaign(game, input)).toThrow(/Invalid snapshot value ref/);
 });
 
-test('fixture obsolete bytes fail before navigating to a game', async () => {
+test('fixture start ignores state version but rejects obsolete format', async () => {
     const screen = screenFixture();
     const { writeSave } = await import('@/gui/save/SaveFile');
     const bytes = await writeSave({ kind: 'start', name: '', savedAt: 1, gameId: 'test', timestamp: 0, tick: 0,
@@ -76,7 +76,13 @@ test('fixture obsolete bytes fail before navigating to a game', async () => {
         stateVersion: 0, dataDigest: '00000000' });
     const shown: string[] = [];
     screen.handleError = (_error: Error, key: string) => shown.push(key);
+    const starts: string[] = [];
+    screen.controller = { createGame(id: string) { starts.push(id); } };
     await screen.loadCampaignFile(bytes);
+    expect(starts).toEqual(['test']);
+    bytes[4]++;
+    await screen.loadCampaignFile(bytes);
+    expect(starts).toEqual(['test']);
     expect(shown).toEqual(['TXT_OBSOLETE_SAVEGAME']);
 });
 
@@ -119,12 +125,17 @@ for (const stage of ['map', 'factory', 'loader', 'digest', 'restore', 'loadUi'])
             args[args.length - 1].theater = theater;
             return { game, theater };
         };
+        const mapBytes = new Uint8Array([42]);
+        let received: Uint8Array | undefined;
         if (stage === 'digest' || stage === 'restore' || stage === 'loadUi') {
-            loader.load = () => ({ game, theater, dataDigest: '00000001', localPlayer: { name: 'Player' } });
+            loader.load = (...args: any[]) => {
+                received = args[9];
+                return { game, theater, dataDigest: '00000001', localPlayer: { name: 'Player' } };
+            };
         }
         screen.transferAndLoadMapFile = () => {
             if (stage === 'map') throw failure;
-            return Object.create({ getBytes: () => new Uint8Array() });
+            return Object.create({ getBytes: () => mapBytes });
         };
         screen.loadUi = () => { throw failure; };
         let shown: unknown[] = [], menu: ScreenType | undefined, transition: Promise<void> | undefined;
@@ -146,6 +157,7 @@ for (const stage of ['map', 'factory', 'loader', 'digest', 'restore', 'loadUi'])
         try {
             await screen.onEnter({ campaignSave: { entry: { ...campaign, speed: 6 }, snapshot, dataDigest: stage === 'digest' ? '00000000' : '00000001', speed: 4 } });
             await transition;
+            if (stage === 'digest') expect(received).toEqual(mapBytes);
             expect(shown).toEqual([stage === 'digest' ? 'Campaign data changed' : stage === 'restore' ? 'Invalid snapshot value ref,999999' : stage, 'TXT_ERROR_LOADING_GAME']);
             expect(menu).toBe(ScreenType.MainMenuRoot);
             const created = stage !== 'map' && stage !== 'factory';

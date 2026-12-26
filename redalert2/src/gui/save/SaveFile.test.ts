@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { STATE_VERSION } from '@/game/snapshot/stateVersion';
 import * as file from './SaveFile';
-import { VERSION, type Snapshot } from '@/game/snapshot';
+import { compress, VERSION, type Snapshot } from '@/game/snapshot';
 
 const entry = { scenario: 'test.map', speed: 6, difficulty: 1 as const, carryOver: { globals: [0, 49] } };
 const header = { kind: 'snapshot' as const, name: 'test', savedAt: 1, gameId: 'a-1', timestamp: 1000,
@@ -58,10 +58,43 @@ describe('R2SV', () => {
             expect(await result.readBody()).toEqual(data);
         }
     });
-    test('invalid runtime speed', async () => {
-        const bytes = await file.writeSave(header, { ...body, ui: { speed: -1 } });
-        const result = await file.readHeader(new Blob([bytes]));
+    test('future format exposes only list fields', async () => {
+        const future = { gameId: undefined, tick: undefined, extra: true, entry: { ...entry, speed: 99, extra: true } };
+        expect(await file.readHeader(raw(future, 2))).toEqual({ status: 'obsolete',
+            header: { kind: 'snapshot', name: 'test', savedAt: 1, entry: { scenario: 'test.map', difficulty: 1 } } });
+        for (const change of [{ name: 'x'.repeat(81) }, { kind: 'other' }, { savedAt: 8.64e15 + 1 },
+            { entry: { ...entry, scenario: '../test.map' } }, { entry: { ...entry, difficulty: 3 } }])
+            expect((await file.readHeader(raw(change, 2))).status).toBe('bad');
+    });
+    test('savedAt date limit', async () => {
+        expect((await file.readHeader(raw({ savedAt: 8.64e15 }))).status).toBe('ok');
+        expect((await file.readHeader(raw({ savedAt: 8.64e15 + 1 }))).status).toBe('bad');
+    });
+    test('complete oversized header', async () => {
+        const padding = 65537 - new TextEncoder().encode(JSON.stringify(header)).length;
+        expect((await file.readHeader(raw({ engineVersion: header.engineVersion + 'x'.repeat(padding) }))).status).toBe('bad');
+    });
+    test('writer limits uncompressed bytes', async () => {
+        const Original = Blob;
+        try {
+            globalThis.Blob = class extends Original {
+                get size() { return 256 * 1024 ** 2 + 1; }
+            };
+            await expect(file.writeSave(header, body)).rejects.toThrow('limit');
+        } finally {
+            globalThis.Blob = Original;
+        }
+    });
+    for (const [field, invalid] of Object.entries({
+        speed: { ...body, ui: { speed: -1 } },
+        tick: { ...body, snapshot: { ...body.snapshot, tick: 6 } },
+        version: { ...body, snapshot: { ...body.snapshot, version: VERSION + 1 } },
+    })) test('reject invalid ' + field, async () => {
+        const error = field === 'speed' ? 'speed' : 'snapshot';
+        const blob = raw();
+        const result = await file.readHeader(new Blob([blob.slice(0, -6), await compress(invalid)]));
         if (result.status !== 'ok') throw Error(result.status);
-        await expect(result.readBody()).rejects.toThrow('speed');
+        await expect(result.readBody()).rejects.toThrow(error);
+        await expect(file.writeSave(header, invalid)).rejects.toThrow(error);
     });
 });

@@ -1,5 +1,5 @@
 import { StorageQuotaError } from '@/data/vfs/StorageQuotaError';
-import { readHeader, type SaveHeader } from './SaveFile';
+import { readHeader, type SaveSummary } from './SaveFile';
 
 const filename = /^(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|auto-[a-z0-9_-]+(?:\.map)?)\.ra2save$/i;
 
@@ -11,7 +11,11 @@ export class SaveStorage {
     static async open() {
         const { Engine } = await import('@/engine/Engine');
         try {
-            return new SaveStorage(await Engine.getOrCreateDir('saves'));
+            const mod = Engine.getActiveMod();
+            if (!mod) return new SaveStorage(await Engine.getOrCreateDir('saves'));
+            const root = await Engine.getModDir();
+            const dir = await root?.getDirectoryHandle(mod, { create: true });
+            return new SaveStorage(await dir?.getDirectoryHandle('saves', { create: true }));
         } catch (error) {
             if (error instanceof Error && error.name === 'QuotaExceededError') throw new StorageQuotaError(undefined, error);
             console.error('[SaveStorage] Cannot open persistent storage', error);
@@ -33,7 +37,7 @@ export class SaveStorage {
     }
 
     async list() {
-        const rows: { name: string; header: SaveHeader; status: 'ok' | 'obsolete' }[] = [];
+        const rows: { name: string; header: SaveSummary; status: 'ok' | 'obsolete' }[] = [];
         for await (const name of this.dir?.keys() ?? this.memory.keys()) {
             if (!filename.test(name)) continue;
             try {

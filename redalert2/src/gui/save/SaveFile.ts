@@ -25,9 +25,13 @@ export interface SaveBody {
     ui: { speed: number };
 }
 
+export type SaveSummary = Pick<SaveHeader, 'kind' | 'name' | 'savedAt'> & {
+    entry: Pick<SaveHeader['entry'], 'scenario' | 'difficulty'>;
+};
+
 export type SaveResult =
     | { status: 'bad'; reason: string }
-    | { status: 'obsolete'; header: SaveHeader }
+    | { status: 'obsolete'; header: SaveSummary }
     | { status: 'ok'; header: SaveHeader; readBody(): Promise<SaveBody | undefined> };
 
 function keys(value: object, allowed: string[]) {
@@ -39,11 +43,18 @@ function natural(value: number) {
     return Number.isSafeInteger(value) && value >= 0;
 }
 
+function summary(header: SaveHeader): SaveSummary {
+    const { kind, name, savedAt, entry } = header;
+    if (!['snapshot', 'start'].includes(kind) || typeof name !== 'string' || name.length > 80 ||
+        !natural(savedAt) || savedAt > 8.64e15 || typeof entry?.scenario !== 'string' ||
+        !SCENARIO_FILE_NAME.test(entry.scenario) || !validDifficulty(entry.difficulty)) throw Error('Invalid save summary');
+    return { kind, name, savedAt, entry: { scenario: entry.scenario, difficulty: entry.difficulty } };
+}
+
 function check(header: SaveHeader) {
     if (!keys(header, ['kind', 'name', 'savedAt', 'gameId', 'timestamp', 'tick', 'entry',
         'engineVersion', 'stateVersion', 'dataDigest']) ||
-        !['snapshot', 'start'].includes(header.kind) || typeof header.name !== 'string' ||
-        header.name.length > 80 || !natural(header.savedAt) || header.savedAt > 8.64e15 || !natural(header.tick) ||
+        !natural(header.tick) ||
         !validTimestamp(header.timestamp) || !validGameId(header.gameId) ||
         typeof header.engineVersion !== 'string' || !natural(header.stateVersion) ||
         typeof header.dataDigest !== 'string' || !/^[0-9a-f]{8}$/i.test(header.dataDigest)) {
@@ -51,16 +62,17 @@ function check(header: SaveHeader) {
     }
     const entry = header.entry;
     if (!keys(entry, ['campaignId', 'scenario', 'difficulty', 'speed', 'carryOver']) ||
-        typeof entry.scenario !== 'string' || !SCENARIO_FILE_NAME.test(entry.scenario) ||
         (entry.campaignId !== undefined && typeof entry.campaignId !== 'string') ||
-        !validDifficulty(entry.difficulty) || !validSpeed(entry.speed)) throw Error('Invalid mission entry');
+        !validSpeed(entry.speed)) throw Error('Invalid mission entry');
     const carry = entry.carryOver;
     if (carry !== undefined && (!keys(carry, ['globals']) || !Array.isArray(carry.globals) ||
         !carry.globals.every(id => natural(id) && id < 50))) throw Error('Invalid campaign globals');
 }
 
 export async function writeSave(header: SaveHeader, body?: SaveBody) {
+    summary(header);
     check(header);
+    if (body) checkBody(body, header);
     if ((header.kind === 'snapshot') !== !!body) throw Error('Wrong save kind');
     const json = new TextEncoder().encode(JSON.stringify(header));
     if (json.length > MAX_HEADER) throw Error('Save header too large');
@@ -80,13 +92,17 @@ export async function writeSave(header: SaveHeader, body?: SaveBody) {
 async function readBody(blob: Blob, offset: number, header: SaveHeader) {
     if (header.kind === 'start') return;
     const body = await decompress<SaveBody>(new Uint8Array(await blob.slice(offset).arrayBuffer()));
+    checkBody(body, header);
+    return body;
+}
+
+function checkBody(body: SaveBody, header: SaveHeader) {
     if (!keys(body, ['snapshot', 'ui']) || body.snapshot?.version !== VERSION ||
         body.snapshot.tick !== header.tick || !Array.isArray(body.snapshot.objects)) throw Error('Invalid snapshot');
     if (!keys(body.ui, ['speed']) ||
         ![0, 1, 2, 3, 4, 5, 6].some(n => GameSpeed.computeGameSpeed(n) === body.ui.speed)) {
         throw Error('Invalid saved speed');
     }
-    return body;
 }
 
 export async function readHeader(blob: Blob): Promise<SaveResult> {
@@ -99,10 +115,12 @@ export async function readHeader(blob: Blob): Promise<SaveResult> {
         if (length > MAX_HEADER || offset > blob.size) throw Error('Invalid header length');
         const bytes = await blob.slice(PREFIX, offset).arrayBuffer();
         const header: SaveHeader = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+        const list = summary(header);
+        if (prefix.getUint16(4, true) !== FORMAT_VERSION) return { status: 'obsolete', header: list };
         check(header);
         if ((header.kind === 'start') !== (blob.size === offset)) throw Error('Wrong save body length');
-        if (prefix.getUint16(4, true) !== FORMAT_VERSION || header.stateVersion !== STATE_VERSION) {
-            return { status: 'obsolete', header };
+        if (header.kind === 'snapshot' && header.stateVersion !== STATE_VERSION) {
+            return { status: 'obsolete', header: list };
         }
         return { status: 'ok', header, readBody: () => readBody(blob, offset, header) };
     } catch (error) {

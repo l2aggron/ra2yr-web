@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { STATE_VERSION } from '@/game/snapshot/stateVersion';
 import { StorageQuotaError } from '@/data/vfs/StorageQuotaError';
 import { writeSave } from './SaveFile';
@@ -22,9 +22,9 @@ test('storage sorts, skips damage, retains obsolete files and deletes', async ()
     expect((await store.list()).map(row => row.name)).toEqual([c, b]);
 });
 
-test('storage keeps the previous file on a mid-write quota error', async () => {
+test('storage keeps the previous file on a write or close failure and deletes from OPFS', async () => {
     const files = new Map<string, Blob>();
-    let full = false;
+    let failure = '';
     const dir = {
         async getFileHandle(name: string, options?: FileSystemGetFileOptions) {
             if (!files.has(name)) {
@@ -37,10 +37,13 @@ test('storage keeps the previous file on a mid-write quota error', async () => {
                 createWritable: async () => ({
                     async write(bytes: Uint8Array) {
                         staged = new Blob([bytes.slice(0, bytes.length / 2)]);
-                        if (full) throw new DOMException('', 'QuotaExceededError');
+                        if (failure === 'write') throw new DOMException('', 'QuotaExceededError');
                         staged = new Blob([bytes.slice()]);
                     },
-                    async close() { files.set(name, staged); },
+                    async close() {
+                        if (failure === 'close') throw new DOMException('', 'QuotaExceededError');
+                        files.set(name, staged);
+                    },
                     async abort() {},
                 }),
             };
@@ -50,8 +53,41 @@ test('storage keeps the previous file on a mid-write quota error', async () => {
     };
     const store = new storage.SaveStorage(dir as unknown as FileSystemDirectoryHandle);
     await store.write(a, await save(1));
-    full = true;
-    for (const key of [a, b]) await expect(store.write(key, await save(2))).rejects.toBeInstanceOf(StorageQuotaError);
-    expect([...files.keys()]).toEqual([a]);
-    expect((await store.list()).map(row => row.header.savedAt)).toEqual([1]);
+    for (failure of ['write', 'close']) {
+        for (const key of [a, b]) await expect(store.write(key, await save(2))).rejects.toBeInstanceOf(StorageQuotaError);
+        expect([...files.keys()]).toEqual([a]);
+        expect((await store.list()).map(row => row.header.savedAt)).toEqual([1]);
+    }
+    await store.delete(a);
+    expect(files.size).toBe(0);
+});
+
+test('storage filenames', () => {
+    expect(storage.SaveStorage.newName('a.map')).toBe(a);
+    expect(storage.SaveStorage.newName()).toMatch(/^[a-f0-9-]{36}\.ra2save$/);
+    expect(() => storage.SaveStorage.newName('../a.map')).toThrow('filename');
+});
+
+test('storage opens the active mod saves directory', async () => {
+    const { Engine } = await import('@/engine/Engine');
+    const calls: string[] = [];
+    const dir = {
+        async getDirectoryHandle(name: string, options: FileSystemGetDirectoryOptions) {
+            if (options.create) calls.push(name);
+            return dir;
+        },
+        async removeEntry(name: string) { calls.push(name); },
+    } as unknown as FileSystemDirectoryHandle;
+    const active = spyOn(Engine, 'getActiveMod').mockReturnValue('test-mod');
+    const mods = spyOn(Engine, 'getModDir').mockResolvedValue(dir);
+    const root = spyOn(Engine, 'getOrCreateDir').mockResolvedValue(dir);
+    try {
+        await (await storage.SaveStorage.open()).delete(a);
+        expect(calls).toEqual(['test-mod', 'saves', a]);
+        active.mockReturnValue(undefined);
+        await storage.SaveStorage.open();
+        expect(root.mock.calls).toEqual([['saves']]);
+    } finally {
+        for (const spy of [active, mods, root]) spy.mockRestore();
+    }
 });

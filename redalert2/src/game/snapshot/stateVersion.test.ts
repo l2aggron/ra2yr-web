@@ -1,6 +1,6 @@
-import { test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import ts from 'typescript';
 import { STATE_VERSION } from './stateVersion';
@@ -16,6 +16,72 @@ function tokens(node: ts.Node): string {
     const parts = [];
     while (scanner.scan() !== ts.SyntaxKind.EndOfFileToken) parts.push(scanner.getTokenText());
     return JSON.stringify(parts);
+}
+
+// Follow project imports without loading the whole compiler program or external libraries.
+function declaration(file: ts.SourceFile, name: string, seen = new Set<ts.SourceFile>()): ts.Node | undefined {
+    if (seen.has(file)) return;
+    seen.add(file);
+    for (const item of file.statements) {
+        if ((ts.isInterfaceDeclaration(item) || ts.isTypeAliasDeclaration(item) ||
+            ts.isFunctionDeclaration(item) || ts.isClassDeclaration(item)) && item.name?.text === name) return item;
+        if (ts.isVariableStatement(item)) {
+            const variable = item.declarationList.declarations.find(d => d.name.getText() === name);
+            if (variable) return variable;
+        }
+        if (!ts.isImportDeclaration(item) && !ts.isExportDeclaration(item)) continue;
+        const spec = item.moduleSpecifier;
+        if (!spec || !ts.isStringLiteral(spec) || !/^(\.|@\/)/.test(spec.text)) continue;
+        const bindings = ts.isImportDeclaration(item) ? item.importClause?.namedBindings : item.exportClause;
+        const binding = bindings && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings)) &&
+            bindings.elements.find(b => b.name.text === name);
+        if (!binding && !(ts.isExportDeclaration(item) && !bindings)) continue;
+        const path = resolve(spec.text.startsWith('@/') ? resolve(import.meta.dir, '../..') : dirname(file.fileName),
+            spec.text.replace(/^@\//, '').replace(/\.js$/, ''));
+        const target = [path + '.ts', resolve(path, 'index.ts')].find(p => cache.has(p) || existsSync(p));
+        if (target) {
+            const found = declaration(source(target), binding ? binding.propertyName?.text ?? name : name, seen);
+            if (found) return found;
+        }
+    }
+}
+
+// Calls on other objects cross the class boundary. Track their implementations on the owning class.
+const hashMethods = new Set(['getHash', 'getHashFields', 'pushHash', 'pushTeamsHash', 'getSimulationFields']);
+const hashInputs: Record<string, string[]> = {
+    Team: ['flagMask'], Game: ['getAllPlayers'], World: ['getAllObjects'], PlayerList: ['getAll', 'getPlayerNumber'],
+    Traits: ['getAll'], Prng: ['getLastRandom'],
+    Player: ['getUnitsLost', 'getJustBuilt', 'getOwnedObjects'], FactoryDoorHoldTask: ['isReleased'],
+};
+
+function dependencies(owner: ts.ClassDeclaration, fields: Set<string>) {
+    const seen = new Set<ts.Node>();
+    function include(node: ts.Node | undefined) {
+        if (!node || seen.has(node) || ts.isClassDeclaration(node)) return;
+        seen.add(node);
+        fields.add(tokens(node));
+        if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) types(node);
+        else calls(node);
+    }
+    function types(node: ts.Node) {
+        const ref = ts.isTypeReferenceNode(node) ? node.typeName :
+            ts.isExpressionWithTypeArguments(node) ? node.expression : undefined;
+        if (ref && ts.isIdentifier(ref)) {
+            const def = declaration(node.getSourceFile(), ref.text);
+            if (def && (ts.isInterfaceDeclaration(def) || ts.isTypeAliasDeclaration(def))) include(def);
+        }
+        ts.forEachChild(node, types);
+    }
+    function calls(node: ts.Node) {
+        if (ts.isCallExpression(node)) {
+            const expr = node.expression;
+            if (ts.isIdentifier(expr)) include(declaration(node.getSourceFile(), expr.text));
+            if (ts.isPropertyAccessExpression(expr) && expr.expression.kind === ts.SyntaxKind.ThisKeyword)
+                include(owner.members.find(m => m.name?.getText() === expr.name.text));
+        }
+        ts.forEachChild(node, calls);
+    }
+    return { types, include };
 }
 
 function shape(file: ts.SourceFile, name: string): string[] {
@@ -38,16 +104,23 @@ function shape(file: ts.SourceFile, name: string): string[] {
         }
         if (!ts.isClassDeclaration(statement) || statement.name?.text !== name) continue;
         const fields = new Set<string>();
+        const deps = dependencies(statement, fields);
         const base = statement.heritageClauses?.find(c => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
         if (base) fields.add(JSON.stringify(shape(file, base.expression.getText())));
         for (const member of statement.members) {
             if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) continue;
-            if (ts.isPropertyDeclaration(member)) fields.add(member.name.getText() + (member.type ? tokens(member.type) : ''));
-            if (ts.isConstructorDeclaration(member)) {
-                for (const p of member.parameters) if (ts.isParameterPropertyDeclaration(p, member))
-                    fields.add(p.name.getText() + (p.type ? tokens(p.type) : ''));
+            if (ts.isPropertyDeclaration(member)) {
+                fields.add(member.name.getText() + (member.type ? tokens(member.type) : ''));
+                if (member.type) deps.types(member.type);
             }
-            if (ts.isMethodDeclaration(member) && member.name.getText() === 'getHash') fields.add(tokens(member));
+            if (ts.isConstructorDeclaration(member)) {
+                for (const p of member.parameters) if (ts.isParameterPropertyDeclaration(p, member)) {
+                    fields.add(p.name.getText() + (p.type ? tokens(p.type) : ''));
+                    if (p.type) deps.types(p.type);
+                }
+            }
+            if (ts.isMethodDeclaration(member) && (hashMethods.has(member.name.getText()) ||
+                hashInputs[name]?.includes(member.name.getText()))) deps.include(member);
             assignments(member, fields);
         }
         return [name, ...Array.from(fields).sort()];
@@ -103,3 +176,40 @@ test('state fingerprint', () => {
     if (changed.length || saved.version !== STATE_VERSION)
         throw Error('Raise STATE_VERSION and commit the new fingerprint. Changed classes: ' + changed.join(', '));
 }, 10000);
+
+for (const [label, template] of Object.entries({
+    'nested interface': 'interface Inner { next?: Outer; value: TYPE } interface Outer { items: Inner[] } class Root { data: Outer }',
+    alias: 'type A = { value: TYPE }; type B = A[]; class Root { data: B }',
+    'base class': 'class Base { value: TYPE } class Root extends Base {}',
+    'constructor parameter': 'class Root { constructor(public value: TYPE) {} }',
+    assignment: 'class Root { set() { this.TYPE = 1 } }',
+    'hash helper': 'class Root { getHash() { return this.fold() } fold() { return this.TYPE } }',
+})) test('fingerprint detects ' + label, () => {
+    function sample(value: string) {
+        const file = ts.createSourceFile('fixture.ts', template.replace('TYPE', value), ts.ScriptTarget.Latest, true);
+        return shape(file, 'Root');
+    }
+    expect(sample('number')).not.toEqual(sample('string'));
+});
+
+test('fingerprint follows imported types and hash functions', () => {
+    const path = resolve('fixture-deps.ts');
+    const file = ts.createSourceFile(resolve('fixture.ts'), `
+        import { Item as Child, fold } from './fixture-deps';
+        class Root { items: Child[]; getHash() { return fold(this.items) } }
+    `, ts.ScriptTarget.Latest, true);
+    function sample(type: string, value: number) {
+        cache.set(path, ts.createSourceFile(path, `
+            export interface Item { field: Value }
+            type Value = ${type};
+            export function fold(items: Item[]) { return items.length + ${value} }
+        `, ts.ScriptTarget.Latest, true));
+        return shape(file, 'Root');
+    }
+    try {
+        expect(sample('number', 1)).not.toEqual(sample('number', 2));
+        expect(sample('number', 1)).not.toEqual(sample('string', 1));
+    } finally {
+        cache.delete(path);
+    }
+});
